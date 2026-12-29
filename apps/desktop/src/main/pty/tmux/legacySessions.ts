@@ -8,14 +8,14 @@
  * started can still be running (`docs/decisions/layout.md`, Step 3).
  */
 
-import { createHash } from "node:crypto";
-import { isCanonicalUuid } from "../../../model/ids.js";
+import { sha256Hex } from "../../../model/sha256.js";
+import { isCanonicalUuid, type AgentId } from "../../../model/ids.js";
 
 /** The server's anchor an older bootstrap made. */
 export const SCRATCH_SESSION = "scratch";
 
 /** An Agent's session from before the PTY session. */
-export function agentSessionName(agentId: string): string {
+export function agentSessionName(agentId: AgentId): string {
 	return `ag-${agentId}`;
 }
 
@@ -31,7 +31,7 @@ export function terminalIdOfSession(name: string): string | undefined {
 }
 
 export function workspaceDigest(root: string): string {
-	return createHash("sha256").update(root, "utf8").digest("hex");
+	return sha256Hex(root);
 }
 
 /** Whether `name` is the `ws-` session a Workspace at `root` had. */

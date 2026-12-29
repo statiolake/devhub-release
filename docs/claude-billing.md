@@ -140,7 +140,9 @@ it as soon as its CLI names it (from the period's start), and a different sessio
 while a period is open (a `/clear`, say) closes it and opens one on the
 new session, from the same start, so nothing it asked before it was seen goes
 uncounted. A closed Agent's open period ends when it goes. A period without a
-session bills nothing.
+session bills nothing. Where the file does not read, it is set aside, the person is told that
+this month's spend may be counted short, and an Agent on the API is billed from
+when it went on it (its record in `claude-backend.json`).
 
 **Each message asks first.** Before a message is written to a CLI that is up —
 the person's, or DevHub's own — the engine asks main whether what it runs on
@@ -398,8 +400,11 @@ profile's `secret_env` is read with (`withSecretReader`,
 `secretReaderLines`; `main/agent/conversation/claude/apiKeyStart.ts`), which
 read the file into `ANTHROPIC_API_KEY`, delete it, and `exec` the CLI. The
 host starts whatever argv it is given at each start, so the key comes with
-the start that wants it and goes with it. DevHub does not read an API key
-from its own environment.
+the start that wants it and goes with it. The same start takes every other
+credential out of the CLI's environment (`ANTHROPIC_AUTH_TOKEN`,
+`CLAUDE_CODE_OAUTH_TOKEN`), whoever set it: Claude Code would use a token
+before the key, and what DevHub counts as the key's must be billed to it.
+DevHub does not read an API key from its own environment.
 
 **No key, no switch.** Main checks that the key can be read before it ever
 gives an Agent the key (`KeyProbe` in `main/agent/apiKeySource.ts`): whether

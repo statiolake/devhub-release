@@ -4,7 +4,6 @@
  * through the path its key takes, from whichever page it was typed on.
  */
 
-import { selectedWorkspace } from "../../model/sidebarOrder.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
 import {
 	COMMAND_LINE_CALLS,
@@ -12,10 +11,7 @@ import {
 	type CommandLineNowWire,
 } from "../../ipc/commandLine.js";
 import { type Notices } from "./notices.js";
-import {
-	workspaceId as parseWorkspaceId,
-	type WorkspaceId,
-} from "../../model/ids.js";
+import { type WorkspaceId, type AgentId } from "../../model/ids.js";
 import { PERSON_OWN, type Panes } from "./panes.js";
 import { shellWindow, shellDocument } from "./shellWindow.js";
 import { taskCommandOffers } from "../../model/taskCommands.js";
@@ -25,7 +21,7 @@ import {
 	USER_COMMANDS_REPOSITORY,
 	type Binding,
 } from "../../model/keybindings.js";
-import { resolveChord } from "./chords.js";
+import { resolveChord, actsNow } from "./chords.js";
 import {
 	commandLineEntries,
 	commandLineTable,
@@ -53,7 +49,7 @@ import type { EditorHost } from "../editorHost/editorHost.js";
 import type { Members } from "../orchestrator/members.js";
 import type { PagesShown } from "./pagesShown.js";
 import type { Pushes } from "./pushes.js";
-import { type PageIpc, answerCalls } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { changed } from "../pageStates.js";
 
 /** What the command line names now, and what its lines act on (`commandLineNow`). */
@@ -62,12 +58,12 @@ export interface CommandLineNow {
 	readonly workspaceId: WorkspaceId | undefined;
 	readonly taskId: TaskId | undefined;
 	/** The selected Agent, whose profile an `agent_profile:` entry switches. */
-	readonly agentId: string | undefined;
+	readonly agentId: AgentId | undefined;
 }
 
 export interface CommandLinePorts {
 	/** The model as it is when asked. */
-	readonly model: () => Pick<AppModel, "agentInView">;
+	readonly model: () => Pick<AppModel, "agentInView" | "selectedWorkspaceId">;
 	readonly notices: Pick<Notices, "answer" | "answerFailure" | "sayFailure">;
 	/** The lines run, kept in their file. */
 	readonly history: Pick<CommandLineHistory, "lines" | "push">;
@@ -83,7 +79,7 @@ export interface CommandLinePorts {
 		| "notRunning"
 		| "pointToSettings"
 		| "taskCommands"
-		| "withPage"
+		| "pages"
 	>;
 	readonly extensionHosts: () => Pick<ExtensionHosts, "listCommands">;
 	readonly extensionCommands: Pick<
@@ -106,6 +102,10 @@ export class CommandLine {
 	constructor(ports: CommandLinePorts) {
 		this.#ports = ports;
 	}
+
+	#fail = (failure: unknown): void => {
+		this.#ports.notices.answerFailure(failure, "コマンドの実行");
+	};
 
 	/**
 	 * `Cmd+Q :` — the command line (`docs/keybindings.md` "The command
@@ -147,12 +147,10 @@ export class CommandLine {
 	 * resolver itself, asked about the snapshot the line opens on.
 	 */
 	async #commandLineNow(): Promise<CommandLineNow> {
-		const snapshot = this.#ports.keys().snapshot();
+		const ground = this.#ports.keys().ground();
 		// The extensions' commands run for the Workspace in view, with or
 		// without an Agent.
-		const inView = selectedWorkspace(snapshot);
-		const workspaceId =
-			inView === undefined ? undefined : parseWorkspaceId(inView.id);
+		const workspaceId = this.#ports.model().selectedWorkspaceId();
 		// The task entries run on the task of the Agent in view.
 		const agentInView =
 			workspaceId === undefined
@@ -182,7 +180,7 @@ export class CommandLine {
 		}
 		// The selected Agent, as Restart Session finds it: the profiles of its
 		// CLI it can be switched to (read from the settings, nothing asked).
-		const restart = resolveChord("restart_agent", snapshot);
+		const restart = resolveChord("restart_agent", ground);
 		const agentId =
 			restart?.kind === "restart-agent" ? restart.agentId : undefined;
 		const profiles =
@@ -193,18 +191,9 @@ export class CommandLine {
 						.filter((one) => !one.current);
 		const entries = commandLineEntries({
 			bindings: this.#ports.bindings(),
-			available: (id) => resolveChord(id, snapshot) !== undefined,
+			available: (id) => actsNow(id, ground),
 			profiles,
-			pages: this.#ports.extensions.withPage.flatMap((extension) =>
-				extension.manifest.page === undefined
-					? []
-					: [
-							{
-								repository: extension.repository,
-								title: extension.manifest.page.title,
-							},
-						],
-			),
+			pages: this.#ports.extensions.pages,
 			notRunning: this.#ports.extensions.notRunning(),
 			...(taskId === undefined
 				? {}
@@ -240,9 +229,6 @@ export class CommandLine {
 		now: CommandLineNow,
 		line: string,
 	): Promise<LineAnswer | undefined> {
-		const fail = (failure: unknown): void => {
-			this.#ports.notices.answerFailure(failure, "コマンドの実行");
-		};
 		const read = readLine(commandLineTable(now.entries), line);
 		if (read.kind === "refused")
 			return { kind: "refused", reason: read.message };
@@ -266,7 +252,7 @@ export class CommandLine {
 			if (now.agentId !== undefined)
 				this.#ports.closeQuestions
 					.switchProfile(now.agentId, profile)
-					.catch(fail);
+					.catch(this.#fail);
 			return undefined;
 		}
 		if (isExtensionRowId(name)) {
@@ -294,7 +280,7 @@ export class CommandLine {
 							extensionRow.repository,
 							extensionRow.action.id,
 						)
-						.catch(fail);
+						.catch(this.#fail);
 				return undefined;
 			}
 			if (now.workspaceId !== undefined)
@@ -323,11 +309,8 @@ export class CommandLine {
 		workspaceId: WorkspaceId,
 		row: ReturnType<typeof parseExtensionRowId>,
 	): void {
-		const fail = (failure: unknown): void => {
-			this.#ports.notices.answerFailure(failure, "コマンドの実行");
-		};
 		if (row.action.kind === "task" || row.action.kind === "forget") {
-			fail(new Error(`${row.action.kind} is not a Workspace's row`));
+			this.#fail(new Error(`${row.action.kind} is not a Workspace's row`));
 			return;
 		}
 		const kind = row.action.kind;
@@ -339,14 +322,14 @@ export class CommandLine {
 			.then(() => {
 				this.#ports.editors().showExtension(workspaceId, row.repository, kind);
 			})
-			.catch(fail);
+			.catch(this.#fail);
 	}
 
 	/**
 	 * Answers the command line's calls: one set of ports for every line of
 	 * the document, and a line run by whichever page (`COMMAND_RUN_CALLS`).
 	 */
-	answer(ipc: Pick<PageIpc, "handle" | "on">): void {
+	answer(ipc: PageAnswers): void {
 		answerCalls(ipc, COMMAND_RUN_CALLS, {
 			runCommandLine: async (line, said) => {
 				const answer = await this.#runCommandLineFrom(line);
@@ -373,7 +356,7 @@ export class CommandLine {
 				},
 				runBoundCommand: async (command, args) => {
 					await this.#ports.extensionCommands.runCommandFromEditor(
-						selectedWorkspace(this.#ports.keys().snapshot())?.id,
+						this.#ports.model().selectedWorkspaceId(),
 						command,
 						args,
 					);

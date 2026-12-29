@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import {
+	resumed,
 	assistantLine,
 	echo,
 	entry,
@@ -44,21 +45,8 @@ describe("the assistant message without partial messages", () => {
 });
 
 describe("a resumed session's history", () => {
-	// The lines `history.ts` makes of the hand-written session file
-	// (`claude-session-file.handwritten.jsonl`), put before the CLI's own.
-	function resumed(): ClaudeAdapter {
-		const adapter = new ClaudeAdapter("boot");
-		const file = readFileSync(
-			join(FIXTURES, "claude-session-file.handwritten.jsonl"),
-			"utf8",
-		);
-		for (const line of claudeHistoryLines(SESSION, file))
-			adapter.received(line);
-		return adapter;
-	}
-
 	it("draws the past as the same entries a live turn makes, the person's words as the person's", () => {
-		const adapter = resumed();
+		const adapter = resumed("claude-session-file.handwritten.jsonl");
 		expect(entry(adapter, "user:u2")).toMatchObject({
 			kind: "user",
 			text: "List the files in src",
@@ -98,13 +86,13 @@ describe("a resumed session's history", () => {
 	it("is on the model it was saved with, before the CLI names it on a first turn", () => {
 		// model-config, "Model on resume": a resumed session keeps the model
 		// of its transcript, whatever the settings say.
-		const adapter = resumed();
+		const adapter = resumed("claude-session-file.handwritten.jsonl");
 		expect(adapter.transcript.session.model.current).toBe("claude-sonnet-5");
 		expect(adapter.transcript.session.effort.current).toBeUndefined();
 	});
 
 	it("is no turn running now: the conversation is ready once the CLI says so", () => {
-		const adapter = resumed();
+		const adapter = resumed("claude-session-file.handwritten.jsonl");
 		expect(adapter.transcript.state.phase).toBe("connecting");
 		adapter.received(init());
 		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });

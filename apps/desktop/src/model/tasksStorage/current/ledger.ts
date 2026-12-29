@@ -1,9 +1,9 @@
 /** The stored rows of the ledger (`model/row.ts`) read back. */
 
+import { isRecord } from "../../record.js";
 import { agentIdWritten } from "../../ids.js";
 import { isRowKind } from "../../condition.js";
-import { isRecord } from "../../escalationChecks.js";
-import { type RungTold, type Row } from "../../row.js";
+import { isAddressee, type RungTold, type Row } from "../../row.js";
 
 /**
  * The ledger read back, and the stored rows that do not parse (`unparsed`,
@@ -28,7 +28,7 @@ export function readRows(value: unknown): {
 
 /** One stored row, read back; undefined when it does not read. */
 function rowFrom(one: unknown): Row | undefined {
-  if (typeof one !== "object" || one === null) return undefined;
+  if (!isRecord(one)) return undefined;
   const record = one as Record<string, unknown>;
   const { subject, kind, marks, text, shown, at, count, until, rungs } = record;
   // A row of the person's board before version 7 (`board`, `answered`,
@@ -47,10 +47,10 @@ function rowFrom(one: unknown): Row | undefined {
     return undefined;
   const told = Array.isArray(rungs)
     ? rungs.flatMap((one: unknown): RungTold[] => {
-        if (typeof one !== "object" || one === null) return [];
+        if (!isRecord(one)) return [];
         const rung = one as Record<string, unknown>;
         const agentId = agentIdWritten(rung["agentId"]);
-        return (rung["to"] === "member" || rung["to"] === "leader") &&
+        return isAddressee(rung["to"]) &&
           typeof rung["at"] === "number" &&
           typeof rung["text"] === "string"
           ? [

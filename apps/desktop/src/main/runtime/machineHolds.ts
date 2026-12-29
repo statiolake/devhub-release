@@ -5,27 +5,22 @@
  * here, and a machine neither holds is let go of (`MachineReach.releaseIdle`).
  */
 
+import { HoldCounts } from "../holdCounts.js";
 import type { MachineId } from "../../model/machineId.js";
 import { Listeners } from "../../model/listeners.js";
 
 /** How many hold each machine. */
-const holds = new Map<MachineId, number>();
+const holds = new HoldCounts<MachineId>();
 const unheld = new Listeners<() => void>();
 
 /** Hold `machine` until the function given back is called; again, that does nothing. */
 export function holdMachine(machine: MachineId): () => void {
-	holds.set(machine, (holds.get(machine) ?? 0) + 1);
+	holds.hold(machine);
 	let held = true;
 	return () => {
 		if (!held) return;
 		held = false;
-		const left = (holds.get(machine) ?? 1) - 1;
-		if (left > 0) {
-			holds.set(machine, left);
-			return;
-		}
-		holds.delete(machine);
-		unheld.tell();
+		if (holds.letGo(machine)) unheld.tell();
 	};
 }
 
@@ -44,7 +39,7 @@ export async function whileOnMachine<T>(
 
 /** The machines held now. */
 export function heldMachines(): readonly MachineId[] {
-	return [...holds.keys()];
+	return holds.keys();
 }
 
 /** Hear that a machine is held by nobody here any more. Returns the way to stop. */

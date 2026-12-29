@@ -71,6 +71,10 @@ export function isRepositorySpelled({
   return OWNER_NAME.test(owner) && REPOSITORY_NAME.test(repository);
 }
 
+/** What is said of a name `parseRepositoryName` does not read. */
+export const notRepositoryName = (typed: string) =>
+  `${typed} は owner/repo の形ではありません`;
+
 /** `owner/name` (`repositoryName`), read back; undefined for anything else. */
 export function parseRepositoryName(
   text: string,
@@ -89,6 +93,12 @@ export function parseRepositoryName(
  * travels has to carry which it was.
  */
 export type GitHubItemKind = "issue" | "pull";
+
+/** What a kind of item is called in a line: `PR #12`. */
+export const ITEM_KIND_WORDS: Readonly<Record<GitHubItemKind, string>> = {
+  issue: "Issue",
+  pull: "PR",
+};
 
 /**
  * An Issue or a pull request: the two things DevHub can be pointed at.
@@ -142,6 +152,24 @@ function itemPage(
 export const NOT_AN_ITEM_URL =
   "GitHub の Issue またはプルリクエストの URL ではありません。";
 
+/** The repository a GitHub address names, where what follows its name is `rest` (a pattern). */
+function repositoryAt(
+  url: string,
+  rest: string,
+): RepositoryReference | undefined {
+  const match = new RegExp(
+    `^https?://(?:www\\.)?github\\.com/(${OWNER_PATTERN})/(${REPOSITORY_PATTERN}?)(?:\\.git)?${rest}$`,
+    "u",
+  ).exec(url.trim());
+  if (!match) return undefined;
+  const [, owner, repository] = match;
+  if (!owner || !repository) return undefined;
+  return { owner, repository };
+}
+
+/** A commit as a line about it names it. */
+export const shortCommit = (commit: string): string => commit.slice(0, 7);
+
 /**
  * `https://github.com/owner/repo`, and nothing else: a repository's own page
  * (a trailing `/` or `.git` allowed), not one of its Issues or files.
@@ -149,14 +177,7 @@ export const NOT_AN_ITEM_URL =
 export function parseGitHubRepositoryUrl(
   url: string,
 ): RepositoryReference | undefined {
-  const match = new RegExp(
-    `^https?://(?:www\\.)?github\\.com/(${OWNER_PATTERN})/(${REPOSITORY_PATTERN}?)(?:\\.git)?/?$`,
-    "u",
-  ).exec(url.trim());
-  if (!match) return undefined;
-  const [, owner, repository] = match;
-  if (!owner || !repository) return undefined;
-  return { owner, repository };
+  return repositoryAt(url, "/?");
 }
 
 /**
@@ -168,14 +189,7 @@ export function parseGitHubRepositoryUrl(
 export function parseGitHubRepositoryOfPage(
   url: string,
 ): RepositoryReference | undefined {
-  const match = new RegExp(
-    `^https?://(?:www\\.)?github\\.com/(${OWNER_PATTERN})/(${REPOSITORY_PATTERN}?)(?:\\.git)?(?:[/?#].*)?$`,
-    "u",
-  ).exec(url.trim());
-  if (!match) return undefined;
-  const [, owner, repository] = match;
-  if (!owner || !repository) return undefined;
-  return { owner, repository };
+  return repositoryAt(url, "(?:[/?#].*)?");
 }
 
 /**
@@ -376,14 +390,19 @@ export function branchNamesIssue(
   );
 }
 
-/** One GitHub repository, compared as GitHub does: without case. */
+/** Whether two names (an owner's, a repository's, `owner/repo`) are one to GitHub, which reads them in any case. */
+export function sameGitHubName(left: string, right: string): boolean {
+  return left.toLowerCase() === right.toLowerCase();
+}
+
+/** Whether two references are one GitHub repository. */
 export function sameRepositoryName(
   left: RepositoryReference,
   right: RepositoryReference,
 ): boolean {
   return (
-    left.owner.toLowerCase() === right.owner.toLowerCase() &&
-    left.repository.toLowerCase() === right.repository.toLowerCase()
+    sameGitHubName(left.owner, right.owner) &&
+    sameGitHubName(left.repository, right.repository)
   );
 }
 
@@ -448,6 +467,11 @@ export function isItemOpen(state: ItemState): boolean {
   return state === "open" || state === "draft";
 }
 
+/** The state where a draft is said apart, or not at all: a draft is `open`. */
+export function stateSansDraft(state: ItemState): Exclude<ItemState, "draft"> {
+  return state === "draft" ? "open" : state;
+}
+
 /** What an item is called and how it stands: what every reading of it says. */
 export interface ItemSummary {
   /** GitHub's node id: what GraphQL, and a write about it, names it by. */
@@ -489,6 +513,38 @@ export interface Conversations {
   readonly uncounted: number;
 }
 
+/** Whether any is, or may be: one not read counts as unresolved. */
+export function anyUnresolved({
+  unresolved,
+  uncounted,
+}: Conversations): boolean {
+  return unresolved > 0 || uncounted > 0;
+}
+
+/** How many are unresolved, in figures: `3+` where some were not read. */
+export function unresolvedCount({
+  unresolved,
+  uncounted,
+}: Conversations): string {
+  return `${String(unresolved)}${uncounted > 0 ? "+" : ""}`;
+}
+
+/**
+ * How many are unresolved, in words. A count read from only the first page of
+ * threads says so, rather than being said as the whole of it: "2 unresolved
+ * conversations" about a pull request with two hundred threads, most of them
+ * never looked at, would be a number that is merely what fitted.
+ */
+export function conversationsText({
+  unresolved,
+  uncounted,
+}: Conversations): string {
+  const counted = `未解決の会話 ${String(unresolved)} 件`;
+  return uncounted === 0
+    ? counted
+    : `${counted}、ほか未集計 ${String(uncounted)} 件`;
+}
+
 /**
  * A pull request's review and its head commit's CI: what every reading of
  * its own part says, so an absent one is *none*, never not read.
@@ -501,6 +557,19 @@ export interface PullSummary {
   readonly checks?: Checks;
   /** The commit `checks` is about. */
   readonly head?: string;
+}
+
+/** A pull request's summary said in a word and a count each: `none`, never nothing. */
+export function pullStands(pull: PullSummary): {
+  readonly review: NonNullable<PullSummary["review"]> | "none";
+  readonly unresolved: number;
+  readonly checks: Checks["state"] | "none";
+} {
+  return {
+    review: pull.review ?? "none",
+    unresolved: pull.conversations.unresolved,
+    checks: pull.checks?.state ?? "none",
+  };
 }
 
 /**
@@ -619,13 +688,24 @@ export interface KnownItem extends GitHubItem, ItemSummary, ItemBoards {
   readonly stateAhead?: true;
 }
 
+/** Whether `item` is open and assigned to the person. */
+export function isOpenAndMine(
+  item: Pick<KnownItem, "state" | "assignedToMe">,
+): boolean {
+  return isItemOpen(item.state) && item.assignedToMe === true;
+}
+
+/** Whether `item` is the person's to have done: open, assigned to them, and on a Project of theirs. */
+export function inPopulation(
+  item: Pick<KnownItem, "state" | "assignedToMe" | "boards">,
+): boolean {
+  return isOpenAndMine(item) && item.boards.length > 0;
+}
+
 /** Whether a pull request's head is in another repository than its own: a fork's. */
 export function fromFork(item: NamedItem): boolean {
   const head = item.pull?.headRepo;
-  return (
-    head !== undefined &&
-    head.toLowerCase() !== repositoryName(item).toLowerCase()
-  );
+  return head !== undefined && !sameGitHubName(head, repositoryName(item));
 }
 
 /** An item somebody names, read or not: without a `state`, nothing of it is read. */
@@ -669,3 +749,13 @@ export type GitHubLogin =
   | { readonly kind: "login"; readonly login: string }
   /** In the person's words: a sheet draws it. */
   | { readonly kind: "unknown"; readonly reason: string };
+
+/** The one name of an account, however its login is written: GitHub reads a login in any case. */
+export function loginKey(login: string): string {
+  return login.toLowerCase();
+}
+
+/** Whether two logins are one account; undefined (a deleted one) is nobody. */
+export function sameLogin(a: string | undefined, b: string): boolean {
+  return a !== undefined && loginKey(a) === loginKey(b);
+}

@@ -6,50 +6,29 @@
  * it is on. In visual mode `~` is `g~` either way.
  */
 
-import { wholeLines } from "../lineSpans";
+import { rangeInLine } from "../../../model/rangeInLine";
 import type { ChangeContext, OperatorTarget } from "../context";
 import { tildeop } from "../options/tildeop";
 import type { OperatorSpec } from "../registry";
 import { defineAction, defineAlias, defineOperator } from "../registry";
 import { nextGrapheme, rot13, toggleCase } from "../text";
-import { comparePos, type Range } from "../types";
+import { comparePos } from "../types";
+import { targetSpans } from "../targets";
 
 /** The ranges of one target, each within a single line. */
-function lineRanges(ctx: ChangeContext, target: OperatorTarget): Range[] {
-  if (target.type === "block") return [...target.ranges];
-  if (target.type === "line") {
-    const out: Range[] = [];
-    for (let l = target.startLine; l <= target.endLine; l++) {
-      out.push(wholeLines(ctx.buffer, l, l));
-    }
-    return out;
-  }
-  const r = target.range;
-  const out: Range[] = [];
-  for (let l = r.startLineNumber; l <= r.endLineNumber; l++) {
-    out.push({
-      startLineNumber: l,
-      startColumn: l === r.startLineNumber ? r.startColumn : 1,
-      endLineNumber: l,
-      endColumn:
-        l === r.endLineNumber ? r.endColumn : ctx.buffer.getLineMaxColumn(l),
-    });
-  }
-  return out;
-}
 
 function convertTarget(
   ctx: ChangeContext,
   target: OperatorTarget,
   fn: (s: string) => string,
 ): void {
-  for (const range of lineRanges(ctx, target)) {
-    if (range.startColumn >= range.endColumn) continue;
+  for (const { line, startColumn, endColumn } of targetSpans(ctx, target)) {
+    if (startColumn >= endColumn) continue;
     const text = ctx.buffer
-      .getLineContent(range.startLineNumber)
-      .slice(range.startColumn - 1, range.endColumn - 1);
+      .getLineContent(line)
+      .slice(startColumn - 1, endColumn - 1);
     const out = fn(text);
-    if (out !== text) ctx.edit(range, out);
+    if (out !== text) ctx.edit(rangeInLine(line, startColumn, endColumn), out);
   }
   // Its column as it was: the edits replace the text it is in.
   ctx.placeCursor(target.cursor, () => target.start);
@@ -118,15 +97,7 @@ export const tildeAction = defineAction({
       const old = text.slice(column - 1, end);
       const out = toggleCase(old);
       if (out !== old) {
-        ctx.edit(
-          {
-            startLineNumber: lineNumber,
-            startColumn: column,
-            endLineNumber: lineNumber,
-            endColumn: end + 1,
-          },
-          out,
-        );
+        ctx.edit(rangeInLine(lineNumber, column, end + 1), out);
       }
       ctx.placeCursor(index, { lineNumber, column: end + 1 });
     });

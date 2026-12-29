@@ -1,3 +1,5 @@
+import { HostLinkFailure } from "./hostFailure.js";
+import { type JournalLine } from "./hostLink.js";
 /**
  * The hosts a test starts, as process groups that are always reaped.
  *
@@ -94,3 +96,27 @@ export const noHostInPlace = (
 	Promise.reject(
 		new Error(`this test's host was to start its CLI again itself: ${why}`),
 	);
+
+/** Every line until the journal ends by itself. */
+export async function readAll(
+	lines: AsyncIterable<JournalLine>,
+): Promise<JournalLine[]> {
+	const seen: JournalLine[] = [];
+	for await (const line of lines) seen.push(line);
+	return seen;
+}
+
+export async function failureOf(
+	work: Promise<unknown>,
+): Promise<HostLinkFailure> {
+	const outcome = await work.then(
+		() => undefined,
+		(failure: unknown) => failure,
+	);
+	if (!(outcome instanceof HostLinkFailure)) {
+		throw new Error(`expected a HostLinkFailure, got ${String(outcome)}`, {
+			cause: outcome,
+		});
+	}
+	return outcome;
+}

@@ -1,9 +1,13 @@
 /** Files dropped on an Agent's page: the person's choice, and the copy (`droppedFiles.ts`). */
 
-import { sshHost } from "../../model/location.js";
+import { workspaceId } from "../../model/ids.js";
+import {
+	sshHost,
+	type WorkspaceLocation,
+	workspaceRoot,
+} from "../../model/location.js";
 import { describe, expect, it } from "vitest";
 import type { QuickPickRequestWire } from "../../ipc/quickPick.js";
-import type { WorkspaceLocationWire } from "../../ipc/appShell.js";
 import { questionsFor } from "../questions/questions.testKit.js";
 import {
 	NO_WORKSPACE,
@@ -11,10 +15,12 @@ import {
 	type DroppedFilesPorts,
 } from "./droppedFiles.js";
 
+const W1 = workspaceId("550e8400-e29b-41d4-a716-446655440001");
+
 function ports(
 	/** The row picked, by its number; -1 to close the question. */
 	answer: number,
-	location: WorkspaceLocationWire = { kind: "local" },
+	location: WorkspaceLocation = { kind: "local", path: workspaceRoot("/w") },
 ): DroppedFilesPorts & {
 	asked: readonly QuickPickRequestWire[];
 	copied: (readonly string[])[];
@@ -25,7 +31,7 @@ function ports(
 		asked: drawn,
 		copied,
 		questions,
-		location: (id) => (id === "w1" ? location : undefined),
+		location: (id) => (id === W1 ? location : undefined),
 		copy: (_id, paths) => {
 			copied.push(paths);
 			return Promise.resolve({
@@ -42,9 +48,7 @@ function ports(
 describe("files dropped on an Agent's page", () => {
 	it("asks how they go in: as they are, or copied into the worktree", async () => {
 		const p = ports(0);
-		expect(
-			await placeDroppedFiles(p, "w1", ["/Users/me/a.png"], false),
-		).toEqual({
+		expect(await placeDroppedFiles(p, W1, ["/Users/me/a.png"], false)).toEqual({
 			kind: "as-is",
 		});
 		expect(p.asked[0]?.rows.map((row) => row.label)).toEqual([
@@ -57,9 +61,7 @@ describe("files dropped on an Agent's page", () => {
 
 	it("copied: the copy is made, and what it made is answered", async () => {
 		const p = ports(1);
-		expect(
-			await placeDroppedFiles(p, "w1", ["/Users/me/a.png"], false),
-		).toEqual({
+		expect(await placeDroppedFiles(p, W1, ["/Users/me/a.png"], false)).toEqual({
 			kind: "copied",
 			done: [{ from: "/Users/me/a.png", path: "/work/.devhub/dropped/a.png" }],
 			failed: [],
@@ -69,16 +71,20 @@ describe("files dropped on an Agent's page", () => {
 
 	it("pictures a composer can attach: a third way", async () => {
 		const p = ports(2);
-		expect(
-			await placeDroppedFiles(p, "w1", ["/a.png", "/b.png"], true),
-		).toEqual({ kind: "attach" });
+		expect(await placeDroppedFiles(p, W1, ["/a.png", "/b.png"], true)).toEqual({
+			kind: "attach",
+		});
 		expect(p.asked[0]?.rows[2]?.label).toBe("画像として添付");
 		expect(p.asked[0]?.question).toBe("2 個のファイルをどう入れますか？");
 	});
 
 	it("a Workspace on another machine: the copy is there, unavailable, saying why", async () => {
-		const p = ports(-1, { kind: "ssh", host: sshHost("nas") });
-		expect(await placeDroppedFiles(p, "w1", ["/a.png"], false)).toEqual({
+		const p = ports(-1, {
+			kind: "ssh",
+			host: sshHost("nas"),
+			path: workspaceRoot("/w"),
+		});
+		expect(await placeDroppedFiles(p, W1, ["/a.png"], false)).toEqual({
 			kind: "cancelled",
 		});
 		expect(p.asked[0]?.rows[1]?.unavailable).toBe(
@@ -101,7 +107,12 @@ describe("files dropped on an Agent's page", () => {
 
 	it("a Workspace no longer open is a failure", async () => {
 		await expect(
-			placeDroppedFiles(ports(0), "gone", ["/a.png"], false),
+			placeDroppedFiles(
+				ports(0),
+				workspaceId("550e8400-e29b-41d4-a716-4466554400ff"),
+				["/a.png"],
+				false,
+			),
 		).rejects.toThrow("もう開いていません");
 	});
 });

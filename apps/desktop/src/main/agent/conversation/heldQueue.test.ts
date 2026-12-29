@@ -1,5 +1,7 @@
 /** The person's messages, held until they are written. */
 
+import { HandClock } from "../../../model/clock.testKit.js";
+import { aPendingMessage } from "../../../model/conversation.testKit.js";
 import { pendingId } from "../../../model/conversation.js";
 import { describe, it, expect } from "vitest";
 import { ClaudeAdapter } from "./claude/adapter.js";
@@ -8,7 +10,6 @@ import {
 	MAY_WRITE_AGAIN_MS,
 	type Runs,
 } from "./conversation.js";
-import { HandClock } from "./limitResume.testKit.js";
 import { conversationWith } from "./ports.testKit.js";
 import {
 	answeringCli,
@@ -138,12 +139,11 @@ describe("the person's messages, held across a restart of DevHub", () => {
 		const { host, conversation } = await turns(["first"]);
 		await conversation.stop();
 		const file = heldFile([
-			{
+			aPendingMessage({
 				id: pendingId("held:a"),
 				text: "maybe sent",
-				images: [],
 				state: { kind: "stands", failure: MAYBE_SENT },
-			},
+			}),
 		]);
 		const again = await openedAgain(host, file);
 		expect(again.reading().transcript.pending).toEqual([

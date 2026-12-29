@@ -5,6 +5,11 @@
  * (`conversation.test.ts`).
  */
 
+import { HandClock } from "../../../model/clock.testKit.js";
+import {
+	aTurnEndEntry,
+	aNoticeEntry,
+} from "../../../model/conversation.testKit.js";
 import { RESET_MARGIN_MS } from "../../../model/conversationReadings.js";
 import { NO_USAGE } from "../../../model/usage.js";
 import { describe, expect, it } from "vitest";
@@ -21,7 +26,7 @@ import {
 	type LimitDecision,
 	type LimitResumeSettings,
 } from "./limitResume.js";
-import { HandClock, RESUME_OFF, RESUME_ON } from "./limitResume.testKit.js";
+import { RESUME_OFF, RESUME_ON } from "./limitResume.testKit.js";
 import type { OwnWords } from "./heldQueue.js";
 import { keeperPorts } from "./keeper.testKit.js";
 
@@ -39,16 +44,12 @@ function turnEnd(
 ): ConversationEvent {
 	return {
 		type: "entry",
-		entry: {
-			kind: "turn-end",
+		entry: aTurnEndEntry({
 			id: entryId(id),
 			outcome: "failed",
 			detail,
-			usage: undefined,
-			durationMs: undefined,
 			stopped: { kind: "limit", resetsAt },
-			answers: [],
-		},
+		}),
 	};
 }
 
@@ -219,18 +220,11 @@ describe("a stop at a usage limit", () => {
 			{ type: "restarted" },
 			{
 				type: "entry",
-				entry: {
-					kind: "notice",
-					id: entryId("restarted:1"),
-					parent: null,
-					level: "info",
-					text: "Session restarted",
-					detail: undefined,
-				},
+				entry: aNoticeEntry({ id: entryId("restarted:1") }),
 			},
 		);
 		expect(shown()).toBeUndefined();
-		expect(clock.pending).toBe(0);
+		expect(clock.waits.length).toBe(0);
 		expect(kept.at(-1)).toEqual({ entry: "t1" });
 	});
 
@@ -250,10 +244,13 @@ describe("a stop at a usage limit", () => {
 			{ type: "restoring", restoring: true },
 			...limitedTurn("t1", NOW + 60_000),
 		);
-		resumer.restore({ n: 1, stop: { entry: "t1", at: NOW + 90_000 } });
-		resumer.restore({ n: 2, stop: { entry: "t1" } });
+		resumer.restore({ n: 1, stop: { entry: entryId("t1"), at: NOW + 90_000 } });
+		resumer.restore({ n: 2, stop: { entry: entryId("t1") } });
 		see(...limitedTurn("t2", NOW + 120_000));
-		resumer.restore({ n: 3, stop: { entry: "t2", at: NOW + 150_000 } });
+		resumer.restore({
+			n: 3,
+			stop: { entry: entryId("t2"), at: NOW + 150_000 },
+		});
 		expect(shown()).toBeUndefined();
 		see({ type: "restoring", restoring: false });
 		expect(shown()).toEqual({ kind: "scheduled", at: NOW + 150_000 });
@@ -337,7 +334,7 @@ describe("a stop at a usage limit", () => {
 				turnEnd("t1", undefined, WORDS),
 				ready("none"),
 			);
-			again.resumer.restore({ n: 2, stop: { entry: "t1", resetsAt } });
+			again.resumer.restore({ n: 2, stop: { entry: entryId("t1"), resetsAt } });
 			again.see({ type: "restoring", restoring: false });
 			expect(again.shown()).toEqual({ kind: "told" });
 			expect(again.resumer.limit).toEqual({ resetsAt, over: false });
@@ -402,7 +399,7 @@ describe("a stop at a usage limit", () => {
 			);
 			resumer.restore({
 				n: 2,
-				stop: { entry: "t1", told: true } as LimitDecision,
+				stop: { entry: entryId("t1"), told: true } as LimitDecision,
 			});
 			see({ type: "restoring", restoring: false });
 			expect(shown()).toBeUndefined();

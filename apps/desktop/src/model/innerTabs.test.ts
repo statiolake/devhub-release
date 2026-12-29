@@ -1,3 +1,4 @@
+import { aBrowserTabId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   fitInnerTabs,
@@ -56,34 +57,46 @@ describe("a group's colour", () => {
 describe("what a row shows when it runs out", () => {
   const tab = INNER_TAB_MIN + INNER_TAB_GAP;
   const runs = [
-    { chip: 0, tabs: [1, 2] },
-    { key: "a", chip: 50, tabs: [3, 4] },
-    { key: "b", chip: 50, tabs: [5, 6] },
+    { chip: 0, tabs: [aBrowserTabId(1), aBrowserTabId(2)] },
+    { key: "a", chip: 50, tabs: [aBrowserTabId(3), aBrowserTabId(4)] },
+    { key: "b", chip: 50, tabs: [aBrowserTabId(5), aBrowserTabId(6)] },
   ];
 
   it("shows everything while every tab has its least width", () => {
-    expect(fitInnerTabs(6 * tab + 2 * 56, runs, 1, new Set())).toEqual({
+    expect(
+      fitInnerTabs(6 * tab + 2 * 56, runs, aBrowserTabId(1), new Set()),
+    ).toEqual({
       folded: new Set(),
       hidden: [],
     });
   });
 
   it("folds the group furthest from the current tab first, never the current one's", () => {
-    const narrow = fitInnerTabs(6 * tab + 2 * 56 - 1, runs, 1, new Set());
+    const narrow = fitInnerTabs(
+      6 * tab + 2 * 56 - 1,
+      runs,
+      aBrowserTabId(1),
+      new Set(),
+    );
     expect([...narrow.folded]).toEqual(["b"]);
     expect(narrow.hidden).toEqual([]);
-    const fromB = fitInnerTabs(6 * tab + 2 * 56 - 1, runs, 6, new Set());
+    const fromB = fitInnerTabs(
+      6 * tab + 2 * 56 - 1,
+      runs,
+      aBrowserTabId(6),
+      new Set(),
+    );
     expect([...fromB.folded]).toEqual(["a"]);
   });
 
   it("takes tabs into the count only after every other group has folded, the current tab last", () => {
-    const tight = fitInnerTabs(2 * 56 + tab, runs, 1, new Set());
+    const tight = fitInnerTabs(2 * 56 + tab, runs, aBrowserTabId(1), new Set());
     expect(new Set(tight.folded)).toEqual(new Set(["a", "b"]));
     expect(tight.hidden).toEqual([2]);
   });
 
   it("keeps a fold the person made", () => {
-    const wide = fitInnerTabs(10_000, runs, 1, new Set(["a"]));
+    const wide = fitInnerTabs(10_000, runs, aBrowserTabId(1), new Set(["a"]));
     expect([...wide.folded]).toEqual(["a"]);
   });
 });

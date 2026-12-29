@@ -6,18 +6,20 @@
  * field. The rules are `formModel.ts`'s.
  */
 
-import { isImeComposing } from "../../../model/ime";
+import { FieldError } from "../../../shell/components/FieldError";
+import { entersBy } from "../../../shell/components/shell/entersBy";
+import { leavesBy } from "../../../shell/components/shell/leavesBy";
 import { useEffect, useRef, type FocusEvent } from "react";
 import type {
   FormField,
   FormNode,
 } from "../../../../../../packages/extension-api/devhub";
-import { actionTitle } from "./actionTitle";
-import { fieldValue, type FormState } from "./formModel";
+import { PageButton, KEEPS_KEYS } from "./PageButton";
+import { chosenLabel, fieldValue, typedIn, type FormState } from "./formModel";
 import { PAGE_INPUT } from "./List";
 import { mayTakeFocus } from "../../../shell/window/keyboard";
 import { windowBlurred } from "./windowBlurred";
-import type { ExtensionPage } from "./surface";
+import type { ExtensionPage, NodeViewProps } from "./surface";
 
 export function FormView({
   page,
@@ -25,13 +27,8 @@ export function FormView({
   node,
   form,
   focused,
-}: {
-  readonly page: ExtensionPage;
-  readonly region: string;
-  readonly node: FormNode;
+}: NodeViewProps<FormNode> & {
   readonly form: FormState;
-  /** The page has the keys and this form is the region. */
-  readonly focused: boolean;
 }) {
   return (
     <div className="devhub-extension-page-form" role="form">
@@ -81,13 +78,13 @@ function FieldRow({
   const error = "error" in field ? field.error : undefined;
   const errorId = `devhub-page-${page.id}-${region}-${String(index)}-error`;
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const lines = field.kind === "text" && field.multiline === true;
   useEffect(() => {
     const input = inputRef.current;
     // Drawn again with what was being typed (a UI host started again), it
     // takes the keys from nowhere else.
     if (editing && input !== null && mayTakeFocus(input)) input.focus();
   }, [editing]);
-  const disabled = field.kind === "button" ? field.disabled : undefined;
   return (
     <div
       className="devhub-extension-page-field"
@@ -95,28 +92,17 @@ function FieldRow({
       data-kind={field.kind}
     >
       {field.kind === "button" ? (
-        <button
-          type="button"
-          className="mac-button"
-          tabIndex={-1}
-          aria-disabled={disabled === undefined ? undefined : true}
-          title={disabled ?? actionTitle(field)}
-          onPointerDown={(event) => {
-            event.preventDefault();
-          }}
-          onClick={press}
-        >
+        <PageButton action={field} tabIndex={-1} onClick={press}>
           <span>{field.label}</span>
-        </button>
+        </PageButton>
       ) : (
         <>
           <span className="devhub-extension-page-field-label">
             {field.label}
           </span>
           <div className="devhub-extension-page-field-control">
-            {draft !== undefined &&
-            (field.kind === "text" || field.kind === "number") ? (
-              field.kind === "text" && field.multiline === true ? (
+            {draft !== undefined && typedIn(field) !== undefined ? (
+              lines ? (
                 <textarea
                   ref={(element) => {
                     inputRef.current = element;
@@ -134,11 +120,7 @@ function FieldRow({
                   }}
                   onBlur={blurred}
                   onKeyDown={(event) => {
-                    if (isImeComposing(event.nativeEvent)) return;
-                    if (event.key === "Escape") {
-                      event.preventDefault();
-                      page.leaveField();
-                    }
+                    if (leavesBy(event)) page.leaveField();
                   }}
                 />
               ) : (
@@ -158,11 +140,7 @@ function FieldRow({
                   }}
                   onBlur={blurred}
                   onKeyDown={(event) => {
-                    if (isImeComposing(event.nativeEvent)) return;
-                    if (event.key === "Enter" || event.key === "Escape") {
-                      event.preventDefault();
-                      page.leaveField();
-                    }
+                    if (entersBy(event) || leavesBy(event)) page.leaveField();
                   }}
                 />
               )
@@ -173,10 +151,7 @@ function FieldRow({
                 tabIndex={-1}
                 checked={value === true}
                 aria-label={field.label}
-                onPointerDown={(event) => {
-                  // The page keeps the keys; the press is the model's.
-                  event.preventDefault();
-                }}
+                {...KEEPS_KEYS}
                 onChange={press}
               />
             ) : (
@@ -188,18 +163,11 @@ function FieldRow({
                 aria-expanded={field.kind === "select" ? false : undefined}
                 aria-invalid={error === undefined ? undefined : true}
                 aria-describedby={error === undefined ? undefined : errorId}
-                data-size={
-                  field.kind === "text" && field.multiline === true
-                    ? "panel"
-                    : undefined
-                }
+                data-size={lines ? "panel" : undefined}
                 onClick={press}
               >
                 {field.kind === "select" ? (
-                  <span>
-                    {field.options.find((option) => option.value === value)
-                      ?.label ?? String(value)}
-                  </span>
+                  <span>{chosenLabel(field.options, value)}</span>
                 ) : String(value) === "" ? (
                   <span className="devhub-extension-page-dim">
                     {field.kind === "text" ? (field.placeholder ?? "") : ""}
@@ -210,14 +178,7 @@ function FieldRow({
               </div>
             )}
             {error === undefined ? null : (
-              <p
-                id={errorId}
-                className="mac-field-note"
-                data-tone="error"
-                role="alert"
-              >
-                {error}
-              </p>
+              <FieldError id={errorId}>{error}</FieldError>
             )}
           </div>
         </>

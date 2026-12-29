@@ -29,6 +29,7 @@
  * the moment its buckets are reused: there is no separate sweep to forget, and
  * no map that outlives what it was counting.
  */
+import { ringPlace } from "../../model/ringPlace.js";
 
 const DEFAULT_BUCKETS = 60;
 
@@ -118,9 +119,7 @@ export class RollingTally {
 	 * happens on the write rather than on a read nobody performs.
 	 */
 	#bucket(epoch: number): Map<string, number> {
-		const index =
-			((epoch % this.#epochs.length) + this.#epochs.length) %
-			this.#epochs.length;
+		const index = ringPlace(epoch, this.#epochs.length);
 		const counts = this.#counts[index];
 		if (counts === undefined) throw new Error("a tally lost a bucket");
 		if (this.#epochs[index] !== epoch) {

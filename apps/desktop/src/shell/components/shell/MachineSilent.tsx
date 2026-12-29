@@ -12,6 +12,9 @@
  * machine's notice (`main/shell/machineReach.ts`).
  */
 
+import type { WorkspaceId } from "../../../model/ids";
+import { CONNECT_LABEL } from "../../../model/noticeWords";
+import { workspaceById } from "../../../ipc/snapshotReading";
 import type { CommandId } from "../../../model/commands";
 import {
   connectsByPerson,
@@ -27,16 +30,14 @@ export function MachineSilent({
   terminal = false,
   mayRun,
 }: {
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   /** The page takes keys that go to the machine: it says that it does not now. */
   readonly terminal?: boolean;
   /** As the Sidebar's: whether the page may run a command. Absent: every one. */
   readonly mayRun?: ((command: CommandId) => boolean) | undefined;
 }) {
   const view = useModel(["snapshot"], ({ snapshot }) => {
-    const workspace = snapshot?.workspaces.find(
-      (one) => one.id === workspaceId,
-    );
+    const workspace = workspaceById(snapshot, workspaceId);
     return workspace?.silence === undefined
       ? undefined
       : { location: workspace.location, silence: workspace.silence };
@@ -45,7 +46,7 @@ export function MachineSilent({
   if (view === undefined || line === undefined) return null;
   const { silence } = view;
   return (
-    <div className="machine-silent mac-wait">
+    <div className="mac-float machine-silent mac-wait" data-shape="code">
       {silenceWaitsOnPerson(silence) ? (
         <span role="status">{line}</span>
       ) : (
@@ -68,7 +69,7 @@ export function MachineSilent({
             runCommandLine("retry_workspace");
           }}
         >
-          接続する
+          {CONNECT_LABEL}
         </button>
       )}
     </div>

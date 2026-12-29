@@ -6,7 +6,8 @@
  * passed over or is late to take.
  */
 
-import { cutTo } from "../../../../model/cutText.js";
+import { textsOf } from "./decode.js";
+import { firstSaid, named } from "../../../../model/cutText.js";
 import type { ClaudeLine, SentLine } from "./decode.js";
 import type { TranscriptWriter } from "../transcriptWriter.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
@@ -37,7 +38,7 @@ function listed(messages: readonly UnansweredMessage[]): string {
  * person or DevHub wrote.
  */
 function quoted(text: string): string {
-	return JSON.stringify(cutTo(text.trim().split("\n")[0] ?? "", 60));
+	return JSON.stringify(named(firstSaid(text)));
 }
 
 /**
@@ -240,9 +241,7 @@ export class ClaudeSentMessages {
 		if (named !== undefined || line.replay) return named;
 		// Not marked as an echo: its text is the only way to tell a message of
 		// DevHub's from one the CLI made.
-		const texts = line.content.flatMap((block) =>
-			block.kind === "text" ? [block.text] : [],
-		);
+		const texts = textsOf(line.content);
 		if (
 			texts.length === 0 &&
 			!line.content.some((block) => block.kind === "image")

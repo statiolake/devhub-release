@@ -5,29 +5,34 @@
  * another's.
  */
 
-import type { ToolEntry, TranscriptEntry } from "../../model/conversation.js";
+import type { AgentId } from "../../model/ids.js";
+import type {
+	ToolEntry,
+	TranscriptEntry,
+	EntryId,
+} from "../../model/conversation.js";
+import { isRunning } from "../../model/conversation.js";
 
 export class RunningTools {
 	/** By Agent, when each of its running tools was first seen running. */
-	readonly #seen = new Map<string, ReadonlyMap<string, number>>();
-	readonly #open: () => ReadonlySet<string>;
+	readonly #seen = new Map<AgentId, ReadonlyMap<EntryId, number>>();
+	readonly #open: () => ReadonlySet<AgentId>;
 
 	/** `open`: the Agents there are; what was seen of any other is let go of. */
-	constructor(open: () => ReadonlySet<string>) {
+	constructor(open: () => ReadonlySet<AgentId>) {
 		this.#open = open;
 	}
 
 	/** `agentId`'s conversation read at `now`: how long, in ms, each of its tools has run. */
 	read(
-		agentId: string,
+		agentId: AgentId,
 		entries: readonly TranscriptEntry[],
 		now: number,
 	): (entry: ToolEntry) => number | undefined {
 		const before = this.#seen.get(agentId);
-		const running = new Map<string, number>();
+		const running = new Map<EntryId, number>();
 		for (const entry of entries)
-			if (entry.kind === "tool" && entry.status === "running")
-				running.set(entry.id, before?.get(entry.id) ?? now);
+			if (isRunning(entry)) running.set(entry.id, before?.get(entry.id) ?? now);
 		const open = this.#open();
 		for (const id of [...this.#seen.keys()])
 			if (!open.has(id)) this.#seen.delete(id);

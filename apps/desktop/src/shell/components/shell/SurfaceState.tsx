@@ -15,6 +15,7 @@
  * the quiet answer, 「詳細をコピー」 (`pageNotices/copyDetail.ts`).
  */
 
+import { busyMarks } from "../busyMarks";
 import { BusyGlyph } from "../BusyGlyph";
 import { Answers } from "./Answers";
 import { useCopying } from "./copying";
@@ -121,8 +122,7 @@ function Frame({
       className="mac-button"
       data-kind={kind}
       title={action.title}
-      data-busy={action.busy === true ? "" : undefined}
-      aria-busy={action.busy === true || undefined}
+      {...busyMarks(action.busy === true)}
       onClick={() => {
         if (action.busy === true) return;
         copying.pressed(action, index);

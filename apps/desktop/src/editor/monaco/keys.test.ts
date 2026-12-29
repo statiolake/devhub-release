@@ -1,16 +1,10 @@
+import { aKeyInput } from "../../model/vimKeys.testKit";
 import { describe, expect, it } from "vitest";
 import { isCanonicalKey } from "../core/keys";
 import { readKey, type KeyInput } from "./keys";
 
-const ev = (key: string, over: Partial<KeyInput> = {}): KeyInput => ({
-  key,
-  code: over.code ?? "",
-  ctrlKey: false,
-  altKey: false,
-  metaKey: false,
-  shiftKey: false,
-  ...over,
-});
+const ev = (key: string, over: Partial<KeyInput> = {}): KeyInput =>
+  aKeyInput({ key, code: over.code ?? "", ...over });
 
 const read = (e: KeyInput, optionIsMeta = false) => {
   const r = readKey(e, optionIsMeta);

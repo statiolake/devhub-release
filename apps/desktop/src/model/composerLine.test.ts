@@ -1,3 +1,4 @@
+import { aSlashCommand } from "./conversation.testKit.js";
 import { describe, expect, it } from "vitest";
 import { composerCommands, composerLineOf } from "./composerLine.js";
 import { EMPTY_SESSION, type SessionFacts } from "./conversation.js";
@@ -5,15 +6,7 @@ import { EMPTY_SESSION, type SessionFacts } from "./conversation.js";
 const GOALS: SessionFacts = {
   ...EMPTY_SESSION,
   goals: { by: "cli", pause: true, budget: false },
-  commands: [
-    {
-      trigger: "/",
-      name: "goal",
-      description: "",
-      argumentHint: undefined,
-      route: "goal",
-    },
-  ],
+  commands: [aSlashCommand({ trigger: "/", name: "goal", route: "goal" })],
 };
 
 describe("composerLineOf", () => {

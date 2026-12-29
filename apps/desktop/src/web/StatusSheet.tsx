@@ -15,7 +15,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
 import { Sheet } from "./Sheet";
@@ -42,14 +41,17 @@ export function StatusSheet({ page }: { readonly page: string }) {
   const items = useSyncExternalStore(watchStatus, () => statusItems(page));
   const [open, setOpen] = useState(false);
   const handle = useRef<HTMLButtonElement>(null);
-  // A swipe up from the pane's bottom edge, anywhere along it.
+  // A swipe up from the handle, or from the pane's bottom edge anywhere along it.
   useEffect(() => {
     let from: { readonly id: number; readonly y: number } | undefined;
     const down = (event: PointerEvent) => {
-      const pane = handle.current?.closest(".web-pane");
+      const under = event.composedPath();
+      const grip = handle.current;
+      const pane = grip?.closest(".web-pane");
       if (
-        window.innerHeight - event.clientY <= EDGE_PX &&
-        (pane == null || pane.contains(event.target as Node))
+        (grip !== null && under.includes(grip)) ||
+        (window.innerHeight - event.clientY <= EDGE_PX &&
+          (pane == null || under.includes(pane)))
       )
         from = { id: event.pointerId, y: event.clientY };
     };
@@ -103,7 +105,7 @@ export function StatusSheet({ page }: { readonly page: string }) {
   );
 }
 
-/** The sheet's handle at the pane's foot: a press or a swipe up opens it. */
+/** The sheet's handle at the pane's foot: a press opens it, and a swipe up (`StatusSheet`). */
 function Handle({
   ref,
   open,
@@ -113,7 +115,6 @@ function Handle({
   readonly open: () => void;
   readonly count: number;
 }) {
-  const start = useRef<number | undefined>(undefined);
   return (
     <button
       ref={ref}
@@ -122,18 +123,6 @@ function Handle({
       aria-label={`ステータス（${String(count)} 項目）`}
       aria-haspopup="dialog"
       onClick={open}
-      onPointerDown={(event: ReactPointerEvent) => {
-        start.current = event.clientY;
-      }}
-      onPointerMove={(event: ReactPointerEvent) => {
-        if (
-          start.current !== undefined &&
-          start.current - event.clientY >= SWIPE_PX
-        ) {
-          start.current = undefined;
-          open();
-        }
-      }}
     >
       <span className="web-status-grip" aria-hidden="true" />
     </button>
@@ -175,7 +164,7 @@ function SheetItem({ item }: { readonly item: StatusItem }) {
       <div className="web-status-row">{words}</div>
     );
   return (
-    <div className="web-status-item" data-item={item.id} data-tone={item.tone}>
+    <div className="web-status-item" data-item={item.id}>
       {control}
       <p className="web-status-tooltip">{item.tooltip}</p>
       {carded && item.card !== undefined ? (

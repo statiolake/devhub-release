@@ -11,11 +11,11 @@ import {
 import { CLAUDE_EFFORTS } from "../model/cliDefaults";
 import type { Config } from "../model/config";
 import { listEdits, setTo } from "../model/settingsChange";
-import { splitList } from "../model/configTables/declare";
+import { splitList } from "../model/argumentWords";
 import { ORCHESTRATOR } from "../model/configTables/orchestrator";
-import { PURPOSES } from "../model/orchestratorPurposes";
+import { profilesFor, PURPOSES } from "../model/orchestratorPurposes";
 import { partProblem, withEntryAt } from "./rules";
-import { helpOf, settingRows, type ApplyEdits } from "./SettingRow";
+import { helpOf, settingRows, type SettingsPartProps } from "./SettingRow";
 import {
   EntryList,
   Group,
@@ -25,16 +25,13 @@ import {
   TextField,
   TokenList,
 } from "./controls";
+import { ORCHESTRATOR_NAME } from "../model/windowTitles";
+
+const TIMERS = "Orchestrator のタイマー";
 
 type Timer = Config["orchestrator"]["timers"][number];
 
-export function OrchestratorGroup({
-  config,
-  change,
-}: {
-  readonly config: Config;
-  readonly change: ApplyEdits;
-}) {
+export function OrchestratorGroup({ config, change }: SettingsPartProps) {
   // The words of the rows drawn here, not by `settingRows`.
   const { keys } = ORCHESTRATOR;
   const effort = keys.effort.row;
@@ -56,7 +53,7 @@ export function OrchestratorGroup({
     "orchestrator",
   );
   return (
-    <Group heading="Orchestrator">
+    <Group heading={ORCHESTRATOR_NAME}>
       {orchestrator("root")}
       {orchestrator("model", {
         placeholder: config.agents.claude.model,
@@ -88,7 +85,7 @@ export function OrchestratorGroup({
             <TokenList
               label={row.name}
               addLabel={row.add}
-              values={config.orchestrator.purposes[purpose] ?? []}
+              values={profilesFor(config.orchestrator.purposes, purpose)}
               placeholder={row.placeholder}
               validate={(next) => {
                 const id = next.trim();
@@ -126,7 +123,7 @@ export function OrchestratorGroup({
             change([
               setTo(
                 ["orchestrator", "worker_guide"],
-                next.trim() === "" ? undefined : next,
+                keys.worker_guide.kept?.(next),
               ),
             ]);
           }}
@@ -202,18 +199,16 @@ export function OrchestratorGroup({
         help="間隔ごとに Orchestrator を起こす。"
       >
         <EntryList<Timer>
-          label="Orchestrator のタイマー"
+          label={TIMERS}
           addLabel="タイマーを追加"
-          empty="タイマーはまだない。「タイマーを追加」で加える。"
-          removeLabel={(_, index) =>
-            `Orchestrator のタイマー ${String(index + 1)} を削除`
-          }
+          empty="タイマーはまだない。"
+          removeLabel={(_, index) => `${TIMERS} ${String(index + 1)} を削除`}
           values={config.orchestrator.timers}
           blank={{ name: "", interval: "" }}
           fields={(["name", "interval"] as const).map((key) => ({
             key,
             label: (_, index) =>
-              `Orchestrator のタイマー ${String(index + 1)} の${timer[key].row.label}`,
+              `${TIMERS} ${String(index + 1)} の${timer[key].row.label}`,
             text: (one) => one[key],
             typed: (one, typed) => ({ ...one, [key]: typed.trim() }),
             placeholder: timer[key].row.placeholder,

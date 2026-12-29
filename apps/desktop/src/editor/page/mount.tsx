@@ -50,8 +50,7 @@ import { EmptyWindows } from "./EmptyWindows";
 import { UnreadWindows } from "./UnreadWindows";
 import { FileTreeWindows } from "./fileTree/FileTree";
 import { DiskDiffWindows } from "./diskDiff/DiskDiffWindows";
-import { PAGE_INPUT } from "./extensionPage/List";
-import { LINE_EDITOR } from "./lineEditor";
+import { keysAreItsOwn } from "./extensionPage/List";
 import { editorWindowDrop } from "./drops";
 import { followOwnFind } from "./ownFind";
 import { declarePageDrop } from "../../shell/pageDrops/registry";
@@ -66,11 +65,7 @@ import { PickerLayer } from "./picker/Picker";
 import { Pickers, type PickerPorts } from "./picker/pickers";
 import { installProbe } from "./probe";
 import { registerLineOpener } from "./lineLayer";
-import { channelOfMessagePort } from "./hosts";
-import {
-  EXTENSION_HOST_PORT_MESSAGE,
-  type ExtensionHostEndWire,
-} from "../../ipc/extensionHost";
+import { onExtensionHostEnd } from "./hosts";
 import "./editor.css";
 import { failureWords } from "../../shell/failure";
 
@@ -281,22 +276,8 @@ export async function mountEditor(
   // the preload, the port transferred with each and marked with this
   // Editor's instance; then it asks for its Workspace's hosts, which ends
   // any it had and starts new ones.
-  window.addEventListener("message", (event) => {
-    const data = event.data as {
-      readonly type?: unknown;
-      readonly instance?: unknown;
-      readonly end?: ExtensionHostEndWire;
-    } | null;
-    if (event.source !== window || data?.type !== EXTENSION_HOST_PORT_MESSAGE)
-      return;
-    if (data.instance !== options.instance) return;
-    const port = event.ports[0];
-    if (port === undefined || data.end === undefined) {
-      throw new Error(
-        "editor page: an extension host's end came without its port",
-      );
-    }
-    controller.hosts.connect(data.end, channelOfMessagePort(port));
+  onExtensionHostEnd(options.instance, (end, channel) => {
+    controller.hosts.connect(end, channel);
   });
   bridge.onExtensionHostState((state) => {
     controller.hosts.state(state);
@@ -643,11 +624,10 @@ export async function mountEditor(
       // A drop on the file tree is the tree's (`fileTree/tree.ts`).
       passThrough: (event) =>
         (event.type === "drop" && overTree(event.target)) ||
+        keysAreItsOwn(event.target) ||
         (event.target instanceof HTMLElement &&
           (event.target.closest(".picker, .find-bar") !== null ||
-            event.target.closest(`.${LINE_EDITOR}`) !== null ||
-            event.target.classList.contains(FLOAT_INPUT) ||
-            event.target.classList.contains(PAGE_INPUT))),
+            event.target.classList.contains(FLOAT_INPUT))),
       onPasteText: (text) => {
         controller.clipboard.pasted(text);
       },

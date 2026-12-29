@@ -7,6 +7,8 @@
  * question's own to say (`askGit`, `git.ts`).
  */
 
+import { isLinkedWorktree } from "../runtime/worktreeMount.js";
+import { numberTyped } from "../../model/numberTyped.js";
 import type { Branch } from "../../model/branch.js";
 import {
 	CHECKOUT_ARGUMENTS,
@@ -20,7 +22,7 @@ import {
 	type BranchIssue,
 	repositoryName,
 } from "../../model/github.js";
-import { CancellationToken, PortFailure } from "../terminal/ports.js";
+import { CancellationToken } from "../terminal/ports.js";
 import { pastOutsiders, type OutsideWait } from "./gitContention.js";
 import { gitHubRemote, remoteIdentity } from "../../model/remoteIdentity.js";
 import type { RemoteIdentity } from "../../model/location.js";
@@ -29,20 +31,31 @@ import {
 	failureText,
 	NamedFailure,
 	workspaceFailure,
+	isCancellation,
 } from "../../model/failure.js";
 import {
 	type GitCommand,
 	runGit,
 	askGit,
 	askGitWhole,
-	GIT_LIMITS,
 	saysNoRepository,
+	mayBeCut,
 } from "./git.js";
 import type {
 	GitChanges,
 	GitFileChange,
 	GitFileState,
 } from "../../model/gitChanges.js";
+import { saidLines } from "../../model/cutText.js";
+
+const BRANCHES = "refs/heads/";
+
+/** A local branch by its whole name: a tag of the same name is never taken for it. */
+export const branchRef = (branch: string): string => `${BRANCHES}${branch}`;
+
+/** The local branch `ref` is; undefined for a ref of another kind. */
+const branchOfRef = (ref: string): string | undefined =>
+	ref.startsWith(BRANCHES) ? ref.slice(BRANCHES.length) : undefined;
 
 /** What DevHub knows about the repository a workspace sits in. */
 export interface RepositoryFacts {
@@ -164,6 +177,21 @@ export async function readBranch(
 }
 
 /**
+ * What git is asked for what is changed and not committed. Untracked files
+ * are asked for by name: the person's own `status.showUntrackedFiles = no`
+ * would otherwise leave them out without a word.
+ *
+ * `--no-optional-locks`: it is asked while the person or an Agent works in
+ * the same repository, and writing the index would be in their way, and
+ * would be seen as a change of its own (`headWatcher.ts`).
+ */
+const STATUS = [
+	"--no-optional-locks",
+	"status",
+	"--untracked-files=normal",
+] as const;
+
+/**
  * Is there work here that removing this folder would destroy?
  *
  * `git status --porcelain` with untracked files included, because an untracked
@@ -194,7 +222,7 @@ export async function readChanges(
 	command: GitCommand,
 	directory: string,
 ): Promise<readonly string[]> {
-	const status = await runGit(command, ["status", "--porcelain"], {
+	const status = await runGit(command, [...STATUS, "--porcelain"], {
 		cwd: directory,
 	});
 	return status.split("\n").filter((line) => line.trim().length > 0);
@@ -208,10 +236,6 @@ const MAX_CHANGED_FILES = 20_000;
  * it is in no repository. A git that does not answer is thrown, and so are
  * more changes than are read (`GIT_LIMITS` cuts an answer without a word,
  * and part of a list would say of the rest that it is unchanged).
- *
- * `--no-optional-locks`: it is asked while the person or an Agent works in
- * the same repository, and writing the index would be in their way, and
- * would be seen as a change of its own (`headWatcher.ts`).
  */
 export async function readGitChanges(
 	command: GitCommand,
@@ -221,21 +245,14 @@ export async function readGitChanges(
 	if (where === undefined) return undefined;
 	const status = await runGit(
 		command,
-		[
-			"--no-optional-locks",
-			"status",
-			"--porcelain=v2",
-			"--branch",
-			"--untracked-files=normal",
-			"-z",
-		],
+		[...STATUS, "--porcelain=v2", "--branch", "-z"],
 		{ cwd: directory },
 	);
 	const tooMany = () =>
 		workspaceFailure(
 			"変更されたファイルが多すぎるため、Git の変更を表示できません。",
 		);
-	if (Buffer.byteLength(status) >= GIT_LIMITS.stdoutBytes) throw tooMany();
+	if (mayBeCut(status)) throw tooMany();
 	const changes = parseGitChanges(status);
 	if (changes.files.length > MAX_CHANGED_FILES) throw tooMany();
 	return { top: topOf(directory, where), ...changes };
@@ -278,13 +295,8 @@ async function standing<Place>(
 	const output = await askGitWhole(command, asks, directory, cancel);
 	if (output === undefined) return undefined;
 	const place = read(output);
-	if (place === undefined)
-		throw notAsAsked(output, askedAt(command, directory));
+	if (place === undefined) throw notAsAsked(output, command.runtime, directory);
 	return place;
-}
-
-function askedAt({ runtime }: GitCommand, directory: string): string {
-	return `${runtime.id}: in ${directory}`;
 }
 
 /** `git status --porcelain=v2 --branch -z`, read. */
@@ -332,9 +344,12 @@ function stateOf(xy: string): GitFileState {
 	return xy.startsWith("A") ? "added" : "changed";
 }
 
-/** The index's blob; all zeros say it has none. */
+/** git's stand-in for "no object": an unborn HEAD's commit, a blob that is not there. */
+const isNoObject = (id: string): boolean => /^0*$/u.test(id);
+
+/** The index's blob, where it has one. */
 function indexed(blob: string): { readonly index?: string } {
-	return /^0*$/u.test(blob) ? {} : { index: blob };
+	return isNoObject(blob) ? {} : { index: blob };
 }
 
 /**
@@ -372,15 +387,15 @@ export async function readCommit(
 	command: GitCommand,
 	directory: string,
 	name: string,
-	timeoutMs: number,
+	timeoutMs?: number,
 ): Promise<string | undefined> {
 	const said = await runGit(
 		command,
 		["rev-parse", "--verify", "--quiet", `${name}^{commit}`],
-		{ cwd: directory, timeoutMs },
+		{ cwd: directory, ...(timeoutMs === undefined ? {} : { timeoutMs }) },
 	).catch(() => "");
 	const commit = said.trim();
-	return /^[0-9a-f]{40}$/iu.test(commit) ? commit : undefined;
+	return /^[0-9a-f]{40,64}$/iu.test(commit) ? commit : undefined;
 }
 
 /**
@@ -412,7 +427,7 @@ export async function readAhead(
 	// has no upstream, and one whose upstream is not on this clone (deleted
 	// with its pull request, never fetched) is `gone` — so any failure left
 	// is git not working here, and is thrown.
-	const ref = `refs/heads/${branch}`;
+	const ref = branchRef(branch);
 	const lines = await askGit(
 		command,
 		[
@@ -459,7 +474,7 @@ export async function commitsOnNoBranch(
 		],
 		{ cwd: worktree },
 	);
-	const commits = Number(count.trim() || Number.NaN);
+	const commits = numberTyped(count);
 	if (!Number.isInteger(commits))
 		throw workspaceFailure(
 			`${worktree} のコミットがブランチに残っているか確かめられませんでした (git rev-list --count の答え: ${count.trim()})。`,
@@ -690,8 +705,7 @@ export async function readCheckout(
 		});
 	} catch (error: unknown) {
 		if (!(error instanceof NamedFailure)) {
-			if (error instanceof PortFailure && error.code === "cancelled")
-				throw error;
+			if (isCancellation(error)) throw error;
 			return { kind: "unknown", reason: failureText(error) };
 		}
 		const said = failureText(error);
@@ -703,16 +717,16 @@ export async function readCheckout(
 	if (place === undefined)
 		return {
 			kind: "unknown",
-			reason: failureText(notAsAsked(output, askedAt(command, directory))),
+			reason: failureText(notAsAsked(output, command.runtime, directory)),
 		};
 	if (place.bare) return { kind: "not", why: "bare" };
 	if (place.prefix !== "") return { kind: "not", why: "subfolder" };
-	if (place.gitDir !== place.commonDir) return { kind: "not", why: "worktree" };
+	if (isLinkedWorktree(place)) return { kind: "not", why: "worktree" };
 	let remotes: readonly string[];
 	try {
 		remotes = await remoteNames(command, directory, cancel);
 	} catch (error: unknown) {
-		if (error instanceof PortFailure && error.code === "cancelled") throw error;
+		if (isCancellation(error)) throw error;
 		return { kind: "unknown", reason: failureText(error) };
 	}
 	return remotes.includes("origin")
@@ -746,7 +760,7 @@ async function remoteBranchOf(
 		[
 			"for-each-ref",
 			"--format=%(push:remotename)%09%(push)%09%(upstream:remotename)%09%(upstream)",
-			`refs/heads/${branch}`,
+			branchRef(branch),
 		],
 		directory,
 		cancel,
@@ -894,9 +908,6 @@ export interface ListedWorktree {
 	readonly forOrchestrator?: true;
 }
 
-/** git's stand-in for "no commit", which is what an unborn HEAD lists as. */
-const NO_COMMIT = "0".repeat(40);
-
 /** What `parseWorktrees` reads. */
 const WORKTREE_LIST = ["worktree", "list", "--porcelain"];
 
@@ -931,12 +942,10 @@ export function parseWorktrees(output: string): readonly ListedWorktree[] {
 			flush();
 			path = line.slice("worktree ".length).trim();
 		} else if (line.startsWith("HEAD ")) {
-			unborn = line.slice("HEAD ".length).trim() === NO_COMMIT;
+			unborn = isNoObject(line.slice("HEAD ".length).trim());
 		} else if (line.startsWith("branch ")) {
-			branch = line
-				.slice("branch ".length)
-				.trim()
-				.replace(/^refs\/heads\//u, "");
+			const ref = line.slice("branch ".length).trim();
+			branch = branchOfRef(ref) ?? ref;
 		} else if (line === "locked" || line.startsWith("locked ")) {
 			locked = true;
 			beingMade = line === "locked initializing";
@@ -1014,11 +1023,11 @@ export function branchCandidates(
 		// git says it in seconds.
 		const committedAt = (Number(line.slice(0, cut)) || 0) * 1000;
 		const ref = line.slice(cut + 1).trim();
-		if (ref.startsWith("refs/heads/")) {
-			const name = ref.slice("refs/heads/".length);
-			const worktree = held.get(name);
+		const branch = branchOfRef(ref);
+		if (branch !== undefined) {
+			const worktree = held.get(branch);
 			local.push({
-				name,
+				name: branch,
 				committedAt,
 				...(worktree === undefined ? {} : { worktree }),
 			});
@@ -1079,7 +1088,7 @@ export async function findBranch(
 	/** The clone's remotes, when the caller has read them. */
 	remotes?: readonly string[],
 ): Promise<BranchWhereabouts | undefined> {
-	const local = `refs/heads/${branch}`;
+	const local = branchRef(branch);
 	const refs = await branchRefs(command, directory);
 	if (refs.has(local)) return { kind: "local", ref: local };
 	for (const remote of remotes ?? (await remoteNames(command, directory))) {
@@ -1095,16 +1104,13 @@ async function branchRefs(
 	directory: string,
 ): Promise<ReadonlySet<string>> {
 	return new Set(
-		(
+		saidLines(
 			await runGit(
 				command,
 				["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"],
 				{ cwd: directory },
-			)
-		)
-			.split("\n")
-			.map((line) => line.trim())
-			.filter((line) => line.length > 0),
+			),
+		),
 	);
 }
 
@@ -1115,10 +1121,7 @@ export async function remoteNames(
 	cancel?: CancellationToken,
 ): Promise<readonly string[]> {
 	const output = await askGit(command, ["remote"], directory, cancel);
-	return (output ?? "")
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0);
+	return saidLines(output ?? "");
 }
 
 /**

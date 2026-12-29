@@ -16,6 +16,7 @@
  * in a container.
  */
 
+import { type EventPort, parentPortOf } from "../ipc/eventPort.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
@@ -24,7 +25,6 @@ import {
   describePeer,
   HOST_LINK_PORTS,
   RpcPeer,
-  type EventPort,
   type HostPeer,
   type UiHostConnect,
 } from "../ipc/extensionHost.js";
@@ -49,17 +49,6 @@ console.debug = toStderr;
 // Electron as Node is how this Mac starts the host; what the host starts
 // (a language server, a part's Node) is not Electron's to run as Node.
 delete process.env["ELECTRON_RUN_AS_NODE"];
-
-/** Electron's `process.parentPort` in a utility process, as the UI host uses it. */
-interface ParentPort {
-  on(
-    event: "message",
-    listener: (event: {
-      readonly data: unknown;
-      readonly ports: readonly EventPort[];
-    }) => void,
-  ): unknown;
-}
 
 function main(): void {
   const parsed = parseHostArguments(process.argv.slice(2));
@@ -111,6 +100,8 @@ function main(): void {
     pid: process.pid,
     node: process.version,
     // This file, the bundle (`__filename`: it is CommonJS): the build it is.
+    // By Node itself: what the host shares with main is pure, and main's
+    // `sha256Hex` is not.
     digest: createHash("sha256").update(readFileSync(__filename)).digest("hex"),
     now: () => performance.now(),
     stderr: (line) => process.stderr.write(`${line}\n`),
@@ -142,8 +133,7 @@ function main(): void {
         }),
       );
     }
-    const parentPort = (process as unknown as { parentPort?: ParentPort })
-      .parentPort;
+    const parentPort = parentPortOf<EventPort>();
     if (parentPort === undefined) {
       process.stderr.write(
         "extension host: --ui runs as an Electron utility process, and this is not one\n",

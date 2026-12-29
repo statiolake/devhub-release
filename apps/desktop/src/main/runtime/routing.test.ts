@@ -11,6 +11,8 @@
  * that is not this machine and could not be mistaken for it.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { anExecResult } from "./runtime.testKit.js";
 import { readsTexts, savesTexts } from "./textFile.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import { TRUSTING } from "../shell/gitRepository.testKit.js";
@@ -77,12 +79,10 @@ class RecordingRuntime implements Runtime {
 	readonly reads: string[] = [];
 	readonly watched: string[] = [];
 	readonly removed: string[] = [];
-	answer: ExecResult = {
-		code: 0,
-		signal: null,
-		stdout: Buffer.from(""),
-		stderr: Buffer.from(""),
-	};
+	answer: ExecResult = anExecResult({
+		stdout: "",
+		stderr: "",
+	});
 	kinds: Record<string, FileKind> = {};
 	contents: Record<string, string> = {};
 
@@ -222,12 +222,11 @@ describe("git", () => {
 
 	it("still says what git said when git refused", async () => {
 		const runtime = new RecordingRuntime();
-		runtime.answer = {
+		runtime.answer = anExecResult({
 			code: 128,
-			signal: null,
-			stdout: Buffer.from(""),
+			stdout: "",
 			stderr: Buffer.from("warning: nothing\nfatal: Repository not found\n"),
-		};
+		});
 		await expect(
 			runGit({ runtime, git: "git" }, ["fetch"]),
 		).rejects.toMatchObject({
@@ -282,8 +281,8 @@ describe("the head watcher", () => {
 			() => {},
 		);
 		await watcher.arm([
-			{ key: "w-1", worktree: "/srv/one", runtime: first },
-			{ key: "w-2", worktree: "/srv/two", runtime: second },
+			{ key: aWorkspaceId("w-1"), worktree: "/srv/one", runtime: first },
+			{ key: aWorkspaceId("w-2"), worktree: "/srv/two", runtime: second },
 		]);
 		expect(first.watched).toEqual(["/srv/one"]);
 		expect(second.watched).toEqual(["/srv/two"]);
@@ -299,7 +298,9 @@ describe("the head watcher", () => {
 			() => {},
 			() => {},
 		);
-		await watcher.arm([{ key: "w-1", worktree: "/srv/one", runtime }]);
+		await watcher.arm([
+			{ key: aWorkspaceId("w-1"), worktree: "/srv/one", runtime },
+		]);
 		expect(watcher.armedCount).toBe(0);
 		expect(watcher.failures()).toEqual([
 			{
@@ -329,7 +330,9 @@ describe("the head watcher", () => {
 				told += 1;
 			},
 		);
-		await watcher.arm([{ key: "w-1", worktree: "/srv/one", runtime }]);
+		await watcher.arm([
+			{ key: aWorkspaceId("w-1"), worktree: "/srv/one", runtime },
+		]);
 		expect(watcher.failures()).toEqual([]);
 		trouble(new Error("EIO"));
 		expect(watcher.failures()).toEqual([

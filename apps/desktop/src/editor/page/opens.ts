@@ -16,6 +16,7 @@
  * started had been shown already.
  */
 
+import type { EditorController } from "./controller";
 import { normalisePath } from "../../model/pathNames";
 import { machineFile } from "../../model/workspaceFile";
 import type { EditorOpenWire } from "../../ipc/editor";
@@ -29,11 +30,11 @@ import { openPath, placeOf } from "../session/open";
 import { openOutside, type OutsideOpener } from "./openOutside";
 
 /** What this needs of the controller. */
-export interface OpenTarget extends OutsideOpener {
+export interface OpenTarget
+  extends OutsideOpener,
+    Pick<EditorController, "subscribe" | "focus"> {
   readonly store: { readonly state: Session };
   apply(step: SessionStep): void;
-  subscribe(listener: () => void): () => void;
-  focus(): void;
 }
 
 export interface OpenPorts {

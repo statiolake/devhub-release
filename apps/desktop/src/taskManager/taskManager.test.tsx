@@ -5,6 +5,12 @@
  * action handed to main — drawn from a snapshot, asked for while visible.
  */
 
+import { aWorkspaceId, anAgentId } from "../model/ids.testKit";
+import {
+  aTaskRowWire,
+  aTaskSnapshotWire,
+  aSystemMemoryWire,
+} from "../ipc/taskManager.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -47,7 +53,7 @@ function row(
   cpuPercent: number,
   extra: Partial<TaskRowWire> = {},
 ): TaskRowWire {
-  return {
+  return aTaskRowWire({
     id,
     kind: "process",
     label,
@@ -55,10 +61,8 @@ function row(
     residentBytes: (memoryMb * MB) / 2,
     cpuPercent,
     processCount: 1,
-    actions: [],
-    children: [],
     ...extra,
-  };
+  });
 }
 
 const ANALYZER_PROCESS = {
@@ -71,10 +75,9 @@ const ANALYZER = row("pid:122", "rust-analyzer", 1800, 48, {
   process: ANALYZER_PROCESS,
   actions: ["kill"],
 });
-const SNAPSHOT: TaskSnapshotWire = {
-  takenAt: 0,
+const SNAPSHOT: TaskSnapshotWire = aTaskSnapshotWire({
   memoryMetric: "footprint",
-  system: {
+  system: aSystemMemoryWire({
     totalBytes: 16 * 1024 * MB,
     usedBytes: 14 * 1024 * MB,
     breakdown: {
@@ -87,9 +90,7 @@ const SNAPSHOT: TaskSnapshotWire = {
     },
     swapUsedBytes: 3 * 1024 * MB,
     swapTotalBytes: 4 * 1024 * MB,
-    pressure: "warning",
-    pressureSource: "kern.memorystatus_vm_pressure_level",
-  },
+  }),
   total: {
     memoryBytes: 3000 * MB,
     residentBytes: 1200 * MB,
@@ -100,7 +101,7 @@ const SNAPSHOT: TaskSnapshotWire = {
     row("devhub", "DevHub", 800, 5, { kind: "devhub", processCount: 2 }),
     row("workspace:w1", "widget", 2200, 55, {
       kind: "workspace",
-      workspaceId: "w1",
+      workspaceId: aWorkspaceId("w1"),
       actions: ["reveal"],
       children: [
         row("terminal:w1", "ターミナル", 2000, 50, {
@@ -109,13 +110,13 @@ const SNAPSHOT: TaskSnapshotWire = {
         }),
         row("agent:a1", "Fix the build", 200, 5, {
           kind: "agent",
-          agentId: "a1",
+          agentId: anAgentId("a1"),
           actions: ["stop", "reveal"],
         }),
       ],
     }),
   ],
-};
+});
 
 function client(): TaskManagerApi & {
   [K in keyof TaskManagerApi]: ReturnType<typeof vi.fn>;
@@ -188,7 +189,7 @@ describe("the table", () => {
       .find((one) => one.textContent?.includes("rust-analyzer"))!;
     expect(analyzer).toHaveTextContent("1.76 GB");
     expect(analyzer).toHaveTextContent("900 MB");
-    fireEvent.click(within(grid).getByRole("columnheader", { name: "RAM 上" }));
+    fireEvent.click(within(grid).getByRole("button", { name: "RAM 上" }));
     expect(
       within(grid).getByRole("columnheader", { name: "RAM 上" }),
     ).toHaveAttribute("aria-sort", "descending");

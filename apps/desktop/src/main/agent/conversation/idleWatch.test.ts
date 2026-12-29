@@ -3,6 +3,13 @@
  * compacts before its cache ends, and puts an idle CLI to sleep.
  */
 
+import {
+	claudeMessage,
+	claudeResult,
+	claudeEcho,
+} from "./claudeCli.testKit.js";
+import { HandClock } from "../../../model/clock.testKit.js";
+import { aMcpSignIn } from "../../../model/conversation.testKit.js";
 import type { Clock } from "../../../model/clock.js";
 import { RESET_MARGIN_MS } from "../../../model/conversationReadings.js";
 import { conversationWith } from "./ports.testKit.js";
@@ -14,10 +21,9 @@ import {
 	answeringCli,
 	endTurn,
 	scriptedCli,
-	AwakeClock,
 } from "./conversation.testKit.js";
 import { FakeHost } from "./fakeHost.testKit.js";
-import { HandClock, RESUME_ON, RESUME_OFF } from "./limitResume.testKit.js";
+import { RESUME_ON, RESUME_OFF } from "./limitResume.testKit.js";
 import type { AgentConversation } from "./conversation.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import type { SleepSettings } from "./sleepPlan.js";
@@ -48,26 +54,17 @@ describe("a turn a usage limit stopped", () => {
 		);
 		host.print(
 			JSON.stringify({
-				type: "assistant",
-				message: {
-					id: "msg_limit",
-					role: "assistant",
-					content: [{ type: "text", text: "You've hit your limit" }],
-				},
-				parent_tool_use_id: null,
-				session_id: "s-1",
+				...claudeMessage("msg_limit", [
+					{ type: "text", text: "You've hit your limit" },
+				]),
 				error: "rate_limit",
 			}),
 		);
 		host.print(
 			JSON.stringify({
-				type: "result",
-				num_turns: 1,
-				subtype: "success",
+				...claudeResult(),
 				is_error: true,
-				duration_ms: 100,
 				result: "You've hit your limit",
-				session_id: "s-1",
 			}),
 		);
 	};
@@ -239,7 +236,7 @@ describe("a turn a usage limit stopped", () => {
 		await conversation.submit("never mind", []);
 		await settle();
 		expect(resume(conversation)).toBeUndefined();
-		expect(clock.pending).toBe(0);
+		expect(clock.waits.length).toBe(0);
 		clock.advance(DUE - BEFORE);
 		await settle();
 		expect(written(host)).toEqual(["person go", "person never mind"]);
@@ -249,20 +246,15 @@ describe("a turn a usage limit stopped", () => {
 	it("is cancelled by a turn the Agent starts on its own", async () => {
 		const { host, clock, conversation } = await stopped();
 		host.print(
-			JSON.stringify({
-				type: "assistant",
-				message: {
-					id: "msg_own",
-					role: "assistant",
-					content: [{ type: "text", text: "A background task finished." }],
-				},
-				parent_tool_use_id: null,
-				session_id: "s-1",
-			}),
+			JSON.stringify(
+				claudeMessage("msg_own", [
+					{ type: "text", text: "A background task finished." },
+				]),
+			),
 		);
 		await settle();
 		expect(resume(conversation)).toBeUndefined();
-		expect(clock.pending).toBe(0);
+		expect(clock.waits.length).toBe(0);
 		clock.advance(DUE - BEFORE);
 		await settle();
 		expect(written(host)).toEqual(["person go"]);
@@ -299,7 +291,7 @@ describe("a turn a usage limit stopped", () => {
 	it("stops timing when the conversation is no longer followed, and keeps what it decided", async () => {
 		const { host, clock, conversation } = await stopped();
 		await conversation.stop();
-		expect(clock.pending).toBe(0);
+		expect(clock.waits.length).toBe(0);
 		expect(kept(host).at(-1)?.at).toBe(DUE);
 	});
 
@@ -383,7 +375,7 @@ describe("a turn a usage limit stopped", () => {
 			reason:
 				"CLI がリセット時刻を知らせていません。続けるにはメッセージを送ってください",
 		});
-		expect(clock.pending).toBe(0);
+		expect(clock.waits.length).toBe(0);
 		await conversation.cancelLimitResume();
 		expect(resume(conversation)).toBeUndefined();
 		clock.advance(DUE - BEFORE);
@@ -425,7 +417,7 @@ describe("a turn a usage limit stopped", () => {
 			failure: "エージェントの CLI はもう動いていません。",
 		});
 		expect(kept(host).at(-1)).toEqual({ entry: "turn:1" });
-		expect(clock.pending).toBe(0);
+		expect(clock.waits.length).toBe(0);
 		clock.advance(3_600_000);
 		await settle();
 		expect(written(host)).toEqual(["person go"]);
@@ -562,13 +554,7 @@ describe("asleep after the compaction before the cache expires", () => {
 
 	it("keeps the CLI up while an MCP sign-in runs", async () => {
 		const { host, conversation, compact } = await warm();
-		await conversation.showSignIn({
-			server: "docs",
-			phase: "running",
-			output: "",
-			callback: undefined,
-			failure: undefined,
-		});
+		await conversation.showSignIn(aMcpSignIn({ phase: "running" }));
 		await compact();
 		expect(said(host)).toEqual(["first", "/compact"]);
 		expect(host.sleeps).toEqual([]);
@@ -691,12 +677,9 @@ describe("asleep after sitting idle for the limit", () => {
 		await settle();
 		host.print(
 			JSON.stringify({
-				type: "result",
-				num_turns: 1,
+				...claudeResult(),
 				subtype: "error_during_execution",
 				is_error: true,
-				duration_ms: 100,
-				session_id: "s-1",
 			}),
 		);
 		await settle();
@@ -894,7 +877,7 @@ describe("asleep after sitting idle for the limit", () => {
 	});
 
 	it("is put to sleep by the clock, though its timer did not count the time the Mac slept", async () => {
-		const clock = new AwakeClock(Date.now());
+		const clock = new HandClock(Date.now());
 		const { host, conversation } = await answered(clock);
 		clock.sleep(3 * HOUR);
 		await later(clock, 60_000);
@@ -912,21 +895,14 @@ describe("asleep after sitting idle for the limit", () => {
 		await settle();
 		const print = (value: unknown) => host.print(JSON.stringify(value));
 		print({
-			type: "assistant",
-			message: {
-				id: "msg_bg",
-				role: "assistant",
-				content: [
-					{
-						type: "tool_use",
-						id: "toolu_bg",
-						name: "Bash",
-						input: { command: "npm run dev", run_in_background: true },
-					},
-				],
-			},
-			parent_tool_use_id: null,
-			session_id: "s-1",
+			...claudeMessage("msg_bg", [
+				{
+					type: "tool_use",
+					id: "toolu_bg",
+					name: "Bash",
+					input: { command: "npm run dev", run_in_background: true },
+				},
+			]),
 			uuid: "a-bg",
 		});
 		const listed = (tasks: unknown[]) =>
@@ -945,10 +921,8 @@ describe("asleep after sitting idle for the limit", () => {
 			},
 		]);
 		print({
-			type: "user",
-			message: {
-				role: "user",
-				content: [
+			...claudeEcho(
+				[
 					{
 						type: "tool_result",
 						tool_use_id: "toolu_bg",
@@ -956,10 +930,8 @@ describe("asleep after sitting idle for the limit", () => {
 						is_error: false,
 					},
 				],
-			},
-			parent_tool_use_id: null,
-			session_id: "s-1",
-			uuid: "u-bg",
+				"u-bg",
+			),
 			tool_use_result: {
 				stdout: "",
 				stderr: "",
@@ -967,15 +939,7 @@ describe("asleep after sitting idle for the limit", () => {
 				backgroundTaskId: "b1",
 			},
 		});
-		print({
-			type: "result",
-			num_turns: 1,
-			subtype: "success",
-			is_error: false,
-			duration_ms: 100,
-			result: "started",
-			session_id: "s-1",
-		});
+		print({ ...claudeResult(), result: "started" });
 		await settle();
 		expect(observeConversation(conversation.reading()).status).toBe(
 			"background",
@@ -1029,7 +993,7 @@ describe("asleep after sitting idle for the limit", () => {
 		await settle();
 		await later(clock, 24 * HOUR);
 		expect(host.sleeps).toEqual([]);
-		expect(clock.pending).toBe(0);
+		expect(clock.waits.length).toBe(0);
 		await conversation.stop();
 	});
 });
@@ -1148,7 +1112,7 @@ describe("asleep once the prompt cache goes cold", () => {
 		expect(conversation.sleepDueAt()).toBeUndefined();
 		await later(clock, 24 * HOUR);
 		expect(host.sleeps).toEqual([]);
-		expect(clock.pending).toBe(0);
+		expect(clock.waits.length).toBe(0);
 		await conversation.stop();
 	});
 });

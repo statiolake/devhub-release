@@ -8,7 +8,7 @@
  * change made otherwise is counted (`outsideChanges`), and none may be.
  */
 
-import { oneCaret, placesOf } from "../core/types";
+import { primaryOf, oneCaret, placesOf } from "../core/types";
 import { filetypeBinding, languageForPath } from "../monaco/languageConfig";
 import { MonacoBuffer } from "../monaco/buffer";
 import { monaco } from "../monaco/load";
@@ -256,7 +256,7 @@ export class BufferTexts {
     const last = model.getLineCount();
     for (const m of on) {
       const was = before.get(m)!;
-      const head = was.cursors[was.primary]!.head;
+      const head = primaryOf(was).head;
       const lineNumber = Math.min(head.lineNumber, last);
       const at = {
         lineNumber,
@@ -284,9 +284,7 @@ export class BufferTexts {
     const model = loaded.model;
     const last = model.getLineCount();
     const on = this.windowsOn(loaded).filter(
-      (m) =>
-        m.engine.cursors.cursors[m.engine.cursors.primary].head.lineNumber ===
-        last,
+      (m) => primaryOf(m.engine.cursors).head.lineNumber === last,
     );
     const end = model.getFullModelRange().getEndPosition();
     this.changing(() => {

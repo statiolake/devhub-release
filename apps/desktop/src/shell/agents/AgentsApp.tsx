@@ -7,12 +7,13 @@
  * locked tab (`pane/PageApp.tsx`), and once that Workspace is open so is the
  * board. This region is what the row shows until then: mounted for the
  * window's life, over the whole content area (`model/windowLayout.ts`,
- * `agentsRect`), and shown for that row alone.
+ * `surfaceRect`), and shown for that row alone.
  *
  * What goes wrong here is handed to main, which says it as a notice.
  */
 
-import { boardAlone } from "../../model/snapshotReading";
+import { AgentsFrame } from "./AgentsFrame";
+import { boardAlone } from "../../model/navigationContext";
 import { AgentsProvider, useAgentsPart } from "./AgentsContext";
 import { useModel } from "../model/documentModel";
 import { AgentsDevhubLinks } from "./devhubLinks";
@@ -43,11 +44,11 @@ function OrchestratorRow({ shown }: { readonly shown: boolean }) {
   );
   if (!alone) return null;
   return (
-    <div className="app-shell agents-page" data-orchestrator="true">
+    <AgentsFrame board>
       <HeldBoard shown={shown} />
       <div className="agents-main">
         <OrchestratorStart board={board} />
       </div>
-    </div>
+    </AgentsFrame>
   );
 }

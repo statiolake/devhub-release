@@ -3,11 +3,15 @@
  * to its end, one after another, and how far it is told at every step.
  */
 
+import { anExtensionStatus } from "../../model/extensions/status.testKit.js";
+import type {
+	ExtensionAsk,
+	ExtensionStatus,
+} from "../../model/extensions/status.js";
 import { describe, expect, it, vi } from "vitest";
 import type {
 	ExtensionPress,
 	ExtensionPressedWire,
-	ExtensionStatusWire,
 } from "../../ipc/extensions.js";
 import { type Config, defaultConfig } from "../../model/config.js";
 import { Refusal } from "../../model/refusal.js";
@@ -15,18 +19,15 @@ import { ExtensionPresses } from "./presses.js";
 
 const A = "me/a.devhub";
 const B = "me/b.devhub";
-const ASKS = [{ role: "ui", items: [{ text: "clipboard" }] }];
+const ASKS: readonly ExtensionAsk[] = [
+	{ role: "ui", items: [{ text: "clipboard" }] },
+];
 
 const row = (
 	repository: string,
-	state: ExtensionStatusWire["state"],
-): ExtensionStatusWire => ({
-	repository,
-	state,
-	version: "v1.0.0",
-	enabled: true,
-	problems: [],
-});
+	state: ExtensionStatus["state"],
+): ExtensionStatus =>
+	anExtensionStatus({ repository, state, version: "v1.0.0", enabled: true });
 
 /** Two extensions the settings name at v1.0.0, neither installed. */
 function harness() {

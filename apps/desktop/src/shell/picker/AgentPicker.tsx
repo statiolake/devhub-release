@@ -11,16 +11,19 @@
  * folder by its path, before that folder is opened as anything.
  */
 
+import { type WorkspaceId } from "../../model/ids";
+import { NEW_AGENT_LABEL } from "../../model/agentProfile";
+import { workspaceById } from "../../ipc/snapshotReading";
 import type { RequestedLocation } from "../../model/location";
 import type { WorkspaceWire } from "../../ipc/appShell";
 import { usePicker } from "./PickerContext";
 import {
   AgentProfilePicker,
-  type AgentChoice,
+  type AgentProfilePickerProps,
 } from "../components/shell/AgentProfilePicker";
 
 export interface AgentPickerProps {
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   readonly onDismiss: () => void;
 }
 
@@ -28,14 +31,12 @@ export function AgentPicker({ workspaceId, onDismiss }: AgentPickerProps) {
   const { dispatch, state } = usePicker();
   const workspace =
     state.status === "ready"
-      ? state.snapshot.workspaces.find(
-          (candidate) => candidate.id === workspaceId,
-        )
+      ? workspaceById(state.snapshot, workspaceId)
       : undefined;
 
   return (
     <FolderAgentPicker
-      title="新しいエージェント"
+      title={NEW_AGENT_LABEL}
       // Until the projection has arrived there is no folder to read, and the
       // New rows are the whole of the answer.
       place={workspace === undefined ? undefined : placeOf(workspace)}
@@ -55,25 +56,23 @@ export function AgentPicker({ workspaceId, onDismiss }: AgentPickerProps) {
   );
 }
 
-export interface FolderAgentPickerProps {
-  /** "New Agent", or what the agent is for — the one thing that differs. */
-  readonly title: string;
+export interface FolderAgentPickerProps
+  extends Pick<
+    AgentProfilePickerProps,
+    | "title"
+    | "step"
+    | "failure"
+    | "onOpenEditor"
+    | "onResumedElsewhere"
+    | "onChoose"
+    | "onCancel"
+  > {
   /**
    * The folder the agent will run in, on its machine, whose earlier sessions
    * are offered: a Workspace's root, or a folder not yet opened as one. The
    * sessions are read by path, so the two are the same question.
    */
   readonly place: RequestedLocation | undefined;
-  /** Which question this is, when it is one of a flow's. */
-  readonly step?: number;
-  /** Why the last attempt to start the one chosen did not work. */
-  readonly failure?: string;
-  /** Offers "Just open the editor", where the folder can be opened alone. */
-  readonly onOpenEditor?: () => void;
-  /** Offers the repository's other worktrees' sessions; see `AgentProfilePicker`. */
-  readonly onResumedElsewhere?: () => void;
-  readonly onChoose: (choice: AgentChoice) => void;
-  readonly onCancel: () => void;
 }
 
 /**

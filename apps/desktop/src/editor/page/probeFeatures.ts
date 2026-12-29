@@ -10,6 +10,7 @@
  * replaces it, and `featuresOff` removes them all.
  */
 
+import { markerSeverity } from "./markers";
 import { monaco, suggestInternals } from "../monaco/load";
 import type { EditorController } from "./controller";
 
@@ -36,7 +37,7 @@ export function featuresProbe(c: EditorController) {
     if (fake) fakes.set(name, fake);
   };
   const suggestWidget = () =>
-    m().host.querySelector<HTMLElement>(".editor-widget.suggest-widget");
+    m().floats.querySelector<HTMLElement>(".editor-widget.suggest-widget");
 
   return {
     /** A completion provider for every language: `items`, each replacing the word before the cursor. */
@@ -129,12 +130,6 @@ export function featuresProbe(c: EditorController) {
         "error" | "warning" | "info" | "hint",
       ])[],
     ) => {
-      const severity = {
-        error: monaco.MarkerSeverity.Error,
-        warning: monaco.MarkerSeverity.Warning,
-        info: monaco.MarkerSeverity.Info,
-        hint: monaco.MarkerSeverity.Hint,
-      };
       monaco.editor.setModelMarkers(
         m().model,
         "devhub-probe",
@@ -143,7 +138,7 @@ export function featuresProbe(c: EditorController) {
           startColumn: start,
           endLineNumber: line,
           endColumn: end,
-          severity: severity[s],
+          severity: markerSeverity(s),
           message: `a ${s}`,
         })),
       );

@@ -1,6 +1,7 @@
 /** The id DevHub gives a page (a pane's): made and told here. */
 
 import type { Brand } from "./brand.js";
+import { idWritten } from "./ids.js";
 
 export type PageId = Brand<string, "PageId">;
 
@@ -10,6 +11,14 @@ export const PAGE_ID_LETTERS = 8;
 /** Whether `raw` is a page's id: `r` and `PAGE_ID_LETTERS` of `a-z0-9`. */
 export function isPageId(raw: string): raw is PageId {
   return raw.length === 1 + PAGE_ID_LETTERS && /^r[a-z0-9]+$/u.test(raw);
+}
+
+/**
+ * The id a page was given, as DevHub wrote it somewhere (a layout on disk, a
+ * PTY's mark), of whatever form it gave one then; undefined: no id at all.
+ */
+export function pageIdWritten(raw: unknown): PageId | undefined {
+  return idWritten<PageId>(raw);
 }
 
 export function pageId(raw: string): PageId {

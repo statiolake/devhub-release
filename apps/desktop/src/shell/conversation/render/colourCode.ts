@@ -16,6 +16,7 @@
  * pass over every block in the transcript.
  */
 
+import { keptUnlessFailed } from "../../../model/keptUnlessFailed";
 import type { HighlighterCore, ThemeRegistration } from "shiki/core";
 import { GRAMMARS, type GrammarId } from "../grammars";
 
@@ -24,10 +25,8 @@ const DARK = "dark-plus";
 
 /**
  * A line this long is drawn in the text's own ink: a minified file, a line of
- * data. Colouring one costs by the square of its length, and Shiki gives up on
- * it after half a second, which leaves it half coloured and the lines after it
- * in the wrong colours. No line a person reads is this long, and one just under
- * it takes about a tenth of a second.
+ * data. Colouring one costs by the square of its length. No line a person reads
+ * is this long, and one just under it takes about a tenth of a second.
  */
 export const COLOURED_LINE = 1000;
 
@@ -67,12 +66,9 @@ function loadGrammar(
   highlighter: HighlighterCore,
   grammar: GrammarId,
 ): Promise<void> {
-  let loading = grammarsLoaded.get(grammar);
-  if (!loading) {
-    loading = highlighter.loadLanguage(GRAMMARS[grammar]());
-    grammarsLoaded.set(grammar, loading);
-  }
-  return loading;
+  return keptUnlessFailed(grammarsLoaded, grammar, () =>
+    highlighter.loadLanguage(GRAMMARS[grammar]()),
+  );
 }
 
 /**
@@ -109,6 +105,10 @@ export async function colourCode(
     themes: { light: LIGHT, dark: DARK },
     defaultColor: false,
     tokenizeMaxLineLength: COLOURED_LINE,
+    // The length is the only limit. Shiki's own, half a second by the clock,
+    // is met on a busy machine by any line, and leaves it half coloured and
+    // the lines after it in the wrong colours.
+    tokenizeTimeLimit: 0,
   });
   return tokens.map((line) =>
     line.map((token) => {

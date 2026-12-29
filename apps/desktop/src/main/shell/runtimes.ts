@@ -8,29 +8,19 @@
  * would, and says `unavailable` when it is not there rather than assuming it is.
  */
 
-import { access, stat } from "node:fs/promises";
-import { constants } from "node:fs";
+import type { AgentProfileId } from "../../model/ids.js";
+import type {
+	ResolvedPrograms,
+	ConfiguredProgram,
+} from "../../model/configuredProgram.js";
+import { isRunnable } from "../runtime/runnable.js";
 import { homedir, userInfo } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import type { RuntimeConfig } from "../../model/configTables/runtimes.js";
 import { bundledTmuxPath } from "../terminal/bundledTmux.js";
-import type {
-	SettingsResolvedRuntimeConfigWire,
-	SettingsResolvedRuntimeWire,
-	SettingsRuntimeHealthWire,
-} from "../../ipc/settings.js";
+import type { SettingsRuntimeHealthWire } from "../../ipc/settings.js";
 import { expandHome } from "../../model/homePath.js";
 import { childEnvironment } from "./loginEnvironment.js";
-
-async function isExecutableFile(path: string): Promise<boolean> {
-	try {
-		if (!(await stat(path)).isFile()) return false;
-		await access(path, constants.X_OK);
-		return true;
-	} catch {
-		return false;
-	}
-}
 
 /**
  * Look one configured program up, the way a shell would.
@@ -45,10 +35,10 @@ async function isExecutableFile(path: string): Promise<boolean> {
 export async function resolveExecutable(
 	value: string,
 	searchPath: string,
-): Promise<SettingsResolvedRuntimeWire> {
+): Promise<ConfiguredProgram> {
 	const expanded = expandHome(value, homedir());
 	if (isAbsolute(expanded)) {
-		return (await isExecutableFile(expanded))
+		return isRunnable(expanded)
 			? { kind: "absolute_path", value: expanded }
 			: {
 					kind: "unavailable",
@@ -64,7 +54,7 @@ export async function resolveExecutable(
 		.filter((directory) => directory.length > 0);
 	for (const directory of directories) {
 		const candidate = join(directory, expanded);
-		if (await isExecutableFile(candidate)) {
+		if (isRunnable(candidate)) {
 			return { kind: "absolute_path", value: candidate };
 		}
 	}
@@ -90,7 +80,7 @@ export async function resolveRuntimes(
 	runtimes: RuntimeConfig,
 	terminalShell: string,
 	searchPath: string,
-): Promise<SettingsResolvedRuntimeConfigWire> {
+): Promise<ResolvedPrograms> {
 	const [shell, git, op, tmux] = await Promise.all([
 		// None named is the login shell, which a terminal starts then.
 		resolveExecutable(
@@ -108,9 +98,12 @@ export async function resolveRuntimes(
 
 /** The same of each Agent profile's command, by the profile's id. */
 export async function resolveAgentPrograms(
-	profiles: readonly { readonly id: string; readonly command: string }[],
+	profiles: readonly {
+		readonly id: AgentProfileId;
+		readonly command: string;
+	}[],
 	searchPath: string,
-): Promise<Readonly<Record<string, SettingsResolvedRuntimeWire>>> {
+): Promise<Readonly<Record<string, ConfiguredProgram>>> {
 	return Object.fromEntries(
 		await Promise.all(
 			profiles.map(
@@ -122,9 +115,9 @@ export async function resolveAgentPrograms(
 }
 
 export function runtimeHealth(
-	resolved: SettingsResolvedRuntimeConfigWire,
+	resolved: ResolvedPrograms,
 ): SettingsRuntimeHealthWire {
-	const health = (value: SettingsResolvedRuntimeWire) =>
+	const health = (value: ConfiguredProgram) =>
 		value.kind === "unavailable"
 			? ("unavailable" as const)
 			: ("healthy" as const);

@@ -12,6 +12,7 @@ import {
 	isJsonObject,
 	type JsonObject,
 	type JsonValue,
+	finiteNumber,
 } from "../../../../model/jsonValue.js";
 import type {
 	CallTarget,
@@ -43,9 +44,6 @@ export interface ToolInputShape {
 const text = (value: JsonValue | undefined): string | undefined =>
 	typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
-const count = (value: JsonValue | undefined): number | undefined =>
-	typeof value === "number" && Number.isFinite(value) ? value : undefined;
-
 const within = (input: JsonObject): RequestNote | false => {
 	const path = text(input.path);
 	return path !== undefined && { text: "場所: ", path };
@@ -53,8 +51,8 @@ const within = (input: JsonObject): RequestNote | false => {
 
 /** Which lines of a file a Read takes, when not the whole of it. */
 function lines(input: JsonObject): RequestNote | false {
-	const offset = count(input.offset);
-	const limit = count(input.limit);
+	const offset = finiteNumber(input.offset);
+	const limit = finiteNumber(input.limit);
 	if (offset === undefined && limit === undefined) return false;
 	const from = offset ?? 1;
 	if (limit === undefined) return { text: `${String(from)} 行目から` };

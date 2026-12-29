@@ -16,15 +16,17 @@
  * - Equal names are numbered in the tabs' order.
  */
 
-import { allPanes, type LayoutTab } from "./layoutShape.js";
+import { hasLetter } from "./letters.js";
+import type { PageId } from "./pageId.js";
+import { type LayoutTab, panesOfTab } from "./layoutShape.js";
 
 /** What a tab is called; "" while nothing in it has a name yet. */
 export function tabName(
   tab: LayoutTab,
-  labels: Readonly<Record<string, string>> | undefined,
+  labels: Readonly<Record<PageId, string>> | undefined,
 ): string {
   if (tab.name !== undefined) return tab.name;
-  const panes = allPanes({ tabs: [tab], active: 0 }).map((one) => one.id);
+  const panes = panesOfTab(tab).map((one) => one.id);
   return (
     [tab.focused, ...panes]
       .map((id) => labels?.[id] ?? "")
@@ -32,13 +34,16 @@ export function tabName(
   );
 }
 
+/** A tab by its place in the row, `index` from 0. */
+export const tabPlace = (index: number) => `タブ ${String(index + 1)}`;
+
 /** The same in words: a tab with no name yet is called by its place, `index` from 0. */
 export function tabTitle(
   tab: LayoutTab,
-  labels: Readonly<Record<string, string>> | undefined,
+  labels: Readonly<Record<PageId, string>> | undefined,
   index: number,
 ): string {
-  return tabName(tab, labels) || `タブ ${String(index + 1)}`;
+  return tabName(tab, labels) || tabPlace(index);
 }
 
 export interface ToldName {
@@ -48,7 +53,6 @@ export interface ToldName {
   readonly number?: number;
 }
 
-const WORD = /[\p{L}\p{N}]/u;
 /** A path: names parted by `/` with no blank beside it. */
 const PATH = /[^\s/]\/[^\s/]/u;
 
@@ -58,8 +62,8 @@ function wordStart(text: string, at: number): number {
   while (
     from > 0 &&
     from < text.length &&
-    WORD.test(text[from]!) &&
-    WORD.test(text[from - 1]!)
+    hasLetter(text[from]!) &&
+    hasLetter(text[from - 1]!)
   )
     from--;
   return from;
@@ -71,7 +75,7 @@ function partsAt(name: string, other: string): number {
   while (at < name.length && name[at] === other[at]) at++;
   if (at < name.length) return wordStart(name, at);
   // `other` goes on where it ends: its last word tells it.
-  while (at > 0 && !WORD.test(name[at - 1]!)) at--;
+  while (at > 0 && !hasLetter(name[at - 1]!)) at--;
   return at === 0 ? 0 : wordStart(name, at - 1);
 }
 

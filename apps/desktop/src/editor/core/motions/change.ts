@@ -26,7 +26,7 @@ function relative(id: string, key: string, direction: 1 | -1) {
         count,
         (a, b) => a - b,
       );
-      return { pos: { lineNumber: at, column: 1 }, type: "exclusive" };
+      return { lineNumber: at, column: 1 };
     },
   });
 }

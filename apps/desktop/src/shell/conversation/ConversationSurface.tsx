@@ -35,6 +35,11 @@
  * the chords after it never reach here — main takes them first.
  */
 
+import { cameTooEarly } from "../window/byItself";
+import { roomBelow } from "../scrollRoom";
+import { isNowhere, isWithin } from "../window/focusAt";
+import { ownBox } from "../cssZoom";
+import { BackToEnd } from "../components/BackToEnd";
 import type { FindHears } from "../find/engine";
 import { startupMark } from "../startupMarks";
 import {
@@ -53,7 +58,7 @@ import {
   goesOnFrom,
   rewindTargets,
   turnAnswers,
-  lastEnd,
+  endedFailed,
 } from "../../model/conversationReadings";
 import {
   type EntryId,
@@ -62,6 +67,7 @@ import {
   type UserEntry,
   turnOf,
   isGoing,
+  originOf,
 } from "../../model/conversation";
 import { isImeComposing } from "../../model/ime";
 import { StandingBar } from "./StandingBar";
@@ -84,7 +90,7 @@ import {
 } from "./ConversationContext";
 import { answerSource } from "./AssistantView";
 import { copySelected, hasSelection } from "./copyAcross";
-import { CONVERSATION } from "./chunkElements";
+import { isOf } from "./chunkElements";
 import { openLinkMenu } from "./linkMenu";
 import { EntryTreeContext, useEntryTreeStore } from "./EntryView";
 import { CompactingView } from "./TranscriptLines";
@@ -109,7 +115,7 @@ import { IssueHistoryProvider, useIssueHistory } from "./issueHistory";
 import { IssuePlaceProvider, type IssuePlace } from "./issueLinks";
 import { PathLinks, PathLinksProvider } from "./pathLinks";
 import { QueuedMessages, usePendingEdits } from "./QueuedMessages";
-import { ArrowDownIcon, ArrowUpIcon } from "./icons";
+import { ArrowUpIcon } from "./icons";
 import { submitKeys } from "../../editor/page/personKeymap";
 import { perfProbe } from "../perfProbe";
 import {
@@ -117,7 +123,6 @@ import {
   mayTakeFocus,
   raisesKeyboard,
 } from "../window/keyboard";
-import { TYPING_QUIET_MS } from "../../model/quiet";
 import { registerQuestion } from "../window/questionHere";
 import { useCardHold } from "./cardHold";
 import { cardHome, heldKey } from "./requestKeys";
@@ -141,6 +146,8 @@ import { useReveal } from "./useReveal";
 import "./conversation.css";
 import { displayKeys } from "../../model/keyNotation";
 import { keptClear } from "../toasts/clearPlaces";
+import { isLeaving } from "../components/shell/leavesBy";
+import { byFinger } from "../coarsePointer";
 
 export function waitingSentence(count: number): string {
   return count === 1
@@ -233,13 +240,11 @@ function answersOnView(card: HTMLElement): boolean {
     return false;
   const clip = card.closest(WAITING_CARDS.clip);
   if (clip === null) return true;
-  const view = clip.getBoundingClientRect();
-  const toEnd = clip.hasAttribute("data-following")
-    ? clip.scrollHeight - clip.clientHeight - clip.scrollTop
-    : 0;
-  const answers = (
-    card.querySelector(".conversation-request-choices") ?? card
-  ).getBoundingClientRect();
+  const view = ownBox(clip);
+  const toEnd = clip.hasAttribute("data-following") ? roomBelow(clip) : 0;
+  const answers = ownBox(
+    card.querySelector(".conversation-request-choices") ?? card,
+  );
   return (
     answers.top - toEnd >= view.top - 1 &&
     answers.bottom - toEnd <= view.bottom + 1
@@ -397,6 +402,8 @@ export function ConversationSurface({
   );
   const subagents = useSubagentLayout(transcript, others, surface);
   const { maximized } = subagents;
+  /** The transcript is out of sight: its pane is, or one part fills it. */
+  const covered = hidden || maximized !== undefined;
   // The side questions take the page with their field: one field to write in,
   // the conversation's composer and what stands on it back with ←. What waits
   // for the person is still said, and leads there.
@@ -411,7 +418,7 @@ export function ConversationSurface({
     content,
     // Set aside while a subagent fills the pane: held where it was, as a
     // parked surface is.
-    hidden: hidden || maximized !== undefined,
+    hidden: covered,
     revision: transcript,
     arrivals,
     ...(kept === undefined ? {} : { kept }),
@@ -493,10 +500,7 @@ export function ConversationSurface({
         ...(surface.current?.querySelectorAll<HTMLElement>(
           WAITING_CARDS.selector,
         ) ?? []),
-      ].filter(
-        (card) =>
-          card.closest(CONVERSATION) === surface.current && answersOnView(card),
-      );
+      ].filter((card) => isOf(surface.current, card) && answersOnView(card));
       const card = cards.find((one) => one.contains(at)) ?? cards[0];
       if (card === undefined) return input;
       arrivedAt.current = performance.now();
@@ -542,7 +546,7 @@ export function ConversationSurface({
       release: hold.release,
       has: hold.has,
       pointed: () => pointed.current,
-      early: () => performance.now() - arrivedAt.current < TYPING_QUIET_MS,
+      early: () => cameTooEarly(arrivedAt.current),
       letGo: () => {
         write();
         const field = composer.current;
@@ -606,8 +610,7 @@ export function ConversationSurface({
       // what it selected is answered by its device.
       const { nativeEvent } = event;
       if (event.defaultPrevented || !hasSelection()) return;
-      if ("pointerType" in nativeEvent && nativeEvent.pointerType === "touch")
-        return;
+      if (byFinger(nativeEvent)) return;
       event.preventDefault();
       openLinkMenu(
         [{ id: "copy", label: "コピー", run: copySelected }],
@@ -739,10 +742,7 @@ export function ConversationSurface({
     if (isImeComposing(event)) return;
     if (!running) return;
     const stop =
-      (event.key === "Escape" &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey) ||
+      isLeaving(event) ||
       (event.key === "c" && event.ctrlKey && !event.metaKey && !event.altKey);
     if (!stop) return;
     event.preventDefault();
@@ -760,11 +760,8 @@ export function ConversationSurface({
     if (!holdsKeys) return;
     const keyDown = (event: KeyboardEvent) => {
       const target = event.target;
-      const inPane =
-        target instanceof Node && surface.current?.contains(target) === true;
-      const nowhere =
-        target === document.body || target === document.documentElement;
-      if (inPane || nowhere) paneKeys.current(event);
+      if (isWithin(surface.current, target) || isNowhere(target))
+        paneKeys.current(event);
     };
     document.addEventListener("keydown", keyDown);
     return () => document.removeEventListener("keydown", keyDown);
@@ -923,7 +920,7 @@ export function ConversationSurface({
     () => [
       pending.filter(isGoing).map((each) => ({
         ...each,
-        origin: each.devhub?.origin ?? ("person" as const),
+        origin: originOf(each),
       })),
       pending.filter((each) => !isGoing(each)),
     ],
@@ -1047,10 +1044,7 @@ export function ConversationSurface({
                                                 awaited === undefined &&
                                                 unread === undefined
                                               }
-                                              hidden={
-                                                hidden ||
-                                                maximized !== undefined
-                                              }
+                                              hidden={covered}
                                               openAt={opensAt}
                                             />
                                             {sendingNow.map((message) => (
@@ -1097,10 +1091,9 @@ export function ConversationSurface({
                                               state={transcript.state}
                                               unasked={transcript.unasked}
                                               withheld={transcript.withheld}
-                                              afterFailure={
-                                                lastEnd(transcript)?.outcome ===
-                                                "failed"
-                                              }
+                                              afterFailure={endedFailed(
+                                                transcript,
+                                              )}
                                               reportEdit={reportEdit}
                                               flushDraft={flushDraft}
                                             />
@@ -1108,17 +1101,10 @@ export function ConversationSurface({
                                         </div>
                                       </div>
                                       {following ? null : (
-                                        <div className="conversation-latest">
-                                          <button
-                                            type="button"
-                                            className="mac-button"
-                                            data-size="small"
-                                            onClick={jumpToLatest}
-                                          >
-                                            <ArrowDownIcon />
-                                            {unseen ? "新しい出力" : "最新"}
-                                          </button>
-                                        </div>
+                                        <BackToEnd
+                                          unseen={unseen}
+                                          onPress={jumpToLatest}
+                                        />
                                       )}
                                     </div>
                                     {maximized !== undefined ? (
@@ -1154,7 +1140,7 @@ export function ConversationSurface({
                                           onClick={showWaiting}
                                         >
                                           <span
-                                            className="conversation-waiting-mark"
+                                            className="mac-dot conversation-waiting-mark"
                                             aria-hidden="true"
                                           />
                                           {waitingSentence(waiting)}

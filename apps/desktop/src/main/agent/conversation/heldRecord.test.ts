@@ -1,5 +1,7 @@
 /** What main keeps of what a conversation holds, beside an engine and without one. */
 
+import { anAgentId } from "../../../model/ids.testKit.js";
+import { aPendingMessage } from "../../../model/conversation.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	pendingId,
@@ -15,7 +17,7 @@ import {
 } from "./heldRecord.js";
 import { memoryRecords } from "./limitResume.testKit.js";
 
-const AGENT = "00000000-0000-4000-8000-000000000001";
+const AGENT = anAgentId("00000000-0000-4000-8000-000000000001");
 const FACTS = {
 	written: 3,
 	sending: false,
@@ -42,12 +44,11 @@ function world() {
 	};
 }
 
-const mine: PendingMessage = {
+const mine: PendingMessage = aPendingMessage({
 	id: pendingId("held:p"),
 	text: "mine",
-	images: [],
 	state: WAITING,
-};
+});
 const beingWritten = (message: PendingMessage): PendingMessage => ({
 	...message,
 	state: { kind: "going", writing: true, from: WAITING },

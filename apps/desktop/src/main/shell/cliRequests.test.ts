@@ -1,6 +1,6 @@
 import { workspaceId, agentId as parseAgentId } from "../../model/ids.js";
 import { workspaceRoot } from "../../model/location.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -77,7 +77,7 @@ describe("`devhub clipboard`", () => {
 	it("does not send more than the socket carries", async () => {
 		held = "x".repeat(MAX_CLIPBOARD_BYTES + 1);
 		await expect(requests(false).clipboardRead(THIS_MACHINE)).rejects.toThrow(
-			"16 MiB",
+			"16 MB",
 		);
 	});
 });
@@ -88,7 +88,7 @@ describe("`devhub --agent`", () => {
 		rmSync(ROOT, { recursive: true });
 	});
 	const AGENT = anAgentId("aaaa1111-0000");
-	const WORKSPACE = randomUUID();
+	const WORKSPACE = aWorkspaceId(randomUUID());
 
 	/** What `devhub --agent` starts, asked by `connected`, whatever its environment says. */
 	function starts() {

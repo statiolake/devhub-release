@@ -8,13 +8,17 @@
  * part draws it again. Pure: no DOM, no bridge.
  */
 
+import { COPY_DETAIL_LABEL } from "../../../model/noticeWords";
+import { fromBase64 } from "../../../model/base64";
+import { clipboardFailed } from "../pageClipboard";
+import type { DiffSide } from "./diffModel";
 import type { Engine } from "../../core/engine";
 import { failureStack, failureText } from "../../../model/failure";
 import { Listeners } from "../../../model/listeners";
 import type { Mode } from "../../core/types";
 import type { SearchCount } from "../../core/search";
 import {
-  EXTENSION_COMMAND_MS,
+  PART_START_MS,
   type ExtensionCommandWire,
 } from "../../../ipc/extensionCommands";
 import type { JsonValue } from "../../../model/jsonValue";
@@ -35,11 +39,20 @@ import {
   type WebFrameReadWire,
   type WebFramesBridge,
 } from "../../../ipc/webFrames";
-import type { ExtensionInfoWire } from "../../../ipc/extensionBroker";
-import { isRefused, type RpcPeer } from "../../../ipc/extensionHost";
+import type {
+  ExtensionInfoWire,
+  PageEventParams,
+} from "../../../ipc/extensionBroker";
+import {
+  isOpen,
+  isRefused,
+  type RpcMethods,
+  type RpcPeer,
+} from "../../../ipc/extensionHost";
 import { failureWords } from "../../../shell/failure";
 import type { BoundCommands } from "../../core/services";
 import {
+  activateRow,
   clickFormField,
   clickRow,
   clickView,
@@ -96,12 +109,15 @@ const effectOf = (name: string, item: ActionItem): PageEffect => ({
   item,
 });
 
+/** What a key did in a page: what it is for, or nothing. */
+export type KeyOutcome = "done" | "beep";
+
 /** What a drawn `codeView` or `diffView` gives its page: its Monaco's part. */
 export interface PageView {
   /** A key for the view's read-only Vim (`viewKeys.ts`): taken, or a beep. */
-  key(key: PageKey): "done" | "beep";
+  key(key: PageKey): KeyOutcome;
   /** `f` with the engine of the side that has the keys: an act asked of the view by no key. */
-  does(f: (engine: Engine) => void): "done" | "beep";
+  does(f: (engine: Engine) => void): KeyOutcome;
   /** Where its cursor is and what it searches, for a status line. */
   status(): ViewStatus | undefined;
 }
@@ -112,7 +128,7 @@ export interface ViewStatus {
   readonly line: number;
   readonly column: number;
   /** A side by side diff's side. */
-  readonly side?: "old" | "new";
+  readonly side?: DiffSide;
   readonly search?: SearchCount;
 }
 
@@ -228,6 +244,11 @@ export class ExtensionPage {
     this.#does((state) => clickRow(state, region, row));
   }
 
+  /** A row double-clicked. */
+  activate(region: string, row: string): void {
+    this.#does((state) => activateRow(state, region, row));
+  }
+
   /** A form field clicked: pressed or entered as `<CR>` does. */
   pressField(region: string, index: number): void {
     if (typingIn(this.#state, region, index)) return;
@@ -288,7 +309,7 @@ export class ExtensionPage {
     this.#does((state) => clickStrip(state, region, index));
   }
 
-  /** A row double-clicked or a button pressed: its action. */
+  /** A button pressed: its action. */
   act(name: string, item: ActionItem): void {
     this.#does((state) => ({ state, effects: [effectOf(name, item)] }));
   }
@@ -359,7 +380,9 @@ export class ExtensionPage {
 
   /** Text to the clipboard: a view's yank. */
   writeClipboard(text: string): void {
-    void this.surface.writeClipboard(text);
+    this.surface.writeClipboard(text).catch((error: unknown) => {
+      this.say(clipboardFailed("write", error));
+    });
   }
 
   /** `g?` in a view: its own keys (`viewKeys.ts`), then the page's around it. */
@@ -400,8 +423,7 @@ export class ExtensionPage {
     if (this.#tell(false)) return;
     this.say({
       summary: `閉じたページで書いた文字は、拡張機能（${this.extension}）に届いていません。`,
-      detail:
-        "拡張機能を動かす UI ホストにつながっていませんでした。書いた文字は「詳細をコピー」で取り出せます。ページを開き直してから、もう一度入れてください。",
+      detail: `拡張機能を動かす UI ホストにつながっていませんでした。書いた文字は「${COPY_DETAIL_LABEL}」で取り出せます。ページを開き直してから、もう一度入れてください。`,
       technical: effects
         .flatMap((effect) =>
           effect.type === "action" ? [String(effect.item.field?.value)] : [],
@@ -574,15 +596,6 @@ export class ExtensionPage {
   }
 }
 
-function fromBase64(text: string): Uint8Array {
-  const binary = atob(text);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
-}
-
 export class PageSurface {
   readonly #pages = new Map<string, ExtensionPage>();
   #rpc: RpcPeer | undefined;
@@ -657,26 +670,26 @@ export class PageSurface {
   connect(rpc: RpcPeer): void {
     this.#rpc = rpc;
     this.#down = undefined;
-    rpc.on("page/render", ({ pageId, regions }) => {
-      this.#pages.get(pageId)?.rendered(regions as unknown as PageNode[]);
+    rpc.on("page/render", ({ surfacePage, regions }) => {
+      this.#pages.get(surfacePage)?.rendered(regions as unknown as PageNode[]);
     });
-    rpc.on("page/failed", ({ pageId, message, refused }) => {
-      const page = this.#pages.get(pageId);
+    rpc.on("page/failed", ({ surfacePage, message, refused }) => {
+      const page = this.#pages.get(surfacePage);
       if (page?.status.kind === "starting")
         page.failed(unopened(message, refused));
     });
-    rpc.on("page/badge", ({ pageId, badge }) => {
-      this.#pages.get(pageId)?.setBadge(badge ?? undefined);
+    rpc.on("page/badge", ({ surfacePage, badge }) => {
+      this.#pages.get(surfacePage)?.setBadge(badge ?? undefined);
     });
-    rpc.on("page/notices", ({ pageId, notices }) => {
-      this.#pages.get(pageId)?.setNotices(notices);
+    rpc.on("page/notices", ({ surfacePage, notices }) => {
+      this.#pages.get(surfacePage)?.setNotices(notices);
     });
-    rpc.on("frame/post", ({ pageId, frame, message }) => {
-      this.#pages.get(pageId)?.framePosted(frame, message as Json);
+    rpc.on("frame/post", ({ surfacePage, frame, message }) => {
+      this.#pages.get(surfacePage)?.framePosted(frame, message as Json);
     });
-    rpc.on("page/reveal", ({ pageId, target }) => {
+    rpc.on("page/reveal", ({ surfacePage, target }) => {
       this.#pages
-        .get(pageId)
+        .get(surfacePage)
         ?.reveal((target ?? undefined) as RevealTarget | undefined);
     });
     for (const page of this.#pages.values()) this.#open(page);
@@ -722,10 +735,9 @@ export class PageSurface {
 
   frameMessage(page: ExtensionPage, frame: string, message: Json): void {
     const rpc = this.#rpc;
-    if (this.#pages.get(page.id) !== page || rpc === undefined || rpc.closed)
-      return;
+    if (this.#pages.get(page.id) !== page || !isOpen(rpc)) return;
     rpc.notify("frame/message", {
-      pageId: page.id,
+      surfacePage: page.id,
       frame,
       message: message as JsonValue,
     });
@@ -739,9 +751,8 @@ export class PageSurface {
     const frame = PageSurface.#frames.get(token);
     try {
       if (frame === undefined) throw new Error(FRAME_GONE);
-      const rpc = await frame.surface.#port();
-      const { bytes } = await rpc.request("frame/read", {
-        pageId: frame.page.id,
+      const { bytes } = await frame.surface.#ask("frame/read", {
+        surfacePage: frame.page.id,
         source: frame.source,
         path,
       });
@@ -779,14 +790,14 @@ export class PageSurface {
   /** `page`, which could not be opened, opened again; the keys the press took are its again. */
   openAgain(page: ExtensionPage): void {
     if (this.#pages.get(page.id) !== page) return;
-    if (this.#rpc === undefined || this.#rpc.closed) {
+    if (!isOpen(this.#rpc)) {
       // They wait for the one port, which opens them all as it comes.
       this.#down = undefined;
       for (const each of this.#pages.values()) each.starting();
       this.askForPort();
     } else {
       // An open given up on (`PAGE_OPEN_TIMEOUT_MS`) may be there still.
-      this.#notify({ pageId: page.id, event: "close" });
+      this.#notify({ surfacePage: page.id, event: "close" });
       this.#open(page);
     }
     page.takeKeys();
@@ -798,31 +809,27 @@ export class PageSurface {
     if (page === undefined) return;
     page.closing();
     this.#pages.delete(id);
-    this.#notify({ pageId: id, event: "close" });
+    this.#notify({ surfacePage: id, event: "close" });
   }
 
   /** An extension's facts (the command line's info, an Editor extension's command), from the broker; waits for the port. */
   async info(name: string): Promise<ExtensionInfoWire> {
-    const rpc = await this.#port();
-    return rpc.request("ext/info", { name });
+    return this.#ask("ext/info", { name });
   }
 
   /** An extension's log lines (the command line's log row), from the broker. */
   async log(name: string): Promise<readonly string[]> {
-    const rpc = await this.#port();
-    return (await rpc.request("ext/log", { name })).lines;
+    return (await this.#ask("ext/log", { name })).lines;
   }
 
   /** The enabled extensions' ex commands (the registry's `defineEx`s). */
   async commands(): Promise<readonly ExtensionCommandWire[]> {
-    const rpc = await this.#port();
-    return (await rpc.request("ext/commands", null)).commands;
+    return (await this.#ask("ext/commands", null)).commands;
   }
 
   /** `:{Ex} words…`: the command part started if need be, then run. */
   async run(extension: string, words: readonly string[]): Promise<void> {
-    const rpc = await this.#port();
-    await rpc.request("ext/run", { extension, words }, EXTENSION_COMMAND_MS);
+    await this.#ask("ext/run", { extension, words }, PART_START_MS);
   }
 
   /** Tab after `:{Ex} words…`: the subcommand ids, then the part's own. */
@@ -830,19 +837,14 @@ export class PageSurface {
     extension: string,
     words: readonly string[],
   ): Promise<readonly string[]> {
-    const rpc = await this.#port();
     return (
-      await rpc.request(
-        "ext/complete",
-        { extension, words },
-        EXTENSION_COMMAND_MS,
-      )
+      await this.#ask("ext/complete", { extension, words }, PART_START_MS)
     ).candidates;
   }
 
   /** Whether `page`'s part hears what happens on it now. */
   hears(page: ExtensionPage): boolean {
-    return this.#rpc !== undefined && !this.#rpc.closed && page.drawn;
+    return isOpen(this.#rpc) && page.drawn;
   }
 
   event(
@@ -858,19 +860,19 @@ export class PageSurface {
     if (this.#pages.get(page.id) !== page) return;
     if (event.event === "action") {
       this.#notify({
-        pageId: page.id,
+        surfacePage: page.id,
         event: "action",
         name: event.name,
         item: event.item as unknown as JsonValue,
       });
       return;
     }
-    this.#notify({ pageId: page.id, event: event.event });
+    this.#notify({ surfacePage: page.id, event: event.event });
   }
 
   #open(page: ExtensionPage): void {
     const rpc = this.#rpc;
-    if (rpc === undefined || rpc.closed) {
+    if (!isOpen(rpc)) {
       if (this.#down !== undefined) page.failed({ detail: this.#down });
       return;
     }
@@ -880,7 +882,7 @@ export class PageSurface {
         "page/open",
         {
           extension: page.extension,
-          pageId: page.id,
+          surfacePage: page.id,
         },
         PAGE_OPEN_TIMEOUT_MS,
       )
@@ -888,7 +890,7 @@ export class PageSurface {
         () => {
           // Shown before the part was there: it hears so now.
           if (page.shown && this.#pages.get(page.id) === page) {
-            this.#notify({ pageId: page.id, event: "show" });
+            this.#notify({ surfacePage: page.id, event: "show" });
           }
         },
         (failure: unknown) => {
@@ -899,28 +901,37 @@ export class PageSurface {
       );
   }
 
-  #notify(
-    params:
-      | {
-          readonly pageId: string;
-          readonly event: "action";
-          readonly name: string;
-          readonly item: JsonValue;
-        }
-      | { readonly pageId: string; readonly event: "show" | "hide" | "close" },
-  ): void {
+  #notify(params: PageEventParams): void {
     const rpc = this.#rpc;
-    if (rpc === undefined || rpc.closed) return;
+    if (!isOpen(rpc)) return;
     rpc.notify("page/event", params);
+  }
+
+  /** A request, once there is a port. */
+  async #ask<M extends Exclude<keyof RpcMethods, "lsp/request">>(
+    method: M,
+    params: RpcMethods[M]["params"],
+    timeoutMs?: number,
+  ): Promise<RpcMethods[M]["result"]> {
+    return (await this.#port()).request(method, params, timeoutMs);
   }
 
   #port(): Promise<RpcPeer> {
     const rpc = this.#rpc;
-    if (rpc !== undefined && !rpc.closed) return Promise.resolve(rpc);
+    if (isOpen(rpc)) return Promise.resolve(rpc);
     return new Promise((resolve) => {
       this.#waiting.push(() => {
         resolve(this.#rpc as RpcPeer);
       });
     });
   }
+}
+
+/** What a node's view is drawn with, in the region the node is. */
+export interface NodeViewProps<N, F = boolean> {
+  readonly page: ExtensionPage;
+  readonly region: string;
+  readonly node: N;
+  /** The page has the keys and they act on this view; of a toolbar, the item with the accent then. */
+  readonly focused: F;
 }

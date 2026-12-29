@@ -213,6 +213,19 @@ export function hostOn(
 }
 
 /**
+ * What `open` gives, opened by the first call and kept. An opening that
+ * failed is not: the next call opens it again.
+ */
+export function openedOnce<T>(open: () => Promise<T>): () => Promise<T> {
+	let opening: Promise<T> | undefined;
+	return () =>
+		(opening ??= open().catch((failure: unknown) => {
+			opening = undefined;
+			throw openingFailure(failure);
+		}));
+}
+
+/**
  * A host that is opened by the first call that needs it.
  *
  * Opening one asks the machine where its home is, which can fail; done here,
@@ -226,12 +239,7 @@ export function hostOn(
 export function openedLater(
 	open: () => Promise<ConversationHost>,
 ): ConversationHost {
-	let opening: Promise<ConversationHost> | undefined;
-	const host = () =>
-		(opening ??= open().catch((failure: unknown) => {
-			opening = undefined;
-			throw openingFailure(failure);
-		}));
+	const host = openedOnce(open);
 	return {
 		async *lines(fromOffset, cancel, following) {
 			yield* (await host()).lines(fromOffset, cancel, following);

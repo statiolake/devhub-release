@@ -17,9 +17,10 @@
 
 import { grantsOf, withGrant, type Grant, type HeldGrants } from "./grants.js";
 
-export class GrantStore<G extends Grant> {
+/** `H`: what holds them: an Agent, by its id, or a terminal pane. */
+export class GrantStore<G extends Grant, H extends string> {
   /** What the person gave (true) or took (false) on each holder. */
-  readonly #here = new Map<string, Map<G, boolean>>();
+  readonly #here = new Map<H, Map<G, boolean>>();
 
   constructor(
     private readonly ports: {
@@ -29,7 +30,7 @@ export class GrantStore<G extends Grant> {
        * What `holder` holds changed, or whose word one of its grants is
        * (`here`): `before` and `after` are what it held and holds.
        */
-      changed?(holder: string, before: readonly G[], after: readonly G[]): void;
+      changed?(holder: H, before: readonly G[], after: readonly G[]): void;
     },
   ) {}
 
@@ -42,7 +43,7 @@ export class GrantStore<G extends Grant> {
    * What `holder` holds: the settings' grants (`defaults`: another time's,
    * for what it held then) with the person's own for it over them.
    */
-  grants(holder: string, defaults = this.ports.defaults()): readonly G[] {
+  grants(holder: H, defaults = this.ports.defaults()): readonly G[] {
     let grants = defaults;
     for (const [grant, on] of this.#here.get(holder) ?? [])
       grants = withGrant(grants, grant, on);
@@ -50,17 +51,17 @@ export class GrantStore<G extends Grant> {
   }
 
   /** The grants the person gave or took on `holder` itself; the others are the settings'. */
-  here(holder: string): readonly G[] {
+  here(holder: H): readonly G[] {
     return grantsOf(this.#here.get(holder)?.keys() ?? []);
   }
 
   /** What `holder` holds, with whose word each is. */
-  held(holder: string): HeldGrants<G> {
+  held(holder: H): HeldGrants<G> {
     return { on: this.grants(holder), here: this.here(holder) };
   }
 
   /** Give (`on`) or take one of `holder`'s grants. */
-  set(holder: string, grant: G, on: boolean): void {
+  set(holder: H, grant: G, on: boolean): void {
     this.#change(holder, (here) => {
       if (this.ports.defaults().includes(grant) === on) here.delete(grant);
       else here.set(grant, on);
@@ -68,13 +69,13 @@ export class GrantStore<G extends Grant> {
   }
 
   /** Every grant of `holder` is the settings' again. */
-  reset(holder: string): void {
+  reset(holder: H): void {
     this.#change(holder, (here) => {
       here.clear();
     });
   }
 
-  #change(holder: string, change: (here: Map<G, boolean>) => void): void {
+  #change(holder: H, change: (here: Map<G, boolean>) => void): void {
     const before = this.grants(holder);
     const hereBefore = this.here(holder);
     const here = this.#here.get(holder) ?? new Map<G, boolean>();
@@ -90,7 +91,7 @@ export class GrantStore<G extends Grant> {
   }
 
   /** `holder` is gone: what the person set on it goes with it. */
-  forget(holder: string): void {
+  forget(holder: H): void {
     this.#here.delete(holder);
   }
 

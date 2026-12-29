@@ -9,24 +9,19 @@
 import { anAgentId } from "../../model/ids.testKit.js";
 import { browserWith } from "../../model/browserChrome.testKit.js";
 import { expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { codex, addRunningAgent } from "../../model/agents.testKit.js";
 import { whoRuns } from "../../model/commandLine.js";
 import {
 	commandLineEntries,
 	commandLineTable,
 	exCommand,
 } from "../../model/commandLineEntries.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import {
-	agentId,
-	agentProfileId,
-	workspaceId as idOf,
-} from "../../model/ids.js";
+import { agentId } from "../../model/ids.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { PANE_EX } from "../../model/paneCommands.js";
-import { scratchModel, wireOf } from "../../model/workspaces.testKit.js";
-import { resolveChord } from "./chords.js";
+import { scratchModel } from "../../model/workspaces.testKit.js";
+import { resolveChord, type CommandGround } from "./chords.js";
+import { groundOf } from "./chords.testKit.js";
 import { CommandLine, type CommandLinePorts } from "./commandLine.js";
 import type { ChordHost } from "./keyboard.js";
 import { quietNotices } from "./notices.testKit.js";
@@ -36,43 +31,34 @@ const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400b1");
 /** What is in view, of one Workspace with an Agent, the keys in its panes: a page, or the Agent. */
 const view = (
 	of: "panes" | "agent",
-	more: Partial<AppSnapshotWire> = {},
-): AppSnapshotWire => {
+	browser?: CommandGround["browser"],
+): CommandGround => {
 	const model = scratchModel();
-	const workspaceId = model.snapshot().scratchWorkspaceId;
-	addRunningAgent(
-		model,
-		idOf(workspaceId),
-		agentId(AGENT),
-		AgentProfile.create(agentProfileId("codex"), "Codex", "codex", "codex"),
+	const workspaceId = model.scratchWorkspaceId;
+	addRunningAgent(model, workspaceId, agentId(AGENT), codex);
+	model.selectContext(
+		of === "agent"
+			? { kind: "agent", agentId: AGENT }
+			: { kind: "workspace", workspaceId },
 	);
-	return {
-		...wireOf(model),
-		selection: {
-			context:
-				of === "agent"
-					? { kind: "agent", agentId: AGENT }
-					: { kind: "workspace", workspaceId },
-		},
-		keysInPanes: true,
-		...more,
-	};
+	return groundOf(model, { browser, keysInPanes: true, recentlyClosed: 1 });
 };
 
 const PLACES = {
 	"a terminal": view("panes"),
-	"a browser": view("panes", {
-		browser: browserWith({ canGoBack: true, canGoForward: true }, 2),
-	}),
+	"a browser": view(
+		"panes",
+		browserWith({ canGoBack: true, canGoForward: true }, 2),
+	),
 	"an Agent pane": view("agent"),
 };
 
 it.each(Object.entries(PLACES))(
 	"%s in view, a line runs every command it offers",
-	async (_place, snapshot) => {
+	async (_place, ground) => {
 		const entries = commandLineEntries({
 			bindings: [],
-			available: (id) => resolveChord(id, snapshot) !== undefined,
+			available: (id) => resolveChord(id, ground) !== undefined,
 		});
 		// With no Editor: its commands that are every pane's.
 		const table = commandLineTable(
@@ -82,7 +68,7 @@ it.each(Object.entries(PLACES))(
 			),
 		);
 		const ran = vi.fn(() => true);
-		const keys = new Proxy({ snapshot: () => snapshot } as ChordHost, {
+		const keys = new Proxy({ ground: () => ground } as ChordHost, {
 			get: (own, name) => Reflect.get(own, name) ?? ran,
 		});
 		const line = new CommandLine(

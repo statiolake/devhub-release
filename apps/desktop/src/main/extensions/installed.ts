@@ -142,7 +142,7 @@ export function installedExtensions(
 		if (conflict !== undefined)
 			return {
 				state: "conflicting",
-				problem: `${repository} ${version}: ${conflict}。使うには、どちらかをオフにしてください`,
+				problem: `${repository} ${version}: ${conflict}`,
 				...read,
 			};
 		running.push(read);

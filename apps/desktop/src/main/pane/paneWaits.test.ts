@@ -1,4 +1,4 @@
-import { aPageId } from "../../model/ids.testKit.js";
+import { aPageId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { pop, pushPage, single, split } from "../../model/layoutTree.js";
 import { PaneWaits } from "./paneWaits.js";
@@ -15,8 +15,8 @@ describe("PaneWaits", () => {
 			of: "editor",
 			page: "3",
 		});
-		waits.wait("w1", aPageId("redit0001"), wait);
-		expect(waits.changed("w1", over)).toEqual([]);
+		waits.wait(aWorkspaceId("w1"), aPageId("redit0001"), wait);
+		expect(waits.changed(aWorkspaceId("w1"), over)).toEqual([]);
 		// A sibling made from the window does not end the wait.
 		const beside = split(
 			over,
@@ -25,24 +25,29 @@ describe("PaneWaits", () => {
 			{ id: aPageId("redit0002"), of: "editor", page: "4" },
 			{ focus: true },
 		);
-		expect(waits.changed("w1", beside)).toEqual([]);
+		expect(waits.changed(aWorkspaceId("w1"), beside)).toEqual([]);
 		// The window closed: the terminal is back, and the wait is over.
-		expect(waits.changed("w1", pop(beside, aPageId("redit0001")))).toEqual([
-			wait,
-		]);
-		expect(waits.changed("w1", pop(beside, aPageId("redit0001")))).toEqual([]);
+		expect(
+			waits.changed(aWorkspaceId("w1"), pop(beside, aPageId("redit0001"))),
+		).toEqual([wait]);
+		expect(
+			waits.changed(aWorkspaceId("w1"), pop(beside, aPageId("redit0001"))),
+		).toEqual([]);
 	});
 
 	it("answers every wait of a Workspace whose layout is lost, and no other Workspace's", () => {
 		const waits = new PaneWaits();
-		waits.wait("w1", aPageId("redit0001"), wait);
-		waits.wait("w2", aPageId("redit0009"), {
+		waits.wait(aWorkspaceId("w1"), aPageId("redit0001"), wait);
+		waits.wait(aWorkspaceId("w2"), aPageId("redit0009"), {
 			...wait,
 			marker: "/tmp/other/marker",
 		});
-		expect(waits.changed("w1", undefined)).toEqual([wait]);
+		expect(waits.changed(aWorkspaceId("w1"), undefined)).toEqual([wait]);
 		expect(
-			waits.changed("w2", single({ id: aPageId("redit0009"), of: "editor" })),
+			waits.changed(
+				aWorkspaceId("w2"),
+				single({ id: aPageId("redit0009"), of: "editor" }),
+			),
 		).toEqual([]);
 	});
 });

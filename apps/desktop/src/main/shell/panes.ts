@@ -6,17 +6,15 @@
  * here too: what is shown, what a lock refuses, where the keyboard goes.
  */
 
+import { browserTabOfPage } from "../../model/pageKinds.js";
+import type { PageId } from "../../model/pageId.js";
 import { type MachineId } from "../../model/machineId.js";
 import { reasonOf } from "../../model/failure.js";
 import type { ClosedPageRecord } from "../../model/recentlyClosed.js";
 import type { RecentlyClosed } from "./recentlyClosed.js";
 import { dirname, join } from "node:path";
 import { type Notices } from "./notices.js";
-import {
-	type WorkspaceId,
-	agentId as parseAgentId,
-	workspaceId as parseWorkspaceId,
-} from "../../model/ids.js";
+import { type WorkspaceId } from "../../model/ids.js";
 import { isClosing } from "../../model/close.js";
 import { shellWindow } from "./shellWindow.js";
 import { typedAnswer, type Questions } from "../questions/questions.js";
@@ -35,6 +33,7 @@ import {
 	held,
 	allPanes,
 	type WorkspaceLayout,
+	paneIds,
 } from "../../model/layoutShape.js";
 import { LockedRefusal, NothingThereRefusal } from "../../model/layoutTree.js";
 import { shellIn, terminalPages } from "../pane/terminalPages.js";
@@ -56,12 +55,12 @@ import type { TerminalGrant } from "../../model/grants.js";
 import type { UserIntent } from "../../model/intents.js";
 import { childEnvironmentMade } from "./loginEnvironment.js";
 import type { Pushes } from "./pushes.js";
-import { type PageIpc, answerCalls } from "../pageIpc.js";
-import { PANE_CALLS } from "../../ipc/panes.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
+import { PANE_CALLS, type KeyRefusedAt } from "../../ipc/panes.js";
 import type { ChordEffects } from "./keyboard.js";
 import type { PaneCommandName } from "../../model/paneCommands.js";
-import { WorkspaceNotOpen } from "../../model/notOpen.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
+import { openWorkspace } from "./openNamed.js";
 
 /** The person, at their own keyboard: the `:` line and their key bindings. */
 export const PERSON: PaneCaller = { actor: { kind: "person" } };
@@ -83,7 +82,7 @@ export interface PanesPorts {
 	readonly questions: Questions;
 	readonly keyboard: Pick<KeyboardPlace, "inSidebar" | "placeOnSurface">;
 	readonly pagesShown: Pick<PagesShown, "pageInPane" | "showWorkspacePage">;
-	readonly extensions: Pick<EnabledExtensions, "withPage">;
+	readonly extensions: Pick<EnabledExtensions, "pages">;
 	readonly agentProfiles: Pick<AgentProfiles, "offeredIn">;
 	readonly askedAgents: () => Pick<AskedAgents, "held" | "start">;
 	readonly closeQuestions: Pick<CloseQuestions, "closeAgent">;
@@ -97,7 +96,7 @@ export interface PanesPorts {
 	>;
 	/** What the person closed, for the way back (`recentlyClosed.ts`). */
 	readonly recentlyClosed: Pick<RecentlyClosed, "rememberPages">;
-	readonly terminalAccess: GrantStore<TerminalGrant>;
+	readonly terminalAccess: GrantStore<TerminalGrant, PageId>;
 	/** The shell a terminal of the machine starts, by its path; undefined: only the machine knows. */
 	readonly shellOf: (machine: MachineId) => string | undefined;
 	/** `state.json`'s path: who opened which pane is kept beside it. */
@@ -111,17 +110,13 @@ export interface PanesPorts {
 	readonly dispatchOwn: (intent: UserIntent) => void;
 	/** What waits for a pane of the Workspace hears the tree as it is now. */
 	readonly endPaneWaits: (
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		layout: WorkspaceLayout | undefined,
 	) => void;
 	readonly pushes: Pick<Pushes, "tell">;
 }
 
 /** Every Workspace's panes, and what acts on them. */
-/** Every pane of the tree, those under another page too. */
-function paneIds(layout: WorkspaceLayout | undefined): readonly string[] {
-	return layout === undefined ? [] : held(layout).map((one) => one.id);
-}
 
 /** Whether a pane of the tree holds its Workspace's browser, on screen or under another page. */
 function holdsBrowser(layout: WorkspaceLayout | undefined): boolean {
@@ -170,13 +165,8 @@ export class Panes {
 	 */
 	layout(): TreeLayout {
 		if (this.#treeLayout !== undefined) return this.#treeLayout;
-		const workspaceOf = (workspaceId: string) => {
-			const workspace = this.#ports
-				.model()
-				.workspace(parseWorkspaceId(workspaceId));
-			if (!workspace) throw new WorkspaceNotOpen(workspaceId);
-			return workspace;
-		};
+		const workspaceOf = (workspaceId: WorkspaceId) =>
+			openWorkspace(this.#ports.model(), workspaceId);
 		const terminals = terminalPages({
 			places: this.places(),
 			names: this.names,
@@ -200,16 +190,14 @@ export class Panes {
 		});
 		const host: TreeLayoutHost = {
 			started: () => childEnvironmentMade(),
-			layout: (workspaceId) =>
-				this.#ports.model().terminalLayout(parseWorkspaceId(workspaceId)),
+			layout: (workspaceId) => this.#ports.model().terminalLayout(workspaceId),
 			opened: (workspaceId) =>
-				this.#ports.model().workspace(parseWorkspaceId(workspaceId))?.opened !==
-				false,
+				this.#ports.model().workspace(workspaceId)?.opened !== false,
 			setLayout: (workspaceId, layout, ended) => {
 				const before = host.layout(workspaceId);
 				this.#ports.dispatchOwn({
 					type: "terminal_layout_set",
-					workspaceId: parseWorkspaceId(workspaceId),
+					workspaceId: workspaceId,
 					layout,
 					...(ended === undefined ? {} : { ended }),
 				});
@@ -222,12 +210,11 @@ export class Panes {
 				if (holdsBrowser(before) && !holdsBrowser(layout))
 					this.#ports.browsers().paneClosed(workspaceId);
 			},
-			ended: (workspaceId) =>
-				this.#ports.model().terminalEnded(parseWorkspaceId(workspaceId)),
+			ended: (workspaceId) => this.#ports.model().terminalEnded(workspaceId),
 			setLabels: (workspaceId, labels, looks) => {
 				this.#ports.dispatchOwn({
 					type: "terminal_labels_set",
-					workspaceId: parseWorkspaceId(workspaceId),
+					workspaceId: workspaceId,
 					labels,
 					looks,
 				});
@@ -243,20 +230,15 @@ export class Panes {
 		const agentsOf = agentPages({
 			agents: (workspaceId) => {
 				const model = this.#ports.model();
-				const workspace = model.workspace(parseWorkspaceId(workspaceId));
-				return (workspace?.agents ?? []).filter(
-					(agent) =>
-						agent.id !== model.orchestratorAgentId &&
-						model.parentOf(agent.id) === undefined,
-				);
+				const workspace = model.workspace(workspaceId);
+				return (workspace?.agents ?? []).filter((agent) => model.isPage(agent));
 			},
 			stop: (page) => {
-				const agentId = parseAgentId(page);
 				// Its row's close may be running: that ends this place too.
-				if (isClosing(this.#ports.model().agent(agentId))) return;
+				if (isClosing(this.#ports.model().agent(page))) return;
 				this.#ports.dispatchOwn({
 					type: "request_close_agent",
-					agentId,
+					agentId: page,
 					force: true,
 				});
 			},
@@ -265,8 +247,7 @@ export class Panes {
 			},
 			profiles: (workspaceId) =>
 				this.#ports.agentProfiles.offeredIn(
-					this.#ports.model().workspace(parseWorkspaceId(workspaceId))
-						?.location,
+					this.#ports.model().workspace(workspaceId)?.location,
 				),
 			sessions: (workspaceId) => this.#ports.sessions(workspaceId),
 			goTo: (session) => this.#ports.askedAgents().held(session) !== undefined,
@@ -275,16 +256,10 @@ export class Panes {
 		});
 		const pages = extensionPages({
 			pages: () =>
-				this.#ports.extensions.withPage.flatMap((extension) =>
-					extension.manifest.page === undefined
-						? []
-						: [
-								{
-									id: extension.repository,
-									label: extension.manifest.page.title,
-								},
-							],
-				),
+				this.#ports.extensions.pages.map(({ repository, title }) => ({
+					id: repository,
+					label: title,
+				})),
 		});
 		this.#treeLayout = new TreeLayout(host, [
 			terminals,
@@ -305,9 +280,9 @@ export class Panes {
 				newTab: (workspaceId, url) =>
 					this.#ports.browsers().newTab(workspaceId, url),
 				tabUrl: (workspaceId, tab) =>
-					this.#ports.browsers().tabUrl(workspaceId, Number(tab)),
+					this.#ports.browsers().tabUrl(workspaceId, browserTabOfPage(tab)),
 				closedPage: (workspaceId, tab) =>
-					this.#ports.browsers().closedPage(workspaceId, Number(tab)),
+					this.#ports.browsers().closedPage(workspaceId, browserTabOfPage(tab)),
 			}),
 		]);
 		return this.#treeLayout;
@@ -321,11 +296,8 @@ export class Panes {
 	 */
 	service(): PaneService {
 		if (this.#paneService !== undefined) return this.#paneService;
-		const runtimeOf = async (workspaceId: string) => {
-			const workspace = this.#ports
-				.model()
-				.workspace(parseWorkspaceId(workspaceId));
-			if (!workspace) throw new WorkspaceNotOpen(workspaceId);
+		const runtimeOf = async (workspaceId: WorkspaceId) => {
+			const workspace = openWorkspace(this.#ports.model(), workspaceId);
 			return this.#ports.services.terminals.runtimes.for(
 				runtimeById(workspace.machine),
 			);
@@ -342,21 +314,16 @@ export class Panes {
 			workspaces: () => this.#ports.workspaces(),
 			canonicalPath: this.#ports.canonicalPath,
 			viewedWorkspace: () => this.#ports.model().selectedWorkspaceId(),
-			agentName: (agentId) => {
-				return this.#ports.model().agents.find((one) => one.id === agentId)
-					?.name;
-			},
+			agentName: (agentId) => this.#ports.model().agent(agentId)?.name,
 			agentIsOf: (agentId, caller) =>
-				this.#ports
-					.model()
-					.agentIsOf(parseAgentId(agentId), parseAgentId(caller)),
+				this.#ports.model().agentIsOf(agentId, caller),
 			touched: (workspaceId, pane, agentId) => {
 				this.#ports.dispatchOwn({
 					type: "page_touched",
-					workspaceId: parseWorkspaceId(workspaceId),
+					workspaceId: workspaceId,
 					of: pane.of,
 					page: pane.page,
-					agentId: parseAgentId(agentId),
+					agentId,
 				});
 			},
 			terminalAccess: this.#ports.terminalAccess,
@@ -367,18 +334,11 @@ export class Panes {
 				});
 			},
 			showPage: (workspaceId, page, focus) =>
-				this.#ports.pagesShown.showWorkspacePage(
-					parseWorkspaceId(workspaceId),
-					page,
-					{
-						focus,
-					},
-				),
+				this.#ports.pagesShown.showWorkspacePage(workspaceId, page, {
+					focus,
+				}),
 			closed: (workspaceId, pages) => {
-				this.#ports.recentlyClosed.rememberPages(
-					parseWorkspaceId(workspaceId),
-					pages,
-				);
+				this.#ports.recentlyClosed.rememberPages(workspaceId, pages);
 			},
 			questions: this.#ports.questions,
 		});
@@ -498,7 +458,7 @@ export class Panes {
 		this.#keyRefused("pane");
 	}
 
-	#keyRefused(at: "lock" | "pane"): void {
+	#keyRefused(at: KeyRefusedAt): void {
 		this.#ports.pushes.tell(PANE_CALLS.onKeyRefused, at);
 	}
 
@@ -558,13 +518,11 @@ export class Panes {
 	}
 
 	/** The browser's tabs changed: the panes that show them follow. */
-	async browserTabsChanged(workspaceId: string): Promise<void> {
+	async browserTabsChanged(workspaceId: WorkspaceId): Promise<void> {
 		const layout = this.#treeLayout;
 		if (
 			layout === undefined ||
-			!allPanes(layout.current(workspaceId) ?? { tabs: [], active: 0 }).some(
-				(one) => one.of === "browser",
-			)
+			!allPanes(layout.current(workspaceId)).some((one) => one.of === "browser")
 		)
 			return;
 		await layout
@@ -576,7 +534,7 @@ export class Panes {
 	}
 
 	/** The Editor's windows changed: their panes follow. */
-	editorWindowsChanged(workspaceId: string): void {
+	editorWindowsChanged(workspaceId: WorkspaceId): void {
 		void this.layout()
 			.list(workspaceId)
 			.catch(this.#ports.notices.sayFailure("エディタのペーンの更新"));
@@ -587,19 +545,18 @@ export class Panes {
 	 * screen at its area, and the person's pointer on its tabs, panes and
 	 * borders.
 	 */
-	answer(ipc: Pick<PageIpc, "handle" | "on">): void {
+	answer(ipc: PageAnswers): void {
 		answerCalls(ipc, PANE_CALLS, {
-			paneShown: (workspaceId, area) =>
-				this.layout().shown(parseWorkspaceId(workspaceId), area),
+			paneShown: (workspaceId, area) => this.layout().shown(workspaceId, area),
 			paneAct: async (workspaceId, words) => {
 				const answer = this.#moved("pane", words, {
 					...PERSON_OWN,
-					workspaceId: parseWorkspaceId(workspaceId),
+					workspaceId: workspaceId,
 				});
 				await this.lockMarked(true, this.#inPanes(answer));
 			},
 			paneDivide: (workspaceId, tab, path, sizes) =>
-				this.layout().divide(parseWorkspaceId(workspaceId), tab, path, sizes),
+				this.layout().divide(workspaceId, tab, path, sizes),
 		});
 	}
 }

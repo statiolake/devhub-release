@@ -69,14 +69,11 @@ import {
   withoutHidden,
   type SettingChange,
 } from "./settingsDiff.js";
-import {
-  DEFAULT_THEME_SELECTION,
-  parseThemeSelection,
-  type ThemeSelection,
-} from "./themes/theme.js";
+import { parseThemeSelection, type ThemeSelection } from "./themes/theme.js";
 import { parseTomlValue } from "./tomlSource.js";
 import { TomlSyntaxError } from "./tomlValue.js";
 import type { TomlValue } from "./tomlValue.js";
+import { DEFAULT_THEMES } from "./themes/selection.js";
 
 /**
  * The settings: what the file says (`SETTINGS_FILE`), but for the parts that
@@ -195,9 +192,7 @@ export function withoutReservedProfile(config: Config): {
 export function themeSelectionOf(config: Config): ThemeSelection {
   const selection = parseThemeSelection(config.appearance.theme);
   // `validateConfig` refused anything else before this config existed.
-  return "problem" in selection
-    ? (parseThemeSelection(DEFAULT_THEME_SELECTION) as ThemeSelection)
-    : selection;
+  return "problem" in selection ? DEFAULT_THEMES : selection;
 }
 
 /** The settings of a file that says nothing. */

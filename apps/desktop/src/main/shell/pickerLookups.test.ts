@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REPOSITORY_LOOKUP_DEADLINE_MS } from "../runtime/cadence.js";
+import { isCancellation } from "../../model/failure.js";
 import type { CancellationToken } from "../terminal/ports.js";
 import { deadlinedLookup, PickerLookups } from "./pickerLookups.js";
 
@@ -48,7 +49,33 @@ describe("what a question waits for", () => {
 			Promise.resolve("there"),
 		);
 		await expect(first).resolves.toBe("検索はキャンセルされました。");
+		await expect(
+			lookups.bounded("example/widget", (cancel) => {
+				cancel.cancel();
+				return Promise.reject(new Error("stopped"));
+			}),
+		).rejects.toSatisfy(isCancellation);
 		await expect(second).resolves.toBe("there");
+	});
+
+	it("is cancelled, not late, when its question went away before the deadline and what it ran ends after it", async () => {
+		const lookups = new PickerLookups();
+		let stop: (() => void) | undefined;
+		const said = expect(
+			lookups.bounded(
+				"example/widget",
+				() =>
+					new Promise((_, reject) => {
+						stop = () => {
+							reject(new Error("no answer"));
+						};
+					}),
+			),
+		).rejects.toSatisfy(isCancellation);
+		lookups.cancel();
+		await vi.advanceTimersByTimeAsync(REPOSITORY_LOOKUP_DEADLINE_MS);
+		stop?.();
+		await said;
 	});
 
 	it("ends when its question goes away, one with no deadline too", async () => {

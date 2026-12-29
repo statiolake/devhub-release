@@ -14,9 +14,12 @@
  * themselves are the controller's, outside React.
  */
 
+import { grouped } from "../../model/amounts";
+import { SeverityMark } from "../../shell/components/SeverityMark";
+import { UNSAVED_LABEL } from "./picker/Picker";
+import { UNTRUSTED_WORD } from "../../model/trust";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import {
-  clearStatus,
   registerStatus,
   type StatusItem,
 } from "../../shell/statusBar/registry";
@@ -114,13 +117,13 @@ export function Chrome({
   );
 }
 
-/** A server's state as its item's icon (`macos.css` `.mac-icon-*`, `.mac-severity-*`). */
-const SERVER_ICONS: Readonly<Record<ServerItemState, string>> = {
-  serving: "mac-icon mac-icon-check",
-  busy: "mac-spinner",
-  off: "mac-icon mac-icon-circle-slash",
-  warning: "mac-severity mac-severity-warning",
-  error: "mac-severity mac-severity-error",
+/** A server's state as its item's icon (`macos.css` `.mac-icon-*`, `SeverityMark`). */
+const SERVER_ICONS: Readonly<Record<ServerItemState, ReactNode>> = {
+  serving: <span className="mac-icon mac-icon-check" />,
+  busy: <span className="mac-spinner" />,
+  off: <span className="mac-icon mac-icon-circle-slash" />,
+  warning: <SeverityMark level="warning" />,
+  error: <SeverityMark level="error" />,
 };
 
 /** A server's state in words, for its accessible name and tooltip. */
@@ -166,7 +169,7 @@ export function statusItems(
   /** A server's extension's page, as the card over its word. */
   pageCard?: StatusPageCard,
 ): readonly StatusItem[] {
-  const flags = [...(status.modified ? ["変更あり"] : []), ...status.flags];
+  const flags = [...(status.modified ? [UNSAVED_LABEL] : []), ...status.flags];
   const left: StatusItem[] = [
     // What has no modes (the file tree, a preview) starts with what it is.
     status.mode === undefined
@@ -205,7 +208,7 @@ export function statusItems(
             side: "left" as const,
             order: 3.5,
             tone: "warning" as const,
-            icon: <span className="mac-severity mac-severity-warning" />,
+            icon: <SeverityMark level="warning" />,
             text: status.file.text,
             tooltip: `${status.file.detail}（クリックで選択肢を表示）`,
             press: status.file.press,
@@ -243,9 +246,9 @@ export function statusItems(
       id: "editor.untrusted",
       side: "left",
       order: 6,
-      icon: <span className="mac-severity mac-severity-warning" />,
+      icon: <SeverityMark level="warning" />,
       tone: "warning",
-      text: "未信頼",
+      text: UNTRUSTED_WORD,
       tooltip: `${why}（クリックで信頼を確認）`,
       press: () => {
         askTrust(folder);
@@ -262,7 +265,7 @@ export function statusItems(
         id: "editor.errors",
         side: "left",
         order: 4,
-        icon: <span className="mac-severity mac-severity-error" />,
+        icon: <SeverityMark level="error" />,
         tone: "error",
         count: diagnostics.errors,
         tooltip: `${diagnostics.detail}（:${listDiagnostics.name}）`,
@@ -272,7 +275,7 @@ export function statusItems(
         id: "editor.warnings",
         side: "left",
         order: 5,
-        icon: <span className="mac-severity mac-severity-warning" />,
+        icon: <SeverityMark level="warning" />,
         tone: "warning",
         count: diagnostics.warnings,
         tooltip: `${diagnostics.detail}（:${listDiagnostics.name}）`,
@@ -298,7 +301,7 @@ export function statusItems(
   if (folded.length > 0)
     add({
       id: "editor.servers",
-      icon: <span className={SERVER_ICONS[worst]} />,
+      icon: SERVER_ICONS[worst],
       ...toneOf(worst),
       text: `言語サーバー ${String(folded.length)}`,
       tooltip: `言語サーバー ${String(folded.length)}: ${SERVER_STATE_LABELS[worst]}。${servers?.detail ?? ""}（:${SERVER_INFO}）`,
@@ -313,7 +316,7 @@ export function statusItems(
     const said = `${one.name}: ${SERVER_STATE_LABELS[one.state]}。${one.detail}`;
     add({
       id: `editor.server.${one.name}`,
-      icon: <span className={SERVER_ICONS[one.state]} />,
+      icon: SERVER_ICONS[one.state],
       ...toneOf(one.state),
       text: one.name,
       ...(card !== undefined
@@ -348,7 +351,7 @@ export function statusItems(
             ...(servers.problems
               ? {
                   tone: "warning" as const,
-                  icon: <span className="mac-severity mac-severity-warning" />,
+                  icon: <SeverityMark level="warning" />,
                 }
               : {}),
             tooltip: `${servers.detail}（:${SERVER_INFO}）`,
@@ -381,8 +384,8 @@ export function statusItems(
       text: placeWords(status.search),
       tooltip:
         index === 0
-          ? `「${pattern}」: ${String(total)} 件。カーソルはどの一致よりも前にあります`
-          : `「${pattern}」: ${String(total)} 件中 ${String(index)} 件目`,
+          ? `「${pattern}」: ${grouped(total)} 件。カーソルはどの一致よりも前にあります`
+          : `「${pattern}」: ${grouped(total)} 件中 ${grouped(index)} 件目`,
     });
   }
   if (status.cursors !== undefined)
@@ -432,7 +435,7 @@ function WindowStatus({
   });
   useEffect(
     () => () => {
-      clearStatus(page);
+      registerStatus(page, []);
     },
     [page],
   );

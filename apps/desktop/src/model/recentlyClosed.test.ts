@@ -1,3 +1,4 @@
+import { anAgentId, anAgentProfileId } from "./ids.testKit.js";
 import { locationKey } from "./location.js";
 import { sessionId } from "./ids.js";
 import { describe, expect, it } from "vitest";
@@ -22,7 +23,7 @@ import {
 } from "./recentlyClosed.js";
 
 const reviewer: ClosedAgentRecord = {
-  profile_id: "claude",
+  profile_id: anAgentProfileId("claude"),
   profile_kind: "claude",
   display_name: "Reviewer",
   named: true,
@@ -221,7 +222,12 @@ describe("reading it from the file", () => {
         { ...workspaceEntry("/c"), agents: [{}] },
         null,
       ]),
-    ).toEqual([good, workspaceEntry("/b", 2, [reviewer])]);
+    ).toEqual([
+      good,
+      workspaceEntry("/b", 2, [reviewer]),
+      // An Agent of it that does not read is not worth the Workspace.
+      workspaceEntry("/c"),
+    ]);
   });
 });
 
@@ -302,7 +308,7 @@ describe("a deleted worktree in the file", () => {
 });
 
 describe("a link to a closed Agent", () => {
-  const ID = "3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e";
+  const ID = anAgentId("3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e");
   const linked: ClosedAgentRecord = { ...reviewer, agent_id: ID };
   const own: ClosedEntryRecord = {
     kind: "agent",
@@ -345,7 +351,7 @@ describe("a link to a closed Agent", () => {
     const sessionless: ClosedEntryRecord = {
       ...own,
       agent: {
-        profile_id: "c",
+        profile_id: anAgentProfileId("c"),
         profile_kind: "custom",
         display_name: "Shell",
         agent_id: ID,
@@ -360,8 +366,16 @@ describe("a link to a closed Agent", () => {
   });
 
   it("follows an Agent reopened under a new id, through every id it had", () => {
-    let aliases = rememberAlias([], "aaaa1111", "bbbb2222");
-    aliases = rememberAlias(aliases, "bbbb2222", "cccc3333");
+    let aliases = rememberAlias(
+      [],
+      anAgentId("aaaa1111"),
+      anAgentId("bbbb2222"),
+    );
+    aliases = rememberAlias(
+      aliases,
+      anAgentId("bbbb2222"),
+      anAgentId("cccc3333"),
+    );
     expect(aliasedAgent(aliases, "aaaa1111")).toBe("cccc3333");
     expect(aliasedAgent(aliases, "bbbb")).toBe("cccc3333");
     expect(
@@ -377,7 +391,7 @@ describe("a link to a closed Agent", () => {
   });
 
   it("reopens the successor when it was closed again", () => {
-    const aliases = rememberAlias([], "aaaa1111", ID);
+    const aliases = rememberAlias([], anAgentId("aaaa1111"), ID);
     expect(
       closedAgentLink("aaaa1111", { aliases, stack: [own], isOpen: none }),
     ).toMatchObject({ kind: "reopen", entry: own });

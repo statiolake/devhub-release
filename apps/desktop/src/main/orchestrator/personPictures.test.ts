@@ -12,11 +12,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	keepPictures,
+	keepUnsent,
 	pictureFolder,
 	readPersonPicture,
 	releaseFolders,
 	releaseUnsent,
-	unsentFolder,
 } from "./personPictures.js";
 import { MAX_FILE, MAX_TOTAL } from "./attachments.js";
 
@@ -134,9 +134,9 @@ describe("the pictures of words never sent", () => {
 		const root = mkdtempSync(join(tmpdir(), "devhub-unsent-"));
 		const now = Date.now();
 		expect(releaseUnsent(root, now)).toEqual([]);
-		const folder = unsentFolder(root);
-		const [old] = keepPictures(folder, "task-1", [{ name: "a", bytes: PNG }]);
-		keepPictures(folder, "task-2", [{ name: "b", bytes: PNG }]);
+		const folder = join(root, "unsent");
+		const [old] = keepUnsent(root, taskId(1), [{ name: "a", bytes: PNG }]);
+		keepUnsent(root, taskId(2), [{ name: "b", bytes: PNG }]);
 		const theirs = join(folder, "notes.png");
 		writeFileSync(theirs, PNG);
 		const past = (days: number) => new Date(now - days * 24 * 60 * 60 * 1000);

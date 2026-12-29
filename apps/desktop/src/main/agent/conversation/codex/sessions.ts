@@ -5,19 +5,24 @@
  * directory. A short-lived app-server is started for the one question.
  */
 
+import { PROBE_LIMITS } from "../../../runtime/remoteScript.js";
+import { newestFirst } from "../../../../model/pastSession.js";
+import { asRecord } from "../../../../model/record.js";
+import type {
+	PastSession,
+	SessionScope,
+} from "../../../../model/pastSession.js";
 import { SESSIONS_READ } from "../../../../model/verbCards.js";
-import { machineScript, whyFailed } from "../../../runtime/machineScript.js";
+import { machineScript } from "../../../runtime/machineScript.js";
 import { codexRolloutOf, codexThreadFolders } from "./sessionFiles.js";
 import type { SessionId } from "../../../../model/ids.js";
 import { readText } from "../../../runtime/wholeText.js";
-import { machinePrefix } from "../../../../model/machineName.js";
 import {
 	type SessionProfile,
-	type SessionScope,
 	type RepositoryWorktrees,
-	type PastSession,
 	askMachine,
 	clippedLine,
+	mustAnswer,
 } from "../sessionReading.js";
 import type { Runtime } from "../../../runtime/runtime.js";
 import type { ThreadSourceKind } from "./protocol/v2/ThreadSourceKind.js";
@@ -68,9 +73,10 @@ export async function codexRollout(
 	session: SessionId,
 ): Promise<string | undefined> {
 	const home = await codexHome(runtime, profile);
+	const what = `DevHub は ${home} で Codex のスレッド ${session} を探せませんでした`;
 	const answer = await askMachine(
 		runtime,
-		`DevHub は Codex のスレッド ${session} を探せませんでした`,
+		what,
 	)({
 		argv: machineScript(CODEX_ROLLOUT_SCRIPT, [
 			home,
@@ -79,18 +85,11 @@ export async function codexRollout(
 		]),
 		deadline: OperationDeadline.in(15_000),
 		cancel: new CancellationToken(),
-		limits: {
-			stdoutBytes: 16 * 1024,
-			stderrBytes: 16 * 1024,
-			overflow: { kind: "truncate" },
-		},
+		limits: PROBE_LIMITS,
 	});
-	if (answer.code === 0)
-		return `${home}/${answer.stdout.toString("utf8").trim()}`;
 	if (answer.code === 1) return undefined;
-	throw new SessionsUnreadable(
-		`DevHub は ${machinePrefix(runtime.names)}${home} で Codex のスレッド ${session} を探せませんでした: ${whyFailed(answer)}`,
-	);
+	mustAnswer(runtime, what, answer);
+	return `${home}/${answer.stdout.toString("utf8").trim()}`;
 }
 
 /** How many threads the listing of a repository's removed worktrees looks through. */
@@ -136,17 +135,10 @@ export async function codexImportedThreads(
 /** The thread ids an import ledger's text names. Exported for its tests. */
 export function importedThreadIds(text: string): ReadonlySet<string> {
 	const ids = new Set<string>();
-	const ledger: unknown = JSON.parse(text);
-	const records =
-		typeof ledger === "object" && ledger !== null
-			? (ledger as Record<string, unknown>)["records"]
-			: undefined;
+	const records = asRecord(JSON.parse(text))?.["records"];
 	if (!Array.isArray(records)) return ids;
 	for (const record of records as unknown[]) {
-		const id =
-			typeof record === "object" && record !== null
-				? (record as Record<string, unknown>)["imported_thread_id"]
-				: undefined;
+		const id = asRecord(record)?.["imported_thread_id"];
 		if (typeof id === "string" && id.length > 0) ids.add(id);
 	}
 	return ids;
@@ -236,11 +228,7 @@ function mergeListings(
 ): readonly PastSession[] {
 	const seen = new Set(first.map((session) => session.id));
 	return [...first, ...second.filter((session) => !seen.has(session.id))]
-		.sort(
-			(a, b) =>
-				(b.updatedAt ?? Number.NEGATIVE_INFINITY) -
-				(a.updatedAt ?? Number.NEGATIVE_INFINITY),
-		)
+		.sort(newestFirst)
 		.slice(0, SESSIONS_READ);
 }
 

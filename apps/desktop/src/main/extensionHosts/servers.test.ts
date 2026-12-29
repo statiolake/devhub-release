@@ -1,9 +1,11 @@
 /** The servers a host is told it runs: the settings', then the parts' (`servers.ts`). */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
+import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
+import type { HostedServer } from "../../model/hostedServer.js";
 import { describe, expect, it } from "vitest";
 
 import type { BrokerExtension } from "../../ipc/extensionBroker.js";
-import type { LspServerConfigWire } from "../../ipc/extensionHost.js";
 import type { ExtensionManifest } from "../../model/extensions/manifest.js";
 import { pathMapFromMounts } from "../runtime/pathMap.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
@@ -29,15 +31,12 @@ function extension(
 	parts: ExtensionManifest["parts"],
 	approved: BrokerExtension["approved"],
 ): BrokerExtension {
-	return {
+	return aBrokerExtension({
 		repository,
 		manifest: { parts, version: "0.3.0" } as unknown as ExtensionManifest,
-		tag: "v1",
 		approved,
-		grants: [],
 		directory: "/mac/dir",
-		secrets: {},
-	};
+	});
 }
 
 const part = (id: string, command: string[]) =>
@@ -80,7 +79,7 @@ describe("the servers a host runs", () => {
 		const asked: string[] = [];
 		const packages = {
 			installed: (
-				server: LspServerConfigWire,
+				server: HostedServer,
 				wanted: { readonly package: string },
 			) => {
 				asked.push(`${server.name}:${wanted.package}`);
@@ -138,10 +137,10 @@ describe("the servers a host runs", () => {
 			},
 		};
 		const place = { id: "box", names: { host: "box" } } as never;
-		let finish: (wire: LspServerConfigWire) => void = () => undefined;
+		let finish: (wire: HostedServer) => void = () => undefined;
 		const packages = {
 			installed: () => {
-				return new Promise<LspServerConfigWire>((resolve) => {
+				return new Promise<HostedServer>((resolve) => {
 					finish = resolve;
 				});
 			},
@@ -166,7 +165,7 @@ describe("the servers a host runs", () => {
 		]);
 		expect(told).toBe(0);
 		finish({ ...first[0]!, installing: undefined, unavailable: "no go" });
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		await nextMoment();
 		expect(told).toBe(1);
 	});
 
@@ -203,7 +202,7 @@ describe("the servers a host runs", () => {
 			deliver: () => Promise.resolve("/ext"),
 		};
 		const packages = {
-			installed: (server: LspServerConfigWire, wanted: unknown) => {
+			installed: (server: HostedServer, wanted: unknown) => {
 				asked.push({ server, wanted });
 				return Promise.resolve({
 					...server,

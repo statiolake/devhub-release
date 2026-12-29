@@ -1,5 +1,6 @@
 /** Past sessions as the command line goes on with them (`tell/sessions.ts`). */
 
+import { aWorkspaceId, anAgentProfileId } from "../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { workspaceId, sessionId } from "../../../model/ids.js";
 import { scratchModel } from "../../../model/workspaces.testKit.js";
@@ -55,9 +56,13 @@ describe("a session gone on with from the command line", () => {
 		const { did, model, sessions } = world();
 		const scratch = model.workspace(model.scratchWorkspaceId)!;
 		expect(
-			await sessions.resumeSession(String(scratch.id), "claude", {
-				id: "s1",
-			} as never),
+			await sessions.resumeSession(
+				aWorkspaceId(String(scratch.id)),
+				anAgentProfileId("claude"),
+				{
+					id: "s1",
+				} as never,
+			),
 		).toBe(scratch.id);
 		expect(did).toEqual([`resume s1 at ${scratch.root}`]);
 	});
@@ -65,9 +70,14 @@ describe("a session gone on with from the command line", () => {
 	it("opens its folder, unfocused, when it is asked for there", async () => {
 		const { did, sessions } = world();
 		expect(
-			await sessions.resumeSessionIn("/projects/app", THIS_MACHINE, "claude", {
-				id: "s1",
-			} as never),
+			await sessions.resumeSessionIn(
+				"/projects/app",
+				THIS_MACHINE,
+				anAgentProfileId("claude"),
+				{
+					id: "s1",
+				} as never,
+			),
 		).toBe(OPENED);
 		expect(did).toEqual([
 			"resume s1 at /projects/app",
@@ -77,13 +87,24 @@ describe("a session gone on with from the command line", () => {
 
 	it("is known by what was kept of it, and by nothing under a profile nobody has", () => {
 		const { sessions } = world();
-		expect(sessions.knownSession("claude", sessionId("s1"))).toEqual({
+		expect(
+			sessions.knownSession(anAgentProfileId("claude"), sessionId("s1")),
+		).toEqual({
 			meta: { role: "review" },
 		});
-		expect(sessions.knownSession("claude", sessionId("s2"))).toEqual({});
-		expect(sessions.knownSession("gone", sessionId("s1"))).toEqual({});
+		expect(
+			sessions.knownSession(anAgentProfileId("claude"), sessionId("s2")),
+		).toEqual({});
+		expect(
+			sessions.knownSession(anAgentProfileId("gone"), sessionId("s1")),
+		).toEqual({});
 		expect(() =>
-			sessions.setSessionMeta("gone", sessionId("s1"), "role", "x"),
+			sessions.setSessionMeta(
+				anAgentProfileId("gone"),
+				sessionId("s1"),
+				"role",
+				"x",
+			),
 		).toThrow("「gone」というエージェントプロファイルはありません");
 	});
 });

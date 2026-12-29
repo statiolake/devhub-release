@@ -5,6 +5,7 @@
  * never touched, and no value in what is said.
  */
 
+import { aLoginEntry } from "./logins.testKit.js";
 import { SecretValue } from "./secretValue.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -233,7 +234,7 @@ describe("what DevHub has of a saved password, before any is brought in", () => 
 		const book = new LoginBook(join(state, "logins.json"));
 		const store = memoryStore(failOn);
 		for (const [uri, { origins, user, password }] of Object.entries(entries)) {
-			book.add({ ref: uri, origins, user, hints: [] });
+			book.add(aLoginEntry({ ref: uri, origins, user }));
 			if (password !== undefined) store.values.set(uri, password);
 		}
 		/** Each saved password as `origin user password`, and how it stands. */

@@ -11,9 +11,10 @@
  * `syncTrees`).
  */
 
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import { boardAlone } from "../../model/navigationContext.js";
 import type { WorkspaceId, AgentId } from "../../model/ids.js";
 import type { AppSnapshotWire } from "../../ipc/appShell.js";
-import { boardAlone } from "../../model/snapshotReading.js";
 import type { Config } from "../../model/config.js";
 import {
 	DISCARD_KEEPS,
@@ -38,6 +39,8 @@ import { operatedBrowserNotices } from "../browser/operatedNotices.js";
 import type { AppModel } from "../../model/appModel.js";
 import { type Notices } from "./notices.js";
 import type { ShellWindow } from "./shellWindow.js";
+
+export const SHOWING_A_BROWSER_TAB = "ブラウザのタブの表示";
 
 /**
  * The kinds drawn on their Workspace's port (its region instance): an
@@ -68,17 +71,20 @@ export interface PagePublicationPorts {
 	/** Every Agent the model has, by id. */
 	readonly agentIds: () => ReadonlySet<AgentId>;
 	/** Each Workspace's name, as the Sidebar says it. */
-	readonly workspaceLabels: () => ReadonlyMap<string, string>;
+	readonly workspaceLabels: () => ReadonlyMap<WorkspaceId, string>;
 	/**
 	 * What else follows which Workspaces are open, settled before their trees
 	 * are read: their settings, their extension hosts, and a Workspace for the
 	 * Orchestrator's row.
 	 */
-	readonly followWorkspaces: (snapshot: AppSnapshotWire) => void;
+	readonly followWorkspaces: () => void;
 	/** What is on screen has settled: the pages' notices follow it. */
 	readonly settled: () => void;
 	/** A browser's tab shown in its Workspace's tree, with the keys in it. */
-	readonly showBrowserTab: (workspaceId: string, tab: number) => Promise<void>;
+	readonly showBrowserTab: (
+		workspaceId: WorkspaceId,
+		tab: BrowserTabId,
+	) => Promise<void>;
 	/** Each of these is there once the runtimes run. */
 	readonly browsers: () => BrowserHost;
 	readonly editors: () => EditorHost;
@@ -103,8 +109,8 @@ export class PagePublication {
 	#editorOnScreen: ReadonlySet<WorkspaceId> = new Set();
 
 	/** Whether the Workspace's Editor is on screen, as last arranged. */
-	editorOnScreen(workspaceId: string): boolean {
-		const shown: ReadonlySet<string> = this.#editorOnScreen;
+	editorOnScreen(workspaceId: WorkspaceId): boolean {
+		const shown: ReadonlySet<WorkspaceId> = this.#editorOnScreen;
 		return shown.has(workspaceId);
 	}
 
@@ -115,7 +121,7 @@ export class PagePublication {
 	/** The Workspaces that have an Editor page now. */
 	readonly #editorLive = new Set<WorkspaceId>();
 	/** The pages being flushed to be discarded (`EditorHost.retire`). */
-	readonly #editorRetiring = new Set<string>();
+	readonly #editorRetiring = new Set<WorkspaceId>();
 	/** The Workspaces whose page host is in the window: each has its port. */
 	readonly #pageHosts = new Set<WorkspaceId>();
 
@@ -139,7 +145,7 @@ export class PagePublication {
 		const shell = this.#ports.window();
 		if (shell.window.isDestroyed()) return;
 		const appearance = this.#ports.appearance();
-		this.#ports.followWorkspaces(snapshot);
+		this.#ports.followWorkspaces();
 		// Every Workspace's tree is said to the window; the pages of those
 		// shown most recently are in it, the one on screen shown and every
 		// other kept, hidden, so coming back to one is showing what is there;
@@ -194,7 +200,7 @@ export class PagePublication {
 				: [],
 		);
 		// A Workspace closed (a done task's worktree among them) holds nothing.
-		const open = new Set<string>(model.rows.map((one) => one.id));
+		const open = new Set<WorkspaceId>(model.rows.map((one) => one.id));
 		this.#shownRecency = this.#shownRecency.filter((id) => open.has(id));
 		for (const id of [...this.#editorHad]) {
 			if (open.has(id)) continue;
@@ -263,7 +269,7 @@ export class PagePublication {
 				open: (workspaceId, tab) => {
 					this.#ports
 						.showBrowserTab(workspaceId, tab)
-						.catch(this.#ports.notices.sayFailure("ブラウザのタブの表示"));
+						.catch(this.#ports.notices.sayFailure(SHOWING_A_BROWSER_TAB));
 				},
 				takeOver: (workspaceId) => {
 					this.#ports.browsers().takeOver(workspaceId);

@@ -3,7 +3,12 @@
  * clones, the branch an Issue has, the folders a clone could go into.
  */
 
-import { namedFailure, workspaceFailure } from "../../model/failure.js";
+import { limitLength } from "../../model/amounts.js";
+import {
+	cancelledFailure,
+	namedFailure,
+	workspaceFailure,
+} from "../../model/failure.js";
 import { REPOSITORY_LOOKUP_DEADLINE_MS } from "../runtime/cadence.js";
 import { CancellationToken } from "../terminal/ports.js";
 
@@ -81,6 +86,8 @@ export async function deadlinedLookup<T>(
 	// nothing, least of all a refusal for a question they withdrew.
 	let expired = false;
 	const timer = setTimeout(() => {
+		// Withdrawn already, and what it runs has not stopped yet.
+		if (cancel.isCancelled) return;
 		expired = true;
 		cancel.cancel();
 	}, REPOSITORY_LOOKUP_DEADLINE_MS);
@@ -89,9 +96,7 @@ export async function deadlinedLookup<T>(
 	} catch (error: unknown) {
 		if (expired) {
 			throw workspaceFailure(
-				`${what} が ${String(
-					REPOSITORY_LOOKUP_DEADLINE_MS / 1000,
-				)} 秒以内に見つかりませんでした。DevHub の問い合わせ先（ワークスペースのソースか git）が応答しませんでした。`,
+				`${what} が ${limitLength(REPOSITORY_LOOKUP_DEADLINE_MS)}以内に見つかりませんでした。DevHub の問い合わせ先（ワークスペースのソースか git）が応答しませんでした。`,
 			);
 		}
 		if (cancel.isCancelled) {
@@ -99,7 +104,7 @@ export async function deadlinedLookup<T>(
 			// the lookup stopped. It is thrown rather than answered with an
 			// empty list so that a caller who somehow is still listening
 			// cannot mistake "withdrawn" for "there is nothing".
-			throw workspaceFailure("検索はキャンセルされました。");
+			throw cancelledFailure("検索はキャンセルされました。");
 		}
 		throw namedFailure(error);
 	} finally {

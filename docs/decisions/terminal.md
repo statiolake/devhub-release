@@ -1,9 +1,7 @@
 # Terminals: decision records
 
-Why `docs/terminal-mode.md` says what it says. Append-only, the oldest first: a
-record is never edited to match a later change; a later decision is a new record
-that names the one it changes. That the layout of panes is DevHub's and tmux only
-keeps the PTYs is in [layout.md](layout.md).
+Why `docs/terminal-mode.md` says what it says. That the layout of panes is DevHub's and tmux only
+keeps the PTYs is in [layout.md](layout.md). How a record is kept: [README](../README.md#decision-records).
 
 ## 1. The engine is libghostty-vt, not headless xterm.js (2026-11)
 
@@ -70,3 +68,36 @@ mode is the only terminal, and the setting is gone.
 
 Left open: the compositor's cost of the painter's canvas on a Mac's GPU is not
 measured.
+
+## 3. A prompt of several rows is not cleared before a resize (2026-12)
+
+A shell that is told its terminal has another width goes up by the rows its
+prompt had at the old one and draws it again. tmux has wrapped the prompt anew
+by then, so the count is wrong. Measured on DevHub's tmux with a prompt and a
+typed word that take one row at 100 columns and three at 40:
+
+| shell    | 100 → 40 columns                | 40 → 100 columns                |
+| -------- | ------------------------------- | ------------------------------- |
+| bash 5.2 | an old piece of it stands above | two rows of output above it go  |
+| zsh 5.9  | an old piece of it stands above | one row of output above it goes |
+| fish 3.7 | an old piece of it stands above | one row of output above it goes |
+
+Ghostty clears the prompt, and kitty keeps it from being wrapped again, by the
+marks a shell puts on it (OSC 133). The same would do here: with the prompt
+erased just before the resize, all three draw it right both ways and keep every
+row. But it has to happen in tmux's own grid, before tmux wraps it, and there
+is no sound way there:
+
+- tmux 3.7c, and its master, keep the marks and do nothing with them on a
+  resize. A patch would be DevHub's own, and DevHub carries only fixes tmux
+  itself has made (`scripts/build_tmux.py`).
+- No tmux command writes into a pane that runs a program. What is left is to
+  write to the pane's terminal device from beside the shell, on its machine:
+  between reading where the prompt starts and erasing it, a command the person
+  starts writes there too, and its output is what is erased.
+- DevHub marks no prompt. Its one hook in a shell is zsh's, for the PATH
+  (`terminal/paneTools.ts`); bash has none that does not replace how it reads
+  the person's startup files.
+
+Clearing it in the view alone would hide nothing: the picture is read from tmux
+again after every resize. This is open again once tmux clears a marked prompt.

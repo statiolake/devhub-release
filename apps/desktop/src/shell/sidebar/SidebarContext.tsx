@@ -13,6 +13,7 @@
  * it back. The Sidebar raises what began here and draws none of it.
  */
 
+import type { AgentId, WorkspaceId } from "../../model/ids";
 import {
   createContext,
   useCallback,
@@ -20,14 +21,10 @@ import {
   useMemo,
   type ReactNode,
 } from "react";
-import type {
-  AppIntentWire,
-  AppOutcomeWire,
-  PromptCacheWire,
-} from "../../ipc/appShell";
+import type { AppIntentWire, PromptCacheWire } from "../../ipc/appShell";
 import { shellBridge } from "../window/bridge";
+import { windowCalls, type WindowCalls } from "../model/windowCalls";
 import {
-  documentModel,
   partsOf,
   useModel,
   type Model,
@@ -45,24 +42,19 @@ const PARTS = [
 
 const columnParts = (model: Model) => partsOf(model, PARTS);
 
-export interface SidebarValue extends Pick<Model, (typeof PARTS)[number]> {
-  readonly dispatch: (
-    intent: AppIntentWire,
-  ) => Promise<AppOutcomeWire | undefined>;
-  /** Get rid of a workspace, whatever kind. **The one path**; see the bridge. */
-  readonly closeWorkspace: (workspaceId: string) => void;
+export interface SidebarValue
+  extends Pick<Model, (typeof PARTS)[number]>,
+    WindowCalls {
   /** A destination a row named, in that row's Workspace's browser. */
-  readonly openLink: (url: string, workspaceId: string) => void;
+  readonly openLink: (url: string, workspaceId: WorkspaceId) => void;
   /** The Agent's own CLI on its conversation, typed into a terminal. */
-  readonly openCliInTerminal: (agentId: string) => void;
+  readonly openCliInTerminal: (agentId: AgentId) => void;
   /** Row menu's Attach Container…: main asks which, on the machine. */
-  readonly attachContainer: (workspaceId: string) => void;
-  /** Hand a failure to main. What arrived is never raised again. */
-  readonly reportFailure: (error: unknown) => void;
+  readonly attachContainer: (workspaceId: WorkspaceId) => void;
 }
 
 /** The Agent's prompt cache, if it has one: its row is drawn again as it moves. */
-export function usePromptCache(agentId: string): PromptCacheWire | undefined {
+export function usePromptCache(agentId: AgentId): PromptCacheWire | undefined {
   return useModel(["promptCaches"], (model) => model.promptCaches[agentId]);
 }
 
@@ -106,27 +98,21 @@ export function useSidebarDispatch(): (intent: AppIntentWire) => void {
 export function SidebarProvider({ children }: { children: ReactNode }) {
   const parts = useModel(PARTS, columnParts);
 
-  // The calls, the same for the column's life. This page draws no modals:
-  // a confirmation goes to main, which puts it on the modal layer (the
-  // Model's default).
+  // The calls, the same for the column's life.
   const calls = useMemo(() => {
     const bridge = shellBridge();
-    const model = documentModel(bridge);
+    const calls = windowCalls();
     return {
-      dispatch: (intent: AppIntentWire) => model.dispatch(intent),
-      closeWorkspace: (workspaceId: string) => {
-        void bridge.closeWorkspace(workspaceId).catch(model.raise);
+      ...calls,
+      openLink: (url: string, workspaceId: WorkspaceId) => {
+        void bridge.openLink(url, { workspaceId }).catch(calls.reportFailure);
       },
-      openLink: (url: string, workspaceId: string) => {
-        void bridge.openLink(url, { workspaceId }).catch(model.raise);
+      openCliInTerminal: (agentId: AgentId) => {
+        void bridge.openCliInTerminal(agentId).catch(calls.reportFailure);
       },
-      openCliInTerminal: (agentId: string) => {
-        void bridge.openCliInTerminal(agentId).catch(model.raise);
+      attachContainer: (workspaceId: WorkspaceId) => {
+        void bridge.attachContainer(workspaceId).catch(calls.reportFailure);
       },
-      attachContainer: (workspaceId: string) => {
-        void bridge.attachContainer(workspaceId).catch(model.raise);
-      },
-      reportFailure: model.raise,
     };
   }, []);
 

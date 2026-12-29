@@ -1,18 +1,20 @@
+import { HandClock } from "../../model/clock.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { bothRead } from "../../model/refusal.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
 import type { AgentId } from "../../model/ids.js";
 import type { AgentSaid } from "../../model/agents.testKit.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
-import { FakeClock, serviceWith } from "./servicePorts.testKit.js";
+import { serviceWith } from "./servicePorts.testKit.js";
 import type { Escalations } from "./escalations.js";
 import { answerAbout, answeredNext } from "./eventWords.js";
 import { INJECTED_TEXTS } from "../../model/injectedTexts.js";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ORCHESTRATOR } from "../../model/config.testKit.js";
 import type { OrchestratorEvent } from "./events.js";
-import { FORK_CAP, NoRouterSession, PurposesExhausted } from "./forks.js";
+import { FORK_CAP } from "../../model/orchestratorModes.js";
+import { NoRouterSession, PurposesExhausted } from "./forks.js";
 import { TaskStore } from "./taskStore.js";
 import { taskRef } from "../../model/plan.js";
 import { OrchestratorService } from "./orchestratorService.js";
@@ -58,14 +60,14 @@ describe("the service with forks", () => {
 			/** No profile can run a fork while this says so (`PurposesExhausted`). */
 			exhausted?: () => boolean;
 			/** The ports' `transcript`. */
-			transcript?: (agentId: string) => Promise<string | undefined>;
+			transcript?: (agentId: AgentId) => Promise<string | undefined>;
 			/** The mode it starts in; absent: full (off for a launch). */
 			mode?: "full" | "saving" | "off";
 		} = {},
 	) {
 		const router = { session: options.launch !== true };
 		const to: [string, string][] = [];
-		const clock = new FakeClock();
+		const clock = new HandClock(1_000_000);
 		const sent: string[] = [];
 		const started: { label: string; text: string }[] = [];
 		/** DevHub's own failures on the アプリ内通知, by key. */
@@ -74,7 +76,7 @@ describe("the service with forks", () => {
 			{
 				id: ORCH,
 				name: "orchestrator",
-				workspaceId: "w",
+				workspaceId: aWorkspaceId("w"),
 				status: "idle",
 				close: "idle",
 				presentation: "gui",
@@ -98,7 +100,7 @@ describe("the service with forks", () => {
 			deliver: (agent, text) => {
 				sent.push(text);
 				to.push([agent, text]);
-				return {};
+				return { kind: "written", written: 0 };
 			},
 			publish: () => undefined,
 			forks: {
@@ -110,14 +112,14 @@ describe("the service with forks", () => {
 						return Promise.reject(
 							new PurposesExhausted(
 								"no profile can run a leader",
-								clock.now + 3_600_000,
+								clock.now() + 3_600_000,
 								[
 									{
 										profile: "claude-max",
 										unusable: {
 											provider: "anthropic",
 											reason: bothRead("上限に達した"),
-											until: clock.now + 3_600_000,
+											until: clock.now() + 3_600_000,
 										},
 									},
 								],
@@ -132,7 +134,7 @@ describe("the service with forks", () => {
 					agents.push({
 						id: anAgentId(`fork-${String(started.length)}`),
 						name: request.label,
-						workspaceId: "w",
+						workspaceId: aWorkspaceId("w"),
 						status: "idle",
 						close: "idle",
 						presentation: "gui",
@@ -208,7 +210,7 @@ describe("the service with forks", () => {
 		run.agents.push({
 			id: fresh,
 			name: "orchestrator",
-			workspaceId: "w",
+			workspaceId: aWorkspaceId("w"),
 			status: "idle",
 			close: "idle",
 			presentation: "gui",
@@ -258,7 +260,7 @@ describe("the service with forks", () => {
 		).toEqual([]);
 		expect(run.service.troubles.all()).toEqual([]);
 		// Level: the same one while the pool is held, past any hour.
-		run.clock.now += 2 * 3_600_000;
+		run.clock.jump(2 * 3_600_000);
 		run.service.observe();
 		expect([...run.notices.keys()]).toEqual(["orchestrator:no_profile"]);
 		// 「再試行」 while still exhausted: tried now, held again, said again.
@@ -441,7 +443,7 @@ describe("the service with forks", () => {
 		run.agents.push({
 			id: WORKER,
 			name: "worker",
-			workspaceId: "w",
+			workspaceId: aWorkspaceId("w"),
 			status: "idle",
 			close: "idle",
 			presentation: "gui",
@@ -476,7 +478,7 @@ describe("the service with forks", () => {
 		run.agents.push({
 			id: WORKER,
 			name: "worker",
-			workspaceId: "w",
+			workspaceId: aWorkspaceId("w"),
 			status: "idle",
 			close: "idle",
 			presentation: "gui",
@@ -506,7 +508,7 @@ describe("the service with forks", () => {
 			sending: false,
 		};
 		run.service.observe();
-		run.clock.now += 30 * 60_000;
+		run.clock.jump(30 * 60_000);
 		run.service.observe();
 		expect(nagged()).toBe(false);
 		// 確認中 from the handler's delivery: the answered question is gone.
@@ -531,7 +533,7 @@ describe("the service with forks", () => {
 		run.agents.push({
 			id: WORKER,
 			name: "worker",
-			workspaceId: "w",
+			workspaceId: aWorkspaceId("w"),
 			status: "idle",
 			close: "idle",
 			presentation: "gui",
@@ -623,7 +625,9 @@ describe("the service with forks", () => {
 				by: { kind: "party", name: "human: Bob" },
 				before: [taskRef(task.id)],
 			});
-			run.clock.now = run.service.tasks.plan().checkDueAt(gate.id)! + 1;
+			run.clock.jump(
+				run.service.tasks.plan().checkDueAt(gate.id)! + 1 - run.clock.now(),
+			);
 			run.service.observe();
 			await tick();
 			const at = run.started.findIndex((one) =>
@@ -704,7 +708,7 @@ describe("the service with forks", () => {
 			run.service.leaderTurns.assign(ORCH);
 			run.service.observe();
 			const other = run.service.tasks.newTask({ title: "別件" });
-			run.clock.now += 61_000;
+			run.clock.jump(61_000);
 			run.service.observe();
 			const cause = ask(run, other.id, ORCH).cause!;
 			expect(cause.words.startsWith("リーダー: ")).toBe(true);
@@ -720,12 +724,12 @@ describe("the service with forks", () => {
 			run.service.leaderTurns.assign(ORCH);
 			run.service.observe();
 			const task = run.service.tasks.newTask({ title: "別件" });
-			run.clock.now += 61_000;
+			run.clock.jump(61_000);
 			run.service.observe();
 			const router = run.agents.find((one) => one.id === ORCH)!;
 			const status = (to: AgentStatus) => {
 				(router as { status: AgentStatus }).status = to;
-				run.clock.now += 1_000;
+				run.clock.jump(1_000);
 				run.service.observe();
 			};
 			// Within its turn on what it was sent: that delivery is the cause.
@@ -752,13 +756,13 @@ describe("the service at launch: the router has no session to fork yet", () => {
 		const store = TaskStore.inMemory();
 		// Restored: assigned before this launch, no init sent yet.
 		store.setOrchestrator(ORCH);
-		const service = serviceWith(new FakeClock(), {
+		const service = serviceWith(new HandClock(1_000_000), {
 			store,
 			agents: () => [
 				{
 					id: ORCH,
 					name: "orchestrator",
-					workspaceId: "w",
+					workspaceId: aWorkspaceId("w"),
 					status: router.status,
 					close: "idle",
 					presentation: "gui",
@@ -770,7 +774,7 @@ describe("the service at launch: the router has no session to fork yet", () => {
 			}),
 			deliver: (_agent, text) => {
 				sent.push(text);
-				return {};
+				return { kind: "written", written: 0 };
 			},
 			publish: () => undefined,
 			forks: {

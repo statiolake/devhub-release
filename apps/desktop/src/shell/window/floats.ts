@@ -14,7 +14,8 @@
  * What floats out of a frame: a menu, a popover, a hover, a sheet or a
  * picker (the modal layer), a dialog, the command line and what its
  * Editor's component hoists out of it (the completion menu, its details,
- * its hovers), the tooltip, a lightbox, the Editor's float and question,
+ * its hovers), an Editor window's own completion menu and what stands beside
+ * it (`editorFloats`, `editor/monaco/load.ts`), the tooltip, a lightbox, the Editor's float and question,
  * the status bar's cards, a pane's drag, a site's question over its page.
  * Each is drawn here, portalled or appended; one drawn where its region
  * clips it (a conversation's menu inside its pane) is in its frame and is
@@ -32,11 +33,18 @@
  * anywhere else is not drawn as one at all.
  */
 
+import { hasNoArea } from "../../model/geometry";
+import { onResize } from "../onResize";
 import { useLayoutEffect, useState } from "react";
+import { cssZoom, ownBox } from "../cssZoom";
 import "./floats.css";
+import { isEndless } from "../heldStill";
+import { isLaidOut, isSeen } from "./focusAt";
 
 const LAYER_ID = "floats";
 const SLOT = "float-slot";
+/** The box each slot in the layer is over. */
+const origins = new WeakMap<Element, HTMLElement>();
 
 /** The layer of `doc`: the one in its page, or made there when first asked for (a test's page, a page of its own). */
 export function floatLayer(doc: Document = document): HTMLElement {
@@ -68,13 +76,11 @@ export function floatsShown(layer: HTMLElement): boolean {
         visibilityProperty: true,
         opacityProperty: true,
       }) &&
-      !(
-        element.checkVisibility({ visibilityProperty: true }) && moving(element)
-      )
+      !(isSeen(element) && moving(element))
     )
       continue;
     const box = element.getBoundingClientRect();
-    if (box.width <= 0 || box.height <= 0) continue;
+    if (hasNoArea(box)) continue;
     if (box.right <= 0 || box.bottom <= 0) continue;
     if (box.left >= width || box.top >= height) continue;
     return true;
@@ -92,8 +98,7 @@ function moving(element: Element): boolean {
     .getAnimations()
     .some(
       (animation) =>
-        animation.playState !== "finished" &&
-        animation.effect?.getComputedTiming().iterations !== Infinity,
+        animation.playState !== "finished" && !isEndless(animation),
     );
 }
 
@@ -140,21 +145,20 @@ export function floatSlot(
   const element = doc.createElement("div");
   element.className = className === undefined ? SLOT : `${SLOT} ${className}`;
   const place = () => {
-    const seen = origin.isConnected && origin.checkVisibility();
+    const seen = isLaidOut(origin);
     element.hidden = !seen;
     if (!seen) return;
-    const box = origin.getBoundingClientRect();
-    const zoom = origin.currentCSSZoom || 1;
-    element.style.zoom = zoom === 1 ? "" : String(zoom);
-    element.style.left = `${String(box.left / zoom)}px`;
-    element.style.top = `${String(box.top / zoom)}px`;
-    element.style.width = `${String(box.width / zoom)}px`;
-    element.style.height = `${String(box.height / zoom)}px`;
+    const box = ownBox(origin);
+    element.style.setProperty("--pane-zoom", String(cssZoom(origin)));
+    element.style.left = `${String(box.left)}px`;
+    element.style.top = `${String(box.top)}px`;
+    element.style.width = `${String(box.width)}px`;
+    element.style.height = `${String(box.height)}px`;
   };
   place();
   floatLayer(doc).append(element);
-  const resized = new ResizeObserver(place);
-  resized.observe(origin);
+  origins.set(element, origin);
+  const off = onResize([origin], place);
   // A region moved, hidden or shown again: an attribute of it, or of a
   // box it is in, changed.
   const moved = new MutationObserver(place);
@@ -169,12 +173,18 @@ export function floatSlot(
   return {
     element,
     dispose: () => {
-      resized.disconnect();
+      off();
       moved.disconnect();
       view?.removeEventListener("resize", place);
       element.remove();
     },
   };
+}
+
+/** The box the slot `element` is drawn in stands over; undefined: it is drawn in none. */
+export function slotOrigin(element: Element): HTMLElement | undefined {
+  const slot = element.closest(`.${SLOT}`);
+  return slot === null ? undefined : origins.get(slot);
 }
 
 /**

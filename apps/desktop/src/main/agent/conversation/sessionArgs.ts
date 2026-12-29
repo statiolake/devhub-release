@@ -16,19 +16,20 @@
  * folder; here is what is done with whichever CLI's it is.
  */
 
-import { type SessionId, isSessionId } from "../../../model/ids.js";
+import { type SessionNameKind } from "../../../model/agentProfile.js";
+import { type SessionId, asSessionId } from "../../../model/ids.js";
 import type { AgentProfile } from "../../../model/agentProfile.js";
 import { CLAUDE_SESSION_WORDS } from "./claude/sessionArgs.js";
 import { CODEX_SESSION_WORDS } from "./codex/sessionArgs.js";
 import { OPENCODE_SESSION_WORDS } from "./opencode/launch.js";
-import { listsSessions, type ResumableKind } from "./sessionReading.js";
+import { listsSessions } from "./sessionReading.js";
 import {
 	sessionNamed,
 	sessionPicks,
 	type SessionWords,
 } from "./sessionWords.js";
 
-const WORDS: Readonly<Record<ResumableKind, SessionWords>> = {
+const WORDS: Readonly<Record<SessionNameKind, SessionWords>> = {
 	claude: CLAUDE_SESSION_WORDS,
 	codex: CODEX_SESSION_WORDS,
 	opencode: OPENCODE_SESSION_WORDS,
@@ -86,8 +87,7 @@ export function resumedSession(
 	kind: AgentProfile["kind"],
 	args: readonly string[],
 ): SessionId | undefined {
-	const session = resumedWord(kind, args);
-	return session !== undefined && isSessionId(session) ? session : undefined;
+	return asSessionId(resumedWord(kind, args));
 }
 
 /**

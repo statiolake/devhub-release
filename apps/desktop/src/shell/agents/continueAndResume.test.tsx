@@ -5,8 +5,9 @@
  * Agent — its scope, its preview, and the sessions it cannot offer.
  */
 
+import type { PastSession } from "../../model/pastSession";
 import { sessionId } from "../../model/ids";
-import { anAgentId } from "../../model/ids.testKit";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -17,7 +18,6 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PastSessionWire } from "../../ipc/sessions";
 import type { ConversationActions } from "../conversation/ConversationContext";
 import { ConversationPane } from "./ConversationPane";
 
@@ -46,14 +46,14 @@ vi.mock("./AgentsContext", () => {
   };
 });
 
-const HERE: PastSessionWire = {
+const HERE: PastSession = {
   id: sessionId("s-here"),
   title: "Fix the build",
   updatedAt: Date.UTC(2026, 8, 20),
   cwd: "/work/project",
   resumableHere: true,
 };
-const ELSEWHERE: PastSessionWire = {
+const ELSEWHERE: PastSession = {
   id: sessionId("s-else"),
   title: "Another project's work",
   cwd: "/work/other",
@@ -85,13 +85,6 @@ beforeEach(() => {
     // Workspace's switches): never answered here, so it has none.
     onSnapshot: () => () => undefined,
   };
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
 });
 
 afterEach(() => {
@@ -104,7 +97,7 @@ function pane() {
   return render(
     <ConversationPane
       agentId={anAgentId("agent-1")}
-      workspaceId="workspace-1"
+      workspaceId={aWorkspaceId("workspace-1")}
       label="Claude 1"
       cli="Claude"
       hidden={false}

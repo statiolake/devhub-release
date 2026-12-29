@@ -45,6 +45,8 @@
  *   A trailing full stop or `!` is the sentence's, not the file's.
  */
 
+import { isWhole } from "../../model/jsonValue";
+import { withoutQuery } from "../../model/urlText";
 import {
   type TaskId,
   taskId,
@@ -55,9 +57,11 @@ import type { FileRange } from "../../ipc/conversation";
 import {
   issueReferencesInWord,
   LINK_WORD,
-  type WrittenRepository,
+  type IssueMention,
 } from "../../model/issueReferences";
 import { isBelowHome } from "../../model/homePath";
+import { namesFile, isFileUrl } from "../../model/outsideLinks";
+import { positionSuffix } from "../../model/devhubLink";
 
 /** A path as the text spells it, and where it points in the file. */
 export interface PathCandidate {
@@ -74,11 +78,7 @@ export interface PathSpan extends PathCandidate {
 }
 
 /** An Issue or pull request, as the text names it. */
-export interface WrittenIssue {
-  /** `owner/repo` or `repo` as written, or `undefined` for a bare `#12`. */
-  readonly repository: WrittenRepository;
-  readonly number: number;
-}
+export type WrittenIssue = Pick<IssueMention, "repository" | "number">;
 
 /** A reference, and the characters of the text it covers. */
 export interface IssueSpan extends WrittenIssue {
@@ -139,8 +139,10 @@ const CJK_LETTER =
  * starts. A path whose own name is in those scripts (`docs/設計.md`) ends in
  * its extension, and stays whole.
  */
-const RUN_ON =
-  /^.*?\.[A-Za-z0-9]{1,12}(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/u;
+const RUN_ON = new RegExp(
+  `^.*?\\.[A-Za-z0-9]{1,12}(?=${CJK_LETTER.source})`,
+  "u",
+);
 
 /** `:12`, `:12:5`, `:12-20`, `#L12`, `#L12-L20`, at the start of what follows a path. */
 const POSITION =
@@ -222,7 +224,7 @@ function rangeOf(
   groups: Partial<Record<string, string>>,
 ): FileRange | undefined {
   const line = Number(groups["line"] ?? groups["gLine"]);
-  if (!Number.isInteger(line) || line < 1) return undefined;
+  if (!isWhole(line, 1)) return undefined;
   const to = Number(
     groups["gTo"] ?? (groups["sep"] === "-" ? groups["second"] : NaN),
   );
@@ -245,7 +247,7 @@ function isCandidate(path: string): boolean {
 /**
  * The file a Markdown link's target names, when it names one rather than a
  * page: `[a.ts](src/a.ts)`, `[a.ts](/abs/a.ts#L12)`, `[a.ts](file:///abs/a.ts)`.
- * `undefined` for a URL with any other scheme, and for an anchor (`#usage`),
+ * `undefined` for a URL (any other scheme, `//host`), and for an anchor (`#usage`),
  * which are the browser's.
  *
  * Unlike a word in prose, a link's target is a path because the Agent wrote it
@@ -254,14 +256,14 @@ function isCandidate(path: string): boolean {
  */
 export function pathOfHref(href: string): PathCandidate | undefined {
   let target = href.trim();
-  if (/^file:/iu.test(target)) {
+  if (isFileUrl(target)) {
     try {
       const url = new URL(target);
       target = decodeURIComponent(url.pathname) + url.hash;
     } catch {
       return undefined;
     }
-  } else if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(target)) {
+  } else if (!namesFile(target)) {
     return undefined;
   } else {
     try {
@@ -272,7 +274,7 @@ export function pathOfHref(href: string): PathCandidate | undefined {
   }
   if (target === "" || target.startsWith("#")) return undefined;
   const cut = positionAt(target);
-  const path = target.slice(0, cut).replace(/[?#].*$/u, "");
+  const path = withoutQuery(target.slice(0, cut));
   if (path === "" || path.endsWith("/")) return undefined;
   const position = POSITION.exec(target.slice(cut));
   return {
@@ -281,10 +283,17 @@ export function pathOfHref(href: string): PathCandidate | undefined {
   };
 }
 
-/** `:12`, `:12:5`, `:12-20`: a range as the text after a path would spell it. */
-export function rangeSuffix(range: FileRange | undefined): string {
-  if (range === undefined) return "";
+/** `path`, and `range` after it as a text spells it: `:12`, `:12:5`, `:12-20`. */
+export function pathWithRange(
+  path: string,
+  range: FileRange | undefined,
+): string {
+  if (range === undefined) return path;
   return range.kind === "line"
-    ? `:${range.line}${range.column === 1 ? "" : `:${range.column}`}`
-    : `:${range.from}-${range.to}`;
+    ? path +
+        positionSuffix(
+          range.line,
+          range.column === 1 ? undefined : range.column,
+        )
+    : `${path}:${range.from}-${range.to}`;
 }

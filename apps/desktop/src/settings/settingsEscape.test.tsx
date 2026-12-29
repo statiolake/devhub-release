@@ -13,7 +13,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SettingsClient } from "./client";
+import type { SettingsApi } from "../ipc/settings";
 import { SettingsApp } from "./SettingsApp";
 import { testClient, testConfig } from "./settings.testKit";
 
@@ -24,7 +24,7 @@ afterEach(cleanup);
 async function settings() {
   const harness = testClient(testConfig());
   const close = vi.fn(() => Promise.resolve());
-  const client: SettingsClient = { ...harness.client, close };
+  const client: SettingsApi = { ...harness.client, close };
   render(<SettingsApp client={client} />);
   await screen.findByRole("tablist", { name: "設定のセクション" });
   return { close };

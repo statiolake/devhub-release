@@ -5,7 +5,7 @@
 
 import { LIVE_DIRECTORY } from "./machineHome.js";
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
+import { socketProfileTag } from "./profileTag.js";
 import { join } from "node:path";
 import { type Reason, Refusal } from "../../model/refusal.js";
 
@@ -36,6 +36,14 @@ export interface SocketPlace {
 	readonly refusal: Refusal | undefined;
 }
 
+/** Whose sockets, for what (`use`, for the refusal), and the longest name one of them has. */
+interface SocketAsk {
+	readonly userDataDirectory: string;
+	readonly home: string;
+	readonly longest: string;
+	readonly use: Reason;
+}
+
 /**
  * `<userData>/<folder>`, because every other resource DevHub keys on the
  * profile; or, when `longest`, the longest name put in it, makes a path of more
@@ -44,19 +52,19 @@ export interface SocketPlace {
  * place comes with the refusal: a socket is never bound there, because Node
  * cuts a path that is too long and listens at another name without a word.
  */
-export function chooseSocketDirectory(asked: {
-	readonly userDataDirectory: string;
-	readonly home: string;
-	readonly folder: string;
-	readonly longest: string;
-	readonly platform?: NodeJS.Platform;
-	/** What the sockets are for, to each reader: `ssh control`, `ssh の接続に使う`. */
-	readonly use: Reason;
-}): SocketPlace {
+export function chooseSocketDirectory(
+	asked: SocketAsk & {
+		readonly folder: string;
+		readonly platform?: NodeJS.Platform;
+	},
+): SocketPlace {
 	const preferred = join(asked.userDataDirectory, asked.folder);
 	const fallback = join(
 		asked.home,
-		LIVE_DIRECTORY.sockets(asked.folder, profileTag(asked.userDataDirectory)),
+		LIVE_DIRECTORY.sockets(
+			asked.folder,
+			socketProfileTag(asked.userDataDirectory),
+		),
 	);
 	const platform = asked.platform ?? process.platform;
 	const fits = (directory: string) =>
@@ -71,12 +79,7 @@ export function chooseSocketDirectory(asked: {
 }
 
 function tooLong(
-	asked: {
-		readonly longest: string;
-		readonly use: Reason;
-		readonly home: string;
-		readonly userDataDirectory: string;
-	},
+	asked: SocketAsk,
 	preferred: string,
 	fallback: string,
 	most: number,
@@ -99,20 +102,4 @@ function tooLong(
 			`ホームフォルダを変えられなければ、データフォルダ（いまは ${asked.userDataDirectory}）より ${String(data - most)} バイト以上短いパスのフォルダを ` +
 			`--user-data-dir=<フォルダ> で指定して起動してください（新しいデータフォルダなので、いまのワークスペースやエージェントは引き継がれません）。`,
 	);
-}
-
-/**
- * Which DevHub a directory under the shared `~/.devhub` belongs to.
- *
- * A socket's name says nothing about DevHub: `%C` hashes the *connection*
- * (local host, remote host, port, user), so two profiles reaching the same host
- * expand to the same name, and a second DevHub would adopt the first one's
- * master. Eight hex characters of the user data directory, because this
- * directory is for when the full path was too long.
- */
-function profileTag(userDataDirectory: string): string {
-	return createHash("sha256")
-		.update(userDataDirectory)
-		.digest("hex")
-		.slice(0, 8);
 }

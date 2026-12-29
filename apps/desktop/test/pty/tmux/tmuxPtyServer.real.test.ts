@@ -11,8 +11,20 @@
  * kept.
  */
 
+import {
+  aTmuxRuntime,
+  marking,
+  OWNER,
+} from "../../../src/main/terminal/tmux.testKit";
+import { untilIs } from "../../../src/model/waiting.testKit";
+import type { PageId } from "../../../src/model/pageId";
+import type { WorkspaceId, AgentId } from "../../../src/model/ids";
 import { lacksLinux, needs } from "../../../src/model/needs.testKit";
-import { anAgentId } from "../../../src/model/ids.testKit";
+import {
+  anAgentId,
+  aWorkspaceId,
+  aPageId,
+} from "../../../src/model/ids.testKit";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,7 +44,7 @@ import {
 } from "../../../src/main/terminal/ports";
 import { OperationDeadline } from "../../../src/main/terminal/command";
 import { controlArgv } from "../../../src/main/terminal/attachments";
-import { TmuxTerminalRuntime } from "../../../src/main/terminal/tmux";
+import type { TmuxTerminalRuntimeOptions } from "../../../src/main/terminal/tmux";
 import {
   SCRATCH_SESSION,
   workspaceDigest,
@@ -56,21 +68,21 @@ import {
   LibGhosttyVt,
   type VtPane,
 } from "../../../src/main/ptyHost/vt/libghosttyVt";
-import type {
-  PtyEvent,
-  PtyServer,
-  PtySnapshot,
-  PtySpec,
+import {
+  isTerminal,
+  type PtyEvent,
+  type PtyServer,
+  type PtySnapshot,
+  type PtySpec,
 } from "../../../src/main/pty/ptyServer";
 import { THIS_MACHINE } from "../../../src/model/machineId";
 
 const VT_WASM = fileURLToPath(
   new URL("../../../vendor/libghostty-vt/ghostty-vt.wasm", import.meta.url),
 );
-const OWNER = "0123456789abcdef0123456789abcdef";
-const WORKSPACE = "00000000-0000-4000-8000-0000000000e1";
-const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaae1";
-const SECOND = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaae2";
+const WORKSPACE = aWorkspaceId("00000000-0000-4000-8000-0000000000e1");
+const AGENT = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaae1");
+const SECOND = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaae2");
 /** An Agent's CLI stand-in: it answers every line, so a conversation shows. */
 const ECHOING = {
   file: "/bin/sh",
@@ -121,30 +133,20 @@ function place(label: string) {
 type Place = ReturnType<typeof place>;
 
 /** One DevHub's runtime on that server: a launch of DevHub, as it starts. */
-function runtimeOn(
+const runtimeOn = (
   where: Place,
-  reportAnomaly?: (failure: unknown, what: string) => void,
-  historyLines = () => 2000,
-  shell = () => "",
-) {
-  return new TmuxTerminalRuntime({
-    ...(reportAnomaly === undefined ? {} : { reportAnomaly }),
-    owner: OWNER,
-    historyLines,
-    named: () => ({ workspaces: new Set(), agents: new Set() }),
-    context: { home: where.home, environment: { ...process.env, ...NO_UTF8 } },
-    tmux: {
-      kind: "resolved",
-      path: TMUX as string,
-      environment: {},
+  given: Partial<TmuxTerminalRuntimeOptions> = {},
+) =>
+  aTmuxRuntime(
+    { ...where, tmux: TMUX as string },
+    {
+      context: {
+        home: where.home,
+        environment: { ...process.env, ...NO_UTF8 },
+      },
+      ...given,
     },
-    shell,
-    tmuxArgs: [],
-    effectiveSocketName: socketName(where.socket),
-    timeoutMs: 10_000,
-    scratchDirectory: where.home,
-  });
-}
+  );
 
 function agent(where: Place, id = AGENT, keepAfterExit = false): PtySpec {
   return {
@@ -194,20 +196,16 @@ async function olderServer(
     PROTOCOL_OPTION,
     PROTOCOL_VALUE,
   ]);
-  for (const [option, value] of [
-    ["@devhub-context", "global"],
-    ["@devhub-workspace-id", "global"],
-    ["@devhub-root", where.home],
-    ["@devhub-agent-id", "none"],
-    ...(owner === undefined ? [] : [["@devhub-owner", owner]]),
-  ])
-    await tmux(where, [
-      "set-option",
-      "-t",
-      `=${SCRATCH_SESSION}:`,
-      option!,
-      value!,
-    ]);
+  await tmux(
+    where,
+    marking(SCRATCH_SESSION, {
+      context: "global",
+      workspaceId: "global",
+      root: where.home,
+      agentId: "none",
+      owner,
+    }),
+  );
 }
 
 /**
@@ -231,14 +229,16 @@ async function legacyAgent(
     "--",
     ...[ECHOING.file, ...ECHOING.args],
   ]);
-  for (const [option, value] of [
-    ["@devhub-context", "agent"],
-    ["@devhub-workspace-id", WORKSPACE],
-    ["@devhub-root", where.root],
-    ["@devhub-agent-id", id],
-    ...(owner === undefined ? [] : [["@devhub-owner", owner]]),
-  ])
-    await tmux(where, ["set-option", "-t", `=${session}:`, option!, value!]);
+  await tmux(
+    where,
+    marking(session, {
+      context: "agent",
+      workspaceId: WORKSPACE,
+      root: where.root,
+      agentId: id,
+      owner,
+    }),
+  );
 }
 
 /**
@@ -249,7 +249,7 @@ async function legacyAgent(
  */
 async function legacyTerminal(
   where: Place,
-  workspaceId: string,
+  workspaceId: WorkspaceId,
   root: string,
   windows: "split" | "single",
 ): Promise<string> {
@@ -268,14 +268,16 @@ async function legacyTerminal(
     "--",
     "/bin/sh",
   ]);
-  for (const [option, value] of [
-    ["@devhub-context", "workspace"],
-    ["@devhub-workspace-id", workspaceId],
-    ["@devhub-root", root],
-    ["@devhub-agent-id", "none"],
-    ["@devhub-owner", OWNER],
-  ])
-    await tmux(where, ["set-option", "-t", `=${session}:`, option!, value!]);
+  await tmux(
+    where,
+    marking(session, {
+      context: "workspace",
+      workspaceId,
+      root,
+      agentId: "none",
+      owner: OWNER,
+    }),
+  );
   if (windows === "split") {
     await tmux(where, [
       "split-window",
@@ -308,20 +310,6 @@ async function legacyTerminal(
     ]);
   }
   return session;
-}
-
-async function until<T>(
-  read: () => Promise<T>,
-  ok: (value: T) => boolean,
-  what: string,
-): Promise<T> {
-  let last: T | undefined;
-  for (let i = 0; i < 100; i++) {
-    last = await read();
-    if (ok(last)) return last;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error(`${what}; last: ${JSON.stringify(last)}`);
 }
 
 const screenOf = async (server: PtyServer, id = AGENT) =>
@@ -376,6 +364,13 @@ function streamOn(where: Place, anomalies: string[] = []) {
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
+/** An engine as a view has it: started from a snapshot. */
+function engineOf(vt: LibGhosttyVt, snapshot: PtySnapshot): VtPane {
+  const engine = vt.open(snapshot.cols, snapshot.rows, 2000);
+  engine.write(snapshot.vt);
+  return engine;
+}
+
 describe("the PTY server on tmux", needs(lacksTmux), () => {
   describePtyServer("as any PTY server", () => {
     const where = place("contract");
@@ -393,26 +388,26 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     // Text is typed as it reads; a trailing `;` is text, not tmux's.
     await server.input(AGENT, { kind: "text", text: "one;" });
     await server.input(AGENT, { kind: "keys", keys: [RETURN] });
-    await until(
+    await untilIs(
+      "the text and the Return",
       () => screenOf(server),
       (screen) => screen.includes("heard: one;"),
-      "the text and the Return",
     );
     await server.input(AGENT, {
       kind: "bytes",
       bytes: new TextEncoder().encode("two\r"),
     });
-    await until(
+    await untilIs(
+      "the bytes",
       () => screenOf(server),
       (screen) => screen.includes("heard: two"),
-      "the bytes",
     );
     // A paste's line break is a terminal's: a carriage return.
     await server.input(AGENT, { kind: "paste", text: "three\n" });
-    await until(
+    await untilIs(
+      "the paste",
       () => screenOf(server),
       (screen) => screen.includes("heard: three"),
-      "the paste",
     );
     await server.resize(AGENT, { cols: 100, rows: 30 });
     expect((await server.list()).map((one) => [one.cols, one.rows])).toEqual([
@@ -425,10 +420,10 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     const pid = await pidOf(server);
     expect(pid).toBeGreaterThan(1);
     await server.signal(AGENT, "INT");
-    await until(
+    await untilIs(
+      "its program ends on INT, and its window with it",
       async () => await server.list(),
       (ptys) => ptys.length === 0,
-      "its program ends on INT, and its window with it",
     );
   });
 
@@ -437,10 +432,10 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     const server = new TmuxPtyServer(runtimeOn(where));
     await server.spawn(agent(where));
     await server.input(AGENT, { kind: "text", text: "remember\r" });
-    await until(
+    await untilIs(
+      "the turn",
       () => screenOf(server),
       (screen) => screen.includes("heard: remember"),
-      "the turn",
     );
     const snapshot = await server.snapshot(AGENT);
     expect([snapshot.cols, snapshot.rows]).toEqual([80, 24]);
@@ -485,31 +480,33 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
       (await server.list(undefined, true)).find(
         (one) => one.id === "rterm0001",
       );
-    const before = await until(
+    const before = await untilIs(
+      "the terminal's cat in front",
       terminalOf,
       (one) => one?.command === "cat",
-      "the terminal's cat in front",
     );
     expect(before).toMatchObject({ kind: "terminal", workspaceId: WORKSPACE });
     expect(before?.written).toMatch(/^\d+:\d+:\d+$/u);
     const tracker = new PaneActivityTracker();
     const now = Date.now();
-    tracker.observe([before!], now, 5);
-    await server.input("rterm0001", { kind: "text", text: "hello\r" });
-    const after = await until(
+    tracker.observe([before!].filter(isTerminal), now, 5);
+    await server.input(aPageId("rterm0001"), { kind: "text", text: "hello\r" });
+    const after = await untilIs(
+      "the mark moved by the output",
       terminalOf,
       (one) => one?.written !== before?.written,
-      "the mark moved by the output",
     );
-    expect(tracker.observe([after!], now + 1000, 5)).toEqual([
-      {
-        workspaceId: WORKSPACE,
-        id: "rterm0001",
-        running: true,
-        program: "cat",
-      },
-    ]);
-    await server.kill("rterm0001");
+    expect(tracker.observe([after!].filter(isTerminal), now + 1000, 5)).toEqual(
+      [
+        {
+          workspaceId: WORKSPACE,
+          id: "rterm0001",
+          running: true,
+          program: "cat",
+        },
+      ],
+    );
+    await server.kill(aPageId("rterm0001"));
   });
 
   it("knows a terminal started as the login shell by its shell's name, and what runs in front of it", async () => {
@@ -524,20 +521,23 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     });
     const of = async (id: string) =>
       (await server.list()).find((one) => one.id === id);
-    const shell = await until(
+    const shell = await untilIs(
+      "the login shell in front",
       () => of("rshell001"),
       (one) => one !== undefined && one.command === one.shell,
-      "the login shell in front",
     );
     expect(shell?.shell).toMatch(/^[a-z]+$/u);
-    await server.input("rshell001", { kind: "text", text: "exec sleep 30\r" });
-    const busy = await until(
+    await server.input(aPageId("rshell001"), {
+      kind: "text",
+      text: "exec sleep 30\r",
+    });
+    const busy = await untilIs(
+      "sleep in front",
       () => of("rshell001"),
       (one) => one?.command === "sleep",
-      "sleep in front",
     );
     expect(busy?.shell).toBe(shell?.shell);
-    await server.kill("rshell001");
+    await server.kill(aPageId("rshell001"));
   });
 
   it("starts a terminal's shell as the one named in the settings, and says in it where the machine has none by that name", async () => {
@@ -547,9 +547,7 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
       mode: 0o755,
     });
     let shell = mine;
-    const server = new TmuxPtyServer(
-      runtimeOn(where, undefined, undefined, () => shell),
-    );
+    const server = new TmuxPtyServer(runtimeOn(where, { shell: () => shell }));
     const start = (id: string) =>
       server.spawn({
         id: anAgentId(id),
@@ -559,26 +557,26 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
         size: { cols: 200, rows: 24 },
         keepAfterExit: false,
       });
-    const screen = async (id: string) =>
+    const screen = async (id: PageId) =>
       (await server.text(id, "screen")).screen;
     await start("rnamed001");
-    await until(
-      () => screen("rnamed001"),
-      (seen) => seen.includes(`mine: ${mine} -l`),
+    await untilIs(
       "the shell named",
+      () => screen(aPageId("rnamed001")),
+      (seen) => seen.includes(`mine: ${mine} -l`),
     );
     expect((await server.list())[0]?.shell).toBe("ownsh");
     // The next terminal is what the settings say then.
     shell = "/nowhere/bin/fish";
     await start("rnamed002");
-    await until(
-      () => screen("rnamed002"),
+    await untilIs(
+      "the shell missing, said",
+      () => screen(aPageId("rnamed002")),
       (seen) =>
         seen.includes("設定のシェル /nowhere/bin/fish がこのマシンにない"),
-      "the shell missing, said",
     );
-    await server.kill("rnamed001");
-    await server.kill("rnamed002");
+    await server.kill(aPageId("rnamed001"));
+    await server.kill(aPageId("rnamed002"));
   });
 
   it("says what runs in front of a terminal: nothing at a prompt, its own shell's or one inside it, and a script by its name", async () => {
@@ -595,9 +593,9 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     });
     const front = async () => (await server.list(undefined, true))[0]?.front;
     const type = (text: string) =>
-      server.input("rfront001", { kind: "text", text: `${text}\r` });
+      server.input(aPageId("rfront001"), { kind: "text", text: `${text}\r` });
     const says = (argv: RegExp, what: string) =>
-      until(front, (one) => argv.test(one?.argv ?? ""), what);
+      untilIs(what, front, (one) => argv.test(one?.argv ?? ""));
     expect(
       (await says(/sh( -l)?$/u, "the login shell in front"))?.running,
     ).toBeUndefined();
@@ -619,23 +617,23 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     await type("sleep 41 &");
     await type("sleep 42");
     await says(/^sleep 42$/u, "the sleep in front");
-    await server.input("rfront001", { kind: "keys", keys: ["<C-z>"] });
-    const stopped = await until(
+    await server.input(aPageId("rfront001"), { kind: "keys", keys: ["<C-z>"] });
+    const stopped = await untilIs(
+      "the stopped sleep",
       front,
       (one) => one?.stopped !== undefined,
-      "the stopped sleep",
     );
     expect(stopped).toMatchObject({ running: "sleep", stopped: "sleep 42" });
     await type("kill %2; fg %2");
-    const quiet = await until(
+    const quiet = await untilIs(
+      "the stopped sleep gone",
       front,
       (one) => one?.running === undefined && /sh -i$/u.test(one?.argv ?? ""),
-      "the stopped sleep gone",
     );
     expect(quiet?.stopped).toBeUndefined();
     // Listed with no such question, it says nothing of it.
     expect((await server.list())[0]?.front).toBeUndefined();
-    await server.kill("rfront001");
+    await server.kill(aPageId("rfront001"));
   });
 
   it(
@@ -693,18 +691,21 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         keepAfterExit: false,
       });
       const listed = async () => (await server.list(undefined, true))[0];
-      const shell = await until(
+      const shell = await untilIs(
+        "the container's shell in front",
         listed,
         (one) => /^\S*sh$/u.test(one?.front?.argv ?? ""),
-        "the container's shell in front",
       );
       expect(shell?.front?.running).toBeUndefined();
       expect(shell?.command).toMatch(/sh$/u);
-      await server.input("rcont0001", { kind: "text", text: "sleep 30\r" });
-      const busy = await until(
+      await server.input(aPageId("rcont0001"), {
+        kind: "text",
+        text: "sleep 30\r",
+      });
+      const busy = await untilIs(
+        "sleep in front",
         listed,
         (one) => one?.front?.running === "sleep",
-        "sleep in front",
       );
       expect(busy?.front?.argv).toBe("sleep 30");
       expect(busy?.command).toBe("sleep");
@@ -714,11 +715,14 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         true,
       );
       expect(later?.front?.argv).toBe("sleep 30");
-      await server.input("rcont0001", { kind: "keys", keys: ["<C-z>"] });
-      const stopped = await until(
+      await server.input(aPageId("rcont0001"), {
+        kind: "keys",
+        keys: ["<C-z>"],
+      });
+      const stopped = await untilIs(
+        "the stopped sleep",
         listed,
         (one) => one?.front?.stopped !== undefined,
-        "the stopped sleep",
       );
       expect(stopped?.front).toMatchObject({
         running: "sleep",
@@ -726,23 +730,25 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       });
       // Not answered: what runs there is not known, and is not thrown away.
       writeFileSync(gone, "");
-      await server.input("rcont0001", { kind: "text", text: "\r" });
-      const unknown = await until(
+      await server.input(aPageId("rcont0001"), { kind: "text", text: "\r" });
+      const unknown = await untilIs(
+        "the launcher in front",
         listed,
         (one) =>
           one?.front?.running !== undefined && one.front.running !== "sleep",
-        "the launcher in front",
       );
       expect(unknown?.front?.running).toBeDefined();
-      await server.kill("rcont0001");
+      await server.kill(aPageId("rcont0001"));
     },
   );
 
   it("ends the machine's stream with the server's loss when its tmux server dies, said once, as a command that saw it would", async () => {
     const where = place("crash");
     const said: string[] = [];
-    const runtime = runtimeOn(where, (failure) => {
-      said.push(String(failure));
+    const runtime = runtimeOn(where, {
+      reportAnomaly: (failure) => {
+        said.push(String(failure));
+      },
     });
     const server = new TmuxPtyServer(runtime);
     await server.spawn(agent(where));
@@ -752,10 +758,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     );
     expect(pid).toBeGreaterThan(0);
     process.kill(pid, "SIGKILL");
-    const reason = await until(
+    const reason = await untilIs(
+      "the stream ending",
       () => Promise.resolve(ended()),
       (one) => one !== undefined,
-      "the stream ending",
     );
     expect(runtime.server.streamLost(reason!)).toBe(true);
     expect(said).toEqual([expect.stringMatching(/ended unexpectedly/)]);
@@ -776,10 +782,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       },
     });
     await server.input(AGENT, { kind: "text", text: "before\r" });
-    await until(
+    await untilIs(
+      "output before the watch",
       () => screenOf(server),
       (screen) => screen.includes("heard: before"),
-      "output before the watch",
     );
     const anomalies: string[] = [];
     const { stream, ended } = streamOn(where, anomalies);
@@ -803,16 +809,16 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
           ),
         ),
       );
-    await until(
+    await untilIs(
+      "the output after the watch",
       () => Promise.resolve(output()),
       (seen) => seen.includes("heard: after"),
-      "the output after the watch",
     );
     expect(output()).not.toContain("heard: before");
 
     // What reaches nobody says why; a NUL is refused in words of its own.
     await expect(
-      stream.input("rnosuch01", { kind: "text", text: "lost" }),
+      stream.input(aPageId("rnosuch01"), { kind: "text", text: "lost" }),
     ).rejects.toThrow(/no PTY rnosuch01 is running/u);
     await expect(
       stream.input(AGENT, { kind: "paste", text: "a\0b" }),
@@ -823,10 +829,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     const second = await stream.watch(SECOND, (event) => ends.push(event));
     const typed = Date.now();
     void stream.input(SECOND, { kind: "keys", keys: [RETURN] });
-    const exited = await until(
+    const exited = await untilIs(
+      "the kept PTY's end",
       () => Promise.resolve(ends.find((event) => event.kind === "exited")),
       (event) => event !== undefined,
-      "the kept PTY's end",
     );
     expect(exited).toEqual({ kind: "exited", id: SECOND, exit: { status: 7 } });
     // Its bell before it, as it rang.
@@ -849,20 +855,20 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
 
     // One that goes with its program: its window closing is its end.
     await server.kill(AGENT);
-    await until(
+    await untilIs(
+      "the end of the one not kept",
       () => Promise.resolve(events.find((event) => event.kind === "exited")),
       (event) => event !== undefined,
-      "the end of the one not kept",
     );
     // Typed as it ended: nobody to reach, and nothing to say.
     await stream.input(AGENT, { kind: "text", text: "late" });
     watched.dispose();
     // The last PTY gone takes the session with it, and the stream ends.
     await server.kill(SECOND);
-    await until(
+    await untilIs(
+      "the stream's end with its session",
       () => Promise.resolve(ended()),
       (reason) => reason !== undefined,
-      "the stream's end with its session",
     );
     expect(anomalies).toEqual([]);
   });
@@ -902,15 +908,15 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     await server.spawn(terminal("rkilled01", "/bin/sh", ["-c", "kill -9 $$"]));
     // Closed before it has started for long: nothing is said of it later.
     await server.spawn(terminal("rclosed01", "/bin/cat", []));
-    await server.kill("rclosed01");
+    await server.kill(aPageId("rclosed01"));
     await server.spawn(terminal("rlater001", "/bin/sh", ["-c", "sleep 4"]));
 
     const listed = async () =>
       new Map((await server.list()).map((one) => [one.id, one.exited]));
-    const later = await until(
-      listed,
-      (seen) => !seen.has("rlater001"),
+    const later = await untilIs(
       "the terminal that ended later gone with its program",
+      listed,
+      (seen) => !seen.has(aPageId("rlater001")),
     );
     expect(later).toEqual(
       new Map([
@@ -918,27 +924,29 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         ["rwords001", { status: 3 }],
         ["rnowhere1", { status: 127 }],
         ["rkept0001", { status: 4 }],
-        ["rkilled01", { signal: "9" }],
+        ["rkilled01", { signal: "SIGKILL" }],
       ]),
     );
     // The screen is the program's, its first row where it wrote it; how it
     // ended is in the picture of it.
-    const screen = async (id: string) =>
+    const screen = async (id: PageId) =>
       (await server.text(id, "screen")).screen.trimEnd();
-    const picture = async (id: string) =>
+    const picture = async (id: PageId) =>
       new TextDecoder().decode((await server.snapshot(id)).vt);
-    expect(await screen("rwords001")).toBe("last words");
-    expect(await picture("rwords001")).toContain(
+    expect(await screen(aPageId("rwords001"))).toBe("last words");
+    expect(await picture(aPageId("rwords001"))).toContain(
       "終了しました（終了コード 3）",
     );
-    expect(await screen("rnowhere1")).toContain("/nowhere/tool");
-    expect(await picture("rnowhere1")).toContain(
+    expect(await screen(aPageId("rnowhere1"))).toContain("/nowhere/tool");
+    expect(await picture(aPageId("rnowhere1"))).toContain(
       "終了しました（終了コード 127）",
     );
-    expect(await screen("rkilled01")).toBe("");
-    expect(await picture("rkilled01")).toContain("終了しました（シグナル 9）");
-    expect(await screen("rkept0001")).toBe("mine");
-    expect(await picture("rkept0001")).toContain(
+    expect(await screen(aPageId("rkilled01"))).toBe("");
+    expect(await picture(aPageId("rkilled01"))).toContain(
+      "終了しました（シグナル SIGKILL）",
+    );
+    expect(await screen(aPageId("rkept0001"))).toBe("mine");
+    expect(await picture(aPageId("rkept0001"))).toContain(
       "終了しました（終了コード 4）",
     );
     expect(ends).toContainEqual({
@@ -947,16 +955,14 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       exit: { status: 3 },
     });
     expect(anomalies).toEqual([]);
-    await server.kill("rwords001");
-    expect((await listed()).has("rwords001")).toBe(false);
+    await server.kill(aPageId("rwords001"));
+    expect((await listed()).has(aPageId("rwords001"))).toBe(false);
   });
 
   it("closes a shell that ended with 0 however soon, and keeps one that failed", async () => {
     const where = place("shell-at-once");
     const shell = join(where.root, "shell");
-    const server = new TmuxPtyServer(
-      runtimeOn(where, undefined, undefined, () => shell),
-    );
+    const server = new TmuxPtyServer(runtimeOn(where, { shell: () => shell }));
     const start = (id: string, ends: number, given: Partial<PtySpec> = {}) => {
       writeFileSync(shell, `#!/bin/sh\nexit ${String(ends)}\n`, {
         mode: 0o755,
@@ -974,12 +980,12 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     const listed = async () =>
       new Map((await server.list()).map((one) => [one.id, one.exited]));
     const ended = (count: number) =>
-      until(
+      untilIs(
+        `${String(count)} ended terminals and no other`,
         listed,
         (seen) =>
           seen.size === count &&
           [...seen.values()].every((exit) => exit !== undefined),
-        `${String(count)} ended terminals and no other`,
       );
     // The person's own act: nothing to read.
     await start("rshell000", 0);
@@ -1019,12 +1025,6 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       },
     });
     const vt = await LibGhosttyVt.load(readFileSync(VT_WASM));
-    /** An engine as a view has it: started from a snapshot. */
-    const engineOf = (snapshot: PtySnapshot) => {
-      const engine = vt.open(snapshot.cols, snapshot.rows, 2000);
-      engine.write(snapshot.vt);
-      return engine;
-    };
     const rowsOf = (engine: VtPane) =>
       Array.from({ length: engine.screenRows }, (_, y) =>
         engine.screenRow(y)?.cells.join("").trimEnd(),
@@ -1034,18 +1034,18 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     const watched = await stream.watch(AGENT, (event) => {
       if (event.kind === "output") output.push(event.bytes);
     });
-    const fed = engineOf(watched.snapshot);
+    const fed = engineOf(vt, watched.snapshot);
     void stream.input(AGENT, { kind: "keys", keys: [RETURN] });
-    const rows = await until(
+    const rows = await untilIs(
+      "the output after the clears",
       () => {
         for (const bytes of output.splice(0)) fed.write(bytes);
         return Promise.resolve(rowsOf(fed));
       },
       (seen) => seen.includes("three"),
-      "the output after the clears",
     );
     expect(rows).toEqual(expect.arrayContaining(["one", "two", "three"]));
-    expect(rows).toEqual(rowsOf(engineOf(await server.snapshot(AGENT))));
+    expect(rows).toEqual(rowsOf(engineOf(vt, await server.snapshot(AGENT))));
     watched.dispose();
     await server.kill(AGENT);
   });
@@ -1075,11 +1075,6 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       size: { cols: 20, rows: 6 },
     });
     const vt = await LibGhosttyVt.load(readFileSync(VT_WASM));
-    const engineOf = (snapshot: PtySnapshot) => {
-      const engine = vt.open(snapshot.cols, snapshot.rows, 2000);
-      engine.write(snapshot.vt);
-      return engine;
-    };
     /** Every row: its text, whether it goes on in the next, and its colours. */
     const rowsOf = (engine: VtPane) => {
       const all = Array.from({ length: engine.screenRows }, (_, y) =>
@@ -1103,20 +1098,20 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     const watched = await stream.watch(AGENT, (event) => {
       if (event.kind === "output") output.push(event.bytes);
     });
-    const fed = engineOf(watched.snapshot);
+    const fed = engineOf(vt, watched.snapshot);
     void stream.input(AGENT, { kind: "keys", keys: [RETURN] });
-    const live = await until(
+    const live = await untilIs(
+      "the output",
       () => {
         for (const bytes of output.splice(0)) fed.write(bytes);
         return Promise.resolve(rowsOf(fed));
       },
       (seen) => seen.some(([text]) => text === "last"),
-      "the output",
     );
     expect(live.filter(([, wraps]) => wraps === true).length).toBe(6);
-    expect(rowsOf(engineOf(await server.snapshot(AGENT)))).toEqual(live);
+    expect(rowsOf(engineOf(vt, await server.snapshot(AGENT)))).toEqual(live);
     const again = await stream.watch(AGENT, () => undefined);
-    expect(rowsOf(engineOf(again.snapshot))).toEqual(live);
+    expect(rowsOf(engineOf(vt, again.snapshot))).toEqual(live);
     again.dispose();
     watched.dispose();
     await server.kill(AGENT);
@@ -1145,10 +1140,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     });
     const vt = await LibGhosttyVt.load(readFileSync(VT_WASM));
     const { stream } = streamOn(where);
-    await until(
+    await untilIs(
+      "the lines",
       () => server.text(AGENT, "screen"),
       ({ screen }) => screen.includes("last"),
-      "the lines",
     );
     for (const cols of [20, 13, 8, 31, 7, 80, 9, 10, 11, 12]) {
       const first = await stream.watch(AGENT, () => undefined);
@@ -1195,6 +1190,48 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     await server.kill(AGENT);
   });
 
+  it("fits a line of wide characters to any width whole, each row as full as it can be", async () => {
+    const where = place("wide-reflow");
+    const server = new TmuxPtyServer(runtimeOn(where));
+    const line = `x${"日本語".repeat(14)}`;
+    await server.spawn({
+      ...agent(where),
+      command: {
+        file: "/bin/sh",
+        args: ["-c", `printf '%s\\n' "$1" last; exec cat`, "sh", line],
+        env: {},
+      },
+      size: { cols: 40, rows: 24 },
+    });
+    const { stream } = streamOn(where);
+    await untilIs(
+      "the line",
+      () => server.text(AGENT, "screen"),
+      ({ screen }) => screen.includes("last"),
+    );
+    for (const cols of [40, 80, 41, 30, 31, 120, 80]) {
+      const first = await stream.watch(AGENT, () => undefined);
+      await stream.resize(AGENT, { cols, rows: 24 });
+      first.dispose();
+      const { screen } = await server.text(AGENT, "all");
+      expect([cols, screen.split("\n")[0]]).toEqual([cols, line]);
+      // One cell for the x, two for each of the others.
+      const rows = (
+        await tmux(where, [
+          "capture-pane",
+          "-p",
+          "-S",
+          "-",
+          "-t",
+          `=${PTY_SESSION}:`,
+        ])
+      ).split("\n");
+      const inFirst = Math.min(line.length, 1 + Math.floor((cols - 1) / 2));
+      expect([cols, rows[0]]).toEqual([cols, line.slice(0, inFirst)]);
+    }
+    await server.kill(AGENT);
+  });
+
   it("gives a snapshot the modes the program set, and no others", async () => {
     const where = place("stream-modes");
     const server = new TmuxPtyServer(runtimeOn(where));
@@ -1211,10 +1248,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     });
     const vt = await LibGhosttyVt.load(readFileSync(VT_WASM));
     const { stream } = streamOn(where);
-    await until(
+    await untilIs(
+      "the program",
       () => server.text(AGENT, "screen"),
       ({ screen }) => screen.includes("ready"),
-      "the program",
     );
     const MODES = [7, 25, 1000, 1002, 1003, 1005, 1006];
     let round = 0;
@@ -1228,10 +1265,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       const done = `round ${String(++round)}`;
       await stream.input(AGENT, { kind: "text", text: `${set}${done}` });
       await stream.input(AGENT, { kind: "keys", keys: [RETURN] });
-      await until(
+      await untilIs(
+        done,
         () => server.text(AGENT, "screen"),
         ({ screen }) => screen.includes(done),
-        done,
       );
       const { snapshot, dispose } = await stream.watch(AGENT, () => undefined);
       dispose();
@@ -1261,10 +1298,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
   it("keeps as much history as is set, and a snapshot has all of it", async () => {
     const where = place("history");
     let lines = 3000;
-    const runtime = runtimeOn(where, undefined, () => lines);
+    const runtime = runtimeOn(where, { historyLines: () => lines });
     const server = new TmuxPtyServer(runtime);
     let stream: ReturnType<typeof streamOn>["stream"] | undefined;
-    const made = async (id: string) => {
+    const made = async (id: AgentId) => {
       await server.spawn({
         id: anAgentId(id),
         owner: { kind: "terminal" },
@@ -1278,10 +1315,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         size: { cols: 80, rows: 24 },
         keepAfterExit: false,
       });
-      await until(
+      await untilIs(
+        "the last line",
         () => screenOf(server, id),
         (screen) => screen.includes("2600"),
-        "the last line",
       );
       // It attaches to the session, which the first one makes.
       stream ??= streamOn(where).stream;
@@ -1290,24 +1327,26 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       return watched.snapshot;
     };
     // The first makes the session, the second a window in it: told alike.
-    const first = await made("rhist0001");
+    const first = await made(anAgentId("rhist0001"));
     expect(first.historyLimit).toBe(3000);
     expect(first.history).toBeGreaterThan(2500);
     expect(text(first.vt)).toMatch(/^1\b/u);
     // Changed: the open one has it as it is told, and one made after.
     lines = 100;
     await runtime.publishSettings();
-    const shortened = await server.snapshot("rhist0001");
+    const shortened = await server.snapshot(aPageId("rhist0001"));
     expect(shortened.historyLimit).toBe(100);
     expect(shortened.history).toBeLessThanOrEqual(100);
     expect(text(shortened.vt)).toContain("2600");
     // One not told of it (a machine that did not answer) has it with the next.
     lines = 3000;
-    const second = await made("rhist0002");
+    const second = await made(anAgentId("rhist0002"));
     expect(second.historyLimit).toBe(3000);
     expect(second.history).toBeGreaterThan(2500);
-    expect((await server.snapshot("rhist0001")).historyLimit).toBe(3000);
-    for (const id of ["rhist0001", "rhist0002"]) await server.kill(id);
+    expect((await server.snapshot(aPageId("rhist0001"))).historyLimit).toBe(
+      3000,
+    );
+    for (const id of ["rhist0001", "rhist0002"]) await server.kill(aPageId(id));
   });
 
   it("gives a program the mouse through its view, as it asked: less scrolls on the wheel, vim's cursor goes where it is clicked", async () => {
@@ -1328,16 +1367,16 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       size: { cols: 80, rows: 24 },
       keepAfterExit: false,
     });
-    const line = async (id: string, at: number) =>
+    const line = async (id: PageId, at: number) =>
       (await server.text(id, "screen")).screen.split("\n")[at] ?? "";
     const pointer = { shift: false, alt: false, ctrl: false };
     /** The program's screen up, and a view of it: what the page tells of the mouse. */
-    const shown = async (id: string, program: string, args: string[]) => {
+    const shown = async (id: PageId, program: string, args: string[]) => {
       await server.spawn(terminal(id, program, [...args, file]));
-      await until(
+      await untilIs(
+        "the file's top",
         () => line(id, 0),
         (first) => first === "line 1",
-        "the file's top",
       );
       const drawn: ControlToPage[] = [];
       const view = new PtyView({
@@ -1349,10 +1388,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         post: (message) => drawn.push(message),
         ended: () => undefined,
       });
-      await until(
+      await untilIs(
+        "the view's first picture",
         () => Promise.resolve(drawn.some((one) => one.kind === "pane")),
         (some) => some,
-        "the view's first picture",
       );
       return view;
     };
@@ -1362,15 +1401,15 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       ["rless0001", ["--mouse"]],
       ["rless0002", []],
     ] as const) {
-      const less = await shown(id, "/usr/bin/less", [...args]);
+      const less = await shown(aPageId(id), "/usr/bin/less", [...args]);
       less.receive({
         kind: "mouse",
         input: { ...pointer, x: 5, y: 5, action: "wheel-down", times: 3 },
       });
-      await until(
-        () => line(id, 0),
-        (first) => first !== "line 1" && /^line \d+$/u.test(first),
+      await untilIs(
         "less scrolled by the wheel",
+        () => line(aPageId(id), 0),
+        (first) => first !== "line 1" && /^line \d+$/u.test(first),
       );
       less.stop();
     }
@@ -1380,7 +1419,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       ["rvim00001", "sgr"],
       ["rvim00002", "xterm2"],
     ] as const) {
-      const vim = await shown(id, "/usr/bin/vim", [
+      const vim = await shown(aPageId(id), "/usr/bin/vim", [
         "-u",
         "NONE",
         "-N",
@@ -1395,15 +1434,15 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         });
       // Typed at once: it comes after the click, never before.
       vim.receive({ kind: "text", text: "iX\u001b" });
-      await until(
-        () => line(id, 10),
-        (clicked) => clicked === "linXe 11",
+      await untilIs(
         "the X typed where the click put vim's cursor",
+        () => line(aPageId(id), 10),
+        (clicked) => clicked === "linXe 11",
       );
       vim.stop();
     }
     for (const id of ["rless0001", "rless0002", "rvim00001", "rvim00002"])
-      await server.kill(id);
+      await server.kill(aPageId(id));
   });
 
   it("takes a program's OSC 52 copy to the clipboard, as the stream's event", async () => {
@@ -1426,10 +1465,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         env: {},
       },
     });
-    const copied = await until(
+    const copied = await untilIs(
+      "the clipboard event",
       () => Promise.resolve(events.find((event) => event.kind === "clipboard")),
       (event) => event !== undefined,
-      "the clipboard event",
     );
     expect(copied).toEqual({ kind: "clipboard", text: "copied from a PTY" });
     subscribed.dispose();
@@ -1463,11 +1502,11 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         ])
       ).trim(),
     );
-    await until(
+    await untilIs(
+      "the first turn",
       async () =>
         await tmux(where, ["capture-pane", "-p", "-t", `=ag-${AGENT}:`]),
       (screen) => screen.includes("heard: remember this"),
-      "the first turn",
     );
 
     const listed = await server.list();
@@ -1483,10 +1522,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     ]);
     expect(sessions).not.toContain(`ag-${AGENT}`);
     await server.input(AGENT, { kind: "text", text: "and this\r" });
-    await until(
+    await untilIs(
+      "a turn after the move",
       () => screenOf(server),
       (screen) => screen.includes("heard: and this"),
-      "a turn after the move",
     );
   });
 
@@ -1494,7 +1533,9 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     const where = place("move-split");
     const said: ReturnType<typeof errorWire>[] = [];
     const server = new TmuxPtyServer(
-      runtimeOn(where, (failure, what) => said.push(errorWire(failure, what))),
+      runtimeOn(where, {
+        reportAnomaly: (failure, what) => said.push(errorWire(failure, what)),
+      }),
     );
     await server.spawn(agent(where, SECOND));
     await legacyAgent(where, AGENT, OWNER);
@@ -1534,7 +1575,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     const server = new TmuxPtyServer(runtime);
     const otherRoot = join(where.root, "other");
     mkdirSync(otherRoot);
-    const OTHER = "00000000-0000-4000-8000-0000000000e2";
+    const OTHER = aWorkspaceId("00000000-0000-4000-8000-0000000000e2");
     // No `devhub-pty` yet: the first session becomes it; the second's pane
     // is broken out into it.
     await legacyTerminal(where, WORKSPACE, where.root, "split");
@@ -1593,10 +1634,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     // A moved pane is a PTY like any other: it takes keys and is read.
     const id = paneIdsOf(layout.tabs[1]!.root)[0]!;
     await server.input(id, { kind: "text", text: "echo moved-$((2+3))\r" });
-    await until(
+    await untilIs(
+      "the moved shell answering",
       async () => (await server.text(id, "screen")).screen,
       (screen) => screen.includes("moved-5"),
-      "the moved shell answering",
     );
     // What a `devhub` run in it has as its controlling terminal is the
     // terminal the listing gives the PTY: `self` finds the moved pane,
@@ -1604,10 +1645,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     await server.input(id, { kind: "text", text: "echo at-$(tty)\r" });
     const tty = (await server.list()).find((one) => one.id === id)!.tty;
     expect(tty).toMatch(/^\/dev\//);
-    await until(
+    await untilIs(
+      "the moved shell naming its terminal",
       async () => (await server.text(id, "screen")).screen,
       (screen) => screen.includes(`at-${tty}`),
-      "the moved shell naming its terminal",
     );
   });
 
@@ -1678,10 +1719,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     expect(sessions.sort()).toEqual([PTY_SESSION, SCRATCH_SESSION].sort());
     // And it goes on talking.
     await after.input(AGENT, { kind: "paste", text: "and this\n" });
-    await until(
+    await untilIs(
+      "a turn after the upgrade",
       () => screenOf(after),
       (screen) => screen.includes("heard: and this"),
-      "a turn after the upgrade",
     );
     // Adopted: it is this DevHub's now, so its own sweep may end it once
     // the Agent is gone from the model.

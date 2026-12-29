@@ -23,15 +23,16 @@
  * file a link names is shown first, with the choice to open it there.
  */
 
+import { standing } from "../ipc/standing";
+import { pathWithRange } from "../shell/conversation/textLinks";
 import type { AgentId } from "../model/ids";
-import { taskId } from "../model/orchestrationIds";
-import type { AppErrorWire } from "../ipc/failure";
+import type { AppError } from "../model/appError";
 import type {
   AppIntentWire,
   AppOutcomeWire,
   AppSnapshotWire,
 } from "../ipc/appShell";
-import { agentById } from "../model/snapshotReading";
+import { agentById, workspaceOfAgent } from "../ipc/snapshotReading";
 import {
   AGENT_PROFILE_CALLS,
   APPEARANCE_CALLS,
@@ -85,6 +86,9 @@ import { routePath, type Route, type Router } from "./router";
 import { draftHere } from "../shell/draftBook";
 import { keptDrafts } from "./unsent";
 import { Refusal } from "../model/refusal";
+import { placeOfView } from "../model/orchestratorView";
+
+const SAVED_ON_DESKTOP = "スライドはデスクトップの DevHub から保存します。";
 
 /** Everything the panes on the phone read. */
 export type WebBridge = SidebarBridge &
@@ -123,26 +127,33 @@ export interface PhoneUi {
   say(message: string, during?: Promise<unknown>): void;
 }
 
-/** A file and the lines of it a link names, as the phone shows it. */
-export function fileLabel(path: string, range: FileRange | undefined): string {
-  if (range === undefined) return path;
-  if (range.kind === "line")
-    return `${path}:${String(range.line)}:${String(range.column)}`;
-  return range.from === range.to
-    ? `${path}:${String(range.from)}`
-    : `${path}:${String(range.from)}-${String(range.to)}`;
-}
+/** What stands over an Agent's box (its goal, its loop) is set and stopped on the desktop; `still` is what the phone does as before. */
+const standingOnTheDesktop = (
+  name: string,
+  command: string,
+  ends: string,
+  still: string,
+): string =>
+  `エージェントの${name}（${command}）の設定・一時停止・再開・${ends}はスマートフォンからはできません。デスクトップの DevHub で、そのエージェントの入力欄の ${command} か、入力欄の上の${name}のボタンから行ってください。${still}は、スマートフォンからもこれまでどおりできます。`;
 
 /**
  * An Agent's goal is set, paused, resumed and cleared on the desktop only
  * (`PHONE_CONVERSATION_CALLS`). Its ordinary messages are sent as before.
  */
-const GOAL_ON_THE_DESKTOP =
-  "エージェントの目標（/goal）の設定・一時停止・再開・取り消しはスマートフォンからはできません。デスクトップの DevHub で、そのエージェントの入力欄の /goal か、入力欄の上の目標のボタンから行ってください。ふつうのメッセージはスマートフォンからもこれまでどおり送れます。";
+const GOAL_ON_THE_DESKTOP = standingOnTheDesktop(
+  "目標",
+  "/goal",
+  "取り消し",
+  "ふつうのメッセージ",
+);
 
 /** An Agent's loop is, too. */
-const LOOP_ON_THE_DESKTOP =
-  "エージェントの繰り返し（/loop）の設定・一時停止・再開・停止はスマートフォンからはできません。デスクトップの DevHub で、そのエージェントの入力欄の /loop か、入力欄の上の繰り返しのボタンから行ってください。いまの番を止めることとふつうのメッセージは、スマートフォンからもこれまでどおりできます。";
+const LOOP_ON_THE_DESKTOP = standingOnTheDesktop(
+  "繰り返し",
+  "/loop",
+  "停止",
+  "いまの番を止めることとふつうのメッセージ",
+);
 
 /** What is not on the phone: said, never answered with a default. */
 export function notOnThePhone(what: string): Refusal {
@@ -156,7 +167,7 @@ export function createWebBridge(options: {
   readonly stream: PushStream;
   readonly router: Router;
   /** A failure the page raised: drawn by the page's own failure area. */
-  readonly raiseFailure: (error: AppErrorWire) => void;
+  readonly raiseFailure: (error: AppError) => void;
   readonly ui: PhoneUi;
   /** The sheets open on the page. */
   readonly modals: PhoneModals;
@@ -193,7 +204,7 @@ export function createWebBridge(options: {
     range: FileRange | undefined,
     open: () => Promise<unknown>,
   ): Promise<void> => {
-    const label = fileLabel(path, range);
+    const label = pathWithRange(path, range);
     const go = await ui.confirmOnDesktop({
       title: "デスクトップのエディタで開く",
       detail: label,
@@ -242,14 +253,12 @@ export function createWebBridge(options: {
   /** The newest snapshot, as DevHub said it: where the phone is stands beside it (`here.ts`). */
   let last: AppSnapshotWire | undefined;
   /** The Agent open here whose branch was read again for it: once an opening. */
-  let lookedAt: string | undefined;
+  let lookedAt: AgentId | undefined;
   const lookAtOpened = (): void => {
     const route = router.current();
     const agentId = route.kind === "agent" ? route.agentId : undefined;
     if (agentId === lookedAt) return;
-    const workspace = last?.workspaces.find((one) =>
-      one.agents.some((agent) => agent.id === agentId),
-    );
+    const workspace = workspaceOfAgent(last, agentId);
     // One the snapshot does not have yet is looked at once it does.
     lookedAt = workspace === undefined ? undefined : agentId;
     if (workspace === undefined) return;
@@ -276,7 +285,7 @@ export function createWebBridge(options: {
         if (context.kind === "agent")
           router.navigate({
             kind: "agent",
-            agentId: context.agentId as AgentId,
+            agentId: context.agentId,
           });
         else if (context.kind === "orchestrator")
           router.navigate({ kind: "orchestrator" });
@@ -285,10 +294,7 @@ export function createWebBridge(options: {
       }
       case "show_orchestrator_view": {
         const view = intent.view;
-        const next: Route =
-          view.kind === "task"
-            ? { kind: "task", id: taskId(view.id) }
-            : { kind: "orchestrator" };
+        const next: Route = placeOfView(view);
         if (routePath(next) !== routePath(router.current()))
           router.navigate(next, {
             replace: intent.reason !== "explicit",
@@ -328,7 +334,7 @@ export function createWebBridge(options: {
   const asked = ofDevHub(PHONE_CONVERSATION_CALLS);
   const askedDrafts = ofDevHub(DRAFT_CALLS);
   /** The Agents whose field was given a draft: one, on a phone. */
-  const fieldsOnPage = new Set<string>();
+  const fieldsOnPage = new Set<AgentId>();
   /** The last message to each Agent. */
   const delivering = new Map<string, Promise<unknown>>();
   /** The last word on each draft, and the newest that waits for it to be told: by `draftKey`. */
@@ -349,7 +355,7 @@ export function createWebBridge(options: {
    * one: attaching again does not change what a field holds. What it holds
    * from then on began from that, then from each that DevHub took from it.
    */
-  const givenDraft = (agentId: string, draft: string): string => {
+  const givenDraft = (agentId: AgentId, draft: string): string => {
     if (fieldsOnPage.has(agentId)) return draft;
     fieldsOnPage.add(agentId);
     // The phone's own words are still from the draft they began from.
@@ -449,7 +455,7 @@ export function createWebBridge(options: {
       return draftGiven(of, await askedDrafts.getDraft(of));
     },
     getBoardDrafts: async () => {
-      await Promise.allSettled([...saving.values(), ...picturing.values()]);
+      await draftsSaid();
       return (await askedDrafts.getBoardDrafts()).map((draft) => ({
         ...draft,
         words: draftGiven(draft.of, draft.words),
@@ -515,19 +521,10 @@ export function createWebBridge(options: {
   };
 
   const voice: VoiceApi = {
-    onStatus: (listener) => {
-      let listening = true;
-      queueMicrotask(() => {
-        if (listening)
-          listener({
-            available: false,
-            reason: "スマートフォンでは音声入力は使えません。",
-          });
-      });
-      return () => {
-        listening = false;
-      };
-    },
+    onStatus: standing({
+      available: false,
+      reason: "スマートフォンでは音声入力は使えません。",
+    }),
     setUp: () => Promise.reject(notOnThePhone("音声入力")),
     requestMicrophone: () => Promise.reject(notOnThePhone("音声入力")),
     warm: () => Promise.reject(notOnThePhone("音声入力")),
@@ -684,7 +681,7 @@ export function createWebBridge(options: {
     startWorkspacePicker: async (query) => {
       const events = await own.findWorkspaces(query);
       for (const event of events) finding.tell(event);
-      return events[0]?.operationId ?? "";
+      return events[0]?.searchId ?? "";
     },
     // A search nobody waits for ends by itself, or with the next.
     cancelWorkspacePicker: () => Promise.resolve(),
@@ -736,15 +733,9 @@ export function createWebBridge(options: {
         links.openFileInBrowser(path, where, target),
       ),
     saveSlidesPdf: (request) =>
-      mayAskOnDesktop(
-        "スライドはデスクトップの DevHub から保存します。",
-        slides.saveSlidesPdf(request),
-      ),
+      mayAskOnDesktop(SAVED_ON_DESKTOP, slides.saveSlidesPdf(request)),
     saveSlideImages: (request) =>
-      mayAskOnDesktop(
-        "スライドはデスクトップの DevHub から保存します。",
-        slides.saveSlideImages(request),
-      ),
+      mayAskOnDesktop(SAVED_ON_DESKTOP, slides.saveSlideImages(request)),
     ...ofDevHub(ESCALATION_EMBED_CALLS),
   };
 }

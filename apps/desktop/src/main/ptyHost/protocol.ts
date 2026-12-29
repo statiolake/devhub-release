@@ -9,8 +9,13 @@
  * `TerminalResult`.
  */
 
+import type { PtyId } from "../../model/ptyId.js";
 import { type HostedOpen } from "../terminal/attachments.js";
-import type { ExitReason, TerminalResult } from "../../ipc/terminal.js";
+import type {
+	ExitReason,
+	TerminalResult,
+	AttachmentId,
+} from "../../ipc/terminal.js";
 import type { OwnSshNews } from "../terminal/ownSsh.js";
 import type { PtyLaunch } from "../terminal/pty.js";
 import type { KeyTraceEntry } from "../../model/keyTrace.js";
@@ -27,7 +32,7 @@ export interface ViewOpenSpec extends Omit<HostedOpen, "route"> {
 
 /** Which PTY a view shows, and the machine stream it is read from. */
 export interface PtyViewSpec {
-	readonly id: string;
+	readonly id: PtyId;
 	readonly stream: string;
 }
 
@@ -40,7 +45,7 @@ export type ToPtyHost =
 	| { readonly type: "open"; readonly rid: number; readonly spec: ViewOpenSpec }
 	| {
 			readonly type: "stop";
-			readonly id: string;
+			readonly id: AttachmentId;
 			readonly reason: ExitReason;
 	  }
 	/**
@@ -67,7 +72,7 @@ export type ToPtyHost =
  */
 export interface BroadcastSet {
 	readonly stream: string;
-	readonly ids: readonly string[];
+	readonly ids: readonly PtyId[];
 }
 
 /**
@@ -96,7 +101,7 @@ export type FromPtyHost =
 	  }
 	| {
 			readonly type: "ended";
-			readonly id: string;
+			readonly id: AttachmentId;
 			readonly reason: ExitReason;
 	  }
 	| {
@@ -125,7 +130,7 @@ export type PtyHostToPage =
 			/** A view's news for the page that draws it. */
 			readonly type: "control";
 			readonly channelId: string;
-			readonly attachmentId: string;
+			readonly attachmentId: AttachmentId;
 			/** Its end: nothing follows it on this channel. */
 			readonly last: boolean;
 			readonly message: ControlToPage;

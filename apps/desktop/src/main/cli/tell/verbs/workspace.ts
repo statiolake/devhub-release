@@ -3,6 +3,8 @@
  * the Orchestrator.
  */
 
+import { nowManaged } from "../words/agent.js";
+import { conversationsText } from "../../../../model/github.js";
 import { mustName } from "../words/start.js";
 import { unnamed } from "../../../../model/startRules.js";
 import { worktreeOf } from "../../../../model/worktrees.js";
@@ -13,7 +15,6 @@ import type { VerbTable, TellCall } from "../call.js";
 import {
 	reviewFacts,
 	workspaceRow,
-	conversationsText,
 	worktreeNameProblems,
 } from "../words/workspace.js";
 import { flagTyped } from "../../../../model/verbCards.js";
@@ -119,7 +120,7 @@ async function manageWorkspace(
 		);
 	await ports.manageWorkspace(workspace.id);
 	return {
-		message: `${workspace.name} (${workspace.id}) を Orchestrator の管理下に置きました。`,
+		message: nowManaged(workspace),
 		data: { workspaceId: workspace.id, managed: true },
 	};
 }

@@ -15,36 +15,37 @@
  * last window on a modified buffer, as the page said it.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
 import { UNSAVED } from "../../model/closing.js";
 import { posix } from "node:path";
 import type { PageEntry, PageKindPort } from "./ports.js";
-import type { EditorWindowWire } from "../../ipc/editor.js";
-import type { EditorFileAt } from "../../model/editorFileAt.js";
-import { closeLoses, unsavedWords } from "../../model/editorSession.js";
+import {
+	FILES_NAME,
+	closeLoses,
+	unsavedWords,
+	type EditorWindow,
+} from "../../model/editorSession.js";
+import type { NewEditorWindow } from "../../ipc/editor.js";
 
 export function editorPages(ports: {
 	/** The Workspace's windows (`EditorHost.windows`). */
-	readonly windows: (workspaceId: string) => readonly EditorWindowWire[];
+	readonly windows: (workspaceId: WorkspaceId) => readonly EditorWindow[];
 	readonly open: (
-		workspaceId: string,
-		request: {
-			readonly buffer?: number | "new" | "files";
-			readonly from?: string;
-			readonly file?: EditorFileAt;
-		},
+		workspaceId: WorkspaceId,
+		request: NewEditorWindow,
 	) => Promise<string>;
 	/** Write the windows' files; rejects with what was not written. */
 	readonly save: (
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		windows: readonly string[],
 	) => Promise<void>;
 	readonly close: (
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		windows: readonly string[],
 		force: boolean,
 	) => Promise<void>;
 }): PageKindPort {
-	const windowOf = (workspaceId: string, page: PageEntry) =>
+	const windowOf = (workspaceId: WorkspaceId, page: PageEntry) =>
 		ports.windows(workspaceId).find((one) => one.id === page.id);
 	return {
 		of: "editor",
@@ -102,7 +103,7 @@ export function editorPages(ports: {
 					of: "editor",
 					look: "fileTree",
 					id: "files",
-					label: "ファイルツリー",
+					label: FILES_NAME,
 					english: "File Tree",
 					what: { kind: "new", of: "editor", editor: { buffer: "files" } },
 				},

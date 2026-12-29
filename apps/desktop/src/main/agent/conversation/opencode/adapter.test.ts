@@ -4,10 +4,10 @@
  * shows, by lines written from the ACP specification — each such test says so.
  */
 
+import { type RecordedLine } from "../recorded.testKit.js";
 import { sessionId, type SessionId } from "../../../../model/ids.js";
 import { OpenRequests } from "../openRequests.js";
 import { heldOpen } from "../openRequests.testKit.js";
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
 	entryId,
@@ -18,20 +18,9 @@ import { RESTART_MARK, resumeMark, rewindMark } from "../journalMarks.js";
 import { OPENCODE_FORK_ARG } from "./launch.js";
 import { AcpAdapter } from "../acp/adapter.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
+import { answering, capture } from "./crossed.testKit.js";
 
 const CWD = "/home/user/project";
-
-interface Crossed {
-	readonly dir: "in" | "out";
-	readonly line: string;
-}
-
-function capture(name: string): readonly Crossed[] {
-	return readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8")
-		.split("\n")
-		.filter((line) => line.trim().length > 0)
-		.map((line) => JSON.parse(line) as Crossed);
-}
 
 function adapter(resumeSessionId?: SessionId): AcpAdapter {
 	return new AcpAdapter({
@@ -45,21 +34,14 @@ function adapter(resumeSessionId?: SessionId): AcpAdapter {
 /** Feed a capture through, as a replay of the journal and `in.log` does. */
 function replay(
 	target: AcpAdapter,
-	lines: readonly Crossed[],
-	until?: (crossed: Crossed) => boolean,
+	lines: readonly RecordedLine[],
+	until?: (crossed: RecordedLine) => boolean,
 ): void {
 	for (const crossed of lines) {
 		if (until?.(crossed) === true) return;
-		if (crossed.dir === "in") target.sent(crossed.line);
+		if (crossed.side === "sent") target.sent(crossed.line);
 		else target.received(crossed.line);
 	}
-}
-
-/** A captured answer, put to the call `request` (a line DevHub wrote) made. */
-function answering(request: string, answer: string): string {
-	const message = JSON.parse(answer) as { id: number };
-	message.id = (JSON.parse(request) as { id: number }).id;
-	return JSON.stringify(message);
 }
 
 /**
@@ -71,7 +53,7 @@ function answering(request: string, answer: string): string {
  */
 function converse(
 	target: AcpAdapter,
-	lines: readonly Crossed[],
+	lines: readonly RecordedLine[],
 	queued: string[],
 ): void {
 	const ids = new Map<number, number>();
@@ -80,7 +62,7 @@ function converse(
 			id?: number;
 			method?: string;
 		};
-		if (crossed.dir === "in") {
+		if (crossed.side === "sent") {
 			const ours = queued.shift();
 			expect(ours, `DevHub to write ${message.method}`).toBeDefined();
 			const written = JSON.parse(ours!) as { id?: number; method?: string };
@@ -103,10 +85,10 @@ function users(entries: readonly TranscriptEntry[]) {
 }
 
 /** Where the last prompt DevHub wrote is in a capture. */
-function lastPrompt(lines: readonly Crossed[]): number {
+function lastPrompt(lines: readonly RecordedLine[]): number {
 	let at = -1;
 	lines.forEach((each, index) => {
-		if (each.dir === "in" && each.line.includes('"method":"session/prompt"'))
+		if (each.side === "sent" && each.line.includes('"method":"session/prompt"'))
 			at = index;
 	});
 	return at;
@@ -242,7 +224,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		]);
 		// The CLI went on with the fork, not loaded it: nothing replayed twice.
 		const written = fork
-			.filter((each) => each.dir === "in")
+			.filter((each) => each.side === "sent")
 			.map((each) => JSON.parse(each.line) as { method: string });
 		expect(written.map((each) => each.method)).toContain("session/resume");
 		queued.push(
@@ -346,7 +328,8 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		replay(
 			target,
 			capture("turn.capture.ndjson"),
-			(each) => each.dir === "in" && each.line.includes('"optionId":"reject"'),
+			(each) =>
+				each.side === "sent" && each.line.includes('"optionId":"reject"'),
 		);
 		const [request] = target.transcript.requests;
 		expect(request?.subject).toEqual({
@@ -383,7 +366,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		replay(
 			target,
 			capture("allow.capture.ndjson"),
-			(each) => each.dir === "in" && each.line.includes('"id":1,"result"'),
+			(each) => each.side === "sent" && each.line.includes('"id":1,"result"'),
 		);
 		const [request] = target.transcript.requests;
 		expect(request?.subject.kind).toBe("file-change");
@@ -629,7 +612,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 			each.line.includes('"method":"session/load"'),
 		);
 		for (const crossed of lines.slice(at + 1)) {
-			if (crossed.dir !== "out") continue;
+			if (crossed.side !== "received") continue;
 			const message = JSON.parse(crossed.line) as { id?: number };
 			if (message.id !== undefined) message.id = load.id;
 			target.received(JSON.stringify(message));

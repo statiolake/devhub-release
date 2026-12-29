@@ -23,6 +23,11 @@
  *   kind's own channels (a terminal's).
  */
 
+import { AgentsFrame } from "../agents/AgentsFrame";
+import type { PageId } from "../../model/pageId";
+import type { AgentId, WorkspaceId } from "../../model/ids";
+import { treeOf } from "../../ipc/window";
+import { agentById, workspaceById } from "../../ipc/snapshotReading";
 import { runCommandLine } from "../window/runCommandLine";
 import { paneActs, paneMenu } from "./paneMenu";
 import { historyDirectionOfButton } from "../historyButtons";
@@ -33,18 +38,26 @@ import { shellBridge } from "../window/bridge";
 import { documentModel, useModel } from "../model/documentModel";
 import { TerminalSurface } from "../terminal/TerminalSurface";
 import { agentSurfaceKey, pageSurfaceKey } from "../../ipc/terminal";
-import { allPanes } from "../../model/layoutShape";
+import { allPanes, panesOfTab, focusedPane } from "../../model/layoutShape";
 import { lockedAt, receivesBroadcast } from "../../model/layoutTree";
 import { renderings } from "../../model/layoutRenderings";
-import type { WorkspaceId } from "../../model/ids";
-import { holdsPage, type PageKind } from "../../model/pageKinds";
+import {
+  holdsPage,
+  type PlacedPage,
+  agentOnPage,
+  browserTabOfPage,
+} from "../../model/pageKinds";
 import { StatusPage, useStatusItems } from "../statusBar/registry";
 import { dropPageProps } from "../pageDrops/registry";
 import {
   useAgentGrantsItems,
   useTerminalGrantsItems,
 } from "../statusBar/agentAccess";
-import { BroadcastGlyph, PageKindGlyph } from "./PaneHandle";
+import {
+  BROADCASTING_STOPS,
+  BroadcastGlyph,
+  PageKindGlyph,
+} from "./PaneHandle";
 import { Failure } from "../components/shell/SurfaceState";
 import { MachineSilent } from "../components/shell/MachineSilent";
 import { AgentsProvider, useAgentsPart } from "../agents/AgentsContext";
@@ -66,10 +79,7 @@ export const PageApp = memo(function PageApp({
   page,
   visible,
   instance,
-}: {
-  readonly workspaceId: WorkspaceId;
-  readonly of: PageKind;
-  readonly page: string;
+}: PlacedPage & {
   readonly visible: boolean;
   /**
    * The Workspace's region instance for its pages (`RegionInstances`):
@@ -79,6 +89,7 @@ export const PageApp = memo(function PageApp({
   readonly instance: number | undefined;
 }) {
   const bridge = useMemo(() => shellBridge(), []);
+  const agentId = agentOnPage({ of, page });
   // The page's key: what a drop on it is handed to (`pageDrops/router.ts`).
   const pageKey = useContext(StatusPage);
   // Where the kind's own renderer draws in this region (`slots.ts`).
@@ -92,17 +103,13 @@ export const PageApp = memo(function PageApp({
   const view = useModel(
     ["snapshot", "arrangement", "appearance"],
     ({ snapshot, arrangement, appearance }) => {
-      const workspace = snapshot?.workspaces.find(
-        (one) => one.id === workspaceId,
-      );
+      const workspace = workspaceById(snapshot, workspaceId);
       // The tree this page's region was laid from (the window's
       // arrangement), not the snapshot's copy of it: the snapshot may be
       // another message, and a region drawn before its page has the
       // keyboard with nothing in it to take a key (a key typed right after
       // a split was lost on it).
-      const layout = arrangement?.trees.find(
-        (one) => one.workspaceId === workspaceId,
-      )?.layout;
+      const layout = treeOf(arrangement, workspaceId);
       if (workspace === undefined || layout === undefined) return undefined;
       const rendered = renderings(layout);
       const pane = allPanes(layout).find(
@@ -113,18 +120,10 @@ export const PageApp = memo(function PageApp({
       const tab = layout.tabs[layout.active];
       return {
         pane: pane.id,
-        focused:
-          visible &&
-          tab !== undefined &&
-          tab.focused === pane.id &&
-          allPanes({ tabs: [tab], active: 0 }).some(
-            (one) => one.id === pane.id,
-          ),
+        focused: visible && focusedPane(layout)?.id === pane.id,
         leader: of === "agent" && lockedAt(layout, pane.id),
         locked: lockedAt(layout, pane.id),
-        alone:
-          tab !== undefined &&
-          allPanes({ tabs: [tab], active: 0 }).length === 1,
+        alone: tab !== undefined && panesOfTab(tab).length === 1,
         presentation:
           of === "agent"
             ? (workspace.agents.find((agent) => agent.id === page)
@@ -168,9 +167,9 @@ export const PageApp = memo(function PageApp({
         <BoardPage visible={visible} />
       ) : of === "agent" && view.leader ? (
         <LeaderPage visible={visible} />
-      ) : of === "agent" ? (
+      ) : agentId !== undefined ? (
         <AgentPage
-          agentId={page}
+          agentId={agentId}
           visible={visible}
           presentation={view.presentation ?? "tui"}
         />
@@ -194,7 +193,7 @@ export const PageApp = memo(function PageApp({
         instance === undefined ? null : (
           <PageHostProvider instance={instance}>
             <BrowserPage
-              tab={Number(page)}
+              tab={browserTabOfPage(page)}
               pane={view.pane}
               focused={focused}
               slot={slot}
@@ -267,24 +266,22 @@ export const PageApp = memo(function PageApp({
   );
 });
 
+interface AgentPageProps {
+  readonly agentId: AgentId;
+  readonly visible: boolean;
+  readonly presentation: AgentPresentation;
+}
+
 /**
  * An Agent at its pane: its pane — the terminal or the conversation, its
  * failure, its buttons — the one the Agents' pool draws, holding this Agent
  * alone.
  */
-function AgentPage({
-  agentId,
-  visible,
-  presentation,
-}: {
-  readonly agentId: string;
-  readonly visible: boolean;
-  readonly presentation: AgentPresentation;
-}) {
+function AgentPage({ agentId, visible, presentation }: AgentPageProps) {
   return (
     <AgentsProvider>
       <AgentsDevhubLinks>
-        <div className="app-shell agents-page">
+        <AgentsFrame>
           <div className="agents-main">
             <HeldAgent
               agentId={agentId}
@@ -292,21 +289,13 @@ function AgentPage({
               presentation={presentation}
             />
           </div>
-        </div>
+        </AgentsFrame>
       </AgentsDevhubLinks>
     </AgentsProvider>
   );
 }
 
-function HeldAgent({
-  agentId,
-  visible,
-  presentation,
-}: {
-  readonly agentId: string;
-  readonly visible: boolean;
-  readonly presentation: AgentPresentation;
-}) {
+function HeldAgent({ agentId, visible, presentation }: AgentPageProps) {
   const holds = useMemo(() => [agentId], [agentId]);
   // What this Agent may do with its Workspace's browser: its own grants,
   // on its page whichever presentation it has (`statusBar/agentAccess.tsx`).
@@ -329,9 +318,9 @@ function BoardPage({ visible }: { readonly visible: boolean }) {
   return (
     <AgentsProvider>
       <AgentsDevhubLinks>
-        <div className="app-shell agents-page" data-orchestrator="true">
+        <AgentsFrame board>
           <HeldBoard shown={visible} />
-        </div>
+        </AgentsFrame>
       </AgentsDevhubLinks>
     </AgentsProvider>
   );
@@ -346,11 +335,11 @@ function LeaderPage({ visible }: { readonly visible: boolean }) {
   return (
     <AgentsProvider>
       <AgentsDevhubLinks>
-        <div className="app-shell agents-page">
+        <AgentsFrame>
           <div className="agents-main">
             <HeldLeader visible={visible} />
           </div>
-        </div>
+        </AgentsFrame>
       </AgentsDevhubLinks>
     </AgentsProvider>
   );
@@ -364,15 +353,12 @@ function HeldLeader({ visible }: { readonly visible: boolean }) {
     const leader = snapshot.orchestratorAgentId;
     return {
       leader,
-      presentation:
-        snapshot.workspaces
-          .flatMap((one) => one.agents)
-          .find((agent) => agent.id === leader)?.presentation ?? "tui",
+      presentation: agentById(snapshot, leader)?.presentation ?? "tui",
     };
   });
   const leader = view?.leader;
   const holds = useMemo(
-    (): readonly string[] => (leader === undefined ? [] : [leader]),
+    (): readonly AgentId[] => (leader === undefined ? [] : [leader]),
     [leader],
   );
   if (view === undefined) return null;
@@ -402,8 +388,8 @@ function TerminalStatus({
   grant,
   resetGrants,
 }: {
-  readonly workspaceId: string;
-  readonly pane: string;
+  readonly workspaceId: WorkspaceId;
+  readonly pane: PageId;
   readonly title: string;
   readonly broadcast: boolean;
   readonly stop: () => void;
@@ -437,8 +423,7 @@ function TerminalStatus({
             icon: <BroadcastGlyph />,
             text: "ブロードキャスト",
             tone: "warning" as const,
-            tooltip:
-              "同時入力中: このタブのどのターミナルに入力しても、すべてのターミナルに入力されます。押すと止めます",
+            tooltip: BROADCASTING_STOPS,
             press: stop,
           },
         ]

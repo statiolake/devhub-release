@@ -4,6 +4,7 @@
  * opened, else to the page's own input.
  */
 
+import { keysBack } from "../window/focusAt";
 import {
   useCallback,
   useLayoutEffect,
@@ -37,7 +38,7 @@ export function useFind({
 }): PageFinding {
   const [finding, setFinding] = useState(false);
   const bar = useRef<FindBarHandle>(null);
-  const before = useRef<HTMLElement | null>(null);
+  const before = useRef<(() => void) | undefined>(undefined);
   // Opened: the keyboard goes to its field. One still leaving from the last
   // time is the same bar again, its words selected.
   useLayoutEffect(() => {
@@ -53,22 +54,19 @@ export function useFind({
         bar.current?.focus();
         return;
       }
-      const active = document.activeElement;
       before.current =
-        active instanceof HTMLElement && element.current?.contains(active)
-          ? active
-          : null;
+        element.current?.contains(document.activeElement) === true
+          ? keysBack(focus)
+          : focus;
       setFinding(true);
     },
-    [finding, element],
+    [finding, element, focus],
   );
   const close = useCallback(() => {
     setFinding(false);
-    const was = before.current;
-    before.current = null;
-    if (was?.isConnected === true) was.focus();
-    else focus();
-  }, [focus]);
+    before.current?.();
+    before.current = undefined;
+  }, []);
   useLayoutEffect(
     () =>
       shown

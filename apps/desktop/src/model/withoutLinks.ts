@@ -3,6 +3,7 @@
  * sign-in link is a one-time credential (`docs/remote-ssh.md`). Pure, so
  * every layer cuts them by this one rule.
  */
+import { failureText } from "./failure.js";
 
 /**
  * A link with its scheme, to the next space: more than the link, never less.
@@ -16,7 +17,8 @@ const BARE_TAILSCALE_LINK =
   /(?<![\w/.:-])((?:[a-z0-9-]+\.)*tailscale\.com)\/\S+/giu;
 
 /** A match without the sentence's own full stop or closing bracket. */
-const linkOf = (match: string): string => match.replace(/[.,;:!?)\]]+$/u, "");
+export const linkOf = (match: string): string =>
+  match.replace(/[.,;:!?)\]]+$/u, "");
 
 /**
  * `text` with every link cut to its host: what a log line or a failure may
@@ -42,4 +44,9 @@ export function withoutLinks(
         (match, host: string) =>
           `${host}/…${match.slice(linkOf(match).length)}`,
       );
+}
+
+/** What failed, whole and with no link, for the log and for whoever asked. */
+export function failureWithoutLinks(failure: unknown): string {
+  return withoutLinks(failureText(failure));
 }

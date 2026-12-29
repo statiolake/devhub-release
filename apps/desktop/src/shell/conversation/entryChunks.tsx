@@ -61,6 +61,7 @@ import type {
   TranscriptEntry,
 } from "../../model/conversation";
 import { entryTree, NO_ENTRIES, type EntryTree } from "./entryTree";
+import { sameList } from "../../model/sameList";
 import {
   CHUNK_CLASS,
   CHUNKS_CLASS,
@@ -72,7 +73,7 @@ import {
 import { ChunkFilling, fillingTurn } from "./chunkFilling";
 import { useConversationActions } from "./ConversationContext";
 import { copyAcross } from "./copyAcross";
-import { nextTask } from "./nextTask";
+import { afterPaint } from "./nextTask";
 import { EntryTreeContext, EntryView, isDrawn } from "./EntryView";
 import { markdownUnder } from "./AssistantView";
 import { askTrees, useRenderService } from "./render/useRendered";
@@ -90,17 +91,6 @@ export interface EntryChunk {
   readonly entries: readonly TranscriptEntry[];
   /** The kind of the last entry drawn before it, if any. */
   readonly after: TranscriptEntry["kind"] | undefined;
-}
-
-function sameEntries(
-  a: readonly TranscriptEntry[],
-  b: readonly TranscriptEntry[],
-): boolean {
-  if (a.length !== b.length) return false;
-  for (let index = 0; index < a.length; index += 1) {
-    if (a[index] !== b[index]) return false;
-  }
-  return true;
 }
 
 /**
@@ -134,7 +124,7 @@ export function chunkEntries(
     chunks.push(
       before !== undefined &&
         before.after === after &&
-        sameEntries(before.entries, current)
+        sameList(before.entries, current)
         ? before
         : { key, entries: current, after },
     );
@@ -187,9 +177,7 @@ const ChunkView = memo(function ChunkView({
     wasFilled.current = true;
     const { current: chunk } = element;
     chunk!.setAttribute(FILLED_NOW, "");
-    requestAnimationFrame(() =>
-      nextTask(() => chunk!.removeAttribute(FILLED_NOW)),
-    );
+    afterPaint(() => chunk!.removeAttribute(FILLED_NOW));
   }, [filled]);
   return (
     <div

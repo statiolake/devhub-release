@@ -1,3 +1,4 @@
+import { aTaskAgentWire } from "../ipc/orchestratorBoard.testKit.js";
 import { anAgentId, aWorkspaceId } from "./ids.testKit.js";
 import type { WorkspaceId, AgentId } from "./ids.js";
 import { knownItem } from "./github.testKit.js";
@@ -5,15 +6,15 @@ import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import type { TaskAgentWire } from "../ipc/orchestratorBoard.js";
 import { taskCommandContext, taskCommandOffers } from "./taskCommands.js";
-import { workspaceOfTask, workspaceOfTaskAgent } from "./taskPlaces.js";
+import { workspaceOfTask, workspaceOfTaskAgent } from "../ipc/taskPlaces.js";
 
-const agent = (agentId: AgentId, workspaceId?: WorkspaceId): TaskAgentWire => ({
-  agentId,
-  name: agentId,
-  live: true,
-  resumable: false,
-  ...(workspaceId === undefined ? {} : { workspaceId }),
-});
+const agent = (agentId: AgentId, workspaceId?: WorkspaceId): TaskAgentWire =>
+  aTaskAgentWire({
+    agentId,
+    name: agentId,
+    live: true,
+    ...(workspaceId === undefined ? {} : { workspaceId }),
+  });
 
 const workspaces = [
   { id: aWorkspaceId("w1"), agents: [{ id: anAgentId("a1") }] },

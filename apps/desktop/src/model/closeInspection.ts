@@ -3,6 +3,7 @@
  * lost, counted or not known, and what they amount to together.
  */
 
+import type { Sent } from "./sent.js";
 import type { DiagnosticCode } from "./close.js";
 import { DomainErrorCode, invalid } from "./domainError.js";
 import type { WorkspaceId } from "./ids.js";
@@ -19,10 +20,14 @@ import {
 } from "./closing.js";
 import { closeWhy } from "./closeFailureWords.js";
 import { NO_NAME } from "./editorSession.js";
-import type { WorktreeDisposition } from "./intents.js";
+import type {
+  WorktreeDisposition,
+  ConfirmationOutcomePurpose,
+} from "./intents.js";
 import type { ClosingAgent } from "./ongoingWork.js";
 import { type Reason } from "./refusal.js";
-import type { ConfirmationPurposeWire } from "../ipc/appShell.js";
+
+const GONE_FOR_GOOD = "消すと元に戻せません";
 
 /** One input to the consolidated Workspace close inspection. */
 export type ResourceInspection =
@@ -89,6 +94,13 @@ export function agentsInspection(
           })?.shown ?? "",
       })),
   );
+}
+
+/** So many in the way, or none. */
+export function busyIfAny(
+  count: number,
+): Exclude<ResourceInspection, { kind: "unknown" }> {
+  return count === 0 ? CLEAN : busy(count);
 }
 
 /** What is busy, each by its name. */
@@ -252,7 +264,7 @@ function looseCommitsSay(commits: ResourceInspection): string {
     case "busy":
       return looseCommitsWords(commits.count);
     case "unknown":
-      return `${closeWhy(commits.diagnostic)}${LOOSE_COMMITS}は、消すと元に戻せません。`;
+      return `${closeWhy(commits.diagnostic)}${LOOSE_COMMITS}は、${GONE_FOR_GOOD}。`;
   }
 }
 
@@ -312,12 +324,15 @@ export function closeInspectionProjection(
 
 /** What a question says of commits no branch has, which nothing brings back. */
 export function looseCommitsWords(count: number): string {
-  return `${LOOSE_COMMITS}が ${String(count)} 件あります。消すと元に戻せません。残すには、キャンセルして、先にブランチを作ってください。`;
+  return `${LOOSE_COMMITS}が ${String(count)} 件あります。${GONE_FOR_GOOD}。残すには、キャンセルして、先にブランチを作ってください。`;
 }
 
 /** What a close's confirmation is headed; `agentName`, where it is known. */
 export function confirmationHeading(
-  purpose: ConfirmationPurposeWire,
+  purpose: Sent<
+    ConfirmationOutcomePurpose,
+    { kind: true; inspection: { workspaceLabel: true } }
+  >,
   agentName?: string,
 ): string {
   const agent =
@@ -332,4 +347,13 @@ export function confirmationHeading(
     case "agent_restart":
       return `${agent}のセッションを再起動しますか？`;
   }
+}
+
+/** How many there are of what a close would end. */
+export function busyCount(
+  resource:
+    | Extract<ResourceInspection, { kind: "busy" }>
+    | { readonly kind: "clean" | "unknown" | "not_checked" },
+): number {
+  return resource.kind === "busy" ? resource.count : 0;
 }

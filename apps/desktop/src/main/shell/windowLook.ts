@@ -5,23 +5,25 @@
  * it is told whenever it, or a setting it is made with, changes.
  */
 
+import { monospaceFontOf } from "../../model/fontFamily.js";
+import type { MonospaceFont } from "../../model/fontFamily.js";
 import {
 	type AppAppearanceWire,
 	APPEARANCE_CALLS,
 } from "../../ipc/appShell.js";
 import { errorWireAt, withDetail, failureText } from "../../model/failure.js";
-import { appearanceWire } from "../../model/wire.js";
+import { appearanceWire } from "./snapshotWire.js";
 import { shellWindow } from "./shellWindow.js";
 import { shellThemeIfInstalled } from "./shellTheme.js";
 import { themePublicationIfInstalled } from "./themePublication.js";
 import { ThemePreview } from "./themePreview.js";
 import { publishedThemeOf } from "../../model/publishedTheme.js";
-import { noticeOf, type Notices } from "./notices.js";
+import { noticeOf, type Notices, noticeAbout } from "./notices.js";
 import type { Config } from "../../model/config.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { EditorHost } from "../editorHost/editorHost.js";
 import type { ExtensionHosts } from "../extensionHosts/hosts.js";
-import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { changed } from "../pageStates.js";
 
 export interface WindowLookPorts {
@@ -49,7 +51,7 @@ export class WindowLook {
 			shellWindow().modals.choose({ kind: "theme-preview", rows, current }),
 		report: (problem) => {
 			this.#ports.notices.answer(
-				noticeOf(withDetail(errorWireAt("color_theme_unavailable"), problem)),
+				noticeAbout("color_theme_unavailable", problem),
 			);
 		},
 	});
@@ -59,17 +61,8 @@ export class WindowLook {
 	 * terminal panes' own. The Editor pages, an extension page's views and
 	 * `ui.theme()` all wear this one.
 	 */
-	editorFont(): {
-		readonly family: string;
-		readonly size: number;
-		readonly lineHeight: number;
-	} {
-		const appearance = this.appearance();
-		return {
-			family: appearance.terminalFontFamily,
-			size: appearance.terminalFontSize,
-			lineHeight: appearance.terminalLineHeight,
-		};
+	editorFont(): MonospaceFont {
+		return monospaceFontOf(this.appearance());
 	}
 
 	/**
@@ -156,7 +149,7 @@ export class WindowLook {
 	}
 
 	/** Answers `APPEARANCE_CALLS`. */
-	answer(ipc: Pick<PageIpc, "handle" | "on">): void {
+	answer(ipc: PageAnswers): void {
 		answerCalls(ipc, APPEARANCE_CALLS, {
 			onAppearance: () => this.appearance(),
 		});

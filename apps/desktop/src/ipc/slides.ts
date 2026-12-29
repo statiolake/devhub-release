@@ -23,6 +23,9 @@ const side = such(
 	`a slide's size (1 to ${String(MAX_PAGE_SIDE)} pixels)`,
 );
 
+/** What a deck is saved as where it, or a file system, leaves it no name. */
+export const UNNAMED_DECK = "slides";
+
 const slidesPdf = record({
 	/** A whole HTML document: the slides, one a page, and their CSS. */
 	html: text,

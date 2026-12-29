@@ -12,6 +12,6 @@
 
 import { defineOption } from "../registry";
 
-export const filetype = defineOption<string>({
+export const filetype = defineOption({
   setting: "editor.language",
 });

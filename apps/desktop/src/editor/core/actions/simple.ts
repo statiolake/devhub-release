@@ -12,6 +12,7 @@
  * line).
  */
 
+import { rangeInLine } from "../../../model/rangeInLine";
 import { tabAt } from "../options/indent";
 import { defineAction, defineAlias } from "../registry";
 import { graphemeStart, nextGrapheme } from "../text";
@@ -151,12 +152,7 @@ export const replaceChar = defineAction({
           tabs += tabAt(ctx, before + tabs, at + tabs.length);
       }
       const edit = ctx.edit(
-        {
-          startLineNumber: range.lineNumber,
-          startColumn: range.startColumn,
-          endLineNumber: range.lineNumber,
-          endColumn: range.endColumn,
-        },
+        rangeInLine(range.lineNumber, range.startColumn, range.endColumn),
         lineBreak ? "\n" : typed === "\t" ? tabs : typed.repeat(count),
       );
       ctx.placeCursor(index, (after) => {

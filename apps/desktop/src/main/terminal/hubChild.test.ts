@@ -1,11 +1,11 @@
 import { lacksGo, needs } from "../../model/needs.testKit.js";
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { identifyFromFile, signalProcess } from "../ownedProcess.testKit.js";
 
 import { runChildHere, type ChildRequest } from "./childRun.js";
@@ -17,7 +17,7 @@ import {
 	type HubRoute,
 } from "./hubChild.js";
 import { runStreamHere } from "./streamRun.js";
-import { testChannel } from "../runtime/ports.testKit.js";
+import { testChannel } from "../../ipc/eventPort.testKit.js";
 
 const CLI = fileURLToPath(new URL("../../../../../cli", import.meta.url));
 
@@ -205,9 +205,18 @@ describe("children through a real hub", needs(lacksGo()), () => {
 			args: ["-c", `echo $$ > '${marker}'; exec '${devhub}' __hub`],
 			env: process.env,
 		});
-		const running = runChildHere(request({ ...hub, script: "sleep 30" }));
-		await new Promise((done) => setTimeout(done, 300));
+		const child = join(dir, "child-pid");
+		const running = runChildHere(
+			request({ ...hub, script: `echo $$ > '${child}'; exec sleep 30` }),
+		);
+		await vi.waitFor(
+			() => expect(readFileSync(child, "utf8")).toMatch(/^\d+\n$/u),
+			{ timeout: 10_000 },
+		);
+		const orphan = identifyFromFile(child);
 		expect(signalProcess(identifyFromFile(marker), "SIGKILL")).toBe(true);
+		// The hub, killed, ends nothing it ran: the test does.
+		signalProcess(orphan, "SIGKILL");
 		const outcome = await running.outcome;
 		expect(outcome.kind).toBe("spawn-error");
 		if (outcome.kind === "spawn-error")

@@ -3,7 +3,7 @@
  * Agent that starts on one.
  */
 
-import { cutTo } from "../../../../model/cutText.js";
+import { cutTo, firstSaid } from "../../../../model/cutText.js";
 import {
 	issueName,
 	branchNamesIssue,
@@ -18,6 +18,8 @@ import type { IssueAction } from "../ports.js";
 
 /** `--action none`: start the agent and tell it nothing. */
 export const NO_ACTION = "none";
+/** What it does, as the lists of actions say it. */
+export const NO_ACTION_DOES = "エージェントを始めて何も伝えない";
 
 /** The Issue's repository is not the code repository (a tracker's Issue). */
 export function crossRepository(
@@ -76,16 +78,11 @@ export function issueActionChoices(actions: readonly IssueAction[]): string {
 			(one) =>
 				`${one.id} (${one.display_name}: ${promptSummary(one.template)})`,
 		),
-		`${NO_ACTION} (エージェントを始めて何も伝えない)`,
+		`${NO_ACTION} (${NO_ACTION_DOES})`,
 	].join("; ");
 }
 
 /** A template's first line that says something, for a listing. */
 export function promptSummary(template: string): string {
-	const line =
-		template
-			.split("\n")
-			.map((each) => each.trim())
-			.find((each) => each.length > 0) ?? "";
-	return cutTo(line, 80);
+	return cutTo(firstSaid(template), 80);
 }

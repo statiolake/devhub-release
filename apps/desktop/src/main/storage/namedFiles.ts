@@ -22,10 +22,16 @@ export function namingFile(
 	return refused === undefined ? "whole" : "unread";
 }
 
-/** The files of `folder` not `named` moved to `<folder>.corrupt`, as the file that named them was. */
-export function unnamedAside(folder: string, named: ReadonlySet<string>): void {
+/** The files of `folder` with a name DevHub gives (`ours`) and not `named` moved to `<folder>.corrupt`, as the file that named them was. */
+export function unnamedAside(
+	folder: string,
+	named: ReadonlySet<string>,
+	ours: (file: string) => boolean,
+): void {
 	if (!existsSync(folder)) return;
-	const unknown = readdirSync(folder).filter((file) => !named.has(file));
+	const unknown = readdirSync(folder).filter(
+		(file) => ours(file) && !named.has(file),
+	);
 	if (unknown.length === 0) return;
 	const aside = `${folder}.corrupt`;
 	mkdirSync(aside, { recursive: true, mode: PRIVATE_FOLDER });

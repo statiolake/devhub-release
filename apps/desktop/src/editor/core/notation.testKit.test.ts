@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CursorPlace, Pos } from "./types";
-import { parse, print } from "./notation.testKit";
+import { p, parse, print } from "./notation.testKit";
 import { vim } from "./vim.testKit";
-
-const p = (lineNumber: number, column: number): Pos => ({ lineNumber, column });
 const at = (line: number, column: number): CursorPlace => ({
   head: p(line, column),
   anchor: p(line, column),

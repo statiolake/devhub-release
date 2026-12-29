@@ -7,25 +7,26 @@
  * notifications" for it. Here the observer only schedules the layout, and
  * only when the box really differs from the one last laid out.
  */
+import { oncePerFrame } from "../../shell/oncePerFrame";
+import { onResize } from "../../shell/onResize";
+
 export function layoutOnResize(
   editor: { layout(): void },
   host: HTMLElement,
 ): () => void {
-  let frame = 0;
   let width = -1;
   let height = -1;
-  const observer = new ResizeObserver(() => {
-    if (host.clientWidth === width && host.clientHeight === height) return;
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
-      width = host.clientWidth;
-      height = host.clientHeight;
-      editor.layout();
-    });
+  const laying = oncePerFrame(() => {
+    width = host.clientWidth;
+    height = host.clientHeight;
+    editor.layout();
   });
-  observer.observe(host);
+  const off = onResize([host], () => {
+    if (host.clientWidth === width && host.clientHeight === height) return;
+    laying.ask();
+  });
   return () => {
-    observer.disconnect();
-    cancelAnimationFrame(frame);
+    off();
+    laying.stop();
   };
 }

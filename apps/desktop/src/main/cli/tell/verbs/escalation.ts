@@ -38,6 +38,8 @@ import {
 	escalationState,
 	type Escalation,
 	isPending,
+	type PendingState,
+	closedAt,
 } from "../../../../model/escalations.js";
 import {
 	type AttachmentFile,
@@ -48,7 +50,6 @@ import { closedAnswer } from "../words/closed.js";
 import { taskLine } from "../words/task.js";
 import { ESCALATION_IS, screenerLine } from "../../../../model/ruleCards.js";
 import { boundAgentId } from "../taskAgents.js";
-import { callerWords } from "../leader.js";
 import { baseName } from "../../../../model/pathNames.js";
 
 type Ports = Pick<
@@ -160,7 +161,7 @@ export function escalationVerbs(
 			throw new Refusal(
 				ports.orchestrator.decoys.chosen(
 					command.name,
-					call.sessionContext()?.role ?? "unknown",
+					call.role(),
 					command.values ?? {},
 				),
 			);
@@ -253,21 +254,6 @@ async function raise(
 		command.body,
 	);
 	const attachments = attachedFiles(command.attachments);
-	if (
-		ports.orchestrator.escalations.askedOfDone(task.id, {
-			by: callerWords(call),
-			title: command.title,
-			markdown: command.body,
-			step: command.step,
-			suppress: command.suppress,
-			options: command.options,
-			links,
-		})
-	)
-		return {
-			message: `${taskMark(task.id)} は完了しているので、マスターへの問いにはせず、リーダーに伝えました。${attachments.length === 0 ? "" : `添付の画像 ${String(attachments.length)} 枚は渡していません (要るならリーダーに置き場所を伝えてください)。`}リーダーが続きを決めます。このターンを終えるか、ほかの作業を続けてください。`,
-			data: null,
-		};
 	const made = ports.orchestrator.escalations.raise({
 		taskId: task.id,
 		kind: command.kind,
@@ -450,7 +436,7 @@ function reraiseEscalation(
 function listEscalations(
 	ports: Ports,
 	clock: TellClock,
-	state: "draft" | "screening" | "open" | undefined,
+	state: PendingState | undefined,
 	task: TaskId | undefined,
 	cause: string | undefined,
 	kind: EscalationKind | undefined,
@@ -477,7 +463,7 @@ function listEscalations(
 				: all
 						.map(
 							({ one, stands }) =>
-								`${escalationRef(one.id)}  ${stands}  ${taskMark(one.taskId)}  ${one.kind}  ${timeLength(now - (one.answer?.at ?? one.withdrawn?.at ?? one.question.at), { language: "en" })}  ${one.title}${one.screener === undefined ? "" : `  (スクリーナー: ${screenerLine(one.screener, one.origin, "message")})`}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
+								`${escalationRef(one.id)}  ${stands}  ${taskMark(one.taskId)}  ${one.kind}  ${timeLength(now - (closedAt(one) ?? one.question.at), { language: "en" })}  ${one.title}${one.screener === undefined ? "" : `  (スクリーナー: ${screenerLine(one.screener, one.origin, "message")})`}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
 						)
 						.join("\n"),
 		data: { escalations: all.map(({ one }) => escalationTold(one)) },

@@ -27,6 +27,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build as esbuild } from "esbuild";
 import { build as vite } from "vite";
+import { layout, PAGE_TARGET } from "./targets.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const source = join(root, "src", "frameParts");
@@ -281,8 +282,8 @@ export { getCodiconFontCharacters } from "monaco-editor/base/common/codiconsUtil
     build: {
       outDir,
       emptyOutDir: true,
-      target: "chrome140",
-      cssTarget: "chrome140",
+      target: PAGE_TARGET,
+      cssTarget: PAGE_TARGET,
       assetsDir: "",
       rollupOptions: {
         input: join(source, "parts.css"),
@@ -297,7 +298,7 @@ export { getCodiconFontCharacters } from "monaco-editor/base/common/codiconsUtil
     minify: true,
     format: "esm",
     platform: "browser",
-    target: "chrome140",
+    target: PAGE_TARGET,
     legalComments: "none",
     logLevel: "warning",
     define: {
@@ -319,6 +320,6 @@ export { getCodiconFontCharacters } from "monaco-editor/base/common/codiconsUtil
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const out = await buildFrameParts(join(root, "out", "frame-parts"));
+  const out = await buildFrameParts(join(root, layout.built.frameParts));
   console.log(`frame parts: ${readdirSync(out).join(", ")}`);
 }

@@ -22,7 +22,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SettingsClient } from "./client";
+import type { SettingsApi } from "../ipc/settings";
 import { SettingsApp } from "./SettingsApp";
 import { testClient, testConfig } from "./settings.testKit";
 
@@ -36,7 +36,7 @@ afterEach(cleanup);
 async function askToMove() {
   const harness = testClient(testConfig());
   const applied: string[] = [];
-  const client: SettingsClient = {
+  const client: SettingsApi = {
     ...harness.client,
     socketApply: (socketName) => {
       applied.push(socketName);

@@ -17,65 +17,23 @@
 // frame the colour under the port's top (the canvas, or the ghost beside it,
 // at their transforms) says which line is there and how far in — `P`, the
 // pixels from the history's first line to the top of the view.
+import { seeded } from "../../src/model/random.testKit.ts";
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isShellDocument, startApp, freePort } from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
 // TypeScript with types only: Node strips them (22.18 and later).
 import { macFlick } from "../../src/shell/wheelMomentum.fixture.ts";
+import { firstTerminal, newRun } from "../harness/drive.mjs";
+import { middleOf } from "../harness/onScreen.mjs";
 
+const run = await newRun("dh-scroll-");
+const { root, paths } = run;
+const { check } = run;
 const LINES = 800;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// Short: the control socket's path has to fit a socket address.
-const root = mkdtempSync(join(tmpdir(), "dh-scroll-"));
-const paths = makeProfile(root);
-const port = await freePort();
-const app = await startApp(paths, {
-  port,
-  logPath: join(root, "app.log"),
+const app = await run.start({
   size: [1000, 700],
 });
-
-/** A CDP session on one target. */
-async function cdp(url) {
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  let id = 0;
-  const pending = new Map();
-  ws.onmessage = (event) => {
-    const m = JSON.parse(event.data);
-    const waiting = pending.get(m.id);
-    if (waiting === undefined) return;
-    pending.delete(m.id);
-    if (m.error) waiting.reject(new Error(JSON.stringify(m.error)));
-    else waiting.resolve(m.result);
-  };
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      id += 1;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return {
-    send,
-    async evaluate(expression) {
-      const r = await send("Runtime.evaluate", {
-        expression,
-        awaitPromise: true,
-        returnByValue: true,
-      });
-      if (r.exceptionDetails)
-        throw new Error(JSON.stringify(r.exceptionDetails));
-      return r.result.value;
-    },
-    close: () => ws.close(),
-  };
-}
 
 // Installed in the page: a sample per frame, taken after the frame's own
 // callbacks (a timer from the frame), of where the content is.
@@ -132,68 +90,8 @@ const SAMPLER = `(() => {
   return true;
 })()`;
 
-const failures = [];
-const check = async (name, fn) => {
-  try {
-    await fn();
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    failures.push(name);
-    console.log(
-      `not ok - ${name}\n${String(error.message).replace(/^/gm, "  ")}`,
-    );
-  }
-};
-
 try {
-  /** The window's document, once the Workspace terminal's first picture is drawn. */
-  const findPage = async () => {
-    app.cli([paths.workspaceA], paths.workspaceA);
-    // It starts with nothing: its terminal, as the person starts one.
-    app.cli(
-      ["--tell", "pane", "tab", "new", "--workspace", paths.workspaceA],
-      paths.workspaceA,
-    );
-    for (let i = 0; i < 120; i += 1) {
-      await sleep(500);
-      // Asked again now and then: a start still settling can drop the first.
-      if (i % 30 === 29) app.cli([paths.workspaceA], paths.workspaceA);
-      const targets = await (
-        await fetch(`http://127.0.0.1:${String(port)}/json/list`)
-      ).json();
-      for (const target of targets.filter((t) => t.type === "page")) {
-        const session = await cdp(target.webSocketDebuggerUrl).catch(
-          () => undefined,
-        );
-        if (session === undefined) continue;
-        const has = await session
-          .evaluate("!!document.querySelector('.control-grids .grid-canvas')")
-          .catch(() => false);
-        if (has) return session;
-        session.close();
-      }
-    }
-    return undefined;
-  };
-  const page = await findPage();
-  if (page === undefined) {
-    const targets = await (
-      await fetch(`http://127.0.0.1:${String(port)}/json/list`)
-    ).json();
-    // The window's one document, which draws the terminals.
-    const pane = targets.find(isShellDocument);
-    const seen =
-      pane === undefined
-        ? ""
-        : await cdp(pane.webSocketDebuggerUrl).then((c) =>
-            c.evaluate(
-              "JSON.stringify({ grids: document.querySelector('.control-grids')?.getBoundingClientRect(), html: document.querySelector('.control-grids')?.outerHTML.slice(0, 300), visibility: document.visibilityState, text: document.body.innerText.slice(0, 200) })",
-            ),
-          );
-    assert.fail(
-      `no Workspace terminal came up; pages: ${targets.map((t) => t.url).join(", ")}; the pane: ${seen}`,
-    );
-  }
+  const page = await firstTerminal(app, paths.workspaceA);
   await sleep(1500);
   // The canvas holds the rows under the screen too (`VtFrame.below`), cut
   // off at the screen while it rests on it: the screen is the canvas less
@@ -224,9 +122,7 @@ try {
   app.tmux("send-keys", "-t", paneId, `clear; bash ${fill}`, "Enter");
   await sleep(2500);
   await page.evaluate(SAMPLER);
-  const rect = await page.evaluate(
-    "(() => { const r = document.querySelector('.control-grids').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()",
-  );
+  const rect = await page.evaluate(middleOf(".control-grids"));
   const position = (s) => s.line * ch - s.at;
   const samples = () => page.evaluate("window.__samples.splice(0)");
   const settle = async () => {
@@ -455,12 +351,12 @@ try {
   // Trackpad flicks up, replayed at their own times (a Mac's, as
   // `wheelMomentum.fixture.ts` has them): their momentum's lines never come
   // back. The event's time is the gesture's, whatever this page's timers.
-  for (const [i, flick] of [
+  for (const [i, { seed, ...flick }] of [
     { peak: 0.8, tau: 220, lift: 33, seed: 1 },
     { peak: 1.4, tau: 220, lift: 33, seed: 1 },
     { peak: 3, tau: 220, lift: 33, seed: 2 },
   ].entries()) {
-    const events = macFlick({ ...flick, dir: -1 });
+    const events = macFlick(seeded(seed), { ...flick, dir: -1 });
     const before = from(await page.evaluate("window.__sampleNow()"));
     await page.evaluate(`new Promise((resolve) => {
       const el = document.querySelector('.control-grids');
@@ -527,25 +423,7 @@ try {
   );
   page.close();
 } catch (error) {
-  failures.push(String(error));
-  throw error;
+  await run.threw(error);
 } finally {
-  app.stop();
-  // The app's last writes can still be landing as it goes.
-  if (failures.length === 0) {
-    try {
-      rmSync(root, {
-        recursive: true,
-        force: true,
-        maxRetries: 10,
-        retryDelay: 200,
-      });
-    } catch {
-      // What the app's last processes still write: the run's own, in tmp.
-    }
-  } else console.log(`the run's files: ${root}`);
-}
-if (failures.length > 0) {
-  console.log(`${String(failures.length)} failed`);
-  process.exit(1);
+  run.end();
 }

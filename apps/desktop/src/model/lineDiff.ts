@@ -83,10 +83,10 @@ export function mergeDiff(oldText: string, newText: string): MergedLine[] {
   return out;
 }
 
-/** How many lines two texts share at their head, and at their tail. */
-export function sharedEnds(
-  a: readonly string[],
-  b: readonly string[],
+/** How many lines (or other items; of a text, characters) two lists share at their head, and at their tail. */
+export function sharedEnds<T>(
+  a: ArrayLike<T>,
+  b: ArrayLike<T>,
 ): { readonly head: number; readonly tail: number } {
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) head += 1;
@@ -117,10 +117,14 @@ const MOST_EDITS = 1_000;
 /** The same for a diff drawn once: the search takes memory by the square of it, 36 MB here. */
 const MOST_EDITS_DRAWN = 3_000;
 
-/** Where the lines `b` differ from the lines `a`, in order. */
+/**
+ * Where the lines `b` differ from the lines `a`, in order. Past `most` lines
+ * added and removed, what is between their shared ends is one change.
+ */
 export function lineChanges(
   a: readonly string[],
   b: readonly string[],
+  most = MOST_EDITS,
 ): LineChange[] {
   const { head, tail } = sharedEnds(a, b);
   const was = a.slice(head, a.length - tail);
@@ -141,7 +145,7 @@ export function lineChanges(
     count = 0;
     old = [];
   };
-  for (const op of editScript(was, now, MOST_EDITS)) {
+  for (const op of editScript(was, now, most)) {
     if (op.kind === "same") {
       flush();
       at += 1;

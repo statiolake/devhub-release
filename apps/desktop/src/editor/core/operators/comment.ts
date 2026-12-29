@@ -25,9 +25,10 @@
  * vim-commentary's `gcu`): `gcgc` is `gcc` here.
  */
 
+import { rangeInLine } from "../../../model/rangeInLine";
 import type { ChangeContext } from "../context";
 import type { Language } from "../languageFeatures";
-import { startOfLine } from "../options/startofline";
+import { onLine } from "../options/startofline";
 import { defineOperator } from "../registry";
 import { indentOf, isBlankLine } from "../text";
 import { firstNonBlankOf, linesOf } from "../targets";
@@ -84,12 +85,8 @@ function toggle(
     lineNumber: number,
     from: number,
     to: number,
-  ): Parameters<ChangeContext["edit"]>[0] => ({
-    startLineNumber: lineNumber,
-    startColumn: from + 1,
-    endLineNumber: lineNumber,
-    endColumn: to + 1,
-  });
+  ): Parameters<ChangeContext["edit"]>[0] =>
+    rangeInLine(lineNumber, from + 1, to + 1);
   if (filled.every((t) => commentSpans(t, parts) !== undefined)) {
     lines.forEach((lineNumber, i) => {
       const line = text[i];
@@ -137,11 +134,7 @@ export const commentOperator = defineOperator({
       for (const l of lines) done.add(l);
       toggle(ctx, lines, parts);
       if (target.type === "line") {
-        const cursor = ctx.cursors.cursors[target.cursor];
-        ctx.placeCursor(target.cursor, {
-          lineNumber: first,
-          x: startOfLine(ctx, cursor),
-        });
+        ctx.placeCursor(target.cursor, onLine(ctx, target.cursor, first));
       } else {
         ctx.placeCursor(target.cursor, (after) =>
           firstNonBlankOf(after.buffer, first),

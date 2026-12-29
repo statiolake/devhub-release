@@ -7,13 +7,9 @@
  * grew.
  */
 
+import { SEARCH_SLICE_MS } from "../../model/find";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  type Box,
-  type Layout,
-  SLICE_MS,
-  TranscriptSearch,
-} from "./transcriptSearch";
+import { type Box, type Layout, TranscriptSearch } from "./transcriptSearch";
 import { CHUNK_CLASS, CHUNKS_CLASS, UNFILLED } from "./chunkElements";
 import type { Schedule } from "./nextTask";
 
@@ -142,7 +138,9 @@ describe("a search over a long transcript", () => {
       // Each slice stopped once its budget was read as spent: no more than a
       // budget's worth of readings, 1,024 matches apart. A slice that did not
       // stop would have found all two million.
-      expect(Math.max(...perSlice)).toBeLessThanOrEqual((SLICE_MS + 1) * 1_024);
+      expect(Math.max(...perSlice)).toBeLessThanOrEqual(
+        (SEARCH_SLICE_MS + 1) * 1_024,
+      );
     },
   );
 

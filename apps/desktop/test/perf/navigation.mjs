@@ -40,12 +40,16 @@
 // software path, slower than a Mac's. `first` and the worst frame carry that
 // cost; Event Timing's handlers and the trace's script, style and layout do
 // not.
+import { SAMPLED_BOX, laidOut } from "../harness/onScreen.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import minimist from "minimist";
 import { terminalOrigin } from "../harness/app.mjs";
+import { askTarget, cdp, originOf, windowOf } from "../harness/drive.mjs";
+import { median } from "../../src/model/median.ts";
 
 const argv = minimist(process.argv.slice(2), {
   boolean: ["main-profile", "renders", "busy", "cost"],
@@ -55,7 +59,7 @@ const argv = minimist(process.argv.slice(2), {
 const root = resolve(String(argv._[0] ?? ""));
 const state = JSON.parse(readFileSync(join(root, "state.json"), "utf8"));
 const work = join(state.paths.home, "work");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const { targets, drawn } = windowOf(state.port);
 const now = () => performance.timeOrigin + performance.now();
 
 // The app's display, read from its own environment: never the person's.
@@ -75,58 +79,6 @@ const devhub = (args, cwd = state.paths.home) =>
     timeout: 60_000,
   }).toString();
 
-/** A CDP session on one target's websocket. */
-async function cdp(url) {
-  const ws = new WebSocket(url);
-  await new Promise((ok, fail) => {
-    ws.onopen = ok;
-    ws.onerror = fail;
-  });
-  let id = 0;
-  const pending = new Map();
-  const listeners = new Map();
-  ws.onmessage = (event) => {
-    const m = JSON.parse(event.data);
-    if (m.method !== undefined) listeners.get(m.method)?.(m.params);
-    const waiting = pending.get(m.id);
-    if (waiting === undefined) return;
-    pending.delete(m.id);
-    if (m.error) waiting.fail(new Error(JSON.stringify(m.error)));
-    else waiting.ok(m.result);
-  };
-  const send = (method, params = {}) =>
-    new Promise((ok, fail) => {
-      id += 1;
-      pending.set(id, { ok, fail });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return {
-    send,
-    on: (method, listener) => listeners.set(method, listener),
-    async evaluate(expression) {
-      const r = await send("Runtime.evaluate", {
-        expression,
-        awaitPromise: true,
-        returnByValue: true,
-      });
-      if (r.exceptionDetails)
-        throw new Error(JSON.stringify(r.exceptionDetails).slice(0, 800));
-      return r.result.value;
-    },
-    close: () => ws.close(),
-  };
-}
-
-const base = `http://127.0.0.1:${String(state.port)}`;
-const targets = async () => (await fetch(`${base}/json/list`)).json();
-async function documentSession() {
-  const target = (await targets()).find(
-    (t) => t.type === "page" && new URL(t.url).pathname.endsWith("/index.html"),
-  );
-  if (target === undefined) throw new Error("no window document over CDP");
-  return cdp(target.webSocketDebuggerUrl);
-}
-
 // A local site for the browser: five pages of a few hundred rows, linking
 // to each other in the same tab and in a new one.
 const site = createServer((req, res) => {
@@ -142,10 +94,9 @@ const site = createServer((req, res) => {
       `<h1>Page ${String(n)}</h1><p><a id="newtab" href="page${String((n + 1) % 5)}.html" target="_blank">next in a new tab</a> | <a id="same" href="page${String((n + 1) % 5)}.html">next here</a></p><ul>${rows}</ul>`,
   );
 });
-await new Promise((ok) => site.listen(0, "127.0.0.1", ok));
-const siteUrl = `http://127.0.0.1:${String(site.address().port)}`;
+const siteUrl = await originOf(site);
 
-let page = await documentSession();
+let page = await drawn();
 
 // Each frame: when, and what the window looks like — the regions on screen
 // with their boxes, the browser pages drawn, the tabs, where the keys are,
@@ -153,7 +104,7 @@ let page = await documentSession();
 const sampler = (frames) => `(() => {
   if (window.__nav) return true;
   const m = (window.__nav = { frames: [], events: [] });
-  const box = (el) => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round).join(","); };
+  ${SAMPLED_BOX}
   new PerformanceObserver((list) => {
     for (const e of list.getEntries()) if (e.interactionId) m.events.push({ at: performance.timeOrigin + e.startTime, name: e.name, duration: e.duration, wait: e.processingStart - e.startTime, handlers: e.processingEnd - e.processingStart });
   }).observe({ type: "event", buffered: false, durationThreshold: 16 });
@@ -163,9 +114,9 @@ const sampler = (frames) => `(() => {
   new MutationObserver(() => { dirty = true; }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
   for (const type of ["focusin", "focusout", "resize"]) window.addEventListener(type, () => { dirty = true; }, true);
   const read = () => {
-    const regions = [...document.querySelectorAll(".region:not([data-hidden])")].filter((r) => r.getClientRects().length > 0).map((r) => r.dataset.regionKey + "@" + box(r));
+    const regions = ${laidOut(".region:not([data-hidden])")}.map((r) => r.dataset.regionKey + "@" + box(r));
     const slots = [...document.querySelectorAll(".browser-page-slot")].filter((w) => w.closest("[data-hidden]") === null).map((w) => box(w));
-    const tabs = [...document.querySelectorAll("[role='tab']")].filter((t) => t.getClientRects().length > 0).map((t) => t.textContent);
+    const tabs = ${laidOut("[role='tab']")}.map((t) => t.textContent);
     const active = document.activeElement?.closest?.(".region")?.dataset.regionKey ?? null;
     const popups = document.querySelectorAll(".modal-slot:not([data-leaving]), .devhub-command-line-layer *").length;
     return JSON.stringify([regions, slots, tabs, active, popups, document.title]);
@@ -293,17 +244,7 @@ async function setUp() {
 
 /** The blank browser on screen goes to `url`, its address typed as a person would. */
 async function browseTo(url) {
-  const address = await page.evaluate(
-    `(() => { const a = [...document.querySelectorAll(".browser-address input")].find((i) => i.getClientRects().length > 0); if (!a) return null; const b = a.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()`,
-  );
-  if (address === null) throw new Error("no browser address on screen");
-  x(
-    "mousemove",
-    String(Math.round(address[0])),
-    String(Math.round(address[1])),
-    "click",
-    "1",
-  );
+  click(await centre(".browser-address input"));
   await sleep(200);
   x("key", "ctrl+a");
   x("type", url);
@@ -371,13 +312,14 @@ async function metrics() {
 /** The centre of the first element on screen that `selector` and `filter` find. */
 async function centre(selector, filter = "true") {
   const at = await page.evaluate(
-    `(() => { const e = [...document.querySelectorAll(${JSON.stringify(selector)})].find((el) => el.getClientRects().length > 0 && (${filter})); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)]; })()`,
+    `(() => { const e = ${laidOut(selector)}.find((el) => ${filter}); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)]; })()`,
   );
   if (at === null) throw new Error(`nothing on screen for ${selector}`);
   return at;
 }
-const click = ([cx, cy]) =>
+function click([cx, cy]) {
   x("mousemove", String(cx), String(cy), "click", "1");
+}
 const workspaceRow = (name) =>
   centre(
     ".sidebar-context-button",
@@ -400,7 +342,7 @@ async function guestLink(id) {
   );
   if (guest === undefined || slot === null)
     throw new Error("no browser page on screen");
-  const at = await inGuest(
+  const at = await askTarget(
     guest,
     `(() => { const b = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return [b.left + 10, b.top + b.height / 2]; })()`,
   );
@@ -415,23 +357,15 @@ const siteGuests = async () =>
   (await targets()).filter(
     (t) => t.type === "page" && t.url.startsWith(siteUrl),
   );
-async function inGuest(target, expression) {
-  const session = await cdp(target.webSocketDebuggerUrl);
-  try {
-    return await session.evaluate(expression);
-  } finally {
-    session.close();
-  }
-}
 async function watchGuests() {
   for (const guest of await siteGuests())
-    await inGuest(guest, GUEST_FRAMES).catch(() => undefined);
+    await askTarget(guest, GUEST_FRAMES).catch(() => undefined);
 }
 /** The site's page shown now: the one its own document says is visible. */
 async function shownGuest() {
   for (const guest of await siteGuests())
     if (
-      (await inGuest(guest, "document.visibilityState").catch(
+      (await askTarget(guest, "document.visibilityState").catch(
         () => "hidden",
       )) === "visible"
     )
@@ -444,7 +378,7 @@ const shownUrl = async () => (await shownGuest())?.url ?? null;
 async function guestFrame(url, down) {
   const guest = (await siteGuests()).find((t) => t.url === url);
   if (guest === undefined) return null;
-  const at = await inGuest(
+  const at = await askTarget(
     guest,
     `(window.__frames ?? []).find((t) => t > ${String(down)}) ?? null`,
   );
@@ -458,7 +392,7 @@ async function guestFrame(url, down) {
 async function guestLoad(url, down) {
   const guest = (await siteGuests()).find((t) => t.url === url);
   if (guest === undefined) return null;
-  return inGuest(
+  return askTarget(
     guest,
     `(() => { const n = performance.getEntriesByType("navigation")[0]; const p = performance.getEntriesByName("first-paint")[0]; const at = (v) => v === undefined ? null : performance.timeOrigin + v - ${String(down)}; return { start: at(0), fetch: at(n?.fetchStart), response: at(n?.responseEnd), paint: at(p?.startTime) }; })()`,
   );
@@ -485,7 +419,9 @@ const record = (what, value) => {
 
 let tracing;
 if (argv.trace) {
-  const version = await (await fetch(`${base}/json/version`)).json();
+  const version = await (
+    await fetch(`http://127.0.0.1:${String(state.port)}/json/version`)
+  ).json();
   tracing = await cdp(version.webSocketDebuggerUrl);
   await tracing.send("Tracing.start", {
     transferMode: "ReturnAsStream",
@@ -712,12 +648,9 @@ if (tracing !== undefined) {
 }
 if (profiler !== undefined) console.log(`main profile: ${await profiler}`);
 
-const median = (values) => {
-  const sorted = values
-    .filter((v) => v !== null && v !== undefined)
-    .sort((a, b) => a - b);
-  return sorted.length === 0 ? null : sorted[Math.floor(sorted.length / 2)];
-};
+/** The middle of what was measured; null when nothing was. */
+const middle = (values) =>
+  median(values.filter((v) => v !== null && v !== undefined)) ?? null;
 const r = (v) => (v === null ? "-" : String(Math.round(v)));
 const summary = {};
 for (const [what, runs] of Object.entries(results)) {
@@ -728,21 +661,21 @@ for (const [what, runs] of Object.entries(results)) {
   }
   const s = {
     n: runs.length,
-    first: median(runs.map((v) => v?.first)),
-    settled: median(runs.map((v) => v?.settled)),
-    worstFrame: median(runs.map((v) => v?.worst)),
+    first: middle(runs.map((v) => v?.first)),
+    settled: middle(runs.map((v) => v?.settled)),
+    worstFrame: middle(runs.map((v) => v?.worst)),
     worstFrameMax: Math.max(...runs.map((v) => v?.worst ?? 0)),
-    event: median(runs.map((v) => v?.event?.duration)),
-    handlers: median(runs.map((v) => v?.event?.handlers)),
-    task: median(runs.map((v) => v?.thread.task)),
-    script: median(runs.map((v) => v?.thread.script)),
-    style: median(runs.map((v) => v?.thread.style)),
-    layout: median(runs.map((v) => v?.thread.layout)),
-    layouts: median(runs.map((v) => v?.thread.layouts)),
-    page: median(runs.map((v) => v?.page)),
-    fetch: median(runs.map((v) => v?.load?.fetch)),
-    response: median(runs.map((v) => v?.load?.response)),
-    paint: median(runs.map((v) => v?.load?.paint)),
+    event: middle(runs.map((v) => v?.event?.duration)),
+    handlers: middle(runs.map((v) => v?.event?.handlers)),
+    task: middle(runs.map((v) => v?.thread.task)),
+    script: middle(runs.map((v) => v?.thread.script)),
+    style: middle(runs.map((v) => v?.thread.style)),
+    layout: middle(runs.map((v) => v?.thread.layout)),
+    layouts: middle(runs.map((v) => v?.thread.layouts)),
+    page: middle(runs.map((v) => v?.page)),
+    fetch: middle(runs.map((v) => v?.load?.fetch)),
+    response: middle(runs.map((v) => v?.load?.response)),
+    paint: middle(runs.map((v) => v?.load?.paint)),
   };
   summary[what] = s;
   console.log(

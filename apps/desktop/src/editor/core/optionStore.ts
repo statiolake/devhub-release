@@ -27,21 +27,30 @@
  *   Editor's own: main tells them with the layers.
  */
 
-import type { GlobalLayers, LocalValues } from "../../model/settingLayers";
+import type {
+  GlobalLayers,
+  LocalValues,
+  LocalScope,
+  FileScope,
+} from "../../model/settingLayers";
 import type { TextBuffer } from "./buffer";
 import type { OptionValue } from "./context";
 import type { AnyOptionEntry, Registry } from "./registry";
 import type { BufferId } from "./types";
 import { failureText } from "../../model/failure";
 import { Refusal } from "../../model/refusal";
-import { settingFile, type SettingSource } from "../../model/settingCommands";
+import { settingFile, type SettingInEffect } from "../../model/settingCommands";
 import {
   heldAt,
   settingRefusal,
   type LayerValues,
   type SettingDeclaration,
   type SettingScope,
+  NO_VALUES,
 } from "../../model/settingLayers";
+
+export const noSetting = (name: string) =>
+  new Error(`options: no setting ${JSON.stringify(name)}`);
 
 /** Main, whose the global layers of the settings are, as a page's store asks it. */
 export interface SettingsOwner {
@@ -78,23 +87,18 @@ interface Asked {
 }
 
 /** A value in effect, where it comes from, and the language it was looked up by. */
-export interface ResolvedOption {
+export interface ResolvedOption extends Omit<SettingInEffect, "value"> {
   readonly value: OptionValue;
-  readonly source: SettingSource;
-  /** The buffer's language, for a language source. */
-  readonly language?: string;
 }
 
 /** A setting as the store reads it: an option entry, or an extension's declaration. */
 export type StoreSetting = SettingDeclaration &
   Partial<Pick<AnyOptionEntry, "info" | "backing">>;
 
-const NOTHING: LayerValues = { global: {}, languages: {} };
-
 export class OptionStore {
   /** Main's layers as last told, without what the page's settings refuse. */
-  private file = NOTHING;
-  private run = NOTHING;
+  private file = NO_VALUES;
+  private run = NO_VALUES;
   private runRevision = 0;
   /** Set here for this run and not in main's layers yet, oldest first. */
   private asked: readonly Asked[] = [];
@@ -133,13 +137,13 @@ export class OptionStore {
 
   private entry(name: string): StoreSetting {
     const entry = this.find(name);
-    if (!entry) throw new Error(`options: no setting ${JSON.stringify(name)}`);
+    if (!entry) throw noSetting(name);
     return entry;
   }
 
   private local(
     entry: StoreSetting,
-    scope: "buffer" | "window",
+    scope: LocalScope,
     buffer: TextBuffer,
     window: number,
   ): Map<string, OptionValue> | undefined {
@@ -217,7 +221,7 @@ export class OptionStore {
       .at(-1);
     if (asked?.value !== undefined) return { value: asked.value, from: "run" };
     const { file } = this;
-    const run = asked === undefined ? this.run : NOTHING;
+    const run = asked === undefined ? this.run : NO_VALUES;
     return heldAt({ run, file }, name, language);
   }
 
@@ -477,8 +481,7 @@ export class OptionStore {
       else values.set(entry.key, value);
     } else {
       if (this.owner === undefined) return NO_OWNER;
-      const language =
-        scope === "language" ? this.languageOf(buffer) : undefined;
+      const language = this.languageFor(scope, buffer);
       this.ask(this.owner, entry.key, value, language);
     }
     // A buffer's language is what its language values are looked up by.
@@ -494,7 +497,7 @@ export class OptionStore {
   persist(
     name: string,
     value: OptionValue | undefined,
-    scope: "global" | "language",
+    scope: FileScope,
     buffer: TextBuffer,
   ): Promise<void> {
     if (this.owner === undefined)
@@ -503,11 +506,12 @@ export class OptionStore {
       );
     const why = this.refusal(name, value, scope);
     if (why !== undefined) return Promise.reject(new Refusal(why));
-    return this.owner.persist(
-      name,
-      value,
-      scope === "language" ? this.languageOf(buffer) : undefined,
-    );
+    return this.owner.persist(name, value, this.languageFor(scope, buffer));
+  }
+
+  /** The language a value of `scope` is written for: the buffer's, or every one. */
+  private languageFor(scope: SettingScope, buffer: TextBuffer) {
+    return scope === "language" ? this.languageOf(buffer) : undefined;
   }
 
   private mapOf<K>(
@@ -546,7 +550,7 @@ export class OptionStore {
     const fill = (
       maps: Map<number, Map<string, OptionValue>>,
       kept: LocalValues["buffers"],
-      scope: "buffer" | "window",
+      scope: LocalScope,
     ) => {
       for (const { id, values } of kept)
         for (const [name, value] of Object.entries(values)) {

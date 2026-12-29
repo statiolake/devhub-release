@@ -45,8 +45,11 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-OUT_DIR = REPO_ROOT / "apps" / "desktop" / "vendor" / "libghostty-vt"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from product_metadata import DESKTOP_DIR, pinned_clone  # noqa: E402
+
+OUT_DIR = DESKTOP_DIR / "vendor" / "libghostty-vt"
 
 GHOSTTY_GIT = "https://github.com/ghostty-org/ghostty.git"
 TAG = "vt-1.0.0"
@@ -68,15 +71,6 @@ def run(argv: list[str], cwd: Path | None = None, env: dict[str, str] | None = N
 	print("+", " ".join(argv), file=sys.stderr)
 	done = subprocess.run(argv, cwd=cwd, env=env, check=True, capture_output=True, text=True)
 	return done.stdout.strip()
-
-
-def clone(work: Path) -> Path:
-	source = work / "ghostty"
-	run(["git", "clone", "--quiet", "--depth", "1", "--branch", TAG, GHOSTTY_GIT, str(source)])
-	head = run(["git", "rev-parse", "HEAD"], cwd=source)
-	if head != COMMIT:
-		raise SystemExit(f"{TAG} is {head}, not the pinned {COMMIT}")
-	return source
 
 
 def install_zig(work: Path, source: Path) -> Path:
@@ -168,7 +162,7 @@ def main() -> None:
 	work = args.work_dir or Path(tempfile.mkdtemp(prefix="libghostty-vt-"))
 	work.mkdir(parents=True, exist_ok=True)
 	try:
-		source = clone(work)
+		source = pinned_clone(GHOSTTY_GIT, TAG, COMMIT, work / "ghostty")
 		zig = install_zig(work, source)
 		system = fetch_packages(work, source, zig)
 		module = build(work, source, zig, system)

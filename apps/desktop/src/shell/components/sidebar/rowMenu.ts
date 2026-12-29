@@ -12,6 +12,14 @@
  * which act to run. So the row's actions and the menu's cannot drift apart.
  */
 
+import type { AgentId } from "../../../model/ids";
+import {
+  RESTART_SESSION_LABEL,
+  OPEN_CLI_LABEL,
+  CLOSE_AGENT_LABEL,
+} from "../../../model/noticeWords";
+import type { Point } from "../../../model/geometry";
+import type { OwnPlaces } from "../../../model/sidebarOrder";
 import type {
   AgentWire,
   AppIntentWire,
@@ -24,13 +32,13 @@ import {
   agentOffers,
   HAND_OVER_LABEL,
   ordinaryWorkspace,
-  type OwnPlaces,
   workspaceOffers,
 } from "../../../model/rowOffers";
 import { isClosing } from "../../../model/close";
 import { openLinkMenu, type LinkMenuItem } from "../../conversation/linkMenu";
 import { documentModel } from "../../model/documentModel";
 import { shellBridge } from "../../window/bridge";
+import { CLOSE_WORKSPACE } from "../../../model/closing";
 
 /**
  * Put a `devhub:` link to a row on the clipboard: canonical, or as
@@ -75,10 +83,7 @@ export type RowMenuItem = Omit<LinkMenuItem, "copyKey">;
  * and run what is chosen, as a link's menu does. A menu that could not be put
  * up is said.
  */
-export function openRowMenu(
-  items: readonly RowMenuItem[],
-  at: { readonly x: number; readonly y: number },
-): void {
+export function openRowMenu(items: readonly RowMenuItem[], at: Point): void {
   openLinkMenu(
     items,
     at,
@@ -175,7 +180,7 @@ export function workspaceMenuItems(
       separatorBefore: true,
       label: actions.deletesWorktree
         ? "ワークツリーを閉じる…"
-        : "ワークスペースを閉じる…",
+        : `${CLOSE_WORKSPACE}…`,
       run: () => {
         actions.close(workspace);
       },
@@ -190,7 +195,7 @@ export function workspaceMenuItems(
  * cannot be (`group_agent`, `docs/group-chat.md`).
  */
 export function groupAgentItem(
-  agentId: string,
+  agentId: AgentId,
   failed: (error: unknown) => void,
 ): RowMenuItem {
   return {
@@ -228,7 +233,7 @@ export function agentMenuItems(
   onRename: (agent: AgentWire) => void,
   onOpenCli: (agent: AgentWire) => void,
   copyLink?: CopyLink,
-  orchestratorAgentId?: string,
+  orchestratorAgentId?: AgentId,
   group?: RowMenuItem,
 ): RowMenuItem[] {
   const items: RowMenuItem[] = [
@@ -256,7 +261,7 @@ export function agentMenuItems(
   if (agentRestart(agent).kind === "available") {
     items.push({
       id: "restart",
-      label: "セッションを再起動",
+      label: RESTART_SESSION_LABEL,
       run: () => {
         dispatch({ type: "restart_agent", agentId: agent.id });
       },
@@ -265,7 +270,7 @@ export function agentMenuItems(
   if (agentOffers("open_cli_in_terminal", agent, orchestratorAgentId)) {
     items.push({
       id: "open-cli",
-      label: "CLI をターミナルで開く",
+      label: OPEN_CLI_LABEL,
       run: () => {
         onOpenCli(agent);
       },
@@ -291,9 +296,7 @@ export function agentMenuItems(
       id: "close",
       separatorBefore: true,
       label:
-        agent.close.kind === "failed"
-          ? "もう一度閉じる"
-          : "エージェントを閉じる",
+        agent.close.kind === "failed" ? "もう一度閉じる" : CLOSE_AGENT_LABEL,
       run: () => {
         dispatch({ type: "request_close_agent", agentId: agent.id });
       },
@@ -311,7 +314,7 @@ export function agentMenuItems(
  */
 export function orchestratorMenuItems(actions: {
   /** The orchestrator agent running now: absent, nothing to restart. */
-  readonly orchestratorAgentId: string | undefined;
+  readonly orchestratorAgentId: AgentId | undefined;
   readonly restart: (clean: boolean) => void;
 }): RowMenuItem[] {
   const items: RowMenuItem[] = [];

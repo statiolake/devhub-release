@@ -10,14 +10,15 @@
  * said.
  */
 
+import { oneAtATime } from "../../model/inTurn.js";
 import { machineIdOf } from "../../model/machineId.js";
 import type { StateBesidesModel } from "./savedState.js";
-import { type AgentProfile, isFollowedKind } from "../../model/agentProfile.js";
+import { isFollowedKind } from "../../model/agentProfile.js";
 import {
-	agentProfileId,
 	type AgentId,
 	type WorkspaceId,
 	type SessionId,
+	type AgentProfileId,
 } from "../../model/ids.js";
 import {
 	locationKey,
@@ -33,17 +34,11 @@ import {
 	type RequestedWorkspaceLocation,
 	type UserIntent,
 } from "../../model/intents.js";
-import {
-	errorWireAt,
-	NamedFailure,
-	withDetail,
-	failureText,
-} from "../../model/failure.js";
+import { NamedFailure, failureText } from "../../model/failure.js";
 import { shellWindow } from "./shellWindow.js";
 import { retryAction } from "./noticeBoard.js";
 import { whileOnMachine } from "../runtime/machineHolds.js";
 import { runtimeFor } from "../runtime/registry.js";
-import type { Runtime } from "../runtime/runtime.js";
 import { sessionPresent } from "../agent/conversation/resume.js";
 import { sessionWorktree } from "./sessionWorktree.js";
 import { obstacleSaid } from "../../model/resumeObstacle.js";
@@ -62,13 +57,14 @@ import {
 	type ClosedEntryRecord,
 	type ClosedPageRecord,
 	type ClosedWorktreeRecord,
+	RECENTLY_CLOSED_LABEL,
 } from "../../model/recentlyClosed.js";
 import type { WorktreeWanted } from "../../model/worktrees.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import type { AppModel } from "../../model/appModel.js";
-import type { HomeOf } from "../../model/wire.js";
+import type { HomeOf } from "./snapshotWire.js";
 import { isOwnSession } from "../../model/ownSessions.js";
-import { noticeOf, type Notices } from "./notices.js";
+import { type Notices, noticeAbout } from "./notices.js";
 import { Refusal } from "../../model/refusal.js";
 import { failureReason } from "../failureReason.js";
 import type { AskedAgent, AskForAgent } from "./askedAgent.js";
@@ -78,7 +74,9 @@ import {
 	memberContext,
 	type SessionContext,
 } from "../orchestrator/sessionContext.js";
-import { AgentNotOpen } from "../../model/notOpen.js";
+import type { PageAddress } from "../browser/types.js";
+import type { WorktreeResumePorts } from "./worktreeResume.js";
+import { openAgent } from "./openNamed.js";
 
 export interface RecentlyClosedPorts {
 	/** The model as it is when asked. */
@@ -105,13 +103,10 @@ export interface RecentlyClosedPorts {
 		worktree?: WorktreeWanted,
 	) => Promise<WorkspaceId>;
 	readonly configuredProfile: (
-		profileId: string,
+		profileId: AgentProfileId,
 	) => ConfiguredAgentProfile | undefined;
 	/** A profile resolved on a place's machine, to ask its CLI about a session. */
-	readonly sessionsProfile: (
-		place: RequestedLocation,
-		profileId: string,
-	) => Promise<{ readonly runtime: Runtime; readonly profile: AgentProfile }>;
+	readonly sessionsProfile: WorktreeResumePorts["sessionsProfile"];
 	/** A closed page opened again, with the keys, its tab at `tab` (`Panes.openAgain`). */
 	readonly openPage: (
 		workspaceId: WorkspaceId,
@@ -144,6 +139,16 @@ function sessionKey(cli: string, session: SessionId): string {
 	return `${cli} ${session}`;
 }
 
+/** A page closed with its pane: what it was called, and the tab it was in. */
+export interface ClosedPane {
+	readonly page: ClosedPageRecord;
+	readonly label: string;
+	readonly tab?: number;
+}
+
+const notReopened = (detail: string) =>
+	noticeAbout("closed_not_reopened", detail);
+
 /** What was closed lately, and bringing it back. */
 export class RecentlyClosed {
 	readonly #ports: RecentlyClosedPorts;
@@ -157,7 +162,7 @@ export class RecentlyClosed {
 	 * back the newest and then the one before it, rather than racing each
 	 * other for the same entry.
 	 */
-	#reopening: Promise<void> = Promise.resolve();
+	readonly #reopening = oneAtATime();
 
 	/**
 	 * What each Agent brought back had with it, by its session, until it is
@@ -169,8 +174,7 @@ export class RecentlyClosed {
 	async #closedAgentOf(
 		agentId: AgentId,
 	): Promise<{ readonly agent: ClosedAgentRecord; readonly unread: boolean }> {
-		const agent = this.#ports.model().agent(agentId);
-		if (agent === undefined) throw new AgentNotOpen(agentId);
+		const agent = openAgent(this.#ports.model(), agentId);
 		// What its row says as it is closed: it may be gone after the wait.
 		const name = agent.name;
 		const { session, carries, unread } = await this.#ports.leaving(agentId);
@@ -229,7 +233,7 @@ export class RecentlyClosed {
 		};
 	}
 
-	/** What reopening this Workspace needs, its running Agents included. */
+	/** What reopening this Workspace needs: its running Agents too, but DevHub's own sessions (`isOwnSession`). */
 	async closedWorkspaceEntry(
 		workspaceId: WorkspaceId,
 		worktree?: ClosedWorktreeRecord,
@@ -243,7 +247,9 @@ export class RecentlyClosed {
 		}
 		const agents = await Promise.all(
 			workspace.agents
-				.filter((agent) => agent.launch === undefined)
+				.filter(
+					(agent) => agent.launch === undefined && !isOwnSession(agent.meta),
+				)
 				.map((agent) => this.#closedAgentOf(agent.id)),
 		);
 		return {
@@ -269,8 +275,7 @@ export class RecentlyClosed {
 		if (unread.length > 0)
 			this.#ports.notices.report({
 				summary: `会話の記録を時間内に読み終えられないまま、${unread.map((name) => `「${name}」`).join("")}を閉じました。`,
-				detail:
-					"繰り返しか目標があった場合は、「最近閉じた項目」から開き直しても戻らないことがあります。戻らなければ、開き直したあとでもう一度設定してください。",
+				detail: `繰り返しか目標があった場合は、「${RECENTLY_CLOSED_LABEL}」から開き直しても戻らないことがあります。戻らなければ、開き直したあとでもう一度設定してください。`,
 			});
 		this.#ports
 			.saved()
@@ -286,14 +291,7 @@ export class RecentlyClosed {
 	 * Pages the person closed in `workspaceId`, the first the first to come
 	 * back. Saved here: a page's close need not end in a persist.
 	 */
-	rememberPages(
-		workspaceId: WorkspaceId,
-		pages: readonly {
-			readonly page: ClosedPageRecord;
-			readonly label: string;
-			readonly tab?: number;
-		}[],
-	): void {
+	rememberPages(workspaceId: WorkspaceId, pages: readonly ClosedPane[]): void {
 		const workspace = this.#ports.model().workspace(workspaceId);
 		if (workspace === undefined || pages.length === 0) return;
 		const place = workspace.location;
@@ -309,9 +307,7 @@ export class RecentlyClosed {
 	}
 
 	/** The web pages closed in `workspaceId`, the last first. */
-	webPages(
-		workspaceId: WorkspaceId,
-	): readonly { readonly url: string; readonly title: string }[] {
+	webPages(workspaceId: WorkspaceId): readonly PageAddress[] {
 		const workspace = this.#ports.model().workspace(workspaceId);
 		if (workspace === undefined) return [];
 		const here = locationKey(workspace.location);
@@ -341,7 +337,7 @@ export class RecentlyClosed {
 
 	/** `Cmd+Q Shift+T`: the newest entry; pressed again, the one before it. */
 	reopenClosed(): Promise<void> {
-		return this.queueReopen(
+		return this.#queueReopen(
 			() => this.#ports.saved().current.recently_closed[0],
 		);
 	}
@@ -359,8 +355,12 @@ export class RecentlyClosed {
 		});
 		const entry = entries[chosen];
 		if (entry === undefined) return;
-		// By identity: the stack may have moved while the sheet was up.
-		await this.queueReopen(() =>
+		await this.reopenEntry(entry);
+	}
+
+	/** Bring back `entry`, by identity: the stack may have moved since it was shown. */
+	reopenEntry(entry: ClosedEntryRecord): Promise<void> {
+		return this.#queueReopen(() =>
 			this.#ports.saved().current.recently_closed.includes(entry)
 				? entry
 				: undefined,
@@ -368,8 +368,8 @@ export class RecentlyClosed {
 	}
 
 	/** Bring back the entry `which` names once its turn comes; nothing, when it names none. */
-	queueReopen(which: () => ClosedEntryRecord | undefined): Promise<void> {
-		const run = this.#reopening.then(async () => {
+	#queueReopen(which: () => ClosedEntryRecord | undefined): Promise<void> {
+		return this.#reopening(async () => {
 			const entry = which();
 			// Its machine is asked before a Workspace is on it.
 			if (entry !== undefined)
@@ -377,8 +377,6 @@ export class RecentlyClosed {
 					this.#reopenEntry(entry),
 				);
 		});
-		this.#reopening = run.catch(() => undefined);
-		return run;
 	}
 
 	/**
@@ -407,11 +405,8 @@ export class RecentlyClosed {
 						: await this.#reopenPage(entry, progress);
 			if (notes.length > 0) {
 				this.#ports.notices.answer(
-					noticeOf(
-						withDetail(
-							errorWireAt("closed_not_reopened"),
-							`${this.#called(entry)} を開き直しましたが、一部は戻りませんでした。${notes.join(" ")}`,
-						),
+					notReopened(
+						`${this.#called(entry)} を開き直しましたが、一部は戻りませんでした。${notes.join(" ")}`,
 					),
 				);
 			}
@@ -419,11 +414,8 @@ export class RecentlyClosed {
 			const label = this.#called(entry);
 			if (error instanceof ReopenRefused) {
 				this.#ports.notices.answer(
-					noticeOf(
-						withDetail(
-							errorWireAt("closed_not_reopened"),
-							`${label} はもう開き直せないため、最近閉じた項目から外しました。${error.message}`,
-						),
+					notReopened(
+						`${label} はもう開き直せないため、${RECENTLY_CLOSED_LABEL}から外しました。${error.message}`,
 					),
 				);
 				return;
@@ -440,23 +432,16 @@ export class RecentlyClosed {
 			// The cause is the program's: the technical detail. What is left to
 			// do is the button, where there is something to try again.
 			this.#ports.notices.answer({
-				summary: errorWireAt("closed_not_reopened").summary,
-				detail: progress.opened
-					? `${label} は一部だけ開きました。`
-					: `${label} は最近閉じた項目に残っています。`,
+				...notReopened(
+					progress.opened
+						? `${label} は一部だけ開きました。`
+						: `${label} は${RECENTLY_CLOSED_LABEL}に残っています。`,
+				),
 				technical: failureText(error),
 				...(progress.opened
 					? {}
 					: {
-							actions: [
-								retryAction(() =>
-									this.queueReopen(() =>
-										this.#ports.saved().current.recently_closed.includes(entry)
-											? entry
-											: undefined,
-									),
-								),
-							],
+							actions: [retryAction(() => this.reopenEntry(entry))],
 						}),
 			});
 		}
@@ -726,14 +711,12 @@ export class RecentlyClosed {
 		// the new id only once it runs, so its launch is told now.
 		const task = this.#ports.services.tasks
 			.tasks()
-			.find(
-				(one) =>
-					one.done === undefined &&
-					one.agents.some(
-						(entry) =>
-							entry.agentId === agent.agent_id ||
-							entry.sessions.includes(session),
-					),
+			.find((one) =>
+				one.agents.some(
+					(entry) =>
+						entry.agentId === agent.agent_id ||
+						entry.sessions.includes(session),
+				),
 			);
 		this.#reopened.set(
 			sessionKey(agent.profile_kind, session),
@@ -742,7 +725,7 @@ export class RecentlyClosed {
 		const created = await this.#ports.askForAgent(
 			{
 				workspaceId,
-				profileId: agentProfileId(agent.profile_id),
+				profileId: agent.profile_id,
 				resume: session,
 				...(agent.named === true ? { name: agent.display_name } : {}),
 				...(at === undefined ? {} : { at }),
@@ -758,7 +741,7 @@ export class RecentlyClosed {
 	 * Saved now rather than with the next close: the person may follow the
 	 * link they reopened it by before anything else is saved.
 	 */
-	#rememberAgentAlias(from: string, to: string): void {
+	#rememberAgentAlias(from: AgentId, to: AgentId): void {
 		this.#ports
 			.saved()
 			.changeNow("agent_aliases", (was) => rememberAlias(was, from, to));

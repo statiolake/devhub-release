@@ -3,6 +3,8 @@
  * processes of a real one.
  */
 
+import { until } from "../../../model/waiting.testKit.js";
+import { drawnAs } from "./conversation.testKit.js";
 import { needs } from "../../../model/needs.testKit.js";
 import { describe, beforeEach, afterEach, it, expect } from "vitest";
 import { type ChildProcess, spawn, execFile } from "node:child_process";
@@ -19,7 +21,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { terminalSession, parsePaneRecords } from "./terminalSession.js";
 import { codexPaneThread } from "./codex/rollout.js";
-import { fakeRuntime, CLAUDE, drawnAs, CODEX } from "./sessions.testKit.js";
+import { fakeRuntime, CLAUDE, CODEX } from "./sessions.testKit.js";
 import { SessionNotResumable } from "./failures.js";
 import { Refusal } from "../../../model/refusal.js";
 import type { Runtime } from "../../runtime/runtime.js";
@@ -48,34 +50,24 @@ describe("the session of a terminal Agent", () => {
 			stdio: "ignore",
 		});
 		panes.push(child);
-		for (let tries = 0; ; tries += 1) {
-			try {
-				await readFile(ready);
-				return child.pid!;
-			} catch (error: unknown) {
-				if (tries > 200) throw error;
-				await new Promise((resolve) => setTimeout(resolve, 25));
-			}
-		}
+		await until("the command is running", () => existsSync(ready));
+		return child.pid!;
 	}
 
 	/** Until process `pid` runs `command`. */
-	async function commandIs(pid: number, command: string): Promise<void> {
-		for (let tries = 0; tries < 200; tries += 1) {
+	const commandIs = (pid: number, command: string) =>
+		until(`process ${String(pid)} runs ${command}`, async () => {
 			const name = await new Promise<string>((resolve) =>
 				execFile("ps", ["-o", "comm=", "-p", String(pid)], (_, out) =>
 					resolve(String(out).trim()),
 				),
 			);
-			if (name.split("/").pop() === command) return;
-			await new Promise((resolve) => setTimeout(resolve, 25));
-		}
-		throw new Error(`process ${String(pid)} never ran ${command}`);
-	}
+			return name.split("/").pop() === command;
+		});
 
 	/** Until a process under `pid` has exited and is not reaped. */
-	async function zombieUnder(pid: number): Promise<void> {
-		for (let tries = 0; tries < 200; tries += 1) {
+	const zombieUnder = (pid: number) =>
+		until(`a process under ${String(pid)} is a zombie`, async () => {
 			const table = await new Promise<string>((resolve) =>
 				execFile(
 					"ps",
@@ -102,12 +94,8 @@ describe("the session of a terminal Agent", () => {
 					}
 				}
 			}
-			if (rows.some((row) => under.has(row.pid) && row.stat.startsWith("Z")))
-				return;
-			await new Promise((resolve) => setTimeout(resolve, 25));
-		}
-		throw new Error(`no process under ${String(pid)} became a zombie`);
-	}
+			return rows.some((row) => under.has(row.pid) && row.stat.startsWith("Z"));
+		});
 
 	/**
 	 * A fake `claude` that keeps Claude's record of its process the way

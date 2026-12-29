@@ -30,6 +30,9 @@
  * from sshd.
  */
 
+import { limitLength } from "../../model/amounts.js";
+import { later } from "../../model/later.js";
+import { failureSaying, isCancellation } from "../../model/failure.js";
 import { type MachineId } from "../../model/machineId.js";
 import { Buffer } from "node:buffer";
 import { homedir } from "node:os";
@@ -41,18 +44,15 @@ import { StringDecoder } from "node:string_decoder";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { privateDirectory } from "./privateDirectory.js";
 import { RoundTrips } from "./roundTrips.js";
-import {
-	errorWireAt,
-	failureText,
-	NamedFailure,
-	withSummary,
-} from "../../model/failure.js";
+import { failureText, NamedFailure } from "../../model/failure.js";
 import type { CommandSpec } from "../terminal/childRun.js";
 import { OperationDeadline, runBounded } from "../terminal/command.js";
 import {
 	CancellationToken,
 	PortFailure,
 	portFailure,
+	isTimedOut,
+	untilCancelled,
 } from "../terminal/ports.js";
 import { HUB_UNAVAILABLE, type HubRoute } from "../terminal/hubChild.js";
 import {
@@ -69,7 +69,6 @@ import type { StreamLaunch } from "./byteStream.js";
 import {
 	HEAD_WATCH_POLL_MS,
 	RemoteShellRuntime,
-	untilCancelled,
 } from "./remoteShellRuntime.js";
 import {
 	PROBE_LIMITS,
@@ -113,7 +112,7 @@ import {
 	type TailscaleCheck,
 	type TailscaleSignIn,
 } from "./tailscaleCheck.js";
-import { withoutLinks } from "../../model/withoutLinks.js";
+import { withoutLinks, failureWithoutLinks } from "../../model/withoutLinks.js";
 
 import { bothRead, type Reason, Refusal } from "../../model/refusal.js";
 import { programWhy } from "../../model/programSaid.js";
@@ -123,12 +122,11 @@ import {
 	controlPathOf,
 	fitsControlPath,
 	sshOptionArgv,
+	type SshPurpose,
 } from "./sshOptions.js";
 import { socketPathMost } from "./socketDirectory.js";
 import {
 	clientFailure,
-	isLetGo,
-	isTimedOut,
 	isTransportFailure,
 	needsPersonFailure,
 	signInFailure,
@@ -136,6 +134,7 @@ import {
 } from "./sshFailures.js";
 import {
 	isMuxFailure,
+	isSessionRefused,
 	muxFallbackWarning,
 	MuxSessions,
 } from "./muxSessions.js";
@@ -158,6 +157,9 @@ import { machineOfHost } from "../../model/machineId.js";
  * probe on a machine is given.
  */
 const OPEN_TIMEOUT_MS = PROBE_TIMEOUT_MS;
+
+/** What becomes of a connection that ended for another reason than its sign-in. */
+const OPENED_AGAIN = "not latched, and opened again on the next command";
 
 /**
  * How long DevHub waits on a Tailscale sign-in before saying it gave up.
@@ -186,9 +188,6 @@ const WAKE_ANSWER_MS = 15_000;
 
 /** How often the network is looked at. */
 const LOOK_MS = 250;
-
-const later = (ms: number): Promise<void> =>
-	new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A minute between repository polls, remote or not: the number is the same. */
 const REPOSITORY_POLL_MS = 60 * 1000;
@@ -355,7 +354,7 @@ export interface SshRuntimeSecrets {
 /** A command beside the master was held for a check: see `SshRuntime#aside`. */
 class AsideChecked extends Error {
 	constructor(readonly said: NamedFailure) {
-		super(failureText(said));
+		super("a command beside the master met a Tailscale check");
 	}
 }
 
@@ -480,7 +479,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 */
 	#optionArgv(
 		controlDirectory: string | undefined,
-		purpose?: "command" | "open" | "hold",
+		purpose?: SshPurpose,
 		asking = false,
 	): string[] {
 		const secrets = this.#connectionSecrets();
@@ -761,7 +760,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 					// The master is up — it is the one that had no room — so a
 					// connection of its own that Tailscale held says nothing
 					// about it.
-					this.lastFailure = failureText(failure);
+					this.lastFailure = failureText(failure.said);
 					throw failure.said;
 				}
 				this.#failed(failure, { answers });
@@ -917,7 +916,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		await this.#master.mux("cancel", "-L", spec);
 		const forwarded = await this.#master.mux("forward", "-L", spec);
 		if (forwarded.code !== 0) {
-			const said = programWhy(forwarded.stderr.toString("utf8"));
+			const said = programWhy(forwarded.stderr);
 			this.lastFailure = said;
 			throw new Refusal(
 				`DevHub could not forward localhost:${String(port)} to ${this.#host}: ${said}`,
@@ -929,7 +928,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			close: async () => {
 				const cancelled = await this.#master.mux("cancel", "-L", spec);
 				if (cancelled.code !== 0) {
-					const said = programWhy(cancelled.stderr.toString("utf8"));
+					const said = programWhy(cancelled.stderr);
 					this.lastFailure = said;
 					throw new Error(
 						`DevHub could not take away the forward of localhost:${String(port)} to ${this.#host}: ${said}`,
@@ -1074,7 +1073,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 						.then(() => this.#opening?.done)
 						.catch((failure: unknown) => {
 							console.warn(
-								`[devhub] ${this.id}: opening the host for a terminal failed: ${withoutLinks(failureText(failure))}`,
+								`[devhub] ${this.id}: opening the host for a terminal failed: ${failureWithoutLinks(failure)}`,
 							);
 						})
 				: undefined;
@@ -1148,16 +1147,13 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 					`Tailscale check on a connection of its own; not asking the ` +
 					`person for it`,
 			);
-			throw new AsideChecked(
-				new NamedFailure(
-					withSummary(
-						errorWireAt("workspace_unavailable"),
-						`${this.#host} への DevHub の接続にはもうコマンドを追加する余地がなく、` +
-							`専用の接続を作るには再度 Tailscale のサインインが必要です。` +
-							`次回は共有の接続で実行します。`,
-					),
-				),
+			const said = failureSaying(
+				"workspace_unavailable",
+				`${this.#host} への DevHub の接続にはもうコマンドを追加する余地がなく、` +
+					`専用の接続を作るには再度 Tailscale のサインインが必要です。` +
+					`次回は共有の接続で実行します。`,
 			);
+			throw new AsideChecked(said);
 		}
 	}
 
@@ -1341,13 +1337,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 					cancel,
 					PROBE_LIMITS,
 				);
-				return (
-					result.code === 0 ||
-					result.stderr
-						.toString("utf8")
-						.toLowerCase()
-						.includes("session open refused")
-				);
+				return result.code === 0 || isSessionRefused(result.stderr);
 			} catch (failure: unknown) {
 				if (!isTimedOut(failure)) throw failure;
 				// Something else this machine was asked meanwhile came back.
@@ -1372,7 +1362,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 */
 	async #dropMaster(cancel: CancellationToken, pid: number): Promise<void> {
 		console.warn(
-			`[devhub] ${this.id}: no answer within ${String(this.#wakeAnswerMs / 1000)} s ` +
+			`[devhub] ${this.id}: no answer within ${limitLength(this.#wakeAnswerMs, "en")} ` +
 				`of waking; the connection (${String(this.#sessions.held)} sessions) is ` +
 				`dropped and opened again`,
 		);
@@ -1411,7 +1401,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				(!this.#standing.attended || !quiet()) &&
 				asked?.unasked() === true &&
 				!isTransportFailure(failure) &&
-				!isLetGo(failure)
+				!isCancellation(failure)
 			) {
 				// Asked again by every round, it would go unanswered every
 				// round: a failed login a second on the host, for nothing,
@@ -1534,12 +1524,8 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	#openTimedOut(): NamedFailure {
 		return portFailure("timed_out", {
 			reason: {
-				message: `ssh to ${this.#host} did not connect within ${String(
-					this.#openTimeoutMs / 1000,
-				)} s.`,
-				shown: `${this.#host} に ${String(
-					this.#openTimeoutMs / 1000,
-				)} 秒以内に接続できませんでした。マシンが起動していて、ネットワークから届くことを確かめてから、もう一度試してください。`,
+				message: `ssh to ${this.#host} did not connect within ${limitLength(this.#openTimeoutMs, "en")}.`,
+				shown: `${this.#host} に ${limitLength(this.#openTimeoutMs)}以内に接続できませんでした。マシンが起動していて、ネットワークから届くことを確かめてから、もう一度試してください。`,
 			},
 		});
 	}
@@ -1603,6 +1589,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 						technical: `the opening of ${this.#host} was let go of`,
 					});
 		}
+		const waiting = `[devhub] ${this.id}: the connection waiting on a Tailscale sign-in`;
 		const asked =
 			stage === "after-sign-in"
 				? "Tailscale asked again for DevHub's own connection: "
@@ -1616,25 +1603,18 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				"failure" in end ? end.failure : this.#refused(end.result, end.said);
 			console.warn(
 				`[devhub] ${this.id}: Tailscale let the sign-in through, and then ` +
-					`the connection ended (${withoutLinks(failureText(failure))}); ` +
-					`not latched, and opened again on the next command`,
+					`the connection ended (${failureWithoutLinks(failure)}); ${OPENED_AGAIN}`,
 			);
 			return this.#openFailed(failure);
 		} else if ("failure" in end) {
-			if (
-				!(
-					end.failure instanceof PortFailure && end.failure.code === "timed_out"
-				)
-			) {
+			if (!isTimedOut(end.failure)) {
 				console.warn(
-					`[devhub] ${this.id}: the connection waiting on a Tailscale sign-in ` +
-						`failed (${withoutLinks(failureText(end.failure))}); not ` +
-						`latched, and opened again on the next command`,
+					`${waiting} failed (${failureWithoutLinks(end.failure)}); ${OPENED_AGAIN}`,
 				);
 				return this.#openFailed(end.failure);
 			}
 			return this.#signInFailed(
-				`${asked}no answer from Tailscale in ${String(SIGN_IN_LIMIT_MS / 60_000)} minutes`,
+				`${asked}no answer from Tailscale in ${limitLength(SIGN_IN_LIMIT_MS, "en")}`,
 			);
 		} else {
 			const ended = heldConnectionEnd(
@@ -1645,11 +1625,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				check,
 			);
 			if (ended.kind === "lost") {
-				console.warn(
-					`[devhub] ${this.id}: the connection waiting on a Tailscale sign-in ` +
-						`was lost (${ended.reason}); not latched, and opened again on the ` +
-						`next command`,
-				);
+				console.warn(`${waiting} was lost (${ended.reason}); ${OPENED_AGAIN}`);
 				return this.#openFailed(this.#refused(end.result, end.said));
 			}
 			return this.#signInFailed(`${asked}${ended.reason}`);
@@ -1748,7 +1724,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 */
 	#heard(
 		banners: TailscaleBanners,
-		said: "check" | "accepted" | undefined,
+		said: ReturnType<TailscaleBanners["heard"]>,
 		withinSeconds?: number,
 	): void {
 		const check = banners.check;
@@ -1810,7 +1786,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		} catch (failure: unknown) {
 			console.info(
 				`[devhub] ${this.id}: not opened for DevHub's own errand: ` +
-					withoutLinks(failureText(failure)),
+					failureWithoutLinks(failure),
 			);
 			return false;
 		}
@@ -1852,7 +1828,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		}
 		return this.#opened().then(undefined, (failure: unknown) => {
 			if (this.#standing.signIn !== undefined) return;
-			if (isLetGo(failure)) {
+			if (isCancellation(failure)) {
 				console.warn(
 					`[devhub] ${this.id}: Sign In Again's opening was let go of; ` +
 						`nothing latched and nothing to say`,
@@ -1862,7 +1838,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			if (isTransportFailure(failure)) {
 				console.warn(
 					`[devhub] ${this.id}: Sign In Again could not reach the host ` +
-						`(${withoutLinks(failureText(failure))}); not latched, and ` +
+						`(${failureWithoutLinks(failure)}); not latched, and ` +
 						`opened again on the next command`,
 				);
 				throw failure;
@@ -2172,7 +2148,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		try {
 			return await work(own);
 		} catch (failure: unknown) {
-			if (isLetGo(failure)) this.#refuseLetGo();
+			if (isCancellation(failure)) this.#refuseLetGo();
 			throw failure;
 		} finally {
 			for (const stop of unheld) stop();

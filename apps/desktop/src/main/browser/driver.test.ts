@@ -1,5 +1,6 @@
 /** What a verb's answer says. */
 
+import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { FULL_SESSION } from "../../model/browserContainer.js";
 import { browserCommand } from "./browserCommand.testKit.js";
@@ -79,7 +80,7 @@ describe("what closing a tab says", () => {
 			},
 			audit: { record: () => undefined },
 			tabs: () => [...tabs],
-			activeTab: () => tabs[0],
+			isOnScreen: () => false,
 			closeTab: (id: number) => {
 				const [tab] = tabs.splice(
 					tabs.findIndex((one) => one.id === id),
@@ -97,7 +98,7 @@ describe("what closing a tab says", () => {
 		});
 		const driver = new BrowserDriver(browser, () => [], noCredentials);
 		const answer = await driver.run(browserCommand(["tabs", "close", "1"]), {
-			agentId: "a1",
+			agentId: anAgentId("a1"),
 			agentName: "Agent",
 			local: false,
 			cwd: "/home/user",

@@ -1,3 +1,4 @@
+import { nextMoment } from "../../model/waiting.testKit.js";
 import { describe, expect, it } from "vitest";
 import { SaveCoalescer } from "./saveCoalescer.js";
 
@@ -10,8 +11,6 @@ function deferredSaves() {
 		});
 	return { started, save };
 }
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("SaveCoalescer", () => {
 	it("starts a save at once when none is running", async () => {
@@ -35,7 +34,7 @@ describe("SaveCoalescer", () => {
 		void second.then(() => (secondDone = true));
 		started[0].resolve();
 		await first;
-		await tick();
+		await nextMoment();
 		// The first save started before the second request: it does not count.
 		expect(secondDone).toBe(false);
 		expect(started).toHaveLength(2);
@@ -51,7 +50,7 @@ describe("SaveCoalescer", () => {
 		const second = saves.request();
 		started[0].reject(new Error("disk full"));
 		await expect(first).rejects.toThrow("disk full");
-		await tick();
+		await nextMoment();
 		expect(started).toHaveLength(2);
 		started[1].resolve();
 		await expect(second).resolves.toBeUndefined();
@@ -63,13 +62,13 @@ describe("SaveCoalescer", () => {
 		const saves = new SaveCoalescer(async () => {
 			running += 1;
 			most = Math.max(most, running);
-			await tick();
+			await nextMoment();
 			running -= 1;
 		});
 		const all: Promise<void>[] = [];
 		for (let round = 0; round < 20; round += 1) {
 			all.push(saves.request());
-			if (round % 3 === 0) await tick();
+			if (round % 3 === 0) await nextMoment();
 		}
 		await Promise.all(all);
 		expect(most).toBe(1);

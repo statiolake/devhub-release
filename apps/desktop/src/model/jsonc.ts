@@ -1,4 +1,5 @@
 /** JSON with comments and trailing commas, as VS Code writes it. */
+import { blankText } from "./blankText.js";
 
 /**
  * A string, a comment, or a comma nothing follows. The comments looked past
@@ -15,6 +16,6 @@ const PIECE =
  */
 export function plainJson(text: string): string {
   return text.replace(PIECE, (piece) =>
-    piece.startsWith('"') ? piece : piece.replace(/[^\n]/gu, " "),
+    piece.startsWith('"') ? piece : blankText(piece),
   );
 }

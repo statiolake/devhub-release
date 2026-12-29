@@ -24,6 +24,11 @@ export function paneVerbs(
 	};
 }
 
+type PaneLineCommand = Extract<
+	TellCommand,
+	{ verb: "pane" | "pane-read" | "term" | "term-read" }
+>;
+
 /**
  * Who asks a `pane` / `term` line, as the pane service tells callers apart:
  * an Agent, a program DevHub did not start (by its `--as` label), or else
@@ -32,11 +37,7 @@ export function paneVerbs(
  */
 export function paneCaller(
 	caller: TellCaller | undefined,
-	command: {
-		readonly tty?: string;
-		readonly stdin?: string;
-		readonly cwd?: string;
-	},
+	command: Pick<PaneLineCommand, "tty" | "stdin" | "cwd">,
 ): PaneCaller {
 	const actor: PaneActor =
 		caller?.agentId !== undefined
@@ -65,10 +66,7 @@ export function paneCaller(
 async function pane(
 	ports: Ports,
 	call: TellCall,
-	command: Extract<
-		TellCommand,
-		{ verb: "pane" | "pane-read" | "term" | "term-read" }
-	>,
+	command: PaneLineCommand,
 ): Promise<TellAnswer> {
 	const name: PaneCommandName = command.verb.startsWith("pane")
 		? "pane"

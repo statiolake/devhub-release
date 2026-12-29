@@ -37,6 +37,8 @@
  *   escalation, and that is notified instead (`escalationNotifications.ts`).
  */
 
+import { CUT_SENTENCE } from "../../model/stoppedAgent.js";
+import type { DirectOf } from "../../model/drawnOrder.js";
 import { lineTo } from "../../model/cutText.js";
 import type { Clock } from "../../model/clock.js";
 import { orchestratorOwns } from "../../model/sidebarOrder.js";
@@ -49,7 +51,6 @@ import {
 } from "../../model/agentStatus.js";
 import type { AgentId } from "../../model/ids.js";
 import { drawnStatus } from "../../model/drawnAgent.js";
-import type { DirectOf } from "../../model/wire.js";
 import { WAIT_CHECK_MS } from "../../model/waitVerdict.js";
 
 export const NOTIFICATION_DEBOUNCE_MS = 1500;
@@ -80,8 +81,7 @@ export function snippet(text: string | undefined, max = 100): string {
 function words(kind: NotifyKind, extra: string): string {
 	if (kind === "background")
 		return `ターンは終わりましたが、バックグラウンドの作業が片づいていません${extra ? `: ${extra}` : ""}。片づくまで、完了の通知は出ず、スリープもしません。動いているものは、会話の入力欄の下の一覧から止められます。`;
-	if (kind === "cut")
-		return "ターンの途中でプログラムが終了しました。会話の「続ける」か次のメッセージで、続きから始まります。";
+	if (kind === "cut") return CUT_SENTENCE;
 	const what = kind === "finished" ? "完了" : agentStatusWord("waiting");
 	return extra ? `${what}: ${extra}` : what;
 }

@@ -37,6 +37,7 @@
  * and its renderer takes the visibility the browser last sent.
  */
 
+import type { AgentId } from "../../model/ids.js";
 import type { BrowserTab } from "./types.js";
 
 /** What holds the app awake while some page is held: macOS's power-save blocker. */
@@ -77,7 +78,7 @@ export function heldPageCount(): number {
  */
 export function applyHolds(
 	tabs: readonly BrowserTab[],
-	held: ReadonlyMap<BrowserTab, string>,
+	held: ReadonlyMap<BrowserTab, AgentId>,
 	gone: readonly BrowserTab[] = [],
 ): void {
 	for (const tab of [...tabs, ...gone]) {

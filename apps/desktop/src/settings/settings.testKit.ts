@@ -1,3 +1,7 @@
+import { nextMoment } from "../model/waiting.testKit";
+import { within } from "@testing-library/react";
+import { screen } from "@testing-library/react";
+import { fireEvent } from "@testing-library/react";
 /**
  * A Settings window with a transport that answers, for the tests.
  *
@@ -17,14 +21,14 @@ import { withDefault } from "../model/settingsReset";
 import { type SettingsChange, withEdits } from "../model/settingsChange";
 import type {
   SettingsAnswer,
+  SettingsApi,
   SettingsRead,
   SettingsSnapshot,
 } from "../ipc/settings";
 import { spelled } from "../model/tomlPath";
 import { type Config, defaultConfig } from "../model/config";
 import { DEFAULT_ACTION_ID } from "../model/agentActions";
-
-import type { SettingsClient } from "./client";
+import { fakeOf } from "../model/fake.testKit";
 
 export function testConfig(patch: Partial<Config> = {}): Config {
   const fresh = defaultConfig();
@@ -71,7 +75,7 @@ export function testSnapshot(
       loginEnvironment: "Imported from /bin/zsh.",
     },
     diagnostics: {
-      sessionId: "session",
+      runId: "session",
       logDirectory: "logs",
       previousExit: "clean",
     },
@@ -130,6 +134,9 @@ export function changedBy(config: Config, change: SettingsChange): Config {
   }
 }
 
+/** A telling the window hears nothing of. */
+const quiet = () => () => undefined;
+
 export function testClient(
   initial: Config,
   agentPrograms?: SettingsSnapshot["runtime"]["agentPrograms"],
@@ -144,7 +151,7 @@ export function testClient(
   readonly chosen: string[];
   /** What main was told of the keys being recorded, in order. */
   readonly recordings: boolean[];
-  readonly client: SettingsClient;
+  readonly client: SettingsApi;
 } {
   const saves: Config[] = [];
   const resets: (readonly string[])[] = [];
@@ -154,7 +161,7 @@ export function testClient(
   let current = initial;
   const told = toldSettings(() => testSnapshot(current, agentPrograms));
   const done = () => Promise.resolve(told.answer());
-  const client: SettingsClient = {
+  const client: SettingsApi = {
     onSnapshot: told.onSnapshot,
     change: (change) => {
       if (change.kind === "reset") resets.push(change.rows);
@@ -186,6 +193,20 @@ export function testClient(
     },
     close: () => Promise.resolve(),
     stays: () => Promise.resolve(),
+    onShowSection: quiet,
+    themes: () => new Promise(() => undefined),
+    voice: fakeOf("VoiceSetupApi", { onSetup: quiet }),
+    web: fakeOf("WebSignInApi", { onStatus: quiet }),
+    trust: fakeOf("TrustSettingsApi", {
+      onGrants: quiet,
+      onUntrusted: quiet,
+      onGitFolders: quiet,
+    }),
+    secrets: fakeOf("SecretsSettingsApi", { onSecrets: quiet }),
+    extensions: fakeOf("ExtensionsSettingsApi", {
+      onExtensions: quiet,
+      look: () => Promise.resolve(),
+    }),
   };
   return { saves, resets, deletions, chosen, recordings, client };
 }
@@ -230,7 +251,7 @@ export function fakeMain(initial: Config) {
       throw error;
     }
   };
-  const client: SettingsClient = {
+  const client: SettingsApi = {
     ...testClient(initial).client,
     onSnapshot: told.onSnapshot,
     change: (change) =>
@@ -240,7 +261,7 @@ export function fakeMain(initial: Config) {
           return Promise.resolve();
         });
       }),
-    subscribeSection: (listener) => {
+    onShowSection: (listener) => {
       showPage = listener;
       return () => undefined;
     },
@@ -265,7 +286,7 @@ export function fakeMain(initial: Config) {
     settle: async () => {
       for (;;) {
         await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 0));
+          await nextMoment();
         });
         const next = asked.shift();
         if (next === undefined) return;
@@ -299,4 +320,15 @@ export function fakeMain(initial: Config) {
         showPage(place);
       }),
   };
+}
+
+/** A key with the keyboard on the list's selected entry. */
+export function keyInList(key: string): void {
+  const entry = within(screen.getByRole("listbox")).getByRole("option", {
+    selected: true,
+  });
+  act(() => {
+    entry.focus();
+  });
+  fireEvent.keyDown(entry, { key });
 }

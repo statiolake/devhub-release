@@ -8,12 +8,12 @@
 
 import type { ToolEntry } from "./conversation.js";
 import { baseName, parentPath, stripSlashes } from "./pathNames.js";
-import { pathBelow } from "./pathWithin.js";
+import { pathFrom } from "./pathWithin.js";
 
 /** A path inside the Agent's folder, from it; any other, whole. */
 export function shownPath(path: string, cwd: string | undefined): string {
   if (cwd === undefined || cwd === "") return path;
-  return pathBelow(path, stripSlashes(cwd)) || path;
+  return pathFrom(path, stripSlashes(cwd));
 }
 
 export interface ToolCallWords {

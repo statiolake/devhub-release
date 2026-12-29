@@ -7,6 +7,8 @@
  * the page's notice, and an Agent's page asks how files from the OS go in.
  */
 
+import { nextMoment } from "../../model/waiting.testKit";
+import { aWorkspaceId } from "../../model/ids.testKit";
 import { fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DropPlacementWire } from "../../ipc/pageDrops";
@@ -96,8 +98,6 @@ function filesDrag(files: readonly File[]) {
   };
 }
 
-const settled = () => new Promise((settle) => setTimeout(settle, 0));
-
 describe("the router", () => {
   it("types a tree row's path into the page's input, shell-quoted for a terminal", async () => {
     const { field, typed } = page("page:w1:terminal:t1");
@@ -105,7 +105,7 @@ describe("the router", () => {
     fireEvent.dragOver(field, { dataTransfer });
     expect(dataTransfer.dropEffect).toBe("copy");
     fireEvent.drop(field, { dataTransfer: rowDrag("/w/a b.txt") });
-    await settled();
+    await nextMoment();
     expect(typed).toEqual(["'/w/a b.txt' "]);
   });
 
@@ -117,7 +117,7 @@ describe("the router", () => {
         new File(["y"], "b.txt"),
       ]),
     });
-    await settled();
+    await nextMoment();
     expect(typed).toEqual(["/Users/me/a.png /Users/me/b.txt"]);
   });
 
@@ -140,7 +140,7 @@ describe("the router", () => {
       files: { over: () => ({ effect: "copy" }), take },
     });
     fireEvent.drop(field, { dataTransfer: rowDrag("/w/a.txt") });
-    await settled();
+    await nextMoment();
     expect(take).toHaveBeenCalledOnce();
     expect(take.mock.calls[0]?.[0].entries).toEqual([
       { path: "/w/a.txt", folder: false },
@@ -165,7 +165,7 @@ describe("the router", () => {
       },
     });
     fireEvent.drop(field, { dataTransfer: rowDrag("/w/a.txt") });
-    await settled();
+    await nextMoment();
     expect(pageNotices("page:w1:group:g")[0]?.summary).toBe(
       "ドロップしたものを受け取れませんでした",
     );
@@ -180,7 +180,7 @@ describe("the router", () => {
 describe("a page over a page", () => {
   const dragged: DraggedPage = {
     by: "row",
-    workspaceId: "w1",
+    workspaceId: aWorkspaceId("w1"),
     of: "agent",
     page: "a1",
   };
@@ -208,7 +208,7 @@ describe("a page over a page", () => {
     expect(dataTransfer.dropEffect).toBe("move");
     expect(words()).toContain("グループにする");
     fireEvent.drop(field, { dataTransfer: carried() });
-    await settled();
+    await nextMoment();
     expect(words()).toBeUndefined();
     expect(take.mock.calls[0]?.[0].dragged).toBe(dragged);
   });
@@ -224,7 +224,7 @@ describe("a page over a page", () => {
     expect(dataTransfer.dropEffect).toBe("none");
     expect(words()).toContain("すでに入っています");
     fireEvent.drop(field, { dataTransfer: carried() });
-    await settled();
+    await nextMoment();
     expect(take).not.toHaveBeenCalled();
   });
 
@@ -249,7 +249,7 @@ describe("a page over a page", () => {
     expect(pageOver(document.body, dragged, again)).toBeUndefined();
     expect(left).toHaveBeenCalledOnce();
     letGoOnPage(field, dragged);
-    await settled();
+    await nextMoment();
     expect(take).toHaveBeenCalledOnce();
   });
 });
@@ -264,7 +264,7 @@ describe("an Agent's page", () => {
     );
     const place = vi.fn(() => Promise.resolve(placed));
     declarePageDrop("page:w1:agent:a1", {
-      files: agentFiles({ workspaceId: "w1", place }),
+      files: agentFiles({ workspaceId: aWorkspaceId("w1"), place }),
     });
     return { ...made, attached, place };
   }
@@ -272,7 +272,7 @@ describe("an Agent's page", () => {
   it("asks about the OS's files, and types them as they are", async () => {
     const { field, typed, place } = agentPage({ kind: "as-is" });
     fireEvent.drop(field, { dataTransfer: filesDrag([png]) });
-    await settled();
+    await nextMoment();
     // Every file a picture and the input attaches: attaching is offered.
     expect(place).toHaveBeenCalledWith("w1", ["/Users/me/shot.png"], true);
     expect(typed).toEqual(["/Users/me/shot.png"]);
@@ -290,7 +290,7 @@ describe("an Agent's page", () => {
       failed: [],
     });
     fireEvent.drop(field, { dataTransfer: filesDrag([png]) });
-    await settled();
+    await nextMoment();
     expect(typed).toEqual(["/w/.devhub/dropped/shot copy.png"]);
     expect(pageNotices("page:w1:agent:a1")[0]).toEqual(
       expect.objectContaining({
@@ -307,7 +307,7 @@ describe("an Agent's page", () => {
       failed: [{ path: "/Users/me/shot.png", reason: "権限がありません" }],
     });
     fireEvent.drop(field, { dataTransfer: filesDrag([png]) });
-    await settled();
+    await nextMoment();
     expect(typed).toEqual([]);
     expect(pageNotices("page:w1:agent:a1")[0]).toEqual(
       expect.objectContaining({
@@ -321,7 +321,7 @@ describe("an Agent's page", () => {
   it("attaches the pictures when that is chosen", async () => {
     const attaching = agentPage({ kind: "attach" });
     fireEvent.drop(attaching.field, { dataTransfer: filesDrag([png]) });
-    await settled();
+    await nextMoment();
     expect(attaching.attached).toEqual([[png]]);
     expect(attaching.typed).toEqual([]);
   });
@@ -329,7 +329,7 @@ describe("an Agent's page", () => {
   it("types a tree row's path unasked: it is the Workspace's already", async () => {
     const { field, typed, place } = agentPage({ kind: "cancelled" });
     fireEvent.drop(field, { dataTransfer: rowDrag("/w/src/a.ts") });
-    await settled();
+    await nextMoment();
     expect(place).not.toHaveBeenCalled();
     expect(typed).toEqual(["/w/src/a.ts"]);
   });

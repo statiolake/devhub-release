@@ -1,5 +1,6 @@
 /** What a command is about: the tasks, escalations and gates it names. */
 
+import { tasksOfSets } from "./edges.js";
 import { parseMarkedTaskId } from "../../../model/orchestrationIds.js";
 import type {
 	TaskId,
@@ -40,7 +41,7 @@ export function commandSubjects(command: TellCommand): Subjects {
 	};
 	const tasks =
 		command.verb === "task-deps-set"
-			? [...new Set(command.sets.flatMap((one) => [one.id, ...one.after]))]
+			? tasksOfSets(command)
 			: command.verb === "agent-resume"
 				? [parseMarkedTaskId(command.session) ?? []].flat()
 				: named(typedTaskId);

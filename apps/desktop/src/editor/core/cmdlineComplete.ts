@@ -16,10 +16,19 @@
  *   the listed buffers by name; the encodings (`model/textEncoding.ts`).
  */
 
+import { byCodeUnit } from "../../model/nameOrder";
+import type { LineCompletion } from "../../model/commandLine";
 import type { DirectoryEntry } from "../../model/directoryEntry";
 import type { SettingDeclaration } from "../../model/settingLayers";
-import { completionTarget, completeNames, type NameEnv } from "./fileNames";
+import {
+  completionTarget,
+  completeNames,
+  type NameEnv,
+  escapeName,
+  unescapeName,
+} from "./fileNames";
 import { parseExLine } from "./ex/parse";
+import { isBlank } from "./text";
 import type { Registry, ExEntry } from "./registry";
 import {
   SETTING_COMMANDS,
@@ -29,6 +38,7 @@ import {
 } from "../../model/settingCommands";
 import { shown } from "../../model/schema";
 import { TEXT_ENCODINGS } from "../../model/textEncoding";
+import { markGlued } from "../../model/lineHead";
 
 /** What the line's word is completed as: a command's name, or what a command says its argument is. */
 export type SiteKind = "command" | NonNullable<ExEntry["complete"]>;
@@ -36,32 +46,32 @@ export type SiteKind = "command" | NonNullable<ExEntry["complete"]>;
 export type CompletionKind = SiteKind | "directory";
 
 /** The word under completion: where it starts in the line, and what is typed of it (up to the caret). */
-export interface CompletionSite {
-  readonly kind: SiteKind;
+export type CompletionSite = {
   readonly from: number;
   readonly typed: string;
-  /**
-   * `extension`: the command's name, and the words typed before this one;
-   * `option`: the command's name (`setlanguage`: the settings that admit
-   * its scope).
-   */
-  readonly command?: string;
-  readonly before?: readonly string[];
+} & (
+  | { readonly kind: Exclude<SiteKind, "option" | "extension"> }
+  /** `command`: the command's name (`setlanguage`: the settings that admit its scope). */
+  | { readonly kind: "option"; readonly command: string }
+  | ExtensionQuestion
+);
+
+/** What an extension's command is asked: its name, and the words typed before the one completed. */
+interface ExtensionQuestion {
+  readonly kind: "extension";
+  readonly command: string;
+  readonly before: readonly string[];
 }
 
 /** One match. */
-export interface CmdlineCandidate {
+export interface CmdlineCandidate
+  extends Pick<
+    LineCompletion,
+    "label" | "detail" | "signature" | "description"
+  > {
   /** What replaces the typed word in the line. */
   readonly text: string;
-  /** What the menu names it by (a file: its name, without the typed directory). */
-  readonly label: string;
   readonly kind: CompletionKind;
-  /** A dim second column: a command's short form, a buffer's number. */
-  readonly detail?: string;
-  /** The details panel's first line, as code (a setting's key). */
-  readonly signature?: string;
-  /** What it is at length (Markdown; a setting's description, value and type): the details panel. */
-  readonly description?: string;
   /** The part of `label` the typed word matches, as `[from, to)`. */
   readonly match?: readonly [number, number];
 }
@@ -99,14 +109,12 @@ export function extensionKey(
 /** The most matches kept (a directory of thousands is not a menu). */
 export const MAX_CANDIDATES = 500;
 
-const BLANK = /[ \t]/u;
-
 /** The word of `arg` the end of it is in: where it starts (after an unescaped blank). */
 function wordStart(arg: string): number {
   let start = 0;
   for (let i = 0; i < arg.length; i++) {
     if (arg[i] === "\\") i++;
-    else if (BLANK.test(arg[i])) start = i + 1;
+    else if (isBlank(arg[i])) start = i + 1;
   }
   return start;
 }
@@ -123,7 +131,7 @@ export function completionSite(
   // An earlier command with an error ends the line there: the caret is past it.
   if (last.error !== undefined && last.end < prefix.length) return undefined;
   if (prefix.length === last.nameStart + last.name.length) {
-    if (/^k[A-Za-z]/u.test(last.name)) return undefined;
+    if (markGlued(last.name)) return undefined;
     return { kind: "command", from: last.nameStart, typed: last.name };
   }
   const complete = last.entry?.complete;
@@ -138,7 +146,7 @@ export function completionSite(
       command: last.entry?.name ?? last.name,
       before: arg
         .slice(0, wordStart(arg))
-        .split(BLANK)
+        .split(/[ \t]/u)
         .filter((w) => w !== ""),
     };
   }
@@ -154,7 +162,7 @@ export function completionSite(
 }
 
 const byText = (a: CmdlineCandidate, b: CmdlineCandidate): number =>
-  a.text < b.text ? -1 : a.text > b.text ? 1 : 0;
+  byCodeUnit(a.text, b.text);
 
 /** `[from, to)` where `needle` is in `label`, ignoring case. */
 function matchOf(
@@ -194,12 +202,11 @@ function commandCandidates(
 function optionCandidates(
   typed: string,
   source: CompletionSource,
-  command: string | undefined,
+  command: string,
 ): readonly CmdlineCandidate[] {
-  const scope =
-    command !== undefined && Object.hasOwn(SETTING_COMMANDS, command)
-      ? SETTING_COMMANDS[command as SettingCommand].scope
-      : undefined;
+  const scope = Object.hasOwn(SETTING_COMMANDS, command)
+    ? SETTING_COMMANDS[command as SettingCommand].scope
+    : undefined;
   return (source.settings?.() ?? source.registry.options())
     .filter(
       (entry) =>
@@ -221,16 +228,6 @@ function optionCandidates(
       };
     })
     .sort(byText);
-}
-
-/** The extension question the word at `site` needs answered, or `undefined`. */
-export function extensionNeeded(
-  site: CompletionSite | undefined,
-):
-  | { readonly command: string; readonly before: readonly string[] }
-  | undefined {
-  if (site?.kind !== "extension") return undefined;
-  return { command: site.command ?? "", before: site.before ?? [] };
 }
 
 /** The directory whose listing the file word `typed` needs, or `undefined`. */
@@ -264,10 +261,10 @@ function fileCandidates(
 }
 
 function extensionCandidates(
-  site: CompletionSite,
+  site: CompletionSite & ExtensionQuestion,
   source: CompletionSource,
 ): readonly CmdlineCandidate[] {
-  const words = source.extension(site.command ?? "", site.before ?? []);
+  const words = source.extension(site.command, site.before);
   if (words === undefined) return [];
   return words
     .filter((word) => word.startsWith(site.typed))
@@ -283,7 +280,7 @@ function bufferCandidates(
   typed: string,
   source: CompletionSource,
 ): readonly CmdlineCandidate[] {
-  const needle = typed.replace(/\\(.)/gu, "$1").toLowerCase();
+  const needle = unescapeName(typed).toLowerCase();
   const found: { candidate: CmdlineCandidate; rank: number }[] = [];
   for (const { number, name } of source.buffers()) {
     const lower = name.toLowerCase();
@@ -299,7 +296,7 @@ function bufferCandidates(
     found.push({
       rank,
       candidate: {
-        text: name.replace(/[ %#]/gu, (c) => `\\${c}`),
+        text: escapeName(name),
         label: name,
         kind: "buffer",
         detail: String(number),

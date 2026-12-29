@@ -3,6 +3,7 @@
  * panel's vocabulary.
  */
 
+import { MCP_LIST, MCP_RECONNECT } from "../../../../model/conversation.js";
 import type { ClaudeControl, McpControl } from "./control.js";
 import type { McpServerState } from "./decode.js";
 import type {
@@ -108,8 +109,8 @@ export function mcpWorking(request: ClaudeControl): McpState["working"] {
 /** How a refused MCP request reads in the panel. */
 export const MCP_ACTION_NAMES: Readonly<Record<McpControl["subtype"], string>> =
 	{
-		mcp_status: "MCP サーバーの一覧",
-		mcp_reconnect: "再接続",
+		mcp_status: MCP_LIST,
+		mcp_reconnect: MCP_RECONNECT,
 		mcp_toggle: "有効化・無効化",
 	};
 

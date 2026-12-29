@@ -19,10 +19,14 @@
  * as a chunk.
  */
 
+import { CLIPBOARD_CALLS } from "../ipc/clipboard.js";
+import { PAGE_CALLS, WINDOW_KEY_CALLS } from "../ipc/page.js";
 import { Listeners } from "../model/listeners.js";
 import { ipcRenderer } from "electron";
 import type { Bridge, Family, RegionKind } from "../ipc/calls.js";
+import { cancelledIn } from "../ipc/cancelledAnswer.js";
 import { HeardState } from "../ipc/heardState.js";
+import { SAID_CALLS } from "../ipc/said.js";
 
 /** Who in this document listens to each channel main pushes on. */
 const heard = new Map<string, Listeners<(...said: unknown[]) => void>>();
@@ -91,6 +95,22 @@ function onFor<T>(
 	});
 }
 
+/** Who waits for main to have been heard, in the order they asked. */
+const askedSaid: (() => void)[] = [];
+
+/** Settles once the page has heard all that main has said by now (`SAID_CALLS`). */
+function mainHeard(): Promise<void> {
+	const { askSaid, onSaid } = SAID_CALLS;
+	if (!heard.has(onSaid.channel))
+		on(onSaid.channel, () => {
+			askedSaid.shift()?.();
+		});
+	return new Promise((said) => {
+		askedSaid.push(said);
+		ipcRenderer.send(askSaid.channel);
+	});
+}
+
 /** A region's family is made for one instance of it. */
 type For<F> = F[keyof F] extends { readonly asker: RegionKind }
 	? [instance: number]
@@ -108,9 +128,18 @@ export function familyBridge<F extends Family>(
 			: onFor(instance, channel, listener);
 	const spelled = {
 		call:
-			(channel: string) =>
-			(...given: unknown[]) =>
-				ipcRenderer.invoke(channel, ...from, ...given),
+			(channel: string, afterSaid: boolean) =>
+			async (...given: unknown[]) => {
+				const answer: unknown = await ipcRenderer.invoke(
+					channel,
+					...from,
+					...given,
+				);
+				const cancelled = cancelledIn(answer);
+				if (cancelled !== undefined) throw new Error(cancelled);
+				if (afterSaid) await mainHeard();
+				return answer;
+			},
 		send:
 			(channel: string) =>
 			(...given: unknown[]) => {
@@ -123,9 +152,23 @@ export function familyBridge<F extends Family>(
 			}),
 	} as const;
 	return Object.fromEntries(
-		Object.entries(family).map(([name, { kind, channel }]) => [
+		Object.entries(family).map(([name, member]) => [
 			name,
-			spelled[kind](channel),
+			spelled[member.kind](
+				member.channel,
+				member.kind === "call" && member.afterSaid === true,
+			),
 		]),
 	) as unknown as Bridge<F>;
 }
+
+/**
+ * What every window that is not the main one has of `window.devhub`: the
+ * failure contract, whether its window has the keys, and the copy of a
+ * failure's words (「詳細をコピー」).
+ */
+export const windowPageBridge = () => ({
+	...familyBridge(PAGE_CALLS),
+	...familyBridge(WINDOW_KEY_CALLS),
+	writeClipboard: familyBridge(CLIPBOARD_CALLS).writeClipboard,
+});

@@ -373,9 +373,8 @@ None of this has been run against a real 1Password yet. On a Mac with the
   imported login environment chooses one);
 - that `op` never waits on a closed stdin (a sign-in question), and how long
   a prompt waits before `op` gives up on its own;
-- the names of the 1Password app's settings the refusals point to (in
-  English: Settings > Developer > Integrate with 1Password CLI), in the
-  Japanese the refusals give them.
+- the names of the 1Password app's settings the refusals point to (above, in
+  English), in the Japanese the refusals give them.
 
 ## Masking
 

@@ -1,11 +1,12 @@
 /** A stored reason, and a task's failed acts (`model/failedAct.ts`), read back. */
 
+import { isRecord } from "../../record.js";
 import { type FailedAct, isTaskAct } from "../../failedAct.js";
 import type { Reason } from "../../refusal.js";
 
 /** A reason read back from where it was kept; undefined when it does not read. */
 export function reasonFrom(value: unknown): Reason | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
+  if (!isRecord(value)) return undefined;
   const { message, shown } = value as Record<string, unknown>;
   return typeof message === "string" && typeof shown === "string"
     ? { message, shown }
@@ -21,7 +22,7 @@ export function failedActsFrom(value: unknown): {
 } {
   if (!Array.isArray(value)) return {};
   const failedActs = value.flatMap((one: unknown): FailedAct[] => {
-    if (typeof one !== "object" || one === null) return [];
+    if (!isRecord(one)) return [];
     const { act, reason, tries, since, at, next, card } = one as Record<
       string,
       unknown

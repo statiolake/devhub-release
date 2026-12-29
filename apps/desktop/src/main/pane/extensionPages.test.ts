@@ -1,3 +1,4 @@
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { OWNED } from "../../model/pageKinds.js";
 import { extensionPages } from "./extensionPages.js";
@@ -10,11 +11,11 @@ describe("an extension's page as a page", () => {
 		expect(port.of).toBe("page");
 		expect(OWNED.page).toBe(false);
 		expect(port.make).toBeUndefined();
-		expect(await port.pages("w1")).toEqual([
+		expect(await port.pages(aWorkspaceId("w1"))).toEqual([
 			{ id: "me/pager", label: "Pager" },
 		]);
 		expect(
-			port.refusal("w1", { id: "me/pager", label: "Pager" }, []),
+			port.refusal(aWorkspaceId("w1"), { id: "me/pager", label: "Pager" }, []),
 		).toBeUndefined();
 	});
 });

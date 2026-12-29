@@ -125,7 +125,7 @@ describe("an Issue or pull request row's mark", () => {
   it("is GitHub's for the kind and state, inline before the ref", () => {
     const marks = (html: string) =>
       [
-        ...html.matchAll(/data-tone="([^"]*)"[\s\S]*?data-glyph="([^"]*)"/gu),
+        ...html.matchAll(/data-mark="([^"]*)"[\s\S]*?data-glyph="([^"]*)"/gu),
       ].map((one) => one[2]);
     expect(
       marks(

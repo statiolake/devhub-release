@@ -9,13 +9,18 @@
  * the page put in it, and a page kept whole goes on where it was.
  */
 
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import { cookieHost } from "./cookieShapes.js";
 import { type DocumentGuard, siteAt, siteTouches } from "./documentGuard.js";
 import { failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
+import { orLate } from "../orLate.js";
+
+const CLOSE_THE_TAB = "そのタブを閉じてから、もう一度消してください。";
 
 /** A loaded tab of the profile. */
 export interface SitePage {
-	readonly id: number;
+	readonly id: BrowserTabId;
 	readonly contents: Electron.WebContents;
 	readonly guard: DocumentGuard;
 	/** The origins of its frames now. */
@@ -57,7 +62,7 @@ export async function clearSite(
 	const ofSite = (place: string): boolean => siteAt(place) === site;
 	const cookies = async () =>
 		(await session.cookies.get({}))
-			.map((one) => (one.domain ?? "").replace(/^\./u, ""))
+			.map((one) => cookieHost(one.domain))
 			.filter(ofSite);
 	// What is stored is of an origin each: those Agents touched, those that
 	// are open, and the site's own.
@@ -131,31 +136,25 @@ async function gone(
 	page: SitePage,
 	ofSite: (place: string) => boolean,
 ): Promise<void> {
-	let timer: NodeJS.Timeout | undefined;
 	const went = (async () => {
 		const { left } = await page.guard.takeOff();
 		if (left.length > 0)
 			throw new Refusal(
-				`タブ ${String(page.id)} でエージェントが有効にしたものを外せません: ${left.join("、")}。そのタブを閉じてから、もう一度消してください。`,
+				`タブ ${String(page.id)} でエージェントが有効にしたものを外せません: ${left.join("、")}。${CLOSE_THE_TAB}`,
 			);
 		await page.leave();
 	})();
-	const late = new Promise<void>((resolve) => {
-		timer = setTimeout(resolve, LEAVE_MS);
-	});
 	try {
-		await Promise.race([went, late]);
+		await orLate(went, LEAVE_MS, undefined);
 	} catch (error) {
 		if (error instanceof Refusal) throw error;
 		throw new Refusal(
-			`タブ ${String(page.id)} のページを離れられません (${failureText(error)})。そのタブを閉じてから、もう一度消してください。`,
+			`タブ ${String(page.id)} のページを離れられません (${failureText(error)})。${CLOSE_THE_TAB}`,
 		);
-	} finally {
-		clearTimeout(timer);
 	}
 	if (page.origins().some(ofSite))
 		throw new Refusal(
-			`タブ ${String(page.id)} がこのサイトのページを離れません。そのタブを閉じてから、もう一度消してください。`,
+			`タブ ${String(page.id)} がこのサイトのページを離れません。${CLOSE_THE_TAB}`,
 		);
 }
 

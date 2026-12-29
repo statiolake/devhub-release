@@ -1,3 +1,4 @@
+import { readTasksFile } from "./read.js";
 import { EMPTY_TASKS } from "../tasksFile.js";
 import { taskId } from "../orchestrationIds.js";
 import { describe, expect, it } from "vitest";
@@ -6,12 +7,16 @@ import {
   migrateTasksV4,
   migrateTasksV5,
 } from "./old/versions1to5.js";
-import { completeTask, createTask } from "../tasks.js";
+import { createTask } from "../tasks.js";
 import {
   tasksFromJson,
   TASKS_FILE_VERSION,
   tasksJson,
 } from "./current/file.js";
+import { archiveLine, readArchive } from "./archive.js";
+import { closedTask } from "../archive.js";
+import { bindAgent } from "../taskAgents.js";
+import { anAgentId } from "../ids.testKit.js";
 import { made } from "../tasks.testKit.js";
 import { THIS_MACHINE } from "../machineId.js";
 
@@ -50,10 +55,29 @@ describe("the file as it is written (`tasksJson`)", () => {
     expect(written).not.toHaveProperty("rows");
     expect(tasksFromJson(written)).toEqual(file);
   });
+
+  it("stores a task's member as `primary`, in the file and in the archive's record", () => {
+    const task = bindAgent(
+      made(),
+      { agentId: anAgentId("w1"), name: "worker" },
+      10,
+    );
+    const written = JSON.parse(
+      JSON.stringify(tasksJson({ ...EMPTY_TASKS, nextTask: 2, tasks: [task] })),
+    ) as { readonly tasks: readonly Record<string, unknown>[] };
+    expect(written.tasks[0]).toMatchObject({ primary: "w1" });
+    expect(written.tasks[0]).not.toHaveProperty("member");
+    expect(tasksFromJson(written).tasks[0]!.member).toBe("w1");
+    const line = archiveLine(closedTask(task, { how: "完了" }, 20));
+    expect(JSON.parse(line)).toMatchObject({ record: { primary: "w1" } });
+    expect([...readArchive(line).records.values()]).toMatchObject([
+      { kind: "task", was: { member: "w1" } },
+    ]);
+  });
 });
 
 describe("a task's loop fields", () => {
-  it("are kept through the file, dropped when it is done, and the retired run queue's fields are dropped on load; the nag is not read back (a restart resets it)", () => {
+  it("are kept through the file, and the retired run queue's fields are dropped on load; the nag is not read back (a restart resets it)", () => {
     const task = {
       ...made(),
       instruction: [{ from: "person", text: "先に README", at: 101 }],
@@ -119,14 +143,6 @@ describe("a task's loop fields", () => {
     expect(read).not.toHaveProperty("nag");
     expect(read).not.toHaveProperty("queuedStart");
     expect(read).not.toHaveProperty("lastNeedsHandling");
-    const done = completeTask(read!, "済み", 130);
-    for (const key of [
-      "instruction",
-      "escalationAnswers",
-      "cleanupHold",
-      "failedActs",
-    ])
-      expect(done).not.toHaveProperty(key);
   });
 });
 
@@ -178,5 +194,64 @@ describe("the person's answers waiting for the leader (version 3 to 4 to 6)", ()
         escalations: [],
       }).tasks[0],
     ).not.toHaveProperty("escalationAnswers");
+  });
+});
+
+describe("the closed tasks an older DevHub kept in the file", () => {
+  it("go to the archive, whole, with their edges, and what stood open on them is settled", () => {
+    const task = (id: number, more: Record<string, unknown> = {}) => ({
+      ...(JSON.parse(JSON.stringify(made())) as Record<string, unknown>),
+      id,
+      priority: id,
+      ...more,
+    });
+    const closed = task(1, { done: { at: 5, note: "済み" } });
+    const { file, ended, from, said } = readTasksFile(
+      {
+        version: TASKS_FILE_VERSION,
+        nextTask: 1,
+        nextEscalation: 2,
+        tasks: [closed, task(2), task(3, { done: { at: "x" } })],
+        escalations: [
+          {
+            id: 1,
+            taskId: 1,
+            origin: "member",
+            kind: "question",
+            title: "どちらで",
+            question: { markdown: "A か B か", at: 2 },
+            createdAt: 2,
+          },
+        ],
+        gates: [
+          {
+            id: 1,
+            conditions: [{ kind: "external", what: "Bob" }],
+            by: { kind: "task", task: 1 },
+            createdAt: 2,
+          },
+        ],
+        nextGate: 2,
+        edges: [
+          { from: "t1", to: "t2" },
+          { from: "g1", to: "t2" },
+        ],
+      },
+      99,
+    );
+    expect(file.tasks.map((one) => one.id)).toEqual([2]);
+    expect(file.edges).toEqual([{ from: "g1", to: "t2" }]);
+    expect(file.nextTask).toBe(4);
+    expect(file.escalations[0]?.withdrawn).toBeDefined();
+    expect(ended).toMatchObject([
+      { id: 1, how: "完了", at: 5, why: "済み", record: closed },
+      { id: 3, how: "完了", at: 99 },
+    ]);
+    expect(ended[0]!.was).toMatchObject({ id: 1 });
+    expect(from).toBe(TASKS_FILE_VERSION);
+    expect(said).toEqual([
+      "2 closed task(s) went to the archive.",
+      `closed task %3's time of completion did not read: "x"; the archive has its record as it was.`,
+    ]);
   });
 });

@@ -30,12 +30,11 @@ import type { RootUnreadable } from "../../model/close.js";
 import { readText } from "../runtime/wholeText.js";
 import { join, resolve } from "node:path";
 import {
-	busy,
 	CLEAN,
 	LOOSE_COMMITS,
 	type ResourceInspection,
 } from "../../model/closeInspection.js";
-import type { TaskWorktree } from "../../model/tasks.js";
+import { looseBeyondTold } from "../../model/looseCommits.js";
 import { readableShellWord } from "../../model/shellQuote.js";
 import { RuntimeFileError, type Runtime } from "../runtime/runtime.js";
 import { commitsOnNoBranch } from "./gitReadings.js";
@@ -47,7 +46,8 @@ import {
 import { workspaceFailure, plainReason } from "../../model/failure.js";
 import { type GitCommand } from "./git.js";
 import { failureReason } from "../failureReason.js";
-import { gitdirLink, MAX_MARKER_BYTES } from "../runtime/gitDirectory.js";
+import { gitdirLink } from "../../model/gitdirLink.js";
+import { MAX_MARKER_BYTES } from "../runtime/gitDirectory.js";
 
 /** The segment that makes a `gitdir:` an *administrative record for a linked worktree*. */
 const WORKTREES_SEGMENT = "/.git/worktrees/";
@@ -60,10 +60,10 @@ const WORKTREES_SEGMENT = "/.git/worktrees/";
  * is an answer (`"absent"`), and could-not-look is a `RuntimeFileError` with
  * the errno on it. Anything else that reaches here is not about the path.
  */
-function unreadable(path: string, error: unknown): Error {
+export function unreadable(path: string, error: unknown): Error {
 	if (error instanceof RuntimeFileError) {
 		return workspaceFailure(
-			`${path} を読み込めませんでした（${plainReason(error.code ?? "理由は分かりません")}）。`,
+			`${path} を読み込めませんでした（${plainReason(error.code)}）。`,
 			error.code,
 		);
 	}
@@ -170,29 +170,6 @@ export async function looseCommitsIn(
 	return (await isRecorded(command, folder))
 		? commitsOnNoBranch(command, root)
 		: 0;
-}
-
-/** The commits no branch has that somebody was told go with a worktree. */
-export type LooseTold = Exclude<ResourceInspection, { kind: "unknown" }>;
-
-/** What the person deleting a task was told of worktree `one`'s. */
-export function looseTold({
-	looseTold = 0,
-}: Pick<TaskWorktree, "looseTold">): LooseTold {
-	return looseTold === 0 ? CLEAN : busy(looseTold);
-}
-
-/**
- * Of a worktree's `commits` no branch has, as counted now, those that keep
- * it: all of them where there are more than whoever asked was `told` of, for
- * nothing says which are the new ones; else none.
- *
- * It judges a count. Where there is none, each asker answers for itself, and
- * they differ: a reading that failed keeps the worktree, but whoever was told
- * that it failed and went on is not refused for it (`refuseUntoldCommits`).
- */
-export function looseBeyondTold(commits: number, told: LooseTold): number {
-	return commits > (told.kind === "busy" ? told.count : 0) ? commits : 0;
 }
 
 /**

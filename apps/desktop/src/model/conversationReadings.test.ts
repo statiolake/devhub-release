@@ -25,6 +25,12 @@ import {
   running,
   shell,
   assistant,
+  aSendingMessage,
+  aPendingMessage,
+  aCommandEntry,
+  aCompactionEntry,
+  aNoticeEntry,
+  aPendingRequest,
 } from "./conversation.testKit.js";
 import { applyEvent, applyEvents } from "./transcriptFold.js";
 import {
@@ -68,19 +74,18 @@ describe("the turn lifecycle, read as a status", () => {
   it("is working only while a turn runs, whatever is drawn as sending, and waiting while a message is held at the prompt", () => {
     const sending = fold(READY, {
       type: "sending",
-      sending: [{ id: "s1", text: "go", images: [], origin: "person" }],
+      sending: [aSendingMessage({ id: "s1", text: "go", origin: "person" })],
     });
     expect(conversationStatus(sending)).toBe("idle");
     expect(conversationStatus(applyEvent(sending, RUNNING))).toBe("working");
     const held = fold(READY, {
       type: "pending",
       pending: [
-        {
+        aPendingMessage({
           id: pendingId("held:1"),
           text: "and then this",
-          images: [],
           state: { kind: "open", by: "window", from: { kind: "waiting" } },
-        },
+        }),
       ],
     });
     expect(conversationStatus(held)).toBe("waiting");
@@ -94,12 +99,11 @@ describe("the turn lifecycle, read as a status", () => {
       fold(READY, {
         type: "pending",
         pending: [
-          {
+          aPendingMessage({
             id: pendingId("held:1"),
             text,
-            images: [],
             state: { kind: "going", writing: false, from: { kind: "waiting" } },
-          },
+          }),
         ],
       });
     expect(conversationStatus(going("do it"))).toBe("working");
@@ -225,12 +229,11 @@ describe("an Agent whose turn is over with tasks working in the background", () 
         applyEvent(beside, {
           type: "pending",
           pending: [
-            {
+            aPendingMessage({
               id: pendingId("held:1"),
               text: "and then",
-              images: [],
               state: { kind: "open", by: "window", from: { kind: "waiting" } },
-            },
+            }),
           ],
         }),
       ),
@@ -315,28 +318,19 @@ describe("the activity of a turn", () => {
 describe("which context a message lands in", () => {
   const compactCommand = (id: string): ConversationEvent => ({
     type: "entry",
-    entry: {
-      kind: "command",
-      id: entryId(id),
-      parent: null,
-      line: "/compact",
-      output: undefined,
-      failed: false,
-    },
+    entry: aCommandEntry({ id: entryId(id), line: "/compact" }),
   });
   const compaction = (
     id: string,
     parent: string | null = null,
   ): ConversationEvent => ({
     type: "entry",
-    entry: {
-      kind: "compaction",
+    entry: aCompactionEntry({
       id: entryId(id),
       parent: parent === null ? null : entryId(parent),
-      trigger: "manual",
       preTokens: 1000,
       postTokens: 100,
-    },
+    }),
   });
   const session = (sessionId: SessionId): ConversationEvent => ({
     type: "session",
@@ -529,21 +523,14 @@ describe("a conversation a usage limit stopped", () => {
         "a restart of its CLI",
         {
           type: "entry",
-          entry: {
-            kind: "notice",
-            id: entryId("n1"),
-            parent: null,
-            level: "info",
-            text: "Session restarted",
-            detail: undefined,
-          },
+          entry: aNoticeEntry({ id: entryId("n1") }),
         },
       ],
       [
         "a message written and not taken",
         {
           type: "sending",
-          sending: [{ id: "s1", text: "x", images: [], origin: "person" }],
+          sending: [aSendingMessage({ id: "s1", text: "x", origin: "person" })],
         },
       ],
       [
@@ -551,12 +538,11 @@ describe("a conversation a usage limit stopped", () => {
         {
           type: "pending",
           pending: [
-            {
+            aPendingMessage({
               id: pendingId("held:1"),
               text: "x",
-              images: [],
               state: { kind: "stands", failure: "the host is gone" },
-            },
+            }),
           ],
         },
       ],
@@ -655,12 +641,12 @@ describe("declining a question request with words", () => {
     multiSelect: false,
     allowsOther: false,
   };
-  const request = (choices: PendingRequest["choices"]): PendingRequest => ({
-    id: requestId("q1"),
-    entry: undefined,
-    subject: { kind: "question", questions: [question] },
-    choices,
-  });
+  const request = (choices: PendingRequest["choices"]): PendingRequest =>
+    aPendingRequest({
+      id: requestId("q1"),
+      subject: { kind: "question", questions: [question] },
+      choices,
+    });
 
   it("is its CLI's decline carrying the words where it offers one, else the words as each answer", () => {
     expect(
@@ -694,9 +680,7 @@ describe("declining a question request with words", () => {
 describe("a permission prompt brought to the board", () => {
   const asked = (subject: PendingRequest["subject"]) =>
     permissionAsk({
-      requests: [
-        { id: requestId("r1"), entry: undefined, subject, choices: [] },
-      ],
+      requests: [aPendingRequest({ id: requestId("r1"), subject })],
     })?.what;
 
   it("says what it is for and exactly what it does, as the conversation's card does", () => {

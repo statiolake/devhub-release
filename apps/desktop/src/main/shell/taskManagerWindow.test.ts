@@ -4,93 +4,30 @@
  * reaches in main.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import {
+	aTaskSnapshotWire,
+	aSystemMemoryWire,
+	aTaskRowWire,
+} from "../../ipc/taskManager.testKit.js";
+import { describe, expect, it, vi } from "vitest";
 import { Refusal } from "../../model/refusal.js";
 import type {
 	RunningProcess,
 	TaskSnapshotWire,
 } from "../../ipc/taskManager.js";
+import {
+	aPage,
+	eachWithNoWindow,
+	FakeWindow,
+	windowIpc,
+} from "./pageWindow.testKit.js";
 
-class FakeWindow {
-	static made: FakeWindow[] = [];
-	destroyed = false;
-	focused = false;
-	shown = 0;
-	focuses = 0;
-	closes = 0;
-	readonly isMinimized = (): boolean => false;
-	url = "";
-	readonly options: Electron.BrowserWindowConstructorOptions;
-	readonly webContents = {
-		send: vi.fn(),
-		isDestroyed: () => false,
-		on: vi.fn(),
-		once: vi.fn(),
-		getURL: () => "",
-	};
-	private readonly handlers = new Map<string, () => void>();
-
-	constructor(options: Electron.BrowserWindowConstructorOptions) {
-		this.options = options;
-		FakeWindow.made.push(this);
-	}
-	isDestroyed(): boolean {
-		return this.destroyed;
-	}
-	isFocused(): boolean {
-		return this.focused;
-	}
-	show(): void {
-		this.shown += 1;
-	}
-	focus(): void {
-		this.focuses += 1;
-	}
-	close(): void {
-		this.closes += 1;
-		this.destroyed = true;
-		this.handlers.get("closed")?.();
-	}
-	setBackgroundColor = vi.fn();
-	loadURL(url: string): Promise<void> {
-		this.url = url;
-		return Promise.resolve();
-	}
-	on(event: string, handler: () => void): void {
-		this.handlers.set(event, handler);
-	}
-	once(event: string, handler: () => void): void {
-		this.handlers.set(event, handler);
-	}
-}
-
-/** An event from the page itself, as the IPC guard admits one (`pageIpc.ts`). */
-const pageFrame = { url: "devhub-app://shell/task-manager.html" };
-const pageEvent = {
-	sender: { session: "default-session", mainFrame: pageFrame },
-	senderFrame: pageFrame,
-};
-
-const handlers = new Map<
-	string,
-	(event: unknown, ...args: unknown[]) => unknown
->();
 const writeText = vi.fn((_text: string) => Promise.resolve());
 
 vi.mock("../electron.js", async () => ({
 	electron: {
-		BrowserWindow: FakeWindow,
-		screen: (await import("./displays.testKit.js")).screen,
-		ipcMain: {
-			handle: (
-				channel: string,
-				handler: (event: unknown, ...args: unknown[]) => unknown,
-			) => {
-				handlers.set(channel, handler);
-			},
-		},
-		// DevHub's pages are in the default session (`pageIpc.ts`).
-		session: { defaultSession: "default-session" },
+		...(await import("./pageWindow.testKit.js")).electron,
 		clipboard: { writeText },
 	},
 }));
@@ -111,10 +48,8 @@ const RENDERER: RunningProcess = {
 	args: "/x/Helper --type=renderer",
 };
 
-const TABLE: TaskSnapshotWire = {
-	takenAt: 0,
-	memoryMetric: "rss",
-	system: {
+const TABLE: TaskSnapshotWire = aTaskSnapshotWire({
+	system: aSystemMemoryWire({
 		totalBytes: 16 * 1024 ** 3,
 		usedBytes: 8 * 1024 ** 3,
 		breakdown: {
@@ -125,11 +60,9 @@ const TABLE: TaskSnapshotWire = {
 			cachedBytes: 4 * 1024 ** 3,
 			freeBytes: 4 * 1024 ** 3,
 		},
-		swapUsedBytes: 0,
-		swapTotalBytes: 0,
 		pressure: "normal",
 		pressureSource: "test",
-	},
+	}),
 	total: {
 		memoryBytes: 300 * 1024 ** 2,
 		residentBytes: 300 * 1024 ** 2,
@@ -137,19 +70,17 @@ const TABLE: TaskSnapshotWire = {
 		processCount: 2,
 	},
 	rows: [
-		{
+		aTaskRowWire({
 			id: "workspace:w1",
 			kind: "workspace",
-			label: "widget",
 			memoryBytes: 300 * 1024 ** 2,
 			residentBytes: 300 * 1024 ** 2,
 			cpuPercent: 50,
 			processCount: 2,
 			actions: ["reveal"],
-			workspaceId: "w1",
+			workspaceId: aWorkspaceId("w1"),
 			children: [
-				{
-					id: "pid:122",
+				aTaskRowWire({
 					kind: "process",
 					label: "rust-analyzer",
 					process: ANALYZER,
@@ -158,9 +89,8 @@ const TABLE: TaskSnapshotWire = {
 					cpuPercent: 48,
 					processCount: 1,
 					actions: ["kill"],
-					children: [],
-				},
-				{
+				}),
+				aTaskRowWire({
 					id: "pid:120",
 					kind: "process",
 					label: "Renderer",
@@ -169,13 +99,11 @@ const TABLE: TaskSnapshotWire = {
 					residentBytes: 100 * 1024 ** 2,
 					cpuPercent: 2,
 					processCount: 1,
-					actions: [],
-					children: [],
-				},
+				}),
 			],
-		},
+		}),
 	],
-};
+});
 
 const host = {
 	preloadPath: "/preload/taskManager.js",
@@ -195,14 +123,11 @@ const host = {
 };
 installTaskManagerWindow(host);
 
+const page = aPage("devhub-app://shell/task-manager.html");
 const call = (channel: string, ...args: unknown[]) =>
-	handlers.get(channel)!(pageEvent, ...args);
+	windowIpc.ask(page, { channel }, ...args);
 
-beforeEach(() => {
-	FakeWindow.made.find((one) => !one.destroyed)?.close();
-	FakeWindow.made = [];
-	vi.clearAllMocks();
-});
+eachWithNoWindow();
 
 describe("opening the Task Manager", () => {
 	it("makes its own window, with its own page and preload", () => {
@@ -220,7 +145,7 @@ describe("opening the Task Manager", () => {
 		openTaskManagerWindow();
 		openTaskManagerWindow();
 		expect(FakeWindow.made).toHaveLength(1);
-		expect(FakeWindow.made[0]!.focuses).toBe(1);
+		expect(FakeWindow.made[0]!.focus).toHaveBeenCalledTimes(1);
 	});
 
 	it("closes it when it is the window in front, and makes a fresh one after", () => {
@@ -228,7 +153,7 @@ describe("opening the Task Manager", () => {
 		FakeWindow.made[0]!.focused = true;
 		expect(taskManagerWindow.isFocused()).toBe(true);
 		openTaskManagerWindow();
-		expect(FakeWindow.made[0]!.closes).toBe(1);
+		expect(FakeWindow.made[0]!.destroyed).toBe(true);
 		openTaskManagerWindow();
 		expect(FakeWindow.made).toHaveLength(2);
 	});

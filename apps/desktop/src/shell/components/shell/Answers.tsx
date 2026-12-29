@@ -24,6 +24,7 @@
  * surface, is it cut with an ellipsis.
  */
 
+import { onResize } from "../../onResize";
 import {
   Fragment,
   useLayoutEffect,
@@ -47,11 +48,26 @@ export type AnswerRole =
  * the same as its tone, `deny`), and any other a second way on.
  */
 export function answerRole(
-  row: { readonly refuses?: true },
+  refuses: boolean,
   index: number,
 ): "default" | "alternative" | "cancel" {
-  if (row.refuses === true) return "cancel";
+  if (refuses) return "cancel";
   return index === 0 ? "default" : "alternative";
+}
+
+/** How an answer's button is drawn, by its role: the one that goes on is the primary. */
+export function answerKind(role: AnswerRole): "primary" | undefined {
+  return role === "default" ? "primary" : undefined;
+}
+
+/** The digit that gives the answer, or picks the option, at `index` of its question; past the ninth there is none. */
+export function answerDigit(index: number): number | undefined {
+  return index < 9 ? index + 1 : undefined;
+}
+
+/** Whether `key` is one of those digits. */
+export function isAnswerDigit(key: string): boolean {
+  return /^[1-9]$/u.test(key);
 }
 
 /** Leading to trailing. */
@@ -139,12 +155,7 @@ export function Answers({
   useLayoutEffect(measure);
   useLayoutEffect(() => {
     const element = row.current;
-    if (element === null || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
+    return element === null ? undefined : onResize([element], measure);
   }, []);
   return (
     <div
@@ -164,4 +175,32 @@ export function Answers({
       )}
     </div>
   );
+}
+
+/**
+ * A question's rows drawn, each under its role (`answerRole`): `draw` is
+ * handed the row, the role it has and its place among the rows. `first` is
+ * the place of the first of them, when others stand before them.
+ */
+export function answersByRole<Row>(
+  rows: readonly Row[],
+  refuses: (row: Row) => boolean,
+  draw: (
+    row: Row,
+    role: ReturnType<typeof answerRole>,
+    index: number,
+  ) => ReactElement,
+  first = 0,
+): Record<ReturnType<typeof answerRole>, ReactElement[]> {
+  const by: Record<ReturnType<typeof answerRole>, ReactElement[]> = {
+    default: [],
+    alternative: [],
+    cancel: [],
+  };
+  rows.forEach((row, at) => {
+    const index = first + at;
+    const role = answerRole(refuses(row), index);
+    by[role].push(draw(row, role, index));
+  });
+  return by;
 }

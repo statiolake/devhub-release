@@ -14,25 +14,22 @@
  * (`tgz.ts`) before it was ever locked.
  */
 
+import { PROBE_LIMITS } from "../runtime/remoteScript.js";
+import { sha256Hex } from "../../model/sha256.js";
 import { machineScript, whyFailed } from "../runtime/machineScript.js";
 import { deliveredDirectory } from "../runtime/machineHome.js";
 import { posix } from "node:path";
-import { createHash } from "node:crypto";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import { MANIFEST_FILE } from "../../model/extensions/manifest.js";
 import { machineWhere } from "../../model/machineName.js";
+import { keptUnlessFailed } from "../../model/keptUnlessFailed.js";
 
 /** What a place needs to be delivered to. */
 export type DeliveryPlace = Pick<ToolchainRuntime, "names" | "home" | "exec">;
 
 const UNPACK_TIMEOUT_MS = 120_000;
-const OUTPUT = {
-	stdoutBytes: 16 * 1024,
-	stderrBytes: 16 * 1024,
-	overflow: { kind: "truncate" },
-} as const;
 
 export interface Delivered {
 	/** The extension's directory in that place. */
@@ -90,7 +87,7 @@ export function deliverArchive(
 	sha256: string,
 	tgz: Uint8Array,
 ): Promise<Delivered> {
-	const actual = createHash("sha256").update(tgz).digest("hex");
+	const actual = sha256Hex(tgz);
 	if (actual !== sha256) {
 		return Promise.reject(
 			new Error(
@@ -103,13 +100,9 @@ export function deliverArchive(
 		byDigest = new Map();
 		deliveries.set(place, byDigest);
 	}
-	const key = `${kind.directory}/${sha256}`;
-	const known = byDigest.get(key);
-	if (known !== undefined) return known;
-	const made = deliver(place, kind, sha256, tgz);
-	byDigest.set(key, made);
-	made.catch(() => byDigest.delete(key));
-	return made;
+	return keptUnlessFailed(byDigest, `${kind.directory}/${sha256}`, () =>
+		deliver(place, kind, sha256, tgz),
+	);
 }
 
 /**
@@ -144,7 +137,7 @@ async function deliver(
 		]),
 		deadline: OperationDeadline.in(UNPACK_TIMEOUT_MS),
 		cancel: new CancellationToken(),
-		limits: OUTPUT,
+		limits: PROBE_LIMITS,
 	});
 	if (asked.code === 0 && asked.stdout.toString("utf8").trim() === "present")
 		return { directory, wrote: false };
@@ -153,7 +146,7 @@ async function deliver(
 		stdin: tgz,
 		deadline: OperationDeadline.in(UNPACK_TIMEOUT_MS),
 		cancel: new CancellationToken(),
-		limits: OUTPUT,
+		limits: PROBE_LIMITS,
 	});
 	if (result.code !== 0)
 		throw new Error(

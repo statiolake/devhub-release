@@ -1,3 +1,4 @@
+import { SECRET_REF_FORMS } from "../secretRef.js";
 import { parseRepositoryName } from "../github.js";
 import { parseHostGrants } from "../extensions/capabilities.js";
 import { settingsFilesWhere, USER_SETTINGS } from "../workspaceSettings.js";
@@ -8,7 +9,6 @@ import {
   type ValuesOf,
 } from "./declare.js";
 import { secretReference } from "./names.js";
-import { SETTINGS_SECTION_NAMES } from "../settingsSections.js";
 
 const NOT_TAKEN = { code: "invalid_extension" } as const satisfies ValueRefusal;
 
@@ -82,7 +82,7 @@ export const EXTENSIONS = {
             ? { ...NOT_TAKEN, hint: "スロットの名前は空にできません。" }
             : undefined,
         type: "table of slot = secret reference",
-        means: `拡張機能が宣言する各スロットを、どのシークレットの参照で埋めるか: devhub://<名前空間>/<名前>（DevHub の保存先。値は DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録する）か op://<保管庫>/<項目>/<フィールド>（1Password。DevHub が op で読む）。拡張機能が値を書けるのは devhub:// のスロットだけ。値はファイルには書かない。`,
+        means: `拡張機能が宣言する各スロットを、どのシークレットの参照で埋めるか: ${SECRET_REF_FORMS}。拡張機能が値を書けるのは devhub:// のスロットだけ。値はファイルには書かない。`,
         example: { token: "devhub://local/docker-hub-token" },
       },
       /** Host → the host-sensitive capabilities granted a remote part there. */

@@ -15,21 +15,16 @@
  * fixtures are the protocol as it is documented.
  */
 
+import { claudeLines } from "../../main/agent/conversation/recorded.testKit";
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { cleanup, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { ToolEntry, TranscriptEntry } from "../../model/conversation";
-import { claudeLines, claudeTranscript } from "./adapters.fixture";
-import {
-  draw,
-  entry,
-  installResizeObserver,
-  topLevel,
-} from "./surface.testKit";
+import { claudeTranscript } from "./adapters.fixture";
+import { draw, entry, topLevel } from "./surface.testKit";
 import { readSheet } from "../../../test/sheet";
 
-beforeAll(installResizeObserver);
 afterEach(cleanup);
 
 // Relative to the package, where vitest runs: `import.meta.url` is not a

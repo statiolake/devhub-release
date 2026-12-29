@@ -1,7 +1,7 @@
 // The fixed world a harness run starts in (`app.mjs`, `test/perf/`): a
 // throwaway HOME, the `harness` profile's settings (fixed fonts, a fixed
 // theme), and two sample Workspaces whose files are the same on every run.
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,6 +51,22 @@ function write(path, text) {
   writeFileSync(`${path}.partial`, text);
   renameSync(`${path}.partial`, path);
 }
+
+/**
+ * The harness's fake as the `claude` that DevHub runs besides its Agents
+ * (the Orchestrator, its forks): a folder under `root` for PATH's front.
+ */
+export function fakeClaudeIn(root) {
+  const bin = join(root, "bin");
+  mkdirSync(bin, { recursive: true });
+  symlinkSync(join(here, "fake-claude.mjs"), join(bin, "claude"));
+  return bin;
+}
+
+/** The profile of an Agent that streams at Claude's real rate for as long as it runs. */
+export const FAKE_STREAM_PROFILE =
+  '\n[[agent_profiles]]\nid = "fakestream"\ndisplay_name = "FakeStream"\nkind = "claude"\n' +
+  `command = ${JSON.stringify(join(here, "..", "perf", "fake-claude-stream.mjs"))}\n`;
 
 export function writeSettings(paths, mode) {
   write(

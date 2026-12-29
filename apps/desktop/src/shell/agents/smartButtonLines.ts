@@ -3,9 +3,9 @@
  * themselves, and those on their way out.
  */
 
+import type { WorkspaceRepository } from "../../model/workspaceRepository";
 import type { AgentActionWire } from "../../ipc/agentActions";
 import type { AgentWire } from "../../ipc/appShell";
-import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus";
 import { ACTION_TRIGGERS, smartButtonTriggers } from "../../model/agentActions";
 import { isAutomaticTrigger } from "../../model/automaticActions";
 import { useLayoutEffect, useRef } from "react";
@@ -26,7 +26,7 @@ export interface SmartButtonLine {
  */
 export function smartButtonLines(
   agent: Pick<AgentWire, "drawn" | "automaticActions">,
-  repository: WorkspaceRepositoryWire | undefined,
+  repository: WorkspaceRepository | undefined,
   actions: readonly AgentActionWire[],
 ): readonly SmartButtonLine[] {
   const holding = smartButtonTriggers(agent.drawn.status, repository);

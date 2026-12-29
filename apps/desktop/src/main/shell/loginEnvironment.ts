@@ -38,13 +38,16 @@
  * see `--force-disable-user-env` in `codeMain.ts`.
  */
 
-import { endedWords } from "../../model/endedWords.js";
+import { isRecord } from "../../model/record.js";
+import { definedEnvironment } from "../terminal/command.js";
+import { endedWords, endedAs } from "../../model/endedWords.js";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { failureText } from "../../model/failure.js";
 import { shellQuote } from "../../model/shellQuote.js";
 import type { Reason } from "../../model/refusal.js";
 import { endGroup, spawnWithOwner } from "../terminal/endsWithOwner.js";
+import { limitLength } from "../../model/amounts.js";
 
 /** How long the login shell gets before DevHub stops waiting for it. */
 export const LOGIN_ENVIRONMENT_TIMEOUT_MS = 10_000;
@@ -240,17 +243,6 @@ function handover() {
 	return { promise, give };
 }
 
-/** The variables that have a value, which is all a shell's environment is. */
-function definedOnly(
-	environment: Readonly<Record<string, string | undefined>>,
-): Record<string, string> {
-	const defined: Record<string, string> = {};
-	for (const [name, value] of Object.entries(environment)) {
-		if (value !== undefined) defined[name] = value;
-	}
-	return defined;
-}
-
 /**
  * Adopt the login environment into this process and fix the environment every
  * child DevHub starts on this machine gets: once, at the start's step of it
@@ -263,7 +255,9 @@ export function establishChildEnvironment(
 	target: Record<string, string | undefined> = process.env,
 ): Readonly<Record<string, string>> {
 	adoptLoginEnvironment(target, login);
-	const environment = Object.freeze(definedOnly(launchEnvironment(target)));
+	const environment = Object.freeze(
+		definedEnvironment(launchEnvironment(target)),
+	);
 	established = { login, environment };
 	made.give(environment);
 	return environment;
@@ -287,16 +281,25 @@ export function childEnvironment(): Readonly<Record<string, string>> {
 	// Said in Electron's main process only: a helper process (the conversation
 	// engine, say) has no import of its own to wait for — it was started with
 	// main's environment after it — and a test has none at all.
-	if (
-		!earlyReadSaid &&
-		(process as { readonly type?: string }).type === "browser"
-	) {
+	if (!earlyReadSaid && !childEnvironmentThere()) {
 		earlyReadSaid = true;
 		console.warn(
 			`[devhub] a program's environment was asked for before the login shell's environment was imported, so it got the environment DevHub was started with: ${new Error().stack ?? ""}`,
 		);
 	}
-	return Object.freeze(definedOnly(launchEnvironment(process.env)));
+	return Object.freeze(definedEnvironment(launchEnvironment(process.env)));
+}
+
+/**
+ * Whether `childEnvironment` is there to be read: in Electron's main process
+ * once the login shell has answered, anywhere else always. For what is looked
+ * at again and again, and can leave a look out until then.
+ */
+export function childEnvironmentThere(): boolean {
+	return (
+		established !== undefined ||
+		(process as { readonly type?: string }).type !== "browser"
+	);
 }
 
 /**
@@ -307,10 +310,9 @@ export function childEnvironment(): Readonly<Record<string, string>> {
 export function childEnvironmentMade(): Promise<
 	Readonly<Record<string, string>>
 > {
-	return established === undefined &&
-		(process as { readonly type?: string }).type === "browser"
-		? made.promise
-		: Promise.resolve(childEnvironment());
+	return childEnvironmentThere()
+		? Promise.resolve(childEnvironment())
+		: made.promise;
 }
 
 /** What became of the import, once it has been asked; `undefined` before. */
@@ -460,8 +462,8 @@ export async function resolveLoginEnvironment(
 
 function notStarted(shell: string, error: unknown): Reason {
 	return {
-		message: `${shell} could not be started (${errorText(error)}).`,
-		shown: `起動できなかった（${errorText(error)}）。`,
+		message: `${shell} could not be started (${failureText(error)}).`,
+		shown: `起動できなかった（${failureText(error)}）。`,
 	};
 }
 
@@ -527,10 +529,9 @@ function readShellEnvironment(
 			finish({ kind: "failed", shell, reason });
 		};
 		const timer = setTimeout(() => {
-			const seconds = String(Math.round(timeoutMs / 1000));
 			giveUp({
-				message: `it did not answer within ${seconds} seconds. Check your shell profile for a prompt or a slow command.`,
-				shown: `${seconds} 秒以内に応答しなかった。シェルの設定ファイルに、入力を待つコマンドや時間のかかるコマンドがないか確かめる。`,
+				message: `it did not answer within ${limitLength(timeoutMs, "en")}. Check your shell profile for a prompt or a slow command.`,
+				shown: `${limitLength(timeoutMs)}以内に応答しなかった。シェルの設定ファイルに、入力を待つコマンドや時間のかかるコマンドがないか確かめる。`,
 			});
 		}, timeoutMs);
 		const quitAsked = (): void => {
@@ -558,7 +559,7 @@ function readShellEnvironment(
 					kind: "failed",
 					shell,
 					reason: {
-						message: `it exited with code ${String(code)}${signal === null ? "" : ` on ${signal}`}.`,
+						message: `it ended with ${endedAs({ code, signal })}.`,
 						shown: `${endedWords({ code, signal })} で終了した。`,
 					},
 				});
@@ -587,8 +588,8 @@ function readShellEnvironment(
 					kind: "failed",
 					shell,
 					reason: {
-						message: `its environment could not be read (${errorText(error)}).`,
-						shown: `出力された環境を読み取れなかった（${errorText(error)}）。`,
+						message: `its environment could not be read (${failureText(error)}).`,
+						shown: `出力された環境を読み取れなかった（${failureText(error)}）。`,
 					},
 				});
 				return;
@@ -605,15 +606,11 @@ function readShellEnvironment(
  */
 function variablesOf(parsed: unknown): Readonly<Record<string, string>> {
 	const variables: Record<string, string> = {};
-	if (typeof parsed !== "object" || parsed === null) return variables;
+	if (!isRecord(parsed)) return variables;
 	for (const [name, value] of Object.entries(parsed)) {
 		if (typeof value !== "string") continue;
 		if (Object.hasOwn(PRINTER_VARIABLES, name)) continue;
 		variables[name] = value;
 	}
 	return variables;
-}
-
-function errorText(error: unknown): string {
-	return failureText(error);
 }

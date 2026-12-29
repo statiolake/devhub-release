@@ -14,6 +14,8 @@
  * closed (`ownSessionsToClose`).
  */
 
+import { isOneOf } from "./oneOf.js";
+import type { AgentId } from "./ids.js";
 import { withMeta, type AgentMeta } from "./agentMeta.js";
 
 /** The meta key that marks a session as DevHub's own, with its role. */
@@ -37,10 +39,7 @@ export function isOwnSession(
   meta: Readonly<Record<string, string>> | undefined,
 ): boolean {
   const role = meta?.[OWN_SESSION_KEY];
-  return (
-    role !== undefined &&
-    (OWN_SESSION_ROLES as readonly string[]).includes(role)
-  );
+  return role !== undefined && isOneOf(OWN_SESSION_ROLES, role);
 }
 
 /** Whether an Agent's meta marks it as another Agent's child (`agent child`). */
@@ -60,7 +59,7 @@ export function isDeliverySession(meta: AgentMeta | undefined): boolean {
  */
 export function ownSessionMeta(
   role: OwnSessionRole,
-  parent: string | undefined,
+  parent: AgentId | undefined,
 ): AgentMeta {
   return withMeta(withMeta({}, OWN_SESSION_KEY, role), PARENT_KEY, parent);
 }

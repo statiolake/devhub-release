@@ -17,6 +17,10 @@
  * or not.
  */
 
+import { DENY } from "../../model/requestChoices.js";
+import { limitLength } from "../../model/amounts.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import type { QuestionInput } from "../../model/questionInput.js";
 import { Listeners } from "../../model/listeners.js";
 import { SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
 import type { BrowserPromptSubject } from "../../ipc/pageHost.js";
@@ -24,11 +28,7 @@ import type {
 	QuickPickRequestWire,
 	QuickPickRowWire,
 } from "../../ipc/quickPick.js";
-import type {
-	TrustAnswerWire,
-	TrustAsker,
-	TrustItemWire,
-} from "../../ipc/trust.js";
+import type { CheckedTrust, TrustAsker, TrustItem } from "../../model/trust.js";
 import type { PersonsAct } from "./personsAct.js";
 
 /** One row: the word that answers with it, and what the person reads. */
@@ -39,6 +39,21 @@ export interface QuestionRow<W extends string = string>
 	readonly name?: string;
 }
 
+/** The row that refuses who asked. */
+export const DENY_ROW = {
+	word: "deny",
+	label: DENY.label,
+	refuses: true,
+} as const satisfies QuestionRow;
+
+/** The row that leaves things as they are, of a question that is no refusal of anybody (`DENY` is). */
+export const CANCEL_ROW = {
+	word: "cancel",
+	label: "キャンセル",
+	english: "Cancel",
+	refuses: true,
+} as const satisfies QuestionRow;
+
 /**
  * A question about a secret (`secrets/credentials.ts`): drawn as a card in
  * the asking Agent's conversation, or as a standing notice where there is
@@ -46,21 +61,11 @@ export interface QuestionRow<W extends string = string>
  */
 export interface QuestionCard {
 	/** The asking Agent; undefined: DevHub's own ssh, or a terminal that is no Agent's. */
-	readonly agentId: string | undefined;
+	readonly agentId: AgentId | undefined;
 	/** Where it is for: the page's origin, the program's directory, the host. */
 	readonly place: string;
-	/**
-	 * What the person types with the row whose word is `row` (a password,
-	 * a passphrase, an answer to a server's question): `label` names the
-	 * field, and `remember`, when offered, is the checkbox that keeps what
-	 * was typed. The text is masked as it is typed and goes to the answer
-	 * only, with that row; the other rows take nothing typed.
-	 */
-	readonly input?: {
-		readonly row: string;
-		readonly label: string;
-		readonly remember?: string;
-	};
+	/** What the person types with one of the rows. */
+	readonly input?: QuestionInput;
 	/** Touch ID confirms the answer, so `secrets approve` gives it too. */
 	readonly touchId: boolean;
 }
@@ -73,7 +78,11 @@ export const THE_PERSON: unique symbol = Symbol("the person");
 /** How `pane asks` names them. */
 const YOU = "you";
 
-export interface PersonQuestion<W extends string = string> {
+export interface PersonQuestion<W extends string = string>
+	extends Pick<
+		QuickPickRequestWire,
+		"title" | "question" | "facts" | "sessionPreview" | "files" | "input"
+	> {
 	/** Who asks: `THE_PERSON`, or an Agent, an extension or a page by name. */
 	readonly who: string | typeof THE_PERSON;
 	/**
@@ -82,7 +91,7 @@ export interface PersonQuestion<W extends string = string> {
 	 * by every question the quick pick draws, so that none forgets it.
 	 */
 	readonly act: PersonsAct | undefined;
-	readonly workspaceId?: string;
+	readonly workspaceId?: WorkspaceId;
 	/**
 	 * What it is about: panes' ids with a space between, or the part of
 	 * DevHub it is asked for. The person's own asked again about the same,
@@ -92,20 +101,10 @@ export interface PersonQuestion<W extends string = string> {
 	readonly about?: string;
 	/** What would be done, in a few words, for `pane asks`. */
 	readonly what: string;
-	readonly title: string;
-	readonly question: string;
-	/** What answering it is about, beside its words (`QuickPickRequestWire.facts`). */
-	readonly facts?: QuickPickRequestWire["facts"];
 	/** Each word once. */
 	readonly rows: readonly QuestionRow<W>[];
 	/** Rows that arrive while it stands, after `rows`. */
 	readonly later?: Promise<readonly QuestionRow<W>[]>;
-	/** See `QuickPickRequestWire.sessionPreview`. */
-	readonly sessionPreview?: boolean;
-	/** Offers a Workspace's files too: one taken is `TYPED`, its path the text. */
-	readonly files?: NonNullable<QuickPickRequestWire["files"]>;
-	/** A line to type instead of rows: answered with `TYPED` and its text. */
-	readonly input?: NonNullable<QuickPickRequestWire["input"]>;
 	/** Set for one drawn as a card or a notice instead of in the quick pick. */
 	readonly card?: QuestionCard;
 	/**
@@ -121,7 +120,7 @@ export interface PersonQuestion<W extends string = string> {
 	 */
 	readonly trust?: {
 		readonly asker: TrustAsker;
-		readonly items: readonly TrustItemWire[];
+		readonly items: readonly TrustItem[];
 	};
 	/**
 	 * Why `pane answer` does not answer it: what that command says, and
@@ -154,7 +153,7 @@ export type GivenAnswer<W extends string = string> =
 			 */
 			readonly trust?: {
 				readonly shown: readonly string[];
-				readonly checked: readonly TrustAnswerWire[];
+				readonly checked: readonly CheckedTrust[];
 			};
 	  }
 	/** The person closed it and picked nothing: their no. */
@@ -219,6 +218,12 @@ export type OwnQuestion<W extends string = string> = Omit<
 > &
 	Partial<Pick<PersonQuestion<W>, "who" | "what">>;
 
+/** A question put before the person: its id, and their answer once given. */
+export interface PutQuestion<W extends string> {
+	readonly id: string;
+	readonly answer: Promise<GivenAnswer<W>>;
+}
+
 export class Questions {
 	readonly #standing = new Map<
 		string,
@@ -261,7 +266,7 @@ export class Questions {
 	 */
 	put<W extends string>(
 		of: PersonQuestion<W> | ((id: string) => PersonQuestion<W>),
-	): { readonly id: string; readonly answer: Promise<GivenAnswer<W>> } {
+	): PutQuestion<W> {
 		const id = `q${String(this.#next++)}`;
 		const asked = typeof of === "function" ? of(id) : of;
 		const words = asked.rows.map((row) => row.word);
@@ -433,7 +438,7 @@ export class Questions {
 	 * panes of which none is left has no subject any more.
 	 */
 	panesLeft(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		before: readonly string[],
 		now: readonly string[],
 	): void {
@@ -449,7 +454,7 @@ export class Questions {
 	}
 
 	/** Questions asked in a Workspace that is not there any more go with it. */
-	workspacesAre(there: (workspaceId: string) => boolean): void {
+	workspacesAre(there: (workspaceId: WorkspaceId) => boolean): void {
 		for (const { id, workspaceId } of this.standing())
 			if (workspaceId !== undefined && !there(workspaceId))
 				this.withdraw(id, "withdrawn");
@@ -492,6 +497,9 @@ export function wordOf<W extends string>(
 	return answer.kind === "answered" ? answer.word : undefined;
 }
 
+/** What a line says where the person's words would be, with none given. */
+export const NO_WORDS = "(言葉なし)";
+
 /** The line typed; undefined when none was, whatever the reason. */
 export function typedAnswer(answer: GivenAnswer): string | undefined {
 	return answer.kind === "answered" ? answer.text : undefined;
@@ -501,7 +509,7 @@ export function typedAnswer(answer: GivenAnswer): string | undefined {
 export function whyUnanswered(answer: Unanswered): string {
 	switch (answer.why) {
 		case "timed-out":
-			return `${String(Math.round(answer.afterMs / 1000))} 秒のあいだ誰も質問に答えなかった`;
+			return `${limitLength(answer.afterMs)}のあいだ誰も質問に答えなかった`;
 		case "gone":
 			return "聞いた側がもう待っていない";
 		case "withdrawn":
@@ -509,6 +517,26 @@ export function whyUnanswered(answer: Unanswered): string {
 		case "standing":
 			return "同じ質問がもう出ていて、まだ答えがない";
 	}
+}
+
+/** That nobody answered, so `act` was not done. */
+export function notDoneUnanswered(answer: Unanswered, act: string): string {
+	return `${whyUnanswered(answer)}ので、何もしていません (${act})。`;
+}
+
+/**
+ * The refusal of an Agent's `act` the person was asked about and did not
+ * let: what became of the question, and how the Agent goes on. `asked` and
+ * `limits` say more of a question that nobody answered, and of a no.
+ */
+export function notLet(
+	answer: GivenAnswer,
+	act: string,
+	more: { readonly asked?: string; readonly limits?: string } = {},
+): string {
+	return answer.kind === "unanswered"
+		? `${notDoneUnanswered(answer, act)}${more.asked ?? ""}マスターが断ったのではありません。会話の中でマスターに、これをしてよいか聞き、答えてもらえるときにもう一度実行してください。`
+		: `マスターは許しませんでした (${act})。${more.limits ?? ""}繰り返し聞かず、会話の中でマスターに聞いてください。`;
 }
 
 /**

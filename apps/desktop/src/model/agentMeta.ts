@@ -15,6 +15,7 @@
  * a value one line of text, and an Agent carries a bounded number of them.
  */
 
+import { hasControlCharacter } from "./controlCharacters.js";
 import { Refusal } from "./refusal.js";
 
 /** The longest key, in characters. */
@@ -45,8 +46,7 @@ export function metaValueProblem(value: string): string | undefined {
   if ([...value].length > META_VALUE_LIMIT)
     return `メタデータの値は ${String(META_VALUE_LIMIT)} 文字までにしてください。`;
   // One line: it is drawn as a line of a tooltip and printed as one by --tell.
-  // eslint-disable-next-line no-control-regex -- control characters are the point
-  if (/[\u0000-\u001f\u007f]/u.test(value))
+  if (hasControlCharacter(value))
     return "メタデータの値は制御文字のない 1 行にしてください。";
   return undefined;
 }
@@ -88,10 +88,14 @@ export function checkedMeta(
   return meta;
 }
 
+/** One `--meta KEY=VALUE`, checked (`checkMetaKey`, `checkMetaValue`). */
+export interface AgentMetaPair {
+  readonly key: string;
+  readonly value: string;
+}
+
 /** `KEY=VALUE`, as `--meta` takes it: the first `=` splits. */
-export function parseMetaPair(
-  text: string,
-): { readonly key: string; readonly value: string } | string {
+export function parseMetaPair(text: string): AgentMetaPair | string {
   const at = text.indexOf("=");
   if (at <= 0)
     return `--meta には KEY=VALUE を渡してください (${JSON.stringify(text)} ではなく)。`;

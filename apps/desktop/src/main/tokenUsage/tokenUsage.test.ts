@@ -7,9 +7,15 @@
  * task, Workspace, role and model.
  */
 
+import { nothingLeftOut } from "../storage/jsonFile.testKit.js";
+import { flushUnwrittenFiles } from "../storage/unwrittenFiles.js";
+import { anApiCredit } from "../../model/tokenUsage.testKit.js";
+import { aTaskAgent } from "../../model/taskAgents.testKit.js";
+import type { TokenReport } from "../../model/tokenUsage.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 import { sessionId } from "../../model/ids.js";
 import { workspaceRoot } from "../../model/location.js";
-import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -34,10 +40,9 @@ import {
 	buildTokenReport,
 	resolveRange,
 	type SessionOwner,
-	type TokenTask,
+	type TokenReportInput,
 } from "../../model/tokenReport.js";
 import { claudeUsage, codexUsage } from "../../model/tokenTranscripts.js";
-import type { TokenReportWire } from "../../ipc/tokenUsage.js";
 import {
 	makeScratchDir,
 	removeScratchDir,
@@ -162,17 +167,17 @@ function serviceOn(
 }
 
 const OWNER: SessionOwner = {
-	agentId: "agent-1",
+	agentId: anAgentId("agent-1"),
 	name: "Builder",
 	profile: "Claude",
 	machine: THIS_MACHINE,
-	workspaceId: "ws-1",
+	workspaceId: aWorkspaceId("ws-1"),
 	workspaceLabel: "app",
 	role: "worker",
 };
 
 const context = {
-	tasks: [] as readonly TokenTask[],
+	tasks: [] as TokenReportInput["tasks"],
 	workspaces: [
 		{
 			id: aWorkspaceId("ws-1"),
@@ -190,7 +195,7 @@ const context = {
 	windows: { fiveHourResetsAt: Date.parse("2026-11-13T12:00:00.000Z") },
 };
 
-function row(report: TokenReportWire, id: string) {
+function row(report: TokenReport, id: string) {
 	const found = report.rows.find((one) => one.id === id);
 	if (!found)
 		throw new Error(
@@ -493,7 +498,7 @@ describe("the store", () => {
 			);
 			for (const path of gone) machine.files.delete(path);
 			const store = UsageStore.in();
-			await importIndex(store, saved, () => false);
+			await importIndex(store, saved, () => false, nothingLeftOut);
 			const service = serviceOn(machine, { store });
 			await service.refresh();
 			return totalsOf(service);
@@ -605,10 +610,10 @@ describe("the store", () => {
 		const cost = service.apiBilledCost(0, NOW).cost;
 		expect(cost).toBeGreaterThan(0);
 		write.mockRestore();
-		service.flush();
+		flushUnwrittenFiles();
 		expect(service.records()).toHaveLength(2);
 		expect(service.apiBilledCost(0, NOW).cost).toBeCloseTo(cost);
-		service.flush();
+		flushUnwrittenFiles();
 		expect(service.records()).toHaveLength(2);
 	});
 
@@ -672,9 +677,9 @@ describe("the store", () => {
 describe("the report", () => {
 	async function reportBy(
 		by: "agent" | "task" | "workspace" | "role" | "model",
-		tasks: readonly TokenTask[] = [],
+		tasks: TokenReportInput["tasks"] = [],
 		range = resolveRange("days7", NOW, {}),
-	): Promise<TokenReportWire> {
+	): Promise<TokenReport> {
 		const service = serviceOn(machineWithFixtures());
 		service.observe([{ cli: "claude", session: SESSION, owner: OWNER }]);
 		await service.refresh();
@@ -782,24 +787,23 @@ describe("the report", () => {
 				id: taskId(7),
 				title: "Parser",
 				agents: [
-					{
-						agentId: "agent-1",
-						sessions: [],
-						// Bound at 09:01: msg_1 (09:00) and msg_3 (the day before) are not the task's.
+					aTaskAgent({
+						agentId: anAgentId("agent-1"),
+						name: "Builder", // Bound at 09:01: msg_1 (09:00) and msg_3 (the day before) are not the task's.
 						boundAt: Date.parse("2026-11-13T09:01:00.000Z"),
-					},
+					}),
 				],
 			},
 			{
 				id: taskId(8),
 				title: "Codex work",
 				agents: [
-					{
-						agentId: "gone",
-						sessions: [THREAD],
-						boundAt: 0,
+					aTaskAgent({
+						agentId: anAgentId("gone"),
+						name: "Builder",
+						sessions: [sessionId(THREAD)],
 						stoppedAt: Date.parse("2026-11-13T08:00:30.000Z"),
-					},
+					}),
 				],
 			},
 		]);
@@ -906,22 +910,72 @@ describe("DevHub's API spend", () => {
 		expect(await cost(forked)).toBeCloseTo(once);
 	});
 
-	it("counts the side questions an earlier DevHub kept, and what its index says the API paid for", async () => {
-		const store = UsageStore.in();
-		const service = serviceOn(new FakeMachine(), { store });
-		await importAsides(store, [
-			{
-				at: NOW - 1000,
+	it("lets go of a session that does not read, once, and counts the others", () => {
+		const path = join(makeTempDir("devhub-usage-"), "usage.db");
+		const heard = (session: string, key: string) => ({
+			machine: THIS_MACHINE,
+			cli: "claude" as const,
+			session: sessionId(session),
+			api: true,
+			request: {
+				key,
+				at: NOW,
 				model: "claude-opus-5",
 				counts: {
-					input: 1_000_000,
+					input: 1,
 					output: 0,
 					cacheRead: 0,
 					cacheWrite5m: 0,
 					cacheWrite1h: 0,
 				},
 			},
-		]);
+		});
+		const before = UsageStore.in(path);
+		before.heard([heard("good", "a"), heard("bad", "b")]);
+		before.close();
+		const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+		const db = new DatabaseSync(path);
+		db.exec("UPDATE sessions SET machine = 'nowhere' WHERE session = 'bad'");
+		db.close();
+		const keysIn = (store: UsageStore) => {
+			const keys = [...store.requests(0, NOW)].map((one) => one.key);
+			store.close();
+			return keys;
+		};
+		const first = UsageStore.open(path);
+		expect(first.refused?.detail).toContain("セッション bad の使用量");
+		expect(first.refused?.detail).toContain(`${path}.corrupt`);
+		expect(keysIn(first.store)).toEqual(["a"]);
+		const copy = new DatabaseSync(`${path}.corrupt`);
+		expect(copy.prepare("SELECT count(*) AS n FROM requests").get()).toEqual({
+			n: 2,
+		});
+		copy.close();
+		const next = UsageStore.open(path);
+		expect(next.refused).toBeUndefined();
+		expect(keysIn(next.store)).toEqual(["a"]);
+	});
+
+	it("counts the side questions an earlier DevHub kept, and what its index says the API paid for", async () => {
+		const store = UsageStore.in();
+		const service = serviceOn(new FakeMachine(), { store });
+		await importAsides(
+			store,
+			[
+				{
+					at: NOW - 1000,
+					model: "claude-opus-5",
+					counts: {
+						input: 1_000_000,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite5m: 0,
+						cacheWrite1h: 0,
+					},
+				},
+			],
+			nothingLeftOut,
+		);
 		expect(service.apiBilledCost(0, NOW).cost).toBeCloseTo(5);
 		expect(service.apiBilledCost(NOW, NOW).cost).toBe(0);
 		const file = (session: string, more: object) => ({
@@ -955,6 +1009,7 @@ describe("DevHub's API spend", () => {
 				},
 			},
 			billedFor(THIS_MACHINE, "fork"),
+			nothingLeftOut,
 		);
 		expect(service.apiBilledCost(0, NOW).cost).toBeCloseTo(10);
 	});
@@ -969,13 +1024,7 @@ describe("DevHub's API spend", () => {
 			{
 				...context,
 				api: {
-					credit: {
-						from: 0,
-						spendUsd: 0,
-						countedUsd: 0,
-						limitUsd: 10,
-						remainingUsd: 10,
-					},
+					credit: anApiCredit({ spendUsd: 0, limitUsd: 10, remainingUsd: 10 }),
 				},
 			},
 		);

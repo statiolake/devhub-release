@@ -24,6 +24,10 @@
  * Pure: no import.
  */
 
+import { escapeRegExp } from "./regExp.js";
+import { toBase64 } from "./base64.js";
+import { hexText } from "./hexText.js";
+
 /** The shortest value that is masked. */
 export const MIN_MASKED = 4;
 
@@ -47,16 +51,12 @@ function formsOf(value: string): string[] {
   }
   forms.add(JSON.stringify(value).slice(1, -1));
   const bytes = new TextEncoder().encode(value);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  const base64 = btoa(binary);
+  const base64 = toBase64(bytes);
   forms.add(base64);
   forms.add(
     base64.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
   );
-  const hex = [...bytes]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
+  const hex = hexText(bytes);
   forms.add(hex);
   forms.add(hex.toUpperCase());
   return [...forms].filter((form) => form.length >= MIN_MASKED);
@@ -92,6 +92,12 @@ export class Redactions {
     return true;
   }
 
+  /** Keep none: a test file's values are not the next one's (`test/sharedProcess.ts`). */
+  forgetForTests(): void {
+    this.#forms.clear();
+    this.#search = undefined;
+  }
+
   /**
    * The longest form kept, in characters: an output cut short (a cap on
    * how much is read) drops its last `longest() - 1` characters, where the
@@ -125,7 +131,7 @@ export class Redactions {
             [...this.#forms.keys()].map((form) => form.slice(0, MIN_MASKED)),
           ),
         ]
-          .map((head) => head.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&"))
+          .map(escapeRegExp)
           .join("|"),
       ),
     };

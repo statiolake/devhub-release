@@ -1,10 +1,10 @@
 /**
- * An update taken back: each store finds its file written by a DevHub one
- * version on. It goes on without it, says so with what to do, and whatever is
+ * An update taken back: each store finds its file written by a DevHub newer than
+ * this one. It goes on without it, says so with what to do, and whatever is
  * changed meanwhile, the file is as the newer DevHub left it.
  */
 
-import { createHash } from "node:crypto";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import {
 	chmodSync,
 	existsSync,
@@ -28,13 +28,13 @@ import {
 import { HELD_RECORDS } from "../agent/conversation/heldMessages.js";
 import { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { Drafts, type DraftOwners } from "../drafts/drafts.js";
-import { EditorHotExit, HOT_EXIT_DIRECTORY } from "../editorHost/hotExit.js";
+import { EditorHotExit } from "../editorHost/hotExit.js";
 import { EditorSessions } from "../editorHost/session.js";
 import { ExtensionLock } from "../extensions/lock.js";
 import { ExtensionStorage } from "../extensions/storage.js";
 import { groupsOnDisk } from "../group/groupStore.js";
-import { TASKS_FILE_VERSION } from "../../model/tasksStorage/current/file.js";
-import { TASKS_FILE, TaskStore } from "../orchestrator/taskStore.js";
+import { TaskStore } from "../orchestrator/taskStore.js";
+import { TASKS_FILE } from "../../model/tasksFile.js";
 import { paneOwnersFile } from "../pane/owners.js";
 import { LoginBook } from "../secrets/logins.js";
 import { SecretUsed } from "../secrets/secretUsed.js";
@@ -43,7 +43,7 @@ import type { FileSaid } from "./fileSaid.js";
 import { readFolderTrust, writeFolderTrust } from "./folderTrustFile.js";
 import { JsonStateStore } from "./stateStore.js";
 import { flushUnwrittenFiles } from "./unwrittenFiles.js";
-import { WRITTEN } from "./written.testKit.js";
+import { hotExitPlace, WRITTEN } from "./written.testKit.js";
 
 const made: string[] = [];
 afterEach(() => {
@@ -76,7 +76,7 @@ const records =
 			kind,
 			() => EVERY,
 		);
-		kept.set("agent", one);
+		kept.set(anAgentId("agent"), one);
 		AgentRecords.load(path, kind, () => NONE);
 		return refused;
 	};
@@ -92,15 +92,12 @@ async function refusal(ask: () => unknown): Promise<FileSaid> {
 	throw new Error("it was not refused");
 }
 
-const TASKS = "2026-12-22/orchestrator-tasks-troubles.json";
-/** The next version, for a file that was written in an earlier one than today's. */
-const NEXT: Readonly<Record<string, number>> = {
-	[TASKS]: TASKS_FILE_VERSION + 1,
-};
+/** How far on the newer DevHub's versions are: past today's too, for a file written in an earlier one. */
+const VERSIONS_ON = 1000;
 
 const STORES: readonly (readonly [written: string, at: string, Use])[] = [
 	[
-		TASKS,
+		"2026-12-22/orchestrator-tasks-troubles.json",
 		TASKS_FILE,
 		(_path, directory) => {
 			const { store, refused } = TaskStore.load(directory);
@@ -149,7 +146,7 @@ const STORES: readonly (readonly [written: string, at: string, Use])[] = [
 			mkdirSync(dirname(picture));
 			writeFileSync(picture, "x");
 			const { drafts, refused } = Drafts.load(directory, OWNERS);
-			drafts.set({ kind: "agent", agentId: "another" }, "words");
+			drafts.set({ kind: "agent", agentId: anAgentId("another") }, "words");
 			expect(existsSync(picture)).toBe(true);
 			return refused[0];
 		},
@@ -239,12 +236,12 @@ const STORES: readonly (readonly [written: string, at: string, Use])[] = [
 	],
 ];
 
-/** `text` as a DevHub one version on writes it: every version in it is one more, or `next`. */
-const nextVersion = (text: string, next?: number): string =>
+/** `text` as a newer DevHub writes it: every version in it is `VERSIONS_ON` more. */
+const newerVersion = (text: string): string =>
 	text.replace(
 		/(\\?"(?:schema_)?version\\?":\s*)(\d+)/gu,
 		(_all, key: string, version: string) =>
-			`${key}${String(next ?? +version + 1)}`,
+			`${key}${String(+version + VERSIONS_ON)}`,
 	);
 
 function placed(at: string, text: string) {
@@ -257,19 +254,10 @@ function placed(at: string, text: string) {
 	return { directory, path };
 }
 
-function hotExitPlace(text: string): string {
-	const { key, number } = JSON.parse(text.split("\n")[0] ?? "") as {
-		key: string;
-		number: number;
-	};
-	const folder = createHash("sha256").update(key).digest("hex").slice(0, 32);
-	return join(HOT_EXIT_DIRECTORY, folder, `${String(number)}.backup`);
-}
-
 describe("a file of a newer DevHub", () => {
 	it.each(STORES)("%s is left as it is, and said", async (written, at, use) => {
 		const today = readFileSync(join(WRITTEN, written), "utf8");
-		const text = nextVersion(today, NEXT[written]);
+		const text = newerVersion(today);
 		expect(text).not.toBe(today);
 		const { directory, path } = placed(at, text);
 		const said = await use(path, directory);
@@ -293,22 +281,20 @@ describe("a file of a newer DevHub", () => {
 		const log = join(directory, "groups", "w1.jsonl");
 		mkdirSync(dirname(log));
 		writeFileSync(log, "{}\n");
-		const store = groupsOnDisk(directory, () => new Set(["w1"]), {
+		const store = groupsOnDisk(directory, () => new Set([aWorkspaceId("w1")]), {
 			set: () => true,
 		});
 		const { refused } = store.load();
 		expect(refused[0]?.summary).toContain("新しい DevHub が書いた");
-		store.append("w1", [{} as never]);
-		store.save("w1", undefined);
+		store.append(aWorkspaceId("w1"), [{} as never]);
+		store.save(aWorkspaceId("w1"), undefined);
 		expect(readFileSync(log, "utf8")).toBe("{}\n");
 		expect(readFileSync(path, "utf8")).toContain('"version":2');
 	});
 
 	it("ends the start where it is state.json", async () => {
-		const text = nextVersion(
-			nextVersion(
-				readFileSync(join(WRITTEN, "2026-12-22/state-whole.json"), "utf8"),
-			).replace(/"schema_version":\s*\d+/u, '"schema_version": 23'),
+		const text = newerVersion(
+			readFileSync(join(WRITTEN, "2026-12-22/state-whole.json"), "utf8"),
 		);
 		const { path } = placed("state.json", text);
 		await expect(new JsonStateStore(path).loadState()).rejects.toThrow(

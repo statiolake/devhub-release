@@ -13,7 +13,7 @@
  */
 
 import { keysOfText, textOfKeys } from "../keys";
-import { valueText } from "../registers";
+import { valueText, textValue } from "../registers";
 import { vimError } from "../../../model/vimErrors";
 import { failureText } from "../../../model/failure";
 import type { ChangeContext } from "../context";
@@ -104,10 +104,7 @@ export const record = defineAction({
     if (register !== undefined) {
       const keys = ctx.stopRecording();
       const text = textOfKeys(keys);
-      ctx.registers.yank(register, {
-        type: "char",
-        values: [text.split("\n")],
-      });
+      ctx.registers.yank(register, textValue(text));
       ctx.set(lastRecorded, register);
       return;
     }
@@ -144,7 +141,7 @@ export const executeLastRecorded = defineAction({
   run(ctx, count) {
     const name = ctx.get(lastRecorded);
     if (name === undefined) {
-      ctx.error("E748: 記録したレジスタがありません");
+      ctx.error(vimError.noRecordedRegister);
       return;
     }
     ctx.set(lastExecuted, name);

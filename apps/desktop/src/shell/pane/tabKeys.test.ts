@@ -1,10 +1,15 @@
+import { aPageId } from "../../model/ids.testKit";
 import { describe, expect, it } from "vitest";
 import { tabKeys } from "./tabKeys";
 
 const keys = (...layouts: readonly (readonly (readonly string[])[])[]) =>
   layouts
     .reduce(
-      (before, panes) => tabKeys(before, panes),
+      (before, panes) =>
+        tabKeys(
+          before,
+          panes.map((tab) => tab.map(aPageId)),
+        ),
       [] as ReturnType<typeof tabKeys>,
     )
     .map((one) => one.key);

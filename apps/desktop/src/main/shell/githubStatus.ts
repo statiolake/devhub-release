@@ -7,11 +7,9 @@
  * told by itself, and what reads the items is told apart.
  */
 
+import type { GitHubStanding } from "../../model/githubHealth.js";
 import { gitHubBudgets } from "./githubHttp.js";
-import {
-	type GitHubStatusWire,
-	ORCHESTRATOR_BOARD_CALLS,
-} from "../../ipc/orchestratorBoard.js";
+import { ORCHESTRATOR_BOARD_CALLS } from "../../ipc/orchestratorBoard.js";
 import type { GitHubItemSource } from "../orchestrator/githubItems.js";
 import { changed } from "../pageStates.js";
 
@@ -28,21 +26,8 @@ export class GitHubStatus {
 	 * As it is now. Raw times: what is stale is judged when it is shown
 	 * (`model/githubBudget.ts`), not when it was told.
 	 */
-	wire(): GitHubStatusWire {
-		const {
-			mode,
-			running: _running,
-			projects,
-			nextAt,
-			...items
-		} = this.#items.state();
-		return {
-			...items,
-			state: mode,
-			...(nextAt === undefined || mode !== "active" ? {} : { nextAt }),
-			apis: gitHubBudgets(),
-			boards: projects,
-		};
+	standing(): GitHubStanding {
+		return { ...this.#items.state(), apis: gitHubBudgets() };
 	}
 
 	/** It may have moved. */

@@ -1,16 +1,22 @@
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import { aWorkspaceId, aBrowserTabId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import {
 	operatedBrowserKey,
 	operatedBrowserNotices,
 } from "./operatedNotices.js";
 
-function notices(shown: (tab: number) => boolean) {
+function notices(shown: (tab: BrowserTabId) => boolean) {
 	const open = vi.fn();
 	const takeOver = vi.fn();
 	const said = operatedBrowserNotices({
 		browsers: [
-			{ workspaceId: "w1", label: "alpha", operated: [3, 5] },
-			{ workspaceId: "w2", label: "beta", operated: [] },
+			{
+				workspaceId: aWorkspaceId("w1"),
+				label: "alpha",
+				operated: [aBrowserTabId(3), aBrowserTabId(5)],
+			},
+			{ workspaceId: aWorkspaceId("w2"), label: "beta", operated: [] },
 		],
 		shown: (_workspaceId, tab) => shown(tab),
 		open,
@@ -24,7 +30,7 @@ describe("the notice of a browser an Agent operates", () => {
 		const { said } = notices((tab) => tab === 3);
 		expect(said).toHaveLength(1);
 		expect(said[0]).toMatchObject({
-			key: operatedBrowserKey("w1"),
+			key: operatedBrowserKey(aWorkspaceId("w1")),
 			summary: "alpha のブラウザをエージェントが操作しています。",
 		});
 		expect(said[0]?.inView).toBeUndefined();

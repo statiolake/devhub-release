@@ -4,14 +4,14 @@ import {
 	type TaskId,
 	type GateId,
 } from "../../model/orchestrationIds.js";
-import { linkKey, gitHubItemUrl } from "../../model/github.js";
+import { linkKey } from "../../model/github.js";
 import { reasonOf } from "../../model/failure.js";
 import { conditionKey, nextRung, type Row } from "../../model/row.js";
 import { NetworkWatch } from "./networkWatch.js";
 import { parseSubject } from "../../model/subject.js";
 import type { TaskStore } from "./taskStore.js";
 import { type Reason, reasonIn } from "../../model/refusal.js";
-import { laneItem } from "./taskCards.js";
+import { cardUrl } from "./taskCards.js";
 import { gateItems } from "./cardReads.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { sweptSince } from "../../model/passTimes.js";
@@ -131,8 +131,7 @@ export class CardRereads {
 	#cardsUnder(row: Row): readonly string[] {
 		const subject = parseSubject(row.subject);
 		if (subject?.kind === "item") {
-			const item = laneItem(this.ports.cards.cardFacts(), subject.key);
-			return [item === undefined ? subject.key : gitHubItemUrl(item)];
+			return [cardUrl(this.ports.cards.cardFacts(), subject.key)];
 		}
 		const gate =
 			subject?.kind === "gate" ? this.ports.store.gate(subject.id) : undefined;

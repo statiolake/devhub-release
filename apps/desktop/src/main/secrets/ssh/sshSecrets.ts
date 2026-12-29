@@ -55,10 +55,16 @@
  * and its passphrase never leave DevHub — the agent signs.
  */
 
-import { cutTo } from "../../../model/cutText.js";
+import { SSH_PASSPHRASE } from "../../../model/secretUse.js";
+import { RETRY_CHANGES_NOTHING } from "../../../model/refusal.js";
+import type { AgentId, WorkspaceId } from "../../../model/ids.js";
+import type { SecretOutcome } from "../../browser/audit.js";
+import { sha256Hex } from "../../../model/sha256.js";
+import { CONNECT_LABEL } from "../../../model/noticeWords.js";
+import { GENERATED } from "../../../model/shellQuote.js";
+import { cutTo, firstSaid, onOneLine } from "../../../model/cutText.js";
 import { devhubLine } from "../../cli/devhubLine.js";
 import { sshOrigin } from "../../../model/sshLogin.js";
-import { createHash } from "node:crypto";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import type { Socket } from "node:net";
 import { join } from "node:path";
@@ -68,14 +74,20 @@ import {
 	SSH_GRANT_OFF_COMMENT,
 	sshRefusal,
 	type AgentGrant,
+	grantLabel,
 } from "../../../model/grants.js";
 import {
 	parseSecretRef,
 	SECRETS_PAGE,
 	type SecretRef,
 	vaultOf,
+	ONE_PASSWORD_AGENT,
 } from "../../../model/secretRef.js";
 import type { SshKeyEntry } from "../../../model/configTables/ssh.js";
+import {
+	HOST_KEY_CHANGED_MEANS,
+	hostKeyChangedSteps,
+} from "../../runtime/sshFailures.js";
 import { privateDirectory } from "../../runtime/privateDirectory.js";
 import type { HostKeys } from "../../runtime/sshHostConfig.js";
 import {
@@ -85,10 +97,11 @@ import {
 	type ApprovedVia,
 	type CredentialAsking,
 	type Credentials,
-	viaWords,
+	type AskingAgent,
+	approvedBy,
 } from "../credentials.js";
 import { handOut } from "../handOut.js";
-import { keptLoginNamespace } from "../logins.js";
+import { keptLoginNamespace, sourcesWords } from "../logins.js";
 import type { SecretValue } from "../secretValue.js";
 import {
 	PROMPT_PATH_LIMIT,
@@ -110,6 +123,8 @@ import {
 	type AgentPolicy,
 	SshAgent,
 	THEIR_AGENT,
+	UNBOUND_HOST,
+	type SignatureAsk,
 } from "./sshAgent.js";
 import {
 	fingerprint,
@@ -124,26 +139,34 @@ import {
 } from "../../runtime/socketDirectory.js";
 import type { SshConnectionSecrets, SshOpening } from "../../runtime/ssh.js";
 import { OwnOpenings } from "./ownOpenings.js";
-import { OwnHosts } from "./ownHosts.js";
+import { OwnHosts, KEYS_WITHHELD, USE_YOUR_OWN_SOCKET } from "./ownHosts.js";
 import { expandHome } from "../../../model/homePath.js";
 import { SETTINGS_SECTION_NAMES } from "../../../model/settingsSections.js";
+
+const NOT_SIGNED = "署名していません";
+
+const OWN_KEYS = "DevHub の鍵";
+
+const NOT_REMEMBERED = "覚えていない";
+
+const DO_NOT_HAND_OVER = {
+	label: "渡さない",
+	english: "Don't Hand Over",
+};
+/** The notice's button that lets DevHub ask of a host again. */
+export const ASK_AGAIN_LABEL = "もう一度尋ねる";
 
 /** Who asks the askpass. */
 export type AskpassCaller =
 	/** DevHub's own ssh, to its Workspaces' host. */
 	| { readonly kind: "devhub"; readonly host: string }
-	| {
-			readonly kind: "agent";
-			readonly agentId: string;
-			readonly agentName: string;
-			readonly workspaceId: string;
-	  }
+	| ({ readonly kind: "agent" } & AskingAgent)
 	/** A terminal that is no Agent's. */
 	| {
 			readonly kind: "terminal";
 			readonly name: string;
 			/** Undefined: no Workspace of DevHub's. */
-			readonly workspaceId: string | undefined;
+			readonly workspaceId: WorkspaceId | undefined;
 	  };
 
 export interface SshSecretsPorts {
@@ -166,13 +189,13 @@ export interface SshSecretsPorts {
 	/** `[credentials] sources`. */
 	sources(): readonly string[];
 	/** The Agent's grants now. */
-	grants(agentId: string): readonly AgentGrant[];
+	grants(agentId: AgentId): readonly AgentGrant[];
 	/** How the person checks a grant, as the command line labels it. */
 	toggle(grant: AgentGrant): string;
 	/** An Agent's name and Workspace; undefined: no such Agent now. */
 	agent(
-		agentId: string,
-	): { readonly name: string; readonly workspaceId: string } | undefined;
+		agentId: AgentId,
+	): { readonly name: string; readonly workspaceId: WorkspaceId } | undefined;
 	/** The person's own agent (`SSH_AUTH_SOCK` as DevHub started); undefined: none. */
 	upstream(): string | undefined;
 	/** A variable of the environment DevHub started with (an `IdentityAgent $NAME`). */
@@ -218,7 +241,7 @@ type AgentEntry = SshKeyEntry & {
 /** The words for a host key that is not the one known: never a new host. */
 export function hostKeyChangedWords(host: string): string {
 	const name = host === "" ? "接続先" : quoted(host);
-	return `${name} の出したホスト鍵が、known_hosts に記録されている鍵と違います。初めてのホストではありません: 前に接続したときとは別の鍵を、同じ名前のマシンが出しています。ホストを作り直した、OS を入れ直した、管理者が鍵を替えたときに起きますが、別のマシンが間に入って成りすましているとき (中間者攻撃) にも同じことが起きます。DevHub はこれをボタンでは受け入れません。マスターに次のことを頼んでください: ホストの管理者に鍵を替えたか確かめる。替えたと分かったら、自分のターミナルで ssh-keygen -R <ホスト> を実行して古い鍵を消し、ssh <ホスト> を実行して、出てきた指紋が管理者の言うものと同じなら受け入れる。確かめられないうちは、このホストに接続せず、パスワードも入力しないでください。再試行しても結果は変わりません。`;
+	return `${name} の出したホスト鍵が、known_hosts に記録されている鍵と違います。${HOST_KEY_CHANGED_MEANS}DevHub はこれをボタンでは受け入れません。マスターに次のことを頼んでください: ${hostKeyChangedSteps("<ホスト>")}${RETRY_CHANGES_NOTHING}。`;
 }
 
 /**
@@ -249,17 +272,17 @@ export function chooseAgentDirectory(
  * An Agent's socket's name: its id (a UUID) as it is, the same path in
  * every run (`resume`); anything else hashed.
  */
-function socketName(agentId: string): string {
+function socketName(agentId: AgentId): string {
 	return /^[0-9A-Za-z-]{1,40}$/u.test(agentId)
 		? agentId
-		: createHash("sha256").update(agentId).digest("hex").slice(0, 36);
+		: sha256Hex(agentId, 36);
 }
 
 /** The askpass program, one for every ssh: DevHub sees whose asks. */
 const ASKPASS = "askpass";
 /** DevHub's own socket for `host`: one per host, so a binding is checked against that host. */
 function ownSocketName(host: string): string {
-	return `d-${createHash("sha256").update(host).digest("hex").slice(0, 16)}.sock`;
+	return `d-${sha256Hex(host, 16)}.sock`;
 }
 
 /**
@@ -278,7 +301,7 @@ export function agentUnreachable(path: string, why: string): string {
  * direction characters removed, in quotation marks.
  */
 export function quoted(text: string, limit = 120): string {
-	const plain = [...text.replace(/\s+/gu, " ")]
+	const plain = [...onOneLine(text)]
 		.filter((char) => !/[\p{Cc}\p{Cf}\p{Co}\p{Cs}\u2028\u2029]/u.test(char))
 		.join("")
 		.trim();
@@ -289,8 +312,7 @@ export function quoted(text: string, limit = 120): string {
 const UNTOLD_HOST: Readonly<
 	Record<Extract<SignedFor, { kind: "unknown" }>["why"], string>
 > = {
-	unbound:
-		"分からない (ssh が接続先を知らせていない: OpenSSH 8.9 より前の ssh か、ssh 以外のプログラム)",
+	unbound: UNBOUND_HOST,
 	forwarded:
 		"分からない (転送されたエージェントの接続: ForwardAgent の先のホストからの頼み)",
 	"not-its-login":
@@ -341,7 +363,7 @@ export class SshSecrets {
 				THEIR_AGENT,
 				host,
 				"refused",
-				`~/.ssh/config の ${host} の IdentityAgent (${written}) は DevHub 自身のエージェントのソケットなので、使いませんでした (DevHub が自分に頼むことになる)。マスター自身の ssh-agent のソケット (1Password なら ~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock) を書いてください。`,
+				`~/.ssh/config の ${host} の IdentityAgent (${written}) は DevHub 自身のエージェントのソケットなので、使いませんでした (DevHub が自分に頼むことになる)。マスター自身の ssh-agent のソケット (1Password なら ${ONE_PASSWORD_AGENT}) を書いてください。`,
 			);
 		});
 		this.agent = new SshAgent(
@@ -350,7 +372,7 @@ export class SshSecrets {
 				this.#log(owner, "signature", key.ref, "", "refused", why);
 			},
 			(owner, why) => {
-				this.#log(owner, "listing", "DevHub の鍵", "", "refused", why);
+				this.#log(owner, "listing", OWN_KEYS, "", "refused", why);
 			},
 		);
 	}
@@ -366,7 +388,7 @@ export class SshSecrets {
 		const path = join(directory, ASKPASS);
 		const text = [
 			"#!/bin/sh",
-			"# Generated by DevHub - do not edit. ssh's SSH_ASKPASS: DevHub answers",
+			`${GENERATED} ssh's SSH_ASKPASS: DevHub answers`,
 			"# a password prompt on stdout, or refuses on stderr (a key's passphrase",
 			"# never: DevHub's agent holds the key)",
 			'# (docs/secrets.md, "SSH").',
@@ -396,7 +418,7 @@ export class SshSecrets {
 	 * `SSH_AUTH_SOCK` is empty, which to ssh is no agent: left out, the
 	 * person's own agent would be there without DevHub in between.
 	 */
-	agentEnvironment(agentId: string): Readonly<Record<string, string>> {
+	agentEnvironment(agentId: AgentId): Readonly<Record<string, string>> {
 		return {
 			SSH_AUTH_SOCK: this.#agentSocket(agentId) ?? "",
 			SSH_ASKPASS: join(this.#ports.directory, ASKPASS),
@@ -465,17 +487,17 @@ export class SshSecrets {
 	 * paths they were given, and the askpass program is written again
 	 * (this run's `devhub`). Each socket's name is its Agent's id.
 	 */
-	resume(agentIds: readonly string[]): void {
+	resume(agentIds: readonly AgentId[]): void {
 		for (const agentId of agentIds) this.#agentSocket(agentId);
 	}
 
 	/** An Agent's socket, listening, or undefined where none can be: said, and the askpass written all the same. */
-	#agentSocket(agentId: string): string | undefined {
+	#agentSocket(agentId: AgentId): string | undefined {
 		const owner: AgentOwner = { kind: "agent", agentId };
 		const why = this.#ports.noSockets;
 		if (why === undefined) return this.#socket(owner);
 		this.#write();
-		this.#log(owner, "listing", "DevHub の鍵", "", "refused", why.shown);
+		this.#log(owner, "listing", OWN_KEYS, "", "refused", why.shown);
 		this.#ports.withheld(why);
 		return undefined;
 	}
@@ -523,7 +545,7 @@ export class SshSecrets {
 	): Promise<string> {
 		const owner = this.#ownerOf(caller);
 		const read = readAskpassPrompt(prompt);
-		const firstLine = prompt.split("\n")[0]!.trim();
+		const firstLine = firstSaid(prompt);
 		const refuse: (
 			use: Logged,
 			item: string,
@@ -540,7 +562,7 @@ export class SshSecrets {
 				"prompt",
 				firstLine,
 				"",
-				`git が HTTPS のリモート ${quoted(read.url)} の${read.what === "username" ? "ユーザー名" : "パスワード"}を求めましたが、これは ssh の問いではないので答えませんでした (DevHub の SSH_ASKPASS が答えるのは ssh の問いだけです)。HTTPS のリモートには git の認証情報ヘルパー (credential.helper。GitHub なら gh auth setup-git) を使うか、リモートを SSH の URL に変えてください (git remote set-url origin git@<ホスト>:<所有者>/<リポジトリ>.git)。再試行しても結果は変わりません。`,
+				`git が HTTPS のリモート ${quoted(read.url)} の${read.what === "username" ? "ユーザー名" : "パスワード"}を求めましたが、これは ssh の問いではないので答えませんでした (DevHub の SSH_ASKPASS が答えるのは ssh の問いだけです)。HTTPS のリモートには git の認証情報ヘルパー (credential.helper。GitHub なら gh auth setup-git) を使うか、リモートを SSH の URL に変えてください (git remote set-url origin git@<ホスト>:<所有者>/<リポジトリ>.git)。${RETRY_CHANGES_NOTHING}。`,
 			);
 		// Without the grant an Agent's ssh is answered nothing, whatever it
 		// asks: said before the prompt is read any further.
@@ -579,7 +601,7 @@ export class SshSecrets {
 					read.host,
 					read.changed
 						? hostKeyChangedWords(read.host)
-						: `ssh が ${read.host === "" ? "接続先" : quoted(read.host)} のホスト鍵について尋ねましたが、初めてのホストの鍵を受け入れるかという OpenSSH の決まった問い (ホスト名、鍵の種類、指紋のそろったもの) ではなかったので答えませんでした。マスターに、自分のターミナルで一度このホストに ssh して、問いを読んで答えてもらうよう頼んでください。再試行しても結果は変わりません。`,
+						: `ssh が ${read.host === "" ? "接続先" : quoted(read.host)} のホスト鍵について尋ねましたが、初めてのホストの鍵を受け入れるかという OpenSSH の決まった問い (ホスト名、鍵の種類、指紋のそろったもの) ではなかったので答えませんでした。マスターに、自分のターミナルで一度このホストに ssh して、問いを読んで答えてもらうよう頼んでください。${RETRY_CHANGES_NOTHING}。`,
 				);
 			case "unknown":
 				return refuse(
@@ -632,10 +654,10 @@ export class SshSecrets {
 
 	/** Why DevHub's own ssh did not ask the person (`#asker` undefined). */
 	#notAsking(caller: AskpassCaller): string {
-		const host = caller.kind === "devhub" ? caller.host : "";
+		const host = hostOf(caller);
 		return this.#openings.refused(host)
-			? `${host} への接続の問いをマスターが断ったので、マスターが「もう一度尋ねる」を押すまで尋ねません (お知らせにあります)。`
-			: "マスターが待っている接続ではない (DevHub が裏で開く接続か、もう開いた接続の上のコマンド) ので、マスターには尋ねませんでした。マスターがワークスペースを開き直すか、接続が切れたあとならそのワークスペースの「接続する」を押すと、そのときに尋ねます。";
+			? `${host} への接続の問いをマスターが断ったので、マスターが「${ASK_AGAIN_LABEL}」を押すまで尋ねません (お知らせにあります)。`
+			: `マスターが待っている接続ではない (DevHub が裏で開く接続か、もう開いた接続の上のコマンド) ので、マスターには尋ねませんでした。マスターがワークスペースを開き直すか、接続が切れたあとならそのワークスペースの「${CONNECT_LABEL}」を押すと、そのときに尋ねます。`;
 	}
 
 	/**
@@ -792,7 +814,7 @@ export class SshSecrets {
 		owner: AgentOwner | "terminal",
 		gone: AbortSignal | undefined,
 	): Promise<never> {
-		const host = caller.kind === "devhub" ? caller.host : "";
+		const host = hostOf(caller);
 		const refuse = (message: string): never => {
 			this.#log(owner, "passphrase", path, host, "refused", message);
 			throw new CredentialRefused(message);
@@ -820,18 +842,19 @@ export class SshSecrets {
 				`${head}この鍵は DevHub の SSH エージェントが持っていて、SSH_AUTH_SOCK が DevHub のエージェントを指していれば、ssh はパスフレーズを聞かずにそれで署名します。ssh がそれを使わなかったのは、SSH_AUTH_SOCK を変えた、~/.ssh/config の IdentityAgent が別のエージェントを指している、IdentitiesOnly で鍵のファイルだけを使おうとした (公開鍵 .pub がなく、ファイルから公開鍵を読めない形の鍵) などのためです。SSH_AUTH_SOCK を DevHub が設定したままにして実行し直してください。ただし、DevHub のエージェントがこの鍵を開けなかったとき (passphrase の参照が違う、鍵の形式や暗号を読めない、ファイルを読めない、1Password が使えない) や、署名がマスターに承認されなかったり断られたりしたときも、ssh は鍵のファイルに戻ってパスフレーズを聞きます。そのときは再試行しても変わらないので、繰り返さず、マスターに devhub --tell secrets log (road ssh) で理由を見てもらうよう頼んでください。SSH_AUTH_SOCK も理由でなければ、マスターに ~/.ssh/config を確かめてもらうよう頼んでください。`,
 			);
 		const unread = this.#ports.passphrases?.look().unread;
+		const unusable = `覚えているパスフレーズは、今は使えません: ${unread ?? ""}`;
 		// What can remember one: nothing, while the record of them cannot be read.
 		const passphrases =
 			unread === undefined ? this.#ports.passphrases : undefined;
 		const settings =
 			unread === undefined
 				? `マスターに、${SECRETS_PAGE}でこの鍵のファイルのパスフレーズを登録してもらうよう頼んでください (パスフレーズはマスターがその画面で入力します)。そのあとは ssh がパスフレーズを聞かず、DevHub のエージェント (SSH_AUTH_SOCK) が署名します。`
-				: `覚えているパスフレーズは、今は使えません: ${unread} マスターに、この理由をそのまま伝えて頼んでください。`;
+				: `${unusable} マスターに、この理由をそのまま伝えて頼んでください。`;
 		// ssh cuts the path at 100 characters, and a path that is not whole
 		// names no file DevHub can open.
 		if (!path.startsWith("/") || path.length >= PROMPT_PATH_LIMIT)
 			return refuse(
-				`${head}鍵のパスが途中で切れているか絶対パスでないため、DevHub がこの鍵を開くこともできません。${settings}再試行しても結果は変わりません。`,
+				`${head}鍵のパスが途中で切れているか絶対パスでないため、DevHub がこの鍵を開くこともできません。${settings}${RETRY_CHANGES_NOTHING}。`,
 			);
 		const asker = this.#asker(caller);
 		if (asker === undefined)
@@ -839,9 +862,9 @@ export class SshSecrets {
 		const { typed } = await this.#ask(caller, owner, "passphrase", path, host, {
 			...asker,
 			about: "SSH",
-			title: "SSH の鍵のパスフレーズ",
+			title: SSH_PASSPHRASE,
 			what: `open the key ${path} with its passphrase, inside DevHub`,
-			body: `${asker.agentName} の ssh が、鍵のパスフレーズを求めています。\n鍵のファイル: ${quoted(path)}\n${stale ? "覚えているパスフレーズでは、この鍵を開けませんでした。\n" : ""}${unread === undefined ? "" : `覚えているパスフレーズは、今は使えません: ${unread}\n`}入力したパスフレーズは、DevHub がこの鍵を開くのに使います。パスフレーズも鍵も、尋ねたプログラムやエージェントには渡しません。DevHub を終えるまで、パスフレーズはもう尋ねません。${caller.kind === "devhub" ? "" : "エージェントがこの鍵で署名するときは、そのたびにあなたに尋ねます。"}`,
+			body: `${asker.agentName} の ssh が、鍵のパスフレーズを求めています。\n鍵のファイル: ${quoted(path)}\n${stale ? "覚えているパスフレーズでは、この鍵を開けませんでした。\n" : ""}${unread === undefined ? "" : `${unusable}\n`}入力したパスフレーズは、DevHub がこの鍵を開くのに使います。パスフレーズも鍵も、尋ねたプログラムやエージェントには渡しません。DevHub を終えるまで、パスフレーズはもう尋ねません。${caller.kind === "devhub" ? "" : "エージェントがこの鍵で署名するときは、そのたびにあなたに尋ねます。"}`,
 			rows: [
 				{
 					label: "鍵を開く",
@@ -877,7 +900,7 @@ export class SshSecrets {
 		// Remembered, the agent opens it from the store at each use, as a
 		// key of `[[ssh.keys]]`; not remembered (or it could not be), it is
 		// held opened until DevHub quits.
-		let kept = "覚えていない";
+		let kept = NOT_REMEMBERED;
 		let remembers = false;
 		if (typed!.remember && passphrases !== undefined)
 			try {
@@ -912,8 +935,18 @@ export class SshSecrets {
 		return "terminal";
 	}
 
-	#granted(agentId: string): boolean {
+	#granted(agentId: AgentId): boolean {
 		return this.#ports.grants(agentId).includes("ssh");
+	}
+
+	/** An Agent as it is named to the person: one that has gone, by its id. */
+	#called(id: AgentId): string {
+		return this.#ports.agent(id)?.name ?? id;
+	}
+
+	/** Whether `owner` is an Agent without the grant: DevHub's own needs none. */
+	#lacksGrant(owner: AgentOwner): boolean {
+		return owner.kind === "agent" && !this.#granted(owner.agentId);
 	}
 
 	/** What an Agent without the grant is told of `what`; none: it has it, or `owner` is no Agent and needs none. */
@@ -924,10 +957,8 @@ export class SshSecrets {
 			this.#granted(owner.agentId)
 		)
 			return undefined;
-		return sshRefusal(
-			this.#ports.agent(owner.agentId)?.name ?? owner.agentId,
-			what,
-			(grant: AgentGrant) => this.#ports.toggle(grant),
+		return sshRefusal(this.#called(owner.agentId), what, (grant: AgentGrant) =>
+			this.#ports.toggle(grant),
 		);
 	}
 
@@ -956,8 +987,7 @@ export class SshSecrets {
 			).reveal("ssh");
 		const asker = this.#asker(caller);
 		if (asker === undefined) {
-			const sources =
-				list.sources.length === 0 ? "なし" : list.sources.join(", ");
+			const sources = sourcesWords(list.sources);
 			const unread =
 				list.unread.length === 0
 					? ""
@@ -1003,12 +1033,12 @@ export class SshSecrets {
 						english: "Hand Over the Password I Typed",
 					},
 				],
-				deny: { label: "渡さない", english: "Don't Hand Over" },
+				deny: DO_NOT_HAND_OVER,
 				choices: [...matched.map((one) => one.item), "typed"],
 				place: host,
 				touchReason: (chosen) =>
 					`${asker.agentName} が尋ねたプログラムに ${candidateWords(matched[chosen]!)} のパスワードを渡します`,
-				denied: `マスターが \`${item}\` のパスワードを渡さなかった (「渡さない」を選んだ) ため、ssh にパスワードを渡していません。`,
+				denied: `マスターが \`${item}\` のパスワードを渡さなかった (「${DO_NOT_HAND_OVER.label}」を選んだ) ため、ssh にパスワードを渡していません。`,
 				nothing: "ssh にパスワードを渡していません",
 				purpose: SSH_PURPOSE,
 				input: {
@@ -1027,7 +1057,7 @@ export class SshSecrets {
 			return (
 				await this.#resolve(owner, item, host, via, matched[index]!.password)
 			).reveal("ssh");
-		let kept = "覚えていない";
+		let kept = NOT_REMEMBERED;
 		if (typed.remember && namespace !== undefined)
 			try {
 				const ref = await this.#ports.keepLogin!(
@@ -1077,13 +1107,7 @@ export class SshSecrets {
 	 * ssh, with the person's approval for an Agent's (`Credentials.approveSsh`).
 	 */
 	#signature<Given>(
-		request: {
-			readonly owner: AgentOwner;
-			readonly proven: boolean;
-			/** The key's public half. */
-			readonly blob: Buffer;
-			readonly signedFor: SignedFor;
-		},
+		request: SignatureAsk,
 		/** The key as the person reads it, and as the log names it. */
 		key: { readonly item: string; readonly logged: string },
 		host: string,
@@ -1145,7 +1169,7 @@ export class SshSecrets {
 				`ssh のパスワード (${item})`,
 				"ssh に渡していません",
 			);
-			this.#log(owner, "password", item, host, "ok", `承認: ${viaWords(via)}`);
+			this.#log(owner, "password", item, host, "ok", approvedBy(via));
 			return value;
 		} catch (failure: unknown) {
 			const message = failureText(failure);
@@ -1155,7 +1179,7 @@ export class SshSecrets {
 				item,
 				host,
 				"failed",
-				`承認: ${viaWords(via)}、${message}`,
+				`${approvedBy(via)}、${message}`,
 			);
 			throw failure;
 		}
@@ -1231,7 +1255,7 @@ export class SshSecrets {
 				await this.#ports.credentials.resolveRef(
 					this.#ref(entry.key),
 					why,
-					"署名していません",
+					NOT_SIGNED,
 				)
 			).reveal("ssh");
 		const file = entry.file ?? "";
@@ -1286,7 +1310,7 @@ export class SshSecrets {
 				: await credentials.resolveRef(
 						this.#ref(entry.passphrase),
 						why,
-						"署名していません",
+						NOT_SIGNED,
 					);
 		try {
 			const held = parsePrivateKey(text, passphrase?.reveal("ssh"));
@@ -1331,17 +1355,17 @@ export class SshSecrets {
 				}),
 			);
 		if (answer.kind === "within") return { kind: "admitted", proven: true };
-		const host = owner.kind === "devhub" ? owner.host : "";
+		const host = hostOf(owner);
 		const whose =
 			owner.kind === "devhub"
 				? `DevHub 自身の ssh が ${owner.host} へつなぐためのソケット (${path})`
-				: `エージェント ${this.#ports.agent(owner.agentId)?.name ?? owner.agentId} 専用の ssh-agent のソケット (${path})`;
+				: `エージェント ${this.#called(owner.agentId)} 専用の ssh-agent のソケット (${path})`;
 		if (answer.kind === "unknown") {
 			// A client gone before it could be checked asks nothing more.
 			if (socket.destroyed) return { kind: "refused" };
 			const after =
 				owner.kind === "devhub"
-					? "この接続には、DevHub の鍵 ([[ssh.keys]]) も ~/.ssh/config の IdentityAgent のエージェントも使わず、DevHub を起動したときの SSH_AUTH_SOCK のエージェントの鍵だけを渡しました"
+					? `この接続には、${KEYS_WITHHELD}`
 					: "この接続では DevHub の鍵での署名の承認を覚えず、覚えた承認も使わず、毎回マスターに尋ねます";
 			this.#log(
 				owner,
@@ -1372,7 +1396,7 @@ export class SshSecrets {
 				path,
 				host,
 				"refused",
-				`${whose}に、${who}ため、DevHub の鍵 ([[ssh.keys]]) を見せず、読まず、署名もせず、~/.ssh/config の IdentityAgent のエージェントにもつながず、DevHub を起動したときの SSH_AUTH_SOCK のエージェントの鍵だけを渡しました。このソケットは DevHub が自分で始めた ssh のためのものです。エージェントは、DevHub が設定した自分の SSH_AUTH_SOCK のまま ssh してください (鍵での署名には「SSH を使う」の許可と、使うたびのマスターの承認が要ります)。ForwardAgent のあるホストで、裏に回った ControlPersist のマスターが転送のために頼んだときもこうなり、転送先では DevHub の鍵は使えません。再試行しても結果は変わりません。`,
+				`${whose}に、${who}ため、${KEYS_WITHHELD}。このソケットは DevHub が自分で始めた ssh のためのものです。${USE_YOUR_OWN_SOCKET}ForwardAgent のあるホストで、裏に回った ControlPersist のマスターが転送のために頼んだときもこうなり、転送先では DevHub の鍵は使えません。${RETRY_CHANGES_NOTHING}。`,
 			);
 			return { kind: "foreign" };
 		}
@@ -1384,7 +1408,7 @@ export class SshSecrets {
 			path,
 			host,
 			"refused",
-			`${whose}に、${who}ため、この接続を断りました。DevHub の鍵の一覧も署名も、マスター自身のエージェントへの中継もしていません (ssh には「agent refused operation」と出ます)。${next}再試行しても結果は変わりません。`,
+			`${whose}に、${who}ため、この接続を断りました。DevHub の鍵の一覧も署名も、マスター自身のエージェントへの中継もしていません (ssh には「agent refused operation」と出ます)。${next}${RETRY_CHANGES_NOTHING}。`,
 		);
 		return { kind: "refused" };
 	}
@@ -1416,7 +1440,7 @@ export class SshSecrets {
 				// makes 1Password ask the person: for an Agent without the grant
 				// (whose listing uses nothing) no such reference is read. The
 				// key is listed once its public half is known.
-				if (owner.kind === "agent" && !this.#granted(owner.agentId)) {
+				if (this.#lacksGrant(owner)) {
 					const entry = this.#entry(key);
 					const asks = [entry?.key, entry?.passphrase].some(
 						(ref) => ref !== undefined && vaultOf(ref) !== undefined,
@@ -1428,7 +1452,7 @@ export class SshSecrets {
 							key.ref,
 							"",
 							"refused",
-							`このエージェントには「SSH を使う」の許可がないため、1Password に尋ねることになる鍵 ${key.ref} の公開鍵は読まず、一覧に出していません (許可のないエージェントの ssh のために 1Password の確認を出さないため)。許可があれば一覧に出て、署名のたびにマスターに尋ねます。`,
+							`このエージェントには「${grantLabel("ssh")}」の許可がないため、1Password に尋ねることになる鍵 ${key.ref} の公開鍵は読まず、一覧に出していません (許可のないエージェントの ssh のために 1Password の確認を出さないため)。許可があれば一覧に出て、署名のたびにマスターに尋ねます。`,
 						);
 						return undefined;
 					}
@@ -1465,12 +1489,12 @@ export class SshSecrets {
 				if (owner.kind === "devhub") return `${key.ref} (DevHub${only})`;
 				// Where a missing grant is said: ssh prints the comment of a key
 				// whose signature the agent refused.
-				if (!this.#granted(owner.agentId))
+				if (this.#lacksGrant(owner))
 					return `${SSH_GRANT_OFF_COMMENT} (${key.ref})`;
 				return `${key.ref} (DevHub の鍵: 使うたびにマスターの承認が要る${only})`;
 			},
 			theirComment: (owner, comment) =>
-				owner.kind === "agent" && !this.#granted(owner.agentId)
+				this.#lacksGrant(owner)
 					? `${SSH_GRANT_OFF_COMMENT} (${comment})`
 					: comment,
 			signTheirs: async (request) => {
@@ -1487,7 +1511,7 @@ export class SshSecrets {
 						logged,
 						host,
 						"ok",
-						`承認: ${viaWords(via)}。署名はマスター自身の ssh-agent に頼みました (そのエージェント自身の確認があれば、そこでも尋ねられます)`,
+						`${approvedBy(via)}。署名はマスター自身の ssh-agent に頼みました (そのエージェント自身の確認があれば、そこでも尋ねられます)`,
 					);
 					return Promise.resolve();
 				});
@@ -1514,7 +1538,7 @@ export class SshSecrets {
 								key.ref,
 								host,
 								"ok",
-								`承認: ${viaWords(via)}`,
+								approvedBy(via),
 							);
 							return signature;
 						} catch (failure: unknown) {
@@ -1525,7 +1549,7 @@ export class SshSecrets {
 								key.ref,
 								host,
 								"failed",
-								`承認: ${viaWords(via)}、${message}`,
+								`${approvedBy(via)}、${message}`,
 							);
 							throw failure;
 						}
@@ -1538,7 +1562,7 @@ export class SshSecrets {
 					owner,
 					"listing",
 					THEIR_AGENT,
-					owner.kind === "devhub" ? owner.host : "",
+					hostOf(owner),
 					"failed",
 					agentUnreachable(path, why),
 				);
@@ -1567,7 +1591,7 @@ export class SshSecrets {
 		use: Logged,
 		item: string,
 		host: string,
-		outcome: "ok" | "refused" | "failed",
+		outcome: SecretOutcome,
 		detail: string,
 	): void {
 		this.#ports.credentials.record({
@@ -1580,4 +1604,9 @@ export class SshSecrets {
 			detail,
 		});
 	}
+}
+
+/** The host DevHub's own ssh is for; "" where it is not DevHub's, which names none. */
+function hostOf(owner: AskpassCaller | AgentOwner): string {
+	return owner.kind === "devhub" ? owner.host : "";
 }

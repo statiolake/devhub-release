@@ -5,6 +5,8 @@
  * version, and one reading of DevHub's own cost.
  */
 
+import { NEW_AGENT_LABEL } from "../../model/agentProfile.js";
+import { TERMINAL } from "../../model/configTables/terminal.js";
 import {
 	noSuchProfileWords,
 	settingsProfile,
@@ -67,8 +69,7 @@ const METRICS_CLIENT_TIMEOUT_MS = 2_000;
 /** `devhub --agent <profile> -- <args>`, held to the person. */
 const GIVES_ARGUMENTS: PersonGives = {
 	what: "始めるエージェントの CLI に引数を渡す",
-	where:
-		"その引数を持つプロファイルを設定に作り、ウインドウの「新しいエージェント」",
+	where: `その引数を持つプロファイルを設定に作り、ウインドウの「${NEW_AGENT_LABEL}」`,
 	anyone:
 		"引数のない devhub --agent <profile> は、ここからでもそのまま使えます。",
 };
@@ -131,9 +132,10 @@ export class CliRequests
 			!isThisMachine(machine) &&
 			!this.#ports.config().terminal.remote_clipboard_read
 		) {
+			const row = TERMINAL.keys.remote_clipboard_read.row.label;
 			throw new Refusal(
 				"ホストから DevHub のあるマシンのクリップボードを読むのはオフです ([terminal] remote_clipboard_read = false)",
-				`ホストからのペーストはオフです。使うには、設定ウインドウの「${SETTINGS_SECTION_NAMES.Terminal}」の「ホストからのペースト」をオンにしてください。`,
+				`${row}はオフです。使うには、設定ウインドウの「${SETTINGS_SECTION_NAMES.Terminal}」の「${row}」をオンにしてください。`,
 			);
 		}
 		return clipboardText();

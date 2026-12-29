@@ -3,8 +3,9 @@
  * one sheet, and what each way the sheet goes tells them.
  */
 
+import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
-import type { TrustAnswerWire, TrustItemWire } from "../../ipc/trust.js";
+import type { CheckedTrust, TrustItem } from "../../model/trust.js";
 import type { TrustRequest } from "../trust/folderTrust.js";
 import { Questions } from "../questions/questions.js";
 import { CancellationToken } from "../terminal/ports.js";
@@ -12,7 +13,7 @@ import { Modals } from "./modals.js";
 import { askTrust, TrustSheet, waitsForTrust } from "./trustSheet.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 
-function folder(path: string): TrustItemWire {
+function folder(path: string): TrustItem {
 	return {
 		kind: "unit",
 		key: `folder\0local\0${path}`,
@@ -28,7 +29,7 @@ function folder(path: string): TrustItemWire {
 	};
 }
 
-function server(name: string, required: boolean): TrustItemWire {
+function server(name: string, required: boolean): TrustItem {
 	return {
 		kind: "mcp-server",
 		key: `server\0local\0${name}`,
@@ -46,10 +47,10 @@ function server(name: string, required: boolean): TrustItemWire {
 /** An Agent that needs `items` trusted, and closes with `gone`. */
 const asks = (
 	name: string,
-	items: readonly TrustItemWire[],
+	items: readonly TrustItem[],
 	gone?: CancellationToken,
 ): TrustRequest => ({
-	asker: { waits: "agent", agentId: `id-${name}`, name },
+	asker: { waits: "agent", agentId: anAgentId(`id-${name}`), name },
 	items,
 	...(gone === undefined ? {} : { gone }),
 });
@@ -88,7 +89,7 @@ function world() {
 		changes: () => changes,
 		ask: (request: TrustRequest) => askTrust(questions, request),
 		/** The person answers the sheet as it was drawn: as it is now, unless given. */
-		answer: (checked: readonly TrustAnswerWire[], drawn = up()!.review) => {
+		answer: (checked: readonly CheckedTrust[], drawn = up()!.review) => {
 			sheet.answer(
 				drawn.sheetId,
 				drawn.entries.map(({ item }) => item.key),
@@ -141,7 +142,7 @@ describe("the question of trust", () => {
 			cliRefusal: expect.stringContaining("pane answer") as string,
 			trust: { items: [{ folder: "/a" }] },
 		});
-		expect(waitsForTrust(questions, "the Editor")).toBe(false);
+		expect(waitsForTrust(questions, anAgentId("the Editor"))).toBe(false);
 		answer([{ key: "folder\0local\0/a" }]);
 		expect(await reply).toEqual({ kind: "answered", answers: [YES] });
 	});
@@ -184,12 +185,12 @@ describe("the question of trust", () => {
 			},
 			{ who: "Writer", about: "id-Writer" },
 		]);
-		expect(waitsForTrust(questions, "id-Writer")).toBe(true);
-		expect(waitsForTrust(questions, "id-Another")).toBe(false);
+		expect(waitsForTrust(questions, anAgentId("id-Writer"))).toBe(true);
+		expect(waitsForTrust(questions, anAgentId("id-Another"))).toBe(false);
 		expect(changes()).toBe(2);
 		answer([]);
 		await Promise.all([first, second]);
-		expect(waitsForTrust(questions, "id-Writer")).toBe(false);
+		expect(waitsForTrust(questions, anAgentId("id-Writer"))).toBe(false);
 		expect(questions.standing()).toEqual([]);
 		expect(changes()).toBe(3);
 	});
@@ -230,7 +231,7 @@ describe("the question of trust", () => {
 				kind: "answered",
 				answers: [first, undefined],
 			});
-			expect(waitsForTrust(questions, "id-Writer")).toBe(true);
+			expect(waitsForTrust(questions, anAgentId("id-Writer"))).toBe(true);
 			// A sheet of its own: nothing done on the other is on it.
 			expect(up()?.id).not.toBe(drawn.id);
 			expect(up()?.review.entries.map(({ item }) => item.folder)).toEqual([

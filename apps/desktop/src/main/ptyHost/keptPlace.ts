@@ -6,6 +6,7 @@
  * view shows first, looked for from where it should be, outwards.
  */
 
+import { withoutEscapes } from "../../model/terminalEscapes.js";
 import type { PtySnapshot } from "../pty/ptyServer.js";
 import type { VtPane } from "./vt/libghosttyVt.js";
 
@@ -54,13 +55,9 @@ export function viewPlace(rows: PlacedRows): KeptPlace | undefined {
 	return { top, of: rows.screenRows, cols: rows.cols, blank, text };
 }
 
-/**
- * What a captured line has beside its text: colours, links, and the shifts
- * between character sets. A place's text has none of it.
- */
-const UNSEEN =
-	// eslint-disable-next-line no-control-regex -- the characters it is about
-	/\u001b\[[\d;:?]*[A-Za-z]|\u001b\].*?(?:\u001b\\|\u0007)|[\s\u000e\u000f]+/gu;
+/** What a captured line has beside its text, its colours and links aside: blanks, and the shifts between character sets. A place's text has none of it. */
+// eslint-disable-next-line no-control-regex -- the characters it is about
+const UNSEEN = /[\s\u000e\u000f]+/gu;
 
 /**
  * The row of a fresh picture the view's first row is at: where the place's
@@ -85,7 +82,7 @@ export function keptRow(place: KeptPlace, picture: GridPicture): number {
 	const lines = new TextDecoder().decode(picture.vt).split("\r\n", total);
 	const read: string[] = [];
 	const at = (y: number): string =>
-		(read[y] ??= (lines[y] ?? "").replace(UNSEEN, ""));
+		(read[y] ??= withoutEscapes(lines[y] ?? "").replace(UNSEEN, ""));
 	/** The place's text begins in row `y`. */
 	const beginsIn = (y: number): boolean => {
 		let text = at(y);

@@ -8,7 +8,11 @@
  * there: Busy on its control from the same frame, its value as it was.
  */
 
-import { anAgentId } from "../../model/ids.testKit";
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { HandFrames } from "../frames.testKit";
+import { aSendingMessage } from "../../model/conversation.testKit";
+import type { WorkspaceRepositories } from "../../model/workspaceRepository";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 import type { DraftFor } from "../../model/draft";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -18,16 +22,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
-import { hostPlatform } from "../../model/keyNotation";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   EMPTY_SESSION,
   type ConversationEvent,
@@ -42,8 +37,6 @@ import type {
   ConversationAttachment,
   ConversationEventListener,
 } from "../../ipc/conversation";
-import type { RepositoryStatusWire } from "../../ipc/repositoryStatus";
-import { installResizeObserver } from "../conversation/surface.testKit";
 import {
   entryEvent,
   foldedTranscript,
@@ -54,7 +47,7 @@ import { NamedFailure } from "../../model/failure";
 
 const reportFailure = vi.fn();
 vi.mock("./AgentsContext", () => {
-  const repositoryStatus: RepositoryStatusWire = {
+  const repositoryStatus: WorkspaceRepositories = {
     workspaces: [],
   };
   const value = () => ({ reportFailure, repositoryStatus, board: undefined });
@@ -64,13 +57,11 @@ vi.mock("./AgentsContext", () => {
   };
 });
 
-beforeAll(installResizeObserver);
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
 
-const SEND = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 const RUNNING: ConversationEvent = {
   type: "state",
   state: { phase: "ready", turn: "running" },
@@ -91,10 +82,10 @@ const pending = (
   })),
 });
 
-let frames: FrameRequestCallback[] = [];
+let frames: HandFrames;
 const frame = () =>
   act(() => {
-    for (const each of frames.splice(0)) each(performance.now());
+    frames.run();
   });
 
 /** What the page asked of main, in order. */
@@ -114,16 +105,12 @@ let restarted: () => void;
 let attaches: ((attachment: ConversationAttachment) => void)[];
 
 beforeEach(() => {
-  frames = [];
   asked = [];
   sends = [];
   controls = [];
   attaches = [];
   reportFailure.mockReset();
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
-    frames.push(callback),
-  );
-  vi.stubGlobal("cancelAnimationFrame", () => undefined);
+  frames = new HandFrames();
   // jsdom scrolls nothing, and has not the call.
   Element.prototype.scrollIntoView = vi.fn();
   const control = (what: string) => {
@@ -183,7 +170,7 @@ async function pane(...events: ConversationEvent[]) {
   render(
     <ConversationPane
       agentId={anAgentId("agent-1")}
-      workspaceId="workspace-1"
+      workspaceId={aWorkspaceId("workspace-1")}
       label="Agent 1"
       cli="Claude Code"
       hidden={false}
@@ -199,7 +186,8 @@ const field = () =>
   });
 const type = (text: string) =>
   fireEvent.change(field(), { target: { value: text } });
-const press = () => fireEvent.keyDown(field(), { key: "Enter", ...SEND });
+const press = () =>
+  fireEvent.keyDown(field(), { key: "Enter", ...COMMAND_HELD });
 /** Every message of the person's drawn, in order, and whether it is one being sent. */
 const said = () =>
   [
@@ -274,7 +262,7 @@ describe("a message sent, once at every step", () => {
       publish(3, {
         type: "sending",
         sending: [
-          { id: "u-1", text: message.text, images: [], origin: "person" },
+          aSendingMessage({ id: "u-1", text: message.text, origin: "person" }),
         ],
       });
       publish(4, pending());

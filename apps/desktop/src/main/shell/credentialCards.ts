@@ -8,14 +8,15 @@
  * Orchestrator manages), else as a notice that stands while the question does.
  */
 
+import type { NoticeTypedWire } from "../../ipc/notices.js";
 import { answersOf } from "../../ipc/quickPick.js";
 import type { AgentWire } from "../../ipc/appShell.js";
-import { agentId as parseAgentId, type AgentId } from "../../model/ids.js";
 import type { CredentialQuestion } from "../secrets/credentials.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { Questions } from "../questions/questions.js";
 import type { Notices } from "./notices.js";
 import type { SecretsWiring } from "./secretsWiring.js";
+import { type AgentId } from "../../model/ids.js";
 
 export interface CredentialCardsPorts {
 	/** The model as it is when asked. */
@@ -46,21 +47,18 @@ export class CredentialCards {
 	 * conversation to be drawn in and is a standing notice.
 	 */
 	#credentialCard(question: CredentialQuestion): boolean {
-		if (question.card.agentId === undefined) return false;
-		let agentId: AgentId;
-		try {
-			agentId = parseAgentId(question.card.agentId);
-		} catch {
-			return false;
-		}
-		return this.#ports.model().agent(agentId)?.presentation === "gui";
+		const agentId = question.card.agentId;
+		return (
+			agentId !== undefined &&
+			this.#ports.model().agent(agentId)?.presentation === "gui"
+		);
 	}
 
 	/**
 	 * The questions about a secret that are cards in Agent `agentId`'s
 	 * conversation: the orchestrator raises a member's on its task too.
 	 */
-	asks(agentId: string): readonly CredentialQuestion[] {
+	asks(agentId: AgentId): readonly CredentialQuestion[] {
 		return this.#ports.secrets
 			.questions()
 			.filter(
@@ -70,7 +68,7 @@ export class CredentialCards {
 	}
 
 	/** An Agent's questions about a secret, as its conversation draws them. */
-	wire(agentId: string): Pick<AgentWire, "credentialQuestions"> {
+	wire(agentId: AgentId): Pick<AgentWire, "credentialQuestions"> {
 		const cards = this.asks(agentId);
 		return cards.length === 0
 			? {}
@@ -114,15 +112,14 @@ export class CredentialCards {
 						...question.rows.filter((row) => row.refuses !== true).reverse(),
 					];
 					const typedBy = ordered.findIndex((row) => row.word === input?.row);
-					const answer =
-						(word: string) => (typed?: { text: string; remember: boolean }) => {
-							this.#ports.questions.answer(question.id, {
-								word,
-								...(typed === undefined
-									? {}
-									: { text: typed.text, remember: typed.remember }),
-							});
-						};
+					const answer = (word: string) => (typed?: NoticeTypedWire) => {
+						this.#ports.questions.answer(question.id, {
+							word,
+							...(typed === undefined
+								? {}
+								: { text: typed.text, remember: typed.remember }),
+						});
+					};
 					return {
 						key: `credential-question:${question.id}`,
 						level: "info" as const,

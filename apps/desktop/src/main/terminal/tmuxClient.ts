@@ -10,10 +10,12 @@ import type {
 	ExecResult,
 	Runtime,
 	TmuxProgram,
+	MachineCommand,
 } from "../runtime/runtime.js";
 import {
 	MAX_OUTPUT_BYTES,
 	MAX_STDERR_BYTES,
+	definedEnvironment,
 	shapeFailure,
 	type OperationDeadline,
 	serverReach,
@@ -23,10 +25,12 @@ import {
 	portFailure,
 	type SocketName,
 	type CancellationToken,
+	isTimedOut,
 } from "./ports.js";
 import { notNested, terminalEnvironment } from "./pty.js";
 import { programWhy } from "../../model/programSaid.js";
-import { shellQuote } from "../../model/shellQuote.js";
+import { shellQuoteArgv } from "../../model/shellQuote.js";
+import { limitLength } from "../../model/amounts.js";
 
 /**
  * The most a tmux command can be, in bytes: what `tmuxCommandBytes` counts.
@@ -89,14 +93,9 @@ export function tmuxSubcommand(args: readonly string[]): string {
 	return names.find((name) => name !== "set-option") ?? names[0] ?? "tmux";
 }
 
-/** How long a diagnostic says DevHub waited, in seconds and without noise. */
-function seconds(milliseconds: number): string {
-	return String(Math.round(milliseconds / 100) / 10);
-}
-
 /** The refusal a non-zero exit of this subcommand raises. */
 function tmuxRefusal(subcommand: string, stderr: Buffer): PortFailure {
-	const said = programWhy(stderr.toString("utf8")).slice(0, MAX_STDERR_LINE);
+	const said = programWhy(stderr).slice(0, MAX_STDERR_LINE);
 	return portFailure("failed", {
 		reason:
 			said === ""
@@ -124,18 +123,12 @@ function tmuxSilence(
 	subcommand: string,
 	deadline: OperationDeadline,
 ): unknown {
-	if (
-		!(error instanceof PortFailure) ||
-		error.code !== "timed_out" ||
-		error.reason !== undefined
-	) {
-		return error;
-	}
+	if (!isTimedOut(error) || error.reason !== undefined) return error;
 	return portFailure("timed_out", {
 		cause: error,
 		reason: {
-			message: `tmux \`${subcommand}\` did not answer within ${seconds(deadline.budgetMs)} s`,
-			shown: `tmux の ${subcommand} が ${seconds(deadline.budgetMs)} 秒以内に応答しませんでした。`,
+			message: `tmux \`${subcommand}\` did not answer within ${limitLength(deadline.budgetMs, "en")}`,
+			shown: `tmux の ${subcommand} が ${limitLength(deadline.budgetMs)}以内に応答しませんでした。`,
 		},
 	});
 }
@@ -168,23 +161,6 @@ export interface TmuxOutput extends ExecResult {
 	refusal(): PortFailure;
 }
 
-/**
- * The variables that have a value, which is all an environment ever is.
- *
- * `process.env` and everything derived from it can hold `undefined`, and a PTY
- * is handed a map of strings. Dropping rather than stringifying: a variable
- * whose value is the word "undefined" is a variable a shell will act on.
- */
-export function definedEnvironment(
-	environment: Readonly<Record<string, string | undefined>>,
-): Record<string, string> {
-	const defined: Record<string, string> = {};
-	for (const [name, value] of Object.entries(environment)) {
-		if (value !== undefined) defined[name] = value;
-	}
-	return defined;
-}
-
 export interface TmuxClientOptions {
 	/** The machine tmux runs on. */
 	readonly host: Runtime;
@@ -202,12 +178,9 @@ export interface TmuxClientOptions {
 }
 
 /** A tmux client to be started on a PTY or a pipe of its own. */
-export interface AttachedClient {
-	readonly file: string;
-	readonly args: readonly string[];
+export interface AttachedClient extends MachineCommand {
 	/** The home on the machine it runs on. */
 	readonly cwd: string;
-	readonly env: Readonly<Record<string, string>>;
 }
 
 export class TmuxClient {
@@ -435,8 +408,6 @@ export class TmuxClient {
 	/** What a person types on this machine to run `args` on the server of `socket`. */
 	personCommand(socket: SocketName, args: readonly string[]): string {
 		const tmux = this.o.tmux.kind === "resolved" ? this.o.tmux.path : "tmux";
-		return [tmux, ...this.args, "-L", socket, ...args]
-			.map(shellQuote)
-			.join(" ");
+		return shellQuoteArgv([tmux, ...this.args, "-L", socket, ...args]);
 	}
 }

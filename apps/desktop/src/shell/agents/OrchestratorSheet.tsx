@@ -9,6 +9,7 @@
  * caller's; the sheet draws it and hears the keys.
  */
 
+import { busyMarks } from "../components/busyMarks";
 import { displayKeys } from "../../model/keyNotation";
 import { useEffect, useRef, type ReactNode } from "react";
 import { submitKeys } from "../../editor/page/personKeymap";
@@ -66,7 +67,8 @@ export function OrchestratorSheet({
   return (
     <div
       id={id}
-      className="orchestrator-request-composer"
+      className="mac-float orchestrator-request-composer"
+      data-shape="panel"
       role="dialog"
       aria-label={label}
     >
@@ -77,7 +79,7 @@ export function OrchestratorSheet({
           data-draft=""
           ref={input}
           data-focus-home=""
-          className="conversation-composer-input orchestrator-request-input"
+          className="mac-field-grows conversation-composer-input orchestrator-request-input"
           aria-label={field.label}
           placeholder={field.placeholder}
           rows={field.rows}
@@ -114,8 +116,7 @@ export function OrchestratorSheet({
                 type="button"
                 className="mac-button"
                 data-kind="primary"
-                data-busy={answer.busy ? "" : undefined}
-                aria-busy={answer.busy || undefined}
+                {...busyMarks(answer.busy)}
                 disabled={answer.disabled}
                 onClick={answer.run}
               >

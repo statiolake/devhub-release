@@ -11,6 +11,8 @@ import {
 	troubleText,
 	TROUBLE_ENDED,
 	type Trouble,
+	RAN_OUT,
+	heldTogether,
 } from "../../../../model/troubles.js";
 import type {
 	PastTroubleWire,
@@ -29,12 +31,13 @@ export function troubleStateWord(one: Pick<Trouble, "seen">): "open" | "seen" {
  * two read alike.
  */
 export function troubleLines(one: TroubleWire): string[] {
+	const together = heldTogether(one);
 	const how = [
-		one.ranOut === true ? "メンバーとリーダーで片づかなかった通知" : undefined,
+		one.ranOut === true ? RAN_OUT : undefined,
 		one.blocking
-			? one.tasks === undefined || one.tasks.length < 2
+			? together === undefined
 				? "blocking: タスクを止めている"
-				: `blocking: 同じ原因で ${one.tasks.map(taskMark).join(", ")} を止めている`
+				: `blocking: 同じ原因で ${together.map(taskMark).join(", ")} を止めている`
 			: one.about === undefined
 				? "separate"
 				: `separate, from ${taskMark(one.about)}`,

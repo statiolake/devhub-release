@@ -1,5 +1,7 @@
 /** The plan's stored gates and edges (`model/plan.ts`) read back. */
 
+import { finiteNumber } from "../../jsonValue.js";
+import { isRecord, stringsIn } from "../../record.js";
 import { agentIdWritten } from "../../ids.js";
 import { gateId, isNumbered, taskId } from "../../orchestrationIds.js";
 import {
@@ -15,7 +17,7 @@ import { type Gate, parseNodeRef, type PlanEdge } from "../../plan.js";
  * tasks go on the rest.
  */
 export function gateFrom(value: unknown): Gate | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
+  if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
   const id = record["id"];
   if (!isNumbered(id)) return undefined;
@@ -25,14 +27,11 @@ export function gateFrom(value: unknown): Gate | undefined {
   );
   if (conditions.some((one) => one === undefined)) return undefined;
   const by = satisfierFrom(record["by"]);
-  const createdAt = record["createdAt"];
+  const createdAt = finiteNumber(record["createdAt"]);
   if (conditions.length === 0 || by === undefined) return undefined;
-  if (typeof createdAt !== "number" || !Number.isFinite(createdAt))
-    return undefined;
+  if (createdAt === undefined) return undefined;
   const num = (key: string) =>
-    typeof record[key] === "number" && Number.isFinite(record[key])
-      ? { [key]: record[key] }
-      : {};
+    finiteNumber(record[key]) === undefined ? {} : { [key]: record[key] };
   return {
     id: gateId(id),
     conditions,
@@ -43,10 +42,10 @@ export function gateFrom(value: unknown): Gate | undefined {
     ...num("expectMs"),
     ...num("expectAt"),
     ...num("conditionsAt"),
+    ...num("freedAt"),
     // A per-gate `checkEveryMs` stored before is the loader's to drop, said
     // (`withoutLeftovers`): one cadence.
-    ...(typeof record["checked"] === "object" &&
-    record["checked"] !== null &&
+    ...(isRecord(record["checked"]) &&
     typeof (record["checked"] as Record<string, unknown>)["at"] === "number"
       ? {
           checked: {
@@ -67,7 +66,7 @@ export function gateFrom(value: unknown): Gate | undefined {
  * would let the node after it go.
  */
 export function edgeFrom(value: unknown): PlanEdge | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
+  if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
   const from = parseNodeRef(String(record["from"] ?? ""));
   const to = parseNodeRef(String(record["to"] ?? ""));
@@ -77,14 +76,12 @@ export function edgeFrom(value: unknown): PlanEdge | undefined {
 
 /** One condition read back from the file; undefined when it does not read. */
 export function conditionFrom(value: unknown): GateTerm | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
+  if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
   const kind = record["kind"];
   if (kind === "time") {
-    const at = record["at"];
-    return typeof at === "number" && Number.isFinite(at)
-      ? { kind, at }
-      : undefined;
+    const at = finiteNumber(record["at"]);
+    return at === undefined ? undefined : { kind, at };
   }
   if (kind === "external") {
     const what = record["what"];
@@ -104,10 +101,9 @@ export function conditionFrom(value: unknown): GateTerm | undefined {
 }
 
 function changeFrom(value: unknown): ItemChange | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
+  if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
-  const strings = (one: unknown) =>
-    Array.isArray(one) ? one.filter((each) => typeof each === "string") : [];
+  const strings = (one: unknown) => stringsIn(one);
   if (typeof record["state"] !== "string") return undefined;
   return {
     state: record["state"],
@@ -130,7 +126,7 @@ function changeFrom(value: unknown): ItemChange | undefined {
 
 /** A satisfier read back; undefined when it does not read. */
 export function satisfierFrom(value: unknown): Satisfier | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
+  if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
   switch (record["kind"]) {
     case "task":

@@ -12,80 +12,9 @@ import { SETTINGS_CALLS } from "../../ipc/settings.js";
 import { TRUST_CALLS } from "../../ipc/trust.js";
 import { Refusal } from "../../model/refusal.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { aPage, FakeWindow, windowIpc } from "./pageWindow.testKit.js";
 
-type Handler = (event: unknown, ...args: unknown[]) => Promise<unknown>;
-
-const { handlers, listeners, session, FakeWindow } = vi.hoisted(() => {
-	const session = {};
-	const page = () => {
-		const mainFrame = { url: "devhub-app://shell/settings.html" };
-		return {
-			session,
-			mainFrame,
-			send: vi.fn(),
-			isDestroyed: () => false,
-			on: vi.fn(),
-			once: vi.fn(),
-			getURL: () => mainFrame.url,
-		};
-	};
-	class FakeWindow {
-		static last: FakeWindow | undefined;
-		destroyed = false;
-		readonly webContents = page();
-		readonly #handlers = new Map<string, () => void>();
-		constructor() {
-			FakeWindow.last = this;
-		}
-		static page = page;
-		isDestroyed() {
-			return this.destroyed;
-		}
-		isMinimized() {
-			return false;
-		}
-		isFocused() {
-			return true;
-		}
-		show() {}
-		focus() {}
-		close() {
-			this.destroyed = true;
-			this.#handlers.get("closed")?.();
-		}
-		loadURL() {
-			return Promise.resolve();
-		}
-		on(event: string, handler: () => void) {
-			this.#handlers.set(event, handler);
-		}
-		once(event: string, handler: () => void) {
-			this.#handlers.set(event, handler);
-		}
-	}
-	return {
-		handlers: new Map<string, Handler>(),
-		listeners: new Map<string, Handler>(),
-		session,
-		FakeWindow,
-	};
-});
-
-vi.mock("../electron.js", async () => ({
-	electron: {
-		BrowserWindow: FakeWindow,
-		screen: (await import("./displays.testKit.js")).screen,
-		session: { defaultSession: session },
-		ipcMain: {
-			handle: (channel: string, handler: Handler) => {
-				handlers.set(channel, handler);
-			},
-			on: (channel: string, handler: Handler) => {
-				listeners.set(channel, handler);
-			},
-		},
-	},
-}));
+vi.mock("../electron.js", async () => import("./pageWindow.testKit.js"));
 
 const { installSettingsWindow, openSettingsWindow, settingsWindow } =
 	await import("./settingsWindow.js");
@@ -119,27 +48,19 @@ installSettingsWindow(
 	}),
 );
 
+type Page = ReturnType<typeof aPage>;
+
 /** `channel`, asked by `contents`' main frame. */
-const ask = async (
-	contents: ReturnType<typeof FakeWindow.page>,
-	channel: string,
-	...args: unknown[]
-) =>
-	handlers.get(channel)!(
-		{ sender: contents, senderFrame: contents.mainFrame },
-		...args,
-	);
+const ask = (contents: Page, channel: string, ...args: unknown[]) =>
+	windowIpc.ask(contents, { channel }, ...args);
 
 /** `contents` begins to listen to the secrets. */
-const listen = (contents: ReturnType<typeof FakeWindow.page>) => {
-	void listeners.get(SECRET_CALLS.onSecrets.channel)!({
-		sender: contents,
-		senderFrame: contents.mainFrame,
-	});
+const listen = (contents: Page) => {
+	void windowIpc.tell(contents, SECRET_CALLS.onSecrets);
 };
 
 /** What `contents` was told of the secrets. */
-const told = (contents: ReturnType<typeof FakeWindow.page>) =>
+const told = (contents: Page) =>
 	contents.send.mock.calls.filter(
 		([channel]) => channel === SECRET_CALLS.onSecrets.channel,
 	);
@@ -152,14 +73,14 @@ beforeEach(() => {
 
 describe("シークレット over IPC", () => {
 	it("answers the Settings window, and no other page of DevHub's", async () => {
-		const settings = FakeWindow.last!.webContents;
+		const settings = FakeWindow.made.at(-1)!.webContents;
 		listen(settings);
 		await vi.waitFor(() => {
 			expect(told(settings)).toEqual([
 				[SECRET_CALLS.onSecrets.channel, { value: LIST }],
 			]);
 		});
-		const other = FakeWindow.page();
+		const other = aPage("devhub-app://shell/settings.html");
 		listen(other);
 		// Nor is anything else of the Settings window's.
 		const asked = [SECRET_CALLS, SETTINGS_CALLS, TRUST_CALLS, EXTENSION_CALLS]
@@ -177,7 +98,7 @@ describe("シークレット over IPC", () => {
 	});
 
 	it("refuses a request of another shape, without repeating what was in it", async () => {
-		const settings = FakeWindow.last!.webContents;
+		const settings = FakeWindow.made.at(-1)!.webContents;
 		for (const request of [
 			undefined,
 			{ kind: "row", value: VALUE },
@@ -202,7 +123,7 @@ describe("シークレット over IPC", () => {
 	});
 
 	it("tells the whole list when it changed, and why where it could not be read", async () => {
-		const settings = FakeWindow.last!.webContents;
+		const settings = FakeWindow.made.at(-1)!.webContents;
 		listen(settings);
 		await vi.waitFor(() => {
 			expect(told(settings)).toHaveLength(1);

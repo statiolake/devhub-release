@@ -57,6 +57,45 @@ describe("a child given input of no bytes", () => {
 	});
 });
 
+describe("a child that writes more than is kept", () => {
+	const written = (overflow: "truncate" | "fail", script: string) =>
+		runChildHere({
+			file: "/bin/sh",
+			args: ["-c", script],
+			cwd: undefined,
+			env: { PATH: process.env.PATH },
+			stdin: undefined,
+			stdoutBytes: 4,
+			stderrBytes: 4,
+			overflow,
+			streamOutput: false,
+		}).outcome;
+	const ofBoth = (outcome: ChildOutcome) =>
+		outcome.kind === "closed"
+			? [outcome.stdout, outcome.stderr].map((one) =>
+					Buffer.from(one).toString(),
+				)
+			: outcome.kind;
+
+	it("is refused where its answer is read whole, and its stderr keeps the end, which says why", async () => {
+		expect(ofBoth(await written("fail", "printf 12345"))).toBe("overflow");
+		expect(
+			ofBoth(
+				await written(
+					"fail",
+					"printf 1234; printf abc >&2; sleep 0.1; printf defg >&2; exit 1",
+				),
+			),
+		).toEqual(["1234", "defg"]);
+	});
+
+	it("keeps the start of each stream where a cut answer will do", async () => {
+		expect(
+			ofBoth(await written("truncate", "printf 12345; printf abcdef >&2")),
+		).toEqual(["1234", "abcd"]);
+	});
+});
+
 describe("a child's output as it comes", () => {
 	it("says which stream each piece came on", async () => {
 		const heard: string[] = [];

@@ -65,10 +65,9 @@ describe("the status vocabulary", () => {
     distinct([...kinds.map((kind) => taskStatus(kind)), taskStatus("gate")]);
   });
 
-  it("says a task stopped on a trouble has failed, whatever the loop calls its waiting; a done one and a gate never", () => {
+  it("says a task stopped on a trouble has failed, whatever the loop calls its waiting; a gate never", () => {
     const kinds = Object.keys(TASK_STATE_WORDS) as TaskStateKind[];
-    for (const kind of kinds)
-      expect(taskStatus(kind, true)).toBe(kind === "done" ? "done" : "failed");
+    for (const kind of kinds) expect(taskStatus(kind, true)).toBe("failed");
     expect(taskStatus("gate", true)).toBe("gate");
     expect(taskStatus("answer", false)).toBe("asking");
   });

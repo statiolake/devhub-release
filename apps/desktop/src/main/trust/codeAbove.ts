@@ -23,14 +23,19 @@
  * not a project's.
  */
 
-import { isRecord } from "../../model/record.js";
+import { isRecord, stringsIn, listIn } from "../../model/record.js";
 import { maskedCommandLine } from "./mcpIdentity.js";
 import {
 	type GuiCli,
 	OPENCODE_CONFIGS,
 	opencodeConfigIn,
 } from "./mcpServers.js";
-import type { ProjectFile, ProjectLook } from "./projectFiles.js";
+import type {
+	CODE_DIRECTORIES,
+	ProjectFile,
+	ProjectLook,
+} from "./projectFiles.js";
+import { joinPath } from "../../model/pathNames.js";
 
 /** A program opencode starts by a name in its configuration, which can be turned off by it. */
 export interface NamedProgram {
@@ -75,30 +80,34 @@ const COMMAND: Kind = { what: "コマンド", runs: shellIn };
 // through as one.
 const SKILL: Kind = { what: "スキル", runs: shellIn };
 
-const KINDS: Readonly<Partial<Record<GuiCli, Readonly<Record<string, Kind>>>>> =
-	{
-		claude: {
-			".claude/commands": { what: "コマンド", runs: runsInClaudeText },
-			".claude/agents": { what: "サブエージェント", runs: runsInClaudeText },
-			".claude/skills": { what: "スキル", runs: runsInClaudeText },
-			".claude/workflows": {
-				what: "ワークフロー",
-				loaded: /\.[cm]?[jt]s$/u,
-			},
+/** One for each directory looked in (`CODE_DIRECTORIES`): none is read and not judged. */
+const KINDS: {
+	readonly [Cli in keyof typeof CODE_DIRECTORIES]: Readonly<
+		Record<keyof (typeof CODE_DIRECTORIES)[Cli], Kind>
+	>;
+} = {
+	claude: {
+		".claude/commands": { what: "コマンド", runs: runsInClaudeText },
+		".claude/agents": { what: "サブエージェント", runs: runsInClaudeText },
+		".claude/skills": { what: "スキル", runs: runsInClaudeText },
+		".claude/workflows": {
+			what: "ワークフロー",
+			loaded: /\.[cm]?[jt]s$/u,
 		},
-		opencode: {
-			".opencode/plugin": PLUGIN,
-			".opencode/plugins": PLUGIN,
-			".opencode/tool": TOOL,
-			".opencode/tools": TOOL,
-			".opencode/command": COMMAND,
-			".opencode/commands": COMMAND,
-			".opencode/skill": SKILL,
-			".opencode/skills": SKILL,
-			".claude/skills": SKILL,
-			".agents/skills": SKILL,
-		},
-	};
+	},
+	opencode: {
+		".opencode/plugin": PLUGIN,
+		".opencode/plugins": PLUGIN,
+		".opencode/tool": TOOL,
+		".opencode/tools": TOOL,
+		".opencode/command": COMMAND,
+		".opencode/commands": COMMAND,
+		".opencode/skill": SKILL,
+		".opencode/skills": SKILL,
+		".claude/skills": SKILL,
+		".agents/skills": SKILL,
+	},
+};
 
 /** The shell commands a command's text runs as it is given: `` !`…` ``. */
 function shellIn(text: string): readonly string[] {
@@ -142,12 +151,6 @@ function entriesOf(
 				(entry): entry is [string, Record<string, unknown>] =>
 					isRecord(entry[1]),
 			)
-		: [];
-}
-
-function texts(value: unknown): readonly string[] {
-	return Array.isArray(value)
-		? value.filter((each) => typeof each === "string")
 		: [];
 }
 
@@ -208,7 +211,7 @@ export function runsInOpencodeConfig(
 	if (typeof config["shell"] === "string")
 		add("シェル", maskedCommandLine([config["shell"]]));
 	const plugins = config["plugin"];
-	for (const each of Array.isArray(plugins) ? (plugins as unknown[]) : []) {
+	for (const each of listIn(plugins)) {
 		const spec: unknown = Array.isArray(each) ? each[0] : each;
 		if (typeof spec === "string") add("プラグイン", maskedCommandLine([spec]));
 	}
@@ -218,7 +221,7 @@ export function runsInOpencodeConfig(
 	] as const)
 		for (const [name, entry] of entriesOf(config[section])) {
 			if (entry["disabled"] === true) continue;
-			const command = texts(entry["command"]);
+			const command = stringsIn(entry["command"]);
 			// A variable given to a program opencode knows decides what that loads.
 			const given = isRecord(entry[variables])
 				? Object.keys(entry[variables])
@@ -252,7 +255,10 @@ export function runsInOpencodeConfig(
 	// Skills from elsewhere, whose shell commands this file does not say.
 	const skills = config["skills"];
 	if (isRecord(skills))
-		for (const from of [...texts(skills["paths"]), ...texts(skills["urls"])])
+		for (const from of [
+			...stringsIn(skills["paths"]),
+			...stringsIn(skills["urls"]),
+		])
 			add("スキルの取得先", maskedCommandLine([from]));
 	const unknown = unknownKeys(config);
 	if (unknown.length > 0) add("DevHub が知らない項目", unknown.join("、"));
@@ -272,10 +278,11 @@ function runsOf(
 			(folder === home && place.startsWith(".opencode/"))
 			? []
 			: runsInOpencodeConfig(file, opencodeConfigIn(file, text));
-	const kind = KINDS[cli]?.[place];
+	const kinds: Partial<Record<GuiCli, Readonly<Record<string, Kind>>>> = KINDS;
+	const kind = kinds[cli]?.[place];
 	if (kind === undefined) return [];
 	const { what, runs, loaded } = kind;
-	const root = `${folder === "/" ? "" : folder}/${place}/`;
+	const root = `${joinPath(folder, place)}/`;
 	if (loaded?.test(file.slice(root.length)) === false) return [];
 	return runs === undefined
 		? [{ what, file }]

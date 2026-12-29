@@ -3,6 +3,7 @@
  * a mock of it would only prove that this file agrees with itself.
  */
 
+import { anExecResult } from "../runtime/runtime.testKit.js";
 import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -21,6 +22,7 @@ import {
 	readCommit,
 	readGitChanges,
 	readIndexed,
+	readDirty,
 } from "./gitReadings.js";
 import { runGit, type GitCommand } from "./git.js";
 import {
@@ -37,6 +39,14 @@ eachWithARepository();
 const ISSUE_128 = { kind: "issue", number: 128 } as const;
 
 describe("what is not committed, and where a name is", () => {
+	it("tells an untracked file also where the person's git leaves them out", async () => {
+		await runGit(command, ["config", "status.showUntrackedFiles", "no"], {
+			cwd: repository,
+		});
+		await writeFile(join(repository, "kept.txt"), "work\n");
+		expect(await readDirty(command, repository)).toBe(true);
+	});
+
 	it("is a line for each change, an untracked file's too, and none in a clean checkout", async () => {
 		expect(await readChanges(command, repository)).toEqual([]);
 		await writeFile(join(repository, "README"), "changed\n");
@@ -56,6 +66,17 @@ describe("what is not committed, and where a name is", () => {
 		expect(await at("HEAD")).toBe(head);
 		expect(await at("main")).toBe(head);
 		expect(await at("no-such-branch")).toBeUndefined();
+	});
+
+	it("is the whole commit of a repository whose ids are SHA-256, too", async () => {
+		const longer = join(parent, "sha256");
+		const git = (...args: string[]) => runGit(command, args, { cwd: longer });
+		await mkdir(longer);
+		await git("init", "--object-format=sha256");
+		await git("commit", "--allow-empty", "-m", "first");
+		const head = (await git("rev-parse", "HEAD")).trim();
+		expect(head).toHaveLength(64);
+		expect(await readCommit(command, longer, "HEAD")).toBe(head);
 	});
 });
 
@@ -574,12 +595,12 @@ describe("a clone's main checkout, as git says", () => {
 		});
 		return { command: { runtime, git: "/usr/bin/git" }, seen };
 	}
-	const said = (code: number, stdout: string, stderr = ""): ExecResult => ({
-		code,
-		signal: null,
-		stdout: Buffer.from(stdout),
-		stderr: Buffer.from(stderr),
-	});
+	const said = (code: number, stdout: string, stderr = ""): ExecResult =>
+		anExecResult({
+			code,
+			stdout: stdout,
+			stderr: Buffer.from(stderr),
+		});
 
 	it("is the clone itself, with its worktrees beside it", async () => {
 		await runGit(

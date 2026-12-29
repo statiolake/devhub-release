@@ -3,6 +3,7 @@
  * could reach the Agent that drives it (`documentGuard.ts`, "Locked").
  */
 
+import { loopTurn } from "../../model/waiting.testKit.js";
 import { randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
@@ -198,14 +199,14 @@ describe("a client of a page a secret was filled into", () => {
 		const { mux, says, sent } = page();
 		client(mux);
 		mux.guard.lock([5]);
-		await new Promise((done) => setImmediate(done));
+		await loopTurn();
 		sent.length = 0;
 		says("Target.attachedToTarget", {
 			sessionId: "C1",
 			waitingForDebugger: true,
 		});
 		says("Debugger.paused", { callFrames: [] });
-		await new Promise((done) => setImmediate(done));
+		await loopTurn();
 		expect(sent).toEqual([
 			"C1 Runtime.runIfWaitingForDebugger {}",
 			"Debugger.resume {}",
@@ -311,10 +312,14 @@ describe("DevHub's own hands on a page a secret was filled into", () => {
 			"locator.inputValue",
 			"locator.getAttribute",
 			"locator.isChecked",
-			"locator.oneMore",
-		])
+		] as const)
 			expect(callRefusal(read), read).toMatch(/は使えません/u);
-		for (const act of ["locator.click", "locator.fill", "goto", "ariaSnapshot"])
+		for (const act of [
+			"locator.click",
+			"locator.fill",
+			"goto",
+			"ariaSnapshot",
+		] as const)
 			expect(callRefusal(act), act).toBeUndefined();
 	});
 

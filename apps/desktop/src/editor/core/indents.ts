@@ -1,5 +1,6 @@
 /** A line's indent, as `>` `<` `=` `:>` `:<` set it: whitespace by `editor.insert_spaces` and `editor.tab_width`. */
 
+import { rangeInLine } from "../../model/rangeInLine";
 import { changesLines } from "./actions/marks";
 import type { ChangeContext } from "./context";
 import { expandtab, tabstop } from "./options/indent";
@@ -42,14 +43,6 @@ export function setIndent(
     ctx.option(expandtab),
   );
   if (next === indent) return false;
-  ctx.edit(
-    {
-      startLineNumber: lineNumber,
-      startColumn: 1,
-      endLineNumber: lineNumber,
-      endColumn: indent.length + 1,
-    },
-    next,
-  );
+  ctx.edit(rangeInLine(lineNumber, 1, indent.length + 1), next);
   return true;
 }

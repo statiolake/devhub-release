@@ -5,11 +5,18 @@
  * closes it.
  */
 
+import { lessMotion } from "../motion.testKit";
+import { anAgentId } from "../../model/ids.testKit";
 import { needs } from "../../model/needs.testKit";
 import { knownItem } from "../../model/github.testKit";
 import { taskId } from "../../model/orchestrationIds";
 import { itemIdentity } from "../../model/github";
-import { regrouped, tasksIn } from "../../ipc/orchestratorBoard.testKit";
+import {
+  regrouped,
+  tasksIn,
+  aPlanNodeWire,
+  aTaskAgentWire,
+} from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import { join } from "node:path";
 import {
@@ -33,11 +40,10 @@ import {
   LOCAL,
   answerEscalation,
   cardsOf,
-  motion,
   mount,
   mountScreen,
   mountWithModel,
-  observed,
+  observers,
   openFull,
   openLink,
   resolveEscalationPaths,
@@ -48,7 +54,7 @@ import { THIS_MACHINE } from "../../model/machineId";
 
 describe("the グラフ tab", () => {
   it("opens any task node as a popover: its Issue and pull requests as item links in one line, no state of its own", () => {
-    motion(true);
+    lessMotion();
     const dispatch = mount({
       ...PLAN,
       tasks: regrouped(PLAN, {
@@ -140,7 +146,7 @@ describe("the グラフ tab", () => {
   });
 
   it("follows Back and Forward onto a popover, and off it", () => {
-    motion(true);
+    lessMotion();
     const model = mountWithModel(PLAN);
     toGraph();
     model.move({ kind: "graph", popover: "g1" }, "forward", 7);
@@ -167,7 +173,7 @@ describe("the グラフ tab", () => {
                   ref: "t8",
                   kind: "task",
                   satisfied: true,
-                  short: "#8 の後",
+                  short: "%8 の後",
                   words: "%8",
                 },
               ],
@@ -189,7 +195,7 @@ describe("the グラフ tab", () => {
   });
 
   it("opens a node awaiting an answer as a popover over the diagram, answerable there; a link goes to the full view, and Back to the diagram", async () => {
-    motion(true);
+    lessMotion();
     const dispatch = mount(PLAN);
     toGraph();
     dispatch.mockClear();
@@ -248,7 +254,7 @@ describe("the グラフ tab", () => {
     expect(asking).toHaveFocus();
     // A click outside closes it.
     fireEvent.click(asking);
-    fireEvent.mouseDown(document.body);
+    fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("dialog")).toBeNull();
     // A link to it: the full view, Back named for the diagram.
     openFull(asking);
@@ -259,7 +265,7 @@ describe("the グラフ tab", () => {
   });
 
   it("shows a task whole from the button at its details' top right, the same head on its page without it", () => {
-    motion(true);
+    lessMotion();
     mount(PLAN);
     toGraph();
     fireEvent.click(screen.getByRole("button", { name: /^%1 /u }));
@@ -285,7 +291,7 @@ describe("the グラフ tab", () => {
   });
 
   it("does not say what a question was raised in, in its popover or its view", () => {
-    motion(true);
+    lessMotion();
     const asking = tasksIn(PLAN, "answer")[0]!;
     mount({
       ...PLAN,
@@ -315,7 +321,7 @@ describe("the グラフ tab", () => {
   });
 
   it("says nothing of who raised a question in its popover, and nothing of a cause it does not know", () => {
-    motion(true);
+    lessMotion();
     const asking = tasksIn(PLAN, "answer")[0]!;
     const popover = (origin: "member" | "leader" | "devhub") => {
       cleanup();
@@ -356,7 +362,7 @@ describe("the グラフ tab", () => {
   });
 
   it("names DevHub's escalation by the condition it was raised on, its kind once", () => {
-    motion(true);
+    lessMotion();
     const asking = tasksIn(PLAN, "answer")[0]!;
     mount({
       ...PLAN,
@@ -399,7 +405,7 @@ describe("the グラフ tab", () => {
   ] as const)(
     "says on an approval, in its %s, that its pull request was updated after it was asked, with the way to it (updated: %s)",
     (place, moved) => {
-      motion(true);
+      lessMotion();
       const asking = tasksIn(PLAN, "answer")[0]!;
       const url = "https://github.com/acme/app/pull/12";
       mount({
@@ -435,7 +441,7 @@ describe("the グラフ tab", () => {
   );
 
   it("names the task's actions by their buttons alone, and a link chip once", () => {
-    motion(true);
+    lessMotion();
     const asking = tasksIn(PLAN, "answer")[0]!;
     const url = "https://github.com/acme/payments/issues/412";
     mount({
@@ -492,7 +498,7 @@ describe("the グラフ tab", () => {
   });
 
   it("reads a question's popover as the task's, its escalation below: head, the one line of places and items, then the escalation — each fact once, nothing scrolled apart", () => {
-    motion(true);
+    lessMotion();
     mount(richQuestion(), [
       {
         id: "w-pay",
@@ -629,15 +635,14 @@ describe("the グラフ tab", () => {
       plan: {
         ...task.plan,
         after: [
-          {
+          aPlanNodeWire({
             ref: "g9",
             kind: "gate",
-            satisfied: false,
             short: "#5 が閉じたら",
             words: "#5 が閉じたら",
             title: "#5 が閉じたら",
             urls: ["https://github.com/acme/app/issues/5"],
-          },
+          }),
         ],
       },
     }));
@@ -645,7 +650,7 @@ describe("the グラフ tab", () => {
   });
 
   it("shows a task's Issue once in its own popover too", () => {
-    motion(true);
+    lessMotion();
     const board = richQuestion();
     const task = tasksIn(board, "answer")[0]!;
     mount({
@@ -664,7 +669,7 @@ describe("the グラフ tab", () => {
     "lays a question's popover out as one column that scrolls as one, in DevHub's own Electron",
     { timeout: 90_000, ...needs(lacksLayout) },
     async () => {
-      motion(true);
+      lessMotion();
       mount(richQuestion());
       toGraph();
       fireEvent.click(
@@ -721,7 +726,7 @@ describe("the グラフ tab", () => {
       // The person: 「エスカレや回答にあるスニペットを右端で折り返すように
       // したい」 — a long line in a code block, and a
       // long inline code, are read in place, not scrolled sideways to.
-      motion(true);
+      lessMotion();
       const board = richQuestion();
       const asking = tasksIn(board, "answer")[0]!;
       const long = "x".repeat(40);
@@ -796,7 +801,7 @@ describe("the グラフ tab", () => {
   );
 
   it("reads a task's popover as the same family: head, then its one line of places; a task with nothing to place has no line", () => {
-    motion(true);
+    lessMotion();
     const issue = knownItem("https://github.com/acme/app/issues/5", {
       title: "リトライを指数バックオフに",
     });
@@ -829,7 +834,7 @@ describe("the グラフ tab", () => {
   });
 
   it("answers from the popover, which closes once the answer went", async () => {
-    motion(true);
+    lessMotion();
     mount(PLAN);
     toGraph();
     fireEvent.click(
@@ -849,14 +854,13 @@ describe("the グラフ tab", () => {
 });
 
 describe("a popover while the board keeps updating", () => {
-  const AGENT: TaskAgentWire = {
-    agentId: "a1",
+  const AGENT: TaskAgentWire = aTaskAgentWire({
+    agentId: anAgentId("a1"),
     name: "payments",
     live: true,
-    resumable: false,
     machine: THIS_MACHINE,
     folder: "/w/payments",
-  } as TaskAgentWire;
+  }) as TaskAgentWire;
   const WORKSPACES = [
     {
       id: "w-pay",
@@ -942,7 +946,7 @@ describe("a popover while the board keeps updating", () => {
 
 describe("a node's popover when its page was away", () => {
   it("is placed again, not left a sliver, once the pane has its size back", () => {
-    motion(true);
+    lessMotion();
     mount(
       {
         ...BOARD,
@@ -972,7 +976,7 @@ describe("a node's popover when its page was away", () => {
     expect(popover).not.toBeNull();
     // Back: the pane is whole, and tells so.
     rect(1000, 700);
-    for (const one of observed.filter((o) => o.element === pane)) one.run();
+    observers.resized(pane);
     // Placed in what the pane shows now: its height, not the 160px floor a
     // pane with no size left it at.
     expect(popover.style.maxHeight).toBe("684px");
@@ -980,7 +984,7 @@ describe("a node's popover when its page was away", () => {
   });
 
   it("is placed again when what it holds grows: its foot stays inside the pane", () => {
-    motion(true);
+    lessMotion();
     mount(
       {
         ...BOARD,
@@ -1004,13 +1008,12 @@ describe("a node's popover when its page was away", () => {
     const popover = document.querySelector<HTMLElement>(
       ".orchestrator-graph-popover",
     )!;
-    const own = observed.filter((o) => o.element === popover);
-    expect(own).toHaveLength(1);
+    expect(observers.watches(popover)).toBe(true);
     // The question's text is drawn after it opened: the popover is as tall
     // as the pane lets it be.
     vi.spyOn(popover, "offsetHeight", "get").mockReturnValue(1000);
     act(() => {
-      own[0]!.run();
+      observers.resized(popover);
     });
     const top = Number.parseFloat(popover.style.top);
     const maxHeight = Number.parseFloat(popover.style.maxHeight);
@@ -1020,7 +1023,7 @@ describe("a node's popover when its page was away", () => {
   });
 
   it("has a close of its own only while it leaves no diagram beside it to press", () => {
-    motion(true);
+    lessMotion();
     mount(
       {
         ...BOARD,
@@ -1048,7 +1051,7 @@ describe("a node's popover when its page was away", () => {
     expect(screen.queryByRole("button", { name: "詳細を閉じる" })).toBeNull();
     vi.spyOn(popover, "offsetHeight", "get").mockReturnValue(1000);
     act(() => {
-      observed.find((o) => o.element === popover)!.run();
+      observers.resized(popover);
     });
     fireEvent.click(screen.getByRole("button", { name: "詳細を閉じる" }));
     expect(document.querySelector(".orchestrator-graph-popover")).toBeNull();

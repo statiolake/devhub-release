@@ -33,9 +33,43 @@
  *   the record, and a message that is not JSON-RPC, carry their `anomaly`.
  */
 
-import { cutTo } from "../../model/cutText.js";
+import { withoutQuery } from "../../model/urlText.js";
+import { asRecord, isRecord, listIn } from "../../model/record.js";
+import { firstSaid, cutTo } from "../../model/cutText.js";
+import {
+  CodeActionRequest,
+  CompletionRequest,
+  ConfigurationRequest,
+  DidChangeTextDocumentNotification,
+  DidOpenTextDocumentNotification,
+  DidSaveTextDocumentNotification,
+  DocumentFormattingRequest,
+  DocumentRangeFormattingRequest,
+  DocumentSymbolRequest,
+  ErrorCodes,
+  ExecuteCommandRequest,
+  HoverRequest,
+  InitializeRequest,
+  LSPErrorCodes,
+  LogMessageNotification,
+  PublishDiagnosticsNotification,
+  RegistrationRequest,
+  RenameRequest,
+  SemanticTokensDeltaRequest,
+  SemanticTokensRangeRequest,
+  SemanticTokensRequest,
+  ShowMessageNotification,
+  ShowMessageRequest,
+  SignatureHelpRequest,
+  UnregistrationRequest,
+  WillRenameFilesRequest,
+  WorkspaceSymbolRequest,
+} from "vscode-languageserver-protocol/node";
 import { failureText } from "../../model/failure.js";
 import { setCapped } from "./capped.js";
+import { CANCEL_REQUEST, LSP_GONE, PROGRESS } from "./connection.js";
+import { messageTypeOf, severityOf } from "./convert.js";
+import { serverKey } from "./roots.js";
 import { REDACTED, scrubSecrets } from "../../model/secretShapes.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import {
@@ -44,7 +78,10 @@ import {
   type LspTraceInit,
   type LspTraceLevel,
   type LspTraceStream,
+  type LspDirection,
+  type LspTraceSource,
 } from "../../ipc/extensionHost.js";
+import { fnv1a } from "../../model/fnv1a.js";
 
 export { TRACE_ENTRIES };
 /** The most characters (payloads' JSON and texts) one server's record keeps. */
@@ -61,8 +98,8 @@ export const TRACE_DEPTH = 200;
 export const TRACE_FLUSH_MS = 100;
 /** Messages kept whatever the level: what the server says to the person. */
 export const ALWAYS_RECORDED: ReadonlySet<string> = new Set([
-  "window/logMessage",
-  "window/showMessage",
+  LogMessageNotification.method,
+  ShowMessageNotification.method,
 ]);
 
 // ---- redaction -------------------------------------------------------------------
@@ -218,10 +255,9 @@ function keep(value: unknown, keeping: Keeping, depth = 0): JsonValue {
         const holds = keyHolds(key);
         if (holds === "secret") out[key] = item === null ? null : REDACTED;
         else if (holds === "environment")
-          out[key] =
-            typeof item === "object" && item !== null && !Array.isArray(item)
-              ? Object.fromEntries(Object.keys(item).map((k) => [k, REDACTED]))
-              : REDACTED;
+          out[key] = isRecord(item)
+            ? Object.fromEntries(Object.keys(item).map((k) => [k, REDACTED]))
+            : REDACTED;
         else out[key] = keep(item, keeping, depth + 1);
       }
       return out;
@@ -247,26 +283,10 @@ export function redact(
 /** `value` as JSON, for the start of it to be shown: cut as the record is. */
 const jsonOf = (value: unknown): string => JSON.stringify(redact(value).value);
 
-/** FNV-1a, 32 bits, of the UTF-16 code units: a document text's fingerprint. */
-export function fnv1a(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0");
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
 /** A URI's last part: `file:///a/b/main.go` → `main.go`. */
 function baseOf(uri: unknown): string | undefined {
   if (typeof uri !== "string") return undefined;
-  const path = uri.replace(/[?#].*$/u, "");
+  const path = withoutQuery(uri);
   const name = path.slice(path.lastIndexOf("/") + 1);
   try {
     return decodeURIComponent(name) || path;
@@ -280,19 +300,16 @@ function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 function firstLine(text: string, max = 160): string {
-  return cutTo(text.split("\n", 1)[0] ?? "", max);
+  return cutTo(firstSaid(text), max);
 }
-
-const SEVERITY = ["", "error", "warning", "info", "log", "debug"];
-const DIAGNOSTIC = ["", "error", "warning", "information", "hint"];
 
 /** `main.go:12:5`, of a position request's params. */
 function where(params: Record<string, unknown>): string | undefined {
-  const doc = record(params["textDocument"]);
+  const doc = asRecord(params["textDocument"]);
   const base = baseOf(doc?.["uri"] ?? params["uri"]);
-  const position = record(params["position"]);
-  const range = record(params["range"]);
-  const at = position ?? record(range?.["start"]);
+  const position = asRecord(params["position"]);
+  const range = asRecord(params["range"]);
+  const at = position ?? asRecord(range?.["start"]);
   if (base === undefined) return undefined;
   if (at === undefined) return base;
   const line = typeof at["line"] === "number" ? at["line"] + 1 : "?";
@@ -308,44 +325,42 @@ function docText(text: unknown): string {
 }
 
 function paramsSummary(method: string, params: unknown): string {
-  const p = record(params);
+  const p = asRecord(params);
   if (p === undefined)
     return Array.isArray(params)
       ? plural(params.length, "argument")
       : params === null || params === undefined
         ? ""
         : JSON.stringify(params);
-  const doc = record(p["textDocument"]);
+  const doc = asRecord(p["textDocument"]);
   switch (method) {
-    case "textDocument/didOpen":
+    case DidOpenTextDocumentNotification.method:
       return `${baseOf(doc?.["uri"]) ?? "?"} v${String(doc?.["version"])} ${String(doc?.["languageId"])}, ${docText(doc?.["text"])}`;
-    case "textDocument/didChange": {
-      const changes = Array.isArray(p["contentChanges"])
-        ? (p["contentChanges"] as unknown[])
-        : [];
-      const whole = changes.find((one) => record(one)?.["range"] === undefined);
+    case DidChangeTextDocumentNotification.method: {
+      const changes = listIn(p["contentChanges"]);
+      const whole = changes.find(
+        (one) => asRecord(one)?.["range"] === undefined,
+      );
       const typed = changes.reduce<number>((n, one) => {
-        const text = record(one)?.["text"];
+        const text = asRecord(one)?.["text"];
         return n + (typeof text === "string" ? text.length : 0);
       }, 0);
       return `${baseOf(doc?.["uri"]) ?? "?"} v${String(doc?.["version"])}, ${
         whole !== undefined
-          ? `whole text, ${docText(record(whole)?.["text"])}`
+          ? `whole text, ${docText(asRecord(whole)?.["text"])}`
           : `${plural(changes.length, "change")}, ${String(typed)} chars inserted`
       }`;
     }
-    case "textDocument/didSave":
+    case DidSaveTextDocumentNotification.method:
       return `${baseOf(doc?.["uri"]) ?? "?"}${p["text"] === undefined ? "" : `, ${docText(p["text"])}`}`;
-    case "textDocument/publishDiagnostics": {
-      const list = Array.isArray(p["diagnostics"])
-        ? (p["diagnostics"] as unknown[])
-        : [];
+    case PublishDiagnosticsNotification.method: {
+      const list = listIn(p["diagnostics"]);
       const counts = new Map<string, number>();
       for (const one of list) {
-        const severity = record(one)?.["severity"];
+        const severity = asRecord(one)?.["severity"];
         const name =
           typeof severity === "number"
-            ? (DIAGNOSTIC[severity] ?? "?")
+            ? (severityOf(severity) ?? "?")
             : "unspecified";
         counts.set(name, (counts.get(name) ?? 0) + 1);
       }
@@ -355,12 +370,12 @@ function paramsSummary(method: string, params: unknown): string {
           : [...counts].map(([name, n]) => `${String(n)} ${name}`).join(", ")
       }`;
     }
-    case "window/logMessage":
-    case "window/showMessage":
-    case "window/showMessageRequest":
-      return `${SEVERITY[Number(p["type"])] ?? "?"}: ${firstLine(String(p["message"]))}`;
-    case "$/progress": {
-      const value = record(p["value"]);
+    case LogMessageNotification.method:
+    case ShowMessageNotification.method:
+    case ShowMessageRequest.method:
+      return `${messageTypeOf(p["type"]) ?? "?"}: ${firstLine(String(p["message"]))}`;
+    case PROGRESS: {
+      const value = asRecord(p["value"]);
       const kind = String(value?.["kind"] ?? "?");
       const bits = [
         `${String(p["token"])} ${kind}`,
@@ -374,49 +389,52 @@ function paramsSummary(method: string, params: unknown): string {
       ];
       return bits.filter((bit) => bit !== "").join(" ");
     }
-    case "$/cancelRequest":
+    case CANCEL_REQUEST:
       return `id ${String(p["id"])}`;
-    case "initialize": {
-      const client = record(p["clientInfo"]);
+    case InitializeRequest.method: {
+      const client = asRecord(p["clientInfo"]);
       return `${String(p["rootUri"] ?? p["rootPath"])}, ${String(client?.["name"] ?? "?")}`;
     }
-    case "workspace/configuration": {
-      const items = Array.isArray(p["items"]) ? (p["items"] as unknown[]) : [];
+    case ConfigurationRequest.method: {
+      const items = listIn(p["items"]);
       return items
-        .map((one) => String(record(one)?.["section"] ?? "(all)"))
+        .map((one) => String(asRecord(one)?.["section"] ?? "(all)"))
         .join(", ");
     }
-    case "client/registerCapability":
-    case "client/unregisterCapability": {
+    case RegistrationRequest.method:
+    case UnregistrationRequest.method: {
       const list = (p["registrations"] ?? p["unregisterations"]) as unknown;
       return Array.isArray(list)
-        ? list.map((one) => String(record(one)?.["method"])).join(", ")
+        ? list.map((one) => String(asRecord(one)?.["method"])).join(", ")
         : "";
     }
-    case "workspace/executeCommand":
+    case ExecuteCommandRequest.method:
       return String(p["command"]);
   }
   const at = where(p);
   if (at !== undefined) return at;
-  const keys = Object.keys(p);
-  return keys.length === 0
-    ? "{}"
-    : `{${keys.slice(0, 6).join(", ")}${keys.length > 6 ? ", …" : ""}}`;
+  return keysSummary(p);
+}
+
+/** An object's first keys, for one that nothing better is known of. */
+function keysSummary(value: object): string {
+  const keys = Object.keys(value);
+  return `{${keys.slice(0, 6).join(", ")}${keys.length > 6 ? ", …" : ""}}`;
 }
 
 function resultSummary(method: string | undefined, result: unknown): string {
   if (result === null || result === undefined) return "null";
   if (Array.isArray(result)) {
     switch (method) {
-      case "textDocument/completion":
+      case CompletionRequest.method:
         return plural(result.length, "item");
-      case "textDocument/codeAction":
+      case CodeActionRequest.method:
         return plural(result.length, "action");
-      case "textDocument/documentSymbol":
-      case "workspace/symbol":
+      case DocumentSymbolRequest.method:
+      case WorkspaceSymbolRequest.method:
         return plural(result.length, "symbol");
-      case "textDocument/formatting":
-      case "textDocument/rangeFormatting":
+      case DocumentFormattingRequest.method:
+      case DocumentRangeFormattingRequest.method:
         return plural(result.length, "edit");
       default:
         return method?.startsWith("textDocument/") === true
@@ -424,12 +442,12 @@ function resultSummary(method: string | undefined, result: unknown): string {
           : plural(result.length, "item");
     }
   }
-  const r = record(result);
+  const r = asRecord(result);
   if (r === undefined) return firstLine(jsonOf(result), 80);
   switch (method) {
-    case "initialize": {
-      const info = record(r["serverInfo"]);
-      const capabilities = record(r["capabilities"]);
+    case InitializeRequest.method: {
+      const info = asRecord(r["serverInfo"]);
+      const capabilities = asRecord(r["capabilities"]);
       // A server need not say its name (pyright does not).
       const name =
         info?.["name"] === undefined
@@ -437,38 +455,36 @@ function resultSummary(method: string | undefined, result: unknown): string {
           : `${String(info["name"])}${info["version"] === undefined ? "" : ` ${String(info["version"])}`}, `;
       return `${name}${plural(Object.keys(capabilities ?? {}).length, "capability", "capabilities")}`;
     }
-    case "textDocument/completion": {
-      const items = Array.isArray(r["items"]) ? (r["items"] as unknown[]) : [];
+    case CompletionRequest.method: {
+      const items = listIn(r["items"]);
       return `${plural(items.length, "item")}${r["isIncomplete"] === true ? ", incomplete" : ""}`;
     }
-    case "textDocument/hover": {
+    case HoverRequest.method: {
       const contents = r["contents"];
       const text =
         typeof contents === "string"
           ? contents
-          : typeof record(contents)?.["value"] === "string"
-            ? (record(contents)!["value"] as string)
+          : typeof asRecord(contents)?.["value"] === "string"
+            ? (asRecord(contents)!["value"] as string)
             : jsonOf(contents ?? "");
       return `${String(text.length)} chars`;
     }
-    case "textDocument/semanticTokens/full":
-    case "textDocument/semanticTokens/range":
-    case "textDocument/semanticTokens/full/delta": {
+    case SemanticTokensRequest.method:
+    case SemanticTokensRangeRequest.method:
+    case SemanticTokensDeltaRequest.method: {
       const data = r["data"];
       if (Array.isArray(data))
         return plural(Math.floor(data.length / 5), "token");
       const edits = r["edits"];
       return Array.isArray(edits) ? plural(edits.length, "edit") : "";
     }
-    case "textDocument/signatureHelp": {
-      const signatures = Array.isArray(r["signatures"])
-        ? (r["signatures"] as unknown[])
-        : [];
+    case SignatureHelpRequest.method: {
+      const signatures = listIn(r["signatures"]);
       return plural(signatures.length, "signature");
     }
-    case "textDocument/rename":
-    case "workspace/willRenameFiles": {
-      const changes = record(r["changes"]);
+    case RenameRequest.method:
+    case WillRenameFilesRequest.method: {
+      const changes = asRecord(r["changes"]);
       const documentChanges = r["documentChanges"];
       const files = Array.isArray(documentChanges)
         ? documentChanges.length
@@ -478,26 +494,23 @@ function resultSummary(method: string | undefined, result: unknown): string {
   }
   const at = where(r);
   if (at !== undefined) return at;
-  const keys = Object.keys(r);
-  return `{${keys.slice(0, 6).join(", ")}${keys.length > 6 ? ", …" : ""}}`;
+  return keysSummary(r);
 }
 
-/** `-32601 MethodNotFound: …`. */
+/** The error codes the record names. */
+const ERROR_NAMES: ReadonlyMap<unknown, string> = new Map<unknown, string>([
+  [LSPErrorCodes.RequestCancelled, " cancelled"],
+  [LSPErrorCodes.ContentModified, " content modified"],
+  [ErrorCodes.MethodNotFound, " method not found"],
+  [ErrorCodes.InternalError, " internal error"],
+  [LSP_GONE, " server gone"],
+]);
+
+/** `-32601 method not found: …`. */
 function errorSummary(error: unknown): string {
-  const e = record(error);
+  const e = asRecord(error);
   const code = e?.["code"];
-  const name =
-    code === -32800
-      ? " cancelled"
-      : code === -32801
-        ? " content modified"
-        : code === -32601
-          ? " method not found"
-          : code === -32603
-            ? " internal error"
-            : code === -32099
-              ? " server gone"
-              : "";
+  const name = ERROR_NAMES.get(code) ?? "";
   return `${String(code)}${name}: ${firstLine(String(e?.["message"] ?? ""))}`;
 }
 
@@ -526,7 +539,7 @@ export function summaryOf(
 
 /** `name version`, of an `{ name, version }` (`clientInfo`, `serverInfo`). */
 function nameOf(info: unknown): string | undefined {
-  const one = record(info);
+  const one = asRecord(info);
   if (typeof one?.["name"] !== "string") return undefined;
   return typeof one["version"] === "string"
     ? `${one["name"]} ${one["version"]}`
@@ -535,7 +548,7 @@ function nameOf(info: unknown): string | undefined {
 
 /** A server's capabilities by name: those it has (not `false` or `null`), `Provider` dropped, sorted. */
 export function capabilityNames(capabilities: unknown): string[] {
-  return Object.entries(record(capabilities) ?? {})
+  return Object.entries(asRecord(capabilities) ?? {})
     .filter(([, value]) => value !== false && value !== null)
     .map(([name]) => name.replace(/Provider$/u, ""))
     .sort();
@@ -546,23 +559,19 @@ export function capabilityNames(capabilities: unknown): string[] {
 /** What a connection records into (`LspConnectionOptions.trace`). */
 export interface TraceSink {
   /** A message as it was written to the server (`out`) or read from it (`in`). */
-  message(dir: "out" | "in", message: unknown): void;
+  message(dir: LspDirection, message: unknown): void;
 }
 
-interface Asked {
-  readonly seq: number;
-  readonly at: number;
-  readonly method: string;
-  readonly doc?: string;
-}
+type Asked = Required<Pick<LspTraceEntry, "seq" | "at" | "method">> &
+  Pick<LspTraceEntry, "doc">;
 
-function idKey(dir: "out" | "in", id: unknown): string {
+function idKey(dir: LspDirection, id: unknown): string {
   return `${dir}\0${typeof id}\0${String(id)}`;
 }
 
 function docOf(params: unknown): string | undefined {
-  const p = record(params);
-  const uri = record(p?.["textDocument"])?.["uri"] ?? p?.["uri"];
+  const p = asRecord(params);
+  const uri = asRecord(p?.["textDocument"])?.["uri"] ?? p?.["uri"];
   return typeof uri === "string" ? uri : undefined;
 }
 
@@ -614,11 +623,11 @@ export class TraceRing implements TraceSink {
     return this.#chars;
   }
 
-  message(dir: "out" | "in", message: unknown): void {
-    const m = record(message);
+  message(dir: LspDirection, message: unknown): void {
+    const m = asRecord(message);
     const method = typeof m?.["method"] === "string" ? m["method"] : undefined;
     // Its `initialize`, whatever the level: once per start.
-    if (method === "initialize" && dir === "out") this.#asking(m!);
+    if (method === InitializeRequest.method && dir === "out") this.#asking(m!);
     else if (
       this.#initId !== undefined &&
       method === undefined &&
@@ -668,8 +677,8 @@ export class TraceRing implements TraceSink {
         return;
       }
       const cancelled =
-        method === "$/cancelRequest"
-          ? this.#asked.get(idKey(dir, record(params)?.["id"]))
+        method === CANCEL_REQUEST
+          ? this.#asked.get(idKey(dir, asRecord(params)?.["id"]))
           : undefined;
       this.#message({
         at,
@@ -726,7 +735,7 @@ export class TraceRing implements TraceSink {
   }
 
   /** A line of what happened around the conversation: always kept. */
-  system(source: "stderr" | "devhub" | "anomaly", text: string): void {
+  system(source: LspTraceSource, text: string): void {
     if (source === "stderr") {
       // Lines, as the server ended them; the rest waits for its end.
       const all = this.#stderr + text;
@@ -759,7 +768,7 @@ export class TraceRing implements TraceSink {
 
   #asking(m: Record<string, unknown>): void {
     const known = this.#owner.known;
-    const params = record(m["params"]);
+    const params = asRecord(m["params"]);
     const root = params?.["rootUri"] ?? params?.["rootPath"];
     this.#initId = m["id"];
     this.#init = {
@@ -767,7 +776,7 @@ export class TraceRing implements TraceSink {
       client: redactText(nameOf(params?.["clientInfo"]) ?? "?", known),
       root: redactText(typeof root === "string" ? root : "(none)", known),
       initOptions: Object.keys(
-        record(params?.["initializationOptions"]) ?? {},
+        asRecord(params?.["initializationOptions"]) ?? {},
       ).sort(),
     };
   }
@@ -779,11 +788,16 @@ export class TraceRing implements TraceSink {
     if ("error" in m) {
       this.#init = {
         ...init,
-        error: summaryOf("error", "initialize", m["error"], this.#owner.known),
+        error: summaryOf(
+          "error",
+          InitializeRequest.method,
+          m["error"],
+          this.#owner.known,
+        ),
       };
       return;
     }
-    const result = record(m["result"]);
+    const result = asRecord(m["result"]);
     const server = nameOf(result?.["serverInfo"]);
     this.#init = {
       ...init,
@@ -795,7 +809,7 @@ export class TraceRing implements TraceSink {
   }
 
   #system(
-    source: "stderr" | "devhub" | "anomaly",
+    source: LspTraceSource,
     text: string,
     more: Pick<LspTraceEntry, "started"> = {},
   ): void {
@@ -887,6 +901,16 @@ export interface TraceWatcher {
   ): void;
 }
 
+/** `entries` of `ring`'s record, as a page is told them. */
+function streamOf(ring: TraceRing, entries: LspTraceEntry[]): LspTraceStream {
+  return {
+    server: ring.server,
+    root: ring.root,
+    entries,
+    ...(ring.init === undefined ? {} : { init: ring.init }),
+  };
+}
+
 /** Every server's record on this host, and the pages that want it. */
 export class LspTrace {
   /** Secrets known by value (the broker's, in the UI host). */
@@ -914,7 +938,7 @@ export class LspTrace {
 
   /** The record of (name, root), made the first time it is asked. */
   ring(server: string, root: string): TraceRing {
-    const key = `${server}\0${root}`;
+    const key = serverKey(server, root);
     let ring = this.#rings.get(key);
     if (ring === undefined) {
       ring = new TraceRing(this, server, root);
@@ -935,12 +959,9 @@ export class LspTrace {
   }
 
   read(): LspTraceStream[] {
-    return [...this.#rings.values()].map((ring) => ({
-      server: ring.server,
-      root: ring.root,
-      entries: [...ring.entries],
-      ...(ring.init === undefined ? {} : { init: ring.init }),
-    }));
+    return [...this.#rings.values()].map((ring) =>
+      streamOf(ring, [...ring.entries]),
+    );
   }
 
   clear(): void {
@@ -963,12 +984,9 @@ export class LspTrace {
 
   #flush(): void {
     if (this.#queued.size === 0) return;
-    const streams = [...this.#queued].map(([ring, entries]) => ({
-      server: ring.server,
-      root: ring.root,
-      entries,
-      ...(ring.init === undefined ? {} : { init: ring.init }),
-    }));
+    const streams = [...this.#queued].map(([ring, entries]) =>
+      streamOf(ring, entries),
+    );
     this.#queued.clear();
     for (const [page, level] of this.#pages)
       if (level.on && !page.closed)

@@ -5,6 +5,7 @@
  * the page's input.
  */
 
+import { commandTitle } from "../model/commands.js";
 import type { FoundAt } from "../model/terminalFind.js";
 import {
 	between,
@@ -29,6 +30,7 @@ import {
 	attachmentIdentity,
 	terminalCells,
 	TerminalFailure,
+	type AttachedView,
 } from "./terminal.js";
 
 /** A cell's look, apart from its text. Colours are 24-bit RGB; absent is the default. */
@@ -138,13 +140,6 @@ export interface VtFrame {
 	readonly wheels?: number;
 }
 
-/** Cells `x0`…`x1` (inclusive) of row `y` of the terminal. */
-export interface CopySpan {
-	readonly y: number;
-	readonly x0: number;
-	readonly x1: number;
-}
-
 /** What the page has to know of a program to give it the mouse. */
 export interface PaneModes {
 	/** It asked for the mouse: a click and the wheel are its own. */
@@ -221,6 +216,13 @@ export type ControlToPage =
  */
 export type ViewEnd = "exited" | "detached" | "stream_ended" | "host_restarted";
 
+/** The colours a terminal's engine answers with, as numbers (`0xrrggbb`). */
+export interface EngineColors {
+	readonly foreground: number;
+	readonly background: number;
+	readonly palette?: readonly number[];
+}
+
 export type PageToControl =
 	/** Keys pressed, in DevHub's one notation, each sent as the terminal sends it. */
 	| { readonly kind: "keys"; readonly keys: readonly Key[] }
@@ -266,26 +268,19 @@ export type PageToControl =
 	 * comes back as `clipboard`.
 	 */
 	| { readonly kind: "copy"; readonly selection: Selection }
-	| {
+	| (EngineColors & {
 			readonly kind: "colors";
-			readonly foreground: number;
-			readonly background: number;
-			readonly palette?: readonly number[];
-	  };
+	  });
 
 /** A page's request about its view, checked like every other request. */
-export interface ViewRequest {
-	readonly surfaceKey: string;
-	readonly attachmentId: string;
-	readonly targetGeneration: number;
+export interface ViewRequest extends AttachedView {
 	readonly message: PageToControl;
 }
 
 const MAX_KEYS = 256;
 const MAX_KEY_LENGTH = 64;
 /** What the person typed did not reach its program, for a reason of DevHub's. */
-export const INPUT_UNREACHED =
-	"入力がターミナルのプログラムに届きませんでした。もう一度入力してください。続くときは「ターミナルを再起動」を実行してください（動いているプログラムは終わりません）。";
+export const INPUT_UNREACHED = `入力がターミナルのプログラムに届きませんでした。もう一度入力してください。続くときは「${commandTitle("restart_terminals")}」を実行してください（動いているプログラムは終わりません）。`;
 
 const MAX_TEXT = 1 << 20;
 /** The longest query of the find bar. */

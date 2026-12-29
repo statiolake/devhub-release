@@ -6,6 +6,7 @@
  * the real Claude adapter and conversation.
  */
 
+import { anAgentId } from "../../../model/ids.testKit.js";
 import { conversationWith } from "./ports.testKit.js";
 import {
 	reapHostGroups,
@@ -24,7 +25,6 @@ import {
 } from "../../../model/conversation.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import type { AgentConversation } from "./conversation.js";
 import { hostOn } from "./conversationHost.js";
 import {
 	agentStateDirectory,
@@ -32,6 +32,7 @@ import {
 	hostSessionCommand,
 } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
+import { idle, until } from "./conversation.testKit.js";
 
 /** The gitignored scratch root; never the OS temp directory. */
 const SCRATCH_ROOT = fileURLToPath(
@@ -59,22 +60,6 @@ afterEach(() => {
 	}
 });
 
-async function until(
-	conversation: AgentConversation,
-	done: (transcript: Transcript) => boolean,
-): Promise<void> {
-	for (let tries = 0; tries < 200; tries += 1) {
-		if (done(conversation.reading().transcript)) return;
-		await new Promise((resolve) => setTimeout(resolve, 25));
-	}
-	throw new Error(
-		`the conversation did not get there: ${JSON.stringify(conversation.reading())}`,
-	);
-}
-
-const idle = (transcript: Transcript) =>
-	transcript.state.phase === "ready" && transcript.state.turn === "none";
-
 const BUILD = entryId("tool:toolu_b1");
 
 function build(transcript: Transcript): ToolEntry {
@@ -91,7 +76,7 @@ describe("Run in Background through a real host", () => {
 		const directory = agentStateDirectory(
 			home,
 			"0123456789ab",
-			"00000000-0000-4000-8000-0000000000b8",
+			anAgentId("00000000-0000-4000-8000-0000000000b8"),
 		);
 		mkdirSync(directory, { recursive: true });
 		const profile = {

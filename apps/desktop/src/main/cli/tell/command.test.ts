@@ -1165,7 +1165,7 @@ describe("devhub --tell task", () => {
 		expect(told("task", "deadline", "3", "2026-11-10")).toEqual({
 			verb: "task-deadline",
 			id: 3,
-			at: Date.parse("2026-11-10"),
+			at: new Date(2026, 10, 10).getTime(),
 		});
 		expect(told("task", "deadline", "3", "--clear")).toEqual({
 			verb: "task-deadline",

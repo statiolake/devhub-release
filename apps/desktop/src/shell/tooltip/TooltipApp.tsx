@@ -14,6 +14,9 @@
  * a release (`releaseTooltip`), and arriving here keeps it up.
  */
 
+import { overflows } from "../scrollRoom";
+import { onResize } from "../onResize";
+import { UsageBar } from "../components/UsageBar";
 import {
   useCallback,
   useEffect,
@@ -23,7 +26,7 @@ import {
 } from "react";
 import { Lingers } from "../motion";
 import { shellBridge } from "../window/bridge";
-import { toAppError } from "../failure";
+import { raise } from "../failure";
 import { isGitHubPage } from "../githubPage";
 import {
   setTooltipSize,
@@ -36,16 +39,20 @@ import type { Size } from "../../model/geometry";
 import { tooltipRect, tooltipRoom } from "../../model/windowLayout";
 import { Glyph } from "../components/sidebar/icons";
 import { StatusPicture } from "../components/StatusMark";
-import { useCopied } from "../components/shell/copying";
+import { useCopy } from "../components/shell/copying";
 import type { TooltipFactLine, TooltipMeterLine } from "./lines";
 import { RETRY_LABEL } from "../../model/noticeWords";
 import { REGISTER_SECRET } from "../../model/secretRef";
 import { resetsIn, resetTime } from "../resetTime";
-import { usageShareWords } from "../../model/usage";
+import { usageShareWords, hasReset } from "../../model/usage";
 import { usageLevel } from "../usageLevel";
 
 /** One that follows another within this appears with no fade. */
 const FOLLOWS_MS = 300;
+
+const raised = (error: unknown): void => {
+  raise(shellBridge(), error);
+};
 
 /**
  * One of the box's links, followed.
@@ -68,7 +75,7 @@ function useFollow(): (
       // What began here is raised and never drawn here: the box has no room
       // for a failure, so it goes to where the window draws failures. A click that quietly did nothing is the failure this catch
       // exists to prevent.
-      .catch((error: unknown) => shellBridge().raiseFailure(toAppError(error)));
+      .catch(raised);
   }, []);
 }
 
@@ -84,15 +91,14 @@ function useMeasure(drawn: unknown): (element: HTMLElement | null) => void {
     let live = true;
     const take = () => {
       if (!live || !node.isConnected) return;
-      const capped = node.scrollHeight > node.clientHeight + 1;
+      const capped = overflows(node);
       if (node.hasAttribute("data-capped") !== capped) {
         node.toggleAttribute("data-capped", capped);
       }
       const box = node.getBoundingClientRect();
       setTooltipSize({ width: box.width, height: box.height });
     };
-    const resized = new ResizeObserver(take);
-    resized.observe(node);
+    const off = onResize([node], take);
     const changed = new MutationObserver(take);
     changed.observe(node, {
       subtree: true,
@@ -104,7 +110,7 @@ function useMeasure(drawn: unknown): (element: HTMLElement | null) => void {
     take();
     return () => {
       live = false;
-      resized.disconnect();
+      off();
       changed.disconnect();
     };
   }, [drawn]);
@@ -212,10 +218,8 @@ function FactLine({
           column reads as a gap nobody meant. The marked facts below it
           keep their column. */}
       {/* The mark names itself on the element that draws it, so the
-          colour a mark wears is a rule about that mark rather than a
-          colour composed with the fact. One
-          place decides what an open Issue's green is: this stylesheet,
-          out of the same tokens the row's own marks light up with. */}
+          colour a mark wears is a rule about that mark
+          (`stateInks.css`) rather than a colour composed with the fact. */}
       {status !== undefined ? (
         <span className="tooltip-line-mark">
           <StatusPicture status={status} />
@@ -325,12 +329,12 @@ function withCopy(
  * It has no tooltip of its own — nothing small in DevHub's tooltips raises
  * one. A click copies through
  * main (`writeClipboard`); once the write lands the mark is a check for a
- * moment (`useCopied`), in place. A write that failed is raised, never confirmed. The
+ * moment, in place. The
  * box stays up while the pointer is in it (`tooltipState.ts`), so this can
  * be reached.
  */
 function CopyPath({ path }: { readonly path: string }) {
-  const [copied, sayCopied] = useCopied<true>();
+  const [copied, say] = useCopy(raised);
   return (
     <button
       type="button"
@@ -342,12 +346,7 @@ function CopyPath({ path }: { readonly path: string }) {
       data-copied={copied || undefined}
       onClick={(event) => {
         event.preventDefault();
-        void shellBridge()
-          .writeClipboard(path)
-          .then(
-            () => sayCopied(true),
-            (error: unknown) => shellBridge().raiseFailure(toAppError(error)),
-          );
+        say(shellBridge().writeClipboard(path));
       }}
     >
       <Glyph name={copied ? "copied" : "copy"} />
@@ -373,7 +372,7 @@ function MeterLine({
   readonly line: TooltipMeterLine;
   readonly now: number;
 }) {
-  const stale = line.resetsAt !== undefined && line.resetsAt <= now;
+  const stale = hasReset(line, now);
   const used = line.loading === true ? undefined : line.usedPercent;
   const act = meterAct(line);
   return (
@@ -401,14 +400,11 @@ function MeterLine({
         </span>
       </div>
       <div
-        className="tooltip-meter-track"
+        className="mac-progress tooltip-meter-track"
         role={line.explain === undefined ? undefined : "img"}
         aria-label={line.explain}
       >
-        <div
-          className="tooltip-meter-fill"
-          style={{ width: `${Math.min(Math.max(used ?? 0, 0), 100)}%` }}
-        />
+        <UsageBar percent={used} />
       </div>
       <div className="tooltip-meter-reset">
         {line.note ?? resetWords(line.resetsAt, now)}
@@ -419,11 +415,7 @@ function MeterLine({
               type="button"
               className="tooltip-meter-act"
               onClick={() => {
-                act
-                  .run()
-                  .catch((error: unknown) =>
-                    shellBridge().raiseFailure(toAppError(error)),
-                  );
+                act.run().catch(raised);
               }}
             >
               {act.label}

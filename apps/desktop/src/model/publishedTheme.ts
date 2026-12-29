@@ -18,10 +18,9 @@
  * "Terminal programs".
  */
 
-import { ANSI_COLOURS } from "./themes/color.js";
 import { join } from "node:path";
 import type { ProfileLocations } from "./profile.js";
-import { hexOf, over, parseCssColor } from "./themes/color.js";
+import { ANSI_COLOURS, hexOf, over, parseCssColor } from "./themes/color.js";
 import { themeKindOf, type Theme, type ThemeKind } from "./themes/theme.js";
 
 /** `dark` or `light`, by the theme's background. */

@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { type RecordedLine } from "../recorded.testKit.js";
+import { seeded } from "../../../../model/random.testKit.js";
+import { fixture } from "./adapter.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	EMPTY_TRANSCRIPT,
@@ -17,11 +19,11 @@ import {
 	WrittenSends,
 	conservationProblems,
 	sendAccount,
-	seeded,
 	PageFold,
 	ledgerProblems,
 } from "../conservation.testKit.js";
 import { CodexAdapter, type CodexAdapterOptions } from "./adapter.js";
+import { wireTurn } from "./adapter.testKit.js";
 
 const MAIN = "00000000-0000-7000-8000-00000000000a";
 const OPTIONS: CodexAdapterOptions = {
@@ -29,17 +31,11 @@ const OPTIONS: CodexAdapterOptions = {
 	cwd: "/home/testuser/project",
 	resumeThreadId: undefined,
 };
-const HANDSHAKE = readFileSync(
-	new URL("./fixtures/handshake.handwritten.ndjson", import.meta.url),
-	"utf8",
-)
-	.split("\n")
-	.filter((line) => line !== "");
+const HANDSHAKE = fixture("handshake.handwritten.ndjson");
 const ANSWERS = HANDSHAKE.slice(0, 3).map(
 	(line) => (JSON.parse(line) as { result: unknown }).result,
 );
 
-type Line = { readonly side: "sent" | "received"; readonly line: string };
 interface Call {
 	readonly id: number;
 	readonly method: string;
@@ -50,17 +46,6 @@ interface Call {
 	};
 }
 
-const turn = (id: string, status: string) => ({
-	id,
-	items: [],
-	itemsView: "notLoaded",
-	status,
-	error: null,
-	startedAt: null,
-	completedAt: null,
-	durationMs: null,
-});
-
 /**
  * A conversation with an app-server played at random: it answers each
  * `turn/start` and `turn/steer` (or refuses it), hands messages back as
@@ -70,7 +55,7 @@ class Walk {
 	readonly adapter = new CodexAdapter(OPTIONS);
 	readonly page = new PageFold();
 	transcript: Transcript = EMPTY_TRANSCRIPT;
-	readonly lines: Line[] = [];
+	readonly lines: RecordedLine[] = [];
 	readonly written = new WrittenSends();
 	/** The server's: the turn running, the calls not answered, the messages taken and not handed back. */
 	running: string | undefined;
@@ -123,11 +108,11 @@ class Walk {
 			this.running = `turn-${String(this.#turns)}`;
 			this.received({
 				id: call.id,
-				result: { turn: turn(this.running, "inProgress") },
+				result: { turn: wireTurn(this.running, "inProgress") },
 			});
 			this.received({
 				method: "turn/started",
-				params: { threadId: MAIN, turn: turn(this.running, "inProgress") },
+				params: { threadId: MAIN, turn: wireTurn(this.running, "inProgress") },
 			});
 			this.taken.push({ clientId, text: words, turn: this.running });
 			return;
@@ -173,7 +158,7 @@ class Walk {
 		this.taken = this.taken.filter((each) => each.turn !== ended);
 		this.received({
 			method: "turn/completed",
-			params: { threadId: MAIN, turn: turn(ended, "completed") },
+			params: { threadId: MAIN, turn: wireTurn(ended, "completed") },
 		});
 	}
 
@@ -302,13 +287,16 @@ describe("the messages written to Codex", () => {
 		const call = walk.calls.shift()!;
 		walk.received({
 			method: "turn/started",
-			params: { threadId: MAIN, turn: turn("late", "inProgress") },
+			params: { threadId: MAIN, turn: wireTurn("late", "inProgress") },
 		});
 		walk.received({
 			method: "turn/completed",
-			params: { threadId: MAIN, turn: turn("late", "completed") },
+			params: { threadId: MAIN, turn: wireTurn("late", "completed") },
 		});
-		walk.received({ id: call.id, result: { turn: turn("late", "completed") } });
+		walk.received({
+			id: call.id,
+			result: { turn: wireTurn("late", "completed") },
+		});
 		expect(ends()).toEqual([
 			["devhub-person-0", "devhub-person-1"],
 			["devhub-person-2"],
@@ -385,7 +373,7 @@ describe("whether Codex has a turn open", () => {
 		// A turn the CLI started by itself.
 		walk.received({
 			method: "turn/started",
-			params: { threadId: MAIN, turn: turn("own", "inProgress") },
+			params: { threadId: MAIN, turn: wireTurn("own", "inProgress") },
 		});
 		expect(walk.transcript.turnOpen).toBe(true);
 		walk.running = "own";

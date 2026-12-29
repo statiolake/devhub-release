@@ -43,7 +43,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import platform
 import shutil
 import struct
 import subprocess
@@ -55,6 +54,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from build_recipe import baseline_violations  # noqa: E402
+from build_tmux import MACHINES  # noqa: E402
+from product_metadata import host_target  # noqa: E402
 
 # qemu-user's CPU model for each architecture's baseline.
 QEMU = {
@@ -203,10 +204,7 @@ def main() -> int:
 	)
 	args = parser.parse_args()
 
-	machine = platform.machine()
-	machine = {"amd64": "x86_64", "arm64": "aarch64"}.get(machine.lower(), machine)
-	if machine not in QEMU:
-		raise SystemExit(f"no baseline CPU known for {machine}")
+	machine = MACHINES[host_target().partition("-")[2]]
 	qemu = QEMU[machine][0]
 	if shutil.which(qemu) is None:
 		raise SystemExit(f"{qemu} not found: install it with `sudo apt-get install -y qemu-user`")

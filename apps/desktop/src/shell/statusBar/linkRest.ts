@@ -11,26 +11,13 @@
  * stays on one link reaches main. Nothing is fetched: no page, no prerender.
  */
 
+import { isWebUrl } from "../../model/outsideLinks.js";
+import { isPointersHint } from "./hintSource";
 import { watchHint } from "./registry";
 import { SETTLED_MS } from "../../model/hand";
 
 /** How long the pointer stays on a link before its origin is connected. */
 const REST_MS = SETTLED_MS;
-
-/** Whose hint is the pointer's: the document's links, a terminal's cells, a tab's page. */
-function pointers(source: string): boolean {
-  return (
-    source === "pointer" ||
-    source.startsWith("terminal:") ||
-    source.startsWith("browser:")
-  );
-}
-
-function web(destination: string): boolean {
-  return (
-    destination.startsWith("https://") || destination.startsWith("http://")
-  );
-}
 
 export function installLinkRest(
   rested: (url: string, source: string) => void,
@@ -39,7 +26,7 @@ export function installLinkRest(
   let on: string | undefined;
   let from: string | undefined;
   const stop = watchHint((source, destination) => {
-    if (!pointers(source)) return;
+    if (!isPointersHint(source)) return;
     // One source letting go (the document's, as the pointer goes into a
     // page or a terminal) is not the pointer leaving another's link.
     if (destination === undefined && source !== from) return;
@@ -48,7 +35,7 @@ export function installLinkRest(
     waiting = undefined;
     on = destination;
     from = source;
-    if (destination === undefined || !web(destination)) return;
+    if (destination === undefined || !isWebUrl(destination)) return;
     waiting = setTimeout(() => {
       waiting = undefined;
       rested(destination, source);

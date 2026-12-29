@@ -5,6 +5,7 @@ import { OpenRequests } from "../openRequests.js";
 import { heldOpen } from "../openRequests.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
+	oneTurn,
 	CWD,
 	fixture,
 	Harness,
@@ -133,24 +134,6 @@ describe("a fork of another thread", () => {
 });
 
 describe("taking back the last turn", () => {
-	/** A thread past one whole turn, "go", with both approvals accepted. */
-	function oneTurn(): Harness {
-		const harness = ready();
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
-		for (const line of fixture("turn.handwritten.ndjson")) {
-			for (const event of harness.receive(line).events) {
-				if (event.type === "request-opened") {
-					harness.command({
-						kind: "answer",
-						request: event.request.id,
-						answer: { kind: "choice", choiceId: "accept", text: undefined },
-					});
-				}
-			}
-		}
-		return harness;
-	}
-
 	const USER = `${MAIN}/item-user`;
 	const REVERTED = {
 		id: 6,

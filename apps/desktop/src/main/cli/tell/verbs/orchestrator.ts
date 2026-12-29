@@ -3,12 +3,18 @@
  * doing.
  */
 
+import { byName } from "../../../../model/nameOrder.js";
+import { leaderRunningWords } from "../../../../model/orchestratorLaunch.js";
 import { escalationRef } from "../../../../model/raised.js";
 import type { Agent } from "../../../../model/agent.js";
-import { dateTime } from "../../../../model/clockTime.js";
+import { dateTime, timeOfDay } from "../../../../model/clockTime.js";
 import type { TellPorts, TellAnswer } from "../ports.js";
 import type { VerbTable, TellCall } from "../call.js";
-import { modeLine, githubPollingLine } from "../words/orchestrator.js";
+import {
+	modeLine,
+	githubPollingLine,
+	modeJson,
+} from "../words/orchestrator.js";
 import { forkWaitEnglish } from "../../../../model/forkWait.js";
 import { Refusal } from "../../../../model/refusal.js";
 import type { TellCommand } from "../command.js";
@@ -16,6 +22,8 @@ import { refuseMissing } from "../missing.js";
 import { openAgent } from "../agents.js";
 import { countsWords } from "../words/plan.js";
 import { byState } from "../../../../model/taskState.js";
+
+const DROPPED = "を捨てました (マスターが捨てたと記録しました)。";
 
 type Ports = Pick<
 	TellPorts,
@@ -102,7 +110,7 @@ export function orchestratorVerbs(
 			// instructions need work (`docs/orchestrator.md`, "Named wrong turns").
 			const decoys = ports.orchestrator.decoys.counts;
 			const chosen = Object.entries(decoys).sort(
-				(a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+				(a, b) => b[1] - a[1] || byName(a[0], b[0]),
 			);
 			return {
 				message: [
@@ -140,7 +148,7 @@ export function orchestratorVerbs(
 					message:
 						keys.length === 0
 							? "捨てる待ちはありません (マスターの言葉はキーを指定したときだけ捨てます)。"
-							: `${keys.join(", ")} を捨てました (マスターが捨てたと記録しました)。`,
+							: `${keys.join(", ")} ${DROPPED}`,
 					data: { dropped: keys },
 				};
 			}
@@ -149,7 +157,7 @@ export function orchestratorVerbs(
 				command.words === true,
 			);
 			return {
-				message: `${command.key!} を捨てました (マスターが捨てたと記録しました)。`,
+				message: `${command.key!} ${DROPPED}`,
 				data: { dropped: [command.key!] },
 			};
 		},
@@ -193,10 +201,7 @@ async function startOrchestrator(
 		);
 	}
 	const running = ports.orchestrator.orchestratorAgentId;
-	if (running !== undefined)
-		missing.push(
-			`リーダーはもう動いています (${running})。動かせるのは 1 つだけなので、先に orchestrator stop で止めてください`,
-		);
+	if (running !== undefined) missing.push(leaderRunningWords(running));
 	refuseMissing(missing);
 	const agentId = await ports.orchestratorRow.start({
 		root: command.root!,
@@ -217,7 +222,7 @@ function orchestratorEvents(ports: Ports, last: number): TellAnswer {
 				: entries
 						.map(
 							(entry) =>
-								`${String(entry.seq).padStart(4)} ${new Date(entry.at).toTimeString().slice(0, 8)} ${entry.fate.padEnd(9)} ${entry.line}`,
+								`${String(entry.seq).padStart(4)} ${timeOfDay(entry.at, "seconds")} ${entry.fate.padEnd(9)} ${entry.line}`,
 						)
 						.join("\n"),
 		data: { events: entries },
@@ -265,8 +270,7 @@ function orchestratorStatus(ports: Ports): TellAnswer {
 			status: status ?? null,
 			presentation: agent?.presentation ?? null,
 			counts,
-			paused: mode.mode === "off",
-			mode: mode.mode,
+			...modeJson(mode.mode),
 			autoSaving: mode.autoSaving ?? null,
 			github,
 			root: ports.orchestratorRow.configuredRoot() ?? null,

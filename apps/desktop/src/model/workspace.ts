@@ -201,6 +201,11 @@ export class Workspace extends Closable {
     return this.pinnedValue;
   }
 
+  /** Held open by the person and the orchestrator both: the person closing it only lets go of theirs. */
+  get heldByBoth(): boolean {
+    return this.pinned && this.managed;
+  }
+
   /** Mark it as opened by the person; whether anything changed. */
   setPinned(pinned: boolean): boolean {
     if (this.pinnedValue === pinned) return false;

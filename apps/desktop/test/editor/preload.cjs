@@ -14,16 +14,22 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const channels = ipcRenderer.sendSync("editor-test:channels");
 
+/** What main tells on `channel`, each time. */
+const on = (channel, listener) => {
+  const handler = (_event, value) => listener(value);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+};
+
 /**
  * Something that stands, as the real bridge hears it (a `state` of
  * `src/ipc/calls.ts`): the page listens and says so, and main tells it on the
  * same channel, then and at each change.
  */
 const standing = (channel, listener) => {
-  const handler = (_event, value) => listener(value);
-  ipcRenderer.on(channel, handler);
+  const stop = on(channel, listener);
   ipcRenderer.send(channel);
-  return () => ipcRenderer.removeListener(channel, handler);
+  return stop;
 };
 
 /** The Editor's half of the window's bridge (`ShellBridge.editor`). */
@@ -31,17 +37,20 @@ const editor = {
   getEditorStart: () => ipcRenderer.invoke(channels.getEditorStart),
   // The Workspace's tree, as the test's main keeps it (the app's own
   // `TreeLayout`): a pane command, the page's windows, its asks about them.
-  runEditorPane: (words, byKey) =>
-    ipcRenderer.invoke(channels.runEditorPane, words, byKey),
+  // Answered once the page has heard the tree it made, as the window's
+  // bridge answers it (`Call.afterSaid`, `src/ipc/calls.ts`).
+  runEditorPane: async (words, byKey) => {
+    await ipcRenderer.invoke(channels.runEditorPane, words, byKey);
+    await new Promise((said) => {
+      ipcRenderer.once(channels.onSaid, said);
+      ipcRenderer.send(channels.askSaid);
+    });
+  },
   tellEditorWindows: (windows) => {
     ipcRenderer.send(channels.tellEditorWindows, windows);
   },
   takeEditorPaneAsks: () => ipcRenderer.invoke(channels.takeEditorPaneAsks),
-  onEditorPaneAsk: (listener) => {
-    const handler = (_event, ask) => listener(ask);
-    ipcRenderer.on(channels.onEditorPaneAsk, handler);
-    return () => ipcRenderer.removeListener(channels.onEditorPaneAsk, handler);
-  },
+  onEditorPaneAsk: (listener) => on(channels.onEditorPaneAsk, listener),
   answerEditorPane: (id, answer) => {
     ipcRenderer.send(channels.answerEditorPane, id, answer);
   },
@@ -51,9 +60,8 @@ const editor = {
   // The Editor settings' layers, as main publishes them; a run's or a
   // file's value is set globally or for a language.
   onEditorSettings: (listener) => standing(channels.onEditorSettings, listener),
-  setEditorSetting: (key, value, language) => {
-    ipcRenderer.send(channels.setEditorSetting, key, value, language);
-  },
+  setEditorSetting: (key, value, language) =>
+    ipcRenderer.invoke(channels.setEditorSetting, key, value, language),
   persistEditorSetting: (key, value, language) =>
     ipcRenderer.invoke(channels.persistEditorSetting, key, value, language),
   commandLineNow: () => ipcRenderer.invoke(channels.commandLineNow),
@@ -82,21 +90,12 @@ const editor = {
   watchEditorFiles: (files) => {
     ipcRenderer.send(channels.watchEditorFiles, files);
   },
-  onEditorFileChanged: (listener) => {
-    const handler = (_event, change) => listener(change);
-    ipcRenderer.on(channels.onEditorFileChanged, handler);
-    return () =>
-      ipcRenderer.removeListener(channels.onEditorFileChanged, handler);
-  },
+  onEditorFileChanged: (listener) => on(channels.onEditorFileChanged, listener),
   // What git says of the files: this main has none to read, and says nothing.
   followEditorGit: (follow) => {
     ipcRenderer.send(channels.followEditorGit, follow);
   },
-  onEditorGit: (listener) => {
-    const handler = (_event, reading) => listener(reading);
-    ipcRenderer.on(channels.onEditorGit, handler);
-    return () => ipcRenderer.removeListener(channels.onEditorGit, handler);
-  },
+  onEditorGit: (listener) => on(channels.onEditorGit, listener),
   readEditorGitBase: (path) =>
     ipcRenderer.invoke(channels.readEditorGitBase, path),
   askFolderTrust: (folder) =>
@@ -109,12 +108,7 @@ const editor = {
   resolveEditorNotice: (key) => {
     ipcRenderer.send(channels.resolveEditorNotice, key);
   },
-  onEditorNoticeAction: (listener) => {
-    const handler = (_event, action) => listener(action);
-    ipcRenderer.on(channels.onEditorNoticeAction, handler);
-    return () =>
-      ipcRenderer.removeListener(channels.onEditorNoticeAction, handler);
-  },
+  onEditorNoticeAction: (listener) => on(channels.onEditorNoticeAction, listener),
   tellEditorModified: (names) => {
     ipcRenderer.send(channels.tellEditorModified, names);
   },
@@ -124,30 +118,13 @@ const editor = {
   discardEditorBackup: (number) => {
     ipcRenderer.send(channels.discardEditorBackup, number);
   },
-  onEditorFlush: (listener) => {
-    const handler = () => listener();
-    ipcRenderer.on(channels.onEditorFlush, handler);
-    return () => ipcRenderer.removeListener(channels.onEditorFlush, handler);
-  },
+  onEditorFlush: (listener) => on(channels.onEditorFlush, listener),
   onEditorShowExtension: () => () => undefined,
   // The Markdown preview: its toggle as the chord sends it, its links and
   // pictures answered by the test's main.
-  onEditorToggleMarkdownPreview: (listener) => {
-    const handler = () => listener();
-    ipcRenderer.on(channels.onEditorToggleMarkdownPreview, handler);
-    return () =>
-      ipcRenderer.removeListener(
-        channels.onEditorToggleMarkdownPreview,
-        handler,
-      );
-  },
+  onEditorToggleMarkdownPreview: (listener) => on(channels.onEditorToggleMarkdownPreview, listener),
   // `open_in_builtin_browser` / `open_in_system_browser`, as the real bridge.
-  onEditorOpenInBrowser: (listener) => {
-    const handler = (_event, where) => listener(where);
-    ipcRenderer.on(channels.onEditorOpenInBrowser, handler);
-    return () =>
-      ipcRenderer.removeListener(channels.onEditorOpenInBrowser, handler);
-  },
+  onEditorOpenInBrowser: (listener) => on(channels.onEditorOpenInBrowser, listener),
   openEditorFileInBrowser: (path, where) =>
     ipcRenderer.invoke(channels.openEditorFileInBrowser, path, where),
   openEditorLink: (url) => ipcRenderer.invoke(channels.openEditorLink, url),
@@ -169,11 +146,7 @@ const editor = {
   cancelEditorSearch: (id) => {
     ipcRenderer.send(channels.cancelEditorSearch, id);
   },
-  onEditorSearch: (listener) => {
-    const handler = (_event, event) => listener(event);
-    ipcRenderer.on(channels.onEditorSearch, handler);
-    return () => ipcRenderer.removeListener(channels.onEditorSearch, handler);
-  },
+  onEditorSearch: (listener) => on(channels.onEditorSearch, listener),
   listEditorDirectory: (path) =>
     ipcRenderer.invoke(channels.listEditorDirectory, path),
   createEditorPath: (path, directory) =>
@@ -198,12 +171,7 @@ const editor = {
   watchEditorDirectories: (paths) => {
     ipcRenderer.send(channels.watchEditorDirectories, paths);
   },
-  onEditorDirectoryChanged: (listener) => {
-    const handler = (_event, change) => listener(change);
-    ipcRenderer.on(channels.onEditorDirectoryChanged, handler);
-    return () =>
-      ipcRenderer.removeListener(channels.onEditorDirectoryChanged, handler);
-  },
+  onEditorDirectoryChanged: (listener) => on(channels.onEditorDirectoryChanged, listener),
   askEditor: (request) => ipcRenderer.invoke(channels.askEditor, request),
   runBoundCommand: (command, args) =>
     ipcRenderer.invoke(channels.runBoundCommand, command, args),
@@ -213,12 +181,7 @@ const editor = {
   reconnectExtensionHosts: () => {
     ipcRenderer.send(channels.reconnectExtensionHosts);
   },
-  onExtensionHostState: (listener) => {
-    const handler = (_event, state) => listener(state);
-    ipcRenderer.on(channels.onExtensionHostState, handler);
-    return () =>
-      ipcRenderer.removeListener(channels.onExtensionHostState, handler);
-  },
+  onExtensionHostState: (listener) => on(channels.onExtensionHostState, listener),
 };
 
 contextBridge.exposeInMainWorld("devhub", {
@@ -237,11 +200,7 @@ contextBridge.exposeInMainWorld("devhub", {
   // The window's palette, as `src/preload/shell.ts` hands it on: the test
   // sends it with each theme it wears (`wear`), so the page's tokens are the
   // theme's, the whole page dark in a dark theme.
-  onTheme: (listener) => {
-    const handler = (_event, palette) => listener(palette);
-    ipcRenderer.on("editor-test:palette", handler);
-    return () => ipcRenderer.removeListener("editor-test:palette", handler);
-  },
+  onTheme: (listener) => on("editor-test:palette", listener),
   // The Editor's theme, worn by the document (`ShellDocument`, here the page).
   onEditorTheme: (listener) => standing(channels.onEditorTheme, listener),
   // The person's bindings.

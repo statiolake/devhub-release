@@ -1,3 +1,7 @@
+import { goTo } from "../../../model/intents";
+import { staysIn } from "../../window/focusAt";
+import { leavesBy } from "../shell/leavesBy";
+import { ASSIGN_AN_ISSUE } from "../../../model/noticeWords";
 import {
   useCallback,
   useEffect,
@@ -30,7 +34,6 @@ import { shellBridge } from "../../window/bridge";
 import { runCommandLine } from "../../window/runCommandLine";
 import { useContextOf, useModel } from "../../model/documentModel";
 import { Divider } from "../Divider";
-import { isImeComposing } from "../../../model/ime";
 import { Glyph } from "./icons";
 import { RowTooltip } from "./RowTooltip";
 import {
@@ -46,20 +49,25 @@ import {
 } from "./orchestratorLanes";
 import { useSettledArrangement } from "./orchestratorGroup";
 import { useGlide } from "../../glide";
+import { useLingering } from "../../motion";
 import { useChordKeys } from "../../ChordKeys";
 import { useSharedStructure } from "../../model/sharedStructure";
 import { useKeptScroll } from "./useKeptScroll";
-import { mergeExitingRows, useClosingExit } from "./closingExit";
 import { useReorder } from "./useReorder";
 import { useTreeWalk } from "./useTreeWalk";
 import { useSidebarOverlay } from "./useSidebarOverlay";
 import { ORCHESTRATOR_IDENTITY, rowIdentity } from "./rowDescription";
 import { AgentRowItem } from "./AgentRow";
-import { ClosingGhostRow, WorkspaceRow } from "./WorkspaceRow";
+import {
+  ClosingGhostRow,
+  WorkspaceRow,
+  type RowSelection,
+} from "./WorkspaceRow";
 import { OrchestratorRow } from "./OrchestratorRow";
 import type { Point } from "../../../model/geometry";
 import { RowContext, type RowContextValue, useSelectRow } from "./rowContext";
 import { isClosing } from "../../../model/close";
+import { treeItemUnder } from "./treeItem";
 
 export interface SidebarProps {
   readonly snapshot: AppSnapshotWire;
@@ -69,25 +77,6 @@ export interface SidebarProps {
    * as the window does.
    */
   readonly mayRun?: (command: CommandId) => boolean;
-}
-
-/**
- * What a row reads of the projection beyond its own Workspace, as scalars:
- * the rows are memoised (`memo`), and a scalar that did not move is what
- * lets a row that did not change skip a snapshot (`sharedStructure.ts`).
- */
-interface RowSelection {
-  /** This Workspace's row is the selection. */
-  readonly selected: boolean;
-  /** The selected Agent, when it is one of this Workspace's. */
-  readonly selectedAgentId: string | undefined;
-  /**
-   * The keys are in the Sidebar and the selection is in this row: its
-   * selected row is then the current one (`data-current` on the row's tree
-   * item; the row primitive draws it). False for every other row, so the
-   * keys coming and going redraw the one row that shows it.
-   */
-  readonly keyed: boolean;
 }
 
 /** `workspace`'s part of the selection, `context`; `keyed`, the column's. */
@@ -120,9 +109,6 @@ function SidebarResizeHandle({
   readonly onPreview: (width: number | null) => void;
   readonly onCommit: (width: number) => void;
 }) {
-  const moveByKeyboard = (delta: number) =>
-    onCommit(clampSidebarWidth(width + delta));
-
   return (
     <Divider
       className="sidebar-resize-handle"
@@ -140,21 +126,15 @@ function SidebarResizeHandle({
           },
         };
       }}
-      role="separator"
       aria-label="サイドバーのサイズを変更"
-      aria-orientation="vertical"
       aria-valuemin={SIDEBAR_MIN_WIDTH}
       aria-valuemax={SIDEBAR_MAX_WIDTH}
       aria-valuenow={width}
-      tabIndex={0}
+      onStep={(by) => {
+        onCommit(clampSidebarWidth(width + by));
+      }}
       onKeyDown={(event) => {
-        if (event.key === "ArrowLeft") {
-          event.preventDefault();
-          moveByKeyboard(-4);
-        } else if (event.key === "ArrowRight") {
-          event.preventDefault();
-          moveByKeyboard(4);
-        } else if (event.key === "Home") {
+        if (event.key === "Home") {
           event.preventDefault();
           onCommit(SIDEBAR_MIN_WIDTH);
         } else if (event.key === "End") {
@@ -245,14 +225,12 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
         `${group.lane.id}:${group.items.map((item) => item.key).join(",")}`,
     )
     .join("|");
-  // Rows that have finished closing, still on screen for as long as it takes
-  // them to leave. See `closingExit.ts`.
   const digits = useChordKeys()?.digits;
-  const exiting = useClosingExit(workspaces);
-  const rows = useMemo(
-    () => mergeExitingRows(workspaces, exiting),
-    [workspaces, exiting],
-  );
+  // A row that has finished closing leaves the snapshot at once, and stays on
+  // screen for its leaving, where it was: the rows below would otherwise jump
+  // up under the pointer. Only one that was closing: a snapshot replaced
+  // whole (a reload, a restore) plays no dozen exits.
+  const rows = useLingering(workspaces, (one) => one.id, isClosing);
   // The digit each live row answers to: `Cmd+Q 1` is the first workspace
   // below Scratch, as main counts them. A row that is leaving is not counted,
   // and rows past the ninth keep their folder. A row wears its digit only
@@ -362,11 +340,9 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
                 openGroup: (row: WorkspaceWire) => {
                   // The command acts on the Workspace in view: the row's, once
                   // it is. One that could not be shown is said by `dispatch`.
-                  void dispatch({
-                    type: "select_context",
-                    context: { kind: "workspace", workspaceId: row.id },
-                    reason: "explicit",
-                  }).then((outcome) => {
+                  void dispatch(
+                    goTo({ kind: "workspace", workspaceId: row.id }),
+                  ).then((outcome) => {
                     if (outcome !== undefined) runCommandLine("show_group");
                   });
                 },
@@ -513,8 +489,7 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
           setKeyed(event.target.matches(":focus-visible"));
         }}
         onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget))
-            setKeyed(false);
+          if (!staysIn(event.currentTarget, event)) setKeyed(false);
         }}
         // Collapsed is drawn and never rendered differently: the same rows in the
         // same order, with the words taken off. So the tree the arrows walk, the
@@ -533,10 +508,7 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
         // card goes, the way a browser's tab bar folds away after a tab is
         // picked.
         onClickCapture={(event) => {
-          const item = (event.target as Element).closest<HTMLElement>(
-            "[data-tree-item-id]",
-          );
-          if (item !== null) overlay.dismiss();
+          if (treeItemUnder(event.target) !== null) overlay.dismiss();
         }}
         // A row is in the air, so the rows it may not land among are dimmed:
         // the lit part of the list is the range. See `styles/reorder.css`.
@@ -548,9 +520,7 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
         // native menu (`rowMenu.ts`) and answers its own Escape before this
         // page ever sees the key, so the key means one thing at a time.
         onKeyDown={(event) => {
-          if (isImeComposing(event.nativeEvent)) return;
-          if (event.key !== "Escape") return;
-          event.preventDefault();
+          if (!leavesBy(event)) return;
           // The floating Sidebar goes first; the keyboard goes back with it.
           overlay.dismiss();
           leaveSidebar();
@@ -631,7 +601,7 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
                   <button
                     className="mac-icon-button"
                     type="button"
-                    aria-label="Issue をアサイン"
+                    aria-label={ASSIGN_AN_ISSUE}
                     onClick={() => {
                       runCommandLine("open_issue_picker");
                     }}
@@ -660,18 +630,18 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
                 "No workspaces open" underneath it is exactly the jump the ghost
                 is there to prevent. */}
             {rows.length > 0 ? (
-              rows.map((entry) =>
-                entry.kind === "exiting" ? (
-                  <ClosingGhostRow key={entry.row.id} label={entry.row.label} />
+              rows.map(({ item: workspace, leaving }) =>
+                leaving ? (
+                  <ClosingGhostRow key={workspace.id} label={workspace.label} />
                 ) : (
-                  workspaceRow(entry.workspace, entry.workspace.id, {
+                  workspaceRow(workspace, workspace.id, {
                     chordDigit: digits?.find(
-                      (digit) => digit === liveDigits.get(entry.workspace.id),
+                      (digit) => digit === liveDigits.get(workspace.id),
                     ),
                     // A managed Workspace here holds an agent of the person's
                     // (`holdsOwnAgents`): this row lists those, the
                     // Orchestrator row's the managed ones.
-                    side: entry.workspace.managed === true ? "own" : undefined,
+                    side: workspace.managed === true ? "own" : undefined,
                   })
                 ),
               )

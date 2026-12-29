@@ -4,33 +4,14 @@
  * the theme with it. Decorative: the control they sit in carries the name.
  */
 
+import { LineSign, CHEVRON_SIGN, CLOSE_SIGN } from "../components/signs";
 import type { ReactNode } from "react";
 
 function Icon({ children }: { readonly children: ReactNode }) {
   return (
-    <svg
-      className="conversation-icon"
-      viewBox="0 0 16 16"
-      width="1em"
-      height="1em"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
+    <LineSign className="conversation-icon" width="1em" height="1em">
       {children}
-    </svg>
-  );
-}
-
-export function SendIcon() {
-  return (
-    <Icon>
-      <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
-    </Icon>
+    </LineSign>
   );
 }
 
@@ -119,12 +100,13 @@ export function ArrowUpIcon() {
   );
 }
 
+/** What sends a message: an arrow up, today. */
+export function SendIcon() {
+  return <ArrowUpIcon />;
+}
+
 export function CloseIcon() {
-  return (
-    <Icon>
-      <path d="M4 4l8 8M12 4l-8 8" />
-    </Icon>
-  );
+  return <Icon>{CLOSE_SIGN}</Icon>;
 }
 
 export function ArrowLeftIcon() {
@@ -136,19 +118,11 @@ export function ArrowLeftIcon() {
 }
 
 export function ChevronDownIcon() {
-  return (
-    <Icon>
-      <path d="m4 6 4 4 4-4" />
-    </Icon>
-  );
+  return <Icon>{CHEVRON_SIGN.down}</Icon>;
 }
 
 export function ChevronRightIcon() {
-  return (
-    <Icon>
-      <path d="m6 4 4 4-4 4" />
-    </Icon>
-  );
+  return <Icon>{CHEVRON_SIGN.right}</Icon>;
 }
 
 /** Fill the pane: corners pushed out to the edges. */
@@ -212,11 +186,7 @@ export function SlidesIcon() {
 
 /** The previous slide. */
 export function ChevronLeftIcon() {
-  return (
-    <Icon>
-      <path d="m10 4-4 4 4 4" />
-    </Icon>
-  );
+  return <Icon>{CHEVRON_SIGN.left}</Icon>;
 }
 
 /** Save to a file: an arrow down into a tray. */

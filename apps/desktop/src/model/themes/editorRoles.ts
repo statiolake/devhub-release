@@ -32,6 +32,7 @@
  * makes Monaco's theme and the page's own colours from them.
  */
 
+import { median } from "../median.js";
 import {
   contrast,
   distance,
@@ -42,8 +43,12 @@ import {
   type Oklch,
   HUE_SLOTS,
   TEXT_CONTRAST,
+  clearer,
 } from "./color.js";
 import type { Theme } from "./theme.js";
+
+/** What of a theme its colours are made from: all but its name. */
+export type ThemeColours = Omit<Theme, "name">;
 
 /** One token colour rule, as a VS Code theme's `tokenColors` states it. */
 export interface TokenColor {
@@ -122,14 +127,6 @@ const CANONICAL_HUE: Readonly<Record<number, number>> = {
   6: 200, // cyan
 };
 
-function median(values: readonly number[]): number {
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1
-    ? (sorted[middle] ?? 0)
-    : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
-}
-
 /**
  * One hue slot's syntax colour: the normal variant when it reads, else the
  * bright one, lifted to `TEXT_CONTRAST` if neither does. A theme's own colour
@@ -138,8 +135,7 @@ function median(values: readonly number[]): number {
 function readable(normal: string, bright: string, bg: string): string {
   if (contrast(normal, bg) >= TEXT_CONTRAST) return normal;
   if (contrast(bright, bg) >= TEXT_CONTRAST) return bright;
-  const better = contrast(normal, bg) >= contrast(bright, bg) ? normal : bright;
-  return withContrast(better, bg, TEXT_CONTRAST);
+  return withContrast(clearer(normal, bright, bg), bg, TEXT_CONTRAST);
 }
 
 /**
@@ -149,7 +145,7 @@ function readable(normal: string, bright: string, bg: string): string {
  * lightness and chroma. A theme that is grey on purpose (most slots without
  * chroma) is left grey: its roles are then told apart by weight and slant.
  */
-function hueSlots(theme: Theme): {
+function hueSlots(theme: ThemeColours): {
   readonly colors: Readonly<Record<number, string>>;
   readonly monochrome: boolean;
 } {
@@ -163,8 +159,8 @@ function hueSlots(theme: Theme): {
   const lch = raw.map(oklchOf);
   const chromas = lch.map((value) => value.c);
   const typical: Oklch = {
-    l: median(lch.map((value) => value.l)),
-    c: Math.max(0.08, median(chromas)),
+    l: median(lch.map((value) => value.l)) ?? 0,
+    c: Math.max(0.08, median(chromas) ?? 0),
     h: 0,
   };
   const monochrome = chromas.filter((c) => c < 0.03).length >= 4;
@@ -203,7 +199,7 @@ function between(a: string, b: string, t: number): string {
   });
 }
 
-export function editorRoles(theme: Theme): EditorRoles {
+export function editorRoles(theme: ThemeColours): EditorRoles {
   const bg = theme.background;
   const fg = theme.foreground;
   const { colors: hues, monochrome } = hueSlots(theme);
@@ -233,14 +229,16 @@ export function editorRoles(theme: Theme): EditorRoles {
   // selection may be meant to swap the text's colour too, as Catppuccin's
   // is); else the ground tinted toward a blueish foreground, as far as the
   // text keeps 3.5:1.
+  const reads = (ground: Parameters<typeof contrast>[1]) =>
+    contrast(fg, ground) >= 3.5;
   const ownSelection = theme.selectionBackground;
   let selection = ownSelection;
-  if (contrast(fg, ownSelection) < 3.5 || distance(ownSelection, bg) <= 0.04) {
+  if (!reads(ownSelection) || distance(ownSelection, bg) <= 0.04) {
     const tint = mix(fg, blue, 0.6);
     selection = mix(bg, tint, 0.06);
     for (let amount = 0.24; amount > 0.06; amount -= 0.02) {
       const candidate = mix(bg, tint, amount);
-      if (contrast(fg, candidate) >= 3.5) {
+      if (reads(candidate)) {
         selection = candidate;
         break;
       }

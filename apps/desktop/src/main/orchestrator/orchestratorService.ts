@@ -33,6 +33,9 @@
  * reading here goes by the status the agent had before it (`workStatus`).
  */
 
+import { hasPersonWords } from "../../model/tasks.js";
+import type { Clock } from "../../model/clock.js";
+import type { AnswerForRelated } from "./quickAsk.js";
 import { type UsageOver } from "../../model/usageClis.js";
 import { pullKeysOf } from "../../model/cardTree.js";
 import type { RunningWork } from "../../model/runningWork.js";
@@ -43,17 +46,15 @@ import type { Agent } from "../../model/agent.js";
 import type { WorkspaceId, AgentId } from "../../model/ids.js";
 import { type Numbered } from "../../model/archive.js";
 import type { OtherEscalation } from "../../model/escalations.js";
+import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import type { StartCommand } from "../cli/tell/call.js";
-import {
-	type CredentialQuestionRef,
-	sameCondition,
-} from "../../model/condition.js";
+import { type CredentialQuestionRef, isAmong } from "../../model/condition.js";
 import type { CredentialQuestion } from "../secrets/credentials.js";
 import type { BrowserAskOf } from "../browser/browserAgents.js";
 import type { TaskId, EscalationId } from "../../model/orchestrationIds.js";
-import type { RequestAnswer } from "../../model/conversation.js";
+import type { RequestAnswer, RequestId } from "../../model/conversation.js";
 import { SWEEP_INTERVAL_MS } from "../../model/passTimes.js";
-import { type DuePart, HeldTimers, type SetTimer } from "./heldTimers.js";
+import { type DuePart, HeldTimers } from "./heldTimers.js";
 import type { TurnWords } from "../../model/turns.js";
 import { spokenBy, leaderTo, MASTER, systemNotice } from "./memberMessages.js";
 import { type Closed } from "../../model/archive.js";
@@ -72,17 +73,22 @@ import {
 	backgroundWatched,
 	notReadKinds,
 } from "../../model/taskMoment.js";
-import { judge, loopStep, type LoopAction } from "../../model/loop.js";
+import {
+	actsOf,
+	judge,
+	loopStep,
+	tellsSomeone,
+	type LoopAction,
+} from "../../model/loop.js";
 import { MemberRuns } from "./runBackground.js";
-import type { BlockedByWrite } from "./githubWrites.js";
+import type { BlockedByWrite, RefusedWrite } from "./githubWrites.js";
 import type { LinkedDue } from "./githubItems.js";
 import { NetworkWatch } from "./networkWatch.js";
-import type { TaskAct } from "../../model/failedAct.js";
 import { type Trouble } from "../../model/troubles.js";
 import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
 import type { TaskStore } from "./taskStore.js";
 import { answeredEvent, type DevHubVersionChange } from "./events.js";
-import { EventDispatcher, type RouterSend } from "./eventDispatcher.js";
+import { EventDispatcher } from "./eventDispatcher.js";
 import { picturesWords } from "./eventWords.js";
 import type { PictureSubject } from "./personPictures.js";
 import { InvariantWatch } from "./invariantWatch.js";
@@ -91,7 +97,6 @@ import { OrchestratorTimers } from "./timers.js";
 import { OrchestratorModeControl, type ModeChange } from "./mode.js";
 import type { ForkPorts, RouterOrigin } from "./forks.js";
 import type { LeaderTurn } from "./leaderWords.js";
-import type { Reason } from "../../model/refusal.js";
 import { Members } from "./members.js";
 import { MemberStops } from "./memberStops.js";
 import { type MemberResume, MemberWords } from "./memberWords.js";
@@ -133,6 +138,17 @@ import { Troubles } from "./troubles.js";
 import { DoneWork } from "./doneWork.js";
 import { BoardWire } from "./boardWire.js";
 import type { MachineId } from "../../model/machineId.js";
+import type { PurposeProfile } from "../../model/orchestratorPurposes.js";
+
+/** A task's work, as it is put away or looked at: its agents and the worktrees its decision holds. */
+export interface TaskWork {
+	readonly id: TaskId;
+	readonly agentIds: readonly AgentId[];
+	readonly worktrees: readonly TaskWorktree[];
+}
+
+/** What an agent said back to words it was written; "not_found": no message carries them; "gone": it has no conversation to read (closed). */
+export type LastWords = TurnWords | "not_found" | "gone";
 
 /**
  * What the service is made with: every port is there from the start, so no
@@ -241,15 +257,12 @@ export interface OrchestratorServicePorts {
 	 */
 	readonly writeBlockedBy: (
 		changes: readonly BlockedByWrite[],
-	) => Promise<readonly { readonly at: number; readonly reason: Reason }[]>;
+	) => Promise<readonly RefusedWrite[]>;
 	/** Why Issues are read without their blockers (`GitHubItemSource.blockedByProblem`). */
 	readonly blockedByProblem: () => string | undefined;
 	/**
 	 * Words into an agent's conversation (held there until its next input
-	 * point). A promise says what came of them (`RouterSend`): taken (`Taken`:
-	 * written at the receipt its facts reach, `AgentInjection.written`),
-	 * `withdrawn`, or `false` — the agent ended first; nothing returned: taken
-	 * at once. `pictures`: the person's (`personPictures.ts`), the message's
+	 * point), and what became of them: at once where nothing holds them. `pictures`: the person's (`personPictures.ts`), the message's
 	 * image blocks.
 	 */
 	readonly deliver: (
@@ -260,7 +273,7 @@ export interface OrchestratorServicePorts {
 		origin?: RouterOrigin,
 		/** Aborted: the words are not to be said any more; those not written yet are taken back. */
 		noLonger?: AbortSignal,
-	) => RouterSend;
+	) => WordsOutcome | Promise<WordsOutcome>;
 	/**
 	 * Keep the person's pictures in the folder of what they are about
 	 * (`personPictures.ts`): their copies' paths.
@@ -318,11 +331,7 @@ export interface OrchestratorServicePorts {
 	readonly lastWords: (
 		agentId: AgentId,
 		told: string,
-	) =>
-		| Promise<TurnWords | "not_found" | "gone">
-		| TurnWords
-		| "not_found"
-		| "gone";
+	) => Promise<LastWords> | LastWords;
 	/**
 	 * The orchestrator `agentId` has been delivered escalation `id`'s answer
 	 * in its event, whole: as read as if it had run `escalation show`
@@ -360,7 +369,7 @@ export interface OrchestratorServicePorts {
 		branches: readonly string[],
 	) => Promise<Readonly<Record<string, string>>>;
 	readonly now: () => number;
-	readonly setTimer: SetTimer;
+	readonly after: Clock["after"];
 	readonly log: (line: string) => void;
 	/**
 	 * DevHub's own failure on the アプリ内通知 (docs/orchestrator.md,
@@ -391,18 +400,11 @@ export interface OrchestratorServicePorts {
 	 * by id; undefined when it could not tell (then every one goes).
 	 */
 	readonly relatedEscalations: (
-		answer: {
-			readonly id: EscalationId;
-			readonly title: string;
-			readonly text: string;
-		},
+		answer: AnswerForRelated,
 		candidates: readonly OtherEscalation[],
 	) => Promise<readonly EscalationId[] | undefined>;
 	/** Each purpose's profile as last picked (`[orchestrator.purposes]`): for the board. */
-	readonly purposesActive: () => readonly {
-		readonly purpose: string;
-		readonly profile: string;
-	}[];
+	readonly purposesActive: () => readonly PurposeProfile[];
 	/**
 	 * The person's instruction for a member at work (`MemberWords.interruptFor`):
 	 * interrupt `agentId`'s running turn through its CLI's own interrupt
@@ -440,17 +442,16 @@ export interface OrchestratorServicePorts {
 	 * done, in words; throws the step that failed. Safe to run again after
 	 * one that failed half way: what is gone already is done.
 	 */
-	readonly finishTaskWork: (task: {
-		readonly id: TaskId;
-		readonly agentIds: readonly AgentId[];
-		readonly worktrees: readonly TaskWorktree[];
-		readonly discard?: true;
-		/**
-		 * The person's 「タスクを削除」 (`CleanupHold.keepWorktrees`): its
-		 * agents stopped, its worktrees neither read nor removed.
-		 */
-		readonly keepWorktrees?: true;
-	}) => Promise<readonly string[]>;
+	readonly finishTaskWork: (
+		task: TaskWork & {
+			readonly discard?: true;
+			/**
+			 * The person's 「タスクを削除」 (`CleanupHold.keepWorktrees`): its
+			 * agents stopped, its worktrees neither read nor removed.
+			 */
+			readonly keepWorktrees?: true;
+		},
+	) => Promise<readonly string[]>;
 	/**
 	 * The worktrees task `id`'s cleanup removes, as its agents and their
 	 * Workspaces show them now: read before the cleanup stops any of them,
@@ -463,11 +464,7 @@ export interface OrchestratorServicePorts {
 	 * cleanup held at leftovers is read again (`TaskEndings.#readHeld`), so the hold
 	 * stands while they are there and goes once they are not.
 	 */
-	readonly readLeftovers: (task: {
-		readonly id: TaskId;
-		readonly agentIds: readonly AgentId[];
-		readonly worktrees: readonly TaskWorktree[];
-	}) => Promise<readonly Leftover[]>;
+	readonly readLeftovers: (task: TaskWork) => Promise<readonly Leftover[]>;
 	/**
 	 * The open tasks' members, each pass: one stopped at a usage limit is the
 	 * orchestrator's to resume (docs/orchestrator.md, "Usage limits"), through
@@ -508,11 +505,14 @@ export interface OrchestratorServicePorts {
 	 */
 	readonly declineQuestion: (
 		agentId: AgentId,
-		request: string,
+		request: RequestId,
 		words: string,
 	) => Promise<boolean>;
 	/** Agent `agentId`'s question `request` is being declined; undefined: no longer (`Agent.declining`). */
-	readonly declining: (agentId: AgentId, request: string | undefined) => void;
+	readonly declining: (
+		agentId: AgentId,
+		request: RequestId | undefined,
+	) => void;
 	/**
 	 * Agent `agentId`'s permission prompt `request` answered with the
 	 * person's choice, as the card in its conversation answers it.
@@ -521,7 +521,7 @@ export interface OrchestratorServicePorts {
 	 */
 	readonly answerPermission: (
 		agentId: AgentId,
-		request: string,
+		request: RequestId,
 		answer: Extract<RequestAnswer, { kind: "choice" }>,
 	) => Promise<boolean>;
 }
@@ -530,7 +530,7 @@ export class OrchestratorService {
 	readonly events: EventDispatcher;
 	/** `[[orchestrator.timers]]`, and `orchestrator timer` for this session. */
 	readonly timers: OrchestratorTimers;
-	#timer: { cancel(): void } | undefined;
+	#timer: (() => void) | undefined;
 	/** The invariant's subjects and their time. */
 	readonly #invariant: InvariantWatch;
 	/** The agents the invariant was last read with. */
@@ -660,10 +660,10 @@ export class OrchestratorService {
 	readonly #held: HeldTimers;
 
 	constructor(handed: OrchestratorServicePorts) {
-		this.#held = new HeldTimers(handed.setTimer);
+		this.#held = new HeldTimers(handed);
 		const ports: OrchestratorServicePorts = {
 			...handed,
-			setTimer: this.#held.set,
+			after: this.#held.after,
 		};
 		this.ports = ports;
 		// Each part is made after those it is handed. `() => this.x` stands only
@@ -678,7 +678,7 @@ export class OrchestratorService {
 		this.network = new NetworkWatch({
 			online: ports.online,
 			now: () => this.#now(),
-			setTimer: ports.setTimer,
+			after: ports.after,
 			changed: () => {
 				queueMicrotask(() => {
 					this.observe();
@@ -693,11 +693,7 @@ export class OrchestratorService {
 			// run of it queued before is dropped, nothing goes to its member.
 			open: (id) => {
 				const task = this.#store().task(id);
-				return (
-					task !== undefined &&
-					task.done === undefined &&
-					!this.endings.ending(task)
-				);
+				return task !== undefined && !this.endings.ending(task);
 			},
 			busy: () => this.members.busyTasks(),
 			waits: () => {
@@ -943,9 +939,7 @@ export class OrchestratorService {
 			since: (subject) =>
 				this.#store()
 					.rows()
-					.find((one) =>
-						subject.conditions.some((each) => sameCondition(each, one)),
-					)?.at,
+					.find((one) => isAmong(subject.conditions, one))?.at,
 		});
 		this.ledger = new Ledger({
 			host: ports,
@@ -1135,7 +1129,7 @@ export class OrchestratorService {
 					this.events.dispatch(event);
 			},
 			now: () => this.#now(),
-			setTimer: ports.setTimer,
+			after: ports.after,
 		});
 		this.timers.sync();
 		this.modes.start();
@@ -1214,6 +1208,7 @@ export class OrchestratorService {
 		});
 		this.endings = new TaskEndings({
 			host: ports,
+			ledger: this.ledger,
 			store: ports.store,
 			now: () => this.#now(),
 			cards: this.cards,
@@ -1664,7 +1659,7 @@ export class OrchestratorService {
 		);
 		for (const action of actions)
 			if (
-				(fresh || !tells(action)) &&
+				(fresh || !tellsSomeone(action)) &&
 				actsOf(action).every((act) => this.acts.actDue(moment.task, act))
 			)
 				this.#act(action, moment, now.live);
@@ -1730,7 +1725,7 @@ export class OrchestratorService {
 		const store = this.#store();
 		for (const id of store.planOrder) {
 			const task = store.task(id);
-			if (task === undefined || task.done !== undefined) continue;
+			if (task === undefined) continue;
 			// A move a guard forbids is no reading to apply: it is said.
 			if (this.moves.guardWorkflow(task)) continue;
 			this.moves.applyReading(task);
@@ -1744,7 +1739,6 @@ export class OrchestratorService {
 	 */
 	#giveLeaderAgain(agents: readonly Agent[]): void {
 		for (const task of this.#store().tasks()) {
-			if (task.done !== undefined) continue;
 			if (!this.modes.holds(task) && this.acts.actDue(task, "leader_turn"))
 				this.ledger.tellAgain(this.ledger.failedRungs(task.id));
 			if (this.memberWords.wordsDueToLeader(task, agents))
@@ -1762,10 +1756,7 @@ export class OrchestratorService {
 	/** What is kept of a task from pass to pass goes with it. */
 	#keepOpenTasks(): void {
 		const store = this.#store();
-		const open = (id: TaskId): boolean => {
-			const task = store.task(id);
-			return task !== undefined && task.done === undefined;
-		};
+		const open = (id: TaskId) => store.task(id) !== undefined;
 		this.rereads.keepTasks(open);
 		this.stalls.keep(open);
 	}
@@ -1782,22 +1773,14 @@ export class OrchestratorService {
 	 */
 	#release(agents: readonly Agent[]): void {
 		const store = this.#store();
-		const open = (id: TaskId) => {
-			const task = store.task(id);
-			return task !== undefined && task.done === undefined;
-		};
+		const open = (id: TaskId) => store.task(id) !== undefined;
 		const listed = new Set(agents.map((one) => one.id));
 		this.heads.keep(open);
 		this.stops.release(listed);
 		this.leaderTurns.keep(open);
 		// A pull request read on demand is remembered while an open task
 		// holds it (`CardReads.#readUnreadPulls`).
-		const holding = new Set(
-			store
-				.tasks()
-				.filter((task) => task.done === undefined)
-				.flatMap((task) => pullKeysOf(task)),
-		);
+		const holding = new Set(store.tasks().flatMap((task) => pullKeysOf(task)));
 		this.cardReads.keepPulls(holding);
 		const now = this.#now();
 		this.dependencies.forgetRefused(now);
@@ -1822,7 +1805,7 @@ export class OrchestratorService {
 	): void {
 		const store = this.#store();
 		const task = store.task(moment.task.id);
-		if (task === undefined || task.done !== undefined) return;
+		if (task === undefined) return;
 		switch (action.kind) {
 			case "raise":
 				this.telling.raiseExhausted(moment);
@@ -1852,7 +1835,7 @@ export class OrchestratorService {
 						store.wordsTaken(task.id, (one) => words.includes(one));
 					},
 					words.flatMap((one) => one.pictures ?? []),
-					words.some((one) => one.from === "person"),
+					hasPersonWords(words),
 				);
 				return;
 			}
@@ -1940,9 +1923,7 @@ export class OrchestratorService {
 			escalated: contacts,
 			pullOf: this.ports.workspacePull,
 			tokenOf: this.ports.workspaceToken,
-			tasks: this.#store()
-				.tasks()
-				.filter((one) => one.done === undefined),
+			tasks: this.#store().tasks(),
 			cardsOf: (task) => this.cards.cardsOf(task),
 			cardsReady: this.cards.ready(),
 			plan,
@@ -1989,7 +1970,7 @@ export class OrchestratorService {
 	 * store, so none has to be told of. A moment already past is this pass's.
 	 */
 	#schedule(now: number): void {
-		this.#timer?.cancel();
+		this.#timer?.();
 		const parts: readonly DuePart[] = [
 			this.reviews,
 			this.leaderWaits,
@@ -2001,7 +1982,7 @@ export class OrchestratorService {
 			.flatMap((part) => part.moments(now).flatMap((at) => at ?? []))
 			.filter((at) => at > now);
 		const at = Math.min(...due, now + SWEEP_INTERVAL_MS);
-		this.#timer = this.ports.setTimer(at - now + 50, () => {
+		this.#timer = this.ports.after(at - now + 50, () => {
 			this.#timer = undefined;
 			// Before the pass, never in one: a change of the mode runs its own.
 			this.modes.look();
@@ -2018,35 +1999,6 @@ export class OrchestratorService {
 		this.flushStore();
 		this.#held.dispose();
 		this.leaderTurns.forks.dispose();
-	}
-}
-
-/** Whether `action` tells someone something: a reprimand, never on the cache alone (`CardRereads.freshBefore`). */
-function tells(action: LoopAction): boolean {
-	return action.kind === "tell" || action.kind === "raise";
-}
-
-/** The acts of a task's that `action` is: not carried out before each is due (`TaskActs.actDue`). */
-function actsOf(action: LoopAction): readonly TaskAct[] {
-	switch (action.kind) {
-		// A resume is a start: its failure is the start's (`Ledger.startFailed`).
-		case "instruct":
-			return action.via === "send" ? ["send"] : [];
-		case "tell":
-			return action.rung === "leader"
-				? ["leader_turn"]
-				: action.rung === "member" && action.via === "send"
-					? ["send"]
-					: [];
-		case "answer":
-			return ["leader_turn"];
-		// A question given on is an act of its own, read as each is raised.
-		case "raise":
-			return [];
-		case "screen":
-			return ["leader_turn", "screening"];
-		case "question":
-			return ["leader_turn", "question"];
 	}
 }
 

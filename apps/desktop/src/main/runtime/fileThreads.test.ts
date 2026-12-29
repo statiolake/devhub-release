@@ -3,9 +3,9 @@
  * disk that does not answer may take of Node's file threads.
  */
 
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { makeTempDir } from "../../model/temp.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FileThreads, HERE_AT_ONCE, LASTS_AFTER_MS } from "./fileThreads.js";
 import { LocalRuntime } from "./local.js";
@@ -135,7 +135,7 @@ describe("the threads reads have", () => {
 
 describe("a file of this machine", () => {
 	it("whose disk does not answer is ETIMEDOUT after the limit every machine has, and other files are read all the same", async () => {
-		const dir = await mkdtemp(join(tmpdir(), "devhub-file-threads-"));
+		const dir = makeTempDir("devhub-file-threads-");
 		try {
 			const good = join(dir, "good.txt");
 			await writeFile(good, "text\n");
@@ -203,7 +203,7 @@ describe("a file of this machine saved", () => {
 	});
 
 	it("while the threads are kept is saved all the same", async () => {
-		const dir = await mkdtemp(join(tmpdir(), "devhub-file-threads-"));
+		const dir = makeTempDir("devhub-file-threads-");
 		try {
 			const good = join(dir, "good.txt");
 			const runtime = new LocalRuntime();
@@ -225,7 +225,7 @@ describe("a file of this machine saved", () => {
 	});
 
 	it("let go before it has begun to write leaves the file as it was", async () => {
-		const dir = await mkdtemp(join(tmpdir(), "devhub-file-threads-"));
+		const dir = makeTempDir("devhub-file-threads-");
 		try {
 			const path = join(dir, "f.txt");
 			await writeFile(path, "before\n");

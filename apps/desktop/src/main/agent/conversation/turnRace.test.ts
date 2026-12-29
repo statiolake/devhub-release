@@ -10,12 +10,13 @@
  * is free as far as DevHub has read, and the CLI may have begun meanwhile.
  */
 
+import { beforePrompt, recordedLines } from "./recorded.testKit.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Transcript, TurnEndEntry } from "../../../model/conversation.js";
 import { assistantLine, echo, init, result } from "./claude/adapter.testKit.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import { MAIN, ready } from "./codex/adapter.testKit.js";
+import { wireTurn, MAIN, ready } from "./codex/adapter.testKit.js";
 import { AcpAdapter } from "./acp/adapter.js";
 
 const WORDS = "the words";
@@ -69,24 +70,13 @@ function claude(): Race {
 	};
 }
 
-const codexTurn = (id: string, status: string) => ({
-	id,
-	items: [],
-	itemsView: "notLoaded",
-	status,
-	error: null,
-	startedAt: null,
-	completedAt: null,
-	durationMs: null,
-});
-
 function codex(): Race {
 	const harness = ready();
 	let call: { id: number; params: { clientUserMessageId: string } };
 	const turn = (method: string, id: string, status: string) =>
 		harness.receive({
 			method,
-			params: { threadId: MAIN, turn: codexTurn(id, status) },
+			params: { threadId: MAIN, turn: wireTurn(id, status) },
 		});
 	return {
 		transcript: () => harness.transcript,
@@ -108,7 +98,7 @@ function codex(): Race {
 		takesWords: () => {
 			harness.receive({
 				id: call.id,
-				result: { turn: codexTurn("theirs", "inProgress") },
+				result: { turn: wireTurn("theirs", "inProgress") },
 			});
 			turn("turn/started", "theirs", "inProgress");
 			harness.receive({
@@ -132,11 +122,6 @@ function codex(): Race {
 	};
 }
 
-interface Crossed {
-	readonly dir: "in" | "out";
-	readonly line: string;
-}
-
 /**
  * An ACP agent has no turn but a prompt's: what it says by itself is an
  * update outside any, and its end is the answer to the prompt that began it.
@@ -148,22 +133,20 @@ function acp(kind: "acp" | "opencode"): Race {
 		resumeSessionId: undefined,
 		kind,
 	});
-	const captured = readFileSync(
-		new URL("./opencode/fixtures/turn.capture.ndjson", import.meta.url),
-		"utf8",
-	)
-		.split("\n")
-		.filter((line) => line.trim().length > 0)
-		.map((line) => JSON.parse(line) as Crossed);
-	const prompted = captured.findIndex(
-		({ dir, line }) =>
-			dir === "in" && line.includes('"method":"session/prompt"'),
+	const captured = recordedLines(
+		readFileSync(
+			new URL("./opencode/fixtures/turn.capture.ndjson", import.meta.url),
+			"utf8",
+		),
 	);
-	for (const { dir, line } of captured.slice(0, prompted))
-		if (dir === "in") adapter.sent(line);
+	const opened = beforePrompt(captured);
+	for (const { side, line } of opened)
+		if (side === "sent") adapter.sent(line);
 		else adapter.received(line);
 	const { sessionId } = (
-		JSON.parse(captured[prompted]!.line) as { params: { sessionId: string } }
+		JSON.parse(captured[opened.length]!.line) as {
+			params: { sessionId: string };
+		}
 	).params;
 	let prompt = 0;
 	const says = (text: string) =>
@@ -310,7 +293,7 @@ describe("words written as Codex had begun a turn by itself", () => {
 		};
 		harness.receive({
 			method: "turn/started",
-			params: { threadId: MAIN, turn: codexTurn("own", "inProgress") },
+			params: { threadId: MAIN, turn: wireTurn("own", "inProgress") },
 		});
 		return { harness, id, send: params.clientUserMessageId };
 	}
@@ -320,7 +303,7 @@ describe("words written as Codex had begun a turn by itself", () => {
 			const { harness, id, send } = written();
 			harness.receive({
 				id,
-				result: { turn: codexTurn("own", "inProgress") },
+				result: { turn: wireTurn("own", "inProgress") },
 			});
 			if (handedBack)
 				harness.receive({
@@ -340,7 +323,7 @@ describe("words written as Codex had begun a turn by itself", () => {
 			expect(drawn(harness.transcript)).toEqual([send]);
 			harness.receive({
 				method: "turn/completed",
-				params: { threadId: MAIN, turn: codexTurn("own", "completed") },
+				params: { threadId: MAIN, turn: wireTurn("own", "completed") },
 			});
 			expect(ends(harness.transcript).map((each) => each.answers)).toEqual([
 				[send],
@@ -363,7 +346,7 @@ describe("words written as Codex had begun a turn by itself", () => {
 		]);
 		harness.receive({
 			method: "turn/completed",
-			params: { threadId: MAIN, turn: codexTurn("own", "completed") },
+			params: { threadId: MAIN, turn: wireTurn("own", "completed") },
 		});
 		expect(ends(harness.transcript).map((each) => each.answers)).toEqual([[]]);
 	});

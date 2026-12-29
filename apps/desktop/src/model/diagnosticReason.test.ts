@@ -3,6 +3,7 @@
  * it: the rule, or what the checker says of the value itself.
  */
 
+import { settingsRefused } from "./requestRefusals.js";
 import { describe, expect, it } from "vitest";
 import { ConfigError, type ValidationCode } from "./configError.js";
 import { checkSettingsText } from "./configReading.js";
@@ -13,7 +14,6 @@ import {
   diagnosticText,
   ruleMessage,
 } from "./diagnosticReason.js";
-import { settingsRefused } from "./wire.js";
 
 /** Written out as a record, so that a code added is one added here. */
 const EVERY: Readonly<Record<ValidationCode, true>> = {

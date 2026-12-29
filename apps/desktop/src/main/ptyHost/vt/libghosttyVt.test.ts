@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { LibGhosttyVt, type VtFrame, type VtPane } from "./libghosttyVt.js";
+import { sha256Hex } from "../../../model/sha256.js";
 
 const WASM = fileURLToPath(
 	new URL("../../../../vendor/libghostty-vt/ghostty-vt.wasm", import.meta.url),
@@ -300,7 +301,6 @@ describe("libghostty-vt binding: a screen cleared whole", () => {
 
 describe("the committed module", () => {
 	it("is the build BUILD.json records", async () => {
-		const { createHash } = await import("node:crypto");
 		const record = JSON.parse(
 			readFileSync(
 				new URL("../../../../vendor/libghostty-vt/BUILD.json", import.meta.url),
@@ -310,9 +310,7 @@ describe("the committed module", () => {
 		const bytes = readFileSync(WASM);
 		expect(record.tag).toBe("vt-1.0.0");
 		expect(bytes.length).toBe(record.bytes);
-		expect(createHash("sha256").update(bytes).digest("hex")).toBe(
-			record.sha256,
-		);
+		expect(sha256Hex(bytes)).toBe(record.sha256);
 	});
 });
 

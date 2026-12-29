@@ -32,36 +32,15 @@
   text-align: left;
 }
 
-/* GitHub's mark for the kind and its state, in GitHub's colour for it: an
+/* GitHub's mark for the kind and its state, in its colour (`stateInks.css`): an
    inline mark before the ref, not a bar. Unread, it is the secondary ink. */
 .orchestrator-pull-icon {
   align-self: center;
   color: var(--secondary);
 }
 
-.orchestrator-pull:is([data-tone="issueOpen"], [data-tone="pullRequest"])
-  .orchestrator-pull-icon {
-  color: var(--status-idle);
-}
-
-.orchestrator-pull:is(
-    [data-tone="issueClosed"],
-    [data-tone="pullRequestMerged"]
-  )
-  .orchestrator-pull-icon {
-  color: var(--status-done);
-}
-
-.orchestrator-pull[data-tone="pullRequestClosed"] .orchestrator-pull-icon {
-  color: var(--severity-error);
-}
-
-.orchestrator-pull:is(
-    [data-tone="issueNotPlanned"],
-    [data-tone="pullRequestDraft"]
-  )
-  .orchestrator-pull-icon {
-  color: var(--tertiary);
+.orchestrator-pull[data-mark] .orchestrator-pull-icon {
+  color: var(--state-ink, var(--tertiary));
 }
 
 .orchestrator-pull-ref {
@@ -103,29 +82,21 @@
   content: "·";
 }
 
-.orchestrator-pull-state[data-state="open"] {
-  color: var(--status-idle);
-}
-
-.orchestrator-pull-state[data-state="merged"] {
-  color: var(--status-done);
+/* The word in its mark's colour while it is news; closed, it recedes. */
+.orchestrator-pull-state {
+  color: var(--state-ink, var(--tertiary));
 }
 
 .orchestrator-pull-checks[data-lane] {
   color: var(--secondary);
 }
 
-.orchestrator-pull-state[data-state="closed"],
-.orchestrator-pull-state[data-state="draft"] {
+.orchestrator-pull-state[data-state="closed"] {
   color: var(--tertiary);
 }
 
-.orchestrator-pull-checks[data-checks="failing"] {
-  color: var(--severity-error);
-}
-
-.orchestrator-pull-checks[data-checks="pending"] {
-  color: var(--status-working);
+.orchestrator-pull-checks[data-mark] {
+  color: var(--state-ink);
 }
 
 /* CI news held or muted for the member (suppress_event): seen, not silent. */
@@ -149,11 +120,7 @@
 .orchestrator-link {
   font-size: var(--text-small);
   text-decoration: underline;
-  text-decoration-color: color-mix(
-    in srgb,
-    var(--accent) var(--ink-colour-line),
-    transparent
-  );
+  text-decoration-color: var(--accent-line);
 }
 
 .orchestrator-link:hover {

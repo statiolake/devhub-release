@@ -9,6 +9,7 @@
  * answers for one that then fails.
  */
 
+import type { DoneToAgents } from "../../pane/paneRights.js";
 import type { Agent } from "../../../model/agent.js";
 import type { TellCall } from "./call.js";
 import type { TellPorts } from "./ports.js";
@@ -21,8 +22,7 @@ export async function permitOver(
 	agents: readonly Agent[],
 	/** What is done to them, as the question says it: `names` are 「A」「B」. */
 	what: (names: string) => string,
-	/** `ends`: as closing its pane does, so a pane let to the caller will do. */
-	how: "ends" | "over" = "over",
+	how: DoneToAgents = "over",
 ): Promise<void> {
 	await ports.panes.permitOverAgents(
 		paneCaller(call.caller, {}),

@@ -6,8 +6,9 @@
  * notation for whichever agent is being spoken to.
  */
 
+import { shippedAs } from "./configTables/agentActions.js";
 import type { KnownItem, PullState } from "./github.js";
-import { knownItem } from "./github.testKit.js";
+import { knownItem, aChecks } from "./github.testKit.js";
 import { describe, expect, it } from "vitest";
 import { errorWire } from "./failure.js";
 import {
@@ -82,7 +83,7 @@ function repository(
       title: "Tidy",
       pull: {
         conversations: { unresolved: 0, uncounted: 0 },
-        checks: { state: "passing", total: 3, failing: 0, pending: 0 },
+        checks: aChecks({ state: "passing", total: 3 }),
       },
     }),
     ...over,
@@ -224,7 +225,7 @@ describe("when a Smart Button is offered", () => {
             { state },
             {
               conversations: { unresolved: 3, uncounted: 0 },
-              checks: { state: "failing", total: 1, failing: 1, pending: 0 },
+              checks: aChecks({ state: "failing", total: 1, failing: 1 }),
             },
           ),
         ),
@@ -243,7 +244,7 @@ describe("when a Smart Button is offered", () => {
             { state: "draft" },
             {
               conversations: { unresolved: 1, uncounted: 0 },
-              checks: { state: "failing", total: 2, failing: 2, pending: 0 },
+              checks: aChecks({ state: "failing", total: 2, failing: 2 }),
             },
           ).pullRequest,
         }),
@@ -284,7 +285,7 @@ describe("when a Smart Button is offered", () => {
   });
 
   it("ships an OK button on the always trigger, saying OK", () => {
-    const ok = BUILT_IN_ACTIONS.find((action) => action.id === "send_ok");
+    const ok = shippedAs("send_ok");
     expect(ok).toMatchObject({
       displayName: "OK",
       template: "OK",
@@ -303,7 +304,7 @@ describe("what a Smart Button's wording is filled from", () => {
           {},
           {
             conversations: { unresolved: 4, uncounted: 0 },
-            checks: { state: "failing", total: 5, failing: 2, pending: 0 },
+            checks: aChecks({ state: "failing", total: 5, failing: 2 }),
           },
         ),
       ),
@@ -343,7 +344,7 @@ describe("what a Smart Button's wording is filled from", () => {
         {},
         {
           conversations: { unresolved: 1, uncounted: 0 },
-          checks: { state: "failing", total: 1, failing: 1, pending: 0 },
+          checks: aChecks({ state: "failing", total: 1, failing: 1 }),
         },
       ),
     );
@@ -436,7 +437,7 @@ describe("a variable with no value", () => {
           {},
           {
             conversations: { unresolved: 1, uncounted: 0 },
-            checks: { state: "failing", total: 1, failing: 1, pending: 0 },
+            checks: aChecks({ state: "failing", total: 1, failing: 1 }),
           },
         ),
       ),

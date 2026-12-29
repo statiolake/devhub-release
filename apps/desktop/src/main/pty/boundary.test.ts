@@ -9,12 +9,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
-import { isTestSupport } from "../../model/testSupport.testKit.js";
-
-const MAIN = fileURLToPath(new URL("..", import.meta.url));
+import { shippedSources } from "../../model/sourceImports.testKit.js";
 
 /**
  * Not behind the port yet: what each still uses the runtime for, and the
@@ -28,34 +23,28 @@ const NOT_YET_MOVED = [
 	"shell/terminalWiring.ts",
 ];
 
-function sources(dir: string): string[] {
-	return readdirSync(dir).flatMap((name) => {
-		const path = join(dir, name);
-		if (statSync(path).isDirectory()) return sources(path);
-		return /\.tsx?$/u.test(name) && !isTestSupport(name) ? [path] : [];
-	});
-}
-
 const RUNTIME_IMPORT =
 	/from\s+"(?:\.\.?\/)+(?:terminal\/)?(?:tmux\w*|ptyWindows|olderSessions|ownedSessions|launchScripts|oneShotFiles|machineProcesses|operationGate|serverEnvironment)\.js"/u;
 
+/** The sources of main that import the runtime, by their paths from `main/`. */
+const REACHING = shippedSources()
+	.filter(
+		({ path, text }) => path.startsWith("main/") && RUNTIME_IMPORT.test(text),
+	)
+	.map(({ path }) => path.slice("main/".length))
+	.sort();
+
 describe("the PTY port's boundary", () => {
 	it("is crossed only by the server's own files and the ones not moved yet", () => {
-		const reaching = sources(MAIN)
-			.filter((path) => RUNTIME_IMPORT.test(readFileSync(path, "utf8")))
-			.map((path) => relative(MAIN, path))
-			.filter(
+		expect(
+			REACHING.filter(
 				(path) =>
 					!path.startsWith("terminal/") && !path.startsWith("pty/tmux/"),
-			)
-			.sort();
-		expect(reaching).toEqual([...NOT_YET_MOVED].sort());
+			),
+		).toEqual([...NOT_YET_MOVED].sort());
 	});
 
 	it("keeps the Agents' sessions behind it", () => {
-		const agentFiles = sources(join(MAIN, "agent"))
-			.filter((path) => RUNTIME_IMPORT.test(readFileSync(path, "utf8")))
-			.map((path) => relative(MAIN, path));
-		expect(agentFiles).toEqual([]);
+		expect(REACHING.filter((path) => path.startsWith("agent/"))).toEqual([]);
 	});
 });

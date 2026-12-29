@@ -31,9 +31,13 @@
 
 import { listedId } from "../sessionReading.js";
 import type { SessionId } from "../../../../model/ids.js";
-import { programSaid } from "../../../../model/programSaid.js";
+import { programSaid, quotedStart } from "../../../../model/programSaid.js";
 import { failureText } from "../../../../model/failure.js";
-import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
+import {
+	isJsonObject,
+	type JsonValue,
+	textOrJson,
+} from "../../../../model/jsonValue.js";
 import type { Reader } from "./reader.js";
 import type { WarningNotification } from "./protocol/v2/WarningNotification.js";
 import type { TurnPlanUpdatedNotification } from "./protocol/v2/TurnPlanUpdatedNotification.js";
@@ -107,6 +111,11 @@ export type CodexMessage =
 			readonly params: unknown;
 	  };
 
+/** What Codex refused a request with: its words, and their code. */
+export const refusalWords = (
+	error: Extract<CodexMessage, { readonly kind: "error" }>,
+): string => `${error.message} (${String(error.code)})`;
+
 /** One line off app-server's stdout. */
 export function decodeLine(r: Reader, line: string): CodexMessage {
 	let value: unknown;
@@ -115,7 +124,7 @@ export function decodeLine(r: Reader, line: string): CodexMessage {
 	} catch (error) {
 		return r.fail(
 			"line",
-			`JSON, got ${line.slice(0, 200)} (${failureText(error)})`,
+			`JSON, got ${quotedStart(line)} (${failureText(error)})`,
 		);
 	}
 	const o = r.fields(value, "message");
@@ -146,7 +155,7 @@ export function decodeLine(r: Reader, line: string): CodexMessage {
 	}
 	return r.fail(
 		"message",
-		`a request, notification or response, got ${line.slice(0, 200)}`,
+		`a request, notification or response, got ${quotedStart(line)}`,
 	);
 }
 
@@ -946,6 +955,9 @@ export function summaryNotice(r: Reader, params: unknown): Summary {
 	};
 }
 
+export const summaryWords = ({ summary, details }: Summary): string =>
+	details === null ? summary : `${summary}\n${details}`;
+
 export type Rerouted = Pick<
 	ModelReroutedNotification,
 	"threadId" | "fromModel" | "toModel"
@@ -960,7 +972,7 @@ export function rerouted(r: Reader, params: unknown): Rerouted {
 		threadId: r.string(o, "threadId", "params"),
 		fromModel: r.string(o, "fromModel", "params"),
 		toModel: r.string(o, "toModel", "params"),
-		reason: typeof reason === "string" ? reason : JSON.stringify(reason),
+		reason: textOrJson(reason),
 	};
 }
 

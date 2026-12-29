@@ -27,16 +27,11 @@ import {
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { ExecOverflow, Runtime } from "../runtime/runtime.js";
-import type { TokenCli } from "../../model/tokenTranscripts.js";
-import type { MachineId } from "../../model/machineId.js";
 import { Refusal } from "../../model/refusal.js";
+import type { TokenSourceState } from "../../model/tokenUsage.js";
 
 /** One CLI's folder on one machine: Claude's config dir, `CODEX_HOME`. */
-export interface TranscriptRoot {
-	readonly machine: MachineId;
-	readonly cli: TokenCli;
-	readonly root: string;
-}
+export type TranscriptRoot = Pick<TokenSourceState, "machine" | "cli" | "root">;
 
 export interface ListedFile {
 	readonly path: string;

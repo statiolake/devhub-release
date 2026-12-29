@@ -1,3 +1,4 @@
+import { anAgentProfileId } from "./ids.testKit.js";
 import { lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -118,7 +119,7 @@ describe("store", () => {
         ...defaultConfig(),
         agent_profiles: [
           {
-            id: "codex",
+            id: anAgentProfileId("codex"),
             display_name: "Codex",
             kind: "codex",
             command: "codex",
@@ -243,7 +244,7 @@ describe("store", () => {
         // Another profile: the file has no key of its.
         {
           ...shown,
-          agent_profiles: [{ ...profile, id: "codex-2" }],
+          agent_profiles: [{ ...profile, id: anAgentProfileId("codex-2") }],
         },
         // The flag moved to one the file does not give.
         {
@@ -321,7 +322,9 @@ describe("store", () => {
       expect(saved.config.agent_profiles[0]?.id).toBe(ORCHESTRATOR_LAUNCH_ID);
       const renamed = await save(store, saved.revision, {
         ...saved.config,
-        agent_profiles: [{ ...saved.config.agent_profiles[0]!, id: "mine" }],
+        agent_profiles: [
+          { ...saved.config.agent_profiles[0]!, id: anAgentProfileId("mine") },
+        ],
       });
       expect(renamed.config.agent_profiles[0]?.id).toBe("mine");
     });
@@ -380,16 +383,20 @@ describe("store", () => {
       const saved = await save(store, loaded.revision, {
         ...shown,
         agent_profiles: [
-          { ...two!, id: "codex", args: [] },
-          { ...codex!, id: "codex-2", args: [] },
+          { ...two!, id: anAgentProfileId("codex"), args: [] },
+          { ...codex!, id: anAgentProfileId("codex-2"), args: [] },
           plain!,
         ],
       });
       const byId = new Map(
         saved.config.agent_profiles.map((profile) => [profile.id, profile.env]),
       );
-      expect(byId.get("codex")?.["OPENAI_API_KEY"]).toBe("sk-codex");
-      expect(byId.get("codex-2")?.["OPENAI_API_KEY"]).toBe("sk-codex-2");
+      expect(byId.get(anAgentProfileId("codex"))?.["OPENAI_API_KEY"]).toBe(
+        "sk-codex",
+      );
+      expect(byId.get(anAgentProfileId("codex-2"))?.["OPENAI_API_KEY"]).toBe(
+        "sk-codex-2",
+      );
     });
 
     it("of a flag given twice comes back in the file's order, wherever the other arguments go", async () => {
@@ -990,7 +997,7 @@ describe("a write over a file with entries DevHub leaves out", () => {
         agent_profiles: [
           ...moved.config.agent_profiles,
           // The id of the one left out, which is not in the list.
-          { ...moved.config.agent_profiles[0]!, id: "bad" },
+          { ...moved.config.agent_profiles[0]!, id: anAgentProfileId("bad") },
         ],
       });
       expect(added.config.agent_profiles.map((one) => one.id)).toEqual([

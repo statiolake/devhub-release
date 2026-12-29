@@ -4,13 +4,14 @@
  * and tells the person. Its group chat is `group.ts`'s.
  */
 
+import type { BrowserTabId } from "../model/browserTabId.js";
+import type { WorkspaceId } from "../model/ids.js";
 import type {
 	PageDialogType,
 	DownloadState,
-	BrowserHolder,
+	ShownBrowser,
+	BrowserHold,
 } from "../model/browserStates.js";
-import type { FindStatus } from "../model/find.js";
-import type { BrowserContainer } from "../model/browserContainer.js";
 import type { Wording } from "../model/notice.js";
 import { call, family, push, state } from "./calls.js";
 import {
@@ -25,6 +26,7 @@ import {
 	text,
 	whole,
 	wording,
+	browserTabId,
 } from "./takes.js";
 import {
 	quickPickRequest,
@@ -32,90 +34,26 @@ import {
 	type QuickPickRequestWire,
 } from "./quickPick.js";
 
-/**
- * One tab of a Workspace's browser, as its page host's strip draws it
- * (`docs/browser.md`).
- */
-export interface BrowserTabWire {
+export const NO_COMMENTS_TO = "送信先が決まりません。";
+
+/** A download, as the browser pane draws it. */
+export interface BrowserDownloadWire {
 	readonly id: number;
-	readonly title: string;
-	readonly url: string;
-	readonly loading: boolean;
-	readonly canGoBack: boolean;
-	readonly canGoForward: boolean;
-	/** Its container (`model/browserContainer.ts`). */
-	readonly container: BrowserContainer;
-	/** What the Agent whose container it is in is called; absent: the person's. */
-	readonly owner?: string;
-	/**
-	 * The Agent operating it, by name: its turn acted on it, until the turn
-	 * ends (`model/appModel.ts` `touches`). The strip says so on the tab, and
-	 * it takes none of the person's input until they take over.
-	 */
-	readonly actor?: string;
-	/** Why its page shows nothing: the pane draws this, with a reload, in the page's place. */
-	readonly problem?: BrowserPageProblemWire;
-	/**
-	 * Kept from the last run and not loaded yet: `url` and `title`
-	 * are as they were kept, and the pane says so in the page's place. It
-	 * loads once it is shown.
-	 */
-	readonly unloaded?: true;
-	/** Its first page is loading and has not come: its page is not on screen until it has. */
-	readonly awaited?: true;
-	/** What the find bar found on its page, while it searches it. */
-	readonly found?: FindStatus;
+	readonly name: string;
+	readonly state: DownloadState;
+	readonly received: number;
+	readonly total: number;
+	/** Paused while the person is asked whether the site may download (`DOWNLOAD_PERMISSION`): nothing is saved until they allow it. */
+	readonly waiting?: true;
 }
 
-/**
- * Why a tab's page shows nothing (`docs/browser.md`). Electron draws neither
- * case itself — a failed navigation leaves an empty white document, a
- * renderer that went leaves no picture at all — so the pane says it.
- */
-export type BrowserPageProblemWire =
-	| {
-			/** Its last main-frame navigation failed: DNS, refused, TLS, … */
-			readonly kind: "failed";
-			readonly url: string;
-			/** Chromium's net error: -105 and `ERR_NAME_NOT_RESOLVED`. */
-			readonly code: number;
-			readonly error: string;
-	  }
-	| {
-			/** Its renderer went: crashed, killed, out of memory. */
-			readonly kind: "crashed";
-			/** Electron's `render-process-gone` reason: `crashed`, `killed`, `oom`, … */
-			readonly reason: string;
-	  }
-	| {
-			/** Its renderer answers nothing it is given: a script that does not end. */
-			readonly kind: "hung";
-	  };
-
 /** A Workspace's browser, as its page host's toolbar draws it. */
-export interface BrowserChromeWire {
-	/** Who has it: an Agent, or the person (they took over, or were asked). */
-	readonly holder: BrowserHolder;
-	/** What it did last, in its words. */
-	readonly lastAction?: string;
+export interface BrowserChromeWire extends ShownBrowser, BrowserHold {
 	/** What an Agent asked the person, and which Agent, by name, while it waits for the hand-back. */
 	readonly ask?: { readonly by: string; readonly text: string };
-	/** CDP connections open to this browser. */
-	readonly connections: number;
-	readonly tabs: readonly BrowserTabWire[];
-	/** The tab in front, one of `tabs` (`tabInFront`, `model/browserCommands.ts`). */
-	readonly activeTab?: number;
 	/** The question a page asks, for the person only. */
 	readonly prompt?: BrowserPromptWire;
-	readonly downloads: readonly {
-		readonly id: number;
-		readonly name: string;
-		readonly state: DownloadState;
-		readonly received: number;
-		readonly total: number;
-		/** Paused while the person is asked whether the site may download. */
-		readonly waiting?: true;
-	}[];
+	readonly downloads: readonly BrowserDownloadWire[];
 	/** The person's comments on elements of the pages, waiting to be sent (`docs/browser.md`, "Comments on a page"). */
 	readonly comments?: BrowserCommentsWire;
 }
@@ -163,6 +101,10 @@ export interface BrowserDialogSubject {
 	readonly agent?: string;
 }
 
+/** What to do where no Agent is the one the comments go to. */
+export const CHOOSE_COMMENTS_TO =
+	"会話のできるエージェントを始めるか、送る相手を一度選んでください";
+
 /** The comments drawer under the toolbar. */
 export interface BrowserCommentsWire {
 	/** Picking an element in the tab in front: hover highlights, a click adds a comment, Esc stops. */
@@ -200,7 +142,7 @@ export interface BrowserCommentWire {
 
 /** What a Workspace's browser panes draw: its browser's chrome (`BrowserPage`). */
 export interface PageHostWire {
-	readonly workspaceId: string;
+	readonly workspaceId: WorkspaceId;
 	readonly browser: BrowserChromeWire;
 }
 
@@ -213,9 +155,9 @@ export interface PageHostWire {
  */
 const hostAction = kinds("kind", {
 	navigate: { url: text },
-	"select-tab": { id: whole },
-	"close-tab": { id: whole },
-	"move-tab": { id: whole, index: whole },
+	"select-tab": { id: browserTabId },
+	"close-tab": { id: browserTabId },
+	"move-tab": { id: browserTabId, index: whole },
 	"take-over": {},
 	/** `words`: what the Agent is told with it, if anything. */
 	"hand-back": { words: optional(text) },
@@ -225,8 +167,8 @@ const hostAction = kinds("kind", {
 	"show-download": { id: whole },
 	"focus-page": {},
 	/** The find bar over a tab's page; an empty query ends it. */
-	find: { id: whole, query: text, caseSensitive: flag },
-	"find-step": { id: whole, delta: oneOf(1, -1) },
+	find: { id: browserTabId, query: text, caseSensitive: flag },
+	"find-step": { id: browserTabId, delta: oneOf(1, -1) },
 	"comment-edit": { id: text, text },
 	"comment-remove": { id: text },
 	/** Send every comment to the Agent, with the words as the drawer has them now. */
@@ -252,9 +194,11 @@ export const PAGE_HOST_CALLS = family(
 			heard: takes(["action", hostAction]),
 		}),
 		/** The pages a tab's address offers while one is typed, the likeliest first. */
-		getKnownAddresses: call<(tab: number) => readonly KnownAddressWire[]>({
-			heard: takes(["tab", whole]),
-		}),
+		getKnownAddresses: call<(tab: BrowserTabId) => readonly KnownAddressWire[]>(
+			{
+				heard: takes(["tab", browserTabId]),
+			},
+		),
 		/** `Cmd+L` from the page: put the keys in the address. */
 		onFocusAddress: push<undefined>(),
 	},

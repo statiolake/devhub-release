@@ -10,6 +10,8 @@
  * delivered a turn at a time, and each run stops at a random one of them.
  */
 
+import { loopTurn } from "../../model/waiting.testKit.js";
+import { HandClock } from "../../model/clock.testKit.js";
 import { SLEEP_OFF } from "../agent/conversation/sleepPlan.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -23,10 +25,7 @@ import { FakeClaudeHost } from "../agent/conversation/claudeHost.testKit.js";
 import { beingWritten } from "../agent/conversation/heldMessages.js";
 import { RESAY_MS } from "../agent/conversation/heldQueue.js";
 import { HostLinkFailure } from "../agent/conversation/hostFailure.js";
-import {
-	HandClock,
-	memoryRecords,
-} from "../agent/conversation/limitResume.testKit.js";
+import { memoryRecords } from "../agent/conversation/limitResume.testKit.js";
 import {
 	ConversationRefused,
 	ConversationStopped,
@@ -39,24 +38,15 @@ import {
 import { EngineClient, type EngineConversation } from "./client.js";
 import { HostStreams } from "./streamedHost.testKit.js";
 import { fakeChannel, launcher } from "./engine.testKit.js";
+import { seeded } from "../../model/random.testKit.js";
+import { hostGone } from "../agent/conversation/fakeHost.testKit.js";
 
 const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1" as AgentId;
 const RUNS = 200;
 const STEPS = 40;
 
-function drawnFrom(seed: number): () => number {
-	let state = seed;
-	return () => {
-		state = (state + 0x6d2b79f5) | 0;
-		let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-		mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-		return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
-	};
-}
-
 async function turns(count: number): Promise<void> {
-	for (let turn = 0; turn < count; turn += 1)
-		await new Promise((resolve) => setImmediate(resolve));
+	for (let turn = 0; turn < count; turn += 1) await loopTurn();
 }
 
 interface Given {
@@ -135,7 +125,7 @@ class Run {
 			get: (target, name) => {
 				// A DevHub that ended writes nothing more.
 				if (name === "write" && alive !== this.#client)
-					return () => Promise.reject(refused());
+					return () => Promise.reject(hostGone());
 				const member: unknown = Reflect.get(target, name, target);
 				return typeof member === "function"
 					? (member as (...args: unknown[]) => unknown).bind(target)
@@ -195,7 +185,7 @@ class Run {
 		}
 		while (this.host.unanswered > 0)
 			if (took()) this.host.answer();
-			else this.host.fail(refused());
+			else this.host.fail(hostGone());
 		if (which === "engine") return;
 		await turns(1);
 		for (const each of this.given) {
@@ -325,11 +315,8 @@ class Run {
 	}
 }
 
-const refused = () =>
-	new HostLinkFailure("host_gone", "the host has ended", undefined);
-
 async function run(seed: number): Promise<void> {
-	const draw = drawnFrom(seed);
+	const draw = seeded(seed);
 	const below = (count: number) => Math.floor(draw() * count);
 	const one = new Run();
 	const { host } = one;

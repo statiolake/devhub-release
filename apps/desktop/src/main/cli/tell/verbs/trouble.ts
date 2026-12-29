@@ -52,8 +52,8 @@ export function troubleVerbs(
  * caller goes on. Separate by default (a task of its own, naming the
  * caller's task); `--blocking`, on the caller's task, its error state.
  * The task is always said (`--task T`, or `--no-task`), never filled
- * from the caller's context. A task already done never refuses it
- * (`filedOn`).
+ * from the caller's context. A task already closed never refuses it
+ * (`filedApart`).
  * One the `quick_text` check reads as the same defect as an open report
  * is not raised: the answer names that one and how to add to it
  * — an answer, not a refusal, so it
@@ -65,10 +65,10 @@ async function troubleNew(
 	command: Extract<TellCommand, { verb: "trouble-new" }>,
 ): Promise<TellAnswer> {
 	const callerId = call.caller?.agentId;
-	const task = command.task === undefined ? undefined : call.task(command.task);
+	const { task } = command;
 	const raise = await ports.orchestrator.troubles.raiseTrouble({
 		// A separate report from no task names none (0, as DevHub's own).
-		taskId: task?.id ?? 0,
+		taskId: task ?? 0,
 		blocking: command.blocking && task !== undefined,
 		title: command.title,
 		markdown: command.body,
@@ -80,7 +80,7 @@ async function troubleNew(
 		const same = raise.report;
 		const n = String(same.id);
 		return {
-			message: `困りごとは上げていません: すでに開いている困りごと trouble ${n}「${same.title}」と同じ不具合だと判断しました。足すことがあれば trouble show ${n} で読み、trouble edit ${n} --body - で書き足してください (本文は置き換わるので、元の本文も含めて書く)。${command.blocking && task !== undefined && done === undefined ? `${taskMark(task.id)} は止めていません。` : ""}作業を続けてください。`,
+			message: `困りごとは上げていません: すでに開いている困りごと trouble ${n}「${same.title}」と同じ不具合だと判断しました。足すことがあれば trouble show ${n} で読み、trouble edit ${n} --body - で書き足してください (本文は置き換わるので、元の本文も含めて書く)。${command.blocking && task !== undefined && done === undefined ? `${taskMark(task)} は止めていません。` : ""}作業を続けてください。`,
 			data: same,
 		};
 	}
@@ -88,7 +88,7 @@ async function troubleNew(
 	const doneWords =
 		done === undefined
 			? ""
-			: ` ${taskMark(done.id)} は完了しているので、タスクから離して上げました。`;
+			: ` ${taskMark(done.id)} はもう閉じているので、タスクから離して上げました。`;
 	return {
 		message: made.blocking
 			? `困りごと trouble ${String(made.id)}「${made.title}」を ${taskMark(made.taskId)} に上げました (--blocking)。タスクはマスターが扱うまで止まります。この番を終えてください。`
@@ -102,7 +102,7 @@ function openTroubles(ports: Ports): readonly {
 	readonly report: Trouble;
 	readonly tasks: readonly Task[];
 }[] {
-	const found = new Map<number, { report: Trouble; tasks: Task[] }>();
+	const found = new Map<TroubleId, { report: Trouble; tasks: Task[] }>();
 	const reports = ports.taskStore.troubles();
 	for (const task of ports.taskStore.tasks())
 		for (const report of openTroublesOn(task.id, reports)) {

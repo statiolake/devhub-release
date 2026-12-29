@@ -9,12 +9,16 @@
  * Agents are added to it by their rows.
  */
 
+import { megabytes } from "../../model/amounts.js";
+import type { WorkspaceId, AgentId } from "../../model/ids.js";
+import type { MonospaceFont } from "../../model/fontFamily.js";
+import { refused, partOf } from "../../ipc/extensionHost.js";
 import { isWebAddress } from "../../model/outsideLinks.js";
 import type { OpenSplit } from "../../ipc/editor.js";
 import type {
 	PartRole,
 	PickedElement,
-	WorkspaceInfo,
+	Agents,
 } from "../../../../../packages/extension-api/devhub.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import type {
@@ -22,12 +26,15 @@ import type {
 	MainServiceParams,
 	PartFile,
 	TerminalRunArgs,
+	FilesSide,
+	OpenWorkspace,
 } from "../../ipc/extensionBroker.js";
 import {
 	type GivenAnswer,
 	type Questions,
 	typedAnswer,
 	wordOf,
+	CANCEL_ROW,
 } from "../questions/questions.js";
 import type { ExtensionCommands } from "../shell/extensionCommands.js";
 import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
@@ -37,9 +44,9 @@ import {
 } from "../../model/publishedTheme.js";
 import { extensionRoles } from "../../model/themes/extensionRoles.js";
 import {
-	notALink,
 	isDevhubLink,
 	parseExternalDevhubUrl,
+	linkRead,
 } from "../../model/devhubLink.js";
 import { argumentReaders } from "../../model/extensions/arguments.js";
 import type { ExtensionSecrets } from "./secrets.js";
@@ -56,20 +63,12 @@ import {
 	capabilityRefusal,
 	isOwnWorkspace,
 	partPlaceLabel,
-	refused,
 	workspaceRefusal,
 } from "../../ipc/extensionAccess.js";
 import { memberNamed } from "../../model/extensions/apiMembers.js";
 import type { PartPlace } from "../../model/extensions/capabilities.js";
-import type { ToolchainRuntime } from "../runtime/runtime.js";
-
-/** A Workspace's places, as `ExtensionHosts` has them (`WorkspacePlaces`). */
-export interface ServicePlaces {
-	readonly info: WorkspaceInfo;
-	/** The Workspace's machine: a file `editor.read` finds in no buffer is read there. */
-	readonly machine: ToolchainRuntime;
-	readonly toolchain: ToolchainRuntime;
-}
+import type { SourceLocation } from "../../model/configError.js";
+import type { WorkspacePlaces } from "../extensionHosts/hosts.js";
 
 /** The text of `file` as the Editor would open it, or a refusal that names it as the caller did. */
 async function textOnDisk(
@@ -92,20 +91,23 @@ async function textOnDisk(
 			throw new Error(`editor.read did not read ${named}: ${read.reason}`);
 		case "large":
 			throw new Error(
-				`editor.read did not read ${named}: it is ${String(read.bytes)} bytes, past the ${String(MAX_FILE_BYTES / 1024 / 1024)} MiB it reads`,
+				`editor.read did not read ${named}: it is ${String(read.bytes)} bytes, past the ${megabytes(MAX_FILE_BYTES)} it reads`,
 			);
 	}
 }
+
+/** An Agent as an extension is told of it (`agents.list`). */
+export type AgentBeside = Awaited<ReturnType<Agents["list"]>>[number];
 
 export interface ExtensionServicesPorts {
 	readonly secrets: ExtensionSecrets;
 	readonly storage: Pick<ExtensionStorage, "get" | "set">;
 	/** Every open Workspace's facts (the folder the machine's). */
-	workspaces(): readonly WorkspaceInfo[];
-	places(workspace: string): Promise<ServicePlaces>;
+	workspaces(): readonly OpenWorkspace[];
+	places(workspace: WorkspaceId): Promise<WorkspacePlaces>;
 	theme(): PublishedTheme | undefined;
 	/** The Editor's font: DevHub's monospace family and size. */
-	font(): { readonly family: string; readonly size: number };
+	font(): Pick<MonospaceFont, "family" | "size">;
 	/** An extension that may run, as the broker was given it; `undefined` once it may not. */
 	extension(repository: string): BrokerExtension | undefined;
 	/** What the extension says, as a notice of its own (`report`). */
@@ -120,25 +122,21 @@ export interface ExtensionServicesPorts {
 	/** Whether what it asks is of a command of its the person ran. */
 	readonly commands: Pick<ExtensionCommands, "actOf">;
 	/** The Agent beside the Workspace's current view, if one is. */
-	agentBeside(
-		workspace: string,
-	): { readonly id: string; readonly name: string } | undefined;
+	agentBeside(workspace: WorkspaceId): AgentBeside | undefined;
 	/** Every Agent of the Workspace, in the Sidebar's order (`agents.list`). */
-	agentsOf(
-		workspace: string,
-	): readonly { readonly id: string; readonly name: string }[];
+	agentsOf(workspace: WorkspaceId): readonly AgentBeside[];
 	/** The Workspace an Agent belongs to; `undefined` for none (or the Orchestrator). */
-	workspaceOfAgent(agent: string): string | undefined;
+	workspaceOfAgent(agent: AgentId): WorkspaceId | undefined;
 	/** Queue `text` for the Agent as the master's words, sent without a review sheet; refuses when it cannot. */
-	sendToAgent(agent: string, text: string): void;
+	sendToAgent(agent: AgentId, text: string): void;
 	/**
 	 * Hand `path` (the machine's) to the Workspace's Editor, showing its tab
 	 * when `reveal`, in a new split or a tab of the tree when `split`.
 	 */
 	openInEditor(
-		workspace: string,
+		workspace: WorkspaceId,
 		path: string,
-		at: { readonly line: number; readonly column: number } | undefined,
+		at: SourceLocation | undefined,
 		reveal: boolean,
 		split?: OpenSplit,
 	): Promise<void>;
@@ -147,10 +145,10 @@ export interface ExtensionServicesPorts {
 	 * shown (beside its Agent, or in its own view), opened if need be
 	 * (`show_page:<owner/repo>`'s path); refuses an extension with no page.
 	 */
-	showPage(workspace: string, repository: string): Promise<void>;
+	showPage(workspace: WorkspaceId, repository: string): Promise<void>;
 	/** The Workspace's container attachment (`attachContainer`); refuses what it cannot find or what mounts nothing of the folder. `agreed` asks the person where it changes anything; false: they did not agree. */
 	attachContainer(
-		workspace: string,
+		workspace: WorkspaceId,
 		ref: ContainerRef,
 		agreed: (question: string) => Promise<boolean>,
 	): Promise<boolean>;
@@ -166,7 +164,7 @@ export interface ExtensionServicesPorts {
 	 * nothing to pick in.
 	 */
 	pickElement(
-		workspace: string,
+		workspace: WorkspaceId,
 		title: string,
 	): Promise<PickedElement | undefined>;
 	writeClipboard(text: string): Promise<void>;
@@ -174,16 +172,19 @@ export interface ExtensionServicesPorts {
 	openExternal(url: string): Promise<void>;
 	/** The Workspaces' settings: read, and written to the layer DevHub writes (`WRITTEN_LAYER`). */
 	readonly settings: {
-		get(workspace: string, section: string | undefined): Promise<JsonValue>;
+		get(
+			workspace: WorkspaceId,
+			section: string | undefined,
+		): Promise<JsonValue>;
 		set(
-			workspace: string,
+			workspace: WorkspaceId,
 			key: string,
 			value: JsonValue | undefined,
 		): Promise<unknown>;
 	};
 	/** A window of the Workspace's terminal running `argv` in one of its places. */
 	runTerminal(
-		workspace: string,
+		workspace: WorkspaceId,
 		argv: readonly string[],
 		options: TerminalRunArgs[2],
 	): Promise<void>;
@@ -194,16 +195,21 @@ export interface ExtensionServicesPorts {
 	 */
 	runPane(
 		words: readonly string[],
-		workspace: string | undefined,
+		workspace: WorkspaceId | undefined,
 	): Promise<{ readonly message: string; readonly data: unknown }>;
 }
 
 /** The longest link `links.open` follows: a file's path, percent-encoded, with room. */
 export const MAX_LINK_LENGTH = 8192;
 
-const { text, list, record, options } = argumentReaders(
-	(why) => new Error(why),
-);
+const {
+	text,
+	workspace: workspaceNamed,
+	agent: agentNamed,
+	list,
+	record,
+	options,
+} = argumentReaders((why) => new Error(why));
 
 /** A `ContainerRef` from its wire form, each way with the fields it needs. */
 function containerRef(ref: Record<string, JsonValue>): ContainerRef {
@@ -265,10 +271,8 @@ export class ExtensionServices {
 				return out;
 			}
 			case "workspaces.get": {
-				const id = text(args[0], "the Workspace's id");
-				const found = ports.workspaces().find((one) => one.id === id);
-				if (found === undefined)
-					throw new Error(`${id} is not an open Workspace`);
+				const id = workspaceNamed(args[0]);
+				const found = this.#openWorkspace(id);
 				const there = await this.#inPlace(params, found);
 				if (there === undefined) {
 					throw new Error(
@@ -383,10 +387,7 @@ export class ExtensionServices {
 				return null;
 			}
 			case "browser.pickElement": {
-				const picked = await ports.pickElement(
-					text(args[0], "the Workspace's id"),
-					title,
-				);
+				const picked = await ports.pickElement(workspaceNamed(args[0]), title);
 				return picked === undefined ? null : (picked as unknown as JsonValue);
 			}
 			case "workspace.terminal.run": {
@@ -395,7 +396,7 @@ export class ExtensionServices {
 				return null;
 			}
 			case "workspace.attachContainer": {
-				const id = text(args[0], "the Workspace's id");
+				const id = workspaceNamed(args[0]);
 				const ref = record(args[1], "the container's ref");
 				const attached = await ports.attachContainer(
 					id,
@@ -408,12 +409,7 @@ export class ExtensionServices {
 								question,
 								rows: [
 									{ word: "attach", label: "接続", english: "Attach" },
-									{
-										word: "cancel",
-										label: "キャンセル",
-										english: "Cancel",
-										refuses: true,
-									},
+									CANCEL_ROW,
 								],
 							}),
 						) === "attach",
@@ -425,18 +421,15 @@ export class ExtensionServices {
 				return null;
 			}
 			case "agents.beside": {
-				return ports.agentBeside(text(args[0], "the Workspace's id")) ?? null;
+				return ports.agentBeside(workspaceNamed(args[0])) ?? null;
 			}
 			case "agents.list": {
 				return ports
-					.agentsOf(text(args[0], "the Workspace's id"))
+					.agentsOf(workspaceNamed(args[0]))
 					.map((one) => ({ ...one }));
 			}
 			case "agents.send": {
-				ports.sendToAgent(
-					text(args[0], "the Agent's id"),
-					text(args[1], "the text"),
-				);
+				ports.sendToAgent(agentNamed(args[0]), text(args[1], "the text"));
 				return null;
 			}
 			case "links.open": {
@@ -449,13 +442,12 @@ export class ExtensionServices {
 					throw new Error(
 						`links.open takes devhub: links, not ${JSON.stringify(url.slice(0, 80))}`,
 					);
-				const parsed = parseExternalDevhubUrl(url);
-				if (!parsed.ok) throw notALink(url, parsed.problem);
+				linkRead(url, parseExternalDevhubUrl(url));
 				await ports.openDevhubLink(url);
 				return null;
 			}
 			case "workspace.editor.open": {
-				const id = text(args[0], "the Workspace's id");
+				const id = workspaceNamed(args[0]);
 				const how = options(args[2]);
 				const split = how["split"];
 				if (
@@ -494,15 +486,12 @@ export class ExtensionServices {
 			// A page that is open already: the broker names its Workspace.
 			case "page.reveal":
 			case "pages.show":
-				await ports.showPage(
-					text(args[0], "the Workspace's id"),
-					params.repository,
-				);
+				await ports.showPage(workspaceNamed(args[0]), params.repository);
 				return null;
 			case "workspace.editor.read": {
 				// No buffer of it on the Editor page (the broker asked first): the disk's.
-				const [id, named] = args as readonly [string, string];
-				const places = await ports.places(id);
+				const named = text(args[1], "the file");
+				const places = await ports.places(workspaceNamed(args[0]));
 				const reach = await partFiles(places, params.role);
 				// Read where it really is: the file that was looked at.
 				const found = await reach(named, "machine");
@@ -528,7 +517,7 @@ export class ExtensionServices {
 				);
 				return null;
 			case "workspace.settings.get": {
-				const id = text(args[0], "the Workspace's id");
+				const id = workspaceNamed(args[0]);
 				const section =
 					args[1] === undefined || args[1] === null
 						? undefined
@@ -536,7 +525,7 @@ export class ExtensionServices {
 				return await ports.settings.get(id, section);
 			}
 			case "workspace.settings.set": {
-				const id = text(args[0], "the Workspace's id");
+				const id = workspaceNamed(args[0]);
 				const key = text(args[1], "the setting's name");
 				// Left out: removed. `null` goes on, to be refused (TOML has none).
 				await ports.settings.set(
@@ -590,10 +579,10 @@ export class ExtensionServices {
 			member === "page.reveal" ? "served" : memberNamed(member)?.takes[0];
 		switch (kind) {
 			case "workspace":
-				this.#refuseOther(params, place, text(named, "the Workspace's id"));
+				this.#refuseOther(params, place, workspaceNamed(named));
 				return;
 			case "served": {
-				const workspace = text(named, "the Workspace's id");
+				const workspace = workspaceNamed(named);
 				if (!reach.includes(workspace))
 					throw refused(
 						`${workspace} is not a Workspace this part serves, so ${member} cannot reach it`,
@@ -601,7 +590,7 @@ export class ExtensionServices {
 				return;
 			}
 			case "agent": {
-				const agent = text(named, "the Agent's id");
+				const agent = agentNamed(named);
 				const home = this.#ports.workspaceOfAgent(agent);
 				if (home === undefined || !reach.includes(home))
 					throw refused(
@@ -633,7 +622,7 @@ export class ExtensionServices {
 				`${member} was not done in ${workspace ?? "the window"}: ${
 					extension === undefined
 						? `${repository} is not installed and enabled any more`
-						: `the ${role} part of ${repository} has no host running`
+						: `${partOf(role, repository)} has no host running`
 				}`,
 			);
 		const caller = {
@@ -656,10 +645,10 @@ export class ExtensionServices {
 
 	/** Which of `files` a part of `role` reaches, named in the other place (`ext/files`). */
 	async files(
-		workspace: string,
+		workspace: WorkspaceId,
 		role: PartRole,
 		files: readonly string[],
-		to: "machine" | "place",
+		to: FilesSide,
 	): Promise<readonly PartFile[]> {
 		const reach = await partFiles(await this.#ports.places(workspace), role);
 		return Promise.all(
@@ -670,18 +659,23 @@ export class ExtensionServices {
 		);
 	}
 
-	/** The storage key of the Workspace `id`: its folder on its machine. */
-	#folderKey(id: unknown): string {
+	#openWorkspace(id: unknown) {
 		const found = this.#ports.workspaces().find((one) => one.id === id);
 		if (found === undefined)
 			throw new Error(`${String(id)} is not an open Workspace`);
+		return found;
+	}
+
+	/** The storage key of the Workspace `id`: its folder on its machine. */
+	#folderKey(id: unknown): string {
+		const found = this.#openWorkspace(id);
 		return workspaceKey(found.machine, found.folder);
 	}
 
 	/** A Workspace's facts with its folder named in the caller's place; none when unmounted there. */
 	async #inPlace(
 		params: MainServiceParams,
-		info: WorkspaceInfo,
+		info: OpenWorkspace,
 	): Promise<JsonValue | undefined> {
 		const folder = await this.#named(params.role, info, info.folder);
 		return folder === undefined ? undefined : { ...info, folder };
@@ -690,7 +684,7 @@ export class ExtensionServices {
 	/** `path` (the machine's) as `role`'s place names it; `undefined` when not there. */
 	async #named(
 		role: MainServiceParams["role"],
-		info: WorkspaceInfo,
+		info: OpenWorkspace,
 		path: string,
 	): Promise<string | undefined> {
 		if (role !== "toolchain") return path;

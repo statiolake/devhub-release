@@ -23,11 +23,10 @@
  */
 
 import {
-  bufferOf,
-  currentWindow,
   ok,
   type SessionStep,
   isModified,
+  currentBuffer,
 } from "../../../session/model";
 import { openPath } from "../../../session/open";
 import { quitAll } from "../../../session/quit";
@@ -37,7 +36,7 @@ import {
   type SplitSide,
 } from "../../../session/windows";
 import type { ExContext } from "../../context";
-import { defineEx } from "../../registry";
+import { defineEx, defineExAs } from "../../registry";
 import { fileArgument } from "./files";
 
 /**
@@ -136,17 +135,7 @@ export const quit = defineEx({
   run: (ctx, command) => close(ctx, command.bang),
 });
 
-export const closeEx = defineEx({
-  name: "close",
-  title: "このペーンを閉じる（:quit と同じ）",
-  english: "Close this window (same as :quit)",
-  abbreviation: "clo",
-  bang: true,
-  apart: true,
-  bar: true,
-  args: "none",
-  run: (ctx, command) => close(ctx, command.bang),
-});
+export const closeEx = defineExAs(quit, "close", "clo");
 
 /** The write command line for `:wq [file]`: `:w[!] [file]`. */
 function writeLine(name: string, bang: boolean, args = ""): string {
@@ -157,7 +146,7 @@ function writeLine(name: string, bang: boolean, args = ""): string {
 /** `:wq` `:x`: write (`:x`: only a modified buffer), then close as `:q`. */
 function writeAndClose(ctx: ExContext, bang: boolean, always: boolean): void {
   const { state } = ctx.session;
-  const modified = isModified(bufferOf(state, currentWindow(state).buffer));
+  const modified = isModified(currentBuffer(state));
   if (
     (always || modified) &&
     !ctx.runEx(writeLine("w", bang, ctx.command.args))
@@ -191,17 +180,7 @@ export const xit = defineEx({
   run: (ctx, command) => writeAndClose(ctx, command.bang, false),
 });
 
-export const exit = defineEx({
-  name: "exit",
-  title: "変更があれば書き込んでからペーンを閉じる（:xit と同じ）",
-  english: "Write if changed, then close the window (same as :xit)",
-  abbreviation: "exi",
-  bang: true,
-  bar: true,
-  args: "raw",
-  complete: "file",
-  run: (ctx, command) => writeAndClose(ctx, command.bang, false),
-});
+export const exit = defineExAs(xit, "exit", "exi");
 
 function quitEverything(ctx: ExContext, force: boolean): void {
   ctx.session.apply(quitAll(ctx.session.state, { force }));
@@ -219,17 +198,7 @@ export const qall = defineEx({
   run: (ctx, command) => quitEverything(ctx, command.bang),
 });
 
-export const quitall = defineEx({
-  name: "quitall",
-  title: "すべてのペーンを閉じる（:qall と同じ）",
-  english: "Close every window (same as :qall)",
-  abbreviation: "quita",
-  bang: true,
-  apart: true,
-  bar: true,
-  args: "none",
-  run: (ctx, command) => quitEverything(ctx, command.bang),
-});
+export const quitall = defineExAs(qall, "quitall", "quita");
 
 /** `:wqa` `:xa`: write every modified buffer (`:wa`), then as `:qa`. */
 function writeAllAndQuit(ctx: ExContext, force: boolean): void {
@@ -251,17 +220,7 @@ export const wqall = defineEx({
   run: (ctx, command) => writeAllAndQuit(ctx, command.bang),
 });
 
-export const xall = defineEx({
-  name: "xall",
-  title:
-    "変更のあるバッファをすべて書き込み、すべてのペーンを閉じる（:wqall と同じ）",
-  english: "Write every changed buffer and close every window (same as :wqall)",
-  abbreviation: "xa",
-  bang: true,
-  bar: true,
-  args: "none",
-  run: (ctx, command) => writeAllAndQuit(ctx, command.bang),
-});
+export const xall = defineExAs(wqall, "xall", "xa");
 
 /**
  * `:restart`: restart the Editor: the page reloads, keeping

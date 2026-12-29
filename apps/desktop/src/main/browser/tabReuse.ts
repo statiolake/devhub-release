@@ -18,13 +18,13 @@
  * is a page by the same rule: opening it again brings its tab forward.
  */
 
+import type { BrowserTabId } from "../../model/browserTabId.js";
 import { isWebAddress } from "../../model/outsideLinks.js";
 import type { BrowserContainer } from "../../model/browserContainer.js";
+import type { BrowserTab } from "./types.js";
 
-/** A tab as the rule sees it: its container and the address it shows. */
-export interface ReusableTab {
-	readonly id: number;
-	readonly container: BrowserContainer;
+/** A tab as the rule sees it: its container and the page it is for. */
+export interface ReusableTab extends Pick<BrowserTab, "id" | "container"> {
 	/** The page it shows or is loading; "" for none yet. */
 	readonly url: string;
 }
@@ -34,7 +34,7 @@ export type LinkTabAction =
 	| { readonly kind: "open" }
 	| {
 			readonly kind: "activate";
-			readonly id: number;
+			readonly id: BrowserTabId;
 			/** Where the tab goes as it comes forward: the link's fragment. */
 			readonly navigate?: string;
 	  };
@@ -74,7 +74,7 @@ function fragmentOf(url: string): string {
  */
 export function linkTabAction(
 	tabs: readonly ReusableTab[],
-	activeId: number | undefined,
+	activeId: BrowserTabId | undefined,
 	url: string,
 	container: BrowserContainer,
 ): LinkTabAction {

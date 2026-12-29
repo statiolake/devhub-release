@@ -25,12 +25,12 @@
  * entry of the pseudo-key `<Char>` (insert mode's typing).
  */
 
+import { graphemes } from "../../model/graphemes";
 import type { CmdlineKind } from "./cmdline";
 import type { EditorMode } from "../../model/keybindings";
 import { absentKeys, type AbsentKey } from "./absentKeys";
 import { isTyping, type Key, type VisualMode } from "./types";
 import { CHAR_KEY, isPlainChar, keyChar } from "./keys";
-import { graphemes } from "./text";
 
 /** The keymap's tables: one per mode, plus the text objects after `i`/`a`. */
 export type KeymapMode = EditorMode | "textObject";
@@ -150,34 +150,28 @@ export interface Keymap {
   ): Lookup;
 }
 
+/** The digits that begin a count (`0` is a motion until one is begun). */
+const DIGITS: readonly Key[] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+/** After an operator: what its target is taken as (`dvj`). */
+const FORCING = ["v", "V", "<C-v>"] as const;
+/** Before a text object: which of the two it is. */
+const OBJECT_KINDS = { i: "inner", a: "around" } as const;
+/** Before a command's count and keys: the next key names its register. */
+const REGISTER = '"';
+
 /** The keys the grammar owns in each mode, which no entry may claim. */
 export const RESERVED: Readonly<Record<KeymapMode, readonly Key[]>> = {
-  normal: ['"', "1", "2", "3", "4", "5", "6", "7", "8", "9"],
-  visual: ['"', "1", "2", "3", "4", "5", "6", "7", "8", "9", "i", "a"],
-  operator: [
-    "1",
-    "2",
-    "3",
-    "4",
-    "5",
-    "6",
-    "7",
-    "8",
-    "9",
-    "v",
-    "V",
-    "<C-v>",
-    "i",
-    "a",
-  ],
+  normal: [REGISTER, ...DIGITS],
+  visual: [REGISTER, ...DIGITS, ...Object.keys(OBJECT_KINDS)],
+  operator: [...DIGITS, ...FORCING, ...Object.keys(OBJECT_KINDS)],
   textObject: [],
   insert: [],
   completion: [],
   replace: [],
 };
 
-export type Forced = "v" | "V" | "<C-v>";
-export type ObjectKind = "inner" | "around";
+export type Forced = (typeof FORCING)[number];
+export type ObjectKind = (typeof OBJECT_KINDS)[keyof typeof OBJECT_KINDS];
 
 /** What an operator acts on. */
 export type Target =
@@ -390,6 +384,7 @@ function settled(before: ParserState, result: StepResult): StepResult {
   return { ...CANCELLED, absent: absent.say };
 }
 
+/** Counts typed in two places multiply (`2d3w`): none where neither was typed. */
 function multiply(a: number | undefined, b: number | undefined) {
   return a === undefined && b === undefined ? undefined : (a ?? 1) * (b ?? 1);
 }
@@ -448,38 +443,29 @@ function needs(
   return complete(state, command);
 }
 
-function withChars(
-  command: Command,
-  into: "target" | "command",
-  chars: readonly string[],
-): Command {
+/**
+ * `unfinished`'s command with what was typed for it: complete, but for the
+ * operator's own characters after its target's.
+ */
+function give(
+  state: ParserState,
+  { command, into }: Unfinished,
+  given: { readonly chars: readonly string[] } | { readonly line: string },
+): StepResult {
   if (into === "target") {
-    if (command.kind !== "operator" || command.target.kind !== "motion") {
-      throw new Error("parser: target characters for a command with no motion");
-    }
-    return { ...command, target: { ...command.target, chars } };
+    if (command.kind !== "operator" || command.target.kind !== "motion")
+      throw new Error("parser: a target's argument with no motion for it");
+    return complete(
+      { ...state, unfinished: undefined },
+      { ...command, target: { ...command.target, ...given } },
+    );
   }
-  if (command.kind === "textObject" || command.kind === "feed") {
-    throw new Error(`parser: characters for a ${command.kind}`);
-  }
-  return { ...command, chars };
-}
-
-function withLine(
-  command: Command,
-  into: "target" | "command",
-  line: string,
-): Command {
-  if (into === "target") {
-    if (command.kind !== "operator" || command.target.kind !== "motion") {
-      throw new Error("parser: a target line for a command with no motion");
-    }
-    return { ...command, target: { ...command.target, line } };
-  }
-  if (command.kind !== "motion" && command.kind !== "action") {
-    throw new Error(`parser: a line for a ${command.kind}`);
-  }
-  return { ...command, line };
+  const taken =
+    "line" in given
+      ? command.kind === "motion" || command.kind === "action"
+      : command.kind !== "textObject" && command.kind !== "feed";
+  if (!taken) throw new Error(`parser: an argument for a ${command.kind}`);
+  return { state: INITIAL, command: { ...command, ...given } };
 }
 
 /** One character argument: a key's character, or the first an IME committed. */
@@ -497,10 +483,7 @@ function giveChar(state: ParserState, char: string | undefined): StepResult {
   if (got.length < charsNeeded(unfinished.need, got)) {
     return { state: { ...state, unfinished: { ...unfinished, got } } };
   }
-  const command = withChars(unfinished.command, unfinished.into, got);
-  const rest: ParserState = { ...state, unfinished: undefined };
-  if (unfinished.into === "target") return complete(rest, command);
-  return { state: INITIAL, command };
+  return give(state, unfinished, { chars: got });
 }
 
 /**
@@ -528,14 +511,7 @@ export function submitLine(state: ParserState, line: string): StepResult {
   if (unfinished?.kind !== "line") {
     throw new Error("parser: a command line with none awaited");
   }
-  const command = withLine(unfinished.command, unfinished.into, line);
-  const rest: ParserState = { ...state, unfinished: undefined };
-  return settled(
-    state,
-    unfinished.into === "target"
-      ? complete(rest, command)
-      : { state: INITIAL, command },
-  );
+  return settled(state, give(state, unfinished, { line }));
 }
 
 const MAX_ALIAS_DEPTH = 16;
@@ -603,24 +579,21 @@ function feed(
   }
 
   if (state.keys.length === 0 && state.objectKind === undefined) {
-    const digit = /^[0-9]$/u.test(key) ? Number(key) : undefined;
-    if (digit !== undefined && (digit > 0 || state.count !== undefined)) {
-      return { state: { ...state, count: (state.count ?? 0) * 10 + digit } };
+    if (DIGITS.includes(key) || (key === "0" && state.count !== undefined)) {
+      return {
+        state: { ...state, count: (state.count ?? 0) * 10 + Number(key) },
+      };
     }
-    if (key === '"' && state.operator === undefined) {
+    if (key === REGISTER && state.operator === undefined) {
       return { state: { ...state, awaitingRegister: true } };
     }
     if (state.operator !== undefined && state.forced === undefined) {
-      if (key === "v" || key === "V" || key === "<C-v>") {
-        return { state: { ...state, forced: key } };
-      }
+      const forced = FORCING.find((one) => one === key);
+      if (forced !== undefined) return { state: { ...state, forced } };
     }
     if (state.operator !== undefined || mode === "visual") {
-      if (key === "i" || key === "a") {
-        return {
-          state: { ...state, objectKind: key === "i" ? "inner" : "around" },
-        };
-      }
+      if (key === "i" || key === "a")
+        return { state: { ...state, objectKind: OBJECT_KINDS[key] } };
     }
   }
 
@@ -789,9 +762,7 @@ function bound(
           count: undefined,
           operator: {
             id: binding.id,
-            count: operator
-              ? multiply(operator.count, state.count)
-              : state.count,
+            count: multiply(operator?.count, state.count),
             charsAfterTarget: needOf(binding.charsAfterTarget),
           },
         },
@@ -879,7 +850,7 @@ function bound(
         chars: [],
         keys: state.typed,
         register,
-        count: operator ? multiply(operator.count, state.count) : state.count,
+        count: multiply(operator?.count, state.count),
       };
       return needs(
         state,

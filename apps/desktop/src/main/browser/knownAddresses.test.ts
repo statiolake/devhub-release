@@ -1,5 +1,7 @@
 /** What a tab's address offers while one is typed (`BrowserHost.knownAddresses`). */
 
+import { aBrowserTabId } from "../../model/ids.testKit.js";
+import type { BrowserTabId } from "../../model/browserTabId.js";
 import { FULL_SESSION } from "../../model/browserContainer.js";
 import { describe, expect, it, vi } from "vitest";
 import { PAGE_HOST_CALLS, type KnownAddressWire } from "../../ipc/pageHost.js";
@@ -38,21 +40,22 @@ describe("the pages an address offers", () => {
 	const inside = host as unknown as {
 		browsers: Map<string, unknown>;
 		ports: { closedPages: () => unknown };
-		knownAddresses(workspace: string, tab: number): KnownAddressWire[];
+		knownAddresses(workspace: string, tab: BrowserTabId): KnownAddressWire[];
 	};
 	inside.browsers.set("w1", {
 		tabs: () => tabs,
+		tab: (id: BrowserTabId) => tabs.find((one) => one.id === id),
 		shownPage: (tab: (typeof tabs)[number]) => page(tab.at),
 		wentThrough: (tab: (typeof tabs)[number]) =>
 			[tab.at, ...tab.went].map(page),
 	});
 	inside.ports.closedPages = () =>
 		["https://d.test/", "https://b.test/"].map(page);
-	const offered = (tab: number) =>
+	const offered = (tab: BrowserTabId) =>
 		inside.knownAddresses("w1", tab).map((one) => [one.url, one.from]);
 
 	it("are its browser's other tabs, what its tabs went through and what was closed, each once, not where it is", () => {
-		expect(offered(1)).toEqual([
+		expect(offered(aBrowserTabId(1))).toEqual([
 			["https://c.test/", "open"],
 			["https://b.test/", "trail"],
 			["https://d.test/", "closed"],
@@ -60,7 +63,7 @@ describe("the pages an address offers", () => {
 	});
 
 	it("are its own container's alone: a secret tab's are told nowhere else, nor it of others", () => {
-		expect(offered(3)).toEqual([
+		expect(offered(aBrowserTabId(3))).toEqual([
 			["https://u.test/", "open"],
 			["https://t.test/", "trail"],
 		]);

@@ -68,7 +68,7 @@ describe("a gate of a kind that is gone", () => {
       // Read once: what is written then has nothing left to say.
       expect(
         readTasksFile(JSON.parse(JSON.stringify(tasksJson(file))), 10),
-      ).toEqual({ file, said: [] });
+      ).toEqual({ file, ended: [], setAside: [], said: [] });
     },
   );
 

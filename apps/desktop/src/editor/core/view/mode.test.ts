@@ -4,13 +4,13 @@
  * range handed over, one cursor.
  */
 
+import { vimError } from "../../../model/vimErrors";
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "../builtins";
-import { MODIFIABLE_OFF } from "../context";
 import { viewVim } from "../viewVim.testKit";
 import { checkViewActions, type ViewAction } from "./mode";
 
-const E21 = { text: MODIFIABLE_OFF, error: true };
+const E21 = { text: vimError.notModifiable(), error: true };
 const TEXT = "|one two\nthree four\nfive six\nseven\neight";
 
 /** Review's keys in the file (`extensions.md`, "A view's keys: the view mode"). */
@@ -147,7 +147,7 @@ describe("a changing key", () => {
   it("the commands that change nothing and have no place here only beep", () => {
     for (const keys of [":", "zc", "<C-w>v", "q", "K"]) {
       const v = viewVim(TEXT).keys(keys);
-      expect(v.engine.message?.text ?? "").not.toBe(MODIFIABLE_OFF);
+      expect(v.engine.message?.text ?? "").not.toBe(vimError.notModifiable());
     }
   });
 });

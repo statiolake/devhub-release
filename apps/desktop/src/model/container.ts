@@ -118,3 +118,6 @@ export function sameContainerAttachment(
     left.startedId === right.startedId
   );
 }
+
+/** A container's id as Docker's own lists show it. */
+export const shortId = (id: string): string => id.slice(0, 12);

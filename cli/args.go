@@ -109,7 +109,7 @@ type Command struct {
 
 func invalid(message string) Command { return Command{Kind: KindInvalid, Message: message} }
 
-// ParseArguments reads the command line the way the TypeScript CLI did:
+// ParseArguments reads the command line:
 // `--tell` first takes the rest verbatim (the app parses it), `--agent` must
 // come first, and everything else is gathered in any order.
 func ParseArguments(argv []string) Command {
@@ -199,8 +199,6 @@ func parseOptions(args []string) Command {
 			metrics = true
 		case "-v", "--version":
 			version = true
-		case "-h", "--help":
-			return Command{Kind: KindUsage}
 		case "-":
 			stdin = true
 		default:
@@ -285,9 +283,9 @@ func ParseFileAndPosition(spec string) (string, *Position, error) {
 	return *path, position, nil
 }
 
-// jsNumber is JavaScript's Number(segment) followed by isFinite: what the
-// TypeScript CLI counted as a number, kept so that `devhub -g` reads the
-// same specs the same way (an empty segment is 0, not a path).
+// jsNumber is JavaScript's Number(segment) followed by isFinite: what a
+// segment of `devhub -g`'s <path>:<line>:<column> is a number by (an empty
+// one is 0, not a path).
 func jsNumber(segment string) (float64, bool) {
 	trimmed := strings.TrimSpace(segment)
 	if trimmed == "" {

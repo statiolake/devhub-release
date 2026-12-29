@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { anAgentId } from "./ids.testKit.js";
 import { groupingOf, type GroupRoster } from "./grouping.js";
 
-const agent = (name: string) => ({ agentId: name.slice(0, 1), name });
+const agent = (name: string) => ({
+  agentId: anAgentId(name.slice(0, 1)),
+  name,
+});
 const roster = (
   members: readonly string[],
   others: readonly string[],
@@ -12,7 +16,13 @@ const roster = (
 
 describe("what putting two Agents together does", () => {
   it("makes a group of the two while nobody is in it, the one that was there first", () => {
-    expect(groupingOf(roster([], ["writer", "reviewer"]), "w", "r")).toEqual({
+    expect(
+      groupingOf(
+        roster([], ["writer", "reviewer"]),
+        anAgentId("w"),
+        anAgentId("r"),
+      ),
+    ).toEqual({
       kind: "joins",
       joining: [agent("reviewer"), agent("writer")],
       says: "グループにする: reviewer と writer",
@@ -29,14 +39,18 @@ describe("what putting two Agents together does", () => {
       more: "いまのメンバー: reviewer、critic",
       done: "writer をグループに入れました。",
     };
-    expect(groupingOf(some, "w", "r")).toEqual(joined);
-    expect(groupingOf(some, "r", "w")).toEqual(joined);
-    expect(groupingOf(some, "w", undefined)).toEqual(joined);
+    expect(groupingOf(some, anAgentId("w"), anAgentId("r"))).toEqual(joined);
+    expect(groupingOf(some, anAgentId("r"), anAgentId("w"))).toEqual(joined);
+    expect(groupingOf(some, anAgentId("w"), undefined)).toEqual(joined);
   });
 
   it("says that the two join the ones who are there: a Workspace has one group", () => {
     expect(
-      groupingOf(roster(["critic"], ["writer", "reviewer"]), "w", "r"),
+      groupingOf(
+        roster(["critic"], ["writer", "reviewer"]),
+        anAgentId("w"),
+        anAgentId("r"),
+      ),
     ).toMatchObject({
       says: "グループに入れる: reviewer と writer",
       more: "いまのメンバー: critic",
@@ -46,7 +60,11 @@ describe("what putting two Agents together does", () => {
   it("refuses with whose reason it is", () => {
     const some = roster(["reviewer", "critic"], ["writer"]);
     const why = (id: string, onto: string | undefined) => {
-      const grouping = groupingOf(some, id, onto);
+      const grouping = groupingOf(
+        some,
+        anAgentId(id),
+        onto === undefined ? undefined : anAgentId(onto),
+      );
       return grouping.kind === "refused" ? grouping.reason : undefined;
     };
     expect(why("t", "r")).toBe("tui: 読めません。");

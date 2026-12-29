@@ -45,6 +45,8 @@
  * Pure.
  */
 
+import { WIDE_PUNCTUATION } from "./japaneseText.js";
+import { isWhole } from "./jsonValue.js";
 import {
   OWNER_PATTERN,
   REPOSITORY_PATTERN,
@@ -55,6 +57,7 @@ import {
   parseGitHubRepositoryUrl,
   sameRepositoryName,
   type RepositoryReference,
+  sameGitHubName,
 } from "./github.js";
 
 /**
@@ -63,8 +66,10 @@ import {
  * full-width forms, and the other punctuation and symbols (`’ “” … → │`) —
  * beside ASCII's own.
  */
-export const LINK_WORD =
-  /[^\s"'`<>()[\]{},;|=*?\u2010-\u2bff\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+/gu;
+export const LINK_WORD = new RegExp(
+  `[^\\s"'\`<>()[\\]{},;|=*?\\u2010-\\u2bff\\u3000-\\u303f${WIDE_PUNCTUATION}]+`,
+  "gu",
+);
 
 /** A repository's name in prose: none starts with a hyphen here (`-x#3` is an option's). */
 const NAME = `(?!-)${REPOSITORY_PATTERN}`;
@@ -197,19 +202,20 @@ function cloneNamed(
   name: string,
   context: IssueContext,
 ): RepositoryReference | undefined {
-  const lower = name.toLowerCase();
   const all =
     context.current === undefined
       ? context.known
       : [context.current, ...context.known];
   const named: RepositoryReference[] = [];
   for (const one of all) {
-    if (one.repository.toLowerCase() !== lower) continue;
+    if (!sameGitHubName(one.repository, name)) continue;
     if (!named.some((had) => sameRepositoryName(had, one))) named.push(one);
   }
   if (named.length <= 1) return named[0];
-  const owner = context.current?.owner.toLowerCase();
-  return named.find((one) => one.owner.toLowerCase() === owner);
+  const owner = context.current?.owner;
+  return owner === undefined
+    ? undefined
+    : named.find((one) => sameGitHubName(one.owner, owner));
 }
 
 /** Rules 3 and 4 against `evidence`. */
@@ -300,11 +306,7 @@ export function spelledAsGitHub(
   repository: RepositoryReference,
   number: number,
 ) {
-  return (
-    isRepositorySpelled(repository) &&
-    Number.isSafeInteger(number) &&
-    number >= 1
-  );
+  return isRepositorySpelled(repository) && isWhole(number, 1);
 }
 
 /**

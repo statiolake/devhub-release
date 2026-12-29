@@ -6,20 +6,15 @@
  * agent's answers into the stop a person sees.
  */
 
+import { recordedLines, type RecordedLine } from "../recorded.testKit.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { AcpAdapter } from "./adapter.js";
 
-interface Crossed {
-	readonly dir: "in" | "out";
-	readonly line: string;
-}
-
-function capture(name: string): readonly Crossed[] {
-	return readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8")
-		.split("\n")
-		.filter((line) => line.trim().length > 0)
-		.map((line) => JSON.parse(line) as Crossed);
+function capture(name: string): readonly RecordedLine[] {
+	return recordedLines(
+		readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"),
+	);
 }
 
 describe("Gemini CLI over ACP, signed out", () => {
@@ -32,7 +27,7 @@ describe("Gemini CLI over ACP, signed out", () => {
 		});
 		const queued = [...target.opening()];
 		for (const crossed of capture("gemini-cli-signed-out.capture.ndjson")) {
-			if (crossed.dir === "in") {
+			if (crossed.side === "sent") {
 				// What DevHub writes is, line for line, what reached the agent.
 				const ours = queued.shift();
 				expect(ours).toBe(crossed.line);

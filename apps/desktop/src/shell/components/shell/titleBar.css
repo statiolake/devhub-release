@@ -79,10 +79,14 @@
 
 /* The leading end: the room the window's own traffic lights are drawn into is
    its padding, and this is what follows them. */
+.title-bar-leading,
+.app-shell[data-title-bar="hidden"] .window-drag-strip {
+  padding-left: calc(var(--traffic-light-span) + var(--space-2));
+}
+
 .title-bar-leading {
   display: flex;
   align-items: center;
-  padding-left: calc(var(--traffic-light-span) + var(--space-2));
   gap: var(--space-1);
 }
 
@@ -156,31 +160,16 @@
   white-space: pre;
 }
 
-/* A chrome control: the icon button (`.mac-icon-button`) at the bar's size —
-   its glyph at `--icon-size` in `--secondary`, a step below the name, no
-   edge, the control's radius; a wash under the pointer and a stronger one
-   pressed, as every small control in the window answers. */
+/* A chrome control: the icon button (`.mac-icon-button`), pressed where the
+   band is dragged. */
 .title-bar-button {
-  display: flex;
-  width: var(--control-height);
-  height: var(--control-height);
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border-radius: var(--radius-medium);
-  color: var(--secondary);
   -webkit-app-region: no-drag;
-}
-
-.title-bar-button svg {
-  width: var(--icon-size);
-  height: var(--icon-size);
 }
 
 /* Pressed means the Sidebar is open — the state the button reports with
    `aria-pressed`, said again in ink so the two cannot disagree. One that is
    on (`data-on`) has the accent for its ink. */
-.title-bar-button[aria-pressed="true"]:not([data-on]) {
+.mac-icon-button.title-bar-button[aria-pressed="true"]:not([data-on]) {
   color: var(--primary);
 }
 

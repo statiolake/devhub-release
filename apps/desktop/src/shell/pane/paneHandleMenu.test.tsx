@@ -2,6 +2,8 @@
 
 /** A right-click on a pane's handle: what its page can be asked for from there. */
 
+import { nextMoment } from "../../model/waiting.testKit";
+import { anAgentId, aPageId } from "../../model/ids.testKit";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ShellBridge } from "../../ipc/contract";
@@ -20,7 +22,7 @@ afterEach(() => {
 function handle(menu?: readonly RowMenuItem[]) {
   const { container } = render(
     <PaneHandle
-      pane="p1"
+      pane={aPageId("p1")}
       style={{}}
       near
       beneath={undefined}
@@ -47,13 +49,13 @@ describe("the pane handle's menu", () => {
       showContextMenu,
       chooseGrouping,
     });
-    const drawn = handle([groupAgentItem("a-1", failed)]);
+    const drawn = handle([groupAgentItem(anAgentId("a-1"), failed)]);
     await act(async () => {
       fireEvent.contextMenu(drawn, {
         clientX: 12,
         clientY: 34,
       });
-      await new Promise((settle) => setTimeout(settle, 0));
+      await nextMoment();
     });
     expect(showContextMenu).toHaveBeenCalledWith({
       items: [{ id: "group", label: "グループにする…" }],

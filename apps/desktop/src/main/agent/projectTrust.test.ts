@@ -1,3 +1,5 @@
+import type { AgentProfileKind } from "../../model/agentProfile.js";
+import { aTrustOutcome } from "../trust/folderTrust.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceWrite } from "./conversation/codex/modes.js";
 import type { TrustOutcome } from "../trust/folderTrust.js";
@@ -13,14 +15,13 @@ describe("starting a CLI with the trust given", () => {
 		file: "/w/a/.mcp.json",
 		identity: { transport: "stdio" as const, command: "x" },
 	});
-	const outcome = (leftOut: string[]): TrustOutcome => ({
-		servers: [],
-		leftOut: leftOut.map(server),
-		programsOff: [],
-		keepOut: [],
-		projectRoot: "/w/a",
-	});
-	const profile = (kind: string, args: string[] = [], env = new Map()) => ({
+	const outcome = (leftOut: string[]): TrustOutcome =>
+		aTrustOutcome({ leftOut: leftOut.map(server), projectRoot: "/w/a" });
+	const profile = (
+		kind: AgentProfileKind,
+		args: string[] = [],
+		env = new Map(),
+	) => ({
 		kind,
 		args,
 		env: env as ReadonlyMap<string, string>,
@@ -141,6 +142,19 @@ describe("starting a CLI with the trust given", () => {
 				profile("opencode", [], new Map([["OPENCODE_CONFIG_CONTENT", "nope"]])),
 			),
 		).toBe(false);
+		// A list where opencode has its servers by name is none of them: the
+		// one left out is off all the same.
+		const listed = withProjectTrust(
+			profile(
+				"opencode",
+				[],
+				new Map([["OPENCODE_CONFIG_CONTENT", '{"mcp":["docs"]}']]),
+			),
+			outcome(["docs"]),
+		).env;
+		expect(JSON.parse(listed.get("OPENCODE_CONFIG_CONTENT") ?? "")).toEqual({
+			mcp: { docs: { enabled: false } },
+		});
 		// A secret takes the place of what DevHub sets: nothing is left out by it.
 		expect(
 			canStartWithout({

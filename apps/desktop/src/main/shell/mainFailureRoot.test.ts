@@ -10,8 +10,13 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { errorWireAt, NamedFailure } from "../../model/failure.js";
+import {
+	errorWireAt,
+	NamedFailure,
+	cancelledFailure,
+} from "../../model/failure.js";
 import { installMainFailureRoot } from "./mainFailureRoot.js";
+import { portFailure } from "../terminal/ports.js";
 
 function processWithListeners() {
 	const listeners = new Map<string, Set<(reason: unknown) => void>>();
@@ -109,27 +114,18 @@ describe("taking the root off again", () => {
 
 describe("a cancellation nothing caught", () => {
 	it("is not raised: somebody asked for it", () => {
-		// Measured at launch: VS Code's `RequestStore` cancels each pty-host
-		// request's timeout token when the reply arrives, and the cancellation
-		// reaches a promise that is already settled. Ten of those came up as
-		// "the native app shell is unavailable" at every launch.
 		const raiseUnhandled = vi.fn();
 		const host = processWithListeners();
 		installMainFailureRoot({ raiseUnhandled }, host.on, host.off);
 
-		const canceled = new Error("Canceled");
-		canceled.name = "Canceled";
-		host.emit("unhandledRejection", canceled);
-
-		const cancelError = new Error("");
-		cancelError.name = "CanceledError";
-		host.emit("unhandledRejection", cancelError);
+		host.emit("unhandledRejection", cancelledFailure("取りやめました。"));
+		host.emit("unhandledRejection", portFailure("cancelled"));
 
 		expect(raiseUnhandled).not.toHaveBeenCalled();
 	});
 
 	it("is not what an error that merely mentions cancelling is", () => {
-		// The name is the test, not the words. A failure whose message happens
+		// The code is the test, not the words. A failure whose message happens
 		// to say "cancelled" is still a failure, and it still has to be seen.
 		const raiseUnhandled = vi.fn();
 		const host = processWithListeners();

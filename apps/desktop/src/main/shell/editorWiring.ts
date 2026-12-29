@@ -9,8 +9,8 @@ import type { CheckoutChanges } from "./checkoutChanges.js";
 import { openSettingsWindow } from "./settingsWindow.js";
 import type { AppCoordinator } from "../../model/coordinator.js";
 import { isDevhubLink } from "../../model/devhubLink.js";
-import { workspaceId as parseWorkspaceId } from "../../model/ids.js";
-import { editorKeybindingsWire } from "../../model/keybindings.js";
+import { type WorkspaceId } from "../../model/ids.js";
+import { editorKeybindings } from "../../model/keybindings.js";
 import { PANE_COMMAND } from "../../model/paneCommands.js";
 import { Refusal } from "../../model/refusal.js";
 import { EditorHost } from "../editorHost/editorHost.js";
@@ -50,7 +50,7 @@ export interface EditorParts {
 	readonly questions: Questions;
 	readonly notices: Notices;
 	readonly askFolderTrust: (
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		folder: string | null,
 	) => Promise<void>;
 	/** What is changed in each Workspace's checkout. */
@@ -80,26 +80,21 @@ export function wireEditors(parts: EditorParts): EditorHost {
 	} = parts;
 	const editors = new EditorHost({
 		userData: stateFolder,
-		workspace: (workspaceId) =>
-			coordinator.model.workspace(parseWorkspaceId(workspaceId)),
+		workspace: (workspaceId) => coordinator.model.workspace(workspaceId),
 		runtime: (workspaceId) => {
-			const workspace = coordinator.model.workspace(
-				parseWorkspaceId(workspaceId),
-			);
+			const workspace = coordinator.model.workspace(workspaceId);
 			return workspace === undefined
 				? undefined
 				: runtimeFor(workspace.location);
 		},
 		toolchain: (workspaceId) => {
-			const workspace = coordinator.model.workspace(
-				parseWorkspaceId(workspaceId),
-			);
+			const workspace = coordinator.model.workspace(workspaceId);
 			return workspace === undefined ? undefined : toolchainFor(workspace);
 		},
 		instance: (id) => shellWindow().regions.get(id, "editor"),
 		editorPages: () => shellWindow().regions.list("editor"),
 		keybindings: () =>
-			editorKeybindingsWire(settings.config.keybindings, keymap.main),
+			editorKeybindings(settings.config.keybindings, keymap.main),
 		runBoundCommand: (workspaceId, command, args) =>
 			extensionCommands.runCommandFromEditor(workspaceId, command, args),
 		askFolderTrust,

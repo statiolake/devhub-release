@@ -16,14 +16,17 @@
  * Run through run-under-electron.sh (an Xvfb display of its own on Linux).
  */
 
+import { until } from "../../src/model/waiting.testKit.ts";
+import { abort, ownMain, runMain, sayFailed } from "../harness/suite.mjs";
+import { sendKey, button, pointAt } from "../harness/input.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
-import { join } from "node:path";
 import { cpus } from "node:os";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 const require = createRequire(import.meta.url);
-const { app, BrowserWindow, protocol } = require("electron");
+const { BrowserWindow } = require("electron");
 
 const OUT = new URL("../../out/test-latency/", import.meta.url);
 const { registerShellPageProtocol, SHELL_ORIGIN } = await import(
@@ -57,41 +60,7 @@ const LOAD = process.env.LATENCY_LOAD ?? "big";
  */
 const LONGEST_TASK_MS = 250;
 
-const scratch = process.env.DEVHUB_TEST_SCRATCH;
-if (!scratch) {
-  throw new Error(
-    "DEVHUB_TEST_SCRATCH is unset: run this through run-under-electron.sh",
-  );
-}
-app.setPath("userData", join(scratch, "profile"));
-app.on("window-all-closed", () => undefined);
-
-// As main.ts registers it.
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: "devhub-app",
-    privileges: {
-      secure: true,
-      standard: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      codeCache: true,
-    },
-  },
-]);
-
-const abort = (error) => {
-  console.log(`not ok - the run\n  ${String(error?.stack ?? error)}`);
-  app.exit(1);
-};
-process.on("unhandledRejection", abort);
-process.on("uncaughtException", abort);
-setTimeout(
-  () => abort(new Error("the run took over 4 minutes")),
-  240_000,
-).unref();
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+ownMain();
 
 /** The median and the rest of a list of milliseconds. */
 function quantiles(values) {
@@ -132,6 +101,10 @@ function busy(from, to) {
 }
 
 async function main() {
+  setTimeout(
+    () => abort(new Error("the run took over 4 minutes")),
+    240_000,
+  ).unref();
   registerShellPageProtocol(new URL("page/", OUT).pathname, () => undefined);
   const win = new BrowserWindow({
     x: 0,
@@ -168,22 +141,15 @@ async function main() {
   /** A real press at a point of the page, through X where there is one. */
   const click = (x, y) => {
     if (process.platform !== "linux") return;
-    const content = win.getContentBounds();
-    execFileSync("xdotool", [
-      "mousemove",
-      "--sync",
-      String(content.x + x),
-      String(content.y + y),
-    ]);
-    execFileSync("xdotool", ["click", "1"]);
+    pointAt(win, { x, y });
+    button("click");
   };
   const type = (char) => {
     if (process.platform === "linux") {
       execFileSync("xdotool", ["key", char]);
       return;
     }
-    for (const kind of ["keyDown", "char", "keyUp"])
-      win.webContents.sendInputEvent({ type: kind, keyCode: char });
+    sendKey(win.webContents, char);
   };
 
   /** Each key's way to the screen in `surface`, in ms. */
@@ -196,12 +162,11 @@ async function main() {
     for (let i = 0; i < KEYS; i += 1) {
       const before = await page(`latency.stats.${surface}.length`);
       type(char);
-      const deadline = Date.now() + 10_000;
-      while ((await page(`latency.stats.${surface}.length`)) <= before) {
-        if (Date.now() > deadline)
-          throw new Error(`a key typed in the ${surface} never painted`);
-        await sleep(20);
-      }
+      await until(
+        `the paint of a key typed in the ${surface}`,
+        async () => (await page(`latency.stats.${surface}.length`)) > before,
+        10_000,
+      );
       // Spread over the stream's own beat, as a person types.
       await sleep(300 + Math.random() * 300);
     }
@@ -313,8 +278,7 @@ async function main() {
     JSON.stringify({ failures, logged }),
   );
   win.destroy();
-  console.log(failed === 0 ? "# all passed" : `# ${String(failed)} failed`);
-  app.exit(failed === 0 ? 0 : 1);
+  return sayFailed(failed);
 }
 
-app.whenReady().then(main).catch(abort);
+runMain(main);

@@ -4,6 +4,8 @@
  * goes.
  */
 
+import { profilesFor } from "../../model/orchestratorPurposes.js";
+import { shortCommit } from "../../model/github.js";
 import { type AgentId } from "../../model/ids.js";
 import type { Ledger } from "./ledger.js";
 import { taskMark, type EscalationId } from "../../model/orchestrationIds.js";
@@ -27,9 +29,12 @@ import {
 } from "../../model/escalations.js";
 import { DONE_YES, SUPPRESS_YES } from "../../model/escalationKinds.js";
 import type { Task, AnswerDelivery } from "../../model/tasks.js";
-import type { AnswerOutcome } from "../../model/escalationRules.js";
-import type { TaskStore } from "./taskStore.js";
-import type { OtherEscalation } from "../../model/escalations.js";
+import type { TaskStore, AnsweredEscalation } from "./taskStore.js";
+import {
+	LISTED_WITHOUT_NARROWING,
+	pressedOf,
+	type OtherEscalation,
+} from "../../model/escalations.js";
 import { passedWords, relatedMessage } from "./eventWords.js";
 import { checkPlacedPictures, placedPictures } from "./memberWords.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
@@ -41,16 +46,14 @@ import type { LeaderMemory } from "./leaderMemoryKeeper.js";
 import type { CliAsks, PressedChoice } from "./cliAsks.js";
 import type { Escalations } from "./escalations.js";
 import type { AnswerCopies } from "./answerCopies.js";
+import { answersEscalation } from "./events.js";
 
 /** Why a task closed on the master's 「完了」 on its `done`. */
-const CLOSE_BY_MASTER = "マスターの「完了」";
+const CLOSE_BY_MASTER = `マスターの「${DONE_YES}」`;
 
-/**
- * Up to this many other open escalations are listed with an answer as they
- * are: past it, listing them all costs the leader turn more than a `quick_text`
- * run to pick from them.
- */
-export const LISTED_WITHOUT_NARROWING = 5;
+/** The choice an answer took, where it took one. */
+const optionOf = ({ answer }: Escalation) =>
+	answer?.option === undefined ? {} : { option: answer.option };
 
 export interface AnswersPorts {
 	readonly ledger: Ledger;
@@ -128,10 +131,7 @@ export class Answers {
 		const special =
 			escalation.answer === undefined
 				? undefined
-				: specialOf(
-						escalation,
-						escalation.answer.option ?? escalation.answer.markdown,
-					);
+				: specialOf(escalation, pressedOf(escalation.answer));
 		if (escalation.agentId !== undefined && special === "reopen")
 			void this.ports.stops
 				.reopen(escalation.agentId, escalation.taskId)
@@ -186,8 +186,7 @@ export class Answers {
 			return { escalation: answered, observe: false };
 		// The special button pressed: what DevHub does by rule on it
 		// (`KindCard.specials`); undefined: the answer is words.
-		const pressed =
-			answered.answer?.option ?? answered.answer?.markdown ?? markdown;
+		const pressed = pressedOf(answered.answer ?? { markdown });
 		const effect =
 			outcome.kind === "accepted" ? specialOf(answered, pressed) : undefined;
 		const names = pictures.map((one) => one.name);
@@ -213,9 +212,7 @@ export class Answers {
 				? toLeader(
 						answered.kind,
 						{
-							...(answered.answer?.option === undefined
-								? {}
-								: { option: answered.answer.option }),
+							...optionOf(answered),
 							markdown: words,
 						},
 						effect !== undefined,
@@ -229,8 +226,7 @@ export class Answers {
 		// On a tracking task (not the person's work item: it closes with the
 		// escalation, `TaskEndings.closeTracking`) the answer is the main leader's.
 		const found = this.ports.store.task(answered.taskId);
-		const task =
-			found?.done === undefined && found?.tracking !== true ? found : undefined;
+		const task = found?.tracking === true ? undefined : found;
 		// On a tracking task, the answer is the main leader's to act on: with
 		// none, nobody would read it — refused, and the transaction puts the
 		// answer back.
@@ -293,9 +289,7 @@ export class Answers {
 					[
 						{
 							text: answered.answer?.markdown ?? markdown,
-							...(answered.answer?.option === undefined
-								? {}
-								: { option: answered.answer.option }),
+							...optionOf(answered),
 						},
 					],
 					`${taskMark(task.id)} の完了の報告への答えです。DevHub が規則どおりタスクを閉じます。`,
@@ -376,9 +370,7 @@ export class Answers {
 						pictures,
 						kept,
 					),
-					...(answered.answer?.option === undefined
-						? {}
-						: { option: answered.answer.option }),
+					...optionOf(answered),
 					...(kept.length === 0 ? {} : { pictures: kept }),
 				},
 			],
@@ -464,7 +456,7 @@ export class Answers {
 		});
 		const head = this.ports.cards.taskPull(task)?.head;
 		this.ports.host.log(
-			`[proceed] ${taskMark(task.id)}: the person let it proceed to the step "${step}" (${escalationRef(answered.id)}${head === undefined ? "" : `, head ${head.slice(0, 7)}`})`,
+			`[proceed] ${taskMark(task.id)}: the person let it proceed to the step "${step}" (${escalationRef(answered.id)}${head === undefined ? "" : `, head ${shortCommit(head)}`})`,
 		);
 	}
 
@@ -486,6 +478,15 @@ export class Answers {
 		);
 	}
 
+	/** An answer to one that is closed already: nothing changes. */
+	#closedAlready(id: EscalationId): AnsweredEscalation {
+		const closed = this.ports.store.requireEscalation(id);
+		return {
+			escalation: closed,
+			outcome: { kind: "unchanged", state: escalationState(closed) },
+		};
+	}
+
 	/**
 	 * The person's answer, given to the store: or, the escalation closed and
 	 * gone (only ids below the counter were ever given), refused as closed —
@@ -495,10 +496,7 @@ export class Answers {
 		id: EscalationId,
 		markdown: string,
 		choice?: string,
-	): {
-		readonly escalation: Escalation;
-		readonly outcome: AnswerOutcome;
-	} {
+	): AnsweredEscalation {
 		const asked = this.ports.store.escalation(id);
 		// Withdrawn meanwhile (its member ran, the re-check, its raiser): the
 		// person's words would go nowhere — refused, saying so, never
@@ -509,13 +507,7 @@ export class Answers {
 			throw new EscalationError(
 				`${escalationRef(id)} は取り下げられた (${withdrawn.note ?? "取り下げ"}): 答えは送っていない。まだ要るなら、タスクで指示する。`,
 			);
-		if (asked === undefined) {
-			const closed = this.ports.store.requireEscalation(id);
-			return {
-				escalation: closed,
-				outcome: { kind: "unchanged", state: escalationState(closed) },
-			};
-		}
+		if (asked === undefined) return this.#closedAlready(id);
 		return this.ports.store.answer(
 			id,
 			markdown,
@@ -546,19 +538,10 @@ export class Answers {
 			/** The leader's words for the member (`--text`). */
 			readonly text?: string;
 		},
-	): Promise<{
-		readonly escalation: Escalation;
-		readonly outcome: AnswerOutcome;
-	}> {
+	): Promise<AnsweredEscalation> {
 		const asked = this.ports.store.escalation(id);
 		// Closed and gone: an answer late or twice changes nothing.
-		if (asked === undefined) {
-			const closed = this.ports.store.requireEscalation(id);
-			return {
-				escalation: closed,
-				outcome: { kind: "unchanged", state: escalationState(closed) },
-			};
-		}
+		if (asked === undefined) return this.#closedAlready(id);
 		this.ports.escalations.checkNotTyping(id);
 		const refusal = leaderTurnAnswerRefusal(asked);
 		if (refusal !== undefined) throw new EscalationError(refusal);
@@ -637,7 +620,7 @@ export class Answers {
 		return (
 			open.length > LISTED_WITHOUT_NARROWING &&
 			this.ports.leader() !== undefined &&
-			(this.ports.host.settings().purposes.quick_text ?? []).length > 0
+			profilesFor(this.ports.host.settings().purposes, "quick_text").length > 0
 		);
 	}
 
@@ -694,10 +677,8 @@ export class Answers {
 	answersDue(task: Task): NonNullable<Task["escalationAnswers"]> {
 		return (task.escalationAnswers ?? []).filter(
 			(one) =>
-				!this.ports.leaderTurns.forks.carrying(
-					(event) =>
-						event.type === "person.answered" &&
-						event.escalationId === one.escalation,
+				!this.ports.leaderTurns.forks.carrying((event) =>
+					answersEscalation(event, one.escalation),
 				),
 		);
 	}

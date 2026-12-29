@@ -12,6 +12,7 @@ import { MaximizeIcon } from "./icons";
 import { fenceName } from "../../model/markdownCode";
 import { linkMenuHandlers, type LinkMenuItem } from "./linkMenu";
 import type { PreviewKindId } from "./previewKinds";
+import { named } from "../components/named";
 
 /** Copying what was written: the one item every drawing of a source has. */
 export const COPY_SOURCE = {
@@ -55,6 +56,34 @@ export function headerLanguage(
   fallback: string,
 ): string {
   return fenceName(info) || fallback;
+}
+
+/** A header's button that changes how the block is shown, and says which it is. */
+export function PreviewToggle({
+  label,
+  pressed,
+  onToggle,
+  children,
+}: {
+  /** What pressing it shows. */
+  readonly label: string;
+  readonly pressed: boolean;
+  readonly onToggle: () => void;
+  /** The glyph of what pressing it shows. */
+  readonly children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className="mac-icon-button conversation-copy conversation-preview-toggle"
+      data-size="small"
+      {...named(label)}
+      aria-pressed={pressed}
+      onClick={onToggle}
+    >
+      {children}
+    </button>
+  );
 }
 
 /**
@@ -101,8 +130,7 @@ export function PreviewFigure({
               type="button"
               className="mac-icon-button conversation-copy"
               data-size="small"
-              aria-label="拡大"
-              title="拡大"
+              {...named("拡大")}
               onClick={enlarge}
             >
               <MaximizeIcon />

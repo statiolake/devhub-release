@@ -14,7 +14,13 @@
 import type { TextBuffer } from "./buffer";
 import { checkRange } from "./buffer";
 import type { AfterEdits, EditRef, AfterChange, Placement } from "./context";
-import { clampPos, mapPos, normalise, rangesAfter, sortEdits } from "./cursors";
+import {
+  clampCursor,
+  mapPos,
+  normalise,
+  rangesAfter,
+  sortEdits,
+} from "./cursors";
 import type {
   CursorPlaces,
   CursorSet,
@@ -24,7 +30,7 @@ import type {
   TextEdit,
 } from "./types";
 import { firstNonBlankOf } from "./targets";
-import { isVisual, order, placesOf } from "./types";
+import { order, placesOf, isIndexOf, rangeEnd, rangeStart } from "./types";
 
 /** A curswant not known until the view has the text after (resolved by `resolveWantX`). */
 export const UNRESOLVED = Number.NaN;
@@ -63,11 +69,7 @@ export class Change {
   }
 
   placeCursor(index: number, at: Placement): void {
-    if (
-      !Number.isInteger(index) ||
-      index < 0 ||
-      index >= this.before.cursors.length
-    ) {
+    if (!isIndexOf(index, this.before.cursors.length)) {
       throw new Error(
         `change: cursor ${String(index)} is not one of ${String(this.before.cursors.length)}`,
       );
@@ -81,7 +83,7 @@ export class Change {
   placeCursors(places: readonly Placement[], primary: number): void {
     if (places.length === 0)
       throw new Error("change: placeCursors with no cursor");
-    if (!Number.isInteger(primary) || primary < 0 || primary >= places.length) {
+    if (!isIndexOf(primary, places.length)) {
       throw new Error(
         `change: the primary ${String(primary)} is not one of ${String(places.length)}`,
       );
@@ -213,14 +215,8 @@ export class Change {
     // Clamp each cursor by the caret rule, then merge: a cursor that is not
     // merged keeps its object, so its at-x placement is found again.
     const xOf = new Map<object, number | "eol">();
-    const visual = isVisual(mode);
     const cursors = set.cursors.map((c, i) => {
-      const head = clampPos(this.buffer, c.head, mode);
-      const cursor = {
-        head,
-        anchor: visual ? clampPos(this.buffer, c.anchor, mode) : head,
-        wantX: c.wantX,
-      };
+      const cursor = clampCursor(this.buffer, c, mode);
       const placed = atX.find((a) => a.index === i);
       if (placed) xOf.set(cursor, placed.x);
       return cursor;
@@ -267,4 +263,20 @@ export function positionAtWantX(
 ): Pos {
   const viewLine = view.modelToView({ lineNumber, column: 1 }).viewLine;
   return view.positionAtX(viewLine, wantedX(x));
+}
+
+/** The cursor goes to the start of where `ref`'s text is now. */
+export function toStartOf(ref: EditRef) {
+  return (after: AfterEdits): Pos => rangeStart(after.rangeOf(ref));
+}
+
+/** The cursor goes past the end of where `ref`'s text is now. */
+export function toEndOf(ref: EditRef) {
+  return (after: AfterEdits): Pos => rangeEnd(after.rangeOf(ref));
+}
+
+/** The cursor goes to the first non-blank of the line `ref`'s text starts on now, or `below` lines under it. */
+export function toLineOf(ref: EditRef, below = 0) {
+  return (after: AfterEdits): Pos =>
+    firstNonBlankOf(after.buffer, after.rangeOf(ref).startLineNumber + below);
 }

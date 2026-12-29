@@ -2,6 +2,7 @@
 
 /** Files dropped on an Editor window: what is done. */
 
+import { nextMoment } from "../../model/waiting.testKit";
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { openPath } from "../session/open";
@@ -78,7 +79,7 @@ describe("carrying out a drop", () => {
     expect(
       [...s.buffers.values()].some((one) => one.file?.path === "/work/lib"),
     ).toBe(false);
-    await new Promise((settle) => setTimeout(settle, 0));
+    await nextMoment();
     expect(target.said).toEqual(["フォルダは開けません: lib"]);
     expect(target.focused).toBe(1);
   });

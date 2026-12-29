@@ -9,10 +9,10 @@
  * `ShellWindow.focusedRegion`), and that region is the surface.
  */
 
+import { isDevhubPage } from "../../model/origins.js";
 import type { FocusedRegionWire } from "../../ipc/window.js";
 import type { Region } from "../../model/keybindings.js";
 import { KEY_PLACE } from "../../model/pageKinds.js";
-import { SHELL_ORIGIN } from "./shellPageProtocol.js";
 
 /**
  * Where in the window's document the keyboard is: the place of the table it
@@ -63,7 +63,7 @@ export type KeySurface =
 
 /** Whether the surface is DevHub's own HTML: the document, or a window of DevHub's own. */
 export function isDevhubSurface(surface: KeySurface): boolean {
-	return "region" in surface || surface.url.startsWith(SHELL_ORIGIN);
+	return "region" in surface || isDevhubPage(surface.url);
 }
 
 /** The document region a surface is, if it is one of the document's. */

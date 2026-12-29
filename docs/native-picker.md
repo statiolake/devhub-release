@@ -83,7 +83,7 @@ end (「12 件」), ranked rows,
 and the keys under "Keys". There is no Cancel button under
 the list: it would be a band spent on a copy of Escape, and a click outside the
 sheet closes it as well. The footer is drawn only for a note. `PickerParts.tsx` holds the
-pieces (`PickerHeader`, `PickerSearchGlyph`, `PickerRowText`); `Picker` is
+pieces (`PickerHeader`, `SearchGlyph`, `PickerRowText`); `Picker` is
 drawn from them, and so is anything that draws the quick pick for state
 that is not its own.
 

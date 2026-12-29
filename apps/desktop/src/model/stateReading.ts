@@ -24,7 +24,10 @@
  * `StateError.describe` renders beside the file's name.
  */
 
-import { cutTo } from "./cutText.js";
+import { keyUnder } from "./keyUnder.js";
+import { isAbsolutePath } from "./pathNames.js";
+import { jsonOrString } from "./jsonValue.js";
+import { named } from "./cutText.js";
 import { isRecord } from "./record.js";
 import { isMachineId, type MachineId } from "./machineId.js";
 import {
@@ -46,11 +49,11 @@ export type StateErrorCode =
 
 /** What each code means, in the words the person using DevHub gets to read. */
 const STATE_ERROR_REASON: Readonly<Record<StateErrorCode, string>> = {
-  STATE_IO: "the file could not be written",
-  STATE_PERMISSION_DENIED: "permission was denied",
-  STATE_UNSAFE_PATH: "the path is not a private regular file",
-  STATE_INVALID: "the state is not one DevHub accepts",
-  STATE_NEWER_VERSION: "the file on disk was written by a newer DevHub",
+  STATE_IO: "ファイルを読み書きできませんでした",
+  STATE_PERMISSION_DENIED: "アクセスする権限がありません",
+  STATE_UNSAFE_PATH: "あなただけが読み書きできる通常のファイルではありません",
+  STATE_INVALID: "DevHub が使える内容ではありません",
+  STATE_NEWER_VERSION: "これより新しい DevHub が書いたファイルです",
 };
 
 /**
@@ -82,12 +85,17 @@ export class StateError extends Error {
    * validation of the record about to be written knows what is wrong but not
    * where it was going, and the caller that holds the store knows the file.
    */
+  /** What the error under it said; none when it said nothing. */
+  under(): string | undefined {
+    return this.cause instanceof Error && this.cause.message.length > 0
+      ? this.cause.message
+      : undefined;
+  }
+
   describe(fallbackPath?: string): string {
     const where = this.path ?? fallbackPath ?? "DevHub's state";
-    const cause =
-      this.cause instanceof Error && this.cause.message.length > 0
-        ? ` (${scrubSecrets(this.cause.message)})`
-        : "";
+    const under = this.under();
+    const cause = under === undefined ? "" : ` (${scrubSecrets(under)})`;
     return `${where}: ${STATE_ERROR_REASON[this.code]}${cause}`;
   }
 }
@@ -124,9 +132,7 @@ export function refuseRecord<T>(where: string, work: () => T): T {
 /** The words a decode refusal contributes to what the person reads. */
 export function detailOf(error: unknown): string {
   if (error instanceof StateError) {
-    return error.cause instanceof Error && error.cause.message.length > 0
-      ? error.cause.message
-      : STATE_ERROR_REASON[error.code];
+    return error.under() ?? STATE_ERROR_REASON[error.code];
   }
   return failureText(error);
 }
@@ -202,20 +208,16 @@ type RecordOf<F extends Fields> = Flat<
 /** The offending value, said back short enough to read in one line. */
 function render(value: unknown): string {
   if (value === undefined) return "nothing";
-  let text: string;
-  try {
-    text = JSON.stringify(value) ?? String(value);
-  } catch {
-    text = String(value);
-  }
-  return cutTo(text, 60);
+  return named(jsonOrString(value));
+}
+
+function shouldBe(where: string, expected: string, value: unknown): string {
+  return `${where} should be ${expected}, and the file has ${render(value)}`;
 }
 
 function refuse(where: string, expected: string, value: unknown): never {
   throw new StateError("STATE_INVALID", {
-    cause: new Error(
-      `${where} should be ${expected}, and the file has ${render(value)}`,
-    ),
+    cause: new Error(shouldBe(where, expected, value)),
   });
 }
 
@@ -227,8 +229,7 @@ export function text(where: string, value: unknown): string {
 /** A path from the root of its machine. */
 export function absolutePath(where: string, value: unknown): string {
   const path = text(where, value);
-  if (!path.startsWith("/") || path.includes("\0"))
-    refuse(where, "an absolute path", value);
+  if (!isAbsolutePath(path)) refuse(where, "an absolute path", value);
   return path;
 }
 
@@ -261,11 +262,6 @@ export function memberOf<const T extends string>(
     }
     return found;
   };
-}
-
-/** The records of a list, and none of what is not a list. */
-export function recordsOf(value: unknown): Record<string, unknown>[] {
-  return Array.isArray(value) ? value.filter(isRecord) : [];
 }
 
 export function object(where: string, value: unknown): Record<string, unknown> {
@@ -359,11 +355,7 @@ export function record<F extends Fields>(fields: F): Read<RecordOf<F>> {
     const found = object(where, value);
     const out: Record<string, unknown> = {};
     for (const [key, read] of Object.entries(fields)) {
-      out[key] = read(
-        where === "" ? key : `${where}.${key}`,
-        found[key],
-        mends,
-      );
+      out[key] = read(keyUnder(where, key), found[key], mends);
     }
     return out as RecordOf<F>;
   };
@@ -503,7 +495,7 @@ export const storedAgentName: Read<string> = (where, value, mends) => {
   const cut = [...name.trimStart()].slice(0, AGENT_NAME_MAX).join("");
   mends.push({
     what: `名前「${[...cut].slice(0, 20).join("")}…」`,
-    reason: `${where} should be ${AGENT_NAME_RULE}, and the file has ${render(value)}`,
+    reason: shouldBe(where, AGENT_NAME_RULE, value),
     how: "cut",
   });
   return cut;

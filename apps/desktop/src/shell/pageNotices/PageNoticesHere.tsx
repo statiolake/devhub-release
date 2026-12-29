@@ -18,8 +18,8 @@
  * what the document always draws.
  */
 
+import { leavesBy } from "../components/shell/leavesBy";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
-import { isImeComposing } from "../../model/ime";
 import { buttonOf, isOneLine, noticeLevelOf } from "../../model/notice";
 import { NoticeClose, NoticeParts } from "../toasts/NoticeParts";
 import {
@@ -97,7 +97,8 @@ function PageNoticeView({ notice }: { readonly notice: PageNotice }) {
   const guard = usePressGuard();
   return (
     <div
-      className="notice toast"
+      className="mac-float notice toast"
+      data-shape="panel"
       {...guard}
       data-page-notice={notice.key}
       data-level={level}
@@ -106,11 +107,7 @@ function PageNoticeView({ notice }: { readonly notice: PageNotice }) {
       // about; the rest does not.
       role={level === "error" ? "alert" : "status"}
       onKeyDown={(event) => {
-        if (close === undefined || event.key !== "Escape") return;
-        if (isImeComposing(event.nativeEvent)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        close();
+        if (close !== undefined && leavesBy(event)) close();
       }}
     >
       <NoticeParts

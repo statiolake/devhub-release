@@ -4,11 +4,14 @@
  * are not the person's own, with whose they are.
  */
 
-import type {
-  AnswerEntry,
-  SendingMessage,
-  SentOrigin,
-  UserEntry,
+import { foldLabel } from "./Clip";
+import {
+  answerSaid,
+  type AnswerEntry,
+  type QuestionAnswer,
+  type SendingMessage,
+  type SentOrigin,
+  type UserEntry,
 } from "../../model/conversation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { sendingEntryId } from "./chunkElements";
@@ -22,6 +25,10 @@ import {
 } from "./ConversationContext";
 import { SkillText } from "./skillTokens";
 import { RewindIcon } from "./icons";
+
+const REWIND_HERE = "ここまで巻き戻す";
+
+const COPY_MESSAGE = "メッセージをコピー";
 
 /**
  * The person's bubble, on the right: their messages, those on their way, and
@@ -84,16 +91,39 @@ export function answerText(entry: AnswerEntry): string {
     .join("\n\n");
 }
 
-function answerLines(answer: AnswerEntry["answers"][number]): string[] {
-  if (answer.secret) return ["(hidden)"];
-  const lines = [
-    ...answer.chosen,
-    ...(answer.written === undefined ? [] : [answer.written]),
-  ];
+function answerLines(answer: QuestionAnswer): string[] {
+  const { given, none, note } = answerSaid(answer);
   return [
-    ...(lines.length === 0 ? ["（回答なし）"] : lines),
-    ...(answer.notes === undefined ? [] : [`メモ: ${answer.notes}`]),
+    // Bare, it would read as an answer given.
+    ...(none === undefined ? given.map((one) => one.text) : [`（${none}）`]),
+    ...(note === undefined ? [] : [note]),
   ];
+}
+
+/** An answer in the bubble, under its question. */
+function AnswerGiven({ answer }: { readonly answer: QuestionAnswer }) {
+  const { given, none, note } = answerSaid(answer);
+  return (
+    <>
+      {none !== undefined ? (
+        <div className="conversation-answer-empty">{none}</div>
+      ) : (
+        <ul className="conversation-answer-given">
+          {given.map(({ text, written }) => (
+            <li
+              key={written ? "written" : `chosen:${text}`}
+              data-written={written ? "" : undefined}
+            >
+              {text}
+            </li>
+          ))}
+        </ul>
+      )}
+      {note === undefined ? null : (
+        <div className="conversation-answer-notes">{note}</div>
+      )}
+    </>
+  );
 }
 
 /**
@@ -115,25 +145,7 @@ export function AnswerView({ entry }: { readonly entry: AnswerEntry }) {
               )}
               {answer.question}
             </div>
-            {answer.secret ? (
-              <div className="conversation-answer-empty">非表示</div>
-            ) : answer.chosen.length === 0 && answer.written === undefined ? (
-              <div className="conversation-answer-empty">回答なし</div>
-            ) : (
-              <ul className="conversation-answer-given">
-                {answer.chosen.map((label) => (
-                  <li key={label}>{label}</li>
-                ))}
-                {answer.written === undefined ? null : (
-                  <li data-written="">{answer.written}</li>
-                )}
-              </ul>
-            )}
-            {answer.notes === undefined || answer.secret ? null : (
-              <div className="conversation-answer-notes">
-                メモ: {answer.notes}
-              </div>
-            )}
+            <AnswerGiven answer={answer} />
           </div>
         ))}
       </PersonBubble>
@@ -207,10 +219,10 @@ function NotFromYouView({ entry }: { readonly entry: UserEntry }) {
             aria-expanded={!folded}
             onClick={() => setUnfolded(folded)}
           >
-            {folded ? "すべて表示" : "折りたたむ"}
+            {foldLabel(!folded)}
           </button>
         ) : null}
-        <CopyButton text={entry.text} label="メッセージをコピー" />
+        <CopyButton text={entry.text} label={COPY_MESSAGE} />
       </div>
     </div>
   );
@@ -250,18 +262,18 @@ function PersonMessageView({
             type="button"
             className="mac-icon-button conversation-rewind"
             data-size="small"
-            aria-label="ここまで巻き戻す"
+            aria-label={REWIND_HERE}
             title="会話をこのメッセージの前まで戻す"
             onClick={() => setConfirming(true)}
           >
             <RewindIcon />
           </button>
         ) : null}
-        <CopyButton text={entry.text} label="メッセージをコピー" />
+        <CopyButton text={entry.text} label={COPY_MESSAGE} />
       </div>
       {confirming && rewindable ? (
         <Confirm
-          label="ここまで巻き戻す"
+          label={REWIND_HERE}
           note={REWIND_NOTE}
           act="巻き戻す"
           onAct={() => {

@@ -3,20 +3,13 @@
  * fake port.
  */
 
-import { machineFile } from "../../../model/workspaceFile";
+import { nextMoment } from "../../../model/waiting.testKit";
 import { VIM_WINDOW_ENTRIES } from "../windowKeys.testKit";
-import { FakeTree, oneWindow } from "../tree.testKit";
+import { onRustFile, FakeTree } from "../tree.testKit";
 import { describe, expect, it } from "vitest";
-import type { Feature, Location } from "../../../model/languageRequests";
+import type { Feature } from "../../../model/languageRequests";
 import { SessionStore } from "../../session/host";
-import { editBuffer } from "../../session/buffers";
-import {
-  currentBuffer,
-  currentWindow,
-  type Session,
-  type SessionStep,
-} from "../../session/model";
-import { openPath } from "../../session/open";
+import { currentBuffer, currentWindow } from "../../session/model";
 import {
   FakeLanguageFeatures,
   fakeLanguages,
@@ -25,21 +18,10 @@ import { vim } from "../vim.testKit";
 import { localDeclaration } from "../motions/searchWord";
 import { declarationJump } from "./definition";
 import { diagnosticFloat } from "./diagnostic";
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
-
-function start(): Session {
-  const s = must(
-    openPath(oneWindow(undefined, "/w"), { file: machineFile("a.rs") }),
-  );
-  return must(editBuffer(s, { buffer: 1 }));
-}
+import { aLocation } from "../../../model/languageRequests.testKit";
 
 function store(): SessionStore {
-  return new SessionStore({ session: start(), effects: [] });
+  return new SessionStore({ session: onRustFile(), effects: [] });
 }
 
 function setup(notation: string, provided: Feature[], session?: SessionStore) {
@@ -61,25 +43,13 @@ function setup(notation: string, provided: Feature[], session?: SessionStore) {
   return { v, features };
 }
 
-const at = (line: number, column: number, path = "/w/a.rs"): Location => ({
-  file: { on: "machine", path },
-  range: {
-    startLineNumber: line,
-    startColumn: column,
-    endLineNumber: line,
-    endColumn: column + 1,
-  },
-});
-
-const flush = () => new Promise<void>((r) => setTimeout(r, 0));
-
 describe("CTRL-] and gd with a server", () => {
   it("CTRL-] jumps to the first definition in this buffer", async () => {
     const { v, features } = setup("fo|o\nbar\nbaz", ["definition"], store());
     v.keys("<C-]>");
     expect(features.requests).toHaveLength(1);
-    features.requests[0].resolve([at(3, 2), at(2, 1)]);
-    await flush();
+    features.requests[0].resolve([aLocation(3, 2), aLocation(2, 1)]);
+    await nextMoment();
     expect(v.cursors.cursors[0].head).toEqual({ lineNumber: 3, column: 2 });
   });
 
@@ -87,7 +57,7 @@ describe("CTRL-] and gd with a server", () => {
     const { v, features } = setup("fo|o\nbar\nfoo", ["definition"]);
     v.keys("<C-]>");
     features.requests[0].reject(new Error("boom"));
-    await flush();
+    await nextMoment();
     expect(v.engine.message?.text).toBe("E: fake-ls: boom");
     expect(v.cursors.cursors[0].head).toEqual({ lineNumber: 1, column: 3 });
   });
@@ -107,8 +77,8 @@ describe("CTRL-] and gd with a server", () => {
     const { v, features } = setup("fo|o\nbar", ["declaration"], store());
     v.keys("<F2>");
     expect(features.requests.map((r) => r.feature)).toEqual(["declaration"]);
-    features.requests[0].resolve([at(2, 2)]);
-    await flush();
+    features.requests[0].resolve([aLocation(2, 2)]);
+    await nextMoment();
     expect(v.cursors.cursors[0].head).toEqual({ lineNumber: 2, column: 2 });
   });
 
@@ -116,7 +86,7 @@ describe("CTRL-] and gd with a server", () => {
     const { v, features } = setup("fo|o", ["definition"]);
     v.keys("<C-]>");
     features.requests[0].resolve([]);
-    await flush();
+    await nextMoment();
     expect(v.engine.message?.text).toBe("E: fake-ls: 定義が見つかりません");
   });
 });
@@ -142,18 +112,18 @@ describe("gy and gI", () => {
   it("one answer is a jump", async () => {
     const { v, features } = setup("fo|o\nbar", ["implementation"], store());
     v.keys("gI");
-    features.requests[0].resolve([at(2, 3)]);
-    await flush();
+    features.requests[0].resolve([aLocation(2, 3)]);
+    await nextMoment();
     expect(v.cursors.cursors[0].head).toEqual({ lineNumber: 2, column: 3 });
   });
 
   it("several answers open a result list below", async () => {
-    const tree = new FakeTree(start());
+    const tree = new FakeTree(onRustFile());
     const session = tree.store;
     const { v, features } = setup("fo|o\nbar", ["typeDefinition"], session);
     v.keys("gy");
-    features.requests[0].resolve([at(2, 1), at(1, 2, "/w/b.rs")]);
-    await flush();
+    features.requests[0].resolve([aLocation(2, 1), aLocation(1, 2, "/w/b.rs")]);
+    await nextMoment();
     expect(tree.last?.slice(0, 2)).toEqual(["split", "down"]);
     await tree.made();
     const s = session.state;
@@ -165,12 +135,12 @@ describe("gy and gI", () => {
 
 describe("CTRL-W ]", () => {
   it("opens the file in a split below", async () => {
-    const tree = new FakeTree(start());
+    const tree = new FakeTree(onRustFile());
     const session = tree.store;
     const { v, features } = setup("fo|o", ["definition"], session);
     v.keys("<C-w>]");
-    features.requests[0].resolve([at(4, 2, "/w/other.rs")]);
-    await flush();
+    features.requests[0].resolve([aLocation(4, 2, "/w/other.rs")]);
+    await nextMoment();
     expect(tree.last?.slice(0, 2)).toEqual(["split", "down"]);
     await tree.made();
     const s = session.state;

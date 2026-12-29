@@ -42,8 +42,8 @@
  * requests, 304s included, and the Workspace watcher shares the client.
  */
 
-import { asRecord } from "../../model/record.js";
-import type { GitHubPollOutcome } from "../../model/githubBudget.js";
+import type { FreshnessRound } from "../../model/githubHealth.js";
+import { asRecord, recordsIn } from "../../model/record.js";
 import { failureText } from "../../model/failure.js";
 import {
 	type GitHubItem,
@@ -57,17 +57,25 @@ import {
 	PROJECT_OWNER_KINDS,
 	type ProjectOwnerKind,
 	projectPath,
+	type GitHubRest,
 	type RestAnswer,
 	REST_PER_MINUTE,
+	itemPath,
 	repoPath,
+	checkStamps,
 } from "../shell/githubRest.js";
-import { GitHubUnavailable } from "../shell/githubHttp.js";
+import {
+	type GitHubToken,
+	GitHubUnavailable,
+	isNotThere,
+	tokenOf,
+} from "../shell/githubHttp.js";
 import { parseProjectRef } from "../../model/projectRef.js";
 import { restSummaryOf } from "../shell/githubItemParts.js";
 import { MAX_LINKED_ITEMS } from "./githubPace.js";
 import { MINE_OPEN } from "./githubQuery.js";
 import type { PollPace } from "../shell/pollCadence.js";
-import type { SetTimer } from "./heldTimers.js";
+import type { Clock } from "../../model/clock.js";
 
 /** How often a round asks, at most. */
 export const FRESH_MS = 20_000;
@@ -78,17 +86,11 @@ export const FRESH_MS = 20_000;
 export const REQUESTS_PER_MINUTE = REST_PER_MINUTE * 0.8;
 /** A closed or merged item is asked about every this many rounds. */
 export const CLOSED_EVERY = 6;
-/** Notification reasons that ask something of the viewer: a pass looks. */
-const WAKING_REASONS = new Set([
-	"assign",
-	"review_requested",
-	"mention",
-	"team_mention",
-	"manual",
-]);
-
 /** Notification reasons that are news for a task's member (`mention` event). */
 const ASKING_REASONS = new Set(["mention", "team_mention", "review_requested"]);
+
+/** Notification reasons that ask something of the viewer: a pass looks. */
+const WAKING_REASONS = new Set([...ASKING_REASONS, "assign", "manual"]);
 
 /**
  * What REST says of an item that GraphQL's reading does not carry
@@ -110,16 +112,8 @@ export interface RestSignals {
 export interface FreshnessPorts {
 	/** How `item` stands, by REST's answer to a request sent at `at`. */
 	readonly stands: (item: GitHubItem, summary: ItemSummary, at: number) => void;
-	readonly rest: {
-		get(
-			path: string,
-			token: string,
-			options?: { readonly more?: (page: unknown) => boolean },
-		): Promise<RestAnswer>;
-	};
-	readonly token: () => Promise<
-		{ readonly token: string } | { readonly problem: string }
-	>;
+	readonly rest: Pick<GitHubRest, "get">;
+	readonly token: () => Promise<GitHubToken>;
 	/** The items to watch now. */
 	readonly tracked: () => readonly KnownItem[];
 	/** The registered Projects (`owner/number`). */
@@ -128,7 +122,7 @@ export interface FreshnessPorts {
 	readonly refresh: (urls: readonly string[]) => Promise<void>;
 	/** The population may have changed: a full pass, soon. */
 	readonly wake: () => void;
-	readonly setTimer: SetTimer;
+	readonly after: Clock["after"];
 	/**
 	 * What the wait between rounds is armed on, stretched while nobody is
 	 * looking (`main/shell/pollCadence.ts`). Never
@@ -139,13 +133,6 @@ export interface FreshnessPorts {
 	readonly log: (line: string) => void;
 	/** How the rounds stand changed (`lastRound`): the board shows it. */
 	readonly changed: () => void;
-}
-
-/** The last round: when it began, how it ended, and what stands wrong (`problem`), from it or, while it is out, from the one before. */
-export interface FreshnessRound {
-	readonly at: number;
-	readonly outcome: GitHubPollOutcome;
-	readonly problem?: string;
 }
 
 /** How a round asks REST: with `more`, on past each page it says yes of. */
@@ -175,7 +162,7 @@ export function notificationKey(url: unknown): string | undefined {
 
 export class GitHubFreshness {
 	#running = false;
-	#timer: { cancel(): void } | undefined;
+	#timer: (() => void) | undefined;
 	#round = 0;
 	/** When the last round began whose membership and Projects were all read. */
 	#healthyAt: number | undefined;
@@ -225,7 +212,7 @@ export class GitHubFreshness {
 	/** Stop, and forget what was seen: a restart begins from a baseline. */
 	stop(): void {
 		this.#running = false;
-		this.#timer?.cancel();
+		this.#timer?.();
 		this.#timer = undefined;
 		this.#healthyAt = undefined;
 		this.#changedAt = undefined;
@@ -267,14 +254,14 @@ export class GitHubFreshness {
 
 	/** The next round in `ms`; a blind wait (`paced`) on the pace. */
 	#schedule(ms: number, paced = false): void {
-		this.#timer?.cancel();
+		this.#timer?.();
 		const run = (): void => {
 			this.#timer = undefined;
 			void this.round();
 		};
 		this.#timer = paced
 			? this.ports.pace.after(ms, run)
-			: this.ports.setTimer(ms, run);
+			: this.ports.after(ms, run);
 	}
 
 	/** One round. Exposed for tests; the timer runs it otherwise. */
@@ -296,9 +283,7 @@ export class GitHubFreshness {
 			return answer;
 		};
 		try {
-			const credentials = await this.ports.token();
-			if ("problem" in credentials) throw new Error(credentials.problem);
-			const token = credentials.token;
+			const token = tokenOf(await this.ports.token());
 			let moved = false;
 			const refresh = new Set<string>();
 			// The population's membership: none to watch with no Project
@@ -410,8 +395,7 @@ export class GitHubFreshness {
 					toTheEnd,
 				);
 			} catch (error: unknown) {
-				if (error instanceof GitHubUnavailable && error.status === 404)
-					continue;
+				if (isNotThere(error)) continue;
 				throw error;
 			}
 			if (!Array.isArray(answer.body))
@@ -462,12 +446,7 @@ export class GitHubFreshness {
 			}
 			throw error;
 		}
-		const threads = Array.isArray(answer.body)
-			? (answer.body as unknown[]).flatMap((one) => {
-					const thread = asRecord(one);
-					return thread === undefined ? [] : [thread];
-				})
-			: [];
+		const threads = recordsIn(answer.body);
 		const newest = threads.map(at).sort().at(-1);
 		// Read once, even empty: from then on every thread newer is news.
 		this.#notifiedUpTo =
@@ -490,14 +469,13 @@ export class GitHubFreshness {
 						reason === "review_requested" ? "review_requested" : "mention",
 					at: at(thread),
 				});
-			if (WAKING_REASONS.has(String(thread["reason"] ?? ""))) pass = true;
+			if (WAKING_REASONS.has(reason)) pass = true;
 		}
 		return { pass, items };
 	}
 
 	/** What REST says of a tracked item now, as one comparable string. */
 	async #stampOf(item: KnownItem, token: string, get: Get): Promise<string> {
-		const repo = repoPath(item.owner, item.repository);
 		const askedAt = this.#now();
 		const said = (body: unknown) => {
 			const summary = restSummaryOf(body);
@@ -505,11 +483,11 @@ export class GitHubFreshness {
 		};
 		try {
 			if (item.kind === "issue") {
-				const issue = await get(`${repo}/issues/${String(item.number)}`, token);
+				const issue = await get(itemPath("issues", item), token);
 				said(issue.body);
 				return issue.stamp;
 			}
-			const pull = await get(`${repo}/pulls/${String(item.number)}`, token);
+			const pull = await get(itemPath("pulls", item), token);
 			said(pull.body);
 			const stamps = [pull.stamp];
 			// `mergeable_state` `dirty`: it no longer merges cleanly.
@@ -520,22 +498,19 @@ export class GitHubFreshness {
 			);
 			const head = asRecord(asRecord(pull.body)?.["head"]);
 			const sha = typeof head?.["sha"] === "string" ? head["sha"] : undefined;
-			if (isItemOpen(item.state) && sha !== undefined) {
-				const commit = `${repo}/commits/${encodeURIComponent(sha)}`;
+			if (isItemOpen(item.state) && sha !== undefined)
 				stamps.push(
-					(await get(`${commit}/check-runs?per_page=100`, token)).stamp,
-					(await get(`${commit}/status`, token)).stamp,
+					...(await checkStamps(
+						(path) => get(path, token),
+						repoPath(item.owner, item.repository),
+						sha,
+					)),
 				);
-			}
 			return stamps.join("|");
 		} catch (error: unknown) {
 			// Gone, or no longer readable: that is news for the source, whose
 			// own read says what GitHub says of it.
-			if (
-				error instanceof GitHubUnavailable &&
-				(error.status === 404 || error.status === 410)
-			)
-				return `gone ${String(error.status)}`;
+			if (isNotThere(error)) return `gone ${String(error.status)}`;
 			throw error;
 		}
 	}

@@ -5,13 +5,11 @@
  */
 
 import type { ReactNode } from "react";
-import type { ReachWire } from "../../../ipc/facts";
+import type { UsedOfMachine, QuestionFact } from "../../../model/facts";
 
-/** A `FactWire`, or one whose value the page draws. */
-export interface Fact {
-  readonly label: string;
+/** A `QuestionFact`, or one whose value the page draws. */
+export interface Fact extends Omit<QuestionFact, "values"> {
   readonly values: readonly ReactNode[];
-  readonly note?: string;
 }
 
 export function Facts({ facts }: { readonly facts: readonly Fact[] }) {
@@ -36,7 +34,7 @@ export function Facts({ facts }: { readonly facts: readonly Fact[] }) {
 }
 
 /** What is used of a machine: before the other facts, on the warning's ground. */
-export function Reach({ reach }: { readonly reach: ReachWire }) {
+export function Reach({ reach }: { readonly reach: UsedOfMachine }) {
   return (
     <div
       className="mac-reach"

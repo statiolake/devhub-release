@@ -11,6 +11,7 @@
  * of the curve.
  */
 
+import { onPixel } from "../cssZoom";
 import type { Edges } from "../../model/geometry";
 
 /** A cubic Bézier easing, as CSS's `cubic-bezier()`: monotone in [0, 1]. */
@@ -90,8 +91,6 @@ export interface Track<K> {
   readonly layer: number;
 }
 
-const snapTo = (v: number, dpr: number) => Math.round(v * dpr) / dpr;
-
 export class Transition<K> {
   readonly tracks: ReadonlyMap<K, Track<K>>;
 
@@ -120,7 +119,7 @@ function placeAt<K>(track: Track<K>, part: number, dpr: number): DrawnPlace {
   if (part >= 1) return track.to;
   const p = POINT_TO_POINT(part);
   const { from, to } = track;
-  const mix = (a: number, b: number) => snapTo(a + (b - a) * p, dpr);
+  const mix = (a: number, b: number) => onPixel(a + (b - a) * p, dpr);
   return {
     rect: {
       left: mix(from.rect.left, to.rect.left),

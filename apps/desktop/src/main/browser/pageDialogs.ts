@@ -22,11 +22,13 @@
  * The words here are pure, so they are tested without a window.
  */
 
+import type { AgentId } from "../../model/ids.js";
 import { timeLength } from "../../model/amounts.js";
 import { cutTo } from "../../model/cutText.js";
 import type { PageDialogType } from "../../model/browserStates.js";
 import { type AgentRoad } from "./audit.js";
 import type { QuestionRow } from "../questions/questions.js";
+import { siteHost } from "../../model/browserAddress.js";
 
 /** A dialog a tab's page opened and that waits for its answer. */
 export interface PageDialog {
@@ -40,7 +42,7 @@ export interface PageDialog {
 	/** The site that asks: the origin of the frame that opened it, else its address. */
 	readonly site: string;
 	/** The Agent whose page it is, by id (`WorkspaceBrowserImpl.agentOf`); absent: the person's. */
-	readonly agentId?: string;
+	readonly agentId?: AgentId;
 }
 
 /**
@@ -57,7 +59,7 @@ export type DialogAnswerer =
 	| { readonly kind: "person" }
 	| {
 			readonly kind: "agent";
-			readonly agentId: string;
+			readonly agentId: AgentId;
 			readonly road: AgentRoad;
 	  };
 
@@ -68,23 +70,13 @@ export function pageDialogType(electronType: unknown): PageDialogType {
 		: "alert";
 }
 
-/** The site a dialog is from: an address's origin, the address itself when it has none. */
-export function dialogSite(url: string): string {
+/** The site at an address, as a question names it to the person: its origin, the address itself when it has none. */
+export function shownSite(url: string): string {
 	try {
 		const origin = new URL(url).origin;
 		return origin === "null" ? url : origin;
 	} catch {
 		return url;
-	}
-}
-
-/** The site as the person reads it: its host, else the address as it is. */
-export function dialogHost(site: string): string {
-	try {
-		const host = new URL(site).host;
-		return host === "" ? site : host;
-	} catch {
-		return site;
 	}
 }
 
@@ -144,7 +136,7 @@ export function dialogRows(
  * what the page asks and how to answer it.
  */
 export function dialogModalLine(dialog: PageDialog): string {
-	const from = `${dialogHost(dialog.site)} の${dialogKindWords(dialog.type)}`;
+	const from = `${siteHost(dialog.site)} の${dialogKindWords(dialog.type)}`;
 	// A page the person drives: theirs to answer, and the Agent waits.
 	if (dialog.agentId === undefined)
 		return `- [ダイアログ] ${from}${dialog.message === "" ? "" : `: ${JSON.stringify(dialog.message)}`} — マスターが操作しているページのもので、答えるのはマスターだけ。${dialogBlocks(dialog) ? "答えるまでページは止まっている。" : ""}ペーンでの答えを待つ`;
@@ -189,9 +181,10 @@ export function dialogAnswerWords(
 					: `${String([...text].length)} 文字を入れて OK で答えた`
 				: "キャンセルで答えた";
 		case "beforeunload":
-			return accept ? "「離れる」で答えた" : "「とどまる」で答えた";
-		case "resend":
-			return accept ? "「もう一度送る」で答えた" : "「やめる」で答えた";
+		case "resend": {
+			const [yes, no] = dialogRows(dialog.type);
+			return `「${(accept ? yes : no)!.label}」で答えた`;
+		}
 	}
 }
 
@@ -203,6 +196,8 @@ export function dialogAnswererWords(by: DialogAnswerer): string {
 }
 
 /** What a dialog is, in one line for the browser log: its kind and its words. */
-export function dialogAuditTarget(dialog: PageDialog): string {
-	return `${dialog.type} ${dialogHost(dialog.site)} ${JSON.stringify(cutTo(dialog.message, 200))}`;
+export function dialogAuditTarget(
+	dialog: Pick<PageDialog, "type" | "site" | "message">,
+): string {
+	return `${dialog.type} ${siteHost(dialog.site)} ${JSON.stringify(cutTo(dialog.message, 200))}`;
 }

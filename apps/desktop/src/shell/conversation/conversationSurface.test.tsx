@@ -11,6 +11,14 @@
  * transcript follows its end is `followScroll.test.tsx`.
  */
 
+import {
+  aCommandEntry,
+  aCompactionEntry,
+  aSubagentInfo,
+  aSendingMessage,
+  aPendingRequest,
+  aQuestion,
+} from "../../model/conversation.testKit";
 import type { NotStarted } from "./ConversationSurface";
 import { join } from "node:path";
 import "@testing-library/jest-dom/vitest";
@@ -22,7 +30,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   EMPTY_SESSION,
   entryId,
@@ -30,14 +38,8 @@ import {
   type ConversationEvent,
   type UserEntry,
 } from "../../model/conversation";
-import {
-  draw,
-  entry,
-  fakeActions,
-  installResizeObserver,
-  topLevel,
-} from "./surface.testKit";
-import { GO_ON_LABEL } from "./TranscriptLines";
+import { draw, entry, fakeActions, topLevel } from "./surface.testKit";
+import { GO_ON_LABEL } from "../../model/noticeWords";
 import { shedMotion } from "../motion.testKit";
 import {
   assistant,
@@ -54,8 +56,6 @@ import {
 import type { Stopped } from "../components/shell/AgentStopped";
 import { COPIED_SHOWN_MS, COPY_DETAIL_LABEL } from "../../model/noticeWords";
 import { readSheet } from "../../../test/sheet";
-
-beforeAll(installResizeObserver);
 
 /** A call's status glyph, at its row's end. */
 function mark(id: string): HTMLElement {
@@ -522,22 +522,21 @@ describe("every entry kind", () => {
   it("draws a slash command as one compact line with what it printed, not as a message", () => {
     draw(
       foldedTranscript([
-        entryEvent({
-          kind: "command",
-          id: entryId("c1"),
-          parent: null,
-          line: "/model sonnet",
-          output: "Set model to sonnet",
-          failed: false,
-        }),
-        entryEvent({
-          kind: "command",
-          id: entryId("c2"),
-          parent: null,
-          line: "/nope",
-          output: "Unknown command: /nope",
-          failed: true,
-        }),
+        entryEvent(
+          aCommandEntry({
+            id: entryId("c1"),
+            line: "/model sonnet",
+            output: "Set model to sonnet",
+          }),
+        ),
+        entryEvent(
+          aCommandEntry({
+            id: entryId("c2"),
+            line: "/nope",
+            output: "Unknown command: /nope",
+            failed: true,
+          }),
+        ),
       ]),
     );
     expect(entry("c1").querySelector(".conversation-user")).toBeNull();
@@ -594,14 +593,13 @@ describe("every entry kind", () => {
   it("draws a compaction as a divider saying how it came about", () => {
     draw(
       foldedTranscript([
-        entryEvent({
-          kind: "compaction",
-          id: entryId("c1"),
-          parent: null,
-          trigger: "auto",
-          preTokens: 150000,
-          postTokens: undefined,
-        }),
+        entryEvent(
+          aCompactionEntry({
+            id: entryId("c1"),
+            trigger: "auto",
+            preTokens: 150000,
+          }),
+        ),
       ]),
     );
     const divider = entry("c1").querySelector(".conversation-compaction");
@@ -629,14 +627,13 @@ describe("every entry kind", () => {
         running,
         { type: "compacting", compacting: true },
         { type: "compacting", compacting: false },
-        entryEvent({
-          kind: "compaction",
-          id: entryId("c1"),
-          parent: null,
-          trigger: "manual",
-          preTokens: 90000,
-          postTokens: 12000,
-        }),
+        entryEvent(
+          aCompactionEntry({
+            id: entryId("c1"),
+            preTokens: 90000,
+            postTokens: 12000,
+          }),
+        ),
       ]),
     );
     expect(document.querySelector('[data-entry-id="compacting"]')).toBeNull();
@@ -650,13 +647,11 @@ describe("every entry kind", () => {
       foldedTranscript([
         entryEvent(
           tool("t1", "Agent: research", {
-            spawns: {
+            spawns: aSubagentInfo({
               label: "researcher",
               prompt: "look into it",
-              model: undefined,
               state: "idle",
-              takesMessages: false,
-            },
+            }),
           }),
         ),
       ]),
@@ -692,7 +687,11 @@ describe("every entry kind", () => {
     const { redraw } = draw({
       ...foldedTranscript([said]),
       sending: [
-        { id: "sent:2", text: "and the tests", images: [], origin: "person" },
+        aSendingMessage({
+          id: "sent:2",
+          text: "and the tests",
+          origin: "person",
+        }),
       ],
     });
     const bubbles = () =>
@@ -810,13 +809,11 @@ describe("every entry kind", () => {
         ),
         entryEvent(
           tool("t2", "Agent: survey", {
-            spawns: {
+            spawns: aSubagentInfo({
               label: "survey",
               prompt: "look",
-              model: undefined,
               state: "running",
-              takesMessages: false,
-            },
+            }),
           }),
         ),
       ]),
@@ -836,13 +833,11 @@ describe("every entry kind", () => {
         tool("task", "Task: explore", {
           name: "タスク",
           status: "running",
-          spawns: {
+          spawns: aSubagentInfo({
             label: "Explore",
-            prompt: "list src/",
             model: "example-model",
             state: "running",
-            takesMessages: false,
-          },
+          }),
         }),
       ),
       entryEvent(tool("inner", "Bash: ls", { parent: "task" })),
@@ -852,13 +847,11 @@ describe("every entry kind", () => {
       entryEvent(
         tool("deep", "Task: deeper", {
           parent: "task",
-          spawns: {
+          spawns: aSubagentInfo({
             label: "Deeper",
             prompt: "",
-            model: undefined,
             state: "running",
-            takesMessages: false,
-          },
+          }),
         }),
       ),
       entryEvent(assistant("deepest", "found it", { parent: "deep" })),
@@ -884,13 +877,11 @@ describe("every entry kind", () => {
         entryEvent(
           tool("task", "Task: explore", {
             name: "タスク",
-            spawns: {
+            spawns: aSubagentInfo({
               label: "Explore",
-              prompt: "list src/",
               model: "example-model",
               state: "succeeded",
-              takesMessages: false,
-            },
+            }),
           }),
         ),
         entryEvent(tool("inner", "Bash: ls", { parent: "task" })),
@@ -1163,38 +1154,41 @@ describe("pending requests", () => {
   it("answers a question with the options picked and the text typed", async () => {
     const { actions } = draw(
       foldedTranscript([
-        opened({
-          id: "q1" as never,
-          entry: undefined,
-          subject: {
-            kind: "question",
-            questions: [
-              {
-                id: "lang",
-                header: "Language",
-                text: "Which language?",
-                options: [
-                  { label: "TypeScript", description: "", preview: undefined },
-                  { label: "Rust", description: "fast", preview: undefined },
-                ],
-                multiSelect: false,
-                allowsOther: false,
-              },
-              {
-                id: "targets",
-                header: "Targets",
-                text: "Where should it run?",
-                options: [
-                  { label: "macOS", description: "", preview: undefined },
-                  { label: "Linux", description: "", preview: undefined },
-                ],
-                multiSelect: true,
-                allowsOther: true,
-              },
-            ],
-          },
-          choices: [],
-        }),
+        opened(
+          aPendingRequest({
+            id: "q1" as never,
+            subject: {
+              kind: "question",
+              questions: [
+                aQuestion({
+                  id: "lang",
+                  header: "Language",
+                  text: "Which language?",
+                  options: [
+                    {
+                      label: "TypeScript",
+                      description: "",
+                      preview: undefined,
+                    },
+                    { label: "Rust", description: "fast", preview: undefined },
+                  ],
+                  allowsOther: false,
+                }),
+                {
+                  id: "targets",
+                  header: "Targets",
+                  text: "Where should it run?",
+                  options: [
+                    { label: "macOS", description: "", preview: undefined },
+                    { label: "Linux", description: "", preview: undefined },
+                  ],
+                  multiSelect: true,
+                  allowsOther: true,
+                },
+              ],
+            },
+          }),
+        ),
       ]),
     );
     fireEvent.click(screen.getByRole("radio", { name: /Rust/ }));

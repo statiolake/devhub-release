@@ -3,9 +3,9 @@
  */
 
 import type {
-	SettingsResolvedRuntimeWire,
-	SettingsUnavailableRuntimeWire,
-} from "../../ipc/settings.js";
+	MissingProgram,
+	ConfiguredProgram,
+} from "../../model/configuredProgram.js";
 import type { Runtime } from "../runtime/runtime.js";
 
 /**
@@ -39,10 +39,9 @@ export async function resolveAgentProfile<
 	extraArgs: readonly string[],
 	searchPath: string,
 ): Promise<
-	| { readonly kind: "resolved"; readonly profile: Profile }
-	| SettingsUnavailableRuntimeWire
+	{ readonly kind: "resolved"; readonly profile: Profile } | MissingProgram
 > {
-	const resolved: SettingsResolvedRuntimeWire = await runtime.resolveProgram(
+	const resolved: ConfiguredProgram = await runtime.resolveProgram(
 		profile.command,
 		searchPath,
 	);

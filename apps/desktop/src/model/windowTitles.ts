@@ -47,11 +47,15 @@ export type ShellWindowKind =
   | "editor"
   | "tooltip";
 
+/** The names of the two windows of figures, wherever they are named. */
+export const TASK_MANAGER = "Task Manager";
+export const TOKEN_MANAGER = "Token Manager";
+
 export const WINDOW_TITLES: Readonly<Record<ShellWindowKind, string>> = {
   shell: "DevHub",
   settings: "DevHub 設定",
-  taskManager: "DevHub Task Manager",
-  tokenManager: "DevHub Token Manager",
+  taskManager: `DevHub ${TASK_MANAGER}`,
+  tokenManager: `DevHub ${TOKEN_MANAGER}`,
   // Every one of these but `shell`, `settings`, `taskManager` and `tokenManager` is a view inside the shell
   // window rather than a window of its own, so nothing displays them. They
   // are here so a page can set a title unconditionally instead of branching

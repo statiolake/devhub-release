@@ -26,6 +26,7 @@
  * `shell/failure.ts`, for what the person should read).
  */
 
+import type { WorkspaceId } from "../../model/ids";
 import {
   useContext,
   useEffect,
@@ -39,6 +40,7 @@ import type { PageKind } from "../../model/pageKinds";
 import type { Wording } from "../../model/notice";
 import { StatusPage } from "../statusBar/registry";
 import { Refusal } from "../../model/refusal";
+import type { TransferWay } from "../../model/fileTreeCommands";
 
 /** What a row dragged from the file tree carries: `TreeRowDrag`, as JSON. */
 export const TREE_ROW_TYPE = "application/x-devhub-tree-path";
@@ -59,7 +61,7 @@ export type DropSource = "os" | "tree";
 export interface DraggedPage {
   /** What it was taken hold of by. */
   readonly by: "pane" | "tab" | "row";
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   readonly of: PageKind;
   /** Which of its kind (an Agent's id), as the layout names it. */
   readonly page: string;
@@ -115,7 +117,7 @@ export interface PageOver extends DragOver {
 
 /** Where and how a drag would land, and what letting go does. */
 export interface DropLanding {
-  readonly effect: "copy" | "move";
+  readonly effect: TransferWay;
   /**
    * The element the drop mark outlines. None: the page marks the place
    * itself (the file tree's folder).
@@ -244,7 +246,7 @@ export interface DropInput {
    * composer on the Orchestrator's page): where a copy of dropped files
    * goes (`agentDrop.ts`).
    */
-  readonly workspaceId?: string;
+  readonly workspaceId?: WorkspaceId;
 }
 
 const INPUT_ATTRIBUTE = "data-drop-input";
@@ -323,11 +325,17 @@ function fieldInput(field: HTMLElement): DropInput {
   };
 }
 
+/** The field a drop is over, and what it takes. */
+interface InputAt {
+  readonly element: HTMLElement;
+  readonly input: DropInput;
+}
+
 /** The registered input at or around `element`, inside the page. */
 function registeredAt(
   element: Element | null,
   page: HTMLElement,
-): { element: HTMLElement; input: DropInput } | undefined {
+): InputAt | undefined {
   const found = element?.closest<HTMLElement>(`[${INPUT_ATTRIBUTE}]`);
   if (found === null || found === undefined || !page.contains(found))
     return undefined;
@@ -340,9 +348,7 @@ function registeredAt(
  * else the one with the keys, else the page's own (the first it registered
  * that is shown).
  */
-export function inputOf(
-  drag: DragOver,
-): { readonly element: HTMLElement; readonly input: DropInput } | undefined {
+export function inputOf(drag: DragOver): InputAt | undefined {
   const page = drag.element;
   const at = (element: Element | null) => {
     const registered = registeredAt(element, page);

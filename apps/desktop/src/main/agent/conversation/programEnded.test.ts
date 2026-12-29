@@ -8,6 +8,9 @@
  * and makes a second conversation on it for a DevHub that starts again.
  */
 
+import { recordedLines, type RecordedLine } from "./recorded.testKit.js";
+import { HandClock } from "../../../model/clock.testKit.js";
+import { settle } from "./conversation.testKit.js";
 import { conversationWith } from "./ports.testKit.js";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -36,7 +39,7 @@ import { FakeHost } from "./fakeHost.testKit.js";
 import { overMark, overOf, type HostEnding } from "./hostOver.js";
 import { SLEEP_MARK } from "./conversationHost.js";
 import { PROGRAM_GONE } from "./limitResume.js";
-import { HandClock, RESUME_ON } from "./limitResume.testKit.js";
+import { RESUME_ON } from "./limitResume.testKit.js";
 import type { GoalJudge } from "./goalKeeper.js";
 import { RESTART_MARK } from "./journalMarks.js";
 import { type AdapterStep, type ProtocolAdapter } from "./protocolAdapter.js";
@@ -48,11 +51,6 @@ const exited = (code: number, stderrTail = ""): HostEnding => ({
 	code,
 	stderrTail,
 });
-
-async function settle(): Promise<void> {
-	for (let turn = 0; turn < 50; turn += 1)
-		await new Promise((resolve) => setImmediate(resolve));
-}
 
 /** A Claude host whose program can end, and be started again. */
 class Host extends FakeHost {
@@ -446,13 +444,9 @@ describe("an Agent stopped at a usage limit as its program ended", () => {
 			uuid: "limit-1",
 		});
 		host.print({
-			type: "result",
-			num_turns: 1,
-			subtype: "success",
+			...claudeResult(),
 			is_error: true,
-			duration_ms: 100,
 			result: "You've hit your limit",
-			session_id: "s-1",
 		});
 		await settle();
 		host.hold = false;
@@ -697,36 +691,27 @@ describe("work in the background as the program ended", () => {
 });
 
 describe("a program that ends anywhere in a conversation", () => {
-	const marked = (path: string) =>
-		readFileSync(new URL(path, import.meta.url), "utf8")
-			.split("\n")
-			.filter((line) => line.startsWith("> ") || line.startsWith("< "))
-			.map((line) => ({ sent: line.startsWith(">"), line: line.slice(2) }));
-	const crossed = (path: string) =>
-		readFileSync(new URL(path, import.meta.url), "utf8")
-			.split("\n")
-			.filter((line) => line.trim() !== "")
-			.map((line) => JSON.parse(line) as { dir: "in" | "out"; line: string })
-			.map(({ dir, line }) => ({ sent: dir === "in", line }));
+	const recorded = (path: string) =>
+		recordedLines(readFileSync(new URL(path, import.meta.url), "utf8"));
 	const place = { clientVersion: "0.1.0", cwd: "/home/user/project" };
 	const cases: readonly (readonly [
 		string,
-		readonly { readonly sent: boolean; readonly line: string }[],
+		readonly RecordedLine[],
 		() => ProtocolAdapter,
 	])[] = [
 		[
 			"claude",
-			marked("./fixtures/claude-permission-turn.ndjson"),
+			recorded("./fixtures/claude-permission-turn.ndjson"),
 			() => new ClaudeAdapter("boot"),
 		],
 		[
 			"claude subagents",
-			marked("./fixtures/claude-subagent-turn.ndjson"),
+			recorded("./fixtures/claude-subagent-turn.ndjson"),
 			() => new ClaudeAdapter("boot"),
 		],
 		[
 			"opencode",
-			crossed("./opencode/fixtures/allow.capture.ndjson"),
+			recorded("./opencode/fixtures/allow.capture.ndjson"),
 			() =>
 				new AcpAdapter({
 					...place,
@@ -747,8 +732,8 @@ describe("a program that ends anywhere in a conversation", () => {
 				for (const event of step.events)
 					transcript = applyEvent(transcript, event as never);
 			};
-			for (const { sent, line } of lines.slice(0, at))
-				fold(sent ? target.sent(line) : target.received(line));
+			for (const { side, line } of lines.slice(0, at))
+				fold(side === "sent" ? target.sent(line) : target.received(line));
 			const ended = target.received(overMark(VANISHED));
 			fold(ended);
 			expect(ended.replies).toEqual([]);
@@ -973,15 +958,7 @@ describe("an Agent's loop", () => {
 		expect(host.messages).toHaveLength(3);
 		expect(loopOf(conversation)?.due).toBe(true);
 		host.hold = false;
-		host.print({
-			type: "result",
-			num_turns: 1,
-			subtype: "success",
-			is_error: false,
-			duration_ms: 100,
-			result: "done",
-			session_id: "s-1",
-		});
+		host.print(claudeResult());
 		await settle();
 		expect(host.messages).toHaveLength(4);
 		expect(loopOf(conversation)).toMatchObject({

@@ -16,7 +16,8 @@
  *   Agent), but not one: it is that folder's.
  */
 
-import { usesBrowser, type AgentGrant } from "./grants.js";
+import type { AgentId } from "./ids.js";
+import { usesBrowser, type AgentGrant, FULL_SESSION_LABEL } from "./grants.js";
 import { baseName } from "./pathNames.js";
 
 /** The name an Agent gives the full session where it names a container. */
@@ -43,7 +44,7 @@ export type BrowserContainer =
       readonly kind: "secret";
       readonly number: number;
       /** An Agent's: whose, by id, and its name in that Agent's namespace; absent: the person's. */
-      readonly of?: { readonly agent: string; readonly name: string };
+      readonly of?: { readonly agent: AgentId; readonly name: string };
     }
   | {
       readonly kind: "local";
@@ -86,14 +87,14 @@ export function takesNewTabs(container: BrowserContainer): boolean {
 }
 
 /** The Agent whose it is, by id; undefined: the person's. */
-export function ownerOf(container: BrowserContainer): string | undefined {
+export function ownerOf(container: BrowserContainer): AgentId | undefined {
   return container.kind === "secret" ? container.of?.agent : undefined;
 }
 
 /** Whether it is in Agent `agentId`'s reach, with `grants`. */
 export function inReach(
   container: BrowserContainer,
-  agentId: string,
+  agentId: AgentId,
   grants: readonly AgentGrant[],
 ): boolean {
   switch (container.kind) {
@@ -104,6 +105,13 @@ export function inReach(
     case "local":
       return usesBrowser(grants);
   }
+}
+
+/** The name its Agent gave a private container; none for any other. */
+export function givenContainerName(
+  container: BrowserContainer,
+): string | undefined {
+  return container.kind === "secret" ? container.of?.name : undefined;
 }
 
 /**
@@ -120,8 +128,8 @@ export function containerLabel(
   switch (container.kind) {
     case "full":
       return {
-        short: "Full Session",
-        full: "Full Session: 保持しているサインインのあるプロファイル",
+        short: FULL_SESSION_LABEL,
+        full: `${FULL_SESSION_LABEL}: 保持しているサインインのあるプロファイル`,
       };
     case "secret": {
       if (container.of === undefined)
@@ -147,7 +155,7 @@ export function containerLabel(
 export function containerWords(container: BrowserContainer): string {
   switch (container.kind) {
     case "full":
-      return "Full Session";
+      return FULL_SESSION_LABEL;
     case "secret":
       return container.of === undefined
         ? `プライベートコンテナ ${String(container.number)}`

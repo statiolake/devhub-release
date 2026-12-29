@@ -21,6 +21,7 @@
  * spread`).
  */
 
+import { linesOf } from "./buffer";
 import type { RegisterValue } from "./types";
 
 /** The system clipboard, as the page reaches it (`EditorBridge`). */
@@ -67,11 +68,10 @@ export class Clipboard {
     const text = this.port.read();
     if (this.written && this.written.text === text) return this.written.value;
     if (text === "") return undefined;
-    const normalised = text.replace(/\r\n?/gu, "\n");
-    if (normalised.endsWith("\n")) {
-      return { type: "line", values: [normalised.slice(0, -1).split("\n")] };
-    }
-    return { type: "char", values: [normalised.split("\n")] };
+    const lines = linesOf(text);
+    return lines.at(-1) === ""
+      ? { type: "line", values: [lines.slice(0, -1)] }
+      : { type: "char", values: [lines] };
   }
 }
 
@@ -118,12 +118,18 @@ export interface Registers {
   setReadOnly(name: ":", text: string): void;
 }
 
-const NAMED = /^[a-z]$/u;
 const APPEND = /^[A-Z]$/u;
-const NUMBERED = /^[0-9]$/u;
-const READ_ONLY = new Set([".", ":", "/", "%"]);
-const CLIPBOARD = new Set(["+", "*"]);
-const ALL = new Set(['"', "-", "_", ...CLIPBOARD, ...READ_ONLY]);
+const READ_ONLY = new Set([".", ":", "%", "/"]);
+const CLIPBOARD = new Set(["*", "+"]);
+/** Every register that holds text, in the order `:reg` lists them. An uppercase letter appends to its own, `"_` keeps nothing. */
+export const REGISTERS: readonly string[] = [
+  '"',
+  ..."0123456789",
+  ..."abcdefghijklmnopqrstuvwxyz",
+  "-",
+  ...CLIPBOARD,
+  ...READ_ONLY,
+];
 
 /**
  * `value` with `more` appended (`"A`): value by value when both have as
@@ -146,7 +152,7 @@ function append(value: RegisterValue, more: RegisterValue): RegisterValue {
 }
 
 /** One value of `lines` (Vim's form of `text`). */
-function textValue(text: string): RegisterValue {
+export function textValue(text: string): RegisterValue {
   return { type: "char", values: [text.split("\n")] };
 }
 
@@ -164,12 +170,7 @@ export class RegisterStore implements Registers {
   }
 
   isValid(name: string): boolean {
-    return (
-      NAMED.test(name) ||
-      APPEND.test(name) ||
-      NUMBERED.test(name) ||
-      ALL.has(name)
-    );
+    return name === "_" || APPEND.test(name) || REGISTERS.includes(name);
   }
 
   isWritable(name: string): boolean {

@@ -13,6 +13,7 @@ import {
 	RECORD_SEPARATOR,
 	shapeFailure,
 	splitRecords,
+	fieldsOf,
 } from "./command.js";
 import {
 	PTY_MARKED_FILTER,
@@ -129,12 +130,7 @@ export function readServerLook(
 		return taken;
 	};
 	const sessions = sessionsFrom(
-		take().map((record) => {
-			const fields = record.split(FIELD_SEPARATOR);
-			if (fields.length !== SESSION_FIELDS.length)
-				throw shapeFailure("a record of the wrong width");
-			return fields;
-		}),
+		take().map((record) => fieldsOf(record, SESSION_FIELDS.length)),
 	);
 	// tmux refuses to list the clients, or every pane, of a server with no
 	// session ("no current target": it looks for a current one first), and

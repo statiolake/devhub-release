@@ -11,8 +11,19 @@ import { NOTICE_CALLS } from "../../ipc/notices.js";
 import { PANE_CALLS } from "../../ipc/panes.js";
 import { ROW_CALLS } from "../../ipc/rows.js";
 import { TERMINAL_CALLS } from "../../ipc/terminal.js";
+import { WINDOW_CALLS } from "../../ipc/window.js";
 import { StartGate } from "../startGate.js";
-import { opensWithoutPrograms } from "./bootstrapShell.js";
+import { OPENS_PAGE_READ, opensWithoutPrograms } from "./bootstrapShell.js";
+
+it("the document's word that it is read is heard while the start waits for it, and nothing else is", () => {
+	const gate = new StartGate();
+	gate.begin();
+	gate.open(OPENS_PAGE_READ);
+	const heard = Object.values(WINDOW_CALLS).filter(
+		({ channel }) => !gate.hold({ channel, given: [] }, () => undefined),
+	);
+	expect(heard).toEqual([WINDOW_CALLS.started]);
+});
 
 describe("what a page asks while the login shell has not answered", () => {
 	const gate = new StartGate();

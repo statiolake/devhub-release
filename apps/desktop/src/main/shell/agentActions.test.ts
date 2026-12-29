@@ -4,6 +4,9 @@
  * looked at on first.
  */
 
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
+import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import { anAct } from "../questions/questions.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentId } from "../../model/ids.js";
@@ -12,7 +15,6 @@ import { defaultConfig } from "../../model/config.js";
 import type { ConfiguredAgentAction } from "../../model/configTables/agentActions.js";
 import { failureText } from "../../model/failure.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
-import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus.js";
 import type { InjectionRequest } from "./adapters.js";
 import { toDomainProfile } from "./domainProfile.js";
 import { servicesWith } from "./lateServices.testKit.js";
@@ -57,14 +59,14 @@ function world(
 		model,
 		model.scratchWorkspaceId,
 		AGENT,
-		toDomainProfile({
-			id: "codex",
-			display_name: "Codex",
-			kind: "codex",
-			command: "codex",
-			args: [],
-			env: {},
-		}),
+		toDomainProfile(
+			aConfiguredAgentProfile({
+				id: anAgentProfileId("codex"),
+				display_name: "Codex",
+				kind: "codex",
+				command: "codex",
+			}),
+		),
 	);
 	model.setAgentStatus(AGENT, "idle");
 	const queued: InjectionRequest[] = [];
@@ -79,7 +81,7 @@ function world(
 		model: () => model,
 		services: servicesWith({ agents: { adapter: { queueInjection } } }),
 		notices: noticesInto(said),
-		repositoryOf: () => ({ branch, dirty: true }) as WorkspaceRepositoryWire,
+		repositoryOf: () => ({ branch, dirty: true }) as WorkspaceRepository,
 		look,
 		agentCalled: () => "Codex 1",
 		changed,
@@ -185,7 +187,12 @@ describe("an action pressed", () => {
 	});
 
 	it.each([
-		["an Agent that has gone", "gone", "tidy", "動いていません"],
+		[
+			"an Agent that has gone",
+			agentId("550e8400-e29b-41d4-a716-4466554400ff"),
+			"tidy",
+			"動いていません",
+		],
 		["an action the settings do not name", AGENT, "other", "`other`"],
 		["one turned off", AGENT, "off", "`off`"],
 	])("is refused in words for %s", async (_, agent, id, words) => {

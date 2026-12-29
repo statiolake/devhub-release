@@ -62,16 +62,18 @@
  * (`picker/PickerApp.tsx`, `bellAnchor`).
  */
 
+import { HISTORY_SIGN } from "../signs";
 import type { NavigationDirection } from "../../../model/navigationHistory";
 import { commandLabel } from "../../../model/commands";
 import { nameWithKeys, type KeysByLine } from "../../../model/keybindings";
 import { useKeysByLine } from "../../model/keysByLine";
 import { useModel } from "../../model/documentModel";
 import { splitTitle } from "../../../model/windowTitles";
-import type { LayoutRect } from "../../../model/geometry";
+import { hasNoArea, type LayoutRect, wholeRect } from "../../../model/geometry";
 import { Count, Lingers } from "../../motion";
 import { ChordKeys } from "../../ChordKeys";
 import { runCommandLine } from "../../window/runCommandLine";
+import { named } from "../named";
 
 export interface TitleBarProps {
   /** Whether the Sidebar is a rail right now — what the button reports. */
@@ -152,14 +154,9 @@ export function bellAnchor(): { anchor?: LayoutRect } {
   const bell = document.querySelector(".title-bar-notifications");
   if (bell === null) return {};
   const box = bell.getBoundingClientRect();
-  if (box.width === 0 || box.height === 0) return {};
+  if (hasNoArea(box)) return {};
   return {
-    anchor: {
-      x: Math.round(box.left),
-      y: Math.round(box.top),
-      width: Math.round(box.width),
-      height: Math.round(box.height),
-    },
+    anchor: wholeRect(box),
   };
 }
 
@@ -190,13 +187,7 @@ function ChevronMark({
       aria-hidden="true"
       focusable="false"
     >
-      <path
-        d={
-          direction === "back"
-            ? "M10 3.5 5.5 8l4.5 4.5"
-            : "M6 3.5 10.5 8 6 12.5"
-        }
-      />
+      {HISTORY_SIGN[direction]}
     </svg>
   );
 }
@@ -236,7 +227,7 @@ export function TitleBar({
       <div className="title-bar-leading">
         <button
           type="button"
-          className="mac-hit title-bar-button"
+          className="mac-hit mac-icon-button title-bar-button"
           aria-label={commandLabel("toggle_sidebar")}
           aria-pressed={!sidebarCollapsed}
           title={nameWithKeys(
@@ -252,7 +243,7 @@ export function TitleBar({
         </button>
         <button
           type="button"
-          className="mac-hit title-bar-button"
+          className="mac-hit mac-icon-button title-bar-button"
           aria-label={commandLabel("navigate_back")}
           title={nameWithKeys(
             commandLabel("navigate_back"),
@@ -268,7 +259,7 @@ export function TitleBar({
         </button>
         <button
           type="button"
-          className="mac-hit title-bar-button"
+          className="mac-hit mac-icon-button title-bar-button"
           aria-label={commandLabel("navigate_forward")}
           title={nameWithKeys(
             commandLabel("navigate_forward"),
@@ -294,9 +285,8 @@ export function TitleBar({
       <div className="title-bar-trailing">
         <button
           type="button"
-          className="mac-hit title-bar-button title-bar-notifications"
-          aria-label={notificationsTitle(unreadNotifications, keys)}
-          title={notificationsTitle(unreadNotifications, keys)}
+          className="mac-hit mac-icon-button title-bar-button title-bar-notifications"
+          {...named(notificationsTitle(unreadNotifications, keys))}
           {...(unreadNotifications > 0
             ? { "data-unread": "", "data-on": "" }
             : {})}
@@ -318,7 +308,7 @@ export function TitleBar({
         </button>
         <button
           type="button"
-          className="mac-hit title-bar-button title-bar-keep-awake"
+          className="mac-hit mac-icon-button title-bar-button title-bar-keep-awake"
           aria-label={commandLabel("toggle_keep_awake")}
           aria-pressed={keepAwake}
           data-on={keepAwake ? "" : undefined}

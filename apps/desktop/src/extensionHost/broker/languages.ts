@@ -27,10 +27,14 @@
  *   them with it (`ended`).
  */
 
+import { isOneOf } from "../../model/oneOf.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { stringsIn } from "../../model/record.js";
 import { isJsonObject } from "../../model/jsonValue.js";
 import type {
   PartRole,
   ServerLaunch,
+  ServerLaunchOverride,
 } from "../../../../../packages/extension-api/devhub.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import {
@@ -38,17 +42,22 @@ import {
   type BrokerExtension,
   type LspPartMessage,
   PART_CALL_TIMEOUT_MS,
+  type HookWay,
 } from "../../ipc/extensionBroker.js";
-import type {
-  LspServerStatus,
-  RpcError,
-  RpcPeer,
+import {
+  isOpen,
+  type LspServerStatus,
+  type RpcError,
+  type RpcPeer,
+  refused,
+  partOf,
 } from "../../ipc/extensionHost.js";
 import { PART_ROLES } from "../../model/extensions/manifest.js";
 import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
-import { refused, type Caller } from "../../ipc/extensionAccess.js";
-import type { Service } from "./access.js";
-import type { SubscriptionView, Subscriptions } from "./subscriptions.js";
+import type { Caller } from "../../ipc/extensionAccess.js";
+import type { SubscriptionView, MemberServices } from "./subscriptions.js";
+import type { PlacedPart } from "../../ipc/extensionBroker.js";
+import { placedPartKey } from "./placedPart.js";
 
 const HOOK_MEMBERS = [
   "languages.onNotification",
@@ -58,36 +67,33 @@ const HOOK_MEMBERS = [
 ] as const satisfies readonly ApiMemberName[];
 
 /** What the languages need of the broker. */
-export interface LanguagesBroker
-  extends Pick<Subscriptions, "ask" | "publish" | "subscriptionsOf"> {
-  serve(member: ApiMemberName, service: Service): void;
+export interface LanguagesBroker extends MemberServices {
   /** The port of the host serving `role` in `workspace` (its parts' servers run there), if connected. */
-  hostServing(role: PartRole, workspace: string): RpcPeer | undefined;
+  hostServing(role: PartRole, workspace: WorkspaceId): RpcPeer | undefined;
   /** The port of the host running `role` of `repository` in `workspace`, if it is connected. */
   hostOf(
     repository: string,
     role: PartRole,
-    workspace: string,
+    workspace: WorkspaceId,
   ): RpcPeer | undefined;
   extension(repository: string): BrokerExtension | undefined;
   /** The part running, started if need be (its `activate` run). */
   ensure(
     repository: string,
     role: PartRole,
-    workspace: string | null,
+    workspace: WorkspaceId | null,
   ): Promise<unknown>;
 }
 
 /** What a `resolveLaunch` hook returned, checked: a new argv, environment, or both. */
-function launchOf(
-  answer: JsonValue,
-  server: string,
-): Partial<Pick<ServerLaunch, "command" | "env">> {
+function launchOf(answer: JsonValue, server: string): ServerLaunchOverride {
   const bad = (why: string): RpcError =>
     refused(`the launch of ${server} a part resolved ${why}`);
   if (!isJsonObject(answer)) throw bad("is not an object");
   const record = answer as { readonly [key: string]: JsonValue };
-  const out: { command?: string[]; env?: Record<string, string> } = {};
+  const out: {
+    -readonly [K in keyof ServerLaunchOverride]: ServerLaunchOverride[K];
+  } = {};
   const command = record["command"];
   if (command !== undefined) {
     if (
@@ -153,43 +159,48 @@ function ignoredOf(value: JsonValue | undefined): { [method: string]: string } {
   return out;
 }
 
-/** Whose status: a part (repository, role, Workspace) and its server. */
-interface StatusOwner {
-  readonly repository: string;
-  readonly role: PartRole;
-  readonly workspace: string | null;
+/** Whose server: a part (repository, role, Workspace) and its server. */
+interface ServerOwner extends PlacedPart {
   readonly server: string;
 }
 
-function statusKey(owner: StatusOwner): string {
-  return JSON.stringify([
-    owner.repository,
-    owner.role,
-    owner.workspace,
-    owner.server,
-  ]);
+/** Whether a part subscribed `one` for its own server, `owner`. */
+function isHookOf(owner: ServerOwner, one: SubscriptionView): boolean {
+  return (
+    placedPartKey(one) === placedPartKey(owner) && one.args[0] === owner.server
+  );
+}
+
+/** What `caller`, a part, says is of its own server. */
+function ownerOf(
+  { extension: { repository }, role, workspace }: Caller,
+  server: string,
+): ServerOwner {
+  return { repository, role, workspace, server };
+}
+
+function serverKey(owner: ServerOwner): string {
+  return placedPartKey(owner, owner.server);
 }
 
 function strings(value: JsonValue | undefined): string[] {
-  return Array.isArray(value)
-    ? value.filter((one): one is string => typeof one === "string")
-    : [];
+  return stringsIn(value);
 }
 
 export class BrokerLanguages {
   readonly #broker: LanguagesBroker;
   /** The UI host's own LSP client: the `ui` parts' servers. */
   #ui: RpcPeer | undefined;
-  /** What each part says of its servers (`languages.setStatus`), by `statusKey`. */
+  /** What each part says of its servers (`languages.setStatus`), by `serverKey`. */
   readonly #statuses = new Map<
     string,
-    { readonly owner: StatusOwner; readonly status: LspServerStatus }
+    { readonly owner: ServerOwner; readonly status: LspServerStatus }
   >();
-  /** The notifications each part does not hear (`languages.ignoreNotifications`), by `statusKey`. */
+  /** The notifications each part does not hear (`languages.ignoreNotifications`), by `serverKey`. */
   readonly #ignored = new Map<
     string,
     {
-      readonly owner: StatusOwner;
+      readonly owner: ServerOwner;
       readonly ignored: { readonly [method: string]: string };
     }
   >();
@@ -217,31 +228,22 @@ export class BrokerLanguages {
       const [server, status] = args;
       this.#host(caller, server);
       const checked = statusOf(status);
-      const owner: StatusOwner = {
-        repository: caller.extension.repository,
-        role: caller.role,
-        workspace: caller.workspace,
-        server: server as string,
-      };
-      if (checked === null) this.#statuses.delete(statusKey(owner));
-      else this.#statuses.set(statusKey(owner), { owner, status: checked });
-      this.#push(owner.repository, owner.role, owner.workspace, owner.server);
+      this.#said(
+        this.#statuses,
+        ownerOf(caller, server as string),
+        checked === null ? undefined : { status: checked },
+      );
       return null;
     });
     broker.serve("languages.ignoreNotifications", (caller, args) => {
       const [server, methods] = args;
       this.#host(caller, server);
       const ignored = ignoredOf(methods);
-      const owner: StatusOwner = {
-        repository: caller.extension.repository,
-        role: caller.role,
-        workspace: caller.workspace,
-        server: server as string,
-      };
-      if (Object.keys(ignored).length === 0)
-        this.#ignored.delete(statusKey(owner));
-      else this.#ignored.set(statusKey(owner), { owner, ignored });
-      this.#push(owner.repository, owner.role, owner.workspace, owner.server);
+      this.#said(
+        this.#ignored,
+        ownerOf(caller, server as string),
+        Object.keys(ignored).length === 0 ? undefined : { ignored },
+      );
       return null;
     });
     for (const member of HOOK_MEMBERS) {
@@ -281,7 +283,7 @@ export class BrokerLanguages {
   /** A host's port: what its parts' servers send to the parts. */
   attachHost(
     rpc: RpcPeer,
-    workspace: string,
+    workspace: WorkspaceId,
     started: (repository: string, role: PartRole) => boolean,
   ): void {
     this.#listen(rpc, workspace, (repository, role) =>
@@ -304,7 +306,7 @@ export class BrokerLanguages {
 
   #listen(
     rpc: RpcPeer,
-    workspace: string | null,
+    workspace: WorkspaceId | null,
     started: (repository: string, role: PartRole) => boolean,
   ): void {
     const roleOf = (message: LspPartMessage): PartRole => {
@@ -318,10 +320,15 @@ export class BrokerLanguages {
     const ours =
       (message: LspPartMessage, role: PartRole) =>
       (subscription: SubscriptionView): boolean =>
-        subscription.repository === message.extension &&
-        subscription.role === role &&
-        subscription.workspace === workspace &&
-        subscription.args[0] === message.server;
+        isHookOf(
+          {
+            repository: message.extension,
+            role,
+            workspace,
+            server: message.server,
+          },
+          subscription,
+        );
     rpc.on("lsp/part/notification", (message) => {
       let role: PartRole;
       try {
@@ -381,7 +388,7 @@ export class BrokerLanguages {
         );
       // A ui part's server is DevHub's, for every Workspace: its launch is
       // DevHub's (`resolveLaunch` is refused to a ui part).
-      if (role === "ui") return null;
+      if (workspace === null) return null;
       await this.#broker.ensure(asked.extension, role, workspace);
       const hooks = this.#broker.subscriptionsOf(
         "languages.resolveLaunch",
@@ -411,8 +418,7 @@ export class BrokerLanguages {
    */
   changed(subscription: SubscriptionView & { member: string }): void {
     if (
-      !(HOOK_MEMBERS as readonly string[]).includes(subscription.member) ||
-      (subscription.workspace === null) !== (subscription.role === "ui") ||
+      !isOneOf(HOOK_MEMBERS, subscription.member) ||
       typeof subscription.args[0] !== "string"
     )
       return;
@@ -425,7 +431,11 @@ export class BrokerLanguages {
   }
 
   /** A part ended (stopped, crashed, its port gone): what it said of its servers goes. */
-  ended(repository: string, role: PartRole, workspace: string | null): void {
+  ended(
+    repository: string,
+    role: PartRole,
+    workspace: WorkspaceId | null,
+  ): void {
     for (const held of [this.#statuses, this.#ignored])
       for (const [key, { owner }] of held) {
         if (
@@ -439,32 +449,32 @@ export class BrokerLanguages {
       }
   }
 
+  /** What a part says of its own server is kept while it says something, and sent to where the server runs. */
+  #said<Said extends object>(
+    kept: Map<string, Said & { readonly owner: ServerOwner }>,
+    owner: ServerOwner,
+    said: Said | undefined,
+  ): void {
+    if (said === undefined) kept.delete(serverKey(owner));
+    else kept.set(serverKey(owner), { ...said, owner });
+    this.#push(owner.repository, owner.role, owner.workspace, owner.server);
+  }
+
   #push(
     repository: string,
     role: PartRole,
-    workspace: string | null,
+    workspace: WorkspaceId | null,
     server: string,
   ): void {
     // By the role it serves, not the parts it runs: a part that ended
     // takes its hooks with it, told to the host it ran on.
     const host =
-      role === "ui" || workspace === null
-        ? this.#ui
-        : this.#broker.hostServing(role, workspace);
-    if (host === undefined || host.closed) return;
+      workspace === null ? this.#ui : this.#broker.hostServing(role, workspace);
+    if (!isOpen(host)) return;
+    const owner: ServerOwner = { repository, role, workspace, server };
     const of = (member: ApiMemberName): readonly SubscriptionView[] =>
-      this.#broker.subscriptionsOf(
-        member,
-        (one) =>
-          one.repository === repository &&
-          one.role === role &&
-          one.workspace === workspace &&
-          one.args[0] === server,
-      );
-    const methods = (
-      member: ApiMemberName,
-      hook?: "send" | "receive",
-    ): string[] => [
+      this.#broker.subscriptionsOf(member, (one) => isHookOf(owner, one));
+    const methods = (member: ApiMemberName, hook?: HookWay): string[] => [
       ...new Set(
         of(member).flatMap((one) =>
           hook === undefined
@@ -482,12 +492,8 @@ export class BrokerLanguages {
       requests: methods("languages.onRequest"),
       send: methods("languages.middleware", "send"),
       receive: methods("languages.middleware", "receive"),
-      status:
-        this.#statuses.get(statusKey({ repository, role, workspace, server }))
-          ?.status ?? null,
-      ignored:
-        this.#ignored.get(statusKey({ repository, role, workspace, server }))
-          ?.ignored ?? {},
+      status: this.#statuses.get(serverKey(owner))?.status ?? null,
+      ignored: this.#ignored.get(serverKey(owner))?.ignored ?? {},
     });
   }
 
@@ -505,12 +511,12 @@ export class BrokerLanguages {
     if (typeof server !== "string")
       throw refused("a server is named by its id");
     const part = caller.extension.manifest.parts[caller.role];
-    const who = `the ${caller.role} part of ${caller.extension.manifest.name}`;
+    const who = partOf(caller.role, caller.extension.manifest.name);
     if (part === undefined || !part.servers.some((one) => one.id === server))
       throw refused(`${server} is not a server ${who} declares`);
-    if (caller.role === "ui" || caller.workspace === null) {
+    if (caller.workspace === null) {
       const ui = this.#ui;
-      if (ui === undefined || ui.closed)
+      if (!isOpen(ui))
         throw refused(`the UI host's language servers are not reachable`);
       return ui;
     }
@@ -519,8 +525,7 @@ export class BrokerLanguages {
       caller.role,
       caller.workspace,
     );
-    if (host === undefined || host.closed)
-      throw refused(`the host of ${who} is not connected`);
+    if (!isOpen(host)) throw refused(`the host of ${who} is not connected`);
     return host;
   }
 

@@ -16,7 +16,7 @@ import {
 	type RowKind,
 	agentOfMarks,
 } from "../../model/condition.js";
-import { escalationState, isHeld } from "../../model/escalations.js";
+import { isHeld, isScreened } from "../../model/escalations.js";
 import type { TaskStore } from "./taskStore.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { Members } from "./members.js";
@@ -47,7 +47,7 @@ export type KindReadings<KINDS extends ConditionKind = ConditionKind> =
 export interface ConditionsPorts {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "sessionsRead">;
-	readonly store: Pick<TaskStore, "escalation" | "openTaskOf" | "rowOf">;
+	readonly store: Pick<TaskStore, "escalation" | "openTaskOf" | "rowStands">;
 	readonly members: Pick<Members, "memberRunning">;
 	/** Every kind the ledger's rows do not say. */
 	readonly kinds: KindReadings<Exclude<ConditionKind, RowKind>> &
@@ -59,8 +59,7 @@ export class Conditions {
 
 	constructor(private readonly ports: ConditionsPorts) {
 		const { store } = ports;
-		const rowStands = (condition: Condition) =>
-			store.rowOf(condition) !== undefined;
+		const rowStands = (condition: Condition) => store.rowStands(condition);
 		this.#kinds = {
 			// A row kept while its source was not read stands.
 			...ofRows({ reads: rowStands }),
@@ -82,10 +81,7 @@ export class Conditions {
 				reads: ({ marks }) => {
 					const id = readRaised(marks, "escalation")?.id;
 					const one = id === undefined ? undefined : store.escalation(id);
-					return (
-						one !== undefined &&
-						(escalationState(one) === "screening" || isHeld(one))
-					);
+					return one !== undefined && (isScreened(one) || isHeld(one));
 				},
 			},
 			...ports.kinds,

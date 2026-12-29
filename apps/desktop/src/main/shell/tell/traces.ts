@@ -3,6 +3,7 @@
  * some of it (`devhub --tell debug keys`, `debug perf`).
  */
 
+import type { WebContents } from "electron";
 import { type KeyTraceEntry, formatKeyTrace } from "../../../model/keyTrace.js";
 import { mainKeyTrace } from "../../diagnostics/mainKeyTrace.js";
 import { electron } from "../../electron.js";
@@ -10,6 +11,7 @@ import { type PagePerf, formatPerfReport } from "../../../model/perfRecord.js";
 import { shellWindow } from "../shellWindow.js";
 import { mainPerf } from "../../perfRecorder.js";
 import type { PtyHostClient } from "../../ptyHost/client.js";
+import { orLate } from "../../orLate.js";
 
 /**
  * The last keys and where each went (`devhub --tell debug keys`): every
@@ -25,13 +27,8 @@ export async function keyTrace(
 		const url = contents.getURL();
 		const label = url.replace(/^.*\/shell\//, "").replace(/#.*$/, "");
 		try {
-			const got = (await Promise.race([
-				contents.executeJavaScript(
-					"window.__devhubKeyTrace ? window.__devhubKeyTrace() : []",
-				),
-				new Promise((resolve) => setTimeout(() => resolve([]), 1000)),
-			])) as KeyTraceEntry[];
-			for (const e of got) entries.push({ ...e, at: `${e.at}:${label}` });
+			const got = await askPage<KeyTraceEntry[]>(contents, "__devhubKeyTrace");
+			for (const e of got ?? []) entries.push({ ...e, at: `${e.at}:${label}` });
 		} catch {
 			// a page that cannot answer has nothing to add
 		}
@@ -49,15 +46,21 @@ export async function perfReport(): Promise<string> {
 	const shell = window.isDestroyed() ? undefined : window.webContents;
 	if (shell !== undefined)
 		try {
-			const got = (await Promise.race([
-				shell.executeJavaScript(
-					"window.__devhubPerf ? window.__devhubPerf() : null",
-				),
-				new Promise((resolve) => setTimeout(() => resolve(null), 1000)),
-			])) as PagePerf | null;
+			const got = await askPage<PagePerf>(shell, "__devhubPerf");
 			if (got !== null) pages.push(got);
 		} catch {
 			// a page that cannot answer has nothing to add
 		}
 	return formatPerfReport(pages, mainPerf());
+}
+
+/** What `page`'s own `window[name]()` says; null where it has none, or a second went by. */
+function askPage<T>(page: WebContents, name: string): Promise<T | null> {
+	return orLate(
+		page.executeJavaScript(
+			`window.${name} ? window.${name}() : null`,
+		) as Promise<T | null>,
+		1000,
+		null,
+	);
 }

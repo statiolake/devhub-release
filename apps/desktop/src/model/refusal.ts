@@ -1,5 +1,10 @@
 import { scrubCredentials } from "./secretShapes.js";
 
+/** What an Agent does about the person's no: it asks, it does not try again. */
+export const ASK_WHY_FIRST = "理由を聞かずに繰り返さないでください。";
+
+export const RETRY_CHANGES_NOTHING = "再試行しても結果は変わりません";
+
 /**
  * Why something did not come about, in the words of each of the two who read
  * it: what a `Refusal` says, and what is written down of any failure that is

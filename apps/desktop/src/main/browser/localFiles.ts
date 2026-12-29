@@ -21,9 +21,10 @@
  *   folder's own real path; anything else is refused, as everywhere.
  */
 
-import { contentTypeOf } from "../contentTypes.js";
+import { sha256Hex } from "../../model/sha256.js";
+import { BROWSER_OPENER_LABELS } from "../../model/fileOpeners.js";
+import { servedTypeOf } from "../contentTypes.js";
 import { privacyRefusals } from "../shell/privacyRefusals.js";
-import { createHash } from "node:crypto";
 import { open, realpath, stat, type FileHandle } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isWithin } from "../../model/pathWithin.js";
@@ -33,13 +34,13 @@ export const LOCAL_PARTITION_PREFIX = "devhub-local-";
 
 /** The profile of the folder at real path `root`: one per folder. */
 export function localPartition(root: string): string {
-	const hash = createHash("sha256").update(root).digest("hex").slice(0, 24);
+	const hash = sha256Hex(root, 24);
 	return `${LOCAL_PARTITION_PREFIX}${hash}`;
 }
 
 /** What a refused load is answered with: the page says why. */
 function refused(why: string): Response {
-	return new Response(`DevHub refused this file: ${why}\n`, {
+	return new Response(`DevHub はこのファイルを開きません: ${why}\n`, {
 		status: 403,
 		headers: { "content-type": "text/plain; charset=utf-8" },
 	});
@@ -71,7 +72,7 @@ function decide(
 export function refuseFiles(session: Electron.Session): void {
 	decide(session, "refused", () =>
 		refused(
-			"a page in DevHub's browser opens a local file only from 内蔵ブラウザで開く, in a trusted folder.",
+			`ローカルのファイルは、信頼したフォルダで「${BROWSER_OPENER_LABELS.builtin}」を選んだときだけ開けます。`,
 		),
 	);
 }
@@ -156,11 +157,11 @@ export function serveFolder(session: Electron.Session, root: string): void {
 		const file = await readInside(request.url, root);
 		if (file === undefined)
 			return refused(
-				`only files inside ${root} open in this page, and this one is not one of them (or is not there).`,
+				`このページで開けるのは ${root} の中のファイルだけです。このファイルはその外にあるか、ありません。`,
 			);
 		return new Response(new Uint8Array(file.bytes), {
 			headers: {
-				"content-type": contentTypeOf(file.path) ?? "application/octet-stream",
+				"content-type": servedTypeOf(file.path),
 			},
 		});
 	});

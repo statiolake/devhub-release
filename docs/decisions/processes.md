@@ -1,9 +1,7 @@
 # Where the work runs: decision records
 
 Why `docs/process-model.md` says what runs in which process, and why the
-window's document draws a long conversation the way it does. Append-only, the
-oldest first: a record is never edited to match a later change; a later decision
-is a new record that names the one it changes.
+window's document draws a long conversation the way it does. How a record is kept: [README](../README.md#decision-records).
 
 The figures are from Linux under Xvfb on 4 cores, two runs each, with the app
 built from the same tree with and without the change. They compare; they are not

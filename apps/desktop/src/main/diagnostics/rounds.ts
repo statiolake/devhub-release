@@ -17,6 +17,7 @@
  * costs.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
 import type { MachineId } from "../../model/machineId.js";
 import { MINUTE_MS } from "../../model/clock.js";
 import { RollingTally } from "./rollingTally.js";
@@ -57,7 +58,7 @@ export type RepositoryRoundTrigger = "poll" | "head" | "focus" | "manual";
 
 /** One Workspace's last full round, for `devhub --metrics`. */
 export interface WorkspaceRepositoryRound {
-	readonly workspaceId: string;
+	readonly workspaceId: WorkspaceId;
 	readonly lastRepositoryRound: {
 		readonly at: string;
 		readonly trigger: RepositoryRoundTrigger;

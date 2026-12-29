@@ -4,25 +4,27 @@
  * E21, as Vim's 'nomodifiable'; reading it (motions, yanks, search) works.
  */
 
+import { updateBuffer } from "../session/buffers";
+import { vimError } from "../../model/vimErrors";
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import { updateBuffer } from "../session/buffers";
 import { SessionStore } from "../session/host";
-import { emptySession } from "../session/model";
+import { bufferOf, emptySession, type BufferEntry } from "../session/model";
 import { openPath } from "../session/open";
-import { MODIFIABLE_OFF } from "./context";
 import { vim } from "./vim.testKit";
 
-/** Buffer 1 as the file `/work/a.txt`, read-only. */
-function readOnly(): SessionStore {
+/** Buffer 1 as the file `/work/a.txt`, with `of` it. */
+function fileWith(of: Partial<BufferEntry>): SessionStore {
   let s = openPath(emptySession("/work").session, {
     file: machineFile("a.txt"),
   }).session;
-  s = updateBuffer(s, 1, { readOnly: true });
+  s = { ...s, buffers: new Map([[1, { ...bufferOf(s, 1), ...of }]]) };
   return new SessionStore({ session: s, effects: [] });
 }
 
-const E21 = { text: MODIFIABLE_OFF, error: true };
+const readOnly = () => fileWith({ readOnly: true });
+
+const E21 = { text: vimError.notModifiable(), error: true };
 
 describe("a read-only buffer", () => {
   it.each([
@@ -47,6 +49,15 @@ describe("a read-only buffer", () => {
     expect(v.mode).toBe("normal");
     v.is("|ab\n|cd\nef");
   });
+
+  it.each(["list", "preview", "lspTrace", "files"] as const)(
+    "a buffer that holds no text of the person's is one: %s",
+    (kind) => {
+      const v = vim("|ab", { session: fileWith({ kind }) }).keys("x");
+      expect(v.engine.message).toEqual(E21);
+      v.is("|ab");
+    },
+  );
 
   it("refuses a visual operator, and the visual mode ends", () => {
     const v = vim("|ab\n|cd\nef", { session: readOnly() }).keys("vld");

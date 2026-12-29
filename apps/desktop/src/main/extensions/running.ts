@@ -16,6 +16,7 @@
  *   (`deliverExtension`).
  */
 
+import type { MachineId } from "../../model/machineId.js";
 import { readFileSync } from "node:fs";
 import type {
 	BrokerConfig,
@@ -35,7 +36,7 @@ export interface RunningExtensionsOptions {
 	readonly lock: () => ExtensionLock;
 	readonly config: () => Config["extensions"];
 	/** This Mac's runtime id: a part there runs from the unpacked directory. */
-	readonly localId: string;
+	readonly localId: MachineId;
 	readonly log: (line: string) => void;
 	/**
 	 * Why an enabled extension installed at its version does not run (its

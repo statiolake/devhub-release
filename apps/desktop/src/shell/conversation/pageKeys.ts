@@ -12,6 +12,9 @@
  * field's own keys.
  */
 
+import { overflows } from "../scrollRoom";
+import { regionOf } from "../window/focusAt";
+import type { KeyInput } from "../../model/vimKeys";
 import { markScrollIntent } from "./followScroll";
 
 /** What is read over a field: a conversation's transcript, a task's page. */
@@ -23,13 +26,10 @@ const PAGE = 0.875;
 /** How far an arrow key scrolls: as the browser's own. */
 const LINE = 40;
 
-interface Key {
-  readonly key: string;
-  readonly ctrlKey: boolean;
-  readonly metaKey: boolean;
-  readonly altKey: boolean;
-  readonly shiftKey: boolean;
-}
+type Key = Pick<
+  KeyInput,
+  "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey"
+>;
 
 type Turn = { readonly up: boolean; readonly whole: boolean };
 
@@ -63,7 +63,7 @@ export function caretKeeps(
 ): boolean {
   const end = up ? 0 : field.value.length;
   if (field.selectionStart === end && field.selectionEnd === end) return false;
-  return whole || field.scrollHeight > field.clientHeight + 1;
+  return whole || overflows(field);
 }
 
 /** What is read where `field` is: the scroller it is in, else the one it stands beside in its pane. */
@@ -74,7 +74,7 @@ function readFrom(field: Element): HTMLElement | undefined {
       (one) => one.clientHeight > 0,
     );
     if (beside !== undefined) return beside;
-    if (at.hasAttribute("data-region-key")) return undefined;
+    if (regionOf(at) === at) return undefined;
   }
   return undefined;
 }

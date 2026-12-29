@@ -43,6 +43,20 @@ they are the person's files, saved by comparing with what is on disk.
   It is of version 2, and reads version 1; what an older `state.json` has of the
   names of sessions (`session_names`) is taken in at the start, before that file
   is first written without it.
+- One record of any other file that does not read costs that record only
+  (`LeaveOut`, `eachRead` in `storage/jsonFile.ts`): a terminal's place, a
+  pane's owner, an Agent's held message, a draft, a group and a line of its
+  log, the browser's tabs of one Workspace, a phone's sign-in, a session of
+  the token database, and so on. The others are gone on with, the file as it
+  was is kept beside it (`.corrupt`), and one notice says which file, which
+  record and, under its details, why. The file is written again at once
+  without it, so it is said once.
+- What is swept is only what DevHub knows as its own: a file in one of its
+  folders is removed when its name is one DevHub gives (a group log's a
+  Workspace's id, a draft picture's a hash, a comment picture's an id) and
+  nothing names it any more. Any other file there is left alone. After a file
+  that names them read only in part, what it does not name is moved aside, not
+  removed.
 - A file an empty one must never stand in for is not moved: it stays, and
   what needs it fails, saying what does not work and what to do about the
   file. These are the two locks (`storage/pinnedFile.ts`: an empty one would

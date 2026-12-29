@@ -35,10 +35,9 @@ const POPUPS: readonly (readonly [string, string, string])[] = [
     ".orchestrator-request-composer",
     "pane-menu",
   ],
-  ["src/shell/agents/smartButtons.css", ".smart-buttons-menu", "pane-menu"],
   [
-    "src/shell/conversation/conversation.css",
-    ".conversation-setting-menu",
+    "src/shell/styles/overControl.css",
+    ':where(.mac-float[data-over="control"])',
     "pane-menu",
   ],
 ];

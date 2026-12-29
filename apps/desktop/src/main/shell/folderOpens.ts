@@ -11,7 +11,6 @@ import type {
 	AgentLaunch,
 } from "../../ipc/workspaceOpening.js";
 import type { AppModel } from "../../model/appModel.js";
-import { agentProfileId } from "../../model/ids.js";
 import {
 	locationKey,
 	workspaceLocation,
@@ -34,6 +33,8 @@ import type { Notices } from "./notices.js";
 import type { OpenedFolders } from "./openedFolder.js";
 import { repositoryWorktrees } from "./sessionWorktree.js";
 import type { SheetAct } from "./sheetActs.js";
+import type { HomeOf } from "./snapshotWire.js";
+import { abbreviateHome } from "../../model/location.js";
 import {
 	BY_PERSON,
 	type WorkspaceOpenings,
@@ -56,6 +57,7 @@ export interface FolderOpensPorts {
 	readonly gitCommand: (runtime?: Runtime) => Promise<GitCommand>;
 	/** Where a worktree is to be expected, before git has said. */
 	readonly worktrees: Pick<OpenedFolders, "expected">;
+	readonly homeOf: HomeOf;
 }
 
 /** A folder to open, and what opening it does to whoever asks. */
@@ -166,7 +168,7 @@ export class FolderOpens {
 			// its launch goes is said in its own pane.
 			await this.#ports.askForAgent({
 				workspaceId: asked.id,
-				profileId: agentProfileId(withAgent.profileId),
+				profileId: withAgent.profileId,
 				// The person answered "which profile", not "where to put it". The
 				// Agent gets the plain arrangement, the same one `devhub --agent`
 				// gets, and the modifier they used to get here has already been spent
@@ -199,7 +201,7 @@ export class FolderOpens {
 		if (withAgent !== undefined) {
 			const agent = await this.#ports.askForAgent({
 				workspaceId,
-				profileId: agentProfileId(withAgent.profileId),
+				profileId: withAgent.profileId,
 				focus: "none",
 			});
 			await agent.started;
@@ -251,6 +253,14 @@ export class FolderOpens {
 				repository: baseName(repository?.worktrees[0]?.path ?? place.path),
 				branches: branches.map((branch) => ({
 					...branch,
+					...(branch.worktree === undefined
+						? {}
+						: {
+								written: abbreviateHome(
+									branch.worktree,
+									this.#ports.homeOf(workspaceLocation(place)),
+								),
+							}),
 					open:
 						branch.worktree !== undefined && open.has(keyOf(branch.worktree)),
 				})),

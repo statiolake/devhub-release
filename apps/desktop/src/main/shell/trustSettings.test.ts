@@ -4,6 +4,8 @@
  * `trust/folderTrust.test.ts`'s.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { anUntrustedFolder } from "../../model/trust.testKit.js";
 import type { MachineId } from "../../model/machineId.js";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -13,7 +15,7 @@ import {
 import type { FolderTrust } from "../trust/folderTrust.js";
 import type { Runtime } from "../runtime/runtime.js";
 import type { SitePermissions } from "../browser/browserFile.js";
-import type { UntrustedFolderWire } from "../../ipc/trust.js";
+import type { UntrustedFolder } from "../../model/trust.js";
 import type { WorkspaceSettings } from "../extensionHosts/workspaceSettings.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
@@ -60,16 +62,14 @@ function world() {
 			trusted.push(given);
 		},
 	});
-	const untrusted: UntrustedFolderWire[] = [
-		{
-			workspace: "w1",
+	const untrusted: UntrustedFolder[] = [
+		anUntrustedFolder({
+			workspace: aWorkspaceId("w1"),
 			folder: "/home/user/app",
 			own: true,
 			files: [".vscode/settings.json"],
-			servers: [],
-			extensions: [],
 			trust: { unit: UNIT, realFolder: "/home/user/app" },
-		},
+		}),
 	];
 	const store = fakeOf<
 		Pick<WorkspaceSettings, "untrusted" | "onDidChangeUntrusted">
@@ -150,10 +150,10 @@ describe("a Workspace whose settings files are not read", () => {
 			["w2", UNIT],
 		] as const)
 			expect(() => {
-				settings.trustWaiting(workspace, unit);
+				settings.trustWaiting(aWorkspaceId(workspace), unit);
 			}).toThrow("信頼しませんでした");
 		expect(trusted).toEqual([]);
-		settings.trustWaiting("w1", { ...UNIT });
+		settings.trustWaiting(aWorkspaceId("w1"), { ...UNIT });
 		expect(trusted).toEqual([[UNIT]]);
 	});
 });

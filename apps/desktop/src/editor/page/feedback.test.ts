@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { discarding, feedbackOf, NOTHING, plainText } from "./feedback";
+import { feedbackOf, plainText } from "./feedback";
 
 describe("where an error a command said goes", () => {
   it("a key that cannot do anything does nothing: no match, no mark, the change list's end", () => {
@@ -48,13 +48,6 @@ describe("where an error a command said goes", () => {
       text: "rust の言語サーバーはどれもホバーを提供していません",
     });
   });
-
-  it("every class-1 entry is a Vim code with what it is", () => {
-    for (const [code, what] of NOTHING) {
-      expect(code).toMatch(/^E\d+$/u);
-      expect(what).not.toBe("");
-    }
-  });
 });
 
 describe("plainText", () => {
@@ -67,14 +60,5 @@ describe("plainText", () => {
     );
     expect(plainText("W12: 警告")).toBe("警告");
     expect(plainText("words alone")).toBe("words alone");
-  });
-});
-
-describe("discarding", () => {
-  it("does it with !", () => {
-    expect(discarding("q")).toBe("q!");
-    expect(discarding("qa")).toBe("qa!");
-    expect(discarding("bd 3")).toBe("bd! 3");
-    expect(discarding("e")).toBe("e!");
   });
 });

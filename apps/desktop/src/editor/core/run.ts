@@ -4,12 +4,14 @@
  * the cursors, the mode, the insert it starts, the jump.
  */
 
+import { noSetting } from "./optionStore";
 import { vimError } from "../../model/vimErrors";
 import { bindingOf } from "./keymapTables";
+import type { CommandAgain } from "./engineCore";
+import { isWrittenKind } from "../../model/editorSessionFile";
 import { noGitLines, type GitLines } from "./gitLines";
 import { Change, positionAtWantX } from "./change";
 import {
-  MODIFIABLE_OFF,
   type ChangeContext,
   type EditRef,
   type ExCommand,
@@ -28,9 +30,15 @@ import {
   type StateRef,
   type TextLines,
   type TextObjectContext,
+  type BreaksUndo,
 } from "./context";
 import { clampPos } from "./cursors";
-import { CANNOT_WAIT, type EngineCore, type FeedOptions } from "./engineCore";
+import {
+  CANNOT_WAIT,
+  type EngineCore,
+  type FeedOptions,
+  takesNoKeys,
+} from "./engineCore";
 import type { JumpLocation, PendingAnswer } from "./pending";
 import {
   readExLine,
@@ -63,8 +71,9 @@ import type { Command, Forced, ObjectKind } from "./parser";
 import { entryName } from "./entryKeys";
 import { typedLine, parseKeys } from "./keys";
 import { keymapMode } from "./modes";
-import { actionRefusal, NORMAL_ONLY } from "./registry";
+import { actionRefusal, NORMAL_ONLY, takesActions } from "./registry";
 import {
+  primaryOf,
   isTyping,
   isVisual,
   type CursorSet,
@@ -86,8 +95,8 @@ interface RunInit {
   readonly forced?: Forced;
   readonly objectKind?: ObjectKind;
   readonly exCommand?: ExCommand;
-  /** Its line as typed, from it on. */
-  readonly exLine?: string;
+  /** How it is given again (`EngineMessage.again`). */
+  readonly again?: CommandAgain;
 }
 
 /** How deep `runEx` is, per engine: a command that asks runs only from a typed line's own (1). */
@@ -113,7 +122,7 @@ export class Run
   readonly forced: Forced | undefined;
   readonly objectKind: ObjectKind;
   private readonly exCommand: ExCommand | undefined;
-  private readonly exLine: string | undefined;
+  private readonly again: CommandAgain | undefined;
   change: Change;
   failed = false;
   jumped = false;
@@ -137,29 +146,19 @@ export class Run
     // The motion of an operator's target (its run has `operator`) gets the
     // target's characters and line (`df,`, `d/x<CR>`); the operator gets
     // its own (`ysw)`, `ysf,)`).
-    const ofTarget =
+    const typed =
       init.operator !== undefined &&
       command.kind === "operator" &&
-      command.target.kind === "motion";
-    this.chars =
-      command.kind === "textObject" || command.kind === "feed"
-        ? []
-        : ofTarget && command.target.kind === "motion"
-          ? command.target.chars
-          : command.chars;
-    this.line =
-      ofTarget &&
-      command.kind === "operator" &&
       command.target.kind === "motion"
-        ? command.target.line
-        : command.kind === "motion" || command.kind === "action"
-          ? command.line
-          : undefined;
+        ? command.target
+        : command;
+    this.chars = "chars" in typed ? typed.chars : [];
+    this.line = "line" in typed ? typed.line : undefined;
     this.operator = init.operator;
     this.forced = init.forced;
     this.objectKind = init.objectKind ?? "inner";
     this.exCommand = init.exCommand;
-    this.exLine = init.exLine;
+    this.again = init.again;
     this.change = new Change(core.buffer, core.cursors, core.mode);
     this.commandOf = command;
   }
@@ -189,8 +188,7 @@ export class Run
     const buffer = this.core.buffer;
     const known = (name: string) => {
       const entry = options.find(name);
-      if (!entry)
-        throw new Error(`options: no setting ${JSON.stringify(name)}`);
+      if (!entry) throw noSetting(name);
       return entry;
     };
     return {
@@ -269,20 +267,13 @@ export class Run
       cwd: host.cwd,
       file: host.fileOf(buffer),
       run: (requests, then) => {
-        // Not `this`: the answer comes as a command of its own, on the text as it is then.
-        const init: RunInit = {
-          command: this.commandOf,
-          exCommand: this.exCommand,
-        };
         const waits = this.core.suspendForShell(
           (done) => host.start(requests, done),
-          (outcome) => {
-            const run = new Run(this.core, this.services, init);
-            if ("error" in outcome) run.error(outcome.error);
-            else then(run, outcome.results);
-            finish(run, this.core);
-            return !run.failed;
-          },
+          (outcome) =>
+            this.answered((run) => {
+              if ("error" in outcome) run.error(outcome.error);
+              else then(run, outcome.results);
+            }),
         );
         if (!waits) {
           this.error(
@@ -329,7 +320,7 @@ export class Run
               text: step.error,
               error: true,
               unsaved: step.unsaved,
-              line: this.exLine,
+              again: this.again,
             });
         } else if (step.beep === true) this.fail();
         // The tree's answer: what follows (typed, fed, the rest of the
@@ -420,10 +411,9 @@ export class Run
     if (entry === undefined)
       return fail(vimError.notACommand(noSuchCommand(name)));
     const mode = keymapMode(this.core.mode);
-    const refused =
-      mode === "normal" || mode === "visual"
-        ? actionRefusal(entry, mode)
-        : NORMAL_ONLY;
+    const refused = takesActions(mode)
+      ? actionRefusal(entry, mode)
+      : NORMAL_ONLY;
     if (refused !== undefined) return fail(`${name}: ${refused}`);
     if (entry.kind === "alias") {
       // Its keys, typed as DevHub's own after the count, as its key's are.
@@ -459,7 +449,7 @@ export class Run
         const parsed = commands[index];
         if (index > from) {
           const there = services.elsewhere?.();
-          if (there !== undefined && "error" in there) {
+          if (takesNoKeys(there)) {
             this.error(there.error);
             return false;
           }
@@ -511,7 +501,7 @@ export class Run
         const run = new Run(core, services, {
           command,
           exCommand: resolved,
-          exLine: line.slice(parsed.start),
+          again: againOf(line, parsed),
         });
         entry.run(run, resolved);
         finish(run, core);
@@ -540,22 +530,29 @@ export class Run
       return true;
     });
   }
+  /**
+   * What an answer to this command does (`shell`, `ask`, `awaitResult`): a
+   * command of its own, not `this`, on the text as it is then. Whether it went well.
+   */
+  private answered(go: (run: Run) => void): boolean {
+    const run = new Run(this.core, this.services, {
+      command: this.commandOf,
+      exCommand: this.exCommand,
+    });
+    go(run);
+    finish(run, this.core);
+    return !run.failed;
+  }
   ask(
     question: CommandQuestion,
     answer: (ctx: ExContext, key: Key) => void,
   ): boolean {
     if (this.core.question !== undefined) return false;
-    // Not `this`: each answer is a command of its own, on the text as it is then.
-    const init: RunInit = {
-      command: this.commandOf,
-      exCommand: this.exCommand,
-    };
-    return this.core.suspendForKey(question, (key) => {
-      const run = new Run(this.core, this.services, init);
-      answer(run, key);
-      finish(run, this.core);
-      return !run.failed;
-    });
+    return this.core.suspendForKey(question, (key) =>
+      this.answered((run) => {
+        answer(run, key);
+      }),
+    );
   }
   awaitResult<T>(
     pending: PendingAnswer<T>,
@@ -573,20 +570,13 @@ export class Run
       this.error(CANNOT_WAIT);
       return false;
     }
-    // Not `this`: the answer comes as a command of its own, on the text as it is then.
-    const init: RunInit = {
-      command: this.commandOf,
-      exCommand: this.exCommand,
-    };
     this.core.suspendForResult(
       pending,
       options.deadlineMs,
-      (value) => {
-        const run = new Run(this.core, this.services, init);
-        then(run, value);
-        finish(run, this.core);
-        return !run.failed;
-      },
+      (value) =>
+        this.answered((run) => {
+          then(run, value);
+        }),
       options.ignoreChanges === true,
     );
     return true;
@@ -597,7 +587,7 @@ export class Run
   startInsert(options: InsertOptions = {}): void {
     this.insertAfter = options;
   }
-  breakUndo(by: "edit" | "cursor"): void {
+  breakUndo(by: BreaksUndo): void {
     this.core.breakUndo(by);
   }
   oneNormalCommand(then?: readonly Key[]): void {
@@ -624,7 +614,7 @@ export class Run
   }
   private restore(way: "undo" | "redo", count: number): void {
     this.settled(way);
-    if (!this.modifiable) this.error(MODIFIABLE_OFF);
+    if (!this.modifiable) this.error(vimError.notModifiable());
     else if (this.core[way](count) === 0) this.fail();
   }
   repeatLast(count: number | undefined): boolean {
@@ -660,11 +650,23 @@ export class Run
   }
 }
 
+/** `parsed` of `line` and what follows it, to give again. */
+function againOf(line: string, parsed: ParsedCommand): CommandAgain {
+  const named = parsed.nameStart + parsed.name.length;
+  return {
+    line: line.slice(parsed.start),
+    forced: `${line.slice(parsed.start, named)}!${line.slice(named)}`,
+  };
+}
+
 /** Whether `core`'s buffer may be changed: not when the session has it read-only. */
 function modifiable(core: EngineCore, services: ExecutorServices): boolean {
   if (services.readOnly === true) return false;
   const entry = services.session?.state.buffers.get(core.buffer.id);
-  return entry?.readOnly !== true && entry?.kind !== "list";
+  return (
+    entry === undefined ||
+    (entry.readOnly !== true && isWrittenKind(entry.kind))
+  );
 }
 
 /**
@@ -677,7 +679,7 @@ function refuseChanges(run: Run, core: EngineCore): void {
   const starts = run.insertAfter !== undefined && !inInsert;
   if (run.change.edits.length === 0 && !starts) return;
   if (modifiable(core, run.services)) return;
-  run.error(MODIFIABLE_OFF);
+  run.error(vimError.notModifiable());
   run.change = new Change(core.buffer, core.cursors, core.mode);
   if (starts) {
     run.insertAfter = undefined;
@@ -738,7 +740,7 @@ export function finish(run: Run, core: EngineCore): void {
             });
             before(again, repetition);
             if (!again.change.touched) {
-              core.setCursors(core.placesToSet(core.insert.cursors()));
+              core.takeInsertCursors();
             }
             finish(again, core);
           }),
@@ -762,7 +764,7 @@ function switchMode(
 }
 
 export function emitJump(core: EngineCore, before: CursorSet): void {
-  core.emit({ type: "jump", from: before.cursors[before.primary].head });
+  core.emit({ type: "jump", from: primaryOf(before).head });
 }
 
 /** Curswant measured where it was left to be. */

@@ -7,7 +7,7 @@
 import {
 	type GitHubRate,
 	rateLow,
-	rateShare,
+	ratePercent,
 	slowdown,
 } from "../../model/githubBudget.js";
 
@@ -102,6 +102,6 @@ export function nextDelay(
 		why:
 			factor === 1
 				? "base interval"
-				: `rate limit at ${String(Math.round(rateShare(rate) * 100))}%: ${String(factor)}× slower`,
+				: `rate limit at ${ratePercent(rate)}: ${String(factor)}× slower`,
 	};
 }

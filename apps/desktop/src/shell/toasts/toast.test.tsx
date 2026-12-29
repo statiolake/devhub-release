@@ -14,6 +14,7 @@
  * stands (`held`).
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -718,7 +719,7 @@ describe("copying a notice", () => {
     page.report({ summary: "DevHub could not save.", detail: "disk full" });
     const toast = toasts()[0] as HTMLElement;
     toast.focus();
-    fireEvent.keyDown(toast, { key: "c", metaKey: true });
+    fireEvent.keyDown(toast, { key: "c", ...COMMAND_HELD });
     expect(page.writeClipboard).toHaveBeenLastCalledWith(
       "DevHub could not save.\ndisk full",
     );
@@ -728,7 +729,7 @@ describe("copying a notice", () => {
     range.selectNodeContents(detail);
     document.getSelection()?.removeAllRanges();
     document.getSelection()?.addRange(range);
-    fireEvent.keyDown(toast, { key: "c", metaKey: true });
+    fireEvent.keyDown(toast, { key: "c", ...COMMAND_HELD });
     expect(page.writeClipboard).toHaveBeenLastCalledWith("disk full");
     document.getSelection()?.removeAllRanges();
   });

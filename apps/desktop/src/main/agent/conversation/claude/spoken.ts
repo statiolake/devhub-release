@@ -3,6 +3,7 @@
  * one reading for the history, a session's preview and its title.
  */
 
+import { asRecord } from "../../../../model/record.js";
 import {
 	isTaskNotificationText,
 	TASK_NOTIFICATION_TAG,
@@ -86,7 +87,7 @@ export function recordedWords(
 	return text.trim() === "" ? undefined : { who, text };
 }
 
-function textOf(content: unknown): string {
+export function textOf(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	return content
@@ -98,7 +99,5 @@ function textOf(content: unknown): string {
 }
 
 function fieldsOf(value: unknown): SessionRecord {
-	return typeof value === "object" && value !== null
-		? (value as SessionRecord)
-		: {};
+	return asRecord(value) ?? {};
 }

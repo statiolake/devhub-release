@@ -1,3 +1,9 @@
+import {
+  aUserEntry,
+  anAssistantEntry,
+  aTurnEndEntry,
+  aRunningTask,
+} from "./conversation.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { EntryId, TranscriptEntry } from "./conversation.js";
 import {
@@ -8,26 +14,23 @@ import {
 
 const id = (text: string) => text as EntryId;
 
-const user = (text: string): TranscriptEntry => ({
-  kind: "user",
-  id: id(`u-${text}`),
-  parent: null,
-  text,
-  images: [],
-  origin: "injection",
-  rewindable: true,
-});
+const user = (text: string): TranscriptEntry =>
+  aUserEntry({
+    id: id(`u-${text}`),
+    text,
+    origin: "injection",
+    rewindable: true,
+  });
 
 const assistant = (
   blocks: Extract<TranscriptEntry, { kind: "assistant" }>["blocks"],
   parent: string | null = null,
-): TranscriptEntry => ({
-  kind: "assistant",
-  id: id(`a-${String(Math.random())}`),
-  parent: parent === null ? null : id(parent),
-  blocks,
-  streaming: false,
-});
+): TranscriptEntry =>
+  anAssistantEntry({
+    id: id(`a-${String(Math.random())}`),
+    parent: parent === null ? null : id(parent),
+    blocks,
+  });
 
 const tool = (
   title: string,
@@ -93,16 +96,7 @@ describe("transcriptExcerpt", () => {
     const text = transcriptExcerpt([
       assistant([{ kind: "text", markdown: "push します。" }]),
       tool("Bash: git push", "failed", "rejected: non-fast-forward\nhint: …"),
-      {
-        kind: "turn-end",
-        id: id("end"),
-        outcome: "failed",
-        detail: "API error",
-        usage: undefined,
-        durationMs: undefined,
-        stopped: undefined,
-        answers: [],
-      },
+      aTurnEndEntry({ id: id("end"), outcome: "failed", detail: "API error" }),
     ]);
     expect(text).toBe(
       [
@@ -160,14 +154,12 @@ describe("activityExcerpt", () => {
     const text = activityExcerpt(
       [tool],
       [
-        {
-          id: "b1",
+        aRunningTask({
           kind: "shell",
           title: "dev server",
-          call: undefined,
           startedAt: 0,
           stoppable: true,
-        },
+        }),
       ],
       15 * 60_000,
       () => 9 * 60_000,

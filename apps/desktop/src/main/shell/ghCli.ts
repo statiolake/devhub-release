@@ -7,11 +7,12 @@
  * that authentication was refused, not what was refused with.
  */
 
+import type { ProgramSaid } from "../../model/endedWords.js";
 import type { GitHubLogin } from "../../model/github.js";
 import { reasonOf } from "../../model/failure.js";
 import type { Reason } from "../../model/refusal.js";
 import { ProgramFailure, runToEnd } from "../terminal/programRun.js";
-import { GitHubUnavailable } from "./githubHttp.js";
+import { GitHubUnavailable, RUN_GH_LOGIN } from "./githubHttp.js";
 import { withPathShortfall } from "./loginEnvironment.js";
 
 const GH_TIMEOUT_MS = 10 * 1000;
@@ -26,12 +27,7 @@ const GH_TIMEOUT_MS = 10 * 1000;
  * no advice for somebody who has no `gh`.
  */
 export type GhRun =
-	| {
-			readonly kind: "ran";
-			readonly code: number | null;
-			readonly stdout: string;
-			readonly stderr: string;
-	  }
+	| ({ readonly kind: "ran" } & ProgramSaid)
 	| { readonly kind: "unrunnable"; readonly reason: Reason };
 
 /** No `gh` on the PATH DevHub was given. */
@@ -124,10 +120,15 @@ export function credentialsMissing(
 				}
 			: {
 					message: "DevHub has no GitHub credentials. Run `gh auth login`.",
-					shown:
-						"GitHub にサインインしていません。ターミナルで `gh auth login` を実行してください。",
+					shown: `GitHub にサインインしていません。${RUN_GH_LOGIN}`,
 				},
 	);
+}
+
+/** The token of `answer`; refused with why there is none. */
+export function heldToken(answer: GitHubTokenResult): string {
+	if (answer.kind !== "token") throw credentialsMissing(answer);
+	return answer.token;
 }
 
 /**

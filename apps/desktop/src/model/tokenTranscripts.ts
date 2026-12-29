@@ -27,6 +27,9 @@
  * Pure: text in, usage out. What a file has been read up to is the caller's.
  */
 
+import { finiteNumber } from "./jsonValue.js";
+import { isOneOf } from "./oneOf.js";
+import { momentIn } from "./clockTime.js";
 import { asRecord } from "./record.js";
 import { allTokens, type TokenCounts } from "./tokenPrices.js";
 import type { UsageEvent } from "./tokenRequest.js";
@@ -34,13 +37,36 @@ import type { UsageEvent } from "./tokenRequest.js";
 /** What a message Claude Code wrote itself (an error, an interruption) names as its model. */
 export const SYNTHETIC_MODEL = "<synthetic>";
 
+/** The model of a request Codex named none for. */
+export const CODEX_MODEL_UNSAID = "codex";
+
+/** One request of Codex's: the thread, and the running total it brought it to. */
+export function codexRequestKey(thread: string, total: number): string {
+  return `${thread}:${String(total)}`;
+}
+
+/** A request's counts as Codex says them: its input includes what was cached, and it has no cache writes. */
+export function codexCounts(said: {
+  readonly inputTokens: number;
+  readonly cachedInputTokens: number;
+  readonly outputTokens: number;
+}): TokenCounts {
+  return {
+    input: Math.max(0, said.inputTokens - said.cachedInputTokens),
+    output: said.outputTokens,
+    cacheRead: said.cachedInputTokens,
+    cacheWrite5m: 0,
+    cacheWrite1h: 0,
+  };
+}
+
 /** The CLIs whose transcripts say what tokens they used. */
 const TOKEN_CLIS = ["claude", "codex"] as const;
 export type TokenCli = (typeof TOKEN_CLIS)[number];
 
 /** Whether the CLI of `kind` keeps transcripts tokens are counted from. */
 export function isTokenCli(kind: string): kind is TokenCli {
-  return (TOKEN_CLIS as readonly string[]).includes(kind);
+  return isOneOf(TOKEN_CLIS, kind);
 }
 
 /** What a file's lines say besides usage, kept with how far it was read. */
@@ -56,18 +82,10 @@ export interface TranscriptState {
 }
 
 const count = (value: unknown): number =>
-  typeof value === "number" && Number.isFinite(value) && value > 0
-    ? Math.floor(value)
-    : 0;
+  Math.max(0, Math.floor(finiteNumber(value) ?? 0));
 
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 ? value : undefined;
-
-const time = (value: unknown): number | undefined => {
-  if (typeof value !== "string") return undefined;
-  const at = Date.parse(value);
-  return Number.isFinite(at) ? at : undefined;
-};
 
 function parse(line: string): Record<string, unknown> | undefined {
   if (line.length === 0 || line.charCodeAt(0) !== 123) return undefined;
@@ -118,11 +136,26 @@ export function claudeCounts(usage: Record<string, unknown>): TokenCounts {
 export const emptyCounts = (counts: TokenCounts): boolean =>
   allTokens(counts) === 0;
 
+/** The model of what was used with none named: it has no price, and counts at the dearest. */
+export const UNNAMED_MODEL = "unknown";
+
+/** What one `usage` of Claude's says was used, at the speed it says; undefined: nothing. */
+export function claudeUsed(
+  usage: Record<string, unknown>,
+): Pick<UsageEvent, "counts" | "fast"> | undefined {
+  const counts = claudeCounts(usage);
+  if (emptyCounts(counts)) return undefined;
+  return { counts, ...(usage["speed"] === "fast" ? { fast: true } : {}) };
+}
+
+/** The usage lines said, and where the reading stands after them. */
+export interface UsageRead {
+  readonly events: UsageEvent[];
+  readonly state: TranscriptState;
+}
+
 /** The usage in a chunk of Claude's lines (whole lines only). */
-export function claudeUsage(
-  lines: string,
-  state: TranscriptState,
-): { readonly events: UsageEvent[]; readonly state: TranscriptState } {
+export function claudeUsage(lines: string, state: TranscriptState): UsageRead {
   const events: UsageEvent[] = [];
   let next = state;
   for (const line of lines.split("\n")) {
@@ -137,20 +170,19 @@ export function claudeUsage(
     const message = asRecord(entry["message"]);
     const usage = message ? asRecord(message["usage"]) : undefined;
     if (!message || !usage) continue;
-    const model = text(message["model"]) ?? "unknown";
+    const model = text(message["model"]) ?? UNNAMED_MODEL;
     if (model === SYNTHETIC_MODEL) continue;
-    const counts = claudeCounts(usage);
-    if (emptyCounts(counts)) continue;
+    const used = claudeUsed(usage);
+    if (used === undefined) continue;
     const key =
       text(message["id"]) ?? text(entry["requestId"]) ?? text(entry["uuid"]);
-    const at = time(entry["timestamp"]);
+    const at = momentIn(entry["timestamp"]);
     if (key === undefined || at === undefined) continue;
     events.push({
       key,
       at,
       model,
-      counts,
-      ...(usage["speed"] === "fast" ? { fast: true as const } : {}),
+      ...used,
       ...(entry["isSidechain"] === true
         ? { subagent: text(entry["agentId"]) ?? "sidechain" }
         : {}),
@@ -160,10 +192,7 @@ export function claudeUsage(
 }
 
 /** The usage in a chunk of a Codex rollout's lines (whole lines only). */
-export function codexUsage(
-  lines: string,
-  state: TranscriptState,
-): { readonly events: UsageEvent[]; readonly state: TranscriptState } {
+export function codexUsage(lines: string, state: TranscriptState): UsageRead {
   const events: UsageEvent[] = [];
   let next = state;
   for (const line of lines.split("\n")) {
@@ -192,24 +221,21 @@ export function codexUsage(
         const info = asRecord(payload["info"]);
         const total = info ? asRecord(info["total_token_usage"]) : undefined;
         const last = info ? asRecord(info["last_token_usage"]) : undefined;
-        const at = time(entry["timestamp"]);
+        const at = momentIn(entry["timestamp"]);
         if (!total || !last || at === undefined) continue;
-        const cached = count(last["cached_input_tokens"]);
-        const counts: TokenCounts = {
-          input: Math.max(0, count(last["input_tokens"]) - cached),
-          output: count(last["output_tokens"]),
-          cacheRead: cached,
-          cacheWrite5m: 0,
-          cacheWrite1h: 0,
-        };
+        const counts = codexCounts({
+          inputTokens: count(last["input_tokens"]),
+          cachedInputTokens: count(last["cached_input_tokens"]),
+          outputTokens: count(last["output_tokens"]),
+        });
         if (emptyCounts(counts)) continue;
         const running =
           count(total["total_tokens"]) ||
           count(total["input_tokens"]) + count(total["output_tokens"]);
         events.push({
-          key: `${next.session ?? "thread"}:${String(running)}`,
+          key: codexRequestKey(next.session ?? "thread", running),
           at,
-          model: next.model ?? "codex",
+          model: next.model ?? CODEX_MODEL_UNSAID,
           counts,
         });
         continue;

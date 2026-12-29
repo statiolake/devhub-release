@@ -41,7 +41,10 @@ function board(
         ...(blocking === undefined ? {} : { troubles: [report(blocking)] }),
       }),
     ],
-    agentStates: { a: { taskId: taskId(7) }, b: {} },
+    agentStates: {
+      [anAgentId("a")]: { taskId: taskId(7) },
+      [anAgentId("b")]: {},
+    },
   };
 }
 

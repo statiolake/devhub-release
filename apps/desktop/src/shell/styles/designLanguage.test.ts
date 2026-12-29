@@ -521,9 +521,9 @@ function none(
   expect(wrong).toEqual([]);
 }
 
-/** An elevation, or a ring or line of 1–2px (`--hairline` is 1) in one colour. */
+/** An elevation, the drop mark's edge, or a ring or line of 1–2px (`--hairline` is 1) in one colour. */
 const RING =
-  /^(?:none|var\(--elevation-[a-z-]+\)|(?:inset )?(?:(?:-?[012](?:px)?|var\(--hairline\)) ){2,3}(?:(?:[12]px|var\(--hairline\)) )?(?:var\([^()]*\)|color-mix\((?:[^()]|\([^()]*\))*\)|transparent))$/u;
+  /^(?:none|var\(--elevation-[a-z-]+\)|var\(--drop-edge\)|(?:inset )?(?:(?:-?[012](?:px)?|var\(--hairline\)|calc\(-1 \* var\(--hairline\)\)) ){2,3}(?:(?:[12]px|var\(--hairline\)) )?(?:var\([^()]*\)|color-mix\((?:[^()]|\([^()]*\))*\)|transparent))$/u;
 
 function lineFaults(css: string): string[] {
   const out: string[] = [];
@@ -558,8 +558,8 @@ const NAMED_LINES: Readonly<Record<string, readonly string[]>> = {
   "shell/agents/orchestrator.css": [
     "stroke: var(--line-strong) (--line-strong)",
     "border-style: dashed (dashed)",
-    "box-shadow: inset 0 0 0 1px var(--node-inner), 0 0 0 calc(2px + var(--hairline)) var(--node-ring) (not an elevation or a ring)",
-    "box-shadow: inset 0 0 0 1px var(--node-call), 0 0 0 calc(2px + var(--hairline)) var(--selection-focused) (not an elevation or a ring)",
+    "box-shadow: inset 0 0 0 var(--hairline) var(--node-inner), 0 0 0 calc(2px + var(--hairline)) var(--node-ring) (not an elevation or a ring)",
+    "box-shadow: inset 0 0 0 var(--hairline) var(--node-call), 0 0 0 calc(2px + var(--hairline)) var(--selection-focused) (not an elevation or a ring)",
   ],
   "pageOverlay/pageOverlay.css": [
     "box-shadow: 0 0 0 2px color-mix(in srgb, var(--over-page-agent) 70%, transparent), 0 0 0 var(--space-1) color-mix(in srgb, var(--over-page-agent) 18%, transparent) (not an elevation or a ring)",
@@ -643,10 +643,13 @@ function trackingFaults(css: string): string[] {
  * not kept (`tokenLedger.test.ts`); the two opacities of what is out of play
  * are tokens, where each surface had a strength of its own
  * (`opacity.test.ts`); the gap between the rows of a list that is chosen
- * from is one; and the focus mark (its line and how far off it stands) and
- * a filled button's ink under the pointer and pressed are one each.
+ * from is one; the focus mark (its line and how far off it stands) and
+ * a filled button's ink under the pointer and pressed are one each; and so are
+ * a conversation's column and its bubble, where and how wide what hangs from
+ * the top of the window is, the accent's line, how a moving part moves, and
+ * what a box that grows takes of the window.
  */
-const TOKEN_BOUND = 169;
+const TOKEN_BOUND = 176;
 
 describe("the language stays small", () => {
   // In a sheet other than the primitives': no dashed line, no border wider
@@ -924,13 +927,21 @@ describe("rounded shapes never touch (`docs/design-language.md`, Shape)", () => 
       css.indexOf(".picker {"),
       css.indexOf("/* A row that cannot be chosen"),
     );
-    const one =
-      "width: min(var(--picker-width), calc(100vw - 2 * var(--gutter)));";
+    expect(TOKENS).toContain(
+      "--panel-width: min(var(--picker-width), calc(100vw - 2 * var(--gutter)));",
+    );
+    const one = "width: var(--panel-width);";
     const rule = (selector: string) => {
       const at = sheet.indexOf(`${selector} {`);
       expect(at).toBeGreaterThanOrEqual(0);
       return sheet.slice(at, sheet.indexOf("}", at));
     };
+    // Every sheet is the float (`panelSheet`), never the class alone, which
+    // has no ground.
+    for (const one of ["Panel.tsx", "Picker.tsx"])
+      expect(read(`shell/components/shell/${one}`), one).toContain(
+        "{...panelSheet(anchor, ",
+      );
     // Every sheet is on the layer (`Panel.tsx`, `Picker.tsx`), which gives
     // it its width; one with a preview beside its list has no other.
     expect(rule(".picker-layer > .picker")).toContain(one);

@@ -21,6 +21,7 @@ import {
 	disposeRuntime,
 	liveRuntimes,
 	runtimeById,
+	liveRuntime,
 } from "../runtime/registry.js";
 import { heldMachines, onMachineUnheld } from "../runtime/machineHolds.js";
 import { onSshNotice, type SshNotice } from "../runtime/sshClient.js";
@@ -66,9 +67,7 @@ const SSH_NOTICE_SUMMARIES: Readonly<Record<SshNotice["kind"], string>> = {
 
 /** How `machine` is silent; one DevHub has nothing to do with is not, and is not begun with to ask. */
 function silenceOn(machine: MachineId): MachineSilence | undefined {
-	return liveRuntimes()
-		.find((runtime) => runtime.id === machine)
-		?.silence();
+	return liveRuntime(machine)?.silence();
 }
 
 /** A machine's one place among the notices. */

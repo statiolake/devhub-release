@@ -8,6 +8,7 @@
  * does is `flushSave`.
  */
 
+import { conflicts } from "./bufferFiles";
 import { isWrittenKind } from "../../model/editorSessionFile";
 import { oneCaret } from "../core/types";
 import type { EditorHotExitBufferWire } from "../../ipc/editorHotExit";
@@ -15,7 +16,6 @@ import type { EditorFileReadWire } from "../../ipc/editorFiles";
 import type { EditorStartWire } from "../../ipc/editor";
 import { reload } from "../core/reload";
 import { MonacoBuffer } from "../monaco/buffer";
-import { updateBuffer } from "../session/buffers";
 import {
   bufferOf,
   ok,
@@ -36,6 +36,10 @@ import {
   restoreFile,
 } from "./hotExit";
 import type { Loaded } from "./loaded";
+
+/** What `backedUp` says of a buffer whose backup is still the kept `record`. */
+const keptKey = (record: { readonly number: number }): string =>
+  `kept:${String(record.number)}`;
 
 /** What the persistence needs of the controller (`EditorController.persistenceTarget`). */
 export interface EditorPersistenceTarget {
@@ -76,7 +80,7 @@ export class EditorPersistence {
     // their models are made (untitled) or their files read.
     const kept = placeHotExit(parsed.session, start.hotExit ?? []);
     for (const record of start.hotExit ?? [])
-      this.backedUp.set(record.number, `kept:${String(record.number)}`);
+      this.backedUp.set(record.number, keptKey(record));
     for (const [number, record] of kept.placed)
       this.restores.set(number, record);
     this.initial = ok(kept.step.session, [
@@ -135,6 +139,10 @@ export class EditorPersistence {
     read: EditorFileReadWire,
   ): void {
     const action = restoreFile(kept, read);
+    const unsaved = () => {
+      this.editor.texts.retext(loaded, kept.text);
+      loaded.unsaved();
+    };
     file.status = "ready";
     file.encoding = kept.encoding;
     file.bom = kept.bom;
@@ -147,21 +155,14 @@ export class EditorPersistence {
         this.keptOnTop(loaded, kept.text);
         break;
       case "conflict":
-        this.editor.texts.retext(loaded, kept.text);
-        loaded.unsaved();
-        this.editor.update((now) =>
-          updateBuffer(now, loaded.number, {
-            conflict: { diskHash: action.diskHash },
-          }),
-        );
+        unsaved();
+        conflicts(this.editor, loaded.number, action.diskHash);
         break;
       case "unread":
-        this.editor.texts.retext(loaded, kept.text);
-        loaded.unsaved();
+        unsaved();
         break;
       case "deleted":
-        this.editor.texts.retext(loaded, kept.text);
-        loaded.unsaved();
+        unsaved();
         file.base = null;
         file.gone = true;
         break;
@@ -236,7 +237,7 @@ export class EditorPersistence {
       const pending = this.restores.get(n);
       if (pending !== undefined) {
         wanted.add(n);
-        const key = `kept:${String(pending.number)}`;
+        const key = keptKey(pending);
         if (this.backedUp.get(n) === key) continue;
         this.editor.ports.backup(keptBackup(pending, n));
         this.backedUp.set(n, key);

@@ -19,7 +19,7 @@ import { devhubSkillPaths } from "../agent/devhubSkill.js";
 import { orchestratorSkillPaths } from "../orchestrator/orchestratorSkill.js";
 import { AgentSkills } from "./agentSkills.js";
 import type { BoardNotice } from "./noticeBoard.js";
-import { noticesInto } from "./notices.testKit.js";
+import { retried, noticesInto } from "./notices.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 
 // The charters' sweep reads every process: not asked here.
@@ -71,15 +71,6 @@ describe("an agent skill that cannot be written", () => {
  * not a button of its own (`retryAction`, `noticeOf`'s `retry`).
  */
 describe("a failure said with the operation that retries it", () => {
-	/** The one 「再試行」 on `notice`, run. */
-	const retried = (notice: BoardNotice | undefined): unknown => {
-		const actions = (notice?.actions ?? []).filter(
-			(action) => action.label === "再試行",
-		);
-		expect(actions).toHaveLength(1);
-		return actions[0]?.run();
-	};
-
 	it("an agent skill not written is written by 「再試行」 once its folder can be made", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "skill-"));
 		try {

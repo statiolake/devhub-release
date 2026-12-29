@@ -15,6 +15,7 @@
  * background, and of one whose command was stopped or waited its longest.
  */
 
+import { LONGEST_TIMER_MS } from "../../model/clock.js";
 import { lineTo } from "../../model/cutText.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { StartModel } from "../../model/agentModel.js";
@@ -28,17 +29,23 @@ import type {
 import { isClosing } from "../../model/close.js";
 import { atRest } from "../../model/conversationStanding.js";
 import { declineQuestions } from "../../model/conversationReadings.js";
-import type { Transcript } from "../../model/conversation.js";
+import {
+	type Transcript,
+	type UserEntry,
+	type RequestId,
+} from "../../model/conversation.js";
 import { failureText } from "../../model/failure.js";
 import { shortId } from "../../model/idNames.js";
 import { injected } from "../../model/injectedTexts.js";
 import type { IntentOutcome, UserIntent } from "../../model/intents.js";
+import { isChildAgent, ownSessionMeta } from "../../model/ownSessions.js";
 import {
-	isChildAgent,
-	ownSessionMeta,
-	PARENT_KEY,
-} from "../../model/ownSessions.js";
-import { toldLine, turnWordsAfter } from "../../model/turns.js";
+	isTopMessage,
+	toldLine,
+	turnWordsAfter,
+	isToldLine,
+	noAnswer,
+} from "../../model/turns.js";
 import type { AgentMovesPort } from "../agent/agentMoves.js";
 import { startOwnSession } from "../orchestrator/ownSessions.js";
 import type { AskedAgents } from "./askedAgent.js";
@@ -94,8 +101,8 @@ export interface ChildAgentsPorts {
 /** The longest name a child is given of what it is asked. */
 const NAME_CHARS = 40;
 
-/** A child is waited for until it moves, however long: the longest a timer takes. */
-const UNTIL_IT_MOVES_MS = 2 ** 31 - 1;
+/** A child is waited for until it moves, however long. */
+const UNTIL_IT_MOVES_MS = LONGEST_TIMER_MS;
 
 /** The line a child's request starts with, by which its turn is found: each child's its own. */
 function requestLine(id: AgentId): string {
@@ -112,42 +119,21 @@ export function childReplyOf(
 	transcript: Transcript,
 	line: string,
 ): ChildAnswer["outcome"] | undefined {
-	const { state, dropped, entries } = transcript;
-	if (state.phase === "broken")
+	const { state, entries } = transcript;
+	if (state.phase !== "broken" && !atRest(transcript)) return undefined;
+	const asked = entries.findLast((entry): entry is UserEntry =>
+		isToldLine(entry, line),
+	);
+	const last = entries.findLastIndex(isTopMessage);
+	const turn = asked === undefined ? undefined : turnWordsAfter(entries, last);
+	const text = (turn?.text ?? "").trim();
+	const none = noAnswer(transcript, asked, turn);
+	if (none !== undefined)
 		return {
 			kind: "failed",
-			why: `CLI の会話が止まりました (${state.failure.code}: ${state.failure.detail})`,
+			why: `${none.shown}${text === "" ? "" : `。そこまでの返答:\n${text}`}`,
 		};
-	if (!atRest(transcript)) return undefined;
-	const asked = entries.findLast(
-		(entry) =>
-			entry.kind === "user" &&
-			entry.parent === null &&
-			entry.text.includes(line),
-	);
-	const send = asked?.kind === "user" ? asked.send : undefined;
-	const lost = dropped.findLast(
-		(one) => asked === undefined || one.send === send,
-	);
-	if (lost !== undefined)
-		return {
-			kind: "failed",
-			why: `CLI が頼みごとに答えませんでした (${lost.reason})`,
-		};
-	if (asked === undefined) return undefined;
-	const last = entries.findLastIndex(
-		(entry) =>
-			(entry.kind === "user" || entry.kind === "command") &&
-			entry.parent === null,
-	);
-	const turn = turnWordsAfter(entries, last);
-	if (!turn.over) return undefined;
-	const text = (turn.text ?? "").trim();
-	if (turn.outcome === "completed") return { kind: "answered", text };
-	return {
-		kind: "failed",
-		why: `ターンが最後まで進みませんでした (${turn.outcome ?? "理由は不明"})${text === "" ? "" : `。そこまでの返答:\n${text}`}`,
-	};
+	return turn?.over === true ? { kind: "answered", text } : undefined;
 }
 
 /** `answer` as its parent reads it, with how to go on with the child. */
@@ -181,35 +167,30 @@ export class ChildAgents {
 	async start(request: ChildRequest): Promise<Child> {
 		const { parent, text } = request;
 		const name = request.name ?? nameOf(text);
-		const id = await startOwnSession({
-			create: () =>
-				this.#ports.askForAgent({
-					workspaceId: request.workspaceId,
-					profileId: request.profileId,
-					focus: "none",
-					meta: ownSessionMeta("child", parent.id),
-					...(request.model === undefined ? {} : { model: request.model }),
-					...(request.resume === undefined ? {} : { resume: request.resume }),
-				}),
-			hold: (child) => {
-				this.#ports.ownSessions.hold(child);
+		const id = await startOwnSession(
+			{
+				create: () =>
+					this.#ports.askForAgent({
+						workspaceId: request.workspaceId,
+						profileId: request.profileId,
+						focus: "none",
+						meta: ownSessionMeta("child", parent.id),
+						...(request.model === undefined ? {} : { model: request.model }),
+						...(request.resume === undefined ? {} : { resume: request.resume }),
+					}),
+				ownSessions: this.#ports.ownSessions,
+				dispatch: this.#ports.dispatch,
+				queueInjection: (words) =>
+					this.#ports.agents().adapter.queueInjection(words),
 			},
-			close: (child) => {
-				this.#ports.ownSessions.close(child);
-			},
-			setup: async (child) => {
-				await this.#ports.dispatch({
-					type: "rename_agent",
-					agentId: child,
-					name,
-				});
-				this.#ports.agents().adapter.queueInjection({
-					agentId: child,
+			{
+				name,
+				first: (child) => ({
 					text: `${requestLine(child)}\n${injected("child_request", { PARENT: parent.name })}\n\n${text}`,
 					origin: "command",
-				});
+				}),
 			},
-		});
+		);
 		return {
 			id,
 			name,
@@ -231,9 +212,7 @@ export class ChildAgents {
 	leftByLastRun(): void {
 		for (const child of this.#ports.model().agents)
 			if (isChildAgent(child.meta)) {
-				const parent = this.#ports
-					.model()
-					.agents.find((one) => one.id === child.meta[PARENT_KEY]);
+				const parent = this.#ports.model().namedParent(child);
 				if (parent !== undefined)
 					this.#say(
 						parent.id,
@@ -279,7 +258,7 @@ export class ChildAgents {
 		parent: AgentId,
 		seen: () => Agent | undefined,
 	): Promise<ChildAnswer["outcome"]> {
-		const undeclinable = new Set<string>();
+		const undeclinable = new Set<RequestId>();
 		for (;;) {
 			const mark = this.#ports.moves.mark();
 			const model = this.#ports.model();

@@ -3,6 +3,7 @@
  * secret: the default of a placeholder as the same value outside one.
  */
 
+import { aMcpServerConfig } from "./mcpServers.testKit.js";
 import { describe, expect, it } from "vitest";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
@@ -29,17 +30,7 @@ const probe = fakeOf<McpProbe>("McpProbe", {
 const identified = (server: Partial<McpServerConfig>) =>
 	mcpIdentity(
 		THIS_MACHINE,
-		{
-			name: "s",
-			file: "/w/.mcp.json",
-			transport: "stdio",
-			command: "srv",
-			args: [],
-			env: [],
-			headers: [],
-			also: [],
-			...server,
-		},
+		aMcpServerConfig({ name: "s", command: "srv", ...server }),
 		"/w",
 		probe,
 		"salt".repeat(8),

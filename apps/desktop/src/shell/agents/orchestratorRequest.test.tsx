@@ -6,6 +6,8 @@
  * the 待機 task it makes on the board.
  */
 
+import { QUIET } from "./quietBridge.testKit";
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { taskId, type TaskId } from "../../model/orchestrationIds";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -26,22 +28,9 @@ import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { taskWire } from "./task.fixture";
 import { agentsValue, mainHasSaid } from "./agents.fixture";
-import { hostPlatform } from "../../model/keyNotation";
 import { Refusal } from "../../model/refusal";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
-const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
-
-// jsdom lays nothing out, so there is nothing for a node's popover to watch
-// its pane's size by.
-vi.stubGlobal(
-  "ResizeObserver",
-  class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  },
-);
 
 const setOrchestratorMode = vi.fn(() => Promise.resolve());
 const sendOrchestratorRequest = vi.fn(() => Promise.resolve());
@@ -49,11 +38,8 @@ let openComposer: (() => void) | undefined;
 let openMemory: (() => void) | undefined;
 const saveOrchestratorMemory = vi.fn(() => Promise.resolve());
 window.devhub = {
-  // No projection comes: what reads it (a key's name) has none.
-  onSnapshot: () => () => undefined,
+  ...QUIET,
   saveDraft: () => Promise.resolve(true),
-  onDraftElsewhere: () => () => undefined,
-  onDraftPictures: () => () => undefined,
   getDraftPictures: () => Promise.resolve([]),
   addDraftPicture: () => Promise.resolve(null),
   dropDraftPicture: () => Promise.resolve(),
@@ -141,7 +127,7 @@ describe("the request composer", () => {
     );
     fireEvent.change(field, { target: { value: "  CSV を直して  " } });
     await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+      fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
       await Promise.resolve();
     });
     expect(sendOrchestratorRequest).toHaveBeenCalledWith("CSV を直して");
@@ -229,7 +215,7 @@ describe("the leader's memory editor", () => {
       ),
     );
     await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+      fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
       await Promise.resolve();
     });
     expect(saveOrchestratorMemory).toHaveBeenCalledWith(

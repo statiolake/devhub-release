@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { joinBytes } from "../model/joinBytes.js";
 import {
 	encodeLinkFrame,
 	LINK_FRAME_MAX_BYTES,
@@ -16,16 +17,8 @@ const FRAMES: readonly LinkFrame[] = [
 	{ port: 2, message: [1, 2.5, false] },
 ];
 
-function joined(frames: readonly LinkFrame[]): Uint8Array {
-	const parts = frames.map(encodeLinkFrame);
-	const bytes = new Uint8Array(parts.reduce((sum, p) => sum + p.byteLength, 0));
-	let at = 0;
-	for (const part of parts) {
-		bytes.set(part, at);
-		at += part.byteLength;
-	}
-	return bytes;
-}
+const joined = (frames: readonly LinkFrame[]): Uint8Array =>
+	joinBytes(frames.map(encodeLinkFrame));
 
 function header(size: number): Uint8Array {
 	const bytes = new Uint8Array(4);

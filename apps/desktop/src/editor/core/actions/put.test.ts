@@ -4,30 +4,9 @@
  * `visualBlock.test.ts`.
  */
 
+import { yank } from "../yank.testKit";
 import { describe, expect, it } from "vitest";
-import { defineOperator } from "../registry";
-import { targetText } from "../targets";
 import { vimWithVimKeys as harness } from "../vimKeys.testKit";
-
-const yank = defineOperator({
-  id: "yank",
-  keys: ["y"],
-  repeatable: false,
-  run(ctx, targets) {
-    ctx.registers.yank(ctx.register, {
-      type: targets[0].type,
-      values: targets.map((t) => targetText(ctx.buffer, t)),
-    });
-    for (const t of targets) {
-      if (t.type === "char") {
-        ctx.placeCursor(t.cursor, {
-          lineNumber: t.range.startLineNumber,
-          column: t.range.startColumn,
-        });
-      }
-    }
-  },
-});
 
 const vim = (
   text: string,

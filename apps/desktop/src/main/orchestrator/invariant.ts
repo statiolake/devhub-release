@@ -23,11 +23,13 @@
  * brought to the leader (`LeaderLines.noticeUntrackedIssues`).
  */
 
+import { shortCommit, type IssueReference } from "../../model/github.js";
 import { shortId } from "../../model/idNames.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import { inPopulation, ITEM_KIND_WORDS } from "../../model/github.js";
 import { type CardsReading } from "./taskCards.js";
 import { type Task } from "../../model/tasks.js";
-import { placementWords } from "../../model/projectWorkflow.js";
+import { placementWords, stateIn } from "../../model/projectWorkflow.js";
 import { type Plan, taskRef } from "../../model/plan.js";
 import { cardMarks, marksOfCard, type RowKind } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
@@ -70,11 +72,7 @@ export function startRefusal(
 		readonly name: string;
 		readonly meta?: Readonly<Record<string, string>>;
 	}[],
-	item: {
-		readonly owner: string;
-		readonly repository: string;
-		readonly number: number;
-	},
+	item: IssueReference,
 ): string | undefined {
 	const running = agents.find((agent) =>
 		linkNamesItem(agent.meta?.[ISSUE_LINK_KEY], item),
@@ -97,7 +95,7 @@ export interface InvariantInput {
 	 * The contacts of the open escalations (rule-based ones included):
 	 * `agent.untasked` is exempt while one is.
 	 */
-	readonly escalated: ReadonlySet<string>;
+	readonly escalated: ReadonlySet<AgentId>;
 	/** A Workspace's pull request, as the Sidebar has it. */
 	readonly pullOf: (workspace: WorkspaceId) => KnownItem | undefined;
 	/** A Workspace as `ws=` names it. */
@@ -120,6 +118,22 @@ export interface InvariantInput {
 	readonly working: (id: TaskId) => boolean;
 	/** Whether task `id` is being put into a workflow state now (`WorkflowMoves.entering`). */
 	readonly entering: (id: TaskId) => boolean;
+}
+
+/**
+ * What was last read of each item a task may link, by URL key: the items of
+ * the last pass, and the pull requests of the agents' Workspaces, which a
+ * task may link before any pass has read them.
+ */
+export function readByKey(
+	items: readonly KnownItem[] | undefined,
+	agents: readonly Pick<Agent, "workspaceId">[],
+	workspacePull: (id: Agent["workspaceId"]) => KnownItem | undefined,
+): ReadonlyMap<string, KnownItem> {
+	return itemsByKey([
+		...(items ?? []),
+		...agents.flatMap((one) => workspacePull(one.workspaceId) ?? []),
+	]);
 }
 
 /** The items, by URL key, as `parkedOnBoard` looks them up. */
@@ -230,14 +244,6 @@ export interface InvariantReading {
 	readonly known: boolean;
 }
 
-export function inPopulation(item: KnownItem): boolean {
-	return (
-		isItemOpen(item.state) &&
-		item.assignedToMe === true &&
-		item.boards.length > 0
-	);
-}
-
 /**
  * A task's own pull requests, explicitly linked to it (its cards `keys`), as
  * read: what they say is its member's to hear. Its agents' Workspaces'
@@ -296,7 +302,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			.filter(([, id]) => id === task.id)
 			.map(([agentId]) => agentId),
 	];
-	const taskOf = new Map<string, Task>();
+	const taskOf = new Map<AgentId, Task>();
 	for (const task of tasks)
 		for (const id of agentsOf(task)) if (!taskOf.has(id)) taskOf.set(id, task);
 	const cardKeys = (task: Task) => input.cardsOf(task).tree.cards;
@@ -310,8 +316,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		const cards = input.cardsOf(task);
 		// Where it stands in its Project's workflow, once GitHub was read.
 		const workflow = input.cardsReady ? cards.workflow : undefined;
-		const state =
-			workflow?.reading.kind === "matched" ? workflow.reading.state : undefined;
+		const state = stateIn(workflow?.reading);
 		const on = agentsOf(task).flatMap((id) => {
 			const agent = agentById.get(id);
 			return agent === undefined ? [] : [agent];
@@ -381,7 +386,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				kind: "ci_failing",
 				marks: cardMarks(one.key, { at: head ?? "?" }),
 				text: injected("event_ci_failing", {
-					PR: head === undefined ? ref : `${ref} (head ${head.slice(0, 7)})`,
+					PR: head === undefined ? ref : `${ref} (head ${shortCommit(head)})`,
 					URL: ref,
 				}),
 			});
@@ -539,7 +544,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 					CARDS: linkedItems(task)
 						.map(
 							(item) =>
-								`${item.kind === "issue" ? "Issue" : "PR"} ${gitHubItemUrl(item)} (${ITEM_STATE_WORDS[item.state]})`,
+								`${ITEM_KIND_WORDS[item.kind]} ${gitHubItemUrl(item)} (${ITEM_STATE_WORDS[item.state]})`,
 						)
 						.join("、"),
 				}),

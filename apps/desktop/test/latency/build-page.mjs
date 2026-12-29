@@ -6,31 +6,13 @@
  * frame's page, for `latency-under-electron.mjs`.
  */
 
-import { fileURLToPath } from "node:url";
-import { build } from "vite";
+import { appPages } from "../harness/pages.mjs";
 
-const APP = fileURLToPath(new URL("../..", import.meta.url));
-
-await build({
-  root: APP,
-  configFile: fileURLToPath(new URL("../../vite.config.ts", import.meta.url)),
-  logLevel: "warn",
-  plugins: [
-    {
-      name: "devhub-latency-test-entry",
-      // The config file's `input` names every page; this test builds its
-      // own and the diagrams frame the conversations draw Mermaid in.
-      config(config) {
-        config.build.rolldownOptions.input = {
-          latency: fileURLToPath(new URL("./page.html", import.meta.url)),
-          "mermaid-frame": fileURLToPath(
-            new URL("../../mermaid-frame.html", import.meta.url),
-          ),
-        };
-        config.build.outDir = fileURLToPath(
-          new URL("../../out/test-latency/page", import.meta.url),
-        );
-      },
-    },
-  ],
+await appPages({
+  // Its own, and the diagrams frame the conversations draw Mermaid in.
+  pages: {
+    latency: "test/latency/page.html",
+    "mermaid-frame": "mermaid-frame.html",
+  },
+  to: "out/test-latency/page",
 });

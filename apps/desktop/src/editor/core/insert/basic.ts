@@ -11,6 +11,7 @@ import { acceptSelected } from "./completion";
 import { acceptInline } from "./inline";
 import { formatSettings } from "../options/formatoptions";
 import { autoWrap, newlineWithLeaders } from "./wrap";
+import { CHAR_KEY } from "../keys";
 
 /**
  * A plain character, typed (`<Char>` gets every one no other entry claims),
@@ -18,7 +19,7 @@ import { autoWrap, newlineWithLeaders } from "./wrap";
  */
 export const typeChar = defineInsertAction({
   id: "typeChar",
-  keys: ["<Char>"],
+  keys: [CHAR_KEY],
   modes: ["insert"],
   run(ctx) {
     ctx.insert.type(ctx.chars[0]);

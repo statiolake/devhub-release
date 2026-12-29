@@ -4,6 +4,8 @@
  * (`shell/pageHost/BrowserAddress.tsx`), and main before it opens anything.
  */
 
+import { isWebUrl } from "./outsideLinks.js";
+
 /**
  * What was typed, as a URL: one with a scheme as it
  * is, a host (a dot, no spaces) as https. Nothing else: DevHub's browser has
@@ -12,7 +14,7 @@
 export function personUrl(typed: string): string | undefined {
   const text = typed.trim();
   if (text.length === 0) return undefined;
-  if (/^(https?:\/\/|about:)/iu.test(text)) return text;
+  if (isWebUrl(text) || /^about:/iu.test(text)) return text;
   if (
     /^localhost(:\d+)?(\/|$)/iu.test(text) ||
     /^127\.0\.0\.1(:\d+)?(\/|$)/u.test(text)
@@ -26,6 +28,15 @@ export function personUrl(typed: string): string | undefined {
 /** What is said of an address that is none: what opens instead. */
 export function notAnAddress(typed: string): string {
   return `「${typed.trim()}」は DevHub のブラウザで開けるアドレスではありません。https:// で始まる URL か、example.com や localhost:3000 のような名前を入力してください。言葉での検索はできません。`;
+}
+
+/** An address's site as the person reads it: its host, else the address as it is. */
+export function siteHost(address: string): string {
+  try {
+    return new URL(address).host || address;
+  } catch {
+    return address;
+  }
 }
 
 /** Whether a tab at `url` shows no page yet: a new tab, or one whose first load has not begun. */

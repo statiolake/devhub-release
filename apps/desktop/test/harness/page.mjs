@@ -4,6 +4,7 @@
  * the test's failure, with what it threw; so is one that never says it.
  */
 
+import { setTimeout as sleep } from "node:timers/promises";
 const LONGEST_MS = 20_000;
 
 /** Load `file` in `window`, and `settle` ms more once it is drawn. */
@@ -34,9 +35,9 @@ export async function loadPage(window, file, options, settle) {
             ...said,
           ].join("\n"),
         );
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await sleep(20);
     }
-    await new Promise((resolve) => setTimeout(resolve, settle));
+    await sleep(settle);
   } finally {
     webContents.off("console-message", hear);
   }

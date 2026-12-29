@@ -8,6 +8,7 @@
  * `untilMoved`) and the page's Retry (`retry`).
  */
 
+import { RETRY_LABEL } from "../../model/noticeWords.js";
 import type { MachineId } from "../../model/machineId.js";
 import { posix } from "node:path";
 import type { AgentFailure } from "../../model/agentFailure.js";
@@ -27,7 +28,7 @@ import { resumeArgs, withSession } from "../agent/conversation/sessionArgs.js";
 import { terminalSession } from "../agent/conversation/terminalSession.js";
 import type { AgentSessions, LiveAgentSession } from "../agent/sessions.js";
 import { untilSignInStands } from "../runtime/tailscaleCheck.js";
-import { withoutLinks } from "../../model/withoutLinks.js";
+import { failureWithoutLinks } from "../../model/withoutLinks.js";
 import type { AgentHosts } from "./agentHosts.js";
 import type { AgentStarts } from "./agentStarts.js";
 import type { AgentWiringOptions } from "./agentWiring.js";
@@ -36,7 +37,6 @@ import { Refusal } from "../../model/refusal.js";
 export type TerminalMovesOptions = Pick<
 	AgentWiringOptions,
 	| "locateProfile"
-	| "machineOf"
 	| "model"
 	| "recordedSession"
 	| "report"
@@ -101,7 +101,7 @@ export class TerminalMoves {
 	 */
 	takeOver(machine: MachineId, live: readonly LiveAgentSession[]): void {
 		for (const workspace of this.#options.model().workspaces) {
-			if (this.#options.machineOf(workspace.id) !== machine) continue;
+			if (workspace.machine !== machine) continue;
 			for (const agent of workspace.agents) {
 				if (
 					agent.presentation !== "gui" ||
@@ -170,7 +170,7 @@ export class TerminalMoves {
 		await entry.running;
 		if (entry.failure !== undefined)
 			throw new ConversationRefused(
-				`「${this.#hosts.agentName(agentId)}」はまだ会話の表示に移せていません: ${failureLine(errorWire(entry.failure))} エージェントのページの通知にある「再試行」で、もう一度移せます。`,
+				`「${this.#hosts.agentName(agentId)}」はまだ会話の表示に移せていません: ${failureLine(errorWire(entry.failure))} エージェントのページの通知にある「${RETRY_LABEL}」で、もう一度移せます。`,
 			);
 	}
 
@@ -206,7 +206,7 @@ export class TerminalMoves {
 			else this.takeOver(machine, race.value);
 		} catch (failure: unknown) {
 			console.warn(
-				`[devhub] what agent ${agentId} runs on ${machine} could not be read yet: ${withoutLinks(failureText(failure))}`,
+				`[devhub] what agent ${agentId} runs on ${machine} could not be read yet: ${failureWithoutLinks(failure)}`,
 			);
 		}
 	}
@@ -261,7 +261,7 @@ export class TerminalMoves {
 				entry.running = undefined;
 				entry.failure = failure;
 				console.warn(
-					`[devhub] agent ${agentId} on ${machine} was not moved out of its terminal: ${withoutLinks(failureText(failure))}`,
+					`[devhub] agent ${agentId} on ${machine} was not moved out of its terminal: ${failureWithoutLinks(failure)}`,
 				);
 				this.#options.startChanged?.(agentId, machine);
 			},

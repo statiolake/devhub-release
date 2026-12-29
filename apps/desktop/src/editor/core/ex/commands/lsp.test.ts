@@ -2,6 +2,7 @@
  * `:lsp`: the hosts are a fake the test answers.
  */
 
+import { loopTurn } from "../../../../model/waiting.testKit";
 import { describe, expect, it } from "vitest";
 import type {
   FileDiagnostics,
@@ -10,7 +11,6 @@ import type {
   LspServerRow,
 } from "../../context";
 import { lspInfoText } from "../../lspInfo";
-import { flush } from "../../pending.testKit";
 import { vim, type Vim } from "../../vim.testKit";
 import { lsp, lspWords } from "./lsp";
 
@@ -162,7 +162,7 @@ describe(":lsp", () => {
   it("opens Settings at the server to add for the buffer's language", async () => {
     const { v, host } = lspVim();
     v.keys(":lsp add<CR>");
-    await flush();
+    await loopTurn();
     expect(host.asked).toEqual(["add plaintext"]);
     expect(v.engine.message).toBeUndefined();
   });
@@ -170,15 +170,15 @@ describe(":lsp", () => {
   it("restarts and stops by name or all, saying which", async () => {
     const { v, host } = lspVim();
     v.keys(":lsp restart rust-analyzer<CR>");
-    await flush();
+    await loopTurn();
     // Done: the status bar shows it, nothing is said.
     expect(v.engine.message).toBeUndefined();
     v.keys(":lsp stop<CR>");
-    await flush();
+    await loopTurn();
     expect(v.engine.message).toBeUndefined();
     // Nothing to act on is not on screen: it is said.
     v.keys(":lsp stop none<CR>");
-    await flush();
+    await loopTurn();
     expect(v.engine.message?.text).toBe("停止する言語サーバーが動いていません");
     expect(host.asked).toEqual([
       "restart rust-analyzer",
@@ -190,9 +190,9 @@ describe(":lsp", () => {
   it("shows the trace, every server's or one's by name", async () => {
     const { v, host } = lspVim();
     v.keys(":lsp trace<CR>");
-    await flush();
+    await loopTurn();
     v.keys(":lsp trace pyright<CR>");
-    await flush();
+    await loopTurn();
     expect(host.asked).toEqual(["trace undefined", "trace pyright"]);
     v.keys(":lsp log<CR>");
     expect(v.engine.message?.text).toBe(
@@ -221,7 +221,7 @@ describe(":lsp", () => {
     const { v, host } = lspVim();
     host.refuse = "no server is named x here";
     v.keys(":lsp stop x<CR>");
-    await flush();
+    await loopTurn();
     expect(v.engine.message).toMatchObject({
       text: "E: DevHub: no server is named x here",
       error: true,

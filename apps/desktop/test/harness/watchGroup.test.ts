@@ -2,6 +2,7 @@
 // its teardown (`ownedProcess.testKit.ts watch`): the process group, and the
 // tmux server of its scratch root. That a group whose id has gone to another
 // process is left alone is `scripts/owned_process_test.py`'s.
+import { until } from "../../src/model/waiting.testKit";
 import { needs } from "../../src/model/needs.testKit";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -19,7 +20,6 @@ import {
   signalGroup,
   signalProcess,
   type OwnedGroup,
-  type OwnedProcess,
 } from "../../src/main/ownedProcess.testKit";
 import { lacksTmux, TMUX } from "../tmuxSockets";
 
@@ -45,18 +45,6 @@ function watch(
     ],
     { stdio: "ignore", detached: true },
   ).unref();
-}
-
-async function stopsRunning(
-  owned: OwnedProcess | undefined,
-  withinMs: number,
-): Promise<boolean> {
-  const until = Date.now() + withinMs;
-  while (isRunning(owned)) {
-    if (Date.now() >= until) return false;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return true;
 }
 
 const started: OwnedGroup[] = [];
@@ -114,8 +102,8 @@ describe("the watcher of what a test started", () => {
     expect(signalProcess(identify(owner.child.pid as number), "SIGKILL")).toBe(
       true,
     );
-    expect(await stopsRunning(leader, 5_000)).toBe(true);
-    expect(await stopsRunning(below, 5_000)).toBe(true);
+    await until("leader is gone", () => !isRunning(leader), 5_000);
+    await until("below is gone", () => !isRunning(below), 5_000);
   }, 15_000);
 
   it(
@@ -153,8 +141,8 @@ describe("the watcher of what a test started", () => {
       expect(
         signalProcess(identify(owner.child.pid as number), "SIGKILL"),
       ).toBe(true);
-      expect(await stopsRunning(appLeader, 5_000)).toBe(true);
-      expect(await stopsRunning(pane, 5_000)).toBe(true);
+      await until("appLeader is gone", () => !isRunning(appLeader), 5_000);
+      await until("pane is gone", () => !isRunning(pane), 5_000);
     },
   );
 });

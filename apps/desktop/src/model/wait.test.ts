@@ -1,3 +1,4 @@
+import { aFailedAct } from "./failedAct.testKit.js";
 import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -25,15 +26,13 @@ import {
 } from "./wait.js";
 import { CAUSES, STEPS } from "./wait.testKit.js";
 
-const failed = (act: TaskAct, card?: string): FailedAct => ({
-  act,
-  reason: { message: "HTTP 502", shown: "502" },
-  tries: REPORT_AFTER_TRIES,
-  since: 0,
-  at: 0,
-  next: 0,
-  ...(card === undefined ? {} : { card }),
-});
+const failed = (act: TaskAct, card?: string): FailedAct =>
+  aFailedAct({
+    act,
+    reason: { message: "HTTP 502", shown: "502" },
+    tries: REPORT_AFTER_TRIES,
+    ...(card === undefined ? {} : { card }),
+  });
 const retry = (act: TaskAct, card?: string): Wait => ({
   kind: "retry",
   failed: failed(act, card),

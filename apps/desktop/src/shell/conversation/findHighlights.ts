@@ -8,6 +8,7 @@
  * its own ranges here, and the two named highlights are the union of what
  * every bar has: its matches on view, and its current one.
  */
+import { sameList } from "../../model/sameList";
 
 /** The matches on view of every open find bar. */
 export const MATCH_HIGHLIGHT = "find-match";
@@ -73,8 +74,7 @@ export function paintMatches(
   if (
     was !== undefined &&
     same(was.current, current) &&
-    was.matches.length === matches.length &&
-    was.matches.every((match, index) => same(match, matches[index]))
+    sameList(was.matches, matches, same)
   )
     return;
   painted.set(owner, { matches, current });

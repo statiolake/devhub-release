@@ -1,6 +1,10 @@
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
+import { requestId } from "../../model/conversation.js";
+import type { AgentId } from "../../model/ids.js";
+import { aRequestChoice, aQuestion } from "../../model/conversation.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { stateWhy } from "../../model/taskState.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
@@ -32,7 +36,6 @@ import {
 	ORCH,
 	WORKER,
 	OTHER,
-	tick,
 	world,
 	REC,
 	BODY,
@@ -41,13 +44,12 @@ import {
 } from "./orchestratorWorld.testKit.js";
 
 describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalations」)", () => {
-	const settle = () => new Promise((resolve) => setImmediate(resolve));
 	const ASK = {
-		request: "r1",
+		request: requestId("r1"),
 		what: "コマンド (`/w` で):\n\n```sh\nrm -rf build\n```",
 		choices: [
-			{ id: "allow", label: "Allow once", tone: "allow", takesText: false },
-			{ id: "always", label: "Always allow", tone: "allow", takesText: false },
+			aRequestChoice({ id: "allow", label: "Allow once", tone: "allow" }),
+			aRequestChoice({ id: "always", label: "Always allow", tone: "allow" }),
 			{ id: "deny", label: "Deny", tone: "deny", takesText: true },
 		],
 	} as const satisfies PermissionAsk;
@@ -93,7 +95,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 		const { run, task, ask, raised } = setup();
 		ask(ASK);
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		run.service.observe();
 		expect(raised()).toHaveLength(1);
 		expect(raised()[0]).toMatchObject({
@@ -127,13 +129,13 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 
 	it("is 回答待ち on the board even with words queued behind the prompt: the member waits on the person, it is not working (F21)", async () => {
 		const { run, task, ask, raised } = setup();
-		await tick();
+		await nextMoment();
 		const agent = run.agents.find((one) => one.id === WORKER) as {
 			sending?: boolean;
 		};
 		agent.sending = true;
 		ask(ASK);
-		await tick();
+		await nextMoment();
 		expect(raised()).toHaveLength(1);
 		expect(filed(run.service, task.id)).toBe("answer");
 		expect(
@@ -143,13 +145,13 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 
 	it("(control) a member waiting on something else goes to the leader as before", async () => {
 		const { run, task, ask, raised } = setup();
-		await tick();
+		await nextMoment();
 		ask(undefined);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(raised()).toEqual([]);
 		expect(run.sent.join("\n")).toContain(
 			`%${String(task.id)}「${task.title}」`,
@@ -174,11 +176,11 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 		expect(told).toHaveLength(1);
 		expect(told[0]).toContain("渡す必要はありません");
 		// The roster still shows it until the CLI's own record says otherwise.
-		await settle();
+		await loopTurn();
 		run.later(61_000);
 		expect(raised()).toEqual([]);
 		// The next prompt is asked as ever.
-		ask({ ...ASK, request: "r2" });
+		ask({ ...ASK, request: requestId("r2") });
 		run.service.observe();
 		expect(raised()).toHaveLength(1);
 	});
@@ -195,7 +197,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 			],
 		]);
 		expect(run.store.task(task.id)?.escalationAnswers).toBeUndefined();
-		ask({ ...ASK, request: "r2" });
+		ask({ ...ASK, request: requestId("r2") });
 		run.service.observe();
 		const id = raised()[0]!.id;
 		await run.service.answers.give(id, "次は聞かなくてよい", "Allow once");
@@ -230,7 +232,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 		ask(ASK);
 		const id = raised()[0]!.id;
 		await run.service.answers.give(id, "Allow once", "Allow once");
-		await settle();
+		await loopTurn();
 		run.service.observe();
 		expect(raised()).toHaveLength(1);
 		expect(raised()[0]!.id).not.toBe(id);
@@ -268,7 +270,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 		).toBe("withdrawn");
 		// The turn interrupted while a later prompt waited: the prompt is
 		// gone, and what stood for it with it.
-		ask({ ...ASK, request: "r3" });
+		ask({ ...ASK, request: requestId("r3") });
 		run.service.observe();
 		expect(raised()).toHaveLength(1);
 		const later = raised()[0]!.id;
@@ -327,7 +329,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 		let read = false;
 		const again = world({
 			store: readBack(run),
-			start: run.clock.now,
+			start: run.clock.now(),
 			worker: { status: "waiting" },
 			sessionsRead: () => read,
 		});
@@ -362,7 +364,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 			CONDITION_GONE_NOTE,
 		);
 		expect(shownOn(again.service)).not.toContain(prompt);
-		await settle();
+		await loopTurn();
 	});
 });
 
@@ -375,19 +377,17 @@ const undeclinable = {
 
 describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => {
 	const ASK: QuestionAsk = {
-		request: "q1",
+		request: requestId("q1"),
 		questions: [
-			{
+			aQuestion({
 				id: "方式",
 				header: "方式",
-				text: "どちらで移行する?",
 				options: [
 					{ label: "一括", description: "一度に", preview: undefined },
 					{ label: "段階", description: "少しずつ", preview: undefined },
 				],
-				multiSelect: false,
 				allowsOther: true,
-			},
+			}),
 		],
 	};
 	const setup = () => {
@@ -420,7 +420,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 	// It waited there, shown at work, with
 	// nobody at its window.
 	it("is declined at once with the escalation to raise instead, where DevHub can decline it: never to the leader, nothing on the board", async () => {
-		const declined: { agentId: string; request: string; words: string }[] = [];
+		const declined: { agentId: AgentId; request: string; words: string }[] = [];
 		const run = world({
 			ports: {
 				declineQuestion: async (agentId, request, words) => {
@@ -442,7 +442,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		agent.question = ASK;
 		run.status(WORKER, "waiting");
 		run.service.observe();
-		await new Promise((resolve) => setImmediate(resolve));
+		await loopTurn();
 		expect(declined).toEqual([
 			{
 				agentId: WORKER,
@@ -478,7 +478,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			run.agents.find((one) => one.id === WORKER) as { question?: unknown }
 		).question = ASK;
 		run.status(WORKER, "waiting");
-		await new Promise((resolve) => setImmediate(resolve));
+		await loopTurn();
 		run.later(61_000);
 		run.later(61_000);
 		expect(tried).toBe(1);
@@ -489,11 +489,11 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 
 	it("goes to the leader with its options and how to answer; the loop leaves the task alone", async () => {
 		const { run, task, ask, lines, board } = setup();
-		await tick();
+		await nextMoment();
 		ask(ASK);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(lines()).toHaveLength(1);
 		expect(lines()[0]).toContain("1. 一括");
 		expect(lines()[0]).toContain(`devhub --tell agent answer ${WORKER} q1`);
@@ -517,14 +517,14 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 
 	it("is sent to the leader once; that turn ending without an answer, it goes onto the board (the master's rung), never sent again", async () => {
 		const { run, ask, lines, board } = setup();
-		await tick();
+		await nextMoment();
 		ask(ASK);
-		await tick();
+		await nextMoment();
 		expect(lines()).toHaveLength(1);
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		expect(lines()).toHaveLength(1);
 		expect(board()).toHaveLength(1);
 		expect(board()[0]).toMatchObject({
@@ -540,36 +540,36 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			"the leader's turn did not answer it: forwarded to the board",
 		);
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(lines()).toHaveLength(1);
 		expect(board()).toHaveLength(1);
 	});
 
 	it("counts its send to the leader on its task: a restart of DevHub gives no second, it stays on the board", async () => {
 		const { run, ask, lines } = setup();
-		await tick();
+		await nextMoment();
 		ask(ASK);
-		await tick();
+		await nextMoment();
 		expect(lines()).toHaveLength(1);
 		// The leader's turn on it ends: counted, before the restart (one the
 		// restart cuts short is not, and goes again).
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		// DevHub restarts, the member still asking: the rung is the task's.
 		const again = world({
 			...undeclinable,
 			store: run.store,
 			worker: { status: "waiting", question: ASK },
 		});
-		await tick();
+		await nextMoment();
 		again.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(
 			again.to.filter(
 				(one) => one.agent === ORCH && one.text.includes("[member.question]"),
@@ -589,7 +589,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 
 	it("on the board, it stands while the question does: one number, which no pass, restart, age nor re-check changes", async () => {
 		const { run, ask, board } = setup();
-		await tick();
+		await nextMoment();
 		const listed = [...run.agents];
 		run.agents.splice(
 			0,
@@ -597,30 +597,30 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			...listed.filter((one) => one.id !== ORCH),
 		);
 		ask(ASK);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		const ids = board().map((one) => one.id);
 		expect(ids).toHaveLength(1);
 		for (const _ of [1, 2, 3]) {
 			run.later(10 * 60_000);
-			await tick();
+			await nextMoment();
 		}
 		expect(board().map((one) => one.id)).toEqual(ids);
 		const again = world({
 			...undeclinable,
 			store: readBack(run),
-			start: run.clock.now,
+			start: run.clock.now(),
 			worker: { status: "waiting", question: ASK },
 		});
-		await tick();
+		await nextMoment();
 		again.agents.splice(
 			0,
 			again.agents.length,
 			...again.agents.filter((one) => one.id !== ORCH),
 		);
 		again.later(61_000);
-		await tick();
+		await nextMoment();
 		const open = () =>
 			escalationsShown(again.service)
 				.filter(
@@ -633,21 +633,21 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		// It stands for the question, read every pass: hours on and the
 		// person's re-check leave it under its number.
 		again.later(3 * 60 * 60_000);
-		await tick();
+		await nextMoment();
 		again.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(again.service.escalations.recheck().withdrawn).toEqual([]);
 		expect(open()).toEqual(ids);
 	});
 
 	it("restarted in the leader's turn on it: that turn is not counted, so it goes again, then the board once that turn is over", async () => {
 		const { run, ask, lines } = setup();
-		await tick();
+		await nextMoment();
 		ask(ASK);
-		await tick();
+		await nextMoment();
 		expect(lines()).toHaveLength(1);
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		// DevHub restarts while the leader is in its turn on the question:
 		// that turn went with the old DevHub before it ended, uncounted.
 		const again = world({
@@ -655,7 +655,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			store: run.store,
 			worker: { status: "waiting", question: ASK },
 		});
-		await tick();
+		await nextMoment();
 		// Said again as it starts (`to` keeps what the start sent).
 		const told = () =>
 			again.to
@@ -671,11 +671,11 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		expect(board()).toEqual([]);
 		// Its turn over unanswered: the board, never a second send.
 		again.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		again.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		again.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(told()).toHaveLength(1);
 		expect(board()).toHaveLength(1);
 	});
@@ -687,11 +687,11 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		};
 		agent.question = ASK;
 		run.status(WORKER, "waiting");
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		const said = run.logs.filter((one) => one.includes("question_untasked"));
 		expect(said).toHaveLength(1);
 		const raised = () =>
@@ -712,17 +712,17 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		// The same question: the same escalation. The question gone: what
 		// stood for it goes.
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(raised()).toEqual([row]);
 		delete agent.question;
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(raised()).toEqual([]);
 		expect(run.service.escalations.byId(row!.id)?.withdrawn?.note).toBe(
 			CONDITION_GONE_NOTE,
 		);
 		// Its tracking task went with it.
-		await tick();
+		await nextMoment();
 		expect(run.service.taskFinished(row!.taskId)).toBe(true);
 	});
 
@@ -733,9 +733,9 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		};
 		agent.question = ASK;
 		run.status(WORKER, "waiting");
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		const raised = (on: ReturnType<typeof world>) =>
 			escalationsShown(on.service)
 				.filter(
@@ -750,14 +750,14 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		const again = world({
 			...undeclinable,
 			store: readBack(run),
-			start: run.clock.now,
+			start: run.clock.now(),
 			managed: true,
 			worker: { status: "waiting" },
 			sessionsRead: () => read,
 		});
-		await tick();
+		await nextMoment();
 		again.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(raised(again)).toEqual([id]);
 		read = true;
 		(
@@ -766,7 +766,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			}
 		).question = ASK;
 		again.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(raised(again)).toEqual([id]);
 		expect(
 			again.logs.filter((one) => one.includes("question_untasked")),
@@ -779,7 +779,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			}
 		).question;
 		again.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(raised(again)).toEqual([]);
 		expect(again.service.escalations.byId(id!)?.withdrawn?.note).toBe(
 			CONDITION_GONE_NOTE,
@@ -788,9 +788,9 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 
 	it("waits for a leader assigned and not listed yet (a restart, a new leader): none goes onto the board meanwhile", async () => {
 		const { run, ask, lines } = setup();
-		await tick();
+		await nextMoment();
 		ask(ASK);
-		await tick();
+		await nextMoment();
 		expect(lines()).toHaveLength(1);
 		// DevHub restarts in its turn on it, the leader not up yet.
 		const again = world({
@@ -799,11 +799,11 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			leaderUnlisted: true,
 			worker: { status: "waiting", question: ASK },
 		});
-		await tick();
+		await nextMoment();
 		again.later(61_000);
-		await tick();
+		await nextMoment();
 		again.later(61_000);
-		await tick();
+		await nextMoment();
 		const board = () =>
 			escalationsShown(again.service).filter(
 				(one) =>
@@ -814,13 +814,13 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		again.agents.unshift({
 			id: ORCH,
 			name: "orchestrator",
-			workspaceId: "w",
+			workspaceId: aWorkspaceId("w"),
 			status: "idle",
 			close: "idle",
 			presentation: "gui",
 		});
 		again.later(1_000);
-		await tick();
+		await nextMoment();
 		const told = again.sent.filter((one) => one.includes("[member.question]"));
 		expect(told).toHaveLength(1);
 		// As the first time: the turn the restart cut short is not counted.
@@ -830,32 +830,32 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 
 	it("waits for a new leader assigned while it is not listed yet: not the board's", async () => {
 		const { run, ask, lines, board } = setup();
-		await tick();
+		await nextMoment();
 		run.service.leaderTurns.assign(anAgentId("orch-new"));
-		await tick();
+		await nextMoment();
 		ask(ASK);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(lines()).toEqual([]);
 		expect(board()).toEqual([]);
 		run.agents.unshift({
 			id: anAgentId("orch-new"),
 			name: "orchestrator",
-			workspaceId: "w",
+			workspaceId: aWorkspaceId("w"),
 			status: "idle",
 			close: "idle",
 			presentation: "gui",
 		});
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(lines()).toHaveLength(1);
 		expect(board()).toEqual([]);
 	});
 
 	it("goes onto the board at once with no leader running to take it, saying so", async () => {
 		const { run, ask, lines, board } = setup();
-		await tick();
+		await nextMoment();
 		const listed = [...run.agents];
 		run.agents.splice(
 			0,
@@ -863,9 +863,9 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			...listed.filter((one) => one.id !== ORCH),
 		);
 		ask(ASK);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(lines()).toEqual([]);
 		expect(board()).toHaveLength(1);
 		expect(board()[0]!.question.markdown).not.toContain("リーダー");
@@ -876,14 +876,14 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 
 	it("goes to a leader turn about its task before anything else for the task: an event for the member waits for that turn", async () => {
 		const { run, ask, lines } = setup();
-		await tick();
+		await nextMoment();
 		ask(ASK);
-		await tick();
+		await nextMoment();
 		expect(lines()).toHaveLength(1);
 		expect(lines()[0]).toContain("%1");
 		// The member's event (nothing moved since its turn) stands.
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		const told = () =>
 			run.to.filter(
 				(one) =>
@@ -894,19 +894,19 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		expect(told()).toEqual([]);
 		// Answered in the conversation, the leader's turn over: it goes.
 		ask(undefined, "idle");
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(told()).toHaveLength(1);
 	});
 
 	it("stays the router's until its turn on it ends: not while it idles before the turn; a router gone ends it, and the board has it", async () => {
 		const { run, ask, lines, board } = setup();
-		await tick();
+		await nextMoment();
 		const listed = [...run.agents];
 		const router = (shown: boolean) => {
 			run.agents.splice(
@@ -916,37 +916,37 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			);
 		};
 		ask(ASK);
-		await tick();
+		await nextMoment();
 		expect(lines()).toHaveLength(1);
 		// Idle, its turn on the question not begun: still its own.
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(lines()).toHaveLength(1);
 		// The router gone (stopped) during the turn: the turn is over, the
 		// question undecided, and no leader runs to take it: the board's.
 		router(false);
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(board()).toHaveLength(1);
 		router(true);
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(lines()).toHaveLength(1);
 	});
 
 	it("answered by the leader (gone from the member), it is never sent again", async () => {
 		const { run, ask, lines, board } = setup();
-		await tick();
+		await nextMoment();
 		ask(ASK);
-		await tick();
+		await nextMoment();
 		ask(undefined, "working");
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		expect(lines()).toHaveLength(1);
 		expect(board()).toEqual([]);
 	});
@@ -955,7 +955,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		"answered on the board while its CLI still shows it (%s): not raised again, nor given to the leader as a question again; the answer is the leader's to give the CLI",
 		async (how) => {
 			const { run, ask, lines, board } = setup();
-			await tick();
+			await nextMoment();
 			if (how === "no leader running") {
 				const listed = [...run.agents];
 				run.agents.splice(
@@ -964,31 +964,31 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 					...listed.filter((one) => one.id !== ORCH),
 				);
 				ask(ASK);
-				await tick();
+				await nextMoment();
 				run.later(61_000);
-				await tick();
+				await nextMoment();
 			} else {
 				ask(ASK);
-				await tick();
+				await nextMoment();
 				for (const _ of [1, 2]) {
 					run.status(ORCH, "working");
-					await tick();
+					await nextMoment();
 					run.status(ORCH, "idle");
-					await tick();
+					await nextMoment();
 				}
 				run.later(61_000);
-				await tick();
+				await nextMoment();
 			}
 			const [asked] = board();
 			expect(asked).toBeDefined();
 			const sent = lines().length;
 			await run.service.answers.give(asked!.id, "段階", "段階");
-			await tick();
+			await nextMoment();
 			// The CLI has not taken the answer yet: its question still reads.
 			run.later(61_000);
-			await tick();
+			await nextMoment();
 			run.later(61_000);
-			await tick();
+			await nextMoment();
 			expect(board()).toEqual([]);
 			expect(lines()).toHaveLength(sent);
 			// Not into the CLI: a leader turn about the task takes the answer
@@ -998,9 +998,9 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			);
 			// Taken: gone, and its notice with it.
 			ask(undefined, "working");
-			await tick();
+			await nextMoment();
 			run.later(1_000);
-			await tick();
+			await nextMoment();
 			expect(
 				noticesOf(run, taskId(1)).filter((one) => one.kind === "question"),
 			).toEqual([]);
@@ -1034,7 +1034,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		).toEqual([forwarded.id]);
 		// Words: the same way.
 		run.routerDone();
-		ask({ ...ASK, request: "q2" });
+		ask({ ...ASK, request: requestId("q2") });
 		const again = run.service.cliAsks.forwardQuestion(WORKER, "q2", undefined);
 		await run.service.answers.give(again.id, "半分ずつ");
 		expect(run.service.escalations.byId(again.id)?.answer?.markdown).toBe(
@@ -1072,7 +1072,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		const again = world({
 			...undeclinable,
 			store: readBack(run),
-			start: run.clock.now,
+			start: run.clock.now(),
 			worker: { status: "waiting" },
 			sessionsRead: () => read,
 		});
@@ -1126,17 +1126,8 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 
 describe("a member's question while off (queued, said so, given once on)", () => {
 	const ASK: QuestionAsk = {
-		request: "q1",
-		questions: [
-			{
-				id: "方式",
-				header: "方式",
-				text: "どちらで移行する?",
-				options: [],
-				multiSelect: false,
-				allowsOther: true,
-			},
-		],
+		request: requestId("q1"),
+		questions: [aQuestion({ id: "方式", header: "方式", allowsOther: true })],
 	};
 	const setup = (run = world(undeclinable)) => {
 		const task = run.service.tasks.newTask({ title: "移行" });
@@ -1158,13 +1149,13 @@ describe("a member's question while off (queued, said so, given once on)", () =>
 
 	it("waits queued in off, said on the board as 待機 (オフ) with the question held — never 回答待ち with no one to answer", async () => {
 		const { run, task } = setup();
-		await tick();
+		await nextMoment();
 		run.service.modes.setMode("off");
-		await tick();
+		await nextMoment();
 		ask(run);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(lines(run)).toEqual([]);
 		expect(run.service.states.all().get(task.id)).toEqual({
 			kind: "waiting",
@@ -1184,30 +1175,30 @@ describe("a member's question while off (queued, said so, given once on)", () =>
 
 	it("is given to the leader once the mode is on again, and is queued no more", async () => {
 		const { run, task } = setup();
-		await tick();
+		await nextMoment();
 		run.service.modes.setMode("off");
-		await tick();
+		await nextMoment();
 		ask(run);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		run.service.modes.setMode("full");
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(lines(run)).toHaveLength(1);
 		expect(wire(run, task.id).questionQueued).toBeUndefined();
 	});
 
 	it("beside the person's own escalation on the board: 回答待ち (the person is asked), the question queued all the same", async () => {
 		const { run, task } = setup();
-		await tick();
+		await nextMoment();
 		run.service.modes.setMode("off");
-		await tick();
+		await nextMoment();
 		// Raised with the member stopped: shown at once, to the screener,
 		// which off pauses; on for a pass, it is on the board.
 		run.status(WORKER, "idle");
-		await tick();
+		await nextMoment();
 		const own = run.service.escalations.raise({
 			origin: "leader",
 			kind: "question",
@@ -1216,21 +1207,21 @@ describe("a member's question while off (queued, said so, given once on)", () =>
 			title: "進める?",
 			markdown: BODY,
 		});
-		await tick();
+		await nextMoment();
 		expect(escalationState(run.service.escalations.byId(own.id)!)).toBe(
 			"screening",
 		);
 		run.service.modes.setMode("full");
-		await tick();
+		await nextMoment();
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(escalationState(run.service.escalations.byId(own.id)!)).toBe("open");
 		run.service.modes.setMode("off");
-		await tick();
+		await nextMoment();
 		ask(run);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(lines(run)).toEqual([]);
 		expect(run.service.states.all().get(task.id)).toEqual({ kind: "answer" });
 		expect(wire(run, task.id).questionQueued).toBe(true);
@@ -1238,86 +1229,86 @@ describe("a member's question while off (queued, said so, given once on)", () =>
 
 	it("given once before off: given no more in off, and queued", async () => {
 		const { run, task } = setup();
-		await tick();
+		await nextMoment();
 		ask(run);
-		await tick();
+		await nextMoment();
 		expect(lines(run)).toHaveLength(1);
 		run.service.modes.setMode("off");
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(lines(run)).toHaveLength(1);
 		expect(wire(run, task.id).questionQueued).toBe(true);
 	});
 
 	it("pinned: the mode does not hold it, so it goes to the leader at once and is not queued", async () => {
 		const { run, task } = setup();
-		await tick();
+		await nextMoment();
 		run.service.modes.setMode("off");
-		await tick();
+		await nextMoment();
 		run.service.tasks.setPinned(task.id, true);
 		ask(run);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(lines(run)).toHaveLength(1);
 		expect(wire(run, task.id).questionQueued).toBeUndefined();
 	});
 
 	it("across a restart in off, on the store read back from its JSON: still queued, given once on", async () => {
 		const { run, task } = setup();
-		await tick();
+		await nextMoment();
 		run.service.modes.setMode("off");
-		await tick();
+		await nextMoment();
 		ask(run);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		const again = world({
 			...undeclinable,
 			store: TaskStore.inMemory(
 				tasksFromJson(JSON.parse(JSON.stringify(tasksJson(run.store.file)))),
 			),
 			worker: { status: "waiting", question: ASK },
-			start: run.clock.now,
+			start: run.clock.now(),
 			mode: "off",
 		});
-		await tick();
+		await nextMoment();
 		observeAll(again, [followed(WORKER)]);
 		again.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(lines(again)).toEqual([]);
 		expect(wire(again, task.id).questionQueued).toBe(true);
 		again.service.modes.setMode("full");
-		await tick();
+		await nextMoment();
 		again.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(lines(again)).toHaveLength(1);
 	});
 
 	it("a permission prompt in off is not queued: it is the person's, on the board as 回答待ち", async () => {
 		const { run, task } = setup();
-		await tick();
+		await nextMoment();
 		run.service.modes.setMode("off");
-		await tick();
+		await nextMoment();
 		const agent = run.agents.find((one) => one.id === WORKER) as {
 			permission?: unknown;
 		};
 		agent.permission = {
-			request: "p1",
+			request: requestId("p1"),
 			what: "コマンド: rm -rf build",
 			choices: [
-				{ id: "allow", label: "Allow once", tone: "allow", takesText: false },
+				aRequestChoice({ id: "allow", label: "Allow once", tone: "allow" }),
 			],
 		} satisfies PermissionAsk;
 		run.status(WORKER, "waiting");
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(run.service.states.all().get(task.id)).toEqual({ kind: "answer" });
 		expect(wire(run, task.id).questionQueued).toBeUndefined();
 	});
@@ -1329,7 +1320,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 	/** `id` runs `devhub --tell browser ask`: in its turn, waiting on the person. */
 	const ask = (
 		run: ReturnType<typeof world>,
-		id: string,
+		id: AgentId,
 		text: string,
 		since: number,
 	) => {
@@ -1350,7 +1341,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 			.all()
 			.filter((one) => one.kind === "browser_handover" && isPending(one));
 	const setup = () => {
-		const declined: { agentId: string; since: number; words: string }[] = [];
+		const declined: { agentId: AgentId; since: number; words: string }[] = [];
 		const run = world({
 			ports: {
 				declineBrowserAsk: (agentId, since, words) => {
@@ -1368,7 +1359,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 
 	it("raises one browser_handover on the member's task, naming the agent, the page and its words, with a link to the browser", () => {
 		const { run, task } = setup();
-		const since = run.clock.now;
+		const since = run.clock.now();
 		ask(run, WORKER, "SSO でサインインしてください", since);
 		run.later(1_000);
 		const raised = handovers(run);
@@ -1393,7 +1384,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 
 	it("stands through its member's running turn, its age and the re-check, one number while the ask stands", () => {
 		const { run } = setup();
-		ask(run, WORKER, "CAPTCHA を解いてください", run.clock.now);
+		ask(run, WORKER, "CAPTCHA を解いてください", run.clock.now());
 		run.later(1_000);
 		const [raised] = handovers(run);
 		expect(raised).toBeDefined();
@@ -1411,7 +1402,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 
 	it("closes when the person hands the browser back, telling no one; the agent resumes from the browser", () => {
 		const { run, task, declined } = setup();
-		ask(run, WORKER, "2FA のコードを入れてください", run.clock.now);
+		ask(run, WORKER, "2FA のコードを入れてください", run.clock.now());
 		run.later(1_000);
 		const [raised] = handovers(run);
 		over(run, WORKER);
@@ -1428,7 +1419,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 
 	it("declines the ask with the person's words on 「できない」, and only that ask", async () => {
 		const { run, declined } = setup();
-		const since = run.clock.now;
+		const since = run.clock.now();
 		ask(run, WORKER, "サインインしてください", since);
 		run.later(1_000);
 		const [raised] = handovers(run);
@@ -1442,7 +1433,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 		]);
 		expect(handovers(run)).toEqual([]);
 		// The button alone carries no words of its own.
-		const next = run.clock.now + 5_000;
+		const next = run.clock.now() + 5_000;
 		run.later(5_000);
 		ask(run, WORKER, "もう一度サインインしてください", next);
 		run.later(1_000);
@@ -1462,7 +1453,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 
 	it("closes when the ask is withdrawn: the member interrupted, or stopped and gone", () => {
 		const { run, declined } = setup();
-		ask(run, WORKER, "サインインしてください", run.clock.now);
+		ask(run, WORKER, "サインインしてください", run.clock.now());
 		run.later(1_000);
 		const [first] = handovers(run);
 		// Interrupted (the person's instruction): the browser withdraws the
@@ -1473,7 +1464,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 		expect(handovers(run)).toEqual([]);
 		expect(run.store.escalation(first!.id)?.withdrawn).toBeDefined();
 		// Asked again, then the agent stopped and gone from the roster.
-		ask(run, WORKER, "もう一度", run.clock.now);
+		ask(run, WORKER, "もう一度", run.clock.now());
 		run.later(1_000);
 		const [second] = handovers(run);
 		expect(second!.id).not.toBe(first!.id);
@@ -1491,7 +1482,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 
 	it("leaves an agent on no task as it was: its browser shows its ask, nothing is raised", () => {
 		const run = world({ managed: true, ...undeclinable });
-		ask(run, WORKER, "サインインしてください", run.clock.now);
+		ask(run, WORKER, "サインインしてください", run.clock.now());
 		run.later(61_000);
 		expect(
 			run.service.escalations
@@ -1512,7 +1503,7 @@ describe("DevHub's question about a secret, for a task's member (docs/orchestrat
 	/** The questions standing for `id` now, as DevHub's register has them. */
 	const standing = (
 		run: ReturnType<typeof world>,
-		id: string,
+		id: AgentId,
 		asked: readonly Asked[],
 	) => {
 		(

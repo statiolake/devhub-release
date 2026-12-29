@@ -10,6 +10,7 @@
  * a step that takes what is made later does not compile.
  */
 
+import { stepTrace } from "./startSteps.js";
 import { failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
 import { StartupRefusal } from "../diagnostics/mainErrors.js";
@@ -63,7 +64,7 @@ export class StartPlan<Had> {
 			} catch (error: unknown) {
 				throw failedAt(step.name, error);
 			}
-			startupTrace(`main:${step.name}`);
+			startupTrace(stepTrace(step.name));
 			if (step.opens !== undefined)
 				startGate.open(
 					step.opens === "everything" ? "everything" : step.opens(had),

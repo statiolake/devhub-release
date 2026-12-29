@@ -1,10 +1,10 @@
+import type { ProgramRan } from "../../../model/endedWords.js";
 import { describe, expect, it } from "vitest";
 import { Refusal } from "../../../model/refusal.js";
-import type { OneShotExit } from "./bare.js";
 import { oneShotArgs, oneShotReply } from "./bareOneShot.js";
 import { CLAUDE_BARE_FLAGS } from "./claude/bare.js";
 
-const exit = (stdout: string, code = 0, stderr = ""): OneShotExit => ({
+const exit = (stdout: string, code = 0, stderr = ""): ProgramRan => ({
 	stdout,
 	stderr,
 	code,

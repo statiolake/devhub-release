@@ -27,19 +27,21 @@
  * here).
  */
 
-import type { AgentId, SessionId } from "../../model/ids.js";
+import { agentTurnDone } from "../../model/agentStatus.js";
+import { limitStopOf } from "../../model/agentReading.js";
+import { agentIdWritten } from "../../model/ids.js";
+import { isRecord } from "../../model/record.js";
+import type { AgentId, SessionId, AgentProfileId } from "../../model/ids.js";
 import { type MachineId, THIS_MACHINE } from "../../model/machineId.js";
 import type { Agent } from "../../model/agent.js";
 import { inClaudeConfigDir } from "./conversation/claude/sessionFiles.js";
 import type { RestartOptions } from "./conversation/handle.js";
 import { limitOver } from "../../model/conversationReadings.js";
-import { clockTime } from "../../model/clockTime.js";
+import { resetsWords } from "../../model/clockTime.js";
 import { failureText } from "../../model/failure.js";
 import {
-	FIVE_HOUR_MINUTES,
-	usageWindow,
-	WEEK_MINUTES,
-	usageWindowWords,
+	planWindowName,
+	type PlanWindow,
 	type SeenUsageWindow,
 	supersedes,
 	type UsageWindow,
@@ -51,9 +53,11 @@ import {
 } from "./conversation/agentRecords.js";
 import {
 	accountsHere,
+	type RanOut,
 	windowsAtSwitch,
 	windowsBelowSwitch,
 	type ClaudeRound,
+	untilWords,
 } from "./claudeBilling.js";
 
 /** The account an Agent was moved to, kept across a restart of DevHub (`claude-accounts.json`). */
@@ -65,13 +69,14 @@ export interface AccountRecord {
 }
 
 export const ACCOUNT_RECORDS: AgentRecordsKind<AccountRecord> = {
+	id: agentIdWritten,
 	key: "account",
+	called: "エージェントのアカウントの記録",
 	lost: "別のアカウントにいる Claude エージェントが分からなくなったため、どれも空きのある最初のアカウントで始めます",
 	decode: (value, agentId) => {
 		const record = value as Partial<Record<keyof AccountRecord, unknown>>;
 		if (
-			typeof value !== "object" ||
-			value === null ||
+			!isRecord(value) ||
 			typeof record.account !== "string" ||
 			typeof record.since !== "number"
 		)
@@ -97,16 +102,23 @@ export interface AccountStart {
 	readonly agentId: AgentId;
 	readonly machine: MachineId;
 	/** The profile it is started from. */
-	readonly profile: string;
+	readonly profile: AgentProfileId;
 }
 
 /** Why an account is out, and until when. */
 interface Out {
 	/** The reset that brings it back; undefined: the next reading says. */
 	readonly until: number | undefined;
+	/** The window it ran out of. */
+	readonly which: PlanWindow;
 	/** When it was found out, for `windowsBelowSwitch`. */
 	readonly since: number;
 	readonly reason: string;
+}
+
+/** Which window an account whose `full` ones these are is out of: the week over the 5-hour. */
+function worst(full: readonly RanOut[]): PlanWindow {
+	return full.some((one) => one.which === "weekly") ? "weekly" : "five-hour";
 }
 
 /** What Claude's sessions are read with (`conversation/claude/sessions.ts`): `ClaudeAccounts`. */
@@ -152,7 +164,7 @@ export class ClaudeAccounts {
 	/** The latest windows each account's reader read, with when. */
 	readonly #windows = new Map<string, readonly SeenUsageWindow[]>();
 	/** Agents being moved now: one move at a time each. */
-	readonly #switching = new Set<string>();
+	readonly #switching = new Set<AgentId>();
 
 	constructor(options: ClaudeAccountsOptions) {
 		this.#options = options;
@@ -197,14 +209,12 @@ export class ClaudeAccounts {
 		const full = windowsAtSwitch(seen, this.#options.weeklyPercent(), now);
 		if (full.length > 0) {
 			const until = Math.max(...full.map((one) => one.resetsAt));
-			const which = usageWindowWords(
-				usageWindow(
-					full.some((one) => one.which === "weekly")
-						? WEEK_MINUTES
-						: FIVE_HOUR_MINUTES,
-				).window,
-			);
-			this.#markOut(account, until, `${which}の上限に達しました`);
+			const which = worst(full);
+			this.#markOut(account, {
+				until,
+				which,
+				reason: `${planWindowName(which)}の上限に達しました`,
+			});
 			return;
 		}
 		const out = this.#out.get(account);
@@ -215,17 +225,17 @@ export class ClaudeAccounts {
 			this.#back(account, "使用量が再び上限を下回りました");
 	}
 
-	#markOut(account: string, until: number | undefined, why: string): void {
+	#markOut(account: string, out: Omit<Out, "since">): void {
+		const { until, which, reason } = out;
 		const was = this.#out.get(account);
-		if (was !== undefined && was.until === until) return;
+		if (was !== undefined && was.until === until && was.which === which) return;
 		this.#out.set(account, {
-			until,
+			...out,
 			since: was?.since ?? this.#options.now(),
-			reason: why,
 		});
-		const reset =
-			until === undefined ? "" : ` until ${new Date(until).toISOString()}`;
-		this.#options.log(`[accounts] ${account} is out: ${why}${reset}`);
+		this.#options.log(
+			`[accounts] ${account} is out: ${reason}${untilWords(until)}`,
+		);
 	}
 
 	#back(account: string, why: string): void {
@@ -256,25 +266,13 @@ export class ClaudeAccounts {
 	 * (`ClaudeBilling.noteExhausted`). Undefined: one has room, or none said
 	 * when.
 	 */
-	firstBack():
-		| { readonly resetsAt: number; readonly which: "weekly" | "five-hour" }
-		| undefined {
+	firstBack(): RanOut | undefined {
 		if (!this.allOut()) return undefined;
-		const now = this.#options.now();
 		const backs = this.#options.accounts().flatMap(({ id }) => {
-			const until = this.#out.get(id)?.until;
-			if (until === undefined) return [];
-			const weekly = windowsAtSwitch(
-				this.#windows.get(id) ?? [],
-				this.#options.weeklyPercent(),
-				now,
-			).some((one) => one.which === "weekly");
-			return [
-				{
-					resetsAt: until,
-					which: weekly ? ("weekly" as const) : ("five-hour" as const),
-				},
-			];
+			const out = this.#out.get(id);
+			return out?.until === undefined
+				? []
+				: [{ resetsAt: out.until, which: out.which }];
 		});
 		return backs.sort((a, b) => a.resetsAt - b.resetsAt)[0];
 	}
@@ -303,6 +301,11 @@ export class ClaudeAccounts {
 		);
 	}
 
+	/** `manages`, for what runs on this Mac alone. */
+	managesHere(profile: AgentProfileId): boolean {
+		return this.manages({ machine: THIS_MACHINE, profile });
+	}
+
 	/**
 	 * The Agent runs from a profile chosen for it now (a switch of profile):
 	 * the account it was moved to before is forgotten, so it starts on that
@@ -315,7 +318,7 @@ export class ClaudeAccounts {
 	}
 
 	/** The account an Agent runs on now: the one it was moved to, else its own profile. */
-	accountOf(agentId: AgentId, profile: string): string {
+	accountOf(agentId: AgentId, profile: AgentProfileId): string {
 		const record = this.#options.records.get(agentId);
 		const listed = this.#options.accounts();
 		if (record !== undefined && listed.some((one) => one.id === record.account))
@@ -324,19 +327,23 @@ export class ClaudeAccounts {
 	}
 
 	/** The account's name, when the Agent is on one other than its own profile (for its row). */
-	movedTo(agentId: AgentId, profile: string): string | undefined {
+	movedTo(agentId: AgentId, profile: AgentProfileId): string | undefined {
 		if (!this.enabled) return undefined;
 		const account = this.accountOf(agentId, profile);
 		if (account === profile) return undefined;
-		return this.#options.accounts().find((one) => one.id === account)?.name;
+		return this.#account(account)?.name;
 	}
 
 	/** The first listed account that is not out, `current` first if it is not. */
 	#pick(current: string): ClaudeAccount | undefined {
-		const accounts = this.#options.accounts();
-		const own = accounts.find((one) => one.id === current);
+		const own = this.#account(current);
 		if (own !== undefined && !this.isOut(own.id)) return own;
-		return accounts.find((one) => !this.isOut(one.id));
+		return this.#options.accounts().find((one) => !this.isOut(one.id));
+	}
+
+	/** The listed account of `id`. */
+	#account(id: string): ClaudeAccount | undefined {
+		return this.#options.accounts().find((one) => one.id === id);
 	}
 
 	/**
@@ -354,9 +361,7 @@ export class ClaudeAccounts {
 		if (!this.manages(agent)) return undefined;
 		const options = this.#options;
 		const current = this.accountOf(agent.agentId, agent.profile);
-		const target =
-			this.#pick(current) ??
-			options.accounts().find((one) => one.id === current);
+		const target = this.#pick(current) ?? this.#account(current);
 		if (target === undefined) return undefined;
 		if (session !== undefined) this.#bring(session, target);
 		if (
@@ -371,13 +376,11 @@ export class ClaudeAccounts {
 					since: options.now(),
 				});
 			if (target.id !== current) {
-				const from = options.accounts().find((one) => one.id === current);
+				const from = this.#account(current);
 				const why = this.#out.get(current)?.reason;
 				const until = this.#out.get(current)?.until;
 				const reset =
-					until === undefined
-						? ""
-						: `（${clockTime(until, options.now())} にリセット）`;
+					until === undefined ? "" : `（${resetsWords(until, options.now())}）`;
 				options.log(
 					`[accounts] ${agent.agentId} (${agent.name}) moved from ${current} to ${target.id}${why === undefined ? "" : `: ${current} ${why}`}`,
 				);
@@ -401,7 +404,7 @@ export class ClaudeAccounts {
 	): Readonly<Record<string, string>> | undefined {
 		if (!this.manages(agent)) return undefined;
 		const current = this.accountOf(agent.agentId, agent.profile);
-		const account = this.#options.accounts().find((one) => one.id === current);
+		const account = this.#account(current);
 		return account === undefined
 			? undefined
 			: inClaudeConfigDir(account.configDir);
@@ -414,11 +417,11 @@ export class ClaudeAccounts {
 	 * recorded: a one-shot run is no Agent, and the next starts afresh.
 	 * Undefined: not a listed profile, its own environment as always.
 	 */
-	oneShotEnv(profile: string): Readonly<Record<string, string>> | undefined {
-		if (!this.manages({ machine: THIS_MACHINE, profile })) return undefined;
-		const target =
-			this.#pick(profile) ??
-			this.#options.accounts().find((one) => one.id === profile);
+	oneShotEnv(
+		profile: AgentProfileId,
+	): Readonly<Record<string, string>> | undefined {
+		if (!this.managesHere(profile)) return undefined;
+		const target = this.#pick(profile) ?? this.#account(profile);
 		return target === undefined
 			? undefined
 			: inClaudeConfigDir(target.configDir);
@@ -495,15 +498,26 @@ export class ClaudeAccounts {
 		const profile = agent.profile.id;
 		if (!this.manages({ machine, profile })) return true;
 		const account = this.accountOf(agent.id, profile);
-		const stop = stopped?.kind === "limit" ? stopped : undefined;
+		const stop = limitStopOf({ lastTurn: { stopped } });
 		const standing = stop !== undefined && !stop.over;
 		if (standing)
-			this.#markOut(account, stop.resetsAt, "使用量の上限で停止しました");
+			this.#markOut(account, {
+				until: stop.resetsAt,
+				// A stop does not say its window: the week where that is read full.
+				which: worst(
+					windowsAtSwitch(
+						this.#windows.get(account) ?? [],
+						this.#options.weeklyPercent(),
+						this.#options.now(),
+					),
+				),
+				reason: "使用量の上限で停止しました",
+			});
 		if (unasked) return true;
 		if (this.#switching.has(agent.id)) return false;
 		if (!this.isOut(account)) return false;
 		if (this.#pick(account) === undefined) return true;
-		if (status !== "idle" && !standing) return false;
+		if (!agentTurnDone(status) && !standing) return false;
 		this.#move(agent);
 		return false;
 	}

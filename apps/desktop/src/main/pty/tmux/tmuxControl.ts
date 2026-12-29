@@ -14,28 +14,13 @@
  * Pure: no process, no timers (`machineStream.ts` runs a client).
  */
 
-/** A pane, window or session id as tmux writes it, without its sigil. */
-export type TmuxId = number;
-
-/** One node of a window's layout: a pane, or a row or column of nodes. */
-export type TmuxLayoutNode =
-	| {
-			readonly kind: "pane";
-			readonly pane: TmuxId;
-			readonly width: number;
-			readonly height: number;
-			readonly x: number;
-			readonly y: number;
-	  }
-	| {
-			/** `{…}`: side by side. `[…]`: one above the other. */
-			readonly kind: "row" | "column";
-			readonly width: number;
-			readonly height: number;
-			readonly x: number;
-			readonly y: number;
-			readonly children: readonly TmuxLayoutNode[];
-	  };
+import { isWhole } from "../../../model/jsonValue.js";
+import { joinBytes } from "../../../model/joinBytes.js";
+import {
+	parseLayout,
+	type TmuxId,
+	type TmuxLayoutNode,
+} from "../../../model/tmuxWindowLayout.js";
 
 export type ControlEvent =
 	| {
@@ -149,65 +134,7 @@ function isOctal(byte: number | undefined): boolean {
 export function parseId(text: string | undefined): TmuxId | undefined {
 	if (text === undefined || text.length < 2) return undefined;
 	const n = Number(text.slice(1));
-	return Number.isInteger(n) && n >= 0 ? n : undefined;
-}
-
-/**
- * Parse a layout as `window_layout` writes it: `csum,WxH,X,Y` and then a
- * pane id (`,7`), or `{…}` / `[…]` of children separated by commas.
- */
-export function parseLayout(text: string): TmuxLayoutNode {
-	const comma = text.indexOf(",");
-	if (comma < 0) throw new Error(`not a layout: ${text}`);
-	let i = comma + 1;
-	const number = (): number => {
-		const start = i;
-		while (
-			i < text.length &&
-			text.charCodeAt(i) >= 0x30 &&
-			text.charCodeAt(i) <= 0x39
-		)
-			i++;
-		if (i === start) throw new Error(`bad layout at ${String(i)}: ${text}`);
-		return Number(text.slice(start, i));
-	};
-	const expect = (c: string): void => {
-		if (text[i] !== c)
-			throw new Error(`expected '${c}' at ${String(i)}: ${text}`);
-		i++;
-	};
-	const node = (): TmuxLayoutNode => {
-		const width = number();
-		expect("x");
-		const height = number();
-		expect(",");
-		const x = number();
-		expect(",");
-		const y = number();
-		const open = text[i];
-		if (open === "{" || open === "[") {
-			i++;
-			const children: TmuxLayoutNode[] = [node()];
-			while (text[i] === ",") {
-				i++;
-				children.push(node());
-			}
-			expect(open === "{" ? "}" : "]");
-			return {
-				kind: open === "{" ? "row" : "column",
-				width,
-				height,
-				x,
-				y,
-				children,
-			};
-		}
-		expect(",");
-		return { kind: "pane", pane: number(), width, height, x, y };
-	};
-	const root = node();
-	if (i !== text.length) throw new Error(`trailing text in layout: ${text}`);
-	return root;
+	return isWhole(n, 0) ? n : undefined;
 }
 
 /** Every pane of a layout, in order. */
@@ -274,15 +201,14 @@ export function tmuxCommandLine(words: readonly string[]): string {
  */
 export class ControlParser {
 	#pending: Uint8Array = new Uint8Array(0);
-	#block: { number: number; own: boolean; lines: string[] } | undefined;
+	#block:
+		| (Pick<Extract<ControlEvent, { type: "reply" }>, "number" | "own"> & {
+				lines: string[];
+		  })
+		| undefined;
 
 	feed(chunk: Uint8Array, emit: (event: ControlEvent) => void): void {
-		let data = chunk;
-		if (this.#pending.length > 0) {
-			data = new Uint8Array(this.#pending.length + chunk.length);
-			data.set(this.#pending);
-			data.set(chunk, this.#pending.length);
-		}
+		const data = joinBytes([this.#pending, chunk]);
 		let start = 0;
 		for (;;) {
 			const end = data.indexOf(NL, start);

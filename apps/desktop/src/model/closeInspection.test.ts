@@ -1,3 +1,4 @@
+import { codeOf } from "./domainError.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   agentsInspection,
@@ -12,20 +13,11 @@ import {
 } from "./closeInspection.js";
 import { interruptsNothing } from "./agent.js";
 import type { AgentStatus } from "./agentStatus.js";
-import { DomainError, DomainErrorCode } from "./domainError.js";
+import { DomainErrorCode } from "./domainError.js";
 import { workspaceId } from "./ids.js";
 import { NO_NAME } from "./editorSession.js";
 
 const UUID_A = "550e8400-e29b-41d4-a716-446655440000";
-function codeOf(run: () => unknown): DomainErrorCode | undefined {
-  try {
-    run();
-  } catch (error) {
-    return error instanceof DomainError ? error.code : undefined;
-  }
-  return undefined;
-}
-
 describe("close inspection", () => {
   it("asks nothing when every resource is clean", () => {
     expect(asksBeforeClose(CLEAN_INSPECTION)).toBe(false);

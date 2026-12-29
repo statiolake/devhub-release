@@ -4,7 +4,8 @@
  */
 
 import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
-import type { UnreadFields, Reader } from "./reader.js";
+import type { Reader } from "./reader.js";
+import type { UnreadFields } from "../fieldReader.js";
 import type { ImageRef } from "../../../../model/conversation.js";
 import { ProtocolMismatch } from "../protocolAdapter.js";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.js";
@@ -200,15 +201,7 @@ function userInput(r: Reader, value: unknown, path: string): UserMessageInput {
 			const url = r.nullableString(o, "url", path);
 			// An image the OpenAI file store holds: named, not drawable here.
 			if (url === null) {
-				const file = r.string(o, "fileId", path);
-				return {
-					type: "image",
-					image: {
-						mediaType: "image/*",
-						source: { kind: "file", path: file },
-						label: file,
-					},
-				};
+				return pictureFile(r.string(o, "fileId", path));
 			}
 			return {
 				type: "image",
@@ -216,15 +209,7 @@ function userInput(r: Reader, value: unknown, path: string): UserMessageInput {
 			};
 		}
 		case "localImage": {
-			const file = r.string(o, "path", path);
-			return {
-				type: "image",
-				image: {
-					mediaType: "image/*",
-					source: { kind: "file", path: file },
-					label: file,
-				},
-			};
+			return pictureFile(r.string(o, "path", path));
 		}
 		default:
 			return {
@@ -476,3 +461,21 @@ export function imageAt(url: string): ImageRef {
 				label: "image",
 			};
 }
+
+/** A picture sent as a file. */
+function pictureFile(path: string): UserMessageInput {
+	return {
+		type: "image",
+		image: {
+			mediaType: "image/*",
+			source: { kind: "file", path },
+			label: path,
+		},
+	};
+}
+
+/** `changes` as the drawn entry and the request card hold them. */
+export const fileDiffs = (
+	changes: readonly CodexFileChange[],
+): { readonly path: string; readonly unifiedDiff: string }[] =>
+	changes.map(({ path, diff }) => ({ path, unifiedDiff: diff }));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLOCK, tarRecords } from "./tar.js";
+import { BLOCK, TAR_END, tarEnd, tarFile, tarRecords } from "./tar.js";
 
 /** One entry: its header and its body, padded to whole blocks. */
 function entry(name: string, body: string, type = "0"): Uint8Array {
@@ -45,6 +45,28 @@ describe("the entries of a tar", () => {
 		const whole = entry("a", "x".repeat(BLOCK * 2));
 		expect(() => [...tarRecords(whole.subarray(0, BLOCK * 2))]).toThrow(
 			/cut off/u,
+		);
+	});
+
+	it("appends a file where an archive's entries end", () => {
+		const whole = tar(entry("a", "one"), TAR_END);
+		const longer = tar(
+			whole.subarray(0, tarEnd(whole)),
+			...tarFile("b", new TextEncoder().encode("two"), true),
+			TAR_END,
+		);
+		expect(
+			[...tarRecords(longer)].map(({ name, executable, body }) => [
+				name,
+				executable,
+				new TextDecoder().decode(body),
+			]),
+		).toEqual([
+			["a", false, "one"],
+			["b", true, "two"],
+		]);
+		expect(() => tarFile("x".repeat(101), new Uint8Array(), false)).toThrow(
+			/too long/u,
 		);
 	});
 });

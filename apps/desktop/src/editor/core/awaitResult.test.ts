@@ -8,19 +8,11 @@
  */
 
 import { machineFile } from "../../model/workspaceFile";
-import { oneWindow } from "./tree.testKit";
+import { store } from "./tree.testKit";
 import { describe, expect, it } from "vitest";
-import { bufferFlags, bufferOfFile, editBuffer } from "../session/buffers";
+import { bufferFlags, bufferOfFile } from "../session/buffers";
 import { SessionStore } from "../session/host";
-import {
-  bufferName,
-  currentBuffer,
-  currentWindow,
-  withWindow,
-  type Session,
-  type SessionStep,
-} from "../session/model";
-import { openPath } from "../session/open";
+import { bufferName, currentBuffer, currentWindow } from "../session/model";
 import { diagnosticFloat } from "./actions/diagnostic";
 import { CANNOT_WAIT } from "./engineCore";
 import { jumpList } from "./jumps";
@@ -196,9 +188,9 @@ describe("a waiting command", () => {
   it("shows the wait in the status bar once it has lasted the clock's threshold", () => {
     const { v } = waitingVim("|a\nb");
     v.keys("=j");
-    v.clock.tick(v.clock.waitAfterMs - 1);
+    v.clock.advance(v.clock.waitAfterMs - 1);
     expect(v.engine.waitingFor?.busy).toBe(false);
-    v.clock.tick(1);
+    v.clock.advance(1);
     expect(v.engine.waitingFor?.busy).toBe(true);
   });
 
@@ -226,13 +218,13 @@ describe("a waiting command", () => {
   it("misses its deadline: who did not answer what, in how long", () => {
     const { v, server } = waitingVim("|a\nb");
     v.keys("=jx");
-    v.clock.tick(DEADLINE_MS.long);
+    v.clock.advance(DEADLINE_MS.long);
     expect(server.last().cancelled).toBe(1);
     expect(v.engine.waiting).toBe(false);
     expect(said(v)).toBe(
       "E: fake-ls が textDocument/formatting に 30 秒以内に応答しませんでした (待機中に入力した 1 個のキーを破棄しました)",
     );
-    expect(v.clock.pending).toBe(0);
+    expect(v.clock.waits).toEqual([]);
   });
 
   it("refuses a stale answer: the buffer changed while it waited", async () => {
@@ -280,10 +272,10 @@ describe("a waiting command", () => {
     });
     v.keys(":choose<CR>");
     expect(v.engine.waiting).toBe(true);
-    v.clock.tick(10 * 60 * 60 * 1000);
+    v.clock.advance(10 * 60 * 60 * 1000);
     expect(v.engine.waiting).toBe(true);
     expect(v.engine.waitingFor?.busy).toBe(false);
-    expect(v.clock.pending).toBe(0);
+    expect(v.clock.waits).toEqual([]);
   });
 
   it("ignoreChanges takes the answer though the buffer changed", async () => {
@@ -521,14 +513,6 @@ describe("where it may not wait", () => {
 });
 
 describe("a deferred motion", () => {
-  function store(): SessionStore {
-    let s = must(openPath(oneWindow(), { file: machineFile("a") }));
-    s = must(openPath(s, { file: machineFile("b") }));
-    s = must(editBuffer(s, { buffer: 1 }));
-    s = withWindow(s, { ...currentWindow(s), alternate: undefined });
-    return new SessionStore({ session: s, effects: [] });
-  }
-
   it("jumps in this buffer, one cursor, on the jump list", async () => {
     const s = store();
     const { v, server } = waitingVim("a|b\nc|d\nef", s);
@@ -648,8 +632,3 @@ describe("an engine that goes", () => {
     v.keys("x").is("|!\nb");
   });
 });
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}

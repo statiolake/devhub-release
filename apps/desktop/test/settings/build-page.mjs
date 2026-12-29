@@ -3,26 +3,10 @@
  * `page.tsx` into `out/test-settings/`, with the page's own stylesheets.
  */
 
-import { copyFileSync, mkdirSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { bundledPages } from "../harness/pages.mjs";
 
-const here = (path) => fileURLToPath(new URL(path, import.meta.url));
-const out = here("../../out/test-settings/");
-mkdirSync(out, { recursive: true });
-await build({
-  entryPoints: { page: here("page.tsx") },
-  bundle: true,
-  outdir: out,
-  jsx: "automatic",
-  loader: {
-    ".svg": "dataurl",
-    ".woff2": "dataurl",
-    ".webp": "dataurl",
-    ".woff": "dataurl",
-    ".ttf": "dataurl",
-  },
-  define: { "process.env.NODE_ENV": '"production"' },
-  logLevel: "warning",
+await bundledPages({
+  scripts: ["test/settings/page.tsx"],
+  documents: ["test/settings/page.html"],
+  to: "out/test-settings",
 });
-copyFileSync(here("page.html"), `${out}page.html`);

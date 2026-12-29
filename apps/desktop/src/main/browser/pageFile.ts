@@ -30,10 +30,12 @@ export async function pageFile(named: string): Promise<PageFile> {
 		path = await realpath(named);
 		stat = await lstat(path);
 	} catch {
-		throw new Refusal(`${named} is not there on this machine.`);
+		throw new Refusal(`${named} はこのマシンにない。`);
 	}
 	if (!stat.isFile())
-		throw new Refusal(`${named} is not a file: a page takes files.`);
+		throw new Refusal(
+			`${named} はファイルではない。ページに渡せるのはファイルだけ。`,
+		);
 	return { path, named, dev: stat.dev, ino: stat.ino };
 }
 

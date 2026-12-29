@@ -5,10 +5,12 @@
  * One end of it is said once, and fails whoever waits for an answer.
  */
 
+import { textOrJson } from "../../model/jsonValue.js";
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
-import { programSaid } from "../../model/programSaid.js";
+import { programSaid, stderrEnd } from "../../model/programSaid.js";
 import { endedAs, endedWords } from "../../model/endedWords.js";
+import { stillRuns } from "../../model/stillRuns.js";
 import { failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
 import type { MachineCommand } from "../runtime/runtime.js";
@@ -56,9 +58,6 @@ export function saidBy(who: string, words: string): string {
  * own holding it) before its end is said all the same.
  */
 const CLOSE_GRACE_MS = 1_000;
-
-/** How much of stderr a failure quotes: the end is where a reason is. */
-export const STDERR_TAIL = 2048;
 
 /** How long a killed process has to go before it is killed hard. */
 export const KILL_GRACE_MS = 5_000;
@@ -109,13 +108,12 @@ export function spawnLineProcess(
 	});
 	child.stderr.setEncoding("utf8");
 	child.stderr.on("data", (chunk: string) => {
-		stderr = (stderr + chunk).slice(-STDERR_TAIL);
+		stderr = stderrEnd(stderr, chunk);
 	});
 	const lines = createInterface({ input: child.stdout });
 	return {
 		send(message) {
-			const line =
-				typeof message === "string" ? message : JSON.stringify(message);
+			const line = textOrJson(message);
 			child.stdin.write(`${line}\n`);
 		},
 		onLine(listener) {
@@ -129,9 +127,9 @@ export function spawnLineProcess(
 			child.stdin.end();
 			child.kill();
 			// A CLI that does not go on SIGTERM is not left behind.
-			if (child.exitCode === null && child.signalCode === null) {
+			if (stillRuns(child)) {
 				const timer = setTimeout(() => {
-					if (child.exitCode === null && child.signalCode === null) {
+					if (stillRuns(child)) {
 						endGroup(child);
 					}
 				}, KILL_GRACE_MS);

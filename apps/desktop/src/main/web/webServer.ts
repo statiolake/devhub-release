@@ -28,6 +28,7 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize } from "node:path";
+import { contentTypeOf } from "../contentTypes.js";
 import type { ShellPalette } from "../../model/palette.js";
 import { PHONE_STATES } from "../../ipc/phone.js";
 import {
@@ -57,21 +58,24 @@ import {
 	wireParse,
 	wireStringify,
 	streamFrame,
+	PAGE_OF_ANOTHER_BUILD,
+	SCAN_ANOTHER_CODE,
 } from "../../ipc/webWire.js";
 import { failureText, failureStack } from "../../model/failure.js";
 import { withPhoneAsks } from "../shell/phoneAsks.js";
 import { served } from "../shell/shellPageProtocol.js";
 import { AskedCalls, type CallReply } from "./askedCalls.js";
-import type { AppErrorWire } from "../../ipc/failure.js";
+import type { AppError } from "../../model/appError.js";
 import {
 	askedAmiss,
 	CallRefused,
 	type PhoneHandler,
 	runWebCall,
+	notFound,
 } from "./webCalls.js";
 import type { PhoneStream } from "./phoneStream.js";
 import type { WebConversations } from "./webConversations.js";
-import { builtPage, sayingItsBuild } from "./pageBuild.js";
+import { WEB_PAGE, builtPage, sayingItsBuild } from "./pageBuild.js";
 import { withPort } from "./webAddresses.js";
 import { answerEncoding, sendCompressed } from "./webEncoding.js";
 import { WebFiles } from "./webFiles.js";
@@ -79,6 +83,7 @@ import {
 	RENEW_WARNING_MS,
 	type WebSession,
 	type WebSessions,
+	type WebSessionId,
 } from "./webSessions.js";
 import { SseWriter } from "./sseWriter.js";
 import { requestFailure } from "../pageIpc.js";
@@ -136,20 +141,20 @@ const KEEPALIVE_MS = 30_000;
 const CSP =
 	"default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-/** The page's files, by extension. */
-const FILE_TYPES: Readonly<Record<string, string>> = {
-	".js": "text/javascript",
-	".mjs": "text/javascript",
-	".css": "text/css",
-	".json": "application/json",
-	".svg": "image/svg+xml",
-	".png": "image/png",
-	".webp": "image/webp",
-	".woff2": "font/woff2",
-	".woff": "font/woff",
-	".ttf": "font/ttf",
-	".wasm": "application/wasm",
-};
+/** The kinds of file the page is made of: nothing else in its folder is served. */
+const PAGE_FILES: ReadonlySet<string> = new Set([
+	".js",
+	".mjs",
+	".css",
+	".json",
+	".svg",
+	".png",
+	".webp",
+	".woff2",
+	".woff",
+	".ttf",
+	".wasm",
+]);
 
 /**
  * A name a request may carry in `Host`: `localhost`, an address (v4 or v6
@@ -196,7 +201,7 @@ function signedInAs(
 			: page === undefined
 				? "このスマートフォンのサインインには、ページだけが持つ鍵がありません（DevHub の更新や、ブラウザのデータの消去のあとに起こります）。DevHub で新しい QR コードを読み取って、もう一度サインインしてください。"
 				: // A session that ended leaves nothing behind that says how.
-					"このスマートフォンのサインインは終わっています（DevHub でサインアウトされたか、期限が切れました）。DevHub で新しい QR コードを読み取ってください。",
+					`このスマートフォンのサインインは終わっています（DevHub でサインアウトされたか、期限が切れました）。${SCAN_ANOTHER_CODE}`,
 	);
 }
 
@@ -309,13 +314,13 @@ function record(value: unknown): Record<string, unknown> {
 	if (!isRecord(value)) {
 		throw askedAmiss(REFUSED, "Body is not an object.");
 	}
-	return value as Record<string, unknown>;
+	return value;
 }
 
 /** One open page's stream: where its pushes go, and what it attached. */
 interface Stream extends PhoneStream {
 	/** The sign-in the stream was opened with (`WebSession.id`): it ends with it. */
-	readonly session: string;
+	readonly session: WebSessionId;
 	/** `key`: what a newer one supersedes (`SseWriter`); absent, it must arrive. */
 	send(channel: string, payloadJson: string, key?: string): void;
 	/** Say how a state stands, unless the page has it so. */
@@ -336,7 +341,7 @@ interface Context {
 	readonly openStream: (
 		request: IncomingMessage,
 		response: ServerResponse,
-		session: string,
+		session: WebSessionId,
 		has: ReadonlySet<string>,
 	) => void;
 	/** What a call that failed is answered with, as a page is told it (`requestFailure`), raised when DevHub did not expect it. */
@@ -359,7 +364,7 @@ async function sendPage(
 		request,
 		response,
 		context,
-		"web.html",
+		WEB_PAGE,
 		Buffer.from(served(html, context.palette()).replaceAll('="./', '="/')),
 		{
 			"content-type": "text/html; charset=utf-8",
@@ -397,16 +402,18 @@ async function sendFile(
 	context: Context,
 	path: string,
 ): Promise<void> {
-	const type = FILE_TYPES[extname(path).toLowerCase()];
-	if (type === undefined) throw askedAmiss(404, "Not found.");
+	const type = PAGE_FILES.has(extname(path).toLowerCase())
+		? contentTypeOf(path)
+		: undefined;
+	if (type === undefined) throw notFound();
 	const root = await realpath(context.shellRoot);
 	let real: string;
 	try {
 		real = await realpath(normalize(join(root, decodeURIComponent(path))));
 	} catch {
-		throw askedAmiss(404, "Not found.");
+		throw notFound();
 	}
-	if (!isWithin(real, root)) throw askedAmiss(404, "Not found.");
+	if (!isWithin(real, root)) throw notFound();
 	await sendKept(
 		request,
 		response,
@@ -442,7 +449,7 @@ async function route(
 		throw new CallRefused(
 			ANOTHER_BUILD,
 			"The page is of another build than this DevHub, which takes nothing from it. Load the page again, then look at what came of what it had asked.",
-			"このページは、今動いている DevHub と版が違います。ここからの操作は受け付けられず、表示も更新されません。ページを再読み込みして、行った操作の結果を確かめてください。",
+			`${PAGE_OF_ANOTHER_BUILD}ここからの操作は受け付けられず、表示も更新されません。ページを再読み込みして、行った操作の結果を確かめてください。`,
 		);
 
 	if (method === "POST") {
@@ -552,13 +559,13 @@ async function route(
 		await sendReply(request, response, reply);
 		return;
 	}
-	throw askedAmiss(404, "Not found.");
+	throw notFound();
 }
 
 /** One call, run: its value, or why it was refused or failed, as it is answered. */
 async function runCall(
 	context: Context,
-	session: string,
+	session: WebSessionId,
 	call: string,
 	named: unknown,
 	args: readonly unknown[],
@@ -642,7 +649,7 @@ export interface WebServerOptions {
 	) => () => void;
 	/** What failed that no page asked about: said by every page there is. */
 	readonly onPhoneFailure: (
-		listener: (failure: AppErrorWire) => void,
+		listener: (failure: AppError) => void,
 	) => () => void;
 	/** What went wrong that a person should see (a refused request is not it). */
 	readonly onError?: (error: unknown) => void;
@@ -680,14 +687,13 @@ export async function startWebServer(
 	const openStream = (
 		request: IncomingMessage,
 		response: ServerResponse,
-		session: string,
+		session: WebSessionId,
 		has: ReadonlySet<string>,
 	) => {
 		response.writeHead(200, {
 			"content-type": "text/event-stream; charset=utf-8",
 			"cache-control": "no-store",
-			"x-content-type-options": "nosniff",
-			"referrer-policy": "no-referrer",
+			...GUARDED,
 			"x-accel-buffering": "no",
 		});
 		// A phone gone quiet is found by TCP, not left ESTABLISHED for minutes.

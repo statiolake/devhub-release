@@ -38,7 +38,8 @@ const COMBINING: readonly (readonly [number, number])[] = [
   [0xfe00, 0xfe0f],
 ];
 
-const within = (
+/** Whether `code` is in one of `ranges`, both ends in it. */
+export const inRanges = (
   ranges: readonly (readonly [number, number])[],
   code: number,
 ): boolean => ranges.some(([a, b]) => code >= a && code <= b);
@@ -46,6 +47,6 @@ const within = (
 /** The cells a character takes in the grid: 2 wide, 0 combining, else 1. */
 export function charCells(ch: string): 0 | 1 | 2 {
   const code = ch.codePointAt(0) ?? 0;
-  if (within(COMBINING, code)) return 0;
-  return within(WIDE, code) || EMOJI.test(ch) ? 2 : 1;
+  if (inRanges(COMBINING, code)) return 0;
+  return inRanges(WIDE, code) || EMOJI.test(ch) ? 2 : 1;
 }

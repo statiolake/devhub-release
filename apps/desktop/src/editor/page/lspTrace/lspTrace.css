@@ -25,7 +25,7 @@
   flex-direction: column;
   gap: var(--space-1);
   padding: var(--space-2) var(--space-2);
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--hairline) solid var(--line);
 }
 
 .lsp-trace-bar {
@@ -89,7 +89,7 @@
   max-width: min(78%, 900px);
   min-width: 0;
   padding: var(--space-1) var(--space-2) var(--space-1);
-  border: 1px solid var(--line);
+  border: var(--hairline) solid var(--line);
   border-radius: var(--radius-large);
   background: var(--raised);
   user-select: text;
@@ -126,7 +126,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px var(--space-2);
+  gap: var(--row-gap) var(--space-2);
 }
 
 .lsp-trace-who {

@@ -61,16 +61,16 @@ export function secretReferencesOf(
 }
 
 /** A program's words, as the rules of a key in plain text read them. */
-interface Words {
+export interface ProgramWords {
   readonly env: Readonly<Record<string, string>>;
   readonly args: readonly string[];
 }
 
-/** A place that may hold a key in plain text (`SettingFields.mayHoldKey`), as `Words`, and `Words` as its value. */
+/** A place that may hold a key in plain text (`SettingFields.mayHoldKey`), as `ProgramWords`, and `ProgramWords` as its value. */
 interface KeyHolder {
   readonly place: ValuePlace;
-  readonly words: Words;
-  valueOf(words: Words): unknown;
+  readonly words: ProgramWords;
+  valueOf(words: ProgramWords): unknown;
 }
 
 function keyHolders(config: Config): readonly KeyHolder[] {
@@ -80,12 +80,12 @@ function keyHolders(config: Config): readonly KeyHolder[] {
         holds === "variables"
           ? {
               place,
-              words: { env: place.value as Words["env"], args: [] },
+              words: { env: place.value as ProgramWords["env"], args: [] },
               valueOf: ({ env }) => env,
             }
           : {
               place,
-              words: { env: {}, args: place.value as Words["args"] },
+              words: { env: {}, args: place.value as ProgramWords["args"] },
               valueOf: ({ args }) => args,
             },
     ),
@@ -93,7 +93,7 @@ function keyHolders(config: Config): readonly KeyHolder[] {
 }
 
 /** What `config` has at each place that may hold a key, by what the place is known by in another version of it. */
-function heldIn(config: Config | undefined): ReadonlyMap<string, Words> {
+function heldIn(config: Config | undefined): ReadonlyMap<string, ProgramWords> {
   return new Map(
     // Of two entries of one `id`, the first.
     (config === undefined ? [] : [...keyHolders(config)].reverse()).map(
@@ -103,7 +103,10 @@ function heldIn(config: Config | undefined): ReadonlyMap<string, Words> {
 }
 
 /** `config` with `of` made of each place that may hold a key. */
-function withHolders(config: Config, of: (holder: KeyHolder) => Words): Config {
+function withHolders(
+  config: Config,
+  of: (holder: KeyHolder) => ProgramWords,
+): Config {
   return keyHolders(config).reduce(
     (all, holder) =>
       withValueAt(all, holder.place.path, holder.valueOf(of(holder))),
@@ -140,8 +143,8 @@ export function plaintextAdded(
 
 /** `plaintextAdded` of one place, the path in it. */
 function addedAt(
-  { env, args }: Words,
-  before: Words = { env: {}, args: [] },
+  { env, args }: ProgramWords,
+  before: ProgramWords = { env: {}, args: [] },
 ): PlaintextAdded | undefined {
   // The file itself giving the mark as a value: no save can tell it from
   // the mark the window was sent, so none is made until the file says
@@ -168,9 +171,11 @@ function addedAt(
   );
   if (variable !== undefined)
     return { code: "plaintext_secret", path: [variable] };
-  const kept = had.arguments.map((each) => `${each.flag}\0${each.value ?? ""}`);
+  const keyed = (each: (typeof had.arguments)[number]) =>
+    `${each.flag}\0${each.value ?? ""}`;
+  const kept = had.arguments.map(keyed);
   for (const each of now.arguments) {
-    const at = kept.indexOf(`${each.flag}\0${each.value ?? ""}`);
+    const at = kept.indexOf(keyed(each));
     if (at === -1) return { code: "plaintext_secret", path: [] };
     kept.splice(at, 1);
   }

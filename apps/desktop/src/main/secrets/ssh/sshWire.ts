@@ -5,6 +5,12 @@
  * two's-complement big-endian integer, `boolean` as one byte.
  */
 
+function withoutLeadingZeros(bytes: Buffer): Buffer {
+	let start = 0;
+	while (start < bytes.length && bytes[start] === 0) start += 1;
+	return bytes.subarray(start);
+}
+
 /** Reads one message from its start; every read past its end throws. */
 export class WireReader {
 	readonly #bytes: Buffer;
@@ -49,10 +55,7 @@ export class WireReader {
 
 	/** An `mpint`, as the unsigned big-endian bytes of a non-negative integer. */
 	mpint(): Buffer {
-		const raw = this.string();
-		let start = 0;
-		while (start < raw.length && raw[start] === 0) start += 1;
-		return raw.subarray(start);
+		return withoutLeadingZeros(this.string());
 	}
 
 	/** What is left, read. */
@@ -96,9 +99,7 @@ export class WireWriter {
 
 	/** An `mpint` of the unsigned big-endian `value`: leading zeros dropped, a zero added before a high bit. */
 	mpint(value: Buffer): this {
-		let start = 0;
-		while (start < value.length && value[start] === 0) start += 1;
-		const trimmed = value.subarray(start);
+		const trimmed = withoutLeadingZeros(value);
 		return this.string(
 			trimmed.length > 0 && (trimmed[0]! & 0x80) !== 0
 				? Buffer.concat([Buffer.from([0]), trimmed])

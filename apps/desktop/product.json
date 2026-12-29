@@ -3,7 +3,7 @@
   "nameLong": "DevHub",
   "applicationName": "devhub",
   "homepage": "https://github.com/statiolake/devhub-release",
-  "tmuxVersion": "3.7c+devhub.1",
+  "tmuxVersion": "3.7c+devhub.3",
   "bashVersion": "5.3.20",
   "opensshVersion": "10.6p2",
   "rgVersion": "15.2.0",

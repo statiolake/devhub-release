@@ -29,6 +29,23 @@ export function useCopied<T>(
   return [copied, setCopied];
 }
 
+/**
+ * One button's copy: `copied` for as long as it says it was done, from each
+ * press on again. One that failed says nothing and goes to `fail`: "Copied"
+ * is never said of a clipboard that was not written.
+ */
+export function useCopy(
+  fail: (error: unknown) => void,
+): readonly [copied: boolean, copy: (written: Promise<unknown>) => void] {
+  const [copied, setCopied] = useCopied<object>();
+  return [
+    copied !== undefined,
+    (written) => {
+      void written.then(() => setCopied({}), fail);
+    },
+  ];
+}
+
 export function useCopying(
   /** The button pressed already, as what draws them is made. */
   done?: number,

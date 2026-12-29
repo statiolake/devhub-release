@@ -8,11 +8,12 @@
  * its room. The heights themselves were measured in the running app.
  */
 
+import { aSendingMessage } from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { ConversationEvent } from "../../model/conversation";
-import { draw, entry, installResizeObserver } from "./surface.testKit";
+import { draw, entry } from "./surface.testKit";
 import {
   assistant,
   entryEvent,
@@ -20,7 +21,6 @@ import {
   user,
 } from "./transcripts.fixture";
 
-beforeAll(installResizeObserver);
 afterEach(cleanup);
 
 const RUNNING: ConversationEvent = {
@@ -30,7 +30,7 @@ const RUNNING: ConversationEvent = {
 
 const sending = (text: string): ConversationEvent => ({
   type: "sending",
-  sending: [{ id: "s1", text, images: [], origin: "person" }],
+  sending: [aSendingMessage({ id: "s1", text })],
 });
 
 /** An element's shape: its classes, and its children's, depth first. */

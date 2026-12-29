@@ -7,6 +7,7 @@
  * the work in the background and leaves the offer behind.
  */
 
+import { aRunningTask } from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -16,11 +17,10 @@ import {
   type ConversationEvent,
   type Transcript,
 } from "../../model/conversation";
-import { draw, fakeActions, installResizeObserver } from "./surface.testKit";
+import { draw, fakeActions } from "./surface.testKit";
 import { entryEvent, tool, foldedTranscript } from "./transcripts.fixture";
 
 beforeAll(() => {
-  installResizeObserver();
   Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(cleanup);
@@ -62,14 +62,12 @@ const moved = (transcript: Transcript): Transcript =>
     {
       type: "background-tasks",
       tasks: [
-        {
+        aRunningTask({
           id: "b7",
-          kind: "shell",
           title: "Build the app",
           call: BUILD,
-          startedAt: undefined,
           stoppable: true,
-        },
+        }),
       ],
     },
   ]);

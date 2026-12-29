@@ -25,13 +25,13 @@
  * it into `ssh.test.ts` would run the local instance a second time there.
  */
 
+import { until } from "../../../model/waiting.testKit.js";
+import { anAgentId } from "../../../model/ids.testKit.js";
 import { spawn, type ChildProcess } from "node:child_process";
+import { identifyFromFile, isRunning } from "../../ownedProcess.testKit.js";
 import {
-	identifyFromFile,
-	isRunning,
-	type OwnedProcess,
-} from "../../ownedProcess.testKit.js";
-import {
+	failureOf,
+	readAll,
 	hangUpHostGroup,
 	reapHostGroups,
 	spawnHostGroup,
@@ -58,7 +58,6 @@ import { agentStateDirectory, hostSessionCommand } from "./hostCommand.js";
 import { hostOn } from "./conversationHost.js";
 import { describeConversationHost } from "./conversationHost.suite.js";
 import { HostLink, type JournalLine } from "./hostLink.js";
-import { HostLinkFailure } from "./hostFailure.js";
 import { overOf } from "./hostOver.js";
 import { charterFor } from "../../orchestrator/orchestratorCharter.js";
 import type { SecretLocations } from "../../secrets/secretLaunch.js";
@@ -90,7 +89,7 @@ function stateDirectory(): string {
 	const directory = agentStateDirectory(
 		home,
 		"0123456789ab",
-		"00000000-0000-4000-8000-0000000000e1",
+		anAgentId("00000000-0000-4000-8000-0000000000e1"),
 	);
 	mkdirSync(directory, { recursive: true });
 	return directory;
@@ -126,24 +125,6 @@ afterEach(() => {
 	}
 });
 
-/**
- * Wait for `owned` to stop running, for as long as `withinMs`; whether it
- * did. A zombie has stopped: the CLI is the host's child, so a hang-up that
- * ends both leaves the CLI an orphan, dead but not yet reaped until its new
- * parent gets to it, and some inits reap only every second or two.
- */
-async function stopsRunning(
-	owned: OwnedProcess | undefined,
-	withinMs: number,
-): Promise<boolean> {
-	const until = Date.now() + withinMs;
-	while (isRunning(owned)) {
-		if (Date.now() >= until) return false;
-		await new Promise((resolve) => setTimeout(resolve, 50));
-	}
-	return true;
-}
-
 /** Read lines until `done` says so, and leave the iterator open. */
 async function readUntil(
 	lines: AsyncGenerator<JournalLine>,
@@ -157,15 +138,6 @@ async function readUntil(
 		}
 		seen.push(next.value);
 	}
-	return seen;
-}
-
-/** Every line until the journal ends by itself. */
-async function readAll(
-	lines: AsyncIterable<JournalLine>,
-): Promise<JournalLine[]> {
-	const seen: JournalLine[] = [];
-	for await (const line of lines) seen.push(line);
 	return seen;
 }
 
@@ -209,19 +181,6 @@ function recorded(seen: string): string[] {
 	return words;
 }
 
-async function failureOf(work: Promise<unknown>): Promise<HostLinkFailure> {
-	const outcome = await work.then(
-		() => undefined,
-		(failure: unknown) => failure,
-	);
-	if (!(outcome instanceof HostLinkFailure)) {
-		throw new Error(`expected a HostLinkFailure, got ${String(outcome)}`, {
-			cause: outcome,
-		});
-	}
-	return outcome;
-}
-
 /**
  * What follows the journal of `directory` is killed from outside: its `tail`,
  * whose argv is the one that names that journal after `-f`.
@@ -243,14 +202,9 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 		};
 		let host = startHost(directory, [cli.file, ...cli.args]);
 		const link = new HostLink(make(), directory, TEST_POLL);
-		const until = async (done: () => boolean | Promise<boolean>) => {
-			const last = Date.now() + 10_000;
-			while (!(await done())) {
-				if (Date.now() > last) throw new Error("it did not come to it");
-				await new Promise((resolve) => setTimeout(resolve, 20));
-			}
-		};
-		const started = () => until(() => existsSync(join(directory, "cli")));
+
+		const started = () =>
+			until("the CLI started", () => existsSync(join(directory, "cli")));
 		await started();
 		return {
 			host: hostOn(
@@ -264,7 +218,10 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			print: (line) => appendFileSync(join(directory, "out"), `${line}\n`),
 			end: async () => {
 				hangUp(host);
-				await until(async () => (await link.ending()) !== undefined);
+				await until(
+					"the CLI ended",
+					async () => (await link.ending()) !== undefined,
+				);
 			},
 			lose: () => loseStream(directory),
 		};
@@ -733,7 +690,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(mark?.line).toBe('{"mark":"in its place"}');
 			expect(hello?.line).toContain('"hello"');
 			expect(recorded(seen)).toEqual(["--resume", "the-session"]);
-			expect(await stopsRunning(oldCli, 5_000)).toBe(true);
+			await until("oldCli is gone", () => !isRunning(oldCli), 5_000);
 			// The new host's records are whole, and the stale ones are gone.
 			expect(existsSync(join(directory, "replacing"))).toBe(false);
 			expect(existsSync(join(directory, "replacing.old"))).toBe(false);
@@ -790,7 +747,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			const [mark] = await readUntil(lines, (got) => got.length === 2);
 			expect(mark?.line).toBe('{"mark":"in its place"}');
 			expect(readFileSync(seen, "utf8")).toBe("new");
-			expect(await stopsRunning(oldCli, 5_000)).toBe(true);
+			await until("oldCli is gone", () => !isRunning(oldCli), 5_000);
 		}, 30_000);
 
 		it("stops a CLI that outlived the hang-up before the host in its place starts another", async () => {
@@ -833,7 +790,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 				writeFileSync(join(directory, "pid"), `${String(stranger.pid)}\n`);
 				writeFileSync(join(directory, "cli"), `${String(stranger.pid)}\n`);
 				hangUp(host);
-				expect(await stopsRunning(oldHost, 5_000)).toBe(true);
+				await until("oldHost is gone", () => !isRunning(oldHost), 5_000);
 				expect(await link.beginReplacement(['{"mark":"next"}'])).toBe(
 					"unidentified",
 				);
@@ -1066,10 +1023,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(existsSync(join(directory, "exit"))).toBe(false);
 			// The CLI runs beside the host, not in its place, and the hang-up reaches it too.
 			const cli = identifyFromFile(join(directory, "cli"));
-			expect(
-				await stopsRunning(cli, 5_000),
-				`the CLI ${String(cli?.pid)}`,
-			).toBe(true);
+			await until("the CLI is gone", () => !isRunning(cli), 5_000);
 			const refused = await failureOf(link.write('{"after":"death"}', 0));
 			expect(refused.code, refused.message).toBe("host_gone");
 			expect(refused.message).toContain("nothing is reading its input");

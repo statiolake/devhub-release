@@ -1,3 +1,4 @@
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { FULL_SESSION } from "../../model/browserContainer.js";
 import { browser, type FakeContents } from "./containers.testKit.js";
@@ -21,7 +22,7 @@ async function twoTabs() {
 	impl.activate(impl.tabs()[0]!.id);
 	const seen = new Set<number>();
 	const sleep = new TabSleep({
-		browsers: new Map([["w1", impl]]),
+		browsers: new Map([[aWorkspaceId("w1"), impl]]),
 		onScreen: (tab) => seen.has(tab.id),
 		after: () => HOUR,
 	});

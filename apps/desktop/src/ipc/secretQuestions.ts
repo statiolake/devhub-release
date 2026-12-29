@@ -8,7 +8,6 @@ import { call, family, nothing } from "./calls.js";
 import {
 	agent,
 	flag,
-	type PageGiven,
 	named,
 	optional,
 	record,
@@ -47,10 +46,7 @@ export const SECRET_QUESTION_CALLS = family(
 		 * DevHub's window only. `apiAsk`: the Agent stopped at Claude's 5-hour
 		 * limit that goes on with the key once it is registered.
 		 */
-		registerSecret: call<
-			(request: PageGiven<SecretMissingWire>) => void,
-			[SecretMissingWire]
-		>({
+		registerSecret: call<(request: SecretMissingWire) => void>({
 			heard: takes(["request", secretMissing]),
 		}),
 		/**

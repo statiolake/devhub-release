@@ -13,7 +13,7 @@
  * lines and notices name it by. One key is a list of one: no pool, and a
  * refusal for credit is the API's being out (`ApiSpend.creditExhausted`).
  *
- * A refused key is out for `REFUSED_FOR_MS` (credit can be added in the
+ * A refused key is out for `CREDIT_RECHECK_MS` (credit can be added in the
  * Console meanwhile), or until DevHub restarts. With every key out, the API
  * is out as before (`ApiSpend.creditExhausted`).
  */
@@ -21,10 +21,9 @@
 import { type AgentId } from "../../model/ids.js";
 import type { ClaudeConfig } from "../../model/configTables/claude.js";
 import { secretRef } from "../../model/secretRef.js";
+import { CREDIT_RECHECK_MS } from "../../model/tokenPrices.js";
 import type { ApiKeySource } from "./apiKeySource.js";
-
-/** How long a key refused for credit stays out before it is tried again. */
-export const REFUSED_FOR_MS = 6 * 60 * 60 * 1000;
+import { HOUR_MS } from "../../model/clock.js";
 
 export interface ApiKeyPoolOptions {
 	readonly claude: () => Pick<ClaudeConfig, "api_keys">;
@@ -51,7 +50,7 @@ export class ApiKeyPool {
 	#isOut(label: string): boolean {
 		const at = this.#refused.get(label);
 		if (at === undefined) return false;
-		if (this.#options.now() - at >= REFUSED_FOR_MS) {
+		if (this.#options.now() - at >= CREDIT_RECHECK_MS) {
 			this.#refused.delete(label);
 			return false;
 		}
@@ -97,7 +96,7 @@ export class ApiKeyPool {
 		if (label !== undefined && !this.#isOut(label)) {
 			this.#refused.set(label, this.#options.now());
 			this.#options.log(
-				`[api-keys] ${label} refused for want of credit: out for ${String(REFUSED_FOR_MS / 3_600_000)} h`,
+				`[api-keys] ${label} refused for want of credit: out for ${String(CREDIT_RECHECK_MS / HOUR_MS)} h`,
 			);
 		}
 		const next = this.currentLabel();

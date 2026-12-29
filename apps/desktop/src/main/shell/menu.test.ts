@@ -1,9 +1,10 @@
 /** DevHub's menu bar: what is on it, and when it is built again. */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
+import type { AppModel } from "../../model/appModel.js";
+import { groundOf } from "./chords.testKit.js";
 import { commandById } from "../../model/commands.js";
-import { scratchModel, wireOf } from "../../model/workspaces.testKit.js";
+import { scratchModel } from "../../model/workspaces.testKit.js";
 
 interface FakeItemOptions {
 	readonly id?: string;
@@ -85,11 +86,11 @@ const { EDITING_COMMAND_GROUPS } = await import("./editingCommands.js");
 let commandsRun: string[] = [];
 let awaiting = 0;
 let recentlyClosed = 0;
-let snapshot: AppSnapshotWire;
+let model: AppModel;
 
 function host() {
 	return {
-		snapshot: () => ({ ...snapshot, recentlyClosed }),
+		ground: () => groundOf(model, { recentlyClosed }),
 		focusedWindow: () => "shell" as const,
 		runCommand: (id: string) => {
 			commandsRun.push(id);
@@ -114,7 +115,7 @@ beforeEach(() => {
 	awaiting = 0;
 	recentlyClosed = 0;
 	// Scratch alone, selected: a Workspace that does not close.
-	snapshot = wireOf(scratchModel());
+	model = scratchModel();
 	commandsRun = [];
 	installMenu(host());
 });

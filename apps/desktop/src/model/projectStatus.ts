@@ -6,12 +6,12 @@
  * (which draws the letter and the tooltip), so the two cannot disagree.
  */
 
+import { sameGitHubName } from "./github.js";
+import { hasLetter } from "./letters.js";
 import type { ItemBoard } from "./github.js";
 
 /** The Project field whose option is a card's lane. */
 export const STATUS_FIELD = "Status";
-
-const WORDY = /[\p{L}\p{N}]/u;
 
 /**
  * The first letter of the status's last word, upper-cased: "In Progress" is P.
@@ -23,10 +23,10 @@ export function statusLetter(status: string | null): string | undefined {
   if (!status) return undefined;
   const words = status
     .split(/[\s\p{P}\p{S}]+/u)
-    .filter((word) => WORDY.test(word));
+    .filter((word) => hasLetter(word));
   const last = words[words.length - 1];
   if (last === undefined) return undefined;
-  const first = Array.from(last).find((c) => WORDY.test(c));
+  const first = Array.from(last).find((c) => hasLetter(c));
   return first?.toLocaleUpperCase();
 }
 
@@ -42,9 +42,7 @@ export function primaryLane(
 ): ItemBoard | undefined {
   const withStatus = boards.filter((l) => statusLetter(l.lane) !== undefined);
   const named = repository
-    ? withStatus.find(
-        (l) => boardName(l).toLowerCase() === repository.toLowerCase(),
-      )
+    ? withStatus.find((l) => sameGitHubName(boardName(l), repository))
     : undefined;
   return named ?? withStatus[0];
 }
@@ -57,6 +55,10 @@ export function projectsTooltip(boards: readonly ItemBoard[]): string {
   });
   return `Projects: ${parts.join("; ")}`;
 }
+
+/** What the person checks where GitHub does not show a card. */
+export const CARD_ACCESS_WORDS =
+  "トークンのスコープ（repo, read:project）と、リポジトリ・Project へのアクセス";
 
 /** What gives `gh`'s token the scope that reads Projects. */
 export const PROJECT_SCOPE_FIX = "run `gh auth refresh -s read:project`";

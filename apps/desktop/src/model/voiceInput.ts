@@ -3,12 +3,8 @@
  * whether dictation can run, and why not.
  */
 
-import type {
-  VoiceModelState,
-  VoiceModelWire,
-  VoiceSetupWire,
-  VoiceStatus,
-} from "../ipc/voice.js";
+import { isOneOf } from "./oneOf.js";
+import { megabytes } from "./amounts.js";
 
 /**
  * Which language the recogniser listens for. Japanese is the default: the
@@ -39,11 +35,11 @@ export const DEFAULT_VOICE_MODEL: VoiceModelId = "small";
 
 /** Whether `value` is one of `VOICE_MODEL_IDS`. */
 export function isVoiceModelId(value: unknown): value is VoiceModelId {
-  return (VOICE_MODEL_IDS as readonly unknown[]).includes(value);
+  return isOneOf(VOICE_MODEL_IDS, value);
 }
 
 /** The one model `setup` is about: the one `[voice] model` names. */
-export function chosenModel(setup: VoiceSetupWire): VoiceModelWire | undefined {
+export function chosenModel(setup: VoiceStanding): VoiceModel | undefined {
   return setup.models.find((model) => model.id === setup.model);
 }
 
@@ -56,6 +52,17 @@ export function downloadPercent(
   return Math.min(100, Math.floor((received / total) * 100));
 }
 
+/** How far a download is, in figures (`50%（233 MB / 466 MB）`); none where its size is not known. */
+export function downloadFigures(
+  received: number,
+  total: number | undefined,
+): string | undefined {
+  const percent = downloadPercent(received, total);
+  return percent === undefined || total === undefined
+    ? undefined
+    : `${String(percent)}%（${megabytes(received)} / ${megabytes(total)}）`;
+}
+
 export const NO_RECOGNISER =
   "この DevHub には音声認識プログラム（devhub-whisper）が含まれていません。python3 scripts/build_whisper.py でビルドするか DEVHUB_WHISPER_DIR を設定し、DevHub を再起動してください。";
 
@@ -64,7 +71,7 @@ export const NO_RECOGNISER =
  * what a press does about it. One function, here, so what the composer is
  * told (`onStatus`) and what Settings shows cannot disagree.
  */
-export function voiceStatusOf(setup: VoiceSetupWire): VoiceStatus {
+export function voiceStatusOf(setup: VoiceStanding): VoiceStatus {
   if (!setup.recogniser) return { available: false, reason: NO_RECOGNISER };
   const model = chosenModel(setup);
   const state: VoiceModelState =
@@ -89,10 +96,10 @@ export function voiceStatusOf(setup: VoiceSetupWire): VoiceStatus {
         step: { kind: "download" },
       };
     case "downloading": {
-      const percent = downloadPercent(state.received, state.total);
+      const figures = downloadFigures(state.received, state.total);
       return {
         available: false,
-        reason: `音声認識モデルをダウンロード中…${percent === undefined ? "" : ` ${String(percent)}%`}`,
+        reason: `音声認識モデルをダウンロード中…${figures === undefined ? "" : ` ${figures}`}`,
         step: {
           kind: "downloading",
           received: state.received,
@@ -117,3 +124,93 @@ export function voiceStatusOf(setup: VoiceSetupWire): VoiceStatus {
 
 /** What turning voice input on asks. */
 export const VOICE_CONSENT_HEADING = "音声入力をオンにしますか？";
+
+/** A model on its way: what is left of it needs nobody. */
+export type VoiceModelComing = Extract<
+  VoiceModelState,
+  { kind: "downloading" | "verifying" }
+>;
+
+export function isComing(
+  state: VoiceModelState | VoiceSetupStep | undefined,
+): state is VoiceModelComing {
+  return state?.kind === "downloading" || state?.kind === "verifying";
+}
+
+/**
+ * Where one model is on this Mac.
+ *
+ * `absent` → (the person agrees) `downloading` → `verifying` → `ready`; a
+ * download that fails is `failed`, with the sentence that says why, and is
+ * retried from there (resuming what had arrived). Deleting a model is
+ * `absent` again.
+ */
+export type VoiceModelState =
+  | { readonly kind: "absent" }
+  | {
+      readonly kind: "downloading";
+      readonly received: number;
+      /** Bytes in all, when the server said. */
+      readonly total: number | undefined;
+    }
+  | { readonly kind: "verifying" }
+  | { readonly kind: "ready" }
+  | { readonly kind: "failed"; readonly reason: string };
+
+/** One model, as the confirmation and Settings describe it. */
+export interface VoiceModel {
+  readonly id: VoiceModelId;
+  /** `Whisper small`. */
+  readonly label: string;
+  /** `ggml-small.bin`. */
+  readonly file: string;
+  /** The download's size as upstream states it: `466 MiB`. */
+  readonly size: string;
+  /** The host it is downloaded from: `huggingface.co`. */
+  readonly host: string;
+  readonly state: VoiceModelState;
+}
+
+/**
+ * Voice input on this Mac: whether it is on, which model it uses, and where
+ * each model is. Settings draws it; the composer is told the short form
+ * (`VoiceStatus`).
+ */
+export interface VoiceStanding {
+  /** Whether this build has the recogniser's programs at all. */
+  readonly recogniser: boolean;
+  /** `[voice] enabled`. */
+  readonly enabled: boolean;
+  /** `[voice] model`. */
+  readonly model: VoiceModelId;
+  readonly models: readonly VoiceModel[];
+  /** Where models are kept, as it is shown: `~/Library/…/devhub/whisper`. */
+  readonly directory: string;
+  /**
+   * A model DevHub was pointed at for development (`DEVHUB_WHISPER_DIR`,
+   * or `dist/whisper` in a source run, with a model in it), used instead of
+   * a download. Its path, when there is one.
+   */
+  readonly override?: string;
+}
+
+/**
+ * What a press of the microphone does while dictation cannot run yet:
+ * `enable` and `download` ask first (the confirmation), `retry` downloads
+ * again what failed, and `downloading` and `verifying` wait.
+ */
+export type VoiceSetupStep =
+  | { readonly kind: "enable" }
+  | { readonly kind: "download" }
+  | VoiceModelComing
+  | { readonly kind: "retry" };
+
+/** Whether dictation can work in this DevHub, and why not when it cannot. */
+export type VoiceStatus =
+  | { readonly available: true }
+  | {
+      readonly available: false;
+      readonly reason: string;
+      /** What a press does about it; nothing for a build with no recogniser. */
+      readonly step?: VoiceSetupStep;
+    };

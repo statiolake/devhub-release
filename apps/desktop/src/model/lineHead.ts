@@ -51,6 +51,9 @@ export interface ParsedRange {
   readonly addresses: readonly Address[];
 }
 
+/** Whether a command's name is `:k` with its mark glued on (`:ka`). */
+export const markGlued = (name: string): boolean => /^k[A-Za-z]/u.test(name);
+
 const DIGIT = /[0-9]/u;
 const BLANK = /[ \t]/u;
 /** `machine`, whole: a name followed by a blank, a colon, a range's start or the line's end. */
@@ -336,7 +339,7 @@ export function readLineHead<T>(
   let typed = NAME.exec(line)?.[0] ?? "";
   const lettersEnd = nameStart + typed.length;
   let matches = typed === "" ? [] : named(typed);
-  if (matches.length === 0 && /^k[A-Za-z]/u.test(typed)) {
+  if (matches.length === 0 && markGlued(typed)) {
     // `:ka`: `:k` with its mark glued on
     const k = named("k");
     if (k.length === 1) {

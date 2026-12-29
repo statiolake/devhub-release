@@ -5,16 +5,10 @@ import {
 	snippet,
 	type AgentNotification,
 } from "./agentNotifications.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import { ownSessionMeta } from "../../model/ownSessions.js";
 import type { AppModel } from "../../model/appModel.js";
-import {
-	type AgentId,
-	agentId,
-	agentProfileId,
-	workspaceId,
-} from "../../model/ids.js";
-import { AgentProfile } from "../../model/agentProfile.js";
+import { type AgentId, agentId, workspaceId } from "../../model/ids.js";
 import {
 	type AgentRoundReading,
 	NO_INJECTION,
@@ -27,18 +21,12 @@ import {
 } from "../../model/workspaces.testKit.js";
 import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { WAIT_CHECK_MS } from "../../model/waitVerdict.js";
+import { CUT_SENTENCE } from "../../model/stoppedAgent.js";
 
 const FOLDER = "/src/repo";
 const W1 = workspaceId("550e8400-e29b-41d4-a716-4466554400d0");
 const A1 = agentId("550e8400-e29b-41d4-a716-4466554400e0");
 const A2 = agentId("550e8400-e29b-41d4-a716-4466554400e1");
-const claude = AgentProfile.create(
-	agentProfileId("claude"),
-	"Claude",
-	"claude",
-	"claude",
-);
-
 let model: AppModel;
 let maintenance = false;
 let cut = false;
@@ -142,7 +130,7 @@ describe("agent notifications", () => {
 		expect(sent).toMatchObject([
 			{
 				kind: "cut",
-				body: "ターンの途中でプログラムが終了しました。会話の「続ける」か次のメッセージで、続きから始まります。",
+				body: CUT_SENTENCE,
 			},
 		]);
 	});

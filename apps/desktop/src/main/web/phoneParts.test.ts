@@ -11,7 +11,9 @@ import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { InvariantViolation } from "../../model/invariant.js";
 import type { ChordHost } from "../shell/keyboard.js";
-import { scratchModel, wireOf } from "../../model/workspaces.testKit.js";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
+import { groundOf } from "../shell/chords.testKit.js";
+import { scratchModel } from "../../model/workspaces.testKit.js";
 import { PHONE_EDIT_CALLS } from "../../ipc/conversation.js";
 import { PHONE_PAGE_CALLS } from "../../ipc/webWire.js";
 import type { ConversationHandle } from "../agent/conversation/handle.js";
@@ -85,11 +87,11 @@ describe("what a phone's calls run", () => {
 
 	it("says by its title that a command has nothing to act on", async () => {
 		// The Orchestrator that already runs is not started.
-		const keys: Pick<ChordHost, "snapshot"> = {
-			snapshot: () => ({
-				...wireOf(scratchModel()),
-				orchestratorAgentId: anAgentId("a-1"),
-			}),
+		const model = scratchModel();
+		addRunningAgent(model, model.scratchWorkspaceId, anAgentId("a-1"), claude);
+		model.setOrchestratorAgent(anAgentId("a-1"));
+		const keys: Pick<ChordHost, "ground"> = {
+			ground: () => groundOf(model),
 		};
 		const { own } = answered({ keys: () => keys as ChordHost });
 		const answer = await own.get(PHONE_PAGE_CALLS.runCommandLine.channel)!(

@@ -4,7 +4,8 @@
  * unread but what is named here.
  */
 
-import { createHash } from "node:crypto";
+import { nothingLeftOut } from "./jsonFile.testKit.js";
+import { aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
 import {
 	chmodSync,
 	copyFileSync,
@@ -20,7 +21,6 @@ import {
 } from "../../model/scratch.testKit.js";
 import { readArchive } from "../../model/tasksStorage/archive.js";
 import { readTasksFile } from "../../model/tasksStorage/read.js";
-import { sessionId } from "../../model/ids.js";
 import { readStored } from "../../model/editorSessionFile.js";
 import { ACCOUNT_RECORDS } from "../agent/claudeAccounts.js";
 import { API_BILLING_RECORDS, type ApiPeriod } from "../agent/claudeBilling.js";
@@ -32,7 +32,7 @@ import { HELD_RECORDS } from "../agent/conversation/heldMessages.js";
 import { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { BrowserFile } from "../browser/browserFile.js";
 import { Drafts, type DraftOwners } from "../drafts/drafts.js";
-import { EditorHotExit, HOT_EXIT_DIRECTORY } from "../editorHost/hotExit.js";
+import { EditorHotExit } from "../editorHost/hotExit.js";
 import { EditorSessions } from "../editorHost/session.js";
 import { ExtensionLock } from "../extensions/lock.js";
 import { ExtensionStorage } from "../extensions/storage.js";
@@ -53,7 +53,8 @@ import { UsageStore } from "../tokenUsage/usageStore.js";
 import { WebSessions } from "../web/webSessions.js";
 import { readFolderTrust } from "./folderTrustFile.js";
 import { JsonStateStore } from "./stateStore.js";
-import { WRITTEN } from "./written.testKit.js";
+import { hotExitPlace, WRITTEN } from "./written.testKit.js";
+import { sha256Hex } from "../../model/sha256.js";
 
 /** The display the window was on is there still. */
 vi.mock("../electron.js", () => ({
@@ -152,7 +153,7 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 			});
 			return {
 				refused: said[0],
-				value: held.agents().map((agent) => held.get(agent)),
+				value: held.ids().map((agent) => held.get(agent)),
 			};
 		},
 	],
@@ -215,7 +216,7 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 		"browser.json",
 		(_path, directory) => {
 			const file = new BrowserFile(directory);
-			return { refused: file.refused, value: file.tabs("w3") };
+			return { refused: file.refused, value: file.tabs(aWorkspaceId("w3")) };
 		},
 	],
 	[
@@ -225,7 +226,7 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 			const places = new TerminalPlaces(path);
 			return {
 				refused: places.refused,
-				value: ["r1", "r2"].map((pane) => places.of(pane)),
+				value: ["r1", "r2"].map((pane) => places.of(aPageId(pane))),
 			};
 		},
 	],
@@ -301,7 +302,7 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 			const read = json(path) as object;
 			// One of the two is the index alone.
 			const file = "index" in read ? read : { index: read };
-			await importIndex(store, file, () => false);
+			await importIndex(store, file, () => false, nothingLeftOut);
 			return { refused: undefined, value: asIndexed(store, file) };
 		},
 	],
@@ -334,11 +335,7 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 				({ session, from, to }) => {
 					const on = (at: number) =>
 						session !== undefined &&
-						billing.apiFallback.billedAt(
-							session.machine,
-							sessionId(session.id),
-							at,
-						);
+						billing.apiFallback.billedAt(session.machine, session.id, at);
 					return (
 						on(from) && on(to ?? 9e12) && (to === undefined || !on(to + 1))
 					);
@@ -352,7 +349,7 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 		"api-asides.json",
 		async (path) => {
 			const store = UsageStore.in();
-			await importAsides(store, json(path));
+			await importAsides(store, json(path), nothingLeftOut);
 			return {
 				refused: undefined,
 				value: [...store.requests(0, 9e15, "api")],
@@ -383,7 +380,7 @@ function agentRecords<T>(path: string, kind: AgentRecordsKind<T>): Read {
 	return {
 		refused,
 		value: Object.fromEntries(
-			records.agents().map((agent) => [agent, records.get(agent)]),
+			records.ids().map((agent) => [agent, records.get(agent)]),
 		),
 	};
 }
@@ -489,6 +486,12 @@ function asIndexed(store: UsageStore, file: unknown): unknown {
 	};
 }
 
+/** What a file keeps under one name and the model has under another. */
+const CALLED: Readonly<Record<string, string>> = {
+	// A task's member (`tasksStorage/current/task.ts`).
+	"tasks.primary": "member",
+};
+
 /**
  * What `value` says: each with its key, and that key under which. Text that is
  * JSON, by what it says; a reference to a secret, by its text, as a file has it.
@@ -515,7 +518,7 @@ describe("what an earlier DevHub wrote", () => {
 	it("is as it wrote it: no file of it was edited, and none is missing", () => {
 		const sums = FILES.map((file) => {
 			const bytes = readFileSync(join(WRITTEN, file));
-			return `${createHash("sha256").update(bytes).digest("hex")}  ${file}\n`;
+			return `${sha256Hex(bytes)}  ${file}\n`;
 		});
 		expect(sums.join("")).toBe(
 			readFileSync(join(WRITTEN, "SHA256SUMS"), "utf8"),
@@ -548,7 +551,9 @@ describe("what an earlier DevHub wrote", () => {
 				.flatMap((line) => said(JSON.parse(line)))
 				.filter(
 					({ at, says }) =>
-						!read.has(says) && !/^\.(schema_)?version$/u.test(at),
+						!read.has(says) &&
+						!read.has(says.replace(/^\w+/u, (key) => CALLED[at] ?? key)) &&
+						!/^\.(schema_)?version$/u.test(at),
 				)
 				.filter(
 					({ at }) =>
@@ -560,13 +565,3 @@ describe("what an earlier DevHub wrote", () => {
 		},
 	);
 });
-
-/** Where a buffer's backup is kept: by its Workspace and its number (`hotExit.ts`). */
-function hotExitPlace(text: string): string {
-	const { key, number } = JSON.parse(text.split("\n")[0] ?? "") as {
-		key: string;
-		number: number;
-	};
-	const folder = createHash("sha256").update(key).digest("hex").slice(0, 32);
-	return join(HOT_EXIT_DIRECTORY, folder, `${String(number)}.backup`);
-}

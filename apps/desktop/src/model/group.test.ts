@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { anAgentId } from "./ids.testKit.js";
 import {
   catchUp,
   emptyGroup,
@@ -13,6 +14,7 @@ import {
   type GroupInput,
   type GroupState,
 } from "./group.js";
+import { seeded } from "./random.testKit.js";
 
 /** A group driven step by step, every hand-out and its message recorded. */
 class Drive {
@@ -27,7 +29,12 @@ class Drive {
   constructor(members: readonly string[], budget = 2) {
     this.state = emptyGroup(budget);
     for (const one of members)
-      this.step({ kind: "join", agentId: one, handle: one, cli: "claude" });
+      this.step({
+        kind: "join",
+        agentId: anAgentId(one),
+        handle: one,
+        cli: "claude",
+      });
   }
 
   step(input: GroupInput): string | undefined {
@@ -56,7 +63,7 @@ class Drive {
   }
 
   person(text: string, order: readonly string[], drawn = false): void {
-    this.step({ kind: "person", text, order, drawn });
+    this.step({ kind: "person", text, order: order.map(anAgentId), drawn });
   }
 
   /** The floor's member answers: its message written, its asks made, its words logged. */
@@ -79,18 +86,6 @@ class Drive {
   order(): string[] {
     return this.turns.map((turn) => turn.floor.agentId);
   }
-}
-
-/** A tiny seeded source (mulberry32). */
-function seeded(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 /** The service's draw (Fisher–Yates), on a seeded source. */
@@ -153,7 +148,9 @@ describe("a group chat's rounds", () => {
     ]);
     expect(g.order()).toEqual(["a", "b", "a"]);
     expect(g.state.floor).toBeUndefined();
-    expect(g.state.held).toEqual([{ agentId: "b", by: "a" }]);
+    expect(g.state.held).toEqual([
+      { agentId: anAgentId("b"), by: anAgentId("a") },
+    ]);
     expect(g.logged.at(-1)).toMatchObject({ kind: "note" });
     expect((g.logged.at(-1) as { text: string }).text).toMatch(/保留/u);
   });
@@ -165,9 +162,11 @@ describe("a group chat's rounds", () => {
     expect(g.state.held).toHaveLength(1);
     g.step({ kind: "continue", by: 1 });
     expect(g.state.floor?.agentId).toBe("b");
-    expect(g.state.floor?.why).toEqual({ kind: "ask", by: "a" });
+    expect(g.state.floor?.why).toEqual({ kind: "ask", by: anAgentId("a") });
     g.answer("b1", [["a"]]);
-    expect(g.state.held).toEqual([{ agentId: "a", by: "b" }]);
+    expect(g.state.held).toEqual([
+      { agentId: anAgentId("a"), by: anAgentId("b") },
+    ]);
     g.step({ kind: "stop" });
     expect(g.state.held).toEqual([]);
     expect(g.state.floor).toBeUndefined();
@@ -189,9 +188,9 @@ describe("a group chat's rounds", () => {
 
   it("(4a) answers in mention order, a repeated mention at its first place, a 指名 after the last", () => {
     const members = [
-      { agentId: "A", handle: "a", kind: "claude", cursor: 1 },
-      { agentId: "B", handle: "b", kind: "claude", cursor: 1 },
-      { agentId: "C", handle: "c", kind: "codex", cursor: 1 },
+      { agentId: anAgentId("A"), handle: "a", kind: "claude", cursor: 1 },
+      { agentId: anAgentId("B"), handle: "b", kind: "claude", cursor: 1 },
+      { agentId: anAgentId("C"), handle: "c", kind: "codex", cursor: 1 },
     ];
     expect(mentionBeingTyped("@c と @a", 7)).toEqual({ start: 5, typed: "a" });
     expect(mentionBeingTyped("@c と @a", 3)).toBeUndefined();
@@ -212,8 +211,13 @@ describe("a group chat's rounds", () => {
 
   it("reads a mention up to the punctuation after the handle, and @全員 as everyone, which no handle is", () => {
     const members = [
-      { agentId: "A", handle: "a", kind: "claude", cursor: 1 },
-      { agentId: "V", handle: "api-(v2)", kind: "claude", cursor: 1 },
+      { agentId: anAgentId("A"), handle: "a", kind: "claude", cursor: 1 },
+      {
+        agentId: anAgentId("V"),
+        handle: "api-(v2)",
+        kind: "claude",
+        cursor: 1,
+      },
     ];
     expect(mentionsIn("@a、どう思う？ @api-(v2) も", members)).toEqual({
       agentIds: ["A", "V"],
@@ -228,7 +232,7 @@ describe("a group chat's rounds", () => {
     expect(handleFor("全員", [])).toBe("全員-2");
     const g = new Drive(["a"]);
     expect(() =>
-      g.step({ kind: "rename", agentId: "a", handle: "全員" }),
+      g.step({ kind: "rename", agentId: anAgentId("a"), handle: "全員" }),
     ).toThrow(/names every member/u);
   });
 
@@ -257,7 +261,9 @@ describe("a group chat's rounds", () => {
     // Everyone: the budget's one is given, the rest is held for the person.
     g.answer("@全員 確認して");
     expect(g.order()).toEqual(["a", "b", "a"]);
-    expect(g.state.held).toEqual([{ agentId: "c", by: "b" }]);
+    expect(g.state.held).toEqual([
+      { agentId: anAgentId("c"), by: anAgentId("b") },
+    ]);
   });
 
   it("(4b) takes a drawn order as given, records it with the message, and every member comes first for some seed", () => {
@@ -304,12 +310,17 @@ describe("a group chat's rounds", () => {
       g.person("q", ["a", "b"]);
       expect(g.turns).toHaveLength(1);
       if (end !== "skip")
-        g.step({ kind: "written", agentId: "a", receipt: 1, context: "c" });
+        g.step({
+          kind: "written",
+          agentId: anAgentId("a"),
+          receipt: 1,
+          context: "c",
+        });
       expect(g.turns).toHaveLength(1);
       if (end === "answered")
-        g.step({ kind: "answered", agentId: "a", words: "w" });
+        g.step({ kind: "answered", agentId: anAgentId("a"), words: "w" });
       else if (end === "failed")
-        g.step({ kind: "failed", agentId: "a", reason: "boom" });
+        g.step({ kind: "failed", agentId: anAgentId("a"), reason: "boom" });
       else g.step({ kind: "skip" });
       expect(g.order()).toEqual(["a", "b"]);
     }
@@ -321,22 +332,27 @@ describe("group ask", () => {
     const g = new Drive(["a", "b"]);
     g.person("q", ["a"]);
     // a's message is not written yet: not its group turn.
-    expect(() => g.step({ kind: "ask", by: "a", handles: ["b"] })).toThrow(
-      /グループの番の中でだけ使えます/u,
-    );
-    g.step({ kind: "written", agentId: "a", receipt: 1, context: "c" });
-    expect(() => g.step({ kind: "ask", by: "a", handles: ["zed"] })).toThrow(
-      /zed is not a member/u,
-    );
-    expect(() => g.step({ kind: "ask", by: "a", handles: ["a"] })).toThrow(
-      /cannot ask yourself/u,
-    );
-    expect(() => g.step({ kind: "ask", by: "x", handles: ["b"] })).toThrow(
-      /not a member of this Workspace's group/u,
-    );
-    expect(() => g.step({ kind: "ask", by: "b", handles: ["a"] })).toThrow(
-      GroupRefused,
-    );
+    expect(() =>
+      g.step({ kind: "ask", by: anAgentId("a"), handles: ["b"] }),
+    ).toThrow(/グループの番の中でだけ使えます/u);
+    g.step({
+      kind: "written",
+      agentId: anAgentId("a"),
+      receipt: 1,
+      context: "c",
+    });
+    expect(() =>
+      g.step({ kind: "ask", by: anAgentId("a"), handles: ["zed"] }),
+    ).toThrow(/zed is not a member/u);
+    expect(() =>
+      g.step({ kind: "ask", by: anAgentId("a"), handles: ["a"] }),
+    ).toThrow(/cannot ask yourself/u);
+    expect(() =>
+      g.step({ kind: "ask", by: anAgentId("x"), handles: ["b"] }),
+    ).toThrow(/not a member of this Workspace's group/u);
+    expect(() =>
+      g.step({ kind: "ask", by: anAgentId("b"), handles: ["a"] }),
+    ).toThrow(GroupRefused);
     expect(() =>
       g.step({ kind: "ask", by: undefined, handles: ["a"] }),
     ).toThrow(GroupRefused);
@@ -345,10 +361,15 @@ describe("group ask", () => {
   it("(5) drops a failed turn's 指名, logs it, and gives the budget back", () => {
     const g = new Drive(["a", "b"], 2);
     g.person("q", ["a"]);
-    g.step({ kind: "written", agentId: "a", receipt: 1, context: "c" });
-    g.step({ kind: "ask", by: "a", handles: ["b"] });
+    g.step({
+      kind: "written",
+      agentId: anAgentId("a"),
+      receipt: 1,
+      context: "c",
+    });
+    g.step({ kind: "ask", by: anAgentId("a"), handles: ["b"] });
     expect(g.state.round.left).toBe(1);
-    g.step({ kind: "failed", agentId: "a", reason: "interrupted" });
+    g.step({ kind: "failed", agentId: anAgentId("a"), reason: "interrupted" });
     expect(g.state.round.left).toBe(2);
     expect(g.state.floor).toBeUndefined();
     expect(g.state.queue).toEqual([]);
@@ -406,7 +427,12 @@ describe("what each member is told", () => {
     g.person("first", ["a", "b"]);
     g.answer("a1");
     g.answer("b1");
-    g.step({ kind: "join", agentId: "c", handle: "c", cli: "codex" });
+    g.step({
+      kind: "join",
+      agentId: anAgentId("c"),
+      handle: "c",
+      cli: "codex",
+    });
     g.person("@c hi", ["c"]);
     const toC = g.turns.at(-1)!;
     expect(toC.floor.agentId).toBe("c");
@@ -418,7 +444,7 @@ describe("what each member is told", () => {
   it("gives the rules at the head of the first message in a context, and names who asked", () => {
     const g = new Drive(["a", "b"]);
     g.person("q", ["a"]);
-    const text = catchUp(g.state, "a", { workspace: "app" });
+    const text = catchUp(g.state, anAgentId("a"), { workspace: "app" });
     expect(text).toMatch(
       /^あなたはグループ「app」のメンバー a です \(メンバー: a \(claude\), b \(claude\)\)。/u,
     );
@@ -438,15 +464,20 @@ describe("a new round", () => {
     const g = new Drive(["a", "b", "c"], 1);
     g.person("q", ["a"]);
     g.answer("a1", [["b"]]);
-    g.step({ kind: "written", agentId: "b", receipt: 1, context: "c" });
-    g.step({ kind: "ask", by: "b", handles: ["c"] }); // queued: budget 1→0
+    g.step({
+      kind: "written",
+      agentId: anAgentId("b"),
+      receipt: 1,
+      context: "c",
+    });
+    g.step({ kind: "ask", by: anAgentId("b"), handles: ["c"] }); // queued: budget 1→0
     g.person("new topic", ["c"]);
     // b still answers: nothing interrupted it.
     expect(g.state.floor?.agentId).toBe("b");
-    expect(g.step({ kind: "ask", by: "b", handles: ["a"] })).toMatch(
+    expect(g.step({ kind: "ask", by: anAgentId("b"), handles: ["a"] })).toMatch(
       /^held: the person wrote since/u,
     );
-    g.step({ kind: "answered", agentId: "b", words: "b1" });
+    g.step({ kind: "answered", agentId: anAgentId("b"), words: "b1" });
     expect(g.state.held.map((one) => one.agentId).sort()).toEqual(["a", "c"]);
     expect(g.state.floor?.agentId).toBe("c");
     expect(g.state.floor?.why.kind).toBe("person");
@@ -460,7 +491,7 @@ describe("failures", () => {
     const before = g.state.members.find((one) => one.agentId === "a")!.cursor;
     g.step({
       kind: "failed",
-      agentId: "a",
+      agentId: anAgentId("a"),
       reason: "its CLI dropped the message",
     });
     expect(g.state.members.find((one) => one.agentId === "a")!.cursor).toBe(
@@ -479,7 +510,7 @@ describe("failures", () => {
     g.person("q", ["a", "b"]);
     const step = groupStep(
       g.state,
-      { kind: "leave", agentId: "a", reason: "gone" },
+      { kind: "leave", agentId: anAgentId("a"), reason: "gone" },
       9,
     );
     expect(step.withdraw?.agentId).toBe("a");
@@ -494,11 +525,11 @@ describe("handles", () => {
     expect(handleFor("claude", ["claude"])).toBe("claude-2");
     expect(handleFor("claude", ["claude", "claude-2"])).toBe("claude-3");
     const g = new Drive(["a", "b"]);
-    expect(() => g.step({ kind: "rename", agentId: "a", handle: "b" })).toThrow(
-      /taken/u,
-    );
     expect(() =>
-      g.step({ kind: "rename", agentId: "a", handle: "x y" }),
+      g.step({ kind: "rename", agentId: anAgentId("a"), handle: "b" }),
+    ).toThrow(/taken/u);
+    expect(() =>
+      g.step({ kind: "rename", agentId: anAgentId("a"), handle: "x y" }),
     ).toThrow(/space/u);
   });
 });

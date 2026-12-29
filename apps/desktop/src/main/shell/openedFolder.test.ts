@@ -22,11 +22,10 @@ import {
 	type WorktreeWork,
 } from "../../model/worktrees.js";
 import { heldMachines } from "../runtime/machineHolds.js";
-import { localRuntime } from "../runtime/registry.js";
 import type { ExecRequest } from "../runtime/runtime.js";
 import { ensureWorktree } from "./gitCheckouts.js";
 import { runGit, type GitCommand } from "./git.js";
-import { TRUSTING } from "./gitRepository.testKit.js";
+import { command as untrusting, TRUSTING } from "./gitRepository.testKit.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { OpenedFolders } from "./openedFolder.js";
 
@@ -34,20 +33,8 @@ const token = operationToken(
 	operationId("550e8400-e29b-41d4-a716-446655440000"),
 	1,
 );
-const command: GitCommand = {
-	runtime: localRuntime(),
-	git: "git",
-	// A hook of the repository's runs in these.
-	trust: TRUSTING,
-	addedEnvironment: {
-		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_CONFIG_SYSTEM: "/dev/null",
-		GIT_AUTHOR_NAME: "DevHub Test",
-		GIT_AUTHOR_EMAIL: "test@example.com",
-		GIT_COMMITTER_NAME: "DevHub Test",
-		GIT_COMMITTER_EMAIL: "test@example.com",
-	},
-};
+// A hook of the repository's runs in these.
+const command: GitCommand = { ...untrusting, trust: TRUSTING };
 
 let parent: string;
 beforeEach(async () => {

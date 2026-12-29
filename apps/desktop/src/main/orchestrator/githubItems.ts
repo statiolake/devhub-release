@@ -95,6 +95,8 @@
  * and the turn-on acts on fresh facts. Stopping (no orchestrator) forgets.
  */
 
+import { limitLength } from "../../model/amounts.js";
+import type { GitHubStanding } from "../../model/githubHealth.js";
 import { asRecord } from "../../model/record.js";
 import { failureText } from "../../model/failure.js";
 import {
@@ -105,26 +107,30 @@ import {
 } from "../../model/githubBudget.js";
 import {
 	linkKey,
-	type GitHubItem,
 	gitHubItemKey,
-	isItemOpen,
+	inPopulation,
 	type KnownItem,
+	sameLogin,
 } from "../../model/github.js";
 import { CARD_GONE_TYPES, CardGoneError } from "./cardGone.js";
 import { settledInterval } from "../../model/interval.js";
 import { parseProjectRef } from "../../model/projectRef.js";
-import { clockTime } from "../../model/clockTime.js";
-import { type GraphQlError, saysRateLimit } from "../shell/githubGraphQl.js";
-import type { RestAnswer } from "../shell/githubRest.js";
-import { GitHubFreshness, type FreshnessRound } from "./githubFreshness.js";
+import { resetsWords } from "../../model/clockTime.js";
+import {
+	type GraphQlError,
+	graphQlRefusal,
+	type GraphQlAnswer,
+	type GraphQlBody,
+} from "../shell/githubGraphQl.js";
+import type { GitHubRest } from "../shell/githubRest.js";
+import { GitHubFreshness } from "./githubFreshness.js";
 import type { GitHubItemKeeper } from "../shell/githubItemKeeper.js";
 import type { PollPace } from "../shell/pollCadence.js";
-import type { SetTimer } from "./heldTimers.js";
+import type { Clock } from "../../model/clock.js";
 import type { WorkflowPlacementChange } from "../../model/projectWorkflow.js";
-import { type Reason, Refusal } from "../../model/refusal.js";
+import { Refusal } from "../../model/refusal.js";
 import {
 	type PullReading,
-	sameLogin,
 	githubRefused,
 	parseReading,
 	parseThreadsPage,
@@ -148,8 +154,13 @@ import {
 	placeWorkflow,
 	writeBlockedBy,
 	type BlockedByWrite,
+	type RefusedWrite,
 } from "./githubWrites.js";
-import { limitReached } from "../shell/githubHttp.js";
+import {
+	type GitHubToken,
+	limitReached,
+	tokenOf,
+} from "../shell/githubHttp.js";
 
 /** How many pull requests have their details read in a request. */
 export const MAX_WATCHED_PULLS = 50;
@@ -192,38 +203,20 @@ export interface GitHubSourcePorts {
 	/** The item URLs managed agents are linked to (meta `issue=`). */
 	readonly linked: () => readonly string[];
 	/** The token, or why there is none (said once). */
-	readonly token: () => Promise<
-		{ readonly token: string } | { readonly problem: string }
-	>;
+	readonly token: () => Promise<GitHubToken>;
 	readonly post: (
-		body: { readonly query: string; readonly variables: unknown },
+		body: GraphQlBody,
 		token: string,
-	) => Promise<{
-		readonly data?: unknown;
-		readonly errors?: readonly GraphQlError[] | null;
-	}>;
+	) => Promise<GraphQlAnswer<unknown>>;
 	/** GraphQL's budget, as the last answer anybody's request got said it. */
 	readonly rate: () => GitHubRate | undefined;
-	readonly setTimer: SetTimer;
+	readonly after: Clock["after"];
 	/**
 	 * GitHub's REST API, conditionally (`githubRest.ts`): with it, what moved
 	 * is found by REST (`githubFreshness.ts`) and read again at once, and a
 	 * pass is skipped while REST says nothing moved (`PASS_FLOOR_MS`).
 	 */
-	readonly rest: {
-		get(
-			path: string,
-			token: string,
-			options?: { readonly more?: (page: unknown) => boolean },
-		): Promise<RestAnswer>;
-		/** A write (`GitHubRest.write`): GitHub's answer, or a refusal thrown. */
-		write(
-			method: "POST" | "PATCH" | "DELETE",
-			path: string,
-			token: string,
-			body?: unknown,
-		): Promise<unknown>;
-	};
+	readonly rest: Pick<GitHubRest, "get" | "write">;
 	/**
 	 * What blind waits are armed on — REST's rounds and the passes' own
 	 * interval — stretched while nobody is looking
@@ -247,13 +240,7 @@ export interface GitHubSourcePorts {
  * How the source stands: `active` polls; `idle` (no orchestrator) has
  * forgotten it. A Project registered or not, it is the same.
  */
-export type GitHubPolling = "active" | "idle";
-
-/** A registered Project, with the title GitHub gave it. */
-export interface ProjectSeen {
-	readonly ref: string;
-	readonly title?: string;
-}
+type GitHubPolling = GitHubStanding["state"];
 
 /**
  * The longest a pass is skipped while REST says nothing moved: what REST
@@ -282,7 +269,7 @@ export class GitHubItemSource {
 	/** What the last pass was asked with (`#askedNow`): a change is a pass. */
 	#passAsked: string | undefined;
 	#inFlight: Promise<void> | undefined;
-	#timer: { cancel(): void } | undefined;
+	#timer: (() => void) | undefined;
 	#failures = 0;
 	/**
 	 * GraphQL's budget as its own last answer left it: what it is paced by, so
@@ -337,7 +324,7 @@ export class GitHubItemSource {
 			boards: () => this.#boardRefs(),
 			linked: () => ports.linked(),
 			passed: () => this.#passes > 0,
-			signals: (item) => this.#restSignals(item),
+			signals: (item) => this.#freshness.signals(item),
 		});
 		this.#freshness = new GitHubFreshness({
 			rest: ports.rest,
@@ -351,7 +338,7 @@ export class GitHubItemSource {
 			wake: () => {
 				this.#wake();
 			},
-			setTimer: ports.setTimer,
+			after: ports.after,
 			pace: ports.pace,
 			now: ports.now,
 			log: ports.log,
@@ -384,7 +371,7 @@ export class GitHubItemSource {
 		const was = this.#mode;
 		this.#mode = "idle";
 		this.#freshness.stop();
-		this.#timer?.cancel();
+		this.#timer?.();
 		this.#timer = undefined;
 		this.#paced = false;
 		this.#known.viewer = undefined;
@@ -396,13 +383,18 @@ export class GitHubItemSource {
 		if (was !== "idle") this.ports.changed();
 	}
 
+	/** The next search starts at its first page, with nothing of one before. */
+	#toFirstPage(): void {
+		this.#partial = [];
+		this.#after = null;
+		this.#page = 0;
+	}
+
 	#forget(): void {
 		this.#known.forget();
 		this.#partialFor = undefined;
 		this.#firstPass = undefined;
-		this.#partial = [];
-		this.#after = null;
-		this.#page = 0;
+		this.#toFirstPage();
 		this.#extrasDue = false;
 		this.#askedLinked = new Set();
 		this.#askedPulls = new Set();
@@ -415,33 +407,7 @@ export class GitHubItemSource {
 	}
 
 	/** For `orchestrator status` and the board: how the source stands. */
-	state(): {
-		readonly mode: GitHubPolling;
-		readonly running: boolean;
-		/** When the last request was sent. */
-		readonly lastAt?: number;
-		/** How it went. */
-		readonly lastOutcome?: GitHubPollOutcome;
-		/** When the next request is to be sent; never before `lastAt`. */
-		readonly nextAt?: number;
-		/** REST's last round of change detection (`GitHubFreshness`). */
-		readonly restPoll?: FreshnessRound;
-		/** What went wrong at the last poll, and where (`Project acme/7: …`). */
-		readonly problem?: string;
-		/** Since when that has been so. */
-		readonly problemAt?: number;
-		/** Until the population is known: what is being read. */
-		readonly reading?: GitHubFirstReading;
-		/** The open items assigned to the viewer on the Projects, once read in full. */
-		readonly assigned?: number;
-		/**
-		 * How many open items assigned to the viewer GitHub's search counted and
-		 * did not give (on a registered Project or not): absent when it gave all.
-		 */
-		readonly notGiven?: number;
-		/** The registered Projects, with the titles GitHub gave. */
-		readonly projects: readonly ProjectSeen[];
-	} {
+	state(): Omit<GitHubStanding, "apis"> {
 		const items = this.#mode === "idle" ? undefined : this.items();
 		const notGiven = this.#known.beyond()?.count;
 		const reading: GitHubFirstReading | undefined =
@@ -451,12 +417,13 @@ export class GitHubItemSource {
 					? { of: "linked" }
 					: { of: "assigned", page: this.#page + 1 };
 		const nextAt =
-			this.#nextAt === undefined || this.#outcome === "in_flight"
+			this.#mode === "idle" ||
+			this.#nextAt === undefined ||
+			this.#outcome === "in_flight"
 				? undefined
 				: Math.max(this.#nextAt, this.#lastAt ?? this.#nextAt);
 		return {
-			mode: this.#mode,
-			running: this.#mode === "active",
+			state: this.#mode,
 			...(this.#lastAt === undefined ? {} : { lastAt: this.#lastAt }),
 			...(this.#outcome === undefined ? {} : { lastOutcome: this.#outcome }),
 			...(nextAt === undefined ? {} : { nextAt }),
@@ -470,15 +437,10 @@ export class GitHubItemSource {
 			...(items === undefined
 				? {}
 				: {
-						assigned: items.filter(
-							(one) =>
-								isItemOpen(one.state) &&
-								one.assignedToMe === true &&
-								one.boards.length > 0,
-						).length,
+						assigned: items.filter(inPopulation).length,
 						...(notGiven === undefined ? {} : { notGiven }),
 					}),
-			projects: this.#boardRefs().map((ref) => {
+			boards: this.#boardRefs().map((ref) => {
 				const title = this.#known.title(ref);
 				return { ref, ...(title === undefined ? {} : { title }) };
 			}),
@@ -504,17 +466,6 @@ export class GitHubItemSource {
 	}
 
 	/** What REST says of `item` beyond this reading (`RestSignals`). */
-	#restSignals(item: GitHubItem): Pick<KnownItem, "conflict" | "asked"> {
-		const signals = this.#freshness.signals(item);
-		// Absent while REST has not read it: unread, not false.
-		return {
-			...(signals?.conflict === undefined || item.kind !== "pull"
-				? {}
-				: { conflict: signals.conflict }),
-			...(signals?.asked === undefined ? {} : { asked: signals.asked }),
-		};
-	}
-
 	#boardRefs(): string[] {
 		return this.ports
 			.settings()
@@ -601,7 +552,7 @@ export class GitHubItemSource {
 			return {
 				read: [],
 				unread,
-				held: `GitHub の rate limit: 残り ${String(rate.remaining)}/${String(rate.limit)} points、${clockTime(rate.resetAt, now)} にリセット (その後に読む)`,
+				held: `GitHub の rate limit: 残り ${String(rate.remaining)}/${String(rate.limit)} points、${resetsWords(rate.resetAt, now)} (その後に読む)`,
 			};
 		// The first pass on its way reads them itself, only once it erred;
 		// and the request of extras that follows a pass at once (`#passDone`)
@@ -633,7 +584,7 @@ export class GitHubItemSource {
 	 * can come.
 	 */
 	#schedule(ms: number, paced = false): void {
-		this.#timer?.cancel();
+		this.#timer?.();
 		this.#nextAt = this.#now() + ms;
 		this.#paced = paced;
 		const run = (): void => {
@@ -643,7 +594,7 @@ export class GitHubItemSource {
 		};
 		this.#timer = paced
 			? this.ports.pace.after(ms, run)
-			: this.ports.setTimer(ms, run);
+			: this.ports.after(ms, run);
 	}
 
 	#say(problem: string | undefined): void {
@@ -662,7 +613,7 @@ export class GitHubItemSource {
 	/** GitHub's "blocked by" relations written (`githubWrites.ts`), and read back soon. */
 	async writeBlockedBy(
 		changes: readonly BlockedByWrite[],
-	): Promise<readonly { readonly at: number; readonly reason: Reason }[]> {
+	): Promise<readonly RefusedWrite[]> {
 		const refused = await writeBlockedBy(this.ports, changes);
 		// DevHub's own write: read back by a pass soon, not left to whether
 		// REST's watches see it move.
@@ -693,10 +644,40 @@ export class GitHubItemSource {
 
 	#blockedByRefused: string | undefined;
 
-	#withoutBlockedBy(ask: GitHubAsk): GitHubAsk {
-		return this.#blockedByRefused === undefined
-			? ask
-			: { ...ask, noBlockedBy: true };
+	/** What an answer says to what was `asked` (absent: not asked), with the rate as it left it. */
+	#readingOf(
+		answer: Parameters<typeof parseReading>[0],
+		asked: Partial<Parameters<typeof parseReading>[1]>,
+	): GitHubReading {
+		const reading = parseReading(answer, {
+			search: false,
+			boards: [],
+			linked: [],
+			...asked,
+		});
+		this.#rate = this.ports.rate();
+		return reading;
+	}
+
+	/** One request of items: without the blockers once GitHub refused them. */
+	async #post(ask: GitHubAsk, token: string) {
+		const answer = await this.ports.post(
+			githubQuery(
+				this.#blockedByRefused === undefined
+					? ask
+					: { ...ask, noBlockedBy: true },
+			),
+			token,
+		);
+		this.#watchBlockedBy(answer);
+		return answer;
+	}
+
+	/** Whether `viewer` is not who the items kept were read as: the token changed. */
+	#isAnother(viewer: string): boolean {
+		return (
+			this.#known.viewer !== undefined && !sameLogin(this.#known.viewer, viewer)
+		);
 	}
 
 	/**
@@ -756,15 +737,14 @@ export class GitHubItemSource {
 				undefined,
 				now,
 			);
-		const credentials = await this.ports.token();
-		if ("problem" in credentials) throw new Refusal(credentials.problem);
-		let timer: { cancel(): void } | undefined;
+		const token = tokenOf(await this.ports.token());
+		let timer: (() => void) | undefined;
 		const timeout = new Promise<never>((_, reject) => {
-			timer = this.ports.setTimer(READ_NOW_TIMEOUT_MS, () => {
+			timer = this.ports.after(READ_NOW_TIMEOUT_MS, () => {
 				reject(
 					new Refusal(
-						`GitHub did not answer within ${String(READ_NOW_TIMEOUT_MS / 1000)} s`,
-						`GitHub が ${String(READ_NOW_TIMEOUT_MS / 1000)} 秒以内に答えませんでした。もう一度試してください。`,
+						`GitHub did not answer within ${limitLength(READ_NOW_TIMEOUT_MS, "en")}`,
+						`GitHub が ${limitLength(READ_NOW_TIMEOUT_MS)}以内に答えませんでした。もう一度試してください。`,
 					),
 				);
 			});
@@ -773,32 +753,16 @@ export class GitHubItemSource {
 		const askedAt = this.#now();
 		try {
 			answer = await Promise.race([
-				this.ports
-					.post(
-						githubQuery(this.#withoutBlockedBy({ linked: [url] })),
-						credentials.token,
-					)
-					.then((one) => {
-						this.#watchBlockedBy(one);
-						return one;
-					}),
+				this.#post({ linked: [url] }, token),
 				timeout,
 			]);
 		} finally {
-			timer?.cancel();
+			timer?.();
 		}
-		const reading = parseReading(answer, {
-			search: false,
-			boards: [],
-			linked: [url],
-		});
-		this.#rate = this.ports.rate();
+		const reading = this.#readingOf(answer, { linked: [url] });
 		// A token changed is said first: what another account cannot see is
 		// not a card gone.
-		if (
-			this.#known.viewer !== undefined &&
-			!sameLogin(this.#known.viewer, reading.viewer)
-		)
+		if (this.#isAnother(reading.viewer))
 			throw new Refusal(
 				`GitHub answered as ${reading.viewer}, not ${this.#known.viewer}: the token changed`,
 				`GitHub のトークンが変わり、${this.#known.viewer} ではなく ${reading.viewer} として応答がありました。`,
@@ -832,14 +796,9 @@ export class GitHubItemSource {
 		if (item.kind === "pull") {
 			const detailAnswer = await this.ports.post(
 				githubQuery({ pulls: [item.nodeId] }),
-				credentials.token,
+				token,
 			);
-			const details = parseReading(detailAnswer, {
-				search: false,
-				boards: [],
-				linked: [],
-			});
-			this.#rate = this.ports.rate();
+			const details = this.#readingOf(detailAnswer, {});
 			if (!sameLogin(details.viewer, reading.viewer))
 				throw new Refusal(
 					"The GitHub viewer changed while reading pull request details.",
@@ -858,15 +817,12 @@ export class GitHubItemSource {
 			while (detail.threadsAfter !== undefined) {
 				const answer = await this.ports.post(
 					reviewThreadsQuery(item.nodeId, detail.threadsAfter),
-					credentials.token,
+					token,
 				);
 				const page = parseThreadsPage(answer, item.nodeId, reading.viewer);
-				const said = (answer.errors ?? [])
-					.map((one) => one.message ?? "")
-					.filter((one) => one !== "");
 				if (page === undefined)
-					throw said.length > 0
-						? githubRefused(said, (answer.errors ?? []).some(saysRateLimit))
+					throw answer.errors?.length
+						? graphQlRefusal(answer.errors)
 						: new Refusal(
 								"GitHub did not return the next page of the pull request's review threads.",
 								"GitHub がプルリクエストのレビューの続きを返しませんでした。",
@@ -993,40 +949,21 @@ export class GitHubItemSource {
 		const run = async (): Promise<void> => {
 			if (this.#inFlight !== undefined) await this.#inFlight;
 			if (this.#mode !== "active" || urls.length === 0) return;
-			const credentials = await this.ports.token();
-			if ("problem" in credentials) throw new Refusal(credentials.problem);
+			const token = tokenOf(await this.ports.token());
 			const keys = new Set(urls.map(linkKey));
-			const pulls = (this.#known.relevant() ?? []).flatMap(({ item }) =>
-				item.kind === "pull" &&
-				isItemOpen(item.state) &&
-				keys.has(gitHubItemKey(item))
-					? [item.nodeId]
-					: [],
-			);
+			const pulls = this.#known
+				.openPulls()
+				.filter((item) => keys.has(gitHubItemKey(item)))
+				.map((item) => item.nodeId);
 			const askedAt = this.#now();
-			const answer = await this.ports.post(
-				githubQuery(
-					this.#withoutBlockedBy({
-						linked: urls,
-						...(pulls.length === 0 ? {} : { pulls }),
-					}),
-				),
-				credentials.token,
+			const answer = await this.#post(
+				{ linked: urls, ...(pulls.length === 0 ? {} : { pulls }) },
+				token,
 			);
-			this.#watchBlockedBy(answer);
 			if (this.#mode !== "active") return;
-			const reading = parseReading(answer, {
-				search: false,
-				boards: [],
-				linked: [...urls],
-			});
-			this.#rate = this.ports.rate();
+			const reading = this.#readingOf(answer, { linked: urls });
 			if (reading.problems.length > 0) this.#say(reading.problems.join("; "));
-			if (
-				this.#known.viewer !== undefined &&
-				!sameLogin(this.#known.viewer, reading.viewer)
-			)
-				return;
+			if (this.#isAnother(reading.viewer)) return;
 			this.#known.tookMoved(reading, this.#now(), askedAt);
 			this.ports.polled();
 		};
@@ -1062,17 +999,14 @@ export class GitHubItemSource {
 		// A promise from the first line on: `tick` holds it as the one in flight.
 		await Promise.resolve();
 		const registered = this.#boardRefs();
-		const credentials = await this.ports.token();
-		if ("problem" in credentials) throw new Refusal(credentials.problem);
+		const token = tokenOf(await this.ports.token());
 		// The registered Projects changed: a search read under others is
 		// theirs (let go, never reused if they come back), and a pass under
 		// way starts again under these.
 		const key = this.#known.projectsKey();
 		this.#known.letGoSearchOfOthers(key);
 		if (this.#page > 0 && this.#partialFor !== key) {
-			this.#partial = [];
-			this.#after = null;
-			this.#page = 0;
+			this.#toFirstPage();
 		}
 		// A pass begins: its first page, or with no Project its extras.
 		const starts = this.#page === 0 && !this.#extrasDue;
@@ -1092,21 +1026,16 @@ export class GitHubItemSource {
 		let answer: Awaited<ReturnType<GitHubSourcePorts["post"]>>;
 		const askedAt = this.#now();
 		try {
-			answer = await this.ports.post(
-				githubQuery(this.#withoutBlockedBy(ask)),
-				credentials.token,
-			);
+			answer = await this.#post(ask, token);
 		} finally {
 			this.#askingLinked = new Set();
 		}
-		this.#watchBlockedBy(answer);
 		// Stopped while it was asked: what it says is nobody's.
 		if (this.#mode === "idle") return;
-		const reading = parseReading(answer, asked);
+		const reading = this.#readingOf(answer, asked);
 		this.#say(
 			reading.problems.length === 0 ? undefined : reading.problems.join("; "),
 		);
-		this.#rate = this.ports.rate();
 		this.#apply(reading, ask, starts, askedAt);
 	}
 
@@ -1117,10 +1046,7 @@ export class GitHubItemSource {
 		starts: boolean,
 		askedAt: number,
 	): void {
-		if (
-			this.#known.viewer !== undefined &&
-			!sameLogin(this.#known.viewer, reading.viewer)
-		) {
+		if (this.#isAnother(reading.viewer)) {
 			this.ports.log(
 				`[devhub] orchestrator GitHub items: the viewer is ${reading.viewer} now, not ${this.#known.viewer}`,
 			);
@@ -1154,7 +1080,6 @@ export class GitHubItemSource {
 				this.#page += 1;
 			} else {
 				this.#known.tookSearch(this.#partial, page.count, this.#partialFor);
-				this.#partial = [];
 				this.#passDone();
 			}
 		} else if (starts) this.#passDone(); // no Project: the pass was its extras
@@ -1177,8 +1102,7 @@ export class GitHubItemSource {
 	#passDone(): void {
 		this.#firstPass = undefined;
 		this.#lastPassAt = this.#passStartAt;
-		this.#after = null;
-		this.#page = 0;
+		this.#toFirstPage();
 		this.#passes += 1;
 		// What the extras never read yet (at launch: what the pass just
 		// named): one request of them follows. Ones read before wait their

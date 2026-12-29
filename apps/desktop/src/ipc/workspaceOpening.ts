@@ -8,7 +8,7 @@
 import type { Branch } from "../model/branch.js";
 import type { GitHubLogin } from "../model/github.js";
 import type { SshConfigHost } from "../model/sshConfig.js";
-import { session } from "./takes.js";
+import { session, agentProfile } from "./takes.js";
 import type { ItemState } from "../model/github.js";
 import type { RequestedLocation } from "../model/location.js";
 import type { Reason } from "../model/refusal.js";
@@ -30,7 +30,7 @@ import {
  * An Agent a Workspace opening should start once it is open: which profile.
  * How it is shown is DevHub's (a GUI wherever the kind has one).
  */
-const agentLaunch = record({ profileId: text });
+const agentLaunch = record({ profileId: agentProfile });
 export type AgentLaunch = Taken<typeof agentLaunch>;
 
 /** One place work can happen: a repository itself, or one of its worktrees. */
@@ -83,7 +83,7 @@ export interface FoundClones extends FoundInSources {
 	readonly repositories: readonly IssueRepository[];
 }
 
-/** The folders a clone could go into, as a search found them. */
+/** The folders a clone could go into, as a search found them and as the person reads and types them: this Mac's home as `~`. */
 export interface FoundFolders extends FoundInSources {
 	readonly folders: readonly string[];
 }
@@ -120,6 +120,8 @@ export interface AssignmentBranchWire {
 	 * head is gone is stopped before the branch question with that reason.
 	 */
 	readonly pullRequestState?: ItemState;
+	/** The home folder of the clone's machine, which its folders are written from. */
+	readonly home?: string;
 }
 
 /**
@@ -194,7 +196,7 @@ export type IssueEditorOnly = Taken<typeof issueEditorOnly>;
 const issueAgent = record({
 	...assignedTo,
 	editorOnly: optional(oneOf(false)),
-	profileId: text,
+	profileId: agentProfile,
 	/**
 	 * Which action to start the agent with, from `agent_actions`.
 	 *
@@ -237,7 +239,8 @@ const issueAssignment: Take<IssueAssignment> = (given, what) =>
  * assumed to arrive in it.
  */
 export interface WorkspacePickerCandidate {
-	readonly operationId: string;
+	/** The search it answers (`startWorkspacePicker`). */
+	readonly searchId: string;
 	readonly sequence: number;
 	readonly label: string;
 	readonly searchText: string;
@@ -276,11 +279,21 @@ export interface WorkspacePickerCandidate {
 	readonly worktree: boolean;
 }
 
+/** Whether `event` is a picker run's last: it has asked every source, or was stopped. */
+export function endsPicker(
+	event: WorkspacePickerEvent,
+): event is Extract<
+	WorkspacePickerEvent,
+	{ readonly kind: "completed" | "cancelled" }
+> {
+	return event.kind === "completed" || event.kind === "cancelled";
+}
+
 /** Streamed progress for one picker run. */
 export type WorkspacePickerEvent =
 	| {
 			readonly kind: "started";
-			readonly operationId: string;
+			readonly searchId: string;
 			readonly sequence: number;
 			/**
 			 * How many sources this run has to ask.
@@ -296,20 +309,20 @@ export type WorkspacePickerEvent =
 	| ({ readonly kind: "candidate" } & WorkspacePickerCandidate)
 	| {
 			readonly kind: "source-completed";
-			readonly operationId: string;
+			readonly searchId: string;
 			readonly sequence: number;
 			readonly sourceId: string;
 			readonly candidateCount: number;
 	  }
 	| {
 			readonly kind: "cancelled";
-			readonly operationId: string;
+			readonly searchId: string;
 			readonly sequence: number;
 			readonly sourceId?: string;
 	  }
 	| ({
 			readonly kind: "completed";
-			readonly operationId: string;
+			readonly searchId: string;
 			readonly sequence: number;
 			readonly sourceId?: string;
 			readonly candidateCount: number;
@@ -334,6 +347,8 @@ export interface BranchListWire {
 
 /** A branch the picker offers. */
 export interface BranchWire extends Branch {
+	/** `worktree` as the person reads it, its home as `~`; absent without one. */
+	readonly written?: string;
 	/** The folder it is checked out in is open as a Workspace now. */
 	readonly open: boolean;
 }

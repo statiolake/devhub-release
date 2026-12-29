@@ -20,6 +20,7 @@ import {
 import { modelKindProblem } from "../../../model/agentModel.js";
 import { turnReadable, terminalAgentRefusal } from "../../../model/turns.js";
 import { UNMANAGED_IS_THE_PERSONS, unfollowedTold } from "./words/agent.js";
+import { profileNames } from "../../../model/configuredProfiles.js";
 
 type Ports = Pick<TellPorts, "profiles">;
 
@@ -102,7 +103,7 @@ export function requiredProfile(
 	missing: string[],
 ): TellProfile | undefined {
 	const profiles = ports.profiles();
-	const names = profiles.map((one) => one.id).join(", ") || "なし";
+	const names = profileNames(profiles);
 	if (id === undefined) {
 		missing.push(
 			call.callerIsOrchestratorSide()

@@ -6,6 +6,7 @@
  * start asks is `trustSheet.ts`'s.
  */
 
+import { byName } from "../../model/nameOrder.js";
 import { namesOfMachine } from "../../model/machineId.js";
 import { machineCalled } from "../../model/machineName.js";
 import type { MachineId } from "../../model/machineId.js";
@@ -68,7 +69,7 @@ export function trustSettings(
 			const folders = (await runtime.readdir(real))
 				.filter((entry) => entry.directory && !entry.name.startsWith("."))
 				.map((entry) => entry.name)
-				.sort((a, b) => a.localeCompare(b));
+				.sort(byName);
 			const parent = posix.dirname(real);
 			return { path: real, parent: parent === real ? null : parent, folders };
 		},

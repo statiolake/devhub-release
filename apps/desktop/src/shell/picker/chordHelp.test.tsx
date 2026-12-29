@@ -7,6 +7,7 @@
  * that a row says what it waits for only where that is missing.
  */
 
+import { aKeybindingSpec } from "../../model/keybindings.testKit";
 import { displayKeys } from "../../model/keyNotation";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -63,11 +64,11 @@ describe("the key help", () => {
     drawn(rows);
     for (const group of groups)
       expect(
-        screen.getByText(group, { selector: ".picker-group" }),
+        screen.getByText(group, { selector: ".mac-list-heading" }),
       ).toBeInTheDocument();
     // What one types across groups is ranked across them.
     type("分ける");
-    expect(document.querySelector(".picker-group")).toBeNull();
+    expect(document.querySelector(".mac-list-heading")).toBeNull();
   });
 
   it.each([
@@ -99,12 +100,8 @@ describe("the key help", () => {
   });
 
   it("shows the keyboard the person has, not the one DevHub ships", () => {
-    const bind = (keys: string, command: string): KeybindingSpec => ({
-      keys,
-      in: ["global"],
-      command,
-      args: [],
-    });
+    const bind = (keys: string, command: string): KeybindingSpec =>
+      aKeybindingSpec({ keys, in: ["global"], command });
     const rows = rowsFor([bind("<D-q>f", "next_tab"), bind("<D-q>g", "")]);
     expect(rows.find((row) => row.command === "next_tab")?.chords).toContain(
       "⌘Q f",

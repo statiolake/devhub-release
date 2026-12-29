@@ -1,3 +1,4 @@
+import { seeded } from "../../model/random.testKit";
 import { describe, expect, it } from "vitest";
 import { BELOW_ROWS } from "../../ipc/terminalControl";
 import { macFlick, notches, type WheelEvent } from "../wheelMomentum.fixture";
@@ -80,7 +81,7 @@ describe("a movement keeps the kind its first event had", () => {
   it("every event of a flick is followed, its fast ones a notch's size included", () => {
     for (const seed of [1, 3, 5]) {
       const kind = new WheelKind();
-      const events = macFlick({ seed, peak: 6 });
+      const events = macFlick(seeded(seed), { peak: 6 });
       expect(events.some(([px]) => Math.abs(px) >= 50)).toBe(true);
       expect(
         events.filter(([px, at]) =>
@@ -193,10 +194,10 @@ function run(events: readonly WheelEvent[], start = 1000, history = 5000) {
 
 describe("a trackpad followed to the pixel", () => {
   const flicks: [string, WheelEvent[]][] = [
-    ["a flick down", macFlick({ seed: 3 })],
-    ["a flick up", macFlick({ seed: 7, dir: -1 })],
-    ["a gentle flick", macFlick({ seed: 11, peak: 0.6 })],
-    ["a hard flick", macFlick({ seed: 5, peak: 6 })],
+    ["a flick down", macFlick(seeded(3))],
+    ["a flick up", macFlick(seeded(7), { dir: -1 })],
+    ["a gentle flick", macFlick(seeded(11), { peak: 0.6 })],
+    ["a hard flick", macFlick(seeded(5), { peak: 6 })],
   ];
 
   for (const [name, events] of flicks) {
@@ -224,9 +225,9 @@ describe("a trackpad followed to the pixel", () => {
   });
 
   it("stops at the history's ends, and its bottom is a whole row", () => {
-    const up = run(macFlick({ seed: 3, dir: -1, peak: 8 }), 20);
+    const up = run(macFlick(seeded(3), { dir: -1, peak: 8 }), 20);
     expect(up.at).toBe(0);
-    const down = run(macFlick({ seed: 3, peak: 8 }), 5000 - ROWS - 20);
+    const down = run(macFlick(seeded(3), { peak: 8 }), 5000 - ROWS - 20);
     expect(down.rest).toBe(0);
     expect(down.top).toBe(5000 - ROWS);
   });

@@ -91,6 +91,18 @@ body,
   zoom: var(--pane-zoom);
 }
 
+/* The window's height, for a limit that is a share of it; in what is zoomed,
+   in its own pixels: `vh` is zoomed with every other length, and 40vh at
+   150 % is 60 % of the window. */
+:root {
+  --window-height: 100vh;
+}
+
+.region-zoomed,
+#floats > .float-slot {
+  --window-height: calc(100vh / var(--pane-zoom));
+}
+
 /* Kept at its rectangle with everything in it, and skipped: nothing drawn,
    nothing laid out, no input, no focus. */
 .region[data-hidden] {

@@ -27,6 +27,9 @@
  * indented, as JSON.
  */
 
+import { firstSaid } from "../../../model/cutText";
+import { limitLength } from "../../../model/amounts";
+import { asRecord } from "../../../model/record";
 import type { LspTraceEntry } from "../../../ipc/extensionHost";
 import {
   requestState,
@@ -71,11 +74,7 @@ const SAID: ReadonlySet<string> = new Set([
 /** The words a line is about, whole: a system line's text, a message said to the person, an error's message. */
 export function wordsOf(entry: LspTraceEntry): string | undefined {
   if (entry.kind === "system") return entry.text;
-  const payload = entry.payload;
-  const message =
-    typeof payload === "object" && payload !== null && !Array.isArray(payload)
-      ? (payload as { readonly [key: string]: unknown })["message"]
-      : undefined;
+  const message = asRecord(entry.payload)?.["message"];
   if (typeof message !== "string") return undefined;
   return entry.kind === "error" ||
     (entry.method !== undefined && SAID.has(entry.method))
@@ -107,7 +106,7 @@ export function lineOf(
       entry.repeats === undefined
         ? ""
         : ` × ${String(entry.repeats)}${entry.lastAt === undefined ? "" : `, last ${seconds(entry.lastAt - start)}`}`;
-    return `${mark} ${entry.source ?? "system"}: ${text.split("\n", 1)[0] ?? ""}${repeats}`;
+    return `${mark} ${entry.source ?? "system"}: ${firstSaid(text)}${repeats}`;
   }
   const arrow = entry.dir === "out" ? "→" : "←";
   const bits: string[] = [arrow];
@@ -124,7 +123,7 @@ export function lineOf(
       bits.push(
         state.why === "restarted"
           ? "(never answered: the server started again)"
-          : `(no answer in ${String(TRACE_ANSWER_MS / 1000)} s)`,
+          : `(no answer in ${limitLength(TRACE_ANSWER_MS, "en")})`,
       );
     if (state.kind === "cancelled" && state.elapsedMs === undefined)
       bits.push("(cancelled)");

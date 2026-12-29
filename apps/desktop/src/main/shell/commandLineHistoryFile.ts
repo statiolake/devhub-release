@@ -9,7 +9,11 @@ import type { FileSaid } from "../storage/fileSaid.js";
 import { join } from "node:path";
 import { pushHistory } from "../../model/lineHistory.js";
 import { KeptFile } from "../storage/keptFile.js";
-import { JsonShapeRefused } from "../storage/jsonFile.js";
+import {
+	eachRead,
+	JsonShapeRefused,
+	type LeaveOut,
+} from "../storage/jsonFile.js";
 import { USER_DATA_FILES } from "../storage/recordFiles.js";
 
 export class CommandLineHistory {
@@ -45,11 +49,17 @@ export class CommandLineHistory {
 }
 
 /** By the one rule: each line once, the newest last, no more than it keeps. */
-function decodeLines(value: unknown): readonly string[] {
-	if (!Array.isArray(value) || value.some((one) => typeof one !== "string"))
+function decodeLines(value: unknown, leaveOut: LeaveOut): readonly string[] {
+	if (!Array.isArray(value))
 		throw new JsonShapeRefused("it is not a list of command lines");
-	return (value as string[]).reduce<readonly string[]>(
-		(lines, line) => pushHistory(lines, line),
-		[],
-	);
+	return eachRead(
+		value.entries(),
+		leaveOut,
+		([index]) => `${String(index + 1)} 番目のコマンドライン`,
+		([, line]: [number, unknown]) => {
+			if (typeof line !== "string")
+				throw new JsonShapeRefused("it is not a text");
+			return line;
+		},
+	).reduce<readonly string[]>((lines, line) => pushHistory(lines, line), []);
 }

@@ -16,6 +16,7 @@
  * Pure: no DOM, no Node.
  */
 
+import { blankText } from "./blankText.js";
 import { parseGitHubItemUrl } from "./github.js";
 import { withoutCode } from "./markdownCode.js";
 import { taskMark, type TaskId } from "./orchestrationIds.js";
@@ -31,9 +32,7 @@ const OUTSIDE_REFERENCES =
 
 /** `markdown` without what is no prose: its code and its display math. */
 function prose(markdown: string): string {
-  return withoutCode(markdown).replace(/\$\$[\s\S]*?\$\$/gu, (math) =>
-    math.replace(/[^\n]/gu, " "),
-  );
+  return withoutCode(markdown).replace(/\$\$[\s\S]*?\$\$/gu, blankText);
 }
 
 /**

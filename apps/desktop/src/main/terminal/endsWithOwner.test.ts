@@ -91,10 +91,23 @@ describe("what the watcher is told to end", () => {
 		];
 		const said = execFileSync(
 			"/bin/sh",
-			["-c", WATCH.replace(/^for id .*$/mu, 'printf "%s" "$held"')],
+			["-c", WATCH.replace(/^for time [^]*$/mu, 'printf "%s" "$held"')],
 			{ input: `${told.join("\n")}\n`, encoding: "utf8", timeout: 5_000 },
 		);
 		expect(said.trim().split(/\s+/u)).toEqual(["-12", "13"]);
+	});
+
+	it("is killed again while anything of a group is left, a program alone once", () => {
+		// `kill` finds the group three times, and then nothing of it.
+		const kill = `n=0
+kill() { n=$((n + 1)); printf "%s " "$4"; [ "$n" -lt 4 ]; }
+`;
+		const said = execFileSync("/bin/sh", ["-c", kill + WATCH], {
+			input: "+ -12\n+ 13\n",
+			encoding: "utf8",
+			timeout: 5_000,
+		});
+		expect(said.trim().split(" ")).toEqual(["-12", "13", "-12", "-12"]);
 	});
 });
 

@@ -9,6 +9,9 @@
  * Agent's too (`namesOf`, `boundTo`).
  */
 
+import { RETRY_CHANGES_NOTHING } from "../../../model/refusal.js";
+import { grantLabel } from "../../../model/grants.js";
+import { UNBOUND_BY } from "./sshAgent.js";
 import { isWithin } from "../../../model/pathWithin.js";
 import type { HostKeys } from "../../runtime/sshHostConfig.js";
 import { knownHostsFiles, namesOfHostKey } from "./knownHosts.js";
@@ -17,6 +20,12 @@ import type { AgentOwner, UpstreamChoice } from "./sshAgent.js";
 import { fingerprint } from "./sshKeys.js";
 import type { SshSecretsPorts } from "./sshSecrets.js";
 import { expandHome } from "../../../model/homePath.js";
+
+/** What a connection on DevHub's own socket that is not DevHub's gets: the person's agent alone. */
+export const KEYS_WITHHELD =
+	"DevHub の鍵 ([[ssh.keys]]) を見せず、読まず、署名もせず、~/.ssh/config の IdentityAgent のエージェントにもつながず、DevHub を起動したときの SSH_AUTH_SOCK のエージェントの鍵だけを渡しました";
+/** What an Agent that came to that socket does instead. */
+export const USE_YOUR_OWN_SOCKET = `エージェントは、DevHub が設定した自分の SSH_AUTH_SOCK のまま ssh してください (鍵での署名には「${grantLabel("ssh")}」の許可と、使うたびのマスターの承認が要ります)。`;
 
 type OwnHostsPorts = Pick<
 	SshSecretsPorts,
@@ -159,14 +168,14 @@ export class OwnHosts {
 			return undefined;
 		const why =
 			binding === undefined
-				? "接続先を確かめられない (session-bind がない: OpenSSH 8.9 より前の ssh か、ssh 以外のプログラム。または、ホスト鍵が証明書 (@cert-authority) で、DevHub のエージェントがまだそれを読めない)"
+				? `接続先を確かめられない (session-bind がない: ${UNBOUND_BY}。または、ホスト鍵が証明書 (@cert-authority) で、DevHub のエージェントがまだそれを読めない)`
 				: binding.forwarding
 					? "転送されたエージェントの接続 (ForwardAgent の先のホスト) だった"
 					: `知らせた接続先のホスト鍵 (${fingerprint(binding.hostKey)}) が、known_hosts にある ${names.join(" / ")} の鍵のどれでもない`;
 		const withheld = this.passesOn(host)
-			? "DevHub の鍵 ([[ssh.keys]]) を見せず、読まず、署名もせず、~/.ssh/config の IdentityAgent のエージェントにもつながず、DevHub を起動したときの SSH_AUTH_SOCK のエージェントの鍵だけを渡しました"
+			? KEYS_WITHHELD
 			: "DevHub の鍵 ([[ssh.keys]]) を見せず、読まず、署名もせず、マスター自身のエージェントの鍵だけを渡しました";
-		return `DevHub 自身の ssh が ${host} へつなぐためのソケットに、${host} への DevHub の ssh だと確かめられない接続が来た (${why}) ため、${withheld}。このソケットは DevHub が自分の ssh のために使うもので、エージェントやほかのプログラムのためのものではありません。エージェントは、DevHub が設定した自分の SSH_AUTH_SOCK のまま ssh してください (鍵での署名には「SSH を使う」の許可と、使うたびのマスターの承認が要ります)。DevHub の SSH ワークスペースの接続でこうなったなら、マスターに、${host} のホスト鍵 (ProxyJump の踏み台なら、その鍵) が ssh の読む known_hosts に載っているか確かめてもらうよう頼んでください (ホスト鍵が証明書のホストには、まだ DevHub の鍵を使えません)。再試行しても結果は変わりません。`;
+		return `DevHub 自身の ssh が ${host} へつなぐためのソケットに、${host} への DevHub の ssh だと確かめられない接続が来た (${why}) ため、${withheld}。このソケットは DevHub が自分の ssh のために使うもので、エージェントやほかのプログラムのためのものではありません。${USE_YOUR_OWN_SOCKET}DevHub の SSH ワークスペースの接続でこうなったなら、マスターに、${host} のホスト鍵 (ProxyJump の踏み台なら、その鍵) が ssh の読む known_hosts に載っているか確かめてもらうよう頼んでください (ホスト鍵が証明書のホストには、まだ DevHub の鍵を使えません)。${RETRY_CHANGES_NOTHING}。`;
 	}
 }
 

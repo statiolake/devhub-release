@@ -206,7 +206,7 @@ devhub-tmux-linux-x64/
 The three pins, their checksums and the reasons behind them are at the top of
 the script. tmux carries the fixes from tmux's own master that no release
 has yet (`scripts/tmux-patches/`, each named by its upstream commit), and says
-so in its version: `3.7c+devhub.1` is 3.7c with one, a version of its own, so
+so in its version: `3.7c+devhub.3` is 3.7c with three, a version of its own, so
 a host that has the release's build is given this one. The tarball is a couple of megabytes.
 
 It is built with the app, beside bash. tmux and bash have no good upstream
@@ -531,7 +531,7 @@ PATH=/clientpath tmux -L x new-session -d -s probe -e PATH=/epath -- sh -c 'echo
 
 So DevHub states the pane's PATH on **every tmux client it runs** — the
 `new-session` and the attaching PTY alike, from the one place that composes a
-client's environment (`TmuxTerminalRuntime.tmuxEnvironment`). One rule for both
+client's environment (`TmuxClient.environment`). One rule for both
 machines: on this Mac there is nothing to put in front, so nothing is. A pane a
 person splits from inside another pane inherits that pane's PATH and needs no
 rule of its own.

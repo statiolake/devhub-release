@@ -3,8 +3,16 @@
  * screen, waits for it, runs a command in a tab of its own, sends a signal.
  */
 
+import { isOneOf } from "../../model/oneOf.js";
+import type { PageId } from "../../model/pageId.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { hasControlCharacter } from "../../model/controlCharacters.js";
 import { sleep, SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
-import type { PaneRequest, PaneSelector } from "../../model/paneCommands.js";
+import type {
+	PaneRequest,
+	PaneSelector,
+	TextRange,
+} from "../../model/paneCommands.js";
 import { keyCap } from "../../model/keyNotation.js";
 import { Refusal } from "../../model/refusal.js";
 import { keyParts, parseKeys, type Key } from "../../model/vimKeys.js";
@@ -43,12 +51,12 @@ export type TerminalRequest = Extract<
 export function isTerminalRequest(
 	request: PaneRequest,
 ): request is TerminalRequest {
-	return (TERMINAL_COMMANDS as readonly string[]).includes(request.kind);
+	return isOneOf(TERMINAL_COMMANDS, request.kind);
 }
 
 export interface TerminalCommandsPorts {
 	readonly layout: Pick<PaneLayout, "list" | "close">;
-	ptys(workspaceId: string): Promise<PtyServer>;
+	ptys(workspaceId: WorkspaceId): Promise<PtyServer>;
 	readonly owners: Pick<PaneOwners, "forget">;
 	readonly rights: PaneRights;
 	readonly panes: PanesNow;
@@ -86,7 +94,7 @@ export class TerminalCommands {
 					workspace,
 					pane,
 					`制御文字を含む文字を打つ: ${visible(request.text)}`,
-					plainText(request.text) ? "text" : "run",
+					hasControlCharacter(request.text) ? "run" : "text",
 				);
 				await this.send(workspace, pane, caller, {
 					kind: "text",
@@ -120,7 +128,9 @@ export class TerminalCommands {
 					workspace,
 					pane,
 					`改行や制御文字を含む文字を貼り付ける: ${visible(request.text)}`,
-					plainText(request.text.replace(/\t/gu, "")) ? "text" : "run",
+					hasControlCharacter(request.text.replace(/\t/gu, ""))
+						? "run"
+						: "text",
 				);
 				await this.send(workspace, pane, caller, {
 					kind: "paste",
@@ -179,18 +189,15 @@ export class TerminalCommands {
 	 * last `lines` asked for.
 	 */
 	private async capture(
-		workspaceId: string,
-		id: string,
-		range: "screen" | "all" | { readonly lines: number },
+		workspaceId: WorkspaceId,
+		id: PageId,
+		range: TextRange,
 		ansi: boolean,
 	): Promise<string> {
 		const { screen } = await (
 			await this.#ports.ptys(workspaceId)
 		).text(id, range, ansi);
-		const lines = screen
-			.replace(/\n$/u, "")
-			.split("\n")
-			.map((line) => line.replace(/\s+$/u, ""));
+		const lines = screen.replace(/\n$/u, "").split("\n").map(trimEnd);
 		while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
 		const kept = typeof range === "object" ? lines.slice(-range.lines) : lines;
 		return kept.join("\n");
@@ -347,12 +354,6 @@ export class TerminalCommands {
 	}
 }
 
-/** Text that is only text: no control character. */
-function plainText(text: string): boolean {
-	// eslint-disable-next-line no-control-regex
-	return !/[\u0000-\u001f\u007f]/u.test(text);
-}
-
 /** Keys that only edit or move, never run or stop anything. */
 const HARMLESS_NAMES: ReadonlySet<string> = new Set([
 	"Up",
@@ -373,7 +374,9 @@ const HARMLESS_NAMES: ReadonlySet<string> = new Set([
 function harmless(key: Key): boolean {
 	const { modifiers, name, char } = keyParts(key);
 	if (modifiers.has("C") || modifiers.has("M")) return false;
-	return char === undefined ? HARMLESS_NAMES.has(name ?? "") : plainText(char);
+	return char === undefined
+		? HARMLESS_NAMES.has(name ?? "")
+		: !hasControlCharacter(char);
 }
 
 /** Vim's notation, read into keys; throws, saying which, on one that is none. */

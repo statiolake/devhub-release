@@ -12,9 +12,13 @@
  * somewhere else by the time it ends is told by a notice.
  */
 
+import { domainRefusal } from "../../model/requestRefusals.js";
 import { ordinaryWorkspace } from "../../model/rowOffers.js";
-import { type AppSnapshotWire } from "../../ipc/appShell.js";
-import { sidebarWorkspaces } from "../../model/sidebarOrder.js";
+import {
+	type DirectOf,
+	type RepositoryOf,
+	drawnSidebar,
+} from "../../model/drawnOrder.js";
 import type { AppModel } from "../../model/appModel.js";
 import { DomainErrorCode } from "../../model/domainError.js";
 import type { Workspace } from "../../model/workspace.js";
@@ -22,10 +26,11 @@ import {
 	type WorkspaceId,
 	workspaceId as parseWorkspaceId,
 } from "../../model/ids.js";
-import type {
-	IntentOutcome,
-	OperationId,
-	UserIntent,
+import {
+	goTo,
+	type IntentOutcome,
+	type OperationId,
+	type UserIntent,
 } from "../../model/intents.js";
 import {
 	errorWire,
@@ -34,7 +39,6 @@ import {
 	reasonOf,
 	withSummary,
 } from "../../model/failure.js";
-import { domainRefusal } from "../../model/wire.js";
 import { workspaceNotOpened } from "../../model/workspaceOpeningWords.js";
 import { placeWorkspaceBelow } from "../../model/workspaceOrder.js";
 import { PortFailure } from "../terminal/ports.js";
@@ -73,8 +77,9 @@ export interface WorkspaceOpeningsPorts {
 	) => Promise<IntentOutcome>;
 	/** The Workspace an operation is opening that has its row (`AppCoordinator.rowOf`). */
 	readonly rowOf: (operation: OperationId) => WorkspaceId | undefined;
-	/** The projection, for the rows as the Sidebar draws them. */
-	readonly snapshot: () => AppSnapshotWire;
+	/** What the Sidebar's order goes by, beside the model (`drawnSidebar`). */
+	readonly repositoryOf: RepositoryOf;
+	readonly directOf: DirectOf;
 	readonly keyboard: Pick<KeyboardPlace, "inSidebar">;
 	/** An intent of DevHub's own, nobody waiting for it. */
 	readonly dispatchOwn: (intent: UserIntent) => void;
@@ -230,13 +235,7 @@ export class WorkspaceOpenings {
 	 */
 	placementAnchor(): WorkspaceId | undefined {
 		const model = this.#ports.model();
-		const context = model.selection.context;
-		const workspace =
-			context.kind === "workspace"
-				? model.workspace(context.workspaceId)
-				: context.kind === "agent"
-					? model.workspaceForAgent(context.agentId)
-					: undefined;
+		const workspace = model.selectedWorkspace();
 		if (workspace === undefined || !ordinaryWorkspace(workspace.id, model)) {
 			return undefined;
 		}
@@ -248,9 +247,13 @@ export class WorkspaceOpenings {
 	 * (`placeWorkspaceBelow`), and write the order down the way a drop does.
 	 */
 	#placeBelow(workspaceId: WorkspaceId, anchor: WorkspaceId): void {
+		const { repositoryOf, directOf } = this.#ports;
+		const snapshot = this.#ports.model().snapshot();
 		const order = placeWorkspaceBelow(
-			sidebarWorkspaces(this.#ports.snapshot()).rows,
-			(row) => row.groupKey,
+			drawnSidebar(snapshot, repositoryOf, directOf).rows.map(
+				(id) => snapshot.workspaces.find((one) => one.id === id)!,
+			),
+			(row) => repositoryOf(row.id),
 			workspaceId,
 			anchor,
 		);
@@ -267,11 +270,7 @@ export class WorkspaceOpenings {
 			label: "表示",
 			run: () => {
 				this.#ports.keyboard.inSidebar = false;
-				this.#ports.dispatchOwn({
-					type: "select_context",
-					context: { kind: "workspace", workspaceId },
-					reason: "explicit",
-				});
+				this.#ports.dispatchOwn(goTo({ kind: "workspace", workspaceId }));
 			},
 		};
 	}

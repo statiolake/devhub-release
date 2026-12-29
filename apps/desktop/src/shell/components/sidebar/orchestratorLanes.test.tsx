@@ -7,6 +7,8 @@
  * folded how, walked by which keys, and what holds still.
  */
 
+import { nextMoment } from "../../../model/waiting.testKit";
+import { bareSnapshot } from "../../snapshot.fixture";
 import { workspaceRoot } from "../../../model/location";
 import type { WorkspaceId, AgentId } from "../../../model/ids";
 import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit";
@@ -36,7 +38,12 @@ import { modelCommitted } from "../../model/model.fixture";
 import { Sidebar } from "./Sidebar";
 import { POINTER_IDLE_MS, SETTLE_MS } from "./orchestratorGroup";
 import { laneOf, orchestratorItems } from "./orchestratorLanes";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import {
+  agentRow,
+  ON_SCRATCH,
+  SCRATCH_ID,
+  scratchWorkspace,
+} from "../../../ipc/appShell.testKit";
 import { fakeOf } from "../../../model/fake.testKit";
 import { readSheet } from "../../../../test/sheet";
 import { installRoleKeys } from "../../accessibility/roleKeys";
@@ -77,22 +84,15 @@ const ROOT_ID = aWorkspaceId("orch-ws");
 
 function agent(
   id: string,
-  workspaceId: string,
+  workspaceId: WorkspaceId,
   status = "idle",
   extra: Record<string, unknown> = {},
 ) {
-  return {
-    id,
-    workspaceId,
-    ordinal: 0,
-    name: id,
+  return agentRow(id, workspaceId, {
     named: true,
-    profile: { id: "p", kind: "claude", chosenModel: undefined },
     drawn: { status: status, unread: undefined },
-    close: { kind: "idle" },
-    activity: undefined,
     ...extra,
-  };
+  });
 }
 
 function workspace(
@@ -125,34 +125,32 @@ function snapshot(
     : [
         workspace(
           aWorkspaceId("rounding"),
-          [agent("r1", "rounding", "idle", { managed: true })],
+          [agent("r1", aWorkspaceId("rounding"), "idle", { managed: true })],
           true,
         ),
         workspace(
           aWorkspaceId("investigate"),
-          [agent("i1", "investigate", "working", { managed: true })],
+          [
+            agent("i1", aWorkspaceId("investigate"), "working", {
+              managed: true,
+            }),
+          ],
           true,
         ),
         workspace(
           aWorkspaceId("invoice"),
-          [agent("v1", "invoice", "idle", { managed: true })],
+          [agent("v1", aWorkspaceId("invoice"), "idle", { managed: true })],
           true,
         ),
         workspace(
           aWorkspaceId("review"),
-          [agent("p1", "review", "working", { managed: true })],
+          [agent("p1", aWorkspaceId("review"), "working", { managed: true })],
           true,
         ),
         workspace(aWorkspaceId("finished"), [], true),
       ];
-  return {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
+  return bareSnapshot({
     selection: { context: options.context ?? ON_SCRATCH },
-    sidebar: { width: 248 },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
     orchestratorAgentId: "orch",
     orchestratorWorkspaceId: ROOT_ID,
     workspaces: [
@@ -164,10 +162,12 @@ function snapshot(
         ...(options.empty ? [] : [agent("research", ROOT_ID)]),
       ]),
       ...managed,
-      workspace(aWorkspaceId("dotfiles"), [agent("d1", "dotfiles", "working")]),
+      workspace(aWorkspaceId("dotfiles"), [
+        agent("d1", aWorkspaceId("dotfiles"), "working"),
+      ]),
       workspace(aWorkspaceId("notes"), []),
     ],
-  } as unknown as AppSnapshotWire;
+  });
 }
 
 /** An agent bound to a task, in the state given: `[agent, task id, state]`. */
@@ -193,13 +193,13 @@ function board(
   ]);
   return {
     ...EMPTY_BOARD,
-    orchestratorAgentId: "orch",
+    orchestratorAgentId: anAgentId("orch"),
     tasks: [...tasks.values()],
     agentStates: {
       ...Object.fromEntries(
-        [...BOUND, ...more].map(([id, taskId]) => [id, { taskId }]),
+        [...BOUND, ...more].map(([id, task]) => [id, { taskId: taskId(task) }]),
       ),
-      research: { needsAction: "agent_untasked" },
+      [anAgentId("research")]: { needsAction: "agent_untasked" },
     },
     ...overrides,
   };
@@ -290,7 +290,7 @@ describe("which lane an item is in", () => {
     expect(
       laneOf(
         [],
-        "ws",
+        aWorkspaceId("ws"),
         board({
           tasks: [
             taskWire({
@@ -334,14 +334,22 @@ describe("which lane an item is in", () => {
       "waiting",
     );
     expect(laneOf([idle(anAgentId("z"))], undefined, value)).toBe("waiting");
-    expect(laneOf([], "gone", value)).toBe("waiting");
+    expect(laneOf([], aWorkspaceId("gone"), value)).toBe("waiting");
     // Prepared for a start that waits: its task's, and never done.
-    expect(laneOf([], "ws", board({ startsIn: { ws: taskId(1) } }))).toBe(
-      "ask",
-    );
-    expect(laneOf([], "ws", board({ startsIn: { ws: taskId(77) } }))).toBe(
-      "progress",
-    );
+    expect(
+      laneOf(
+        [],
+        aWorkspaceId("ws"),
+        board({ startsIn: { [aWorkspaceId("ws")]: taskId(1) } }),
+      ),
+    ).toBe("ask");
+    expect(
+      laneOf(
+        [],
+        aWorkspaceId("ws"),
+        board({ startsIn: { [aWorkspaceId("ws")]: taskId(77) } }),
+      ),
+    ).toBe("progress");
   });
 
   it("takes the helpers and the managed Workspaces, never the others", () => {
@@ -531,7 +539,10 @@ describe("the Orchestrator row's group", () => {
           : { selection: { ...value.selection, context } }),
         workspaces: value.workspaces.map((one) =>
           one.id === "review"
-            ? { ...one, agents: [...one.agents, agent("mine", "review")] }
+            ? {
+                ...one,
+                agents: [...one.agents, agent("mine", aWorkspaceId("review"))],
+              }
             : one,
         ),
       }) as unknown as AppSnapshotWire;
@@ -612,7 +623,7 @@ describe("the Orchestrator row's group", () => {
       ...value,
       workspaces: value.workspaces.map((one) =>
         one.id === "review"
-          ? { ...one, agents: [agent("mine", "review")] }
+          ? { ...one, agents: [agent("mine", aWorkspaceId("review"))] }
           : one,
       ),
     } as unknown as AppSnapshotWire);
@@ -675,7 +686,7 @@ describe("the Orchestrator row's group", () => {
   it("with nothing under it is today's one row: no disclosure, no count, not expandable", () => {
     mount(snapshot({ empty: true }), {
       ...EMPTY_BOARD,
-      orchestratorAgentId: "orch",
+      orchestratorAgentId: anAgentId("orch"),
     });
     const item = orchestratorItem();
     expect(item).not.toHaveAttribute("aria-expanded");
@@ -742,7 +753,7 @@ describe("the Orchestrator row's group", () => {
       pushKeys?.({ keys: "⌘Q", digits: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] });
     });
     await modelCommitted();
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    await act(() => nextMoment());
     const digits = [
       ...document.querySelectorAll<HTMLElement>("[data-chord-digit]"),
     ].map((one) => [
@@ -856,7 +867,11 @@ describe("a lane change under the pointer", () => {
           ...value.workspaces.filter((one) => one.id !== "rounding"),
           workspace(
             aWorkspaceId("arrived"),
-            [agent("n1", "arrived", "working", { managed: true })],
+            [
+              agent("n1", aWorkspaceId("arrived"), "working", {
+                managed: true,
+              }),
+            ],
             true,
           ),
         ],
@@ -1084,7 +1099,10 @@ describe("closing the orchestrator's Workspaces", () => {
       workspaces: [
         ...value.workspaces.map((one) =>
           one.id === "review"
-            ? { ...one, agents: [...one.agents, agent("mine", "review")] }
+            ? {
+                ...one,
+                agents: [...one.agents, agent("mine", aWorkspaceId("review"))],
+              }
             : one,
         ),
         workspace(aWorkspaceId("gone-too"), [], true),
@@ -1109,8 +1127,8 @@ describe("closing the orchestrator's Workspaces", () => {
     ).toBeNull();
   });
 
-  it("says the stopped member of a task in its Workspace's tooltip: the primary, and nobody in its place", () => {
-    const at = (primary: boolean) => {
+  it("says the stopped member of a task in its Workspace's tooltip: the member, and nobody in its place", () => {
+    const at = (member: boolean) => {
       mount(
         snapshot(),
         board({
@@ -1119,7 +1137,7 @@ describe("closing the orchestrator's Workspaces", () => {
               id: taskId(4),
               title: "請求の丸め",
               state: "waiting",
-              ...(primary ? { primaryAgentId: "gone" } : {}),
+              ...(member ? { memberAgentId: anAgentId("gone") } : {}),
               agents: [
                 {
                   agentId: anAgentId("gone"),
@@ -1144,7 +1162,10 @@ describe("closing the orchestrator's Workspaces", () => {
   });
 
   it("marks a done Workspace DevHub keeps 要整理, the reason in its tooltip", () => {
-    mount(snapshot(), board({ tidy: { finished: "人のエージェントあり" } }));
+    mount(
+      snapshot(),
+      board({ tidy: { [aWorkspaceId("finished")]: "人のエージェントあり" } }),
+    );
     const row =
       button("workspace:finished")!.closest<HTMLElement>(".workspace-row")!;
     expect(row.querySelector(".row-tidy")).toHaveTextContent("整理が必要");

@@ -10,10 +10,10 @@ import type { AuditEntry } from "../../../browser/audit.js";
 import { migrationWords } from "../../../secrets/migrate.js";
 import {
 	reservedRefProblem,
-	secretRef,
+	storedRef,
 	SECRETS_PAGE,
 	sourceOf,
-	type DevhubRef,
+	withRefUri,
 } from "../../../../model/secretRef.js";
 import {
 	addLogin,
@@ -30,7 +30,6 @@ import type { TellCall, VerbTable } from "../call.js";
 import { NO_AGENT, noAgentName } from "../caller.js";
 import type { TellAnswer, TellPorts } from "../ports.js";
 import { Refusal } from "../../../../model/refusal.js";
-import { THIS_MACHINE } from "../../../../model/machineId.js";
 
 type Ports = Pick<TellPorts, "secrets" | "browser" | "machine">;
 
@@ -70,14 +69,6 @@ export function secretsVerbs(
 	};
 }
 
-/** A reference the command line checked (`command.ts`), as DevHub's store takes it. */
-function stored(text: string): DevhubRef {
-	const ref = secretRef(text);
-	if (ref.scheme !== "devhub")
-		throw new Refusal(`${text} は DevHub の保存先の参照ではありません。`);
-	return ref;
-}
-
 /** What was piped in as a secret, a `SecretValue` from here on; none: nothing was. */
 function piped(value: string | undefined): SecretValue | undefined {
 	return value === undefined || value === ""
@@ -104,7 +95,7 @@ async function set(
 	await storeSecret(
 		store,
 		ports.secrets.credentials.book,
-		stored(command.ref),
+		storedRef(command.ref),
 		value,
 	);
 	ports.secrets.changed();
@@ -136,7 +127,7 @@ async function remove(
 	command: Extract<TellCommand, { verb: "secrets-delete" }>,
 ): Promise<TellAnswer> {
 	const { store } = ports.secrets;
-	const ref = stored(command.ref);
+	const ref = storedRef(command.ref);
 	if (reservedRefProblem(ref) !== undefined)
 		throw new Refusal(
 			`${ref.uri} は DevHub が覚えた SSH の鍵のパスフレーズです。何も消していません。${SECRETS_PAGE}で消してください (どの鍵のものかの記録も一緒に消えます)。`,
@@ -186,11 +177,6 @@ function loginLine(record: LoginRecord): string {
 	].join("  ");
 }
 
-/** The same as data: its reference as it is written. */
-function loginData(record: LoginRecord) {
-	return { ...record, ref: record.ref.uri };
-}
-
 /** `secrets logins add`: the password piped in. */
 async function loginsAdd(
 	ports: Ports,
@@ -203,7 +189,7 @@ async function loginsAdd(
 		throw new Refusal(
 			`パスワードがパイプで渡されていません: devhub --tell secrets logins add ${command.ref} --origin <オリジン> --user <ID> < password.txt のように渡してください。何も登録していません。`,
 		);
-	const ref = stored(command.ref);
+	const ref = storedRef(command.ref);
 	// An entry's password goes in over nothing: one that is there with no
 	// record is another secret of the person's, or an entry's whose record is
 	// gone, and which of them only the person knows.
@@ -225,14 +211,14 @@ async function loginsAdd(
 	ports.secrets.changed();
 	return {
 		message: `${loginLine(added)} を登録しました (パスワードは ${store.label} に)。${loginSourceWords(ports, command.ref)}`,
-		data: { login: loginData(added), store: store.label },
+		data: { login: withRefUri(added), store: store.label },
 	};
 }
 
 /** Said after `logins add` when `[credentials] sources` does not read its namespace. */
 function loginSourceWords(ports: Ports, text: string): string {
 	const words = unlistedSourceWords(
-		sourceOf(stored(text)),
+		sourceOf(storedRef(text)),
 		ports.secrets.credentials.sources(),
 	);
 	return words === "" ? "" : ` ${words}`;
@@ -253,7 +239,7 @@ async function loginsEdit(
 	const edited = await editLogin(
 		book,
 		store,
-		stored(command.ref),
+		storedRef(command.ref),
 		{
 			...(command.origins === undefined ? {} : { origins: command.origins }),
 			...(command.user === undefined ? {} : { user: command.user }),
@@ -266,7 +252,7 @@ async function loginsEdit(
 	credentials.forget();
 	return {
 		message: `${loginLine(edited)} に変えました${command.password ? ` (パスワードも)` : ""}。`,
-		data: { login: loginData(edited), password: command.password },
+		data: { login: withRefUri(edited), password: command.password },
 	};
 }
 
@@ -277,7 +263,7 @@ async function loginsRemove(
 ): Promise<TellAnswer> {
 	const { store, credentials } = ports.secrets;
 	const { book } = credentials;
-	const ref = stored(command.ref);
+	const ref = storedRef(command.ref);
 	const { removed, deleted } = await removeLogin(book, store, ref);
 	credentials.forget();
 	if (deleted) ports.secrets.changed();
@@ -308,7 +294,7 @@ function loginsList(
 					? "DevHub に登録したログイン情報はありません。"
 					: `${command.origin} に合うログイン情報は DevHub にありません。`
 				: shown.map(loginLine).join("\n"),
-		data: { logins: shown.map(loginData) },
+		data: { logins: shown.map(withRefUri) },
 	};
 }
 
@@ -405,7 +391,7 @@ async function secretsExec(
 			credentials: ports.secrets.credentials,
 			grants: (agentId) => ports.browser.grants(agentId),
 			toggle: grantToggleName,
-			runtime: ports.machine(caller?.machine ?? THIS_MACHINE),
+			runtime: ports.machine(call.callerMachine()),
 		},
 		{
 			agentId: agent?.id,

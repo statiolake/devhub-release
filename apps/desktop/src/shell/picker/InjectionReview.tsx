@@ -21,7 +21,8 @@
  * dialog up with the message as typed.
  */
 
-import { agentById } from "../../model/snapshotReading";
+import type { ModalRequest } from "../../ipc/modals";
+import { snapshotIn, agentById } from "../../ipc/snapshotReading";
 import { useCallback } from "react";
 import { Dialog } from "../components/shell/Dialog";
 import { unfilledIn, variablesSaid } from "../../model/agentActions";
@@ -29,11 +30,8 @@ import { agentAtPrompt } from "../../model/agentStatus";
 import { beingClosed } from "../../model/close";
 import { usePicker } from "./PickerContext";
 
-export interface InjectionReviewProps {
-  readonly agentId: string;
-  readonly injectionId: string;
-  readonly actionName: string;
-  readonly text: string;
+export interface InjectionReviewProps
+  extends Omit<Extract<ModalRequest, { kind: "injection-review" }>, "kind"> {
   readonly onDismiss: () => void;
 }
 
@@ -46,16 +44,9 @@ export function InjectionReview({
 }: InjectionReviewProps) {
   const { state, confirmInjection, cancelInjection } = usePicker();
 
-  /**
-   * Every agent there is, or nothing while this page is still being told.
-   *
-   * The same distinction the rename sheet draws, and for the same reason: the
-   * picker's projection can still be in flight while this mounts. "I have not been told" is not "the agent is
-   * gone", and reading them as one thing would put a failure on screen for
-   * every message DevHub ever queues.
-   */
-  const snapshot = state.status === "ready" ? state.snapshot : undefined;
-  const agent = snapshot && agentById(snapshot, agentId);
+  /** Undefined: not told yet (`snapshotIn`). */
+  const snapshot = snapshotIn(state);
+  const agent = agentById(snapshot, agentId);
 
   /**
    * The agent this message was for is not there to receive it.

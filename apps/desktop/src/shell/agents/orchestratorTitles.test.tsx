@@ -53,8 +53,8 @@ const board = {
 describe("the board's titles", () => {
   it("finds tasks, questions, pull requests and gate items by id or URL", () => {
     const titles = boardTitles(board);
-    expect(titles.task(7)).toBe("ログイン修正");
-    expect(titles.escalation(12)).toBe("本番に出してよい?");
+    expect(titles.task(taskId(7))).toBe("ログイン修正");
+    expect(titles.escalation(escalationId(12))).toBe("本番に出してよい?");
     const pull = titles.item("https://github.com/acme/app/pull/9/files");
     expect(pull?.title).toBe("Fix the login race");
     const issue = titles.item("https://github.com/acme/app/issues/5");
@@ -83,8 +83,10 @@ describe("the board's titles", () => {
         answer: [...tasksIn(board, "answer"), tracking],
       }),
     });
-    expect(titles.escalation(40)).toBe("カードを読めていない");
-    expect(titles.task(30)).toBe("困りごと: カードを読めていない を追跡");
+    expect(titles.escalation(escalationId(40))).toBe("カードを読めていない");
+    expect(titles.task(taskId(30))).toBe(
+      "困りごと: カードを読めていない を追跡",
+    );
   });
 
   it("titles !N and %N in words, and leaves an unknown one as it is", () => {

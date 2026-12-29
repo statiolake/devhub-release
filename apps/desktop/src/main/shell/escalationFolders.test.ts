@@ -9,9 +9,8 @@ import { escalationId } from "../../model/orchestrationIds.js";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { addRunningAgent } from "../../model/agents.testKit.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId } from "../../model/ids.js";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
+import { agentId } from "../../model/ids.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import {
 	localWorkspace,
@@ -20,12 +19,6 @@ import {
 import { EscalationFileError } from "../orchestrator/escalationFiles.js";
 import { EscalationFolders } from "./escalationFolders.js";
 
-const claude = AgentProfile.create(
-	agentProfileId("claude"),
-	"Claude",
-	"claude",
-	"claude",
-);
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a1");
 /** A PNG, as its first bytes tell one. */
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);

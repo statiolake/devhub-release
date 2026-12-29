@@ -13,6 +13,10 @@ import type {
 } from "../../../../ipc/orchestratorBoard.js";
 import type { AttachmentFile } from "../../../orchestrator/attachments.js";
 
+/** How a draft is changed, until its raiser's turn ends. */
+export const editableUntilThen = (id: EscalationTold["id"]): string =>
+	`それまでは escalation edit ${String(id)} --title <t> --body - で直せます。`;
+
 /**
  * What DevHub noticed taking an escalation and took it anyway
  * (`Escalation.checks`), said to its raiser after the rest: "" for none.
@@ -100,7 +104,7 @@ export function attachedWords(files: readonly AttachmentFile[]): string {
  * a raiser to amend it.
  */
 export function draftWords(
-	id: number,
+	id: EscalationTold["id"],
 	origin: RaisedBy,
 	screened: boolean,
 	byAgent: boolean,
@@ -113,5 +117,5 @@ export function draftWords(
 			: "スクリーナーが読み、マスターにしか決められないものだけがマスターのボードに出ます (差し戻し、リーダーが決められるとされたものはリーダーに返ります)";
 	if (!byAgent)
 		return `タスクのメンバーが動いておらず、ほかのエスカレーションが出ていなければ、${next}。答えはリーダーに届き、リーダーが続きを決めます。`;
-	return `下書きです。あなたの番が終わると${next}。それまでは escalation edit ${String(id)} --title <t> --body - で直せます。ほかの作業を続けてください (答えはリーダーに届きます)。`;
+	return `下書きです。あなたの番が終わると${next}。${editableUntilThen(id)}ほかの作業を続けてください (答えはリーダーに届きます)。`;
 }

@@ -24,6 +24,7 @@
  * going away). Output past `OUTPUT_LIMIT` is an error, not a cut.
  */
 
+import { megabytes } from "../../model/amounts.js";
 import { machineScript } from "../runtime/machineScript.js";
 import { failureText } from "../../model/failure.js";
 import type { ShellOutcome, ShellRequest } from "../../model/shellRequest.js";
@@ -31,11 +32,12 @@ import { shellPathVariable } from "../../model/shellPaths.js";
 import type { Runtime, ToolchainRuntime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
+import { HOUR_MS } from "../../model/clock.js";
 
 /** The most output of one command that is read: 16 MiB. */
 export const OUTPUT_LIMIT = 16 * 1024 * 1024;
 /** How long a command may run: a filter or `make` is not a probe. */
-const BUDGET_MS = 60 * 60 * 1000;
+const BUDGET_MS = HOUR_MS;
 
 /**
  * `sh -c` of a script that evaluates its first argument with stderr on
@@ -63,16 +65,20 @@ export interface ShellTargets {
 }
 
 /** The names `%` stands for in `request`'s command, the machine's absolute ones as `target` names them. */
+/** `path` as the toolchain has it; refused where it does not. */
+function inToolchain(target: ToolchainRuntime, path: string): string {
+	const mapped = target.paths.toToolchain(path);
+	if (mapped === undefined) throw new Error(`${path} is not in the container`);
+	return mapped;
+}
+
 function pathsIn(
 	target: ToolchainRuntime,
 	request: ShellRequest,
 ): readonly string[] {
 	return (request.paths ?? []).map((path) => {
 		if (!path.startsWith("/")) return path;
-		const mapped = target.paths.toToolchain(path);
-		if (mapped === undefined)
-			throw new Error(`${path} is not in the container`);
-		return mapped;
+		return inToolchain(target, path);
 	});
 }
 
@@ -91,9 +97,7 @@ export async function runShellRequests(
 				const onMachine = request.machine === true;
 				const target = onMachine ? targets.machine : toolchain;
 				if (target === undefined) throw new Error("no toolchain was resolved");
-				const cwd = onMachine ? root : target.paths.toToolchain(root);
-				if (cwd === undefined)
-					throw new Error(`the folder ${root} is not in the container`);
+				const cwd = onMachine ? root : inToolchain(target, root);
 				const done = await target.exec({
 					argv: shellArgv(request.command, pathsIn(target, request)),
 					cwd,
@@ -109,7 +113,7 @@ export async function runShellRequests(
 							kind: "fail",
 							failure: () =>
 								new Error(
-									`the command printed more than ${OUTPUT_LIMIT / 1024 / 1024} MiB`,
+									`the command printed more than ${megabytes(OUTPUT_LIMIT)}`,
 								),
 						},
 					},

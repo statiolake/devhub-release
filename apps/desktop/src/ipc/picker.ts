@@ -4,8 +4,15 @@
  * `workspaceOpening.ts`'s.
  */
 
-import { session } from "./takes.js";
-import type { SessionId, AgentId, WorkspaceId } from "../model/ids.js";
+import type { PendingId } from "../model/conversation.js";
+import type { PastSession, PreviewLine } from "../model/pastSession.js";
+import { session, agentProfile, pending } from "./takes.js";
+import type {
+	SessionId,
+	AgentId,
+	WorkspaceId,
+	AgentProfileId,
+} from "../model/ids.js";
 import type { RequestedLocation } from "../model/location.js";
 import type { ImportChoice } from "../model/cookieSites.js";
 import type { AppOutcomeWire } from "./appShell.js";
@@ -27,9 +34,9 @@ import {
 } from "./takes.js";
 import type { EditorSearchEventWire } from "./editorFiles.js";
 import type { OpenModal } from "./modals.js";
-import type { PastSessionWire, SessionPreviewLineWire } from "./sessions.js";
 import { sessionWorktree } from "./sessions.js";
-import { type TrustAnswerWire, trustAnswer } from "./trust.js";
+import type { CheckedTrust } from "../model/trust.js";
+import { checkedTrust } from "./trust.js";
 
 /** The button pressed, the row chosen, or the text typed. */
 const response: Take<number | string> = (given, what) =>
@@ -39,13 +46,16 @@ const response: Take<number | string> = (given, what) =>
 const resumeElsewhere = record({
 	/** The folder the list was read for, on its machine: the repository, and the machine. */
 	place,
-	profileId: text,
+	profileId: agentProfile,
 	session,
 	worktree: sessionWorktree,
 	/** Where the CLI said it ran. */
 	cwd: optional(text),
 });
 export type ResumeElsewhere = Taken<typeof resumeElsewhere>;
+
+/** The person's answer about a closing worktree: close its Workspace, or delete the worktree too. */
+export type WorktreeAnswer = "close" | "delete";
 
 export const PICKER_CALLS = family("picker", {
 	/**
@@ -69,17 +79,18 @@ export const PICKER_CALLS = family("picker", {
 	 * the instant. See `main/agent/conversation/heldRecord.ts`.
 	 */
 	confirmInjection: call<
-		(agentId: string, injectionId: string, text: string) => AppOutcomeWire,
-		[AgentId, string, string]
+		(agentId: AgentId, injectionId: PendingId, text: string) => AppOutcomeWire
 	>({
-		heard: takes(["agentId", agent], ["injectionId", text], ["text", text]),
+		heard: takes(["agentId", agent], ["injectionId", pending], ["text", text]),
 		phone: "acts",
 	}),
 	/** Drop the intent without sending it. The agent keeps running. */
 	cancelInjection: call<
-		(agentId: string, injectionId: string) => AppOutcomeWire,
-		[AgentId, string]
-	>({ heard: takes(["agentId", agent], ["injectionId", text]), phone: "acts" }),
+		(agentId: AgentId, injectionId: PendingId) => AppOutcomeWire
+	>({
+		heard: takes(["agentId", agent], ["injectionId", pending]),
+		phone: "acts",
+	}),
 	/**
 	 * Answer the three-way question about a worktree main is closing.
 	 *
@@ -88,8 +99,7 @@ export const PICKER_CALLS = family("picker", {
 	 * not sent.
 	 */
 	answerWorktreeClose: call<
-		(workspaceId: string, answer: "close" | "delete") => AppOutcomeWire,
-		[WorkspaceId, "close" | "delete"]
+		(workspaceId: WorkspaceId, answer: WorktreeAnswer) => AppOutcomeWire
 	>({
 		heard: takes(
 			["workspaceId", workspace],
@@ -108,13 +118,13 @@ export const PICKER_CALLS = family("picker", {
 		(
 			sheetId: string,
 			shown: readonly string[],
-			checked: readonly TrustAnswerWire[],
+			checked: readonly CheckedTrust[],
 		) => void
 	>({
 		heard: takes(
 			["sheetId", text],
 			["shown", listOf(text)],
-			["checked", listOf(trustAnswer)],
+			["checked", listOf(checkedTrust)],
 		),
 	}),
 	/**
@@ -166,10 +176,7 @@ export const PICKER_CALLS = family("picker", {
 	 * `onWorkspaceFiles` under the page's `id`. A newer list ends the one
 	 * before.
 	 */
-	listWorkspaceFiles: call<
-		(workspaceId: string, id: number) => void,
-		[WorkspaceId, number]
-	>({
+	listWorkspaceFiles: call<(workspaceId: WorkspaceId, id: number) => void>({
 		heard: takes(["workspaceId", workspace], ["id", whole]),
 	}),
 	/** The question is gone: the list `id` is stopped. */
@@ -200,20 +207,26 @@ export const PICKER_CALLS = family("picker", {
 	 * when they cannot be listed.
 	 */
 	listAgentSessions: call<
-		(place: RequestedLocation, profileId: string) => readonly PastSessionWire[]
-	>({ heard: takes(["place", place], ["profileId", text]), phone: "reads" }),
+		(
+			place: RequestedLocation,
+			profileId: AgentProfileId,
+		) => readonly PastSession[]
+	>({
+		heard: takes(["place", place], ["profileId", agentProfile]),
+		phone: "reads",
+	}),
 	/** The last exchanges of one listed session, read on demand. */
 	previewAgentSession: call<
 		(
 			place: RequestedLocation,
-			profileId: string,
+			profileId: AgentProfileId,
 			session: SessionId,
 			cwd: string,
-		) => readonly SessionPreviewLineWire[]
+		) => readonly PreviewLine[]
 	>({
 		heard: takes(
 			["place", place],
-			["profileId", text],
+			["profileId", agentProfile],
 			["session", session],
 			["cwd", text],
 		),

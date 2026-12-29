@@ -16,7 +16,12 @@
  * before a person's Mac does.
  */
 
-import { anAgentId } from "../../model/ids.testKit.js";
+import { FAKE_ENVIRONMENT } from "./sshRuntime.testKit.js";
+import { freePort, listenOnLoopback } from "../loopback.js";
+import { aTmuxRuntime } from "../terminal/tmux.testKit.js";
+import { aPtySpec } from "../pty/ptyServer.testKit.js";
+import { answersVersion, versionAnswer } from "../shell/toolVersion.js";
+import { anAgentId, aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
 import {
@@ -28,7 +33,7 @@ import {
 	rm,
 	writeFile,
 } from "node:fs/promises";
-import { createServer, connect, type AddressInfo } from "node:net";
+import { createServer, connect } from "node:net";
 import { networkInterfaces, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -46,10 +51,8 @@ import {
 	forgetSshClients,
 	onSshNotice,
 	type SshNotice,
-	reportsOpenssh,
 } from "./sshClient.js";
 import { readTailscaleCheck } from "./tailscaleCheck.js";
-import { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import { socketName } from "../terminal/ports.js";
 import { controlArgv } from "../terminal/attachments.js";
 import { TmuxPtyServer } from "../pty/tmux/tmuxPtyServer.js";
@@ -67,14 +70,6 @@ let sshdLog = "";
 /** The port with no banner, and the one whose every login says a Tailscale check. */
 let port: number;
 let bannerPort: number;
-
-async function freePort(): Promise<number> {
-	const server = createServer();
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const { port: free } = server.address() as AddressInfo;
-	await new Promise<void>((resolve) => server.close(() => resolve()));
-	return free;
-}
 
 function run(
 	file: string,
@@ -151,7 +146,7 @@ function runtimeOver(
 			controlDirectory,
 			sshPath: wrapper,
 			sshVersion: VERSION,
-			localEnvironment: { ...process.env, SHELL: "/bin/sh" },
+			localEnvironment: FAKE_ENVIRONMENT,
 		}),
 		controlDirectory,
 	};
@@ -284,7 +279,9 @@ describe("DevHub's own ssh, against a real sshd", () => {
 	it("is the pinned OpenSSH, and runs with nothing from the environment", async () => {
 		const said = await run(SSH, ["-V"], {});
 		expect(said.code).toBe(0);
-		expect(reportsOpenssh(said.stderr, VERSION)).toBe(true);
+		expect(
+			answersVersion(said.stderr, versionAnswer("openssh", VERSION).says),
+		).toBe(true);
 	});
 
 	it("runs a command, names its control socket, and checks, forwards and exits it", async () => {
@@ -308,8 +305,7 @@ describe("DevHub's own ssh, against a real sshd", () => {
 		// `-O forward -L` on the master, a byte through it, and `-O cancel`.
 		// Named so, it listens on loopback alone, whatever `GatewayPorts` says.
 		const far = createServer((socket) => socket.end("through the forward"));
-		await new Promise<void>((resolve) => far.listen(0, "127.0.0.1", resolve));
-		const farPort = (far.address() as AddressInfo).port;
+		const farPort = await listenOnLoopback(far);
 		const near = await freePort();
 		const pair = `localhost:${String(near)}:127.0.0.1:${String(farPort)}`;
 		const forwarded = await run(wrapper, [
@@ -379,39 +375,36 @@ describe("DevHub's own ssh, against a real sshd", () => {
 		const environment = await host.environment();
 		const root = await realpath(await mkdtemp(join(scratch, "pty-root-")));
 		const socket = `dhsshpty${String(process.pid)}`;
-		const runtime = new TmuxTerminalRuntime({
-			owner: "0123456789abcdef0123456789abcdef",
-			historyLines: () => 2000,
-			named: () => ({ workspaces: new Set(), agents: new Set() }),
-			context: { home: await host.home(), environment },
-			tmux: {
-				kind: "resolved",
-				path: tmux,
-				// This run's socket directory, on the host as here
-				// (`test/tmuxSockets.ts`): the server's socket goes with the run.
-				environment: { TMUX_TMPDIR: process.env.TMUX_TMPDIR ?? "" },
+		const runtime = aTmuxRuntime(
+			{ home: root, socket, tmux },
+			{
+				context: { home: await host.home(), environment },
+				tmux: {
+					kind: "resolved",
+					path: tmux,
+					// This run's socket directory, on the host as here
+					// (`test/tmuxSockets.ts`): the server's socket goes with the run.
+					environment: { TMUX_TMPDIR: process.env.TMUX_TMPDIR ?? "" },
+				},
+				timeoutMs: 20_000,
+				host,
 			},
-			shell: () => "",
-			tmuxArgs: [],
-			effectiveSocketName: socketName(socket),
-			timeoutMs: 20_000,
-			scratchDirectory: root,
-			host,
-		});
+		);
 		const server = new TmuxPtyServer(runtime);
 		try {
-			await server.spawn({
-				id: anAgentId("rssh00001"),
-				owner: { kind: "terminal" },
-				workspaceId: "550e8400-e29b-41d4-a716-446655440000",
-				root,
-				command: {
-					file: "/bin/sh",
-					args: ["-c", 'while read line; do echo "heard: $line"; done'],
-					env: {},
-				},
-				keepAfterExit: false,
-			});
+			await server.spawn(
+				aPtySpec({
+					id: anAgentId("rssh00001"),
+					owner: { kind: "terminal" },
+					workspaceId: aWorkspaceId("550e8400-e29b-41d4-a716-446655440000"),
+					root,
+					command: {
+						file: "/bin/sh",
+						args: ["-c", 'while read line; do echo "heard: $line"; done'],
+						env: {},
+					},
+				}),
+			);
 			const listed = await server.list();
 			expect(listed.map((one) => [one.id, one.kind, one.cwd])).toEqual([
 				["rssh00001", "terminal", root],
@@ -450,22 +443,25 @@ describe("DevHub's own ssh, against a real sshd", () => {
 			});
 			try {
 				let seen = "";
-				const watched = await stream.watch("rssh00001", (event) => {
+				const watched = await stream.watch(aPageId("rssh00001"), (event) => {
 					if (event.kind === "output")
 						seen += new TextDecoder().decode(event.bytes);
 				});
-				void stream.input("rssh00001", { kind: "text", text: "over ssh\r" });
+				void stream.input(aPageId("rssh00001"), {
+					kind: "text",
+					text: "over ssh\r",
+				});
 				const started = Date.now();
 				while (!seen.includes("heard: over ssh")) {
 					if (Date.now() - started > 10_000)
 						throw new Error(`no echo over the host's stream; saw ${seen}`);
 					await new Promise((resolve) => setTimeout(resolve, 50));
 				}
-				expect((await server.text("rssh00001", "screen")).screen).toContain(
-					"heard: over ssh",
-				);
+				expect(
+					(await server.text(aPageId("rssh00001"), "screen")).screen,
+				).toContain("heard: over ssh");
 				watched.dispose();
-				await server.kill("rssh00001");
+				await server.kill(aPageId("rssh00001"));
 				expect(await server.list()).toEqual([]);
 				expect(anomalies).toEqual([]);
 			} finally {

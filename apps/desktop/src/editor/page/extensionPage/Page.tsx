@@ -14,6 +14,7 @@
  * activates it, as `<CR>` does.
  */
 
+import { clamp } from "../../../model/clamp";
 import { RETRY_LABEL } from "../../../model/noticeWords";
 import { lazy, Suspense, useEffect, useRef, useSyncExternalStore } from "react";
 import type { PageNode } from "../../../../../../packages/extension-api/devhub";
@@ -30,14 +31,15 @@ import { ListRegion } from "./List";
 import "./page.css";
 import { TableView } from "./Table";
 import { EmptyView, Toolbar } from "./Toolbar";
-import { EMPTY_FORM } from "./formModel";
 import {
+  formIn,
+  tableIn,
   childKey,
   refusedActions,
   regionKey,
   type ExtensionPageState,
+  stripAt,
 } from "./model";
-import { EMPTY_TABLE } from "./tableModel";
 import type { ExtensionPage } from "./surface";
 import { usePageNotices } from "../../../shell/pageNotices/registry";
 import { Failure, Waiting } from "../../../shell/components/shell/SurfaceState";
@@ -158,7 +160,7 @@ function NodeView({
     if (focused) region.current?.scrollIntoView({ block: "nearest" });
   }, [focused]);
   if (node.type === "split") {
-    const size = Math.max(0.05, Math.min(0.95, node.size ?? 0.5));
+    const size = clamp(node.size ?? 0.5, 0.05, 0.95);
     return (
       <div
         className="devhub-extension-page-split"
@@ -205,21 +207,21 @@ function NodeView({
           page={page}
           region={path}
           node={node}
-          focused={focused ? (state.strips.get(path) ?? 0) : undefined}
+          focused={focused ? stripAt(state, path) : undefined}
         />
       ) : node.type === "empty" ? (
         <EmptyView
           page={page}
           region={path}
           node={node}
-          focused={focused ? (state.strips.get(path) ?? 0) : undefined}
+          focused={focused ? stripAt(state, path) : undefined}
         />
       ) : node.type === "form" ? (
         <FormView
           page={page}
           region={path}
           node={node}
-          form={state.forms.get(path) ?? EMPTY_FORM}
+          form={formIn(state, path)}
           focused={focused}
         />
       ) : node.type === "table" ? (
@@ -227,7 +229,7 @@ function NodeView({
           page={page}
           region={path}
           node={node}
-          table={state.tables.get(path) ?? EMPTY_TABLE}
+          table={tableIn(state, path)}
           focused={focused}
         />
       ) : node.type === "markdown" ? (

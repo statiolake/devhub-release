@@ -11,6 +11,7 @@
 import { describe, expect, it } from "vitest";
 import { appServerArgs } from "./argv.js";
 import {
+	oneTurn,
 	CWD,
 	fixture,
 	Harness,
@@ -1084,26 +1085,8 @@ describe("a protocol DevHub reads past", () => {
 });
 
 describe("replay", () => {
-	function liveRun(): Harness {
-		const harness = ready();
-		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
-		for (const line of fixture("turn.handwritten.ndjson")) {
-			const step = harness.receive(line);
-			for (const event of step.events) {
-				if (event.type === "request-opened") {
-					harness.command({
-						kind: "answer",
-						request: event.request.id,
-						answer: { kind: "choice", choiceId: "accept", text: undefined },
-					});
-				}
-			}
-		}
-		return harness;
-	}
-
 	it("rebuilds the same transcript from the journals and writes nothing", () => {
-		const live = liveRun();
+		const live = oneTurn();
 		const replayed = new Harness();
 		for (const line of live.written) {
 			for (const event of replayed.adapter.sent(line).events) {

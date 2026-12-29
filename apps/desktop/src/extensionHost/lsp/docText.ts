@@ -8,6 +8,8 @@
  * at `\n`, `\r\n` or `\r`, as Monaco's and LSP's do.
  */
 
+import { clamp } from "../../model/clamp.js";
+import { rangeInLine, rangeStart, rangeEnd } from "../../model/rangeInLine.js";
 import { nameAt } from "../../model/nameAt.js";
 import type { DocTextChange } from "../../ipc/extensionHost.js";
 import type {
@@ -33,14 +35,8 @@ export class DocText {
       if (change.range === undefined) {
         this.#text = change.text;
       } else {
-        const start = this.offset({
-          lineNumber: change.range.startLineNumber,
-          column: change.range.startColumn,
-        });
-        const end = this.offset({
-          lineNumber: change.range.endLineNumber,
-          column: change.range.endColumn,
-        });
+        const start = this.offset(rangeStart(change.range));
+        const end = this.offset(rangeEnd(change.range));
         this.#text =
           this.#text.slice(0, start) + change.text + this.#text.slice(end);
       }
@@ -50,22 +46,15 @@ export class DocText {
 
   textIn(range: Range): string {
     return this.#text.slice(
-      this.offset({
-        lineNumber: range.startLineNumber,
-        column: range.startColumn,
-      }),
-      this.offset({ lineNumber: range.endLineNumber, column: range.endColumn }),
+      this.offset(rangeStart(range)),
+      this.offset(rangeEnd(range)),
     );
   }
 
   /** The name at `pos` (`nameAt`), or `null`. */
   wordAt({ lineNumber, column }: Pos): { range: Range; text: string } | null {
-    const lineRange = (startColumn: number, endColumn: number): Range => ({
-      startLineNumber: lineNumber,
-      startColumn,
-      endLineNumber: lineNumber,
-      endColumn,
-    });
+    const lineRange = (startColumn: number, endColumn: number): Range =>
+      rangeInLine(lineNumber, startColumn, endColumn);
     const line = this.textIn(lineRange(1, Infinity));
     const name = nameAt(line, column - 1);
     return name === undefined
@@ -76,7 +65,7 @@ export class DocText {
   /** A position's offset, clamped into its line and the text. */
   offset(pos: Pos): number {
     const starts = this.#lineStarts();
-    const line = Math.min(Math.max(pos.lineNumber, 1), starts.length) - 1;
+    const line = clamp(pos.lineNumber, 1, starts.length) - 1;
     const start = starts[line] ?? 0;
     const next = starts[line + 1];
     let lineEnd = next ?? this.#text.length;

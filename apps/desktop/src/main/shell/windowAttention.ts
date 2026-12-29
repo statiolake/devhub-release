@@ -34,10 +34,10 @@
  * reason.
  */
 
+import type { DirectOf } from "../../model/drawnOrder.js";
 import { electron } from "../electron.js";
 import type { AppModel } from "../../model/appModel.js";
 import { unreadByPerson } from "../../model/sidebarOrder.js";
-import type { DirectOf } from "../../model/wire.js";
 
 /**
  * Whether anything is waiting for the person: an Agent of theirs is unread.

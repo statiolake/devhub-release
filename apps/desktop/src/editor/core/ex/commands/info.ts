@@ -5,36 +5,28 @@
  * one line is its output buffer (`:reg`, `:marks`).
  */
 
+import { lastOf } from "../../lineSpans";
+import { primaryOf } from "../../types";
 import { describePlace } from "../../jumps";
-import { valueText } from "../../registers";
+import { REGISTERS, valueText } from "../../registers";
 import { vimError } from "../../../../model/vimErrors";
 import { markAt, putMark } from "../../actions/marks";
+import { MARKS } from "../../marks";
 import { lastExecuted } from "../../actions/macro";
 import type { ExCommand, ExContext } from "../../context";
-import { defineEx } from "../../registry";
+import { defineEx, defineExAs } from "../../registry";
 import { controlsShown } from "../../text";
 
 // ---- :reg :di --------------------------------------------------------------------
 
-const REGISTER_ORDER = [
-  '"',
-  ..."0123456789",
-  ..."abcdefghijklmnopqrstuvwxyz",
-  "-",
-  "*",
-  "+",
-  ".",
-  ":",
-  "%",
-  "/",
-];
+/** Those of `all` the arguments name (`:reg a b`, `:marks ab`); all of them with none. */
+function asked(command: ExCommand, all: readonly string[]): readonly string[] {
+  const wanted = [...command.args.replaceAll(/\s+/gu, "")];
+  return wanted.length > 0 ? all.filter((n) => wanted.includes(n)) : all;
+}
 
 function listRegisters(ctx: ExContext, command: ExCommand): void {
-  const wanted = [...command.args.replaceAll(/\s+/gu, "")];
-  const names =
-    wanted.length > 0
-      ? REGISTER_ORDER.filter((n) => wanted.includes(n))
-      : REGISTER_ORDER;
+  const names = asked(command, REGISTERS);
   const rows: string[] = [];
   for (const name of names) {
     const value = ctx.registers.get(name);
@@ -56,29 +48,9 @@ export const registers = defineEx({
   run: listRegisters,
 });
 
-export const display = defineEx({
-  name: "display",
-  title: "レジスタの一覧（:registers と同じ）",
-  english: "List registers (same as :registers)",
-  abbreviation: "di",
-  bar: true,
-  args: "raw",
-  run: listRegisters,
-});
+export const display = defineExAs(registers, "display", "di");
 
 // ---- :marks ----------------------------------------------------------------------
-
-const MARK_ORDER = [
-  "'",
-  ..."abcdefghijklmnopqrstuvwxyz",
-  ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-  "[",
-  "]",
-  "^",
-  ".",
-  "<",
-  ">",
-];
 
 export const marksList = defineEx({
   name: "marks",
@@ -87,11 +59,7 @@ export const marksList = defineEx({
   bar: true,
   args: "raw",
   run(ctx, command) {
-    const wanted = [...command.args.replaceAll(/\s+/gu, "")];
-    const names =
-      wanted.length > 0
-        ? MARK_ORDER.filter((n) => wanted.includes(n))
-        : MARK_ORDER;
+    const names = asked(command, MARKS);
     const rows: string[] = [];
     for (const name of names) {
       const mark = markAt(ctx, name);
@@ -102,7 +70,7 @@ export const marksList = defineEx({
         ` ${name} ${String(pos.lineNumber).padStart(6)} ${String(pos.column - 1).padStart(4)} ${text}`,
       );
     }
-    if (wanted.length > 0 && rows.length === 0) {
+    if (names !== MARKS && rows.length === 0) {
       ctx.error(`E283: "${command.args.trim()}" に当たるマークがありません`);
       return;
     }
@@ -124,7 +92,7 @@ export const lineNumber = defineEx({
       ctx.message(`全 ${String(ctx.buffer.getLineCount())} 行`);
       return;
     }
-    ctx.message(`${String(command.spans[command.spans.length - 1].end)} 行目`);
+    ctx.message(`${String(lastOf(command.spans))} 行目`);
   },
 });
 
@@ -132,9 +100,7 @@ export const lineNumber = defineEx({
 
 function setMarkAt(ctx: ExContext, command: ExCommand): void {
   const spans = command.spans;
-  const line = spans
-    ? spans[spans.length - 1].end
-    : ctx.cursors.cursors[ctx.cursors.primary].head.lineNumber;
+  const line = spans ? lastOf(spans) : primaryOf(ctx.cursors).head.lineNumber;
   if (!putMark(ctx, command.args.trim(), { lineNumber: line, column: 1 }))
     ctx.error("E191: 引数には英字 1 文字か ' か ` を指定してください");
 }
@@ -150,15 +116,7 @@ export const mark = defineEx({
   run: setMarkAt,
 });
 
-export const k = defineEx({
-  name: "k",
-  title: "行にマークを付ける（:mark と同じ）",
-  english: "Set a mark on the line (same as :mark)",
-  range: true,
-  bar: true,
-  args: "required",
-  run: setMarkAt,
-});
+export const k = defineExAs(mark, "k");
 
 // ---- :undo :redo -----------------------------------------------------------------
 
@@ -221,10 +179,7 @@ export const execute = defineEx({
     // The cursor goes to the line of the range first.
     const spans = command.spans;
     if (spans) {
-      ctx.placeCursors(
-        [{ lineNumber: spans[spans.length - 1].end, column: 1 }],
-        0,
-      );
+      ctx.placeCursors([{ lineNumber: lastOf(spans), column: 1 }], 0);
     }
     for (const line of value.values.flat()) {
       if (!ctx.runEx(line)) {

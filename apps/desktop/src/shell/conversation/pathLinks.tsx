@@ -29,8 +29,12 @@ import {
   type ReactNode,
 } from "react";
 import { AskedInBatches } from "./askedInBatches";
-import { useAgentCwd, useConversationActions } from "./ConversationContext";
-import { rangeSuffix, type PathCandidate } from "./textLinks";
+import {
+  useAgentCwd,
+  useConversationActions,
+  useWithin,
+} from "./ConversationContext";
+import { pathWithRange, type PathCandidate } from "./textLinks";
 import { fileMenu, linkMenuHandlers } from "./linkMenu";
 import { fileNotFoundError } from "../failure";
 import { isAbsoluteOrBelowHome } from "../../model/homePath";
@@ -98,8 +102,13 @@ export class PathLinks {
     if (this.#files.known(key) !== undefined) return;
     // Relative to a directory the session has not named yet: nothing to
     // ask about. The key changes when it names one.
-    if (isRelative(path) && cwd === undefined) this.#files.tell(key, null);
-    else this.#ask(key, { base: isRelative(path) ? cwd : undefined, path });
+    if (!isAbsoluteOrBelowHome(path) && cwd === undefined)
+      this.#files.tell(key, null);
+    else
+      this.#ask(key, {
+        base: !isAbsoluteOrBelowHome(path) ? cwd : undefined,
+        path,
+      });
   }
 
   /** Forget what `path` named, so it is asked about again when next drawn. */
@@ -135,12 +144,8 @@ export class PathLinks {
   }
 }
 
-function isRelative(path: string): boolean {
-  return !isAbsoluteOrBelowHome(path);
-}
-
 function keyOf(cwd: string | undefined, path: string): string {
-  return isRelative(path) ? `${cwd ?? ""}\n${path}` : path;
+  return !isAbsoluteOrBelowHome(path) ? `${cwd ?? ""}\n${path}` : path;
 }
 
 const PathLinksContext = createContext<PathLinks | undefined>(undefined);
@@ -148,11 +153,7 @@ const PathLinksContext = createContext<PathLinks | undefined>(undefined);
 export const PathLinksProvider = PathLinksContext.Provider;
 
 function usePathLinks(): PathLinks {
-  const links = useContext(PathLinksContext);
-  if (!links) {
-    throw new Error("a path was drawn outside a ConversationSurface");
-  }
-  return links;
+  return useWithin(PathLinksContext, "a path");
 }
 
 /** The file a candidate names, once main has said; asks if it has not. */
@@ -168,6 +169,40 @@ function useFileOf(path: string): string | null | undefined {
     if (file === undefined) links.want(cwd, path);
   }, [links, cwd, path, file]);
   return file;
+}
+
+/** How a link to a file is followed, and its menu. */
+function useFileOpening({ path: named, range }: PathCandidate) {
+  const {
+    openFile,
+    glanceFile,
+    openFileIn,
+    reportFailure,
+    showContextMenu,
+    copyText,
+  } = useConversationActions();
+  return {
+    /** The file in the Editor; `over` (Alt held): over this pane, to glance at it (`glanceFile`). */
+    go: (path: string, over: boolean) =>
+      over && glanceFile !== undefined
+        ? glanceFile(path, range)
+        : openFile(path, range),
+    menuOf: (
+      path: string | (() => Promise<string>),
+      open: () => Promise<void>,
+    ) =>
+      linkMenuHandlers(
+        () =>
+          fileMenu(path, range, {
+            open: () => open(),
+            copyText,
+            ...(typeof path === "string" ? {} : { named }),
+            ...(openFileIn === undefined ? {} : { openIn: openFileIn }),
+          }),
+        showContextMenu,
+        reportFailure,
+      ),
+  };
 }
 
 /**
@@ -188,60 +223,35 @@ export function PathLink({
   const cwd = useAgentCwd();
   const asked = useFileOf(candidate.path);
   const file = resolved ?? asked;
-  const {
-    openFile,
-    glanceFile,
-    openFileIn,
-    reportFailure,
-    showContextMenu,
-    copyText,
-  } = useConversationActions();
+  const { reportFailure } = useConversationActions();
+  const { go, menuOf } = useFileOpening(candidate);
   if (typeof file !== "string") return <>{children}</>;
-  // Alt held: over this pane, to glance at it (`glanceFile`).
   const open = (over = false) =>
-    (over && glanceFile !== undefined
-      ? glanceFile(file, candidate.range)
-      : openFile(file, candidate.range)
-    ).catch((error: unknown) => {
+    go(file, over).catch((error: unknown) => {
       // The file has gone since the link was drawn: ask again, so the
       // word goes back to plain text rather than staying a link that
       // fails the same way every time it is followed.
       links.forget(cwd, candidate.path);
       reportFailure(error);
     });
-  const menu = linkMenuHandlers(
-    () =>
-      fileMenu(file, candidate.range, {
-        open: () => open(),
-        copyText,
-        ...(openFileIn === undefined ? {} : { openIn: openFileIn }),
-      }),
-    showContextMenu,
-    reportFailure,
-  );
+
   return (
-    <a
-      // `#` and not the file: a link DevHub does not handle itself would
-      // leave through the system (`externalLinks.ts`), and the editor is
-      // where this file opens.
-      href="#"
-      className="conversation-path-link"
-      // Where it leads, for the status bar's hint (`statusBar/linkHint.ts`).
-      data-destination={`${file}${rangeSuffix(candidate.range)}`}
-      title={`${file}${rangeSuffix(candidate.range)} をエディタで開く`}
-      onClick={(event) => {
-        // In a tool call's row too: the link is followed, the row stays as
-        // it was.
-        event.preventDefault();
-        event.stopPropagation();
-        void open(event.altKey);
-      }}
-      onContextMenu={menu.onContextMenu}
-      onKeyDown={menu.onKeyDown}
+    <EditorLink
+      destination={pathWithRange(file, candidate.range)}
+      open={(over) => void open(over)}
+      menu={menuOf(file, open)}
     >
       {children}
-    </a>
+    </EditorLink>
   );
+}
+
+/** The folder `path` was looked for under, for the words that it is not there; undefined for a path from the root. */
+function searchedUnder(
+  path: string,
+  cwd: string | undefined,
+): string | undefined {
+  return path.startsWith("/") ? undefined : cwd;
 }
 
 /**
@@ -276,11 +286,12 @@ function GatedFileLink({
 }) {
   const cwd = useAgentCwd();
   const file = useFileOf(candidate.path);
+  const under = searchedUnder(candidate.path, cwd);
   if (file === null)
     return (
       <span
         className="conversation-path-missing"
-        title={`ファイルがない: ${candidate.path}${candidate.path.startsWith("/") || cwd === undefined ? "" : `（${cwd} 以下を検索）`}`}
+        title={`ファイルがない: ${candidate.path}${under === undefined ? "" : `（${under} 以下を検索）`}`}
       >
         {children}
       </span>
@@ -305,53 +316,60 @@ function UngatedFileLink({
   readonly candidate: PathCandidate;
   readonly children: ReactNode;
 }) {
-  const {
-    resolvePaths,
-    openFile,
-    glanceFile,
-    openFileIn,
-    reportFailure,
-    showContextMenu,
-    copyText,
-  } = useConversationActions();
+  const { resolvePaths, reportFailure } = useConversationActions();
+  const { go, menuOf } = useFileOpening(candidate);
   const cwd = useAgentCwd();
   const found = async () => {
     const [path] = await resolvePaths(cwd, [candidate.path]);
     if (typeof path === "string") return path;
+    const under = searchedUnder(candidate.path, cwd);
     throw fileNotFoundError(
       candidate.path,
-      candidate.path.startsWith("/") || cwd === undefined
+      under === undefined
         ? "エージェントのマシンにそのファイルはありません。"
-        : `エージェントのマシンにそのファイルはありません: ${cwd} 以下を検索。`,
+        : `エージェントのマシンにそのファイルはありません: ${under} 以下を検索。`,
     );
   };
-  const open = async (over = false) => {
-    const path = await found();
-    if (over && glanceFile !== undefined)
-      await glanceFile(path, candidate.range);
-    else await openFile(path, candidate.range);
-  };
-  const menu = linkMenuHandlers(
-    () =>
-      fileMenu(found, candidate.range, {
-        open: () => open(),
-        copyText,
-        named: candidate.path,
-        ...(openFileIn === undefined ? {} : { openIn: openFileIn }),
-      }),
-    showContextMenu,
-    reportFailure,
+  const open = async (over = false) => go(await found(), over);
+  return (
+    <EditorLink
+      destination={pathWithRange(candidate.path, candidate.range)}
+      open={(over) => void open(over).catch(reportFailure)}
+      menu={menuOf(found, open)}
+    >
+      {children}
+    </EditorLink>
   );
+}
+
+/** A place in a file as a link: opened in the Editor; with Alt held, `over` this pane. */
+function EditorLink({
+  destination,
+  open,
+  menu,
+  children,
+}: {
+  readonly destination: string;
+  readonly open: (over: boolean) => void;
+  readonly menu: ReturnType<typeof linkMenuHandlers>;
+  readonly children: ReactNode;
+}) {
   return (
     <a
+      // `#` and not the file: a link DevHub does not handle itself would
+      // leave through the system (`externalLinks.ts`), and the editor is
+      // where this file opens.
       href="#"
       className="conversation-path-link"
-      data-destination={`${candidate.path}${rangeSuffix(candidate.range)}`}
-      title={`${candidate.path}${rangeSuffix(candidate.range)} をエディタで開く`}
+      // Where it leads, for the status bar's hint (`statusBar/linkHint.ts`).
+      data-destination={destination}
+      title={`${destination} をエディタで開く`}
       onClick={(event) => {
+        // In a tool call's row too: the link is followed, the row stays as
+        // it was.
         event.preventDefault();
         event.stopPropagation();
-        void open(event.altKey).catch(reportFailure);
+        open(event.altKey);
       }}
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.onKeyDown}

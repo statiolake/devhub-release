@@ -2,6 +2,8 @@
  * A Workspace in an answer, and its folder.
  */
 
+import { iso } from "./time.js";
+import type { WorkspaceRepository } from "../../../../model/workspaceRepository.js";
 import { type MachineId } from "../../../../model/machineId.js";
 import {
 	worktreeNameProblem,
@@ -15,18 +17,21 @@ import {
 	isItemOpen,
 	issueFromBranch,
 	issueUrl,
+	anyUnresolved,
+	conversationsText,
+	stateSansDraft,
+	type Checks,
 } from "../../../../model/github.js";
-import type { WorkspaceRepositoryWire } from "../../../../ipc/repositoryStatus.js";
 
 /** How the pull request out from a branch stands, as GitHub last answered. */
 type PullStanding = NonNullable<
-	NonNullable<WorkspaceRepositoryWire["pullRequest"]>["pull"]
+	NonNullable<WorkspaceRepository["pullRequest"]>["pull"]
 >;
 
 /**
  * What a Workspace's branch is about on GitHub: the facts the Sidebar row's
  * tooltip shows (`rowDescription.ts`), from the same projection
- * (`RepositoryStatusWire`) and nothing fetched for the command line. A
+ * (`WorkspaceRepositories`) and nothing fetched for the command line. A
  * stable shape: every field is there, null when DevHub does not know it.
  */
 export interface TellReview {
@@ -64,13 +69,11 @@ export interface TellReview {
 	 * DevHub does not count passed apart from skipped or neutral. Null when
 	 * nothing has reported on that commit (or there is no pull request).
 	 */
-	readonly checks: {
-		readonly state: NonNullable<PullStanding["checks"]>["state"];
-		readonly total: number;
-		readonly failing: number;
-		readonly pending: number;
-		readonly passedOrSkipped: number;
-	} | null;
+	readonly checks:
+		| (Checks & {
+				readonly passedOrSkipped: number;
+		  })
+		| null;
 	/** The branch names this Issue, and GitHub has not answered about it yet. */
 	readonly pendingIssue: number | null;
 	/** GitHub has not answered yet what is out from the branch: `pullRequest` is null. */
@@ -113,7 +116,7 @@ export function tellReview({
 						number: pullRequest.number,
 						title: pullRequest.title,
 						url: gitHubItemUrl(pullRequest),
-						state: pullRequest.state === "draft" ? "open" : pullRequest.state,
+						state: stateSansDraft(pullRequest.state),
 						draft: pullRequest.state === "draft",
 						review: pull?.review ?? "none",
 					},
@@ -134,15 +137,14 @@ export function tellReview({
 		pendingIssue: repository?.pending?.number ?? null,
 		pullRequestUnknown: repository?.pullRequestUnknown === true,
 		unavailable: repository?.unavailable?.reason.message ?? null,
-		fetchedAt:
-			age.readAt === undefined ? null : new Date(age.readAt).toISOString(),
+		fetchedAt: iso(age.readAt),
 		stale: age.incomplete?.message ?? null,
 	};
 }
 
 /** The Issue its branch names, by the number alone: GitHub need not have answered. */
 function branchIssue(
-	repository: WorkspaceRepositoryWire | undefined,
+	repository: WorkspaceRepository | undefined,
 ): string | undefined {
 	const named =
 		repository?.branch === undefined
@@ -215,15 +217,6 @@ export function workspaceRow(workspace: TellWorkspace) {
 	};
 }
 
-export function conversationsText(conversations: {
-	readonly unresolved: number;
-	readonly uncounted: number;
-}): string {
-	const { unresolved, uncounted } = conversations;
-	const count = uncounted > 0 ? `${String(unresolved)}+` : String(unresolved);
-	return `未解決の会話 ${count} 件`;
-}
-
 /** The row's GitHub facts, short, for the `workspace list` list. */
 export function reviewFacts(
 	workspace: TellWorkspace,
@@ -237,7 +230,7 @@ export function reviewFacts(
 				? `Issue #${String(review.pendingIssue)} (GitHub に問い合わせ中)`
 				: branchIssue(workspace.repository),
 		pr === null ? undefined : `PR #${String(pr.number)} ${pullState(pr)}`,
-		review.conversations === null || review.conversations.unresolved === 0
+		review.conversations === null || !anyUnresolved(review.conversations)
 			? undefined
 			: conversationsText(review.conversations),
 		review.checks === null

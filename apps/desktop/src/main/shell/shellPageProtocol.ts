@@ -11,15 +11,19 @@
  */
 
 import { contentTypeOf } from "../contentTypes.js";
-import { PAGE_SCHEME } from "../../ipc/origins.js";
+import { PAGE_SCHEME } from "../../model/origins.js";
 import { readFile } from "node:fs/promises";
 import { extname, normalize, sep } from "node:path";
 import { electron } from "../electron.js";
-import { paletteStyleSheet, type ShellPalette } from "../../model/palette.js";
+import {
+	paletteStyleSheet,
+	type ShellPalette,
+	rootRule,
+} from "../../model/palette.js";
 import { chromeVariables } from "../../model/windowLayout.js";
 import { isWithin } from "../../model/pathWithin.js";
 
-export { SHELL_ORIGIN } from "../../ipc/origins.js";
+export { SHELL_ORIGIN } from "../../model/origins.js";
 
 /**
  * Serve the page, already wearing the current theme.
@@ -114,8 +118,5 @@ export function served(
 
 /** `chromeVariables` as the root rule a page's `<head>` carries. */
 export function chromeStyleSheet(): string {
-	const declarations = chromeVariables()
-		.map(([name, value]) => `${name}: ${value};`)
-		.join("\n  ");
-	return `:root {\n  ${declarations}\n}`;
+	return rootRule(chromeVariables());
 }

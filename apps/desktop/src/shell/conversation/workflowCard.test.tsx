@@ -23,7 +23,7 @@ function agent(
     label: `agent-${index}`,
     phase,
     state,
-    agentId: undefined,
+    subagentId: undefined,
     model: undefined,
     tokens: undefined,
     toolCalls: undefined,

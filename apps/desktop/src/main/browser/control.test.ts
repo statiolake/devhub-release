@@ -1,5 +1,6 @@
 /** Who has the browser: the take-over, the ask, and what switching an Agent off does. */
 
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { questionsFor } from "../questions/questions.testKit.js";
@@ -17,7 +18,7 @@ describe("who has the browser", () => {
 	const control = (granted = true) => {
 		const state = { granted };
 		const shared = controlOf();
-		const agent = shared.forAgent("a1", () =>
+		const agent = shared.forAgent(anAgentId("a1"), () =>
 			state.granted ? undefined : NOT_GRANTED,
 		);
 		return { shared, agent, state };
@@ -52,8 +53,8 @@ describe("who has the browser", () => {
 
 	it("is each Agent's own: one without a grant is refused while another acts", async () => {
 		const shared = controlOf();
-		const one = shared.forAgent("a1", () => undefined);
-		const two = shared.forAgent("a2", () => NOT_GRANTED);
+		const one = shared.forAgent(anAgentId("a1"), () => undefined);
+		const two = shared.forAgent(anAgentId("a2"), () => NOT_GRANTED);
 		await expect(one.act("click", async () => "ok")).resolves.toBe("ok");
 		await expect(two.act("click", async () => "ok")).rejects.toThrow(
 			NOT_GRANTED,
@@ -74,7 +75,7 @@ describe("who has the browser", () => {
 		await running;
 		expect(browser.state().holder).toBe("person");
 		await expect(browser.act("type", async () => undefined)).rejects.toThrow(
-			/took over/,
+			/引き継いで使っている/,
 		);
 		shared.handBack();
 		await expect(browser.act("type", async () => "ok")).resolves.toBe("ok");
@@ -115,7 +116,7 @@ describe("who has the browser", () => {
 		});
 		const cut = browser.ask("Enter the code");
 		state.granted = false;
-		shared.switchOff("a1");
+		shared.switchOff(anAgentId("a1"));
 		await expect(cut).resolves.toEqual({
 			kind: "unanswered",
 			why: "withdrawn",
@@ -139,7 +140,7 @@ describe("who has the browser", () => {
 
 	it("stands in the one list of questions, named by its Agent, and only the pane answers it", () => {
 		const { questions } = questionsFor();
-		void controlOf(questions).ask("Enter the code", "a1");
+		void controlOf(questions).ask("Enter the code", anAgentId("a1"));
 		expect(questions.standing()).toMatchObject([
 			{ who: "Agent a1", what: "Enter the code", pane: { kind: "ask" } },
 		]);
@@ -148,11 +149,11 @@ describe("who has the browser", () => {
 
 	it("switching one Agent off leaves another's ask and the person's take-over alone", async () => {
 		const shared = controlOf();
-		const other = shared.forAgent("a2", () => undefined);
+		const other = shared.forAgent(anAgentId("a2"), () => undefined);
 		const asked = other.ask("Enter the code");
 		let settled = false;
 		void asked.then(() => (settled = true));
-		shared.switchOff("a1");
+		shared.switchOff(anAgentId("a1"));
 		await Promise.resolve();
 		expect(settled).toBe(false);
 		expect(shared.state().holder).toBe("person");
@@ -166,68 +167,76 @@ describe("who has the browser", () => {
 	it("knows which Agent asks, and declines only that ask by name and time (a browser_handover's answer)", async () => {
 		const userData = makeTempDir("devhub-browser-host-");
 		const host = hostFor(userData, { agents: { a1: "w1", a2: "w1" } });
-		host.agents.setGrant("a1", "private", true);
-		const browser = fakeBrowser(host, "w1");
-		expect(host.agents.askOf("a1")).toBeUndefined();
-		const asked = browser.ask("Sign in to the console", "a1");
-		const ask = host.agents.askOf("a1");
+		host.agents.setGrant(anAgentId("a1"), "private", true);
+		const browser = fakeBrowser(host, aWorkspaceId("w1"));
+		expect(host.agents.askOf(anAgentId("a1"))).toBeUndefined();
+		const asked = browser.ask("Sign in to the console", anAgentId("a1"));
+		const ask = host.agents.askOf(anAgentId("a1"));
 		expect(ask).toMatchObject({
 			text: "Sign in to the console",
 			workspaceId: "w1",
 			url: "",
 		});
 		// Another Agent of the Workspace is not the one waiting.
-		expect(host.agents.askOf("a2")).toBeUndefined();
+		expect(host.agents.askOf(anAgentId("a2"))).toBeUndefined();
 		// An older ask's decline reaches nothing; the one asked is declined.
-		expect(host.agents.declineAsk("a1", ask!.since - 1, "no")).toBe(false);
-		expect(host.agents.declineAsk("a2", ask!.since, "no")).toBe(false);
-		expect(host.agents.declineAsk("a1", ask!.since, "not now")).toBe(true);
+		expect(host.agents.declineAsk(anAgentId("a1"), ask!.since - 1, "no")).toBe(
+			false,
+		);
+		expect(host.agents.declineAsk(anAgentId("a2"), ask!.since, "no")).toBe(
+			false,
+		);
+		expect(host.agents.declineAsk(anAgentId("a1"), ask!.since, "not now")).toBe(
+			true,
+		);
 		await expect(asked).resolves.toEqual({
 			kind: "answered",
 			word: "declined",
 			text: "not now",
 		});
-		expect(host.agents.askOf("a1")).toBeUndefined();
+		expect(host.agents.askOf(anAgentId("a1"))).toBeUndefined();
 		expect(browser.state().holder).toBe("agent");
 	});
 
 	it("withdraws an ask whose asking command went away (interrupted, killed): the question goes, the browser stays the person's", async () => {
 		const userData = makeTempDir("devhub-browser-host-");
 		const host = hostFor(userData);
-		host.agents.setGrant("a1", "private", true);
-		const browser = fakeBrowser(host, "w1");
+		host.agents.setGrant(anAgentId("a1"), "private", true);
+		const browser = fakeBrowser(host, aWorkspaceId("w1"));
 		const gone = new AbortController();
 		const asked = host.agents.run(
-			"a1",
+			anAgentId("a1"),
 			{ verb: "ask", text: "Sign in" },
 			{ local: true, cwd: "/", gone: gone.signal },
 		);
 		await Promise.resolve();
-		expect(host.agents.askOf("a1")).toMatchObject({ text: "Sign in" });
+		expect(host.agents.askOf(anAgentId("a1"))).toMatchObject({
+			text: "Sign in",
+		});
 		gone.abort();
 		await expect(asked).rejects.toThrow(/頼みは取り下げた/u);
-		expect(host.agents.askOf("a1")).toBeUndefined();
+		expect(host.agents.askOf(anAgentId("a1"))).toBeUndefined();
 		expect(browser.state().ask).toBeUndefined();
 		// The person may be in the middle of it: they keep the browser.
 		expect(browser.state().holder).toBe("person");
-		expect(host.chrome("w1").ask).toBeUndefined();
+		expect(host.chrome(aWorkspaceId("w1")).ask).toBeUndefined();
 	});
 
 	it("withdraws an ask whose Agent went (closed, stopped)", async () => {
 		const userData = makeTempDir("devhub-browser-host-");
 		const host = hostFor(userData);
-		host.agents.setGrant("a1", "private", true);
-		const browser = fakeBrowser(host, "w1");
+		host.agents.setGrant(anAgentId("a1"), "private", true);
+		const browser = fakeBrowser(host, aWorkspaceId("w1"));
 		const asked = host.agents.run(
-			"a1",
+			anAgentId("a1"),
 			{ verb: "ask", text: "Solve the captcha" },
 			{ local: true, cwd: "/" },
 		);
 		await Promise.resolve();
-		expect(host.agents.askOf("a1")).toBeDefined();
-		host.agents.gone("a1");
+		expect(host.agents.askOf(anAgentId("a1"))).toBeDefined();
+		host.agents.gone(anAgentId("a1"));
 		await expect(asked).rejects.toThrow(/頼みは取り下げた/u);
-		expect(host.agents.askOf("a1")).toBeUndefined();
+		expect(host.agents.askOf(anAgentId("a1"))).toBeUndefined();
 		expect(browser.state().ask).toBeUndefined();
 	});
 
@@ -236,7 +245,7 @@ describe("who has the browser", () => {
 		shared.takeOver();
 		const held = browser.held("Page.navigate", async () => "ran");
 		state.granted = false;
-		shared.switchOff("a1");
+		shared.switchOff(anAgentId("a1"));
 		await expect(held).rejects.toThrow(NOT_GRANTED);
 	});
 });

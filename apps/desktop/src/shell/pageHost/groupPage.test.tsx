@@ -6,6 +6,7 @@
  * once it is.
  */
 
+import { aGroupWire } from "../../ipc/group.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -17,6 +18,7 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PageHostBridge } from "../../ipc/contract";
 import type { GroupAction, GroupWire } from "../../ipc/group";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 import type { DraftFor } from "../../model/draft";
 import { DRAFT_REPORT_MS } from "../draftReport";
 import { GroupChatPage } from "./GroupPage";
@@ -31,17 +33,12 @@ beforeAll(() => {
 });
 afterEach(cleanup);
 
-const GROUP: GroupWire = {
-  workspaceId: "w1",
-  members: [],
-  others: [],
-  log: [],
-  queue: [],
-  held: [],
+const GROUP: GroupWire = aGroupWire({
+  workspaceId: aWorkspaceId("w1"),
   left: 2,
   budget: 2,
   unread: true,
-};
+});
 
 function port(first: GroupWire, kept = "") {
   const drafts: string[] = [];
@@ -85,7 +82,7 @@ function port(first: GroupWire, kept = "") {
 function draw(bridge: PageHostBridge, visible: boolean) {
   return (
     <PageHostProvider instance={1} bridge={bridge}>
-      <GroupChatPage workspaceId="w1" visible={visible} />
+      <GroupChatPage workspaceId={aWorkspaceId("w1")} visible={visible} />
     </PageHostProvider>
   );
 }
@@ -117,7 +114,7 @@ describe("the group chat as a page", () => {
       push({
         ...GROUP,
         unread: false,
-        others: [{ agentId: "a1", name: "Claude" }],
+        others: [{ agentId: anAgentId("a1"), name: "Claude" }],
       });
     });
     expect(screen.queryByLabelText("メンバーを追加")).not.toBeNull();
@@ -143,7 +140,7 @@ describe("the group's draft", () => {
     unread: false,
     members: [
       {
-        agentId: "a1",
+        agentId: anAgentId("a1"),
         handle: "claude",
         name: "Claude",
         kind: "claude",

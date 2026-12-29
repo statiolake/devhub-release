@@ -18,14 +18,14 @@
  * close would lose from the Editor's host itself (`EditorHost.unsaved`).
  */
 
+import type { PendingId } from "../../model/conversation.js";
 import type { MachineId } from "../../model/machineId.js";
-import type { InjectedOrigin } from "../../model/conversation.js";
 import type { Workspace } from "../../model/workspace.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import type { AgentLaunchStep } from "../../model/agentLaunch.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import type { AgentReconciliation } from "../../model/agent.js";
-import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
+import type { WordsToSay } from "../agent/conversation/heldRecord.js";
 import {
 	type CloseInspectionInputs,
 	type ResourceInspection,
@@ -38,20 +38,13 @@ import type {
 } from "../../model/intents.js";
 
 /** Something to say to an Agent, as its caller gives it (`AgentAdapter.queueInjection`). */
-export interface InjectionRequest {
+export interface InjectionRequest extends Omit<WordsToSay, "images"> {
 	readonly agentId: AgentId;
-	readonly text: string;
-	/** Who is having it said, as the conversation labels it. */
-	readonly origin: InjectedOrigin;
-	/** It waits on the person confirming the wording. */
-	readonly review?: boolean;
 	/**
 	 * The person's pictures with the words (`orchestrator/personPictures.ts`),
 	 * by path: read now, as the message's image blocks.
 	 */
 	readonly pictures?: readonly string[] | undefined;
-	/** Told once what became of it (`WordsToSay.settled`). */
-	readonly settled?: (outcome: WordsOutcome) => void;
 }
 
 /** What an Agent's launch says while it goes on. */
@@ -112,15 +105,15 @@ export interface AgentAdapter {
 	 * Throws, with words for whoever asked, for an Agent whose state is never
 	 * known (`turnReadable`): it would wait for good.
 	 */
-	queueInjection(injection: InjectionRequest): string;
+	queueInjection(injection: InjectionRequest): PendingId;
 	/** The wording as the person settled on it. False if it is no longer there. */
 	confirmInjection(
 		agentId: AgentId,
-		injectionId: string,
+		injectionId: PendingId,
 		text: string,
 	): Promise<boolean>;
 	/** Drop an intent unsent. False if it is no longer there. */
-	cancelInjection(agentId: AgentId, injectionId: string): Promise<boolean>;
+	cancelInjection(agentId: AgentId, injectionId: PendingId): Promise<boolean>;
 }
 
 export interface TerminalAdapter {

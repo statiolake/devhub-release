@@ -23,7 +23,9 @@ import {
 	state,
 } from "./calls.js";
 import { takes, text, whole } from "./takes.js";
+import { SAID_CALLS } from "./said.js";
 import { DOCUMENT_BATCH_CHANNEL } from "./window.js";
+import { cancelledFailure, wireIn } from "../model/failure.js";
 import { fakeOf } from "../model/fake.testKit.js";
 
 type Listener = (event: unknown, ...given: unknown[]) => unknown;
@@ -106,6 +108,48 @@ answerCalls(ipc, CALLS, {
 });
 const page = familyBridge(CALLS);
 
+describe("a call whose page goes on from what main showed by it", () => {
+	const PANES = family("showing", {
+		split: call<() => string>({ heard: nothing, afterSaid: true }),
+		onTree: push<string>(),
+	});
+
+	it("is answered once the page has heard what main said before the answer", async () => {
+		// What main says arrives in its order, later than any answer.
+		const toPage: (() => void)[] = [];
+		const says = (channel: string, value: unknown) => {
+			toPage.push(() => wire.page.get(channel)?.({}, value));
+		};
+		answerCalls(
+			ipc,
+			SAID_CALLS,
+			{
+				askSaid: () => {
+					says(SAID_CALLS.onSaid.channel, null);
+				},
+			},
+			() => theWindow,
+		);
+		answerCalls(ipc, PANES, {
+			split: () => {
+				says(PANES.onTree.channel, "two panes");
+				return "done";
+			},
+		});
+		const showing = familyBridge(PANES);
+		const heard: string[] = [];
+		showing.onTree((tree) => heard.push(tree));
+		const split = showing.split().then((answer) => heard.push(answer));
+		await vi.waitFor(() => {
+			expect(toPage).toHaveLength(2);
+		});
+		expect(heard).toEqual([]);
+		for (const arrives of toPage) arrives();
+		await split;
+		expect(heard).toEqual(["two panes", "done"]);
+	});
+});
+
 describe("a family declared once", () => {
 	it("is what the page spells, answered by main under the same name", async () => {
 		expect(Object.keys(page)).toEqual([
@@ -117,6 +161,28 @@ describe("a family declared once", () => {
 		]);
 		await expect(page.add(1, 2)).resolves.toBe(3);
 		await expect(page.name("widget")).resolves.toBe("widget!");
+	});
+
+	it("rejects the page's promise with a cancelled call's failure, which main answered", async () => {
+		const LOOKUPS = family("lookups", {
+			find: call<() => string>({ heard: nothing }),
+		});
+		const stopped = cancelledFailure("検索はキャンセルされました。");
+		answerCalls(
+			fakeOf<Parameters<typeof answerCalls>[0]>("PageIpc", {
+				handle: (channel: string) => {
+					wire.main.set(channel, () => ({
+						devhubCallCancelled: stopped.message,
+					}));
+				},
+			}),
+			LOOKUPS,
+			{ find: () => "found" },
+		);
+		const failure: unknown = await familyBridge(LOOKUPS)
+			.find()
+			.catch((error: unknown) => error);
+		expect(wireIn(failure)).toEqual(stopped.wire);
 	});
 
 	it("hears only what it declares", async () => {
@@ -462,9 +528,9 @@ export function refusedByTheTypes(): void {
 		onSaid: push<string>(),
 	});
 	// @ts-expect-error the window's own family is answered knowing the window
-	answerCalls(ipc, WINDOWS, { ask: () => undefined });
+	answerCalls(ipc, WINDOWS, { askSaid: () => undefined });
 	// @ts-expect-error a push is main's to say
-	answerCalls(ipc, BOTH, { ask: () => undefined, onSaid: () => undefined });
+	answerCalls(ipc, BOTH, { askSaid: () => undefined, onSaid: () => undefined });
 	// @ts-expect-error what is heard is what the call is given
 	call<(pid: number) => void>({ heard: ([pid]) => [String(pid)] });
 	const REGIONS = family(
@@ -477,7 +543,7 @@ export function refusedByTheTypes(): void {
 	// @ts-expect-error and only a region has instances
 	familyBridge(CALLS, 1);
 	// @ts-expect-error a region's family is answered knowing the instances
-	answerCalls(ipc, REGIONS, { ask: () => undefined });
+	answerCalls(ipc, REGIONS, { askSaid: () => undefined });
 	const PHONES = family("phones", {
 		read: call<() => void>({ heard: nothing, phone: "reads" }),
 		own: call<() => void>({ heard: nothing }),

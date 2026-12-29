@@ -17,6 +17,9 @@
  * rows as any tree is walked (`TreeTable`), and Escape closes the window.
  */
 
+import { Legend } from "./Legend";
+import { formatRate } from "../model/tokenFigures";
+import { TASK_MANAGER } from "../model/windowTitles";
 import { Segmented } from "../shell/components/Segmented";
 import { useCallback, useMemo, useState } from "react";
 import type {
@@ -28,6 +31,7 @@ import type {
 import { formatBytes } from "../model/amounts";
 import { usePolled } from "../shell/components/polled";
 import {
+  SortHeader,
   TreeTable,
   shownRows,
   useToggled,
@@ -38,17 +42,17 @@ import {
   OwnWindowBar,
   type SayFailed,
 } from "../shell/pageNotices/OwnWindow";
-import { isRowOpen, sortTaskRows, type SortKey } from "./rows";
+import { isRowOpen, sortTaskRows, type SortKey, SORTS } from "./rows";
 import "../shell/styles/tokens.css";
 import "../shell/styles/windowBackground.css";
 import "../shell/styles/macos.css";
 import "./taskManager.css";
 import { failureNotice } from "../shell/failure";
-import { copyDetail } from "../shell/pageNotices/copyDetail";
+import { retryActions } from "../shell/pageNotices/copyDetail";
 import { Dialog } from "../shell/components/shell/Dialog";
 import { useCopied } from "../shell/components/shell/copying";
 import { Failure, Waiting } from "../shell/components/shell/SurfaceState";
-import { COPIED_LABEL, RETRY_LABEL } from "../model/noticeWords";
+import { COPIED_LABEL, COPY_FAILED } from "../model/noticeWords";
 
 const UNREAD = "プロセスを読み込めませんでした";
 
@@ -64,10 +68,6 @@ const PRESSURE_LABEL = {
   critical: "危険",
   unknown: "不明",
 } as const;
-
-function percent(value: number): string {
-  return `${value.toFixed(value >= 10 ? 0 : 1)}%`;
-}
 
 /** The parts of the machine's memory, in the order the meter lays them. */
 const PARTS = [
@@ -102,7 +102,7 @@ function Header({ snapshot }: { snapshot: TaskSnapshotWire }) {
           <div title={system.pressureSource}>
             <dt>メモリプレッシャー</dt>
             <dd className="tm-pressure" data-pressure={system.pressure}>
-              <span className="tm-dot" aria-hidden="true" />
+              <span className="mac-dot" aria-hidden="true" />
               {PRESSURE_LABEL[system.pressure]}
             </dd>
           </div>
@@ -141,33 +141,28 @@ function Header({ snapshot }: { snapshot: TaskSnapshotWire }) {
           />
         ))}
       </div>
-      <ul className="tm-legend" aria-label="メモリの内訳">
-        {PARTS.map((part) => (
-          <li key={part.key}>
-            <span
-              className="tm-swatch"
-              data-part={part.key}
-              aria-hidden="true"
-            />
-            <span className="tm-caption">{part.label}</span>
-            <span className="tm-figure">
-              {formatBytes(breakdown[part.key])}
-            </span>
-            {part.key === "compressedBytes" &&
+      <Legend
+        label="メモリの内訳"
+        parts={PARTS.map((part) => ({
+          key: part.key,
+          label: part.label,
+          figure: formatBytes(breakdown[part.key]),
+          more:
+            part.key === "compressedBytes" &&
             breakdown.compressorStoredBytes > 0 ? (
               <span className="tm-of">
                 （{formatBytes(breakdown.compressorStoredBytes)} を格納）
               </span>
-            ) : null}
-          </li>
-        ))}
-      </ul>
+            ) : null,
+        }))}
+      />
       <div className="tm-devhub">
         <span className="tm-caption">DevHub</span>
         <span className="tm-figure">{formatBytes(total.memoryBytes)}</span>
         <span className="tm-of">
           · RAM 上 {formatBytes(total.residentBytes)} · CPU{" "}
-          {percent(total.cpuPercent)} · プロセス {total.processCount} 個
+          {formatRate(total.cpuPercent / 100)} · プロセス {total.processCount}{" "}
+          個
         </span>
       </div>
     </section>
@@ -248,7 +243,7 @@ function face(
     cells: (
       <>
         <div role="gridcell" className="tm-num tm-memory">
-          <span className="tm-bar" aria-hidden="true">
+          <span className="mac-progress tm-bar" aria-hidden="true">
             <span
               style={{ width: `${Math.min(100, share * 100).toFixed(1)}%` }}
             >
@@ -265,7 +260,7 @@ function face(
           className="tm-num tm-cpu"
           data-busy={row.cpuPercent >= 25 ? "true" : undefined}
         >
-          {percent(row.cpuPercent)}
+          {formatRate(row.cpuPercent / 100)}
         </div>
         <div role="gridcell" className="tm-num tm-count">
           {row.processCount}
@@ -319,11 +314,11 @@ function TaskManagerPage({
       const done = (() => {
         switch (action) {
           case "stop":
-            return client.stopAgent(row.agentId ?? "");
+            return client.stopAgent(row.agentId!);
           case "reveal":
             return client.reveal(
               row.agentId === undefined
-                ? { kind: "workspace", workspaceId: row.workspaceId ?? "" }
+                ? { kind: "workspace", workspaceId: row.workspaceId! }
                 : { kind: "agent", agentId: row.agentId },
             );
           case "kill":
@@ -364,17 +359,17 @@ function TaskManagerPage({
         sayCopied(true);
       },
       (error: unknown) => {
-        say(failureNotice(error, "コピーできませんでした"));
+        say(failureNotice(error, COPY_FAILED));
       },
     );
   }, [client, say, sayCopied]);
 
   return (
     <>
-      <OwnWindowBar title="Task Manager">
+      <OwnWindowBar title={TASK_MANAGER}>
         <Segmented
           label="並べ替え"
-          options={(["memory", "resident", "cpu"] as const).map((id) => ({
+          options={SORTS.map((id) => ({
             id,
             label: SORT_LABEL[id],
           }))}
@@ -391,13 +386,7 @@ function TaskManagerPage({
         </button>
       </OwnWindowBar>
       {snapshot === undefined && failure !== undefined ? (
-        <Failure
-          {...failure}
-          actions={{
-            primary: { label: RETRY_LABEL, run: refresh },
-            quiet: copyDetail(failure),
-          }}
-        />
+        <Failure {...failure} actions={retryActions(failure, refresh)} />
       ) : snapshot === undefined ? (
         <Waiting label="プロセスを読み込み中…" />
       ) : (
@@ -418,36 +407,17 @@ function TaskManagerPage({
                 <div role="columnheader" className="tm-name">
                   名前
                 </div>
-                <div
-                  role="columnheader"
-                  className="tm-num tm-memory"
-                  aria-sort={sort === "memory" ? "descending" : "none"}
-                  onClick={() => {
-                    setSort("memory");
-                  }}
-                >
-                  フットプリント
-                </div>
-                <div
-                  role="columnheader"
-                  className="tm-num tm-resident"
-                  aria-sort={sort === "resident" ? "descending" : "none"}
-                  onClick={() => {
-                    setSort("resident");
-                  }}
-                >
-                  RAM 上
-                </div>
-                <div
-                  role="columnheader"
-                  className="tm-num tm-cpu"
-                  aria-sort={sort === "cpu" ? "descending" : "none"}
-                  onClick={() => {
-                    setSort("cpu");
-                  }}
-                >
-                  CPU
-                </div>
+                {SORTS.map((key) => (
+                  <SortHeader
+                    key={key}
+                    className={`tm-num tm-${key}`}
+                    label={SORT_LABEL[key]}
+                    sorted={sort === key ? "descending" : undefined}
+                    onSort={() => {
+                      setSort(key);
+                    }}
+                  />
+                ))}
                 <div role="columnheader" className="tm-num tm-count">
                   プロセス数
                 </div>

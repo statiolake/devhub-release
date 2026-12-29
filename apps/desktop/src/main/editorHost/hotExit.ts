@@ -28,6 +28,8 @@
  * error names what a record held.
  */
 
+import { isSha256Hex, sha256Hex } from "../../model/sha256.js";
+import { isRecord } from "../../model/record.js";
 import { type FileSaid, unwrittenFile } from "../storage/fileSaid.js";
 import {
 	isStaged,
@@ -35,7 +37,6 @@ import {
 	whyUnwritten,
 	writeChunksAtomic,
 } from "../../model/atomicFile.js";
-import { createHash } from "node:crypto";
 import {
 	existsSync,
 	readdirSync,
@@ -54,9 +55,7 @@ import {
 	fileOfStored,
 	storedFile,
 	type StoredFile,
-	type WrittenKind,
 } from "../../model/editorSessionFile.js";
-import type { TextEncoding } from "../../model/textEncoding.js";
 import { goneOnUnread, refuseNewer } from "../storage/jsonFile.js";
 
 export const HOT_EXIT_DIRECTORY = "editor-hot-exit";
@@ -71,17 +70,17 @@ const VERSION = 4;
  * Version 4 says the buffer's encoding; one of 2 or 3 was written when the
  * Editor read UTF-8 alone, and is read as UTF-8.
  */
-interface Header extends StoredFile {
+interface Header
+	extends StoredFile,
+		Pick<
+			EditorHotExitBufferWire,
+			"number" | "kind" | "base" | "bom" | "cursor"
+		>,
+		// Version 4's.
+		Partial<Pick<EditorHotExitBufferWire, "encoding">> {
 	readonly version: 2 | 3 | 4;
 	/** The Workspace's `sessionKey`. */
 	readonly key: string;
-	readonly number: number;
-	readonly kind: WrittenKind;
-	readonly base: string | null;
-	readonly bom: boolean;
-	/** Version 4's. */
-	readonly encoding?: TextEncoding;
-	readonly cursor: { readonly lineNumber: number; readonly column: number };
 	/** The text's length, in UTF-16 code units: a file cut short is not one. */
 	readonly length: number;
 	/** When it was written (ms since the epoch). */
@@ -89,8 +88,8 @@ interface Header extends StoredFile {
 }
 
 /** What a Workspace's texts are kept under: its key may be a path of any length. */
-const nameOf = (key: string): string =>
-	createHash("sha256").update(key, "utf8").digest("hex").slice(0, 32);
+const NAME_LENGTH = 32;
+const nameOf = (key: string): string => sha256Hex(key, NAME_LENGTH);
 
 /** One kept buffer: what it is, and its text as the chunks it came in. */
 interface Kept {
@@ -213,7 +212,7 @@ export class EditorHotExit {
 		const names = readdirSync(this.directory);
 		for (const name of names) {
 			const path = join(this.directory, name);
-			if (!/^[0-9a-f]{32}$/u.test(name) || !statSync(path).isDirectory())
+			if (!isSha256Hex(name, NAME_LENGTH) || !statSync(path).isDirectory())
 				continue;
 			for (const file of readdirSync(path)) {
 				const one = join(path, file);
@@ -311,8 +310,7 @@ function parseBackup(raw: string): {
 	refuseNewer(value, VERSION);
 	const h = value as Partial<Header> | null;
 	if (
-		typeof h !== "object" ||
-		h === null ||
+		!isRecord(h) ||
 		(h.version !== 2 && h.version !== 3 && h.version !== 4) ||
 		(h.version === 2 && h.on !== undefined) ||
 		(h.version !== 4 && h.encoding !== undefined) ||
@@ -350,8 +348,7 @@ function parseFirstFormat(raw: string): FirstFormat {
 	}
 	const v = value as Partial<FirstFormat> | null;
 	if (
-		typeof v !== "object" ||
-		v === null ||
+		!isRecord(v) ||
 		v.version !== 1 ||
 		typeof v.key !== "string" ||
 		!Array.isArray(v.buffers)
@@ -363,7 +360,7 @@ function parseFirstFormat(raw: string): FirstFormat {
 		key: v.key,
 		buffers: hotExitBuffers(
 			v.buffers.map((one: unknown) =>
-				typeof one === "object" && one !== null
+				isRecord(one)
 					? { ...one, file: fileOfStored(one), encoding: "utf-8" }
 					: one,
 			),

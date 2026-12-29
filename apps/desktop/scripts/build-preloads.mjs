@@ -15,6 +15,7 @@
 import { fileURLToPath } from "node:url";
 import { writeFileSync } from "node:fs";
 import { build } from "vite";
+import { COMMONJS_PACKAGE_JSON, layout } from "./targets.mjs";
 
 const PAGES = [
   "shell",
@@ -35,7 +36,7 @@ for (const [index, page] of [...PAGES, TAB].entries()) {
     configFile: false,
     logLevel: "warn",
     build: {
-      outDir: "out/preload",
+      outDir: layout.built.preloads,
       // Cleared once, by the first build; the rest add to it.
       emptyOutDir: index === 0,
       lib: {
@@ -54,11 +55,9 @@ for (const [index, page] of [...PAGES, TAB].entries()) {
   });
 }
 
-// The bundles are CommonJS, and `apps/desktop/package.json` says `"type":
-// "module"`: without a `package.json` of their own beside them, a renderer
-// that loads its preload with Node's `require` (an unsandboxed one) reads
-// them as ES modules and fails on the first `require`.
+// A renderer that loads its preload with Node's `require` (an unsandboxed one)
+// fails on the first `require` of one read as an ES module.
 writeFileSync(
-  `${root}/out/preload/package.json`,
-  `${JSON.stringify({ type: "commonjs" }, null, 2)}\n`,
+  `${root}/${layout.built.preloads}/package.json`,
+  COMMONJS_PACKAGE_JSON,
 );

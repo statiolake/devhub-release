@@ -67,6 +67,10 @@
  * first (`opensAt`, `entryChunks.tsx`).
  */
 
+import { firstHolding } from "../../model/firstHolding";
+import { roomBelow } from "../scrollRoom";
+import { isNowhere } from "../window/focusAt";
+import { ownPixels } from "../cssZoom";
 import { typesText } from "../typesText";
 import {
   useCallback,
@@ -152,16 +156,25 @@ export interface ScrollMetrics {
 }
 
 export function isAtBottom(metrics: ScrollMetrics): boolean {
-  return (
-    metrics.scrollHeight - metrics.scrollTop - metrics.clientHeight <=
-    BOTTOM_SLACK_PX
-  );
+  return roomBelow(metrics) <= BOTTOM_SLACK_PX;
 }
 
 /** Where a person was reading: an entry, and how far into it the top edge was. */
 interface Anchor {
   readonly entry: string;
   readonly offset: number;
+}
+
+/** The scroller and what it holds, which a layout effect finds in place. */
+function mounted(
+  scroller: RefObject<HTMLElement | null>,
+  content: RefObject<HTMLElement | null>,
+): { readonly element: HTMLElement; readonly inner: HTMLElement } {
+  const element = scroller.current;
+  const inner = content.current;
+  if (!element || !inner)
+    throw new Error("the conversation's scroller was not mounted");
+  return { element, inner };
 }
 
 /**
@@ -189,20 +202,11 @@ function firstBelow(
   elements: HTMLCollection,
   top: number,
 ): HTMLElement | undefined {
-  let low = 0;
-  let high = elements.length - 1;
-  let found: HTMLElement | undefined;
-  while (low <= high) {
-    const middle = (low + high) >> 1;
-    const element = elements[middle] as HTMLElement;
-    if (topIn(scroller, element) + element.offsetHeight > top) {
-      found = element;
-      high = middle - 1;
-    } else {
-      low = middle + 1;
-    }
-  }
-  return found;
+  const at = firstHolding(0, elements.length, (index) => {
+    const element = elements[index] as HTMLElement;
+    return topIn(scroller, element) + element.offsetHeight > top;
+  });
+  return elements[at] as HTMLElement | undefined;
 }
 
 /**
@@ -339,11 +343,7 @@ export function useFollowScroll({
 
   // The person's scrolls, and the resizes nobody made.
   useLayoutEffect(() => {
-    const element = scroller.current;
-    const inner = content.current;
-    if (!element || !inner) {
-      throw new Error("the conversation's scroller was not mounted");
-    }
+    const { element, inner } = mounted(scroller, content);
     element.toggleAttribute("data-following", followingNow.current);
     /** The kept place put back, once there is a box and its entry is drawn. */
     const putBack = () => {
@@ -362,23 +362,31 @@ export function useFollowScroll({
       floor.style.minHeight = to === undefined ? "" : `${String(to)}px`;
     };
     let width = element.clientWidth;
+    /** The view rests where it is: followed on from the end (`follows`), or held by what it shows. */
+    const restsHere = (follows: boolean, atEnd: boolean) => {
+      setFollowingNow(follows);
+      endWas.current = follows ? element.scrollTop : undefined;
+      anchor.current = follows ? undefined : anchorOf(element, inner);
+      setFollowing(atEnd);
+      // The way down is for an end out of view.
+      if (atEnd) setUnseen(false);
+    };
+
     /** What was pressed is kept where it was as its part closes, and the end left or come to. */
     const holdPressed = () => {
       const held = pressedAt.current!;
       if (held.top !== undefined && held.control.isConnected) {
-        const by = held.control.getBoundingClientRect().top - held.top;
+        const by = ownPixels(
+          element,
+          held.control.getBoundingClientRect().top - held.top,
+        );
         const to = element.scrollTop + by;
         if (by > 0) setFloor(to + element.clientHeight);
         if (by !== 0) element.scrollTop = to;
       }
       const atEnd = isAtBottom(element);
       const follows = atEnd && held.top !== undefined;
-      setFollowingNow(follows);
-      endWas.current = follows ? element.scrollTop : undefined;
-      anchor.current = follows ? undefined : anchorOf(element, inner);
-      // The way down is for an end out of view.
-      setFollowing(atEnd);
-      if (atEnd) setUnseen(false);
+      restsHere(follows, atEnd);
     };
     const onClick = (event: Event) => {
       const found = disclosurePressed(event);
@@ -430,11 +438,7 @@ export function useFollowScroll({
       } else if (pressedAt.current !== undefined) return;
       if (floorAt !== undefined)
         setFloor(Math.min(floorAt, element.scrollTop + element.clientHeight));
-      setFollowingNow(atBottom);
-      endWas.current = atBottom ? element.scrollTop : undefined;
-      anchor.current = atBottom ? undefined : anchorOf(element, inner);
-      setFollowing(atBottom);
-      if (atBottom) setUnseen(false);
+      restsHere(atBottom, atBottom);
     };
     const onResize = () => {
       if (element.clientHeight === 0) return;
@@ -487,8 +491,7 @@ export function useFollowScroll({
       if (!SCROLL_KEYS.has(event.key) || usesScrollKeys(event.target)) return;
       const target = event.target;
       const here =
-        target === document.body ||
-        target === document.documentElement ||
+        isNowhere(target) ||
         (target instanceof Element &&
           element.contains(target) &&
           // Space presses what it is on.
@@ -581,11 +584,7 @@ export function useFollowScroll({
       glide.current?.finish();
       return;
     }
-    const element = scroller.current;
-    const inner = content.current;
-    if (!element || !inner) {
-      throw new Error("the conversation's scroller was not mounted");
-    }
+    const { element, inner } = mounted(scroller, content);
     const arrived = seenRevision.current !== revision;
     const shown = wasHidden.current;
     seenRevision.current = revision;

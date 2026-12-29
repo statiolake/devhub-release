@@ -1,10 +1,18 @@
 /** What a site, or a page's own dialog, asks the person, over its page. */
 
-import { Answers, answerRole } from "../components/shell/Answers";
+import { leavesBy } from "../components/shell/leavesBy";
+import { isChord } from "../../model/keyPress";
+import {
+  isAnswerDigit,
+  answerDigit,
+  answerKind,
+  Answers,
+  answersByRole,
+} from "../components/shell/Answers";
 import { answerKey } from "../components/shell/answerKey";
 import { typesText } from "../typesText";
 import { sitePermissionWords } from "../../model/sitePermissions";
-import { usePressGuard } from "../window/byItself";
+import { cameTooEarly, usePressGuard } from "../window/byItself";
 import {
   useEffect,
   useRef,
@@ -12,7 +20,6 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { TYPING_QUIET_MS } from "../../model/quiet";
 import { isImeComposing } from "../../model/ime";
 import { QuestionWay } from "../components/shell/QuestionWay";
 import { nudge } from "../motion";
@@ -22,15 +29,7 @@ import {
   type BrowserPromptWire,
   type PageHostAction,
 } from "../../ipc/pageHost";
-
-/** A site's host, as the person names it: `example.com`, not its origin. */
-function siteHost(origin: string): string {
-  try {
-    return new URL(origin).host || origin;
-  } catch {
-    return origin;
-  }
-}
+import { siteHost } from "../../model/browserAddress";
 
 /**
  * What a site, or a link to another app, asks the person — a permission,
@@ -109,17 +108,16 @@ function useQuestionKeys({ prompt, act, pane, toPage }: Asked): {
       const card = ref.current;
       const { key } = event;
       if (card === null || isImeComposing(event.nativeEvent)) return;
-      const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
-      if (plain && key === "Escape") {
-        event.preventDefault();
+      const plain = !isChord(event);
+      if (leavesBy(event)) {
         toPage();
         return;
       }
       const target = event.target as Element;
       const answers = answerKey(event.nativeEvent, target);
-      const digit = plain && /^[1-9]$/u.test(key) && !typesText(target);
+      const digit = plain && isAnswerDigit(key) && !typesText(target);
       if (answers === undefined && !digit && key !== "Enter") return;
-      const early = performance.now() - appeared.current < TYPING_QUIET_MS;
+      const early = cameTooEarly(appeared.current);
       if (event.repeat || early) {
         event.preventDefault();
         return;
@@ -169,9 +167,9 @@ function SiteQuestion({
             )}
             に{sitePermissionWords(subject.permissions)}を許可しますか？
             {subject.file === undefined ? null : (
-              <span className="browser-question-url" title={subject.file}>
+              <code className="browser-question-url" title={subject.file}>
                 {subject.file}
-              </span>
+              </code>
             )}
           </>
         ) : (
@@ -179,9 +177,9 @@ function SiteQuestion({
             このリンクを DevHub の外で開きますか？
             {/* However long the link: wrapped anywhere, a few lines at most
                 and the rest scrolled to, never wider than the question. */}
-            <span className="browser-question-url" title={subject.url}>
+            <code className="browser-question-url" title={subject.url}>
               {subject.url}
-            </span>
+            </code>
           </>
         )}
       </div>
@@ -205,34 +203,26 @@ function PromptAnswers({
   readonly answer: (word: string) => void;
   readonly submits?: boolean;
 }) {
-  const of = (role: ReturnType<typeof answerRole>) =>
-    rows.flatMap((row, index) =>
-      answerRole(row, index) !== role
-        ? []
-        : [
-            <button
-              type={submits && role === "default" ? "submit" : "button"}
-              key={row.word}
-              className="mac-button"
-              data-kind={role === "default" ? "primary" : undefined}
-              data-key={index + 1}
-              onClick={
-                submits && role === "default"
-                  ? undefined
-                  : () => answer(row.word)
-              }
-            >
-              {row.label}
-            </button>,
-          ],
-    );
   return (
     <Answers
-      by={{
-        cancel: of("cancel"),
-        alternative: of("alternative"),
-        default: of("default"),
-      }}
+      by={answersByRole(
+        rows,
+        (row) => row.refuses === true,
+        (row, role, index) => (
+          <button
+            type={submits && role === "default" ? "submit" : "button"}
+            key={row.word}
+            className="mac-button"
+            data-kind={answerKind(role)}
+            data-key={answerDigit(index)}
+            onClick={
+              submits && role === "default" ? undefined : () => answer(row.word)
+            }
+          >
+            {row.label}
+          </button>
+        ),
+      )}
     />
   );
 }

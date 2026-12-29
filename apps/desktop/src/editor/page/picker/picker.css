@@ -60,7 +60,6 @@
 .devhub-picker-text {
   white-space: pre;
   font-family: var(--devhub-editor-font);
-  text-autospace: no-autospace;
 }
 
 .devhub-picker-match {

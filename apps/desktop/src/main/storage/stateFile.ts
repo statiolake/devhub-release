@@ -7,7 +7,7 @@
  */
 
 import type { AppSnapshot } from "../../model/appModel.js";
-import { agentId, type AgentId } from "../../model/ids.js";
+import { type AgentId } from "../../model/ids.js";
 import {
 	droppedHeldAgents,
 	snapshotKeysOf,
@@ -33,7 +33,7 @@ export class StateFile {
 		this.#store = store;
 		this.#record = record;
 		this.agentsAtStart = record.workspaces.flatMap((workspace) =>
-			workspace.agents.map((agent) => agentId(agent.agent_id)),
+			workspace.agents.map((agent) => agent.agent_id),
 		);
 	}
 
@@ -60,7 +60,7 @@ export class StateFile {
 	}
 
 	/** The model as `snapshot` has it, taken in. The held Agents that went with their Workspace. */
-	take(snapshot: AppSnapshot): readonly string[] {
+	take(snapshot: AppSnapshot): readonly AgentId[] {
 		const next = applySnapshot(this.#record, snapshot);
 		const dropped = droppedHeldAgents(this.#record, next);
 		this.#record = next;

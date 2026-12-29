@@ -2,6 +2,7 @@
  * The items of the file tree's right-click menu, with their keys.
  */
 
+import { setApart } from "../../../ipc/contextMenu";
 import type { ContextMenuItem } from "../../../ipc/contextMenu";
 import { fileTreeEntryHolds } from "../../../model/extensions/manifest";
 import type { FileTreeCommandsWire } from "../../../ipc/extensionCommands";
@@ -45,8 +46,5 @@ export function treeMenuItems(
       };
     },
   );
-  extensions.forEach((item, i) => {
-    items.push(i === 0 ? { ...item, separatorBefore: true } : item);
-  });
-  return items;
+  return [...items, ...setApart(extensions)];
 }

@@ -34,6 +34,9 @@
  * field inside a member is the field's.
  */
 
+import { mayHaveKeys, staysIn } from "../window/focusAt";
+import { typesText } from "../typesText";
+import { isChord, pressesControl } from "../../model/keyPress";
 import { isImeComposing } from "../../model/ime";
 
 import { movedTo } from "../../model/picker";
@@ -173,9 +176,7 @@ function membersOf(set: Element): HTMLElement[] {
   return [...set.querySelectorAll<HTMLElement>(MEMBERS[roleOf(set)])].filter(
     (one) =>
       setOf(one) === set &&
-      !focusOf(one).matches(":disabled") &&
-      // One on its way out.
-      one.closest("[inert]") === null &&
+      mayHaveKeys(focusOf(one)) &&
       // A closed branch's children are not shown.
       one.parentElement?.closest('[role="treeitem"][aria-expanded="false"]') ===
         null &&
@@ -293,9 +294,14 @@ function highlight(
   next.scrollIntoView({ block: "nearest" });
 }
 
-/** What is typed in. */
-const TYPED =
-  'input:not([type="checkbox"], [type="radio"]), textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"]';
+/**
+ * Whether the keys that move in a set are `target`'s own. Wider than where
+ * text is typed (`typesText`): an arrow moves along a slider, and a field an
+ * extension's page draws itself says that it is one by its role alone.
+ */
+const keepsItsKeys = (target: Element): boolean =>
+  typesText(target) ||
+  target.matches('input[type="range"], [role="slider"], [role="textbox"]');
 
 const tools = (set: Element): boolean => roleOf(set) === "toolbar";
 
@@ -318,7 +324,7 @@ export function installRoleKeys(document: Document): () => void {
     if (event.defaultPrevented || isImeComposing(event)) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
-    const plain = !event.metaKey && !event.altKey && !event.ctrlKey;
+    const plain = !isChord(event);
 
     const list = listOf(target);
     if (list !== null) {
@@ -351,9 +357,10 @@ export function installRoleKeys(document: Document): () => void {
     }
     if (!plain || event.shiftKey) return;
     if (set !== null) {
-      // Typing in a field inside a member (a rename) is the field's; a
-      // toolbar's popup gives up ← and →, as its buttons do.
-      if (target.matches(TYPED) || (target.matches("select") && !tools(set)))
+      // Typing in a field inside a member (a rename) is the field's, and a
+      // slider's arrows are the slider's; a toolbar's popup gives up ← and →,
+      // as its buttons do.
+      if (keepsItsKeys(target) || (target.matches("select") && !tools(set)))
         return;
       // So are the keys of a control beside the members (a tab's ×).
       const member = memberAt(set, target);
@@ -376,7 +383,7 @@ export function installRoleKeys(document: Document): () => void {
     const member = memberAt(set, target);
     // A member that is no control of its own is pressed as one is.
     if (
-      (event.key === "Enter" || event.key === " ") &&
+      pressesControl(event.key) &&
       member !== null &&
       target === member &&
       !target.matches("button, a[href], summary")
@@ -410,11 +417,7 @@ export function installRoleKeys(document: Document): () => void {
     if (!tabbing || !(event.target instanceof Element)) return;
     const set = setOf(event.target);
     if (set === null) return;
-    if (
-      event.relatedTarget instanceof Node &&
-      set.contains(event.relatedTarget)
-    )
-      return;
+    if (staysIn(set, event)) return;
     tabbing = false;
     const members = membersOf(set);
     const member = memberAt(set, event.target);

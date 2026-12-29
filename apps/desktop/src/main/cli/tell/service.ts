@@ -8,6 +8,7 @@
  * for a person and as data for `--json`.
  */
 
+import { sendLine } from "./words/agent.js";
 import { shortId } from "../../../model/idNames.js";
 import type { AgentId } from "../../../model/ids.js";
 import { noTaskAgent } from "../../orchestrator/taskPlan.js";
@@ -160,7 +161,7 @@ export class TellService {
 		const resumed = await this.#goOn(agentId, { guiOnly: true });
 		if (resumed.kind === "running")
 			throw new Refusal(
-				`${agentId} の会話は開いているエージェント ${resumed.agent.name} (${resumed.agent.id}) が続けているので、再開も伝達もしていません。伝えるには devhub --tell agent send ${shortId(resumed.agent.id)} --text "…" を使ってください。`,
+				`${agentId} の会話は開いているエージェント ${resumed.agent.name} (${resumed.agent.id}) が続けているので、再開も伝達もしていません。伝えるには ${sendLine(shortId(resumed.agent.id))} を使ってください。`,
 			);
 		this.ports.queueText(resumed.agentId, text, pictures);
 		return resumed.agentId;
@@ -282,11 +283,7 @@ export class TellService {
 		} catch (error: unknown) {
 			// A named wrong turn, final: logged and counted by who chose it.
 			if (error instanceof CardStateRefusal && error.decoy !== undefined)
-				this.ports.orchestrator.decoys.chosen(
-					error.decoy,
-					call.sessionContext()?.role ?? "unknown",
-					{},
-				);
+				this.ports.orchestrator.decoys.chosen(error.decoy, call.role(), {});
 			throw error;
 		}
 	}

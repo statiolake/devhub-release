@@ -29,6 +29,7 @@ import {
 } from "../../model/themes/theme.js";
 import { InvariantViolation } from "../../model/invariant.js";
 import { Refusal } from "../../model/refusal.js";
+import { DEFAULT_THEMES } from "../../model/themes/selection.js";
 
 interface Worn {
 	readonly theme: CatalogTheme;
@@ -55,15 +56,10 @@ interface Temporary {
 	readonly kind: TemporaryThemeKind;
 }
 
-const DEFAULT_SELECTION: ThemeSelection = {
-	light: DEFAULT_LIGHT_THEME,
-	dark: DEFAULT_DARK_THEME,
-};
-
 export class ShellTheme {
-	private catalog: ThemeCatalog;
-	private dark: Worn;
-	private light: Worn;
+	private catalog!: ThemeCatalog;
+	private dark!: Worn;
+	private light!: Worn;
 	private temporary: Temporary | undefined;
 	private changed: (() => void) | undefined;
 	private announced: string;
@@ -74,20 +70,22 @@ export class ShellTheme {
 	/** @param prefersDark Whether the process is in the dark appearance. */
 	constructor(
 		private readonly prefersDark: () => boolean,
-		selection: ThemeSelection = DEFAULT_SELECTION,
+		selection: ThemeSelection = DEFAULT_THEMES,
 		custom: readonly Theme[] = [],
 	) {
+		this.take(selection, custom);
+		this.announced = this.key();
+	}
+
+	private take(selection: ThemeSelection, custom: readonly Theme[]): void {
 		this.catalog = new ThemeCatalog(custom);
 		this.dark = this.read(selection.dark, DEFAULT_DARK_THEME, "dark");
 		this.light = this.read(selection.light, DEFAULT_LIGHT_THEME, "light");
-		this.announced = this.key();
 	}
 
 	/** The settings, read again — at startup, and every time they are saved. */
 	configure(selection: ThemeSelection, custom: readonly Theme[]): void {
-		this.catalog = new ThemeCatalog(custom);
-		this.dark = this.read(selection.dark, DEFAULT_DARK_THEME, "dark");
-		this.light = this.read(selection.light, DEFAULT_LIGHT_THEME, "light");
+		this.take(selection, custom);
 		// The settings are the answer again: a theme worn for the session
 		// only lasts until they are next applied.
 		this.temporary = undefined;

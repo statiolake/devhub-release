@@ -25,6 +25,8 @@
  * waiting or in error is already asking to be looked at.
  */
 
+import { aWorkspaceId } from "../../../model/ids.testKit";
+import { bareSnapshot } from "../../snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -39,7 +41,11 @@ import {
 } from "../../../model/stoppedAgent";
 import { Sidebar } from "./Sidebar";
 import { closeDiagnosticLabel } from "../../../model/closeFailureWords";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import {
+  agentRow,
+  workspaceRow,
+  scratchWorkspace,
+} from "../../../ipc/appShell.testKit";
 import { fakeOf } from "../../../model/fake.testKit";
 
 window.devhub = {
@@ -62,42 +68,22 @@ function snapshotWithAgent(
   unread: AgentStatus | undefined = undefined,
   close: CloseWire = { kind: "idle" },
 ): AppSnapshotWire {
-  return {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
-    selection: { context: ON_SCRATCH },
-    sidebar: { width: 248 },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
+  return bareSnapshot({
     workspaces: [
       scratchWorkspace(),
-      {
-        id: "w-1",
-        label: "widget",
-        location: { kind: "local" },
-        root: "/projects/widget",
-        displayRoot: "/projects/widget",
-        key: "/projects/widget",
-        state: { kind: "available" },
-        pinned: true,
-        close: { kind: "idle" },
-        canCreateAgent: true,
+      workspaceRow("w-1", "widget", {
         agents: [
-          {
-            id: "a-1",
-            workspaceId: "w-1",
-            profile: { id: "claude", kind: "claude", chosenModel: undefined },
+          agentRow("a-1", aWorkspaceId("w-1"), {
             name: "Claude 1",
             ordinal: 1,
             drawn: { status: "working", unread: unread },
             close,
             activity,
-          },
+          }),
         ],
-      },
+      }),
     ],
-  } as unknown as AppSnapshotWire;
+  });
 }
 
 function mount(

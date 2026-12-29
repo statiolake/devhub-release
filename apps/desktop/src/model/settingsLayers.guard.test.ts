@@ -9,12 +9,12 @@
  * that is not the table's.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { SETTINGS_LAYERS, settingsFilesInOrder } from "./workspaceSettings.js";
-import { isTestSupport } from "./testSupport.testKit.js";
+import { shippedSources } from "./sourceImports.testKit.js";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
 const API_TYPES = join(
@@ -28,37 +28,13 @@ const API_TYPES = join(
 );
 const OWNER = "model/workspaceSettings.ts";
 
-function sources(): readonly {
-  readonly path: string;
-  readonly text: string;
-}[] {
-  const found: { path: string; text: string }[] = [];
-  const walk = (directory: string): void => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) {
-        walk(path);
-        continue;
-      }
-      if (!/\.(ts|tsx|mts)$/.test(entry.name)) continue;
-      if (isTestSupport(entry.name)) continue;
-      found.push({
-        path: relative(SRC, path).split(sep).join("/"),
-        text: readFileSync(path, "utf8"),
-      });
-    }
-  };
-  walk(SRC);
-  return found;
-}
-
 const FILES = SETTINGS_LAYERS.flatMap((layer) =>
   layer.fileName === undefined ? [] : [layer.fileName],
 );
 
 describe("the settings tree's layers", () => {
   it("are named together only by SETTINGS_LAYERS", () => {
-    const offenders = sources()
+    const offenders = shippedSources()
       .filter(({ path }) => path !== OWNER)
       .filter(
         ({ text }) => FILES.filter((file) => text.includes(file)).length > 1,

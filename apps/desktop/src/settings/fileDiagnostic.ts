@@ -6,6 +6,7 @@
  * (`diagnosticTechnical`).
  */
 
+import { RUNS_ON_LAST_READ } from "../model/configPermissions";
 import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
 import { type SettingsDiagnosticWire } from "../ipc/settings";
 import {
@@ -42,7 +43,7 @@ export function diagnosticTechnical({
 export function fileDiagnosticMessage(
   diagnostic: SettingsDiagnosticWire,
 ): string {
-  return `${SETTINGS_FILE_NAME} を読み取れないため、この起動で最後に読み取れた版（なければデフォルト）で動作しています。ファイルは書き換えません。${diagnosticText(diagnostic)}`;
+  return `${SETTINGS_FILE_NAME} を読み込めません。${RUNS_ON_LAST_READ}${diagnosticText(diagnostic)}`;
 }
 
 /**
@@ -53,7 +54,7 @@ export function fileDiagnosticMessage(
 export function leftOutText(leftOut: SettingsDiagnosticWire): string {
   return (
     unknownKeyText(leftOut) ??
-    `${leftOut.entry === undefined ? diagnosticReason(leftOut) : diagnosticText(leftOut)} ${waysOut(leftOut)}`
+    `${leftOut.entry === undefined ? diagnosticReason(leftOut) : diagnosticText(leftOut)}${waysOut(leftOut)}`
   );
 }
 

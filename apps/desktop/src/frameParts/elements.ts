@@ -8,6 +8,7 @@
  * (an unknown state): thrown in its own task, so the page's notice has it.
  */
 
+import { dividerLies, dividerStep } from "../shell/components/dividerKeys";
 import { followSash } from "../shell/window/pointerDrag";
 import { MORE, WORDS, type Templates } from "./templatesData";
 
@@ -162,9 +163,6 @@ class FailureElement extends StateElement {
   }
 }
 
-/** One step of a splitter by a key, in pixels. */
-const STEP = 16;
-
 /**
  * `<dh-splitter for="tree" min="180" max="480">`: what is dragged to
  * resize the area named by `for`, which stands before it (or after it, with
@@ -199,10 +197,7 @@ class SplitterElement extends HTMLElement {
   #lie(): void {
     const axis = this.#axis();
     this.dataset["axis"] = axis;
-    this.setAttribute(
-      "aria-orientation",
-      axis === "row" ? "vertical" : "horizontal",
-    );
+    this.setAttribute("aria-orientation", dividerLies(axis));
   }
 
   #axis(): "row" | "column" {
@@ -279,13 +274,8 @@ class SplitterElement extends HTMLElement {
   };
 
   readonly #key = (event: KeyboardEvent): void => {
-    if (event.defaultPrevented || event.metaKey || event.altKey) return;
-    const [less, more] =
-      this.#axis() === "row"
-        ? ["ArrowLeft", "ArrowRight"]
-        : ["ArrowUp", "ArrowDown"];
-    const by = event.key === more ? STEP : event.key === less ? -STEP : 0;
-    if (by === 0) return;
+    const by = dividerStep(event, this.#axis());
+    if (event.defaultPrevented || by === undefined) return;
     const area = this.#area();
     if (area === undefined) return;
     event.preventDefault();

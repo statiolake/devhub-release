@@ -5,38 +5,27 @@
  * shell) is the one under test.
  */
 
+import { anExecResult } from "../runtime/runtime.testKit.js";
 import {
 	chmod,
 	mkdir,
-	mkdtemp,
 	readdir,
 	readFile,
 	readlink,
 	rename,
 	rm,
 	stat,
-	realpath,
 	symlink,
 	truncate,
 	unlink,
 	writeFile,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	describe,
-	expect,
-	it,
-	vi,
-} from "vitest";
-import { makeSocketDir } from "../../model/scratch.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocalRuntime } from "../runtime/local.js";
 import { RuntimeFileError, type Runtime } from "../runtime/runtime.js";
-import { SshRuntime } from "../runtime/ssh.js";
 import { versionOf } from "../runtime/wholeFile.js";
 import { lookAtFollowed } from "../runtime/followedFolder.js";
 import type {
@@ -49,55 +38,25 @@ import {
 	MAX_FILE_BYTES,
 	type FileChange,
 } from "./files.js";
-import { FAKE_SSH, FAKE_SSH_VERSION } from "../runtime/fakeSsh.fixture.js";
-import { FAKE_TMUX } from "../runtime/sshRuntime.testKit.js";
+import { FAKE_SSH } from "../runtime/fakeSsh.fixture.js";
+import {
+	sockets,
+	fakeRuntime,
+	withFakeSsh,
+	FAKE_ENVIRONMENT,
+} from "../runtime/sshRuntime.testKit.js";
 import { plainReason } from "../../model/failure.js";
+import { until } from "../../model/waiting.testKit.js";
 
 /** The hash of a file holding `text` as UTF-8: what its machine's `sha256sum` says. */
 const hashText = (text: string): string => versionOf(Buffer.from(text, "utf8"));
 
-let bin: string;
-let sockets: string;
-
-beforeAll(async () => {
-	bin = await mkdtemp(join(tmpdir(), "devhub-editor-fake-ssh-"));
-	sockets = makeSocketDir("edssh");
-	await writeFile(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
-	await chmod(join(bin, "ssh"), 0o700);
-});
-afterAll(async () => {
-	await rm(bin, { recursive: true, force: true });
-	await rm(sockets, { recursive: true, force: true });
-});
+withFakeSsh();
 
 const runtimes: [string, boolean, () => Runtime][] = [
 	["local", true, () => new LocalRuntime()],
-	[
-		"ssh",
-		false,
-		() =>
-			new SshRuntime({
-				host: "build-box.example.com",
-				controlDirectory: join(sockets, "c"),
-				sshPath: join(bin, "ssh"),
-				sshVersion: FAKE_SSH_VERSION,
-				localEnvironment: { ...process.env, SHELL: "/bin/sh" },
-				tmux: FAKE_TMUX,
-			}),
-	],
+	["ssh", false, () => fakeRuntime()],
 ];
-
-async function until(
-	what: string,
-	check: () => boolean,
-	ms = 10_000,
-): Promise<void> {
-	const deadline = Date.now() + ms;
-	while (!check()) {
-		if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((resolve) => setTimeout(resolve, 25));
-	}
-}
 
 for (const [name, local, make] of runtimes) {
 	describe(`the Editor's files on the ${name} runtime`, () => {
@@ -108,9 +67,7 @@ for (const [name, local, make] of runtimes) {
 
 		const open = async () => {
 			// Its own path, which a Mac's temporary folder is not (`/var`).
-			dir = await realpath(
-				await mkdtemp(join(tmpdir(), "devhub-editor-files-")),
-			);
+			dir = makeTempDir("devhub-editor-files-");
 			changes.length = 0;
 			listings.length = 0;
 			const runtime = make();
@@ -182,7 +139,7 @@ for (const [name, local, make] of runtimes) {
 			});
 		});
 
-		it("says a file past the confirmation limit is large, reads it when told to, and refuses one past 256 MiB", async () => {
+		it("says a file past the confirmation limit is large, reads it when told to, and refuses one past 256 MB", async () => {
 			const runtime = make();
 			files = new EditorFiles(() => Promise.resolve(runtime), {
 				local,
@@ -190,7 +147,7 @@ for (const [name, local, make] of runtimes) {
 				confirmBytes: 8,
 				onChange: () => undefined,
 			});
-			dir = await mkdtemp(join(tmpdir(), "devhub-editor-files-"));
+			dir = makeTempDir("devhub-editor-files-");
 			const path = join(dir, "big.txt");
 			await writeFile(path, "123456789\n");
 			expect(await files.read(path)).toEqual({ kind: "large", bytes: 10 });
@@ -212,7 +169,7 @@ for (const [name, local, make] of runtimes) {
 			await truncate(huge, MAX_FILE_BYTES + 1);
 			expect(await files.read(huge, DETECT, true)).toEqual({
 				kind: "refused",
-				reason: "256 MiB を超えるため開きません",
+				reason: "256 MB を超えるため開きません",
 			});
 		});
 
@@ -755,7 +712,7 @@ for (const [name, local, make] of runtimes) {
 describe("what an act on a file costs its machine", () => {
 	for (const [name, local, make] of runtimes)
 		it(`is one command, whatever is found (${name}: ${local ? "no child process at all" : "one round trip"})`, async () => {
-			const dir = await mkdtemp(join(tmpdir(), "devhub-editor-files-"));
+			const dir = makeTempDir("devhub-editor-files-");
 			const runtime = make();
 			const files = new EditorFiles(() => Promise.resolve(runtime), {
 				local,
@@ -862,7 +819,7 @@ describe("a round of the poll", () => {
 		return make();
 	};
 	const followed = async (runtime: Runtime) => {
-		const dir = await mkdtemp(join(tmpdir(), "devhub-editor-files-"));
+		const dir = makeTempDir("devhub-editor-files-");
 		const paths = ["a", "b", "c"].map((name) => join(dir, name));
 		for (const path of paths) await writeFile(path, "one\n");
 		await mkdir(join(dir, "d"));
@@ -964,19 +921,16 @@ describe("a connection cut in the middle of a save", () => {
 		);
 		expect(command).not.toBe(FAKE_SSH);
 		await writeFile(ssh, command, { mode: 0o700 });
-		return new SshRuntime({
-			host: "build-box.example.com",
+		return fakeRuntime({
 			controlDirectory: join(sockets, ended ? "e" : "d"),
 			sshPath: ssh,
-			sshVersion: FAKE_SSH_VERSION,
-			localEnvironment: { ...process.env, SHELL: "/bin/sh", TMPDIR: dir },
-			tmux: FAKE_TMUX,
+			localEnvironment: { ...FAKE_ENVIRONMENT, TMPDIR: dir },
 		});
 	};
 
 	for (const ended of process.platform === "linux" ? [false, true] : [false])
 		it(`leaves the file as it was, and nothing aside${ended ? ", its command ended by the host" : ""}`, async () => {
-			const dir = await mkdtemp(join(tmpdir(), "devhub-editor-cut-"));
+			const dir = makeTempDir("devhub-editor-cut-");
 			const runtime = await cutHost(dir, ended);
 			const files = new EditorFiles(() => Promise.resolve(runtime), {
 				local: false,
@@ -1018,12 +972,13 @@ describe("an act of the tree whose answer is lost", () => {
 			saveFile: local.saveFile.bind(local),
 			readdir: local.readdir.bind(local),
 			exec: () =>
-				Promise.resolve({
-					code: 255,
-					signal: null,
-					stdout: Buffer.from(stdout),
-					stderr: Buffer.from("client_loop: send disconnect: Broken pipe\n"),
-				}),
+				Promise.resolve(
+					anExecResult({
+						code: 255,
+						stdout,
+						stderr: "client_loop: send disconnect: Broken pipe\n",
+					}),
+				),
 		};
 		const files = new EditorFiles(() => Promise.resolve(runtime), {
 			local: false,
@@ -1054,7 +1009,7 @@ describe("an act of the tree whose answer is lost", () => {
 
 describe("a look at a watched file that a write of DevHub's own overtakes", () => {
 	it("is not told as a change: it saw the file before the write", async () => {
-		const dir = await mkdtemp(join(tmpdir(), "devhub-editor-files-"));
+		const dir = makeTempDir("devhub-editor-files-");
 		const path = join(dir, "a.txt");
 		await writeFile(path, "one\n");
 		const local = new LocalRuntime();
@@ -1115,7 +1070,7 @@ describe("a look at a watched file that a write of DevHub's own overtakes", () =
 
 describe("a followed folder that is replaced", () => {
 	it("is listed anew, and followed again", async () => {
-		const parent = await mkdtemp(join(tmpdir(), "devhub-editor-files-"));
+		const parent = makeTempDir("devhub-editor-files-");
 		const dir = join(parent, "d");
 		await mkdir(dir);
 		const listings: EditorDirectoryChangeWire[] = [];
@@ -1154,7 +1109,7 @@ describe("a followed folder that is replaced", () => {
 
 describe("a machine that stops answering", () => {
 	it("changes nothing that is shown, and what changed meanwhile is told once it is back", async () => {
-		const dir = await mkdtemp(join(tmpdir(), "devhub-editor-files-"));
+		const dir = makeTempDir("devhub-editor-files-");
 		const local = new LocalRuntime();
 		let cut = false;
 		const answer = <T>(act: () => Promise<T>): Promise<T> =>
@@ -1219,7 +1174,7 @@ describe("a machine that stops answering", () => {
 
 describe("a folder that could not be listed", () => {
 	it("is not followed until it is listed: following asks the disk on main's own thread", async () => {
-		const dir = await mkdtemp(join(tmpdir(), "devhub-editor-files-"));
+		const dir = makeTempDir("devhub-editor-files-");
 		const local = new LocalRuntime();
 		let answers = false;
 		const listings: EditorDirectoryChangeWire[] = [];
@@ -1264,6 +1219,9 @@ describe("a failure's words, as the Editor says them", () => {
 			"権限がありません",
 		);
 		expect(plainReason("cannot create /x: Permission denied")).toBe(
+			"権限がありません",
+		);
+		expect(plainReason("ERROR: /x: Permission denied")).toBe(
 			"権限がありません",
 		);
 		expect(plainReason("ENOSPC: no space left on device")).toBe(

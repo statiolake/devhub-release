@@ -2,9 +2,14 @@
  * The `devhub:` links in main (`devhubLinks.ts`): what is copied, where one
  * from outside a page leads, and what the pages' links are refused for. What
  * a link names is `model/devhubLink.test.ts`'s, what each does
- * `model/devhubLinkNavigation.test.ts`'s.
+ * `ipc/devhubLinkNavigation.test.ts`'s.
  */
 
+import {
+	anAgentId,
+	anAgentProfileId,
+	aSessionId,
+} from "../../model/ids.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -12,20 +17,19 @@ import {
 	type OrchestratorBoardWire,
 } from "../../ipc/orchestratorBoard.js";
 import { LINK_CALLS } from "../../ipc/links.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import type { Closed } from "../../model/archive.js";
-import { AgentProfile } from "../../model/agentProfile.js";
 import {
 	agentId,
-	agentProfileId,
 	type AgentId,
 	sessionId,
+	type SessionId,
 } from "../../model/ids.js";
 import type { UserIntent } from "../../model/intents.js";
 import { COPIED_SHOWN_MS } from "../../model/noticeWords.js";
 import type { ClosedEntryRecord } from "../../model/recentlyClosed.js";
 import { failureText } from "../../model/failure.js";
-import { snapshotWire } from "../../model/wire.js";
+import { snapshotWire } from "./snapshotWire.js";
 import {
 	localWorkspace,
 	scratchModel,
@@ -36,7 +40,12 @@ import { fakeOf } from "../../model/fake.testKit.js";
 
 const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined);
 vi.mock("../electron.js", () => ({
-	electron: { clipboard: { writeText: (text: string) => writeText(text) } },
+	electron: {
+		clipboard: {
+			readText: () => writeText.mock.lastCall?.[0] ?? "",
+			writeText: (text: string) => writeText(text),
+		},
+	},
 }));
 
 const { answerLinkCalls, DevhubLinks } = await import("./devhubLinks.js");
@@ -44,16 +53,7 @@ const { answerLinkCalls, DevhubLinks } = await import("./devhubLinks.js");
 const APP = "/home/user/app";
 const AGENT = agentId("3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e");
 const NEXT = agentId("550e8400-e29b-41d4-a716-446655440001");
-const GONE = "7c1d0000-0000-4000-8000-000000000001";
-
-const claude = AgentProfile.create(
-	agentProfileId("claude"),
-	"Claude",
-	"claude",
-	"claude",
-	[],
-	new Map(),
-);
+const GONE = anAgentId("7c1d0000-0000-4000-8000-000000000001");
 
 const closedAgent: ClosedEntryRecord = {
 	kind: "agent",
@@ -61,7 +61,7 @@ const closedAgent: ClosedEntryRecord = {
 	place: { kind: "local", path: APP },
 	agent: {
 		agent_id: GONE,
-		profile_id: "claude",
+		profile_id: anAgentProfileId("claude"),
 		profile_kind: "claude",
 		display_name: "API fix",
 		session: sessionId("session-gone"),
@@ -81,7 +81,7 @@ function world(
 	const add = (id: AgentId) => addRunningAgent(model, workspace.id, id, claude);
 	add(AGENT);
 	const state: {
-		agent_aliases: { from: string; to: string }[];
+		agent_aliases: { from: AgentId; to: AgentId }[];
 		recently_closed: ClosedEntryRecord[];
 	} = { agent_aliases: [], recently_closed: [] };
 	const notices = quietNotices();
@@ -111,10 +111,10 @@ function world(
 		openLinkedFile: async (...file) => {
 			opened.push(file);
 		},
-		sessionNow: async (id) => given.sessions?.[id],
+		sessionNow: async (id) => given.sessions?.[id] as SessionId | undefined,
 		// What the reopen makes: the Agent under a new id.
-		queueReopen: async (which) => {
-			reopened.push(which());
+		reopenEntry: async (entry) => {
+			reopened.push(entry);
 			add(NEXT);
 			state.agent_aliases.push({ from: GONE, to: NEXT });
 		},
@@ -244,11 +244,11 @@ describe("the Agent running a session", () => {
 		const { links, add } = world({
 			sessions: { [AGENT]: "abcd-1", [NEXT]: "abcd-2" },
 		});
-		expect(await links.agentRunningSession("abcd")).toBe(AGENT);
+		expect(await links.agentRunningSession(aSessionId("abcd"))).toBe(AGENT);
 		add(NEXT);
-		expect(await links.agentRunningSession("abcd-2")).toBe(NEXT);
-		expect(await links.agentRunningSession("abcd")).toBeUndefined();
-		expect(await links.agentRunningSession("abc")).toBeUndefined();
+		expect(await links.agentRunningSession(aSessionId("abcd-2"))).toBe(NEXT);
+		expect(await links.agentRunningSession(aSessionId("abcd"))).toBeUndefined();
+		expect(await links.agentRunningSession(aSessionId("abc"))).toBeUndefined();
 	});
 });
 

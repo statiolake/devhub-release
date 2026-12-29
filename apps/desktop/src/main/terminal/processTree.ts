@@ -1,3 +1,4 @@
+import { EVERY_PROCESS_FUNCTION } from "../runtime/machineScript.js";
 /**
  * A process and everything it started, stopped as a whole.
  *
@@ -19,9 +20,8 @@
  * What survives even that is said, never let go: `REAP_EXIT.leftRunning`
  * with the pids on stderr.
  *
- * Plain POSIX `sh`, `ps` and `awk`, as the host's scripts are: `ps -A -o
- * pid= -o ppid= -o stat=` on macOS and procps, and busybox's `ps -o …`,
- * which lists every process without `-A` (and refuses it).
+ * Plain POSIX `sh`, `ps` (`EVERY_PROCESS_FUNCTION`) and `awk`, as the host's
+ * scripts are.
  *
  * A process that left the tree before it was read (double-forked away and
  * re-parented to init while the CLI still ran) is out of reach: nothing on
@@ -86,8 +86,9 @@ export const REAP_EXIT = { leftRunning: 5 } as const;
  * process is still the one that started then (`same`).
  * Needs `PROCESS_START`.
  */
-export const TREE_FUNCTION = `procs() {
-  { ps -A -o pid= -o ppid= -o stat= 2>/dev/null || ps -o pid= -o ppid= -o stat=; } |
+export const TREE_FUNCTION = `${EVERY_PROCESS_FUNCTION}
+procs() {
+  every_process -o pid= -o ppid= -o stat= |
     awk '$3 !~ /^Z/ { print $1, $2 }'
 }
 tree() {

@@ -6,19 +6,18 @@
  * is the safe one; the default button is the last.
  */
 
+import { COMMAND_HELD } from "../../../model/keyPress.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog, type DialogProps } from "./Dialog";
-import { hostPlatform } from "../../../model/keyNotation";
 import { isTestSupport } from "../../../model/testSupport.testKit";
 import { Refusal } from "../../../model/refusal";
 import { readSheet } from "../../../../test/sheet";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
-const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 afterEach(() => {
   cleanup();
@@ -171,7 +170,9 @@ describe("a dialog that destroys nothing", () => {
       answers: { default: { id: "ok", label: "OK" } },
     });
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
-    fireEvent.mouseDown(document.querySelector(".mac-dialog-scrim")!);
+    const around = document.querySelector(".mac-dialog-scrim")!;
+    fireEvent.mouseDown(around);
+    fireEvent.click(around);
     expect(onCancel).toHaveBeenCalledTimes(2);
   });
 
@@ -227,9 +228,7 @@ describe("the dialog's sheet", () => {
   it("is 440 wide under the title bar, and in a short window scrolls whole", () => {
     const dialog = rule(".mac-dialog");
     expect(dialog).toContain("width: min(var(--float-width),");
-    expect(dialog).toContain(
-      "margin-top: calc(var(--titlebar-height) + var(--space-2))",
-    );
+    expect(dialog).toContain("margin-top: var(--panel-top)");
     expect(dialog).toContain("overflow: hidden auto");
     expect(dialog).toContain("max-height: calc(100vh -");
   });
@@ -279,7 +278,7 @@ describe("a dialog's field and an answer that fails", () => {
     expect(field.selectionStart).toBe(field.value.length);
     fireEvent.keyDown(field, { key: "Enter" });
     expect(onChoose).not.toHaveBeenCalled();
-    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     expect(onChoose).toHaveBeenCalledWith("send", "one\ntwo");
   });
 

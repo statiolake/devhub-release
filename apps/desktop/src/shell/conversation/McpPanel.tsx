@@ -27,6 +27,8 @@
  * page's root, like every other.
  */
 
+import { MCP_LIST, MCP_RECONNECT } from "../../model/conversation";
+import { unlessSent } from "../../model/draft";
 import {
   useCallback,
   useEffect,
@@ -47,9 +49,12 @@ import type {
   McpState,
 } from "../../model/conversation";
 import { textParts } from "../../model/textParts";
+import { isWebUrl } from "../../model/outsideLinks";
 import { findUrls } from "../../model/urlText";
 import { failureWords } from "../failure";
 import { PickerProblem } from "../components/shell/PickerParts";
+
+const MCP_SERVERS = "MCP サーバー";
 
 export interface McpPanelActions {
   /** Ask the CLI how its MCP servers stand. */
@@ -95,7 +100,7 @@ const STATUS_MARKS: Readonly<Record<McpServer["status"], Status>> = {
 
 const ACTION_WORDS: Readonly<Record<McpAction, string>> = {
   "sign-in": "サインイン…",
-  reconnect: "再接続",
+  reconnect: MCP_RECONNECT,
   enable: "有効にする",
   disable: "無効にする",
 };
@@ -217,7 +222,7 @@ export function McpPanel({
       <header className="picker-header">
         <div className="picker-heading">
           <h2 className="picker-title" id={headingId}>
-            MCP サーバー
+            {MCP_SERVERS}
           </h2>
         </div>
         <p className="picker-question mac-caption" id={questionId}>
@@ -228,7 +233,7 @@ export function McpPanel({
         <div className="picker-list">
           {servers === undefined ? (
             <UnreadSurface
-              what="MCP サーバーの一覧"
+              what={MCP_LIST}
               reading={{ failure: unread, again: ask }}
               primary
             />
@@ -239,7 +244,7 @@ export function McpPanel({
           ) : (
             <OptionList
               id={listId}
-              label="MCP サーバー"
+              label={MCP_SERVERS}
               options={options}
               highlighted={at}
               onChoose={choose}
@@ -411,9 +416,7 @@ function SignInView({
       <pre ref={output} className="mcp-sign-in-output">
         {textParts(
           signIn.output,
-          findUrls(signIn.output).filter(({ text }) =>
-            /^https?:\/\//iu.test(text),
-          ),
+          findUrls(signIn.output).filter(({ text }) => isWebUrl(text)),
         ).map((part) =>
           typeof part === "string" ? (
             part
@@ -454,7 +457,7 @@ function SignInView({
             event.preventDefault();
             const typed = line;
             void actions.signInInput(typed).then(() => {
-              setLine((now) => (now === typed ? "" : now));
+              setLine(unlessSent(typed));
             }, reportFailure);
           }}
         >

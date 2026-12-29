@@ -2,6 +2,7 @@
  * An agent profile in an answer.
  */
 
+import { resetsWords } from "../../../../model/clockTime.js";
 import { noSuchProfileWords } from "../../../../model/configuredProfiles.js";
 import { clockAt } from "../../../orchestrator/eventWords.js";
 import { NO_PLAN_LIMITS } from "../../../../model/usage.js";
@@ -11,6 +12,14 @@ import { type TellProfile } from "../../../shell/agentProfiles.js";
 /** Why the leader's side starts no Agent of `profile` (`leaderStarts`). */
 export function noGuiWords(profile: Pick<TellProfile, "kind">): string {
 	return `GUI のない ${profile.kind} のプロファイルです (ターミナルでしか動きません。リーダーの側から始めるのは GUI エージェントだけです)`;
+}
+
+/** What limits a profile now, and until when, where that is known. */
+function limitedWords(
+	limited: NonNullable<TellProfile["limited"]>,
+	now: number,
+): string {
+	return `${limited.reason.message}${limited.until === undefined ? "" : ` (${clockAt(limited.until, now)} まで)`}`;
 }
 
 /** Why a member cannot run on `profile` now (`memberProfileProblem`), in words. */
@@ -25,7 +34,7 @@ export function memberProblemWords(
 		case "no_gui":
 			return noGuiWords(profile);
 		case "limited":
-			return `上限です: ${problem.limited.reason.message}${problem.limited.until === undefined ? "" : ` (${clockAt(problem.limited.until, now)} まで)`}`;
+			return `上限です: ${limitedWords(problem.limited, now)}`;
 	}
 }
 
@@ -62,7 +71,7 @@ export function profileRowText(
 							: `unavailable: ${row.unavailable}`,
 					]),
 		].join("  ") +
-		`\n  ${leftWords(row.left, now)}${row.limited === undefined ? "" : `。いまは使えません: ${row.limited.reason.message}${row.limited.until === undefined ? "" : ` (${clockAt(row.limited.until, now)} まで)`}`}` +
+		`\n  ${leftWords(row.left, now)}${row.limited === undefined ? "" : `。いまは使えません: ${limitedWords(row.limited, now)}`}` +
 		(row.member === undefined
 			? ""
 			: `\n  ${row.member === null ? "member: yes" : `member: no — ${row.member}`}`) +
@@ -83,7 +92,7 @@ function leftWords(left: TellProfile["left"], now: number): string {
 				: `left: ${left.windows
 						.map(
 							(one) =>
-								`${one.window} ${one.percent === null ? "?" : `${String(Math.round(one.percent))}%`}${one.resetsAt === null ? "" : ` (${clockAt(one.resetsAt, now)} にリセット)`}`,
+								`${one.window} ${one.percent === null ? "?" : `${String(Math.round(one.percent))}%`}${one.resetsAt === null ? "" : ` (${resetsWords(one.resetsAt, now)})`}`,
 						)
 						.join(", ")}`;
 	}

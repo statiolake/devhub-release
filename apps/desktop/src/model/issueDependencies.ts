@@ -95,7 +95,7 @@ export function planDependencySync(
   input: DependencySyncInput,
 ): DependencySyncPlan {
   const taskOf = new Map<string, TaskId>();
-  const issueOf = new Map<number, string>();
+  const issueOf = new Map<TaskId, string>();
   for (const one of input.tasks)
     if (one.issue !== undefined) {
       taskOf.set(one.issue, one.id);
@@ -121,7 +121,7 @@ export function planDependencySync(
   }
   const addEdges: PlanEdge[] = [];
   const removeEdges: PlanEdge[] = [];
-  const untrackedBlockers: { issue: string; title?: string; before: TaskId }[] =
+  const untrackedBlockers: DependencySyncPlan["untrackedBlockers"][number][] =
     [];
   const writeAdd: IssuePair[] = [];
   const writeRemove: IssuePair[] = [];

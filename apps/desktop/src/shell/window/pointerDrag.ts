@@ -1,7 +1,7 @@
 /**
  * What the pointer does from a press until it lets go: what a divider
- * (`components/Divider.tsx`) and a pane's grip (`pane/usePaneDrag.ts`) are
- * dragged by.
+ * (`components/Divider.tsx`), a pane's grip (`pane/usePaneDrag.ts`) and the
+ * Smart Buttons (`agents/SmartButtons.tsx`) are dragged by.
  *
  * **A drag is its pointer's, and only the pointer ends it.** The document's
  * focus says nothing of the pointer: a press on a divider beside a browser's
@@ -9,21 +9,28 @@
  * milliseconds later, takes it away again (the keys go back to the page,
  * `window/keyboard.ts`), with the button held and the pointer moving on. So
  * a `blur` ends nothing. A release this window never heard is found out by
- * the next move, which holds no button.
+ * the next move, which holds no button, by a context menu, which takes the
+ * pointer, or by the page going out of sight.
  *
  * **The press takes the pointer** (`setPointerCapture`), so every move and
  * the release are the document's, over an iframe, over a browser's page (a
  * view of main's over the document, `main/browser/tabViews.ts`) and outside
  * the window: nothing under the pointer hears the drag, and nothing has to
- * be moved out of its way.
+ * be moved out of its way. Where a press may be a click after all
+ * (`followDrag`), what takes it is the button pressed.
+ *
+ * **Escape gives any drag up**, and is no one else's while it lasts.
  */
 
 import { useLayoutEffect } from "react";
+import { isDrag } from "../../model/hand";
+import { ownPixels } from "../cssZoom";
 
 /**
  * How a drag ended. `let-go`: the button came up. `lost`: the pointer is no
  * longer the drag's (`pointercancel`, its capture gone, a move with no
- * button held). `given-up`: its owner ended it (Escape, the element gone).
+ * button held, a context menu, the page out of sight). `given-up`: Escape, or
+ * its owner ended it (the element gone).
  */
 export type DragEnd = "let-go" | "lost" | "given-up";
 
@@ -50,6 +57,7 @@ export function followPointer(
     over = true;
     for (const [type, heard] of listeners)
       window.removeEventListener(type, heard, true);
+    document.removeEventListener("visibilitychange", hidden);
     if (on.hasPointerCapture(pointer)) on.releasePointerCapture(pointer);
     ended(how);
   };
@@ -61,6 +69,9 @@ export function followPointer(
   const lost = its(() => {
     end("lost");
   });
+  const hidden = () => {
+    if (document.visibilityState === "hidden") end("lost");
+  };
   // On the window, ahead of whatever is under the pointer: `on` may leave
   // the document under the drag, and its capture with it.
   const listeners: readonly (readonly [string, (event: Event) => void])[] = [
@@ -79,9 +90,25 @@ export function followPointer(
     ],
     ["pointercancel", lost],
     ["lostpointercapture", lost],
+    [
+      "contextmenu",
+      () => {
+        end("lost");
+      },
+    ],
+    [
+      "keydown",
+      (event) => {
+        if ((event as KeyboardEvent).key !== "Escape") return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        end("given-up");
+      },
+    ],
   ];
   for (const [type, heard] of listeners)
     window.addEventListener(type, heard, true);
+  document.addEventListener("visibilitychange", hidden);
   on.setPointerCapture(pointer);
   return () => {
     end("given-up");
@@ -89,10 +116,72 @@ export function followPointer(
 }
 
 /**
+ * Follow a press that may be a click or a drag: `moved` hears nothing until
+ * the pointer has gone as far as a drag does (`isDrag`), and `ended` says
+ * whether it had. The click a drag ends in presses nothing, whatever it
+ * lands on; the click of a press that was no drag is a click.
+ */
+export function followDrag(
+  press: PointerEvent,
+  {
+    on,
+    moved,
+    ended,
+  }: {
+    readonly on: Element;
+    readonly moved: (event: PointerEvent) => void;
+    readonly ended: (how: DragEnd, moved: boolean) => void;
+  },
+): () => void {
+  let has = false;
+  return followPointer(press, {
+    on,
+    moved: (event) => {
+      has ||= isDrag(
+        event.clientX - press.clientX,
+        event.clientY - press.clientY,
+      );
+      if (has) moved(event);
+    },
+    ended: (how) => {
+      if (has && how !== "lost") dropClick(how);
+      ended(how, has);
+    },
+  });
+}
+
+/**
+ * Keep the click of the press just followed from pressing anything. It comes
+ * with the release, in its task, or not at all: a drag given up with the
+ * button still down (Escape) waits for that release, or for the next press
+ * where it is never heard. A pointer the drag lost brings no click.
+ */
+function dropClick(how: Exclude<DragEnd, "lost">): void {
+  const click = (event: Event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    done();
+  };
+  const released = () => {
+    setTimeout(done, 0);
+  };
+  const done = () => {
+    window.removeEventListener("click", click, true);
+    window.removeEventListener("pointerup", released, true);
+    window.removeEventListener("pointerdown", done, true);
+  };
+  window.addEventListener("click", click, true);
+  window.addEventListener("pointerdown", done, true);
+  if (how === "given-up") window.addEventListener("pointerup", released, true);
+  else released();
+}
+
+/**
  * Follow the pointer that took hold of a sash (`.mac-sash`: the shell's
  * `Divider`, a frame's `<dh-splitter>`), whose sides lie along `axis`. What
  * is dragged is told how far the pointer has gone from where it took hold,
- * never where it is, and nothing until it has moved; `ended` says whether it
+ * in the sash's own pixels (`cssZoom.ts`), never where it is, and nothing
+ * until it has moved; `ended` says whether it
  * had, and whether what is drawn stays or was given up. The body wears the
  * drag's mark while it lasts.
  */
@@ -123,7 +212,7 @@ export function followSash(
   return followPointer(press, {
     on,
     moved: (event) => {
-      const by = at(event) - from;
+      const by = ownPixels(on, at(event) - from);
       has ||= by !== 0;
       if (has) moved(by);
     },

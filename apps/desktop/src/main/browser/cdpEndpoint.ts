@@ -36,9 +36,12 @@
  *   a new tab does (`onTabAdded`).
  */
 
+import { listenOnLoopback } from "../loopback.js";
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import type { AgentId } from "../../model/ids.js";
+import { isStringList } from "../../model/record.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { handedOut } from "../secrets/handedOut.js";
 import { act, agentCommand, type Doing } from "./agentAct.js";
@@ -46,7 +49,12 @@ import { typedLength } from "./audit.js";
 import { electronCookie, outsideCookie } from "./cookieShapes.js";
 import type { MuxClient } from "./debuggerMux.js";
 import { filesToHand, type PageFile } from "./pageFile.js";
-import { NotAllowed, PolicyRefusal, draggedFiles } from "./policy.js";
+import {
+	NotAllowed,
+	PolicyRefusal,
+	draggedFiles,
+	DOWNLOADS_PLACE,
+} from "./policy.js";
 import { targetIdOf, type WorkspaceBrowser, type BrowserTab } from "./types.js";
 import { acceptWebSocket, type WebSocketConnection } from "./websocket.js";
 import { Refusal } from "../../model/refusal.js";
@@ -64,7 +72,7 @@ interface Message {
 
 export interface CdpEndpointOptions {
 	/** The browser a token's Agent drives, opened on first use. */
-	browserFor(agentId: string): WorkspaceBrowser | undefined;
+	browserFor(agentId: AgentId): WorkspaceBrowser | undefined;
 	/** The product line, as `Browser.getVersion` says it. */
 	readonly version: { readonly product: string; readonly jsVersion: string };
 }
@@ -72,8 +80,8 @@ export interface CdpEndpointOptions {
 export class CdpEndpoint {
 	private server: Server | undefined;
 	private port = 0;
-	private readonly tokens = new Map<string, string>();
-	private readonly connections = new Map<string, Set<WebSocketConnection>>();
+	private readonly tokens = new Map<string, AgentId>();
+	private readonly connections = new Map<AgentId, Set<WebSocketConnection>>();
 	private readonly options: CdpEndpointOptions;
 
 	constructor(options: CdpEndpointOptions) {
@@ -119,11 +127,7 @@ export class CdpEndpoint {
 			});
 		});
 		this.server = server;
-		await new Promise<void>((resolve, reject) => {
-			server.once("error", reject);
-			server.listen(0, "127.0.0.1", () => resolve());
-		});
-		this.port = (server.address() as AddressInfo).port;
+		this.port = await listenOnLoopback(server);
 		return this.port;
 	}
 
@@ -151,7 +155,7 @@ export class CdpEndpoint {
 	}
 
 	/** The Agent's endpoint URL, minting its token the first time. */
-	async endpointFor(agentId: string): Promise<string> {
+	async endpointFor(agentId: AgentId): Promise<string> {
 		const port = await this.listen();
 		let token = [...this.tokens].find(([, owner]) => owner === agentId)?.[0];
 		if (token === undefined) {
@@ -162,12 +166,12 @@ export class CdpEndpoint {
 	}
 
 	/** The Agents with a token or a connection. */
-	agents(): string[] {
+	agents(): AgentId[] {
 		return [...new Set([...this.tokens.values(), ...this.connections.keys()])];
 	}
 
 	/** `agentId`'s token goes, and its connections close, told `why`. */
-	revoke(agentId: string, why: Disconnected): void {
+	revoke(agentId: AgentId, why: Disconnected): void {
 		for (const [token, owner] of [...this.tokens]) {
 			if (owner === agentId) this.tokens.delete(token);
 		}
@@ -185,7 +189,7 @@ export class CdpEndpoint {
 	}
 
 	private serve(
-		agentId: string,
+		agentId: AgentId,
 		browser: WorkspaceBrowser,
 		connection: WebSocketConnection,
 	): void {
@@ -250,8 +254,7 @@ const BROWSER_ACTS: Readonly<Record<string, "waits" | "goes on">> = {
 	"Storage.clearCookies": "waits",
 };
 
-const DOWNLOADS_KEPT =
-	"何も変えていない。ダウンロードの保存先は DevHub が決める ('devhub --tell browser downloads' で見る)。";
+const DOWNLOADS_KEPT = `何も変えていない。${DOWNLOADS_PLACE}`;
 const PERMISSIONS_KEPT =
 	"サイトへの許可 (カメラ、通知など) はマスターが答えるもので、エージェントが代わりに答えることはできない。ページが求めれば、DevHub がマスターに聞く。";
 
@@ -264,12 +267,12 @@ interface PageSession {
 
 /** One CDP connection: its sessions, and the tabs it follows. */
 export class CdpSession {
-	private readonly agentId: string;
+	private readonly agentId: AgentId;
 	private readonly browser: WorkspaceBrowser;
 	private readonly connection: WebSocketConnection;
 	private readonly version: CdpEndpointOptions["version"];
 	private readonly sessions = new Map<string, PageSession>();
-	private readonly attached = new Map<number, string>();
+	private readonly attached = new Map<BrowserTabId, string>();
 	private autoAttach = false;
 	/** The files of the drag under way: as the Agent named them, and as allowed. */
 	private dragged:
@@ -278,7 +281,7 @@ export class CdpSession {
 	private readonly unsubscribe: Array<() => void> = [];
 
 	constructor(
-		agentId: string,
+		agentId: AgentId,
 		browser: WorkspaceBrowser,
 		connection: WebSocketConnection,
 		version: CdpEndpointOptions["version"],
@@ -425,17 +428,14 @@ export class CdpSession {
 		// Playwright's `setInputFiles` is `file-upload` by another road.
 		if (method === "DOM.setFileInputFiles") {
 			const { files, ...node } = params;
-			if (
-				!Array.isArray(files) ||
-				!files.every((one): one is string => typeof one === "string")
-			)
+			if (!isStringList(files))
 				throw new Refusal(
 					"DOM.setFileInputFiles には files (パスのリスト) を渡す。",
 				);
 			await this.browser.sendFiles(session.tab, {
 				paths: files,
 				node,
-				...(session.child === undefined ? {} : { sessionId: session.child }),
+				...(session.child === undefined ? {} : { cdpSession: session.child }),
 			});
 			return {};
 		}

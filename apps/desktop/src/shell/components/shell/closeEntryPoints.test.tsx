@@ -18,6 +18,7 @@
  * whether this is a first attempt or a retry, and what has to be asked first.
  */
 
+import { bareSnapshot } from "../../snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -33,7 +34,7 @@ import {
 } from "../../sidebar/SidebarContext";
 import { Sidebar } from "../sidebar/Sidebar";
 import { Unavailable } from "./SurfaceViewport";
-import { SCRATCH_ID, scratchWorkspace } from "../sidebar/scratch.fixture";
+import { workspaceRow, scratchWorkspace } from "../../../ipc/appShell.testKit";
 import { fakeOf } from "../../../model/fake.testKit";
 
 window.devhub = {
@@ -74,34 +75,20 @@ interface Row {
 }
 
 function snapshotWith(row: Row): AppSnapshotWire {
-  return {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
+  return bareSnapshot({
     selection: {
       context: { kind: "workspace", workspaceId: WORKSPACE_ID },
     },
-    sidebar: { width: 248 },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
     workspaces: [
       scratchWorkspace(),
-      {
-        id: WORKSPACE_ID,
-        label: "widget",
-        location: { kind: "local" },
-        root: "/projects/widget",
-        displayRoot: "/projects/widget",
-        key: "/projects/widget",
+      workspaceRow(WORKSPACE_ID, "widget", {
         state: row.state,
         close: row.close,
-        pinned: true,
         canCreateAgent:
           row.state.kind === "available" && row.close.kind !== "running",
-        agents: [],
-      },
+      }),
     ],
-  } as unknown as AppSnapshotWire;
+  });
 }
 
 /**

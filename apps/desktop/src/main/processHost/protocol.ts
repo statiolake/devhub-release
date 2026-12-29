@@ -9,6 +9,7 @@
  * the other by the two functions at the end.
  */
 
+import type { EventPort } from "../../ipc/eventPort.js";
 import type {
 	ChildOutcome,
 	ChildRequest,
@@ -16,11 +17,7 @@ import type {
 	CommandSpec,
 } from "../terminal/childRun.js";
 import type { OwnSshNews } from "../terminal/ownSsh.js";
-import type {
-	LinkPort,
-	StreamEnds,
-	StreamExit,
-} from "../terminal/streamRun.js";
+import type { StreamEnds, StreamExit } from "../terminal/streamRun.js";
 
 /**
  * Which of a `stream`'s transferred ports is which (`StreamEnds`): the index
@@ -119,9 +116,9 @@ export function streamTransferOf(ends: StreamEnds): {
  */
 export function streamEndsOf(
 	numbers: StreamPorts,
-	ports: readonly LinkPort[],
+	ports: readonly EventPort[],
 ): StreamEnds {
-	const at = (index: number): LinkPort => {
+	const at = (index: number): EventPort => {
 		const port = ports[index];
 		if (port === undefined) {
 			throw new Error(

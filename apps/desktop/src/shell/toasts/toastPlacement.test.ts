@@ -50,9 +50,8 @@ describe("the notice stack's placement", () => {
   });
 
   it("is the float, with no edge of its own and none by severity", () => {
-    const notice = rule(toast, ".toast");
-    expect(notice).toContain("box-shadow: var(--elevation-float)");
-    expect(notice).not.toContain("border:");
+    expect(read("./ToastStack.tsx")).toMatch(/className="mac-float toast/u);
+    expect(toast).not.toMatch(/\bborder:/u);
     expect(toast).not.toContain("border-color");
   });
 

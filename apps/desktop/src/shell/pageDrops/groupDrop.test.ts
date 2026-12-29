@@ -5,6 +5,8 @@
  * said while it is in the air, of what main answers once for the drag.
  */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ShellBridge } from "../../ipc/contract";
 import type { GroupRoster } from "../../model/grouping";
@@ -37,7 +39,7 @@ function world(roster: () => Promise<GroupRoster>) {
 
 const writer = (): DraggedPage => ({
   by: "pane",
-  workspaceId: "w1",
+  workspaceId: aWorkspaceId("w1"),
   of: "agent",
   page: "w",
 });
@@ -45,23 +47,21 @@ const writer = (): DraggedPage => ({
 const NOBODY: GroupRoster = {
   members: [],
   others: [
-    { agentId: "w", name: "writer" },
-    { agentId: "r", name: "reviewer" },
-    { agentId: "t", name: "tui", refusal: "読めません。" },
+    { agentId: anAgentId("w"), name: "writer" },
+    { agentId: anAgentId("r"), name: "reviewer" },
+    { agentId: anAgentId("t"), name: "tui", refusal: "読めません。" },
   ],
 };
-
-const settled = () => new Promise((settle) => setTimeout(settle, 0));
 
 describe("an Agent dragged onto another", () => {
   it("takes nothing until main has answered, once for the drag, and then says what it does", async () => {
     const { asked, again, over, element, group } = world(() =>
       Promise.resolve(NOBODY),
     );
-    const drop = groupDrop("w1", "r");
+    const drop = groupDrop(aWorkspaceId("w1"), anAgentId("r"));
     const drag = over(writer());
     expect(drop.over(drag)).toHaveProperty("refused");
-    await settled();
+    await nextMoment();
     expect(again).toHaveBeenCalledOnce();
     expect(drop.over(drag)).toEqual({
       effect: "move",
@@ -78,10 +78,10 @@ describe("an Agent dragged onto another", () => {
 
   it("says why it cannot", async () => {
     const { over } = world(() => Promise.resolve(NOBODY));
-    const drop = groupDrop("w1", "t");
+    const drop = groupDrop(aWorkspaceId("w1"), anAgentId("t"));
     const drag = over(writer());
     drop.over(drag);
-    await settled();
+    await nextMoment();
     expect(drop.over(drag)).toEqual({
       refused: "グループにできません",
       reason: "tui: 読めません。",
@@ -91,9 +91,13 @@ describe("an Agent dragged onto another", () => {
   it("leaves what is no Agent, and the Agent itself, to the layout", () => {
     const { asked, over } = world(() => Promise.resolve(NOBODY));
     expect(
-      groupDrop("w1", "r").over(over({ ...writer(), of: "terminal" })),
+      groupDrop(aWorkspaceId("w1"), anAgentId("r")).over(
+        over({ ...writer(), of: "terminal" }),
+      ),
     ).toBeUndefined();
-    expect(groupDrop("w1", "w").over(over(writer()))).toBeUndefined();
+    expect(
+      groupDrop(aWorkspaceId("w1"), anAgentId("w")).over(over(writer())),
+    ).toBeUndefined();
     expect(asked).not.toHaveBeenCalled();
   });
 });

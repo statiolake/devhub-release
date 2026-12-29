@@ -35,7 +35,7 @@ Scratch neither. The window keeps its settings' defaults.
 `pane show`) changes the selected Workspace or Agent, what is shown, where the
 keyboard is, or which app is in front: what a verb opens or starts appears in
 the Sidebar unselected. A person is doing something else. `run` runs only the
-commands of the command line that move nothing (`FOCUS_FREE_COMMANDS`, `main/cli/tell/verbs/window.ts`).
+commands of the command line that move nothing (`RUN_FROM_TELL`).
 
 **Nothing asks in the window.** Where the window would put up a picker or a
 sheet, the verb takes the answer as an argument, required only when it
@@ -79,7 +79,7 @@ by the next wait rather than missed. `agent wait --all` waits until every one
 is in the state. Every form of `agent wait` answers as it happens: it looks when
 one of its Agents moves (`main/agent/agentMoves.ts`), never by the clock.
 
-`agent read` clips an entry (`LINE_LIMIT`, `main/cli/tell/words/conversation.ts`) and shows a tool call's title
+`agent read` clips an entry (`READ_ITEM_CHARS`, `model/verbCards.ts`) and shows a tool call's title
 without its output; such a line ends with its length and the `--entry` that
 reads it whole, and `--json` has `truncated: true` and `length`. `--full`
 reads every entry whole, `--entry ID` one, which leaves what the caller has

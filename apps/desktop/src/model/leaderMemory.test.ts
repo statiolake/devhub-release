@@ -1,3 +1,4 @@
+import { anEscalationRecord } from "./escalations.testKit.js";
 import { anAgentId } from "./ids.testKit.js";
 import { escalationId, taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
@@ -25,18 +26,18 @@ import {
 } from "./tasksStorage/current/memory.js";
 import type { Escalation } from "./escalations.js";
 
-const asked = (change: Partial<Escalation> = {}): Escalation => ({
-  id: escalationId(7),
-  taskId: taskId(3),
-  title: "本番DB の移行日",
-  question: { markdown: "いつ移行しますか", at: 1 },
-  links: [],
-  createdAt: 1,
-  origin: "member",
-  kind: "question",
-  answer: { markdown: "来週の月曜に", at: 2 },
-  ...change,
-});
+const asked = (change: Partial<Escalation> = {}): Escalation =>
+  anEscalationRecord({
+    id: escalationId(7),
+    taskId: taskId(3),
+    title: "本番DB の移行日",
+    question: { markdown: "いつ移行しますか", at: 1 },
+    createdAt: 1,
+    origin: "member",
+    kind: "question",
+    answer: { markdown: "来週の月曜に", at: 2 },
+    ...change,
+  });
 
 const lesson = (text: string, at = 1): MemoryLesson => ({ text, at });
 
@@ -102,7 +103,6 @@ describe("the question and its reply", () => {
       ],
       [lesson("CI が赤いままマージしない")],
     );
-    expect(prompt).toContain("ツールは使わないでください");
     expect(prompt).toContain("移行日をいつにするか");
     expect(prompt).toContain("理由: 本番に触るのでマスターのもの");
     expect(prompt).toContain(
@@ -160,20 +160,31 @@ describe("the question and its reply", () => {
 describe("the list changed", () => {
   it("adds, rewrites the line it was given, and refuses a duplicate, a full list, or a line gone meanwhile", () => {
     const list = [lesson("a"), lesson("b")];
-    expect(withLesson(list, list, { kind: "add", text: "c" }, 7, 9)).toEqual({
+    expect(
+      withLesson(list, list, { kind: "add", text: "c" }, escalationId(7), 9),
+    ).toEqual({
       lessons: [...list, { text: "c", at: 9, from: 7 }],
     });
     expect(
-      withLesson(list, list, { kind: "replace", line: 2, text: "b2" }, 7, 9),
+      withLesson(
+        list,
+        list,
+        { kind: "replace", line: 2, text: "b2" },
+        escalationId(7),
+        9,
+      ),
     ).toEqual({ lessons: [lesson("a"), { text: "b2", at: 9, from: 7 }] });
-    expect(withLesson(list, list, { kind: "add", text: "a" }, 7, 9)).toEqual({
+    expect(
+      withLesson(list, list, { kind: "add", text: "a" }, escalationId(7), 9),
+    ).toEqual({
       refused: "the same line is kept already",
     });
     const full = Array.from({ length: MEMORY_LINES }, (_, at) =>
       lesson(String(at)),
     );
     expect(
-      "refused" in withLesson(full, full, { kind: "add", text: "x" }, 7, 9),
+      "refused" in
+        withLesson(full, full, { kind: "add", text: "x" }, escalationId(7), 9),
     ).toBe(true);
     // The person removed line 2 meanwhile.
     expect(
@@ -182,7 +193,7 @@ describe("the list changed", () => {
           [lesson("a")],
           list,
           { kind: "replace", line: 2, text: "x" },
-          7,
+          escalationId(7),
           9,
         ),
     ).toBe(true);

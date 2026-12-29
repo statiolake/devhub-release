@@ -1,3 +1,7 @@
+import { moved } from "../../model/moved.js";
+import { withScope } from "../../model/tasks.js";
+import { severalNamed } from "../../model/severalNamed.js";
+import type { OrchestratorMode } from "../../model/orchestratorModes.js";
 import type { SessionContext } from "./sessionContext.js";
 import { ephemeralRefusal, ROUTER_KEY } from "./sessionContext.js";
 import {
@@ -15,9 +19,10 @@ import {
 	memberInTheWay,
 	type TaskAgent,
 	type TaskAgentPick,
+	noMemberText,
 } from "../../model/taskAgents.js";
 import type { Task } from "../../model/tasks.js";
-import { pullKeysOf } from "../../model/cardTree.js";
+import { pullKeysOf, controllingIssue } from "../../model/cardTree.js";
 import {
 	Plan,
 	normalizeScope,
@@ -26,14 +31,13 @@ import {
 	isTaskRef,
 	refId,
 	taskRef,
-	type NodeRef,
 	type Ownership,
 	CardStateRefusal,
 	PlanError,
 } from "../../model/plan.js";
 import type { NewPlannedTask, TaskStore } from "./taskStore.js";
 import { Refusal } from "../../model/refusal.js";
-import { laneItem, controllingIssue, type TaskCards } from "./taskCards.js";
+import { laneItem, type TaskCards, unreadRoots } from "./taskCards.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { LeaderTurns } from "./leaderTurns.js";
 import type { EventDispatcher } from "./eventDispatcher.js";
@@ -52,7 +56,7 @@ export interface ResumeTarget {
 	readonly agent: TaskAgent;
 	/** The agent running that conversation now. */
 	readonly live?: AgentId;
-	/** `%T`'s primary (`primaryOf`), and the others. */
+	/** `%T`'s member (`memberAgentOf`), and the others. */
 	readonly pick?: TaskAgentPick;
 }
 
@@ -60,7 +64,7 @@ export interface TaskPlanPorts {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
-		"log" | "setTimer" | "agent" | "agents"
+		"log" | "after" | "agent" | "agents"
 	>;
 	readonly store: Pick<
 		TaskStore,
@@ -88,7 +92,7 @@ export interface TaskPlanPorts {
 	/** Read everything again. */
 	readonly observe: () => void;
 	/** The orchestrator, while it is there. */
-	readonly leader: () => string | undefined;
+	readonly leader: () => AgentId | undefined;
 	readonly events: EventDispatcher;
 	readonly reviews: () => PlanReview;
 }
@@ -120,9 +124,7 @@ export class TaskPlan {
 			const cards = this.ports.cards.cardsOf(task);
 			return {
 				cardKeys: cards.tree.cards,
-				unread: cards.tree.roots.filter(
-					(key) => cards.classes.get(key) === undefined,
-				),
+				unread: unreadRoots(cards),
 				state: cards.state,
 			};
 		},
@@ -144,9 +146,7 @@ export class TaskPlan {
 
 	/** Whether any open task is pinned. */
 	anyPinned(): boolean {
-		return this.ports.store
-			.tasks()
-			.some((one) => one.done === undefined && one.pinned === true);
+		return this.ports.store.tasks().some((one) => one.pinned === true);
 	}
 
 	/** Whether task `id` is open and pinned (`Task.pinned`). */
@@ -154,20 +154,27 @@ export class TaskPlan {
 		return this.ports.store.task(id)?.pinned === true;
 	}
 
-	/** Whether gate `id` is right before a pinned task (`pinned`). */
-	beforePinned(plan: Plan, id: GateId): boolean {
-		return plan
-			.succs(gateRef(id))
-			.some((ref) => isTaskRef(ref) && this.pinned(refId(ref)));
+	/**
+	 * Whether the leader is asked in `mode` to check gate `id`, one DevHub
+	 * cannot. Off, only one right before a pinned task (`pinned`): nothing
+	 * else is driven, the check would be wasted.
+	 */
+	gateAsked(plan: Plan, id: GateId, mode: OrchestratorMode): boolean {
+		return (
+			mode !== "off" ||
+			plan
+				.succs(gateRef(id))
+				.some((ref) => isTaskRef(ref) && this.pinned(refId(ref)))
+		);
 	}
 
 	/** The net pairs crossed by the person's recent graph moves. */
 	readonly #priorityChanges = new Map<string, readonly [TaskId, TaskId]>();
 
-	#priorityChangeTimer: { cancel(): void } | undefined;
+	#priorityChangeTimer: (() => void) | undefined;
 
 	moveTaskFromGraph(task: TaskId, anchor: TaskId, before: boolean): void {
-		const order = [...this.ports.store.planOrder];
+		const order = this.ports.store.planOrder;
 		const from = order.indexOf(task);
 		const to = order.indexOf(anchor);
 		if (from < 0 || to < 0)
@@ -176,9 +183,7 @@ export class TaskPlan {
 		const crossed = before
 			? order.slice(to, from)
 			: order.slice(from + 1, to + 1);
-		order.splice(from, 1);
-		order.splice(to, 0, task);
-		this.setPriorityOrder(order);
+		this.setPriorityOrder(moved(order, from, to));
 		this.ports.reviews().personActed();
 
 		for (const other of crossed) {
@@ -191,8 +196,8 @@ export class TaskPlan {
 				this.#priorityChanges.delete(key);
 			else this.#priorityChanges.set(key, pair);
 		}
-		this.#priorityChangeTimer?.cancel();
-		this.#priorityChangeTimer = this.ports.host.setTimer(600, () =>
+		this.#priorityChangeTimer?.();
+		this.#priorityChangeTimer = this.ports.host.after(600, () =>
 			this.#tellPriorityChanges(),
 		);
 	}
@@ -218,13 +223,13 @@ export class TaskPlan {
 	 * refuses it with this. A deadline is optional: a task with none, own
 	 * or derived, is not refused.
 	 */
-	placementProblem(request: {
-		readonly id?: TaskId;
-		readonly title?: string;
-		readonly scope?: readonly string[];
-		readonly after?: readonly NodeRef[];
-		readonly before?: readonly NodeRef[];
-	}): string | undefined {
+	placementProblem(
+		request: Partial<
+			Pick<NewPlannedTask, "title" | "scope" | "after" | "before">
+		> & {
+			readonly id?: TaskId;
+		},
+	): string | undefined {
 		const store = this.ports.store;
 		const now = this.ports.now();
 		const id = request.id ?? store.nextTaskId;
@@ -242,8 +247,7 @@ export class TaskPlan {
 					]
 				: store.tasks().map((one): PlanTask => {
 						if (one.id !== id || scope === undefined) return one;
-						const { scope: _old, ...rest } = one;
-						return scope.length === 0 ? rest : { ...rest, scope };
+						return withScope(one, scope);
 					});
 		const self = taskRef(id);
 		const plan = new Plan({
@@ -378,15 +382,19 @@ export class TaskPlan {
 	 * the entry's place, its role kept (`TaskStore.succeed`) — never an
 	 * entry beside the old one.
 	 */
-	succeedTaskAgent(id: TaskId, was: string, agentId: AgentId): Task {
+	succeedTaskAgent(id: TaskId, was: AgentId, agentId: AgentId): Task {
 		const name = this.ports.host.agent(agentId)?.name ?? shortId(agentId);
-		const bound = this.ports.store.succeed(
+		return this.ports.store.succeed(
 			id,
 			was,
 			{ agentId, name },
 			this.ports.now(),
 		);
-		return bound;
+	}
+
+	/** The Agents open now. */
+	#liveIds(): ReadonlySet<AgentId> {
+		return new Set(this.ports.host.agents().map((one) => one.id));
 	}
 
 	/**
@@ -397,9 +405,7 @@ export class TaskPlan {
 	 * `live` is the agent running that conversation now, when one is.
 	 */
 	resumeTarget(text: string): ResumeTarget | undefined {
-		const liveIds = new Set<AgentId>(
-			this.ports.host.agents().map((one) => one.id),
-		);
+		const liveIds = this.#liveIds();
 		const answer = (task: Task, agent: TaskAgent) => ({
 			task,
 			agent,
@@ -409,12 +415,7 @@ export class TaskPlan {
 		if (typed !== undefined) {
 			const task = this.ports.store.requireTask(typed);
 			const pick = this.ports.store.pickAgent(task.id);
-			if (pick === undefined)
-				throw new Refusal(
-					task.agents.length === 0
-						? `${taskMark(task.id)} にはエージェントがいません。始めてください (agent new --task ${String(task.id)} … / issue assign … --task ${String(task.id)})。`
-						: `${taskMark(task.id)} には担当がいません。前のエージェントを id で再開すると担当になります (agent resume <agent>: ${task.agents.map((one) => `${shortId(one.agentId)} ${one.name}`).join(", ")})。`,
-				);
+			if (pick === undefined) throw new Refusal(noMemberText(task));
 			return { ...answer(task, pick.agent), pick };
 		}
 		const id = text.trim();
@@ -429,19 +430,25 @@ export class TaskPlan {
 		if (matches.length === 0) return undefined;
 		if (new Set(matches.map((one) => one.agent.agentId)).size > 1)
 			throw new Refusal(
-				`${JSON.stringify(id)} はタスクのエージェントの複数に当たります: ${[...new Set(matches.map((one) => `${one.agent.agentId} (${one.agent.name})`))].join(", ")}。id で指定してください。`,
+				severalNamed(
+					JSON.stringify(id),
+					"タスクのエージェントの複数",
+					[
+						...new Set(
+							matches.map((one) => `${one.agent.agentId} (${one.agent.name})`),
+						),
+					].join(", "),
+				),
 			);
 		return answer(matches[0]!.task, matches[0]!.agent);
 	}
 
 	/**
-	 * The agent task `taskId` names (its primary, `primaryOf`); `liveOnly`: among
+	 * The agent task `taskId` names (its member, `memberAgentOf`); `liveOnly`: among
 	 * those open now (to send to or read). Undefined: none.
 	 */
 	pickAgent(taskId: TaskId, liveOnly = false): TaskAgentPick | undefined {
-		const live = new Set<AgentId>(
-			this.ports.host.agents().map((one) => one.id),
-		);
+		const live = this.#liveIds();
 		return this.ports.store.pickAgent(
 			taskId,
 			liveOnly ? (agent) => live.has(agent.agentId) : undefined,

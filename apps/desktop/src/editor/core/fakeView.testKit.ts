@@ -26,18 +26,29 @@
  * `highlights`, `inputEditable`, `top`.
  */
 
+import { clamp } from "../../model/clamp";
+import { graphemes } from "../../model/graphemes";
+import { rangeInLine } from "../../model/rangeInLine";
+import type { ScrollPlace } from "./view";
 import type { TextBuffer } from "./buffer";
 import { mapPos, normalise } from "./cursors";
-import type {
-  CursorPlaces,
-  CursorSet,
-  Mode,
-  Pos,
-  Range,
-  TextEdit,
+import {
+  type CursorPlaces,
+  type CursorSet,
+  type Mode,
+  type Pos,
+  type Range,
+  type TextEdit,
+  placesOf,
 } from "./types";
 import { order, range } from "./types";
-import { cellWidth, graphemes, previousGrapheme, nextGrapheme } from "./text";
+import {
+  cellWidth,
+  indentOf,
+  previousGrapheme,
+  nextGrapheme,
+  cellsAt,
+} from "./text";
 import {
   cursorRows,
   type FoldRegion,
@@ -113,8 +124,7 @@ export class FakeView implements WindowView {
     let vcol = 0;
     let rowStartVcol = 0;
     for (const g of graphemes(text)) {
-      const width =
-        g.text === "\t" ? tabSize - (vcol % tabSize) : cellWidth(g.text);
+      const width = cellsAt(g.text, vcol, tabSize);
       if (cells.length > 0 && vcol - rowStartVcol + width > this.wrap) {
         rows.push({ start, end: g.index, cells });
         cells = [];
@@ -216,12 +226,7 @@ export class FakeView implements WindowView {
 
   viewLineRange(viewLine: number): Range {
     const { lineNumber, row } = this.rowAt(viewLine);
-    return {
-      startLineNumber: lineNumber,
-      startColumn: row.start + 1,
-      endLineNumber: lineNumber,
-      endColumn: row.end + 1,
-    };
+    return rangeInLine(lineNumber, row.start + 1, row.end + 1);
   }
 
   windowRows(): number {
@@ -285,7 +290,7 @@ export class FakeView implements WindowView {
     const count = this.buffer.getLineCount();
     const indents: number[] = [];
     for (let l = 1; l <= count; l++) {
-      indents[l] = indentOf(this.buffer.getLineContent(l), tabSize);
+      indents[l] = indentLevel(this.buffer.getLineContent(l), tabSize);
     }
     const regions: FoldRegion[] = [];
     for (let l = 1; l <= count; l++) {
@@ -325,7 +330,7 @@ export class FakeView implements WindowView {
     this.highlights.set(kind, ranges);
   }
 
-  scrollToViewLine(viewLine: number, at: "top" | "center" | "bottom"): void {
+  scrollToViewLine(viewLine: number, at: ScrollPlace): void {
     const top =
       at === "top"
         ? viewLine
@@ -357,7 +362,7 @@ export class FakeView implements WindowView {
   }
 
   private setTop(top: number): void {
-    this.top = Math.max(1, Math.min(top, this.viewLineCount()));
+    this.top = clamp(top, 1, this.viewLineCount());
   }
 
   setInputEditable(editable: boolean): void {
@@ -380,10 +385,8 @@ export class FakeView implements WindowView {
     newline: () => {
       this.editAtCursors((place) => {
         const line = this.buffer.getLineContent(place.head.lineNumber);
-        const indent = /^[ \t]*/u
-          .exec(line)?.[0]
-          .slice(0, place.head.column - 1);
-        return { range: selection(place), text: "\n" + (indent ?? "") };
+        const indent = indentOf(line).slice(0, place.head.column - 1);
+        return { range: selection(place), text: "\n" + indent };
       });
     },
     deleteLeft: () => {
@@ -421,12 +424,7 @@ export class FakeView implements WindowView {
         if (head.column - 1 < line.length) {
           const to = nextGrapheme(line, head.column - 1);
           return {
-            range: {
-              startLineNumber: head.lineNumber,
-              startColumn: head.column,
-              endLineNumber: head.lineNumber,
-              endColumn: to + 1,
-            },
+            range: rangeInLine(head.lineNumber, head.column, to + 1),
             text: "",
           };
         }
@@ -459,7 +457,7 @@ export class FakeView implements WindowView {
       );
       const edits: TextEdit[] = [];
       for (const lineNumber of lines) {
-        const indent = indentText(this.buffer.getLineContent(lineNumber));
+        const indent = indentOf(this.buffer.getLineContent(lineNumber));
         if (indent === "") continue;
         const width = widthOf(indent, tabSize);
         edits.push({
@@ -498,7 +496,7 @@ export class FakeView implements WindowView {
   /** Only the line's indent is before `head`, and some of it is. */
   private inIndent(head: Pos): boolean {
     const line = this.buffer.getLineContent(head.lineNumber);
-    return head.column > 1 && head.column - 1 <= indentText(line).length;
+    return head.column > 1 && head.column - 1 <= indentOf(line).length;
   }
 
   private current(): CursorPlaces {
@@ -530,10 +528,7 @@ export class FakeView implements WindowView {
         primary: before.primary,
       };
       const set = normalise(moved, "insert");
-      after = {
-        cursors: set.cursors.map((c) => ({ head: c.head, anchor: c.anchor })),
-        primary: set.primary,
-      };
+      after = placesOf(set);
       return after;
     });
     this.places = after;
@@ -554,7 +549,7 @@ function rangeOf(lineNumber: number, startColumn: number, end: Pos): Range {
 }
 
 /** Monaco's `computeIndentLevel`: the indent in columns, or -1 for a blank line. */
-function indentOf(line: string, tabSize: number): number {
+function indentLevel(line: string, tabSize: number): number {
   let indent = 0;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
@@ -563,11 +558,6 @@ function indentOf(line: string, tabSize: number): number {
     else return indent;
   }
   return -1;
-}
-
-/** The spaces and tabs `line` begins with. */
-function indentText(line: string): string {
-  return /^[ \t]*/u.exec(line)?.[0] ?? "";
 }
 
 /** The cells an indent takes. */

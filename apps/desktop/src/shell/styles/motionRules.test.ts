@@ -15,6 +15,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { stylesheets } from "../../../test/sheet";
 import { isTestSupport } from "../../model/testSupport.testKit";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -42,16 +43,8 @@ const EXCEPTIONS: readonly { file: RegExp; text: RegExp }[] = [
   // A pane's handle widening from its mark: it is absolutely placed over
   // the card's corner, its right edge fixed, and moves nothing else
   // (`docs/design-language.md`, "The handle"; the decisions page).
-  { file: /pane\/panePage\.css$/, text: /width calc\(var\(--motion-fast\)/ },
+  { file: /pane\/panePage\.css$/, text: /width var\(--motion-move\)/ },
 ];
-
-function stylesheets(directory: string): string[] {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((each) => {
-    const path = join(directory, each.name);
-    if (each.isDirectory()) return stylesheets(path);
-    return each.name.endsWith(".css") ? [path] : [];
-  });
-}
 
 /** Every module of the app, tests and what only they use apart. */
 function scripts(directory: string): string[] {
@@ -232,7 +225,7 @@ describe("motion", () => {
             })
             .filter(
               (each) =>
-                !each.includes("var(--motion-travel)") &&
+                !/var\(--motion-(?:travel|move)\)/.test(each) &&
                 !TOKEN_DISTANCE.includes(selector),
             )
             .map((each) => `${path}: ${selector} { transition: ${each} }`),

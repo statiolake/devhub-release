@@ -5,6 +5,8 @@
  * the machine's out (`StoredFile`, `editorSessionFile.ts`).
  */
 
+import { isRecord } from "./record.js";
+
 /**
  * The two sides of a Workspace: `machine`, where its files are; `toolchain`,
  * where its programs run. Without a container the toolchain is the machine.
@@ -28,7 +30,7 @@ export interface FileRef {
 }
 
 export function isFileRef(value: unknown): value is FileRef {
-  if (typeof value !== "object" || value === null) return false;
+  if (!isRecord(value)) return false;
   const { on, path } = value as Partial<Record<keyof FileRef, unknown>>;
   return (
     isWorkspaceSide(on) && typeof path === "string" && path.startsWith("/")

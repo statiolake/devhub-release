@@ -5,6 +5,8 @@
  * DevHub is left to be updated from one that did.
  */
 
+import { eachRead } from "../storage/jsonFile.js";
+import { isStringList } from "../../model/record.js";
 import { removeFile } from "../../model/atomicFile.js";
 import {
 	INJECTED_ORIGINS,
@@ -40,12 +42,16 @@ interface QueuedInjection {
 }
 
 const QUEUED: AgentRecordsKind<readonly QueuedInjection[]> = {
+	id: agentIdWritten,
 	key: "injections",
+	called: "エージェントに伝えるために並べていた内容",
 	lost: "DevHub がエージェントに伝えるために並べていた内容は伝えません（本文は元のファイルにあります）",
-	decode: (value, agentId) => {
+	decode: (value, agentId, leaveOut) => {
 		if (!Array.isArray(value))
 			throw new RecordRefused(`the queue of ${agentId} is not a list`);
-		return value.map((each: unknown, index): QueuedInjection => {
+		const named = ([index]: [number, unknown]) =>
+			`エージェント ${agentId} に伝えるために並べていた ${String(index + 1)} 件目の内容`;
+		return eachRead(value.entries(), leaveOut, named, ([index, each]) => {
 			const {
 				id,
 				text,
@@ -58,8 +64,7 @@ const QUEUED: AgentRecordsKind<readonly QueuedInjection[]> = {
 				typeof id !== "string" ||
 				typeof text !== "string" ||
 				whose === undefined ||
-				!Array.isArray(pictures) ||
-				!pictures.every((one) => typeof one === "string")
+				!isStringList(pictures)
 			)
 				throw new RecordRefused(
 					`queued text ${String(index)} of ${agentId} is not an id, words and an origin`,
@@ -86,9 +91,7 @@ export function takeQueuedInjections(parts: QueuedInjectionsParts): void {
 	const { records, refused } = AgentRecords.load(path, QUEUED, parts.accounted);
 	notices.fileSaid(refused);
 	const unsendable: { readonly agentId: AgentId; readonly text: string }[] = [];
-	for (const key of records.agents()) {
-		const agentId = agentIdWritten(key);
-		if (agentId === undefined) continue;
+	for (const agentId of records.ids()) {
 		const queued = records.get(agentId) ?? [];
 		const agent = model().agent(agentId);
 		if (agent !== undefined && !turnReadable(agent)) {

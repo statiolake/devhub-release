@@ -4,6 +4,7 @@
  * under and whatever an earlier restart left.
  */
 
+import { identify, isRunning } from "../../ownedProcess.testKit.js";
 import { spawn, spawnSync } from "node:child_process";
 import {
 	chmodSync,
@@ -42,15 +43,6 @@ function stranger() {
 	const process = spawn("sleep", ["30"], { stdio: "ignore" });
 	cleanups.push(() => process.kill("SIGKILL"));
 	return process;
-}
-
-function alive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
 }
 
 afterEach(() => {
@@ -101,6 +93,7 @@ describe("RESTART_SCRIPT", () => {
 		const host = spawn("sleep", ["30"], { stdio: "ignore" });
 		cleanups.push(() => host.kill("SIGKILL"));
 		const other = stranger();
+		const owned = identify(other.pid ?? 0);
 		writeFileSync(join(directory, "pid"), `${String(host.pid)}\n`);
 		writeFileSync(join(directory, "pid.start"), `${startOf(host.pid ?? 0)}\n`);
 		// The pid the CLI had, which is the other process's now; the CLI
@@ -121,7 +114,7 @@ describe("RESTART_SCRIPT", () => {
 			"has ended, so there is no CLI to start again",
 		);
 		expect(result.status).toBe(1);
-		expect(alive(other.pid ?? 0)).toBe(true);
+		expect(isRunning(owned)).toBe(true);
 	});
 });
 

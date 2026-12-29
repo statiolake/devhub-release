@@ -7,12 +7,7 @@ import type { AgentId } from "../../model/ids";
 import type { RefObject } from "react";
 import type { FileRange } from "../../ipc/conversation";
 import { goalLine, type GoalRequest } from "../../model/goal";
-import {
-  draftIn,
-  draftKey,
-  type DraftLeft,
-  type DraftPart,
-} from "../../model/draft";
+import { draftIn, type DraftLeft, type DraftPart } from "../../model/draft";
 import type { BrowserOpener } from "../../model/fileOpeners";
 import { agentSurfaceKey } from "../../ipc/terminal";
 import type {
@@ -25,6 +20,7 @@ import type { ConversationActions } from "../conversation/ConversationContext";
 import { pageActions } from "../conversation/pageActions";
 import type { Outbox } from "../conversation/outbox";
 import { draftPicturePlace } from "../draftPictures";
+import { draftPlaceOf } from "../draftReport";
 import { shellBridge } from "../window/bridge";
 
 export function agentCalls({
@@ -70,7 +66,10 @@ export function agentCalls({
       outbox.held(pending, () => sendPendingNow(agentId, pending)),
     interrupt: () =>
       outbox.control("stop", () => bridge.conversation.interrupt(agentId)),
-    goal: (request: GoalRequest, how: "typed" | "pressed") => {
+    goal: (
+      request: GoalRequest,
+      how: Parameters<ConversationActions["goal"]>[1],
+    ) => {
       const ask = () => bridge.conversation.goal(agentId, request);
       return how === "typed" ? outbox.goal(goalLine(request), ask) : ask();
     },
@@ -81,19 +80,8 @@ export function agentCalls({
     openResume,
     openMcp,
     restart: () => bridge.conversation.restartSession(agentId),
-    draftKey: (part?: DraftPart) => draftKey(draftIn(agentId, part)),
-    saveDraft: (words: string, part?: DraftPart) =>
-      bridge.saveDraft(draftIn(agentId, part), words),
-    beginDraft: (field: string, words: string, part?: DraftPart) =>
-      bridge.beginDraft(draftIn(agentId, part), field, words),
-    keptDraft: (part: DraftPart) => bridge.getDraft(draftIn(agentId, part)),
+    draft: (part?: DraftPart) => draftPlaceOf(draftIn(agentId, part)),
     draftPictures: draftPicturePlace({ kind: "agent", agentId }),
-    onDraftElsewhere: (listener: (words: string) => void, part?: DraftPart) => {
-      const its = draftKey(draftIn(agentId, part));
-      return bridge.onDraftElsewhere(({ of, words }) => {
-        if (draftKey(of) === its) listener(words);
-      });
-    },
     resolvePaths: async (cwd: string | undefined, paths: readonly string[]) => {
       // Main knows nothing of an Agent that is gone, asked before or after:
       // no word is made a link.

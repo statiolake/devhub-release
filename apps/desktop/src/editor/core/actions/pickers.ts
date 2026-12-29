@@ -67,6 +67,6 @@ export const pickResume = opener(
   "resume",
   "<D-s>",
   "<C-S-s>",
-  "前回のピッカーを開き直す",
+  "最後のピッカーを開き直す",
   "Resume Last Picker",
 );

@@ -3,20 +3,20 @@
  * in a terminal is the same from every door.
  */
 
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
-import { agentProfilesWire } from "../../model/wire.js";
+import { agentProfilesWire } from "./snapshotWire.js";
 import { toDomainProfile } from "./domainProfile.js";
 
 function profile(kind: ConfiguredAgentProfile["kind"]): ConfiguredAgentProfile {
-	return {
-		id: kind,
+	return aConfiguredAgentProfile({
+		id: anAgentProfileId(kind),
 		display_name: kind,
 		kind,
 		command: kind,
-		args: [],
-		env: {},
-	};
+	});
 }
 
 // Nothing chooses; the kind decides.

@@ -9,6 +9,7 @@
  * Pure.
  */
 
+import type { AgentId } from "./ids.js";
 import type { ScreenVerdict, RaisedBy } from "./screening.js";
 import {
   ASKED_KIND_FLAG,
@@ -18,6 +19,9 @@ import {
   type EscalationKind,
   type KindCard,
   type Words,
+  SUPPRESS_YES,
+  APPROVE_YES,
+  DONE_YES,
 } from "./escalationKinds.js";
 import type { EscalationScreener, ScreenerVerdict } from "./escalations.js";
 import type { InjectedTextName } from "./injectedTexts.js";
@@ -42,8 +46,26 @@ export function kindButtons(kind: EscalationKind): readonly string[] {
  */
 export const ESCALATION_IS =
   "エスカレーション (!N) は、自分のタスクについてマスターにしか決められない問い";
+/** Whom the team's names stand for is each text's own; that they are used is not. */
+export const TEAM_NAMES_USED = "誰のこともこの呼び名で書く";
+
+/** What becomes of the person's press on a permission question's card. */
+export const PRESS_GOES_TO_THE_CLI =
+  "マスターがボタンで答えれば DevHub がそのまま CLI に渡す";
+
+/** Where an Agent told of no such request looks for those there are. */
+export const seeItsRequests = (agentId: AgentId): string =>
+  `devhub --tell agent requests ${agentId} で確かめてください。`;
+
+/** The arguments of a leader's proxy answer, as every text that sends one to it spells them. */
+export const PROXY_ANSWER =
+  'answer --text "<メンバーへの言葉>" --reason "<理由>"';
+
 export const TROUBLE_IS =
   "困りごと (trouble N) は、行き詰まった・動かない・断られた・通知や断りが不適当で何もできないという知らせ";
+/** When an Agent raises one. */
+export const TROUBLE_WHEN =
+  "困ったとき・うまくいかないとき・断られたとき・通知や断りが不適当で何もできないとき";
 /** How a trouble an Agent raises reaches the master (`Troubles.fileTrouble`). */
 export const TROUBLE_CHECKED = `上げるとすぐ出て、下書きはない。マスターに知らせる前にリーダーが確かめ、誤解ならやり方を伝えて閉じ、本当の問題ならマスターに知らせる (聞けるリーダーがいなければすぐに、${timeLength(TROUBLE_SCREENING_MS)}で済まなければそのまま知らせる)`;
 /**
@@ -120,7 +142,7 @@ export function raiseConstraints(): string {
  * step; muting an event names the event.
  */
 export function askHow(): string {
-  return "マスターに聞くことは escalation new --task N --title T --body - で上げる (N は自分のタスク) (ただの問い。ボタンは --option)。ワークフローの工程 S を通る許しなら --step S を足す (「すすめてよい」で承認が記録される)。イベントを止めてよいかなら --event KIND [--pr URL] を足す (「通知を止めてよい」で止まる)";
+  return `マスターに聞くことは escalation new --task N --title T --body - で上げる (N は自分のタスク) (ただの問い。ボタンは --option)。ワークフローの工程 S を通る許しなら --step S を足す (「${APPROVE_YES}」で承認が記録される)。イベントを止めてよいかなら --event KIND [--pr URL] を足す (「${SUPPRESS_YES}」で止まる)`;
 }
 
 /** The charter's lines on escalations: the principle and each kind (Japanese). */
@@ -152,7 +174,7 @@ export function charterKinds(): string {
       .join("");
     return `${kind} (${means.ja}${examples === undefined ? "" : `: ${examples.ja}`}${buttons === "" ? "" : `。${buttons}`}${effect})`;
   };
-  return `**エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い (言葉とボタン) で、答えはリーダーに届く (DevHub の規則がその先まで済ませるボタンを言葉なしで押しただけの答え — ${ruleSettledButtons()} — は届かない)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ**: 工程について問えば (--step) 「すすめてよい」で承認が記録され、イベントについて問えば (--event) 「通知を止めてよい」で止まり、task done の問いは「完了」でタスクを閉じる。何も付けなければただの問いで、何も記録しない。${askHow()}。種類を名前で選ぶことはない (マスターの一括再確認はどの種類も取り下げる。困ったこと・断られたこと・通知や断りが不適当で何もできないことはエスカレーションではなく困りごと (devhub --tell trouble new …))。${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
+  return `**エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い (言葉とボタン) で、答えはリーダーに届く (DevHub の規則がその先まで済ませるボタンを言葉なしで押しただけの答え — ${ruleSettledButtons()} — は届かない)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ**: 工程について問えば (--step) 「${APPROVE_YES}」で承認が記録され、イベントについて問えば (--event) 「${SUPPRESS_YES}」で止まり、task done の問いは「${DONE_YES}」でタスクを閉じる。何も付けなければただの問いで、何も記録しない。${askHow()}。種類を名前で選ぶことはない (マスターの一括再確認はどの種類も取り下げる。困ったこと・断られたこと・通知や断りが不適当で何もできないことはエスカレーションではなく困りごと (devhub --tell trouble new …))。${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
 }
 
 /**
@@ -254,7 +276,7 @@ export const VERDICT_CARDS: readonly VerdictCard[] = [
     args: { ja: ' --text "<メンバーへの言葉>"', en: " --text T" },
     when: {
       ja: "原則。言葉はメンバーへの指示として届く",
-      en: "the rule: the leader answers for the master by the master's past decisions (the leader's memory in its conversation, 「■ リーダーの記憶」) — everything but what only the master can decide; never with 「通知を止めてよい」 on a mute, a button only the master may press (refused, telling it to answer otherwise or release; a step's approval, the other such button, never reaches it)",
+      en: `the rule: the leader answers for the master by the master's past decisions (the leader's memory in its conversation, 「■ リーダーの記憶」) — everything but what only the master can decide; never with 「${SUPPRESS_YES}」 on a mute, a button only the master may press (refused, telling it to answer otherwise or release; a step's approval, the other such button, never reaches it)`,
     },
     then: "answered; the leader's words go to the member (its `instruction`, after `leader_prefix`)",
   },

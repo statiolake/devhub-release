@@ -4,6 +4,7 @@
  * and whose it is.
  */
 
+import { OWNER } from "./tmux.testKit.js";
 import { describe, expect, it } from "vitest";
 import { portFailure } from "./ports.js";
 import { NO_SERVER, readServerLook } from "./serverLook.js";
@@ -12,7 +13,6 @@ const FS = "\u001f";
 const RS = "\u001e";
 const WS = "550e8400-e29b-41d4-a716-446655440000";
 const AGENT = "550e8400-e29b-41d4-a716-4466554400a0";
-const OWNER = "0123456789abcdef0123456789abcdef";
 
 /** What tmux answered: these records, and then a refusal if any. */
 function answer(records: readonly string[], refused?: string) {

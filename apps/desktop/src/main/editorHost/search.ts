@@ -31,6 +31,7 @@
  * `warning` (an unreadable folder), without any an `error` (a bad pattern).
  */
 
+import { programEnded } from "../../model/endedWords.js";
 import { programSaid } from "../../model/programSaid.js";
 import { StringDecoder } from "node:string_decoder";
 import type {
@@ -222,8 +223,7 @@ export class EditorSearch {
 			return;
 		}
 		const said = programSaid(end.stderr.toString("utf8"));
-		const ending =
-			said === "" ? `rg が終了コード ${end.code} で終わりました` : said;
+		const ending = said === "" ? programEnded("rg", end) : said;
 		if (end.signal !== null) {
 			this.say(job, {
 				id,

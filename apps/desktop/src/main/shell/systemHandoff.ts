@@ -31,6 +31,11 @@ import { electron } from "../electron.js";
 import { failureText, plainReason } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
 import { pageNavigable } from "../browser/policy.js";
+import {
+	wrapPermissions,
+	type CheckHandler,
+	type RequestHandler,
+} from "../permissionHandlers.js";
 
 /** One thing handed (or asked to be handed) to the system, as said. */
 export interface SystemHandoff {
@@ -92,12 +97,7 @@ export function openOutside(url: string, by: string): Promise<void> {
 	return electron.shell.openExternal(url);
 }
 
-export type RequestHandler = Parameters<
-	Electron.Session["setPermissionRequestHandler"]
->[0];
-export type CheckHandler = Parameters<
-	Electron.Session["setPermissionCheckHandler"]
->[0];
+/** Every handler set on `session` from now on goes through these. */
 
 const held = new WeakSet<Electron.Session>();
 
@@ -115,8 +115,6 @@ function pageOf(contents: Electron.WebContents | null): string {
 export function holdSession(session: Electron.Session): void {
 	if (held.has(session)) return;
 	held.add(session);
-	const setRequest = session.setPermissionRequestHandler.bind(session);
-	const setCheck = session.setPermissionCheckHandler.bind(session);
 	const where = session.storagePath ?? "in memory";
 	const wrapRequest = (handler: RequestHandler): RequestHandler => {
 		return (contents, permission, callback, details) => {
@@ -148,12 +146,7 @@ export function holdSession(session: Electron.Session): void {
 			handler !== null &&
 			handler(contents, permission, origin, details);
 	};
-	session.setPermissionRequestHandler = (handler) => {
-		setRequest(wrapRequest(handler));
-	};
-	session.setPermissionCheckHandler = (handler) => {
-		setCheck(wrapCheck(handler));
-	};
+	wrapPermissions(session, wrapRequest, wrapCheck);
 	session.setPermissionRequestHandler(null);
 	session.setPermissionCheckHandler(null);
 }

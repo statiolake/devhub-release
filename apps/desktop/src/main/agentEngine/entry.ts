@@ -6,7 +6,8 @@
 
 import type { ToEngine } from "./protocol.js";
 import { parentPort } from "../process/parentPort.js";
-import { LocalRuntime, SYSTEM_ENVIRONMENT } from "../runtime/local.js";
+import { LocalRuntime } from "../runtime/local.js";
+import { SYSTEM_ENVIRONMENT } from "../runtime/machineScript.js";
 import { ConversationEngine } from "./engine.js";
 import type { EnginePort } from "./enginePages.js";
 

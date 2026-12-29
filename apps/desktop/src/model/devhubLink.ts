@@ -21,10 +21,12 @@
  * Pure: no DOM, no Node. See `docs/orchestrator.md` (devhub: links).
  */
 
-import { isSessionId } from "./ids.js";
+import { onOneLine } from "./cutText.js";
+import { hasControlCharacter } from "./controlCharacters.js";
+import { isSessionId, type SessionId } from "./ids.js";
 import { ID_PREFIX_MIN, isIdOrPrefix, onlyNamed, shortId } from "./idNames.js";
 import { readRaised, escalationRef } from "./raised.js";
-import type { Sent } from "../ipc/sent.js";
+import type { Sent } from "./sent.js";
 import type { AgentSnapshot, WorkspaceSnapshot } from "./appModel.js";
 import type { DrawnAgent } from "./drawnAgent.js";
 import type { Escalation } from "./escalations.js";
@@ -38,25 +40,28 @@ import {
 import { Refusal } from "./refusal.js";
 import { nearestHolding } from "./pathWithin.js";
 import { baseName, stripSlashes } from "./pathNames.js";
+import { onThisMac } from "./location.js";
+import type { EditorFileAt } from "./editorFileAt.js";
+import { ORCHESTRATOR_NAME } from "./windowTitles.js";
 
 export const DEVHUB_SCHEME = "devhub:";
 
 export type DevhubLink =
   | { readonly kind: "agent"; readonly agent: string }
   | { readonly kind: "workspace"; readonly workspace: string }
-  | {
-      readonly kind: "file";
-      /** Absolute and normalised: no `.`/`..` segment, no `//`. */
-      readonly path: string;
-      readonly line?: number;
-      readonly column?: number;
-    }
+  | ({ readonly kind: "file" } & Omit<EditorFileAt, "end">)
   | { readonly kind: "task"; readonly id: TaskId }
   | { readonly kind: "escalation"; readonly id: EscalationId }
   | { readonly kind: "orchestrator" }
-  | { readonly kind: "session"; readonly session: string };
+  | { readonly kind: "session"; readonly session: SessionId };
 
 export type DevhubLinkKind = DevhubLink["kind"];
+
+/** Whether what `link` names is of the board, and is in the archive once it is closed. */
+export const isArchived = (
+  link: DevhubLink,
+): link is Extract<DevhubLink, { kind: "task" | "escalation" }> =>
+  link.kind === "task" || link.kind === "escalation";
 
 export type DevhubLinkParse =
   | { readonly ok: true; readonly link: DevhubLink }
@@ -108,17 +113,11 @@ function decode(segment: string, what: string): string {
 
 class LinkProblem extends Refusal {}
 
-function hasControl(text: string): boolean {
-  // eslint-disable-next-line no-control-regex
-  return /[\u0000-\u001f\u007f]/u.test(text);
-}
+const noSuchKind = (kind: string): LinkProblem =>
+  new LinkProblem(`devhub:${kind} という種類の devhub: リンクはありません。`);
 
 /** A file as it is typed with the place in it, `path[:line[:column]]`; refused with a line or a column 0. */
-export function readFilePosition(typed: string): {
-  readonly path: string;
-  readonly line?: number;
-  readonly column?: number;
-} {
+export function readFilePosition(typed: string): Omit<EditorFileAt, "end"> {
   const at = /^(.*?):(\d{1,7})(?::(\d{1,7}))?$/su.exec(typed);
   if (at === null) return { path: typed };
   const line = Number(at[2]);
@@ -127,6 +126,9 @@ export function readFilePosition(typed: string): {
     throw new LinkProblem("行と列は 1 から数えます。");
   return { path: at[1]!, line, ...(column === undefined ? {} : { column }) };
 }
+
+/** An id's `#` as it was written: in an address it is `%23`, a bare one begins a fragment. */
+const sharp = (id: string): string => id.replace(/^%23/u, "#");
 
 function parseFile(rest: string): DevhubLink {
   const { path: rawPath, ...at } = readFilePosition(rest);
@@ -140,7 +142,7 @@ function parseFile(rest: string): DevhubLink {
     throw new LinkProblem("ファイルのパスに空の区切りがあります。");
   if (segments.some((one) => one === "." || one === ".."))
     throw new LinkProblem("ファイルのパスに . か .. の区切りがあります。");
-  if (segments.some((one) => one.includes("/") || hasControl(one)))
+  if (segments.some((one) => one.includes("/") || hasControlCharacter(one)))
     throw new LinkProblem("ファイルのパスに使えない文字があります。");
   return {
     kind: "file",
@@ -177,9 +179,7 @@ function parseOrThrow(text: string): DevhubLink {
       throw new LinkProblem(
         `devhub:${kind}/ の / の後に指すものを付けてください。`,
       );
-    throw new LinkProblem(
-      `devhub:${kind} という種類の devhub: リンクはありません。`,
-    );
+    throw noSuchKind(kind);
   }
   switch (kind) {
     case "agent": {
@@ -192,7 +192,7 @@ function parseOrThrow(text: string): DevhubLink {
     }
     case "workspace": {
       const workspace = decode(rest, "ワークスペース");
-      if (workspace.trim() === "" || hasControl(workspace))
+      if (workspace.trim() === "" || hasControlCharacter(workspace))
         throw new LinkProblem(
           "devhub:workspace/ にはワークスペースの id か名前を付けてください。",
         );
@@ -203,7 +203,7 @@ function parseOrThrow(text: string): DevhubLink {
     case "file":
       return parseFile(rest);
     case "task": {
-      const id = parseTaskId(rest.replace(/^%23/u, "#").replace(/^%25/u, "%"));
+      const id = parseTaskId(sharp(rest).replace(/^%25/u, "%"));
       if (id === undefined)
         throw new LinkProblem(
           "devhub:task/ にはタスクの id (12) を付けてください。",
@@ -211,7 +211,7 @@ function parseOrThrow(text: string): DevhubLink {
       return { kind: "task", id };
     }
     case "escalation": {
-      const named = readRaised(rest.replace(/^%23/u, "#"), "escalation");
+      const named = readRaised(sharp(rest), "escalation");
       if (named === undefined)
         throw new LinkProblem(
           "devhub:escalation/ にはエスカレーションの id (12) を付けてください。",
@@ -227,9 +227,7 @@ function parseOrThrow(text: string): DevhubLink {
       return { kind: "session", session };
     }
     default:
-      throw new LinkProblem(
-        `devhub:${kind} という種類の devhub: リンクはありません。`,
-      );
+      throw noSuchKind(kind);
   }
 }
 
@@ -242,6 +240,12 @@ export function parseDevhubLink(text: string): DevhubLinkParse {
       return { ok: false, problem: error.message };
     throw error;
   }
+}
+
+/** The link `parsed` read of `text`; refused where it is none. */
+export function linkRead(text: string, parsed: DevhubLinkParse): DevhubLink {
+  if (!parsed.ok) throw notALink(text, parsed.problem);
+  return parsed.link;
 }
 
 /** That `text` is no `devhub:` link, for `problem` (`DevhubLinkParse`). */
@@ -284,10 +288,7 @@ export function parseExternalDevhubUrl(url: string): DevhubLinkParse {
  */
 export function markdownDevhubLink(name: string, link: DevhubLink): string {
   const href = formatDevhubLink(link);
-  const text = name
-    .replace(/\s+/gu, " ")
-    .trim()
-    .replace(/[\\[\]]/gu, (mark) => `\\${mark}`);
+  const text = onOneLine(name).replace(/[\\[\]]/gu, (mark) => `\\${mark}`);
   return `[${text === "" ? href : text}](${href})`;
 }
 
@@ -346,11 +347,6 @@ export interface LinkableWorkspace
   readonly agents: readonly LinkableAgent[];
 }
 
-/** On this Mac: a file is looked for here before a host's. */
-export function onThisMac(workspace: LinkableWorkspace): boolean {
-  return workspace.location.kind === "local";
-}
-
 export type LinkableTask = Pick<Task, "id" | "title">;
 
 export interface LinkableEscalation
@@ -374,14 +370,9 @@ export type ResolvedLink =
       readonly workspace: LinkableWorkspace;
     }
   | { readonly kind: "workspace"; readonly workspace: LinkableWorkspace }
-  | {
-      readonly kind: "file";
-      readonly path: string;
-      readonly line?: number;
-      readonly column?: number;
-      /** The open Workspace whose root is the file's nearest ancestor. */
+  | (Extract<DevhubLink, { kind: "file" }> & {
       readonly workspace: LinkableWorkspace;
-    }
+    })
   | { readonly kind: "task"; readonly task: LinkableTask }
   | {
       readonly kind: "escalation";
@@ -391,7 +382,7 @@ export type ResolvedLink =
     }
   | { readonly kind: "orchestrator" }
   /** Resolved later, by asking main which agent runs it. */
-  | { readonly kind: "session"; readonly session: string };
+  | { readonly kind: "session"; readonly session: SessionId };
 
 export type LinkResolution =
   | { readonly found: true; readonly target: ResolvedLink }
@@ -405,14 +396,11 @@ export type LinkResolution =
 export function owningWorkspace<W extends { readonly root: string }>(
   path: string,
   workspaces: readonly W[],
-  onThisMac: (workspace: W) => boolean,
+  here: (workspace: W) => boolean,
 ): W | undefined {
   return nearestHolding(
     path,
-    [
-      ...workspaces.filter(onThisMac),
-      ...workspaces.filter((one) => !onThisMac(one)),
-    ],
+    [...workspaces.filter(here), ...workspaces.filter((one) => !here(one))],
     (one) => stripSlashes(one.root),
   );
 }
@@ -532,7 +520,7 @@ export function linkTargetName(target: ResolvedLink): string {
     case "escalation":
       return `${escalationRef(target.escalation.id)} ${target.escalation.title}`;
     case "orchestrator":
-      return "Orchestrator";
+      return ORCHESTRATOR_NAME;
     case "session":
       return shortId(target.session);
   }

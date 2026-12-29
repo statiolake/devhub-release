@@ -11,21 +11,20 @@
  * for a while (`CACHE_MS`), so Agents starting together do not each ask.
  */
 
+import { PROBE_LIMITS } from "../runtime/remoteScript.js";
+import { sha256Sums } from "../../model/sha256Sums.js";
+import { stringsIn } from "../../model/record.js";
+import { sha256Hex } from "../../model/sha256.js";
+import { SHA256 } from "../runtime/wholeFileScripts.js";
 import { machineScript } from "../runtime/machineScript.js";
 import type { MachineId } from "../../model/machineId.js";
 import { readText } from "../runtime/wholeText.js";
-import { createHash } from "node:crypto";
 import type { Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { programWhy } from "../../model/programSaid.js";
 import type { McpProbe } from "./mcpIdentity.js";
 
-const LIMITS = {
-	stdoutBytes: 1024 * 1024,
-	stderrBytes: 64 * 1024,
-	overflow: { kind: "truncate" },
-} as const;
 const DEADLINE_MS = 20_000;
 /**
  * How long a registry's answer is kept: as long as npm's registry says its own
@@ -35,8 +34,8 @@ const DEADLINE_MS = 20_000;
  */
 const CACHE_MS = 5 * 60 * 1000;
 
-const SHA256 =
-	'if command -v sha256sum >/dev/null 2>&1; then sha256sum -- "$1"; else shasum -a 256 -- "$1"; fi';
+const FILE_SHA256 = `${SHA256}
+sha256 < "$1" || { [ $? -eq 127 ] && echo "this machine has neither sha256sum nor shasum" >&2; exit 1; }`;
 
 const cache = new Map<string, { at: number; answer: Promise<unknown> }>();
 
@@ -69,7 +68,7 @@ export function machineProbe(
 			...(cwd === undefined ? {} : { cwd }),
 			deadline: OperationDeadline.in(DEADLINE_MS),
 			cancel: new CancellationToken(),
-			limits: LIMITS,
+			limits: PROBE_LIMITS,
 		});
 		return {
 			code: answer.code,
@@ -91,8 +90,10 @@ export function machineProbe(
 			return runtime.realpath(path);
 		},
 		async sha256(path) {
-			const answer = await run(machineScript(SHA256, [path], "devhub-sha256"));
-			const digest = /^([0-9a-f]{64})\s/u.exec(answer.stdout)?.[1];
+			const answer = await run(
+				machineScript(FILE_SHA256, [path], "devhub-sha256"),
+			);
+			const digest = sha256Sums(answer.stdout).get("-");
 			if (answer.code !== 0 || digest === undefined)
 				throw new Error(
 					`its sha256 could not be read${answer.stderr === "" ? "" : `: ${answer.stderr}`}`,
@@ -137,10 +138,9 @@ export function machineProbe(
 					urls?: { digests?: { sha256?: unknown } }[];
 				};
 				const found = body.info?.version;
-				const digests = (body.urls ?? [])
-					.map((file) => file.digests?.sha256)
-					.filter((each): each is string => typeof each === "string")
-					.sort();
+				const digests = stringsIn(
+					(body.urls ?? []).map((file) => file.digests?.sha256),
+				).sort();
 				if (typeof found !== "string" || digests.length === 0)
 					throw new Error(`pypi.org named no release files for ${name}`);
 				return {
@@ -148,7 +148,7 @@ export function machineProbe(
 					digest:
 						digests.length === 1
 							? `sha256:${digests[0]!}`
-							: `sha256:${createHash("sha256").update(digests.join("\n")).digest("hex")} (${String(digests.length)} files)`,
+							: `sha256:${sha256Hex(digests.join("\n"))} (${String(digests.length)} files)`,
 				};
 			}),
 		dockerImage: (image) =>

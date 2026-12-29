@@ -3,7 +3,7 @@
  * that it is not there. Under the field that names it, whichever that is.
  */
 
-import type { SettingsResolvedRuntimeWire } from "../ipc/settings";
+import type { ConfiguredProgram } from "../model/configuredProgram";
 import { runtimeUnavailable } from "../model/runtimeMissing";
 import { Fold } from "../shell/components/Fold";
 import { PathLabel } from "../shell/components/shell/PathLabel";
@@ -11,7 +11,7 @@ import { PathLabel } from "../shell/components/shell/PathLabel";
 export function ResolvedValue({
   value,
 }: {
-  readonly value: SettingsResolvedRuntimeWire;
+  readonly value: ConfiguredProgram;
 }) {
   if (value.kind === "unavailable") {
     // "Not found" alone left a person with nothing to act on: it named neither

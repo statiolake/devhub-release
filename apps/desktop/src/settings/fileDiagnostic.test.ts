@@ -3,6 +3,7 @@
  * runs on, why (`model/diagnosticReason.test.ts`), and what can be done.
  */
 
+import { RUNS_ON_LAST_READ } from "../model/configPermissions";
 import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
 import { describe, expect, it } from "vitest";
 import {
@@ -33,7 +34,7 @@ describe("what is wrong with the file", () => {
       hint,
     });
     expect(message).toBe(
-      `${SETTINGS_FILE_NAME} を読み取れないため、この起動で最後に読み取れた版（なければデフォルト）で動作しています。ファイルは書き換えません。${hint}`,
+      `${SETTINGS_FILE_NAME} を読み込めません。${RUNS_ON_LAST_READ}${hint}`,
     );
     expect(message.split('extensions."me/a".page')).toHaveLength(2);
   });
@@ -48,7 +49,7 @@ describe("what is wrong with the file", () => {
         hint,
       }),
     ).toBe(
-      `keybindings[1].in: ${hint} ${SETTINGS_FILE_NAME} で直してください。`,
+      `keybindings[1].in: ${hint}${SETTINGS_FILE_NAME} で直してください。`,
     );
   });
 
@@ -82,7 +83,7 @@ describe("what is wrong with the file", () => {
         deletes: [["terminal", "agent_access"]],
       }),
     ).toBe(
-      `${ruleMessage("invalid_type")} 正しい値を設定すると置き換わり、削除するとデフォルトに戻ります。`,
+      `${ruleMessage("invalid_type")}正しい値を設定すると置き換わり、削除するとデフォルトに戻ります。`,
     );
     // The value in force, which it can be replaced with.
     expect(
@@ -93,7 +94,7 @@ describe("what is wrong with the file", () => {
         now: "[]",
       }),
     ).toBe(
-      `${ruleMessage("invalid_type")} 今の値は \`[]\` です。この値に置き換えるか、ほかの値を設定すると直り、削除するとデフォルトに戻ります。`,
+      `${ruleMessage("invalid_type")}今の値は \`[]\` です。この値に置き換えるか、ほかの値を設定すると直り、削除するとデフォルトに戻ります。`,
     );
     // More than a value: nothing is set over it.
     expect(
@@ -104,7 +105,7 @@ describe("what is wrong with the file", () => {
         goes: ['keybindings."<D-j>" = "show_terminal"'],
       }),
     ).toBe(
-      `${ruleMessage("invalid_type")} ここに値を設定するには、残したい内容を移してから削除してください。削除するとデフォルトに戻ります。`,
+      `${ruleMessage("invalid_type")}ここに値を設定するには、残したい内容を移してから削除してください。削除するとデフォルトに戻ります。`,
     );
     expect(
       leftOutText({
@@ -113,7 +114,7 @@ describe("what is wrong with the file", () => {
         entry: ["agent_profiles", 1],
       }),
     ).toBe(
-      `agent_profiles[1].kind: ${ruleMessage("invalid_profile_kind")} settings.toml で直してください。`,
+      `agent_profiles[1].kind: ${ruleMessage("invalid_profile_kind")}settings.toml で直してください。`,
     );
   });
 

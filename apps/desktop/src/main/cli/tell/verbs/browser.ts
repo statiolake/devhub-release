@@ -4,7 +4,7 @@
  */
 
 import type { Agent } from "../../../../model/agent.js";
-import { isThisMachine, THIS_MACHINE } from "../../../../model/machineId.js";
+import { isThisMachine } from "../../../../model/machineId.js";
 import { toBrowser } from "../../../browser/verbs.js";
 import { BROWSER_VERB_CARDS } from "../../../../model/browserVerbCards.js";
 import {
@@ -38,7 +38,7 @@ export function browserVerbs(
 		);
 		const gone = call.caller?.gone;
 		return ports.browser.run(agent.id, toBrowser(command), {
-			local: isThisMachine(call.caller?.machine ?? THIS_MACHINE),
+			local: isThisMachine(call.callerMachine()),
 			cwd: command.cwd ?? "/",
 			...(gone === undefined ? {} : { gone }),
 		});

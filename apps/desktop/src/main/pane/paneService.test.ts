@@ -1,4 +1,5 @@
-import { aPageId, anAgentId } from "../../model/ids.testKit.js";
+import { nextMoment } from "../../model/waiting.testKit.js";
+import { aPageId, anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import type { PageId } from "../../model/pageId.js";
 import { describe, expect, it, vi } from "vitest";
 import { errorWire } from "../../model/failure.js";
@@ -8,7 +9,6 @@ import {
 	outside,
 	pane,
 	person,
-	settle,
 	setup,
 	W,
 } from "./paneService.testKit.js";
@@ -99,7 +99,7 @@ describe("what is refused, saying why", () => {
 		await expect(
 			service.runWords("pane", ["split", "right"], agent),
 		).rejects.toThrow(
-			/には何も並んでいません。pane tab new でターミナルを始めてください/,
+			/には何も並んでいません。'pane tab new' でターミナルを始めてください/,
 		);
 	});
 
@@ -223,7 +223,7 @@ describe("what is refused, saying why", () => {
 		const failed = expect(asked).rejects.toThrow(
 			/90 秒のあいだ誰も質問に答えなかったので、何もしていません/u,
 		);
-		await settle();
+		await nextMoment();
 		clock.timeOut();
 		await failed;
 	});
@@ -255,7 +255,7 @@ describe("what is refused, saying why", () => {
 		const { service, panes, questions } = setup(() => Promise.resolve(2));
 		const there: PaneCaller = {
 			actor: { kind: "person" },
-			workspaceId: "w2",
+			workspaceId: aWorkspaceId("w2"),
 			machine: machineOfHost("box"),
 			proof: { kind: "none", reason: "ほかのマシンです" },
 		};

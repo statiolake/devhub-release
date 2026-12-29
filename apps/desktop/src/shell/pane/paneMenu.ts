@@ -8,6 +8,8 @@
  * pane with the keys: they are given to the pane pressed first.
  */
 
+import type { PageId } from "../../model/pageId";
+import type { WorkspaceId } from "../../model/ids";
 import type { PaneBridge } from "../../ipc/contract";
 import { commandLabel } from "../../model/commands";
 import { paneKeyWords, paneLineTitle } from "../../model/paneCommands";
@@ -25,7 +27,7 @@ export interface PaneMenuPorts {
 /** A press's `pane` lines in a Workspace, each acting on what the one before left. */
 export function paneActs(
   bridge: Pick<PaneBridge, "paneAct">,
-  workspaceId: string,
+  workspaceId: WorkspaceId,
   reportFailure: (failure: unknown) => void,
 ): PaneMenuPorts["act"] {
   return async (...lines) => {
@@ -40,7 +42,7 @@ export function paneActs(
 /** The item of the default key `key` after the prefix, on `pane`. */
 function keyItem(
   ports: PaneMenuPorts,
-  pane: string,
+  pane: PageId,
   key: string,
   more: Partial<RowMenuItem> = {},
 ): RowMenuItem {
@@ -56,7 +58,7 @@ function keyItem(
 /** What a right-click on a pane offers, on its handle and on a terminal's text. */
 export function paneMenu(
   ports: PaneMenuPorts,
-  pane: string,
+  pane: PageId,
   facts: { readonly locked: boolean; readonly alone: boolean },
 ): RowMenuItem[] {
   if (facts.locked) return facts.alone ? [] : [keyItem(ports, pane, "z")];
@@ -82,7 +84,7 @@ export function paneMenu(
 /** What a right-click on a tab offers, `pane` its pane with the keys. */
 export function tabMenu(
   ports: PaneMenuPorts,
-  pane: string,
+  pane: PageId,
   facts: {
     readonly locked: boolean;
     readonly first: boolean;

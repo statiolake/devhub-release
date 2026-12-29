@@ -1,5 +1,6 @@
 /** What `browser.json` keeps of the tabs, and gives back. */
 
+import { aWorkspaceId, aBrowserTabId } from "../../model/ids.testKit.js";
 import { FULL_SESSION } from "../../model/browserContainer.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ describe("the tabs kept across a restart", () => {
 		expect(
 			keptTabs([
 				{
-					id: 1,
+					id: aBrowserTabId(1),
 					container: FULL_SESSION,
 					url: "https://a.test/",
 					title: "A",
@@ -24,21 +25,21 @@ describe("the tabs kept across a restart", () => {
 					front: false,
 				},
 				{
-					id: 2,
+					id: aBrowserTabId(2),
 					container: { kind: "secret", number: 1 },
 					url: "https://secret.test/",
 					title: "Secret",
 					front: false,
 				},
 				{
-					id: 3,
+					id: aBrowserTabId(3),
 					container: FULL_SESSION,
 					url: "about:blank",
 					title: "",
 					front: false,
 				},
 				{
-					id: 7,
+					id: aBrowserTabId(7),
 					container: FULL_SESSION,
 					url: "https://b.test/",
 					title: "",
@@ -58,14 +59,14 @@ describe("the tabs kept across a restart", () => {
 		expect(
 			keptTabs([
 				{
-					id: 1,
+					id: aBrowserTabId(1),
 					container: FULL_SESSION,
 					url: "https://a.test/",
 					title: "A",
 					front: false,
 				},
 				{
-					id: 2,
+					id: aBrowserTabId(2),
 					container: { kind: "secret", number: 2 },
 					url: "https://secret.test/",
 					title: "Secret",
@@ -184,9 +185,9 @@ describe("the tabs kept across a restart", () => {
 		);
 		const host = hostFor(userData);
 		const { file } = host as unknown as { file: BrowserFile };
-		host.prune(new Set(["w1", "w2"]), new Set());
+		host.prune(new Set([aWorkspaceId("w1"), aWorkspaceId("w2")]), new Set());
 		expect([...file.workspaces()]).toEqual(["w1", "w3"]);
-		host.prune(new Set(["w2"]), new Set());
+		host.prune(new Set([aWorkspaceId("w2")]), new Set());
 		expect([...file.workspaces()]).toEqual(["w3"]);
 		flushUnwrittenFiles();
 		expect(

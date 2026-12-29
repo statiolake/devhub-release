@@ -9,8 +9,10 @@
  * on the focused row (as a list's); a row's `actions` bind their keys.
  */
 
-import { rowMove } from "../rowKeys";
+import { inTableOrder } from "../../../../../../packages/extension-api/std/pages/tableOrder";
+import { actOf, focusKept, rowMove, type KeyRow } from "../rowKeys";
 import type { TableNode } from "../../../../../../packages/extension-api/devhub";
+import { activation } from "./activation";
 import type { PageEffect, PageKey } from "./model";
 
 type Sort = NonNullable<TableNode["sort"]>;
@@ -32,6 +34,10 @@ export const EMPTY_TABLE: TableState = {
   partSort: "",
 };
 
+/** Where the row that has the table's focus is among its `rows` in the order shown; -1: none of them. */
+export const focusedRowAt = (rows: readonly Row[], table: TableState): number =>
+  rows.findIndex((row) => row.id === table.focus);
+
 export interface TableStep {
   readonly table: TableState;
   readonly effects: readonly PageEffect[];
@@ -48,32 +54,10 @@ const beep = (table: TableState): TableStep => ({
   beep: true,
 });
 
-function compare(
-  a: string | number | undefined,
-  b: string | number | undefined,
-) {
-  if (a === b) return 0;
-  if (a === undefined) return 1;
-  if (b === undefined) return -1;
-  if (typeof a === "number" && typeof b === "number") return a - b;
-  if (typeof a === "number") return -1;
-  if (typeof b === "number") return 1;
-  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
-}
-
 /** The rows in the order shown: sorted by the sort, ties as the part gave them. */
 export function sortedRows(node: TableNode, table: TableState): readonly Row[] {
   const sort = table.sort;
-  if (sort === undefined) return node.rows;
-  const sign = sort.direction === "ascending" ? 1 : -1;
-  return node.rows
-    .map((row, index) => ({ row, index }))
-    .sort(
-      (a, b) =>
-        sign * compare(a.row.cells[sort.column], b.row.cells[sort.column]) ||
-        a.index - b.index,
-    )
-    .map((one) => one.row);
+  return sort === undefined ? node.rows : inTableOrder(node.rows, sort);
 }
 
 /** A new tree: the person's sort and focus kept, the part's word on `sort` taken when it changes. */
@@ -96,16 +80,16 @@ export function diffTable(
     column: Math.min(was.column, Math.max(0, node.columns.length - 1)),
   };
   const shown = sortedRows(node, next);
-  if (shown.some((row) => row.id === next.focus)) return next;
-  // Gone: the row now where it was, else the first.
-  let index = 0;
-  if (next.focus !== undefined && previous !== undefined) {
-    const was = sortedRows(previous, before ?? next).findIndex(
-      (row) => row.id === next.focus,
-    );
-    if (was >= 0) index = Math.min(was, shown.length - 1);
-  }
-  return { ...next, focus: shown[Math.max(0, index)]?.id };
+  const stood =
+    previous === undefined ? [] : sortedRows(previous, before ?? next);
+  return {
+    ...next,
+    focus: focusKept(
+      next.focus,
+      stood.map((row) => row.id),
+      shown.map((row) => row.id),
+    ),
+  };
 }
 
 /** Sort by a column: ascending, then descending, then as the part gave the rows. */
@@ -128,6 +112,13 @@ export function sortBy(
   return done({ ...table, column: index, sort: next });
 }
 
+export const TABLE_KEYS = [
+  { act: "left", keys: ["h", "<Left>"], label: "列" },
+  { act: "right", keys: ["l", "<Right>"], label: "列" },
+  { act: "sort", keys: ["s"], label: "列で並べ替え" },
+  { act: "activate", keys: ["<CR>", "o"], label: "行を実行" },
+] as const satisfies readonly KeyRow[];
+
 export function tableKey(
   node: TableNode,
   table: TableState,
@@ -136,7 +127,7 @@ export function tableKey(
   halfPage: number,
 ): TableStep {
   const rows = sortedRows(node, table);
-  const index = rows.findIndex((row) => row.id === table.focus);
+  const index = focusedRowAt(rows, table);
   const column = (to: number): TableStep =>
     to < 0 || to >= node.columns.length
       ? beep(table)
@@ -150,28 +141,18 @@ export function tableKey(
     return move.kind === "beep"
       ? beep(table)
       : done({ ...table, focus: rows[move.to]?.id });
-  if (pending.length !== 1) return beep(table);
-  switch (pending[0]) {
-    case "l":
-    case "<Right>":
+  switch (actOf<(typeof TABLE_KEYS)[number]["act"]>(TABLE_KEYS, pending)) {
+    case "right":
       return column(table.column + 1);
-    case "h":
-    case "<Left>":
+    case "left":
       return column(table.column - 1);
-    case "s":
+    case "sort":
       return sortBy(node, table, table.column);
-    case "<CR>":
-    case "o": {
+    case "activate": {
       const row = rows[index];
       return row === undefined
         ? beep(table)
-        : done(table, [
-            {
-              type: "action",
-              name: "activate",
-              item: { node: node.id, row: row.id },
-            },
-          ]);
+        : done(table, [activation(node.id, row.id)]);
     }
   }
   return beep(table);

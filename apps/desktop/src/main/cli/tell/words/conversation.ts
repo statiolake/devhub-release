@@ -2,15 +2,15 @@
  * A conversation as `agent read` shows it, and what of it a reader is owed.
  */
 
+import { grouped } from "../../../../model/amounts.js";
+import { saidIn, answerLine } from "../../../../model/conversation.js";
+import type { AgentId } from "../../../../model/ids.js";
 import { cutTo } from "../../../../model/cutText.js";
-import { shownAgentFailure } from "./agent.js";
-import type { Agent } from "../../../../model/agent.js";
 import type {
 	ToolOutput,
 	TranscriptEntry,
 } from "../../../../model/conversation.js";
 import { READ_ITEM_CHARS } from "../../../../model/verbCards.js";
-import { type TellConversation } from "../conversation.js";
 
 /** Output a reader is owed: what the Agent did, not what it was told. */
 export function isAgentOutput(entry: TranscriptEntry): boolean {
@@ -27,15 +27,12 @@ export function entriesAfter(
 	return at < 0 ? entries : entries.slice(at + 1);
 }
 
-/** An Agent's failure as one key, so "the same failure" is one comparison. */
-export function failureKey(
-	agent: Agent,
-	conversation: TellConversation | undefined,
-): string | undefined {
-	const broken = conversation?.failure();
-	if (broken !== undefined) return `broken: ${broken}`;
-	const failure = shownAgentFailure(agent);
-	return failure && `${failure.code}: ${failure.detail}`;
+/** What a reader that has read up to `cursor` is owed. */
+export function unreadOutput(
+	entries: readonly TranscriptEntry[],
+	cursor: string | undefined,
+): readonly TranscriptEntry[] {
+	return entriesAfter(entries, cursor).filter(isAgentOutput);
 }
 
 export function clip(text: string): string {
@@ -51,7 +48,7 @@ export function clip(text: string): string {
 export function entryView(
 	entry: TranscriptEntry,
 	full: boolean,
-	agentId: string,
+	agentId: AgentId,
 ):
 	| {
 			readonly text: string;
@@ -68,7 +65,7 @@ export function entryView(
 	if (short === whole)
 		return { text: whole, json: whole, truncated: false, length };
 	return {
-		text: `${short} (省略。全 ${length.toLocaleString("en-US")} 文字: devhub --tell agent read ${agentId} --entry ${entry.id})`,
+		text: `${short} (省略。全 ${grouped(length)} 文字: devhub --tell agent read ${agentId} --entry ${entry.id})`,
 		json: short,
 		truncated: true,
 		length,
@@ -116,23 +113,12 @@ function entryText(entry: TranscriptEntry, whole: boolean): string | undefined {
 		case "user":
 			return `> ${cut(entry.text)}`;
 		case "answer":
-			return `> (answered) ${entry.answers
-				.map((answer) =>
-					[
-						answer.question,
-						"→",
-						[...answer.chosen, answer.written ?? ""].filter(Boolean).join(", "),
-					].join(" "),
-				)
-				.join("; ")}`;
+			return `> (answered) ${entry.answers.map(answerLine).join("; ")}`;
 		case "command":
 			return `$ ${entry.line ?? ""}${entry.output === undefined ? "" : `\n${cut(entry.output)}`}`;
 		case "assistant": {
-			const text = entry.blocks
-				.filter((block) => block.kind === "text")
-				.map((block) => block.markdown)
-				.join("\n");
-			return text.trim().length === 0 ? undefined : cut(text);
+			const text = saidIn(entry);
+			return text === "" ? undefined : cut(text);
 		}
 		case "tool": {
 			const line = `[${entry.tool}] ${cut(entry.title)} (${entry.status})`;

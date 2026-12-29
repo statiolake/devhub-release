@@ -2,7 +2,7 @@
  * `devhub --tell workspace …`.
  */
 
-import { aWorkspaceId } from "../../../../model/ids.testKit.js";
+import { aWorkspaceId, anAgentId } from "../../../../model/ids.testKit.js";
 import { machineOfHost } from "../../../../model/machineId.js";
 import { workspaceRoot } from "../../../../model/location.js";
 import { knownItem, pullState } from "../../../../model/github.testKit.js";
@@ -64,7 +64,7 @@ describe("workspace list, open and manage", () => {
 			{ verb: "workspace-open", path: "/src/a" },
 			parsePaneOrigin(helper),
 		);
-		await ports.manageAgent("bbbb2222-0000");
+		await ports.manageAgent(anAgentId("bbbb2222-0000"));
 		await service.run(
 			{ verb: "workspace-open", path: "/src/b" },
 			parsePaneOrigin(helper),
@@ -248,7 +248,7 @@ describe("workspace close", () => {
 
 describe("workspace PR and review facts", () => {
 	const repository = {
-		workspaceId: "w1",
+		workspaceId: aWorkspaceId("w1"),
 		branch: "fix/12-login",
 		issueRepository: { owner: "o", repository: "r" },
 		issue: knownItem("https://github.com/o/r/issues/12", {
@@ -333,7 +333,7 @@ describe("workspace PR and review facts", () => {
 		expect(
 			tellReview({
 				repository: {
-					workspaceId: "w1",
+					workspaceId: aWorkspaceId("w1"),
 					branch: "fix/12-login",
 					pending: { number: 12 },
 					pullRequestUnknown: true,
@@ -353,7 +353,7 @@ describe("workspace PR and review facts", () => {
 		expect(
 			tellReview({
 				repository: {
-					workspaceId: "w1",
+					workspaceId: aWorkspaceId("w1"),
 					pullRequest: {
 						...repository.pullRequest,
 						state: "merged",
@@ -415,7 +415,7 @@ describe("workspace PR and review facts", () => {
 		const { service, ports } = withFacts();
 		ports.found["w1"] = {
 			github: {
-				workspaceId: "w1",
+				workspaceId: aWorkspaceId("w1"),
 				branch: "fix/12-login",
 				pullRequestUnknown: true,
 			},

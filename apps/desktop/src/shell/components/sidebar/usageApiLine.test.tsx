@@ -90,13 +90,7 @@ let readAgain = 0;
 beforeEach(() => {
   registered = [];
   readAgain = 0;
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
+
   window.devhub = {
     raiseFailure: () => undefined,
     registerSecret: (request: unknown) => {

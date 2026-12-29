@@ -5,6 +5,7 @@
  * `shownEscalations.ts`'s.
  */
 
+import { idAndName } from "../../model/taskAgents.js";
 import { shortId } from "../../model/idNames.js";
 import { pullKeysOf } from "../../model/cardTree.js";
 import { type AgentId } from "../../model/ids.js";
@@ -39,8 +40,12 @@ import {
 	type EscalationCause,
 	type NewEscalation,
 	type ScreenerReturn,
+	isUnsettled,
+	isAsked,
+	isScreened,
 } from "../../model/escalations.js";
 import {
+	sameMute,
 	optionsProblem,
 	problemsText,
 	screenedKind,
@@ -118,44 +123,6 @@ export interface EscalationsPorts {
  */
 export class Escalations {
 	constructor(private readonly ports: EscalationsPorts) {}
-
-	/**
-	 * A question asked of the person about task `id`, already done, which has
-	 * no board to show it on: never refused, its leader is given it, to decide
-	 * what comes of it. `by`: who asks, in words. False: the task is open, and
-	 * the question is raised on it (`raise`).
-	 */
-	askedOfDone(
-		id: TaskId,
-		asked: Pick<
-			NewEscalation,
-			"title" | "markdown" | "step" | "options" | "links"
-		> & {
-			readonly by: string;
-			readonly suppress?:
-				| { readonly event: string; readonly pr?: string }
-				| undefined;
-		},
-	): boolean {
-		if (this.ports.store.requireTask(id).done === undefined) return false;
-		const { step, suppress, options, links = [] } = asked;
-		this.ports.lines.tellLeader(
-			id,
-			[
-				`${asked.by} が、完了した ${taskMark(id)} についてマスターへの問いを上げようとしました。続きの作業ならタスクを作り (task new)、マスターに聞くことならそのタスクで上げてください。`,
-				`題: ${asked.title}`,
-				...(step === undefined ? [] : [`工程: ${step}`]),
-				...(suppress === undefined
-					? []
-					: [`止める通知: ${suppress.event} ${suppress.pr ?? ""}`.trim()]),
-				...(options === undefined ? [] : [`ボタン: ${options.join("、")}`]),
-				...(links.length === 0 ? [] : [`リンク: ${links.join(" ")}`]),
-				"本文:",
-				asked.markdown,
-			].join("\n"),
-		);
-		return true;
-	}
 
 	/**
 	 * An agent's raise (`escalation new`, `task done`): the task's draft,
@@ -270,11 +237,8 @@ export class Escalations {
 		taskId: TaskId,
 		kind: EscalationKind,
 		given: EventSuppression,
-	): {
-		readonly suppress: EventSuppression;
-		readonly checks: string[];
-		readonly notStanding?: true;
-	} {
+	): Required<Pick<NewEscalation, "suppress">> &
+		Pick<NewEscalation, "notStanding"> & { readonly checks: string[] } {
 		const checked = checkSuppression(kind, given).suppress;
 		if (checked === undefined) return { suppress: given, checks: [] };
 		const checks: string[] = [];
@@ -305,8 +269,8 @@ export class Escalations {
 			checks.push(
 				`${what} はいま ${taskMark(taskId)} で知らせていません。止める通知が合っているか確かめてください。`,
 			);
-		const muted = task?.suppressed?.find(
-			(one) => one.event === checked.event && one.subject === subject,
+		const muted = task?.suppressed?.find((one) =>
+			sameMute(one, { event: checked.event, subject }),
 		);
 		if (muted !== undefined)
 			checks.push(`${what} はすでに止めてあります (${raisedRef(muted.by)})。`);
@@ -363,7 +327,7 @@ export class Escalations {
 					: {}),
 			});
 		if (change.agentId !== undefined) {
-			if (!isPending(one) && !isDraft(one))
+			if (!isUnsettled(one))
 				throw new EscalationError(
 					`${escalationRef(id)} は閉じています。連絡先のエージェントを変えられるのは開いている問いだけです。`,
 				);
@@ -401,15 +365,13 @@ export class Escalations {
 				? undefined
 				: `${taskMark(taskId)} にはエージェントがいません。--agent はタスクのエージェントを指すので、先に付けるか始めるか、--agent を外してください。`;
 		if (agentId === undefined && !required) return undefined;
-		const names = agents
-			.map((one) => `${one.agentId} (${one.name})`)
-			.join(", ");
+		const names = agents.map(idAndName).join(", ");
 		if (agentId === undefined) {
-			const primary = this.ports.store.pickAgent(taskId)?.agent;
+			const member = this.ports.store.pickAgent(taskId)?.agent;
 			return `--agent を付けてください: この問いを出し、答えを受けるエージェントで、${taskMark(taskId)} の次のどれかです: ${names}。${
-				primary === undefined
+				member === undefined
 					? "タスクに担当はいません。"
-					: `${TASK_MEMBER}: ${primary.agentId}。`
+					: `${TASK_MEMBER}: ${member.agentId}。`
 			}${CONTACT_RULE}。`;
 		}
 		if (!agents.some((one) => one.agentId === agentId))
@@ -458,7 +420,7 @@ export class Escalations {
 	 */
 	screen(
 		id: EscalationId,
-		given: { readonly by: string; readonly reason: string },
+		given: { readonly by: AgentId; readonly reason: string },
 	): Escalation {
 		this.checkNotTyping(id);
 		const store = this.ports.store;
@@ -469,7 +431,7 @@ export class Escalations {
 			throw new EscalationError(
 				`${escalationRef(id)} はマスターの再確認 (${RECHECK_NOTE}) で取り下げ、DevHub は上げた ${asked.origin} に見直すよう伝えました。代理判断するものはありません。まだ成り立つなら上げ直され (escalation reraise ${String(id)})、そのとき改めて回ってきます。`,
 			);
-		if (escalationState(asked) !== "screening")
+		if (!isScreened(asked))
 			throw new EscalationError(
 				`${escalationRef(id)} は ${escalationState(asked)} で、代理判断待ちではありません。ボードにあるものに答えるのはマスターだけです。`,
 			);
@@ -642,8 +604,7 @@ export class Escalations {
 	withdrawSettled(now: number): void {
 		const store = this.ports.store;
 		for (const one of store.escalations()) {
-			if (one.shownHeads === undefined || !(isPending(one) || isHeld(one)))
-				continue;
+			if (one.shownHeads === undefined || !isAsked(one)) continue;
 			const { pull } = one.shownHeads;
 			const state = this.ports.cards.cardState(pull);
 			if (state === undefined || isItemOpen(state)) continue;

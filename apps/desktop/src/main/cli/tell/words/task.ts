@@ -2,7 +2,11 @@
  * A task in an answer.
  */
 
-import { taskMark } from "../../../../model/orchestrationIds.js";
+import { DONE_YES } from "../../../../model/escalationKinds.js";
+import { lineTo } from "../../../../model/cutText.js";
+import { stateIn } from "../../../../model/projectWorkflow.js";
+import { standingOn } from "../../../../ipc/boardReading.js";
+import { taskMark, type TaskId } from "../../../../model/orchestrationIds.js";
 import type { DoneMode } from "../../../../model/configTables/workflows.js";
 import { shortId } from "../../../../model/idNames.js";
 import { cardClassOf } from "../../../../model/cardTree.js";
@@ -11,13 +15,14 @@ import {
 	raisedRef,
 	troubleRef,
 	escalationRef,
+	ciMutedWords,
 } from "../../../../model/raised.js";
 import { agoWords, dateTime } from "../../../../model/clockTime.js";
 import { TASK_MEMBER } from "../../../../model/taskMember.js";
 import { workflowStepWords } from "../../../../model/wait.js";
 import { taskStateWords, trustWaitWords } from "../../../../model/taskState.js";
 import { waitJudgedWords } from "../../../../model/waitVerdict.js";
-import { whatStands } from "../../../../model/forMaster.js";
+
 import type { TaskWire } from "../../../../ipc/orchestratorBoard.js";
 import { type Plan, taskRef } from "../../../../model/plan.js";
 import type { AgentOfTask } from "../../../../model/taskPresence.js";
@@ -43,10 +48,10 @@ export function agentsLine(task: TaskWire): string {
 	const line = task.agents
 		.map(
 			(one) =>
-				`${one.agentId === task.primaryAgentId ? `${TASK_MEMBER} ` : ""}${one.name} (${shortId(one.agentId)}, ${one.live ? (one.status ?? "open") : one.resumable ? "停止、再開可" : "stopped"})`,
+				`${one.agentId === task.memberAgentId ? `${TASK_MEMBER} ` : ""}${one.name} (${shortId(one.agentId)}, ${one.live ? (one.status ?? "open") : one.resumable ? "停止、再開可" : "stopped"})`,
 		)
 		.join(", ");
-	return task.primaryAgentId === undefined
+	return task.memberAgentId === undefined
 		? `${line} — 担当なし: agent resume <agent> で続けさせるか、新しく始めてください`
 		: line;
 }
@@ -71,7 +76,7 @@ function workflowLines(
 	workflow: NonNullable<TaskWire["workflow"]>,
 ): readonly string[] {
 	const { project, reading, candidates = [] } = workflow;
-	const state = reading.kind === "matched" ? reading.state : undefined;
+	const state = stateIn(reading);
 	return [
 		`workflow (${project}): ${stepWords(workflow)}`,
 		...(state?.instruction === undefined ? [] : [state.instruction]),
@@ -84,7 +89,7 @@ function workflowLines(
 
 /** How a task is done in a step, by its `done`. */
 const DONE_LINES: Readonly<Record<DoneMode, string>> = {
-	confirm: "task done: ここで使える (マスターの「完了」でタスクが閉じる)",
+	confirm: `task done: ここで使える (マスターの「${DONE_YES}」でタスクが閉じる)`,
 	self: 'task done: ここで使え、すぐにタスクを閉じる (done = "self": マスターは確かめない)',
 	auto: 'done = "auto": この状態で DevHub がタスクを自分で閉じる (ここでの task done もすぐ閉じる)',
 };
@@ -109,7 +114,7 @@ export function taskDetailLines(task: TaskWire, now: number): string[] {
 		...(task.request === undefined
 			? []
 			: [
-					`マスターの依頼${task.request.sentAt === undefined ? " (まだ届けていない)" : ""}: ${task.request.text.replace(/\s+/gu, " ").slice(0, 200)}`,
+					`マスターの依頼${task.request.sentAt === undefined ? " (まだ届けていない)" : ""}: ${lineTo(task.request.text, 200)}`,
 				]),
 		...(task.mayBeStale === undefined
 			? []
@@ -127,11 +132,6 @@ export function taskDetailLines(task: TaskWire, now: number): string[] {
 			: [
 					`${waitJudgedWords(task.waitVerdict, dateTime)} (agent=${shortId(task.waitVerdict.agentId)})`,
 				]),
-		...(task.done === undefined
-			? []
-			: [
-					`done ${dateTime(task.done.at)}${task.done.note === undefined ? "" : `: ${task.done.note}`}`,
-				]),
 	];
 }
 
@@ -142,10 +142,7 @@ export function taskDetailLines(task: TaskWire, now: number): string[] {
  * `? trouble N 「…」 asked 3m ago`.
  */
 export function raisedLines(task: TaskWire, now: number): string[] {
-	const stands = whatStands(
-		task.escalations.filter((one) => one.state === "open"),
-		task.troubles ?? [],
-	);
+	const stands = standingOn(task);
 	return [
 		...stands.troubles.map(
 			(one) =>
@@ -165,19 +162,22 @@ export function raisedLines(task: TaskWire, now: number): string[] {
  * Refused, with the way on to the one there.
  */
 export function memberProblem(
+	members: {
+		agentsOf(task: Task): readonly AgentOfTask[];
+		/** A start of an agent for it is in flight. */
+		starting(id: TaskId): boolean;
+	},
 	task: Task,
-	agents: readonly AgentOfTask[],
 	name: string | undefined,
-	/** A start of an agent for it is in flight (`Members.starting`). */
-	starting: boolean,
 	missing: string[],
 ): void {
-	if (starting) {
+	if (members.starting(task.id)) {
 		missing.push(
 			`${taskMark(task.id)} のエージェントをいま始めているところです。1 つのタスクのエージェントは 1 体なので、2 体目は始めません。始まったら task show ${String(task.id)} で見られます`,
 		);
 		return;
 	}
+	const agents = members.agentsOf(task);
 	const inTheWay = memberInTheWay(task, (id) =>
 		agents.some((one) => one.record.agentId === id && one.open !== undefined),
 	);
@@ -231,6 +231,17 @@ export function waitingWords(plan: Plan, task: Task): string {
 	return `\n${taskMark(task.id)} は、計画でその前にある ${pending.map((one) => plan.words(one)).join(", ")} が未了のまま進みます。順序がもう要らなければ計画を直してください (task gate remove <g>、task after ${String(task.id)} <node> --remove)。`;
 }
 
+/** `waitingWords` with the answer to a start as it is typed: one given past the slots and carried out now is not said again. */
+export function waitSaid(
+	ports: { orchestrator: { tasks: { plan(): Plan } } },
+	call: { readonly background: boolean },
+	task: Task | undefined,
+): string {
+	return task === undefined || call.background
+		? ""
+		: waitingWords(ports.orchestrator.tasks.plan(), task);
+}
+
 /**
  * A task's cards as lines (`model/cardTree.ts`): its Issue with its pull
  * requests under it, its class and their states as last read. Nothing for a task
@@ -249,7 +260,7 @@ export function cardTreeWords(task: TaskWire): string {
 			`    └ ${gitHubItemUrl(pull)}${read(pull.state)}${
 				pull.ciMuted === undefined
 					? ""
-					: ` — CI の失敗は通知しない (${raisedRef(pull.ciMuted.by)} で承認、失敗が一度消えるまで)`
+					: ` — ${ciMutedWords(raisedRef(pull.ciMuted.by))}`
 			}`,
 		);
 	return `\n${lines.join("\n")}${task.cardsHold === undefined ? "" : `\n待機: ${task.cardsHold}`}`;

@@ -121,9 +121,8 @@ import build_tmux  # noqa: E402
 from build_recipe import BuildFailed, Machine, Recipe  # noqa: E402
 from build_sources import fetch_all  # noqa: E402
 from built_app import HOST_TOOLS  # noqa: E402
-from product_metadata import HOST_TARGETS, PRODUCT, TARGETS  # noqa: E402
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from log_tail import log_tail  # noqa: E402
+from product_metadata import HOST_TARGETS, PRODUCT, REPO_ROOT, TARGETS, devhub_cache, host_target  # noqa: E402
 
 # Each tool's build script: its `recipe`, the files it downloads, its version.
 MODULES = {"tmux": build_tmux, "bash": build_bash, "openssh": build_openssh}
@@ -174,15 +173,6 @@ def tools_key(targets: Iterable[str]) -> str:
 	)
 
 
-def host_target() -> str:
-	"""The one target this machine can build itself, as `<os>-<arch>`."""
-	os_name = {"darwin": "darwin", "linux": "linux"}.get(platform.system().lower())
-	arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64"}.get(platform.machine())
-	if os_name is None or arch is None:
-		raise SystemExit(f"unsupported build machine: {platform.system()} {platform.machine()}")
-	return f"{os_name}-{arch}"
-
-
 def tools_for(target: str) -> list[str]:
 	"""The tools an app built on this machine carries for `target`: all of them for this
 	machine's own, and for another only those a host is sent.
@@ -201,9 +191,8 @@ def available_cpus() -> int:
 
 
 def cache_dir() -> Path:
-	"""The tools cache: `$XDG_CACHE_HOME/devhub/tools`, else `~/.cache/devhub/tools`."""
-	base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-	return Path(base) / "devhub" / "tools"
+	"""The tools cache."""
+	return devhub_cache("tools")
 
 
 def default_work_dir(cache: Path) -> Path:
@@ -225,15 +214,6 @@ def took(seconds: float) -> str:
 		return f"{seconds:.1f}s"
 	minutes, rest = divmod(int(seconds + 0.5), 60)
 	return f"{minutes}m{rest:02d}s" if minutes else f"{rest}s"
-
-
-def tail(log: Path, lines: int = 40) -> str:
-	"""The last lines of a log, indented, to print where the failure is reported."""
-	try:
-		text = log.read_text(errors="replace").splitlines()[-lines:]
-	except OSError as error:
-		return f"    (its log cannot be read: {error})"
-	return "\n".join(f"    {line}" for line in text)
 
 
 def sha256_of(path: Path) -> str:
@@ -289,7 +269,7 @@ def cached_part(cache: Path, target: str, tool: str) -> Path | None:
 
 class ToolFailed(Exception):
 	def __init__(self, target: str, tool: str, why: str, log: Path) -> None:
-		super().__init__(f"{target}'s {tool} {why}. Its log: {log}\n  The log's last lines:\n{tail(log)}")
+		super().__init__(f"{target}'s {tool} {why}. Its log: {log}\n  The log's last lines:\n{log_tail(log)}")
 
 
 # How to get the compiler a recipe names (`CC`), when it is not on the PATH.
@@ -551,7 +531,7 @@ def build_in_container(target: str, missing: list[str], cache: Path, work: Path,
 			target,
 			f"`docker build` of {DOCKERFILE.relative_to(REPO_ROOT)} for {docker_platform} failed "
 			"(`exec format error` in it means this machine cannot run that architecture's binaries). "
-			f"Its log: {log}\n  The log's last lines:\n{tail(log)}",
+			f"Its log: {log}\n  The log's last lines:\n{log_tail(log)}",
 		)
 	say(f"{target}: the container's image was ready in {took(time.monotonic() - started)}")
 	home = container_work / "home"
@@ -611,7 +591,7 @@ def build_in_container(target: str, missing: list[str], cache: Path, work: Path,
 		raise SystemExit(
 			f"build_tools.py: {target}'s build in its container failed (exit {ran.returncode}). "
 			f"Its log: {log} (each tool's: {container_work / 'build' / 'logs'})\n"
-			f"  The log's last lines:\n{tail(log)}"
+			f"  The log's last lines:\n{log_tail(log)}"
 		)
 
 

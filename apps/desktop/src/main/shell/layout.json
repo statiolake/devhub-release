@@ -3,17 +3,54 @@
 	"cliProgram": "devhub",
 	"hostTools": "out/host-tools",
 	"native": "out/native",
+	"helpers": {
+		"execClean": "devhub-exec-clean",
+		"footprint": "devhub-footprint",
+		"inputSource": "devhub-input-source"
+	},
+	"built": {
+		"browserScript": "out/browser-script",
+		"bundles": "out/bundle",
+		"extensionHost": "out/extension-host",
+		"frameParts": "out/frame-parts",
+		"preloads": "out/preload",
+		"terminalEngine": "out/vt/ghostty-vt.wasm",
+		"uiRunner": "out/ui-runner"
+	},
 	"tools": "out",
 	"programs": {
-		"bash": { "path": "bin/bash", "here": true, "hosts": true },
+		"bash": {
+			"path": "bin/bash",
+			"here": true,
+			"hosts": true,
+			"version": ["--version", "GNU bash, version "]
+		},
 		"node": { "path": "bin/node", "hosts": true },
-		"openssh": { "path": "bin/ssh", "here": true },
-		"rg": { "path": "rg", "here": true, "hosts": true },
-		"tmux": { "path": "bin/tmux", "here": true, "hosts": true }
+		"openssh": {
+			"path": "bin/ssh",
+			"here": true,
+			"version": ["-V", "OpenSSH_"]
+		},
+		"rg": {
+			"path": "rg",
+			"here": true,
+			"hosts": true,
+			"version": ["--version", "ripgrep "]
+		},
+		"tmux": {
+			"path": "bin/tmux",
+			"here": true,
+			"hosts": true,
+			"version": ["-V", "tmux "]
+		}
 	},
 	"speech": {
 		"program": "devhub-whisper",
 		"server": "devhub-whisper-server"
+	},
+	"speechIn": {
+		"packaged": "../whisper",
+		"checkout": "../../dist/whisper"
 	},
 	"sshPkcs11Helper": "libexec/ssh-pkcs11-helper"
 }

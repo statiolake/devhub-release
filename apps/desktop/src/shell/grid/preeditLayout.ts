@@ -7,16 +7,19 @@ export interface PreeditCell {
   readonly cells: number;
 }
 
+/** Composed text laid in cells. */
+export interface PreeditLayout {
+  readonly chars: readonly PreeditCell[];
+  readonly cells: number;
+}
+
 /**
  * The preedit as the grid will hold it once committed: each character on
  * its cells — a wide one (かな, 漢字) on two — so what is composed sits
  * exactly where the committed text will. A combining mark joins the
  * character before it.
  */
-export function preeditLayout(text: string): {
-  readonly chars: readonly PreeditCell[];
-  readonly cells: number;
-} {
+export function preeditLayout(text: string): PreeditLayout {
   const chars: { ch: string; col: number; cells: number }[] = [];
   let col = 0;
   for (const ch of text) {

@@ -11,6 +11,10 @@
  * `--force` ends it anyway.
  */
 
+import { givenTitle } from "./ports.js";
+import { paneOfPage } from "../../model/pageKinds.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { isTerminalOf } from "../pty/ptyServer.js";
 import type { PtyInfo, PtyServer, PtySpec } from "../pty/ptyServer.js";
 import type {
 	EndLoss,
@@ -29,16 +33,16 @@ import type { MachineId } from "../../model/machineId.js";
 /** What the terminal kind needs of the app. */
 export interface TerminalPagesHost {
 	/** The PTY server of the Workspace's machine. */
-	ptys(workspaceId: string): Promise<PtyServer>;
+	ptys(workspaceId: WorkspaceId): Promise<PtyServer>;
 	/** The Workspace's machine, by its id. */
-	machine(workspaceId: string): MachineId;
+	machine(workspaceId: WorkspaceId): MachineId;
 	/** The Workspace's folder on its machine: where a terminal starts. */
-	root(workspaceId: string): string;
+	root(workspaceId: WorkspaceId): string;
 	/**
 	 * Hear the PTYs of the Workspace's machine end (`exited`): asked once a
 	 * PTY is there to hear, which is after a spawn or a reading that found one.
 	 */
-	watch(workspaceId: string): void;
+	watch(workspaceId: WorkspaceId): void;
 	/** What each terminal is called. */
 	readonly names: TerminalNames;
 	/** Where each terminal was, for a new shell in its place (`again`). */
@@ -50,14 +54,14 @@ export interface TerminalPagesHost {
 	 * words, where the Workspace has no container.
 	 */
 	containerShell(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		folder: string | undefined,
 	): Promise<ContainerTerminalWindow>;
 }
 
 /**
  * The one creation rule (`PaneContext`): the login shell of a new terminal
- * opened from a pane whose things live in `context`.
+ * whose things live in `context`, a pane's or, empty, the Workspace.
  */
 export function shellIn(context: PaneContext): NewTerminal {
 	return {
@@ -120,12 +124,12 @@ export function terminalPages(host: TerminalPagesHost): PageKindPort {
 	 * reading is of when it was read.
 	 */
 	const placeOf = (page: PageEntry): PaneContext =>
-		host.places.of(page.id) ?? contextOf(page);
+		host.places.of(paneOfPage(page.id)) ?? contextOf(page);
 	const make = async (
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		request: Omit<MakeRequest, "place">,
 	) => {
-		const asked = request.terminal ?? { command: [], keep: false };
+		const asked = request.terminal ?? shellIn({});
 		// In the container: its shell, run from the machine; the folder
 		// is the container's, so the PTY's own is the Workspace's.
 		const inContainer = asked.container === true && asked.command.length === 0;
@@ -158,15 +162,13 @@ export function terminalPages(host: TerminalPagesHost): PageKindPort {
 				rows: Math.max(2, request.size.rows),
 			},
 			keepAfterExit: terminal.keep,
-			// One given a program is called by it, until the program says
-			// another title: also once it has ended.
-			title: terminal.title ?? terminal.command.join(" "),
+			title: givenTitle(terminal),
 		};
 		if (file === undefined)
-			host.names.started(host.machine(workspaceId), spec.id);
+			host.names.started(host.machine(workspaceId), request.pane);
 		await (await host.ptys(workspaceId)).spawn(spec);
 		host.places.seen(
-			spec.id,
+			request.pane,
 			shell === undefined ? { cwd: spec.root } : { container: true },
 		);
 		host.watch(workspaceId);
@@ -180,9 +182,7 @@ export function terminalPages(host: TerminalPagesHost): PageKindPort {
 			// What each one runs in front is part of what its pane says it runs.
 			const all = await (await host.ptys(workspaceId)).list(undefined, true);
 			host.names.read(host.machine(workspaceId), all);
-			const ptys = all.filter(
-				(pty) => pty.kind === "terminal" && pty.workspaceId === workspaceId,
-			);
+			const ptys = all.filter((pty) => isTerminalOf(pty, workspaceId));
 			if (ptys.length > 0) host.watch(workspaceId);
 			const pages = ptys.map(
 				(pty): PageEntry => ({
@@ -192,13 +192,13 @@ export function terminalPages(host: TerminalPagesHost): PageKindPort {
 					...(pty.adopted === undefined ? {} : { adopted: pty.adopted }),
 				}),
 			);
-			for (const page of pages) host.places.seen(page.id, contextOf(page));
+			for (const page of pages)
+				host.places.seen(paneOfPage(page.id), contextOf(page));
 			return pages;
 		},
 		called(workspaceId, what) {
-			const terminal: NewTerminal = (what.kind === "new"
-				? what.terminal
-				: undefined) ?? { command: [], keep: false };
+			const terminal: NewTerminal =
+				(what.kind === "new" ? what.terminal : undefined) ?? shellIn({});
 			return host.names.called(
 				host.machine(workspaceId),
 				terminal,
@@ -232,7 +232,7 @@ export function terminalPages(host: TerminalPagesHost): PageKindPort {
 				: programStops(page.program);
 		},
 		async end(workspaceId, page) {
-			await (await host.ptys(workspaceId)).kill(page);
+			await (await host.ptys(workspaceId)).kill(paneOfPage(page));
 		},
 	};
 }
@@ -244,9 +244,8 @@ export function terminalPages(host: TerminalPagesHost): PageKindPort {
  */
 export async function endWorkspaceTerminals(
 	server: PtyServer,
-	workspaceId: string,
+	workspaceId: WorkspaceId,
 ): Promise<void> {
 	for (const pty of await server.list())
-		if (pty.kind === "terminal" && pty.workspaceId === workspaceId)
-			await server.kill(pty.id);
+		if (isTerminalOf(pty, workspaceId)) await server.kill(pty.id);
 }

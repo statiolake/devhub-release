@@ -3,6 +3,14 @@
  * told, and what it asks.
  */
 
+import { anEscalationRecord } from "../../../../model/escalations.testKit.js";
+import {
+	aToolEntry,
+	aRequestChoice,
+	anAssistantEntry,
+	aQuestion,
+	aPendingRequest,
+} from "../../../../model/conversation.testKit.js";
 import { anAgentId } from "../../../../model/ids.testKit.js";
 import { taskId, escalationId } from "../../../../model/orchestrationIds.js";
 import { describe, expect, it, vi } from "vitest";
@@ -148,27 +156,16 @@ describe("what an agent is told, asked and answered", () => {
 			undefined,
 		);
 		expect(first.message).toBe(
-			"On it.\n-- turn completed --\n-- Claude 1: working, turn running、開いている依頼 2 件; cursor e3",
+			"On it.\n-- turn completed --\n-- Claude 1: working, turn running (開いている依頼 2 件); cursor e3",
 		);
 		conversation.log = [
 			...conversation.log,
-			{
-				kind: "tool",
+			aToolEntry({
 				id: "e4" as EntryId,
-				parent: null,
 				tool: "Bash",
 				title: "npm test",
-				input: {},
 				status: "succeeded",
-				output: undefined,
-				spawns: undefined,
-				background: undefined,
-				outsideSandbox: false,
-				plan: undefined,
-				change: undefined,
-				asked: undefined,
-				denial: undefined,
-			},
+			}),
 		];
 		const next = await service.run(
 			{ verb: "agent-read", agent: "aaaa1111-0000", since: "e3" },
@@ -296,27 +293,26 @@ describe("what an agent is told, asked and answered", () => {
 		const answered = (
 			by?: NonNullable<Escalation["answer"]>["by"],
 			subject = SUBJECT,
-		): Escalation => ({
-			id: escalationId(7),
-			taskId: taskId(1),
-			title: "許可の確認: Claude 1",
-			origin: "devhub",
-			kind: "question",
-			condition: {
-				subject: "devhub",
-				kind: "permission",
-				marks: subject.replace(/^permission /u, ""),
-			},
-			question: { markdown: "rm -rf build", at: 0, options: ["Allow"] },
-			answer: {
-				markdown: "Allow",
-				at: 1,
-				option: "Allow",
-				...(by === undefined ? {} : { by }),
-			},
-			links: [],
-			createdAt: 0,
-		});
+		): Escalation =>
+			anEscalationRecord({
+				id: escalationId(7),
+				taskId: taskId(1),
+				title: "許可の確認: Claude 1",
+				origin: "devhub",
+				kind: "question",
+				condition: {
+					subject: "devhub",
+					kind: "permission",
+					marks: subject.replace(/^permission /u, ""),
+				},
+				question: { markdown: "rm -rf build", at: 0, options: ["Allow"] },
+				answer: {
+					markdown: "Allow",
+					at: 1,
+					option: "Allow",
+					...(by === undefined ? {} : { by }),
+				},
+			});
 		const leader = (escalations: readonly Escalation[]) => {
 			const { service, ports, conversation } = setup();
 			ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
@@ -361,7 +357,7 @@ describe("what an agent is told, asked and answered", () => {
 			// task beside it, not.
 			const { answer: _answer, ...open } = answered();
 			const { conversation, run } = leader([
-				{
+				anEscalationRecord({
 					id: escalationId(5),
 					taskId: taskId(1),
 					title: "公開してよいか",
@@ -373,9 +369,7 @@ describe("what an agent is told, asked and answered", () => {
 						options: ["すすめてよい", "直してほしい"],
 					},
 					answer: { markdown: "すすめてよい", at: 1, option: "すすめてよい" },
-					links: [],
-					createdAt: 0,
-				},
+				}),
 				{ ...open, id: escalationId(8) },
 			]);
 			await expect(run()).rejects.toThrow(
@@ -386,7 +380,7 @@ describe("what an agent is told, asked and answered", () => {
 
 		describe("the person's button is the choice the leader may pass; words are the leader's to read", () => {
 			const choices: PendingRequest["choices"] = [
-				{ id: "allow", label: "Allow", tone: "allow", takesText: false },
+				aRequestChoice({ id: "allow", label: "Allow", tone: "allow" }),
 				{ id: "deny", label: "Deny", tone: "deny", takesText: true },
 			];
 			const prompt = (
@@ -511,13 +505,10 @@ describe("agent read, long entries", () => {
 		made.conversation.state = "none";
 		made.conversation.log = [
 			...made.conversation.log,
-			{
-				kind: "assistant",
+			anAssistantEntry({
 				id: "e4" as EntryId,
-				parent: null,
 				blocks: [{ kind: "text", markdown: LONG }],
-				streaming: false,
-			},
+			}),
 			{
 				kind: "tool",
 				id: "e5",
@@ -802,15 +793,15 @@ describe("a request of several questions, answered in one call", () => {
 		header: string,
 		labels: readonly string[],
 		more: Partial<Question> = {},
-	): Question => ({
-		id,
-		header,
-		text: `${header}?`,
-		options: labels.map(option),
-		multiSelect: false,
-		allowsOther: true,
-		...more,
-	});
+	): Question =>
+		aQuestion({
+			id,
+			header,
+			text: `${header}?`,
+			options: labels.map(option),
+			allowsOther: true,
+			...more,
+		});
 
 	const four: Question[] = [
 		ask("q-db", "Database", ["Postgres", "SQLite"]),
@@ -821,12 +812,11 @@ describe("a request of several questions, answered in one call", () => {
 		ask("q-name", "Name", []),
 	];
 
-	const asking = (questions: readonly Question[]): PendingRequest => ({
-		id: "req-9" as RequestId,
-		entry: undefined,
-		subject: { kind: "question", questions },
-		choices: [],
-	});
+	const asking = (questions: readonly Question[]): PendingRequest =>
+		aPendingRequest({
+			id: "req-9" as RequestId,
+			subject: { kind: "question", questions },
+		});
 
 	const answerLine = (...words: string[]) => [
 		"agent",

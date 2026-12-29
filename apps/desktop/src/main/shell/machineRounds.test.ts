@@ -4,6 +4,7 @@
  * runs and while it quits.
  */
 
+import { loopTurn } from "../../model/waiting.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UserIntent } from "../../model/intents.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
@@ -43,18 +44,15 @@ function world() {
 	return { rounds, start, asked, dispatched, applied };
 }
 
-/** The round begun by `start` has run to its end. */
-const ended = () => new Promise((resolve) => setImmediate(resolve));
-
 describe("the rounds", () => {
 	it("begin with `start`, over the terminals of a machine with a Workspace and the Agents of one with an Agent", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
 		const { rounds, start, asked, dispatched, applied } = world();
 		rounds.follow();
-		await ended();
+		await loopTurn();
 		expect(asked).not.toHaveBeenCalled();
 		start();
-		await ended();
+		await loopTurn();
 		rounds.stop();
 		expect(asked).toHaveBeenCalledTimes(1);
 		// No Agent is on it; and a machine that did not answer changes no row.
@@ -113,7 +111,7 @@ describe("a round over terminals that failed", () => {
 			.mockImplementation(() => undefined);
 		const { rounds, start } = world();
 		start();
-		await ended();
+		await loopTurn();
 		rounds.stop();
 		expect(String(errors.mock.calls.at(-1)?.[0])).toContain(
 			"terminal activity on local:",
@@ -143,7 +141,7 @@ describe("a round over terminals that failed", () => {
 		);
 		const { rounds, start } = world();
 		start();
-		await ended();
+		await loopTurn();
 		rounds.stop();
 		expect(errors).not.toHaveBeenCalled();
 		expect(String(said.mock.calls.at(-1)?.[0])).toContain(

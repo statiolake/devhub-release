@@ -7,6 +7,7 @@
  * — find, the fresh marks — sees the entries through the chunks.
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -17,12 +18,7 @@ import type {
 } from "../../model/conversation";
 import { CHUNK_CLASS, CHUNKS_CLASS, UNFILLED } from "./chunkElements";
 import { CHUNK_SIZE, chunkEntries, type EntryChunk } from "./entryChunks";
-import {
-  draw,
-  entry,
-  installResizeObserver,
-  topLevel,
-} from "./surface.testKit";
+import { draw, entry, topLevel } from "./surface.testKit";
 import {
   assistant,
   entryEvent,
@@ -34,7 +30,6 @@ import {
 import { readSheet } from "../../../test/sheet";
 
 beforeAll(() => {
-  installResizeObserver();
   const box = () => DOMRect.fromRect({ x: 0, y: 0, width: 10, height: 10 });
   Element.prototype.getBoundingClientRect = box;
   Range.prototype.getBoundingClientRect = box;
@@ -195,7 +190,7 @@ describe("a long transcript, drawn in chunks", () => {
   it("finds words in every chunk", async () => {
     draw(foldedTranscript(turns(60)));
     const composer = screen.getByRole("textbox", { name: /メッセージ/ });
-    fireEvent.keyDown(composer, { key: "f", metaKey: true });
+    fireEvent.keyDown(composer, { key: "f", ...COMMAND_HELD });
     fireEvent.change(screen.getByRole("textbox", { name: "検索" }), {
       target: { value: "needle" },
     });

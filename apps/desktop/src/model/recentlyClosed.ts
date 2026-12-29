@@ -83,7 +83,9 @@
  * the model's, because nothing on screen is drawn from it but its picker.
  */
 
-import type { SessionId } from "./ids.js";
+import { clamp } from "./clamp.js";
+import { isWhole } from "./jsonValue.js";
+import { isAgentProfileId, type SessionId, type AgentId } from "./ids.js";
 import {
   abbreviateHome,
   locationKey,
@@ -92,16 +94,17 @@ import {
 } from "./location.js";
 import { AGENT_PROFILE_KINDS, isFollowedKind } from "./agentProfile.js";
 import { readTrail } from "./browserTrail.js";
-import { agoWords } from "./clockTime.js";
+import { agoWords, JUST_NOW } from "./clockTime.js";
 import type { WorktreeDisposition } from "./intents.js";
 import { pageKindWords } from "./pageKinds.js";
 import { cliSession } from "./sessionMeta.js";
 import {
+  called,
+  entriesOf,
   absolutePath,
   storedAgentName,
   checked,
   lenient,
-  listOf,
   memberOf,
   notesOf,
   number,
@@ -112,6 +115,9 @@ import {
   type ReadBy,
 } from "./stateReading.js";
 import { isIdOrPrefix, onlyNamed } from "./idNames.js";
+
+/** The list of what was closed, by name. */
+export const RECENTLY_CLOSED_LABEL = "最近閉じた項目";
 
 /** How many closed things are remembered. The oldest is forgotten first. */
 export const RECENTLY_CLOSED_LIMIT = 50;
@@ -125,14 +131,15 @@ const place = tagged("kind", {
   ssh: { host: said, path: absolutePath },
 });
 
+/** An Agent's id as a link may name it by, the Agent closed. */
+const isAliasId = (value: string): value is AgentId => isIdOrPrefix(value);
+
 /** A closed Agent, as reopening it needs it. */
 const index = (value: unknown): number | undefined =>
-  Number.isSafeInteger(value) && (value as number) >= 0
-    ? (value as number)
-    : undefined;
+  isWhole(value, 0) ? value : undefined;
 
 const closedAgent = record({
-  profile_id: text,
+  profile_id: checked(text, isAgentProfileId, "a profile id"),
   profile_kind: memberOf(AGENT_PROFILE_KINDS),
   display_name: storedAgentName,
   /** The name is a person's word, not DevHub's label. See `Agent.named`. */
@@ -146,7 +153,7 @@ const closedAgent = record({
    * and where it does not read: that is only a link that cannot find it.
    */
   agent_id: lenient((value) =>
-    typeof value === "string" && isIdOrPrefix(value) ? value : undefined,
+    typeof value === "string" && isAliasId(value) ? value : undefined,
   ),
   /**
    * Its loop and DevHub's goal, stopped, as the journal of the Agent that
@@ -206,7 +213,10 @@ const closedEntry = tagged("kind", {
     closed_at: number,
     place,
     /** The Agents that were running in it when it closed, in sidebar order. */
-    agents: listOf(closedAgent),
+    agents: entriesOf(
+      closedAgent,
+      called("閉じたエージェント", "display_name"),
+    ),
     /**
      * The worktree its close deleted, to be made again at `place.path`:
      * the repository's main worktree and the branch it had checked out.
@@ -318,7 +328,7 @@ export function restoreEntry(
   entry: ClosedEntryRecord,
   limit: number = RECENTLY_CLOSED_LIMIT,
 ): ClosedEntryRecord[] {
-  const at = Math.max(0, Math.min(index, stack.length));
+  const at = clamp(index, 0, stack.length);
   return [...stack.slice(0, at), entry, ...stack.slice(at)].slice(0, limit);
 }
 
@@ -463,7 +473,7 @@ export function closedAgentNamed(
   return onlyNamed(closedAgents(stack), name, ({ agent }) => agent.agent_id);
 }
 
-const aliasId = checked(text, isIdOrPrefix, "an Agent's id");
+const aliasId = checked(text, isAliasId, "an Agent's id");
 
 /**
  * A closed Agent brought back: the id it had, and the id it has now.
@@ -488,8 +498,8 @@ export const AGENT_ALIAS_LIMIT = 200;
  */
 export function rememberAlias(
   aliases: readonly AgentAliasRecord[],
-  from: string,
-  to: string,
+  from: AgentId,
+  to: AgentId,
   limit: number = AGENT_ALIAS_LIMIT,
 ): AgentAliasRecord[] {
   if (from === to) return [...aliases];
@@ -505,7 +515,7 @@ export function rememberAlias(
 export function aliasedAgent(
   aliases: readonly AgentAliasRecord[],
   name: string,
-): string | undefined {
+): AgentId | undefined {
   return onlyNamed(aliases, name, (alias) => alias.from)?.to;
 }
 
@@ -519,7 +529,7 @@ export const agentAliases = notesOf(
 /** What a `devhub:agent` link naming no open Agent does. */
 export type ClosedAgentLink =
   /** It came back under another id, which is open: select that one. */
-  | { readonly kind: "successor"; readonly agentId: string }
+  | { readonly kind: "successor"; readonly agentId: AgentId }
   /**
    * It is closed and its session can be resumed: reopen `entry` (its own,
    * or its Workspace's), unless an open Agent already runs `session`.
@@ -546,7 +556,7 @@ export function closedAgentLink(
     readonly aliases: readonly AgentAliasRecord[];
     readonly stack: readonly ClosedEntryRecord[];
     /** Whether an Agent with this id is open now. */
-    readonly isOpen: (agentId: string) => boolean;
+    readonly isOpen: (agentId: AgentId) => boolean;
   },
 ): ClosedAgentLink {
   const successor = aliasedAgent(state.aliases, name);
@@ -578,5 +588,5 @@ export function closedAgentLink(
 
 /** `5 分前に閉じた`, and `たった今閉じた` without the particle. */
 function closedWhen(ago: string): string {
-  return ago === "たった今" ? "たった今閉じた" : `${ago}に閉じた`;
+  return ago === JUST_NOW ? `${JUST_NOW}閉じた` : `${ago}に閉じた`;
 }

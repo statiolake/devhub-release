@@ -17,6 +17,10 @@ import type { LoadMetadata } from "../storage/stateStore.js";
 import { electron } from "../electron.js";
 import type { BoardNotice } from "./noticeBoard.js";
 
+/** How a state file set aside comes back. */
+const putBack = (what: string, path: string) =>
+	`元に戻すには、DevHub を終了し、${what}を直して ${path} に置いてから起動してください。`;
+
 export function stateUnread(
 	{ origin, corruptionDetail, setAside, recoveryReason }: LoadMetadata,
 	path: string,
@@ -29,7 +33,7 @@ export function stateUnread(
 		summary: `ワークスペースとエージェントの記録を読み取れなかったため、${origin === "backup" ? "ひとつ前の記録で" : "空の状態で"}起動しました。`,
 		detail: [
 			`${origin === "backup" ? "その記録にない" : "以前の"}エージェントのセッションは終了せず、下書きや送信待ちのメッセージも残しています。タスクのエージェントは、会話を再開すると、残っているセッションを先に終了します。タスクのないエージェントは動き続けるため、同じ会話を再開すると二重に動きます。`,
-			`元に戻すには、DevHub を終了し、${setAside.join(" または ")} を直して ${path} に置いてから起動してください。`,
+			`${putBack(`${setAside.join(" または ")} `, path)}`,
 			"戻さずに次に起動すると、残っているセッションは終了し、下書きとメッセージも削除されます。",
 		].join("\n"),
 		...(corruptionDetail === undefined ? {} : { technical: corruptionDetail }),
@@ -85,7 +89,7 @@ export function mendedNotice(
 			...(cut.length > 0
 				? [`${String(AGENT_NAME_MAX)} 文字に短くしたもの: ${named(cut)}。`]
 				: []),
-			`元のファイルは ${file} に残しています。元に戻すには、DevHub を終了し、そのファイルを直して ${path} に置いてから起動してください。`,
+			`元のファイルは ${file} に残しています。${putBack("そのファイル", path)}`,
 			...(how.more?.(out.length > 0) ?? []),
 		].join("\n"),
 		technical: mends.map((one) => one.reason).join("\n"),

@@ -6,8 +6,10 @@
  * Pure.
  */
 
+import { listed } from "./cutText.js";
 import {
   APPROVED,
+  type DoneMode,
   type StateCondition,
   type WorkflowEntry,
   type WorkflowField,
@@ -23,12 +25,13 @@ export function primaryEntryPoint(
 
 export interface WorkflowPlacement {
   readonly lane: string | null;
+  /** By `loginKey`, sorted: two placements are one where these are equal. */
   readonly assignees: readonly string[];
 }
 
 /** Where a card is, in words. */
 export function placementWords({ lane, assignees }: WorkflowPlacement): string {
-  return `レーン ${lane ?? "なし"}、担当者 ${assignees.join(", ") || "なし"}`;
+  return `レーン ${lane ?? "なし"}、担当者 ${listed(assignees)}`;
 }
 
 /** DevHub's one write of a workflow placement: a state's `entry`. */
@@ -51,6 +54,27 @@ export type WorkflowReading =
   | { readonly kind: "unmatched" }
   | { readonly kind: "notRead" };
 
+/** Whether state `name` is one of several a card may be in. */
+export function isAmbiguousWith(
+  reading: WorkflowReading,
+  name: string,
+): boolean {
+  return (
+    reading.kind === "ambiguous" &&
+    reading.candidates.some((one) => one.name === name)
+  );
+}
+
+/** The one state a card is read in; undefined: in none, in several, or not read. */
+export function stateIn<S>(
+  reading:
+    | { readonly kind: "matched"; readonly state: S }
+    | { readonly kind: "ambiguous" | "unmatched" | "notRead" }
+    | undefined,
+): S | undefined {
+  return reading?.kind === "matched" ? reading.state : undefined;
+}
+
 /** Whether a step is approved now; undefined: not known yet. */
 export type StepApproval = (step: string) => boolean | undefined;
 
@@ -62,24 +86,24 @@ export interface PendingStep {
   readonly state: string;
 }
 
-/** The step still to be approved before a task enters `state`. */
-function entryHeldBy(
-  { approval }: WorkflowState,
-  approved: StepApproval,
-): string | undefined {
-  return approval !== undefined && approved(approval) !== true
-    ? approval
-    : undefined;
+/** How `task done` closes the task in `state` with nobody asked; undefined: the master confirms it, or it is not done there. */
+export function doneUnasked({
+  done,
+}: WorkflowState): Exclude<DoneMode, "confirm"> | undefined {
+  return done === "confirm" ? undefined : done;
 }
 
-/** The step still to be approved before a task leaves `state`. */
-function exitHeldBy(
-  { exit_approval: approval }: WorkflowState,
+/** Whether nothing is asked of a task in `state` for now: its work is put off, or paused. */
+export function isQuiet({ work }: WorkflowState): boolean {
+  return work === "deferred" || work === "paused";
+}
+
+/** `step` while it is still to be approved: a state's `approval` before a task enters it, its `exit_approval` before one leaves. */
+function heldBy(
+  step: string | undefined,
   approved: StepApproval,
 ): string | undefined {
-  return approval !== undefined && approved(approval) !== true
-    ? approval
-    : undefined;
+  return step !== undefined && approved(step) !== true ? step : undefined;
 }
 
 /**
@@ -93,10 +117,10 @@ export function moveHeldBy(
   to: string,
 ): PendingStep | undefined {
   const next = states.find((state) => state.name === to);
-  const entry = next && entryHeldBy(next, approved);
+  const entry = next && heldBy(next.approval, approved);
   if (entry !== undefined) return { step: entry, gates: "enter", state: to };
   if (reading.kind !== "matched" || reading.state.name === to) return undefined;
-  const exit = exitHeldBy(reading.state, approved);
+  const exit = heldBy(reading.state.exit_approval, approved);
   return exit === undefined
     ? undefined
     : { step: exit, gates: "leave", state: reading.state.name };
@@ -116,14 +140,15 @@ export function pendingSteps(
   approved: StepApproval,
 ): readonly PendingStep[] {
   if (reading.kind === "notRead") return [];
-  const here = reading.kind === "matched" ? reading.state : undefined;
-  const leaving = here && exitHeldBy(here, approved);
+  const here = stateIn(reading);
+  const leaving = here && heldBy(here.exit_approval, approved);
   return [
     ...(here === undefined || leaving === undefined
       ? []
       : [{ step: leaving, gates: "leave" as const, state: here.name }]),
     ...states.flatMap((state) => {
-      const step = state === here ? undefined : entryHeldBy(state, approved);
+      const step =
+        state === here ? undefined : heldBy(state.approval, approved);
       return step === undefined
         ? []
         : [{ step, gates: "enter" as const, state: state.name }];
@@ -174,8 +199,7 @@ export function workflowBreach(
     const stays =
       reading.kind === "matched"
         ? reading.state.name === left.name
-        : reading.kind === "ambiguous" &&
-          reading.candidates.some((one) => one.name === left.name);
+        : isAmbiguousWith(reading, left.name);
     if (!stays && approved(left.exit_approval) === false)
       return { kind: "leave", state: left, step: left.exit_approval };
   }
@@ -221,7 +245,7 @@ export function readWorkflow(
     found[0] ??
     states.find(
       (one) =>
-        one.when.length === 0 && entryHeldBy(one, approved) === undefined,
+        one.when.length === 0 && heldBy(one.approval, approved) === undefined,
     );
   if (state !== undefined) return { kind: "matched", state };
   return { kind: "unmatched" };
@@ -237,7 +261,7 @@ export function workflowEntries(
     const entry = state.entry;
     if (entry === undefined || facts["issue.state"] !== "open") return [];
     // Its entry requires its approval.
-    if (entryHeldBy(state, approved) !== undefined) return [];
+    if (heldBy(state.approval, approved) !== undefined) return [];
     const after: WorkflowFacts = {
       ...facts,
       ...(entry.lane === undefined ? {} : { "issue.lane": entry.lane }),
@@ -252,10 +276,8 @@ export function workflowEntries(
           }
         : {}),
     };
-    const applied = readWorkflow(states, after, approved);
-    return applied.kind === "matched" && applied.state.name === state.name
-      ? [{ ...state, entry }]
-      : [];
+    const applied = stateIn(readWorkflow(states, after, approved));
+    return applied?.name === state.name ? [{ ...state, entry }] : [];
   });
 }
 

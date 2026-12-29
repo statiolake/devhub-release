@@ -25,6 +25,9 @@
  * it against the window.
  */
 
+import { clamp } from "../../../model/clamp";
+import { keyOfRegion, regionOf } from "../../window/focusAt";
+import { workspaceIdWritten, type WorkspaceId } from "../../../model/ids";
 import { useCallback, useEffect, useRef } from "react";
 import { regionKey } from "../../../model/windowLayout";
 import type { TooltipLine } from "../../tooltip/lines";
@@ -127,7 +130,7 @@ export interface RowTooltipProps {
    * Somebody looks at this Workspace's row: what it says is read again if it
    * is old, and the tooltip says it as it comes (`LIVE_TICK_MS`).
    */
-  readonly onLook?: (workspaceId: string) => void;
+  readonly onLook?: (workspaceId: WorkspaceId) => void;
 }
 
 /**
@@ -136,10 +139,9 @@ export interface RowTooltipProps {
  * one document, and a row's tooltip is about the Sidebar's rows only.
  */
 function inSidebar(target: Element): boolean {
-  const region = target.closest<HTMLElement>("[data-region-key]");
+  const region = regionOf(target);
   return (
-    region === null ||
-    region.dataset["regionKey"] === regionKey({ kind: "sidebar" })
+    region === null || keyOfRegion(region) === regionKey({ kind: "sidebar" })
   );
 }
 
@@ -187,15 +189,10 @@ export function RowTooltip({ generation, onLook }: RowTooltipProps = {}) {
     // a row on screen. `top` and `bottom` are clipped independently so that
     // a row leaving by either edge shrinks rather than moves.
     const column =
-      element
-        .closest<HTMLElement>("[data-region-key]")
-        ?.getBoundingClientRect() ??
+      regionOf(element)?.getBoundingClientRect() ??
       new DOMRect(0, 0, window.innerWidth, window.innerHeight);
-    const top = Math.max(column.top, Math.min(level.top, column.bottom));
-    const bottom = Math.max(
-      column.top,
-      Math.min(level.top + level.height, column.bottom),
-    );
+    const top = clamp(level.top, column.top, column.bottom);
+    const bottom = clamp(level.top + level.height, column.top, column.bottom);
     if (bottom <= top) return;
     showTooltip({
       lines,
@@ -229,7 +226,9 @@ export function RowTooltip({ generation, onLook }: RowTooltipProps = {}) {
       resting.current = undefined;
     };
     const lookAt = (element: HTMLElement) => {
-      const workspaceId = element.dataset["tooltipWorkspace"];
+      const workspaceId = workspaceIdWritten(
+        element.dataset["tooltipWorkspace"],
+      );
       if (workspaceId === undefined) return;
       looking.current = setTimeout(() => {
         looked.current?.(workspaceId);

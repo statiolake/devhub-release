@@ -16,11 +16,13 @@
  * Pure.
  */
 
+import { quoted } from "./markdownQuote.js";
 import { taskMark, taskTag } from "./orchestrationIds.js";
+import { CARD_ACCESS_WORDS } from "./projectStatus.js";
 import { cutTo } from "./cutText.js";
 import type { Task } from "./tasks.js";
 import { MINUTE_MS } from "./clock.js";
-import type { SkippedProfile } from "./orchestratorPurposes.js";
+import { skippedList, type SkippedProfile } from "./orchestratorPurposes.js";
 import type { RowKind } from "./condition.js";
 import { clockTime } from "./clockTime.js";
 import { TITLE_LIMIT } from "./escalationChecks.js";
@@ -30,23 +32,35 @@ import {
   LEADER_CAN,
   type FailedAct,
   type TaskAct,
+  IT_TAKES_WORDS,
 } from "./failedAct.js";
-import { ROW_RULES, type ReportWords, type RungTold } from "./row.js";
+import {
+  ROW_RULES,
+  RUNG_WORDS,
+  type ReportWords,
+  type RungTold,
+  CAN_HEADING,
+} from "./row.js";
 import type { TaskMoment } from "./taskMoment.js";
 import { taskStateOf } from "./taskState.js";
-import { TROUBLE_BUTTONS, type Trouble } from "./troubles.js";
+import { TROUBLE_BUTTONS, type Trouble, BAR_REACHES } from "./troubles.js";
 import {
   causeOf,
   waitCauseWords,
   isCause,
   isStep,
-  RUNG_TO,
   stepRule,
   type Cause,
   type Due,
   type NextStep,
   type Wait,
 } from "./wait.js";
+
+const TRIED_HEADING = "## DevHub が試したこと";
+
+/** What brings a leader's turn on sooner than the limits of its profiles do. */
+export const ADD_A_PROFILE =
+  "急ぐなら、設定ウインドウの Orchestrator の「… のプロファイル」に別の CLI のプロファイルを足してください。";
 
 /** How the open report on a cause has a task: in `Trouble.tasks`, or in `Trouble.resting`. */
 export type OnCause = "stands" | "rests";
@@ -115,7 +129,7 @@ const ACT_CAN: Readonly<Partial<Record<TaskAct, string>>> = {
   cleanup:
     "上の理由を取り除いてください（worktree で動いている処理を止める、権限を直す、保存していないエディタを保存するなど）。取り除けば、次に試したときに片付いて、このタスクもこの報告もひとりでに閉じます。",
   leader_turn: LEADER_CAN,
-  send: "メンバーを開いて、入力を受け付けるか（サインイン、使用上限、固まっていないか）を確かめてください。",
+  send: `メンバーを開いて、${IT_TAKES_WORDS}`,
   question: "メンバーを開いて、待っている質問があれば直接答えてください。",
   screening: "この下のエスカレーションに、直接答えてください。",
   wait_check:
@@ -156,7 +170,7 @@ export function ownReport(
   const tries = [
     ...tried.rungs.map(
       (one) =>
-        `- ${clockTime(one.at, shown.now)}: 「${ROW_RULES[one.event].title}」を${RUNG_TO[one.to]}に${one.failed === true ? "伝えようとしたが、その番が失敗した" : "伝えた"}`,
+        `- ${clockTime(one.at, shown.now)}: 「${ROW_RULES[one.event].title}」を${RUNG_WORDS[one.to]}に${one.failed === true ? "伝えようとしたが、その番が失敗した" : "伝えた"}`,
     ),
     ...(tried.stood === undefined
       ? []
@@ -185,14 +199,12 @@ export function ownReport(
       failed !== undefined
         ? `「${task.title}」（${ref}）の${why}。最後の失敗の理由:`
         : `「${task.title}」（${ref}）は誰も動かしておらず、DevHub もこれ以上進められません: ${why}。`,
-      ...(failed !== undefined
-        ? ["", ...failed.reason.shown.split("\n").map((line) => `> ${line}`)]
-        : []),
+      ...(failed !== undefined ? ["", quoted(failed.reason.shown)] : []),
       "",
-      "## DevHub が試したこと",
+      TRIED_HEADING,
       ...(tries.length === 0 ? ["- まだ誰にも何も伝えていない"] : tries),
       "",
-      "## できること",
+      CAN_HEADING,
       ...(can === undefined ? [] : [`- ${can}`]),
       `- 「${TROUBLE_BUTTONS.retry}」: ${
         failed !== undefined
@@ -208,9 +220,7 @@ export function ownReport(
       }`,
       ...(failed?.act === "cleanup"
         ? []
-        : [
-            "- 下のバーで言葉を送れば、メンバー（いなければリーダー）に届く。もう要らないタスクなら、完了にするか外す。",
-          ]),
+        : [`- ${BAR_REACHES}もう要らないタスクなら、完了にするか外す。`]),
     ].join("\n"),
   };
 }
@@ -234,6 +244,9 @@ export interface CauseReading {
   readonly now: number;
 }
 
+const stoppedBecause = (cause: Parameters<typeof waitCauseWords>[0]) =>
+  `${waitCauseWords(cause)}ので、タスクが止まっている`;
+
 /** What each cause is, in a clause, and what the person can do about it. */
 function causeText(
   cause: Cause,
@@ -247,7 +260,7 @@ function causeText(
   switch (cause.kind) {
     case "no_leader":
       return {
-        title: `${waitCauseWords(cause)}ので、タスクが止まっている`,
+        title: stoppedBecause(cause),
         what: "次はリーダーに伝える番ですが、Orchestrator（リーダー）が動いていません。",
         can: "Orchestrator を起動してください。起動すれば DevHub が続きを伝え、この報告はひとりでに閉じます。",
         retry: "止まっているタスクすべてで、いまもう一度伝えてみる。",
@@ -255,28 +268,28 @@ function causeText(
     case "no_profile": {
       const until = read.profiles?.until;
       return {
-        title: `${waitCauseWords(cause)}ので、タスクが止まっている`,
+        title: stoppedBecause(cause),
         what: `リーダーの番を始められるプロファイルがありません${until === undefined ? "" : `（${clockTime(until, read.now)} に使えるようになる見込み）`}。伝えることは保留してあり、失われていません。`,
-        can: "急ぐなら、設定ウインドウの Orchestrator の「… のプロファイル」に別の CLI のプロファイルを足してください。使えるようになれば DevHub が続きを伝え、この報告はひとりでに閉じます。",
+        can: `${ADD_A_PROFILE}使えるようになれば DevHub が続きを伝え、この報告はひとりでに閉じます。`,
         retry:
           "保留している番をすべて、いまもう一度始めてみる。モードがオフの間は、オンにしたときに始める。",
       };
     }
     case "github":
       return {
-        title: `${waitCauseWords(cause)}ので、タスクが止まっている`,
+        title: stoppedBecause(cause),
         what: "カードの今の状態を GitHub から読めないので、DevHub は次のことを決められません。",
         can: "GitHub の稼働状況、このコンピュータから GitHub への接続（プロキシ、VPN）、トークンの期限を確かめてください。読めるようになれば DevHub が続きを進め、この報告はひとりでに閉じます。",
         retry: "止まっているタスクすべてのカードを、いまもう一度読む。",
       };
     case "card":
       return {
-        title: `${waitCauseWords(cause)}: ${read.url ?? cause.key}`.slice(
-          0,
-          200,
+        title: cutTo(
+          `${waitCauseWords(cause)}: ${read.url ?? cause.key}`,
+          TITLE_LIMIT,
         ),
         what: `GitHub が ${read.url ?? "このカード"} を見せません（ないか、このトークンでは読めません）。カードの状態が分からないので、DevHub は次のことを決められません。`,
-        can: "URL が正しいか、トークンのスコープ（repo, read:project）と、リポジトリ・Project へのアクセスを確かめてください。要らないリンクなら、リーダーに外すよう頼んでください。読めれば、この報告はひとりでに閉じます。",
+        can: `URL が正しいか、${CARD_ACCESS_WORDS}を確かめてください。要らないリンクなら、リーダーに外すよう頼んでください。読めれば、この報告はひとりでに閉じます。`,
         retry: "このカードを、いまもう一度読む。",
       };
   }
@@ -302,10 +315,7 @@ export function causeReport(
           "",
           "- 間隔をあけて、読めるまで何度でも読み直す",
         ]),
-    ...(read.profiles?.skipped ?? []).map(
-      ({ profile, unusable }) =>
-        `- ${profile}（${unusable.provider}）: ${unusable.reason.shown}${unusable.until === undefined ? "" : `、${clockTime(unusable.until, read.now)} まで`}`,
-    ),
+    ...skippedList(read.profiles?.skipped ?? [], read.now),
   ];
   return {
     ...(last === undefined ? {} : { reason: last.reason }),
@@ -316,9 +326,9 @@ export function causeReport(
       "",
       "## 止まっているタスク",
       ...read.tasks.map((one) => `- ${taskTag(one)}`),
-      ...(tried.length === 0 ? [] : ["", "## DevHub が試したこと", ...tried]),
+      ...(tried.length === 0 ? [] : ["", TRIED_HEADING, ...tried]),
       "",
-      "## できること",
+      CAN_HEADING,
       `- ${words.can}`,
       `- 「${TROUBLE_BUTTONS.retry}」: ${words.retry}原因が残っていれば、この報告のまま残る。`,
       ...(read.seen

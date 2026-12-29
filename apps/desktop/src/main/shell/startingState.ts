@@ -132,7 +132,11 @@ export async function startingState(
 		if (!(error instanceof StateError)) throw error;
 		throw new StartupRefusal(
 			STATE_REFUSED_TITLE,
-			`${error.describe(stateStore.path)}\n\nDevHub はこのファイルに手を加えずに終了します。ファイルを直すか別の場所へ移してから、もう一度起動してください。`,
+			`${error.describe(stateStore.path)}\n\nDevHub はこのファイルに手を加えずに終了します。${
+				error.code === "STATE_NEWER_VERSION"
+					? "DevHub を新しいものに更新してから起動してください。この DevHub に戻すなら、更新する前に控えておいたファイルに置き換えます。"
+					: "ファイルを直すか別の場所へ移してから、もう一度起動してください。"
+			}`,
 			{ cause: error },
 		);
 	}

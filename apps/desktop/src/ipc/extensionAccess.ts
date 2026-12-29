@@ -7,29 +7,25 @@
  * it answers (`main/extensions/services.ts`).
  */
 
+import type { WorkspaceId } from "../model/ids.js";
 import type {
 	Capability,
 	PartRole,
 } from "../../../../packages/extension-api/devhub.js";
 import { memberNamed } from "../model/extensions/apiMembers.js";
 import { accessOf, type PartPlace } from "../model/extensions/capabilities.js";
-import type { BrokerExtension } from "./extensionBroker.js";
-import { RPC_ERRORS, RpcError } from "./extensionHost.js";
+import type { BrokerExtension, PlacedPart } from "./extensionBroker.js";
+import { refused, RPC_ERRORS, RpcError, partOf } from "./extensionHost.js";
 
 /** Who called, as DevHub knows it from the port. */
 export interface Caller {
 	readonly extension: BrokerExtension;
 	readonly role: PartRole;
-	/** The Workspace a machine or toolchain part serves; `null` for `ui`. */
-	readonly workspace: string | null;
+	/** `homeOf` it. */
+	readonly workspace: WorkspaceId | null;
 	readonly place: PartPlace;
 	/** `machine@build-box`, for the log. */
 	readonly label: string;
-}
-
-/** A refusal that is not a capability's: the message says why. */
-export function refused(message: string): RpcError {
-	return new RpcError({ code: RPC_ERRORS.refused, message });
 }
 
 export function partPlaceLabel(place: PartPlace): string {
@@ -56,7 +52,7 @@ export function capabilityRefusal(
 	capability: Capability,
 ): RpcError | undefined {
 	const { manifest } = caller.extension;
-	const who = `the ${caller.role} part of ${manifest.name}`;
+	const who = partOf(caller.role, manifest.name);
 	const denied = (message: string, hostsLine?: string): RpcError =>
 		new RpcError({
 			code: RPC_ERRORS.permission,
@@ -98,19 +94,42 @@ export function capabilityRefusal(
 }
 
 /**
- * Whether `workspace` is the part's own: the one its host was started for. A
- * `ui` part is no Workspace's, so none is its own.
+ * The Workspace a part runs for, once `workspace` wants it: a machine or
+ * toolchain part is one for each, a `ui` part one for them all, so no
+ * Workspace is its own (`null`).
+ */
+export function homeOf<Named extends string>(
+	role: PartRole,
+	workspace: Named,
+): Named | null {
+	return role === "ui" ? null : workspace;
+}
+
+/**
+ * Whether `workspace` is the part's own (`homeOf`). The role is asked too, not
+ * only what the caller says it serves: a `ui` part has none, whatever it says.
  */
 export function isOwnWorkspace(
-	part: { readonly role: PartRole; readonly workspace: string | null },
+	part: Pick<PlacedPart, "role" | "workspace">,
 	workspace: string,
 ): boolean {
-	return part.role !== "ui" && workspace === part.workspace;
+	return (
+		part.workspace === workspace && homeOf(part.role, workspace) === workspace
+	);
+}
+
+/** Whether what happens in `workspace` is the part's to hear: in its own, or in any for one that has none. */
+export function hears(
+	part: Pick<PlacedPart, "role" | "workspace">,
+	workspace: WorkspaceId,
+): boolean {
+	return part.workspace === null || isOwnWorkspace(part, workspace);
 }
 
 /**
  * Whether `caller` may have `member` done in `workspace`: in its own always,
- * in any other with `workspaces`. The reason it may not, or none.
+ * in any other with `workspaces`. The reason it may not, or none. `workspace`
+ * is as the caller named it: a name that is no id is no Workspace of its own.
  */
 export function workspaceRefusal(
 	caller: Caller,

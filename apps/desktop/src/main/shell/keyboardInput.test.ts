@@ -7,12 +7,15 @@
  * Chromium reports — not the physical key — is what a chord is matched by.
  */
 
-import { agentProfileId } from "../../model/ids.js";
-import { workspaceRoot } from "../../model/location.js";
+import { aBinding } from "../../model/keybindings.testKit.js";
+import { claude } from "../../model/agents.testKit.js";
+import { AppModel } from "../../model/appModel.js";
+import { workspaceLocation } from "../../model/location.js";
+import { Workspace } from "../../model/workspace.js";
+import { region, keyDown, groundOf } from "./chords.testKit.js";
 import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import { browserWith } from "../../model/browserChrome.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import { parseKeys } from "../../model/vimKeys.js";
 
 vi.mock("../electron.js", () => ({
@@ -36,105 +39,33 @@ const { MainKeymap } = await import("../../model/keybindings.js");
 const { SHELL_ORIGIN } = await import("./shellPageProtocol.js");
 const { hostPlatform } = await import("../../model/keyNotation.js");
 type KeySurface = import("./keySurface.js").KeySurface;
-type DocumentRegion = import("./keySurface.js").DocumentRegion;
 
 type ChordHost = Parameters<typeof handleInput>[0];
 
-/** One `Input`, with the fields Electron fills in and nothing invented. */
-function input(
-	code: string,
-	key: string,
-	overrides: Partial<Electron.Input> = {},
-): Electron.Input {
-	return {
-		type: "keyDown",
-		key,
-		code,
-		isAutoRepeat: false,
-		isComposing: false,
-		shift: false,
-		control: false,
-		alt: false,
-		meta: false,
-		location: 0,
-		modifiers: [],
-		...overrides,
-	};
-}
-
-const PREFIX = input("KeyQ", "q", { meta: true });
+const PREFIX = keyDown("q", "KeyQ", { meta: true });
 /** A page of somebody else's: a browser tab's, whose keys are its own. */
 const PAGE: KeySurface = { url: "https://example.com/" };
-const region = (name: DocumentRegion): KeySurface => ({ region: name });
 
-const SNAPSHOT: AppSnapshotWire = {
-	schemaVersion: 1,
-	revision: 1,
-	readiness: "ready",
-	showing: "s-0",
-	// On Scratch — today's daily folder, a workspace with nothing in it.
-	selection: {
-		context: { kind: "workspace", workspaceId: aWorkspaceId("s-0") },
-	},
-	scratchWorkspaceId: aWorkspaceId("s-0"),
-	sidebar: { width: 248, collapsed: false },
-	smartButtons: {},
-	// One workspace with one Agent, unread, so that every cycle — including the
-	// one narrowed to unread Agents — has somewhere to go and a chord that was
-	// recognised is visibly distinct from one that was not.
-	workspaces: [
-		{
-			id: aWorkspaceId("s-0"),
-			label: "Scratch",
-			location: { kind: "local" },
-			root: workspaceRoot("/workspaces/junk/20260923"),
-			displayRoot: "/workspaces/junk/20260923",
-			key: "/workspaces/junk/20260923",
-			groupKey: "/workspaces/junk/20260923",
-			state: { kind: "available" },
-			close: { kind: "idle" },
-			canCreateAgent: true,
-			agents: [],
-		},
-		{
-			id: aWorkspaceId("w-1"),
-			label: "widget",
-			location: { kind: "local" },
-			root: workspaceRoot("/workspaces/widget"),
-			displayRoot: "/workspaces/widget",
-			key: "/workspaces/widget",
-			groupKey: "/workspaces/widget",
-			state: { kind: "available" },
-			close: { kind: "idle" },
-			pinned: true,
-			canCreateAgent: true,
-			agents: [
-				{
-					id: anAgentId("a-1"),
-					workspaceId: aWorkspaceId("w-1"),
-					name: "Claude",
-					ordinal: 1,
-					profile: {
-						id: agentProfileId("claude"),
-						kind: "claude",
-						chosenModel: undefined,
-					},
-					presentation: "gui",
-					automaticActions: [],
-					drawn: { status: "idle", unread: "idle" },
-					close: { kind: "idle" },
-					named: false,
-					meta: {},
-					managed: false,
-					failure: undefined,
-					draftEnds: undefined,
-					launch: undefined,
-					activity: undefined,
-				},
-			],
-		},
-	],
-};
+/**
+ * On Scratch, a workspace with nothing in it. One more workspace with one
+ * Agent, unread, so that every cycle — including the one narrowed to unread
+ * Agents — has somewhere to go and a chord that was recognised is visibly
+ * distinct from one that was not.
+ */
+const opened = (id: string, path: string) =>
+	new Workspace(aWorkspaceId(id), workspaceLocation({ kind: "local", path }));
+const MODEL = new AppModel(opened("s-0", "/workspaces/junk/20260923"));
+MODEL.addWorkspace(opened("w-1", "/workspaces/widget"));
+MODEL.pinWorkspace(aWorkspaceId("w-1"));
+MODEL.addAgent(aWorkspaceId("w-1"), anAgentId("a-1"), claude, "none");
+// Somewhere to go Back and Forward to, from Scratch between them.
+for (const id of ["w-1", "s-0", "w-1"])
+	MODEL.selectContext(
+		{ kind: "workspace", workspaceId: aWorkspaceId(id) },
+		"explicit",
+	);
+MODEL.navigateHistory("back");
+MODEL.markAgentUnread(anAgentId("a-1"));
 
 function host(zoomActs = true) {
 	const calls: string[] = [];
@@ -146,7 +77,7 @@ function host(zoomActs = true) {
 			calls.push([name, ...args.map(String)].join(" "));
 		};
 	const own: Partial<ChordHost> = {
-		snapshot: () => SNAPSHOT,
+		ground: () => groundOf(MODEL),
 		interacted: (surface) => {
 			interactions.push(surface);
 		},
@@ -240,8 +171,8 @@ describe("a chord, as Electron delivers it", () => {
 	 * (`Quote`) on a JIS one. The character is the stroke.
 	 */
 	it.each([
-		["US", input("Semicolon", ":", { shift: true })],
-		["JIS", input("Quote", ":")],
+		["US", keyDown(":", "Semicolon", { shift: true })],
+		["JIS", keyDown(":", "Quote")],
 	])("opens the command line on prefix + ':' (%s)", (_layout, colon) => {
 		const { calls, chordHost } = host();
 		expect(type(chordHost, [PREFIX, colon])).toEqual([true, true]);
@@ -250,13 +181,13 @@ describe("a chord, as Electron delivers it", () => {
 
 	it("does not open the command line on a semicolon", () => {
 		const { calls, chordHost } = host();
-		type(chordHost, [PREFIX, input("Semicolon", ";")]);
+		type(chordHost, [PREFIX, keyDown(";", "Semicolon")]);
 		expect(calls).toEqual([]);
 	});
 
 	it("swallows the prefix and the second stroke, and runs the command", () => {
 		const { calls, chordHost } = host();
-		const taken = type(chordHost, [PREFIX, input("KeyF", "f")]);
+		const taken = type(chordHost, [PREFIX, keyDown("f", "KeyF")]);
 		expect(taken).toEqual([true, true]);
 		expect(calls).toEqual(["add_workspace"]);
 	});
@@ -273,7 +204,7 @@ describe("a chord, as Electron delivers it", () => {
 	it("completes on one surface what was armed on another", () => {
 		const { calls, chordHost } = host();
 		expect(type(chordHost, [PREFIX], PAGE)).toEqual([true]);
-		expect(type(chordHost, [input("KeyF", "f")], region("shell"))).toEqual([
+		expect(type(chordHost, [keyDown("f", "KeyF")], region("shell"))).toEqual([
 			true,
 		]);
 		expect(calls).toEqual(["add_workspace"]);
@@ -298,7 +229,9 @@ describe("a chord, as Electron delivers it", () => {
 				resetChordRouterForTests();
 				const { calls, chordHost } = host();
 				expect(type(chordHost, [PREFIX], armed)).toEqual([true]);
-				expect(type(chordHost, [input("KeyF", "f")], finished)).toEqual([true]);
+				expect(type(chordHost, [keyDown("f", "KeyF")], finished)).toEqual([
+					true,
+				]);
 				expect(calls).toEqual(["add_workspace"]);
 			}
 		}
@@ -310,13 +243,16 @@ describe("a chord, as Electron delivers it", () => {
 	 */
 	it("hands the jump to Scratch to the host", () => {
 		const { calls, chordHost } = host();
-		type(chordHost, [PREFIX, input("KeyJ", "J", { shift: true, meta: true })]);
+		type(chordHost, [
+			PREFIX,
+			keyDown("J", "KeyJ", { shift: true, meta: true }),
+		]);
 		expect(calls).toEqual(["toggle-place scratch"]);
 	});
 
 	it("hands Shift+O to the Orchestrator toggle, and leaves the bare o to the panes", () => {
 		const { calls, chordHost } = host();
-		type(chordHost, [PREFIX, input("KeyO", "O", { shift: true })]);
+		type(chordHost, [PREFIX, keyDown("O", "KeyO", { shift: true })]);
 		expect(calls).toEqual(["toggle-place orchestrator"]);
 	});
 
@@ -326,8 +262,8 @@ describe("a chord, as Electron delivers it", () => {
 		const { calls, chordHost } = host();
 		const taken = type(chordHost, [
 			PREFIX,
-			input("ShiftLeft", "Shift", { shift: true }),
-			input("KeyP", "P", { shift: true }),
+			keyDown("Shift", "ShiftLeft", { shift: true }),
+			keyDown("P", "KeyP", { shift: true }),
 		]);
 		expect(taken).toEqual([true, false, true]);
 		// `Shift+P` moves the tab left.
@@ -375,8 +311,8 @@ describe("a chord, as Electron delivers it", () => {
 			const { calls, chordHost } = host();
 			type(chordHost, [
 				PREFIX,
-				input("ShiftLeft", "Shift", { shift: true }),
-				input(code, key, { shift: !/^[a-z]$/u.test(key) }),
+				keyDown("Shift", "ShiftLeft", { shift: true }),
+				keyDown(key, code, { shift: !/^[a-z]$/u.test(key) }),
 			]);
 			expect(calls).toEqual(reaches === undefined ? [] : [named(reaches)]);
 		});
@@ -396,7 +332,7 @@ describe("a chord, as Electron delivers it", () => {
 		"cancels the chord on a key reported as %s",
 		(key) => {
 			const { calls, chordHost } = host();
-			const taken = type(chordHost, [PREFIX, input("KeyF", key)]);
+			const taken = type(chordHost, [PREFIX, keyDown(key, "KeyF")]);
 			expect(taken).toEqual([true, true]);
 			expect(calls).toEqual([]);
 		},
@@ -405,14 +341,14 @@ describe("a chord, as Electron delivers it", () => {
 	it("swallows a mistyped second stroke rather than letting it through", () => {
 		const { calls, chordHost } = host();
 		// A key the prefix has nothing on.
-		const taken = type(chordHost, [PREFIX, input("KeyQ", "q")]);
+		const taken = type(chordHost, [PREFIX, keyDown("q", "KeyQ")]);
 		expect(taken).toEqual([true, true]);
 		expect(calls).toEqual([]);
 	});
 
 	it("tells of a command that had nothing to act on, its keys taken", () => {
 		const { calls, chordHost } = host();
-		const taken = type(chordHost, [PREFIX, input("KeyY", "y")]);
+		const taken = type(chordHost, [PREFIX, keyDown("y", "KeyY")]);
 		expect(taken).toEqual([true, true]);
 		expect(calls).toEqual(["nothingToDo"]);
 	});
@@ -420,9 +356,9 @@ describe("a chord, as Electron delivers it", () => {
 	it("leaves everything alone when no prefix is armed", () => {
 		const { calls, chordHost } = host();
 		const taken = type(chordHost, [
-			input("KeyF", "f"),
-			input("KeyP", "P", { shift: true }),
-			input("ShiftLeft", "Shift", { shift: true }),
+			keyDown("f", "KeyF"),
+			keyDown("P", "KeyP", { shift: true }),
+			keyDown("Shift", "ShiftLeft", { shift: true }),
 		]);
 		expect(taken).toEqual([false, false, false]);
 		expect(calls).toEqual([]);
@@ -445,7 +381,7 @@ describe("a chord, as Electron delivers it", () => {
 		const roles: string[] = [];
 		handleInput(
 			chordHost,
-			input("KeyA", "a", { meta: true }),
+			keyDown("a", "KeyA", { meta: true }),
 			{ url: `${SHELL_ORIGIN}/settings.html` },
 			() => undefined,
 			(role) => roles.push(role),
@@ -455,7 +391,7 @@ describe("a chord, as Electron delivers it", () => {
 		roles.length = 0;
 		handleInput(
 			chordHost,
-			input("KeyA", "a", { meta: true }),
+			keyDown("a", "KeyA", { meta: true }),
 			{ url: `${SHELL_ORIGIN}/settings.html`, recordsKeys: true },
 			() => undefined,
 			(role) => roles.push(role),
@@ -465,7 +401,7 @@ describe("a chord, as Electron delivers it", () => {
 		roles.length = 0;
 		handleInput(
 			chordHost,
-			input("KeyA", "a", { meta: true }),
+			keyDown("a", "KeyA", { meta: true }),
 			PAGE,
 			() => undefined,
 			(role) => roles.push(role),
@@ -476,7 +412,7 @@ describe("a chord, as Electron delivers it", () => {
 	it("leaves a chord to a page that records keys, and arms nothing", () => {
 		const { calls, chordHost } = host();
 		const settings: KeySurface = { url: `${SHELL_ORIGIN}/settings.html` };
-		const z = input("KeyZ", "z");
+		const z = keyDown("z", "KeyZ");
 		expect(
 			type(chordHost, [PREFIX, z], { ...settings, recordsKeys: true }),
 		).toEqual([false, false]);
@@ -499,9 +435,9 @@ describe("a chord, as Electron delivers it", () => {
 		const taken = type(
 			chordHost,
 			[
-				input("Minus", "_", { meta: true, shift: true }),
-				input("Minus", "-", { meta: true }),
-				input("Digit0", ")", { meta: true, shift: true }),
+				keyDown("_", "Minus", { meta: true, shift: true }),
+				keyDown("-", "Minus", { meta: true }),
+				keyDown(")", "Digit0", { meta: true, shift: true }),
 			],
 			region("agents"),
 		);
@@ -519,7 +455,7 @@ describe("a chord, as Electron delivers it", () => {
 		const { calls, chordHost } = host(false);
 		const taken = type(
 			chordHost,
-			[input("Minus", "-", { meta: true })],
+			[keyDown("-", "Minus", { meta: true })],
 			region("agents"),
 		);
 		expect(taken).toEqual([false]);
@@ -532,17 +468,24 @@ describe("a chord, as Electron delivers it", () => {
 			calls.push("the question answers");
 			return true;
 		};
-		expect(type(chordHost, [PREFIX, input("KeyN", "n")])).toEqual([true, true]);
+		expect(type(chordHost, [PREFIX, keyDown("n", "KeyN")])).toEqual([
+			true,
+			true,
+		]);
 		expect(
-			type(chordHost, [input("Minus", "-", { meta: true })], region("agents")),
+			type(
+				chordHost,
+				[keyDown("-", "Minus", { meta: true })],
+				region("agents"),
+			),
 		).toEqual([false]);
 		expect(calls).toEqual(["the question answers", "the question answers"]);
 	});
 
 	const FIND_KEYS = [
-		input("KeyF", "f", { meta: true }),
-		input("F3", "F3"),
-		input("F3", "F3", { shift: true }),
+		keyDown("f", "KeyF", { meta: true }),
+		keyDown("F3", "F3"),
+		keyDown("F3", "F3", { shift: true }),
 	];
 
 	it("finds in the page with the keyboard: a conversation, a terminal, a browser's page", () => {
@@ -582,7 +525,7 @@ describe("a chord, as Electron delivers it", () => {
 			const { calls, chordHost } = host();
 			const taken = type(
 				chordHost,
-				[input("Minus", "_", { meta: true, shift: true })],
+				[keyDown("_", "Minus", { meta: true, shift: true })],
 				url,
 			);
 			expect(taken).toEqual([false]);
@@ -599,7 +542,7 @@ describe("a chord, as Electron delivers it", () => {
 			const { calls, chordHost } = host();
 			type(
 				chordHost,
-				[PREFIX, input("Comma", ","), PREFIX, input("Period", ".")],
+				[PREFIX, keyDown(",", "Comma"), PREFIX, keyDown(".", "Period")],
 				surface,
 			);
 			expect(calls).toEqual([
@@ -611,25 +554,25 @@ describe("a chord, as Electron delivers it", () => {
 
 	it("says a key typed into a surface is somebody being there, but not a chord", () => {
 		const { chordHost, interactions } = host();
-		type(chordHost, [input("KeyF", "f")]);
+		type(chordHost, [keyDown("f", "KeyF")]);
 		expect(interactions).toEqual([PAGE]);
 		// A modifier alone is nobody doing anything yet.
-		type(chordHost, [input("ShiftLeft", "Shift", { shift: true })]);
+		type(chordHost, [keyDown("Shift", "ShiftLeft", { shift: true })]);
 		expect(interactions).toHaveLength(1);
 		// Neither stroke of a chord: passing on with Cmd+Q N records nothing.
-		type(chordHost, [PREFIX, input("KeyN", "n")]);
+		type(chordHost, [PREFIX, keyDown("n", "KeyN")]);
 		expect(interactions).toHaveLength(1);
 		// Cmd+[ is the page's own key now: typed in an Agent, it is being there.
 		type(
 			chordHost,
-			[input("BracketLeft", "[", { meta: true })],
+			[keyDown("[", "BracketLeft", { meta: true })],
 			region("agents"),
 		);
 		expect(interactions).toEqual([PAGE, region("agents")]);
 		// So is Alt+Left, off the Mac as on it: a shell's word motion.
 		type(
 			chordHost,
-			[input("ArrowLeft", "ArrowLeft", { alt: true })],
+			[keyDown("ArrowLeft", "ArrowLeft", { alt: true })],
 			region("terminal"),
 		);
 		expect(interactions).toEqual([PAGE, region("agents"), region("terminal")]);
@@ -638,12 +581,12 @@ describe("a chord, as Electron delivers it", () => {
 	it("runs a browser command on a browser tab's page, and leaves Esc to it when nothing is under way", () => {
 		const { calls, chordHost } = host();
 		const browser = browserWith({ canGoBack: true });
-		chordHost.snapshot = () => ({ ...SNAPSHOT, browser }) as typeof SNAPSHOT;
+		chordHost.ground = () => groundOf(MODEL, { browser });
 		const back =
 			hostPlatform() === "mac"
-				? input("BracketLeft", "[", { meta: true })
-				: input("ArrowLeft", "ArrowLeft", { alt: true });
-		const taken = type(chordHost, [back, input("Escape", "Escape")], {
+				? keyDown("[", "BracketLeft", { meta: true })
+				: keyDown("ArrowLeft", "ArrowLeft", { alt: true });
+		const taken = type(chordHost, [back, keyDown("Escape", "Escape")], {
 			url: "https://example.com/",
 			browserTab: true,
 		});
@@ -667,11 +610,11 @@ describe("a chord, as Electron delivers it", () => {
 		] as const) {
 			const { calls, chordHost } = host();
 			expect(
-				type(chordHost, [input("KeyY", "y", { meta: true })], surface),
+				type(chordHost, [keyDown("y", "KeyY", { meta: true })], surface),
 			).toEqual([ran]);
 			expect(calls.length > 0).toBe(ran);
 			calls.length = 0;
-			type(chordHost, [PREFIX, input("KeyF", "f")], surface);
+			type(chordHost, [PREFIX, keyDown("f", "KeyF")], surface);
 			expect(calls).toEqual(["add_workspace"]);
 		}
 		setKeymap(new MainKeymap([], hostPlatform()));
@@ -690,11 +633,11 @@ describe("a chord, as Electron delivers it", () => {
 			const taken = type(
 				chordHost,
 				[
-					input("BracketLeft", "[", { meta: true }),
-					input("BracketRight", "]", { meta: true }),
-					input("ArrowLeft", "ArrowLeft", { alt: true }),
-					input("ArrowRight", "ArrowRight", { alt: true }),
-					input("Minus", "-", { control: true }),
+					keyDown("[", "BracketLeft", { meta: true }),
+					keyDown("]", "BracketRight", { meta: true }),
+					keyDown("ArrowLeft", "ArrowLeft", { alt: true }),
+					keyDown("ArrowRight", "ArrowRight", { alt: true }),
+					keyDown("-", "Minus", { control: true }),
 				],
 				surface,
 			);
@@ -754,13 +697,15 @@ describe("a binding to pane or term", () => {
 	it("hands its args to the pane service as the command's words", () => {
 		const { calls, chordHost } = host();
 		expect(
-			runBinding(chordHost, {
-				keys: parseKeys("<D-q>|"),
-				place: "global",
-				command: "pane",
-				args: ["split", "right", "--focus"],
-				source: ["keybindings", 0],
-			}),
+			runBinding(
+				chordHost,
+				aBinding({
+					keys: parseKeys("<D-q>|"),
+					command: "pane",
+					args: ["split", "right", "--focus"],
+					source: ["keybindings", 0],
+				}),
+			),
 		).toBe("done");
 		expect(calls).toEqual(["runPaneCommand pane split,right,--focus"]);
 	});

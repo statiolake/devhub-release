@@ -4,9 +4,9 @@
  * is the operation a click would have been.
  */
 
+import { homeLocation } from "../../runtime/machineHome.js";
+import type { KeyState } from "../../../model/apiKey.js";
 import { requestedOnMachine } from "../../../model/location.js";
-import { selectedWorkspace } from "../../../model/sidebarOrder.js";
-import { machineId } from "../../../model/machineId.js";
 import type { AgentMovesPort } from "../../agent/agentMoves.js";
 import type { LateServices } from "../lateServices.js";
 import type { RunningSettings } from "../runningSettings.js";
@@ -18,7 +18,7 @@ import type { OpenedFolders } from "../openedFolder.js";
 import type { AskedAgents } from "../askedAgent.js";
 import { enabledActions } from "../../../model/agentActions.js";
 import type { IssueAssignments } from "../issueAssignments.js";
-import type { ResumeFolders } from "../resumeFolders.js";
+import type { ResumeFolders } from "../../orchestrator/resumeFolders.js";
 import type { Runtime } from "../../runtime/runtime.js";
 import type { GitCommand } from "../git.js";
 import type { DevhubLinks } from "../devhubLinks.js";
@@ -36,12 +36,6 @@ import {
 	configSkillAnswer,
 } from "../../agent/devhubSkill.js";
 import { orchestratorSkillAnswer } from "../../orchestrator/orchestratorSkill.js";
-import { workspaceLocation } from "../../../model/location.js";
-import {
-	workspaceId as parseWorkspaceId,
-	agentId as parseAgentId,
-} from "../../../model/ids.js";
-import { homedir } from "node:os";
 import { openWorkspace } from "../openNamed.js";
 import {
 	worktreeAsked,
@@ -58,9 +52,8 @@ import {
 	isBoundCommandId,
 	showPageCommand,
 } from "../../../model/commands.js";
-import { resolveChord } from "../chords.js";
+import { actsNow } from "../chords.js";
 import { type ChordHost, runCommand } from "../keyboard.js";
-import type { KeyStateWire } from "../../../ipc/appShell.js";
 import { captureCpuProfile } from "../../diagnostics/cpuProfile.js";
 import { logDirectoryFor } from "../../diagnostics/mainLog.js";
 import { electron } from "../../electron.js";
@@ -135,7 +128,7 @@ export function tellPorts(parts: TellParts): TellPorts {
 		orchestratorRow: {
 			configuredRoot: () => parts.settings.config.orchestrator.root,
 			start: (request) => parts.home.start(request),
-			github: () => parts.feed.githubStatus.wire(),
+			github: () => parts.feed.githubStatus.standing(),
 			focus: () => parts.acts.focusOrchestrator(),
 		},
 		forks: parts.forks,
@@ -158,7 +151,7 @@ export function tellPorts(parts: TellParts): TellPorts {
 		profileProblem: async (profileId, workspaceId) =>
 			parts.profiles.problemAt(
 				workspaceId === undefined
-					? workspaceLocation({ kind: "local", path: homedir() })
+					? homeLocation()
 					: openWorkspace(parts.model(), workspaceId).location,
 				profileId,
 			),
@@ -193,7 +186,7 @@ export function tellPorts(parts: TellParts): TellPorts {
 			return asked.opened;
 		},
 		checkoutOf: (workspaceId) => {
-			const workspace = parts.model().workspace(parseWorkspaceId(workspaceId));
+			const workspace = parts.model().workspace(workspaceId);
 			if (workspace === undefined)
 				return Promise.resolve({
 					kind: "unknown",
@@ -219,7 +212,7 @@ export function tellPorts(parts: TellParts): TellPorts {
 		startsAwaitingTrust: () => parts.askedAgents.awaitingTrust(),
 		queueText: (agentId, text, pictures) => {
 			parts.services.agents.adapter.queueInjection({
-				agentId: parseAgentId(agentId),
+				agentId: agentId,
 				text,
 				origin: "command",
 				pictures,
@@ -229,15 +222,14 @@ export function tellPorts(parts: TellParts): TellPorts {
 		assignIssue: (request, prepared, context) =>
 			parts.issueAssignments.assignFromCli(request, prepared, context),
 		conversation: async (agentId) => {
-			const conversation = await parts.services.agents.conversations.find(
-				parseAgentId(agentId),
-			);
+			const conversation =
+				await parts.services.agents.conversations.find(agentId);
 			return conversation === undefined
 				? undefined
 				: tellConversation(conversation);
 		},
 		commands: () => {
-			const snapshot = parts.keys().snapshot();
+			const ground = parts.keys().ground();
 			return [
 				...COMMANDS.filter(
 					(command) =>
@@ -247,21 +239,15 @@ export function tellPorts(parts: TellParts): TellPorts {
 					id: command.id,
 					label: command.title,
 					category: command.category,
-					available: resolveChord(command.id, snapshot) !== undefined,
+					available: actsNow(command.id, ground),
 				})),
 				// The extensions' pages, as the command line names them.
-				...parts.extensions.withPage.flatMap(({ repository, manifest }) =>
-					manifest.page === undefined
-						? []
-						: [
-								{
-									id: showPageCommand(repository),
-									label: manifest.page.title,
-									category: "ページ",
-									available: selectedWorkspace(snapshot) !== undefined,
-								},
-							],
-				),
+				...parts.extensions.pages.map(({ repository, title }) => ({
+					id: showPageCommand(repository),
+					label: title,
+					category: "ページ",
+					available: ground.model.selectedWorkspaceId() !== undefined,
+				})),
 			];
 		},
 		runCommand: (id) => {
@@ -271,7 +257,7 @@ export function tellPorts(parts: TellParts): TellPorts {
 		sessionAgent: (session) => parts.links.agentRunningSession(session),
 		usage: () => {
 			const claude = parts.settings.config.claude;
-			const key: KeyStateWire | undefined =
+			const key: KeyState | undefined =
 				claude.api_keys.length === 0 ? "missing" : parts.usage.keyState();
 			return {
 				...parts.usage.limits.report(),
@@ -281,7 +267,7 @@ export function tellPorts(parts: TellParts): TellPorts {
 			};
 		},
 		secrets: parts.secrets,
-		machine: (id) => runtimeById(machineId(id)),
+		machine: (id) => runtimeById(id),
 		extensions: parts.extensions,
 		keyTrace: async () => keyTrace(parts.services.ptyHost),
 		perfReport: () => perfReport(),

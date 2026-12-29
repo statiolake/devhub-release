@@ -16,11 +16,16 @@
  *   one): attached as the message's, as a paste of them is.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
+import type { WorkspaceLocation } from "../../model/location.js";
 import type { DropPlacementWire } from "../../ipc/pageDrops.js";
 import type { EditorTreeDoneWire } from "../../ipc/editorFiles.js";
-import type { WorkspaceLocationWire } from "../../ipc/appShell.js";
 import { DROPPED_FILES, droppedElsewhere } from "../../model/droppedPaths.js";
-import { type Questions, wordOf } from "../questions/questions.js";
+import {
+	type Questions,
+	wordOf,
+	type QuestionRow,
+} from "../questions/questions.js";
 import { Refusal } from "../../model/refusal.js";
 import { WorkspaceNotOpen } from "../../model/notOpen.js";
 import { baseName } from "../../model/pathNames.js";
@@ -28,9 +33,9 @@ import { baseName } from "../../model/pathNames.js";
 export interface DroppedFilesPorts {
 	readonly questions: Pick<Questions, "act" | "ask">;
 	/** Where the Workspace's folder is; undefined when it is no longer open. */
-	location(workspaceId: string): WorkspaceLocationWire | undefined;
+	location(workspaceId: WorkspaceId): WorkspaceLocation | undefined;
 	copy(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		paths: readonly string[],
 	): Promise<EditorTreeDoneWire>;
 }
@@ -45,7 +50,7 @@ export const NO_WORKSPACE =
 export async function placeDroppedFiles(
 	ports: DroppedFilesPorts,
 	/** None: the words are about no Workspace open on this Mac (a task with none). */
-	workspaceId: string | undefined,
+	workspaceId: WorkspaceId | undefined,
 	paths: readonly string[],
 	canAttach: boolean,
 ): Promise<DropPlacementWire> {
@@ -55,13 +60,7 @@ export async function placeDroppedFiles(
 		workspaceId === undefined ? undefined : ports.location(workspaceId);
 	if (workspaceId !== undefined && location === undefined)
 		throw new WorkspaceNotOpen(workspaceId);
-	const ways: readonly {
-		readonly word: Way;
-		readonly label: string;
-		readonly english: string;
-		readonly detail?: string;
-		readonly unavailable?: string;
-	}[] = [
+	const ways: readonly (QuestionRow<Way> & { readonly english: string })[] = [
 		{
 			word: "as-is",
 			label: "そのままのパスを挿入",

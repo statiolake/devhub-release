@@ -22,18 +22,11 @@
  * under `scripts/with-xvfb.sh` when Xvfb is there, and is skipped otherwise.
  */
 import { needs } from "../../model/needs.testKit";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
+import { stylesheets } from "../../../test/sheet";
 import { layOut, lacksLayout, SRC } from "./layoutPage.testKit";
-
-function stylesheets(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) return stylesheets(path);
-    return entry.name.endsWith(".css") ? [path] : [];
-  });
-}
 
 /** The value a stylesheet gives `--line-height-ui`. */
 function tokenIn(file: string): string | undefined {
@@ -93,7 +86,7 @@ const MIXED = "日本語「確認」gjpqy ÀÉ 🚀";
 /** Each kind of line, as its component draws it (`text` is one line). */
 const SAMPLES: Record<string, (text: string) => string> = {
   "sidebar row": (text) =>
-    `<div class="app-shell"><nav class="sidebar"><div class="sidebar-row workspace-row"><div class="row-head"><button class="sidebar-context-button"><span class="row-text" data-measure><span class="row-label">${text}</span><span class="row-branch">main</span></span></button></div></div></nav></div>`,
+    `<div class="app-shell"><nav class="sidebar"><div class="sidebar-row workspace-row"><div class="row-head"><button class="sidebar-context-button"><span class="row-text" data-measure><span class="mac-list-title row-label">${text}</span></span></button></div></div></nav></div>`,
   "plain text, three lines": (text) =>
     `<div data-measure>${text}<br>${text}<br>${text}</div>`,
   "transcript paragraph, three lines": (text) =>

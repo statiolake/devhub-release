@@ -1,6 +1,15 @@
 /** The tabs of a Workspace's browser, along the top of its pane. */
 
-import { containerLabel, keeps } from "../../model/browserContainer";
+import { sameMap } from "../../model/sameMap";
+import { onResize } from "../onResize";
+import type { BrowserTabId } from "../../model/browserTabId";
+import type { WorkspaceId } from "../../model/ids";
+import type { ShownTab } from "../../model/browserStates";
+import {
+  containerLabel,
+  keeps,
+  givenContainerName,
+} from "../../model/browserContainer";
 import { fitInnerTabs, groupColours, innerRuns } from "../../model/innerTabs";
 import { useGlide } from "../glide";
 import { useLingering } from "../motion";
@@ -11,27 +20,21 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type {
-  BrowserChromeWire,
-  BrowserTabWire,
-  PageHostAction,
-} from "../../ipc/pageHost";
+import type { BrowserChromeWire, PageHostAction } from "../../ipc/pageHost";
 import { ContainerGlyph, Cross } from "./browserIcons";
 
 /** A tab's group in the row: its container, unless it is the kept session. */
-function groupKey({ container }: BrowserTabWire): string | undefined {
+function groupKey({ container }: ShownTab): string | undefined {
   return keeps(container) ? undefined : String(container.number);
 }
 
 /** What a group's chip says: the container's name, never its id. */
-function chipName({ container }: BrowserTabWire): string {
-  return container.kind === "secret" && container.of !== undefined
-    ? container.of.name
-    : containerLabel(container).short;
+function chipName({ container }: ShownTab): string {
+  return givenContainerName(container) ?? containerLabel(container).short;
 }
 
 /** Each browser's groups' colours, kept while a group is open. */
-const coloursOf = new Map<string, ReadonlyMap<string, number>>();
+const coloursOf = new Map<WorkspaceId, ReadonlyMap<string, number>>();
 
 const NO_TABS: BrowserChromeWire["tabs"] = [];
 
@@ -78,10 +81,10 @@ export function BrowserTabs({
   show,
   act,
 }: {
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   readonly tabs: BrowserChromeWire["tabs"];
-  readonly shown: number;
-  readonly show: (tab: number) => void;
+  readonly shown: BrowserTabId;
+  readonly show: (tab: BrowserTabId) => void;
   readonly act: (action: PageHostAction) => void;
 }) {
   const row = useRef<HTMLDivElement | null>(null);
@@ -122,20 +125,10 @@ export function BrowserTabs({
       const widths = new Map<string, number>();
       for (const chip of element.querySelectorAll<HTMLElement>("[data-chip]"))
         widths.set(chip.dataset.chip ?? "", chip.offsetWidth);
-      setChips((before) =>
-        before.size === widths.size &&
-        [...widths].every(([key, width]) => before.get(key) === width)
-          ? before
-          : widths,
-      );
+      setChips((before) => (sameMap(before, widths) ? before : widths));
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
+    return onResize([element], measure);
   }, [measured]);
   const hidden = new Set(fit.hidden);
   // A tab that closes, or whose group folds, fades in its place and then
@@ -155,7 +148,7 @@ export function BrowserTabs({
   );
   // Closed by its cross or a middle click: the keys, which the press took
   // into the strip, go to the page the pane shows next.
-  const close = (id: number) => {
+  const close = (id: BrowserTabId) => {
     act({ kind: "close-tab", id });
     act({ kind: "focus-page" });
   };
@@ -164,12 +157,13 @@ export function BrowserTabs({
     leaving: boolean,
   ) => {
     const name = one.title;
+    const current = one.id === shown && !leaving;
     return (
       <span
         key={one.id}
         className="mac-inner-tab"
         data-tab={String(one.id)}
-        data-current={one.id === shown && !leaving ? "" : undefined}
+        data-current={current ? "" : undefined}
         data-leaving={leaving ? "" : undefined}
         inert={leaving}
         // A middle click anywhere on the tab is its cross.
@@ -182,7 +176,7 @@ export function BrowserTabs({
         <button
           type="button"
           role="tab"
-          aria-selected={one.id === shown && !leaving}
+          aria-selected={current}
           aria-busy={one.loading || undefined}
           className="mac-inner-tab-name"
           title={

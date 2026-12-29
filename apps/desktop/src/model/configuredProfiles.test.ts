@@ -1,8 +1,9 @@
+import { anAgentProfileId } from "./ids.testKit.js";
+import { claudeNamed } from "./configTables/agentProfiles.testKit.js";
 import { describe, expect, it } from "vitest";
 
 import { ORCHESTRATOR_LAUNCH_ID } from "./agentProfile.js";
 import { defaultConfig } from "./config.js";
-import type { ConfiguredAgentProfile } from "./configTables/agentProfiles.js";
 import {
   launchProfile,
   noSuchProfileWords,
@@ -10,28 +11,14 @@ import {
   switchChoices,
   switchProblem,
 } from "./configuredProfiles.js";
-
-const profile = (
-  id: string,
-  more: Partial<ConfiguredAgentProfile> = {},
-): ConfiguredAgentProfile => ({
-  id,
-  display_name: id,
-  kind: "claude",
-  command: id,
-  args: [],
-  env: {},
-  secret_env: {},
-  ...more,
-});
 const config = {
   ...defaultConfig(),
   agent_profiles: [
-    profile("own", { hidden: true }),
-    profile("second"),
-    profile("quiet", { hidden: true }),
-    profile("plain", { bare: true }),
-    profile("codex", { kind: "codex" }),
+    claudeNamed(anAgentProfileId("own"), { hidden: true }),
+    claudeNamed(anAgentProfileId("second")),
+    claudeNamed(anAgentProfileId("quiet"), { hidden: true }),
+    claudeNamed(anAgentProfileId("plain"), { bare: true }),
+    claudeNamed(anAgentProfileId("codex"), { kind: "codex" }),
   ],
 };
 
@@ -48,7 +35,12 @@ describe("a profile by its id", () => {
     expect(noSuchProfileWords("gone")).toBe(
       "「gone」というエージェントプロファイルはありません。",
     );
-    expect(noSuchProfileWords("gone", [{ id: "a" }, { id: "b" }])).toBe(
+    expect(
+      noSuchProfileWords("gone", [
+        { id: anAgentProfileId("a") },
+        { id: anAgentProfileId("b") },
+      ]),
+    ).toBe(
       "「gone」というエージェントプロファイルはありません。設定にあるプロファイルは a, b です。",
     );
     expect(noSuchProfileWords("gone", [])).toMatch(/は なし です。$/u);

@@ -15,13 +15,13 @@
  *    it, or the sheet stops answering Return with no way back but the mouse.
  */
 
+import { COMMAND_HELD } from "../../../model/keyPress.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hostPlatform } from "../../../model/keyNotation";
 
 /** The platform's chord for the alternate choice (`picker:alternate`): Command on the Mac, Control off it. */
-const CHORD = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 import { SheetLeave } from "../../picker/sheetLeave";
 import { Picker, type PickerItem } from "./Picker";
 
@@ -103,7 +103,7 @@ describe("the picker", () => {
     const { onChoose } = renderPicker({});
     fireEvent.keyDown(screen.getByRole("dialog"), {
       key: "Enter",
-      ...CHORD,
+      ...COMMAND_HELD,
     });
     expect(onChoose).toHaveBeenCalledWith({
       id: "claude",
@@ -117,7 +117,7 @@ describe("the picker", () => {
     const { onChoose } = renderPicker({});
     fireEvent.keyDown(screen.getByRole("dialog"), {
       key: "Enter",
-      ...CHORD,
+      ...COMMAND_HELD,
       shiftKey: true,
     });
     expect(onChoose).toHaveBeenCalledWith({
@@ -144,7 +144,7 @@ describe("the picker", () => {
   it("carries the chord from a click too", () => {
     const row = () => screen.getByRole("option", { name: /Codex/ });
     const { onChoose } = renderPicker({});
-    fireEvent.click(row(), CHORD);
+    fireEvent.click(row(), COMMAND_HELD);
     expect(onChoose).toHaveBeenLastCalledWith({
       id: "codex",
       split: false,
@@ -156,7 +156,7 @@ describe("the picker", () => {
   it("carries the chord with Shift from a click", () => {
     const { onChoose } = renderPicker({});
     fireEvent.click(screen.getByRole("option", { name: /Codex/ }), {
-      ...CHORD,
+      ...COMMAND_HELD,
       shiftKey: true,
     });
     expect(onChoose).toHaveBeenLastCalledWith({

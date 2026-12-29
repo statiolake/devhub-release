@@ -18,6 +18,8 @@
  *   the current window, or goes to the window showing it; `name`'s alone.
  */
 
+import { byCodeUnit } from "../../model/nameOrder";
+import { rangeStart } from "../core/types";
 import type { QuickPickRequestWire } from "../../ipc/quickPick";
 import type { LspApplied } from "../../ipc/extensionHost";
 import { failureText } from "../../model/failure";
@@ -37,6 +39,15 @@ import type { Notice } from "../../model/notice";
 import { Refusal } from "../../model/refusal";
 
 /** What this needs of the controller. */
+/** The row of `rows` a quick pick's answer is; undefined: cancelled, or words typed. */
+export const rowChosen = (
+  answer: number | string,
+  rows: readonly unknown[],
+): number | undefined =>
+  typeof answer === "number" && answer >= 0 && answer < rows.length
+    ? answer
+    : undefined;
+
 export interface ServersTarget extends OutsideOpener {
   readonly session: Session;
   apply(step: SessionStep): void;
@@ -81,11 +92,7 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
         question: text,
         rows: actions.map((label) => ({ label })),
       });
-      return typeof answer === "number" &&
-        answer >= 0 &&
-        answer < actions.length
-        ? answer
-        : null;
+      return rowChosen(answer, actions) ?? null;
     },
     showDocument: ({ server, target: shown, selection, takeFocus }) => {
       if (shown.kind === "external") {
@@ -112,10 +119,7 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
         ...(selection === undefined
           ? {}
           : {
-              at: {
-                lineNumber: selection.startLineNumber,
-                column: selection.startColumn,
-              },
+              at: rangeStart(selection),
             }),
       });
       target.runStep(step);
@@ -157,7 +161,7 @@ export function joinFileDiagnostics(
   for (const one of servers) add(one.file, one.diagnostics);
   for (const [path, items] of extensions) add(machineFile(path), items);
   return [...byFile.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .sort(([a], [b]) => byCodeUnit(a, b))
     .map(([, one]) => ({
       file: one.file,
       diagnostics: sortDiagnostics(one.diagnostics),

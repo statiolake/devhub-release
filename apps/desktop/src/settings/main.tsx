@@ -12,52 +12,15 @@
  * None of that is a question any more. Which page this is, is which file main
  * loaded, and a page carries exactly the contract its own header states.
  *
- * What every DevHub page installs, installed here too: the palette it was
- * served wearing, the selection guard, and the root failure handler. Settings
+ * What every window's page installs is `drawWindowPage`'s. Settings
  * draws what that handler catches in its own window (`SettingsApp`'s app
  * failure slot), and does not send it to main to be sent back: a report about
  * the thing the person is looking at, drawn on the shell window's notices, is
  * a report nobody reads.
  */
 
-import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
 import { SettingsApp } from "./SettingsApp";
-import { installRoleKeys } from "../shell/accessibility/roleKeys";
-import { installPalette } from "../shell/appearance";
-import { installRootFailureHandler } from "../shell/failure";
-import { PageBoundary } from "../shell/PageBoundary";
-import { installSelectionGuard } from "../shell/selection";
-import { installWindowKey } from "../shell/windowKey";
+import { drawWindowPage } from "../shell/drawPage";
 import { WINDOW_TITLES } from "../model/windowTitles";
 
-const container = document.getElementById("root");
-if (!container) {
-  throw new Error("the Settings page has no #root element");
-}
-
-// Installed outside React so no remount can drop any of them. The palette is
-// one of these: the page was served wearing it, and this is only what keeps it
-// current when a workbench changes theme.
-installRootFailureHandler();
-installSelectionGuard(document);
-installRoleKeys(document);
-installPalette(document);
-installWindowKey(document);
-
-// Electron gives a window its page's title. Main names the window when it
-// creates it, so the name it chose lasts only until this line — which is why
-// the name is stated once, where both processes can read it.
-document.title = WINDOW_TITLES.settings;
-
-// One boundary per page, and this is where this one begins. It is the only
-// catch React can reach — a component that throws while rendering takes the
-// tree with it, and the window handler that would report it has nothing left
-// to report into. See `PageBoundary.tsx`.
-createRoot(container).render(
-  <StrictMode>
-    <PageBoundary>
-      <SettingsApp />
-    </PageBoundary>
-  </StrictMode>,
-);
+drawWindowPage(WINDOW_TITLES.settings, <SettingsApp />);

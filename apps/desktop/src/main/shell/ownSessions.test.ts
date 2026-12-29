@@ -3,7 +3,8 @@
  * call's while that holds it, and closed once no call does.
  */
 
-import { anAgentId } from "../../model/ids.testKit.js";
+import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addRunningAgent } from "../../model/agents.testKit.js";
 import { agentId } from "../../model/ids.js";
@@ -17,14 +18,14 @@ import { OwnSessions } from "./ownSessions.js";
 
 const OWN = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 const THEIRS = agentId("550e8400-e29b-41d4-a716-4466554400a1");
-const profile = toDomainProfile({
-	id: "claude",
-	display_name: "Claude",
-	kind: "claude",
-	command: "claude",
-	args: [],
-	env: {},
-});
+const profile = toDomainProfile(
+	aConfiguredAgentProfile({
+		id: anAgentProfileId("claude"),
+		display_name: "Claude",
+		kind: "claude",
+		command: "claude",
+	}),
+);
 
 beforeEach(() => {
 	vi.useFakeTimers();

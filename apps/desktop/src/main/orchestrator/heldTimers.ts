@@ -1,12 +1,4 @@
-import { SYSTEM_CLOCK } from "../../model/clock.js";
-
-/** A timer as the service is handed them: `run` after `ms`, unless it is cancelled. */
-export type SetTimer = (ms: number, run: () => void) => { cancel(): void };
-
-/** This machine's (`SYSTEM_CLOCK`). */
-export const systemTimer: SetTimer = (ms, run) => ({
-	cancel: SYSTEM_CLOCK.after(ms, run),
-});
+import type { Clock } from "../../model/clock.js";
 
 /**
  * A part of the service that something is due in by time alone. It holds no
@@ -20,32 +12,30 @@ export interface DuePart {
 
 /**
  * Every timer the Orchestrator's service hands its parts, held in one place:
- * they set them through `set`, and `dispose` cancels those that still run, so no part has
+ * they set them through `after`, and `dispose` cancels those that still run, so no part has
  * to know its own when the service ends. After it none is set: a write of
  * the store's or a run that ends late arms nothing anew.
  */
-export class HeldTimers {
-	readonly #running = new Set<{ cancel(): void }>();
+export class HeldTimers implements Pick<Clock, "after"> {
+	readonly #running = new Set<() => void>();
 	#over = false;
 
-	constructor(private readonly setTimer: SetTimer) {}
+	constructor(private readonly clock: Pick<Clock, "after">) {}
 
-	readonly set: SetTimer = (ms, run) => {
-		if (this.#over) return { cancel: () => undefined };
-		const held = {
-			cancel: () => {
-				if (this.#running.delete(held)) timer.cancel();
-			},
+	readonly after: Clock["after"] = (ms, run) => {
+		if (this.#over) return () => undefined;
+		const callOff = () => {
+			if (this.#running.delete(callOff)) stop();
 		};
-		this.#running.add(held);
-		const timer = this.setTimer(ms, () => {
-			if (this.#running.delete(held)) run();
+		this.#running.add(callOff);
+		const stop = this.clock.after(ms, () => {
+			if (this.#running.delete(callOff)) run();
 		});
-		return held;
+		return callOff;
 	};
 
 	dispose(): void {
 		this.#over = true;
-		for (const one of [...this.#running]) one.cancel();
+		for (const callOff of [...this.#running]) callOff();
 	}
 }

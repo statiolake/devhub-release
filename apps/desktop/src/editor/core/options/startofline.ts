@@ -8,12 +8,17 @@
  */
 
 import { positionAtWantX } from "../change";
-import type { LineX, MotionContext, MotionResult } from "../context";
+import type {
+  ChangeContext,
+  LineX,
+  MotionContext,
+  MotionResult,
+} from "../context";
 import { defineOption } from "../registry";
 import { firstNonBlankOf } from "../targets";
 import type { Cursor } from "../types";
 
-export const startofline = defineOption<boolean>({
+export const startofline = defineOption({
   setting: "editor.start_of_line",
 });
 
@@ -23,6 +28,15 @@ export function startOfLine(
   cursor: Cursor,
 ): LineX {
   return ctx.option(startofline) ? "nonBlank" : cursor.wantX;
+}
+
+/** Line `lineNumber`, where a command that goes to it leaves the `index`th cursor. */
+export function onLine(
+  ctx: Pick<ChangeContext, "option" | "cursors">,
+  index: number,
+  lineNumber: number,
+): { readonly lineNumber: number; readonly x: LineX } {
+  return { lineNumber, x: startOfLine(ctx, ctx.cursors.cursors[index]) };
 }
 
 /** A motion to line `lineNumber`. */

@@ -15,6 +15,8 @@
  * of.
  */
 
+import { childError } from "./childRun.js";
+import type { HeardPort } from "../../ipc/eventPort.js";
 import type { ProgramEnded } from "../../model/endedWords.js";
 import { spawnPiped } from "./pipedChild.js";
 import { Buffer } from "node:buffer";
@@ -24,7 +26,7 @@ import { spawnThroughHub, type HubChild } from "./hubChild.js";
 import type { ChildError, CommandSpec } from "./childRun.js";
 import { StreamLink, type StreamLinkPorts } from "./streamLink.js";
 
-export type { LinkPort, StreamLinkPorts } from "./streamLink.js";
+export type { StreamLinkPorts } from "./streamLink.js";
 
 /** How much of a stream's stderr is kept: the end of it, where a reason is. */
 export const STREAM_STDERR_BYTES = 16 * 1024;
@@ -47,12 +49,7 @@ export interface StreamSink {
  * is a fault that ends the stream. Electron's `MessagePortMain` is one. It is
  * started where the child runs, so messages sent before then wait in it.
  */
-export interface StdinSource {
-	on(event: "message", listener: (event: { data: unknown }) => void): unknown;
-	on(event: "close", listener: () => void): unknown;
-	start(): void;
-	close(): void;
-}
+export type StdinSource = HeardPort;
 
 /**
  * Where a stream's bytes go and come from past its reader, without passing
@@ -253,7 +250,7 @@ export function runStreamHere(
 		child.on("error", (error: NodeJS.ErrnoException) => {
 			settle({
 				kind: "spawn-error",
-				error: { message: error.message, code: error.code },
+				error: childError(error),
 			});
 		});
 		child.on("close", (code, signal) => {
@@ -292,6 +289,8 @@ export function runStreamHere(
 			// The group, and even when the leader has exited: the program may
 			// have started children of its own (a `tail` beside a watchdog),
 			// and they hold the pipe too.
+			// Asked to end, not `endGroup`: a stream's program may close its
+			// session with its far side first, as the hub's does there.
 			process.kill(-pid, "SIGTERM");
 		} catch {
 			// Not a swallow: the group is already gone, which is the state

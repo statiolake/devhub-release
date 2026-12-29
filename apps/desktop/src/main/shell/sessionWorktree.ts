@@ -27,9 +27,12 @@
  * asks itself when that is not the one the thread ran in.
  */
 
+import type { SessionWorktree } from "../../model/pastSession.js";
 import {
 	worktreeSiblingPrefix,
 	type WorktreeWanted,
+	type WorktreeOnBranch,
+	dashed,
 } from "../../model/worktrees.js";
 import type { RepositoryWorktrees } from "../agent/conversation/sessionReading.js";
 import { listWorktrees, type ListedWorktree } from "./gitReadings.js";
@@ -52,10 +55,7 @@ export async function repositoryWorktrees(
 	 * The worktrees DevHub removed from the clone whose main worktree is
 	 * given (`model/removedWorktrees.ts`); none when nobody remembers.
 	 */
-	removedOf: (mainWorktree: string) => readonly {
-		readonly path: string;
-		readonly branch?: string;
-	}[] = () => [],
+	removedOf: (mainWorktree: string) => readonly WorktreeOnBranch[] = () => [],
 ): Promise<RepositoryWorktrees | undefined> {
 	let records: readonly ListedWorktree[];
 	try {
@@ -87,10 +87,7 @@ export async function repositoryWorktrees(
 }
 
 /** The worktree a listed session ran in, as `PastSession.worktree` says it. */
-export interface SessionWorktreeTarget {
-	readonly root: string;
-	readonly branch?: string;
-}
+export type SessionWorktreeTarget = Omit<SessionWorktree, "present">;
 
 /**
  * What a session of another worktree is gone on with in: its own folder when
@@ -121,8 +118,6 @@ export function sessionWorktree(
  * into `-`.
  */
 export function folderBranch(root: string): string {
-	const name = baseName(root)
-		.replace(/[^A-Za-z0-9._-]+/gu, "-")
-		.replace(/^[-.]+|[-.]+$/gu, "");
+	const name = dashed(baseName(root));
 	return name.length > 0 ? name : "resumed";
 }

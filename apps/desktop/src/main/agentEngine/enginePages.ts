@@ -9,16 +9,11 @@
 import { AgentConversation } from "../agent/conversation/conversation.js";
 import type { ConversationEvent } from "../../model/conversation.js";
 import type { AgentId } from "../../model/ids.js";
+import type { EventPort } from "../../ipc/eventPort.js";
 import type { EngineToPage, PageToEngine } from "./protocol.js";
 
-/** A page's end of its port, as both Electron's `MessagePortMain` and a test's fake are. */
-export interface EnginePort {
-	postMessage(message: EngineToPage): void;
-	on(event: "message", listener: (event: { data: unknown }) => void): unknown;
-	on(event: "close", listener: () => void): unknown;
-	start(): void;
-	close(): void;
-}
+/** The engine's end of a page's port. */
+export type EnginePort = EventPort<EngineToPage>;
 
 interface Page {
 	readonly port: EnginePort;
@@ -51,30 +46,30 @@ export class EnginePages {
 	}
 
 	/** A page's port, from main: it attaches over it. */
-	add(pageId: number, port: EnginePort): void {
+	add(enginePage: number, port: EnginePort): void {
 		const page: Page = { port, agents: new Set(), queued: [] };
-		this.#pages.set(pageId, page);
+		this.#pages.set(enginePage, page);
 		port.on("message", ({ data }) => {
-			this.#fromPage(pageId, page, data as PageToEngine);
+			this.#fromPage(enginePage, page, data as PageToEngine);
 		});
-		port.on("close", () => this.gone(pageId));
+		port.on("close", () => this.gone(enginePage));
 		port.start();
 	}
 
 	/** The page is gone, or its port: it follows nothing. What it was editing is main's to give up (`HeldEditor`). */
-	gone(pageId: number): void {
-		const page = this.#pages.get(pageId);
+	gone(enginePage: number): void {
+		const page = this.#pages.get(enginePage);
 		if (page === undefined) return;
-		this.#pages.delete(pageId);
+		this.#pages.delete(enginePage);
 		page.port.close();
 	}
 
-	#fromPage(pageId: number, page: Page, message: PageToEngine): void {
-		const agentId = message.agentId as AgentId;
+	#fromPage(enginePage: number, page: Page, message: PageToEngine): void {
+		const agentId = message.agentId;
 		switch (message.type) {
 			case "attach": {
 				const answer = () => {
-					if (this.#pages.get(pageId) !== page) return;
+					if (this.#pages.get(enginePage) !== page) return;
 					const conversation = this.#options.conversation(agentId);
 					if (conversation === undefined) {
 						page.port.postMessage({
@@ -86,7 +81,7 @@ export class EnginePages {
 					}
 					// Subscribed as the snapshot is taken: no event falls between. What
 					// it holds already goes before it: after it, only what is newer.
-					this.#flush(pageId);
+					this.#flush(enginePage);
 					page.agents.add(agentId);
 					const { transcript, revision } = conversation.snapshot();
 					page.port.postMessage({
@@ -116,7 +111,7 @@ export class EnginePages {
 				return;
 			}
 			case "still-followed":
-				this.#flush(pageId);
+				this.#flush(enginePage);
 				page.port.postMessage({
 					type: "still-followed",
 					rid: message.rid,
@@ -142,16 +137,16 @@ export class EnginePages {
 
 	/** An event of a conversation's, for the pages that follow it. */
 	publish(agentId: AgentId, revision: number, event: ConversationEvent): void {
-		for (const [pageId, page] of this.#pages) {
+		for (const [enginePage, page] of this.#pages) {
 			if (!page.agents.has(agentId)) continue;
 			if (page.queued.length === 0)
-				this.#options.defer(() => this.#flush(pageId));
+				this.#options.defer(() => this.#flush(enginePage));
 			page.queued.push([agentId, revision, event]);
 		}
 	}
 
-	#flush(pageId: number): void {
-		const page = this.#pages.get(pageId);
+	#flush(enginePage: number): void {
+		const page = this.#pages.get(enginePage);
 		if (page === undefined || page.queued.length === 0) return;
 		const batch = page.queued;
 		page.queued = [];

@@ -20,26 +20,15 @@
  * may have written it before the `end` reached it, and it is dropped.
  */
 
+import type { EventPort } from "../../ipc/eventPort.js";
 import {
 	encodeLinkFrame,
 	LinkFrameError,
 	LinkFrameReader,
 } from "../../ipc/frames.js";
 
-/**
- * One port of a link, used both ways: Electron's `MessagePortMain`, or a
- * test's adapter of one.
- */
-export interface LinkPort {
-	postMessage(message: unknown): void;
-	on(event: "message", listener: (event: { data: unknown }) => void): unknown;
-	on(event: "close", listener: () => void): unknown;
-	start(): void;
-	close(): void;
-}
-
 /** A link's ports, by the number the program knows each by. */
-export type StreamLinkPorts = ReadonlyMap<number, LinkPort>;
+export type StreamLinkPorts = ReadonlyMap<number, EventPort>;
 
 /** The program's stdin, as the link writes it. */
 export interface LinkStdin {

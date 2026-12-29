@@ -1,3 +1,4 @@
+import { nextMoment } from "../../model/waiting.testKit.js";
 import type { MachineId } from "../../model/machineId.js";
 import { describe, expect, it, vi } from "vitest";
 import type { TailscaleSignIn } from "../runtime/tailscaleCheck.js";
@@ -9,7 +10,7 @@ import {
 	TailscaleSignInNotices,
 	tailscaleSignInNotice,
 } from "./tailscaleSignInNotice.js";
-import { machineOfHost } from "../../model/machineId.js";
+import { machineOfHost, machineId } from "../../model/machineId.js";
 
 const NO_BUTTONS = {
 	open: () => undefined,
@@ -147,7 +148,7 @@ describe("a Tailscale sign-in's notice", () => {
 			.mockImplementation((line: unknown) => errors.push(String(line)));
 		try {
 			openSignInPage(
-				"ssh:devbox",
+				machineId("ssh:devbox"),
 				{
 					tailscaleSignIn: () => ({
 						kind: "waiting",
@@ -158,7 +159,7 @@ describe("a Tailscale sign-in's notice", () => {
 				},
 				(url) => Promise.reject(new Error(`no browser for ${url}`)),
 			);
-			await new Promise((resolve) => setTimeout(resolve, 0));
+			await nextMoment();
 		} finally {
 			spy.mockRestore();
 		}
@@ -186,7 +187,7 @@ describe("a Tailscale sign-in's notice", () => {
 			reason: "tailscale: failed to fetch next SSH action",
 		});
 		expect(condition.summary).toBe(
-			"Tailscale のサインインが完了しなかったため、devbox への接続を中止しました。",
+			"devbox への接続を中止しました: Tailscale のサインインが完了しませんでした。",
 		);
 		expect(condition.technical).toBe(
 			"tailscale: failed to fetch next SSH action",

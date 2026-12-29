@@ -5,18 +5,11 @@
  * `status` and `unread`: what is decided about an Agent asks the Agent.
  */
 
-import {
-  agentAtWork,
-  type AgentStatus,
-  type UnreadReason,
-} from "./agentStatus.js";
+import { agentAtWork, type AgentStatus } from "./agentStatus.js";
 import type { Agent } from "./agent.js";
 import { unreadByPerson } from "./sidebarOrder.js";
 
-export interface DrawnAgent {
-  readonly status: AgentStatus;
-  readonly unread: UnreadReason | undefined;
-}
+export type DrawnAgent = Pick<Agent, "status" | "unread">;
 
 /**
  * An Agent's status as it is drawn: its own, with what the Agents shown in

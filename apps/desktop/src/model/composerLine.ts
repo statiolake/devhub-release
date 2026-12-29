@@ -15,6 +15,7 @@ import {
   routeTakesWords,
   type SessionFacts,
   type SlashCommand,
+  commandWord,
 } from "./conversation.js";
 import { goalArgsOf, goalRequestOf, type GoalRequest } from "./goal.js";
 
@@ -70,9 +71,7 @@ export function composerLineOf(
   withImages: boolean,
 ): ComposerLine | undefined {
   const command = session.commands.find(
-    (one) =>
-      !routeTakesWords(one.route) &&
-      text.trim() === `${one.trigger}${one.name}`,
+    (one) => !routeTakesWords(one.route) && text.trim() === commandWord(one),
   );
   if (command !== undefined) return { kind: "command", command };
   const aside = slashArgs(text, ASIDE_COMMAND);

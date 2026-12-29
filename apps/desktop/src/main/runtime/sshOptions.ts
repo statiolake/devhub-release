@@ -85,6 +85,9 @@ export function fitsControlPath(directory: string): boolean {
 	return socketFits(directory, LONGEST_CONTROL_NAME);
 }
 
+/** What an ssh is started for: a command, the connection opened, or one held for a sign-in. */
+export type SshPurpose = "command" | "open" | "hold";
+
 /**
  * The options DevHub sets on every ssh it runs, and why each one is here.
  *
@@ -117,11 +120,11 @@ export function sshOptionArgv(
 	 * a Tailscale check is one. `hold`: the connection that waits for a
 	 * Tailscale sign-in — banners on, and no read timeout, because OpenSSH
 	 * bounds every read during authentication by `ServerAliveInterval` ×
-	 * `ServerAliveCountMax` (45 s here) and a held authentication reads
+	 * `ServerAliveCountMax` (`AUTHENTICATION_READ_SECONDS`) and a held authentication reads
 	 * nothing until the person has signed in. Options, not appended
 	 * overrides: ssh keeps the *first* value of a repeated `-o`.
 	 */
-	purpose: "command" | "open" | "hold" = "command",
+	purpose: SshPurpose = "command",
 	askpass = false,
 	/**
 	 * DevHub's agent socket for the host (`SshRuntimeSecrets.connection`):

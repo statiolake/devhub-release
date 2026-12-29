@@ -28,7 +28,7 @@ describe("[orchestrator]", () => {
       [settingValueRefusal(github.keys.interval, "5s"), /30s 以上/u],
       [
         settingValueRefusal(auto_off.keys.from, "25:00"),
-        /のような時刻です。$/u,
+        /のような、このマシンの時刻です。$/u,
       ],
     ] as const)
       expect(refusal).toEqual({

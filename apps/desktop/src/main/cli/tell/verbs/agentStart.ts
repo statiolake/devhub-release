@@ -2,11 +2,13 @@
  * `agent new`: an Agent started, in the Workspace the line names.
  */
 
+import { issueLinksIn } from "../words/agent.js";
+import type { AgentProfileId } from "../../../../model/ids.js";
 import { taskMark } from "../../../../model/orchestrationIds.js";
 import { joined } from "../../../../model/japaneseSpacing.js";
 import { namesOfMachine } from "../../../../model/machineId.js";
 import { machineNote } from "../../../../model/machineName.js";
-import { checkGivenMeta } from "../words/agent.js";
+import { checkGivenMeta, PROMPT_WHEN_READY } from "../words/agent.js";
 import { mustName } from "../words/start.js";
 import { unnamed } from "../../../../model/startRules.js";
 import type {
@@ -23,7 +25,7 @@ import {
 	startInBackground,
 	starting,
 	startRecord,
-	tag,
+	takeUp,
 } from "../starts.js";
 import {
 	requiredProfile,
@@ -32,8 +34,7 @@ import {
 	requiredFollowed,
 	modelFits,
 } from "../startProfile.js";
-import { waitingWords, memberProblem } from "../words/task.js";
-import { ISSUE_LINK_KEY } from "../../../orchestrator/invariant.js";
+import { memberProblem, waitSaid } from "../words/task.js";
 import { refuseMissing } from "../missing.js";
 import { Refusal } from "../../../../model/refusal.js";
 import {
@@ -43,6 +44,7 @@ import {
 	type NotMain,
 } from "../words/workspace.js";
 import type { Task } from "../../../../model/tasks.js";
+import { codeRepositoryOf } from "../ports.js";
 
 type Ports = Pick<
 	TellPorts,
@@ -222,7 +224,7 @@ async function mainCheckout(
 function refuseAwaitingTrust(
 	ports: Ports,
 	workspace: TellWorkspace,
-	profileId: string,
+	profileId: AgentProfileId,
 	name: string | undefined,
 ): void {
 	const waiting = ports
@@ -267,19 +269,10 @@ async function newAgent(
 	// said with the answer, never a refusal
 	// (as `agent resume`). Said when typed, once: one given past the slots
 	// and carried out now is not said again.
-	const waits =
-		task === undefined || call.background
-			? ""
-			: waitingWords(ports.orchestrator.tasks.plan(), task);
+	const waits = waitSaid(ports, call, task);
 	// Read again when a held start is carried out: the task's agents now.
 	if (task !== undefined)
-		memberProblem(
-			task,
-			ports.orchestrator.members.agentsOf(task),
-			command.name,
-			ports.orchestrator.members.starting(task.id),
-			missing,
-		);
+		memberProblem(ports.orchestrator.members, task, command.name, missing);
 	// From the orchestrator's side a task's Issue is started the one way
 	// that links it and makes its worktree: `issue assign`. Not a start
 	// whose Workspace was settled before (`prepared`): one typed so was
@@ -295,13 +288,7 @@ async function newAgent(
 	if (issue !== undefined)
 		missing.push(issueAssignInstead(ports, task!, issue, command));
 	const mainCheckout = await agentNaming(ports, call, command, missing);
-	refuseSecondAgent(
-		ports,
-		(command.meta ?? [])
-			.filter((pair) => pair.key === ISSUE_LINK_KEY)
-			.map((pair) => pair.value),
-		missing,
-	);
+	refuseSecondAgent(ports, issueLinksIn(command.meta), missing);
 	refuseMissing(missing);
 	// Everything that can be settled before the agent exists is settled
 	// now, held or not (the worktree and its branch, from the
@@ -327,6 +314,7 @@ async function newAgent(
 	// Bound as part of its start: from its creation to its bind it is the
 	// task's (`beginStart`), and it is bound before anything else is done
 	// to it — never a managed agent with no task, not for one reading.
+	const managed = call.startsManaged(command);
 	const { agentId, bound } = await starting(ports, task, async (context) => {
 		const agentId = await ports.createAgent(
 			workspace.id,
@@ -342,11 +330,10 @@ async function newAgent(
 		// Started from the orchestrator's side, it is the orchestrator's,
 		// whatever it was asked (a held start carried out by DevHub
 		// included).
-		if (command.managed === true || call.callerIsOrchestratorSide())
-			await ports.manageAgent(agentId);
-		await tag(
+		await takeUp(
 			ports,
 			agentId,
+			managed,
 			command.meta ?? [],
 			startRecord(ports, call, "started"),
 		);
@@ -355,13 +342,13 @@ async function newAgent(
 	if (command.prompt !== undefined)
 		ports.queueText(agentId, call.bySpeaker(command.prompt, agentId));
 	return {
-		message: `エージェント ${agentId} (${profile!.id}、${profile!.presentation.toUpperCase()}${command.model === undefined ? "" : `、モデル ${command.model}`}) を ${workspace.root} で起動しています${opened}${bound === undefined ? "" : `。${taskMark(bound.id)} に付けました`}${command.prompt === undefined ? "" : "。準備ができたらプロンプトを伝えます"}。${waits}`,
+		message: `エージェント ${agentId} (${profile!.id}、${profile!.presentation.toUpperCase()}${command.model === undefined ? "" : `、モデル ${command.model}`}) を ${workspace.root} で起動しています${opened}${bound === undefined ? "" : `。${taskMark(bound.id)} に付けました`}${command.prompt === undefined ? "" : `。${PROMPT_WHEN_READY}`}。${waits}`,
 		data: {
 			agentId,
 			workspaceId: workspace.id,
 			profile: profile!.id,
 			model: command.model ?? profile!.model ?? null,
-			managed: command.managed === true,
+			managed,
 			task: bound?.id ?? null,
 		},
 	};
@@ -391,13 +378,11 @@ function issueAssignInstead(
 							one.root === command.workspace ||
 							one.name === command.workspace,
 					);
+	const repository = codeRepositoryOf(space);
 	const code =
-		space === undefined ||
-		space.scratch ||
-		space.orchestrator === true ||
-		space.repository?.repositoryUrl === undefined
+		space === undefined || repository === undefined
 			? undefined
-			: `${space.repository.repositoryUrl} --workspace ${space.id}`;
+			: `${repository} --workspace ${space.id}`;
 	const profile = command.profile ?? "<profile>";
 	const head = `${taskMark(task.id)} は Issue ${issue} をリンクしています。メンバーは issue assign で始めてください (メンバーを付け、コードのリポジトリに worktree を作ります)`;
 	if (code === undefined)

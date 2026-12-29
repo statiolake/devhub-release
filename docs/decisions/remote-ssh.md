@@ -1,8 +1,6 @@
 # Machines over ssh: decision records
 
-Why `docs/remote-ssh.md` is as it is. Append-only, the oldest first: a record
-is never edited to match a later change; a later decision is a new record that
-names the one it changes. The specification says only what is.
+Why `docs/remote-ssh.md` is as it is. How a record is kept: [README](../README.md#decision-records).
 
 ## 1. After a wake, a connection that does not answer is dropped, whatever it carries (2026-12)
 

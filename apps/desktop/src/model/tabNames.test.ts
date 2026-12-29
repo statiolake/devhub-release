@@ -1,5 +1,6 @@
 /** What a Workspace's tabs are called, and what of it stays where there is no room. */
 
+import { aPageId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { LayoutTab } from "./layoutShape.js";
 import { tabName, toldApart } from "./tabNames.js";
@@ -11,12 +12,14 @@ const tab = (over: Partial<LayoutTab> = {}): LayoutTab =>
 
 describe("what a tab is called", () => {
   it("is the name the person gave, whatever its panes are called", () => {
-    expect(tabName(tab({ name: "サーバー" }), { r1: "bash · api" })).toBe(
-      "サーバー",
-    );
+    expect(
+      tabName(tab({ name: "サーバー" }), { [aPageId("r1")]: "bash · api" }),
+    ).toBe("サーバー");
   });
   it("is its focused pane's, and nothing while that has none", () => {
-    expect(tabName(tab(), { r1: "bash · api" })).toBe("bash · api");
+    expect(tabName(tab(), { [aPageId("r1")]: "bash · api" })).toBe(
+      "bash · api",
+    );
     expect(tabName(tab(), {})).toBe("");
   });
 });

@@ -10,6 +10,12 @@
  * (`model/fileOpeners.ts`).
  */
 
+import { machineWith } from "./pathLinks.testKit";
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import {
+  aLinkPlaces,
+  aLinkableWorkspace,
+} from "../../model/devhubLink.testKit";
 import { aWorkspaceId } from "../../model/ids.testKit";
 import { sshHost, workspaceRoot } from "../../model/location";
 import { taskId } from "../../model/orchestrationIds";
@@ -26,7 +32,7 @@ import type { LinkPlaces } from "../../model/devhubLink";
 import { ConversationActionsProvider } from "./ConversationContext";
 import { DevhubLinksProvider, type DevhubLinkActs } from "./DevhubLink";
 import { ImageStrip } from "./EntryParts";
-import { fileDevhubLink, isMenuKey } from "./linkMenu";
+import { fileDevhubLink } from "./linkMenu";
 import { Markdown } from "./Markdown";
 import { PathLinks, PathLinksProvider } from "./pathLinks";
 import { fakeActions } from "./surface.testKit";
@@ -36,12 +42,10 @@ afterEach(() => {
   cleanup();
 });
 
-const PLACES: LinkPlaces = {
-  workspaces: [],
+const PLACES: LinkPlaces = aLinkPlaces({
   tasks: [{ id: taskId(3), title: "列追加の作業" }],
-  escalations: [],
   orchestrator: true,
-};
+});
 
 function drawn(source: string, choose?: string) {
   const actions = fakeActions({
@@ -209,14 +213,14 @@ describe("from the keyboard", () => {
     const link = screen.getByText("PR");
     fireEvent.keyDown(link, { key: "F10", shiftKey: true });
     fireEvent.keyDown(link, { key: "ContextMenu" });
+    fireEvent.keyDown(link, { key: "F10" });
     expect(actions.showContextMenu).toHaveBeenCalledTimes(2);
-    expect(isMenuKey({ key: "F10", shiftKey: false })).toBe(false);
   });
 
   it("copies the focused link's link with ⌘C when nothing is selected", async () => {
     const { links } = drawn("[t](devhub:task/3)");
     const chip = document.querySelector<HTMLElement>("button.mac-place-chip")!;
-    fireEvent.keyDown(chip, { key: "c", metaKey: true });
+    fireEvent.keyDown(chip, { key: "c", ...COMMAND_HELD });
     await waitFor(() => {
       expect(links.copyLink).toHaveBeenCalledWith("devhub:task/3", false);
     });
@@ -290,21 +294,14 @@ describe("a link to an HTML file", () => {
     const openChipFileIn = vi.fn(() => Promise.resolve());
     const actions = fakeActions({
       showContextMenu: vi.fn(() => Promise.resolve(options.choose)),
-      resolvePaths: vi.fn((cwd: string | undefined, paths: readonly string[]) =>
-        Promise.resolve(
-          paths.map((path) => {
-            const full = path.startsWith("/") ? path : `${cwd ?? ""}/${path}`;
-            return full === HTML || full === "/w/app/src/a.ts" ? full : null;
-          }),
-        ),
-      ),
+      resolvePaths: machineWith([HTML, "/w/app/src/a.ts"]),
       ...(options.here ? { openFileIn } : {}),
     });
     const links: DevhubLinkActs = {
       places: {
         ...PLACES,
         workspaces: [
-          {
+          aLinkableWorkspace({
             id: aWorkspaceId("W"),
             label: "app",
             root: workspaceRoot("/w/app"),
@@ -312,8 +309,7 @@ describe("a link to an HTML file", () => {
               options.local === false
                 ? { kind: "ssh", host: sshHost("box") }
                 : { kind: "local" },
-            agents: [],
-          },
+          }),
         ],
       },
       navigate: vi.fn(() => Promise.resolve()),

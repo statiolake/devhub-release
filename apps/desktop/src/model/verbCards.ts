@@ -11,13 +11,17 @@
  * imports nothing above it. Pure.
  */
 
+import { AGENT_CALLERS } from "./agentCallers.js";
+import { ON_A_QUESTION } from "./paneCommands.js";
+import { LEADER_MEMORY_IS } from "./injectedTexts.js";
+import { SURFACE_BY_KIND } from "./agentProfile.js";
 import { formatInterval } from "./interval.js";
-import { parseRepositoryName } from "./github.js";
+import { parseRepositoryName, notRepositoryName } from "./github.js";
 import {
   AGENT_GRANT_LIST,
   AGENT_GRANTS,
   isAgentGrant,
-  type AgentGrant,
+  type AgentGrantSetting,
 } from "./grants.js";
 import { BROWSER_VERB_CARDS, type BrowserTaken } from "./browserVerbCards.js";
 import { MODEL_ALIASES } from "./agentModel.js";
@@ -34,7 +38,7 @@ import {
   SESSION_META_MAX_AGE_DAYS,
 } from "./sessionMeta.js";
 import { OPEN_STATES_WORDS } from "./taskState.js";
-import { ESCALATION_KINDS } from "./escalationKinds.js";
+import { DONE_YES, ESCALATION_KINDS } from "./escalationKinds.js";
 import { PICTURE_PLACED, VISUAL_RULE } from "./figureGuide.js";
 import {
   askHow,
@@ -47,8 +51,9 @@ import {
 } from "./ruleCards.js";
 import type { PersonGives } from "./personGives.js";
 import {
+  DEVHUB_FORM,
   isSecretName,
-  parseDevhubRef,
+  storedRef,
   SECRET_NAME_WORDS,
 } from "./secretRef.js";
 import {
@@ -97,7 +102,7 @@ import {
   type FormedVerb,
 } from "./verbForms.js";
 import { Refusal } from "./refusal.js";
-import { timeLength } from "./amounts.js";
+import { timeLength, grouped } from "./amounts.js";
 import { RUN_FROM_TELL } from "./commands.js";
 import { checkEstimate } from "./tasks.js";
 import { ASIDE_TIMEOUT_MS } from "./aside.js";
@@ -107,10 +112,12 @@ import {
   MIN_LOOP_INTERVAL_MS,
 } from "./agentLoop.js";
 import { META_KEY_LIMIT, META_VALUE_LIMIT } from "./agentMeta.js";
-import { GATE_CHECK_EVERY_MS } from "./gateTerms.js";
-import { ESTIMATE_SIZES, ESTIMATE_UNITS, UNIT_WORDS } from "./plan.js";
+import { GATE_CHECK_EVERY_MS, GATEABLE } from "./gateTerms.js";
+import { ESTIMATE_SIZES, ESTIMATES, UNIT_WORDS } from "./plan.js";
 import { TROUBLE_SCREENING_MS } from "./troubles.js";
 import { FIVE_HOUR_MINUTES } from "./usage.js";
+
+const TELL_LEADER_OR_PERSON = "要ることはリーダーかマスターに伝えてください。";
 
 /**
  * Who is told of a verb, by the text they are given: the leader (its
@@ -148,7 +155,7 @@ export type VerbClass =
  * that is no Agent), the leader (the main leader, a turn of its), a member of
  * a task, any other Agent.
  */
-const EVERYONE = ["person", "leader", "member", "agent"] as const;
+const EVERYONE = ["person", ...AGENT_CALLERS] as const;
 export type VerbCaller = (typeof EVERYONE)[number];
 
 /** The leader's to run, and the person's. */
@@ -268,6 +275,10 @@ export type VerbCard = {
     }
 );
 
+/** What a verb needs said, whether --text is missing or empty. */
+export const NEEDS_TASK_TEXT = "--text に頼むことを付けてください";
+export const NEEDS_QUESTION = "--text に質問を付けてください";
+
 /** What `agent wait` waits for an agent to be: idle, waiting on somebody, or either. */
 export const AGENT_WAIT_UNTIL = ["idle", "waiting", "any"] as const;
 export type AgentWaitUntil = (typeof AGENT_WAIT_UNTIL)[number];
@@ -291,10 +302,9 @@ const W = { shown: "<w>" } as const;
 /** An Agent, as a verb takes one. */
 const AGENT = { brief: "<a>" } as const;
 
-/** What `--estimate` may be. */
-const ESTIMATES = Object.keys(ESTIMATE_UNITS);
+const TEXT_MISSING = (synopsis: string): string =>
+  `--text を付けてください: ${typed(synopsis)}`;
 
-/** What `orchestrator mode` may be. */
 const MODES = ORCHESTRATOR_MODES.map(({ mode }) => mode);
 
 /** A model of `--model`: an alias, or a full id. */
@@ -339,16 +349,25 @@ export const READ_ITEM_CHARS = 2_000;
 
 /** How long a program `secrets exec` runs may take before DevHub stops it. */
 export const EXEC_TIMEOUT_MS = 10 * 60_000;
+/** Where a program `secrets exec` starts runs. */
+/** Whom `agent wait` waits on when it names nobody. */
+const NONE_NAMED = "<a> なしなら自分以外のすべての GUI エージェント";
+
+/** What `agent wait --any` and `--all` do: on their card, and in the skill of an Agent that leads others. */
+export const WAIT_ANY_DOES = `GUI エージェントのどれかに知らせが出たらすぐ戻る: 未読の項目を持って待機しているか、まだ見ていない依頼がある。どれが、なぜかと、読み始める --since を出す。${NONE_NAMED}。未読は agent read (依頼なら agent requests) まで知らせのままなので、2 回の待ちの間のものも逃さない`;
+export const WAIT_ALL_DOES = `すべて (${NONE_NAMED}) がその状態になったら戻る`;
+
+/** A secret handed to a program whole, as it is typed. */
+export const EXEC_EXAMPLE =
+  "例: devhub --tell secrets exec --stdin devhub://local/api-header -- curl -sS -H @- https://api.example.com/";
+
+export const EXEC_RUNS = "TTY なしで、devhub を実行したディレクトリで動く";
 
 /** A reference of DevHub's store, checked here so a bad one is a usage error. */
-function storedRef(text: string): string {
-  const parsed = parseDevhubRef(text);
-  if ("problem" in parsed) throw new Refusal(parsed.problem);
-  return parsed.uri;
-}
+const storedRefUri = (text: string): string => storedRef(text).uri;
 
 /** A secret of DevHub's store, as a verb takes one. */
-const REF = { shown: "<reference>", reads: storedRef } as const;
+const REF = { shown: "<reference>", reads: storedRefUri } as const;
 
 /** A namespace of DevHub's store. */
 function secretNamespace(text: string): string {
@@ -360,10 +379,7 @@ function secretNamespace(text: string): string {
 }
 
 /** `<grant>=on|off`. */
-function grantWord(text: string): {
-  readonly grant: AgentGrant;
-  readonly on: boolean;
-} {
+function grantWord(text: string): AgentGrantSetting {
   const at = text.indexOf("=");
   const grant = at < 0 ? text : text.slice(0, at);
   const value = at < 0 ? undefined : text.slice(at + 1);
@@ -377,7 +393,7 @@ function grantWord(text: string): {
 /** An extension's repository on GitHub. */
 function ownerRepo(text: string): string {
   if (parseRepositoryName(text) === undefined)
-    throw new Refusal(`${text} は owner/repo の形ではありません。`);
+    throw new Refusal(`${notRepositoryName(text)}。`);
   return text;
 }
 
@@ -621,7 +637,7 @@ export const VERB_CARDS = {
           turn(10),
           maybe("branch", "worktree-name"),
         ],
-        text: "エージェントを始め (Cmd+Q c)、--prompt があれば起動後に伝える (なければ待機)。--managed は Orchestrator の管理下に置き (状態をリーダーが整える)、--unmanaged は外す (ウインドウの New Agent と同じ)。--unmanaged はマスター自身のターミナルからだけ: リーダーの側 (リーダー、fork、管理下のエージェント) からは管理下になり --unmanaged は断る。GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (custom だけが TUI)。リーダーの側では GUI のないプロファイル (custom) は断る (issue assign と DevHub の待ちの開始も同じ。agent resume は GUI で続ける)。--task は最初からそのタスクに付け、--managed を取る (--unmanaged --task は断る: タスクのエージェントは Orchestrator のもの)。1 つのタスクのエージェントは 1 体: 開いているエージェントがいれば断る (そのエージェントに頼むか、止めてから替える)。--profile はいつも指定する: リーダーの側 (agent new、issue assign) は、得手不得手とプランの残り (profile list) で毎回選ぶ。bare・GUI なし・いま上限のものは断り、指定なしも断って、いまメンバーを動かせるプロファイルを示す。リーダーの側からは、Issue をリンクするタスクはここで断る (issue assign <url> --task T … を使う: メンバーを付けて worktree を作る)。--name は必須。クローンのメインのチェックアウトを --workspace にすると、クローンの隣の --worktree-name のフォルダの --branch の worktree に置き換える (そこでは両方必須、ほかのワークスペースでは断る。DevHub は名前を決めない)。マスターはメインのチェックアウトにも両方を付けられる。<w> は開いていないフォルダのパスでもよい: クローンのメインのチェックアウトなら同じく --branch と --worktree-name を取り (クローンではなく worktree を作って開く)、ほかのフォルダはワークスペースとして選択もフォーカスもせずに開いて、そこで始める。答えは何を開いたかを言う。フォルダの信頼はいつもどおり始めるときにマスターに聞く。--model はプロファイルの引数の --model に代えてそのモデルで動かす (Claude のプロファイルだけ。別名か完全な id をそのまま渡す)。再起動・再開をまたいで残り、agent list に出る",
+        text: `エージェントを始め (Cmd+Q c)、--prompt があれば起動後に伝える (なければ待機)。--managed は Orchestrator の管理下に置き (状態をリーダーが整える)、--unmanaged は外す (ウインドウの New Agent と同じ)。--unmanaged はマスター自身のターミナルからだけ: リーダーの側 (リーダー、fork、管理下のエージェント) からは管理下になり --unmanaged は断る。${SURFACE_BY_KIND}。リーダーの側では GUI のないプロファイル (custom) は断る (issue assign と DevHub の待ちの開始も同じ。agent resume は GUI で続ける)。--task は最初からそのタスクに付け、--managed を取る (--unmanaged --task は断る: タスクのエージェントは Orchestrator のもの)。1 つのタスクのエージェントは 1 体: 開いているエージェントがいれば断る (そのエージェントに頼むか、止めてから替える)。--profile はいつも指定する: リーダーの側 (agent new、issue assign) は、得手不得手とプランの残り (profile list) で毎回選ぶ。bare・GUI なし・いま上限のものは断り、指定なしも断って、いまメンバーを動かせるプロファイルを示す。リーダーの側からは、Issue をリンクするタスクはここで断る (issue assign <url> --task T … を使う: メンバーを付けて worktree を作る)。--name は必須。クローンのメインのチェックアウトを --workspace にすると、クローンの隣の --worktree-name のフォルダの --branch の worktree に置き換える (そこでは両方必須、ほかのワークスペースでは断る。DevHub は名前を決めない)。マスターはメインのチェックアウトにも両方を付けられる。<w> は開いていないフォルダのパスでもよい: クローンのメインのチェックアウトなら同じく --branch と --worktree-name を取り (クローンではなく worktree を作って開く)、ほかのフォルダはワークスペースとして選択もフォーカスもせずに開いて、そこで始める。答えは何を開いたかを言う。フォルダの信頼はいつもどおり始めるときにマスターに聞く。--model はプロファイルの引数の --model に代えてそのモデルで動かす (Claude のプロファイルだけ。別名か完全な id をそのまま渡す)。再起動・再開をまたいで残り、agent list に出る`,
       },
     ],
     for: ["leader", "member", "anyone"],
@@ -643,7 +659,7 @@ export const VERB_CARDS = {
       },
     ],
     for: ["leader", "member", "anyone"],
-    by: ["leader", "member", "agent"],
+    by: AGENT_CALLERS,
     instead: "エージェントを始めるのは agent new です。",
     unasked: true,
     class: "act",
@@ -655,7 +671,7 @@ export const VERB_CARDS = {
           shown: "<t>",
           stdin: true,
           required: (synopsis: string) =>
-            `--text に頼むことを付けてください: ${typed(synopsis)}`,
+            `${NEEDS_TASK_TEXT}: ${typed(synopsis)}`,
         }),
         flag("name", { shown: "<n>", reads: typedAgentName }),
         flag("profile", { shown: "<p>" }),
@@ -738,7 +754,7 @@ export const VERB_CARDS = {
     help: [
       {
         form: ["agent", "last", "since", "full"],
-        text: `GUI エージェントの記録をテキストで。--since に渡す cursor を出す。長い項目は ${READ_ITEM_CHARS.toLocaleString("en-US")} 文字で切り (ツールの出力は省く)、そう言って長さと全体を読む --entry を添える。--full は何も切らない (--json: 全文。それ以外は truncated と length)`,
+        text: `GUI エージェントの記録をテキストで。--since に渡す cursor を出す。長い項目は ${grouped(READ_ITEM_CHARS)} 文字で切り (ツールの出力は省く)、そう言って長さと全体を読む --entry を添える。--full は何も切らない (--json: 全文。それ以外は truncated と length)`,
       },
       {
         form: ["agent", all("entry")],
@@ -779,8 +795,7 @@ export const VERB_CARDS = {
         flag("text", {
           shown: "<t>",
           stdin: true,
-          required: (synopsis: string) =>
-            `--text を付けてください: ${typed(synopsis)}`,
+          required: TEXT_MISSING,
         }),
       ],
       text: true,
@@ -819,7 +834,7 @@ export const VERB_CARDS = {
           shown: "<q>",
           stdin: true,
           required: (synopsis: string) =>
-            `--text に質問を付けてください: ${typed(synopsis)}`,
+            `${NEEDS_QUESTION}: ${typed(synopsis)}`,
         }),
       ],
       text: true,
@@ -1008,7 +1023,7 @@ export const VERB_CARDS = {
           as("until", "..."),
           as("timeout", "..."),
         ],
-        text: "GUI エージェントのどれかに知らせが出たらすぐ戻る: 未読の項目を持って待機しているか、まだ見ていない依頼がある。どれが、なぜかと、読み始める --since を出す。<a> なしなら自分以外のすべての GUI エージェント。未読は agent read (依頼なら agent requests) まで知らせのままなので、2 回の待ちの間のものも逃さない",
+        text: WAIT_ANY_DOES,
       },
       {
         form: [
@@ -1018,7 +1033,7 @@ export const VERB_CARDS = {
           as("until", "..."),
           as("timeout", "..."),
         ],
-        text: "すべて (<a> なしなら自分以外のすべての GUI エージェント) がその状態になったら戻る",
+        text: WAIT_ALL_DOES,
       },
     ],
     for: ["anyone"],
@@ -1343,7 +1358,7 @@ export const VERB_CARDS = {
     spelled: "secrets set",
     help: [
       {
-        text: "パイプで渡したシークレット (API キー) を DevHub の保存先に、参照 devhub://<名前空間>/<名前> で保存する: macOS ではキーチェーン、ほかでは 0600 のファイル。読むのは標準入力だけでコマンドラインからは読まず、表示もしない: devhub --tell secrets set devhub://local/anthropic-api-key < key.txt",
+        text: `パイプで渡したシークレット (API キー) を DevHub の保存先に、参照 ${DEVHUB_FORM} で保存する: macOS ではキーチェーン、ほかでは 0600 のファイル。読むのは標準入力だけでコマンドラインからは読まず、表示もしない: devhub --tell secrets set devhub://local/anthropic-api-key < key.txt`,
       },
     ],
     for: ["help"],
@@ -1465,7 +1480,7 @@ export const VERB_CARDS = {
     help: [
       {
         form: ["env", "stdin", turn(6), words("--"), all("argv")],
-        text: "プログラムを、[secrets] for_agents のシークレットを環境変数 (--env) か標準入力 (--stdin) に入れて実行し、標準出力と標準エラーをマスクして返す。シークレットはコマンドラインには入れない (引数に参照を書いても展開しない)。実行のたびにマスターが承認する (Touch ID か DevHub のウインドウのボタン)。エージェントには「コマンドと SSH にシークレットを渡す」の許可が要る。TTY なしで、devhub を実行したディレクトリで動く。例: devhub --tell secrets exec --stdin devhub://local/api-header -- curl -sS -H @- https://api.example.com/",
+        text: `プログラムを、[secrets] for_agents のシークレットを環境変数 (--env) か標準入力 (--stdin) に入れて実行し、標準出力と標準エラーをマスクして返す。シークレットはコマンドラインには入れない (引数に参照を書いても展開しない)。実行のたびにマスターが承認する (Touch ID か DevHub のウインドウのボタン)。エージェントには「コマンドと SSH にシークレットを渡す」の許可が要る。${EXEC_RUNS}。${EXEC_EXAMPLE}`,
       },
     ],
     for: ["anyone"],
@@ -1515,7 +1530,7 @@ export const VERB_CARDS = {
     class: "act",
     gives: {
       what: "シークレットを使うことを承認する",
-      where: "DevHub のウインドウに出ている質問",
+      where: ON_A_QUESTION,
     },
     takes: {
       positionals: [positional("request", { optional: true })],
@@ -1747,8 +1762,7 @@ export const VERB_CARDS = {
         flag("text", {
           shown: "<t>",
           stdin: true,
-          required: (synopsis: string) =>
-            `--text を付けてください: ${typed(synopsis)}`,
+          required: TEXT_MISSING,
         }),
       ],
       text: true,
@@ -1998,7 +2012,7 @@ export const VERB_CARDS = {
           all("expect"),
           as("note", "<text>"),
         ],
-        text: `ゲート: 後の作業が待つもの。次のどれか: time:<datetime>、external:'<what>' (満たす者だけが言える)、changed:<owner/repo#N|URL> (タスク自身のカードの外の Issue か pull request の変化: 状態、コメント、レビュー、スレッド、ラベル、担当者、push、レーン)。もう閉じた・マージした項目ならすぐ満たされる。cmd:、checks-*:、lane-left: はもうない (断る)。足せるのは、止まっている (Issue の Project のワークフローの状態が work = "waiting" か "deferred") タスクか、カードのないタスクの前だけ。止まっていないタスクのゲートと、cmd:/checks-*:/lane-left: や --by のループのゲートは DevHub が外す (記録して通知する)。自分やメンバーがする変化を、タスク自身の Issue や pull request の changed: で待たない: それは待ちではなく作業で、ゲートは自分の push やコメントで開く。ゲートなしで止まっているタスクは wait_unrecorded をリーダーに上げる。--by は満たす者で、省けるのは条件が time: だけのとき (時計のもの): agent=<a>、%<t>、DevHub の外の誰か ('upstream maintainer'。マスターではない: マスターにはエスカレーションで聞く)。<t> 自身が、解放するタスクを待っているなら %<t> は断る。--expect は必須: 過ぎるとゲートは段階に乗る (gate_overdue)。DevHub は external: 以外は自分で読む。external: のゲートは ${timeLength(GATE_CHECK_EVERY_MS)}ごと (時計の :00 と :30) に聞くので、task gate pass か task gate wait で答える。開いている質問のあるタスク (答えを待っている) の前には付けられない`,
+        text: `ゲート: 後の作業が待つもの。次のどれか: time:<datetime>、external:'<what>' (満たす者だけが言える)、changed:<owner/repo#N|URL> (タスク自身のカードの外の Issue か pull request の変化: 状態、コメント、レビュー、スレッド、ラベル、担当者、push、レーン)。もう閉じた・マージした項目ならすぐ満たされる。cmd:、checks-*:、lane-left: はもうない (断る)。足せるのは、${GATEABLE}の前だけ。止まっていないタスクのゲートと、cmd:/checks-*:/lane-left: や --by のループのゲートは DevHub が外す (記録して通知する)。自分やメンバーがする変化を、タスク自身の Issue や pull request の changed: で待たない: それは待ちではなく作業で、ゲートは自分の push やコメントで開く。ゲートなしで止まっているタスクは wait_unrecorded をリーダーに上げる。--by は満たす者で、省けるのは条件が time: だけのとき (時計のもの): agent=<a>、%<t>、DevHub の外の誰か ('upstream maintainer'。マスターではない: マスターにはエスカレーションで聞く)。<t> 自身が、解放するタスクを待っているなら %<t> は断る。--expect は必須: 過ぎるとゲートは段階に乗る (gate_overdue)。DevHub は external: 以外は自分で読む。external: のゲートは ${timeLength(GATE_CHECK_EVERY_MS)}ごと (時計の :00 と :30) に聞くので、task gate pass か task gate wait で答える。開いている質問のあるタスク (答えを待っている) の前には付けられない`,
       },
     ],
     for: ["leader"],
@@ -2177,7 +2191,7 @@ export const VERB_CARDS = {
           "link",
           "no-visual-appropriate",
         ],
-        text: `作業が終わり、残りはない: メンバー (かリーダー) がタスクの完了のエスカレーションをボードに直接上げる。マスターの「完了」でタスクが閉じる (エージェントは止まり、worktree は消える)。--agent: 報告元で答えの届くタスクのエージェント (既定: タスクのものなら呼び出し元、でなければ %T の指すエージェント)。使えるのは、ワークフローの状態が done = "confirm" のとき (そこで done = "self" か "auto" なら、「完了」と同じにエスカレーションなしですぐ閉じる) か、ワークフローがないとき。ほかではおとり (ワークフローの工程を終える: done = "auto" の状態で DevHub がタスクを閉じる)。--follow-up はおとり (done は何も残さない)。使い捨てや追跡のタスクはすぐ閉じる。完了のエスカレーションになるときの${VISUAL_RULE}。${PICTURE_PLACED}`,
+        text: `作業が終わり、残りはない: メンバー (かリーダー) がタスクの完了のエスカレーションをボードに直接上げる。マスターの「${DONE_YES}」でタスクが閉じる (エージェントは止まり、worktree は消える)。--agent: 報告元で答えの届くタスクのエージェント (既定: タスクのものなら呼び出し元、でなければ %T の指すエージェント)。使えるのは、ワークフローの状態が done = "confirm" のとき (そこで done = "self" か "auto" なら、「${DONE_YES}」と同じにエスカレーションなしですぐ閉じる) か、ワークフローがないとき。ほかではおとり (ワークフローの工程を終える: done = "auto" の状態で DevHub がタスクを閉じる)。--follow-up はおとり (done は何も残さない)。使い捨てや追跡のタスクはすぐ閉じる。完了のエスカレーションになるときの${VISUAL_RULE}。${PICTURE_PLACED}`,
       },
     ],
     for: ["leader", "member", "anyone"],
@@ -2291,7 +2305,7 @@ export const VERB_CARDS = {
           "no-visual-appropriate",
           maybe("returned", "reply"),
         ],
-        text: `自分のタスクについてマスターに聞く: ${askHow()}。どちらもなければ、答えが何でも何も記録しない。答えはリーダーに届く (task done への「完了」だけの答えは、DevHub がタスクを閉じるだけで届かない)。マスターがそのまま読めるように書く: 何をなぜしたか、証拠 (--attach、PR の URL)、何が要るか、答えのあと何をするか。自分の番が終わるまではタスクの下書き (その間は escalation edit で直せる) で、終わるとスクリーナーが読み、リーダーかマスターが答える。タスクにほかの下書きがあっても断らない: 下書きは 1 つずつ出る。終えた作業は task done で報告する。--returned N --reply: スクリーナーに差し戻された N を書き直したもの。返事 (何を直したか、なぜマスターが要るか) はスクリーナーだけが読んで考え直す。${VISUAL_RULE}。${PICTURE_PLACED}。--to-master はおとり`,
+        text: `自分のタスクについてマスターに聞く: ${askHow()}。どちらもなければ、答えが何でも何も記録しない。答えはリーダーに届く (task done への「${DONE_YES}」だけの答えは、DevHub がタスクを閉じるだけで届かない)。マスターがそのまま読めるように書く: 何をなぜしたか、証拠 (--attach、PR の URL)、何が要るか、答えのあと何をするか。自分の番が終わるまではタスクの下書き (その間は escalation edit で直せる) で、終わるとスクリーナーが読み、リーダーかマスターが答える。タスクにほかの下書きがあっても断らない: 下書きは 1 つずつ出る。終えた作業は task done で報告する。--returned N --reply: スクリーナーに差し戻された N を書き直したもの。返事 (何を直したか、なぜマスターが要るか) はスクリーナーだけが読んで考え直す。${VISUAL_RULE}。${PICTURE_PLACED}。--to-master はおとり`,
       },
       {
         form: [
@@ -2604,7 +2618,7 @@ export const VERB_CARDS = {
     spelled: "memory show",
     help: [
       {
-        text: "リーダーの記憶 (マスターの答えがリーダーの判断と食い違った件から学んだこと。DevHub が保存し、会話が始まったとき・要約のあと・変わったあとにメインリーダーに渡す) を、番号つきで 1 行ずつ",
+        text: `リーダーの記憶 (${LEADER_MEMORY_IS}。DevHub が保存し、会話が始まったとき・要約のあと・変わったあとにメインリーダーに渡す) を、番号つきで 1 行ずつ`,
       },
     ],
     for: ["leader"],
@@ -2624,7 +2638,7 @@ export const VERB_CARDS = {
     for: ["leader"],
     by: LEADERS,
     unasked: true,
-    instead: "要ることはリーダーかマスターに伝えてください。",
+    instead: TELL_LEADER_OR_PERSON,
     class: "upkeep",
     takes: {
       positionals: [
@@ -2639,7 +2653,7 @@ export const VERB_CARDS = {
     for: ["leader"],
     by: LEADERS,
     unasked: true,
-    instead: "要ることはリーダーかマスターに伝えてください。",
+    instead: TELL_LEADER_OR_PERSON,
     class: "upkeep",
     takes: {
       positionals: [
@@ -2873,10 +2887,14 @@ export function cardOf(verb: string): VerbCard | undefined {
     : undefined;
 }
 
+/** Whether `verb` reads an Agent's conversation. */
+export function readsConversation(verb: string): boolean {
+  return cardOf(verb)?.class === "transcript";
+}
+
 /** Whether `verb` changes nothing. */
 export function onlyReads(verb: string): boolean {
-  const kind = cardOf(verb)?.class;
-  return kind === "read" || kind === "transcript";
+  return cardOf(verb)?.class === "read" || readsConversation(verb);
 }
 
 /** A verb as its form is made (`synopsisOf`): one that is a line of another's takes what that one does. */

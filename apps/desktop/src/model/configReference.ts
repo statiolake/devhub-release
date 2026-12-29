@@ -6,13 +6,14 @@
 
 import {
   ANY_ENTRY,
-  ANY_NAME,
   defaultOf,
   type ConfigSetting,
   type DeclaredKey,
   type KeyPath,
   type RefusedKey,
   type Section,
+  isRefusedKey,
+  partsOf,
 } from "./configTables/declare.js";
 import { SETTINGS_FILE } from "./configTables/index.js";
 import { describeSchema, type Schema } from "./schema.js";
@@ -37,13 +38,9 @@ export interface ConfigKeyReference {
   readonly machine?: true;
 }
 
-export interface ConfigSectionReference {
+export interface ConfigSectionReference extends Section {
   /** The table as the file spells its header, e.g. `[general]`, `[[agent_profiles]]`. */
   readonly header: string;
-  /** Where the longer explanation is, relative to the repository root. */
-  readonly docs?: string;
-  /** What is said once under the header, before the keys. */
-  readonly note?: string;
   readonly keys: readonly ConfigKeyReference[];
 }
 
@@ -89,16 +86,7 @@ function entriesOf(
     path: KeyPath,
   ) => void,
 ): readonly ConfigKeyReference[] {
-  const under = (
-    inner: DeclaredKey | RefusedKey,
-    ...steps: string[]
-  ): readonly ConfigKeyReference[] => {
-    const at = [...path, ...steps];
-    if (!hasSection(inner)) return entriesOf(inner, at, apart);
-    apart(inner, at);
-    return [];
-  };
-  if ("removed" in one || "moved" in one) return [];
+  if (isRefusedKey(one)) return [];
   if ("schema" in one) return [settingReference(path, one)];
   if ("means" in one && one.means !== undefined)
     return [
@@ -110,15 +98,13 @@ function entriesOf(
         example: renderValue(one.example as TomlValue),
       },
     ];
-  if ("keys" in one)
-    return Object.entries(one.keys).flatMap(([key, inner]) =>
-      under(inner, key),
-    );
-  if ("each" in one) return under(one.each, ANY_NAME);
-  if ("entry" in one) return under(one.entry, ANY_ENTRY);
-  return "keysSaid" in one && one.keysSaid !== undefined
-    ? entriesOf(one.keysSaid, path, apart)
-    : [];
+  return partsOf(one).flatMap(([steps, inner]) => {
+    const at = [...path, ...steps];
+    if (steps.length === 0 || !hasSection(inner))
+      return entriesOf(inner, at, apart);
+    apart(inner, at);
+    return [];
+  });
 }
 
 function hasSection(

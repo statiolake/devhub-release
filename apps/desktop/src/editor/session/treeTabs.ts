@@ -8,9 +8,12 @@
  * --scope tab`) — and never changes them itself.
  */
 
+import { clamp } from "../../model/clamp";
+import type { PageId } from "../../model/pageId";
+import { ringPlace } from "../../model/ringPlace";
 import { vimError } from "../../model/vimErrors";
-import { allPanes, type WorkspaceLayout } from "../../model/layoutShape";
-import { pageHeld, type PageKind } from "../../model/pageKinds";
+import { type WorkspaceLayout, panesOfTab } from "../../model/layoutShape";
+import { pageHeld, type PlacedPage } from "../../model/pageKinds";
 import {
   failed,
   ok,
@@ -22,11 +25,9 @@ import {
 } from "./model";
 
 /** One pane of a tab, as the tree reads it. */
-export interface TreePane {
+export interface TreePane extends Pick<PlacedPage, "of" | "page"> {
   /** The pane's id (`pane` names it by it). */
-  readonly id: string;
-  readonly of: PageKind;
-  readonly page: string;
+  readonly id: PageId;
   /** What its tab calls it. */
   readonly label: string;
 }
@@ -36,7 +37,7 @@ export interface TreeTabs {
   readonly tabs: readonly {
     readonly panes: readonly TreePane[];
     /** The pane with the keyboard in it. */
-    readonly focused: string;
+    readonly focused: PageId;
   }[];
   /** The tab on screen, 0 first. */
   readonly active: number;
@@ -48,12 +49,12 @@ export const NO_TABS: TreeTabs = { tabs: [], active: 0 };
 /** The tree as the window reads it (the arrangement's tree of the Workspace, `treeOf`, and its labels). */
 export function treeTabsOf(
   layout: WorkspaceLayout | undefined,
-  labels: Readonly<Record<string, string>> | undefined,
+  labels: Readonly<Record<PageId, string>> | undefined,
 ): TreeTabs {
   if (layout === undefined) return NO_TABS;
   return {
     tabs: layout.tabs.map((tab) => ({
-      panes: allPanes({ tabs: [tab], active: 0 }).map((node) => ({
+      panes: panesOfTab(tab).map((node) => ({
         id: node.id,
         of: node.of,
         page: pageHeld(node),
@@ -104,7 +105,7 @@ export function tabMoveTarget(
   const a = arg.trim();
   if (!/^\d+$/u.test(a)) return tabIndex(a, tree) ?? last;
   const n = Number(a);
-  return Math.max(0, Math.min(last, n <= tree.active ? n : n - 1));
+  return clamp(n <= tree.active ? n : n - 1, 0, last);
 }
 
 /** Show tab `index` (0 first): `pane tab N`. */
@@ -139,12 +140,7 @@ export function previousTab(
   if (count === undefined) return ok(session, [pane("tab", "prev")]);
   const length = tree.tabs.length;
   if (length === 0) return { ...ok(session), beep: true };
-  const by = count;
-  return showTab(
-    session,
-    tree,
-    (((tree.active - by) % length) + length) % length,
-  );
+  return showTab(session, tree, ringPlace(tree.active - count, length));
 }
 
 /**

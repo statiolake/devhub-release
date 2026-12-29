@@ -18,6 +18,7 @@
 import { posix } from "node:path";
 import type { DeepestExisting, Runtime } from "../runtime/runtime.js";
 import { Refusal } from "../../model/refusal.js";
+import { selfAndAncestors } from "../../model/pathNames.js";
 
 export interface ResolvedPath {
 	/** Canonical as far as the filesystem goes; see below for what that means. */
@@ -63,7 +64,7 @@ export async function canonicalise(
 			: machine.deepestExisting(chain);
 	let asked = path;
 	for (let links = 0; links <= MAX_LINKS; links += 1) {
-		const chain = ancestry(asked);
+		const chain = selfAndAncestors(asked);
 		const found = await deepest(chain);
 		if (found === undefined) {
 			throw new Refusal(`cannot resolve ${path}`, `${path} が見つかりません。`);
@@ -91,20 +92,6 @@ export async function canonicalise(
 		`cannot resolve ${path}: its links lead round to themselves`,
 		`${path} のリンクをたどると元に戻るため、どのファイルか分かりません。`,
 	);
-}
-
-/**
- * The path, then each ancestor up to `/`: what `canonicalise` walks, one
- * `dirname` at a time.
- */
-export function ancestry(path: string): readonly string[] {
-	const chain = [path];
-	for (;;) {
-		const last = chain[chain.length - 1]!;
-		const parent = posix.dirname(last);
-		if (parent === last) return chain;
-		chain.push(parent);
-	}
 }
 
 /** `Runtime.deepestExisting` on a machine asked one thing at a time. */

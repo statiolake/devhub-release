@@ -18,6 +18,7 @@
  *   grows anywhere else and never shrinks — and a decode changes nothing.
  */
 
+import { clamp } from "../../model/clamp";
 import { useMemo, useState, type MouseEvent } from "react";
 import { pictureSizeOfUrl, type PictureSize } from "./imageSize";
 
@@ -27,7 +28,15 @@ export const BOX_RATIO = 4 / 3;
 /** The box's shape once the picture's is known: deepened, never widened. */
 export function boxRatio(size: PictureSize | undefined): number {
   if (size === undefined) return BOX_RATIO;
-  return Math.min(BOX_RATIO, Math.max(1, size.width / size.height));
+  return clamp(size.width / size.height, 1, BOX_RATIO);
+}
+
+/** The size `image` was drawn at, once it has loaded; none for one that has no size of its own. */
+export function naturalSizeOf(
+  image: HTMLImageElement,
+): PictureSize | undefined {
+  const { naturalWidth: width, naturalHeight: height } = image;
+  return width > 0 && height > 0 ? { width, height } : undefined;
 }
 
 export function Picture({
@@ -89,13 +98,8 @@ export function Picture({
           draggable={false}
           onError={onError}
           onLoad={(event) => {
-            const image = event.currentTarget;
-            if (known === undefined && image.naturalWidth > 0) {
-              setLoaded({
-                width: image.naturalWidth,
-                height: image.naturalHeight,
-              });
-            }
+            if (known === undefined)
+              setLoaded(naturalSizeOf(event.currentTarget));
           }}
         />
       )}

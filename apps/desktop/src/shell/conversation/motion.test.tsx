@@ -9,10 +9,10 @@
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { cleanup, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConversationEvent } from "../../model/conversation";
 import { FRESH_LIMIT } from "./freshEntries";
-import { draw, entry, installResizeObserver } from "./surface.testKit";
+import { draw, entry } from "./surface.testKit";
 import {
   assistant,
   entryEvent,
@@ -21,7 +21,6 @@ import {
 } from "./transcripts.fixture";
 import { readSheet } from "../../../test/sheet";
 
-beforeAll(installResizeObserver);
 afterEach(cleanup);
 
 const RUNNING: ConversationEvent = {
@@ -166,10 +165,13 @@ describe("under Reduce Motion", () => {
       expect(reduced, token).toContain(token);
     }
     // Every arrival moves by those tokens and nothing else.
-    for (const name of ["conversation-rise-in", "conversation-pop-in"]) {
+    for (const [name, sheet] of [
+      ["conversation-rise-in", css],
+      ["mac-pop-in", readSheet("src/shell/styles/arriving.css")],
+    ] as const) {
       const frames = new RegExp(
         `@keyframes ${name} \\{([\\s\\S]*?)\\n\\}`,
-      ).exec(css)?.[1];
+      ).exec(sheet)?.[1];
       expect(frames, name).toBeDefined();
       for (const [, transform] of frames!.matchAll(/transform:([^;]*);/g)) {
         expect(

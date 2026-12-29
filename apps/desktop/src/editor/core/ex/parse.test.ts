@@ -4,10 +4,9 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { defineEx, Registry, type Entry, type ExSpec } from "../registry";
+import { defineEx, type ExSpec } from "../registry";
 import { lineStart, parseExLine, type ParsedCommand } from "./parse";
-
-const registryOf = (entries: readonly Entry[]) => new Registry(entries, "mac");
+import { registryOf } from "../vim.testKit";
 
 const ex = (name: string, abbreviation?: string, more: Partial<ExSpec> = {}) =>
   defineEx({

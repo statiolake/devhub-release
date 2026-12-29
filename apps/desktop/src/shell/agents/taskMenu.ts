@@ -3,13 +3,13 @@
  */
 
 import type { TaskWire } from "../../ipc/orchestratorBoard";
-import type {
-  KeyboardEvent as ReactKeyboardEvent,
-  MouseEvent as ReactMouseEvent,
-} from "react";
 import { shellBridge } from "../window/bridge";
 import { commandTitle, type CommandId } from "../../model/commands";
-import { isMenuKey, openLinkMenu } from "../conversation/linkMenu";
+import {
+  menuHandlers,
+  openLinkMenu,
+  type MenuHandlers,
+} from "../conversation/linkMenu";
 
 /**
  * A task's right-click (its node, its head in the details and on its
@@ -17,17 +17,13 @@ import { isMenuKey, openLinkMenu } from "../conversation/linkMenu";
  * when it has a worktree (main reads which, `orchestratorTaskWorktrees`),
  * 「タスクとワークツリーを削除…」. Each item is the command of that name
  * (`delete_task`, `delete_task_and_worktree`): main asks first, on the
- * desktop, then deletes (`main/shell/taskDeletion.ts`). None on a done task.
+ * desktop, then deletes (`main/orchestrator/taskDeletion.ts`).
  */
 export function taskMenuHandlers(
   task: TaskWire,
   reportFailure: (error: unknown) => void,
-): {
-  readonly onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void;
-  readonly onKeyDown?: (event: ReactKeyboardEvent<HTMLElement>) => void;
-} {
-  if (task.done !== undefined) return {};
-  const open = (at: { readonly x: number; readonly y: number }) => {
+): MenuHandlers {
+  return menuHandlers((at) => {
     const bridge = shellBridge();
     const item = (id: CommandId, worktree: boolean) => ({
       id,
@@ -50,34 +46,5 @@ export function taskMenuHandlers(
         );
       })
       .catch(reportFailure);
-  };
-  return {
-    onContextMenu: (event) => {
-      // Text selected in it is copied the ordinary way.
-      const selection = window.getSelection();
-      if (
-        selection !== null &&
-        !selection.isCollapsed &&
-        selection.anchorNode !== null &&
-        event.currentTarget.contains(selection.anchorNode)
-      )
-        return;
-      event.preventDefault();
-      event.stopPropagation();
-      const keyboard = event.clientX === 0 && event.clientY === 0;
-      const box = event.currentTarget.getBoundingClientRect();
-      open(
-        keyboard
-          ? { x: box.left, y: box.bottom }
-          : { x: event.clientX, y: event.clientY },
-      );
-    },
-    onKeyDown: (event) => {
-      if (!isMenuKey(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const box = event.currentTarget.getBoundingClientRect();
-      open({ x: box.left, y: box.bottom });
-    },
-  };
+  });
 }

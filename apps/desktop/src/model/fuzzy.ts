@@ -30,6 +30,7 @@
  * Positions are UTF-16 indices into the candidate, ascending.
  */
 
+import { hasLetter } from "./letters.js";
 import { foldCase } from "./find.js";
 import { baseName } from "./pathNames.js";
 
@@ -154,15 +155,13 @@ function isLower(c: string): boolean {
   return c !== c.toUpperCase() && c === c.toLowerCase();
 }
 
-const WORD = /[\p{L}\p{N}]/u;
-
 /** The bonus for a match at `i` of `text`, whose region starts at `start`. */
 function bonusAt(text: string, i: number, start: number): number {
   if (i === start) return BONUS_START;
   const prev = text[i - 1];
   const here = text[i];
   if (prev === "/" || prev === "\\") return BONUS_SEGMENT;
-  if (!WORD.test(prev)) return WORD.test(here) ? BONUS_BOUNDARY : 0;
+  if (!hasLetter(prev)) return hasLetter(here) ? BONUS_BOUNDARY : 0;
   if (isLower(prev) && isUpper(here)) return BONUS_CAMEL;
   if (!/\p{N}/u.test(prev) && /\p{N}/u.test(here)) return BONUS_CAMEL;
   return 0;

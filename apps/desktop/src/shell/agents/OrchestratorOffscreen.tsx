@@ -1,6 +1,9 @@
+import { sameJson } from "../../model/jsonValue";
+import { hasNoArea } from "../../model/geometry";
+import { ownBox } from "../cssZoom";
 import { useEffect, useState, type RefObject } from "react";
 import { offscreen, type Offscreen, type EdgeSide } from "./offscreen";
-import { barFoot, revealNode } from "./revealNode";
+import { revealNode, shownBox } from "./revealNode";
 
 /**
  * The questions awaiting an answer that the diagram does not show: at each
@@ -18,18 +21,12 @@ const SIDES: readonly { readonly side: EdgeSide; readonly arrow: string }[] = [
 const NONE: Offscreen = { counts: {}, nearest: {}, top: 0 };
 
 function measure(pane: HTMLElement): Offscreen {
-  const shown = pane.getBoundingClientRect();
   // A pane not laid out shows nothing to count by.
-  if (shown.width === 0 || shown.height === 0) return NONE;
-  const top = barFoot(pane);
+  if (hasNoArea(pane.getBoundingClientRect())) return NONE;
+  const shown = shownBox(pane);
   return {
     ...offscreen(
-      {
-        left: shown.left,
-        top,
-        right: shown.left + pane.clientWidth,
-        bottom: shown.top + pane.clientHeight,
-      },
+      shown,
       [
         ...pane.querySelectorAll<HTMLElement>(
           '.orchestrator-node[data-state="answer"]',
@@ -40,12 +37,12 @@ function measure(pane: HTMLElement): Offscreen {
       })),
     ),
     // Where the top one goes: under the bar.
-    top: top - shown.top + 8,
+    top: 8,
   };
 }
 
 function rectOf(node: HTMLElement) {
-  const { left, top, right, bottom } = node.getBoundingClientRect();
+  const { left, top, right, bottom } = ownBox(node);
   return { left, top, right, bottom };
 }
 
@@ -65,9 +62,7 @@ export function OffscreenAnswers({
     if (!pane) return undefined;
     const read = () => {
       const next = measure(pane);
-      setFound((was) =>
-        JSON.stringify(was) === JSON.stringify(next) ? was : next,
-      );
+      setFound((was) => (sameJson(was, next) ? was : next));
     };
     read();
     pane.addEventListener("scroll", read, { passive: true });

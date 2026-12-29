@@ -11,6 +11,7 @@ import {
   isPerson,
   parseGateTerm,
   parseSatisfier,
+  satisfierLabel,
   satisfierWords,
 } from "./gateTerms.js";
 import { conditionFrom, satisfierFrom } from "./tasksStorage/current/plan.js";
@@ -88,7 +89,7 @@ describe("a gate's conditions (task gate new --until)", () => {
     ).toBe("PR #9: レーン acme/7: In Progress→acme/7: Done");
     expect(
       changeWords(pr, before, { ...before, assignees: ["me", "bob"] }),
-    ).toBe("PR #9: 担当者 me→me,bob");
+    ).toBe("PR #9: 担当者 me→me, bob");
     expect(
       changeWords("https://github.com/acme/web/issues/3", before, {
         ...before,
@@ -204,6 +205,10 @@ describe("a gate's conditions (task gate new --until)", () => {
       /--by にはゲートを満たす者を付けてください/u,
     );
     expect(satisfierWords({ kind: "task", task: taskId(7) })).toBe("%7");
+    // The board says it in the person's words.
+    expect(satisfierLabel({ kind: "task", task: taskId(7) })).toBe("%7");
+    expect(satisfierLabel({ kind: "clock" })).toBe("DevHub");
+    expect(satisfierLabel(party)).toBe(satisfierWords(party));
     expect(satisfierFrom(JSON.parse(JSON.stringify(party)))).toEqual(party);
     expect(satisfierFrom({ kind: "party", name: "" })).toBeUndefined();
   });

@@ -8,6 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { textAt } from "../../model/documents.testKit";
+import { DIAGRAM_TOKENS } from "../conversation/diagramTheme";
 import { isTestSupport } from "../../model/testSupport.testKit";
 
 const SRC = join(__dirname, "..", "..");
@@ -95,6 +96,14 @@ describe("the tokens and the design language", () => {
       namedByDocument(document).filter(
         (name) => !declared.has(name) && !name.startsWith("--dh-"),
       ),
+    ).toEqual([]);
+  });
+
+  // A diagram reads them by a probe, which says nothing of one that is not
+  // declared: it answers with another colour.
+  it("name no token a diagram is drawn in that the sheet does not declare", () => {
+    expect(
+      Object.values(DIAGRAM_TOKENS).filter((name) => !tokens.includes(name)),
     ).toEqual([]);
   });
 

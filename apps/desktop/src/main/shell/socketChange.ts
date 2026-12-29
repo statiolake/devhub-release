@@ -11,23 +11,20 @@ import { type MachineId } from "../../model/machineId.js";
 import {
 	CancellationToken,
 	socketName,
-	type OwnedSessionRecord,
 	type SocketName,
+	type TerminalOwnedSessions,
+	type SessionKeeping,
 } from "../terminal/ports.js";
 
 /** As much of one machine's tmux adapter as a socket change uses. */
-export interface SocketTransition {
-	beginTransition(): Promise<() => void>;
+export type SocketTransition = Pick<
+	SessionKeeping,
+	"beginTransition" | "transitionCloseOwnedSession"
+> & {
 	transitionInspectOwnedSessions(
-		socket: SocketName,
-		cancel: CancellationToken,
-	): Promise<{ readonly sessions: readonly OwnedSessionRecord[] }>;
-	transitionCloseOwnedSession(
-		socket: SocketName,
-		session: OwnedSessionRecord,
-		cancel: CancellationToken,
-	): Promise<void>;
-}
+		...asked: Parameters<SessionKeeping["transitionInspectOwnedSessions"]>
+	): Promise<Pick<TerminalOwnedSessions, "sessions">>;
+};
 
 export interface SocketChangeWorld {
 	/** The socket DevHub's sessions are on now. */

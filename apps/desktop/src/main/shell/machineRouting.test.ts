@@ -12,7 +12,14 @@
  * Two machines throughout, both fakes, neither of them this one.
  */
 
-import { aPageId, anAgentId } from "../../model/ids.testKit.js";
+import { OWNER } from "../terminal/tmux.testKit.js";
+import { anExecResult } from "../runtime/runtime.testKit.js";
+import { loopTurn } from "../../model/waiting.testKit.js";
+import { aPtySpec } from "../pty/ptyServer.testKit.js";
+import { aPtyLaunch } from "../terminal/pty.testKit.js";
+import type { ConfiguredProgram } from "../../model/configuredProgram.js";
+import { remoteProfileTag } from "../runtime/profileTag.js";
+import { aPageId, anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import {
 	type MachineId,
 	isThisMachine,
@@ -21,9 +28,8 @@ import {
 } from "../../model/machineId.js";
 import { readsTexts, savesTexts } from "../runtime/textFile.testKit.js";
 import { IDENTITY_PATH_MAP } from "../runtime/pathMap.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { mine, addRunningAgent } from "../../model/agents.testKit.js";
 import { defaultConfig } from "../../model/config.js";
-import { Buffer } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
 import { AgentSessions } from "../agent/sessions.js";
 import { tmuxPtyServers } from "../pty/tmux/tmuxPtyServer.js";
@@ -33,7 +39,6 @@ import {
 	agentId,
 	agentProfileId,
 	workspaceId,
-	type WorkspaceId,
 	type AgentId,
 } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
@@ -46,17 +51,16 @@ import {
 import { engineOn } from "../agentEngine/inMain.testKit.js";
 import { wireAgents } from "./agentWiring.js";
 import { LOCAL_CADENCE } from "../runtime/local.js";
-import { TerminalRuntimes } from "../terminal/terminalRuntimes.js";
 import {
-	remoteCliBinDirectory,
-	remoteProfileTag,
-} from "../terminal/launcher.js";
+	TerminalRuntimes,
+	type TerminalRuntimesOptions,
+} from "../terminal/terminalRuntimes.js";
+import { remoteCliBinDirectory } from "../terminal/launcher.js";
 import { TerminalSurfaces } from "../terminal/surfaces.js";
 import { portFailure, pageTarget, sameTarget } from "../terminal/ports.js";
 import type { AttachmentManager } from "../terminal/attachments.js";
 import { FakePtyServer } from "../pty/fakePtyServer.testKit.js";
 import type { PtyLaunch, PtyPlan } from "../terminal/pty.js";
-import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import type {
 	ExecRequest,
 	ExecResult,
@@ -133,7 +137,7 @@ class FakeMachine implements Runtime {
 	forwardLoopbackPort() {
 		return Promise.resolve({ to: undefined, close: () => Promise.resolve() });
 	}
-	resolveProgram(configured: string): Promise<SettingsResolvedRuntimeWire> {
+	resolveProgram(configured: string): Promise<ConfiguredProgram> {
 		return Promise.resolve({ kind: "command_name", value: configured });
 	}
 	exec(request: ExecRequest): Promise<ExecResult> {
@@ -142,12 +146,7 @@ class FakeMachine implements Runtime {
 		// refusal, with nothing on stderr unless a case says. What is asserted is *which machine was
 		// asked*, and a fake that answered the protocol would be a second tmux
 		// to keep true.
-		return Promise.resolve({
-			code: 1,
-			signal: null,
-			stdout: Buffer.from(""),
-			stderr: Buffer.from(this.refusal),
-		});
+		return Promise.resolve(anExecResult({ code: 1, stderr: this.refusal }));
 	}
 	/**
 	 * A tmux this machine says it has.
@@ -264,19 +263,25 @@ function machines(): {
 	return {
 		a,
 		b,
-		runtimes: new TerminalRuntimes({
-			settings: { config: defaultConfig() },
-			effectiveSocketName: "devhub",
-			controlSocketPath: "/home/here/.devhub/control.sock",
-			owner: "0123456789abcdef0123456789abcdef",
-			named: () => ({ workspaces: new Set(), agents: new Set() }),
-			installDevhubCommand: async (host) => {
-				installs.push(host.id);
-			},
+		runtimes: terminalRuntimes(async (host) => {
+			installs.push(host.id);
 		}),
 		installs,
 	};
 }
+
+/** The adapters of a DevHub that runs nothing yet, whose `devhub` a host gets by `install`. */
+const terminalRuntimes = (
+	install: TerminalRuntimesOptions["installDevhubCommand"] = async () => {},
+) =>
+	new TerminalRuntimes({
+		settings: { config: defaultConfig() },
+		effectiveSocketName: "devhub",
+		controlSocketPath: "/home/here/.devhub/control.sock",
+		owner: OWNER,
+		named: () => ({ workspaces: new Set(), agents: new Set() }),
+		installDevhubCommand: install,
+	});
 
 /** Where that machine's `devhub` shim lives, derived the way the adapter does. */
 async function binDirectoryOn(machine: FakeMachine): Promise<string> {
@@ -357,8 +362,8 @@ describe("one tmux adapter per machine", () => {
 			await expect(
 				sessions.launch({
 					machine: machine.id,
-					agentId: "00000000-0000-4000-8000-0000000000a1",
-					workspaceId: "00000000-0000-4000-8000-0000000000w1",
+					agentId: anAgentId("00000000-0000-4000-8000-0000000000a1"),
+					workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000w1"),
 					root: "/srv/api",
 					command: { file: "claude", args: [], env: {} },
 					runs: "cli",
@@ -401,23 +406,16 @@ describe("one tmux adapter per machine", () => {
 		const gate = new Promise<void>((resolve) => {
 			release = resolve;
 		});
-		const runtimes = new TerminalRuntimes({
-			settings: { config: defaultConfig() },
-			effectiveSocketName: "devhub",
-			controlSocketPath: "/home/here/.devhub/control.sock",
-			owner: "0123456789abcdef0123456789abcdef",
-			named: () => ({ workspaces: new Set(), agents: new Set() }),
-			installDevhubCommand: async (host) => {
-				installs.push(host.id);
-				await gate;
-			},
+		const runtimes = terminalRuntimes(async (host) => {
+			installs.push(host.id);
+			await gate;
 		});
 		await runtimes.for(a);
 		let built = false;
 		const there = runtimes.for(b).then(() => {
 			built = true;
 		});
-		await new Promise((resolve) => setImmediate(resolve));
+		await loopTurn();
 		// This Mac's `devhub` is the person's own: nothing is installed here.
 		expect(installs).toEqual(["ssh:build.example.com"]);
 		expect(built).toBe(false);
@@ -472,8 +470,8 @@ describe("a round about one machine", () => {
 		await expect(
 			sessions.launch({
 				machine: b.id,
-				agentId: "00000000-0000-4000-8000-0000000000a1",
-				workspaceId: "00000000-0000-4000-8000-0000000000w1",
+				agentId: anAgentId("00000000-0000-4000-8000-0000000000a1"),
+				workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000w1"),
 				root: "/srv/api",
 				command: { file: "claude", args: [], env: {} },
 				runs: "cli",
@@ -488,16 +486,14 @@ describe("the Agent pane's client", () => {
 	it("is started on the machine the session is on", async () => {
 		const { b, runtimes } = machines();
 		const there = await runtimes.for(b);
-		there.ptyPlan({
-			file: "/usr/bin/tmux",
-			args: ["-L", "devhub", "attach-session", "-t", "agent"],
-			cwd: "/home/there",
-			cols: 80,
-			rows: 24,
-			pixelWidth: 0,
-			pixelHeight: 0,
-			env: {},
-		});
+		there.ptyPlan(
+			aPtyLaunch({
+				args: ["-L", "devhub", "attach-session", "-t", "agent"],
+				cwd: "/home/there",
+				cols: 80,
+				rows: 24,
+			}),
+		);
 		expect(b.ptys).toHaveLength(1);
 		expect(b.ptys[0]?.args).toContain("attach-session");
 	});
@@ -518,7 +514,7 @@ describe("the Agent pane's client", () => {
 			.sessionExists({
 				kind: "page",
 				machine: b.id,
-				workspaceId: "00000000-0000-4000-8000-0000000000w1",
+				workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000w1"),
 				pageId: aPageId("rabcd1234"),
 				root: "/srv/api",
 			})
@@ -531,13 +527,13 @@ describe("targets carry their machine", () => {
 	it("keeps two hosts' identical paths apart", () => {
 		const here = pageTarget(
 			THIS_MACHINE,
-			"00000000-0000-4000-8000-0000000000w1",
+			aWorkspaceId("00000000-0000-4000-8000-0000000000w1"),
 			aPageId("r0000000a"),
 			"/srv/api",
 		);
 		const there = pageTarget(
 			machineOfHost("build.example.com"),
-			"00000000-0000-4000-8000-0000000000w1",
+			aWorkspaceId("00000000-0000-4000-8000-0000000000w1"),
 			aPageId("r0000000a"),
 			"/srv/api",
 		);
@@ -558,14 +554,7 @@ describe("an adapter for a machine with no tmux", () => {
 				"DevHub could not put a tmux on build.example.com: no route to host",
 			),
 		});
-		const runtimes = new TerminalRuntimes({
-			settings: { config: defaultConfig() },
-			effectiveSocketName: "devhub",
-			controlSocketPath: "/home/here/.devhub/control.sock",
-			owner: "0123456789abcdef0123456789abcdef",
-			named: () => ({ workspaces: new Set(), agents: new Set() }),
-			installDevhubCommand: async () => {},
-		});
+		const runtimes = terminalRuntimes();
 		const adapter = await runtimes.for(b);
 		// Not a new predicate: the sentence `TmuxProgram`'s `unavailable`
 		// already carried, with the host in it. Only terminals and Agents
@@ -601,10 +590,7 @@ describe("what a close confirmation is told about a Workspace's terminals", () =
 });
 
 /** Two Workspaces, one on each machine, one Agent in each. */
-function twoMachineModel(
-	here: string,
-	there: string,
-): { model: AppModel; machineOf: (id: WorkspaceId) => MachineId } {
+function twoMachineModel(here: string, there: string): AppModel {
 	const localWorkspace = workspaceId("00000000-0000-4000-8000-0000000000c1");
 	const remoteWorkspace = workspaceId("00000000-0000-4000-8000-0000000000c2");
 	// The local one is the model's Scratch — a model is made with one — which
@@ -625,21 +611,10 @@ function twoMachineModel(
 			}),
 		),
 	);
-	const profile = AgentProfile.create(
-		agentProfileId("mine"),
-		"Mine",
-		"custom",
-		"my-agent",
-	);
+	const profile = mine;
 	addRunningAgent(model, localWorkspace, agentId(here), profile);
 	addRunningAgent(model, remoteWorkspace, agentId(there), profile);
-	return {
-		model,
-		machineOf: (id) =>
-			id === remoteWorkspace
-				? machineOfHost("build.example.com")
-				: THIS_MACHINE,
-	};
+	return model;
 }
 
 describe("a reconcile round is about one machine's Agents", () => {
@@ -647,13 +622,14 @@ describe("a reconcile round is about one machine's Agents", () => {
 	function serverWith(agentIds: readonly AgentId[]): FakePtyServer {
 		const server = new FakePtyServer();
 		for (const agentId of agentIds)
-			void server.spawn({
-				id: agentId,
-				owner: { kind: "agent", agentId },
-				workspaceId: "w",
-				root: "/",
-				keepAfterExit: false,
-			});
+			void server.spawn(
+				aPtySpec({
+					id: agentId,
+					owner: { kind: "agent", agentId },
+					workspaceId: aWorkspaceId("w"),
+					root: "/",
+				}),
+			);
 		return server;
 	}
 
@@ -664,8 +640,7 @@ describe("a reconcile round is about one machine's Agents", () => {
 		const { adapter } = wireAgents({
 			ptys: (machine) =>
 				Promise.resolve(serverWith(isThisMachine(machine) ? [HERE] : [THERE])),
-			model: () => model.model,
-			machineOf: (workspaceId) => model.machineOf(workspaceId),
+			model: () => model,
 			machineRuntime: noGuiAgentHere,
 			report: noGuiAgentHere,
 			observed: () => undefined,
@@ -723,8 +698,7 @@ describe("a launch the Agent port refuses", () => {
 				server.spawn = () => Promise.reject(portFailure("conflict"));
 				return Promise.resolve(server);
 			},
-			model: () => model.model,
-			machineOf: (workspaceId) => model.machineOf(workspaceId),
+			model: () => model,
 			// A launch on a host says it is starting once the host answers.
 			machineRuntime: () => machines().b,
 			report: noGuiAgentHere,

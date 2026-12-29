@@ -1,5 +1,6 @@
 /** The tree shown again (`tree.ts`, "What it shows, kept"): revealed to the open file, else as it was left. */
 
+import { nextMoment } from "../../../model/waiting.testKit";
 import { withOwnBuffer } from "../../session/ownBuffers";
 import { parseKeys } from "../../../model/vimKeys";
 import { placeTables } from "../placeTables.testKit";
@@ -216,17 +217,15 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
     },
   };
 }
-
-const settle = () => new Promise((done) => setTimeout(done, 0));
 const paths = (tree: FileTree) => tree.view().rows.map((row) => row.path);
 
 describe("the tree of a page discarded and made again", () => {
   it("is as the page that went left it: its folders, listed again, its cursor and its scroll", async () => {
     const first = page(undefined);
     first.show();
-    await settle();
+    await nextMoment();
     first.tree.clickRow("/w/f");
-    await settle();
+    await nextMoment();
     first.tree.sighted(0);
     first.tree.scrolled(48);
     const before = paths(first.tree);
@@ -241,7 +240,7 @@ describe("the tree of a page discarded and made again", () => {
 
     const again = page(undefined, kept);
     again.show();
-    await settle();
+    await nextMoment();
     expect(paths(again.tree)).toEqual(before);
     expect(again.listed).toContain("/w/f");
     expect(again.tree.scrollTop).toBe(48);
@@ -257,20 +256,20 @@ describe("the folders main follows", () => {
     const p = page(undefined);
     p.show();
     expect(p.followed.flat()).toEqual([]);
-    await settle();
+    await nextMoment();
     expect(p.followed.at(-1)).toEqual(["/w"]);
     p.tree.clickRow("/w/f");
     expect(p.followed.at(-1)).toEqual(["/w"]);
-    await settle();
+    await nextMoment();
     expect(p.followed.at(-1)).toEqual(["/w", "/w/f"]);
   });
 
   it("are asked again when they are opened again, their last listing staying, and followed once that has answered", async () => {
     const p = page(undefined);
     p.show();
-    await settle();
+    await nextMoment();
     p.tree.clickRow("/w/f");
-    await settle();
+    await nextMoment();
     p.tree.clickRow("/w/f");
     expect(p.followed.at(-1)).toEqual(["/w"]);
     p.listed.length = 0;
@@ -278,7 +277,7 @@ describe("the folders main follows", () => {
     expect(p.listed).toEqual(["/w/f"]);
     expect(paths(p.tree)).toContain("/w/f/g.ts");
     expect(p.followed.at(-1)).toEqual(["/w"]);
-    await settle();
+    await nextMoment();
     expect(p.followed.at(-1)).toEqual(["/w", "/w/f"]);
   });
 });
@@ -287,7 +286,7 @@ describe("the tree shown", () => {
   it("opens the folders down to the open file, its row the cursor's, brought into sight", async () => {
     const p = page("/w/a/b/c.ts");
     p.show();
-    await settle();
+    await nextMoment();
     const view = p.tree.view();
     expect(paths(p.tree)).toEqual([
       "/w/a",
@@ -307,16 +306,16 @@ describe("the tree shown", () => {
   it("with no file open, is as it was left: its folders and its scroll", async () => {
     const p = page(undefined);
     p.show();
-    await settle();
+    await nextMoment();
     p.tree.clickRow("/w/f");
-    await settle();
+    await nextMoment();
     p.tree.sighted(0);
     p.tree.scrolled(48);
     const before = paths(p.tree);
     expect(before).toContain("/w/f/g.ts");
     p.hide();
     p.show();
-    await settle();
+    await nextMoment();
     expect(paths(p.tree)).toEqual(before);
     expect(p.tree.scrollTop).toBe(48);
     expect(p.tree.view().sight).toBe(false);
@@ -325,9 +324,9 @@ describe("the tree shown", () => {
   it("lists its shown folders again each time it is shown, keeping their rows meanwhile", async () => {
     const p = page(undefined);
     p.show();
-    await settle();
+    await nextMoment();
     p.tree.clickRow("/w/f");
-    await settle();
+    await nextMoment();
     p.hide();
     p.listed.length = 0;
     p.show();
@@ -338,7 +337,7 @@ describe("the tree shown", () => {
   it("keeps its rows while the machine does not answer, not when the folder is gone", async () => {
     const p = page(undefined);
     p.show();
-    await settle();
+    await nextMoment();
     const before = paths(p.tree);
     p.tree.listingChanged({
       directory: "/w",
@@ -356,7 +355,7 @@ describe("the tree shown", () => {
   it("a listing that comes does not ask for sight; a cursor move does", async () => {
     const p = page(undefined);
     p.show();
-    await settle();
+    await nextMoment();
     p.tree.sighted(0);
     p.tree.listingChanged({ directory: "/w", listing: listing("/w") });
     expect(p.tree.view().sight).toBe(false);
@@ -370,7 +369,7 @@ describe("two windows on the one tree", () => {
     const p = page(undefined);
     p.show(); // the other window on the tree, which stays
     const second = p.show();
-    await settle();
+    await nextMoment();
     expect(p.tree.focused).toBe(true);
     p.effects.length = 0;
     // The close is main's: its pane is asked closed, the other's is not.
@@ -420,22 +419,22 @@ describe("the file operations", () => {
   it("a press on a folder opens it, whatever the person has `<CR>` for", async () => {
     const p = page(undefined);
     p.show();
-    await settle();
+    await nextMoment();
     p.tree.clickRow("/w/f");
-    await settle();
+    await nextMoment();
     expect(p.listed).toContain("/w/f");
   });
 
   it("copy and paste: one copy into the folder of the row, main naming it", async () => {
     const p = page(undefined);
     p.show();
-    await settle();
+    await nextMoment();
     p.tree.clickRow("/w/e.ts");
     keys(p, "<D-c>");
     p.tree.clickRow("/w/f");
-    await settle();
+    await nextMoment();
     keys(p, "<D-v>");
-    await settle();
+    await nextMoment();
     expect(p.ops).toEqual([
       {
         kind: "transfer",
@@ -450,33 +449,33 @@ describe("the file operations", () => {
   it("cut and paste moves once, the cut row drawn dragged meanwhile", async () => {
     const p = page(undefined);
     p.show();
-    await settle();
+    await nextMoment();
     p.tree.clickRow("/w/e.ts");
     keys(p, "<D-x>");
     expect(p.tree.view().cut).toBe("/w/e.ts");
     p.tree.clickRow("/w/a");
-    await settle();
+    await nextMoment();
     keys(p, "<D-v>");
-    await settle();
+    await nextMoment();
     expect(p.ops.map((op) => op.kind === "transfer" && op.way)).toEqual([
       "move",
     ]);
     expect(p.tree.view().cut).toBeUndefined();
     keys(p, "<D-v>");
-    await settle();
+    await nextMoment();
     expect(p.ops).toHaveLength(1);
   });
 
   it("a sequence of the table waits, and one that goes nowhere is the list's (gg)", async () => {
     const p = page(undefined);
     p.show();
-    await settle();
+    await nextMoment();
     p.tree.clickRow("/w/e.ts");
     keys(p, "g", "y");
-    await settle();
+    await nextMoment();
     expect(p.clipboard).toEqual(["/w/e.ts"]);
     keys(p, "Y");
-    await settle();
+    await nextMoment();
     expect(p.clipboard).toEqual(["/w/e.ts", "e.ts"]);
     keys(p, "g", "g");
     expect(p.tree.view().cursor).toBe(0);
@@ -485,7 +484,7 @@ describe("the file operations", () => {
   it("the right-click menu: the row's commands with their keys, the extensions' entries that hold", async () => {
     const p = page(undefined);
     p.show();
-    await settle();
+    await nextMoment();
     await p.tree.openMenu("/w/e.ts", { x: 1, y: 2 });
     const menu = p.menus[0]!;
     expect(menu.at).toEqual({ x: 1, y: 2 });
@@ -510,7 +509,7 @@ describe("the file operations", () => {
   it("below the rows, the menu is the root's: nothing to cut, a folder's entries", async () => {
     const p = page(undefined);
     p.show();
-    await settle();
+    await nextMoment();
     await p.tree.openMenu(undefined, { x: 0, y: 0 });
     const items = p.menus[0]!.items;
     expect(items.find((item) => item.id === "cut")?.enabled).toBe(false);
@@ -523,7 +522,7 @@ describe("the file operations", () => {
   it("a file is not renamed onto the path of an unsaved buffer: the name is asked again, saying why", async () => {
     const p = page("/w/e.ts");
     p.show();
-    await settle();
+    await nextMoment();
     p.unsaved("/w/new.ts");
     p.names.push("new.ts");
     await p.tree.command("rename", "/w/e.ts");
@@ -537,7 +536,7 @@ describe("the file operations", () => {
   it("nor is a file moved there, alone or under a folder: the others go", async () => {
     const p = page("/w/e.ts");
     p.show();
-    await settle();
+    await nextMoment();
     p.unsaved("/w/f/e.ts");
     p.unsaved("/w/f/a/b/new.ts");
     await p.tree.dropped("/w/f", "tree", false, [
@@ -554,9 +553,9 @@ describe("the file operations", () => {
   it("a row is not marked to land in itself or under itself", async () => {
     const p = page(undefined);
     p.show();
-    await settle();
+    await nextMoment();
     p.tree.clickRow("/w/a");
-    await settle();
+    await nextMoment();
     expect(p.tree.dropFolder("/w/a/b", "/w/a")).toBeUndefined();
     expect(p.tree.dropFolder("/w/f", "/w/a")).toBe("/w/f");
     expect(p.tree.dropFolder(undefined, "/w/a")).toBe("/w");

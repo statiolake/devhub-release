@@ -8,17 +8,30 @@
 
 import type { FileSaid } from "../storage/fileSaid.js";
 import { KeptFile } from "../storage/keptFile.js";
-import { JsonShapeRefused, recordForm } from "../storage/jsonFile.js";
+import {
+	eachRead,
+	JsonShapeRefused,
+	type LeaveOut,
+	recordForm,
+} from "../storage/jsonFile.js";
 
 const USES = recordForm(1, "uses");
 /** Uses within this of the last one written are the same use, for a person. */
 const GRAIN_MS = 60_000;
 
-function decode(value: unknown): Map<string, number> {
-	const uses = USES.body(value) as Record<string, unknown>;
-	if (!Object.values(uses).every((at) => typeof at === "number"))
-		throw new JsonShapeRefused("uses が { 参照: 時刻 } ではありません");
-	return new Map(Object.entries(uses as Record<string, number>));
+function decode(value: unknown, leaveOut: LeaveOut): Map<string, number> {
+	return new Map(
+		eachRead(
+			Object.entries(USES.body(value) as Record<string, unknown>),
+			leaveOut,
+			([ref]) => `${ref} を最後に使った日時`,
+			([ref, at]) => {
+				if (typeof at !== "number")
+					throw new JsonShapeRefused("it is not a time");
+				return [ref, at];
+			},
+		),
+	);
 }
 
 export class SecretUsed {

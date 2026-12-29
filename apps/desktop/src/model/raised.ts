@@ -37,6 +37,10 @@ const SPELLED: Readonly<Record<RaisedKind, string>> = {
   trouble: "trouble ",
 };
 
+export function isRaisedKind(value: unknown): value is RaisedKind {
+  return typeof value === "string" && Object.hasOwn(SPELLED, value);
+}
+
 /** `!N`, `trouble N`. */
 export function raisedRef({ kind, id }: Raised): string {
   return `${SPELLED[kind]}${String(id)}`;
@@ -54,6 +58,10 @@ export const troubleRef = (id: TroubleId): string =>
 export function raisedMark(one: Raised): string {
   return one.kind === "trouble" ? `困りごと ${String(one.id)}` : raisedRef(one);
 }
+
+/** That a pull request's CI failures tell no one, and for how long: `by`, the approval that says so, as its reader writes it. */
+export const ciMutedWords = (by: string): string =>
+  `CI の失敗は通知しない（${by} で承認、失敗が一度消えるまで）`;
 
 /** What each may be typed as where only it is meant, its own spelling and a bare number among them. */
 const TYPED: Readonly<Record<RaisedKind, RegExp>> = {

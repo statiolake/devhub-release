@@ -8,6 +8,7 @@
  * immediately before it runs, and reads the result back afterwards.
  */
 
+import type { PtyId } from "../../model/ptyId.js";
 import { isDeepStrictEqual } from "node:util";
 import { PTY_SESSION } from "../pty/tmux/names.js";
 import { refuseEnding, toAdopt } from "./owner.js";
@@ -20,6 +21,7 @@ import {
 	type OwnedSessionRecord,
 	type TerminalOwnedSessions,
 	terminalOwnedSessions,
+	type SessionKeeping,
 } from "./ports.js";
 import type { SocketPreflight } from "../../model/socketPreflight.js";
 import type { PtyWindow } from "./ptyWindows.js";
@@ -33,7 +35,7 @@ import {
 	type SessionInfo,
 } from "./tmuxSessions.js";
 
-export class OwnedSessions {
+export class OwnedSessions implements SessionKeeping {
 	constructor(
 		private readonly o: {
 			readonly client: TmuxClient;
@@ -186,14 +188,13 @@ export class OwnedSessions {
 				)
 			)
 				return;
-			const output = await at.run([
+			await at.must([
 				"set-option",
 				"-t",
 				record.sessionName,
 				OWNER_OPTION,
 				this.o.owner,
 			]);
-			if (!output.success) throw output.refusal();
 		});
 	}
 
@@ -262,8 +263,7 @@ export class OwnedSessions {
 				owner,
 			);
 
-		const output = await at.run(["kill-session", "-t", expected.sessionName]);
-		if (!output.success) throw output.refusal();
+		await at.must(["kill-session", "-t", expected.sessionName]);
 		// Confirm the destructive operation's result: completion stays
 		// idempotent across a crash, and a replacement is never mistaken for
 		// the session that was meant to be removed.
@@ -306,6 +306,6 @@ export class OwnedSessions {
 /** What of the PTYs a sweep asks for (`TmuxTerminalRuntime`). */
 interface OwnedPtys {
 	ptyWindowsAll(cancel: CancellationToken): Promise<readonly PtyWindow[]>;
-	ptyKill(id: string, cancel: CancellationToken): Promise<void>;
-	ptyAdoptWindow(id: string, cancel: CancellationToken): Promise<void>;
+	ptyKill(id: PtyId, cancel: CancellationToken): Promise<void>;
+	ptyAdoptWindow(id: PtyId, cancel: CancellationToken): Promise<void>;
 }

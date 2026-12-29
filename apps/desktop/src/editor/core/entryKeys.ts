@@ -3,7 +3,8 @@
  * (`registry.ts`) and the tables are built from (`keymapTables.ts`).
  */
 
-import type { Platform } from "../../model/keyNotation";
+import type { Entry, KeylessEntry } from "./registry";
+import { OFF_MAC, type Platform } from "../../model/keyNotation";
 import type { KeymapMode } from "./parser";
 
 /**
@@ -55,10 +56,17 @@ export function onMac(keys: string): EntryKey {
 
 /** A key of Windows' and Linux's (a chord of Control's, where the Mac has Command's). */
 export function offMac(keys: string): EntryKey {
-  return { keys, on: ["windows", "linux"] };
+  return { keys, on: OFF_MAC };
 }
 
 /** An entry's key as notation, whatever platforms it is for. */
 export function keyNotation(key: EntryKey): string {
   return typeof key === "string" ? key : key.keys;
+}
+
+/** Whether no key is bound to `entry`. */
+export function isKeyless(entry: Entry): entry is KeylessEntry {
+  return (
+    entry.kind === "ex" || entry.kind === "option" || entry.kind === "hook"
+  );
 }

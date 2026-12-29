@@ -2,6 +2,7 @@
 
 /** The find bar over a Markdown preview, by the Editor's own search. */
 
+import { anEditorBinding } from "../../../model/keybindings.testKit";
 import { placeTables } from "../placeTables.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -33,11 +34,6 @@ beforeAll(() => {
     value: new Map(),
     configurable: true,
   });
-  globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
 });
 
 // What the page's own waits run on (`settled`); the search is not timed.
@@ -92,13 +88,7 @@ it("opens over the drawing with the Editor's search keys, and is closed with Esc
   // Whatever keys the person has for them.
   setPersonBindings({
     bindings: [
-      {
-        keys: ["g", "s"],
-        place: "normal",
-        command: "motion:searchForward",
-        args: [],
-        source: ["keybindings", 0],
-      },
+      anEditorBinding({ keys: ["g", "s"], source: ["keybindings", 0] }),
     ],
     taken: [],
     places: placeTables(),
@@ -109,13 +99,13 @@ it("opens over the drawing with the Editor's search keys, and is closed with Esc
 
 it("scrolls by its own keys and gives every other key on, a `g` held before it too", async () => {
   const e = new TestEditor({ files: { "/w/notes.md": "# Notes\n" } });
-  await e.open("/w/notes.md");
+  const from = await e.open("/w/notes.md");
   const preview = new PreviewWindowsModel(e.controller);
   preview.toggle();
-  const window = [...e.controller.session.windows.values()].find(
-    (one) => e.controller.session.buffers.get(one.buffer)?.kind === "preview",
-  )!.id;
-  e.controller.goToWindowOf(window);
+  const drawn = [...e.controller.session.buffers.values()].find(
+    (one) => one.kind === "preview",
+  )!;
+  e.openUnread({ buffer: drawn.number, from });
   expect(preview.current).toBe(true);
   const given = (...keys: string[]) => keys.map((key) => preview.key(key));
   expect(given("j", "<C-d>", "G")).toEqual([[], [], []]);

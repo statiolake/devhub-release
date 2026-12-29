@@ -3,12 +3,13 @@
  * open.
  */
 
+import { aLinkableWorkspace, aLinkPlaces } from "./devhubLink.testKit.js";
+import { onThisMac } from "./location.js";
 import { sshHost, workspaceRoot } from "./location.js";
-import { aWorkspaceId, anAgentId } from "./ids.testKit.js";
+import { aWorkspaceId, anAgentId, aSessionId } from "./ids.testKit.js";
 import { taskId, escalationId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
-  onThisMac,
   formatDevhubLink,
   isDevhubLink,
   linkToTarget,
@@ -133,7 +134,7 @@ describe("parsing a devhub: link", () => {
       { kind: "file", path: "/tmp/#x?.md" },
       { kind: "escalation", id: escalationId(7) },
       { kind: "orchestrator" },
-      { kind: "session", session: "abc-123" },
+      { kind: "session", session: aSessionId("abc-123") },
     ];
     expect(links.map(formatDevhubLink)).toEqual([
       `devhub:agent/${AGENT}`,
@@ -171,13 +172,12 @@ const PLACES: LinkPlaces = {
         },
       ],
     },
-    {
+    aLinkableWorkspace({
       id: aWorkspaceId("w3"),
       label: "app",
       root: workspaceRoot("/srv/app"),
       location: { kind: "ssh", host: sshHost("box") },
-      agents: [],
-    },
+    }),
   ],
   tasks: [{ id: taskId(3), title: "列追加の作業" }],
   escalations: [
@@ -298,7 +298,7 @@ describe("a copied link", () => {
   });
 
   it("names what was found by its id, whatever found it", () => {
-    const places: LinkPlaces = {
+    const places: LinkPlaces = aLinkPlaces({
       workspaces: [
         {
           id: aWorkspaceId("w1"),
@@ -309,9 +309,8 @@ describe("a copied link", () => {
         },
       ],
       tasks: [{ id: taskId(3), title: "列追加" }],
-      escalations: [],
       orchestrator: true,
-    };
+    });
     const found = resolveDevhubLink({ kind: "agent", agent: "3f2a" }, places);
     if (!found.found) throw new Error("not found");
     expect(linkToTarget(found.target)).toEqual({ kind: "agent", agent: AGENT });

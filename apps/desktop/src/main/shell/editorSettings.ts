@@ -8,6 +8,8 @@
  * `WorkspaceSettings` (the extensions').
  */
 
+import { sameJson } from "../../model/jsonValue.js";
+import type { WorkspaceId } from "../../model/ids.js";
 import { editorSetting } from "../../model/editorSettings.js";
 import {
 	languagePath,
@@ -61,10 +63,10 @@ export class EditorSettings {
 	 * Workspace id, `null` the person's: the file layer of the extensions'
 	 * settings, a Workspace's page reading its own.
 	 */
-	readonly #trees = new Map<string | null, SettingsTree>();
+	readonly #trees = new Map<WorkspaceId | null, SettingsTree>();
 
 	/** Which of its own files a Workspace's tree was read without, and why, in words (`EditorSettingsWire.untrusted`). */
-	readonly #untrusted = new Map<string, string>();
+	readonly #untrusted = new Map<WorkspaceId, string>();
 
 	constructor(ports: EditorSettingsPorts) {
 		this.#ports = ports;
@@ -103,7 +105,7 @@ export class EditorSettings {
 			manifests,
 			this.#trees.get(null) ?? {},
 		);
-		const workspaces: Record<string, LayerValues> = {};
+		const workspaces: Record<WorkspaceId, LayerValues> = {};
 		for (const [workspace, tree] of this.#trees)
 			if (workspace !== null)
 				workspaces[workspace] = extensionSettingValues(manifests, tree);
@@ -227,22 +229,21 @@ export class EditorSettings {
 	 * A settings tree as just read, Workspace `workspaceId`'s or (`null`) the
 	 * person's: the pages follow one that says something else, a first read too.
 	 */
-	read(workspaceId: string | null, settings: SettingsTree): void {
+	read(workspaceId: WorkspaceId | null, settings: SettingsTree): void {
 		const before = this.#trees.get(workspaceId);
 		this.#trees.set(workspaceId, settings);
-		if (JSON.stringify(before) !== JSON.stringify(settings))
-			this.#ports.tellPages();
+		if (!sameJson(before, settings)) this.#ports.tellPages();
 	}
 
 	/** `workspaceId`'s own files are not read, `why` in words; `undefined`: they are, or there are none. */
-	untrusted(workspaceId: string, why: string | undefined): void {
+	untrusted(workspaceId: WorkspaceId, why: string | undefined): void {
 		if (why === undefined) this.#untrusted.delete(workspaceId);
 		else this.#untrusted.set(workspaceId, why);
 		this.#ports.tellPages();
 	}
 
 	/** Only these Workspaces are open: the others' trees go, the person's stays. */
-	keepOnly(workspaces: readonly string[]): void {
+	keepOnly(workspaces: readonly WorkspaceId[]): void {
 		for (const workspace of [...this.#trees.keys()])
 			if (workspace !== null && !workspaces.includes(workspace))
 				this.#trees.delete(workspace);

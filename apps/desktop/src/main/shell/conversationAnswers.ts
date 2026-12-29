@@ -31,9 +31,9 @@ import type { RunningSettings } from "./runningSettings.js";
 import type { SessionMetaKeeper } from "./sessionMetaKeeper.js";
 import { shellDocument } from "./shellWindow.js";
 import type { WorktreeResume } from "./worktreeResume.js";
-import { AgentNotOpen } from "../../model/notOpen.js";
 import { resolvePathCandidates } from "../agent/conversation/pathLinks.js";
 import { resolveInFolders } from "../../model/foldersInTurn.js";
+import { openAgent } from "./openNamed.js";
 
 /** What the answers are made of. */
 export interface ConversationAnswerParts {
@@ -99,11 +99,7 @@ export function conversationAnswers(
 		},
 		drafts,
 		notices,
-		cliOf: (agentId) => {
-			const agent = model().agent(agentId);
-			if (agent === undefined) throw new AgentNotOpen(agentId);
-			return agent.profile.kind;
-		},
+		cliOf: (agentId) => openAgent(model(), agentId).profile.kind,
 		pagePorts: enginePagePorts(engine),
 		page: () => shellDocument(),
 		// `/restart` of an Agent that is not idle is a question first

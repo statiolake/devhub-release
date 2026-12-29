@@ -4,14 +4,17 @@
  * whose key could not be, held.
  */
 
+import type { AgentId } from "./ids.js";
+import { sha256Hex } from "./sha256.js";
+import { withoutStop } from "./cutText.js";
 import { namesOfMachine } from "./machineId.js";
 import { machineIdOf, type MachineId } from "./machineId.js";
-import { createHash } from "node:crypto";
 import { failureText } from "./failure.js";
 import {
   plaintextSecrets,
   SECRET_ARGUMENT_VARIABLES,
   secretRuleSentence,
+  plaintextNames,
 } from "./profileSecrets.js";
 import { Refusal } from "./refusal.js";
 import {
@@ -57,7 +60,7 @@ export function heldSnapshot(record: AgentStateRecord): boolean {
 }
 
 /** The ids of the Agents `state` holds (`heldSnapshot`). */
-export function heldAgentIds(state: PersistedAppState): string[] {
+export function heldAgentIds(state: PersistedAppState): AgentId[] {
   return state.workspaces.flatMap((workspace) =>
     workspace.agents.filter(heldSnapshot).map((agent) => agent.agent_id),
   );
@@ -68,7 +71,7 @@ export interface SnapshotKeysKept {
   /** The references their programs are given (`profile_secret_env`). */
   readonly named: readonly string[];
   /** The Agents held (`heldSnapshot`), by id. */
-  readonly held: readonly string[];
+  readonly held: readonly AgentId[];
 }
 
 export function snapshotKeysOf(state: PersistedAppState): SnapshotKeysKept {
@@ -91,7 +94,7 @@ export interface SnapshotKeyStore {
 
 /** How the name of every secret of an Agent's snapshot begins. */
 const OF_AGENT = "agent";
-const secretOf = (agentId: string): string =>
+const secretOf = (agentId: AgentId): string =>
   `${OF_AGENT}-${agentId.toLowerCase()}`;
 
 /**
@@ -101,11 +104,11 @@ const secretOf = (agentId: string): string =>
  * start, so a move that stopped half way is made again in place. `what` is
  * the variable; one too long for a secret's name is shortened to a digest.
  */
-export function snapshotSecretName(agentId: string, what: string): string {
+export function snapshotSecretName(agentId: AgentId, what: string): string {
   const base = secretOf(agentId);
   const plain = `${base}.${what.toLowerCase()}`;
   if (isSecretName(plain)) return devhubRef(DEFAULT_NAMESPACE, plain).uri;
-  const digest = createHash("sha256").update(what).digest("hex").slice(0, 16);
+  const digest = sha256Hex(what, 16);
   return devhubRef(DEFAULT_NAMESPACE, `${base}.${digest}`).uri;
 }
 
@@ -115,7 +118,7 @@ export function snapshotSecretName(agentId: string, what: string): string {
  * name of a variable's (`TOKEN` and `--token`).
  */
 export function snapshotArgumentSecretName(
-  agentId: string,
+  agentId: AgentId,
   flag: string,
 ): string {
   return devhubRef(
@@ -132,7 +135,7 @@ const SNAPSHOT_SECRET = new RegExp(
 
 /** One Agent whose snapshot gave a key as plain text, in words for a notice. */
 export interface SnapshotKeyAgent {
-  readonly agentId: string;
+  readonly agentId: AgentId;
   readonly name: string;
   /** The machine its session is on: its Workspace's. */
   readonly machine: MachineId;
@@ -187,16 +190,13 @@ async function moveSnapshotKeys(
   for (const workspace of state.workspaces) {
     for (const record of workspace.agents) {
       const found = snapshotPlaintext(record);
-      if (found.variables.length === 0 && found.arguments.length === 0)
-        continue;
+      const given = plaintextNames(found);
+      if (given.length === 0) continue;
       const agent: SnapshotKeyAgent = {
         agentId: record.agent_id,
         machine: machineIdOf(workspace.location),
         name: recordedName(record) ?? record.profile_id,
-        given: [
-          ...found.variables.map((name) => `env ${name}`),
-          ...found.arguments.map((each) => `引数 ${each.flag}`),
-        ],
+        given,
       };
       const env = record.profile_env ?? {};
       const taken = new Set([
@@ -329,11 +329,11 @@ export function heldKeyNotice(
   /** Its PTY's name (`ptyName`). */
   session: string,
 ): string {
-  return `エージェント ${agent.name} が平文で渡されていたキー（${agent.given.join("、")}）を、シークレットの保存先に移せませんでした: ${agent.reason.replace(/[。.]$/u, "")}。このためエージェントは戻さず、キーは DevHub の状態ファイルに残っています。DevHub は起動のたびにもう一度試します。動いているプログラム（${machineCalled(namesOfMachine(agent.machine), "の")} ${session}）を DevHub の掃除が終わらせることはありませんが、ターミナルのソケットを変えると終わります。ワークスペースを閉じると、このエージェントとキーの記録は破棄されます。`;
+  return `エージェント ${agent.name} が平文で渡されていたキー（${agent.given.join("、")}）を、シークレットの保存先に移せませんでした: ${withoutStop(agent.reason)}。このためエージェントは戻さず、キーは DevHub の状態ファイルに残っています。DevHub は起動のたびにもう一度試します。動いているプログラム（${machineCalled(namesOfMachine(agent.machine), "の")} ${session}）を DevHub の掃除が終わらせることはありませんが、ターミナルのソケットを変えると終わります。ワークスペースを閉じると、このエージェントとキーの記録は破棄されます。`;
 }
 
 /** What is said when a held Agent's record goes with its Workspace. */
-export function droppedHeldNotice(agentIds: readonly string[]): string {
+export function droppedHeldNotice(agentIds: readonly AgentId[]): string {
   return `キーをシークレットの保存先に移せずに DevHub が止めていたエージェント ${agentIds.join("、")} は、ワークスペースとともになくなりました。DevHub はこのエージェントもキーの記録も、もう持っていません。`;
 }
 
@@ -344,7 +344,7 @@ export function droppedHeldNotice(agentIds: readonly string[]): string {
 export function droppedHeldAgents(
   before: PersistedAppState,
   after: PersistedAppState,
-): string[] {
+): AgentId[] {
   const kept = new Set(heldAgentIds(after));
   return heldAgentIds(before).filter((id) => !kept.has(id));
 }

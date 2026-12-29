@@ -6,6 +6,7 @@
  * a second DevHub attaching to what the first left.
  */
 
+import { anAgentId } from "../../../model/ids.testKit.js";
 import { conversationWith } from "./ports.testKit.js";
 import {
 	hangUpHostGroup,
@@ -26,7 +27,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Transcript } from "../../../model/conversation.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import type { AgentConversation } from "./conversation.js";
 import { hostOn } from "./conversationHost.js";
 import {
 	agentStateDirectory,
@@ -38,6 +38,7 @@ import { startsAnotherHost, type HostStart } from "./hostStart.js";
 import { AgentProfile } from "../../../model/agentProfile.js";
 import { agentProfileId } from "../../../model/ids.js";
 import { NOTICE_WORDS } from "../../../model/noticeWords.js";
+import { idle, until } from "./conversation.testKit.js";
 
 /** The gitignored scratch root; never the OS temp directory. */
 const SCRATCH_ROOT = fileURLToPath(
@@ -83,22 +84,6 @@ function lines(transcript: Transcript): string[] {
 	});
 }
 
-async function until(
-	conversation: AgentConversation,
-	done: (transcript: Transcript) => boolean,
-): Promise<void> {
-	for (let tries = 0; tries < 200; tries += 1) {
-		if (done(conversation.reading().transcript)) return;
-		await new Promise((resolve) => setTimeout(resolve, 25));
-	}
-	throw new Error(
-		`the conversation did not get there: ${JSON.stringify(conversation.reading())}`,
-	);
-}
-
-const idle = (transcript: Transcript) =>
-	transcript.state.phase === "ready" && transcript.state.turn === "none";
-
 describe("Restart session through a real host", () => {
 	it("stops the fake Claude mid-turn, starts it again on the same session under a quiet divider, and a new DevHub replays to the same", async () => {
 		mkdirSync(SCRATCH_ROOT, { recursive: true });
@@ -107,7 +92,7 @@ describe("Restart session through a real host", () => {
 		const directory = agentStateDirectory(
 			home,
 			"0123456789ab",
-			"00000000-0000-4000-8000-0000000000e4",
+			anAgentId("00000000-0000-4000-8000-0000000000e4"),
 		);
 		mkdirSync(directory, { recursive: true });
 		const profile = {
@@ -209,7 +194,7 @@ describe("Restart session through a real host", () => {
 		const directory = agentStateDirectory(
 			home,
 			"0123456789ab",
-			"00000000-0000-4000-8000-0000000000e6",
+			anAgentId("00000000-0000-4000-8000-0000000000e6"),
 		);
 		mkdirSync(directory, { recursive: true });
 		const profile = {
@@ -258,7 +243,7 @@ describe("Restart session through a real host", () => {
 		const directory = agentStateDirectory(
 			home,
 			"0123456789ab",
-			"00000000-0000-4000-8000-0000000000e7",
+			anAgentId("00000000-0000-4000-8000-0000000000e7"),
 		);
 		mkdirSync(directory, { recursive: true });
 		const seen = join(home, "config-dirs.seen");

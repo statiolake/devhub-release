@@ -8,9 +8,10 @@
  * come back as nothing.
  */
 
+import { region, aKeyStroke } from "./chords.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type { KeyStroke } from "./chords.js";
-import type { DocumentRegion, KeySurface } from "./keySurface.js";
+import type { KeySurface } from "./keySurface.js";
 
 // Only for the scheme constant `shellPageProtocol.ts` exports; nothing in this
 // module reaches Electron.
@@ -22,19 +23,14 @@ const { editingCommandFor, EDITING_COMMAND_GROUPS } = await import(
 
 const SETTINGS: KeySurface = { url: "devhub-app://shell/settings.html" };
 const PAGE: KeySurface = { url: "https://example.com/" };
-const region = (name: DocumentRegion): KeySurface => ({ region: name });
 
 function stroke(key: string, modifiers: Partial<KeyStroke> = {}): KeyStroke {
-	return {
+	return aKeyStroke({
 		key,
 		code: `Key${key.toUpperCase()}`,
 		command: true,
-		shift: false,
-		option: false,
-		control: false,
-		isAutoRepeat: false,
 		...modifiers,
-	};
+	});
 }
 
 describe("the editing keys on DevHub's own chrome", () => {

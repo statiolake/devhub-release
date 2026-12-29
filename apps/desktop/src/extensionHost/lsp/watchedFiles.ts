@@ -5,11 +5,15 @@
  * any.
  */
 
+import { isRecord } from "../../model/record.js";
 import { isAbsolute, relative, sep } from "node:path";
-import { isObject } from "./connection.js";
+import { WatchKind } from "vscode-languageserver-protocol/node";
 import { uriToPath } from "./convert.js";
 import { globOf, type Glob } from "./glob.js";
 import { EXCLUDED, watchRoot, type RootSubscriber } from "./rootWatcher.js";
+
+/** What a registration that names no kind is for. */
+const EVERY_KIND = WatchKind.Create | WatchKind.Change | WatchKind.Delete;
 
 export class WatchedFiles {
   readonly #root: string;
@@ -37,22 +41,22 @@ export class WatchedFiles {
    */
   register(id: string, options: unknown): void {
     const watchers =
-      isObject(options) && Array.isArray(options["watchers"])
+      isRecord(options) && Array.isArray(options["watchers"])
         ? options["watchers"]
         : [];
     const patterns: WatchPattern[] = [];
     for (const one of watchers) {
-      if (!isObject(one)) continue;
+      if (!isRecord(one)) continue;
       const glob = one["globPattern"];
-      const kind = typeof one["kind"] === "number" ? one["kind"] : 7;
+      const kind = typeof one["kind"] === "number" ? one["kind"] : EVERY_KIND;
       if (typeof glob === "string")
         patterns.push(watchPattern(glob, undefined, kind));
-      else if (isObject(glob) && typeof glob["pattern"] === "string") {
+      else if (isRecord(glob) && typeof glob["pattern"] === "string") {
         const baseUri = glob["baseUri"];
         const base =
           typeof baseUri === "string"
             ? uriToPath(baseUri)
-            : isObject(baseUri) && typeof baseUri["uri"] === "string"
+            : isRecord(baseUri) && typeof baseUri["uri"] === "string"
               ? uriToPath(baseUri["uri"])
               : undefined;
         patterns.push(watchPattern(glob["pattern"], base, kind));
@@ -151,7 +155,7 @@ export interface WatchPattern {
   /** The glob's leading literal directories, `/`-joined; `""`: none. */
   readonly prefix: string;
   readonly glob: Glob;
-  /** LSP's `WatchKind` bits: 1 create, 2 change, 4 delete. */
+  /** LSP's `WatchKind` bits. */
   readonly kind: number;
   /** The names of `EXCLUDED` it asks for by name. */
   readonly named: ReadonlySet<string>;

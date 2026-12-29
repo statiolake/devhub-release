@@ -16,24 +16,26 @@
  * answer when the task asks, an instruction otherwise).
  */
 
+import { goOnAt } from "../fieldCaret";
+import { busyMarks } from "../components/busyMarks";
+import type { WorkspaceId } from "../../model/ids";
 import { withKeys } from "../../model/keyNotation";
 import { BusyGlyph } from "../components/BusyGlyph";
 import {
   useRef,
   type KeyboardEvent,
   type ReactNode,
-  type RefObject,
   type TextareaHTMLAttributes,
 } from "react";
 import type { SentImage } from "../../model/conversation";
 import { PICTURE_KINDS } from "../../model/pictures";
-import type { VoiceApi } from "../../ipc/voice";
 import { Attachments } from "./attachedImages";
 import { DictationWaveform } from "./DictationWaveform";
 import {
   DictationControls,
   DictationTentative,
   useFieldDictation,
+  type DictatedField,
 } from "./FieldDictation";
 import { pressFocusesField } from "./fieldClick";
 import { PictureIcon, SendIcon } from "./icons";
@@ -41,6 +43,7 @@ import { useMessageKeys } from "./messageKeys";
 import { submitKeys } from "../../editor/page/personKeymap";
 import { useDropInput } from "../pageDrops/registry";
 import { Refusal } from "../../model/refusal";
+import { named } from "../components/named";
 
 export function MessageBox({
   field,
@@ -64,12 +67,8 @@ export function MessageBox({
   fieldProps,
   onComposing,
   workspaceId,
-}: {
-  readonly field: RefObject<HTMLTextAreaElement | null>;
-  readonly text: string;
+}: Omit<DictatedField, "setText"> & {
   readonly setText: (value: string | ((current: string) => string)) => void;
-  /** Dictated words went into the field. */
-  readonly onWords?: () => void;
   /**
    * The pictures attached and how one is attached or taken off; absent
    * where a message carries words only (a group's): no picture button, and
@@ -95,8 +94,6 @@ export function MessageBox({
   readonly onSend: () => void;
   /** The owner's keys, after the dictation's own. */
   readonly onKey?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
-  readonly voice: VoiceApi | undefined;
-  readonly reportFailure: (error: unknown) => void;
   /** The toolbar's leading part. */
   readonly lead?: ReactNode;
   /**
@@ -119,7 +116,7 @@ export function MessageBox({
    * composer on the Orchestrator's page): where a drop's copy goes
    * (`DropInput.workspaceId`).
    */
-  readonly workspaceId?: string | undefined;
+  readonly workspaceId?: WorkspaceId | undefined;
   /** An IME composition began (`true`) or ended. */
   readonly onComposing?: (composing: boolean) => void;
 }) {
@@ -158,10 +155,7 @@ export function MessageBox({
       setText(
         (current) => current.slice(0, start) + words + current.slice(end),
       );
-      requestAnimationFrame(() => {
-        element.focus();
-        element.setSelectionRange(caret, caret);
-      });
+      goOnAt(element, caret);
     },
     ...(pictures === undefined ? {} : { attach: pictures.attach }),
     ...(workspaceId === undefined ? {} : { workspaceId }),
@@ -188,7 +182,7 @@ export function MessageBox({
         <textarea
           ref={field}
           data-draft=""
-          className="conversation-composer-input"
+          className="mac-field-grows conversation-composer-input"
           aria-label={label}
           rows={1}
           value={text}
@@ -239,8 +233,7 @@ export function MessageBox({
               <button
                 type="button"
                 className="mac-icon-button conversation-attach-picture"
-                aria-label="画像を添付"
-                title="画像を添付"
+                {...named("画像を添付")}
                 disabled={refused}
                 onClick={() => picker.current?.click()}
               >
@@ -268,8 +261,7 @@ export function MessageBox({
             data-kind={refused || !canSend ? undefined : "primary"}
             aria-label={sendLabel}
             title={withKeys(sendLabel, submitKeys())}
-            aria-busy={busy || undefined}
-            data-busy={busy ? "" : undefined}
+            {...busyMarks(busy)}
             disabled={refused || !canSend}
             onClick={onSend}
           >

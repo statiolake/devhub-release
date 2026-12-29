@@ -11,12 +11,13 @@
  * (`ChangeContext.session.apply`).
  */
 
+import type { SessionPort } from "../core/context";
 import type { PendingAnswer } from "../core/pending";
 import type { SessionEffect, Session, SessionStep } from "./model";
 import { NO_TABS, type TreeTabs } from "./treeTabs";
 
 /** What an engine is given: the session now, and a way to carry out a step. */
-export interface SessionHost {
+export interface SessionHost extends Pick<SessionPort, "tabs"> {
   /**
    * The session now. Whether a buffer is modified is asked of its text
    * (`isModified`), so it is as the text is now within a command line too
@@ -29,8 +30,6 @@ export interface SessionHost {
    * answer, which the command waits for.
    */
   apply(step: SessionStep): PendingAnswer<void> | undefined;
-  /** The tree's tabs, as the page last heard them (`treeTabs.ts`). */
-  tabs(): TreeTabs;
 }
 
 export interface SessionStoreOptions {

@@ -4,6 +4,7 @@
  * and gone without for a while when it could not be started.
  */
 
+import { limitLength } from "../../model/amounts.js";
 import type { MachineId } from "../../model/machineId.js";
 import { failureText } from "../../model/failure.js";
 import { shellQuote } from "../../model/shellQuote.js";
@@ -97,7 +98,7 @@ export class HostHub {
 			console.warn(
 				`[devhub] ${this.#ports.id}: no hub (${program.reason.message}); one ssh session per command`,
 			);
-			this.#state = { kind: "off", until: Date.now() + HUB_RETRY_MS };
+			this.#off();
 			return;
 		}
 		this.#state = {
@@ -108,15 +109,20 @@ export class HostHub {
 		};
 	}
 
+	/** No hub for now: it is tried again in `HUB_RETRY_MS`. */
+	#off(): void {
+		this.#state = { kind: "off", until: Date.now() + HUB_RETRY_MS };
+	}
+
 	/** The hub could not be started: plain ssh, and another try later. */
 	failed(failure: unknown): void {
 		const hub = this.#state;
 		if (hub.kind !== "ready") return;
 		hub.release();
-		this.#state = { kind: "off", until: Date.now() + HUB_RETRY_MS };
+		this.#off();
 		console.warn(
 			`[devhub] ${this.#ports.id}: the hub is not available (${failureText(failure)}); ` +
-				`one ssh session per command for ${String(HUB_RETRY_MS / 60_000)} minutes`,
+				`one ssh session per command for ${limitLength(HUB_RETRY_MS, "en")}`,
 		);
 	}
 }

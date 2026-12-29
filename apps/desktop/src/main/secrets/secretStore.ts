@@ -32,6 +32,12 @@
  * that nothing is there, and why (`whyAbsent`).
  */
 
+import { meansAbsent } from "../../model/meansAbsent.js";
+import { byCodeUnit } from "../../model/nameOrder.js";
+import { isTaken } from "../whereReally.js";
+import { FILE_LEFT_ALONE } from "./secretRecords.js";
+import { withoutStop } from "../../model/cutText.js";
+import { programEnded } from "../../model/endedWords.js";
 import {
 	chmodSync,
 	lstatSync,
@@ -44,7 +50,7 @@ import { failureText } from "../../model/failure.js";
 import { ProgramFailure, runToEnd } from "../terminal/programRun.js";
 
 import { MIN_MASKED } from "../../model/redactions.js";
-import { Refusal } from "../../model/refusal.js";
+import { type Reason, Refusal } from "../../model/refusal.js";
 import {
 	DEFAULT_NAMESPACE,
 	devhubRef,
@@ -66,8 +72,9 @@ import {
 import { readSecretFile, SECRET_FILE_BYTES } from "./secretFile.js";
 import type { LoginBook } from "./logins.js";
 import type { SecretValue } from "./secretValue.js";
-import { meansAbsent } from "../runtime/meansAbsent.js";
 import { STATE_FOLDERS } from "../storage/recordFiles.js";
+
+const VALUE_LEFT_ALONE = "今ある値には手を付けていません。";
 
 /** The items no reference names, for `secrets migrate` to read and remove. */
 export interface LegacySecrets {
@@ -148,7 +155,7 @@ export interface SecretStore {
 	 * none: nobody has registered a value. Asked with no prompt, and refused as
 	 * `get` is.
 	 */
-	whyAbsent(ref: DevhubRef): Promise<string | undefined>;
+	whyAbsent(ref: DevhubRef): Promise<Reason | undefined>;
 }
 
 /** A store with what `secrets migrate` moves in it. */
@@ -160,15 +167,19 @@ export interface StoreToMove extends SecretStore {
  * Why a `devhub://local/<name>` has no value while the store before
  * references still holds `<name>`: it has not been moved yet.
  */
-function notMoved(ref: DevhubRef, label: StoreLabel): string {
-	return `${ref.uri} はまだ DevHub の保存先 (${label}) に移されていないため、使えませんでした。参照より前の項目 devhub.${ref.name} が残っています。マスターに、DevHub のコマンドラインの「${MIGRATE_SECRETS}」を実行してもらってください (ターミナルからなら \`devhub --tell secrets migrate\`。値は表示されず、何度実行しても同じです)。実行したあと、もう一度試してください。`;
+function notMoved(ref: DevhubRef, label: StoreLabel): Reason {
+	const why = `${ref.uri} はまだ DevHub の保存先 (${label}) に移されていないため、使えませんでした。参照より前の項目 devhub.${ref.name} が残っています。`;
+	return {
+		message: `${why}マスターに、DevHub のコマンドラインの「${MIGRATE_SECRETS}」を実行してもらってください (ターミナルからなら \`devhub --tell secrets migrate\`。値は表示されず、何度実行しても同じです)。実行したあと、もう一度試してください。`,
+		shown: `${why}DevHub のコマンドラインの「${MIGRATE_SECRETS}」を実行したあと、もう一度試してください（値は表示されず、何度実行しても同じです）。`,
+	};
 }
 
 /** `whyAbsent` of a store: the old item of the reference's name is still there. */
 async function whyAbsentFrom(
 	store: StoreToMove,
 	ref: DevhubRef,
-): Promise<string | undefined> {
+): Promise<Reason | undefined> {
 	return ref.namespace === DEFAULT_NAMESPACE &&
 		(await store.legacy.has(ref.name))
 		? notMoved(ref, store.label)
@@ -196,7 +207,7 @@ function checkLegacyName(name: string): void {
 }
 
 function sorted(refs: Iterable<DevhubRef>): DevhubRef[] {
-	return [...refs].sort((a, b) => (a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : 0));
+	return [...refs].sort((a, b) => byCodeUnit(a.uri, b.uri));
 }
 
 // ---------------------------------------------------------------------------
@@ -211,7 +222,7 @@ async function readText(
 	if (read.kind === "absent") return undefined;
 	if (read.kind === "refused")
 		throw new Refusal(
-			`${read.reason}。ファイルには手を付けていません。中の値は、直すまで使えません。${repair}`,
+			`${read.reason}。${FILE_LEFT_ALONE}中の値は、直すまで使えません。${repair}`,
 		);
 	return read.text === "" ? undefined : read.text;
 }
@@ -242,7 +253,7 @@ export class FileSecretStore implements StoreToMove {
 			mkdirSync(path, { recursive: true, mode: PRIVATE_FOLDER });
 		} catch (error: unknown) {
 			// Something else is there: said below.
-			if (lstatSync(path, { throwIfNoEntry: false }) === undefined) throw error;
+			if (!isTaken(path)) throw error;
 		}
 		if (!lstatSync(path).isDirectory())
 			throw new Refusal(
@@ -315,7 +326,7 @@ export class FileSecretStore implements StoreToMove {
 		}
 	}
 
-	whyAbsent(ref: DevhubRef): Promise<string | undefined> {
+	whyAbsent(ref: DevhubRef): Promise<Reason | undefined> {
 		return whyAbsentFrom(this, ref);
 	}
 
@@ -361,7 +372,7 @@ export type SecurityRunner = (
 export const SECURITY = "/usr/bin/security";
 const ACCOUNT = "devhub";
 /** The service of an item of the store before references. */
-const LEGACY_PREFIX = "devhub.";
+export const LEGACY_PREFIX = "devhub.";
 
 /** Long enough for the person to answer what macOS asks before it unlocks the Keychain. */
 const ANSWER_MS = 120_000;
@@ -398,7 +409,9 @@ export async function runProgram(
 			stdout: stdout.toString("utf8"),
 			stderr: stderr.toString("utf8"),
 			...(code === null
-				? { failure: `${program} が ${String(signal)} で止められました` }
+				? {
+						failure: programEnded(program, { code, signal }),
+					}
 				: {}),
 		};
 	} catch (failure: unknown) {
@@ -407,7 +420,7 @@ export async function runProgram(
 			code: 1,
 			stdout: "",
 			stderr: "",
-			failure: failure.shown.replace(/。$/u, ""),
+			failure: withoutStop(failure.shown),
 		};
 	}
 }
@@ -428,7 +441,7 @@ export class KeychainSecretStore implements StoreToMove {
 		const most = Math.floor((COMMAND_BYTES - command.length) / 2);
 		if (hex.length > most * 2)
 			throw new Refusal(
-				`${service} の値は ${String(hex.length / 2)} バイトで、DevHub がキーチェーンに渡せる上限 ${String(most)} バイトを超えているため、保存しませんでした。今ある値には手を付けていません。`,
+				`${service} の値は ${String(hex.length / 2)} バイトで、DevHub がキーチェーンに渡せる上限 ${String(most)} バイトを超えているため、保存しませんでした。${VALUE_LEFT_ALONE}`,
 			);
 		// `security -i` reads its command from stdin: the value is in no argv.
 		const end = await this.run(["-i"], `${command}${hex}\n`);
@@ -468,7 +481,7 @@ export class KeychainSecretStore implements StoreToMove {
 		const read = valueIn(end.stderr);
 		if ("problem" in read)
 			throw new Refusal(
-				`キーチェーンにある ${service} の値を読めませんでした（${read.problem}）。今ある値には手を付けていません。macOS の「キーチェーンアクセス」で中身を確かめ、要らなければ ${SECRETS_PAGE}で削除してから登録し直してください。`,
+				`キーチェーンにある ${service} の値を読めませんでした（${read.problem}）。${VALUE_LEFT_ALONE}macOS の「キーチェーンアクセス」で中身を確かめ、要らなければ ${SECRETS_PAGE}で削除してから登録し直してください。`,
 			);
 		return read.value === "" ? undefined : read.value;
 	}
@@ -532,7 +545,7 @@ export class KeychainSecretStore implements StoreToMove {
 		return sorted(refs.values());
 	}
 
-	whyAbsent(ref: DevhubRef): Promise<string | undefined> {
+	whyAbsent(ref: DevhubRef): Promise<Reason | undefined> {
 		return whyAbsentFrom(this, ref);
 	}
 

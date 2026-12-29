@@ -56,6 +56,12 @@ export type WorktreeWork =
  */
 export type OriginFetch = "fetched" | "on-disk";
 
+/** A worktree's folder, and the branch it is on, when it is on one. */
+export interface WorktreeOnBranch {
+  readonly path: string;
+  readonly branch?: string;
+}
+
 /** On what terms a worktree is made, and where. */
 export interface WorktreeTerms {
   /**
@@ -187,6 +193,11 @@ export function namedWorktreeDirectory(
   return joinPath(parentPath(mainWorktree), name);
 }
 
+/** What the folder of a worktree DevHub makes begins with: its repository's own folder name. */
+export function worktreeFolderPrefix(repositoryFolder: string): string {
+  return `${repositoryFolder}_`;
+}
+
 /**
  * `{main worktree's parent}/{repo}_{number}` — a sibling of the repository,
  * named for the repository and the Issue (see `worktreeFolderLabel`).
@@ -196,8 +207,10 @@ export function worktreeDirectory(
   work: WorkItem,
   branch: string,
 ): string {
-  const name = `${baseName(mainWorktree)}_${worktreeFolderLabel(work, branch)}`;
-  return joinPath(parentPath(mainWorktree), name);
+  const name =
+    worktreeFolderPrefix(baseName(mainWorktree)) +
+    worktreeFolderLabel(work, branch);
+  return namedWorktreeDirectory(mainWorktree, name);
 }
 
 /**
@@ -220,12 +233,11 @@ export function branchWorktreeDirectory(
   const suffix =
     named !== undefined
       ? worktreeFolderLabel({ kind: "issue", number: named.number }, branch)
-      : branch
-          .trim()
-          .replace(/[^A-Za-z0-9._-]+/gu, "-")
-          .replace(/^[-.]+|-+$/gu, "");
-  const name = `${baseName(mainWorktree)}_${suffix.length > 0 ? suffix : "branch"}`;
-  return joinPath(parentPath(mainWorktree), name);
+      : dashed(branch);
+  const name =
+    worktreeFolderPrefix(baseName(mainWorktree)) +
+    (suffix.length > 0 ? suffix : "branch");
+  return namedWorktreeDirectory(mainWorktree, name);
 }
 
 /**
@@ -253,8 +265,10 @@ export function newWorktreeDirectory(
  * ran in one of this repository's worktrees, even after the folder is gone.
  */
 export function worktreeSiblingPrefix(mainWorktree: string): string {
-  const name = `${baseName(mainWorktree)}_`;
-  return joinPath(parentPath(mainWorktree), name);
+  return namedWorktreeDirectory(
+    mainWorktree,
+    worktreeFolderPrefix(baseName(mainWorktree)),
+  );
 }
 
 /**
@@ -278,14 +292,18 @@ export function worktreeNamedBy(
   return named ? `${prefix}${named}` : undefined;
 }
 
+/** A clone, and the folder of a worktree of it. */
+export interface WorktreeOfClone {
+  readonly clone: string;
+  readonly worktree: string;
+}
+
 /**
  * The clones `folder` could be a DevHub worktree of, by its name alone, each
  * with that worktree's folder: a `_` of any name on its way may be the one
  * that ends the clone's.
  */
-export function possibleClonesOf(
-  folder: string,
-): readonly { readonly clone: string; readonly worktree: string }[] {
+export function possibleClonesOf(folder: string): readonly WorktreeOfClone[] {
   const parts = folder.split("/");
   return parts.slice(1).flatMap((part, index) => {
     const parent = parts.slice(0, index + 1).join("/");
@@ -297,18 +315,19 @@ export function possibleClonesOf(
   });
 }
 
+/** The checkouts git names for a folder: the repository's main one, and the folder's own. */
+interface Checkouts {
+  readonly mainWorktree?: string;
+  readonly worktree?: string;
+}
+
 /**
  * The main checkout the checkout of `repository` is a worktree of; undefined:
  * it is the repository itself, or no repository. Said of the checkout a
  * folder sits in: one inside the repository is no worktree of it.
  */
 export function worktreeOf(
-  repository:
-    | {
-        readonly mainWorktree?: string;
-        readonly worktree?: string;
-      }
-    | undefined,
+  repository: Checkouts | undefined,
 ): string | undefined {
   return repository?.worktree !== undefined &&
     repository.worktree !== repository.mainWorktree
@@ -339,12 +358,7 @@ export function worktreeOf(
  *     named.
  */
 export function closingDeletesWorktree(
-  repository:
-    | {
-        readonly mainWorktree?: string;
-        readonly worktree?: string;
-      }
-    | undefined,
+  repository: Checkouts | undefined,
   root: string,
 ): boolean {
   return worktreeOf(repository) !== undefined && repository?.worktree === root;
@@ -380,4 +394,17 @@ export function worktreeRemoval({
   dirty,
 }: Pick<ClosingFolder, "dirty">): "remove" | "remove-anyway" {
   return dirty === false ? "remove" : "remove-anyway";
+}
+
+/**
+ * `text` as a part of a folder's or a branch's name: every character either
+ * would trip on (`/` above all) turned into `-`, none of it at an end.
+ */
+export function dashed(text: string): string {
+  return text.replace(/[^A-Za-z0-9._-]+/gu, "-").replace(/^[-.]+|[-.]+$/gu, "");
+}
+
+/** The main checkout of the repository whose common git directory is `commonDir`; undefined: it is bare. */
+export function mainCheckout(commonDir: string): string | undefined {
+  return baseName(commonDir) === ".git" ? parentPath(commonDir) : undefined;
 }

@@ -1,3 +1,4 @@
+import { workspaceId, type WorkspaceId } from "../../model/ids.js";
 import {
 	appendFileSync,
 	mkdirSync,
@@ -14,7 +15,7 @@ import { keptIds } from "../agent/conversation/agentRecords.js";
 import type { DraftFor } from "../../model/draft.js";
 import { groupsOnDisk } from "./groupStore.js";
 
-const W = "w-1";
+const W = workspaceId("550e8400-e29b-41d4-a716-446655440000");
 const open = () => new Set([W]);
 
 /** Nothing is being written to any group. */
@@ -80,7 +81,7 @@ describe("the groups' files", () => {
 			store.load();
 			store.save(W, emptyGroup(3));
 			mkdirSync(join(folder, "groups"), { recursive: true });
-			appendFileSync(log, `{ ${round}\n`);
+			appendFileSync(log, `{"n":7,"at":1,"kind":"${round}"}\n`);
 			const { groups, refused } = groupsOnDisk(folder, open, NO_DRAFTS).load();
 			expect(groups.has(W)).toBe(false);
 			expect(refused).toHaveLength(1);
@@ -88,7 +89,7 @@ describe("the groups' files", () => {
 				`${join(folder, "groups", name)} に移し`,
 			);
 			expect(readFileSync(join(folder, "groups", name), "utf8")).toBe(
-				`{ ${round}\n`,
+				`{"n":7,"at":1,"kind":"${round}"}\n`,
 			);
 		}
 		expect(readdirSync(join(folder, "groups"))).toHaveLength(2);
@@ -100,10 +101,13 @@ describe("the groups' files", () => {
 		store.load();
 		store.save(W, emptyGroup(3));
 		store.append(W, [{ n: 1, at: 1, kind: "note", text: "one" }]);
-		const none = () => new Set<string>();
+		const none = () => new Set<WorkspaceId>();
 		const without = groupsOnDisk(folder, none, NO_DRAFTS, keptIds(none, false));
 		expect(without.load().groups.size).toBe(0);
-		without.save("w-2", emptyGroup(3));
+		without.save(
+			workspaceId("0b9f2c1e-5d3a-4c77-9e21-7f0a6b8c4d12"),
+			emptyGroup(3),
+		);
 		const again = groupsOnDisk(folder, open, NO_DRAFTS).load();
 		expect(again.groups.get(W)?.log).toHaveLength(1);
 		// Known to be gone, it goes with its log.
@@ -122,5 +126,57 @@ describe("the groups' files", () => {
 		expect(
 			readFileSync(join(folder, "groups", `${W}.jsonl.corrupt`), "utf8"),
 		).toBe("said\n");
+	});
+
+	it("goes on with the groups that read, and keeps the log of one that does not", () => {
+		const folder = makeTempDir("devhub-groups-");
+		const store = groupsOnDisk(folder, open, NO_DRAFTS);
+		store.load();
+		store.save(W, emptyGroup(3));
+		store.append(W, [{ n: 1, at: 1, kind: "note", text: "one" }]);
+		const path = join(folder, "groups.json");
+		const file = JSON.parse(readFileSync(path, "utf8")) as {
+			groups: Record<string, unknown>;
+		};
+		const bad = "0b9f2c1e-5d3a-4c77-9e21-7f0a6b8c4d12";
+		file.groups[bad] = { members: 3 };
+		writeFileSync(path, JSON.stringify(file));
+		writeFileSync(join(folder, "groups", `${bad}.jsonl`), "said\n");
+		const { groups, refused } = groupsOnDisk(folder, open, NO_DRAFTS).load();
+		expect(groups.get(W)?.log).toHaveLength(1);
+		expect(refused).toHaveLength(1);
+		expect(refused[0]?.detail).toContain(`ワークスペースのグループ（${bad}）`);
+		expect(
+			readFileSync(join(folder, "groups", `${bad}.jsonl.corrupt`), "utf8"),
+		).toBe("said\n");
+		expect(groupsOnDisk(folder, open, NO_DRAFTS).load().refused).toEqual([]);
+	});
+
+	it("puts a note where a line of a log does not read, and says it once", () => {
+		const folder = makeTempDir("devhub-groups-");
+		const store = groupsOnDisk(folder, open, NO_DRAFTS);
+		store.load();
+		store.save(W, emptyGroup(3));
+		store.append(W, [{ n: 1, at: 1, kind: "note", text: "one" }]);
+		const log = join(folder, "groups", `${W}.jsonl`);
+		appendFileSync(log, "{ half\n");
+		store.append(W, [{ n: 3, at: 3, kind: "note", text: "three" }]);
+		const { groups, refused } = groupsOnDisk(folder, open, NO_DRAFTS).load();
+		expect(groups.get(W)?.log.map(({ n }) => n)).toEqual([1, 2, 3]);
+		expect(groups.get(W)?.log[1]).toMatchObject({ kind: "note", at: 1 });
+		expect(refused[0]?.detail).toContain("2 番目の発言");
+		expect(readFileSync(`${log}.corrupt`, "utf8")).toContain("{ half");
+		expect(groupsOnDisk(folder, open, NO_DRAFTS).load().refused).toEqual([]);
+	});
+
+	it("removes the log of a group that is gone, and no file it did not name", () => {
+		const folder = makeTempDir("devhub-groups-");
+		mkdirSync(join(folder, "groups"));
+		const gone = "0b9f2c1e-5d3a-4c77-9e21-7f0a6b8c4d12.jsonl";
+		const others = ["notes.jsonl", "%.jsonl", "a b.jsonl", "notes.txt"];
+		for (const name of [gone, ...others])
+			writeFileSync(join(folder, "groups", name), "x\n");
+		expect(groupsOnDisk(folder, open, NO_DRAFTS).load().refused).toEqual([]);
+		expect(readdirSync(join(folder, "groups")).sort()).toEqual(others.sort());
 	});
 });

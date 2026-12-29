@@ -9,6 +9,10 @@
  * read without the CLI is said, never drawn as an empty conversation.
  */
 
+import { whileAsked } from "../useReading";
+import { leavesBy } from "../components/shell/leavesBy";
+import { busyMarks } from "../components/busyMarks";
+import { NEW_AGENT_LABEL } from "../../model/agentProfile";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { TaskAgentWire } from "../../ipc/orchestratorBoard";
 import { TranscriptFold } from "../../model/transcriptFold";
@@ -30,7 +34,6 @@ import {
 } from "../../model/stoppedAgent";
 import { issuePlaceOf } from "../conversation/issueLinks";
 import { Waiting } from "../components/shell/SurfaceState";
-import { failureWords } from "../failure";
 
 /** No Workspace to resolve a bare `#12` against: the Agent has ended. */
 const NO_ISSUES = issuePlaceOf(undefined, []);
@@ -61,28 +64,24 @@ export function EndedConversation({
   const [read, setRead] = useState<Read>({ kind: "reading" });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    let current = true;
     setRead({ kind: "reading" });
-    shellBridge()
-      .readEndedConversation(agent.agentId)
-      .then(
-        (wire) => {
-          if (!current) return;
-          if (wire.kind === "unreadable") {
-            setRead(wire);
-            return;
-          }
-          const fold = new TranscriptFold();
-          for (const event of wire.events) fold.apply(event);
-          setRead({ kind: "read", transcript: fold.snapshot() });
+    return whileAsked(
+      shellBridge().readEndedConversation(agent.agentId),
+      (wire) => {
+        if (wire.kind === "unreadable") {
+          setRead(wire);
+          return;
+        }
+        const fold = new TranscriptFold();
+        for (const event of wire.events) fold.apply(event);
+        setRead({ kind: "read", transcript: fold.snapshot() });
+      },
+      {
+        draw: (reason) => {
+          setRead({ kind: "failed", reason });
         },
-        (error: unknown) => {
-          if (current) setRead({ kind: "failed", reason: failureWords(error) });
-        },
-      );
-    return () => {
-      current = false;
-    };
+      },
+    );
   }, [agent.agentId, attempt]);
 
   const [resuming, setResuming] = useState(false);
@@ -123,8 +122,7 @@ export function EndedConversation({
           type="button"
           className="mac-button"
           data-kind="primary"
-          data-busy={resuming ? "" : undefined}
-          aria-busy={resuming || undefined}
+          {...busyMarks(resuming)}
           onClick={resume}
         >
           <BusyGlyph>再開</BusyGlyph>
@@ -140,7 +138,7 @@ export function EndedConversation({
               .catch(reportFailure);
           }}
         >
-          新しいエージェント…
+          {`${NEW_AGENT_LABEL}…`}
         </button>
       )}
     </EndedBar>
@@ -151,10 +149,7 @@ export function EndedConversation({
       className="ended-conversation"
       aria-label={`${name} の会話（${STOPPED_WORD}）`}
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          onClose();
-        }
+        if (leavesBy(event)) onClose();
       }}
     >
       <header className="ended-conversation-head">

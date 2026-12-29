@@ -35,6 +35,7 @@
  * the ledger like every event.
  */
 
+import { hasPersonWords } from "./tasks.js";
 import { holderOf } from "./taskPresence.js";
 import { nextRung, ROW_RULES, type Rung } from "./row.js";
 import {
@@ -53,8 +54,10 @@ import {
   eventOf,
   backgroundWatched,
   loopReads,
+  heldByNone,
 } from "./taskMoment.js";
 import type { Hold } from "./wait.js";
+import type { TaskAct } from "./failedAct.js";
 
 /** How a member is reached: a send to its open agent, or its resume. */
 export type MemberVia = "send" | "resume";
@@ -81,6 +84,38 @@ export type LoopAction =
   | { readonly kind: "screen" }
   /** Its member's question to a leader turn of its own. */
   | { readonly kind: "question" };
+
+/**
+ * Whether `action` tells someone something of the task: a reprimand, never
+ * made on a cached reading of its cards alone.
+ */
+export function tellsSomeone(action: LoopAction): boolean {
+  return action.kind === "tell" || action.kind === "raise";
+}
+
+/** The acts `action` is made of: it is not carried out before each is due (`FailedAct.next`). */
+export function actsOf(action: LoopAction): readonly TaskAct[] {
+  switch (action.kind) {
+    // A resume is a start: its failure is the start's (`start_failed`).
+    case "instruct":
+      return action.via === "send" ? ["send"] : [];
+    case "tell":
+      return action.rung === "leader"
+        ? ["leader_turn"]
+        : action.rung === "member" && action.via === "send"
+          ? ["send"]
+          : [];
+    case "answer":
+      return ["leader_turn"];
+    // A question given on is an act of its own, read as each is raised.
+    case "raise":
+      return [];
+    case "screen":
+      return ["leader_turn", "screening"];
+    case "question":
+      return ["leader_turn", "question"];
+  }
+}
 
 /**
  * The one task-level judgment ("Active and quiescent"): whether anything
@@ -157,7 +192,7 @@ export function loopStep(moment: TaskMoment): readonly LoopAction[] {
   // the talk to end). A closed member is resumed once nobody works on it.
   if (
     words.length > 0 &&
-    (!direct || words.some((one) => one.from === "person")) &&
+    (!direct || hasPersonWords(words)) &&
     (via === "send" || (!memberWorks(moment) && !turn))
   )
     actions.push({ kind: "instruct", via });
@@ -185,7 +220,7 @@ export function loopStep(moment: TaskMoment): readonly LoopAction[] {
   // reaches a member it can (`eventInFlight` takes the leader's first
   // when it cannot).
   const event = eventOf(moment);
-  const rung = event === undefined ? undefined : nextRung(event);
+  const rung = event && nextRung(event);
   if (rung === undefined || (rung === "member" && !memberReached(moment)))
     return actions;
   return [...actions, { kind: "tell", rung, via, hold }];
@@ -212,6 +247,6 @@ export function loopCondition(
     memberWorks(moment)
   )
     return undefined;
-  if (holderOf(moment.task, moment.now).kind === "none") return "start_member";
+  if (heldByNone(moment)) return "start_member";
   return backgroundWatched(moment) ? undefined : "no_progress";
 }

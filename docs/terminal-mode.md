@@ -185,7 +185,9 @@ measurements: [decisions/terminal.md](decisions/terminal.md).
 ### What a view is given when it reads again
 
 A view starts from a picture of its PTY, and reads one again when its size
-changes or output came faster than it was read: tmux's rows, history first,
+changes, when output came faster than it was read, or when a full-screen
+program that the picture was of leaves the screen (the picture has nothing of
+what was under it, and nothing is drawn until it is read): tmux's rows, history first,
 with its modes and cursor (`pty/tmux/restore.ts`). A row the width wrapped
 goes on in the next there as it does in the engine that saw it written, so
 it is one line to a copy, a search and a new width, and each row has its own
@@ -603,14 +605,8 @@ l`). Either is this program's alone, never broadcast. Over any other program
 the wheel scrolls the terminal's history, in pixels
 (`shell/grid/wheelPixels.ts`):
 
-- **A trackpad** is followed to the pixel, its momentum as the OS sends
-  it; the view rests wherever it stops, between two rows if that is where
-  it is.
-- **A mouse's notch** (lines, pages, Chromium's notch count `wheelDeltaY`
-  in whole 120s, or 50 px or more) moves its own pixels, at least a row,
-  gliding there in 120 ms (`scrollGlide.ts`), and rests where they end.
-  Which of the two a movement is, its first event says, and it stays so
-  to its end (`WheelKind`): a flick's fast events stay followed.
+- **The wheel**, a trackpad's and a mouse's notch, is taken as
+  `docs/motion.md` says ("Scrolling").
 - **A key, text an input method commits or a paste** brings the view down
   to where the program writes, and the scrollback mode moves it by rows:
   both land on a whole row.
@@ -635,9 +631,10 @@ scrolls, past the screen too, and is copied whole (`VtFrame.top`,
 display.
 
 **Not at the end, it says so**: a mark at the right edge is where the
-screen is in the history, and at the bottom right _さかのぼり中 — 最新へ_ is
+screen is in the history, and a small float at the foot, centred, _最新_, is
 the way back, one press, out of the scrollback mode too
-(`TerminalController`, `toEnd`). What is typed does the same.
+(`TerminalController`, `toEnd`): the transcript's own
+(`shell/components/BackToEnd.tsx`). What is typed does the same.
 
 A view scrolled back stays on what it shows when its picture is read anew
 (another size, or output that came faster than it was read:
@@ -666,7 +663,8 @@ first of the history, then what is under the screen, so the matches at hand
 are there at once however long the history is. A line that
 wraps is one line, and a wide character one character
 (`model/terminalFind.ts`, which the page reads its screen by too, to mark every
-match on it in the theme's yellow).
+match on it in the theme's colours for a match, `docs/themes.md`, as the find
+bar's other pages and the Editor do).
 
 A query's first match is the nearest above the last row on screen when the
 bar opened, and the view goes to the current match when it is off screen.

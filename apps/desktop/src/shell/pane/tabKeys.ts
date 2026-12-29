@@ -8,15 +8,17 @@
  * as arrives.
  */
 
+import type { PageId } from "../../model/pageId";
+
 export interface KeyedTab {
   readonly key: string;
-  readonly panes: readonly string[];
+  readonly panes: readonly PageId[];
 }
 
 /** The tabs of `panes`, each under the key of the one it was in `before`. */
 export function tabKeys(
   before: readonly KeyedTab[],
-  panes: readonly (readonly string[])[],
+  panes: readonly (readonly PageId[])[],
 ): readonly KeyedTab[] {
   const keys = new Map<number, string>();
   before.forEach((was, stood) => {

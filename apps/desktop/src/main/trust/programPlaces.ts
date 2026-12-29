@@ -23,6 +23,7 @@
  * counts every target as in an untrusted folder.
  */
 
+import { isAbsolutePath } from "../../model/pathNames.js";
 import { machineScript, whyFailed } from "../runtime/machineScript.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
@@ -114,7 +115,7 @@ export async function programPlaces(
 ): Promise<ProgramPlaces[]> {
 	if (targets.length === 0) return [];
 	for (const target of targets)
-		if (!target.startsWith("/") || target.includes("\0"))
+		if (!isAbsolutePath(target))
 			throw new Error(`${JSON.stringify(target)} is not an absolute path`);
 	const result = await machine.exec({
 		argv: machineScript(PROGRAM_PLACES_SCRIPT, [folder, ...targets]),

@@ -10,9 +10,11 @@
  * lists it, reads it, changes it or tells of it.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
+import { refused } from "../../ipc/extensionHost.js";
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
-import type { PartFile } from "../../ipc/extensionBroker.js";
-import { refused, type Caller } from "../../ipc/extensionAccess.js";
+import type { PartFile, FilesSide } from "../../ipc/extensionBroker.js";
+import type { Caller } from "../../ipc/extensionAccess.js";
 
 /**
  * How long an answer about a file coming out is kept. A buffer's changes and
@@ -24,10 +26,10 @@ const KEPT_MS = 2_000;
 export interface PartFilesPorts {
   /** Main's answer for each of `files`, in order (`ext/files`). */
   ask(
-    workspace: string,
+    workspace: WorkspaceId,
     role: PartRole,
     files: readonly string[],
-    to: "machine" | "place",
+    to: FilesSide,
   ): Promise<readonly PartFile[]>;
   readonly now: () => number;
 }
@@ -49,7 +51,7 @@ export class PartFiles {
   /** `file`, as `caller` names it, by its name on the machine; refused when it is beyond the part's reach. */
   async inward(
     caller: Pick<Caller, "role">,
-    workspace: string,
+    workspace: WorkspaceId,
     file: string,
   ): Promise<string> {
     // A relative name would be read against the session's root on the page
@@ -70,7 +72,7 @@ export class PartFiles {
   /** The machine's `files` as a part of `role` names them; `null` for one beyond its reach. */
   outward(
     role: PartRole,
-    workspace: string,
+    workspace: WorkspaceId,
     files: readonly string[],
   ): Promise<readonly (string | null)[]> {
     const now = this.#ports.now();

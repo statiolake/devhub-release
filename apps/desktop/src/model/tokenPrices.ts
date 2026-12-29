@@ -26,6 +26,8 @@
  * Pure: no I/O.
  */
 
+import { HOUR_MS } from "./clock.js";
+
 /** US dollars per million tokens. */
 export interface TokenRates {
   readonly input: number;
@@ -278,4 +280,4 @@ export function costOf(counts: TokenCounts, at: TokenRates): number {
  * How long "no credit left" holds before one trial is allowed: the next
  * choice of the API tries again, and a refusal sets it again.
  */
-export const CREDIT_RECHECK_MS = 6 * 60 * 60 * 1000;
+export const CREDIT_RECHECK_MS = 6 * HOUR_MS;

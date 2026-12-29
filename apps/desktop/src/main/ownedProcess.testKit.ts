@@ -55,6 +55,7 @@
  * pane, so the run that made the server's scratch root ends it.
  */
 
+import { stillRuns } from "../model/stillRuns.ts";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { appendFileSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
@@ -87,22 +88,62 @@ const LINUX = process.platform === "linux";
  */
 const TICKS_PER_SECOND = 100;
 
-function linuxEntry(pid: number | string): Entry | undefined {
+/** What Linux's `/proc` says of a process (`<pid>`) or of one thread of it (`<pid>/task/<tid>`). */
+export interface LinuxStat {
+	readonly state: string;
+	readonly ppid: number;
+	readonly pgid: number;
+	/** The processor time it has had, in milliseconds. */
+	readonly busy: number;
+	/** When it started, in milliseconds since the machine did. */
+	readonly start: number;
+}
+
+/** Whether a read under a process's `/proc` failed because it has gone. */
+export function saysGone(error: unknown): boolean {
+	const { code } = error as NodeJS.ErrnoException;
+	return code === "ENOENT" || code === "ESRCH";
+}
+
+/** Every process there is now, by pid. */
+export function linuxProcesses(): Map<number, LinuxStat> {
+	const found = new Map<number, LinuxStat>();
+	for (const name of readdirSync("/proc")) {
+		if (!/^\d+$/u.test(name)) continue;
+		const stat = linuxStat(name);
+		if (stat !== undefined) found.set(Number(name), stat);
+	}
+	return found;
+}
+
+/** `path`'s `stat` under `/proc`; undefined: it is gone. */
+export function linuxStat(path: number | string): LinuxStat | undefined {
 	let stat: string;
 	try {
-		stat = readFileSync(`/proc/${String(pid)}/stat`, "utf8");
-	} catch {
-		return undefined;
+		stat = readFileSync(`/proc/${String(path)}/stat`, "utf8");
+	} catch (error: unknown) {
+		if (saysGone(error)) return undefined;
+		throw error;
 	}
 	// After the command's name, which may hold spaces and parentheses.
 	const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+	const ms = (field: number) =>
+		(Number(fields[field]) * 1000) / TICKS_PER_SECOND;
 	return {
-		pid: Number(pid),
+		state: fields[0]!,
+		ppid: Number(fields[1]),
 		pgid: Number(fields[2]),
-		start: (Number(fields[19]) * 1000) / TICKS_PER_SECOND,
-		zombie: fields[0] === "Z" || fields[0] === "X",
+		busy: ms(11) + ms(12),
+		start: ms(19),
 	};
 }
+
+const linuxEntry = (pid: number, stat: LinuxStat): Entry => ({
+	pid,
+	pgid: stat.pgid,
+	start: stat.start,
+	zombie: stat.state === "Z" || stat.state === "X",
+});
 
 function psEntries(selection: readonly string[]): Entry[] {
 	let out: string;
@@ -129,18 +170,16 @@ function psEntries(selection: readonly string[]): Entry[] {
 }
 
 function entry(pid: number): Entry | undefined {
-	return LINUX ? linuxEntry(pid) : psEntries(["-p", String(pid)])[0];
+	if (!LINUX) return psEntries(["-p", String(pid)])[0];
+	const stat = linuxStat(pid);
+	return stat && linuxEntry(pid, stat);
 }
 
 function members(pgid: number): Entry[] {
-	if (!LINUX) return psEntries(["-A"]).filter((one) => one.pgid === pgid);
-	const found: Entry[] = [];
-	for (const name of readdirSync("/proc")) {
-		if (!/^\d+$/u.test(name)) continue;
-		const one = linuxEntry(name);
-		if (one?.pgid === pgid) found.push(one);
-	}
-	return found;
+	const all = LINUX
+		? [...linuxProcesses()].map(([pid, stat]) => linuxEntry(pid, stat))
+		: psEntries(["-A"]);
+	return all.filter((one) => one.pgid === pgid);
 }
 
 /**
@@ -213,6 +252,11 @@ export function isRunning(owned: OwnedProcess | undefined): boolean {
 	return found !== undefined && found.start === owned.start && !found.zombie;
 }
 
+/** Whether a process has `pid` now, whichever it is, and is not a zombie. */
+export function pidRunning(pid: number): boolean {
+	return entry(pid)?.zombie === false;
+}
+
 /** `signal` to `owned`, if it is still that process; whether it was sent. */
 export function signalProcess(
 	owned: OwnedProcess | undefined,
@@ -256,8 +300,7 @@ export function ownGroup(leader: ChildProcess | number): OwnedGroup {
 		const exited = (): void => {
 			group.seen = Math.max(group.seen, now());
 		};
-		if (leader.exitCode === null && leader.signalCode === null)
-			leader.once("exit", exited);
+		if (stillRuns(leader)) leader.once("exit", exited);
 	}
 	return group;
 }

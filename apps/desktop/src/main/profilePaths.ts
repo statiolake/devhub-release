@@ -18,7 +18,7 @@ import { homedir } from "node:os";
 import { defaultConfigPaths } from "../model/configPaths.js";
 
 import { activeProfile } from "../model/profile.js";
-import { themeFilePath } from "../model/publishedTheme.js";
+import { THEME_ENV, themeFilePath } from "../model/publishedTheme.js";
 import { shellQuote } from "../model/shellQuote.js";
 import { controlSocketPath } from "./cli/protocol.js";
 
@@ -31,7 +31,7 @@ const lines = [
 	`DEVHUB_USER_DATA_DIR=${shellQuote(userData)}`,
 	`DEVHUB_CONFIG_DIR=${shellQuote(locations.configDirectory)}`,
 	`DEVHUB_SETTINGS_FILE=${shellQuote(defaultConfigPaths(homedir()).file)}`,
-	`DEVHUB_THEME_FILE=${shellQuote(themeFilePath(locations))}`,
+	`${THEME_ENV.file}=${shellQuote(themeFilePath(locations))}`,
 	`${DEVHUB_VARIABLES.controlSocket}=${shellQuote(controlSocketPath(userData))}`,
 	`DEVHUB_TMUX_SOCKET_NAME=${shellQuote(locations.tmuxSocketName)}`,
 ];

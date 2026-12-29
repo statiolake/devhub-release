@@ -1,3 +1,4 @@
+import { isOneOf } from "../oneOf.js";
 import {
   dateTemplateAmbiguity,
   dateTemplateBracketsBalance,
@@ -100,7 +101,7 @@ const SOURCE: OwnValue<WorkspaceSource> = {
     keys: Object.fromEntries(
       Object.entries(SOURCE_KEYS).map(([key, one]) => {
         const types = Object.entries(TAKES)
-          .filter(([, keys]) => (keys as readonly string[]).includes(key))
+          .filter(([, keys]) => isOneOf(keys, key))
           .map(([type]) => type);
         const every = types.length === 0 || types.length === 3;
         const note = "typeNote" in one ? one.typeNote : undefined;
@@ -145,6 +146,9 @@ export const WORKSPACE_SOURCES = {
   rule: idsDiffer,
 } as const satisfies ConfigPart;
 
+/** Where a new dated source looks. */
+export const DATE_PATH = "~/workspace/daily/YYYY/MMDD";
+
 /**
  * What a source the person adds in the Settings window starts with, where that
  * is not what a file without the key means: written plainly in the new entry,
@@ -161,7 +165,7 @@ const STARTS = {
     kinds: ["git_repository"],
   },
   command: { command: [""] },
-  date: { path: "~/workspace/daily/YYYY/MMDD" },
+  date: { path: DATE_PATH },
 } as const satisfies {
   readonly [T in SourceType]: Partial<Source<T>>;
 };

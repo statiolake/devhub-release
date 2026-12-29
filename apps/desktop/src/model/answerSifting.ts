@@ -6,10 +6,12 @@
  * profile, short, with nothing kept.
  */
 
+import { pickedAnswer } from "./leaderMemory.js";
+import { isAddressee } from "./row.js";
+import { onlyWordOf } from "./replyWord.js";
 import type { Escalation } from "./escalations.js";
+import type { Addressee } from "./row.js";
 import type { AnswerDelivery } from "./tasks.js";
-
-export type AnswerReader = "leader" | "member";
 
 /** What of the escalation the question carries. */
 const BODY_MAX = 3_000;
@@ -20,7 +22,7 @@ export function siftPrompt(
 ): string {
   const options = asked.question.options ?? [];
   return [
-    "チームのメンバーが上げた問いに、マスターが文章で答えた。この答えをリーダー (メンバーをまとめ、計画と担当を決める者) にも読ませるか、そのままメンバーに渡すだけでよいかを選ぶ。ツールは使わない。",
+    "チームのメンバーが上げた問いに、マスターが文章で答えた。この答えをリーダー (メンバーをまとめ、計画と担当を決める者) にも読ませるか、そのままメンバーに渡すだけでよいかを選ぶ。",
     "",
     "leader を選ぶのは次のどれかのときだけ:",
     "- 異を唱えている: 問いの内容・前提・方針・進め方を否定している、やり直し・差し戻し・中止を求めている。",
@@ -40,16 +42,13 @@ export function siftPrompt(
       ? []
       : [`メンバーの推奨: ${asked.recommendation.text}`]),
     "--- マスターの答え ---",
-    ...answer.answers.flatMap(({ option, text }) => [
-      ...(option === undefined ? [] : [`選んだ選択肢: ${option}`]),
-      ...(text === option ? [] : [text]),
-    ]),
+    ...answer.answers.map(({ option, text }) => pickedAnswer(option, text)),
     "--- ここまで ---",
   ].join("\n");
 }
 
-/** The reply read; undefined: it names neither, or both. */
-export function answerReader(reply: string): AnswerReader | undefined {
-  const named = new Set(reply.toLowerCase().match(/\b(?:leader|member)\b/gu));
-  return named.size === 1 ? ([...named][0] as AnswerReader) : undefined;
+/** The reply read; undefined: it is neither. */
+export function answerReader(reply: string): Addressee | undefined {
+  const word = onlyWordOf(reply)?.toLowerCase();
+  return isAddressee(word) ? word : undefined;
 }

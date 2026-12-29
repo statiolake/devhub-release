@@ -9,7 +9,7 @@ import {
 	PHONE_INTENT_CALLS,
 	type PageIntent,
 } from "../../ipc/appShell.js";
-import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import type { Arrivals } from "./arrivals.js";
 import type { AskedAgents } from "./askedAgent.js";
 import type { HandOver } from "./handOver.js";
@@ -54,10 +54,7 @@ export class PageIntents {
 	}
 
 	/** Answers the window's intents, and a phone's (`phone`). */
-	answer(
-		ipc: Pick<PageIpc, "handle" | "on">,
-		phone: Pick<PageIpc, "handle" | "on">,
-	): void {
+	answer(ipc: PageAnswers, phone: PageAnswers): void {
 		answerCalls(
 			ipc,
 			INTENT_CALLS,

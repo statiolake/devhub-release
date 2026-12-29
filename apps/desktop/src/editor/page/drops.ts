@@ -28,16 +28,11 @@
  *   and the tree marks the folder itself.
  */
 
+import { droppedElsewhere } from "../../model/droppedPaths";
+import type { EditorController } from "./controller";
 import { machineFile } from "../../model/workspaceFile";
 import { listDropped } from "../session/drop";
-import {
-  currentWindow,
-  ok,
-  type BufferNumber,
-  type Session,
-  type SessionStep,
-  type WindowId,
-} from "../session/model";
+import { currentWindow, ok, type WindowId } from "../session/model";
 import { editorWindowOf, type OpenWay } from "../session/open";
 import { sideOf } from "../session/windows";
 import type { LayoutDirection } from "../../model/layoutPlaces";
@@ -54,19 +49,9 @@ import { operationFailed } from "../../shell/failure";
 import { baseName } from "../../model/pathNames";
 
 /** What the page needs to carry out a drop. */
-export interface DropTarget extends OutsideOpener {
-  readonly session: Session;
-  /**
-   * Applied as a step from outside the keys (`EditorController.runStep`):
-   * settled once the tree has answered the pane it asked for, if any.
-   */
-  runStep(step: SessionStep): Promise<void>;
-  focus(): void;
-  /** Said at the current window's cursor (`EditorController.sayCannot`). */
-  sayCannot(text: string): void;
-  /** Settled once a buffer's file is read (`EditorController.whenRead`). */
-  whenRead(buffer: BufferNumber): Promise<void>;
-}
+export interface DropTarget
+  extends OutsideOpener,
+    Pick<EditorController, "runStep" | "focus" | "sayCannot" | "whenRead"> {}
 
 /**
  * Carry out a drop of `entries` on `window` (where the first file opens
@@ -85,7 +70,7 @@ export function carryOutDrop(
   if (remote !== undefined)
     throw new NamedFailure(
       operationFailed(
-        `このワークスペースは ${remote} にあるため、このマシンのファイルは開けません`,
+        droppedElsewhere(remote, "開けません"),
         named.map((one) => one.path).join("\n"),
       ),
     );

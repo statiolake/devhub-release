@@ -34,17 +34,14 @@ import {
   focusPane,
   paneCommand,
   splitWindow,
-  type FocusTarget,
   type SplitSide,
 } from "../../session/windows";
 import { paneOf, type BufferNumber } from "../../session/model";
 import type { ChangeContext } from "../context";
 import { defineAction } from "../registry";
+import { type Relative } from "../../../model/paneCommands";
 
-function focus(
-  ctx: ChangeContext,
-  target: FocusTarget | LayoutDirection,
-): void {
+function focus(ctx: ChangeContext, target: Relative | LayoutDirection): void {
   ctx.session.apply(focusPane(ctx.session.state, target));
 }
 

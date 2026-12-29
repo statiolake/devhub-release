@@ -4,29 +4,31 @@
  * goes on with one, one of them looked into, and whether one is still kept.
  */
 
+import { sessionListed, newestFirst } from "../../model/pastSession.js";
+import type {
+	PastSession,
+	SessionScope,
+	PreviewLine,
+} from "../../model/pastSession.js";
 import { requestedOnMachine } from "../../model/location.js";
 import {
 	type SessionId,
-	agentId as parseAgentId,
-	workspaceId as parseWorkspaceId,
+	type AgentId,
+	type WorkspaceId,
+	type AgentProfileId,
 } from "../../model/ids.js";
 import type { RequestedLocation } from "../../model/location.js";
 import type { SessionListing } from "./sessionListing.js";
 import type { AppModel } from "../../model/appModel.js";
 import { reasonOf } from "../../model/failure.js";
-import type { AgentSession, UnreadSessions } from "../pane/agentPages.js";
+import type { AgentSession, WorkspaceSessions } from "../pane/agentPages.js";
 import type { AgentProfiles } from "./agentProfiles.js";
 import {
 	sessionPresent,
 	listPastSessions,
 	previewPastSession,
 } from "../agent/conversation/resume.js";
-import {
-	listsSessions,
-	type PastSession,
-	type SessionScope,
-	type PreviewLine,
-} from "../agent/conversation/sessionReading.js";
+import { listsSessions } from "../agent/conversation/sessionReading.js";
 import { type MachineId } from "../../model/machineId.js";
 
 export interface PastSessionsPorts {
@@ -47,7 +49,7 @@ export class PastSessions {
 	async kept(
 		folder: string,
 		machine: MachineId,
-		profileId: string,
+		profileId: AgentProfileId,
 		session: SessionId,
 	): Promise<boolean> {
 		const { runtime, profile } = await this.#ports.profiles.forSessions(
@@ -68,13 +70,8 @@ export class PastSessions {
 	 * accounts, which are all looked through for each of them, has the row of
 	 * the account that holds it.
 	 */
-	async ofWorkspace(workspaceId: string): Promise<{
-		readonly sessions: readonly AgentSession[];
-		readonly unread: readonly UnreadSessions[];
-	}> {
-		const workspace = this.#ports
-			.model()
-			.workspace(parseWorkspaceId(workspaceId));
+	async ofWorkspace(workspaceId: WorkspaceId): Promise<WorkspaceSessions> {
+		const workspace = this.#ports.model().workspace(workspaceId);
 		if (workspace === undefined) return { sessions: [], unread: [] };
 		const place = workspace.location;
 		const profiles = this.#ports.profiles
@@ -89,13 +86,13 @@ export class PastSessions {
 							session.resumableHere && session.worktree === undefined,
 					)
 					.map((session) => ({
-						at: session.updatedAt ?? 0,
+						updatedAt: session.updatedAt,
 						agent: session.liveAgentId,
 						elsewhere:
 							session.account !== undefined && session.account !== shown.id,
 						one: {
 							profile: shown.id,
-							title: session.agentName ?? session.title,
+							title: sessionListed(session),
 							detail: [
 								// Its row leads with its Agent's name: what the CLI
 								// calls it is still said, and still found.
@@ -120,11 +117,10 @@ export class PastSessions {
 		);
 		const found = listed
 			.flatMap((one) => (one.status === "fulfilled" ? one.value : []))
-			.sort((a, b) => b.at - a.at);
-		const rowOf = (agent: string) => {
+			.sort(newestFirst);
+		const rowOf = (agent: AgentId) => {
 			const its = found.filter((each) => each.agent === agent);
-			const profile = this.#ports.model().agent(parseAgentId(agent))
-				?.profile.id;
+			const profile = this.#ports.model().agent(agent)?.profile.id;
 			return its.find((each) => each.one.profile === profile) ?? its[0];
 		};
 		return {
@@ -152,7 +148,7 @@ export class PastSessions {
 	/** The sessions a profile's CLI keeps that ran in `place`, or beside it (`scope`). */
 	async listed(
 		place: RequestedLocation,
-		profileId: string,
+		profileId: AgentProfileId,
 		scope: SessionScope = "here",
 	): Promise<readonly PastSession[]> {
 		const { runtime, profile } = await this.#ports.profiles.forSessions(
@@ -171,7 +167,7 @@ export class PastSessions {
 	/** The last of what was said in one of them, which ran in `cwd`. */
 	async preview(
 		place: RequestedLocation,
-		profileId: string,
+		profileId: AgentProfileId,
 		session: SessionId,
 		cwd: string,
 	): Promise<readonly PreviewLine[]> {

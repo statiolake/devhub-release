@@ -3,6 +3,7 @@
  * extensions, and the status bar's counts.
  */
 
+import { aDiagnostic } from "../../model/languageRequests.testKit";
 import { describe, expect, it } from "vitest";
 import type { Diagnostic } from "../../model/languageRequests";
 import { ExtensionDiagnostics, statusCounts } from "./diagnostics";
@@ -11,16 +12,7 @@ const diag = (
   line: number,
   severity: Diagnostic["severity"],
   message = "m",
-): Diagnostic => ({
-  range: {
-    startLineNumber: line,
-    startColumn: 1,
-    endLineNumber: line,
-    endColumn: 2,
-  },
-  severity,
-  message,
-});
+): Diagnostic => aDiagnostic(line, 1, severity, message);
 
 describe("ExtensionDiagnostics", () => {
   it("joins an extension's items of the file, under its source, sorted", () => {

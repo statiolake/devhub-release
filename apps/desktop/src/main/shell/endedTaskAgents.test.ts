@@ -4,6 +4,8 @@
  * by the person, and its conversation read without its CLI.
  */
 
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { aTaskAgent } from "../../model/taskAgents.testKit.js";
 import { agentAs } from "../../model/agents.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentId, sessionId } from "../../model/ids.js";
@@ -31,17 +33,17 @@ const WORKER = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 const OTHER = agentId("550e8400-e29b-41d4-a716-4466554400a1");
 const SESSION = sessionId("550e8400-e29b-41d4-a716-4466554400c0");
 
-const stopped = (more: Partial<TaskAgent> = {}): TaskAgent => ({
-	agentId: WORKER,
-	name: "Worker",
-	kind: "claude",
-	profileId: "claude",
-	machine: THIS_MACHINE,
-	folder: "/projects/app",
-	sessions: [SESSION],
-	boundAt: 0,
-	...more,
-});
+const stopped = (more: Partial<TaskAgent> = {}): TaskAgent =>
+	aTaskAgent({
+		agentId: WORKER,
+		name: "Worker",
+		kind: "claude",
+		profileId: anAgentProfileId("claude"),
+		machine: THIS_MACHINE,
+		folder: "/projects/app",
+		sessions: [SESSION],
+		...more,
+	});
 const WORKING = agentAs({ id: WORKER, name: "Worker" });
 const OPEN = agentAs({ id: OTHER, name: "Worker" });
 const PLACE = { machine: THIS_MACHINE, folder: "/projects/app" };

@@ -27,6 +27,7 @@
  * character that cannot be written, with its line and column.
  */
 
+import { codeLabel } from "../../model/hexText.js";
 import type { DecodedText, Decoding } from "../../model/textEncoding.js";
 import { Buffer } from "node:buffer";
 import iconv from "iconv-lite";
@@ -127,14 +128,12 @@ export function decodeFile(
 			};
 		return { kind: "text", text, encoding: marked, bom: true };
 	}
-	const utf8 = strictly(bytes, "utf-8");
-	if (utf8 !== undefined) {
-		if (utf8.includes("\0"))
-			return { kind: "refused", reason: "バイナリのため開きません" };
-		return { kind: "text", text: utf8, encoding: "utf-8", bom: false };
-	}
+	// A NUL is the byte 0 in UTF-8, and there alone.
 	if (bytes.includes(0))
 		return { kind: "refused", reason: "バイナリのため開きません" };
+	const utf8 = strictly(bytes, "utf-8");
+	if (utf8 !== undefined)
+		return { kind: "text", text: utf8, encoding: "utf-8", bom: false };
 	const read = FALLBACK_ENCODINGS.map((encoding) => ({
 		encoding,
 		text: strictly(bytes, encoding),
@@ -177,7 +176,7 @@ export function encodeText(
 			reason:
 				at === undefined
 					? `${encodingLabel(encoding)} で書けない文字があるため書き込みません`
-					: `${encodingLabel(encoding)} で書けない文字「${at.char}」（U+${at.char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}、${String(at.line)} 行 ${String(at.column)} 列）があるため書き込みません`,
+					: `${encodingLabel(encoding)} で書けない文字「${at.char}」（U+${codeLabel(at.char.codePointAt(0)!)}、${String(at.line)} 行 ${String(at.column)} 列）があるため書き込みません`,
 		};
 	}
 	const mark = bom && takesBom(encoding) ? bomBytes(encoding) : [];

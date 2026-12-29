@@ -28,7 +28,6 @@
 
 import { programSaid } from "../../model/programSaid.js";
 import { LAST_LINES } from "../../model/restartBudget.js";
-import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
 import { failureText } from "../../model/failure.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import { fork, type ChildProcess } from "node:child_process";
@@ -42,13 +41,17 @@ import {
   type PartInit,
   type PartStartParams,
   PART_CALL_TIMEOUT_MS,
+  partKey,
 } from "../../ipc/extensionBroker.js";
 import {
+  isOpen,
   type HostLogLevel,
   RPC_ERRORS,
   RpcError,
   RpcPeer,
   type RpcChannel,
+  refused,
+  partOf,
 } from "../../ipc/extensionHost.js";
 import { GIT_DIRECTORIES } from "../../model/extensions/manifest.js";
 import { gitReadPaths, permissionArguments } from "./flags.js";
@@ -120,9 +123,6 @@ interface Running {
   readonly exited: Promise<void>;
 }
 
-const key = (extension: string, role: PartRole): string =>
-  `${extension}\u0000${role}`;
-
 export class PartProcesses {
   readonly #options: PartProcessesOptions;
   readonly #parts = new Map<string, Running>();
@@ -155,11 +155,10 @@ export class PartProcesses {
       extension: init.extension.repository,
       role: init.role,
     };
-    if (this.#parts.has(key(address.extension, address.role))) {
-      throw new RpcError({
-        code: RPC_ERRORS.refused,
-        message: `the ${init.role} part of ${init.extension.name} is already running here`,
-      });
+    if (this.#parts.has(partKey(address))) {
+      throw refused(
+        `${partOf(init.role, init.extension.name)} is already running here`,
+      );
     }
     const execArgv = permissionArguments(node, {
       extension: init.extension.directory,
@@ -187,25 +186,25 @@ export class PartProcesses {
       serialization: "json",
     });
     const output: string[] = [];
-    const keep = (chunk: Buffer): void => {
-      for (const line of chunk.toString("utf8").split("\n")) {
+    const keep = (chunk: string): void => {
+      for (const line of chunk.split("\n")) {
         if (line.trim() === "") continue;
         output.push(line);
         if (output.length > LAST_LINES) output.shift();
       }
     };
-    child.stdout?.on("data", keep);
-    child.stderr?.on("data", keep);
+    child.stdout?.setEncoding("utf8").on("data", keep);
+    child.stderr?.setEncoding("utf8").on("data", keep);
     const rpc = new RpcPeer(ipcChannel(child), {
-      name: `the ${init.role} part of ${init.extension.name}`,
+      name: partOf(init.role, init.extension.name),
       anomaly: (text) => this.#options.log("warn", text),
       timeoutMs: PART_CALL_TIMEOUT_MS,
     });
     const exited = new Promise<void>((resolve) => {
       child.on("exit", (code, signal) => {
         rpc.close();
-        if (this.#parts.get(key(address.extension, address.role)) === running) {
-          this.#parts.delete(key(address.extension, address.role));
+        if (this.#parts.get(partKey(address)) === running) {
+          this.#parts.delete(partKey(address));
         }
         if (!running.stopping) {
           this.#broker?.notify("part/exited", {
@@ -226,11 +225,11 @@ export class PartProcesses {
       stopping: false,
       exited,
     };
-    this.#parts.set(key(address.extension, address.role), running);
+    this.#parts.set(partKey(address), running);
     child.on("error", (error) => {
       this.#options.log(
         "error",
-        `the ${init.role} part of ${init.extension.name} could not be started: ${failureText(error)}`,
+        `${partOf(init.role, init.extension.name)} could not be started: ${failureText(error)}`,
       );
       // A fork that never ran opens no channel and may never exit: its
       // activation fails now, with why, not at the call's timeout.
@@ -244,17 +243,16 @@ export class PartProcesses {
       running.stopping = true;
       child.kill("SIGKILL");
       const said = programSaid(output.join("\n"));
-      throw new RpcError({
-        code: RPC_ERRORS.refused,
-        message: `the ${init.role} part of ${init.extension.name} did not activate: ${failureText(failure)}${said === "" ? "" : `\n${said}`}`,
-      });
+      throw refused(
+        `${partOf(init.role, init.extension.name)} did not activate: ${failureText(failure)}${said === "" ? "" : `\n${said}`}`,
+      );
     }
     return null;
   }
 
   /** `deactivate`, then the process killed 5 s later if it is still there. */
   async stop(address: PartAddress): Promise<null> {
-    const running = this.#parts.get(key(address.extension, address.role));
+    const running = this.#parts.get(partKey(address));
     if (running === undefined) return null;
     await this.#stop(running);
     return null;
@@ -285,12 +283,11 @@ export class PartProcesses {
   }
 
   #target(address: PartAddress): Running {
-    const running = this.#parts.get(key(address.extension, address.role));
+    const running = this.#parts.get(partKey(address));
     if (running === undefined) {
-      throw new RpcError({
-        code: RPC_ERRORS.refused,
-        message: `the ${address.role} part of ${address.extension} is not running in this host`,
-      });
+      throw refused(
+        `${partOf(address.role, address.extension)} is not running in this host`,
+      );
     }
     return running;
   }
@@ -310,7 +307,7 @@ export class PartProcesses {
   #relay(running: Running): void {
     const { rpc, address } = running;
     const broker = (): RpcPeer => {
-      if (this.#broker === undefined || this.#broker.closed) {
+      if (!isOpen(this.#broker)) {
         throw new RpcError({
           code: RPC_ERRORS.closed,
           message: "the UI host (the broker) is not connected to this host",
@@ -321,7 +318,7 @@ export class PartProcesses {
     rpc.handle("ext/call", (params) =>
       broker().request(
         "ext/call",
-        { ...params, extension: address.extension, role: address.role },
+        { ...params, ...address },
         PART_CALL_TIMEOUT_MS,
       ),
     );
@@ -333,18 +330,10 @@ export class PartProcesses {
       ),
     );
     rpc.on("ext/notify", (params) =>
-      this.#broker?.notify("ext/notify", {
-        ...params,
-        extension: address.extension,
-        role: address.role,
-      }),
+      this.#broker?.notify("ext/notify", { ...params, ...address }),
     );
     rpc.on("ext/unsubscribe", (params) =>
-      this.#broker?.notify("ext/unsubscribe", {
-        ...params,
-        extension: address.extension,
-        role: address.role,
-      }),
+      this.#broker?.notify("ext/unsubscribe", { ...params, ...address }),
     );
   }
 }

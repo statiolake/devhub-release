@@ -15,17 +15,13 @@ import {
   defineState,
   defineTextObject,
   Registry,
-  type Entry,
   type When,
 } from "./registry";
-import { vim } from "./vim.testKit";
+import { registryOf, vim } from "./vim.testKit";
 import { viewRegistry } from "./view/mode";
 import { PLATFORMS, type Platform } from "../../model/keyNotation";
 import { VIM_WINDOW_ENTRIES } from "./windowKeys.testKit";
 import type { Cursor, Pos } from "./types";
-
-/** A registry of `entries` alone, its keymap the Mac's. */
-const registryOf = (entries: readonly Entry[]) => new Registry(entries, "mac");
 
 /** A motion of this file's own: to the next `;` on the line. */
 const nextSemicolon = defineMotion({
@@ -144,7 +140,7 @@ describe("the built-in keymap", () => {
   });
 
   it("tells an option's two values from a real clash", () => {
-    const opt = defineOption<boolean>({ setting: "editor.ignore_case" });
+    const opt = defineOption({ setting: "editor.ignore_case" });
     const base = { table: "normal", keys: ["~"] };
     const on = { option: opt, is: true };
     const off = { option: opt, is: false };
@@ -308,14 +304,14 @@ describe("the registry checks what it is given", () => {
     expect(() => registryOf([motion("a", ["q"]), motion("a", ["Q"])])).toThrow(
       /two motion entries named "a"/u,
     );
-    const opt = () => defineOption<boolean>({ setting: "editor.wrap" });
+    const opt = () => defineOption({ setting: "editor.wrap" });
     expect(() => registryOf([opt(), opt()])).toThrow(
       /two option entries named "editor.wrap"/u,
     );
   });
 
   it("lets two entries share a key while an option is on and off", () => {
-    const tildeop = defineOption<boolean>({ setting: "editor.tilde_operator" });
+    const tildeop = defineOption({ setting: "editor.tilde_operator" });
     const registry = registryOf([
       tildeop,
       defineAction({

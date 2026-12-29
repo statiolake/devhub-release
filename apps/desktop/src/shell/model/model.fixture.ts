@@ -3,6 +3,7 @@
  * (`DocumentModel.seed`), on a bridge of their own when the test has none.
  */
 
+import type { AgentId } from "../../model/ids";
 import { act } from "@testing-library/react";
 import type { AppSnapshotWire } from "../../ipc/appShell";
 import {
@@ -25,7 +26,7 @@ export function seedModel(parts: Partial<Model>): void {
 export function holdingAll(
   snapshot: AppSnapshotWire,
   board: OrchestratorBoardWire = EMPTY_BOARD,
-): readonly string[] {
+): readonly AgentId[] {
   seedModel({ snapshot, appearance: undefined, board });
   return snapshot.workspaces.flatMap((workspace) =>
     workspace.agents.map((agent) => agent.id),

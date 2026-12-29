@@ -1,3 +1,4 @@
+import { aTaskAgent } from "./taskAgents.testKit.js";
 import { sessionId, type SessionId, type AgentId } from "./ids.js";
 import type { Agent } from "./agent.js";
 import { anAgentId } from "./ids.testKit.js";
@@ -48,7 +49,7 @@ describe("presence: where a task's agent record stands now, off the roster alone
       "the orchestrator itself",
       [gui(anAgentId("a"))],
       "open a unfollowed",
-      "a",
+      anAgentId("a"),
     ],
     [
       "another going on with its last session",
@@ -76,7 +77,7 @@ describe("presence: where a task's agent record stands now, off the roster alone
       ],
       "open b terminal",
     ],
-  ] as const)("%s", (_, roster, expected, orchestrator?: string) => {
+  ] as const)("%s", (_, roster, expected, orchestrator?: AgentId) => {
     const presence = presenceOf(record, roster, orchestrator);
     expect(
       presence.kind === "closed"
@@ -98,7 +99,7 @@ describe("presence: where a task's agent record stands now, off the roster alone
 
 describe("the holder of a task (holderOf)", () => {
   const bound = (
-    agents: { agentId: string; kind?: string; sessions?: SessionId[] }[],
+    agents: { agentId: AgentId; kind?: string; sessions?: SessionId[] }[],
   ) =>
     ({
       ...made(),
@@ -109,10 +110,10 @@ describe("the holder of a task (holderOf)", () => {
         sessions: one.sessions ?? [],
         ...(one.kind === undefined ? {} : { kind: one.kind }),
       })),
-      // The first is the primary (`Task.primary`).
+      // The first is the member (`Task.member`).
       ...(agents[0] === undefined
         ? {}
-        : { primary: anAgentId(agents[0].agentId) }),
+        : { member: anAgentId(agents[0].agentId) }),
     }) as Task;
   const gui = (id: AgentId, more: Partial<AgentSaid> = {}) =>
     agentAs({ ...more, id });
@@ -120,7 +121,7 @@ describe("the holder of a task (holderOf)", () => {
     holderOf(task, { agents: roster, sessionsRead, obstacles: new Map() }).kind;
 
   it("is its member when open and followed, and none while it stops", () => {
-    const task = bound([{ agentId: "a" }]);
+    const task = bound([{ agentId: anAgentId("a") }]);
     expect(kindOf(task, [gui(anAgentId("a"))])).toBe("live");
     expect(kindOf(task, [gui(anAgentId("a"), { close: "running" })])).toBe(
       "none",
@@ -129,14 +130,17 @@ describe("the holder of a task (holderOf)", () => {
 
   it("is unfollowed when its member is open and not followed", () => {
     expect(
-      kindOf(bound([{ agentId: "a" }]), [
+      kindOf(bound([{ agentId: anAgentId("a") }]), [
         gui(anAgentId("a"), { managed: false }),
       ]),
     ).toBe("unfollowed");
   });
 
   it("is a terminal when any record of it takes one, before its member", () => {
-    const task = bound([{ agentId: "a" }, { agentId: "t" }]);
+    const task = bound([
+      { agentId: anAgentId("a") },
+      { agentId: anAgentId("t") },
+    ]);
     expect(
       kindOf(task, [
         gui(anAgentId("a")),
@@ -148,14 +152,28 @@ describe("the holder of a task (holderOf)", () => {
   it("closed: resumable with a session of a kind that resumes, else none — and unread until the sessions are read", () => {
     expect(
       kindOf(
-        bound([{ agentId: "a", kind: "claude", sessions: [sessionId("s")] }]),
+        bound([
+          {
+            agentId: anAgentId("a"),
+            kind: "claude",
+            sessions: [sessionId("s")],
+          },
+        ]),
         [],
       ),
     ).toBe("resumable");
-    expect(kindOf(bound([{ agentId: "a", kind: "claude" }]), [])).toBe("none");
+    expect(
+      kindOf(bound([{ agentId: anAgentId("a"), kind: "claude" }]), []),
+    ).toBe("none");
     expect(
       kindOf(
-        bound([{ agentId: "a", kind: "claude", sessions: [sessionId("s")] }]),
+        bound([
+          {
+            agentId: anAgentId("a"),
+            kind: "claude",
+            sessions: [sessionId("s")],
+          },
+        ]),
         [],
         false,
       ),
@@ -164,7 +182,7 @@ describe("the holder of a task (holderOf)", () => {
 
   it("is none when what its member resumes is known to be refused", () => {
     const task = bound([
-      { agentId: "a", kind: "claude", sessions: [sessionId("s")] },
+      { agentId: anAgentId("a"), kind: "claude", sessions: [sessionId("s")] },
     ]);
     const obstacles = new Map([
       [anAgentId("a"), { kind: "no_folder" } as never],
@@ -176,7 +194,9 @@ describe("the holder of a task (holderOf)", () => {
 
   it("takes the agent going on with its member's session, under that agent's id", () => {
     const holder = holderOf(
-      bound([{ agentId: "a", kind: "claude", sessions: [sessionId("s")] }]),
+      bound([
+        { agentId: anAgentId("a"), kind: "claude", sessions: [sessionId("s")] },
+      ]),
       {
         agents: [gui(anAgentId("b"), { session: sessionId("s") })],
         sessionsRead: true,
@@ -190,13 +210,13 @@ describe("the holder of a task (holderOf)", () => {
 });
 
 describe("the open agent of a task's record (openAgentOf)", () => {
-  const record = (agentId: AgentId, ...sessions: string[]): TaskAgent => ({
-    agentId,
-    name: agentId,
-    kind: "claude",
-    sessions: sessions.map(sessionId),
-    boundAt: 0,
-  });
+  const record = (agentId: AgentId, ...sessions: string[]): TaskAgent =>
+    aTaskAgent({
+      agentId,
+      name: agentId,
+      kind: "claude",
+      sessions: sessions.map(sessionId),
+    });
 
   it("is the one it names, else one going on with its session, unless another record names that one", () => {
     const first = record(anAgentId("gone"), "s");
@@ -221,7 +241,7 @@ describe("the agents a task takes", () => {
     id,
     agents: agents.map(([agentId, ...sessions]) => ({
       agentId: anAgentId(agentId),
-      sessions,
+      sessions: sessions.map(sessionId),
     })),
   });
   const ids = (agents: readonly Agent[]) => agents.map((one) => one.id);
@@ -230,8 +250,7 @@ describe("the agents a task takes", () => {
     const first = task(taskId(1), ["gone", "s1"], ["a"]);
     const second = task(taskId(2), ["named"]);
     const third = task(taskId(3), ["left", "s3"]);
-    const ended = { ...task(taskId(4), ["a"]), done: { at: 1 } };
-    const tasks = [ended, first, second, third];
+    const tasks = [first, second, third];
     const roster = [
       gui(anAgentId("goes-on"), sessionId("s1")),
       gui(anAgentId("a")),
@@ -241,7 +260,6 @@ describe("the agents a task takes", () => {
     expect(ids(agentsTaken(first, tasks, roster))).toEqual(["goes-on", "a"]);
     expect(ids(agentsTaken(second, tasks, roster))).toEqual(["named"]);
     expect(agentsTaken(third, tasks, roster)).toEqual([]);
-    expect(agentsTaken(ended, tasks, roster)).toEqual([]);
     const all = agentsByTask(tasks, roster);
     for (const one of tasks)
       expect(agentsTaken(one, tasks, roster)).toEqual(all.get(one.id) ?? []);

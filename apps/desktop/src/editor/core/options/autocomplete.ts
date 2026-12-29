@@ -21,14 +21,14 @@
 
 import { defineOption } from "../registry";
 
-export const autocomplete = defineOption<boolean>({
+export const autocomplete = defineOption({
   setting: "editor.completion.auto",
 });
 
-export const preselect = defineOption<boolean>({
+export const preselect = defineOption({
   setting: "editor.completion.preselect",
 });
 
-export const completionDocumentation = defineOption<boolean>({
+export const completionDocumentation = defineOption({
   setting: "editor.completion.documentation",
 });

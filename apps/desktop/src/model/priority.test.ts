@@ -12,12 +12,11 @@ const open = (id: TaskId, priority?: number) => ({
 });
 
 describe("task priority", () => {
-  it("orders the open tasks highest first, leaving done ones out", () => {
+  it("orders the tasks highest first", () => {
     expect(
       priorityOrder([
         open(taskId(1), 1),
         open(taskId(2), 3),
-        { id: taskId(3), done: {} },
         open(taskId(4), 2),
       ]),
     ).toEqual([2, 4, 1]);
@@ -27,10 +26,6 @@ describe("task priority", () => {
     expect(defaultPriority([])).toBe(0);
     expect(defaultPriority([open(taskId(1), 4), open(taskId(2), -1.5)])).toBe(
       -3,
-    );
-    // A done task's old value does not count.
-    expect(defaultPriority([{ id: taskId(1), priority: -9, done: {} }])).toBe(
-      0,
     );
   });
 
@@ -82,16 +77,9 @@ describe("a tasks file's priorities", () => {
     ...more,
   });
 
-  it("refuses two open tasks with one priority, and drops a done task's", () => {
+  it("refuses two open tasks with one priority", () => {
     expect(() =>
       tasksFromJson(file([task(1, { priority: 1 }), task(2, { priority: 1 })])),
     ).toThrow(/one priority, 1/u);
-    const read = tasksFromJson(
-      file([
-        task(1, { priority: 1 }),
-        task(2, { priority: 1, done: { at: 2 } }),
-      ]),
-    );
-    expect(read.tasks[1]).not.toHaveProperty("priority");
   });
 });

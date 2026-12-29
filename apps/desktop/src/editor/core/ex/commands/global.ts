@@ -13,10 +13,13 @@
  * substitute pattern.
  */
 
+import { linesIn } from "../../lineSpans";
+import { lineEnd } from "../../buffer";
+import { primaryOf } from "../../types";
+import { deletedLines } from "../../actions/marks";
 import { LineReader, mayDelimit } from "../../../../model/lineHead";
 import { mapPos } from "../../cursors";
 import type { ExContext, Pos } from "../../context";
-import type { TextEdit } from "../../types";
 import { defineEx, defineHook, defineState } from "../../registry";
 import { compiled, joinedLines, matchCaseFor, takePattern } from "../../search";
 import { lastSubstitute, NO_FLAGS } from "../lastSubstitute";
@@ -41,17 +44,6 @@ export function parseGlobal(
   return { pattern, command: command === "" ? "p" : command };
 }
 
-/** Whether an edit deleted whole lines (their ends are gone with them). */
-function deletesLines(edit: TextEdit): boolean {
-  const { range, text } = edit;
-  return (
-    text === "" &&
-    range.startColumn === 1 &&
-    range.endColumn === 1 &&
-    range.endLineNumber > range.startLineNumber
-  );
-}
-
 /** The marked lines follow the edits: a deleted line goes, lines joined into one are visited once. */
 export const followGlobalLines = defineHook({
   id: "global.followLines",
@@ -59,15 +51,12 @@ export const followGlobalLines = defineHook({
   run(ctx, event) {
     const lines = ctx.get(marked);
     if (lines === undefined) return;
-    const edits: TextEdit[] = event.changes.map((c) => ({
-      range: c.range,
-      text: c.text,
-    }));
+    const edits = event.changes;
     const next: Pos[] = [];
     for (const pos of lines) {
       const gone = edits.some(
         (e) =>
-          deletesLines(e) &&
+          deletedLines(e) !== undefined &&
           pos.lineNumber >= e.range.startLineNumber &&
           pos.lineNumber <= e.range.endLineNumber - 1,
       );
@@ -120,8 +109,8 @@ function run(
   const spans = running
     ? [
         {
-          start: ctx.cursors.cursors[ctx.cursors.primary].head.lineNumber,
-          end: ctx.cursors.cursors[ctx.cursors.primary].head.lineNumber,
+          start: primaryOf(ctx.cursors).head.lineNumber,
+          end: primaryOf(ctx.cursors).head.lineNumber,
         },
       ]
     : (ctx.command.spans ?? [{ start: 1, end: lineCount }]);
@@ -139,12 +128,7 @@ function run(
       l = line + 1;
     }
   }
-  const lines: number[] = [];
-  for (const span of spans) {
-    for (let l = span.start; l <= span.end; l++) {
-      if (hit.has(l) !== invert) lines.push(l);
-    }
-  }
+  const lines = linesIn(spans).filter((l) => hit.has(l) !== invert);
   if (lines.length === 0) {
     ctx.message(
       invert
@@ -161,10 +145,7 @@ function run(
   const outer = ctx.get(marked);
   ctx.set(
     marked,
-    lines.map((l) => ({
-      lineNumber: l,
-      column: ctx.buffer.getLineMaxColumn(l),
-    })),
+    lines.map((l) => lineEnd(ctx.buffer, l)),
   );
   try {
     for (;;) {
@@ -181,7 +162,7 @@ function run(
   // As Vim's: the cursor on the first non-blank of the line the commands
   // left it on (`ctx.cursors` is where it was before them).
   const now = ctx.cursorsNow;
-  const lineNumber = now.cursors[now.primary].head.lineNumber;
+  const lineNumber = primaryOf(now).head.lineNumber;
   ctx.placeCursors([firstNonBlankOf(ctx.buffer, lineNumber)], 0);
 }
 

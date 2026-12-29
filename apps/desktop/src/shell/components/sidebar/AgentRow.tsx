@@ -6,7 +6,7 @@ import type {
   AgentOrchestrationWire,
   TaskWire,
 } from "../../../ipc/orchestratorBoard";
-import { agentTask } from "../../../model/boardReading";
+import { agentTask } from "../../../ipc/boardReading";
 import { CUT_SENTENCE, CUT_WORD } from "../../../model/stoppedAgent";
 import { usePromptCache } from "../../sidebar/SidebarContext";
 import { Glyph, type GlyphName } from "./icons";

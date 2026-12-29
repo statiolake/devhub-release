@@ -31,13 +31,13 @@ export function RequestComposer({
   const [open, setOpen] = useState(false);
   const kept = useBoardDrafts();
   // `Cmd+Q +` from anywhere: main has shown the screen; the composer opens.
-  useEffect(() => {
-    const subscribe = shellBridge().onOpenOrchestratorRequest;
-    if (typeof subscribe !== "function") return undefined;
-    return subscribe(() => {
-      setOpen(true);
-    });
-  }, []);
+  useEffect(
+    () =>
+      shellBridge().onOpenOrchestratorRequest(() => {
+        setOpen(true);
+      }),
+    [],
+  );
   if (!open || !kept) return null;
   return (
     <RequestSheet

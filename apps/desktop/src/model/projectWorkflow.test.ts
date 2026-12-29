@@ -14,6 +14,7 @@ import {
 } from "./configTables/workflows.js";
 import { readValue } from "./configTables/fileValues.js";
 import { spelled } from "./tomlPath.js";
+import { laneIs } from "./projectWorkflow.testKit.js";
 
 /** The workflows as the settings read them; the refusal's place and words. */
 function parse(value: unknown): ProjectWorkflows {
@@ -916,23 +917,19 @@ describe("a state marked drop", () => {
 
 describe("guarded moves: workflowBreach", () => {
   const [closed, , reader] = definition["acme/7"];
-  const lane = (name: string) => [
-    { fact: "issue.state", equals: "open" },
-    { fact: "issue.lane", equals: name },
-  ];
   const review = {
     name: "review",
     work: "waiting",
     exit_approval: "leave-review",
-    when: lane("Review"),
+    when: laneIs("Review"),
   };
   const merge = {
     name: "merge",
     work: "active",
     approval: "merge",
-    when: lane("Merge"),
+    when: laneIs("Merge"),
   };
-  const blocked = { name: "blocked", work: "waiting", when: lane("Blocked") };
+  const blocked = { name: "blocked", work: "waiting", when: laneIs("Blocked") };
   const states = parse({
     "acme/7": [closed, reader, review, merge, blocked],
   })["acme/7"]!;

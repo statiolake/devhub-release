@@ -10,7 +10,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConversationActionsProvider } from "./ConversationContext";
-import type { ConversationActions } from "./ConversationContext";
 import { Markdown } from "./Markdown";
 import { deckOf, MARP_OPTIONS, offlineCss, renderMarp } from "./marp";
 import { deckName, SLIDE_MENU } from "./MarpPreview";
@@ -22,7 +21,7 @@ import {
   previewKindOfFile,
   previewKindsOfPath,
 } from "./previewKinds";
-import { fakeActions } from "./surface.testKit";
+import { fakeActions, type FakeActions } from "./surface.testKit";
 
 const png = vi.hoisted(() => ({ svgToPng: vi.fn() }));
 vi.mock("./diagramCopy", async (original) => ({
@@ -32,7 +31,7 @@ vi.mock("./diagramCopy", async (original) => ({
 
 afterEach(cleanup);
 
-function draw(source: string, actions: ConversationActions = fakeActions()) {
+function draw(source: string, actions: FakeActions = fakeActions()) {
   const view = render(
     <ConversationActionsProvider value={actions}>
       <Markdown source={source} streaming={false} />

@@ -1,4 +1,13 @@
+import {
+	grantLabel,
+	EACH_FILL,
+	NO_OWN_BROWSER,
+} from "../../../model/grants.js";
 import { devhubCommandIs } from "../devhubCommand.js";
+
+/** A deliverable that has something to see is reported with pictures of it. */
+export const SCREENSHOT_WITH_REPORT =
+	"見た目のある成果物 (UI や Web ページの変更) が完成したら、報告にスクリーンショットを添える。";
 
 /**
  * What DevHub tells every GUI Agent about naming files: write each file it
@@ -57,6 +66,13 @@ export const RICH_OUTPUT_INSTRUCTIONS = [
 	"アスキーアートは使わない: 絵になるものは SVG で。頼まれていなければ、文より絵のほうが伝わるところだけ、小さく描く。",
 ].join(" ");
 
+/** How what an Agent made is shown in its report. */
+export const SCREENSHOT_OF_WORK = `成果物のスクリーンショットを撮りたいとき: ${SCREENSHOT_WITH_REPORT}撮るのは /devhub-browser で (devhub --tell browser navigate <入口の URL>、wait-for --load、中の画面なら snapshot と click で開き、take-screenshot のあと、示されたファイルを読んで確かめ、そのファイルを報告に埋め込む)。`;
+
+/** What keeps a page one DevHub fills a login into. */
+export const UNTOUCHED_BEFORE_FILL =
+	"入力する前のページで evaluate も CDP の直接の命令も使わない";
+
 /**
  * What every GUI Agent is told about browsers: the Workspace's browser is
  * DevHub's own (`docs/browser.md`), driven through `/devhub-browser`, so a
@@ -71,12 +87,12 @@ export const RICH_OUTPUT_INSTRUCTIONS = [
  */
 export const BROWSER_INSTRUCTIONS = [
 	"ブラウザ: Web ページやローカルの開発サーバーを見る・試す・スクリーンショットを撮るときは、DevHub のブラウザを /devhub-browser のとおりに使う。",
-	"Playwright・puppeteer・ヘッドレスブラウザを入れたり使ったりしない。自前のブラウザを起動するスクリプトも書かない。",
+	`${NO_OWN_BROWSER}。`,
 	"navigate で開くのは入口 (渡された URL、サイトのトップページ、ローカルの開発サーバー) だけ: サイトの中は URL を推測して開かず、人と同じように snapshot で読んで click でたどる。",
 	'開いた先がエラーやサインイン画面なら、トップページに戻ってそこからたどり直し (そこでも求められたらログインする)、captcha などの人かどうかの確認は自分で解かず devhub --tell browser ask --text "<頼むこと>" でマスターに頼む。',
-	"成果物のスクリーンショットを撮りたいとき: 見た目のある成果物 (UI や Web ページの変更) が完成したら、報告にスクリーンショットを添える。撮るのは /devhub-browser で (devhub --tell browser navigate <入口の URL>、wait-for --load、中の画面なら snapshot と click で開き、take-screenshot のあと、示されたファイルを読んで確かめ、そのファイルを報告に埋め込む)。",
+	SCREENSHOT_OF_WORK,
 	"ブラウザの許可がないと断られたら、繰り返さず別のブラウザにも逃げず、断りの言葉のとおりマスターに頼む。",
-	"ログイン画面ではパスワードを自分で打たず、devhub --tell browser logins で ID とヒントを見て fill-login --user <ID> で DevHub に入れさせる (値はあなたに渡らない。入力のたびにマスターが承認する)。入力する前のそのページで evaluate や CDP の直接の命令を使わない。",
+	`ログイン画面ではパスワードを自分で打たず、devhub --tell browser logins で ID とヒントを見て fill-login --user <ID> で DevHub に入れさせる (値はあなたに渡らない。${EACH_FILL})。${UNTOUCHED_BEFORE_FILL}。`,
 ].join(" ");
 
 /**
@@ -90,8 +106,8 @@ export const BROWSER_INSTRUCTIONS = [
  */
 export const SECRETS_INSTRUCTIONS = [
 	"シークレット: API トークンやパスワードが要るコマンドは、値を自分で探したり引数に書いたりせず、devhub --tell secrets exec --env <変数>=<参照> -- <コマンド> (標準入力なら --stdin <参照>。curl なら -H @-) で DevHub に渡させる (参照はマスターが [secrets] for_agents に書いたものだけ。値は引数に入れず、実行のたびにマスターが承認し、出力の値は伏せられて返る。使い方は /devhub)。",
-	"ssh のパスワードと鍵での署名は DevHub が答える (このマシンの ssh には SSH_AUTH_SOCK と SSH_ASKPASS が設定済み。それを変えず、パスワードを引数や sshpass で渡さず、使うたびにマスターが承認する。パスワードの承認は毎回で、鍵のパスフレーズは DevHub のエージェントが持ち、誰にも渡さない。「SSH を使う」の許可がないあいだは何も渡されず、鍵のコメントと断りの言葉がそう言う。初めてのホストの鍵はマスターが DevHub で指紋を見て受け入れ、変わったホスト鍵は誰も受け入れない。使い方は /devhub の「SSH」)。",
-	"「コマンドにシークレットを渡す」や「SSH を使う」の許可がない、for_agents にない、マスターが承認しなかったと断られたら、繰り返さず値を別の方法で手に入れようともせず、断りの言葉のとおりマスターに頼む。",
+	`ssh のパスワードと鍵での署名は DevHub が答える (このマシンの ssh には SSH_AUTH_SOCK と SSH_ASKPASS が設定済み。それを変えず、パスワードを引数や sshpass で渡さず、使うたびにマスターが承認する。パスワードの承認は毎回で、鍵のパスフレーズは DevHub のエージェントが持ち、誰にも渡さない。「${grantLabel("ssh")}」の許可がないあいだは何も渡されず、鍵のコメントと断りの言葉がそう言う。初めてのホストの鍵はマスターが DevHub で指紋を見て受け入れ、変わったホスト鍵は誰も受け入れない。使い方は /devhub の「SSH」)。`,
+	`「${grantLabel("secrets_for_programs")}」や「${grantLabel("ssh")}」の許可がない、for_agents にない、マスターが承認しなかったと断られたら、繰り返さず値を別の方法で手に入れようともせず、断りの言葉のとおりマスターに頼む。`,
 ].join(" ");
 
 /** How an Agent comes back to something later: its CLI's own schedule would not wake it (`claude/argv.ts`). */

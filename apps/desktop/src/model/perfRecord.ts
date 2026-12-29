@@ -12,6 +12,8 @@
  * beyond a push. It gates nothing.
  */
 
+import { timeOfDay } from "./clockTime.js";
+
 /** A fixed ring: the last `size` items, oldest first. */
 export class Ring<T> {
   readonly #items: (T | undefined)[];
@@ -111,12 +113,6 @@ export const PERF_SHOWN = 12;
 
 const ms = (value: number): string => `${String(Math.round(value))}ms`;
 
-function clock(at: number): string {
-  const date = new Date(at);
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3, "0")}`;
-}
-
 /** What overlaps `[from, to]`. */
 function within<T extends { readonly at: number }>(
   items: readonly T[],
@@ -154,7 +150,7 @@ export function formatPerfReport(
   for (const { page, one, pageOf } of slowest) {
     const end = one.at + one.total;
     lines.push(
-      `${clock(one.at)} ${one.kind} ${one.target} [${page}]: ${ms(one.total)} = 入力待ち ${ms(one.inputDelay)} + 処理 ${ms(one.handlers)} + 描画 ${ms(one.presentation)}`,
+      `${timeOfDay(one.at, "milliseconds")} ${one.kind} ${one.target} [${page}]: ${ms(one.total)} = 入力待ち ${ms(one.inputDelay)} + 処理 ${ms(one.handlers)} + 描画 ${ms(one.presentation)}`,
     );
     const frames = within(pageOf.frames, one.at, end, (f) => f.duration);
     for (const frame of frames)
@@ -179,7 +175,7 @@ export function formatPerfReport(
   if (frames.length > 0) {
     const worst = [...frames].sort((a, b) => b.duration - a.duration)[0]!;
     lines.push(
-      `長いフレーム（50ms 以上）: ${String(frames.length)} 件、最長 ${ms(worst.duration)}（${clock(worst.at)}）`,
+      `長いフレーム（50ms 以上）: ${String(frames.length)} 件、最長 ${ms(worst.duration)}（${timeOfDay(worst.at, "milliseconds")}）`,
     );
   }
   if (main.loop !== undefined)
@@ -191,7 +187,7 @@ export function formatPerfReport(
     .slice(0, 5);
   if (slowRequests.length > 0)
     lines.push(
-      `main で遅かった IPC: ${slowRequests.map((r) => `${r.channel} ${ms(r.ms)}（${clock(r.at)}）`).join(", ")}`,
+      `main で遅かった IPC: ${slowRequests.map((r) => `${r.channel} ${ms(r.ms)}（${timeOfDay(r.at, "milliseconds")}）`).join(", ")}`,
     );
   return lines.join("\n");
 }

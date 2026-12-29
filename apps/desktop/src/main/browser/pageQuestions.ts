@@ -6,17 +6,18 @@
  * pane answers them.
  */
 
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import { answersOf } from "../../ipc/quickPick.js";
 import { keeps } from "../../model/browserContainer.js";
 import { failureText } from "../../model/failure.js";
-import { ALLOW_ONCE, DENY } from "../../model/requestChoices.js";
+import { ALLOW_ONCE } from "../../model/requestChoices.js";
 import { sitePermissionWords } from "../../model/sitePermissions.js";
 import {
 	type BrowserPromptSubject,
 	type BrowserPromptWire,
 } from "../../ipc/pageHost.js";
 import {
-	type GivenAnswer,
 	type PersonQuestion,
 	type QuestionRow,
 	type Questions,
@@ -24,6 +25,8 @@ import {
 	THE_PERSON,
 	whyUnanswered,
 	wordOf,
+	type PutQuestion,
+	DENY_ROW,
 } from "../questions/questions.js";
 import { outsideLink } from "../../model/outsideLinks.js";
 import { openOutside } from "../shell/systemHandoff.js";
@@ -38,24 +41,24 @@ export interface PageQuestionsPorts {
 		Questions,
 		"put" | "standing" | "answer" | "withdraw"
 	>;
-	agentName(agentId: string): string;
+	agentName(agentId: AgentId): string;
 	/** The tab whose page `contents` is, and the browser it is in; undefined: no tab's. */
 	tabOf(contents: Electron.WebContents):
 		| {
-				readonly browser: { readonly workspaceId: string };
+				readonly browser: { readonly workspaceId: WorkspaceId };
 				readonly tab: BrowserTab;
 		  }
 		| undefined;
 	/** The person allowed `site` a permission for good, or refused it so. */
 	keepForGood(site: string, permission: string, allowed: boolean): void;
 	/** A question came or went: the Workspace's pane draws it. */
-	publish(workspaceId: string): void;
+	publish(workspaceId: WorkspaceId): void;
 	/** Show a tab of a Workspace's browser at its pane, with the keys on `focus`. */
-	showTab(workspaceId: string, tab: number, focus: boolean): void;
+	showTab(workspaceId: WorkspaceId, tab: BrowserTabId, focus: boolean): void;
 	/** Show the tab in front, as `showTab` does. */
-	showFront(workspaceId: string, focus: boolean): void;
+	showFront(workspaceId: WorkspaceId, focus: boolean): void;
 	/** Settles once the Workspace's browser has a tab: a blank one when it had none. */
-	ensureTab(workspaceId: string): Promise<void>;
+	ensureTab(workspaceId: WorkspaceId): Promise<void>;
 	/** Something the person asked for failed: said to them. */
 	failed(error: unknown, doing?: string): void;
 }
@@ -70,8 +73,14 @@ const PERMISSION_ROWS: readonly QuestionRow<PermissionWord>[] = [
 	{ word: "once", label: ALLOW_ONCE.label },
 	{ word: "never", label: "このサイトではいつも拒否" },
 	{ word: "site", label: "このサイトをいつも許可" },
-	{ word: "deny", label: DENY.label, refuses: true },
+	DENY_ROW,
 ];
+
+/** A permission a page asked for: the question it stands as, none when no one was asked. */
+interface PermissionAsked {
+	readonly id?: string;
+	readonly allowed: Promise<boolean>;
+}
 
 export class PageQuestions {
 	/** Another app's links: which are being asked, which answered. */
@@ -95,7 +104,7 @@ export class PageQuestions {
 	}
 
 	/** A Workspace's browser closed: what its pages asked goes, answered by nobody. */
-	withdraw(workspaceId: string): void {
+	withdraw(workspaceId: WorkspaceId): void {
 		for (const prompt of this.prompts(workspaceId))
 			this.ports.questions.withdraw(prompt.id, "gone");
 	}
@@ -106,7 +115,7 @@ export class PageQuestions {
 	 * it; the rest are taken down, to be asked again when the page asks
 	 * again. A dialog of an Agent's page is the Agent's to answer too: it stands.
 	 */
-	paneClosed(workspaceId: string): void {
+	paneClosed(workspaceId: WorkspaceId): void {
 		for (const { id, rows, subject } of this.prompts(workspaceId)) {
 			if (subject.kind !== "dialog")
 				this.ports.questions.withdraw(id, "withdrawn");
@@ -120,7 +129,7 @@ export class PageQuestions {
 
 	/** The person's answer in the pane: to a question this pane draws, and no other the register holds. */
 	answer(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		id: string,
 		answer: { readonly word: string; readonly text?: string },
 	): void {
@@ -129,7 +138,7 @@ export class PageQuestions {
 	}
 
 	/** What a Workspace's pane draws over its page, in the order asked: the first is on screen. */
-	prompts(workspaceId: string): readonly BrowserPromptWire[] {
+	prompts(workspaceId: WorkspaceId): readonly BrowserPromptWire[] {
 		return this.ports.questions
 			.standing()
 			.flatMap(({ id, rows, pane, workspaceId: where }) =>
@@ -152,12 +161,12 @@ export class PageQuestions {
 	 * what is asked, never of which site.
 	 */
 	private askInPane<W extends string>(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		asked: Pick<PersonQuestion<W>, "what" | "question" | "rows"> & {
 			readonly who?: PersonQuestion["who"];
 			readonly pane: BrowserPromptSubject;
 		},
-	): { readonly id: string; readonly answer: Promise<GivenAnswer<W>> } {
+	): PutQuestion<W> {
 		const { id, answer } = this.ports.questions.put<W>({
 			who: "ブラウザのページ",
 			workspaceId,
@@ -194,7 +203,7 @@ export class PageQuestions {
 		permissions: readonly string[],
 		origin: string,
 		file?: string,
-	): { readonly id?: string; readonly allowed: Promise<boolean> } {
+	): PermissionAsked {
 		const key = JSON.stringify([contents.id, origin, permissions]);
 		const standing = file === undefined ? this.permissions.get(key) : undefined;
 		if (standing !== undefined) return standing;
@@ -249,7 +258,7 @@ export class PageQuestions {
 		permissions: readonly string[],
 		origin: string,
 		file?: string,
-	): { readonly id?: string; readonly allowed: Promise<boolean> } {
+	): PermissionAsked {
 		const found = this.ports.tabOf(contents);
 		if (found === undefined) return { allowed: Promise.resolve(false) };
 		const { workspaceId } = found.browser;
@@ -291,7 +300,7 @@ export class PageQuestions {
 	 * returned takes the question down (answered elsewhere, or gone).
 	 */
 	askDialog(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		tab: BrowserTab,
 		dialog: PageDialog,
 		answer: (accept: boolean, text: string | undefined) => void,
@@ -333,7 +342,7 @@ export class PageQuestions {
 	 * (one an Agent follows is refused before it gets here,
 	 * `WorkspaceBrowserImpl.handOut`).
 	 */
-	external(workspaceId: string, url: string, tab: number): void {
+	external(workspaceId: WorkspaceId, url: string, tab: BrowserTabId): void {
 		this.askExternal(workspaceId, url, "page", tab).catch((error: unknown) => {
 			// Said, not hidden: the page's link was not asked.
 			console.error(
@@ -361,10 +370,10 @@ export class PageQuestions {
 	 * DevHub brings the question forward with the keys.
 	 */
 	async askExternal(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		url: string,
 		by: OutsideAsker = "person",
-		tab?: number,
+		tab?: BrowserTabId,
 	): Promise<void> {
 		const link = outsideLink(url);
 		if (link.kind === "refused") throw new Refusal(link.reason);

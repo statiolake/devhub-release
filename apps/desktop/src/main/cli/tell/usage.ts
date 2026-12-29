@@ -17,9 +17,10 @@
  * known.
  */
 
+import { iso } from "./words/time.js";
 import { agoWords } from "../../../model/clockTime.js";
 import { BILLED_CURRENCY, formatBilled } from "../../../model/tokenFigures.js";
-import type { ReadExtraUsage } from "../../../model/usageClis.js";
+import type { ReadExtraUsage, CliLimits } from "../../../model/usageClis.js";
 import { extraUsageRemaining, windowAt } from "../../../model/usage.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
 import { clockAt, excerpt } from "../../orchestrator/eventWords.js";
@@ -51,13 +52,13 @@ export interface UsageCliJson {
 	/** When the limits were last read (ISO 8601): by DevHub's reader, or a live GUI Agent's report. */
 	readonly lastReadAt: string | null;
 	/** What read them then: `reader` or `agent`; null: nothing yet. */
-	readonly lastReadBy: "reader" | "agent" | null;
+	readonly lastReadBy: NonNullable<CliLimits["read"]>["by"] | null;
 	/** Since the newest of `lastReadAt` and the windows' `seenAt`. */
 	readonly ageSeconds: number | null;
 	/** The reader's latest attempt, when that gave nothing: when, and why. */
 	readonly problem: { readonly at: string; readonly text: string } | null;
 	/** `no_plan_limits`, or `cli_not_found`: the command is not on this machine. */
-	readonly note: "no_plan_limits" | "cli_not_found" | null;
+	readonly note: NonNullable<CliLimits["note"]> | null;
 	/** Claude's extra usage this month (minor units of `currency`); null: none said. */
 	readonly extraUsage: {
 		readonly enabled: boolean;
@@ -83,9 +84,6 @@ export interface UsageJson {
 		| { readonly unread: string }
 		| null;
 }
-
-const iso = (ms: number | undefined): string | null =>
-	ms === undefined ? null : new Date(ms).toISOString();
 
 const age = (ms: number | undefined, now: number): number | null =>
 	ms === undefined ? null : Math.max(0, Math.round((now - ms) / 1000));

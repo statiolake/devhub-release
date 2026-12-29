@@ -1,5 +1,6 @@
 /** The LSP trace's record (`trace.ts`): recording, pairing, limits, redaction. */
 
+import { fnv1a } from "../../model/fnv1a.js";
 import { REDACTED } from "../../model/secretShapes.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -11,7 +12,6 @@ import {
   TRACE_FLUSH_MS,
   TRACE_ITEMS,
   TRACE_STRING,
-  fnv1a,
   keyHolds,
   redact,
   redactText,

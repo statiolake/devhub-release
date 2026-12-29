@@ -6,9 +6,16 @@
  * disagree about what an operation means.
  */
 
+import type { TokenQuery, TokenReport } from "../../../model/tokenUsage.js";
+import type { WorkspaceRepository } from "../../../model/workspaceRepository.js";
+import type { GitHubStanding } from "../../../model/githubHealth.js";
 import { type MachineId } from "../../../model/machineId.js";
 import type { DrawnAgent } from "../../../model/drawnAgent.js";
-import type { WorkspaceId, AgentId } from "../../../model/ids.js";
+import type {
+	WorkspaceId,
+	AgentId,
+	AgentProfileId,
+} from "../../../model/ids.js";
 import type { ConfiguredAgentAction } from "../../../model/configTables/agentActions.js";
 import type { GroupService } from "../../group/groupService.js";
 import type {
@@ -43,22 +50,16 @@ import type { EscalationFolders } from "../../shell/escalationFolders.js";
 import type { OrchestratorHome } from "../../shell/orchestratorHome.js";
 import type { OrchestratorService } from "../../orchestrator/orchestratorService.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
-import type { GitHubStatusWire } from "../../../ipc/orchestratorBoard.js";
 import type { Runtime } from "../../runtime/runtime.js";
-import type { WorkspaceRepositoryWire } from "../../../ipc/repositoryStatus.js";
 import type { RepositoryStatusWatcher } from "../../shell/repositoryStatus.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
 import type { CheckoutAnswer } from "../../shell/gitReadings.js";
-import type { ResumeFolders } from "../../shell/resumeFolders.js";
+import type { ResumeFolders } from "../../orchestrator/resumeFolders.js";
 import type { SecretsWiring } from "../../shell/secretsWiring.js";
 import type { EnabledExtensions } from "../../shell/enabledExtensions.js";
 import type { PaneService } from "../../pane/paneService.js";
 import type { AskBeyondHost } from "./beyondHost.js";
 import type { BrowserAgents } from "../../browser/browserAgents.js";
-import type {
-	TokenQueryWire,
-	TokenReportWire,
-} from "../../../ipc/tokenUsage.js";
 
 /**
  * Who a `devhub --tell` open is for (`TellPorts.openWorkspace`): the
@@ -84,9 +85,18 @@ export interface TellWorkspace
 	readonly orchestrator?: boolean;
 	readonly selected: boolean;
 	/** Its branch and what is out from it; undefined: not read yet. */
-	readonly repository: WorkspaceRepositoryWire | undefined;
+	readonly repository: WorkspaceRepository | undefined;
 	/** When that was read, and why GitHub's last look was incomplete. */
 	readonly repositoryAge: ReturnType<RepositoryStatusWatcher["ageOf"]>;
+}
+
+/** The repository of the code checked out in `space`, to give an Issue to; none in the scratch and the Orchestrator's. */
+export function codeRepositoryOf(
+	space: TellWorkspace | undefined,
+): string | undefined {
+	return space === undefined || space.scratch || space.orchestrator === true
+		? undefined
+		: space.repository?.repositoryUrl;
 }
 
 /**
@@ -146,8 +156,8 @@ export interface TellPorts
 	 * without one) — its program is not found there — or undefined when it can.
 	 */
 	profileProblem(
-		profileId: string,
-		workspaceId: string | undefined,
+		profileId: AgentProfileId,
+		workspaceId: WorkspaceId | undefined,
 	): Promise<string | undefined>;
 	/** The /devhub skill's SKILL.md, or the on-demand one's `name` beside it. */
 	skill(name?: DevhubSkillName): ReturnType<typeof devhubSkillAnswer>;
@@ -165,7 +175,7 @@ export interface TellPorts
 	 * check --workspace`).
 	 */
 	workspaceSettingsProblems(
-		workspace: string,
+		workspace: WorkspaceId,
 	): Promise<readonly SettingsProblem[]>;
 	/** The enabled Issue actions, in Assign Issue's order. */
 	issueActions(): readonly IssueAction[];
@@ -191,7 +201,7 @@ export interface TellPorts
 	 * of git on the Workspace's own machine now (`readCheckout`): `unknown`,
 	 * with git's reason, when git did not answer.
 	 */
-	checkoutOf(workspaceId: string): Promise<CheckoutAnswer>;
+	checkoutOf(workspaceId: WorkspaceId): Promise<CheckoutAnswer>;
 	/** The same, of a folder no Workspace has open, on `machine`. */
 	checkoutAt(root: string, machine: MachineId): Promise<CheckoutAnswer>;
 	/**
@@ -200,8 +210,8 @@ export interface TellPorts
 	 * its trust question, asked before it is in the model, calls it.
 	 */
 	createAgent(
-		workspaceId: string,
-		profileId: string,
+		workspaceId: WorkspaceId,
+		profileId: AgentProfileId,
 		model?: string,
 		name?: string,
 		/** What its session is for (`DEVHUB_CONTEXT`); absent: nothing in particular. */
@@ -257,14 +267,14 @@ export interface TellPorts
 		"store" | "credentials" | "ssh" | "references" | "migrate" | "changed"
 	>;
 	/** The machine a caller runs on (`runtimeById`), for `secrets exec`'s program. */
-	machine(id: string): Pick<Runtime, "exec" | "names">;
+	machine(id: MachineId): Pick<Runtime, "exec" | "names">;
 	/** The extensions (`shell/enabledExtensions.ts`). */
 	readonly extensions: Pick<EnabledExtensions, "status" | "forget">;
 	/**
 	 * Who used how many tokens (`main/tokenUsage/`), after a reading of the
 	 * transcripts — SSH hosts' included, read now.
 	 */
-	tokens(query: TokenQueryWire): Promise<TokenReportWire>;
+	tokens(query: TokenQuery): Promise<TokenReport>;
 	/** `pane` and `term` (`main/pane/paneService.ts`): a line's words, as the `:` line and key bindings run them. */
 	readonly panes: Pick<PaneService, "runWords" | "permitOverAgents">;
 	/** The person's word for what an ssh host asks past itself (`beyondHost.ts`). */
@@ -283,7 +293,7 @@ export interface TellPorts
 	 */
 	switchProfile(
 		agentId: AgentId,
-		profileId: string,
+		profileId: AgentProfileId,
 	): Promise<{ readonly busy: boolean } & TellSwitchedProfile>;
 	readonly switchedModel: AgentProfiles["switchedModel"];
 	/** The folder a session goes on in: open, or gone and made again from its clone. */
@@ -351,7 +361,6 @@ export type TellOrchestrator = Pick<
 			| "all"
 			| "nextEscalationId"
 			| "raise"
-			| "askedOfDone"
 			| "editEscalation"
 			| "withdraw"
 			| "screen"
@@ -394,7 +403,7 @@ export interface TellOrchestratorRow extends Pick<OrchestratorHome, "start"> {
 	/** `[orchestrator] root`, for a refusal that names it. */
 	configuredRoot(): string | undefined;
 	/** How GitHub stands (`main/shell/githubStatus.ts`). */
-	github(): GitHubStatusWire;
+	github(): GitHubStanding;
 	/** Show the Orchestrator screen: the one focus this family has. */
 	focus(): Promise<void>;
 }

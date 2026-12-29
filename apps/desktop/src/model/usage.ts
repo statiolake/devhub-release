@@ -18,7 +18,7 @@ export function usedUpReset(
   for (const window of windows ?? []) {
     if ((window.usedPercent ?? 0) < 100 || window.resetsAt === undefined)
       continue;
-    if (now !== undefined && window.resetsAt <= now) continue;
+    if (now !== undefined && hasReset(window, now)) continue;
     if (latest === undefined || window.resetsAt > latest)
       latest = window.resetsAt;
   }
@@ -200,6 +200,28 @@ export function extraUsageRemains(extra: ExtraUsage | undefined): boolean {
 export const FIVE_HOUR_MINUTES = 5 * 60;
 export const WEEK_MINUTES = 7 * 24 * 60;
 
+/** The two windows a plan's account runs out of. */
+export type PlanWindow = "weekly" | "five-hour";
+
+const PLAN_WINDOWS: Readonly<Record<PlanWindow, number>> = {
+  weekly: WEEK_MINUTES,
+  "five-hour": FIVE_HOUR_MINUTES,
+};
+
+/** Which of the two `window` is; undefined: one of another length. */
+export function planWindowOf(
+  window: Pick<UsageWindow, "durationMinutes">,
+): PlanWindow | undefined {
+  return (Object.keys(PLAN_WINDOWS) as PlanWindow[]).find(
+    (which) => PLAN_WINDOWS[which] === window.durationMinutes,
+  );
+}
+
+/** The one of the two as the person reads it: 「週間枠」. */
+export function planWindowName(which: PlanWindow): string {
+  return usageWindowWords(usageWindow(PLAN_WINDOWS[which]).window);
+}
+
 /**
  * Which window one is, as every decoder says it: by its length in minutes, or
  * by the CLI's word for it where the CLI gives no length, and by what it
@@ -232,9 +254,9 @@ function lengthName(minutes: number): string {
  * whether the orchestrator saves.
  */
 export function accountWindows<T extends Pick<UsageWindow, "of">>(
-  windows: readonly T[],
+  windows: readonly T[] | undefined,
 ): readonly T[] {
-  return windows.filter((window) => window.of === undefined);
+  return (windows ?? []).filter((window) => window.of === undefined);
 }
 
 /** What a window counts, where the CLI's word for it is none of the person's. */
@@ -272,6 +294,14 @@ export function usageShareWords(
 /** The person's words for a sign-in whose plan has no windows (an API key, Bedrock). */
 export const NO_PLAN_LIMITS = "使用上限なし";
 
+/** Whether a window's reset has passed at `now`: it has started again since. */
+export function hasReset(
+  one: { readonly resetsAt?: number | undefined },
+  now: number,
+): boolean {
+  return one.resetsAt !== undefined && one.resetsAt <= now;
+}
+
 /**
  * What a window's last reading says of it at `now`: one whose reset has
  * passed has started again since, so nothing of it is used and that reset is
@@ -286,7 +316,7 @@ export function windowAt(
   readonly usedPercent: number | undefined;
   readonly resetsAt: number | undefined;
 } {
-  return one.resetsAt !== undefined && one.resetsAt <= now
+  return hasReset(one, now)
     ? { reset: true, usedPercent: 0, resetsAt: undefined }
     : { reset: false, usedPercent: one.usedPercent, resetsAt: one.resetsAt };
 }

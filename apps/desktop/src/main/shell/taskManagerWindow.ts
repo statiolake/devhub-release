@@ -19,7 +19,7 @@
 
 import { electron } from "../electron.js";
 import { answerCalls, pageIpc } from "../pageIpc.js";
-import { WINDOW_TITLES } from "../../model/windowTitles.js";
+import { WINDOW_TITLES, TASK_MANAGER } from "../../model/windowTitles.js";
 import {
 	TASK_MANAGER_CALLS,
 	type RunningProcess,
@@ -49,7 +49,7 @@ let last: TaskReading | undefined;
 export const taskManagerWindow = new PageWindow({
 	page: "task-manager",
 	title: WINDOW_TITLES.taskManager,
-	label: "Task Manager",
+	label: TASK_MANAGER,
 	// Wide enough for a name, a bar and three columns of numbers; tall
 	// enough for a few Workspaces open at once.
 	width: 760,

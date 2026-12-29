@@ -5,6 +5,7 @@
  * (`accessOf`). The whole access rule is here; the broker asks it.
  */
 
+import { WORKSPACE_SIDES } from "../workspaceFile.js";
 import type {
   Capability,
   PartRole,
@@ -200,9 +201,9 @@ export function checkHostGrants(
     // A container's key: only the toolchain part runs
     // there. A host's own key is its machine host, where the machine
     // part runs, and the toolchain part of a Workspace with no container.
-    const roles: PartRole[] = isContainerKey(key)
+    const roles: readonly PartRole[] = isContainerKey(key)
       ? ["toolchain"]
-      : ["machine", "toolchain"];
+      : WORKSPACE_SIDES;
     capabilities.forEach((capability, index) => {
       const path = `hosts.${JSON.stringify(key)}[${index}]`;
       if (!HOST_SENSITIVE.has(capability)) {

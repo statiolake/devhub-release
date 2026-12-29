@@ -1,5 +1,6 @@
 /** The open Agent or Workspace of a name (`openNamed.ts`), and what is said when there is none. */
 
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { workspaceLocation } from "../../model/location.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
@@ -16,7 +17,9 @@ const scratch = model.workspace(model.scratchWorkspaceId)!;
 
 describe("what is named", () => {
 	it("is the model's own, by its id or by its folder on its machine", () => {
-		expect(openWorkspace(model, String(scratch.id))).toBe(scratch);
+		expect(openWorkspace(model, aWorkspaceId(String(scratch.id)))).toBe(
+			scratch,
+		);
 		expect(openWorkspaceAt(model, scratch.root, THIS_MACHINE)).toBe(scratch);
 		expect(rootsOn(model, THIS_MACHINE)).toEqual([scratch.root]);
 	});
@@ -34,12 +37,13 @@ describe("what is named", () => {
 	});
 
 	it("is refused when none is open", () => {
-		const gone = "550e8400-e29b-41d4-a716-4466554400ff";
+		const gone = anAgentId("550e8400-e29b-41d4-a716-4466554400ff");
+		const closed = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400ff");
 		expect(() => openAgent(model, gone)).toThrow(
 			`エージェント ${gone} はもう開いていません`,
 		);
-		expect(() => openWorkspace(model, gone)).toThrow(
-			`ワークスペース ${gone} はもう開いていません`,
+		expect(() => openWorkspace(model, closed)).toThrow(
+			`ワークスペース ${closed} はもう開いていません`,
 		);
 	});
 });

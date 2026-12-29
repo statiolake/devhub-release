@@ -1,17 +1,22 @@
-import type { TroubleFiling } from "../../model/troubles.js";
-import type { Task } from "../../model/tasks.js";
+import { noPurposeProfile } from "../../model/orchestratorPurposes.js";
+import { OneByOne } from "./oneByOne.js";
+import { quotedStart } from "../../model/programSaid.js";
+import {
+	type TroubleFiling,
+	handledAlready,
+	troubleStandsFor,
+	type TroubleChanges,
+	CLOSES_BY_ITSELF,
+} from "../../model/troubles.js";
+import type { ClosedTask } from "../../model/archive.js";
 import { shortId } from "../../model/idNames.js";
 import { injected } from "../../model/injectedTexts.js";
 import { TROUBLE_SCREENING_TAG } from "../../model/orchestratorEvents.js";
 import type { Ledger } from "./ledger.js";
-import { timeLength } from "../../model/amounts.js";
+import { timeLength, limitLength } from "../../model/amounts.js";
 import { ranOut } from "../../model/row.js";
 import { troubleRef } from "../../model/raised.js";
-import {
-	sameCondition,
-	agentOfMarks,
-	type Condition,
-} from "../../model/condition.js";
+import { agentOfMarks, type Condition } from "../../model/condition.js";
 import {
 	taskMark,
 	type TaskIdOrNone,
@@ -33,7 +38,7 @@ import {
 	type TroubleHandling,
 	troubleTask,
 	separateRefusal,
-	filedOn,
+	filedApart,
 } from "../../model/troubles.js";
 import type { TaskStore } from "./taskStore.js";
 import { QUICK_STEP_LONGEST_MS } from "./quickAsk.js";
@@ -47,10 +52,10 @@ import {
 	sameCheckReport,
 	samePrompt,
 	sameVerdictOf,
-	type SameCheckCause,
+	type SameCheckFailure,
 } from "../../model/troubleSame.js";
 import { unreadWordsReport, type UnreadWords } from "./leaderWords.js";
-import { bothRead, type Reason, Refusal } from "../../model/refusal.js";
+import { bothRead, Refusal } from "../../model/refusal.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { NetworkWatch } from "./networkWatch.js";
 import type { PlanReview } from "./planReview.js";
@@ -74,8 +79,8 @@ export type TroubleRaise = (
 	| { readonly kind: "raised"; readonly report: Trouble }
 	| { readonly kind: "same"; readonly report: Trouble }
 ) & {
-	/** The task it named, done already: the report is apart from it (`filedOn`). */
-	readonly apartFrom?: Task;
+	/** The task it named, closed already: the report is apart from it (`filedApart`). */
+	readonly apartFrom?: ClosedTask;
 };
 
 /** What came of a trouble DevHub would raise (`Troubles.raiseByDevhub`). */
@@ -104,15 +109,17 @@ export interface TroublesPorts {
 		| "agents"
 		| "troubleSame"
 		| "log"
-		| "setTimer"
+		| "after"
 		| "troubleRaised"
 		| "troubleReading"
 	>;
 	readonly store: Pick<
 		TaskStore,
+		| "closed"
 		| "edit"
 		| "off"
 		| "raiseTrouble"
+		| "requireTask"
 		| "requireTrouble"
 		| "rowOf"
 		| "separateTrouble"
@@ -175,22 +182,28 @@ export class Troubles {
 	 * number) files it all the same, and DevHub raises a report of its own
 	 * on the check (`sameCheckReport`, one per cause). One check at a time,
 	 * so reports raised together are each checked against the ones filed
-	 * before them. Nothing open: filed at once. On a task already done:
-	 * apart from it (`filedOn`).
+	 * before them. Nothing open: filed at once. On a task already closed:
+	 * apart from it (`filedApart`).
 	 */
 	raiseTrouble(request: TroubleFiling): Promise<TroubleRaise> {
 		const run = this.#sameChecks.then(async () => {
-			const { filing, apartFrom } = filedOn(
-				request,
-				request.taskId === 0
-					? undefined
-					: this.ports.store.task(request.taskId),
-			);
-			const raise = await this.#checkThenFile(filing);
-			return apartFrom === undefined ? raise : { ...raise, apartFrom };
+			const apartFrom = this.#closedNamed(request.taskId);
+			if (apartFrom === undefined) return this.#checkThenFile(request);
+			const raise = await this.#checkThenFile(filedApart(request, apartFrom));
+			return { ...raise, apartFrom };
 		});
 		this.#sameChecks = run.catch(() => undefined);
 		return run;
+	}
+
+	/** Task `id`, closed already; undefined: it is open, or none is named. Refused for one there never was. */
+	#closedNamed(id: TaskIdOrNone): ClosedTask | undefined {
+		const { store } = this.ports;
+		if (id === 0 || store.task(id) !== undefined) return undefined;
+		const closed = store.closed({ kind: "task", id });
+		if (closed?.kind === "task") return closed;
+		store.requireTask(id);
+		return undefined;
 	}
 
 	/** `request` checked against the open reports, then filed or not (`raiseTrouble`). */
@@ -201,9 +214,7 @@ export class Troubles {
 		);
 		if (candidates.length === 0)
 			return { kind: "raised", report: this.fileTrouble(request) };
-		let failure:
-			| { readonly cause: SameCheckCause; readonly reason: Reason }
-			| undefined;
+		let failure: SameCheckFailure | undefined;
 		try {
 			const reply = await ask(samePrompt(request, candidates));
 			const verdict =
@@ -211,15 +222,13 @@ export class Troubles {
 			if (reply === undefined)
 				failure = {
 					cause: "no_profile",
-					reason: bothRead(
-						"短い問いに使えるプロファイルがありません（設定ウインドウの Orchestrator の「短い問いのプロファイル」）",
-					),
+					reason: bothRead(noPurposeProfile("quick_text")),
 				};
 			else if (verdict === undefined)
 				failure = {
 					cause: "unclear",
 					reason: bothRead(
-						`答えが NONE でも開いている困りごとの番号でもありませんでした: ${JSON.stringify(reply.trim().slice(0, 200))}`,
+						`答えが NONE でも開いている困りごとの番号でもありませんでした: ${JSON.stringify(quotedStart(reply))}`,
 					),
 				};
 			else if (verdict.kind === "same") {
@@ -253,6 +262,15 @@ export class Troubles {
 		return { kind: "raised", report };
 	}
 
+	/** `report` is on the board, whoever raised it. */
+	#raised(report: Trouble): void {
+		this.ports.host.log(
+			`[trouble] ${troubleRef(report.id)} raised (${report.origin}${report.raisedBy === undefined ? "" : ` ${report.raisedBy}`}, ${report.blocking ? `blocking ${taskMark(report.taskId)}` : `separate ${taskMark(report.taskId)}${report.about === undefined ? "" : `, about ${taskMark(report.about)}`}`}): ${report.title}`,
+		);
+		// Stronger than an escalation: what is shown on its task gives way now.
+		this.ports.shownEscalations.watchOverridden();
+	}
+
 	/**
 	 * An agent's report filed, past the duplicate check (`raiseTrouble`):
 	 * separate unless `blocking`, put to the leader's check.
@@ -263,11 +281,7 @@ export class Troubles {
 			{ ...request, screening: {} },
 			now,
 		);
-		this.ports.host.log(
-			`[trouble] ${troubleRef(report.id)} raised (${request.origin}${request.raisedBy === undefined ? "" : ` ${request.raisedBy}`}, ${report.blocking ? `blocking ${taskMark(report.taskId)}` : `separate ${taskMark(report.taskId)}${report.about === undefined ? "" : `, about ${taskMark(report.about)}`}`}): ${report.title}`,
-		);
-		// Stronger than an escalation: what is shown on its task gives way now.
-		this.ports.shownEscalations.watchOverridden();
+		this.#raised(report);
 		// The leader checks it before the master is alerted; with no leader
 		// turn to ask, it goes to the master at once.
 		if (!this.#askScreening(report))
@@ -315,7 +329,7 @@ export class Troubles {
 				`trouble ${String(id)} は確認待ちではありません (${troubleOpen(was) ? "すでにマスターに上がっています" : "閉じています"})。`,
 				troubleOpen(was)
 					? "この困りごとは確認待ちではなく、すでにマスターに上がっています。"
-					: "この困りごとはもう閉じています。",
+					: handledAlready(id).shown,
 			);
 		const { by, reason } = given;
 		const report = store.setTrouble(id, (one) => ({
@@ -352,7 +366,7 @@ export class Troubles {
 		if (!troubleOpen(was))
 			throw new Refusal(
 				`trouble ${String(id)} はもう閉じています。`,
-				"この困りごとはもう閉じています。",
+				handledAlready(id).shown,
 			);
 		this.#refuseWhileItHolds(was);
 		const { by, text, reason } = given;
@@ -361,8 +375,7 @@ export class Troubles {
 			handled: { at: this.ports.now(), how: "resolved", reason },
 		}));
 		const task = store.task(troubleTask(was));
-		const told =
-			was.origin !== "devhub" && task !== undefined && task.done === undefined;
+		const told = was.origin !== "devhub" && task !== undefined;
 		if (told)
 			this.ports.memberWords.words(
 				task.id,
@@ -391,7 +404,7 @@ export class Troubles {
 		throw new Refusal(
 			[
 				`${ref}「${was.title}」は閉じていません: DevHub が上げた報告で、その原因がまだ続いています${row === undefined ? "" : ` (${row.text})`}。`,
-				"原因がなくなれば、この報告はひとりでに閉じます。",
+				CLOSES_BY_ITSELF,
 				`いまは、trouble show ${String(was.id)} で何が起きているかを読み、原因をなくしてください (メンバーの誤解なら agent send <a> --text "…" で正す)。あなたになくせないものは、マスターが報告の${buttons}で扱います。報告はマスターのボードに出ています。`,
 			].join(""),
 			"この困りごとは DevHub が上げたもので、原因がまだ続いているので閉じていません。",
@@ -461,11 +474,10 @@ export class Troubles {
 	handleTrouble(id: TroubleId, how: TroubleButton): Trouble {
 		const store = this.ports.store;
 		const was = store.requireTrouble(id);
-		if (!troubleOpen(was))
-			throw new Refusal(
-				`${troubleRef(id)} is handled already.`,
-				"この困りごとはもう扱い済みです。",
-			);
+		if (!troubleOpen(was)) {
+			const { message, shown } = handledAlready(id);
+			throw new Refusal(message, shown);
+		}
 		const offers = troubleButtons(was);
 		if (!offers.includes(how)) {
 			const can = offers.map((one) => `「${TROUBLE_BUTTONS[one]}」`).join("、");
@@ -549,8 +561,8 @@ export class Troubles {
 				`${troubleRef(id)}: 「${TROUBLE_BUTTONS.retry}」`,
 				stopped,
 			);
-		if (how === "retry" && report.origin !== "devhub")
-			this.#askToTryAgain(report);
+		const raiserAsked = how === "retry" && report.origin !== "devhub";
+		if (raiserAsked) this.#askToTryAgain(report);
 		const heldTask =
 			how === "retry" && report.condition?.kind === "cleanup_leftovers"
 				? parseSubject(report.condition.subject)
@@ -572,7 +584,7 @@ export class Troubles {
 			`[trouble] ${troubleRef(id)} handled (${how})${
 				stopped !== undefined
 					? `: member_stopped of agent=${shortId(stopped)} run again now`
-					: how === "retry" && report.origin !== "devhub"
+					: raiserAsked
 						? ": the raiser asked to try again"
 						: event === undefined
 							? ""
@@ -591,7 +603,7 @@ export class Troubles {
 	 */
 	#askToTryAgain(report: Trouble): void {
 		const task = this.ports.store.task(troubleTask(report));
-		if (task === undefined || task.done !== undefined) return;
+		if (task === undefined) return;
 		this.ports.memberWords.carryWords(
 			task,
 			this.ports.memberWords.wordsRecipient(task),
@@ -607,17 +619,13 @@ export class Troubles {
 	 * words, and the words it had are kept on it (`revisions`), with who and
 	 * when, so the raiser's are never replaced without trace. Logged.
 	 */
-	reviseTrouble(
-		id: TroubleId,
-		change: { readonly title?: string; readonly markdown?: string },
-		by: string,
-	): Trouble {
+	reviseTrouble(id: TroubleId, change: TroubleChanges, by: string): Trouble {
 		const store = this.ports.store;
 		const was = store.requireTrouble(id);
 		if (!troubleOpen(was))
 			throw new Refusal(
 				`${troubleRef(id)} はもう扱い済みです。報告を直せるのは開いている間だけです。`,
-				"この困りごとはもう扱い済みです。報告を直せるのは開いている間だけです。",
+				`${handledAlready(id).shown}報告を直せるのは開いている間だけです。`,
 			);
 		const now = this.ports.now();
 		const report = store.setTrouble(id, (one) =>
@@ -628,7 +636,6 @@ export class Troubles {
 		const own = store.task(report.taskId);
 		if (
 			own?.tracking === true &&
-			own.done === undefined &&
 			own.title === troubleTaskTitle(was) &&
 			own.title !== troubleTaskTitle(report)
 		)
@@ -644,9 +651,7 @@ export class Troubles {
 	standing(condition: Condition): Trouble | undefined {
 		return this.ports.store
 			.troubles()
-			.find(
-				(one) => troubleOpen(one) && sameCondition(one.condition, condition),
-			);
+			.find((one) => troubleStandsFor(one, condition));
 	}
 
 	/**
@@ -669,11 +674,7 @@ export class Troubles {
 				: this.standing(request.condition);
 		if (stands !== undefined) return { kind: "stands", trouble: stands };
 		const report = store.raiseTrouble(request, this.ports.now());
-		this.ports.host.log(
-			`[trouble] ${troubleRef(report.id)} raised (${report.origin}, ${report.blocking ? `blocking ${taskMark(report.taskId)}` : `separate ${taskMark(report.taskId)}${report.about === undefined ? "" : `, about ${taskMark(report.about)}`}`}): ${report.title}`,
-		);
-		// Stronger than an escalation: what is shown on its task gives way now.
-		this.ports.shownEscalations.watchOverridden();
+		this.#raised(report);
 		this.#readThenAlert(report);
 		this.ports.publish();
 		return { kind: "raised", trouble: report };
@@ -697,11 +698,8 @@ export class Troubles {
 			);
 	}
 
-	/** The readings waiting for the one running (`#readThenAlert`), oldest first. */
-	readonly #readingQueue: (() => void)[] = [];
-
-	/** Whether a reading runs: one at a time, each a session of its own. */
-	#readingRuns = false;
+	/** The readings (`#readThenAlert`), one at a time, each a session of its own. */
+	readonly #readings = new OneByOne();
 
 	/**
 	 * Report `report`, which DevHub raised by itself, read before the person
@@ -723,11 +721,11 @@ export class Troubles {
 		const ref = troubleRef(report.id);
 		let alerted = false;
 		/** The alert's bound, from the raise: it may stand behind other readings. */
-		const bound: { timer?: { cancel(): void } } = {};
+		const bound: { stop?: () => void } = {};
 		const alert = (how: string): void => {
 			if (alerted) return;
 			alerted = true;
-			bound.timer?.cancel();
+			bound.stop?.();
 			if (this.ports.network.away) {
 				this.ports.host.log(
 					`[trouble] ${ref}: alerted once the network is back`,
@@ -758,9 +756,9 @@ export class Troubles {
 			this.ports.host.log(`[trouble] ${ref}: ${how}`);
 			this.ports.host.troubleRaised(now);
 		};
-		bound.timer = this.ports.host.setTimer(QUICK_STEP_LONGEST_MS, () => {
+		bound.stop = this.ports.host.after(QUICK_STEP_LONGEST_MS, () => {
 			alert(
-				`its reading did not come in ${String(QUICK_STEP_LONGEST_MS / 1000)} s: alerted as raised`,
+				`its reading did not come in ${limitLength(QUICK_STEP_LONGEST_MS, "en")}: alerted as raised`,
 			);
 		});
 		const run = (): void => {
@@ -768,15 +766,14 @@ export class Troubles {
 				this.ports.host.log(
 					`[trouble] ${ref}: not read: its alert went while it waited for another reading`,
 				);
-				this.#nextReading();
+				this.#readings.next();
 				return;
 			}
 			if (due() === undefined) {
 				alert("not read");
-				this.#nextReading();
+				this.#readings.next();
 				return;
 			}
-			this.#readingRuns = true;
 			void Promise.resolve()
 				.then(() => read(troubleReadingPrompt(report)))
 				.then(
@@ -808,18 +805,10 @@ export class Troubles {
 					},
 				)
 				.finally(() => {
-					this.#nextReading();
+					this.#readings.next();
 				});
 		};
-		this.#readingQueue.push(run);
-		if (!this.#readingRuns) this.#nextReading();
-	}
-
-	/** The next reading waiting, started; none: none runs. */
-	#nextReading(): void {
-		this.#readingRuns = false;
-		const next = this.#readingQueue.shift();
-		next?.();
+		this.#readings.push(run);
 	}
 
 	/**

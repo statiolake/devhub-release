@@ -4,17 +4,21 @@
  * drawn bolder with `terminal_font_thicken`.
  */
 
+import type { AppAppearanceWire } from "../../ipc/appShell";
 import { APPEARANCE } from "../../model/configTables/appearance";
 import { terminalFontStack } from "../terminal/theme";
 import type { FontSpec } from "./painter";
 
 /** What the appearance says about the terminal font. */
-export interface TerminalFontSettings {
-  readonly terminalFontFamily?: string | undefined;
-  readonly terminalFontSize?: number | undefined;
-  readonly terminalLineHeight?: number | undefined;
-  readonly terminalFontThicken?: boolean | undefined;
-}
+export type TerminalFontSettings = Partial<
+  Pick<
+    AppAppearanceWire,
+    | "terminalFontFamily"
+    | "terminalFontSize"
+    | "terminalLineHeight"
+    | "terminalFontThicken"
+  >
+>;
 
 /** The settings' own defaults, for a page that has no appearance yet. */
 const { terminal_font_size: SIZE, terminal_line_height: LINE_HEIGHT } =

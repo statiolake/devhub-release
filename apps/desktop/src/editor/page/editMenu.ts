@@ -23,6 +23,7 @@
  * contribution yet, so the page passes none.
  */
 
+import { setApart } from "../../ipc/contextMenu";
 import type { Feature } from "../../model/languageRequests";
 import { codeAction } from "../core/actions/codeAction";
 import { definitionJump } from "../core/actions/definition";
@@ -104,12 +105,5 @@ export function editMenu(
     },
     named(diagnosticsList, true),
   ];
-  return extra.length === 0
-    ? items
-    : [
-        ...items,
-        ...extra.map((item, i) =>
-          i === 0 ? { ...item, separatorBefore: true as const } : item,
-        ),
-      ];
+  return [...items, ...setApart(extra)];
 }

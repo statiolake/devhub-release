@@ -9,6 +9,7 @@
  */
 
 import {
+  windowShowing,
   addEntry,
   bufferOf,
   currentWindowIfAny,
@@ -39,7 +40,7 @@ export function previewWindow(
 ): WindowId | undefined {
   for (const entry of session.buffers.values()) {
     if (entry.kind !== "preview" || entry.previewOf !== window) continue;
-    const shown = windowsShowing(session, entry.number)[0];
+    const shown = windowShowing(session, entry.number);
     if (shown !== undefined) return shown;
   }
   return undefined;

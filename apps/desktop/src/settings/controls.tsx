@@ -12,6 +12,12 @@
  * to disagree about what is acceptable.
  */
 
+import { numberTyped } from "../model/numberTyped";
+import { entersBy } from "../shell/components/shell/entersBy";
+import { leavesBy } from "../shell/components/shell/leavesBy";
+import { FieldError } from "../shell/components/FieldError";
+import { CHEVRON_SIGN, PLUS_SIGN } from "../shell/components/signs";
+import { failureWords } from "../shell/failure";
 import type { ResetRows } from "../model/settingsReset";
 import {
   createContext,
@@ -31,6 +37,10 @@ import { RETRY_LABEL } from "../model/noticeWords";
 import { withEntryAt } from "./rules";
 
 // ------------------------------------------------------------------ screens
+
+/** What stands over a screen's rows (「初期値に戻す」, another's button); nothing for none. */
+export const ScreenHead = ({ children }: { readonly children?: ReactNode }) =>
+  children ? <div className="sf-screen-head">{children}</div> : null;
 
 /**
  * A screen that is a form: one centred column, scrolling on its own.
@@ -53,7 +63,7 @@ export function Form({
   return (
     <div className="sf-form">
       <div className="sf-column">
-        {reset ? <div className="sf-screen-head">{reset}</div> : null}
+        <ScreenHead>{reset}</ScreenHead>
         {children}
       </div>
     </div>
@@ -130,6 +140,28 @@ export function Found({
   );
 }
 
+/** The name of what a search found, which goes to where it is. */
+function FoundName({
+  title,
+  onGo,
+  children,
+}: {
+  readonly title: string;
+  readonly onGo: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className="mac-item-link sf-label sf-found-label"
+      title={title}
+      onClick={onGo}
+    >
+      <span className="mac-item-link-label">{children}</span>
+    </button>
+  );
+}
+
 /**
  * What a search found that is a place and not a row: a screen by its name, or
  * a list on one by its title. Its name goes there. `heading` is drawn whether
@@ -147,16 +179,9 @@ export function FoundPlace({
   if (!found)
     return heading ? <h1 className="settings-found-heading">{name}</h1> : null;
   const link = (
-    <button
-      type="button"
-      className="mac-item-link sf-label sf-found-label"
-      title="この画面を開く"
-      onClick={() => {
-        go?.();
-      }}
-    >
-      <span className="mac-item-link-label">{name}</span>
-    </button>
+    <FoundName title="この画面を開く" onGo={() => go?.()}>
+      {name}
+    </FoundName>
   );
   return heading ? <h1 className="settings-found-heading">{link}</h1> : link;
 }
@@ -348,7 +373,7 @@ export function Row({
   const { row: id, heard, refusal } = useRowChanges();
   const { needle, go, goneTo } = useContext(SettingsSearch);
   const heading = useContext(GroupHeading);
-  const name = `${heading}\n${label ?? ""}`;
+  const name = rowName(heading, label ?? "");
   const found = useSearched(heading, label, named, help);
   const here = goneTo === name;
   const row = useRef<HTMLDivElement>(null);
@@ -374,16 +399,9 @@ export function Row({
           {!label ? null : needle === "" ? (
             <span className="sf-label">{keepWords(label)}</span>
           ) : (
-            <button
-              type="button"
-              className="mac-item-link sf-label sf-found-label"
-              title="この設定がある画面で開く"
-              onClick={() => {
-                go?.(name);
-              }}
-            >
-              <span className="mac-item-link-label">{keepWords(label)}</span>
-            </button>
+            <FoundName title="この設定がある画面で開く" onGo={() => go?.(name)}>
+              {keepWords(label)}
+            </FoundName>
           )}
           {help ? (
             // Not a `p`: a help may hold a list (`ResolvedValue`'s places).
@@ -426,6 +444,27 @@ export function FailureNote({
       {reason}
     </p>
   );
+}
+
+/**
+ * What a press of the page asks for: `attempt` it, and its `failure` stands
+ * where it was asked for until the next one (`clear`, or another press).
+ */
+export function useAttempt() {
+  const [failure, setFailure] = useState<string>();
+  const clear = useCallback(() => {
+    setFailure(undefined);
+  }, []);
+  const attempt = useCallback(
+    <T,>(work: Promise<T>, done?: (value: T) => void) => {
+      setFailure(undefined);
+      work.then(done).catch((error: unknown) => {
+        setFailure(failureWords(error));
+      });
+    },
+    [],
+  );
+  return { failure, attempt, clear };
 }
 
 /** `RETRY_LABEL`, beside the reason something was not read. */
@@ -605,11 +644,9 @@ export function TextField({
             commit(event.currentTarget, event.relatedTarget as Node | null);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
+            if (entersBy(event)) {
               commit(event.currentTarget, null);
-            } else if (event.key === "Escape") {
-              event.preventDefault();
+            } else if (leavesBy(event)) {
               setPending(undefined);
               onAbandon?.(event.currentTarget, null);
             }
@@ -618,9 +655,7 @@ export function TextField({
         {trailing}
       </div>
       {problem !== undefined ? (
-        <p className="mac-field-note" data-tone="error" role="alert">
-          {problem}
-        </p>
+        <FieldError>{problem}</FieldError>
       ) : uncommitted ? (
         <p className="mac-field-note" role="status">
           未反映 — Return を押してください。
@@ -716,7 +751,7 @@ export function NumberField({
   readonly onCommit: (next: number) => void;
 }) {
   const outOfRange = (typed: string): string | undefined => {
-    const next = typed.trim() === "" ? Number.NaN : Number(typed);
+    const next = numberTyped(typed);
     if (!(Number.isFinite(next) && next >= min && next <= max))
       return `${label} は ${String(min)} から ${String(max)} までの数です。`;
     return integer === true && !Number.isInteger(next)
@@ -820,7 +855,7 @@ export function EntryList<T>({
   readonly label: string;
   /** What the button under the list says, in the words of the thing added. */
   readonly addLabel: string;
-  /** What is said in place of the rows while there is none. */
+  /** What is said in place of the rows while there is none; how to add one follows it. */
   readonly empty: string;
   readonly removeLabel: (entry: T, index: number) => string;
   /** Its order is meaning (a command's arguments): the rows move. */
@@ -984,7 +1019,7 @@ export function TokenList({
     <EntryList
       label={label}
       addLabel={addLabel}
-      empty={`${label}${/[!-~]$/u.test(label) ? " " : ""}はまだない。「${addLabel}」で加える。`}
+      empty={`${label}${/[!-~]$/u.test(label) ? " " : ""}はまだない。`}
       removeLabel={(_, index) => `${named(index)} を削除`}
       ordered
       values={values}
@@ -1015,7 +1050,7 @@ export function EmptyLine({ children }: { readonly children: string }) {
 
 // ------------------------------------------------------------------ glyphs
 
-function ChevronUpGlyph() {
+export function ChevronUpGlyph() {
   return (
     <svg
       viewBox="0 0 16 16"
@@ -1023,7 +1058,20 @@ function ChevronUpGlyph() {
       focusable="false"
       className="sf-glyph"
     >
-      <path d="M4.5 9.75 8 6.25l3.5 3.5" />
+      {CHEVRON_SIGN.up}
+    </svg>
+  );
+}
+
+export function ChevronDownGlyph() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      focusable="false"
+      className="sf-glyph"
+    >
+      {CHEVRON_SIGN.down}
     </svg>
   );
 }
@@ -1049,11 +1097,12 @@ export function PlusGlyph() {
       focusable="false"
       className="sf-glyph"
     >
-      <path d="M8 4v8M4 8h8" />
+      {PLUS_SIGN}
     </svg>
   );
 }
 
+const TO_DEFAULTS = "デフォルトに戻す";
 const RESET_SETTINGS = "devhub:reset-settings";
 
 /** What the person is told before an answer that takes something out of the file. */
@@ -1191,7 +1240,7 @@ export function ResetLink({
           setAsking([...page.settings.keys()]);
         }}
       >
-        デフォルトに戻す
+        {TO_DEFAULTS}
       </button>
       {asking !== undefined ? (
         <Dialog
@@ -1206,7 +1255,7 @@ export function ResetLink({
             : {})}
           cancel={{ label: "この設定のままにする" }}
           answers={{
-            destructive: { id: RESET_SETTINGS, label: "デフォルトに戻す" },
+            destructive: { id: RESET_SETTINGS, label: TO_DEFAULTS },
           }}
           onChoose={() => {
             setAsking(undefined);

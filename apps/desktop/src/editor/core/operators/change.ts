@@ -12,7 +12,7 @@
 import type { Placement } from "../context";
 import { defineOperator } from "../registry";
 import { indentOf } from "../text";
-import { isEmptyRange } from "../types";
+import { isEmptyRange, rangeStart } from "../types";
 import { storeDeleted } from "./delete";
 
 export const changeOperator = defineOperator({
@@ -27,19 +27,13 @@ export const changeOperator = defineOperator({
       placed.set(target.cursor, places);
       if (target.type === "char") {
         ctx.edit(target.range, "");
-        places.push({
-          lineNumber: target.range.startLineNumber,
-          column: target.range.startColumn,
-        });
+        places.push(rangeStart(target.range));
       } else if (target.type === "block") {
         target.ranges.forEach((range, i) => {
           const empty = isEmptyRange(range);
           if (empty && i > 0) return;
           if (!empty) ctx.edit(range, "");
-          places.push({
-            lineNumber: range.startLineNumber,
-            column: range.startColumn,
-          });
+          places.push(rangeStart(range));
         });
       } else {
         // 'autoindent' (on, as Neovim's default; `O` carries the indent the

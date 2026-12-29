@@ -17,6 +17,7 @@
  * them is "the other one with a rule missing".
  */
 
+import { titleBarShown } from "./appearance";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { readSheet } from "../../test/sheet";
@@ -39,7 +40,8 @@ describe("the window's two chromes", () => {
   it("is stamped on the root, and is a bar DevHub draws when nothing says otherwise", () => {
     // The workbench's view model reads it, `shown` by default, and the root
     // wears what it read.
-    expect(appShell).toContain('titleBar: appearance?.titleBar ?? "shown"');
+    expect(appShell).toContain("titleBar: titleBarShown(");
+    expect(titleBarShown({})).toBe("shown");
     expect(appShell).toContain("data-title-bar={view.titleBar}");
   });
 

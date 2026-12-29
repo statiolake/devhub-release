@@ -1,3 +1,5 @@
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { codex } from "../../model/agents.testKit.js";
 import { needs } from "../../model/needs.testKit.js";
 import { sessionId } from "../../model/ids.js";
 import { chmod, readFile, writeFile } from "node:fs/promises";
@@ -12,7 +14,6 @@ import {
 	endedCleanly,
 	markStarting,
 } from "../../model/stateRecord.js";
-import { LAYOUT_RESET_NOTICE } from "../../model/stateMigrations.js";
 import { JsonStateStore } from "./stateStore.js";
 import { oldState } from "./written.testKit.js";
 import {
@@ -26,7 +27,6 @@ import {
 	WS_A,
 	AG_A,
 	AG_B,
-	codex,
 	emptied,
 	populatedModel,
 	stateFromSnapshot,
@@ -301,7 +301,7 @@ describe("store", () => {
 				// What the person reads has to be enough to go and look: which file,
 				// and what the operating system said about it.
 				expect(described).toContain("state.json");
-				expect(described).toMatch(/permission|could not be written/);
+				expect(described).toMatch(/権限|読み書きできませんでした/);
 				expect(described).toContain("EACCES");
 			} finally {
 				await chmod(directory, 0o700);
@@ -362,7 +362,7 @@ describe("what was closed, across a restart", () => {
 		closed_at: 1_700_000_000_000,
 		place: { kind: "local" as const, path: "/src/app" },
 		agent: {
-			profile_id: "claude",
+			profile_id: anAgentProfileId("claude"),
 			profile_kind: "claude" as const,
 			display_name: "Reviewer",
 			named: true,
@@ -457,13 +457,23 @@ describe("what was closed, across a restart", () => {
 		// the arrangement is left out (what runs comes back as tabs, `takeIn`).
 		expect(load.metadata.origin).toBe("primary");
 		expect(load.state.workspaces[0]?.terminal_layout).toBeUndefined();
-		expect(load.metadata.migrationNotes).toEqual([LAYOUT_RESET_NOTICE]);
-		expect(LAYOUT_RESET_NOTICE).toMatch(/^[^A-Za-z]+。$/u);
+		expect(load.metadata.mended).toEqual({
+			file: `${path}.corrupt`,
+			mends: [
+				{
+					what: expect.stringContaining("ペーンの並び") as string,
+					reason: expect.stringContaining(
+						"workspaces[0].terminal_layout should be an arrangement of panes",
+					) as string,
+					how: "default",
+				},
+			],
+		});
 		// Said once: the file as it is written again says nothing.
 		await new JsonStateStore(path).saveState(load.state);
 		expect(
-			(await new JsonStateStore(path).loadState()).metadata.migrationNotes,
-		).toEqual([]);
+			(await new JsonStateStore(path).loadState()).metadata.mended,
+		).toBeUndefined();
 		removeScratchDir(directory);
 	});
 
@@ -510,7 +520,7 @@ describe("what was closed, across a restart", () => {
 				},
 				agents: [
 					{
-						profile_id: "codex",
+						profile_id: anAgentProfileId("codex"),
 						profile_kind: "codex",
 						display_name: "Codex 1",
 					},

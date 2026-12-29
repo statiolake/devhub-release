@@ -14,7 +14,6 @@ import {
   type DevhubTerminalApi,
   type TerminalAttachReceipt,
   type TerminalAttachRequest,
-  type TerminalDetachRequest,
   type TerminalResult,
 } from "../../ipc/terminal";
 import type { ViewRequest } from "../../ipc/terminalControl";
@@ -22,8 +21,6 @@ import type { ViewRequest } from "../../ipc/terminalControl";
 export type {
   TerminalAttachReceipt,
   TerminalAttachRequest,
-  TerminalDetachRequest,
-  TerminalReceipt,
   TerminalSize,
 } from "../../ipc/terminal";
 
@@ -37,7 +34,7 @@ export interface TerminalClient {
     request: TerminalAttachRequest,
     onMessage: (value: unknown) => void,
   ): Promise<TerminalAttachReceipt>;
-  detach(request: TerminalDetachRequest): Promise<void>;
+  detach(request: TerminalAttachReceipt): Promise<void>;
   /** A request to the control client (`control/`). */
   control(request: ViewRequest): Promise<void>;
   /** "Restart Terminals": the pty host started afresh, every terminal attached again. */

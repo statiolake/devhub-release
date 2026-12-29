@@ -17,20 +17,13 @@
  * its tag.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { stylesheets } from "../../../test/sheet";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-
-function stylesheets(directory: string): string[] {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((each) => {
-    const path = join(directory, each.name);
-    if (each.isDirectory()) return stylesheets(path);
-    return each.name.endsWith(".css") ? [path] : [];
-  });
-}
 
 /** The compounds `:has()` stands on, comments apart. */
 function holders(css: string): string[] {

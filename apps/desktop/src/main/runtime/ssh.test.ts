@@ -15,13 +15,14 @@
  * tests of their own beside them.
  */
 
+import { freePort } from "../loopback.js";
+import { aPtyLaunch } from "../terminal/pty.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { describeRuntimeContract } from "./runtime.contract.suite.js";
 import {
 	bin,
 	control,
 	FAKE_ENVIRONMENT,
-	FAKE_TMUX,
 	fakeRuntime,
 	refusing,
 	run,
@@ -39,7 +40,7 @@ import {
 } from "./sshFailures.js";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { FAKE_SSH_VERSION, FAKE_SSH_VERSION_LINE } from "./fakeSsh.fixture.js";
+import { FAKE_SSH_VERSION_LINE } from "./fakeSsh.fixture.js";
 import { SshRuntime } from "./ssh.js";
 import type { Pty, PtyLaunch } from "../terminal/pty.js";
 import { tmpdir } from "node:os";
@@ -165,14 +166,7 @@ exit 255
 			{ mode: 0o700 },
 		);
 		await chmod(join(bin, name), 0o700);
-		const runtime = new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, name),
-			sshVersion: FAKE_SSH_VERSION,
-			localEnvironment: FAKE_ENVIRONMENT,
-			tmux: FAKE_TMUX,
-		});
+		const runtime = fakeRuntime({ sshPath: join(bin, name) });
 		const failure = await run(runtime, ["/bin/true"]).catch(
 			(error: unknown) => error,
 		);
@@ -253,13 +247,7 @@ describe("the connection", () => {
 describe("a pseudo-terminal on the other machine", () => {
 	it("forces a tty and wraps the argv the local one would have run", async () => {
 		let launched: PtyLaunch | undefined;
-		const runtime = new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
-			localEnvironment: FAKE_ENVIRONMENT,
-			tmux: FAKE_TMUX,
+		const runtime = fakeRuntime({
 			ptyFactory: (launch) => {
 				launched = launch;
 				// `onExit` is no longer optional decoration: a pty holds one of
@@ -273,16 +261,16 @@ describe("a pseudo-terminal on the other machine", () => {
 		// programs. Saying so here rather than letting `spawnPty` invent an
 		// environment is the same rule as the throw it would otherwise hit.
 		await runtime.home();
-		runtime.spawnPty({
-			file: "/usr/bin/tmux",
-			args: ["-L", "devhub", "attach"],
-			cwd: "/srv/app",
-			cols: 80,
-			rows: 24,
-			pixelWidth: 0,
-			pixelHeight: 0,
-			env: { TERM: "xterm-256color" },
-		});
+		runtime.spawnPty(
+			aPtyLaunch({
+				file: "/usr/bin/tmux",
+				args: ["-L", "devhub", "attach"],
+				cwd: "/srv/app",
+				cols: 80,
+				rows: 24,
+				env: { TERM: "xterm-256color" },
+			}),
+		);
 		expect(launched?.file).toBe(join(bin, "ssh"));
 		// Without `-tt` a non-interactive remote command gets no pty and tmux
 		// refuses to attach.
@@ -296,13 +284,7 @@ describe("a pseudo-terminal on the other machine", () => {
 	it("is ended with the machine, and not when it has ended before", async () => {
 		const killed: number[] = [];
 		const exits: (() => void)[] = [];
-		const runtime = new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
-			localEnvironment: FAKE_ENVIRONMENT,
-			tmux: FAKE_TMUX,
+		const runtime = fakeRuntime({
 			ptyFactory: () => {
 				const nth = exits.length;
 				return fakeOf<Pty>("Pty", {
@@ -313,16 +295,15 @@ describe("a pseudo-terminal on the other machine", () => {
 		});
 		await runtime.home();
 		for (let nth = 0; nth < 2; nth += 1)
-			runtime.spawnPty({
-				file: "/usr/bin/tmux",
-				args: ["attach"],
-				cwd: "/srv/app",
-				cols: 80,
-				rows: 24,
-				pixelWidth: 0,
-				pixelHeight: 0,
-				env: {},
-			});
+			runtime.spawnPty(
+				aPtyLaunch({
+					file: "/usr/bin/tmux",
+					args: ["attach"],
+					cwd: "/srv/app",
+					cols: 80,
+					rows: 24,
+				}),
+			);
 		exits[0]?.();
 		await runtime.dispose();
 		expect(killed).toEqual([1]);
@@ -347,32 +328,12 @@ describe("a sign-in's callback port, forwarded to the host", () => {
 	});
 
 	function runtimeWith(forward: "bind" | "refuse" = "bind"): SshRuntime {
-		return new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
+		return fakeRuntime({
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
 				DEVHUB_FAKE_SSH_LOG: log,
 				DEVHUB_FAKE_FORWARD: forward,
 			},
-			tmux: FAKE_TMUX,
-		});
-	}
-
-	/** A port nothing on this Mac holds now. */
-	async function freePort(): Promise<number> {
-		const { createServer } = await import("node:net");
-		return new Promise((resolve, reject) => {
-			const server = createServer();
-			server.once("error", reject);
-			server.listen(0, "127.0.0.1", () => {
-				const address = server.address();
-				server.close(() =>
-					resolve(typeof address === "object" && address ? address.port : 0),
-				);
-			});
 		});
 	}
 

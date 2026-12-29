@@ -32,6 +32,9 @@
  * `@{reg}` in visual mode is `macro.ts`'s.
  */
 
+import { toLineOf } from "../change";
+import { rangeInLine } from "../../../model/rangeInLine";
+import { escapeRegExp } from "../../../model/regExp";
 import { wholeLines } from "../lineSpans";
 import { vimError } from "../../../model/vimErrors";
 import type {
@@ -40,54 +43,25 @@ import type {
   Pos,
   RegisterValue,
 } from "../context";
-import { placeAtPut, putBlock, putLines } from "./put";
-import { nrformats } from "../options/nrformats";
+import { valueToPut, placeAtPut, putBlock, putLines } from "./put";
 import { defineAlias, defineOperator } from "../registry";
 import { nthMatch } from "../motions/searchWord";
 import { searchForText } from "../search";
-import { targetText, firstNonBlankOf, linesOf, startOf } from "../targets";
-import { escapeRegExp, addToNumber } from "../text";
+import {
+  targetText,
+  targetsValue,
+  linesOf,
+  startOf,
+  targetSpans,
+} from "../targets";
+import { addToNumber } from "../text";
 import { isEmptyRange } from "../types";
 import { joinLines, type JoinRequest } from "./join";
+import { numberFormats } from "./increment";
 
 // ---- the lines of a target -------------------------------------------------------
 
 /** The text selected on one line: columns are 1-based, the end exclusive. */
-interface Segment {
-  readonly line: number;
-  readonly startColumn: number;
-  readonly endColumn: number;
-}
-
-/** What a target selects on each of its lines. */
-function segments(ctx: ChangeContext, target: OperatorTarget): Segment[] {
-  if (target.type === "block") {
-    return target.ranges.map((r) => ({
-      line: r.startLineNumber,
-      startColumn: r.startColumn,
-      endColumn: r.endColumn,
-    }));
-  }
-  const [first, last] = linesOf(target);
-  const out: Segment[] = [];
-  for (let line = first; line <= last; line++) {
-    const max = ctx.buffer.getLineMaxColumn(line);
-    if (target.type === "line") {
-      out.push({ line, startColumn: 1, endColumn: max });
-      continue;
-    }
-    const { range } = target;
-    out.push({
-      line,
-      startColumn: line === range.startLineNumber ? range.startColumn : 1,
-      endColumn:
-        line === range.endLineNumber && range.endColumn !== 1
-          ? Math.min(range.endColumn, max)
-          : max,
-    });
-  }
-  return out;
-}
 
 // ---- J gJ --------------------------------------------------------------------------
 
@@ -178,18 +152,12 @@ function replaceTarget(
       wholeLines(ctx.buffer, target.startLine, target.endLine),
       body,
     );
-    ctx.placeCursor(target.cursor, (after) => {
-      const line = after.rangeOf(edit).startLineNumber;
-      return firstNonBlankOf(after.buffer, line);
-    });
+    ctx.placeCursor(target.cursor, toLineOf(edit));
     return;
   }
   if (put === "line") {
     const edit = ctx.edit(target.range, `\n${body}\n`);
-    ctx.placeCursor(target.cursor, (after) => {
-      const line = after.rangeOf(edit).startLineNumber + 1;
-      return firstNonBlankOf(after.buffer, line);
-    });
+    ctx.placeCursor(target.cursor, toLineOf(edit, 1));
     return;
   }
   const text = lines.join("\n").repeat(count);
@@ -202,18 +170,12 @@ function visualPut(id: string, key: string, keepRegister: boolean) {
     keys: [key],
     modes: ["visual"],
     run(ctx, targets) {
-      const value = ctx.registers.get(ctx.register);
-      if (!value) {
-        ctx.error(vimError.nothingInRegister(ctx.register ?? '"'));
-        return;
-      }
+      const value = valueToPut(ctx);
+      if (!value) return;
       const each = ctx.registers.forPut(value, targets.length);
       const count = ctx.count ?? 1;
       if (!keepRegister) {
-        ctx.registers.delete(undefined, {
-          type: targets[0].type,
-          values: targets.map((t) => targetText(ctx.buffer, t)),
-        });
+        ctx.registers.delete(undefined, targetsValue(ctx.buffer, targets));
       }
       targets.forEach((target, i) => {
         replaceTarget(
@@ -287,12 +249,12 @@ function visualAdd(
     keys: [key],
     modes: ["visual"],
     run(ctx, targets) {
-      const formats = ctx.option(nrformats).split(",");
+      const formats = numberFormats(ctx);
       const step = (ctx.count ?? 1) * sign;
       let changed = false;
       for (const target of targets) {
         let found = 0;
-        for (const seg of segments(ctx, target)) {
+        for (const seg of targetSpans(ctx, target)) {
           const text = ctx.buffer
             .getLineContent(seg.line)
             .slice(seg.startColumn - 1, seg.endColumn - 1);
@@ -306,12 +268,11 @@ function visualAdd(
           found++;
           changed = true;
           ctx.edit(
-            {
-              startLineNumber: seg.line,
-              startColumn: seg.startColumn + edit.start,
-              endLineNumber: seg.line,
-              endColumn: seg.startColumn + edit.end,
-            },
+            rangeInLine(
+              seg.line,
+              seg.startColumn + edit.start,
+              seg.startColumn + edit.end,
+            ),
             edit.text,
           );
         }

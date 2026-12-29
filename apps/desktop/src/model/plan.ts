@@ -3,9 +3,9 @@
  * (`docs/orchestrator.md`, "The plan").
  *
  * **Nodes** are tasks (`model/tasks.ts`: work someone does) and gates
- * (`Gate`: something the work after it waits for — a time, an Issue or
- * pull request, checks, a command, a party's word — with who satisfies
- * it, `model/gateTerms.ts`). **An edge `from → to` means "to after
+ * (`Gate`: something the work after it waits for — a time, a change on an
+ * Issue or pull request, a party's word — with who satisfies it,
+ * `model/gateTerms.ts`). **An edge `from → to` means "to after
  * from"**: `to` may not start until `from` is satisfied (a task done, a
  * gate met). A node may have several predecessors (a join) and several
  * successors; the graph may be disconnected (a forest). An edge that would
@@ -15,8 +15,9 @@
  * predecessor is *waiting*; one whose predecessors are all satisfied is
  * *runnable* — the only kind the orchestrator dispatches. A gate is
  * *waiting* while a predecessor is unsatisfied, *open* (armed: its
- * condition is read) once they all are, and *met* once its condition held
- * (latched: it is not unmet again).
+ * condition is read) once they all are. Once its condition held it is
+ * *met*: it leaves the plan with its edges (`withGateMet`), as a task done
+ * does.
  *
  * **Weights.** A task's estimate is S, M or L — `ESTIMATE_UNITS` units,
  * M (1 unit) when none is given — and one unit is `UNIT_MS` of an agent's
@@ -80,6 +81,8 @@
  * Pure: no clock (every reading is handed `now`), no I/O.
  */
 
+import { earliest, nextAfter } from "./clockTime.js";
+import { byName } from "./nameOrder.js";
 import {
   taskMark,
   gateMark,
@@ -89,14 +92,13 @@ import {
   taskId,
   parseTaskId,
   parseGateId,
+  type EscalationId,
 } from "./orchestrationIds.js";
 import type { DecoyName } from "./ruleCards.js";
 import {
   GATE_CHECK_EVERY_MS,
   checkedGate,
-  isPerson,
-  GATE_LANE_KINDS,
-  termWords,
+  termsWords,
   type GateTerm,
   type Satisfier,
 } from "./gateTerms.js";
@@ -104,6 +106,8 @@ import type { CardsState } from "./cardTree.js";
 import { Refusal } from "./refusal.js";
 import { timeLength } from "./amounts.js";
 import { isWithin } from "./pathWithin.js";
+import type { Task } from "./tasks.js";
+import { MINUTE_MS, DAY_MS, HOUR_MS } from "./clock.js";
 
 // --- the pieces ------------------------------------------------------------------
 
@@ -118,9 +122,9 @@ export interface PlanEdge {
   readonly to: NodeRef;
 }
 
-export type Estimate = "S" | "M" | "L";
+export const ESTIMATES = ["S", "M", "L"] as const;
 
-export const ESTIMATES: readonly Estimate[] = ["S", "M", "L"];
+export type Estimate = (typeof ESTIMATES)[number];
 
 /** Units of work per estimate; none given is M, one unit. */
 export const ESTIMATE_UNITS: Readonly<Record<Estimate, number>> = {
@@ -130,7 +134,7 @@ export const ESTIMATE_UNITS: Readonly<Record<Estimate, number>> = {
 };
 
 /** One unit of estimated work: two hours of an agent's. */
-export const UNIT_MS = 2 * 3_600_000;
+export const UNIT_MS = 2 * HOUR_MS;
 
 /** What the estimates come to, and what a unit is, as `--estimate` says them. */
 export const ESTIMATE_SIZES = `${Object.values(ESTIMATE_UNITS).join("、")} 単位`;
@@ -139,15 +143,14 @@ export const UNIT_WORDS = `1 単位はエージェントで約 ${timeLength(UNIT
 /**
  * How long an open gate is expected to take, by its kind, from when it is
  * armed (its predecessors all satisfied), unless it says (`--expect`):
- * checks a run or two; an Issue or pull request a few days of someone's
+ * an Issue or pull request a few days of someone's
  * review; a party's word two days. A time gate is
  * expected when it opens, with a grace for the timer.
  */
 export const GATE_EXPECT_MS = {
-  checks: 2 * 3_600_000,
-  item: 3 * 86_400_000,
-  external: 2 * 86_400_000,
-  timeGrace: 10 * 60_000,
+  item: 3 * DAY_MS,
+  external: 2 * DAY_MS,
+  timeGrace: 10 * MINUTE_MS,
 } as const;
 
 /** A task's own deadline, with the denominators frozen when it was set. */
@@ -158,7 +161,7 @@ export interface Deadline {
   /** Its remaining weight when it was set, ms: `W0`. */
   readonly weight0: number;
   /** The escalation DevHub raised when it passed (once per deadline). */
-  readonly escalated?: number;
+  readonly escalated?: EscalationId;
 }
 
 /** A gate: a node that is not work, and who satisfies it. */
@@ -180,23 +183,25 @@ export interface Gate {
    * counts from the edit.
    */
   readonly conditionsAt?: number;
-  /** Met, once (latched), and how. */
-  readonly satisfied?: { readonly at: number; readonly how: string };
+  /** When the last thing before it was satisfied: it is armed from then. */
+  readonly freedAt?: number;
   /** Its last "still not" (`task gate wait`): when, and what was checked. */
   readonly checked?: { readonly at: number; readonly note: string };
 }
 
+/** The times a gate's conditions name. */
+function timesOf({ conditions }: Gate): number[] {
+  return conditions.flatMap((one) => (one.kind === "time" ? [one.at] : []));
+}
+
 /** A task as the plan reads it. */
-export interface PlanTask {
-  readonly id: TaskId;
-  readonly title: string;
+export interface PlanTask
+  extends Pick<
+    Task,
+    "id" | "title" | "estimate" | "deadline" | "scope" | "createdAt"
+  > {
   /** Its Issues, pull requests and other links (a gate on them is its own). */
   readonly links?: readonly string[];
-  readonly done?: { readonly at: number };
-  readonly estimate?: Estimate;
-  readonly deadline?: Deadline;
-  readonly scope?: readonly string[];
-  readonly createdAt: number;
 }
 
 export interface PlanInput {
@@ -222,6 +227,12 @@ export interface PlanCards {
 
 /** What the gate rule reads from GitHub and settings (`Plan.gateRefusal`). */
 export type Ownership = Pick<PlanInput, "cards">;
+
+/** A node's latest finish, and the task whose deadline it comes from. */
+export interface LatestFinish {
+  readonly at: number;
+  readonly from: TaskId;
+}
 
 export class PlanError extends Refusal {
   override readonly name: string = "PlanError";
@@ -366,8 +377,8 @@ export interface PathForm {
   readonly steps: readonly number[];
 }
 
-export type TaskPlanState = "done" | "waiting" | "runnable";
-export type GatePlanState = "met" | "waiting" | "open";
+export type TaskPlanState = "waiting" | "runnable";
+export type GatePlanState = "waiting" | "open";
 
 export interface Urgency {
   readonly task: TaskId;
@@ -417,12 +428,8 @@ export function planRisk(of: {
 
 export interface StalledRoot {
   readonly ref: GateRef;
-  /** Why it is stalled, as a line says it. */
-  readonly why: string;
   /** The waiting tasks it holds up, nearest first. */
   readonly blocks: readonly TaskId[];
-  /** Who satisfies it. */
-  readonly by: Satisfier;
 }
 
 export interface ScopeConflict {
@@ -488,14 +495,14 @@ export class Plan {
     return "";
   }
 
-  /** A task done, a gate met. */
+  /**
+   * A task closed or a gate met: the plan holds the others. A gate only the
+   * work it holds could satisfy holds nothing (`selfHeld`).
+   */
   satisfied(ref: NodeRef): boolean {
-    if (isTaskRef(ref)) return this.#tasks.get(refId(ref))?.done !== undefined;
-    const gate = this.#gates.get(refId(ref));
-    // A gate only the work it holds could satisfy holds nothing (`selfHeld`).
     return (
-      gate?.satisfied !== undefined ||
-      (gate !== undefined && this.selfHeld(gate.id) !== undefined)
+      !this.has(ref) ||
+      (isGateRef(ref) && this.selfHeld(refId(ref)) !== undefined)
     );
   }
 
@@ -517,7 +524,7 @@ export class Plan {
 
   #selfHeldWhy(id: GateId): string | undefined {
     const gate = this.#gates.get(id);
-    if (gate === undefined || gate.satisfied !== undefined) return undefined;
+    if (gate === undefined) return undefined;
     const ref = gateRef(id);
     for (const after of this.succs(ref)) {
       if (!isTaskRef(after)) continue;
@@ -529,6 +536,11 @@ export class Plan {
           : `満たす者 (--by ${taskMark(gate.by.task)}) が、ゲートが止めるタスク (${taskMark(refId(after))}) の後にあります`;
     }
     return undefined;
+  }
+
+  /** The tasks that wait at gate `id`. */
+  heldBy(id: GateId): readonly TaskId[] {
+    return this.succs(gateRef(id)).filter(isTaskRef).map(refId);
   }
 
   /**
@@ -547,15 +559,12 @@ export class Plan {
    */
   gateRefusal(id: GateId): string | undefined {
     const gate = this.#gates.get(id);
-    if (gate === undefined || gate.satisfied !== undefined) return undefined;
-    const held = this.succs(gateRef(id)).filter(isTaskRef).map(refId);
+    if (gate === undefined) return undefined;
+    const held = this.heldBy(id);
     const chain = this.satisfierLoop(id);
     if (chain !== undefined) return chain;
     // Nothing wired to read cards from (no GitHub source): no rule.
     if (this.input.cards === undefined) return undefined;
-    for (const condition of gate.conditions)
-      if (condition.kind.startsWith("checks"))
-        return `${condition.kind}: はなくなりました。PR のチェックは決まると通知されるので、待ちません。${GATE_LANE_KINDS}`;
     for (const task of held) {
       const no = this.cardsRefuse(task);
       if (no !== undefined) return no.why;
@@ -622,7 +631,7 @@ export class Plan {
   satisfierLoop(id: GateId): string | undefined {
     const gate = this.#gates.get(id);
     if (gate === undefined || gate.by.kind !== "task") return undefined;
-    const held = this.succs(gateRef(id)).filter(isTaskRef).map(refId);
+    const held = this.heldBy(id);
     const want = new Set(held);
     const start = taskRef(gate.by.task);
     const seen = new Set<NodeRef>([start]);
@@ -651,17 +660,11 @@ export class Plan {
     return undefined;
   }
 
-  /** When it was satisfied, if it is. */
-  satisfiedAt(ref: NodeRef): number | undefined {
-    if (isTaskRef(ref)) return this.#tasks.get(refId(ref))?.done?.at;
-    return this.#gates.get(refId(ref))?.satisfied?.at;
-  }
-
   /** `%12`, or a gate with what it waits for, as a line says it. */
   words(ref: NodeRef): string {
     return isTaskRef(ref)
       ? refWords(ref)
-      : `${refWords(ref)} ${(this.gate(refId(ref))?.conditions ?? []).map(termWords).join("; ")}`;
+      : `${refWords(ref)} ${termsWords(this.gate(refId(ref))?.conditions ?? [])}`;
   }
 
   /** Its predecessors not satisfied yet. */
@@ -670,14 +673,10 @@ export class Plan {
   }
 
   taskState(id: TaskId): TaskPlanState {
-    const task = this.#tasks.get(id);
-    if (task === undefined || task.done !== undefined) return "done";
     return this.pending(taskRef(id)).length > 0 ? "waiting" : "runnable";
   }
 
   gateState(id: GateId): GatePlanState {
-    const gate = this.#gates.get(id);
-    if (gate === undefined || gate.satisfied !== undefined) return "met";
     return this.pending(gateRef(id)).length > 0 ? "waiting" : "open";
   }
 
@@ -686,11 +685,7 @@ export class Plan {
     const gate = this.#gates.get(id);
     if (gate === undefined || this.gateState(id) === "waiting")
       return undefined;
-    return Math.max(
-      gate.createdAt,
-      gate.conditionsAt ?? 0,
-      ...this.preds(gateRef(id)).map((one) => this.satisfiedAt(one) ?? 0),
-    );
+    return Math.max(gate.createdAt, gate.conditionsAt ?? 0, gate.freedAt ?? 0);
   }
 
   /** When an open gate is expected to be met (`GATE_EXPECT_MS`). */
@@ -700,9 +695,7 @@ export class Plan {
     if (gate === undefined || armed === undefined) return undefined;
     if (gate.expectAt !== undefined) return gate.expectAt;
     if (gate.expectMs !== undefined) return armed + gate.expectMs;
-    const times = gate.conditions.flatMap((one) =>
-      one.kind === "time" ? [one.at] : [],
-    );
+    const times = timesOf(gate);
     if (times.length === gate.conditions.length)
       return Math.max(armed, Math.min(...times)) + GATE_EXPECT_MS.timeGrace;
     const longest = Math.max(
@@ -711,22 +704,17 @@ export class Plan {
           ? Math.max(0, one.at - armed) + GATE_EXPECT_MS.timeGrace
           : one.kind === "external"
             ? GATE_EXPECT_MS.external
-            : one.kind.startsWith("checks")
-              ? GATE_EXPECT_MS.checks
-              : GATE_EXPECT_MS.item,
+            : GATE_EXPECT_MS.item,
       ),
     );
     return armed + longest;
   }
 
   /** How often a gate DevHub cannot check is asked about; undefined: it is not. */
-  checkEvery(
-    id: GateId,
-    everyMs: number = GATE_CHECK_EVERY_MS,
-  ): number | undefined {
+  checkEvery(id: GateId): number | undefined {
     const gate = this.#gates.get(id);
     if (gate === undefined || !checkedGate(gate.conditions)) return undefined;
-    return everyMs;
+    return GATE_CHECK_EVERY_MS;
   }
 
   /**
@@ -737,11 +725,8 @@ export class Plan {
    * gates with the same interval fall due together and are asked in one
    * `gate.check`. Undefined for any other gate.
    */
-  checkDueAt(
-    id: GateId,
-    everyMs: number = GATE_CHECK_EVERY_MS,
-  ): number | undefined {
-    const every = this.checkEvery(id, everyMs);
+  checkDueAt(id: GateId): number | undefined {
+    const every = this.checkEvery(id);
     const armed = this.armedAt(id);
     if (every === undefined || armed === undefined) return undefined;
     if (this.gateState(id) !== "open") return undefined;
@@ -750,16 +735,13 @@ export class Plan {
   }
 
   /** When the next open gate's check falls due after `now`, if any. */
-  nextCheckAt(
-    now: number,
-    everyMs: number = GATE_CHECK_EVERY_MS,
-  ): number | undefined {
+  nextCheckAt(now: number): number | undefined {
     const times: number[] = [];
     for (const gate of this.#gates.values()) {
-      const due = this.checkDueAt(gate.id, everyMs);
+      const due = this.checkDueAt(gate.id);
       if (due !== undefined && due > now) times.push(due);
     }
-    return times.length === 0 ? undefined : Math.min(...times);
+    return earliest(times);
   }
 
   /** A path `from ⇝ to` along the edges, or undefined. */
@@ -809,30 +791,12 @@ export class Plan {
 
   /** Every node before `ref` (transitively). */
   ancestors(ref: NodeRef): Set<NodeRef> {
-    const out = new Set<NodeRef>();
-    const walk = (at: NodeRef) => {
-      for (const one of this.preds(at))
-        if (!out.has(one)) {
-          out.add(one);
-          walk(one);
-        }
-    };
-    walk(ref);
-    return out;
+    return reached(ref, (at) => this.preds(at));
   }
 
   /** Every node after `ref` (transitively). */
   descendants(ref: NodeRef): Set<NodeRef> {
-    const out = new Set<NodeRef>();
-    const walk = (at: NodeRef) => {
-      for (const one of this.succs(at))
-        if (!out.has(one)) {
-          out.add(one);
-          walk(one);
-        }
-    };
-    walk(ref);
-    return out;
+    return reached(ref, (at) => this.succs(at));
   }
 
   // --- weights -------------------------------------------------------------------
@@ -850,9 +814,7 @@ export class Plan {
     if (isTaskRef(ref) || this.satisfied(ref)) return undefined;
     const gate = this.#gates.get(refId(ref));
     if (gate === undefined) return undefined;
-    const times = gate.conditions.flatMap((one) =>
-      one.kind === "time" ? [one.at] : [],
-    );
+    const times = timesOf(gate);
     // Any of: a gate that also waits on something else may open sooner.
     return times.length === gate.conditions.length && times.length > 0
       ? Math.min(...times)
@@ -920,7 +882,7 @@ export class Plan {
   /** The open tasks that carry a deadline of their own. */
   deadlineRoots(): PlanTask[] {
     return [...this.#tasks.values()].filter(
-      (one) => one.done === undefined && one.deadline !== undefined,
+      (one) => one.deadline !== undefined,
     );
   }
 
@@ -975,8 +937,8 @@ export class Plan {
    * each one derived from a deadline after it, with the deadline it comes
    * from.
    */
-  latestFinish(): Map<NodeRef, { readonly at: number; readonly from: TaskId }> {
-    const out = new Map<NodeRef, { at: number; from: TaskId }>();
+  latestFinish(): Map<NodeRef, LatestFinish> {
+    const out = new Map<NodeRef, LatestFinish>();
     for (const root of this.deadlineRoots())
       for (const [ref, at] of this.#latestFrom(root)) {
         const before = out.get(ref);
@@ -995,8 +957,7 @@ export class Plan {
   urgency(id: TaskId, now: number): Urgency | undefined {
     const task = this.#tasks.get(id);
     const deadline = task?.deadline;
-    if (task === undefined || deadline === undefined || task.done !== undefined)
-      return undefined;
+    if (task === undefined || deadline === undefined) return undefined;
     const ref = taskRef(id);
     const { a, c, steps } = this.form(ref);
     // W0 is frozen when the deadline is set, so work added since counts as
@@ -1062,7 +1023,7 @@ export class Plan {
 
   /**
    * The deepest unsatisfied gates the waiting tasks wait on, that are
-   * stalled, each with the waiting tasks it holds up. A runnable task
+   * stalled (past their expected time), each with the waiting tasks it holds up. A runnable task
    * nobody is moving is not here: the invariant says it at once
    * (`stalled`, `invariant.ts`).
    */
@@ -1089,29 +1050,11 @@ export class Plan {
     }
     const out: StalledRoot[] = [];
     for (const [ref, waiters] of roots) {
-      const why = this.#stalledWhy(refId(ref), now);
-      if (why === undefined) continue;
-      out.push({
-        ref,
-        why,
-        blocks: [...waiters].sort((a, b) => a - b),
-        by: this.#gates.get(refId(ref))!.by,
-      });
+      const expect = this.expectAt(refId(ref));
+      if (expect === undefined || now < expect) continue;
+      out.push({ ref, blocks: [...waiters].sort((a, b) => a - b) });
     }
-    return out.sort((a, b) => a.ref.localeCompare(b.ref));
-  }
-
-  /** Why an open gate is stalled, if it is: past its expected time. */
-  #stalledWhy(id: GateId, now: number): string | undefined {
-    if (this.gateState(id) !== "open") return undefined;
-    const gate = this.#gates.get(id)!;
-    const why: string[] = [];
-    const expect = this.expectAt(id);
-    if (expect !== undefined && now >= expect)
-      why.push(
-        `予定の時刻を過ぎた${isPerson(gate.by) ? " (マスターのもの)" : ""}`,
-      );
-    return why.length === 0 ? undefined : why.join("; ");
+    return out.sort((a, b) => byName(a.ref, b.ref));
   }
 
   /** When the next open gate becomes stalled, if any will without anything moving. */
@@ -1122,8 +1065,7 @@ export class Plan {
       const expect = this.expectAt(gate.id);
       if (expect !== undefined) times.push(expect);
     }
-    const later = times.filter((t) => t > now);
-    return later.length === 0 ? undefined : Math.min(...later);
+    return nextAfter(now, times);
   }
 
   /** When the next open time gate opens. */
@@ -1131,10 +1073,9 @@ export class Plan {
     const times: number[] = [];
     for (const gate of this.#gates.values()) {
       if (this.gateState(gate.id) !== "open") continue;
-      for (const one of gate.conditions)
-        if (one.kind === "time" && one.at > now) times.push(one.at);
+      times.push(...timesOf(gate).filter((at) => at > now));
     }
-    return times.length === 0 ? undefined : Math.min(...times);
+    return earliest(times);
   }
 
   // --- scopes ------------------------------------------------------------------------
@@ -1142,7 +1083,7 @@ export class Plan {
   /** The open tasks that may run at once and change the same paths. */
   scopeConflicts(): ScopeConflict[] {
     const open = [...this.#tasks.values()].filter(
-      (one) => one.done === undefined && (one.scope ?? []).length > 0,
+      (one) => (one.scope ?? []).length > 0,
     );
     const out: ScopeConflict[] = [];
     for (let i = 0; i < open.length; i += 1)
@@ -1171,4 +1112,25 @@ export function checkEdge(plan: Plan, from: NodeRef, to: NodeRef): void {
     refuse(
       `${refWords(from)} の後に ${refWords(to)} を置くと循環になります: ${cycle.map(refWords).join(" → ")} (互いにいつまでも待ちます)。`,
     );
+}
+
+export function sameEdge(one: PlanEdge, other: PlanEdge): boolean {
+  return one.from === other.from && one.to === other.to;
+}
+
+/** Every node `next` leads to from `ref`, step by step. */
+function reached(
+  ref: NodeRef,
+  next: (at: NodeRef) => Iterable<NodeRef>,
+): Set<NodeRef> {
+  const out = new Set<NodeRef>();
+  const walk = (at: NodeRef) => {
+    for (const one of next(at))
+      if (!out.has(one)) {
+        out.add(one);
+        walk(one);
+      }
+  };
+  walk(ref);
+  return out;
 }

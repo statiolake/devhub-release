@@ -21,16 +21,16 @@
  * Pure.
  */
 
+import { holderIn } from "./tomlPath.js";
 import { align } from "./listAlignment.js";
 import {
   isTable,
   isTableList,
   valuesEqual,
   type TomlValue,
+  type TomlTable,
 } from "./tomlValue.js";
 import type { TomlPath } from "./tomlPath.js";
-
-type Table = Record<string, TomlValue>;
 
 /** A key the file does not have, which may be left out of it. */
 interface Absent {
@@ -55,12 +55,12 @@ export function documentToWrite({
   /** Its lists that are `[[blocks]]` (`blockLists`), and so have no key of their own. */
   readonly blocks: ReadonlySet<unknown>;
   /** What it means, each key that has a value stated. */
-  readonly meant: Readonly<Table>;
+  readonly meant: Readonly<TomlTable>;
   /** What it is to mean, stated the same way. */
-  readonly wanted: Readonly<Table>;
+  readonly wanted: Readonly<TomlTable>;
   /** What a document means, stated the same way; undefined: it does not read. */
-  readonly reads: (document: Table) => Table | undefined;
-}): Table {
+  readonly reads: (document: TomlTable) => TomlTable | undefined;
+}): TomlTable {
   /** What may be left out: of what is changed, and of what is not. */
   const changed: Absent[] = [];
   const unchanged: Absent[] = [];
@@ -103,7 +103,7 @@ export function documentToWrite({
   };
 
   /** An entry a list is to have, which the file does not: it is there, whatever of it is left out. */
-  const newEntry = (entry: Table, path: TomlPath): Table => {
+  const newEntry = (entry: TomlTable, path: TomlPath): TomlTable => {
     for (const [key, value] of Object.entries(entry))
       added(undefined, value, [...path, key], path.length + 1);
     return entry;
@@ -112,10 +112,10 @@ export function documentToWrite({
   const table = (
     is: Readonly<Record<string, unknown>>,
     was: unknown,
-    want: Readonly<Table>,
+    want: Readonly<TomlTable>,
     path: TomlPath,
-  ): Table => {
-    const out: Table = {};
+  ): TomlTable => {
+    const out: TomlTable = {};
     for (const key of new Set([...Object.keys(is), ...Object.keys(want)])) {
       const meaning = isTable(was) ? was[key] : undefined;
       const value = Object.hasOwn(is, key)
@@ -129,7 +129,7 @@ export function documentToWrite({
   const list = (
     is: readonly Readonly<Record<string, unknown>>[],
     was: unknown,
-    want: readonly Table[],
+    want: readonly TomlTable[],
     path: TomlPath,
   ): TomlValue[] => {
     const meanings: readonly unknown[] =
@@ -177,21 +177,16 @@ export function documentToWrite({
 }
 
 /** `document` with the value at `path` as the one entry of a list. */
-function withList(document: Table, path: TomlPath): Table {
+function withList(document: TomlTable, path: TomlPath): TomlTable {
   const rest = structuredClone(document);
-  const holder = path
-    .slice(0, -1)
-    .reduce<unknown>(
-      (at, step) => (at as Record<string | number, unknown>)[step],
-      rest,
-    ) as Record<string | number, unknown>;
+  const holder = holderIn(rest, path)!;
   const key = path[path.length - 1];
   holder[key] = [holder[key]];
   return rest;
 }
 
 /** `document` without the keys `absent`, and without each table of theirs left with nothing in it. */
-function without(document: Table, absent: readonly Absent[]): Table {
+function without(document: TomlTable, absent: readonly Absent[]): TomlTable {
   const rest = structuredClone(document);
   for (const { path, from } of absent) {
     const holders: Record<string | number, unknown>[] = [rest];

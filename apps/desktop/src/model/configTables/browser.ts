@@ -1,4 +1,4 @@
-import { BROWSER_GRANTS } from "../grants.js";
+import { BROWSER_GRANTS, EACH_FILL } from "../grants.js";
 import { agentAccess } from "./agentAccess.js";
 import { type ConfigTable, setting } from "./declare.js";
 
@@ -12,8 +12,11 @@ export const BROWSER = {
   keys: {
     agent_access: agentAccess(BROWSER_GRANTS, {
       default: [],
-      means:
-        'エージェントが内蔵ブラウザでしてよいことの既定。エージェントごとに、マスターがそのエージェントのステータスバーのブラウザの項目（またはコマンド browser_access_*）でチェックを付け外しした許可はそのエージェントだけのもので（DevHub を終えるまで続き、保存されない）、ほかの許可はいつもこの値に従う（この値の変更は、動いているエージェントにもすぐ届く）: "full_session"（Full Session: マスターのサインインを保つプロファイルのタブとクッキー）、"private"（プライベート: エージェント自身のプライベートコンテナ）、"send_files"（ページに送るファイルを確かめずに送る。ワークスペースのフォルダの中からだけ）、"receive_files"（ページからのダウンロードを聞かずにワークスペースの .devhub/downloads に保存する。マスターがいつも拒否すると決めたサイトは除く）、"fill_logins"（ログイン情報を入力する: ページのログインフォームに、[credentials] sources のログイン情報の入力を頼める。入力のたびにマスターが承認し、値はエージェントに渡らない。docs/secrets.md）。"full_session" か "private" がなければ、エージェントはブラウザを使えない。マスター自身はいつでもどのコンテナも開ける。',
+      of: "エージェントが内蔵ブラウザでしてよいことの既定",
+      whose: "エージェント",
+      item: "ブラウザ",
+      commands: "コマンド browser_access_*",
+      lets: `"full_session"（Full Session: マスターのサインインを保つプロファイルのタブとクッキー）、"private"（プライベート: エージェント自身のプライベートコンテナ）、"send_files"（ページに送るファイルを確かめずに送る。ワークスペースのフォルダの中からだけ）、"receive_files"（ページからのダウンロードを聞かずにワークスペースの .devhub/downloads に保存する。マスターがいつも拒否すると決めたサイトは除く）、"fill_logins"（ログイン情報を入力する: ページのログインフォームに、[credentials] sources のログイン情報の入力を頼める。${EACH_FILL}。値はエージェントに渡らない。docs/secrets.md）。"full_session" か "private" がなければ、エージェントはブラウザを使えない。マスター自身はいつでもどのコンテナも開ける。`,
       example: ["private"],
     }),
     sleep_minutes: setting(

@@ -41,10 +41,13 @@ function ownPackageJson(file: string, directory: string): string | undefined {
 export function ownFormat(
   file: string,
   directory: string,
-): "module" | "commonjs" | undefined {
+): ModuleFormat | undefined {
   if (ownPackageJson(file, directory) !== undefined) return undefined;
   return hasModuleSyntax(readFileSync(file, "utf8")) ? "module" : "commonjs";
 }
+
+/** What a JavaScript file is loaded as. */
+export type ModuleFormat = "module" | "commonjs";
 
 /**
  * The format of `source`, the part's `.js` file inside `directory`, as Node
@@ -55,7 +58,7 @@ export function partFormat(
   file: string,
   directory: string,
   source: string,
-): "module" | "commonjs" {
+): ModuleFormat {
   const packageJson = ownPackageJson(file, directory);
   if (packageJson === undefined) {
     return hasModuleSyntax(source) ? "module" : "commonjs";

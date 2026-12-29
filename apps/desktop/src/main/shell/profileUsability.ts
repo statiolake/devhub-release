@@ -10,9 +10,10 @@
  * settings themselves make unusable is said for as long as they do.
  */
 
+import { limitOverAt } from "../../model/conversationReadings.js";
 import { plaintextSecretsProblem } from "../../model/profileSecrets.js";
 import { reservedProfileProblem } from "../../model/agentProfile.js";
-import type { AgentId } from "../../model/ids.js";
+import type { AgentId, AgentProfileId } from "../../model/ids.js";
 import { reasonOf } from "../../model/failure.js";
 import {
 	type PaidRoute,
@@ -30,6 +31,8 @@ import {
 	type Purpose,
 	type PurposePick,
 	type Unusable,
+	type PurposeProfile,
+	skippedWords,
 } from "../../model/orchestratorPurposes.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { Config, SetAsideProfile } from "../../model/config.js";
@@ -39,6 +42,7 @@ import type { ProfileLeft } from "../../model/profileChoices.js";
 import type { FactNotice } from "./noticeBoard.js";
 import { openSettingsAction, type Notices } from "./notices.js";
 import { reasonIn, type Reason } from "../../model/refusal.js";
+import type { UsageWait } from "../orchestrator/memberStops.js";
 
 export interface ProfileUsabilityPorts {
 	/** The settings as they are when asked. */
@@ -47,11 +51,11 @@ export interface ProfileUsabilityPorts {
 	readonly setAside: () => SetAsideProfile | undefined;
 	/** A profile by id, as a launch reads it: the orchestrator's own among them. */
 	readonly configuredProfile: (
-		profileId: string,
+		named: string,
 	) => ConfiguredAgentProfile | undefined;
 	/** The profile resolved on this machine: its CLI found, or why it cannot start. */
 	readonly resolveHere: (
-		profileId: string,
+		profileId: AgentProfileId,
 	) => Promise<
 		| { readonly kind: "resolved" }
 		| { readonly kind: "failed"; readonly reason: Reason }
@@ -64,10 +68,7 @@ export interface ProfileUsabilityPorts {
 	/** When a GUI Agent standing at a usage limit is gone on with (`ConversationFacts.limitResumeAt`). */
 	readonly limitResumeAt: (agentId: AgentId) => number | undefined;
 	/** The orchestrator's members stopped at a limit, by CLI and reset; none while it does not run. */
-	readonly usageWaits: () => readonly {
-		readonly cli: string;
-		readonly until: number;
-	}[];
+	readonly usageWaits: () => readonly UsageWait[];
 	/** Whether Claude may go on with the API key where its subscription is out. */
 	readonly apiUsable: () => boolean;
 }
@@ -136,26 +137,25 @@ export class ProfileUsability {
 	 * In the `paid` pass, Claude's paid route past its plan (`purposeUsability`).
 	 */
 	profileUnusable(
-		profileId: string,
+		named: string,
 		pass: PurposePass,
 	): Unusable | { readonly route: PaidRoute } | undefined {
-		const profile = this.#ports.configuredProfile(profileId);
+		const profile = this.#ports.configuredProfile(named);
 		if (profile === undefined)
 			return {
 				provider: "?",
 				reason: {
-					message: `no profile ${profileId}`,
-					shown: `プロファイル ${profileId} がない`,
+					message: `no profile ${named}`,
+					shown: `プロファイル ${named} がない`,
 				},
 			};
 		const provider = profile.kind;
 		const now = Date.now();
-		const problem = this.#profileUsability.get(profileId);
+		const problem = this.#profileUsability.get(profile.id);
 		// An open agent of it stopped for want of a sign-in (`signedOut`).
 		const signedOut = this.#ports
 			.model()
-			.workspaces.flatMap((workspace) => workspace.agents)
-			.find(
+			.agents.find(
 				(agent) =>
 					agent.profile.kind === provider && agent.stop?.kind === "sign_in",
 			);
@@ -168,15 +168,15 @@ export class ProfileUsability {
 					limitStops.push(at);
 			}
 		// The orchestrator's members stopped at a limit, which go on when it
-		// says so and not at a time of their own: stopped until their reset just the same.
+		// says so and not at a time of their own: stopped until their limit is over just the same.
 		for (const wait of this.#ports.usageWaits())
-			if (wait.cli === provider) limitStops.push(wait.until);
+			if (wait.cli === provider) limitStops.push(limitOverAt(wait.until));
 		return purposeUsability(
 			{
 				provider,
 				...(problem === undefined ? {} : { problem }),
 				cliNotFound: cli?.note === "cli_not_found",
-				windows: accountWindows(cli?.windows ?? []),
+				windows: accountWindows(cli?.windows),
 				limitStops,
 				...(signedOut === undefined ? {} : { signedOut: signedOut.name }),
 				threshold: this.#ports.config().orchestrator.usage_limit_percent,
@@ -203,7 +203,7 @@ export class ProfileUsability {
 	 * whoever chooses a profile reads both its strengths (`description`)
 	 * and what it has left.
 	 */
-	profileLeft(profileId: string, kind: string): ProfileLeft {
+	profileLeft(profileId: AgentProfileId, kind: string): ProfileLeft {
 		const cli = this.#ports.usage().find((one) => one.cli === kind);
 		const left: ProfileLeft["left"] =
 			cli === undefined || cli.note === "cli_not_found"
@@ -212,7 +212,7 @@ export class ProfileUsability {
 					? { kind: "none" }
 					: {
 							kind: "windows",
-							windows: accountWindows(cli.windows ?? []).map((one) => ({
+							windows: accountWindows(cli.windows).map((one) => ({
 								window: one.window,
 								percent:
 									one.usedPercent === undefined
@@ -238,7 +238,7 @@ export class ProfileUsability {
 	}
 
 	/** Each profile's start problem (not installed, …), as last checked. */
-	readonly #profileUsability = new Map<string, Reason>();
+	readonly #profileUsability = new Map<AgentProfileId, Reason>();
 
 	/** Each purpose's profile as last picked, so a switch is logged once. */
 	readonly #purposePicks = new Map<Purpose, string>();
@@ -251,7 +251,10 @@ export class ProfileUsability {
 	async refreshProfileUsability(): Promise<void> {
 		const ids = new Set([
 			...Object.values(this.#ports.config().orchestrator.purposes).flatMap(
-				(one) => one ?? [],
+				(named) =>
+					(named ?? []).flatMap(
+						(one) => this.#ports.configuredProfile(one)?.id ?? [],
+					),
 			),
 			...this.#ports.config().agent_profiles.map((one) => one.id),
 		]);
@@ -298,7 +301,7 @@ export class ProfileUsability {
 		if (this.#purposePicks.get(purpose) !== now) {
 			const skipped = pick.kind === "exhausted" ? pick.skipped : [];
 			console.info(
-				`[devhub] orchestrator purpose ${purpose}: ${this.#purposePicks.get(purpose) ?? "-"} -> ${now}${skipped.length === 0 ? "" : ` (${skipped.map((one) => `${one.profile}: ${one.unusable.reason.message}`).join("; ")})`}`,
+				`[devhub] orchestrator purpose ${purpose}: ${this.#purposePicks.get(purpose) ?? "-"} -> ${now}${skipped.length === 0 ? "" : ` (${skippedWords(skipped)})`}`,
 			);
 			this.#purposePicks.set(purpose, now);
 		}
@@ -310,10 +313,7 @@ export class ProfileUsability {
 	 * every purpose with a profile to pick from, with the one a new session
 	 * would start on, or that none is usable.
 	 */
-	purposesActive(): readonly {
-		readonly purpose: Purpose;
-		readonly profile: string;
-	}[] {
+	purposesActive(): readonly PurposeProfile[] {
 		return PURPOSES.flatMap((purpose) => {
 			const pick = this.#pick(purpose);
 			if (pick.kind === "unset") return [];

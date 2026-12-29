@@ -3,6 +3,7 @@
  * handed has what main alone knows of an Agent, however it was asked for.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { type AppSnapshotWire, PROJECTION_CALLS } from "../../ipc/appShell.js";
 import { AgentProfile } from "../../model/agentProfile.js";
@@ -228,6 +229,6 @@ describe("the projection told", () => {
 	it("names each Workspace as the Sidebar does", () => {
 		const { projection, coordinator } = world();
 		const id = coordinator.model.workspaceForAgent(AGENT)?.id;
-		expect(projection.labels().get(id ?? "")).toBe("project");
+		expect(projection.labels().get(aWorkspaceId(id ?? ""))).toBe("project");
 	});
 });

@@ -22,6 +22,8 @@
  * tells main the draft at once (`flushDraft`).
  */
 
+import { caretToEnd } from "../fieldCaret";
+import { leavesBy } from "../components/shell/leavesBy";
 import {
   memo,
   useCallback,
@@ -38,6 +40,7 @@ import {
   waitsFor,
   heldFailure,
   goesNow,
+  originOf,
 } from "../../model/conversation";
 import { Answers } from "../components/shell/Answers";
 import { Clip } from "./Clip";
@@ -45,12 +48,14 @@ import {
   useConversationActions,
   useFocusComposer,
 } from "./ConversationContext";
-import { ImageView } from "./EntryParts";
+import { ImageStrip } from "./EntryParts";
 import { PersonBubble } from "./UserView";
 import { ClockIcon, CloseIcon, EditIcon, SendIcon } from "./icons";
 import { useMessageKeys } from "./messageKeys";
 import { submitKeys } from "../../editor/page/personKeymap";
 import { SkillText } from "./skillTokens";
+import { saysNothing } from "../../model/draft";
+import { named } from "../components/named";
 
 /**
  * What a held message says about itself, in the one quiet line over its
@@ -213,7 +218,7 @@ function PendingItem({
     reportFailure,
   } = useConversationActions();
   const focusComposer = useFocusComposer();
-  const origin = message.devhub?.origin ?? "person";
+  const origin = originOf(message);
   const [draft, setDraft] = useState<string | undefined>(undefined);
   useEffect(() => {
     reportEdit(message.id, draft);
@@ -259,19 +264,14 @@ function PendingItem({
   };
   const save = () => {
     if (draft === undefined) return;
-    if (draft.trim() === "" && message.images.length === 0) {
+    if (saysNothing(draft, message.images)) {
       void removePending(message.id).catch(reportFailure);
       return;
     }
     void editPending(message.id, draft).then(close, reportFailure);
   };
   const keys = useMessageKeys(save, (event) => {
-    if (event.key === "Escape") {
-      // Gives the edit up; the turn is not interrupted by the same key.
-      event.preventDefault();
-      event.stopPropagation();
-      cancel();
-    }
+    if (leavesBy(event)) cancel();
   });
   return (
     <li
@@ -319,8 +319,7 @@ function PendingItem({
                 type="button"
                 className="mac-icon-button conversation-pending-edit"
                 data-size="small"
-                aria-label="編集"
-                title="編集"
+                {...named("編集")}
                 onClick={open}
               >
                 <EditIcon />
@@ -330,8 +329,7 @@ function PendingItem({
               type="button"
               className="mac-icon-button conversation-pending-remove"
               data-size="small"
-              aria-label="削除"
-              title="削除"
+              {...named("削除")}
               onClick={() => {
                 void removePending(message.id).catch(reportFailure);
               }}
@@ -343,13 +341,7 @@ function PendingItem({
       </div>
       <div className="conversation-pending-row">
         <div className="conversation-user" data-origin={origin}>
-          {message.images.length > 0 ? (
-            <div className="conversation-images">
-              {message.images.map((image, index) => (
-                <ImageView key={index} image={image} />
-              ))}
-            </div>
-          ) : null}
+          <ImageStrip images={message.images} />
           {draft === undefined ? (
             <PersonBubble origin={origin}>
               {message.text !== "" ? (
@@ -361,15 +353,14 @@ function PendingItem({
           ) : (
             <textarea
               data-draft=""
-              className="mac-field conversation-pending-input"
+              className="mac-field mac-field-grows conversation-pending-input"
               data-size="panel"
               aria-label="送信待ちのメッセージ"
               rows={3}
               value={draft}
               autoFocus
               onFocus={(event) => {
-                const end = event.currentTarget.value.length;
-                event.currentTarget.setSelectionRange(end, end);
+                caretToEnd(event.currentTarget);
               }}
               onChange={(event) => setDraft(event.target.value)}
               {...keys}

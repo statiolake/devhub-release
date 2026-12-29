@@ -1,3 +1,4 @@
+import { anExecResult } from "../../runtime/runtime.testKit.js";
 import { spawnSync } from "node:child_process";
 import {
 	mkdirSync,
@@ -91,12 +92,9 @@ describe("resolvePathCandidates", () => {
 
 	it("says, in the machine's words, when the machine could not answer", async () => {
 		const host = machine(root);
-		host.exec.mockResolvedValueOnce({
-			code: 127,
-			signal: null,
-			stdout: Buffer.from(""),
-			stderr: Buffer.from("sh: not found"),
-		});
+		host.exec.mockResolvedValueOnce(
+			anExecResult({ code: 127, stderr: "sh: not found" }),
+		);
 		await expect(
 			resolvePathCandidates(host, root, ["src/a.ts"]),
 		).rejects.toThrow(/test-host で、.*sh: not found/u);

@@ -1,3 +1,5 @@
+import { entryId } from "../../model/conversation.js";
+import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import type { AgentId } from "../../model/ids.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { agentAs, type AgentSaid } from "../../model/agents.testKit.js";
@@ -8,13 +10,12 @@ import {
 	type EscalationId,
 } from "../../model/orchestrationIds.js";
 import { SILENT_TURN_MS } from "../../model/memberState.js";
-import { SAVING_FORK_CAP } from "../../model/orchestratorModes.js";
+import { FORK_CAP, SAVING_FORK_CAP } from "../../model/orchestratorModes.js";
 import { WordsUnread } from "./leaderWords.js";
 import { describe, expect, it } from "vitest";
 import type { OrchestratorEvent } from "./events.js";
 import {
 	FAILED_HOLD_MS,
-	FORK_CAP,
 	WARMING_MS,
 	FORK_TURN_WAIT_MS,
 	ForkPool,
@@ -24,6 +25,7 @@ import {
 import { forkSubjects, handledWhileQueued } from "./forkDelivery.js";
 import { forkActivity } from "./forkTurn.js";
 import {
+	said,
 	pool,
 	ORCH,
 	delivery,
@@ -932,7 +934,7 @@ describe("what the screen shows", () => {
 			finished: () => Promise.resolve({ over: true, text: "渡した" }),
 			activity: (id) => Promise.resolve(activities.get(id)),
 			close: () => undefined,
-			deliver: () => ({}),
+			deliver: () => ({ kind: "written", written: 0 }),
 			now: () => now,
 		});
 		for (let n = 1; n <= FORK_CAP + 1; n++)
@@ -979,14 +981,6 @@ describe("what the screen shows", () => {
 				parent: null,
 				title: "Bash: devhub --tell board",
 				status,
-			}) as never;
-		const said = (markdown: string) =>
-			({
-				kind: "assistant",
-				id: "a",
-				parent: null,
-				blocks: [{ kind: "text", markdown }],
-				streaming: false,
 			}) as never;
 		expect(forkActivity([said("見ます"), tool("running")])).toBe(
 			"Bash: devhub --tell board",
@@ -1205,7 +1199,7 @@ describe("a router with no session to fork", () => {
 	});
 
 	it("holds the router's init until its words are taken: a router read idle before then has not ended it, and no second init is asked", async () => {
-		let take: ((taken: { written: number }) => void) | undefined;
+		let take: ((taken: WordsOutcome) => void) | undefined;
 		const run = pool({
 			sessionless: true,
 			routerSend: () =>
@@ -1223,7 +1217,7 @@ describe("a router with no session to fork", () => {
 		expect(run.started).toEqual([]);
 		// Taken and read back: over, the session made, the fork goes.
 		run.state.session = true;
-		take!({ written: 1 });
+		take!({ kind: "written", written: 1 });
 		await tick();
 		run.forks.observe([agentAs({ id: ORCH, status: "idle", written: 1 })]);
 		await tick();
@@ -1407,7 +1401,7 @@ describe("a fork's last words, read for the master", () => {
 			delivery(answered(escalationId(12), taskId(7), "はい")),
 		);
 		await tick();
-		run.asked.set("fork-1", "m1");
+		run.asked.set("fork-1", entryId("m1"));
 		await run.finish(
 			"fork-1",
 			"!12 を代理回答した。マスター、%7 の方針はこれでよいですか？",
@@ -1428,7 +1422,7 @@ describe("a fork's last words, read for the master", () => {
 		await tick();
 		expect(run.closed).toEqual([]);
 		// Its reply to the note: never read again, closed with both words.
-		run.asked.set("fork-1", "m2");
+		run.asked.set("fork-1", entryId("m2"));
 		await run.finish("fork-1", "!13 で上げた");
 		expect(read).toHaveLength(1);
 		expect(run.routed).toHaveLength(1);
@@ -1476,14 +1470,14 @@ describe("a fork's last words, read for the master", () => {
 	it("closes a fork told whose note was not taken, on the turn it had", async () => {
 		const run = pool({
 			readWords: () => Promise.resolve("master"),
-			routerSend: () => Promise.resolve(false),
+			routerSend: () => Promise.resolve({ kind: "failed" }),
 		});
 		run.forks.offer(
 			ORCH,
 			delivery(answered(escalationId(12), taskId(7), "はい")),
 		);
 		await tick();
-		run.asked.set("fork-1", "m1");
+		run.asked.set("fork-1", entryId("m1"));
 		await run.finish("fork-1", "マスターへ: 確認してください");
 		run.forks.observe([agentAs({ id: anAgentId("fork-1"), status: "idle" })]);
 		await tick();

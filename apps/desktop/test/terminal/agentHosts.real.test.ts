@@ -4,7 +4,9 @@
  * DevHub finds it, taken up again.
  */
 
-import { anAgentId } from "../../src/model/ids.testKit.js";
+import { identify, isRunning } from "../../src/main/ownedProcess.testKit.js";
+import { overriding } from "../../src/model/overriding.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../src/model/ids.testKit.js";
 import { needs } from "../../src/model/needs.testKit.js";
 import {
   realpathSync,
@@ -42,7 +44,12 @@ import { wireAgents } from "../../src/main/shell/agentWiring";
 import { CancellationToken } from "../../src/main/terminal/ports";
 import type { TmuxTerminalRuntime } from "../../src/main/terminal/tmux";
 import { AppModel } from "../../src/model/appModel";
-import { agentId, workspaceId, agentProfileId } from "../../src/model/ids";
+import {
+  agentId,
+  workspaceId,
+  agentProfileId,
+  type AgentId,
+} from "../../src/model/ids";
 import { Workspace } from "../../src/model/workspace";
 import { workspaceLocation } from "../../src/model/location";
 import { AgentProfile } from "../../src/model/agentProfile";
@@ -75,7 +82,7 @@ describe(
       new URL("../fixtures/agent-conversation/fake-agent.sh", import.meta.url),
     );
 
-    async function launched(label: string, agentId: string) {
+    async function launched(label: string, agentId: AgentId) {
       const test = fixture(label);
       const root = realpathSync(test.home);
       const directory = agentStateDirectory(
@@ -90,7 +97,7 @@ describe(
       await sessions.launch({
         machine: THIS_MACHINE,
         agentId,
-        workspaceId: "00000000-0000-4000-8000-0000000000f0",
+        workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000f0"),
         root,
         command: hostSessionCommand(directory, {
           file: "/bin/sh",
@@ -150,7 +157,7 @@ describe(
       ).launch({
         machine: THIS_MACHINE,
         agentId,
-        workspaceId: "00000000-0000-4000-8000-0000000000f0",
+        workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000f0"),
         root,
         command: hostSessionCommand(
           directory,
@@ -176,7 +183,7 @@ describe(
     });
 
     it("ends the session when the agent exits, and keeps the status and the reason", async () => {
-      const agentId = "00000000-0000-4000-8000-0000000000f2";
+      const agentId = anAgentId("00000000-0000-4000-8000-0000000000f2");
       const { test, link } = await launched("host-exit", agentId);
       const lines = link.lines(0, new CancellationToken());
       await next(lines);
@@ -222,23 +229,15 @@ describe(
     const AGENT = agentId("00000000-0000-4000-8000-0000000000f6");
 
     /** This machine, with its home where the fixture's is. */
-    function machineAt(home: string, broken = false): Runtime {
-      const local = localRuntime();
-      return new Proxy(local, {
-        get(target, key) {
-          if (key === "home") {
-            return () =>
-              broken
-                ? Promise.reject(
-                    new Error("this machine did not say where home is"),
-                  )
-                : Promise.resolve(home);
-          }
-          const value = Reflect.get(target, key, target) as unknown;
-          return typeof value === "function" ? value.bind(target) : value;
-        },
+    const machineAt = (home: string, broken = false): Runtime =>
+      overriding(localRuntime(), {
+        home: () =>
+          broken
+            ? Promise.reject(
+                new Error("this machine did not say where home is"),
+              )
+            : Promise.resolve(home),
       });
-    }
 
     /** One DevHub's wiring of the Agents, over the same model, tmux and home. */
     function devhub(
@@ -256,19 +255,11 @@ describe(
             ? servers
             : async (machineId) => {
                 const server = await servers(machineId);
-                return new Proxy(server, {
-                  get(target, key) {
-                    if (key === "respawn")
-                      return () => Promise.reject(new Error(noRespawn));
-                    const value = Reflect.get(target, key, target) as unknown;
-                    return typeof value === "function"
-                      ? value.bind(target)
-                      : value;
-                  },
+                return overriding(server, {
+                  respawn: () => Promise.reject(new Error(noRespawn)),
                 });
               },
         model: () => model,
-        machineOf: () => THIS_MACHINE,
         machineRuntime: () => machine,
         report: (said) => reports.push(said.summary),
         observed: () => undefined,
@@ -443,11 +434,8 @@ describe(
       // The same journal, gone on with.
       expect(statSync(join(directory, "out")).size).toBeGreaterThan(journal);
       // The old host and its CLI are gone (a zombie has ended).
-      const running = (pid: number) =>
-        existsSync(`/proc/${String(pid)}/stat`) &&
-        !/\) Z /u.test(readFileSync(`/proc/${String(pid)}/stat`, "utf8"));
-      if (existsSync("/proc/self/stat"))
-        for (const pid of [oldHost, oldCli]) expect(running(pid)).toBe(false);
+      for (const pid of [oldHost, oldCli])
+        expect(isRunning(identify(pid))).toBe(false);
 
       // The new CLI is on the session (the fake plays this only when it
       // was started with `--resume` of that one), and takes the next turn.

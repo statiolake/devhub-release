@@ -1,3 +1,4 @@
+import { GIVEN_UP_WORDS } from "../../../model/restartBudget";
 import type { FindHears } from "../../find/engine";
 import { RETRY_LABEL } from "../../../model/noticeWords";
 import { commandTitle } from "../../../model/commands";
@@ -18,7 +19,7 @@ import { Failure, Waiting } from "../../components/shell/SurfaceState";
 import { terminalCellFont } from "../../grid/cellFont";
 import { activePalette, terminalSurfaceStyle } from "../theme";
 import { createTerminalClient } from "../client";
-import { ArrowDownIcon } from "../../conversation/icons";
+import { BackToEnd } from "../../components/BackToEnd";
 import { FindBar } from "../../find/FindBar";
 import { useFind } from "../../find/useFind";
 import { Lingers } from "../../motion";
@@ -228,20 +229,14 @@ export function ControlTerminalSurface({
         aria-label={`${surfaceLabel} のターミナル`}
       />
       {readingBack && (
-        <button
-          type="button"
-          className="mac-button control-latest"
-          data-size="small"
+        <BackToEnd
           title={
             mode === "program"
               ? "最新の出力へ戻る（キーを打っても戻ります）"
               : "最新の出力へ戻る（q でも戻ります）"
           }
-          onClick={() => controllerRef.current?.toEnd()}
-        >
-          <ArrowDownIcon />
-          さかのぼり中 — 最新へ
-        </button>
+          onPress={() => controllerRef.current?.toEnd()}
+        />
       )}
       <Lingers>
         {find.finding ? (
@@ -266,7 +261,7 @@ export function ControlTerminalSurface({
       {connection === "disconnected" && stopped && (
         <Failure
           summary="DevHub のターミナルが停止しました。"
-          detail="ターミナルを動かすプロセスが続けて何度か終了したため、再起動していません。プログラムは tmux で動き続けています: ターミナルを再起動すると再接続します。"
+          detail={`ターミナルを動かすプロセスが${GIVEN_UP_WORDS}プログラムは tmux で動き続けています: ターミナルを再起動すると再接続します。`}
           {...(error === undefined ? {} : { technical: error })}
           actions={{
             primary: {

@@ -16,6 +16,7 @@
 // and page errors are printed at the end. A step reads state; to act as a
 // person would, use real X input (`x.sh`) rather than page.click where the
 // thing under test is focus, chords or hit areas.
+import { setTimeout as sleep } from "node:timers/promises";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -25,6 +26,19 @@ import { chromium } from "playwright-core";
 const root = resolve(process.argv[2] ?? "");
 const stepFile = resolve(process.argv[3] ?? "");
 const state = JSON.parse(readFileSync(`${root}/state.json`, "utf8"));
+const targets = await (
+  await fetch(`http://127.0.0.1:${state.port}/json/list`)
+).json();
+// Playwright waits for every page there is, and two kinds never answer it: a
+// kept browser tab no one has shown since the start (`docs/browser.md`), and
+// the window that holds the pages an Agent works on out of sight
+// (`main/browser/tabViews.ts`), which loads nothing.
+if (targets.some((one) => one.type === "page" && one.url === "")) {
+  console.error(
+    "a page of this app has loaded nothing, and Playwright cannot attach beside it. A kept browser tab not shown yet: click each tab of the browser's strip once (x.sh), then run this again. If an Agent has used the browser since the start, it is the window that holds its pages: start the app again, or use x.sh.",
+  );
+  process.exit(2);
+}
 const browser = await chromium.connectOverCDP(`http://127.0.0.1:${state.port}`);
 const ctx = browser.contexts()[0];
 const pages = ctx.pages().filter((p) => !p.url().startsWith("devtools"));
@@ -32,7 +46,6 @@ const pages = ctx.pages().filter((p) => !p.url().startsWith("devtools"));
 const pageOf = (name) =>
   pages.find((p) => new URL(p.url()).pathname === `/${name}.html`);
 const page = pageOf("index") ?? pages[0] ?? ctx.pages()[0];
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = async (name, p = page) => {
   await p.screenshot({ path: `${root}/${name}.png` });
   console.log("shot", `${root}/${name}.png`);

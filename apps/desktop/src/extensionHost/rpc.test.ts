@@ -5,7 +5,9 @@
  * the same tests on both.
  */
 
-import { MessageChannel, type MessagePort } from "node:worker_threads";
+import { aHostIdentity } from "../ipc/extensionHost.testKit.js";
+import { electronShaped } from "../ipc/eventPort.testKit.js";
+import { MessageChannel } from "node:worker_threads";
 import { afterEach, describe, expect, it } from "vitest";
 import { StdioLink } from "./stdioLink.js";
 import {
@@ -14,28 +16,8 @@ import {
   RpcError,
   RpcPeer,
   type HostIdentity,
-  type EventPort,
   type RpcChannel,
 } from "../ipc/extensionHost.js";
-
-/** Node's port in Electron's shape: a listener is handed `{ data }`. */
-function electronShaped(port: MessagePort): EventPort {
-  return {
-    postMessage: (message) => port.postMessage(message),
-    on(event: "message" | "close", listener: (event: never) => void) {
-      if (event === "message") {
-        port.on("message", (data: unknown) =>
-          (listener as (event: { data: unknown }) => void)({ data }),
-        );
-      } else {
-        port.on("close", listener as () => void);
-      }
-      return this;
-    },
-    start: () => port.start(),
-    close: () => port.close(),
-  };
-}
 
 interface Pair {
   readonly a: RpcChannel;
@@ -84,12 +66,11 @@ function linkPair(): Pair {
   };
 }
 
-const IDENTITY: HostIdentity = {
+const IDENTITY: HostIdentity = aHostIdentity({
   roles: ["machine"],
   pid: 1,
   node: "v24.0.0",
-  digest: "",
-};
+});
 
 const pairs: Pair[] = [];
 afterEach(() => {

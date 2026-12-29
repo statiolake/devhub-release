@@ -6,9 +6,11 @@
  * done in one is `model/browserContainer.ts`'s.
  */
 
+import type { AgentId } from "../../model/ids.js";
 import {
 	ownerOf,
 	type BrowserContainer,
+	keeps,
 } from "../../model/browserContainer.js";
 
 /** A profile tabs are made in: the session, and the partition that names it. */
@@ -40,7 +42,7 @@ export class TabContainers {
 
 	/** The profile of `container`, made the first time a tab goes in it. */
 	profileOf(container: BrowserContainer): BrowserProfile {
-		if (container.kind === "full") return this.ports.profile;
+		if (keeps(container)) return this.ports.profile;
 		const made = this.made.get(container.number);
 		if (made?.container !== container)
 			throw new Error(
@@ -67,7 +69,7 @@ export class TabContainers {
 	}
 
 	/** An Agent's container of that name: the one it has, else a new one. */
-	named(agent: string, name: string): BrowserContainer {
+	named(agent: AgentId, name: string): BrowserContainer {
 		return (
 			this.ofAgent(agent).find((one) => one.of?.name === name) ??
 			this.make({ kind: "secret", number: this.free(), of: { agent, name } })
@@ -75,7 +77,7 @@ export class TabContainers {
 	}
 
 	/** An Agent's container of its own, new, by the smallest of 1, 2, 3 … that names none of its. */
-	freshOf(agent: string): BrowserContainer {
+	freshOf(agent: AgentId): BrowserContainer {
 		const used = new Set(this.ofAgent(agent).map((one) => one.of?.name));
 		let n = 1;
 		while (used.has(String(n))) n += 1;
@@ -84,7 +86,7 @@ export class TabContainers {
 
 	/** Every container of the Agent's. */
 	ofAgent(
-		agent: string,
+		agent: AgentId,
 	): readonly Extract<BrowserContainer, { readonly kind: "secret" }>[] {
 		return this.all().filter(
 			(one) => one.kind === "secret" && ownerOf(one) === agent,

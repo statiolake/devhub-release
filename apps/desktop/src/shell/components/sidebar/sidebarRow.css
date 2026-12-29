@@ -89,10 +89,6 @@
 
 .sidebar-glyph {
   display: block;
-  fill: none;
-  stroke: currentcolor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
   stroke-width: 1.5;
 }
 
@@ -194,8 +190,8 @@
  * The fade is that passing-under, drawn. An ellipsis says something was cut,
  * at a particular character, and the row would say it once for the name and
  * once for the branch; a fade says it once, where the text meets the marks.
- * It is a mask on this element only, and a run shorter than the column never
- * reaches the faded part and is drawn whole.
+ * It is a mask on this element only, and a run that fits is drawn whole,
+ * whether its box is the column's width or its own (`.has-issue-title`).
  */
 .row-text {
   display: flex;
@@ -223,19 +219,31 @@
      gradient overlay: an overlay would have to be painted in the row's own
      colour, and a row's colour changes under the pointer and under selection,
      so it would be a third place that has to know the fill. A mask takes the
-     text out instead, whatever is behind it. */
-  mask-image: linear-gradient(
-    to right,
-    black calc(100% - 20px),
-    transparent 100%
-  );
+     text out instead, whatever is behind it.
+
+     It is put on by the run's own overflow: a scroll timeline has no time
+     where there is nothing to scroll, and the animation then does nothing. */
+  animation: row-text-cut linear both;
+  animation-timeline: scroll(self inline);
+}
+
+/* No motion: the one value from end to end. */
+@keyframes row-text-cut {
+  from,
+  to {
+    mask-image: linear-gradient(
+      to right,
+      black calc(100% - 20px),
+      transparent 100%
+    );
+  }
 }
 
 /* A row with tags is not faded, since a tag is whole or not there: the name
    before the tags gives way with an ellipsis (`.row-run`), and so does the
    context after them. So they have the whole line, its last 20 pixels too. */
 .row-text:has(> .row-run > .row-model) {
-  mask-image: none;
+  animation: none;
 }
 
 .row-run:has(> .row-model) ~ :last-child {
@@ -307,7 +315,7 @@
   flex: none;
   padding: 0 var(--space-1);
   border-radius: var(--radius-pill);
-  box-shadow: inset 0 0 0 1px var(--line-soft);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line-soft);
   color: var(--tertiary);
   font-size: var(--text-caption);
   font-weight: var(--weight-regular);
@@ -318,7 +326,7 @@
    accent, on its row. */
 .billing-tag {
   color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: inset 0 0 0 var(--hairline) var(--accent);
   font-weight: var(--weight-semibold);
 }
 
@@ -391,40 +399,14 @@
  * is the row saying what state its pull request is in, and a state you have to
  * hover to see is not one you can scan a list for.
  *
- * At rest it has the button's own `--secondary`, whatever the state is; each
- * state names the colour it *would* wear in `--state-ink`, and the rule under
- * them is the only thing that ever puts it on. Pressed or pointed at it has the
- * button's wash, and its ink stays: its colour is what it is *saying*.
- *
- * What each mark would say in colour, in GitHub's own.
- *
- * The state is named with the kind it belongs to — `is-issue-closed`, not
- * `is-closed` — because "closed" is not one fact here. A closed Issue is work
- * that is finished and wears the purple; a closed pull request is work that
- * was abandoned and wears the red.
- *
- * The green is `--status-idle`, which is the green an idle Agent wears: both
- * mean "nothing is wrong here". A draft names no colour at all — GitHub draws
- * a draft grey, so the fallback below *is* its colour.
+ * At rest it has the button's own `--secondary`, whatever the state is; its
+ * mark names the colour it *would* wear in `--state-ink` (`stateInks.css`), and
+ * the rule under this is the only thing that ever puts it on. Pressed or
+ * pointed at it has the button's wash, and its ink stays: its colour is what
+ * it is *saying*.
  *
  * At rest the mark has no colour and loses nothing by it: it is a shape first,
  * one drawing per state of a pull request and of an Issue. */
-.row-link-button.is-issue-open,
-.row-issue-title.is-issue-open,
-.row-link-button.is-pr-open {
-  --state-ink: var(--status-idle);
-}
-
-.row-link-button.is-issue-closed,
-.row-issue-title.is-issue-closed,
-.row-link-button.is-pr-merged {
-  --state-ink: var(--status-done);
-}
-
-.row-link-button.is-pr-closed {
-  --state-ink: var(--severity-error);
-}
-
 /* The only thing that ever puts a state colour on. One rule, so a state added
    later is lit by having named a colour and by nothing else. The focus in the
    row is `:focus-within`, never `:has(:focus-visible)`: a pseudo-class in
@@ -469,25 +451,17 @@
 .row-mark-badge {
   position: absolute;
   right: -6px;
+  color: var(--state-ink);
   pointer-events: none;
 }
 
 .row-mark-badge[data-glyph="conversation"] {
   top: calc(-1 * var(--space-1));
-  color: var(--status-waiting);
 }
 
 .row-mark-badge[data-glyph^="checks"] {
   bottom: calc(-1 * var(--space-1));
   stroke-width: 2.25;
-}
-
-.row-mark-badge[data-glyph="checksFailing"] {
-  color: var(--status-error);
-}
-
-.row-mark-badge[data-glyph="checksPending"] {
-  color: var(--status-working);
 }
 
 .row-mark-badge[data-glyph="conversation"] path {
@@ -641,7 +615,7 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--badge-ink, currentColor);
+  border: var(--hairline) solid var(--badge-ink, currentColor);
   border-radius: var(--radius-small);
   color: var(--badge-ink, currentColor);
   font-size: var(--text-caption);

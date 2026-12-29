@@ -7,8 +7,8 @@
  * with each reason and how many tests it kept from running.
  */
 
-import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
+import { isRunnable } from "../main/runtime/runnable.js";
 import type { TestContext, TestOptions } from "vitest";
 
 declare module "vitest" {
@@ -45,14 +45,9 @@ export function skipFor(
 
 /** `program` is not on PATH, and what brings it. */
 export function lacksProgram(program: string, brings: string): Lack {
-  const found = (process.env["PATH"] ?? "").split(delimiter).some((folder) => {
-    try {
-      accessSync(join(folder, program), constants.X_OK);
-      return folder !== "";
-    } catch {
-      return false;
-    }
-  });
+  const found = (process.env["PATH"] ?? "")
+    .split(delimiter)
+    .some((folder) => folder !== "" && isRunnable(join(folder, program)));
   return found ? undefined : `There is no ${program} on PATH: ${brings}.`;
 }
 

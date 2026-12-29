@@ -47,6 +47,8 @@ export interface InstalledBeside {
 	readonly manifest: ExtensionManifest;
 }
 
+const ONE_OFF = "使うには、どちらかをオフにしてください";
+
 /**
  * Why `repository` with `manifest` may not run beside `others`, naming the
  * one it clashes with, or nothing. What one extension alone may hold is here,
@@ -71,7 +73,7 @@ export function extensionConflict(
 		return (
 			`"${manifest.name}" は \`links\` 権限を宣言していますが、` +
 			`${already(holder)}持っています。` +
-			"ファイルリンクを扱える拡張機能は 1 つだけです"
+			`ファイルリンクを扱える拡張機能は 1 つだけです。${ONE_OFF}`
 		);
 	for (const entry of manifest.command?.task ?? []) {
 		if (entry.key === undefined) continue;
@@ -83,7 +85,7 @@ export function extensionConflict(
 			return (
 				`"${manifest.name}" のタスク項目 ${entry.id} はキー ${entry.key} を使いますが、` +
 				`${already(other)} ${taken.id} に使っています。` +
-				"1 つのキーで実行できるタスク項目は 1 つだけです"
+				`1 つのキーで実行できるタスク項目は 1 つだけです。${ONE_OFF}`
 			);
 		}
 	}

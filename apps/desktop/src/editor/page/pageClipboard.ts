@@ -6,7 +6,23 @@
  */
 
 import type { ClipboardPort } from "../core/registers";
+import type { Notice } from "../../model/notice";
+import { failureWords } from "../../shell/failure";
 import type { EditorPagePorts } from "./controller";
+
+/** What the person is told of a use of the system clipboard that failed. */
+export const clipboardFailed = (
+  use: "read" | "write",
+  error: unknown,
+): Notice => ({
+  key: "clipboard",
+  level: "error",
+  summary:
+    use === "write"
+      ? "クリップボードに書き込めませんでした"
+      : "クリップボードを読み込めませんでした",
+  detail: failureWords(error),
+});
 
 export class PageClipboard implements ClipboardPort {
   private copy = "";
@@ -18,6 +34,7 @@ export class PageClipboard implements ClipboardPort {
       EditorPagePorts,
       "readClipboard" | "writeClipboard"
     >,
+    private readonly report: (notice: Notice) => void,
   ) {}
 
   read(): string {
@@ -25,10 +42,12 @@ export class PageClipboard implements ClipboardPort {
   }
 
   write(text: string): void {
-    void this.put(text);
+    this.put(text).catch((error: unknown) => {
+      this.report(clipboardFailed("write", error));
+    });
   }
 
-  /** Write `text`: read at once as the clipboard's, and settled once the system has it. */
+  /** Write `text`: read at once as the clipboard's, and settled once the system has it, or refused it. */
   async put(text: string): Promise<void> {
     this.copy = text;
     this.latest += 1;
@@ -45,10 +64,14 @@ export class PageClipboard implements ClipboardPort {
     void this.refresh();
   }
 
-  /** Read the system clipboard again; settled once the copy is it. */
+  /** Read the system clipboard again; settled once the copy is it, or it is said that it cannot be read. */
   async refresh(): Promise<void> {
     const asked = (this.latest += 1);
-    const text = await this.system.readClipboard();
-    if (asked === this.latest) this.copy = text;
+    try {
+      const text = await this.system.readClipboard();
+      if (asked === this.latest) this.copy = text;
+    } catch (error: unknown) {
+      this.report(clipboardFailed("read", error));
+    }
   }
 }

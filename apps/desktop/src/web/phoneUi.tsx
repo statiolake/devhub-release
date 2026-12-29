@@ -59,10 +59,7 @@ export class PhoneUiStore implements PhoneUi {
       this.#set({ ...this.#state, menu: { request, choose } });
     });
 
-  readonly confirmOnDesktop = (what: {
-    readonly title: string;
-    readonly detail: string;
-  }): Promise<boolean> =>
+  readonly confirmOnDesktop: PhoneUi["confirmOnDesktop"] = (what) =>
     new Promise((resolve) => {
       this.#state.confirm?.answer(false);
       const answer = (go: boolean) => {
@@ -135,7 +132,12 @@ export function PhoneUiLayer({
         <div className="web-notices">
           <PageNoticeItems notices={pageNotices} />
           {state.notices.map((notice) => (
-            <div key={notice.id} className="web-desktop-notice" role="status">
+            <div
+              key={notice.id}
+              className="mac-float web-desktop-notice"
+              data-shape="panel"
+              role="status"
+            >
               <span>{notice.summary}</span>
               <button
                 type="button"
@@ -152,13 +154,12 @@ export function PhoneUiLayer({
   );
 }
 
-function MenuSheet({
-  items,
-  choose,
-}: {
+interface MenuProps {
   readonly items: readonly ContextMenuItem[];
   readonly choose: (id: string | undefined) => void;
-}) {
+}
+
+function MenuSheet({ items, choose }: MenuProps) {
   return (
     <Sheet
       role="menu"
@@ -181,13 +182,7 @@ function MenuSheet({
 }
 
 /** A menu's items; a submenu's are listed under its name. */
-function MenuItems({
-  items,
-  choose,
-}: {
-  readonly items: readonly ContextMenuItem[];
-  readonly choose: (id: string | undefined) => void;
-}) {
+function MenuItems({ items, choose }: MenuProps) {
   return (
     <>
       {items.map((item) => (
@@ -223,11 +218,7 @@ function ConfirmSheet({
   title,
   detail,
   answer,
-}: {
-  readonly title: string;
-  readonly detail: string;
-  readonly answer: (go: boolean) => void;
-}) {
+}: NonNullable<PhoneUiState["confirm"]>) {
   return (
     <Sheet
       label={title}
@@ -248,7 +239,7 @@ function ConfirmSheet({
       }}
     >
       <h2>{title}</h2>
-      <p className="web-confirm-detail">{detail}</p>
+      <code className="web-confirm-detail">{detail}</code>
       <p className="web-confirm-note">
         ファイルはデスクトップにある DevHub のエディタで開きます。
       </p>

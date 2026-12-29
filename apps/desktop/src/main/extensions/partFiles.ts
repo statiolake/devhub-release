@@ -12,13 +12,13 @@
  */
 
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
-import type { PartFile } from "../../ipc/extensionBroker.js";
+import type { PartFile, FilesSide } from "../../ipc/extensionBroker.js";
 import { isWithin } from "../../model/pathWithin.js";
 import { failureText } from "../../model/failure.js";
 import { stripSlashes } from "../../model/pathNames.js";
 import { canonicalise } from "../cli/canonical.js";
 import { IDENTITY_PATH_MAP } from "../runtime/pathMap.js";
-import type { ServicePlaces } from "./services.js";
+import type { WorkspacePlaces } from "../extensionHosts/hosts.js";
 
 /** A file within a part's reach: its name in the place asked for, and where it really is on the machine. */
 interface Reached {
@@ -28,16 +28,16 @@ interface Reached {
 
 /** Of `role`'s part in the Workspace at `places`: whether it reaches a file, and by which name. */
 export async function partFiles(
-	{ info, machine, toolchain }: ServicePlaces,
+	{ info, machine, toolchain }: WorkspacePlaces,
 	role: PartRole,
 ): Promise<
 	(
 		file: string,
-		to: "machine" | "place",
+		to: FilesSide,
 	) => Promise<Reached | Extract<PartFile, { beyond: string }>>
 > {
 	const paths = role === "toolchain" ? toolchain.paths : IDENTITY_PATH_MAP;
-	const mounted = paths.mounts?.filter((mount) => mount.type === "bind");
+	const mounted = paths.binds;
 	const folders = await Promise.all(
 		mounted === undefined
 			? [canonicalise(machine, stripSlashes(info.folder)).then((at) => at.path)]

@@ -15,7 +15,6 @@ import {
   emptySession,
   withBuffer,
   type Session,
-  type SessionStep,
   isModified,
 } from "./model";
 import { openPath } from "./open";
@@ -29,12 +28,7 @@ import {
   splitWindow,
   tabWindow,
 } from "./windows";
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  expect(step.beep).toBeUndefined();
-  return step.session;
-}
+import { must } from "../core/tree.testKit";
 
 /** A session whose window 1, made for a place, has the keyboard. */
 function one(): Session {

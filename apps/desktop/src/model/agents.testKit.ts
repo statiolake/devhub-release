@@ -1,5 +1,6 @@
 /** Agents, for tests that are not about launching one. */
 
+import { aPromptCache } from "./usage.testKit.js";
 import { NO_META, type AgentMeta } from "./agentMeta.js";
 import type { AppModel } from "./appModel.js";
 import { Agent } from "./agent.js";
@@ -9,7 +10,13 @@ import {
   type AgentProfileKind,
 } from "./agentProfile.js";
 import type { AgentFailure } from "./agentFailure.js";
-import type { AgentId, AgentProfileId, WorkspaceId, SessionId } from "./ids.js";
+import {
+  agentProfileId,
+  type AgentId,
+  type AgentProfileId,
+  type WorkspaceId,
+  type SessionId,
+} from "./ids.js";
 import type {
   AgentInjection,
   AgentRoundReading,
@@ -21,6 +28,26 @@ import type { AgentStatus, UnreadReason } from "./agentStatus.js";
 import type { Close } from "./close.js";
 import type { PermissionAsk, QuestionAsk } from "./conversationReadings.js";
 import type { PromptCache } from "./usage.js";
+
+/** Profiles as a person has them: Claude Code, Codex, and a program of their own. */
+export const claude = AgentProfile.create(
+  agentProfileId("claude"),
+  "Claude",
+  "claude",
+  "claude",
+);
+export const codex = AgentProfile.create(
+  agentProfileId("codex"),
+  "Codex",
+  "codex",
+  "codex",
+);
+export const mine = AgentProfile.create(
+  agentProfileId("mine"),
+  "Mine",
+  "custom",
+  "my-agent",
+);
 
 /** An Agent that has started, added as `AppModel.addAgent` adds one. */
 export function addRunningAgent(
@@ -43,7 +70,7 @@ export interface AgentSaid
   readonly name?: string;
   /** False: the name is DevHub's own. */
   readonly named?: boolean;
-  readonly workspaceId?: string;
+  readonly workspaceId?: WorkspaceId;
   readonly kind?: AgentProfileKind;
   /** `tui`: the person's own command, where no `kind` is said. */
   readonly presentation?: AgentPresentation;
@@ -72,15 +99,12 @@ export interface AgentSaid
 
 /** A prompt cache last written at `at`. */
 function cacheWritten(at: number): PromptCache {
-  return {
+  return aPromptCache({
     ttlSeconds: 300,
     ttlKnown: true,
     expiresAt: at + 300_000,
-    hitRatio: undefined,
     requests: 1,
-    misses: 0,
-    recacheTokens: undefined,
-  };
+  });
 }
 
 /** The Agent a test says, standing in no model. */
@@ -100,7 +124,7 @@ export function agentAs(said: AgentSaid): Agent {
     unread,
   } = said;
   const agent = Agent.restore({
-    id: id as AgentId,
+    id: id,
     workspaceId: workspaceId as WorkspaceId,
     profile: AgentProfile.create(
       profileId as AgentProfileId,

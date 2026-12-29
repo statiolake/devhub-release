@@ -4,8 +4,8 @@
  */
 
 import type { JsonValue } from "../../model/jsonValue.js";
-import { RPC_ERRORS, RpcError } from "../../ipc/extensionHost.js";
-import { type Caller, refused } from "../../ipc/extensionAccess.js";
+import { RPC_ERRORS, RpcError, refused } from "../../ipc/extensionHost.js";
+import type { Caller } from "../../ipc/extensionAccess.js";
 import { argumentReaders } from "../../model/extensions/arguments.js";
 
 /** What answers a member. */

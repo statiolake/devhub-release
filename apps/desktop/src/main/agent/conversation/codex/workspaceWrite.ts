@@ -82,7 +82,8 @@ const configRead = (folder: string) => ({
 	params: { cwd: folder, includeLayers: false },
 });
 
-const trusting = (project: string | undefined): readonly string[] =>
+/** Codex's arguments that have it take `project` as trusted for this run. */
+export const trusting = (project: string | undefined): readonly string[] =>
 	project === undefined
 		? []
 		: ["-c", `projects={${JSON.stringify(project)}={trust_level="trusted"}}`];

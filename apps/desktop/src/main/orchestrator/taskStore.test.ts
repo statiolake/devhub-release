@@ -16,7 +16,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import { keepAside } from "../storage/jsonFile.js";
-import { TASKS_FILE, TaskStore } from "./taskStore.js";
+import { TaskStore } from "./taskStore.js";
+import { TASKS_FILE } from "../../model/tasksFile.js";
 import type { TaskStoreIo } from "./tasksOnDisk.js";
 import { taskRef } from "../../model/plan.js";
 import {
@@ -114,8 +115,8 @@ describe("the task store on disk", () => {
 				row(open.id, "ci_failing", 1),
 			],
 		);
-		store.complete(done.id, undefined, 2);
-		store.drop([dropped.id], 2);
+		store.close(done.id, { how: "完了" }, 2);
+		store.close(dropped.id, { how: "外す" }, 2);
 		expect(store.rows()).toEqual([row(open.id, "ci_failing", 1)]);
 		store.flush();
 		expect(TaskStore.load(dir).store.rows()).toEqual([
@@ -742,7 +743,7 @@ describe("the task store on disk", () => {
 		store.onChange(() => (told += 1));
 		const task = store.createTask({ title: "A" }, 1);
 		store.edit(task.id, { title: "B" }, 2);
-		store.complete(task.id, undefined, 3);
+		store.close(task.id, { how: "完了" }, 3);
 		expect(told).toBe(3);
 	});
 
@@ -960,7 +961,7 @@ describe("one open task per item", () => {
 	it("allows a new task for an Issue once the open task is done", () => {
 		const { store } = TaskStore.load(folder());
 		const first = store.createTask({ title: "A", issue: ISSUE }, 1);
-		store.complete(first.id, "済み", 2);
+		store.close(first.id, { how: "完了", note: "済み" }, 2);
 		expect(() =>
 			store.createTask({ title: "B", issue: ISSUE }, 3),
 		).not.toThrow();

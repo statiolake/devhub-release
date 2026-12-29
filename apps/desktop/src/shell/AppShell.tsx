@@ -11,13 +11,13 @@
  * What goes wrong here is handed to main and drawn with the notices.
  */
 
+import { titleBarShown } from "./appearance";
 import { ChordKeys } from "./ChordKeys";
 import { useLayoutEffect } from "react";
 import { ShellPageProvider } from "./ShellPageContext";
 import { TitleBar } from "./components/shell/TitleBar";
 import { SurfaceViewport } from "./components/shell/SurfaceViewport";
 import { useModel } from "./model/documentModel";
-import { APPEARANCE } from "../model/configTables/appearance";
 
 export function AppShell() {
   return (
@@ -30,20 +30,18 @@ export function AppShell() {
 function Workbench() {
   // What the workbench draws, and nothing else of the Model: a snapshot in
   // which none of it moved draws nothing here.
-  const view = useModel(
-    ["snapshot", "appearance"],
-    ({ snapshot, appearance }) =>
-      snapshot === undefined
-        ? undefined
-        : {
-            readiness: snapshot.readiness,
-            sidebarCollapsed: snapshot.sidebar.collapsed,
-            canGoBack: snapshot.history?.canGoBack ?? false,
-            canGoForward: snapshot.history?.canGoForward ?? false,
-            keepAwake: snapshot.keepAwake === true,
-            unreadNotifications: snapshot.unreadNotifications ?? 0,
-            titleBar: appearance?.titleBar ?? APPEARANCE.keys.title_bar.default,
-          },
+  const view = useModel(["snapshot", "appearance"], ({ snapshot, ...rest }) =>
+    snapshot === undefined
+      ? undefined
+      : {
+          readiness: snapshot.readiness,
+          sidebarCollapsed: snapshot.sidebar.collapsed,
+          canGoBack: snapshot.history?.canGoBack ?? false,
+          canGoForward: snapshot.history?.canGoForward ?? false,
+          keepAwake: snapshot.keepAwake === true,
+          unreadNotifications: snapshot.unreadNotifications ?? 0,
+          titleBar: titleBarShown(rest),
+        },
   );
 
   // `index.html` shows DevHub starting until the snapshot is drawn.

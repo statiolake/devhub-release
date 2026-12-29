@@ -11,6 +11,7 @@ import {
   textAt,
   type Cell,
   type Rows,
+  lastCell,
 } from "./terminalSelection.js";
 
 /** A match, both ends inclusive: a wide character whole. */
@@ -53,14 +54,9 @@ export function foundOnLine(
     at >= 0;
     at = nextMatch(folded, wanted, options.word, at + wanted.length)
   ) {
-    const end = cellAt(at + wanted.length - 1);
     found.push({
       start: cellAt(at),
-      // The right half of a wide character goes with it.
-      end:
-        end.x + 1 < rows.width && rows.cell(end.x + 1, end.y) === ""
-          ? { x: end.x + 1, y: end.y }
-          : end,
+      end: lastCell(rows, cellAt(at + wanted.length - 1)),
     });
   }
   return found;

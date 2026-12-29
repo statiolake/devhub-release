@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError } from "./configError.js";
 import { configOntoDocument } from "./configWriting.js";
 import { defaultConfig, parseConfig } from "./config.js";
 import {
@@ -9,18 +8,10 @@ import {
   scratchDailyProblem,
 } from "./scratchDay.js";
 import { expandHome } from "./homePath.js";
+import { codeOf } from "./config.testKit.js";
 
 function scratchSetting(daily: string): string {
   return `version = 2\n[scratch]\ndaily = ${JSON.stringify(daily)}\n`;
-}
-
-function codeOf(run: () => unknown): string | undefined {
-  try {
-    run();
-  } catch (error) {
-    return error instanceof ConfigError ? error.code : "not-a-config-error";
-  }
-  return undefined;
 }
 
 describe("[scratch] daily", () => {

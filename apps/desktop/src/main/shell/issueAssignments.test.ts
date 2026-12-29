@@ -3,10 +3,11 @@
  * is opened, and what the sheet's and the command line's ways share.
  */
 
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { codex } from "../../model/agents.testKit.js";
 import { describe, expect, it } from "vitest";
 import { defaultConfig, type Config } from "../../model/config.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { agentId, workspaceId } from "../../model/ids.js";
 import {
 	requestedLocation,
 	type IntentOutcome,
@@ -35,8 +36,18 @@ function config(template = "Work on {{ISSUE_URL}}"): Config {
 	return {
 		...config,
 		agent_profiles: [
-			{ ...profile, id: "codex", kind: "codex", display_name: "Codex" },
-			{ ...profile, id: "mine", kind: "custom", display_name: "Mine" },
+			{
+				...profile,
+				id: anAgentProfileId("codex"),
+				kind: "codex",
+				display_name: "Codex",
+			},
+			{
+				...profile,
+				id: anAgentProfileId("mine"),
+				kind: "custom",
+				display_name: "Mine",
+			},
 		],
 		agent_actions: [
 			{
@@ -83,18 +94,7 @@ function world(template?: string) {
 		},
 		askForAgent: (start) => {
 			asked.push(start);
-			model.addAgent(
-				WS,
-				AGENT,
-				AgentProfile.create(
-					agentProfileId("codex"),
-					"Codex",
-					"codex",
-					"codex",
-					[],
-					new Map(),
-				),
-			);
+			model.addAgent(WS, AGENT, codex);
 			return Promise.resolve({ id: AGENT, started });
 		},
 		sayToAgent: (_agent, _kind, _action, values, review) => {
@@ -110,7 +110,7 @@ describe("an Issue assigned", () => {
 		const done = await issues.assign({
 			issueUrl: ISSUE,
 			place: PLACE,
-			profileId: "codex",
+			profileId: anAgentProfileId("codex"),
 			actionId: "start",
 		});
 		expect(done).toMatchObject({ workspaceId: WS, agentId: AGENT });
@@ -128,7 +128,7 @@ describe("an Issue assigned", () => {
 			{
 				issueUrl: ISSUE,
 				place: PLACE,
-				profileId: "codex",
+				profileId: anAgentProfileId("codex"),
 				actionId: "start",
 			},
 			{ review: false, focus: "none" },
@@ -156,7 +156,7 @@ describe("an Issue assigned", () => {
 			issues.assign({
 				issueUrl: ISSUE,
 				place: PLACE,
-				profileId: "mine",
+				profileId: anAgentProfileId("mine"),
 				actionId: "start",
 			}),
 		).rejects.toThrow("「Mine」");
@@ -169,7 +169,7 @@ describe("an Issue assigned", () => {
 			issues.assign({
 				issueUrl: "https://example.com/7",
 				place: PLACE,
-				profileId: "codex",
+				profileId: anAgentProfileId("codex"),
 			}),
 		).rejects.toThrow();
 		await expect(
@@ -216,7 +216,7 @@ describe("the first message of an Issue's agent", () => {
 		const request = {
 			issueUrl: ISSUE,
 			place: PLACE,
-			profileId: "codex",
+			profileId: anAgentProfileId("codex"),
 			actionId: "start",
 		};
 		await expect(

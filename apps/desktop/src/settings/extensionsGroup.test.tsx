@@ -8,6 +8,8 @@
  * refusal with Retry. What main does of it is `main/extensions/presses.test.ts`'s.
  */
 
+import { anExtensionStatus } from "../model/extensions/status.testKit";
+import type { ExtensionAsk, ExtensionStatus } from "../model/extensions/status";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -21,7 +23,6 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   ExtensionPressedWire,
-  ExtensionStatusWire,
   ExtensionsSettingsApi,
 } from "../ipc/extensions";
 import {
@@ -45,7 +46,7 @@ const config = testConfig({
   },
 });
 
-const ASKS = [
+const ASKS: readonly ExtensionAsk[] = [
   {
     role: "machine",
     items: [
@@ -65,21 +66,21 @@ const card = (name = "Docker") => screen.findByRole("region", { name });
 const allowGroup = (tag: string, title = "Docker") =>
   screen.findByRole("group", { name: `${title} ${tag} の許可` });
 
-const row = (patch: Partial<ExtensionStatusWire>): ExtensionStatusWire => ({
-  repository: "me/docker.devhub",
-  state: "installed",
-  title: "Docker",
-  version: "v1.2.0",
-  enabled: true,
-  problems: [],
-  ...patch,
-});
+const row = (patch: Partial<ExtensionStatus>): ExtensionStatus =>
+  anExtensionStatus({
+    repository: "me/docker.devhub",
+    state: "installed",
+    title: "Docker",
+    version: "v1.2.0",
+    enabled: true,
+    ...patch,
+  });
 
 const DOCKER = "me/docker.devhub";
 
 /** Main, as the window hears it: `tell` says how the extensions stand now. */
 function mainWith(
-  rows: readonly ExtensionStatusWire[],
+  rows: readonly ExtensionStatus[],
   pressed: Readonly<Record<string, ExtensionPressedWire>> = {},
 ) {
   const listeners = new Set<
@@ -114,10 +115,7 @@ function mainWith(
 }
 
 /** The one extension's row, with what `rows` says of it: drawn, over `mainWith`. */
-function open(
-  patch: Partial<ExtensionStatusWire>,
-  pressed?: ExtensionPressedWire,
-) {
+function open(patch: Partial<ExtensionStatus>, pressed?: ExtensionPressedWire) {
   const main = mainWith(
     [row(patch)],
     pressed === undefined ? {} : { [DOCKER]: pressed },
@@ -374,7 +372,7 @@ describe("the Settings window's Extensions screen", () => {
         client={{
           ...client,
           extensions: mainWith([row({ state: "not-installed" })]).api,
-          subscribeSection: (listener) => {
+          onShowSection: (listener) => {
             show = listener;
             return () => undefined;
           },
@@ -422,7 +420,7 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
       },
     },
   });
-  const rows = (): ExtensionStatusWire[] => [
+  const rows = (): ExtensionStatus[] => [
     row({ repository: "me/fine.devhub", title: "Fine", version: "v1.0.0" }),
     row({
       repository: "me/new.devhub",
@@ -492,7 +490,7 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
   });
 
   /** `rows`, with `name` installed and allowed. */
-  const installedIn = (of: readonly ExtensionStatusWire[], name: string) =>
+  const installedIn = (of: readonly ExtensionStatus[], name: string) =>
     of.map((one) =>
       one.repository === name
         ? { ...one, state: "installed" as const, installedTag: undefined }
@@ -644,7 +642,7 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
       <ExtensionsGroup config={three} change={vi.fn()} api={main.api} />,
     );
     await card("New");
-    let now: readonly ExtensionStatusWire[] = rows();
+    let now: readonly ExtensionStatus[] = rows();
     expect(container.querySelectorAll("[data-sync-item]")).toHaveLength(3);
     now = installedIn(now, "me/new.devhub");
     main.tell({ rows: now });

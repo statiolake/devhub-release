@@ -1,15 +1,19 @@
 /** Codex's plan limits, asked of `codex app-server`. */
 
-import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
+import { usageRefused } from "../usageSource.js";
 import type { UsageReading } from "../../../../model/usage.js";
 import { Refusal } from "../../../../model/refusal.js";
 import {
 	type LineProcess,
 	PendingRequests,
-	saidBy,
 } from "../../../process/lineProcess.js";
 import type { UsageSource } from "../usageSource.js";
-import { accountResponse, decodeLine, rateLimits } from "./decode.js";
+import {
+	accountResponse,
+	decodeLine,
+	rateLimits,
+	refusalWords,
+} from "./decode.js";
 import { codexInitialize, INITIALIZED } from "./initialize.js";
 import type { GetAccountParams } from "./protocol/v2/GetAccountParams.js";
 import { Reader } from "./reader.js";
@@ -80,11 +84,7 @@ export class CodexUsageSource implements UsageSource {
 		const answer = this.#pending.wait(String(id));
 		this.child.send({ id, method, params });
 		const outcome = await answer;
-		if (!outcome.ok)
-			throw new Refusal(
-				`codex refused ${method}: ${outcome.error}`,
-				`Codex が使用量の問い合わせを断りました${saidBy(AGENT_KIND_NAMES.codex, outcome.error)}。`,
-			);
+		if (!outcome.ok) throw usageRefused("codex", method, outcome.error);
 		return outcome.result;
 	}
 
@@ -108,7 +108,7 @@ export class CodexUsageSource implements UsageSource {
 						message.id === null ? "null" : String(message.id),
 						{
 							ok: false,
-							error: `${message.message} (${String(message.code)})`,
+							error: refusalWords(message),
 						},
 					);
 			}

@@ -7,23 +7,15 @@
 
 import { createContext, useContext, useMemo } from "react";
 import type { ReactNode } from "react";
-import type { AppIntentWire, AppOutcomeWire } from "../ipc/appShell";
 import { shellBridge } from "./window/bridge";
-import { documentModel } from "./model/documentModel";
+import { windowCalls, type WindowCalls } from "./model/windowCalls";
 
 /**
  * The calls the shell region makes. What it draws it reads from the
  * document's Model (`model/documentModel.ts`), each part where it is drawn.
  */
-export interface ShellPageValue {
-  readonly dispatch: (
-    intent: AppIntentWire,
-  ) => Promise<AppOutcomeWire | undefined>;
-  /** Get rid of a workspace, whatever kind. **The one path**; see the bridge. */
-  readonly closeWorkspace: (workspaceId: string) => void;
+export interface ShellPageValue extends WindowCalls {
   readonly chooseWorkspaceFolder: () => Promise<string | undefined>;
-  /** Hand a failure to main. What arrived is never raised again. */
-  readonly reportFailure: (error: unknown) => void;
 }
 
 export const ShellPageContext = createContext<ShellPageValue | null>(null);
@@ -37,20 +29,13 @@ export function useShellPage(): ShellPageValue {
 }
 
 export function ShellPageProvider({ children }: { children: ReactNode }) {
-  const value = useMemo<ShellPageValue>(() => {
-    const bridge = shellBridge();
-    const model = documentModel(bridge);
-    return {
-      // This page draws no modals; a confirmation goes to main, which puts
-      // it on the modal layer (the Model's default).
-      dispatch: (intent) => model.dispatch(intent),
-      closeWorkspace: (workspaceId) => {
-        void bridge.closeWorkspace(workspaceId).catch(model.raise);
-      },
-      chooseWorkspaceFolder: () => bridge.chooseWorkspaceFolder(),
-      reportFailure: model.raise,
-    };
-  }, []);
+  const value = useMemo<ShellPageValue>(
+    () => ({
+      ...windowCalls(),
+      chooseWorkspaceFolder: () => shellBridge().chooseWorkspaceFolder(),
+    }),
+    [],
+  );
   return (
     <ShellPageContext.Provider value={value}>
       {children}

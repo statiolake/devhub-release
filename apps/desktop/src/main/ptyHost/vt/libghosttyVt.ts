@@ -18,11 +18,13 @@
  * numbers below are `include/ghostty/vt/*.h` at the `vt-1.0.0` tag.
  */
 
+import { joinBytes } from "../../../model/joinBytes.js";
 import type {
 	VtCursor,
 	VtFrame,
 	VtRow,
 	VtStyle,
+	EngineColors,
 } from "../../../ipc/terminalControl.js";
 
 export type { VtCursor, VtFrame, VtRow, VtStyle };
@@ -363,6 +365,13 @@ const GRAPHEME_CLUSTERING = 2027;
 /** DECOM: the cursor is placed relative to the scroll region. */
 const ORIGIN = 6;
 
+/** A colour as the library has it: its red, green and blue, a byte each. */
+const rgbBytes = (colour: number): readonly number[] => [
+	(colour >> 16) & 0xff,
+	(colour >> 8) & 0xff,
+	colour & 0xff,
+];
+
 /**
  * One pane's engine, kept to what tmux makes of the same bytes (`write`):
  * mode 2027 (grapheme clustering) is on and kept on, since that is how tmux
@@ -441,7 +450,7 @@ export class VtPane {
 	 */
 	write(chunk: Uint8Array): void {
 		if (this.#disposed || chunk.length === 0) return;
-		const bytes = joined(this.#held, chunk);
+		const bytes = joinBytes([this.#held, chunk]);
 		this.#held = NOTHING;
 		const { ex } = this.#lib;
 		if (bytes.length > this.#inputCap) {
@@ -599,18 +608,15 @@ export class VtPane {
 	}
 
 	/** The colours that default cells and the 256 palette entries resolve to. */
-	setColors(colors: {
-		readonly foreground: number;
-		readonly background: number;
-		readonly cursor?: number;
-		readonly palette?: readonly number[];
-	}): void {
+	setColors(
+		colors: EngineColors & {
+			readonly cursor?: number;
+		},
+	): void {
 		const { ex, s } = this.#lib;
 		const rgb = (option: TerminalOption, value: number) => {
 			const { u8 } = this.#lib.views();
-			u8[s + S.u32] = (value >> 16) & 0xff;
-			u8[s + S.u32 + 1] = (value >> 8) & 0xff;
-			u8[s + S.u32 + 2] = value & 0xff;
+			u8.set(rgbBytes(value), s + S.u32);
 			ex.ghostty_terminal_set(this.#term, option, s + S.u32);
 		};
 		rgb(TerminalOption.ColorForeground, colors.foreground);
@@ -621,9 +627,7 @@ export class VtPane {
 			const pointer = ex.ghostty_wasm_alloc(768);
 			const { u8 } = this.#lib.views();
 			colors.palette.forEach((value, i) => {
-				u8[pointer + i * 3] = (value >> 16) & 0xff;
-				u8[pointer + i * 3 + 1] = (value >> 8) & 0xff;
-				u8[pointer + i * 3 + 2] = value & 0xff;
+				u8.set(rgbBytes(value), pointer + i * 3);
 			});
 			ex.ghostty_terminal_set(this.#term, TerminalOption.ColorPalette, pointer);
 			ex.ghostty_wasm_free(pointer, 768);
@@ -643,12 +647,7 @@ export class VtPane {
 		const full = all || dirtyKind === Dirty.Full;
 		const rows: VtRow[] = [];
 		if (full || dirtyKind !== Dirty.False) {
-			lib.views().dv.setUint32(s + S.out, this.#rowIter, true);
-			ex.ghostty_render_state_get(
-				this.#render,
-				RenderData.RowIterator,
-				s + S.out,
-			);
+			this.#fromFirstRow();
 			if (all) {
 				let y = 0;
 				while (
@@ -708,18 +707,12 @@ export class VtPane {
 		if (this.#disposed) return [];
 		const n = Math.min(Math.trunc(count), this.viewport.back);
 		if (n <= 0) return [];
-		const lib = this.#lib;
-		const { ex, s } = lib;
+		const { ex } = this.#lib;
 		this.scroll(n);
 		const rows: VtRow[] = [];
 		try {
 			ex.ghostty_render_state_update(this.#render, this.#term);
-			lib.views().dv.setUint32(s + S.out, this.#rowIter, true);
-			ex.ghostty_render_state_get(
-				this.#render,
-				RenderData.RowIterator,
-				s + S.out,
-			);
+			this.#fromFirstRow();
 			let y = 0;
 			while (
 				y < this.#rows &&
@@ -740,16 +733,10 @@ export class VtPane {
 	 * gesture steps the copy cursor over (`copyCursor.ts`).
 	 */
 	rowCells(y: number): string[] {
-		const lib = this.#lib;
-		const { ex, s } = lib;
+		const { ex } = this.#lib;
 		if (y < 0 || y >= this.#rows) return [];
 		ex.ghostty_render_state_update(this.#render, this.#term);
-		lib.views().dv.setUint32(s + S.out, this.#rowIter, true);
-		ex.ghostty_render_state_get(
-			this.#render,
-			RenderData.RowIterator,
-			s + S.out,
-		);
+		this.#fromFirstRow();
 		for (let at = 0; at <= y; at++)
 			if (ex.ghostty_render_state_row_iterator_next(this.#rowIter) === 0)
 				return [];
@@ -773,15 +760,7 @@ export class VtPane {
 		const { ex, s } = lib;
 		const cols = this.#cols;
 		const cells = new Array<string>(cols).fill(" ");
-		const { dv, u8 } = lib.views();
-		u8.fill(0, s + S.point, s + S.point + 24);
-		dv.setUint32(s + S.point, PointScreen, true);
-		dv.setUint32(s + S.point + 12, y, true);
-		if (
-			ex.ghostty_terminal_grid_ref(this.#term, s + S.point, s + S.ref) !==
-			SUCCESS
-		)
-			return undefined;
+		if (!this.#refer(PointScreen, 0, y)) return undefined;
 		let wrapped = false;
 		if (ex.ghostty_grid_ref_row(s + S.ref, s + S.raw) === SUCCESS) {
 			const row = lib.views().dv.getBigUint64(s + S.raw, true);
@@ -848,6 +827,17 @@ export class VtPane {
 		if (this.#input !== 0) ex.ghostty_wasm_free(this.#input, this.#inputCap);
 	}
 
+	/** The row iterator before the first row of the render state as it was last updated. */
+	#fromFirstRow(): void {
+		const { ex, s } = this.#lib;
+		this.#lib.views().dv.setUint32(s + S.out, this.#rowIter, true);
+		ex.ghostty_render_state_get(
+			this.#render,
+			RenderData.RowIterator,
+			s + S.out,
+		);
+	}
+
 	#readRow(y: number): VtRow {
 		const lib = this.#lib;
 		const { ex, s } = lib;
@@ -909,21 +899,26 @@ export class VtPane {
 		};
 	}
 
+	/** `S.ref` made to name the cell at `x`, `y` of `space`; false: there is none. */
+	#refer(space: number, x: number, y: number): boolean {
+		const { ex, s } = this.#lib;
+		const { dv, u8 } = this.#lib.views();
+		u8.fill(0, s + S.point, s + S.point + 24);
+		dv.setUint32(s + S.point, space, true);
+		dv.setUint16(s + S.point + 8, x, true);
+		dv.setUint32(s + S.point + 12, y, true);
+		return (
+			ex.ghostty_terminal_grid_ref(this.#term, s + S.point, s + S.ref) ===
+			SUCCESS
+		);
+	}
+
 	/** The OSC 8 link of the viewport's cell, interned; 0 none. */
 	#linkAt(x: number, y: number): number {
 		const lib = this.#lib;
 		const { ex, s } = lib;
-		const { dv, u8 } = lib.views();
-		u8.fill(0, s + S.point, s + S.point + 24);
-		dv.setUint32(s + S.point, PointViewport, true);
-		dv.setUint16(s + S.point + 8, x, true);
-		dv.setUint32(s + S.point + 12, y, true);
-		if (
-			ex.ghostty_terminal_grid_ref(this.#term, s + S.point, s + S.ref) !==
-			SUCCESS
-		)
-			return 0;
-		dv.setUint32(s + S.written, 0, true);
+		if (!this.#refer(PointViewport, x, y)) return 0;
+		lib.views().dv.setUint32(s + S.written, 0, true);
 		const result = ex.ghostty_grid_ref_hyperlink_uri(
 			s + S.ref,
 			s + S.graphemes,
@@ -1150,14 +1145,6 @@ function marks(bytes: Uint8Array): Mark[] {
 			found.push({ kind: "cut", at, end: bytes.length });
 	}
 	return found;
-}
-
-function joined(head: Uint8Array, tail: Uint8Array): Uint8Array {
-	if (head.length === 0) return tail;
-	const both = new Uint8Array(head.length + tail.length);
-	both.set(head);
-	both.set(tail, head.length);
-	return both;
 }
 
 function rgbAt(u8: Uint8Array, at: number): number {

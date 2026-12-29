@@ -1,3 +1,4 @@
+import { aFailedAct } from "./failedAct.testKit.js";
 import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import type { FailedAct } from "./failedAct.js";
@@ -25,14 +26,11 @@ import {
 } from "./wait.js";
 
 /** Its clean-up failed, tried again at 05:18. */
-const failed: FailedAct = {
-  act: "cleanup",
+const failed: FailedAct = aFailedAct({
   reason: { message: "Permission denied", shown: "権限がありません" },
   tries: 2,
-  since: 0,
-  at: 0,
   next: new Date(2026, 0, 5, 5, 18).getTime(),
-};
+});
 
 const AT_WORK: Said = {
   working: true,

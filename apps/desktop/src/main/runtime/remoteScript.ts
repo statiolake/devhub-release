@@ -10,12 +10,17 @@ import {
 	RuntimeFileError,
 	type StreamEnd,
 } from "./runtime.js";
-import { shellQuote } from "../../model/shellQuote.js";
-import { programWhy } from "../../model/programSaid.js";
+import { shellQuote, shellQuoteArgv } from "../../model/shellQuote.js";
+import { programWhy, STDERR_KEPT } from "../../model/programSaid.js";
+import { megabytes } from "../../model/amounts.js";
+import { Refusal } from "../../model/refusal.js";
 import { type MachineNames, machinePrefix } from "../../model/machineName.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import { portFailure, type PortFailure } from "../terminal/ports.js";
-import { isEnvironmentName } from "../../model/agentProfile.js";
+import { mustBeEnvironmentName } from "../../model/agentProfile.js";
+import { errnoFromMessage } from "../../model/errnoSaid.js";
+
+export const NOTHING_TO_RUN = "a runtime exec needs a program to run";
 
 /**
  * The prefix every message composed into a remote script carries.
@@ -27,12 +32,26 @@ import { isEnvironmentName } from "../../model/agentProfile.js";
  */
 export const SCRIPT_MARKER = "devhub-exec:";
 
-/** Bounds for the small answers the filesystem scripts give. */
-export const PROBE_LIMITS: ExecLimits = {
-	stdoutBytes: 1024 * 1024,
-	stderrBytes: 8 * 1024,
-	overflow: { kind: "truncate" },
-};
+/** The bounds of an answer that is read whole: one longer than `stdoutBytes` is refused, never read cut short. */
+export function wholeAnswer(stdoutBytes: number): ExecLimits {
+	return {
+		stdoutBytes,
+		stderrBytes: STDERR_KEPT,
+		overflow: {
+			kind: "fail",
+			failure: () => {
+				const most = megabytes(stdoutBytes);
+				return new Refusal(
+					`a command DevHub ran answered with more than ${most}, the most it reads of this answer: it was stopped, and nothing of the answer was used`,
+					`コマンドの答えが、DevHub の読む上限の ${most} を超えたため、止めました。答えは使っていません。`,
+				);
+			},
+		},
+	};
+}
+
+/** Bounds for the small answers DevHub's own scripts give. */
+export const PROBE_LIMITS = wholeAnswer(1024 * 1024);
 
 /** How long a filesystem probe may go without an answer. */
 export const PROBE_TIMEOUT_MS = 20_000;
@@ -63,7 +82,7 @@ export function remoteScript(request: {
 }): string {
 	const program = request.argv[0];
 	if (program === undefined) {
-		throw new Error("a runtime exec needs a program to run");
+		throw new Error(NOTHING_TO_RUN);
 	}
 	const lines: string[] = [];
 	if (request.cwd !== undefined) {
@@ -74,57 +93,15 @@ export function remoteScript(request: {
 	}
 	for (const [key, value] of Object.entries(request.env ?? {})) {
 		if (value === undefined) continue;
-		if (!isEnvironmentName(key)) {
-			throw new Error(`${key} is not a name a shell can export`);
-		}
+		mustBeEnvironmentName(key);
 		lines.push(`export ${key}=${shellQuote(value)}`);
 	}
 	lines.push(
 		`command -v -- ${shellQuote(program)} >/dev/null 2>&1 || ` +
 			`{ echo ${shellQuote(`${SCRIPT_MARKER} no program ${program}`)} >&2; exit 127; }`,
 	);
-	lines.push(`exec ${request.argv.map(shellQuote).join(" ")}`);
+	lines.push(`exec ${shellQuoteArgv(request.argv)}`);
 	return lines.join("\n");
-}
-
-/**
- * The errno behind a POSIX tool's complaint.
- *
- * `stat`, `ls` and `head` all print `strerror` at the end of their message, on
- * GNU and on BSD alike — the two differ in what comes *before* it (`ls: cannot
- * access 'p': …` against `ls: p: …`), which is exactly the part this does not
- * read. So there is one table rather than one per platform, and a message it
- * does not recognise keeps its own words instead of being rounded to the
- * nearest errno: `RuntimeFileError` carries "could not look", and a wrong errno
- * is worse than an unfamiliar sentence.
- */
-export function errnoFromMessage(message: string): string | undefined {
-	const text = message.toLowerCase();
-	if (
-		text.includes("no such file or directory") ||
-		// dash's words for a file made in a folder that is not there.
-		text.includes("directory nonexistent")
-	)
-		return "ENOENT";
-	if (text.includes("permission denied")) return "EACCES";
-	if (text.includes("operation not permitted")) return "EPERM";
-	if (text.includes("not a directory")) return "ENOTDIR";
-	if (text.includes("is a directory")) return "EISDIR";
-	if (text.includes("directory not empty")) return "ENOTEMPTY";
-	if (text.includes("file name too long")) return "ENAMETOOLONG";
-	if (text.includes("file exists")) return "EEXIST";
-	if (text.includes("no space left on device")) return "ENOSPC";
-	if (text.includes("disk quota exceeded")) return "EDQUOT";
-	if (text.includes("file too large")) return "EFBIG";
-	if (text.includes("text file busy")) return "ETXTBSY";
-	if (text.includes("read-only file system")) return "EROFS";
-	if (
-		text.includes("too many levels of symbolic links") ||
-		text.includes("symbolic link loop")
-	) {
-		return "ELOOP";
-	}
-	return undefined;
 }
 
 /** A command's refusal about `path`, named as Node names this machine's own. */
@@ -132,7 +109,7 @@ export function saidFileError(
 	path: string,
 	result: ExecResult,
 ): RuntimeFileError {
-	const said = programWhy(result.stderr.toString("utf8"));
+	const said = programWhy(result.stderr);
 	return new RuntimeFileError(path, errnoFromMessage(said) ?? said);
 }
 

@@ -169,12 +169,16 @@ export class HistoryScroll {
       wheelDeltaY: (event as { wheelDeltaY?: number }).wheelDeltaY,
     };
     const notch = this.#wheelKind.notch(delta, event.timeStamp);
-    this.#wheelPx += wheelPixels(
-      delta,
-      notch,
-      this.#grid.painter.cell().height,
-      Math.max(1, rows),
-    );
+    // The wheel is in the window's pixels, the grid's rests in its own.
+    const { painter } = this.#grid;
+    const zoom = painter.zoom();
+    this.#wheelPx +=
+      wheelPixels(
+        delta,
+        notch,
+        painter.cell().height * zoom,
+        Math.max(1, rows),
+      ) / zoom;
     if (notch) this.#wheelNotched = true;
     this.requestTick();
   }

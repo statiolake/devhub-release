@@ -28,9 +28,9 @@ import {
 	privacyNoticeWords,
 	privacyRefusal,
 	type PrivacyFeature,
-	type PrivacyPane,
 	type PrivacyRefusal,
 } from "../../model/macPrivacy.js";
+import { type PrivacyPane } from "../../model/privacyPanes.js";
 import { failureText } from "../../model/failure.js";
 import type { BoardNotice } from "./noticeBoard.js";
 

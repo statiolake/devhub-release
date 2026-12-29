@@ -1,7 +1,7 @@
 /** A stored condition (`model/condition.ts`) read back. */
 
+import { isRecord } from "../../record.js";
 import { type Condition, isConditionKind } from "../../condition.js";
-import { isRecord } from "../../escalationChecks.js";
 
 /** A stored condition; undefined when it does not read. */
 export function conditionFrom(value: unknown): Condition | undefined {

@@ -4,34 +4,34 @@
  * and its conversation, read without its CLI.
  */
 
+import { resumeRefusedNotice } from "../../model/resumeRefusedNotice.js";
 import { requestedOnMachine } from "../../model/location.js";
-import {
-	type SessionId,
-	agentId as parseAgentId,
-	type AgentId,
-} from "../../model/ids.js";
-import { isFollowedKind } from "../../model/agentProfile.js";
+import { type SessionId, type AgentId } from "../../model/ids.js";
+import { isFollowedKind, AGENT_KIND_NAMES } from "../../model/agentProfile.js";
 import { noTaskAgent } from "../orchestrator/taskPlan.js";
 import { noticeOf, type Notices } from "./notices.js";
 import type { LateServices } from "./lateServices.js";
 import type { PastSessions } from "./pastSessions.js";
 import type { OrchestratorFeed } from "./orchestratorFeed.js";
-import { errorWireAt, NamedFailure, failureText } from "../../model/failure.js";
+import { NamedFailure, failureText } from "../../model/failure.js";
 import type { EndedConversationWire } from "../../ipc/orchestrator.js";
 import { Refusal } from "../../model/refusal.js";
-import { machineRanOn, type TaskAgent } from "../../model/taskAgents.js";
+import {
+	machineRanOn,
+	type TaskAgent,
+	lastSession,
+} from "../../model/taskAgents.js";
 import type { AgentProfiles } from "./agentProfiles.js";
 import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
 import { resumeMark } from "../agent/conversation/journalMarks.js";
 import { claudeHistory } from "../agent/conversation/claude/history.js";
 import {
-	obstacleSaid,
 	ResumeRefused,
 	type FolderObstacle,
 	type ResumeObstacle,
 } from "../../model/resumeObstacle.js";
-import type { ResumeFolders } from "./resumeFolders.js";
-import type { UserIntent } from "../../model/intents.js";
+import type { ResumeFolders } from "../orchestrator/resumeFolders.js";
+import { goTo, type UserIntent } from "../../model/intents.js";
 
 export interface EndedTaskAgentsPorts {
 	/** The tasks and the board; silent while DevHub starts. */
@@ -89,7 +89,7 @@ export class EndedTaskAgents {
 	async #askedAtStop(stopped: readonly TaskAgent[]): Promise<void> {
 		await Promise.all(
 			stopped.map(async (agent) => {
-				const session = agent.sessions.at(-1);
+				const session = lastSession(agent);
 				if (
 					session === undefined ||
 					!isFollowedKind(agent.kind) ||
@@ -198,8 +198,8 @@ export class EndedTaskAgents {
 	 * on the session is stopped), then the CLI started afresh on the id.
 	 * Undefined: refused, and said.
 	 */
-	async resume(agentId: AgentId): Promise<string | undefined> {
-		let running: string;
+	async resume(agentId: AgentId): Promise<AgentId | undefined> {
+		let running: AgentId;
 		try {
 			running = await this.#ports.resumeTaskAgent(agentId);
 		} catch (error: unknown) {
@@ -211,18 +211,10 @@ export class EndedTaskAgents {
 				return undefined;
 			}
 			if (!(error instanceof ResumeRefused)) throw error;
-			this.#ports.notices.report({
-				summary: errorWireAt("conversation_not_resumable").summary,
-				detail: obstacleSaid(error.obstacle),
-				technical: error.message,
-			});
+			this.#ports.notices.report(resumeRefusedNotice(error, error.message));
 			return undefined;
 		}
-		this.#ports.arrive({
-			type: "select_context",
-			context: { kind: "agent", agentId: parseAgentId(running) },
-			reason: "explicit",
-		});
+		this.#ports.arrive(goTo({ kind: "agent", agentId: running }));
 		return running;
 	}
 
@@ -242,7 +234,7 @@ export class EndedTaskAgents {
 				`${found.agent.name} は動いています。そのページで見てください`,
 			);
 		const { agent } = found;
-		const session = agent.sessions.at(-1);
+		const session = lastSession(agent);
 		if (session === undefined)
 			return {
 				kind: "unreadable",
@@ -251,7 +243,7 @@ export class EndedTaskAgents {
 		if (agent.kind !== "claude")
 			return {
 				kind: "unreadable",
-				reason: `${agent.kind === "codex" ? "Codex" : (agent.kind ?? "この CLI")} の会話は CLI を起動しないと読めません。再開すると表示されます。`,
+				reason: `${isFollowedKind(agent.kind) ? AGENT_KIND_NAMES[agent.kind] : (agent.kind ?? "この CLI")} の会話は CLI を起動しないと読めません。再開すると表示されます。`,
 			};
 		if (agent.profileId === undefined || agent.folder === undefined)
 			throw new Refusal(

@@ -19,9 +19,10 @@
  * a press on it, and when the person goes to anything else here.
  */
 
+import { wordsSelected } from "../selection";
 import { type RefObject, useLayoutEffect, useMemo, useRef } from "react";
 import { raisesKeyboard } from "../window/keyboard";
-import { CONVERSATION } from "./chunkElements";
+import { isOf } from "./chunkElements";
 import { OPTION } from "./requestKeys";
 
 /** What of a card gives its focus to the composer: itself, and a question's options. */
@@ -103,11 +104,11 @@ export function useCardHold(
       if (
         !(active instanceof HTMLElement) ||
         !active.matches(HOLDS) ||
-        active.closest(CONVERSATION) !== surface.current
+        !isOf(surface.current, active)
       )
         return;
       // Words selected on it are copied from where they are.
-      if (window.getSelection()?.isCollapsed === false) return;
+      if (wordsSelected()) return;
       hold(active);
     };
     return {
@@ -146,7 +147,7 @@ export function useCardHold(
       if (
         still.current ||
         !(target instanceof HTMLElement) ||
-        target.closest(CONVERSATION) !== root
+        !isOf(root, target)
       )
         return;
       const to = belongs(target, at());

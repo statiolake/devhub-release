@@ -40,6 +40,9 @@ import { bcryptPbkdf } from "./bcryptPbkdf.js";
 import { WireReader, WireWriter } from "./sshWire.js";
 import { Refusal } from "../../../model/refusal.js";
 
+const CHECK_PASSPHRASE =
+	"settings.toml の [[ssh.keys]] の passphrase が指す値を確かめてください。";
+
 /** A key's type as its blob names it. */
 export type SshKeyType =
 	| "ssh-ed25519"
@@ -261,7 +264,7 @@ function parseOpenssh(text: string, passphrase: string | undefined): HeldKey {
 				section = Buffer.concat([decipher.update(sealed), decipher.final()]);
 			} catch {
 				throw new SshKeyRefused(
-					"鍵のパスフレーズが違います (復号できませんでした)。[[ssh.keys]] の passphrase が指す値を確かめてください。",
+					`鍵のパスフレーズが違います (復号できませんでした)。${CHECK_PASSPHRASE}`,
 				);
 			}
 		}
@@ -270,7 +273,7 @@ function parseOpenssh(text: string, passphrase: string | undefined): HeldKey {
 		const check = inner.uint32();
 		if (inner.uint32() !== check)
 			throw new SshKeyRefused(
-				"鍵のパスフレーズが違います (復号した中身の照合が合いません)。[[ssh.keys]] の passphrase が指す値を確かめてください。",
+				`鍵のパスフレーズが違います (復号した中身の照合が合いません)。${CHECK_PASSPHRASE}`,
 			);
 		return opensshKey(inner);
 	} catch (failure: unknown) {
@@ -358,21 +361,27 @@ function unsupportedType(type: string): string {
 	return `鍵の種類 ${type} を DevHub は使えません (使えるのは Ed25519、ECDSA、RSA)。`;
 }
 
+/** The public half as a JWK; none when `point` is not an uncompressed point of the curve. */
+function ecPublic(curve: (typeof CURVES)[EcdsaType], point: Buffer) {
+	if (point[0] !== 4 || point.length !== 1 + 2 * curve.size) return undefined;
+	return {
+		kty: "EC",
+		crv: curve.jwk,
+		x: base64url(point.subarray(1, 1 + curve.size)),
+		y: base64url(point.subarray(1 + curve.size)),
+	};
+}
+
 function ecPrivate(
 	curve: (typeof CURVES)[EcdsaType],
 	point: Buffer,
 	scalar: Buffer,
 ): KeyObject {
-	if (point[0] !== 4 || point.length !== 1 + 2 * curve.size)
+	const known = ecPublic(curve, point);
+	if (known === undefined)
 		throw new SshKeyRefused("ECDSA の鍵の公開点が読めません。");
 	return createPrivateKey({
-		key: {
-			kty: "EC",
-			crv: curve.jwk,
-			x: base64url(point.subarray(1, 1 + curve.size)),
-			y: base64url(point.subarray(1 + curve.size)),
-			d: base64url(padded(scalar, curve.size)),
-		},
+		key: { ...known, d: base64url(padded(scalar, curve.size)) },
 		format: "jwk",
 	});
 }
@@ -393,7 +402,7 @@ function parsePem(text: string, passphrase: string | undefined): HeldKey {
 		if (encrypted && passphrase === undefined) throw passphraseNeeded();
 		if (encrypted)
 			throw new SshKeyRefused(
-				`鍵のパスフレーズが違うか、鍵が読めません (${said})。[[ssh.keys]] の passphrase が指す値を確かめてください。`,
+				`鍵のパスフレーズが違うか、鍵が読めません (${said})。${CHECK_PASSPHRASE}`,
 			);
 		throw new SshKeyRefused(`PEM の秘密鍵として読めません (${said})。`);
 	}
@@ -511,17 +520,8 @@ export function publicKeyOf(blob: Buffer): KeyObject | undefined {
 			const curve = CURVES[type];
 			reader.text();
 			const point = reader.string();
-			if (point[0] !== 4 || point.length !== 1 + 2 * curve.size)
-				return undefined;
-			return createPublicKey({
-				key: {
-					kty: "EC",
-					crv: curve.jwk,
-					x: base64url(point.subarray(1, 1 + curve.size)),
-					y: base64url(point.subarray(1 + curve.size)),
-				},
-				format: "jwk",
-			});
+			const key = ecPublic(curve, point);
+			return key && createPublicKey({ key, format: "jwk" });
 		}
 		return undefined;
 	} catch {

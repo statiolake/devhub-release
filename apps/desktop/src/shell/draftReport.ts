@@ -3,6 +3,7 @@
  * keeps it (`docs/drafts.md`): the one way of any field's.
  */
 
+import { whileAsked } from "./useReading";
 import {
   useCallback,
   useEffect,
@@ -306,21 +307,15 @@ export function useKeptDraft(
     latest.current = { place, failed };
   });
   // Once: read again, the words would come ahead of themselves.
-  useEffect(() => {
-    let live = true;
-    latest.current.place.get().then(
-      (kept) => {
-        if (!live) return;
-        setKnown(kept);
-      },
-      (error: unknown) => {
-        latest.current.failed(error);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
+  useEffect(
+    () =>
+      whileAsked(latest.current.place.get(), setKnown, {
+        say: (error) => {
+          latest.current.failed(error);
+        },
+      }),
+    [],
+  );
   return useDraftReport(
     place.key,
     words,

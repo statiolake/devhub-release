@@ -2,6 +2,7 @@
  * `devhub --tell task …`: tasks, their gates and their order.
  */
 
+import { nextMoment } from "../../../../model/waiting.testKit.js";
 import { anAgentId } from "../../../../model/ids.testKit.js";
 import { taskId } from "../../../../model/orchestrationIds.js";
 import { knownItem } from "../../../../model/github.testKit.js";
@@ -10,6 +11,7 @@ import { parseTellArguments } from "../command.js";
 import { parsePaneOrigin } from "../../../../model/paneOrigin.js";
 import { TASK_CLOSED_NOTE } from "../../../../model/escalations.js";
 import {
+	ledWorld,
 	BRIEF,
 	coordinator,
 	readElsewhere,
@@ -97,7 +99,7 @@ describe("tasks and their gates", () => {
 		await run(["task", "drop", "1"]);
 		for (let i = 0; i < 5; i += 1) await Promise.resolve();
 		ports.service.observe();
-		await new Promise((done) => setTimeout(done, 0));
+		await nextMoment();
 		expect(ports.store.task(taskId(1))).toBeUndefined();
 		const shown = await run(["task", "show", "1"]);
 		expect(shown.message).toMatch(
@@ -153,7 +155,7 @@ describe("tasks and their gates", () => {
 			"plan: 前が未了 (gate=1 external 'Carol の返事')",
 		);
 		// A condition already true meets it at once, said in the answer.
-		ports.clock.now = Date.parse("2001-01-01T00:00:00Z");
+		ports.clock.jump(Date.parse("2001-01-01T00:00:00Z") - ports.clock.now());
 		const met = await run([
 			"task",
 			"gate",
@@ -641,7 +643,7 @@ describe("tasks and their gates", () => {
 		expect(review.draft).toBeUndefined();
 		expect(review.screening).toBeUndefined();
 		await ports.service.answers.give(review.id, "完了", "完了");
-		await new Promise((done) => setTimeout(done, 0));
+		await nextMoment();
 		expect(ports.store.task(taskId(1))).toBeUndefined();
 		expect(
 			(await viaSocket(service, ["task", "list"], coordinator)).message,
@@ -750,7 +752,7 @@ describe("an ephemeral task: a custom timer's own scratch work", () => {
 			["task", "done", String(task.id), "--body", BRIEF],
 			coordinator,
 		);
-		expect(done.message).toMatch(/^%\d+ .*を(すぐに)?閉じました/u);
+		expect(done.message).toMatch(/^%\d+「.*」を(すぐに)?閉じました/u);
 		expect(ports.store.task(task.id)).toBeUndefined();
 		// What was open on it goes with it.
 		expect(ports.service.escalations.byId(open.id)?.withdrawn?.note).toBe(
@@ -760,18 +762,10 @@ describe("an ephemeral task: a custom timer's own scratch work", () => {
 });
 
 describe("the leader's housekeeping: task drop, never a close without the workflow", () => {
-	function world() {
-		const { service, ports } = setup();
-		ports.conversations.get("aaaa1111-0000")!.pending = [];
-		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
-		ports.forks = { isFork: (id: string) => id === "handler-0000" };
-		return { service, ports };
-	}
-
 	const fork = parsePaneOrigin("local\tscratch-id\thandler-0000");
 
 	it("drops as the main leader (its subagents share its origin) or a fork, cards or not; nobody closes without the workflow", async () => {
-		const { service, ports } = world();
+		const { service, ports } = ledWorld();
 		ports.readsOpen = false;
 		ports.service.tasks.newTask({ title: "重複 A" });
 		ports.service.tasks.newTask({ title: "重複 B" });
@@ -804,7 +798,7 @@ describe("the leader's housekeeping: task drop, never a close without the workfl
 				)
 			).message,
 		).toMatch(/^完了を報告しました: !\d+/u);
-		expect(ports.store.task(taskId(1))?.done).toBeUndefined();
+		expect(ports.store.task(taskId(1))).toBeDefined();
 		expect(
 			(await viaSocket(service, ["task", "drop", "1"], coordinator)).message,
 		).toMatch(/^%1 .*を外しました/u);
@@ -839,7 +833,7 @@ describe("the leader's housekeeping: task drop, never a close without the workfl
 	});
 
 	it("task cleanup — the one command that discards a held cleanup's leftovers — is the leader's or the person's (no agent), never a member's", async () => {
-		const { service, ports } = world();
+		const { service, ports } = ledWorld();
 		const task = ports.service.tasks.newTask({ title: "移行" });
 		const member = parsePaneOrigin("local\tscratch-id\tdddd4444-0000");
 		await expect(
@@ -864,7 +858,7 @@ describe("the leader's housekeeping: task drop, never a close without the workfl
 	});
 
 	it("the leader's task done on a task with stopped agents goes to --agent, else to its member; with neither it asks for --agent", async () => {
-		const { service, ports } = world();
+		const { service, ports } = ledWorld();
 		const task = ports.service.tasks.newTask({ title: "移行" });
 		for (const id of ["dddd4444-0000", "eeee5555-0000"])
 			ports.service.tasks.bindTask(task.id, anAgentId(id));

@@ -11,6 +11,7 @@
  * masked as it is written (`AuditLog.record`).
  */
 
+import type { AgentId } from "../../model/ids.js";
 import { keeps } from "../../model/browserContainer.js";
 import { failureText } from "../../model/failure.js";
 import type { AgentRoad, AuditEntry, AuditLog } from "./audit.js";
@@ -20,7 +21,7 @@ import { pageOf, type BrowserTab, type WorkspaceBrowser } from "./types.js";
 
 /** What an act is, in its log line. */
 interface Named {
-	readonly agentId: string;
+	readonly agentId: AgentId;
 	readonly road: AgentRoad;
 	readonly action: string;
 	readonly target?: string;

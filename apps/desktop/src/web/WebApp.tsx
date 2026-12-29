@@ -9,13 +9,19 @@
  * them.
  */
 
+import { AgentsFrame } from "../shell/agents/AgentsFrame";
+import { agentById, workspaceOfAgent } from "../ipc/snapshotReading";
 import { PhoneSheets } from "./PhoneSheets";
 import type { AgentId } from "../model/ids";
 import { agentSurfaceKey } from "../ipc/terminal";
 import { Listeners } from "../model/listeners";
 import { useSyncExternalStore, type ReactNode } from "react";
-import type { AgentWire, AppSnapshotWire } from "../ipc/appShell";
-import type { AppErrorWire } from "../ipc/failure";
+import type {
+  AgentWire,
+  AppSnapshotWire,
+  WorkspaceWire,
+} from "../ipc/appShell";
+import type { AppError } from "../model/appError";
 import { drawnFailure } from "../model/failure";
 import { AgentsProvider, useAgentsPart } from "../shell/agents/AgentsContext";
 import { isPhoneCommand } from "../model/phoneCommands";
@@ -42,6 +48,7 @@ import {
 import { PhoneUiLayer, type PhoneUiStore } from "./phoneUi";
 import { routeUp, type Route, type Router } from "./router";
 import "../shell/agents/orchestrator.css";
+import { ORCHESTRATOR_NAME } from "../model/windowTitles";
 
 /** At or above this width the Sidebar stays beside the pane. */
 export const WIDE_QUERY = "(min-width: 900px)";
@@ -67,14 +74,12 @@ function useWide(): boolean {
  */
 function agentOf(
   snapshot: AppSnapshotWire,
-  agentId: string,
-): { agent: AgentWire; workspaceId: string } | undefined {
-  for (const workspace of snapshot.workspaces) {
-    const agent = workspace.agents.find((each) => each.id === agentId);
-    if (agent?.parent !== undefined) return agentOf(snapshot, agent.parent);
-    if (agent !== undefined) return { agent, workspaceId: workspace.id };
-  }
-  return undefined;
+  agentId: AgentId,
+): { agent: AgentWire; workspace: WorkspaceWire } | undefined {
+  const agent = agentById(snapshot, agentId);
+  if (agent?.parent !== undefined) return agentOf(snapshot, agent.parent);
+  const workspace = workspaceOfAgent(snapshot, agentId);
+  return agent && workspace && { agent, workspace };
 }
 
 export function WebApp({
@@ -246,13 +251,14 @@ function Pane({
   readonly snapshot: AppSnapshotWire;
 }) {
   const board = useAgentsPart("board");
+  const { orchestratorAgentId } = snapshot;
   if (route.kind === "orchestrator" || route.kind === "task") {
     // Not before there is a board: it opens the task its address names from
     // the board, and a task it cannot find yet it replaces with the diagram.
     if (board.revision === 0)
       return (
         <>
-          <Bar router={router} route={route} title="Orchestrator" />
+          <Bar router={router} route={route} title={ORCHESTRATOR_NAME} />
           <Waiting label="Orchestrator のボードを読み込み中…" />
         </>
       );
@@ -261,16 +267,16 @@ function Pane({
         <Bar
           router={router}
           route={route}
-          title="Orchestrator"
+          title={ORCHESTRATOR_NAME}
           trailing={
-            snapshot.orchestratorAgentId === undefined ? null : (
+            orchestratorAgentId === undefined ? null : (
               <button
                 type="button"
                 className="mac-button"
                 onClick={() =>
                   router.navigate({
                     kind: "agent",
-                    agentId: snapshot.orchestratorAgentId as AgentId,
+                    agentId: orchestratorAgentId,
                   })
                 }
               >
@@ -280,13 +286,13 @@ function Pane({
           }
         />
         <StatusPage.Provider value="phone:orchestrator">
-          <div
-            className="web-body app-shell agents-page"
-            data-orchestrator="true"
+          <AgentsFrame
+            className="web-body"
+            board
             {...dropPageProps("phone:orchestrator")}
           >
             <OrchestratorBoard snapshot={snapshot} mayRun={isPhoneCommand} />
-          </div>
+          </AgentsFrame>
         </StatusPage.Provider>
         <StatusSheet page="phone:orchestrator" />
       </>
@@ -303,8 +309,8 @@ function Pane({
         </p>
       </>
     );
-  const { agent, workspaceId } = found;
-  const workspace = snapshot.workspaces.find((each) => each.id === workspaceId);
+  const { agent, workspace } = found;
+
   return (
     <>
       <Bar
@@ -315,8 +321,8 @@ function Pane({
       />
       <StatusPage.Provider value={`phone:agent:${agent.id}`}>
         <AgentAccessStatus agentId={agent.id} />
-        <div
-          className="web-body app-shell agents-page"
+        <AgentsFrame
+          className="web-body"
           {...dropPageProps(`phone:agent:${agent.id}`)}
         >
           {agent.presentation === "gui" ? (
@@ -340,7 +346,7 @@ function Pane({
               DevHub で開くか、そこで GUI として続けてください。
             </p>
           )}
-        </div>
+        </AgentsFrame>
       </StatusPage.Provider>
       <StatusSheet page={`phone:agent:${agent.id}`} />
     </>
@@ -353,7 +359,7 @@ function Pane({
  * page has them. A terminal's grants stand on the terminal's page, which
  * the phone does not have.
  */
-function AgentAccessStatus({ agentId }: { readonly agentId: string }) {
+function AgentAccessStatus({ agentId }: { readonly agentId: AgentId }) {
   const browser = useAgentGrantsItems(agentId, 3, "agent");
   useStatusItems("agent-access", browser);
   return null;
@@ -364,7 +370,7 @@ export class FailureStore {
   #failures: readonly PageNotice[] = [];
   readonly #listeners = new Listeners<() => void>();
 
-  readonly raise = (failure: AppErrorWire): void => {
+  readonly raise = (failure: AppError): void => {
     const drawn = drawnFailure(failure);
     // The same words are the same notice, said once.
     const key = `failure ${drawn.summary} ${drawn.detail ?? ""}`;

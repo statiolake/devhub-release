@@ -4,6 +4,7 @@
  * pass the steps; a sentence says them (`spelled`), and nothing reads that back.
  */
 
+import { sameList } from "./sameList.js";
 import { isRecord } from "./record.js";
 import { renderKey } from "./tomlValue.js";
 
@@ -21,6 +22,16 @@ export function itemAt(document: unknown, path: TomlPath): unknown {
   );
 }
 
+/** The table or list of `document` the last step of `path` is in; undefined where there is none. */
+export function holderIn(
+  document: unknown,
+  path: TomlPath,
+): Record<TomlStep, unknown> | undefined {
+  return itemAt(document, path.slice(0, -1)) as
+    | Record<TomlStep, unknown>
+    | undefined;
+}
+
 export function startsWith(path: TomlPath, start: TomlPath): boolean {
   return (
     path.length >= start.length &&
@@ -29,7 +40,7 @@ export function startsWith(path: TomlPath, start: TomlPath): boolean {
 }
 
 export function samePath(left: TomlPath, right: TomlPath): boolean {
-  return left.length === right.length && startsWith(left, right);
+  return sameList(left, right);
 }
 
 /**

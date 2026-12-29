@@ -6,6 +6,7 @@
 // of them starting a new line or a list item), then the whole message and the
 // turn's result. A `devhub:` Markdown link in the message is said back at
 // the answer's end, so a scenario has a link to click.
+import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { claudeWire, usageOf } from "./claudeWire.mjs";
 
@@ -14,7 +15,6 @@ const wire = claudeWire({
   model: "fake",
 });
 const STEP = Number(process.env.FAKE_STEP_MS ?? "60");
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const ANSWER = [
   "The ",

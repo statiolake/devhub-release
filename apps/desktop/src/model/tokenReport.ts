@@ -24,26 +24,30 @@
  * Pure: no clock, no I/O.
  */
 
-import { DAY_MS, MINUTE_MS } from "./clock.js";
-import type { Sent } from "../ipc/sent.js";
-import type { Workspace } from "./workspace.js";
-import type { SessionId } from "./ids.js";
-import type { TaskId } from "./orchestrationIds.js";
+import { clamp } from "./clamp.js";
+import { shortId } from "./idNames.js";
+import { byName } from "./nameOrder.js";
 import type {
+  TokenTotals,
+  TokenRow,
+  TokenReport,
   TokenRangeKind,
-  TokenReportWire,
   TokenRole,
-  TokenRowKind,
-  TokenRowWire,
-  TokenTotalsWire,
-} from "../ipc/tokenUsage.js";
-import type { TokenGrouping } from "./tokenGroupings.js";
+  ResolvedRange,
+} from "./tokenUsage.js";
+import { DAY_MS, MINUTE_MS } from "./clock.js";
+import type { Sent } from "./sent.js";
+import type { Workspace } from "./workspace.js";
+import type { AgentId, SessionId, WorkspaceId } from "./ids.js";
+import { taskMark } from "./orchestrationIds.js";
+import type { Task } from "./tasks.js";
 import type { UsageRecord, UsedTokens } from "./tokenRequest.js";
 import {
   allTokens,
   canonicalModel,
   costOf,
   type InputParts,
+  type TokenCounts,
   inputPrices,
   inputTokens,
   limitRatesFor,
@@ -54,7 +58,7 @@ import {
   unpricedName,
   weightedParts,
 } from "./tokenPrices.js";
-import { reportText, type ReportText } from "./tokenReportWords.js";
+import { reportText } from "./tokenReportWords.js";
 import { FIVE_HOUR_MINUTES, WEEK_MINUTES } from "./usage.js";
 import { nearestHolding } from "./pathWithin.js";
 import { baseName, stripSlashes } from "./pathNames.js";
@@ -62,12 +66,12 @@ import { sshHostOf, type MachineId } from "./machineId.js";
 
 /** Whoever ran a session, as DevHub knows them. */
 export interface SessionOwner {
-  readonly agentId?: string;
+  readonly agentId?: AgentId;
   readonly name: string;
   /** The profile's name. */
   readonly profile?: string;
   readonly machine: MachineId;
-  readonly workspaceId?: string;
+  readonly workspaceId?: WorkspaceId;
   readonly workspaceLabel?: string;
   readonly role: Exclude<TokenRole, "outside">;
 }
@@ -77,25 +81,12 @@ export interface SessionOwner {
  * is that one's id), one under its management — every task's — or neither.
  */
 export function ownerRole(
-  agent: { readonly id?: string; readonly managed: boolean },
-  orchestrator: string | undefined,
+  agent: { readonly id?: AgentId; readonly managed: boolean },
+  orchestrator: AgentId | undefined,
 ): SessionOwner["role"] {
   if (agent.id !== undefined && agent.id === orchestrator)
     return "orchestrator";
   return agent.managed ? "worker" : "unmanaged";
-}
-
-/** A task, with who was bound to it and when. */
-export interface TokenTask {
-  readonly id: TaskId;
-  readonly title: string;
-  readonly done?: boolean;
-  readonly agents: readonly {
-    readonly agentId: string;
-    readonly sessions: readonly string[];
-    readonly boundAt: number;
-    readonly stoppedAt?: number;
-  }[];
 }
 
 /** An open Workspace, to place a session run outside DevHub by its folder. */
@@ -104,29 +95,19 @@ export interface TokenWorkspace
   readonly label: string;
 }
 
-export interface TokenReportInput {
+export interface TokenReportInput
+  extends Pick<TokenReport, "range" | "by" | "takenAt"> {
   readonly records: Iterable<UsageRecord>;
   readonly ownerOf: (
     machine: MachineId,
     cli: string,
     session: SessionId,
   ) => SessionOwner | undefined;
-  readonly tasks: readonly TokenTask[];
+  /** The open tasks, with who was bound to each and when. */
+  readonly tasks: readonly Pick<Task, "id" | "title" | "agents">[];
   readonly workspaces: readonly TokenWorkspace[];
-  readonly range: ResolvedRange;
-  readonly by: TokenGrouping;
-  readonly takenAt: number;
   readonly buckets?: number;
-  readonly sources?: TokenReportWire["sources"];
-}
-
-export interface ResolvedRange {
-  readonly kind: TokenRangeKind;
-  readonly from: number;
-  readonly to: number;
-  readonly source: ReportText;
-  /** A plan window's: when it resets. */
-  readonly resetsAt?: number;
+  readonly sources?: TokenReport["sources"];
 }
 
 // ---------------------------------------------------------------------------
@@ -229,19 +210,18 @@ export function resolveRange(
 // ---------------------------------------------------------------------------
 // Totals.
 
-interface Tally {
-  requests: number;
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite5m: number;
-  cacheWrite1h: number;
-  weightedParts: { -readonly [Kind in keyof InputParts]: number };
-  weightedOutput: number;
-  cost: number;
-  unpricedTokens: number;
+/** The totals as they are added up: what is summed of `TokenTotals`, not what follows from it. */
+type Tally = {
+  -readonly [Sum in
+    | "requests"
+    | keyof TokenCounts
+    | "weightedOutput"
+    | "cost"
+    | "unpricedTokens"]: TokenTotals[Sum];
+} & {
+  readonly weightedParts: { -readonly [Kind in keyof InputParts]: number };
   readonly unpricedModels: Set<string>;
-}
+};
 
 const noParts = (): Tally["weightedParts"] => ({
   input: 0,
@@ -317,7 +297,7 @@ function add(into: Tally, one: Weighed): void {
   into.unpricedModels.add(one.unpriced);
 }
 
-export function totalsOf(t: Tally): TokenTotalsWire {
+export function totalsOf(t: Tally): TokenTotals {
   const processedInput = inputTokens(t);
   return {
     requests: t.requests,
@@ -341,15 +321,7 @@ export function totalsOf(t: Tally): TokenTotalsWire {
 // ---------------------------------------------------------------------------
 // Rows.
 
-interface Group {
-  readonly id: string;
-  readonly kind: TokenRowKind;
-  label: ReportText;
-  detail?: readonly ReportText[];
-  role?: TokenRole;
-  agentId?: string;
-  workspaceId?: string;
-  taskId?: TaskId;
+interface Group extends GroupHead {
   readonly tally: Tally;
   readonly models: Map<string, number>;
   readonly machines: Set<MachineId>;
@@ -359,16 +331,17 @@ interface Group {
 }
 
 /** What a group is, before any request is in it. */
-interface GroupHead {
-  readonly id: string;
-  readonly kind: TokenRowKind;
-  readonly label: ReportText;
-  readonly detail?: readonly ReportText[];
-  readonly role?: TokenRole;
-  readonly agentId?: string;
-  readonly workspaceId?: string;
-  readonly taskId?: TaskId;
-}
+type GroupHead = Pick<
+  TokenRow,
+  | "id"
+  | "kind"
+  | "label"
+  | "detail"
+  | "role"
+  | "agentId"
+  | "workspaceId"
+  | "taskId"
+>;
 
 /** The open Workspace a folder is in, the deepest one, on its machine. */
 function workspaceAt(
@@ -384,7 +357,7 @@ function workspaceAt(
   );
 }
 
-export function buildTokenReport(input: TokenReportInput): TokenReportWire {
+export function buildTokenReport(input: TokenReportInput): TokenReport {
   const { range, by } = input;
   const buckets = Math.max(1, input.buckets ?? 24);
   const span = Math.max(1, range.to - range.from);
@@ -414,9 +387,10 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
     const model = canonicalModel(one.record.model);
     target.models.set(model, (target.models.get(model) ?? 0) + one.total);
     target.machines.add(machine);
-    const bucket = Math.min(
+    const bucket = clamp(
+      Math.floor((one.record.at - range.from) / bucketMs),
+      0,
       buckets - 1,
-      Math.max(0, Math.floor((one.record.at - range.from) / bucketMs)),
     );
     target.series[bucket] = (target.series[bucket] ?? 0) + one.total;
     target.costSeries[bucket] = (target.costSeries[bucket] ?? 0) + one.cost;
@@ -440,7 +414,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
             kind: "agent",
             label:
               cwd === undefined
-                ? { word: "session", of: [record.session.slice(0, 8)] }
+                ? { word: "session", of: [shortId(record.session)] }
                 : baseName(cwd),
             detail: [
               { word: "outside" },
@@ -543,10 +517,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
           return matched.map((task) => ({
             id: `task:${String(task.id)}`,
             kind: "task" as const,
-            label: `#${String(task.id)} ${task.title}`,
-            ...(task.done === true
-              ? { detail: [{ word: "done" as const }] }
-              : {}),
+            label: `${taskMark(task.id)} ${task.title}`,
             taskId: task.id,
           }));
         }
@@ -571,7 +542,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
                 kind: "subagent",
                 label: record.subagentLabel ?? {
                   word: "subagentNamed",
-                  of: [subagent.slice(0, 8)],
+                  of: [shortId(subagent)],
                 },
                 detail: [{ word: "subagent" }],
               }
@@ -580,7 +551,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
     }
   }
 
-  const rowOf = (one: Group): TokenRowWire => ({
+  const rowOf = (one: Group): TokenRow => ({
     id: one.id,
     kind: one.kind,
     label: one.label,
@@ -627,18 +598,16 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
 }
 
 /** Most tokens first; a tie by label, as the CLI says it. */
-export function heaviestFirst(rows: readonly TokenRowWire[]): TokenRowWire[] {
+export function heaviestFirst(rows: readonly TokenRow[]): TokenRow[] {
   return [...rows].sort(
     (a, b) =>
       b.totals.total - a.totals.total ||
-      reportText(a.label, "en").localeCompare(reportText(b.label, "en")),
+      byName(reportText(a.label, "en"), reportText(b.label, "en")),
   );
 }
 
 /** Requests added up. */
-export function apiBilledTotals(
-  records: Iterable<UsedTokens>,
-): TokenTotalsWire {
+export function apiBilledTotals(records: Iterable<UsedTokens>): TokenTotals {
   const all = tally();
   for (const record of records) add(all, weigh(record));
   return totalsOf(all);

@@ -5,6 +5,9 @@
  * blank line between them (`draftOf`), which JSON never has in it.
  */
 
+import { requestId } from "../../model/conversation.js";
+import { agentIdWritten } from "../../model/ids.js";
+import { asRecord } from "../../model/record.js";
 import { draftKey, draftOf } from "../../model/draft.js";
 
 /** The record under `key`, as the records it is now: itself, unless it is one of those. */
@@ -13,14 +16,15 @@ export function eachFieldsOwn(
 	record: unknown,
 ): readonly (readonly [key: string, record: unknown])[] {
 	const of = parsed(key);
+	const agentId = agentIdWritten(of?.["agentId"]);
 	if (
 		of?.["kind"] !== "request" ||
-		typeof of["agentId"] !== "string" ||
+		agentId === undefined ||
 		typeof of["request"] !== "string" ||
 		typeof record !== "string"
 	)
 		return [[key, record]];
-	const its = { agentId: of["agentId"], request: of["request"] };
+	const its = { agentId, request: requestId(of["request"]) };
 	const words = new Map<string, string>();
 	const add = (field: string, text: unknown) => {
 		if (typeof text === "string")
@@ -41,10 +45,7 @@ export function eachFieldsOwn(
 
 function parsed(text: string): Readonly<Record<string, unknown>> | undefined {
 	try {
-		const value: unknown = JSON.parse(text);
-		return typeof value === "object" && value !== null
-			? (value as Readonly<Record<string, unknown>>)
-			: undefined;
+		return asRecord(JSON.parse(text));
 	} catch (error: unknown) {
 		if (error instanceof SyntaxError) return undefined;
 		throw error;

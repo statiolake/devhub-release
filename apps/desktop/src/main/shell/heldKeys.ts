@@ -15,40 +15,46 @@
  * the focus is, as it did.
  */
 
+import {
+	isFunctionKey,
+	letterOfCode,
+	typesAscii,
+} from "../../model/keyPress.js";
+import { SLOWEST_MOTION_MS } from "../../model/hand.js";
 import { SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
+import { electronKeyName } from "../../model/electronKeys.js";
 
-const NAMED: Readonly<Record<string, string>> = {
-	Enter: "Enter",
-	Tab: "Tab",
-	Backspace: "Backspace",
-	Delete: "Delete",
-	Escape: "Escape",
-	ArrowUp: "Up",
-	ArrowDown: "Down",
-	ArrowLeft: "Left",
-	ArrowRight: "Right",
-	Home: "Home",
-	End: "End",
-	PageUp: "PageUp",
-	PageDown: "PageDown",
-	Insert: "Insert",
-	" ": "Space",
-	Shift: "Shift",
-	Control: "Control",
-	Alt: "Alt",
-	Meta: "Meta",
-};
+/** The keys with a name `sendInputEvent` knows, by `KeyboardEvent.key`. */
+const NAMED: ReadonlySet<string> = new Set([
+	"Enter",
+	"Tab",
+	"Backspace",
+	"Delete",
+	"Escape",
+	"ArrowUp",
+	"ArrowDown",
+	"ArrowLeft",
+	"ArrowRight",
+	"Home",
+	"End",
+	"PageUp",
+	"PageDown",
+	"Insert",
+	" ",
+	"Shift",
+	"Control",
+	"Alt",
+	"Meta",
+]);
 
 /** The key's name as `sendInputEvent` reads one, or nothing it can say. */
 function keyCodeOf(input: Electron.Input): string | undefined {
-	const named = NAMED[input.key];
-	if (named !== undefined) return named;
-	if (/^F\d{1,2}$/u.test(input.key)) return input.key;
 	// What the key types, where that is a key of the keyboard's: the
 	// event's `key` is then the same as the person's, whatever the layout.
-	if (/^[\x21-\x7e]$/u.test(input.key)) return input.key;
+	if (NAMED.has(input.key) || isFunctionKey(input.key) || typesAscii(input.key))
+		return electronKeyName(input.key);
 	// A character the layout composed (Option+A on the Mac): the key itself.
-	const letter = /^Key([A-Z])$/u.exec(input.code)?.[1];
+	const letter = letterOfCode(input.code);
 	if (letter !== undefined) return letter.toLowerCase();
 	return /^Digit(\d)$/u.exec(input.code)?.[1];
 }
@@ -86,11 +92,11 @@ export function inputEventsOf(
 /**
  * How long a key waits for a placement to land, or for a key typed again
  * to come back through `before-input-event`: the slowest motion of the
- * design language (`--motion-slower`, `tokens.css`). A wait longer than a
+ * design language. A wait longer than a
  * motion is not a wait any more but a keyboard that does not answer, so
  * past it the keys go where the focus is and the anomaly is said.
  */
-export const LANDING_BOUND_MS = 320;
+export const LANDING_BOUND_MS = SLOWEST_MOTION_MS;
 
 /** The timers this waits on; a test's own. */
 export interface HeldKeysClock extends Pick<Clock, "after"> {

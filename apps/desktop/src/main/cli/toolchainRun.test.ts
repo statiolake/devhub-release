@@ -1,9 +1,9 @@
+import type { EventPort } from "../../ipc/eventPort.js";
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import { LocalRuntime } from "../runtime/local.js";
 import { pathMapFromMounts } from "../runtime/pathMap.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
-import type { LinkPort } from "../terminal/streamLink.js";
 import type { ToolchainConnection } from "./controlServer.js";
 import {
 	exitStatus,
@@ -14,7 +14,7 @@ import {
 import { fakeOf } from "../../model/fake.testKit.js";
 
 /** Entangled in-memory ports, as `MessageChannelMain` makes them. */
-class MemoryPort extends EventEmitter implements LinkPort {
+class MemoryPort extends EventEmitter implements EventPort {
 	peer: MemoryPort | undefined;
 	postMessage(message: unknown): void {
 		const peer = this.peer;

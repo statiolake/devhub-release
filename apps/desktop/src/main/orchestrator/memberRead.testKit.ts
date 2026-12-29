@@ -23,6 +23,10 @@ import {
 	shell,
 	turnEnd,
 	user,
+	aSendingMessage,
+	aPendingMessage,
+	aPendingRequest,
+	aCommandEntry,
 } from "../../model/conversation.testKit.js";
 import { injectionOf } from "../agent/conversation/heldRecord.js";
 import {
@@ -52,18 +56,18 @@ const AT_WORK = fold(
 );
 const ASKS = { ...AT_WORK, requests: [permission("p", undefined)] };
 const sendingOf = (text: string): readonly SendingMessage[] => [
-	{ id: "s", text, images: [], origin: "orchestrator" },
+	aSendingMessage({ id: "s", text, origin: "orchestrator" }),
 ];
 const held = (
 	state: HeldState,
 	devhub?: PendingMessage["devhub"],
-): PendingMessage => ({
-	id: pendingId("h"),
-	text: "つづき",
-	images: [],
-	state,
-	...(devhub === undefined ? {} : { devhub }),
-});
+): PendingMessage =>
+	aPendingMessage({
+		id: pendingId("h"),
+		text: "つづき",
+		state,
+		...(devhub === undefined ? {} : { devhub }),
+	});
 const BACKGROUND = { ...DONE, backgroundTasks: [shell("b", undefined)] };
 
 /** Each way a conversation stands. */
@@ -96,9 +100,8 @@ const WAYS: Readonly<Record<string, Way>> = {
 		transcript: {
 			...AT_WORK,
 			requests: [
-				{
+				aPendingRequest({
 					id: requestId("q"),
-					entry: undefined,
 					subject: {
 						kind: "question",
 						questions: [
@@ -110,8 +113,7 @@ const WAYS: Readonly<Record<string, Way>> = {
 							},
 						],
 					} as never,
-					choices: [],
-				},
+				}),
 			],
 		},
 	},
@@ -119,12 +121,10 @@ const WAYS: Readonly<Record<string, Way>> = {
 		transcript: {
 			...AT_WORK,
 			requests: [
-				{
+				aPendingRequest({
 					id: requestId("f"),
-					entry: undefined,
 					subject: { kind: "elicitation" } as never,
-					choices: [],
-				},
+				}),
 			],
 		},
 	},
@@ -139,14 +139,7 @@ const WAYS: Readonly<Record<string, Way>> = {
 			turnEnd("e", "completed"),
 			{
 				type: "entry",
-				entry: {
-					kind: "command",
-					id: entryId("c"),
-					parent: null,
-					line: "/compact",
-					output: undefined,
-					failed: false,
-				},
+				entry: aCommandEntry({ id: entryId("c"), line: "/compact" }),
 			},
 			RUNNING,
 		),

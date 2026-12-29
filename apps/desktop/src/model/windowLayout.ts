@@ -25,17 +25,34 @@
  * only read them.
  */
 
+import { clamp } from "./clamp.js";
+import { byCodeUnit } from "./nameOrder.js";
+import type { BrowserTabId } from "./browserTabId.js";
+import type { PageId } from "./pageId.js";
 import type { WorkspaceId } from "./ids.js";
-import type { LayoutRect, Size } from "./geometry.js";
+import {
+  type LayoutRect,
+  type Size,
+  within,
+  type Point,
+  wholeOf,
+} from "./geometry.js";
 import type { TitleBarMode } from "./configTables/appearance.js";
 import {
-  allPanes,
   type PaneNode,
   type WorkspaceLayout,
+  panesOfTab,
+  focusedPane,
 } from "./layoutShape.js";
 import { layOutPixels, pathKey, type DividedSplit } from "./layoutPlaces.js";
 import { renderings } from "./layoutRenderings.js";
-import { pageHeld, pageKey, type PageKind } from "./pageKinds.js";
+import {
+  pageHeld,
+  pageKey,
+  type PageKind,
+  type PlacedPage,
+  browserTabOfPage,
+} from "./pageKinds.js";
 
 /**
  * `--titlebar-height`: the band the traffic lights sit in, either chrome.
@@ -197,13 +214,7 @@ export type ChildIdentity =
    * rectangle of the pane holding its live rendering (`pane`). What keeps
    * it mounted is `regionPage`.
    */
-  | {
-      readonly kind: "page";
-      readonly workspaceId: WorkspaceId;
-      readonly of: PageKind;
-      readonly page: string;
-      readonly pane: string;
-    }
+  | ({ readonly kind: "page"; readonly pane: PageId } & PlacedPage)
   /**
    * A Workspace's Editor page: what it draws over its windows (its floats,
    * its pickers, its file tree's questions), laid over its tree's
@@ -279,7 +290,7 @@ export interface PlacedChild {
  * which centred them in a 36pt band under a 38pt bar: a pixel high, and a
  * second number nobody here owned.
  */
-export function trafficLightPosition(): { x: number; y: number } {
+export function trafficLightPosition(): Point {
   const inset = (TITLE_BAR_HEIGHT - TRAFFIC_LIGHT_SIZE) / 2;
   return { x: inset, y: inset };
 }
@@ -372,13 +383,9 @@ export function statusPage(input: LayoutInput): string | undefined {
   if (surface.kind === "agent") return "agents";
   const treeKey = onScreenTree(input);
   if (treeKey === undefined) return undefined;
-  const tree = (input.trees ?? []).find((one) => one.editorKey === treeKey);
-  const layout = tree?.layout;
-  const tab = layout?.tabs[layout.active];
-  if (tree === undefined || layout === undefined || tab === undefined)
-    return undefined;
-  const pane = allPanes(layout).find((one) => one.id === tab.focused);
-  if (pane === undefined) return undefined;
+  const tree = treeOf(input, treeKey);
+  const pane = focusedPane(tree?.layout);
+  if (tree === undefined || pane === undefined) return undefined;
   return regionKey(pageOfPane(tree.workspaceId, pane));
 }
 
@@ -462,7 +469,7 @@ export function sidebarTrailingEdge(
  * *not* the card: a pointer there has left.
  */
 export function sidebarOverlayHolds(
-  point: { readonly x: number; readonly y: number },
+  point: Point,
   windowSize: Size,
   state: LayoutState,
   tooltip: TooltipPlacement | undefined,
@@ -482,42 +489,14 @@ export function sidebarOverlayHolds(
   );
 }
 
-function within(
-  point: { readonly x: number; readonly y: number },
-  rect: LayoutRect,
-): boolean {
-  return (
-    point.x >= rect.x &&
-    point.x < rect.x + rect.width &&
-    point.y >= rect.y &&
-    point.y < rect.y + rect.height
-  );
-}
-
-/**
- * The selection's own pane: the content area. Everything the selection
- * draws is laid inside this.
- */
-export function contentRect(windowSize: Size, state: LayoutState): LayoutRect {
-  return surfaceRect(windowSize, state);
-}
-
-/**
- * The rectangle the Agents region — the Orchestrator row's board and its
- * Start — is laid into: the content area.
- *
- * Computed whether or not it is on screen, for the same reason an editor
- * is: a region shown at the size it had when it was last hidden lays
- * itself out against that size first, and a terminal reflows visibly when it
- * catches up.
- */
-export function agentsRect(windowSize: Size, state: LayoutState): LayoutRect {
-  return contentRect(windowSize, state);
+/** A Workspace's layout tree, by its editor key, while it is mounted. */
+function treeOf(input: LayoutInput, editorKey: string) {
+  return input.trees?.find((one) => one.editorKey === editorKey);
 }
 
 /** Whether a Workspace's layout tree is mounted, by its editor key. */
 function hasTree(input: LayoutInput, editorKey: string): boolean {
-  return (input.trees ?? []).some((one) => one.editorKey === editorKey);
+  return treeOf(input, editorKey) !== undefined;
 }
 
 /**
@@ -527,40 +506,17 @@ function hasTree(input: LayoutInput, editorKey: string): boolean {
  */
 function treeChild(input: LayoutInput, editorKey: string): ChildIdentity {
   const own = { kind: "tree", editorKey } as const;
-  const tree = (input.trees ?? []).find((one) => one.editorKey === editorKey);
+  const tree = treeOf(input, editorKey);
   const layout = tree?.layout;
-  const tab = layout?.tabs[layout.active];
-  if (tree === undefined || layout === undefined || tab === undefined)
-    return own;
-  const pane = allPanes(layout).find((one) => one.id === tab.focused);
-  if (pane === undefined || renderings(layout).get(pane.id)?.kind !== "live")
+  const pane = focusedPane(layout);
+  if (
+    tree === undefined ||
+    layout === undefined ||
+    pane === undefined ||
+    renderings(layout).get(pane.id)?.kind !== "live"
+  )
     return own;
   return pageOfPane(tree.workspaceId, pane);
-}
-
-/**
- * The rectangle the editor area — a Workspace's tree — is laid into: the
- * content area. It is computed whether or not one is on screen, because the
- * page's own states (starting, unavailable) are drawn in the same rectangle.
- */
-export function workbenchRect(
-  windowSize: Size,
-  state: LayoutState,
-): LayoutRect {
-  return contentRect(windowSize, state);
-}
-
-/**
- * Hold `value` inside `[low, high]`.
- *
- * `low` is itself held under `high` first, because the two can cross: a
- * tooltip as big as the window has no position that is both a margin in from
- * the leading edge and a margin in from the trailing one, and being inside the
- * window is the rule that matters. Without this a full-window tooltip was
- * placed at the margin and hung off the far edge by exactly that much.
- */
-function clamp(value: number, low: number, high: number): number {
-  return Math.max(Math.min(low, high), Math.min(value, high));
 }
 
 /**
@@ -729,11 +685,11 @@ function agentsVisible(state: LayoutState): boolean {
  */
 export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
   const { windowSize, state } = input;
-  const editorRect = workbenchRect(windowSize, state);
+  const editorRect = surfaceRect(windowSize, state);
   const children: PlacedChild[] = [
     {
       identity: { kind: "shell" },
-      rect: { x: 0, y: 0, width: windowSize.width, height: windowSize.height },
+      rect: wholeOf(windowSize),
       visible: true,
     },
     {
@@ -745,7 +701,7 @@ export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
     // board and Start. Every Agent is at its pane, a page of a tree.
     {
       identity: { kind: "agents" },
-      rect: agentsRect(windowSize, state),
+      rect: surfaceRect(windowSize, state),
       visible: agentsVisible(state),
     },
   ];
@@ -755,7 +711,7 @@ export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
   // over it at its live pane.
   const onScreen = onScreenTree(input);
   const pageChildren: PlacedChild[] = [];
-  const treeRegions = new Map<string, PlacedChild>();
+  const treeRegions = new Map<WorkspaceId, PlacedChild>();
   for (const tree of input.trees ?? []) {
     const { editorKey } = tree;
     const rect = editorRect;
@@ -785,11 +741,9 @@ export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
   // moves: a page whose pane moves to another tab, or whose Workspace moves
   // in the list, is the same element in the same place.
   children.push(
-    ...pageChildren.sort((a, b) => {
-      const x = regionKey(a.identity);
-      const y = regionKey(b.identity);
-      return x < y ? -1 : x > y ? 1 : 0;
-    }),
+    ...pageChildren.sort((a, b) =>
+      byCodeUnit(regionKey(a.identity), regionKey(b.identity)),
+    ),
   );
   // Every Editor page, over its tree (after every page, so what it
   // draws is over its windows), shown with it; one whose tree is not
@@ -852,6 +806,14 @@ export function dividedSizes(
   return drawn?.sizes ?? dividing.sizes;
 }
 
+/** What is being divided in a Workspace's tree; undefined: nothing, or another's. */
+export function dividingIn(
+  { dividing }: Pick<LayoutInput, "dividing">,
+  workspaceId: WorkspaceId,
+): LayoutInput["dividing"] {
+  return dividing?.workspaceId === workspaceId ? dividing : undefined;
+}
+
 /**
  * Each page's renderer in a tree: at the pane holding its live
  * rendering, shown while the tree is, that pane's tab is the one on
@@ -866,20 +828,17 @@ function pageRegions(
 ): PlacedChild[] {
   const layout = tree.layout;
   if (layout === undefined) return [];
-  const dividing =
-    input.dividing?.workspaceId === tree.workspaceId
-      ? input.dividing
-      : undefined;
+  const dividing = dividingIn(input, tree.workspaceId);
   const panes = treePanes(layout, rect, dividing);
   const rendered = renderings(layout);
   const out: PlacedChild[] = [];
   layout.tabs.forEach((tab, index) => {
-    for (const pane of allPanes({ tabs: [tab], active: 0 })) {
+    for (const pane of panesOfTab(tab)) {
       if (rendered.get(pane.id)?.kind !== "live") continue;
       const at = panes[index]!.panes.get(pane.id);
       out.push({
         identity: pageOfPane(tree.workspaceId, pane),
-        rect: at ?? panes[index]!.panes.get(tab.zoomed ?? "") ?? rect,
+        rect: at ?? (tab.zoomed && panes[index]!.panes.get(tab.zoomed)) ?? rect,
         visible:
           treeVisible &&
           index === layout.active &&
@@ -921,9 +880,11 @@ export function regionPage(
 }
 
 /** The browser tab a region shows, by its number; none for any other region. */
-export function browserTabNumber(identity: ChildIdentity): number | undefined {
+export function browserTabNumber(
+  identity: ChildIdentity,
+): BrowserTabId | undefined {
   return identity.kind === "page" && identity.of === "browser"
-    ? Number(identity.page)
+    ? browserTabOfPage(identity.page)
     : undefined;
 }
 
@@ -949,7 +910,7 @@ export function belowChrome(
   slot: LayoutRect,
   chromeHeight: number,
 ): LayoutRect {
-  const top = Math.min(slot.height, Math.max(0, chromeHeight));
+  const top = clamp(chromeHeight, 0, slot.height);
   return {
     x: slot.x,
     y: slot.y + top,

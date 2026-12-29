@@ -9,6 +9,8 @@
  * machine again, for as long as it does not answer.
  */
 
+import { sameJson } from "../../model/jsonValue.js";
+import { isTimedOut } from "../terminal/ports.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { NamedFailure } from "../../model/failure.js";
 import {
@@ -16,7 +18,7 @@ import {
 	type MachineSilence,
 } from "../../model/machineSilence.js";
 import { machineSilenceChanged, runtimeConnected } from "./connectivity.js";
-import { isTimedOut, signInFailure } from "./sshFailures.js";
+import { signInFailure } from "./sshFailures.js";
 import {
 	tailscaleSignInChanged,
 	type TailscaleSignIn,
@@ -290,7 +292,7 @@ export class MachineStanding {
 		const was = this.#standing;
 		if (was.at === "ended") return;
 		this.#standing = next;
-		if (JSON.stringify(signInAt(was)) !== JSON.stringify(signInAt(next)))
+		if (!sameJson(signInAt(was), signInAt(next)))
 			tailscaleSignInChanged(this.#ports.id);
 		this.tell();
 		if (was.at !== "up" && next.at === "up") runtimeConnected(this.#ports.id);

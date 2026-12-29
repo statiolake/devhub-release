@@ -5,6 +5,9 @@
  * the matches, and what it opens to show one.
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { aSubagentInfo } from "../../model/conversation.testKit";
+import { NOTHING_SEARCHED, searchedFor } from "../find/lastSearch";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -22,7 +25,7 @@ import { displayKeys } from "../../model/keyNotation";
 import { FindBar } from "../find/FindBar";
 import { KeysHere } from "../model/keysByLine";
 import { shedMotion, wearMotion } from "../motion.testKit";
-import { draw, entry, installResizeObserver } from "./surface.testKit";
+import { draw, entry } from "./surface.testKit";
 import {
   assistant,
   entryEvent,
@@ -43,7 +46,6 @@ function drawnBox(): DOMRect {
 }
 
 beforeAll(() => {
-  installResizeObserver();
   Element.prototype.getBoundingClientRect = drawnBox;
   Range.prototype.getBoundingClientRect = drawnBox;
   Element.prototype.checkVisibility = () => true;
@@ -59,6 +61,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   highlights.clear();
+  searchedFor(NOTHING_SEARCHED);
 });
 afterEach(() => {
   cleanup();
@@ -95,7 +98,7 @@ function press(target: Element, key: string, init: KeyboardEventInit = {}) {
 }
 
 function openFind(from: Element = composer()) {
-  press(from, "f", { metaKey: true });
+  press(from, "f", { ...COMMAND_HELD });
 }
 
 function search(query: string) {
@@ -150,6 +153,25 @@ describe("the find bar", () => {
     expect(screen.queryByRole("search")).toBeNull();
     openFind(entry("a1").querySelector("strong")!);
     expect(field()).toHaveFocus();
+  });
+
+  it("opens with the words last searched for, selected, and searches them once asked", async () => {
+    draw(CONVERSATION);
+    openFind();
+    search("parser");
+    await counted("4 / 4");
+    press(field(), "Escape");
+    expect(screen.queryByRole("search")).toBeNull();
+    openFind();
+    const bar = field();
+    expect(bar.value).toBe("parser");
+    expect(bar.value.slice(bar.selectionStart!, bar.selectionEnd!)).toBe(
+      "parser",
+    );
+    expect(count()).toBe("");
+    expect(marked(CURRENT_HIGHLIGHT)).toEqual([]);
+    press(bar, "Enter");
+    await counted("4 / 4");
   });
 
   it("is the same bar when opened again before it has left, the keyboard in its field and its words selected", async () => {
@@ -421,13 +443,11 @@ describe("the find bar", () => {
           tool("s1", "Task: Alpha", {
             name: "タスク",
             status: "running",
-            spawns: {
+            spawns: aSubagentInfo({
               label: "Alpha",
               prompt: "do Alpha",
-              model: undefined,
               state: "running",
-              takesMessages: false,
-            },
+            }),
           }),
         ),
         entryEvent(

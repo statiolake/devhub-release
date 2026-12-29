@@ -74,15 +74,19 @@ export interface ApiMember {
   readonly takes: readonly ArgumentKind[];
   /** Main answers it, given the caller's Workspace and the arguments as they came. */
   readonly byMain: boolean;
+  /** It may have no answer: `null` on the wire, `undefined` for the part. */
+  readonly maybe: boolean;
 }
 
 const m = (
   kind: ApiMemberKind,
   capability: Capability | null,
   takes: readonly ArgumentKind[] = [],
-): ApiMember => ({ kind, capability, takes, byMain: false });
+): ApiMember => ({ kind, capability, takes, byMain: false, maybe: false });
 
 const main: typeof m = (...of) => ({ ...m(...of), byMain: true });
+
+const maybe = (member: ApiMember): ApiMember => ({ ...member, maybe: true });
 
 /**
  * Every member of `@devhub/api`, by its path: `ExtensionContext`'s
@@ -101,33 +105,33 @@ export const API_MEMBERS = {
   "settings.get": m("local", null),
   "settings.set": m("call", null),
   "settings.onDidChange": m("subscribe", null),
-  "storage.get": main("call", null, ["name"]),
+  "storage.get": maybe(main("call", null, ["name"])),
   "storage.set": main("call", null, ["name"]),
-  "secrets.get": m("call", "secrets", ["name"]),
+  "secrets.get": maybe(m("call", "secrets", ["name"])),
   "secrets.set": m("call", "secrets", ["name"]),
   "commands.register": m("register", null, ["name", "shown"]),
   "layout.pane": m("call", "layout"),
   "pages.onOpen": m("register", "page"),
   "pages.show": main("call", "page", ["workspace"]),
   "frames.serve": m("call", null, ["name"]),
-  "agents.beside": main("call", "ui.read", ["served"]),
+  "agents.beside": maybe(main("call", "ui.read", ["served"])),
   "agents.list": main("call", "ui.read", ["served"]),
   "agents.send": main("call", "agents.send", ["agent"]),
   "agents.onDidChange": m("subscribe", "ui.read"),
   "links.handleFile": m("register", "links"),
   "links.open": main("call", "links.open", ["name"]),
   "ui.notify": main("notify", "ui.notify", ["name", "shown"]),
-  "ui.ask": main("call", "ui.ask", ["shown"]),
-  "ui.input": main("call", "ui.ask", ["shown"]),
-  "ui.pick": main("call", "ui.ask"),
-  "ui.active": m("call", "ui.read"),
+  "ui.ask": maybe(main("call", "ui.ask", ["shown"])),
+  "ui.input": maybe(main("call", "ui.ask", ["shown"])),
+  "ui.pick": maybe(main("call", "ui.ask")),
+  "ui.active": maybe(m("call", "ui.read")),
   "ui.onDidChangeActive": m("subscribe", "ui.read"),
   "ui.theme": main("call", "ui.read"),
   "ui.onDidChangeTheme": m("subscribe", "ui.read"),
   "clipboard.write": main("call", "clipboard.write"),
   "clipboard.read": main("call", "clipboard.read"),
   "browser.open": main("call", "browser.open", ["origin"]),
-  "browser.pickElement": main("call", "browser.pick", ["served"]),
+  "browser.pickElement": maybe(main("call", "browser.pick", ["served"])),
   "host.readFile": m("call", "host.fs", ["name"]),
   "host.writeFile": m("call", "host.fs", ["name"]),
   "host.exec": m("call", "host.exec", ["program"]),
@@ -143,12 +147,11 @@ export const API_MEMBERS = {
   "log.info": m("notify", null),
   "log.error": m("notify", null),
   "workspace.attachContainer": main("call", "workspaces.attach", ["workspace"]),
-  "workspace.storage.get": main("call", null, ["workspace", "name"]),
+  "workspace.storage.get": maybe(main("call", null, ["workspace", "name"])),
   "workspace.storage.set": main("call", null, ["workspace", "name"]),
-  "workspace.settings.get": main("call", "settings.read", [
-    "workspace",
-    "name",
-  ]),
+  "workspace.settings.get": maybe(
+    main("call", "settings.read", ["workspace", "name"]),
+  ),
   "workspace.settings.set": main("call", "settings.write", [
     "workspace",
     "name",

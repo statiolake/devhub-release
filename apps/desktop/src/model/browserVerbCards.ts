@@ -10,6 +10,8 @@
  * asking Agent's current tab is the default.
  */
 
+import { AGENT_CALLERS } from "./agentCallers.js";
+import { grantLabel, EACH_FILL } from "./grants.js";
 import { AGENT_DOWNLOADS } from "./browserFiles.js";
 import {
   count,
@@ -173,7 +175,7 @@ const asksToFill = () => "ログイン情報の入力の承認を待っている
  * Workspace's browser, or loads a tab kept from the last run.
  */
 const AN_AGENTS = {
-  by: ["leader", "member", "agent"],
+  by: AGENT_CALLERS,
   instead:
     "ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。",
   class: "act",
@@ -639,7 +641,7 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser fill-login",
     help: [
       {
-        text: `DevHub がログインフォームに ID とパスワードを入れる (あなたには値は渡らない)。入力のたびにマスターが承認する。--user なしで候補が複数ならマスターが選ぶ。欄は自動で見つけ、見つからなければ ref で指す。送信はしない (click か press-key Enter)。--otp: 直前に承認したログインのワンタイムパスワードを、コードの欄に入れる (${timeLength(LOGIN_CODE_MS)}以内)。許可「ログイン情報を入力する」が要る`,
+        text: `DevHub がログインフォームに ID とパスワードを入れる (あなたには値は渡らない)。${EACH_FILL}。--user なしで候補が複数ならマスターが選ぶ。欄は自動で見つけ、見つからなければ ref で指す。送信はしない (click か press-key Enter)。--otp: 直前に承認したログインのワンタイムパスワードを、コードの欄に入れる (${timeLength(LOGIN_CODE_MS)}以内)。許可「${grantLabel("fill_logins")}」が要る`,
       },
     ],
     for: ["anyone"],

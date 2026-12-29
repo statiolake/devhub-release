@@ -6,6 +6,8 @@
  * where the pane is when it is come back to.
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { lessMotion } from "../motion.testKit";
 import { taskId, escalationId } from "../../model/orchestrationIds";
 import { regrouped, tasksIn } from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
@@ -24,10 +26,8 @@ import { agentsValue } from "./agents.fixture";
 import {
   BOARD,
   NOW,
-  SUBMIT,
   answerEscalation,
   boardSection,
-  motion,
   mount,
   mountScreen,
   mountWithModel,
@@ -68,7 +68,7 @@ describe("the Orchestrator board", () => {
   });
 
   it("shows only the open question: no past ones, no answers", () => {
-    motion(true);
+    lessMotion();
     mount();
     toGraph();
     openFull(screen.getByRole("button", { name: /リトライ方針/u }));
@@ -116,14 +116,14 @@ describe("after an answer", () => {
   }
 
   it("goes back to the diagram once answered, as Esc goes", async () => {
-    motion(false);
+    lessMotion(false);
     vi.useFakeTimers();
     wearMotion("--motion-slow");
     mount(TWO);
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     const field = screen.getByRole("textbox", { name: "!1 への回答" });
     fireEvent.change(field, { target: { value: "実行して" } });
-    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     await sent();
     // The same slide as Esc.
     expect(document.querySelector(".orchestrator-stage")).toHaveAttribute(
@@ -140,7 +140,7 @@ describe("after an answer", () => {
   });
 
   it("moves on at the click, never waiting on the answer's round trip", () => {
-    motion(false);
+    lessMotion(false);
     wearMotion("--motion-slow");
     // Main has not come back on the answer yet.
     answerEscalation.mockImplementationOnce(
@@ -150,7 +150,7 @@ describe("after an answer", () => {
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     const field = screen.getByRole("textbox", { name: "!1 への回答" });
     fireEvent.change(field, { target: { value: "実行して" } });
-    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     expect(answerEscalation).toHaveBeenCalledTimes(1);
     expect(document.querySelector(".orchestrator-stage")).toHaveAttribute(
       "data-nav",
@@ -159,7 +159,7 @@ describe("after an answer", () => {
   });
 
   it("a send that fails is said, and its words wait for the question's return", async () => {
-    motion(true);
+    lessMotion();
     answerEscalation.mockImplementationOnce(() =>
       Promise.reject(new Error("the orchestrator is gone")),
     );
@@ -167,7 +167,7 @@ describe("after an answer", () => {
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     const field = screen.getByRole("textbox", { name: "!1 への回答" });
     fireEvent.change(field, { target: { value: "実行して" } });
-    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     await sent();
     expect(reportFailure).toHaveBeenCalledWith(
       expect.objectContaining({ message: "the orchestrator is gone" }),
@@ -206,7 +206,7 @@ describe("DevHub's escalation on its tracking task, answered", () => {
       title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
       question: { markdown: "- 理由: 上限", at: NOW },
     });
-    motion(false);
+    lessMotion(false);
     wearMotion("--motion-slow");
     mount({
       ...BOARD,
@@ -224,7 +224,7 @@ describe("DevHub's escalation on its tracking task, answered", () => {
     openFull(screen.getByRole("button", { name: /を追跡/u }));
     const field = screen.getByRole("textbox", { name: "!40 への回答" });
     fireEvent.change(field, { target: { value: "あとで見る" } });
-    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -247,7 +247,7 @@ describe("DevHub's escalation on its tracking task, answered", () => {
 
 describe("may be stale", () => {
   it("says DevHub's reasons in the task's own view", () => {
-    motion(true);
+    lessMotion();
     mount({
       ...BOARD,
       tasks: regrouped(BOARD, {
@@ -272,7 +272,7 @@ describe("may be stale", () => {
 
 describe("opening an escalation and going back", () => {
   it("keeps the left pane's width: nothing about the pane changes", () => {
-    motion(true);
+    lessMotion();
     mount();
     const before = paneShape(boardSection());
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
@@ -304,7 +304,7 @@ describe("opening an escalation and going back", () => {
   });
 
   it("slides: the view stays while it goes back, then leaves", () => {
-    motion(false);
+    lessMotion(false);
     vi.useFakeTimers();
     wearMotion("--motion-slow");
     mount();
@@ -330,7 +330,7 @@ describe("opening an escalation and going back", () => {
   });
 
   it("fades in its place under Reduce Motion, for as long as it slides without it", () => {
-    motion(true);
+    lessMotion();
     vi.useFakeTimers();
     wearMotion();
     mount();
@@ -361,7 +361,7 @@ describe("opening an escalation and going back", () => {
   });
 
   it("focuses the answer on open, and the popover it came from on return", () => {
-    motion(false);
+    lessMotion(false);
     vi.useFakeTimers();
     wearMotion("--motion-slow");
     mount();
@@ -384,7 +384,7 @@ describe("opening an escalation and going back", () => {
   });
 
   it("focuses the view when nothing is asked, and keeps a draft on Esc", () => {
-    motion(true);
+    lessMotion();
     mount();
     toGraph();
     openFull(screen.getByRole("button", { name: /リトライ方針/u }));
@@ -398,7 +398,7 @@ describe("opening an escalation and going back", () => {
   });
 
   it("takes no focus from outside the board", () => {
-    motion(true);
+    lessMotion();
     const outside = document.createElement("input");
     document.body.append(outside);
     const model = mountWithModel();
@@ -413,7 +413,7 @@ describe("opening an escalation and going back", () => {
 
 describe("the board in Back and Forward", () => {
   function press(target: Element, button: number): MouseEvent {
-    fireEvent.mouseDown(target, { button });
+    fireEvent.pointerDown(target, { button });
     const up = new MouseEvent("mouseup", {
       button,
       bubbles: true,
@@ -426,7 +426,7 @@ describe("the board in Back and Forward", () => {
   }
 
   it("opens a card as a navigation of its own, drawn at once", () => {
-    motion(true);
+    lessMotion();
     const model = mountWithModel();
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     expect(screen.getByRole("textbox", { name: "!1 への回答" })).toBeVisible();
@@ -445,7 +445,7 @@ describe("the board in Back and Forward", () => {
   });
 
   it('closes with its own ‹ as "up to the board", which the model decides', () => {
-    motion(true);
+    lessMotion();
     const model = mountWithModel();
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     // Named for the tab it goes back to.
@@ -460,7 +460,7 @@ describe("the board in Back and Forward", () => {
   });
 
   it("leaves the side buttons to the window's history, and follows it", () => {
-    motion(true);
+    lessMotion();
     const app = vi.fn();
     const uninstall = installHistoryButtons(document, app);
     try {
@@ -489,7 +489,7 @@ describe("the board in Back and Forward", () => {
   });
 
   it("opens what a link names, and slides what Back brings in from the leading edge", () => {
-    motion(false);
+    lessMotion(false);
     wearMotion("--motion-slow");
     const model = mountWithModel();
     model.move({ kind: "task", id: taskId(2) }, "open", 2);
@@ -509,7 +509,7 @@ describe("the board in Back and Forward", () => {
   });
 
   it("writes an escalation that left the board over its entry, rather than adding one", () => {
-    motion(true);
+    lessMotion();
     const dispatch = vi.fn().mockResolvedValue(undefined);
     const value = (board: OrchestratorBoardWire) => (
       <AgentsValueProvider
@@ -565,7 +565,7 @@ describe("the board in Back and Forward", () => {
   });
 
   it("puts the board's scroll back as each entry left it", () => {
-    motion(true);
+    lessMotion();
     const model = mountWithModel();
     const lanes = document.querySelector<HTMLElement>(".orchestrator-graph")!;
     lanes.scrollTop = 120;
@@ -589,7 +589,7 @@ describe("leaving the Orchestrator screen and coming back", () => {
   it.each(["prefix+h", "a Sidebar click", "focus orchestrator"])(
     "via %s, is back on the open escalation, scrolled as it was, with the draft",
     (_path) => {
-      motion(false);
+      lessMotion(false);
       wearMotion("--motion-slow");
       const screenNow = mountScreen();
       openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
@@ -617,7 +617,7 @@ describe("leaving the Orchestrator screen and coming back", () => {
   );
 
   it("lands on the board when it was left there", () => {
-    motion(true);
+    lessMotion();
     const screenNow = mountScreen();
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     fireEvent.click(screen.getByRole("button", { name: "グラフ に戻る" }));
@@ -627,7 +627,7 @@ describe("leaving the Orchestrator screen and coming back", () => {
   });
 
   it("reads a question that came while it was away from the top", () => {
-    motion(true);
+    lessMotion();
     const screenNow = mountScreen();
     toGraph();
     openFull(screen.getByRole("button", { name: /リトライ方針/u }));
@@ -661,7 +661,7 @@ describe("leaving the Orchestrator screen and coming back", () => {
   });
 
   it("falls back to the board when the task was done meanwhile", () => {
-    motion(true);
+    lessMotion();
     const screenNow = mountScreen();
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     screenNow.leave();
@@ -675,7 +675,7 @@ describe("leaving the Orchestrator screen and coming back", () => {
   });
 
   it("falls back to the board when the task is gone", () => {
-    motion(true);
+    lessMotion();
     const screenNow = mountScreen();
     toGraph();
     openFull(screen.getByRole("button", { name: /リトライ方針/u }));

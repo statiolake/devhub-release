@@ -5,15 +5,14 @@
  * folder. What a restart takes along is `orchestrator/restart.test.ts`'s.
  */
 
+import { loopTurn } from "../../model/waiting.testKit.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import type { Config } from "../../model/config.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { agentId } from "../../model/ids.js";
 import { operationId } from "../../model/intents.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import {
@@ -27,12 +26,6 @@ import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { OrchestratorHome } from "./orchestratorHome.js";
 
-const claude = AgentProfile.create(
-	agentProfileId("claude"),
-	"Claude",
-	"claude",
-	"claude",
-);
 const LEADER = agentId("550e8400-e29b-41d4-a716-4466554400f1");
 const NEXT = agentId("550e8400-e29b-41d4-a716-4466554400f2");
 
@@ -123,12 +116,12 @@ function world(
 		},
 		startAgent: async (id, start, _placed, _context, asked) => {
 			did.push(`start ${start.profile}`);
-			addRunningAgent(model, workspaceId(id), NEXT, claude);
+			addRunningAgent(model, id, NEXT, claude);
 			asked(NEXT);
 			atLaunch.push({
 				isIt: home.isOrchestratorAgent(NEXT),
-				...(model.orchestratorWorkspaceId === workspaceId(id)
-					? { rowsRoot: model.workspace(workspaceId(id))!.root }
+				...(model.orchestratorWorkspaceId === id
+					? { rowsRoot: model.workspace(id)!.root }
 					: {}),
 			});
 			await options.launches?.();
@@ -152,11 +145,18 @@ function world(
 	return { model, home, service, did, said, drawn, atLaunch };
 }
 
-const row = (kind: "workspace" | "orchestrator") =>
-	({
-		readiness: "ready",
-		selection: { context: { kind } },
-	}) as unknown as AppSnapshotWire;
+/** That row, or a Workspace's, on screen, and what follows it. */
+function shown(
+	{ model, home }: Pick<ReturnType<typeof world>, "model" | "home">,
+	kind: "workspace" | "orchestrator",
+): void {
+	model.selectContext(
+		kind === "orchestrator"
+			? { kind }
+			: { kind, workspaceId: model.workspaces[0]!.id },
+	);
+	home.wantWorkspace();
+}
 
 describe("starting the orchestrator", () => {
 	it("opens its folder as the Orchestrator row's, and knows the Agent before it is launched", async () => {
@@ -235,10 +235,10 @@ describe("restarting it from the window", () => {
 describe("the Orchestrator row's Workspace", () => {
 	it("is opened once when the row is shown, at a folder made for it", async () => {
 		const { home, did, model } = world();
-		home.wantWorkspace(row("workspace"));
+		shown({ model, home }, "workspace");
 		expect(did).toEqual([]);
-		home.wantWorkspace(row("orchestrator"));
-		home.wantWorkspace(row("orchestrator"));
+		shown({ model, home }, "orchestrator");
+		shown({ model, home }, "orchestrator");
 		await vi.waitFor(() => {
 			expect(model.workspaces.map((one) => one.root)).toContain(settingsRoot);
 		});
@@ -246,18 +246,18 @@ describe("the Orchestrator row's Workspace", () => {
 	});
 
 	it("is not tried again after it would not open, until the row is left", async () => {
-		const { home, did, said } = world({
+		const { model, home, did, said } = world({
 			opens: () => Promise.reject(new Error("no")),
 		});
-		home.wantWorkspace(row("orchestrator"));
+		shown({ model, home }, "orchestrator");
 		await vi.waitFor(() => {
 			expect(said).toHaveLength(1);
 		});
-		await new Promise((resolve) => setImmediate(resolve));
-		home.wantWorkspace(row("orchestrator"));
+		await loopTurn();
+		shown({ model, home }, "orchestrator");
 		expect(did).toHaveLength(1);
-		home.wantWorkspace(row("workspace"));
-		home.wantWorkspace(row("orchestrator"));
+		shown({ model, home }, "workspace");
+		shown({ model, home }, "orchestrator");
 		expect(did).toHaveLength(2);
 	});
 });

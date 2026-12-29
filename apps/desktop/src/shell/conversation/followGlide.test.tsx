@@ -8,11 +8,13 @@
  * scroller's geometry is set by hand and `animate` is recorded.
  */
 
+import { lessMotion, shedMotion } from "../motion.testKit";
+import { fakeResizeObserver } from "../resizing.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOLLOW_GLIDE_EASING, FOLLOW_GLIDE_MS } from "./followGlide";
-import { draw, fakeResizeObserver } from "./surface.testKit";
+import { draw } from "./surface.testKit";
 import {
   assistant,
   entryEvent,
@@ -30,16 +32,13 @@ interface Recorded {
 let glides: Recorded[] = [];
 /** What the transcript's computed transform is "now", mid-glide. */
 let drawnAt = "none";
-let reduced = false;
 const originalAnimate = HTMLElement.prototype.animate;
-const originalMatchMedia = window.matchMedia;
 
 let observers: ReturnType<typeof fakeResizeObserver>;
 beforeEach(() => {
   observers = fakeResizeObserver();
   glides = [];
   drawnAt = "none";
-  reduced = false;
   HTMLElement.prototype.animate = function (
     this: HTMLElement,
     frames: Keyframe[],
@@ -69,10 +68,6 @@ beforeEach(() => {
       onfinish: null,
     } as unknown as Animation;
   } as HTMLElement["animate"];
-  window.matchMedia = ((query: string) => ({
-    matches: reduced && query.includes("reduce"),
-    media: query,
-  })) as unknown as typeof window.matchMedia;
   const computed = window.getComputedStyle;
   vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
     const style = computed(element, pseudo);
@@ -91,7 +86,7 @@ afterEach(() => {
   observers.restore();
   vi.restoreAllMocks();
   HTMLElement.prototype.animate = originalAnimate;
-  window.matchMedia = originalMatchMedia;
+  shedMotion();
 });
 
 /** The browser laid out what was drawn: the transcript's box has grown. */
@@ -249,7 +244,7 @@ describe("following an entry that arrives", () => {
   });
 
   it("jumps under Reduce Motion", () => {
-    reduced = true;
+    lessMotion();
     const view = draw(foldedTranscript(HISTORY));
     const box = geometry(scroller());
     box.grow(64);

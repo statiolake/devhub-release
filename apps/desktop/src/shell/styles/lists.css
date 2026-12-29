@@ -10,6 +10,16 @@
   scrollbar-gutter: stable;
 }
 
+/* A group's heading over its first row, its text on the rows' gutter. Not a
+   row: it takes no selection and no arrow key. */
+.mac-list-heading {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
 .mac-list-row {
   display: flex;
   align-items: center;
@@ -48,11 +58,7 @@
 .mac-list-glyph svg {
   width: var(--icon-size);
   height: var(--icon-size);
-  fill: none;
-  stroke: currentColor;
   stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 /* The twisty (`docs/design-language.md`, "Tool row": a 12 twisty): what
@@ -82,8 +88,7 @@
   content: "";
   mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2012%2012%27%3E%3Cpath%20d%3D%27M4.5%202.5%208%206l-3.5%203.5%27%20fill%3D%27none%27%20stroke%3D%27%23000%27%20stroke-width%3D%271.4%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E")
     center / contain no-repeat;
-  transition: transform calc(var(--motion-fast) * var(--motion-travel))
-    var(--ease-standard);
+  transition: transform var(--motion-move);
 }
 
 .mac-twisty[data-leaf]::before {
@@ -208,13 +213,6 @@ summary:not(.mac-list-row):has(> .mac-twisty) {
   white-space: nowrap;
 }
 
-.mac-option-name,
-.mac-option-hint {
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-}
-
 .mac-option-name {
   flex: none;
 }
@@ -244,7 +242,7 @@ summary:not(.mac-list-row):has(> .mac-twisty) {
   max-height: 6lh;
   margin: 0;
   padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
   overflow-wrap: anywhere;
   overscroll-behavior: contain;
 }
@@ -315,9 +313,19 @@ summary:not(.mac-list-row):has(> .mac-twisty) {
   min-width: 0;
 }
 
-.mac-path {
-  /* A path is drawn as its characters: no space between a Japanese folder
-     name and the Latin around it (`tokens.css`). */
+/* A path with words beside it, on one line: the path is what gives way. */
+.mac-path-with {
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+}
+
+/* A path or a file's name, whole or in the parts it is cut into (`CutName.tsx`),
+   is drawn as its characters: no space between Japanese and the Latin around
+   it (`tokens.css`). */
+.mac-path,
+.mac-path-head,
+.cut-name {
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
 }

@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { DIAGRAMS_ORIGIN, SHELL_ORIGIN } from "../../ipc/origins";
+import { DIAGRAMS_ORIGIN, SHELL_ORIGIN } from "../../model/origins";
 import { fromTheFrame } from "./mermaid";
 import { askOf } from "./mermaidAsk";
 

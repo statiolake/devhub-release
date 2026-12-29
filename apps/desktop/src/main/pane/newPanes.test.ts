@@ -1,21 +1,15 @@
+import { nextMoment } from "../../model/waiting.testKit.js";
 import { workspaceRoot } from "../../model/location.js";
 import { sessionId } from "../../model/ids.js";
 import type { NamedWorkspace } from "../../model/workspaceNames.js";
-import { aPageId } from "../../model/ids.testKit.js";
+import { aPageId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { LockedRefusal, single, split } from "../../model/layoutTree.js";
 import type { WorkspaceLayout } from "../../model/layoutShape.js";
 import { Refusal } from "../../model/refusal.js";
 import { readApart, terminalFolder } from "./newPanes.js";
 import type { AskRow } from "./paneQuestions.js";
-import {
-	agent,
-	person,
-	PROFILES,
-	settle,
-	setup,
-	W,
-} from "./paneService.testKit.js";
+import { agent, person, PROFILES, setup, W } from "./paneService.testKit.js";
 import type { Variant } from "./ports.js";
 import { machineOfHost, THIS_MACHINE } from "../../model/machineId.js";
 
@@ -115,7 +109,7 @@ describe("what a new pane shows", () => {
 		panes.makes = ["terminal"];
 		const session = {
 			place: { kind: "local" as const, path: "/w/api" },
-			profileId: "claude",
+			profileId: anAgentProfileId("claude"),
 			cli: "Claude",
 			session: sessionId("s-1"),
 		};
@@ -192,7 +186,7 @@ describe("what a new pane shows", () => {
 			["tab", "new", "--choose"],
 			person,
 		);
-		await settle();
+		await nextMoment();
 		expect(questions[0]?.rows).toEqual([
 			{ label: "新しいターミナル", english: "New Terminal", of: "terminal" },
 		]);
@@ -211,7 +205,7 @@ describe("what a new pane shows", () => {
 				},
 			},
 		]);
-		await settle();
+		await nextMoment();
 		expect(questions[0]?.rows.map((one) => one.label)).toEqual([
 			"新しいターミナル",
 			"Fix it",
@@ -250,7 +244,7 @@ describe("what a new pane shows", () => {
 			["tab", "new", "--choose"],
 			person,
 		);
-		await settle();
+		await nextMoment();
 		const asks = await service.runWords("pane", ["asks"], person);
 		expect(asks.message).toContain("pane answer q1 new:terminal");
 		await expect(

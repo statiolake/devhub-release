@@ -261,7 +261,7 @@ describe("a page DevHub reloads", () => {
 		vi.advanceTimersByTime(UNRESPONSIVE_RELOAD_MS);
 		expect(page.forcefullyCrashRenderer).toHaveBeenCalledTimes(1);
 		expect(said.mock.calls).toEqual([
-			["agents", "it did not respond for 30s; reloaded"],
+			["agents", "it did not respond for 30 s; reloaded"],
 		]);
 	});
 

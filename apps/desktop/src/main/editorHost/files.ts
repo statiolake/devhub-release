@@ -77,6 +77,7 @@
  *   (`onListing`); while its machine does not answer, nothing is.
  */
 
+import { megabytes } from "../../model/amounts.js";
 import type { Decoding } from "../../model/textEncoding.js";
 import { posix } from "node:path";
 import type {
@@ -189,6 +190,37 @@ export type FilesRuntime = Pick<
 	"readFile" | "saveFile" | "readdir" | "exec"
 >;
 
+/** What moves in bursts, looked at once each has been still for `SETTLE_MS`. */
+class Settling {
+	readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+	constructor(private readonly look: (path: string) => void) {}
+
+	soon(path: string): void {
+		this.drop(path);
+		this.#timers.set(
+			path,
+			setTimeout(() => {
+				this.#timers.delete(path);
+				this.look(path);
+			}, SETTLE_MS),
+		);
+	}
+
+	paths(): readonly string[] {
+		return [...this.#timers.keys()];
+	}
+
+	drop(path: string): void {
+		clearTimeout(this.#timers.get(path));
+		this.#timers.delete(path);
+	}
+
+	clear(): void {
+		for (const path of this.paths()) this.drop(path);
+	}
+}
+
 export class EditorFiles {
 	/**
 	 * What each watched path was when it was last read or written: the hash
@@ -211,7 +243,9 @@ export class EditorFiles {
 	 */
 	private readonly writes = new Map<string, number>();
 	private readonly directories = new Map<string, FolderWatch>();
-	private readonly due = new Map<string, ReturnType<typeof setTimeout>>();
+	private readonly due = new Settling((path) => {
+		this.background(this.check(path));
+	});
 	private poll: ReturnType<typeof setInterval> | undefined;
 	private polling = false;
 	/** When the last round of the poll ended. */
@@ -233,10 +267,9 @@ export class EditorFiles {
 	 */
 	private readonly unlisted = new Set<string>();
 	private readonly directoryWatchers = new Map<string, FolderWatch>();
-	private readonly listingDue = new Map<
-		string,
-		ReturnType<typeof setTimeout>
-	>();
+	private readonly listingDue = new Settling((directory) => {
+		this.background(this.checkListing(directory));
+	});
 
 	/**
 	 * `runtime` is asked at every look, read and write, never kept: a
@@ -461,8 +494,8 @@ export class EditorFiles {
 
 	/** `act` done on the machine (`treeActs.ts`): what it made, and what it could not, with why. */
 	private async act(act: FileTreeAct): Promise<EditorTreeDoneWire> {
-		const done: { from?: string; path: string }[] = [];
-		const failed: { path: string; reason: string }[] = [];
+		const done: EditorTreeDoneWire["done"][number][] = [];
+		const failed: EditorTreeDoneWire["failed"][number][] = [];
 		let runtime: FilesRuntime;
 		try {
 			runtime = await this.resolve();
@@ -580,17 +613,14 @@ export class EditorFiles {
 			if (isWithin(one, path)) this.watched.delete(one);
 		for (const one of [...this.known.keys()])
 			if (isWithin(one, path)) this.known.delete(one);
-		for (const [one, timer] of this.due)
-			if (isWithin(one, path)) {
-				clearTimeout(timer);
-				this.due.delete(one);
-			}
+		for (const one of this.due.paths())
+			if (isWithin(one, path)) this.due.drop(one);
 	}
 
 	private watchListing(directory: string): void {
 		if (this.directoryWatchers.has(directory)) return;
 		const again = () => {
-			this.listingSoon(directory);
+			this.listingDue.soon(directory);
 		};
 		this.directoryWatchers.set(
 			directory,
@@ -613,18 +643,6 @@ export class EditorFiles {
 		};
 	}
 
-	private listingSoon(directory: string): void {
-		const was = this.listingDue.get(directory);
-		if (was !== undefined) clearTimeout(was);
-		this.listingDue.set(
-			directory,
-			setTimeout(() => {
-				this.listingDue.delete(directory);
-				this.background(this.checkListing(directory));
-			}, SETTLE_MS),
-		);
-	}
-
 	/**
 	 * Follow nothing more; done once every look already begun has ended (a
 	 * poll's command may be at work in the container when it is asked).
@@ -633,11 +651,9 @@ export class EditorFiles {
 		this.closed = true;
 		for (const watcher of this.directories.values()) watcher.close();
 		this.directories.clear();
-		for (const timer of this.due.values()) clearTimeout(timer);
 		this.due.clear();
 		for (const watcher of this.directoryWatchers.values()) watcher.close();
 		this.directoryWatchers.clear();
-		for (const timer of this.listingDue.values()) clearTimeout(timer);
 		this.listingDue.clear();
 		if (this.poll !== undefined) clearInterval(this.poll);
 		this.poll = undefined;
@@ -785,25 +801,13 @@ export class EditorFiles {
 					for (const path of inIt(
 						name === null ? undefined : posix.join(directory, name),
 					))
-						this.soon(path);
+						this.due.soon(path);
 				},
 				anew: () => {
-					for (const path of inIt()) this.soon(path);
+					for (const path of inIt()) this.due.soon(path);
 				},
 				trouble: this.trouble("file", directory),
 			}),
-		);
-	}
-
-	private soon(path: string): void {
-		const was = this.due.get(path);
-		if (was !== undefined) clearTimeout(was);
-		this.due.set(
-			path,
-			setTimeout(() => {
-				this.due.delete(path);
-				this.background(this.check(path));
-			}, SETTLE_MS),
 		);
 	}
 
@@ -870,7 +874,7 @@ function failedLook(reason: string): Look {
 function tooLarge(): FileRead {
 	return {
 		kind: "refused",
-		reason: `${String(MAX_FILE_BYTES / 1024 / 1024)} MiB を超えるため開きません`,
+		reason: `${megabytes(MAX_FILE_BYTES)} を超えるため開きません`,
 	};
 }
 

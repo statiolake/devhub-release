@@ -25,7 +25,7 @@
  * and every `LOOK_MS`.
  */
 
-import { meansAbsent } from "./meansAbsent.js";
+import { meansAbsent } from "../../model/meansAbsent.js";
 import { statSync, watch, type BigIntStats, type FSWatcher } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename } from "node:path";

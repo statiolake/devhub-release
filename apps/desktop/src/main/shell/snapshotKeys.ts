@@ -5,6 +5,8 @@
  * places and reasons.
  */
 
+import type { AgentId } from "../../model/ids.js";
+import type { NoticeLevel } from "../../model/notice.js";
 import type { SecretStore } from "../secrets/secretStore.js";
 import {
 	DEFAULT_NAMESPACE,
@@ -26,11 +28,11 @@ export interface SnapshotKeySink {
 	migrated(text: string): void;
 	/** A standing notice by its source; `undefined` takes it down. */
 	condition(source: string, text: string | undefined): void;
-	log(level: "info" | "error", text: string): void;
+	log(level: NoticeLevel, text: string): void;
 }
 
 /** The standing notice's source for a held Agent (`heldSnapshot`). */
-export function heldSource(agentId: string): string {
+export function heldSource(agentId: AgentId): string {
 	return `snapshot-key-held:${agentId}`;
 }
 
@@ -50,7 +52,7 @@ export function announceSnapshotKeys(
 	migrationNotes: readonly string[],
 	how: {
 		readonly label: string;
-		readonly session: (agentId: string) => string;
+		readonly session: (agentId: AgentId) => string;
 	},
 ): void {
 	const moved = movedKeysNotice(report.moved, how.label);

@@ -24,8 +24,9 @@
  * (`wheelLines.ts`).
  */
 
+import { clamp } from "../../model/clamp";
 import { BELOW_ROWS } from "../../ipc/terminalControl";
-import { FINE_PX, pixelsOf, TICK_GAP_MS } from "./wheelLines";
+import { WheelMovement, FINE_PX, pixelsOf } from "./wheelLines";
 
 /** What a wheel event says of itself (`WheelEvent`'s fields). */
 export interface WheelDelta {
@@ -58,21 +59,16 @@ export function isNotch(event: WheelDelta): boolean {
 /**
  * The kind of a movement, decided by its first event and kept to its end:
  * a flick's fast events (often a notch's size of pixels) stay followed,
- * and a notch's are glided. A movement is the events one way, none more
- * than `TICK_GAP_MS` after the last (`wheelLines.ts`'s tick).
+ * and a notch's are glided (`WheelMovement`).
  */
 export class WheelKind {
   private notched = false;
-  private dir = 0;
-  private at = -Infinity;
+  private readonly movement = new WheelMovement();
 
   /** Whether the event at `now` (ms) is a notch's. */
   notch(event: WheelDelta, now: number): boolean {
-    const dir = Math.sign(event.deltaY);
-    if (dir !== this.dir || now - this.at > TICK_GAP_MS)
+    if (this.movement.begins(Math.sign(event.deltaY), now))
       this.notched = isNotch(event);
-    this.dir = dir;
-    this.at = now;
     return this.notched;
   }
 }
@@ -114,7 +110,7 @@ export function wheelAim(
   line: number,
 ): { readonly rest: number; readonly lines: number } {
   if (!(line > 0)) return { rest, lines: 0 };
-  const to = Math.min(at.back * line, Math.max(-at.top * line, rest + px));
+  const to = clamp(rest + px, -at.top * line, at.back * line);
   const dir = Math.sign(px);
   // The display's top in rows, from the painted grid's first row.
   const p = to / line;
@@ -130,7 +126,7 @@ export function wheelAim(
   if (bottom ? owed === at.back : fits(owed)) return { rest: to, lines: 0 };
   const want = bottom
     ? at.back
-    : Math.min(at.back, Math.max(-at.top, Math.floor(p) - (dir < 0 ? 1 : 0)));
+    : clamp(Math.floor(p) - (dir < 0 ? 1 : 0), -at.top, at.back);
   return { rest: to, lines: want - owed };
 }
 

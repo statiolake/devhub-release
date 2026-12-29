@@ -33,8 +33,7 @@ export interface SessionMetaParts {
 export function wireSessionMeta(parts: SessionMetaParts): SessionMetaKeeper {
 	const { file } = parts;
 	const keeper = new SessionMetaKeeper(file.index, {
-		agents: () =>
-			parts.model().workspaces.flatMap((workspace) => workspace.agents),
+		agents: () => parts.model().agents,
 		runs: (agentId, session) => {
 			parts.model().setAgentSession(agentId, session);
 		},

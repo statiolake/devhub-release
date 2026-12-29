@@ -950,7 +950,11 @@ export interface Page {
   render(regions: readonly PageNode[]): void;
   /** A node's action was taken: a key, a click, a menu entry, a field's change. */
   onAction(fn: (name: string, item: ActionItem) => void): Disposable;
-  /** The page came on screen. */
+  /**
+   * The page came on screen; or it is on screen and a part of the extension
+   * that was refused because the folder was not trusted runs now: ask again
+   * for what the page shows.
+   */
   onDidShow(fn: () => void): Disposable;
   /** The page left the screen. */
   onDidHide(fn: () => void): Disposable;

@@ -8,18 +8,22 @@
  * does with the folder's own code is its to say. The UI host's have no folder.
  */
 
+import { rolesText } from "../../ipc/extensionHost.js";
+import { settingsProblemText } from "../../model/settingsProblems.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import type { HostedServer } from "../../model/hostedServer.js";
+import { joined } from "../../model/japaneseSpacing.js";
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
 import type {
 	HostConfiguration,
 	HostLog,
-	LspServerConfigWire,
 	LspServerFailure,
 	ProgramRefused,
 	RpcMethods,
 } from "../../ipc/extensionHost.js";
 import type { BrokerConfig } from "../../ipc/extensionBroker.js";
 import { failureText } from "../../model/failure.js";
-import { machineName } from "../../model/machineName.js";
+import { machinePrefix } from "../../model/machineName.js";
 import type { SettingsProblem } from "../../model/settingsProblems.js";
 import {
 	inAnyFolder,
@@ -30,9 +34,14 @@ import {
 	withoutSetting,
 } from "../../model/workspaceSettings.js";
 import type { NodeProgram, ToolchainRuntime } from "../runtime/runtime.js";
-import { keep } from "./hostLog.js";
+import { keep, warner } from "./hostLog.js";
 import { TrustEpoch, whyNotRun } from "./trustGate.js";
-import type { AskedRoot, WhyUntrusted } from "./workspaceSettings.js";
+import type {
+	AskedRoot,
+	WhyUntrusted,
+	WaitingForTrust,
+	ProgramSide,
+} from "./workspaceSettings.js";
 import {
 	partServersWire,
 	uiServersWire,
@@ -50,12 +59,12 @@ export interface HostServersPorts {
 	 * after them (`partServersWire`, through `extensions`).
 	 */
 	languageServers(
-		workspace: string,
+		workspace: WorkspaceId,
 		roles: readonly PartRole[],
 		place: ToolchainRuntime,
 		/** Called when a package that was still being installed has been installed, or failed. */
 		installed?: () => void,
-	): Promise<readonly LspServerConfigWire[]>;
+	): Promise<readonly HostedServer[]>;
 	/**
 	 * Why `settings.toml` is refused now, naming what DevHub runs on
 	 * instead, or `undefined` when it is not: a host's servers are said to
@@ -75,9 +84,9 @@ export interface HostServersPorts {
 	 * one as not allowed.
 	 */
 	programsCovered(
-		workspace: string | undefined,
+		workspace: WorkspaceId | undefined,
 		targets: readonly string[],
-		where: "machine" | "toolchain",
+		where: ProgramSide,
 		delivered?: readonly boolean[],
 	): Promise<readonly (string | undefined)[]>;
 	/**
@@ -87,25 +96,18 @@ export interface HostServersPorts {
 	 * (`asked`).
 	 */
 	whyUntrusted(
-		workspace: string,
+		workspace: WorkspaceId,
 		asked?: AskedRoot,
 	): Promise<WhyUntrusted | undefined>;
 	/** These would have started, and wait for that (`WorkspaceSettings.waitsForTrust`). */
-	waitsForTrust(
-		workspace: string,
-		waiting: {
-			readonly servers?: readonly string[];
-			readonly extensions?: readonly string[];
-			readonly other?: WhyUntrusted["other"];
-		},
-	): void;
+	waitsForTrust(workspace: WorkspaceId, waiting: WaitingForTrust): void;
 	/**
 	 * What of a Workspace's servers was left out for that (`source`: which
 	 * host's), said for the Workspace with its settings' problems; none
 	 * takes it down (`WorkspaceSettings.serverProblems`).
 	 */
 	serverProblems(
-		workspace: string,
+		workspace: WorkspaceId,
 		source: string,
 		problems: readonly SettingsProblem[],
 	): void;
@@ -122,13 +124,13 @@ export interface ServedHost {
 	 * `host/servers`), by name: what a program it asks about
 	 * (`host/program`) is judged against.
 	 */
-	sent: ReadonlyMap<string, LspServerConfigWire>;
+	sent: ReadonlyMap<string, HostedServer>;
 	/**
 	 * The servers a refusal at their spawn is said for
 	 * (`<roles> host spawn:<server>`), each with the Workspace it is said
 	 * for: taken down when the server is no longer given.
 	 */
-	readonly spawnRefused: Map<string, string>;
+	readonly spawnRefused: Map<string, WorkspaceId>;
 	/** Servers of its that do not run are said for its Workspace (`HostServers.failing`). */
 	failing: boolean;
 	readonly roles: readonly PartRole[];
@@ -149,12 +151,12 @@ type ServersGiven = Pick<HostConfiguration, "servers" | "problems">;
 
 /** Where a Workspace host's programs are judged (`#frame`). */
 type Frame =
-	| { readonly folder: string; readonly where: "machine" | "toolchain" }
+	| { readonly folder: string; readonly where: ProgramSide }
 	| { readonly folder: undefined; readonly unmounted: string };
 
 /** A host's servers, and what keeps others from it (`HostConfiguration.problems`). */
 interface Named {
-	readonly servers: LspServerConfigWire[];
+	readonly servers: HostedServer[];
 	readonly problems: readonly string[];
 }
 
@@ -164,7 +166,7 @@ export function problemSource(
 	/** Its servers as they are judged before they are sent; those that do not run; the refusal of one's spawn. */
 	what: "judged" | "running" | { readonly spawn: string },
 ): string {
-	const host = `${roles.join("+")} host`;
+	const host = `${rolesText(roles)} host`;
 	if (what === "judged") return host;
 	return what === "running" ? `${host} running` : `${host} spawn:${what.spawn}`;
 }
@@ -175,9 +177,7 @@ function declaredAt(name: string): string {
 }
 
 /** Where a server is declared: the person's settings, or its extension's manifest. */
-function declaredIn(
-	server: Pick<LspServerConfigWire, "name" | "source">,
-): string {
+function declaredIn(server: Pick<HostedServer, "name" | "source">): string {
 	return server.source.kind === "settings"
 		? declaredAt(server.name)
 		: `${server.source.extension} のマニフェスト`;
@@ -216,10 +216,7 @@ export class HostServers {
 			return { servers: [], problems: [line] };
 		}
 		const problems: string[] = [];
-		const say = (line: string): void => {
-			this.#ports.log(line);
-			keep(ui.log, { level: "warn", text: line });
-		};
+		const say = warner(ui.log, this.#ports.log);
 		const servers = await uiServersWire(
 			config.extensions,
 			() => this.#ports.uiNode(),
@@ -271,7 +268,7 @@ export class HostServers {
 	 * read for them, so building them again (`trustChanged`) tells nothing.
 	 */
 	async of(
-		workspace: string,
+		workspace: WorkspaceId,
 		host: PlacedHost,
 		installed: () => void,
 	): Promise<Named> {
@@ -289,10 +286,7 @@ export class HostServers {
 			// A package installed after the host was answered: its servers again.
 			installed,
 		);
-		const say = (line: string): void => {
-			this.#ports.log(line);
-			keep(host.log, { level: "warn", text: line });
-		};
+		const say = warner(host.log, this.#ports.log);
 		const parts = await partServersWire(
 			this.#ports.extensions,
 			host.roles,
@@ -324,7 +318,11 @@ export class HostServers {
 		if (folder === undefined)
 			return {
 				folder,
-				unmounted: `ワークスペースのフォルダ ${host.folder} が${machineName(host.place.names) === "" ? "" : ` ${machineName(host.place.names)} に`}マウントされていないため、そこのプログラムはフォルダの中にあるものとして扱います`,
+				unmounted: joined(
+					`ワークスペースのフォルダ ${host.folder} が`,
+					machinePrefix(host.place.names, "に"),
+					"マウントされていないため、そこのプログラムはフォルダの中にあるものとして扱います",
+				),
 			};
 		return {
 			folder,
@@ -338,7 +336,7 @@ export class HostServers {
 	 * machine.
 	 */
 	async #inFrame(
-		workspace: string,
+		workspace: WorkspaceId,
 		host: PlacedHost,
 		frame: Frame,
 		targets: readonly string[],
@@ -368,10 +366,10 @@ export class HostServers {
 	 * is said once, for the folder (`WorkspaceSettings.untrusted`).
 	 */
 	async #gated(
-		workspace: string,
+		workspace: WorkspaceId,
 		host: PlacedHost,
-		servers: readonly LspServerConfigWire[],
-	): Promise<LspServerConfigWire[]> {
+		servers: readonly HostedServer[],
+	): Promise<HostedServer[]> {
 		type Asked =
 			| { readonly server: number; readonly word: number }
 			| {
@@ -417,7 +415,7 @@ export class HostServers {
 					]
 				: [],
 		);
-		const untrusted = (await this.#ports.whyUntrusted(workspace))?.reason;
+		const untrusted = (await this.#ports.whyUntrusted(workspace))?.reason.shown;
 		if (untrusted !== undefined || targets.length === 0) {
 			this.#ports.serverProblems(workspace, source, problems);
 			return untrusted === undefined
@@ -466,7 +464,7 @@ export class HostServers {
 		for (const problem of problems)
 			keep(host.log, {
 				level: "warn",
-				text: `${problem.file}: ${problem.message}`,
+				text: settingsProblemText(problem),
 			});
 		this.#ports.serverProblems(workspace, source, problems);
 		return out;
@@ -474,7 +472,7 @@ export class HostServers {
 
 	/** A document of `servers` was opened at `host` (`host/serversWanted`): those that wait for its folder's trust are said. */
 	wanted(
-		workspace: string,
+		workspace: WorkspaceId,
 		host: ServedHost,
 		servers: readonly string[],
 	): void {
@@ -508,7 +506,7 @@ export class HostServers {
 	 * server: an extension's own is in the Editor's status bar alone.
 	 */
 	failing(
-		workspace: string,
+		workspace: WorkspaceId,
 		host: ServedHost,
 		failures: readonly LspServerFailure[],
 	): void {
@@ -540,7 +538,7 @@ export class HostServers {
 	 */
 	#spawnRefused(
 		host: ServedHost,
-		workspace: string,
+		workspace: WorkspaceId,
 		server: string,
 		problem: SettingsProblem | undefined,
 	): void {
@@ -556,9 +554,9 @@ export class HostServers {
 
 	/** Why each of `targets` may not run (`programsCovered`, `whyNotRun`). */
 	#covered(
-		workspace: string | undefined,
+		workspace: WorkspaceId | undefined,
 		targets: readonly string[],
-		where: "machine" | "toolchain",
+		where: ProgramSide,
 		delivered: readonly boolean[] = [],
 	): Promise<readonly (string | undefined)[]> {
 		return whyNotRun(targets, () =>
@@ -591,7 +589,7 @@ export class HostServers {
 
 	/** Whether a Workspace's host may (`#judgeProgram`), in its place's frame. */
 	judgeOn(
-		workspace: string,
+		workspace: WorkspaceId,
 		host: PlacedHost,
 		asked: ProgramAsked,
 	): Promise<ProgramRefused | null> {
@@ -640,7 +638,7 @@ export class HostServers {
 	 */
 	async #judgeProgram(
 		host: ServedHost,
-		workspace: string | undefined,
+		workspace: WorkspaceId | undefined,
 		frame: Frame | undefined,
 		asked: ProgramAsked,
 		covered: (
@@ -662,7 +660,7 @@ export class HostServers {
 			return {
 				waits,
 				refused:
-					waits?.reason ??
+					waits?.reason.message ??
 					(await this.#judgedOnce(host, frame?.folder, asked, covered)),
 			};
 		});
@@ -672,10 +670,11 @@ export class HostServers {
 				: { waits: undefined, refused: judged.unsettled };
 		const wire = host.sent.get(server);
 		const file = wire === undefined ? "拡張機能ホスト" : declaredIn(wire);
+		const notRun = `言語サーバー ${server} は実行しません: ${refused}`;
 		if (refused !== null)
 			keep(host.log, {
 				level: "warn",
-				text: `言語サーバー ${server} は実行しません: ${refused}`,
+				text: notRun,
 			});
 		// A server sent `unavailable` is said where that was decided
 		// (`#gated`, or the server's build), not again here; one no longer
@@ -693,7 +692,7 @@ export class HostServers {
 					: {
 							file,
 							kind: "program",
-							message: `言語サーバー ${server} は実行しません: ${refused}`,
+							message: notRun,
 						},
 			);
 		if (waits !== undefined && workspace !== undefined) {
@@ -702,7 +701,11 @@ export class HostServers {
 				servers: [server],
 				...(other === undefined ? {} : { other }),
 			});
-			return { kind: "untrusted", reason, folder: other?.folder ?? null };
+			return {
+				kind: "untrusted",
+				reason: reason.shown,
+				folder: other?.folder ?? null,
+			};
 		}
 		return refused === null ? null : { kind: "refused", reason: refused };
 	}

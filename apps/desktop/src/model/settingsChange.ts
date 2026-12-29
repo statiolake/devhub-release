@@ -8,7 +8,7 @@
  * place: what somebody else added above it does not make it another one.
  */
 
-import { isRecord } from "./record.js";
+import { isRecord, keysInOrder } from "./record.js";
 import type { Config } from "./config.js";
 import { ConfigError } from "./configError.js";
 import type { ResetRows } from "./settingsReset.js";
@@ -79,13 +79,7 @@ export function putAt(at: SettingsPath, value: unknown): SettingsEdit {
 
 /** What `one` says, whatever the order of its keys. */
 function saying(one: unknown): string {
-  return JSON.stringify(one, (_, value: unknown) =>
-    isRecord(value)
-      ? Object.fromEntries(
-          Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)),
-        )
-      : value,
-  );
+  return JSON.stringify(one, keysInOrder);
 }
 
 /** The name of one entry of a list: the text it is, its own name (`entryName`), or all it says. */

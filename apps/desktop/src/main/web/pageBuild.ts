@@ -15,9 +15,12 @@ import { join } from "node:path";
 import { PAGE_BUILD } from "../../ipc/webWire.js";
 import { InvariantViolation } from "../../model/invariant.js";
 
+/** The phone's page, as the build names it. */
+export const WEB_PAGE = "web.html";
+
 /** The phone's page as it was built. */
 export function builtPage(shellRoot: string): Promise<string> {
-	return readFile(join(shellRoot, "web.html"), "utf8");
+	return readFile(join(shellRoot, WEB_PAGE), "utf8");
 }
 
 /** The build the page `html` is of. */

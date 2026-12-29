@@ -6,12 +6,13 @@
  * (`EDITORS_CALLS`).
  */
 
+import type { WorkspaceId } from "../model/ids.js";
+import type { EditorWindow } from "../model/editorSession.js";
+import type { MonospaceFont } from "../model/fontFamily.js";
 import type { ShellOutcome, ShellRequest } from "../model/shellRequest.js";
-import type { FileRef } from "../model/workspaceFile.js";
 import type { EditorFileAt } from "../model/editorFileAt.js";
 import { type BrowserOpener, isBrowserOpener } from "../model/fileOpeners.js";
-import type { Binding, EditorBinding } from "../model/keybindings.js";
-import type { PagePlaceName } from "../model/pagePlaces.js";
+import type { EditorKeybindings } from "../model/keybindings.js";
 import type {
 	GlobalLayers,
 	LocalValues,
@@ -62,31 +63,15 @@ export interface EditorSettingsWire extends Required<GlobalLayers> {
 	 * files over the person's, as trust lets them), by Workspace id: a
 	 * Workspace's page reads these in place of the person's.
 	 */
-	readonly workspaces: Readonly<Record<string, LayerValues>>;
+	readonly workspaces: Readonly<Record<WorkspaceId, LayerValues>>;
 	/** What a Workspace goes without for want of its folder's trust (language servers, its own settings files), and why, in words: by Workspace id. */
-	readonly untrusted: Readonly<Record<string, string>>;
-}
-
-/**
- * What the Editor resolves of the key-binding table (`model/keybindings.ts`,
- * `editorKeybindingsWire`): the person's bindings in its modes, and the
- * keys main's layer takes before the Editor sees them.
- */
-export interface EditorKeybindingsWire {
-	readonly bindings: readonly EditorBinding[];
-	/** The `global` and the `editor` region's bindings, as main takes them. */
-	readonly taken: readonly Binding[];
-	/** Each page place's table (`model/pagePlaces.ts`): DevHub's defaults after the person's word. */
-	readonly places: Readonly<Record<PagePlaceName, readonly Binding[]>>;
+	readonly untrusted: Readonly<Record<WorkspaceId, string>>;
 }
 
 /** The Editor's theme (`model/themes/monacoTheme.ts`) and DevHub's monospace font. */
 export interface EditorThemeWire {
 	readonly theme: EditorTheme;
-	readonly fontFamily: string;
-	readonly fontSize: number;
-	/** `[appearance] terminal_line_height`: the row, as the terminal panes take it. */
-	readonly lineHeight: number;
+	readonly font: MonospaceFont;
 }
 
 export const EDITORS_CALLS = family(
@@ -108,7 +93,7 @@ export const EDITORS_CALLS = family(
 		 * The key-binding table's part the Editor's engine resolves
 		 * (`model/keybindings.ts`), every Editor's and every code view's.
 		 */
-		onEditorKeybindings: state<EditorKeybindingsWire>(),
+		onEditorKeybindings: state<EditorKeybindings>(),
 	},
 	"window",
 );
@@ -120,7 +105,7 @@ export const EDITORS_CALLS = family(
  */
 export interface EditorStartWire {
 	/** The Workspace's id (`EditorSettingsWire.workspaces`). */
-	readonly workspace: string;
+	readonly workspace: WorkspaceId;
 	readonly root: string;
 	/** The Workspace machine's home directory (`~` in file names). */
 	readonly home: string;
@@ -200,22 +185,16 @@ export interface EditorOpenWire extends EditorFileAt {
 }
 
 /**
- * One window of an Editor page, as the page says its windows
- * (`tellEditorWindows`): the subject of its place in the Workspace's tree
- * (`main/pane/editorPages.ts`), what the place is called (its buffer's
- * name), and its buffer, by number, with whether it is modified: closing
- * the last windows on a modified buffer is refused.
+ * A new Editor window: the buffer it shows (its number) and the window it
+ * is split from, whose cursors it takes; each absent, the Editor's own
+ * default (the window split from's buffer, else a new empty one).
  */
-export interface EditorWindowWire {
-	/** The window's number, as the subject id its place shows. */
-	readonly id: string;
-	readonly label: string;
-	readonly buffer: number;
-	readonly modified?: true;
-	/** Its buffer's file, on the machine or in the container; absent for a buffer of no file. */
-	readonly file?: FileRef;
-	/** It shows the file tree (`session/ownBuffers.ts`). */
-	readonly files?: true;
+export interface NewEditorWindow {
+	/** `"new"`: a new empty buffer (`:tabnew`); `"files"`: the file tree's. */
+	readonly buffer?: number | "new" | "files";
+	readonly from?: string;
+	/** A file: its buffer, the cursor where asked. */
+	readonly file?: EditorFileAt;
 }
 
 /**
@@ -229,12 +208,7 @@ export interface EditorWindowWire {
  * window shows any more is dropped). Answered by `answerEditorPane`.
  */
 export type PlaceAsk =
-	| {
-			readonly kind: "open";
-			readonly buffer?: number | "new" | "files";
-			readonly from?: string;
-			readonly file?: EditorFileAt;
-	  }
+	| ({ readonly kind: "open" } & NewEditorWindow)
 	| {
 			readonly kind: "save";
 			readonly windows?: readonly string[];
@@ -313,7 +287,7 @@ const editorNotice: Take<EditorNoticeWire> = such(
 	"a notice whose buttons have a handle",
 );
 
-const editorWindow = recordOf<EditorWindowWire>({
+const editorWindow = recordOf<EditorWindow>({
 	id: text,
 	label: text,
 	buffer: whole,
@@ -377,12 +351,13 @@ export const EDITOR_CALLS = family(
 		/**
 		 * A pane command of this Editor's Workspace (`pane …`, the words after
 		 * the name): a window split, closed, the keyboard to another place.
-		 * Settles once the tree has answered, which the page has heard by then
-		 * (`main/shell/documentOutbox.ts`); rejects in the tree's words. A close that would lose
+		 * Settles once the tree has answered and the page has heard it as it
+		 * is then; rejects in the tree's words. A close that would lose
 		 * something asks the person (close anyway / cancel): it is their own.
 		 * `byKey`: a key asked, so a locked tab's refusal is its mark.
 		 */
 		runEditorPane: call<(words: readonly string[], byKey: boolean) => void>({
+			afterSaid: true,
 			heard: takes(["words", listOf(text)], ["byKey", flag]),
 		}),
 		/**
@@ -462,7 +437,7 @@ export const EDITOR_CALLS = family(
 			heard: takes(["path", absolutePath]),
 		}),
 		/** The page's windows, whenever they or their labels or refusals change. */
-		tellEditorWindows: send<(windows: readonly EditorWindowWire[]) => void>({
+		tellEditorWindows: send<(windows: readonly EditorWindow[]) => void>({
 			heard: takes(["windows", listOf(editorWindow)]),
 		}),
 		/**

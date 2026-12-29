@@ -3,6 +3,8 @@
  * or by its own id (`../resume.ts`), as its caller asks for it.
  */
 
+import { sessionListed } from "../../../../model/pastSession.js";
+import { isOfDevhub } from "../caller.js";
 import { taskMark } from "../../../../model/orchestrationIds.js";
 import { shortId } from "../../../../model/idNames.js";
 import { agentClosing } from "../../../pane/paneRights.js";
@@ -22,8 +24,13 @@ import {
 	taskAgentToResume,
 } from "../resume.js";
 import { background, startInBackground, startRecord } from "../starts.js";
-import { metaWords, pickedWords } from "../words/agent.js";
-import { matchSession, sessionTitle } from "../words/session.js";
+import {
+	metaWords,
+	pickedWords,
+	PROMPT_WHEN_READY,
+	sendLine,
+} from "../words/agent.js";
+import { matchSession, noSuchSession, rootOf } from "../words/session.js";
 import { waitingWords } from "../words/task.js";
 import { pastSessions, sessionsWhere } from "./session.js";
 
@@ -131,7 +138,7 @@ function resumedAnswer(
 	const { agentId, session, profile, model, dropped, root, name, was } =
 		resumed;
 	const meta = session.meta ?? {};
-	const goesOn = `エージェント ${agentId} (${profile}${model === undefined ? "" : `、モデル ${model}`}) が ${root} で ${JSON.stringify(sessionTitle(session))} (${session.id}) を続けます${Object.keys(meta).length === 0 ? "" : ` (${metaWords(meta) ?? ""})`}。${dropped === undefined ? "" : `セッションが動いていたモデル ${dropped} は引き継がず、プロファイル ${profile} のモデル${model === undefined ? "" : ` ${model} `}で動きます。`}`;
+	const goesOn = `エージェント ${agentId} (${profile}${model === undefined ? "" : `、モデル ${model}`}) が ${root} で ${JSON.stringify(sessionListed(session))} (${session.id}) を続けます${Object.keys(meta).length === 0 ? "" : ` (${metaWords(meta) ?? ""})`}。${dropped === undefined ? "" : `セッションが動いていたモデル ${dropped} は引き継がず、プロファイル ${profile} のモデル${model === undefined ? "" : ` ${model} `}で動きます。`}`;
 	const data = {
 		agentId,
 		session: session.id,
@@ -147,7 +154,7 @@ function resumedAnswer(
 	if (was === undefined) return { message: goesOn, data };
 	const { pick, agent } = was.target;
 	return {
-		message: `${pickedWords(pick, "を再開")}${goesOn}\n${taskMark(was.task.id)} のエージェント ${agent.name} (前は ${agent.agentId}) として会話に戻りました。${command.prompt === undefined ? "" : "準備ができたらプロンプトを伝えます。"}${waitingWords(plan, was.task)}`,
+		message: `${pickedWords(pick, "を再開")}${goesOn}\n${taskMark(was.task.id)} のエージェント ${agent.name} (前は ${agent.agentId}) として会話に戻りました。${command.prompt === undefined ? "" : `${PROMPT_WHEN_READY}。`}${waitingWords(plan, was.task)}`,
 		data: { ...data, task: was.task.id, was: agent.agentId },
 	};
 }
@@ -169,7 +176,7 @@ function runningAlready(
 		command.model === undefined ? undefined : "--model",
 	].filter((flag) => flag !== undefined);
 	return {
-		message: `${of}エージェント ${agent.name} (${handle}) は起動中で、再開するものはない。${unused.length === 0 ? "" : `付けた ${unused.join("、")} は使わず、何も伝えていない。`}話しかけるには devhub --tell agent send ${handle} --text "…" を使う。プロファイルを替えるには devhub --tell agent restart ${handle} --profile <プロファイル> (同じ会話のまま、同じ CLI のプロファイルに切り替わる: devhub --tell profile list)。モデルを替えるには devhub --tell agent stop ${handle} で止めてから、devhub --tell agent resume ${handle} --model <モデル> で再開する。`,
+		message: `${of}エージェント ${agent.name} (${handle}) は起動中で、再開するものはない。${unused.length === 0 ? "" : `付けた ${unused.join("、")} は使わず、何も伝えていない。`}話しかけるには ${sendLine(handle)} を使う。プロファイルを替えるには devhub --tell agent restart ${handle} --profile <プロファイル> (同じ会話のまま、同じ CLI のプロファイルに切り替わる: devhub --tell profile list)。モデルを替えるには devhub --tell agent stop ${handle} で止めてから、devhub --tell agent resume ${handle} --model <モデル> で再開する。`,
 		data: {
 			agentId: agent.id,
 			...(task === undefined ? { session } : { task: task.task.id }),
@@ -188,9 +195,7 @@ async function sessionToResume(
 	call: TellCall,
 	command: ResumeCommand,
 ): Promise<ListedSession> {
-	const explicit =
-		command.workspace !== undefined ||
-		(call.caller !== undefined && call.caller.paneless !== true);
+	const explicit = command.workspace !== undefined || isOfDevhub(call.caller);
 	let named: string | undefined;
 	if (explicit) {
 		const where = await sessionsWhere(ports, call, command);
@@ -206,7 +211,7 @@ async function sessionToResume(
 		// which is what a refusal asks --workspace <clone> for — is
 		// looked up everywhere, and made again from that clone.
 		if (command.workspace !== undefined && where.kind !== "all")
-			named = where.kind === "workspace" ? where.workspace.root : where.root;
+			named = rootOf(where).root;
 	}
 	const where = await sessionsWhere(ports, call, { all: true });
 	const { sessions } = await pastSessions(ports, call, where, command.profile);
@@ -217,10 +222,20 @@ async function sessionToResume(
 			...found,
 			...(named === undefined ? {} : { clone: named }),
 		};
+	const everywhere = `${call.callerMachine()} の各フォルダの最新のもの`;
 	throw new Refusal(
 		named !== undefined
-			? `${named} にも、${call.callerMachine()} の各フォルダの最新のものにも、以前のセッション ${JSON.stringify(command.session)} はありません。devhub --tell session list --workspace ${named} で確かめてください。`
-			: `ここにも、${call.callerMachine()} の各フォルダの最新のものにも、以前のセッション ${JSON.stringify(command.session)} はありません。devhub --tell session list --all で確かめるか、古いものなら --workspace <path> を付けてください。`,
+			? noSuchSession(
+					command.session,
+					[named, everywhere],
+					`devhub --tell session list --workspace ${named}`,
+				)
+			: noSuchSession(
+					command.session,
+					["ここ", everywhere],
+					"devhub --tell session list --all",
+					"確かめるか、古いものなら --workspace <path> を付けてください",
+				),
 	);
 }
 
@@ -231,5 +246,5 @@ async function namedRoot(
 	workspace: string,
 ): Promise<string> {
 	const where = await sessionsWhere(ports, call, { workspace });
-	return where.kind === "workspace" ? where.workspace.root : where.root;
+	return rootOf(where).root;
 }

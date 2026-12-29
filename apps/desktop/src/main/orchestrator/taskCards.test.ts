@@ -1,3 +1,5 @@
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
+import { anAgentId } from "../../model/ids.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
 import { tasksJson } from "../../model/tasksStorage/current/file.js";
 import { knownItem, pullState, checksOf } from "../../model/github.testKit.js";
@@ -31,7 +33,6 @@ import {
 	ORCH,
 	WORKER,
 	ISSUE_URL,
-	tick,
 	withPulls,
 	world,
 	issue,
@@ -215,7 +216,7 @@ describe("observed Project workflows", () => {
 		// The leader's screening turn ends on its verdict.
 		const release = (id: EscalationId) => {
 			const released = run.service.escalations.screen(id, {
-				by: "leader-1",
+				by: anAgentId("leader-1"),
 				reason: "成果物の公開",
 			});
 			run.routerDone();
@@ -308,7 +309,7 @@ describe("observed Project workflows", () => {
 		expect(run.store.task(task.id)?.approvals).toMatchObject({
 			deliverable: { escalation: report.id },
 		});
-		await tick();
+		await nextMoment();
 		const line = run.sent.find((text) =>
 			text.startsWith(`!${String(report.id)} `),
 		)!;
@@ -362,7 +363,7 @@ describe("observed Project workflows", () => {
 		const { run, task, ask, moveHead } = approvalWorld();
 		const report = await ask();
 		moveHead("def5678");
-		run.store.edit(task.id, { title: "Work, reworded" }, run.clock.now);
+		run.store.edit(task.id, { title: "Work, reworded" }, run.clock.now());
 		await run.service.answers.give(report.id, "すすめてよい", "すすめてよい");
 		expect(run.store.task(task.id)?.approvals).toMatchObject({
 			deliverable: { escalation: report.id },
@@ -379,7 +380,7 @@ describe("observed Project workflows", () => {
 		const made = await run.inTurn(() =>
 			run.raiseDraft({ ...asking("deliverable"), agentId: WORKER }),
 		);
-		await new Promise<void>((done) => setImmediate(done));
+		await loopTurn();
 		expect(escalationState(run.service.escalations.byId(made.id)!)).toBe(
 			"open",
 		);
@@ -416,36 +417,35 @@ describe("observed Project workflows", () => {
 				run.service.board
 					.taskWire(run.store.task(task.id)!)
 					.escalations.find((one) => one.id === made.id)?.pullMoved;
-			const tick = () => new Promise<void>((done) => setImmediate(done));
 			expect({ git, state: escalationState(made) }).toEqual({
 				git,
 				state: "open",
 			});
 			moveHead("9999999");
-			await tick();
+			await loopTurn();
 			expect({ git, moved: moved() }).toEqual({ git, moved: undefined });
 			if (git !== "answers late") continue;
 			answer!({ HEAD: "def5678" });
-			await tick();
+			await loopTurn();
 			expect({ git, moved: moved() }).toEqual({ git, moved: url });
 		}
 	});
 
 	it("no approval closes a task: すすめてよい, the move it lets, and every other answer leave it open; only 完了 on its done does", async () => {
 		const { run, task, ask, moveHead } = approvalWorld();
-		await tick();
+		await nextMoment();
 		const report = await ask();
 		await run.service.answers.give(report.id, "すすめてよい", "すすめてよい");
-		await tick();
+		await nextMoment();
 		moveHead("abc1234", "Publishing");
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
-		await new Promise((resolve) => setImmediate(resolve));
-		expect(run.store.task(task.id)?.done).toBeUndefined();
+		await nextMoment();
+		await loopTurn();
+		expect(run.store.task(task.id)).toBeDefined();
 		// A yes to anything else: open still. (Shown once the member's turns on
 		// the answer and on what follows it, and any leader's, are over.)
-		await tick();
+		await nextMoment();
 		const other = run.raiseDraft({
 			origin: "leader",
 			kind: "question",
@@ -457,22 +457,22 @@ describe("observed Project workflows", () => {
 		const isDraft = () =>
 			escalationState(run.service.escalations.byId(other.id)!) === "draft";
 		for (let turn = 0; turn < 3 && isDraft(); turn += 1) {
-			await tick();
+			await nextMoment();
 			run.status(WORKER, "working");
-			await tick();
+			await nextMoment();
 			run.status(WORKER, "idle");
 			run.routerDone();
-			await tick();
+			await nextMoment();
 		}
 		expect(escalationState(run.service.escalations.byId(other.id)!)).toBe(
 			"open",
 		);
 		await run.service.answers.give(other.id, YES_REPLY, YES_REPLY);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
-		await new Promise((resolve) => setImmediate(resolve));
-		expect(run.store.task(task.id)?.done).toBeUndefined();
+		await nextMoment();
+		await loopTurn();
+		expect(run.store.task(task.id)).toBeDefined();
 	});
 
 	it("never withdraws a member's escalation when its task's workflow state moves: only the re-check, its member running and its pull request over take one off", async () => {
@@ -509,13 +509,13 @@ describe("observed Project workflows", () => {
 				one.kind === "pull" ? { ...one, state } : one,
 			);
 			run.service.observe();
-			await tick();
+			await nextMoment();
 			run.later(1_000);
-			await tick();
+			await nextMoment();
 			expect(run.store.escalation(report.id)?.withdrawn?.note).toBe(note);
 			expect(run.store.escalation(report.id)?.answer).toBeUndefined();
 			run.later(61_000);
-			await tick();
+			await nextMoment();
 			expect(told()).toHaveLength(1);
 			expect(told()[0]!.text).toContain(note.replace(/なので.*$/u, ""));
 		},
@@ -555,9 +555,9 @@ describe("observed Project workflows", () => {
 			return run.raiseDraft({ ...asking("deliverable"), agentId: WORKER });
 		});
 		expect(workflow()).toMatchObject({ reading: { kind: "unmatched" } });
-		await new Promise<void>((done) => setImmediate(done));
+		await loopTurn();
 		run.later(1_000);
-		await new Promise<void>((done) => setImmediate(done));
+		await loopTurn();
 		// Passes, the agents' rounds, the member stopped: the loop must not
 		// turn the state the proceed is about against the proceed.
 		// A member takes what DevHub writes it and runs a turn on it, as a
@@ -572,10 +572,10 @@ describe("observed Project workflows", () => {
 		};
 		for (let round = 0; round < 5; round += 1) {
 			run.later(61_000);
-			await new Promise<void>((done) => setImmediate(done));
+			await loopTurn();
 			run.routerDone();
 			memberTakes();
-			await new Promise<void>((done) => setImmediate(done));
+			await loopTurn();
 		}
 		const still = run.service.escalations.byId(report.id)!;
 		expect(still.withdrawn).toBeUndefined();
@@ -590,10 +590,10 @@ describe("observed Project workflows", () => {
 		// Answered with something that records no approval: the state still
 		// holds, and the leader is told of it once (level), not again and again.
 		await run.service.answers.give(report.id, "直してほしい", "直してほしい");
-		await tick();
+		await nextMoment();
 		run.routerDone();
 		run.later(61_000);
-		await new Promise<void>((done) => setImmediate(done));
+		await loopTurn();
 		expect(notices()).toBe(before + 1);
 		run.routerDone();
 		run.later(61_000);
@@ -644,7 +644,7 @@ describe("observed Project workflows", () => {
 				answer,
 				approvals: run.store.task(task.id)?.approvals,
 			}).toEqual({ answer, approvals: undefined });
-			await tick();
+			await nextMoment();
 			const given = run.sent.find((text) =>
 				text.startsWith(`!${String(report.id)} `),
 			);
@@ -760,7 +760,7 @@ describe("observed Project workflows", () => {
 		run.status(WORKER, "working");
 		expect(reads).toEqual([]);
 		run.status(WORKER, "idle");
-		await new Promise<void>((done) => setImmediate(done));
+		await loopTurn();
 		expect(reads).toEqual([ISSUE_URL]);
 	});
 
@@ -788,7 +788,7 @@ describe("observed Project workflows", () => {
 			{ ...working, state: "closed", assignedToMe: false },
 		];
 		run.service.githubPolled();
-		await tick();
+		await nextMoment();
 		expect(run.service.taskFinished(task.id)).toBe(true);
 		// Workflow auto-close runs the same cleanup.
 		expect(put).toEqual([task.id]);
@@ -874,8 +874,7 @@ describe("observed Project workflows", () => {
 			},
 		});
 		run.service.observe();
-		for (let i = 0; i < 5; i += 1)
-			await new Promise<void>((settle) => setImmediate(settle));
+		for (let i = 0; i < 5; i += 1) await loopTurn();
 		expect(entered).toEqual([ISSUE_URL]);
 		expect(
 			run.service.board.taskWire(run.store.task(a.id)!).workflow,
@@ -903,7 +902,7 @@ describe("observed Project workflows", () => {
 		entered.length = 0;
 		run.invariant.items = [inbox, bobs];
 		run.service.observe();
-		await new Promise<void>((settle) => setImmediate(settle));
+		await loopTurn();
 		expect(entered).toEqual([]);
 	});
 
@@ -934,12 +933,12 @@ describe("observed Project workflows", () => {
 		run.invariant.items = [remote];
 		run.service.githubPolled();
 		run.status(WORKER, "idle");
-		await new Promise<void>((done) => setImmediate(done));
+		await loopTurn();
 		// Its turn's end reads the Issue, once, as any bound member's does.
 		expect(reads).toEqual([ISSUE_URL]);
 		for (let round = 0; round < 3; round += 1) {
 			run.later(61_000);
-			await new Promise<void>((done) => setImmediate(done));
+			await loopTurn();
 			run.routerDone();
 		}
 		expect(changes).toEqual([]);
@@ -980,7 +979,7 @@ describe("observed Project workflows", () => {
 		});
 		const task = run.service.tasks.newTask({ title: "A", issue: ISSUE_URL });
 		run.service.observe();
-		await new Promise<void>((done) => setImmediate(done));
+		await loopTurn();
 		expect(run.service.board.taskWire(task).workflow).toMatchObject({
 			reading: {
 				kind: "matched",
@@ -1009,22 +1008,21 @@ describe("observed Project workflows", () => {
 				return "NONE";
 			},
 		};
-		const settle = () => new Promise<void>((done) => setImmediate(done));
 		const first = world(options);
 		first.service.tasks.newTask({ title: "A", issue: ISSUE_URL });
 		for (let pass = 0; pass < 3; pass += 1) {
 			first.service.observe();
-			await settle();
+			await loopTurn();
 		}
 		expect(prompts).toHaveLength(1);
 		const run = world({
 			...options,
 			store: readBack(first),
-			start: first.clock.now,
+			start: first.clock.now(),
 		});
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.service.observe();
-			await settle();
+			await loopTurn();
 		}
 		expect(prompts).toHaveLength(2);
 	});
@@ -1212,7 +1210,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		const third = run.service.tasks.newTask({ title: "third" });
 		run.store.addEdges(
 			[{ from: taskRef(third.id), to: taskRef(other.id) }],
-			run.clock.now,
+			run.clock.now(),
 		);
 		expect(run.service.tasks.plan().preds(taskRef(other.id))).toContain(
 			taskRef(third.id),
@@ -1237,14 +1235,14 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		run.service.tasks.bindTask(task.id, WORKER);
 		const gate = run.service.gates.newGate(external(task.id));
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(run.service.states.all().get(task.id)?.kind).toBe("waiting");
 		// A comment for the member arrives while it waits behind the gate:
 		// said by where it is (event_comment).
 		commentOn(run, ISSUE_URL);
 		const COMMENT = `${ISSUE_URL}#issuecomment-1`;
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		const told = (words: string) =>
 			run.to.filter((one) => one.agent === WORKER && one.text.includes(words));
 		// A gate only stops the nagging: the event goes, saying first that the
@@ -1254,7 +1252,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		// The gate passes; the card is still in the waiting state.
 		run.service.gates.passGate(gate.id, "carol が OK");
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(run.service.states.all().get(task.id)?.kind).not.toBe("waiting");
 		// Said once, not again.
 		expect(told(COMMENT)).toHaveLength(1);
@@ -1264,12 +1262,12 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		for (let step = 0; step < 6; step += 1) {
 			if (lines(run, task.id).includes("wait_unrecorded")) break;
 			run.later(HANDOVER_MS);
-			await tick();
+			await nextMoment();
 		}
 		expect(lines(run, task.id)).toContain("wait_unrecorded");
 		// The leader's words go too.
 		run.service.memberWords.instructMember(task.id, "Issue を進行中に移して");
-		await tick();
+		await nextMoment();
 		expect(told("Issue を進行中に移して")).toHaveLength(1);
 	});
 
@@ -1279,7 +1277,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		const task = run.service.tasks.newTask({ title: "B", issue: ISSUE_URL });
 		run.store.addEdges(
 			[{ from: taskRef(before.id), to: taskRef(task.id) }],
-			run.clock.now,
+			run.clock.now(),
 		);
 		run.later(61_000);
 		expect(lines(run, task.id)).not.toContain("wait_unrecorded");
@@ -1454,12 +1452,12 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		const task = run.service.tasks.newTask({ title: "B", issue: ISSUE_URL });
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(run.service.states.all().get(task.id)).toEqual({
 			kind: "processing",
 		});
 		run.status(WORKER, "idle");
-		await tick();
+		await nextMoment();
 		// Suppressed by its cards: never nagged. Its wait with no gate is the
 		// notice `wait_unrecorded`, a leader turn about it.
 		expect(lines(run, task.id)).toContain("wait_unrecorded");
@@ -1617,7 +1615,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		// Read again, the same: one row, and the task is not closed by it.
 		run.later(61_000);
 		expect(closedKeys()).toHaveLength(1);
-		expect(run.store.task(task.id)?.done).toBeUndefined();
+		expect(run.store.task(task.id)).toBeDefined();
 	});
 
 	it("keeps the member's ci_failing and review_comments rows as they stand while the pull request's details are not read: unread is not passing, nothing said again, the member's report stays", async () => {
@@ -1637,7 +1635,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		withPulls(run, run.store.task(task.id)!, [PR5]);
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		const told = () => run.to.filter((one) => one.agent === WORKER);
 		const rows = () =>
 			forMemberOf(run, task.id).map((one) => ({
@@ -1652,7 +1650,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		expect(told()).toHaveLength(1);
 		// The member at work on it reports, and its turn ends: said once.
 		run.status(WORKER, "working");
-		await tick();
+		await nextMoment();
 		// Raised in the member's turn: the task's draft, shown once it stops.
 		run.raiseDraft({
 			origin: "leader",
@@ -1663,7 +1661,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			markdown: BODY,
 		});
 		run.status(WORKER, "idle");
-		await tick();
+		await nextMoment();
 		const given = rows();
 		// One event at a time: the CI told, the threads wait their turn.
 		expect(given.map((one) => [one.kind, one.rungs])).toEqual(
@@ -1682,16 +1680,16 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		// The details not read: the rows stand as they were, rungs and all; nothing goes to the member, the report is not withdrawn.
 		run.invariant.items = [issue, notRead];
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(rows()).toEqual(given);
 		expect(told()).toHaveLength(1);
 		expect(open()).toHaveLength(1);
 		// Read again, the same: still said once.
 		run.invariant.items = [issue, withDetails];
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(rows()).toEqual(given);
 		expect(told()).toHaveLength(1);
 		expect(open()).toHaveLength(1);
@@ -1704,7 +1702,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			}),
 		];
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		// The checks moved: the task moved, its no_progress read afresh.
 		// The review still asks for changes: that row stands too.
 		expect(rows().map((one) => one.kind)).toEqual([
@@ -1738,7 +1736,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		run.status(WORKER, "idle");
 		run.later(61_000);
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		const told = () =>
 			run.to.filter(
 				(one) =>
@@ -1759,13 +1757,13 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		run.later(61_000);
 		commentOn(run, ISSUE_URL);
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(told()).toEqual([]);
 		expect(open()).toHaveLength(1);
 		// Answered, and the leader's turn on the answer over: it goes, once.
 		await run.service.answers.give(report.id, "はい");
 		run.routerDone();
-		await tick();
+		await nextMoment();
 		expect(told()).toHaveLength(1);
 	});
 
@@ -1800,7 +1798,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		const asked = (id: number) =>
 			run.sent.some((one) => one.startsWith(`[task.notice] %${String(id)}`));
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(asked(parked.id)).toBe(false);
 		expect(asked(theirs.id)).toBe(false);
 		expect(
@@ -1814,7 +1812,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			card(ISSUE_OTHER, { assignedToMe: false }),
 		];
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(asked(parked.id)).toBe(true);
 	});
 
@@ -1908,15 +1906,15 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		const { run } = cards([card(ISSUE_URL, { lane: "Blocked" })]);
 		const task = run.service.tasks.newTask({ title: "B", issue: ISSUE_URL });
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		run.service.gates.newGate({
 			...external(task.id, H),
-			conditions: [{ kind: "time", at: run.clock.now + 30 * 24 * H }],
+			conditions: [{ kind: "time", at: run.clock.now() + 30 * 24 * H }],
 		});
 		run.later(2 * H);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(
 			run.sent.filter(
 				(one) =>
@@ -1988,7 +1986,7 @@ describe("before GitHub's first complete pass", () => {
 		// it is the loop's like any task: the leader asked for its member,
 		// its cards read again first.
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		run.service.observe();
 		expect(run.sent.join("\n")).toContain(
 			`[task.notice] %${String(workable.id)}`,
@@ -2059,9 +2057,9 @@ describe("with no GitHub Project registered", () => {
 						body as { query: string; variables: Record<string, unknown> },
 					),
 				),
-			setTimer: (_ms, next) => {
+			after: (_ms, next) => {
 				pending = next;
-				return { cancel: () => undefined };
+				return () => undefined;
 			},
 		});
 		const read = () => {
@@ -2076,7 +2074,7 @@ describe("with no GitHub Project registered", () => {
 		// Not read yet: its cards unknown.
 		read();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(run.service.board.taskWire(run.store.task(task.id)!).cardsHold).toBe(
 			UNREAD_CARDS,
 		);
@@ -2086,7 +2084,7 @@ describe("with no GitHub Project registered", () => {
 		read();
 		expect(source.items()).toBeDefined();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(
 			run.service.board.taskWire(run.store.task(task.id)!).cardsHold,
 		).not.toBe(UNREAD_CARDS);
@@ -2111,7 +2109,7 @@ describe("with no GitHub Project registered", () => {
 		settings.projects = ["acme/7"];
 		read();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(run.service.board.taskWire(run.store.task(task.id)!).cardsHold).toBe(
 			UNREAD_CARDS,
 		);
@@ -2125,7 +2123,7 @@ describe("with no GitHub Project registered", () => {
 			expect.arrayContaining([123, 9]),
 		);
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(
 			run.service.board.taskWire(run.store.task(task.id)!).cardsHold,
 		).not.toBe(UNREAD_CARDS);
@@ -2140,7 +2138,7 @@ describe("with no GitHub Project registered", () => {
 		await source.tick();
 		read();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(
 			run.service.board.taskWire(run.store.task(task.id)!).cardsHold,
 		).not.toBe(UNREAD_CARDS);

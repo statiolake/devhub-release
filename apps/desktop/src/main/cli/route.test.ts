@@ -1,4 +1,5 @@
-import { anAgentId } from "../../model/ids.testKit.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import {
 	type MachineId,
 	THIS_MACHINE,
@@ -10,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { askingAgent, routeAgentOpen, routeOpen } from "./route.js";
 
 function workspace(
-	workspaceId: string,
+	workspaceId: WorkspaceId,
 	root: string,
 	machine: MachineId,
 	agents: readonly string[] = [],
@@ -26,27 +27,31 @@ function workspace(
 describe("where an open lands", () => {
 	it("goes to the Workspace whose root contains the path", () => {
 		const open = routeOpen("/work/alpha/src/main.ts", THIS_MACHINE, [
-			workspace("alpha", "/work/alpha", THIS_MACHINE),
-			workspace("beta", "/work/beta", THIS_MACHINE),
+			workspace(aWorkspaceId("alpha"), "/work/alpha", THIS_MACHINE),
+			workspace(aWorkspaceId("beta"), "/work/beta", THIS_MACHINE),
 		]);
 
 		expect(open).toEqual({
 			kind: "workspace",
 			reason: "containing",
-			workspace: workspace("alpha", "/work/alpha", THIS_MACHINE),
+			workspace: workspace(aWorkspaceId("alpha"), "/work/alpha", THIS_MACHINE),
 		});
 	});
 
 	it("goes to the deepest Workspace when they are nested", () => {
 		const open = routeOpen("/work/alpha/inner/f.ts", THIS_MACHINE, [
-			workspace("outer", "/work/alpha", THIS_MACHINE),
-			workspace("inner", "/work/alpha/inner", THIS_MACHINE),
+			workspace(aWorkspaceId("outer"), "/work/alpha", THIS_MACHINE),
+			workspace(aWorkspaceId("inner"), "/work/alpha/inner", THIS_MACHINE),
 		]);
 
 		expect(open).toEqual({
 			kind: "workspace",
 			reason: "containing",
-			workspace: workspace("inner", "/work/alpha/inner", THIS_MACHINE),
+			workspace: workspace(
+				aWorkspaceId("inner"),
+				"/work/alpha/inner",
+				THIS_MACHINE,
+			),
 		});
 	});
 
@@ -56,8 +61,8 @@ describe("where an open lands", () => {
 		// an open from the pane still goes back to it rather than to the new
 		// day's folder, which is only where opens with no origin go.
 		const open = [
-			workspace("yesterday", "/data/junk/20260922", THIS_MACHINE),
-			workspace("today", "/data/junk/20260923", THIS_MACHINE),
+			workspace(aWorkspaceId("yesterday"), "/data/junk/20260922", THIS_MACHINE),
+			workspace(aWorkspaceId("today"), "/data/junk/20260923", THIS_MACHINE),
 		];
 		expect(
 			routeOpen(
@@ -75,7 +80,7 @@ describe("where an open lands", () => {
 
 	it("goes to Scratch when no open Workspace contains the path", () => {
 		const open = routeOpen("/elsewhere/notes.md", THIS_MACHINE, [
-			workspace("alpha", "/work/alpha", THIS_MACHINE),
+			workspace(aWorkspaceId("alpha"), "/work/alpha", THIS_MACHINE),
 		]);
 
 		expect(open).toEqual({
@@ -102,15 +107,15 @@ describe("where an open lands", () => {
  */
 describe("two machines with the same root", () => {
 	const both = [
-		workspace("here", "/srv/app", THIS_MACHINE),
-		workspace("there", "/srv/app", machineOfHost("build-host")),
+		workspace(aWorkspaceId("here"), "/srv/app", THIS_MACHINE),
+		workspace(aWorkspaceId("there"), "/srv/app", machineOfHost("build-host")),
 	];
 
 	it("routes a local path to the local Workspace", () => {
 		expect(routeOpen("/srv/app/src/main.ts", THIS_MACHINE, both)).toEqual({
 			kind: "workspace",
 			reason: "containing",
-			workspace: workspace("here", "/srv/app", THIS_MACHINE),
+			workspace: workspace(aWorkspaceId("here"), "/srv/app", THIS_MACHINE),
 		});
 	});
 
@@ -120,7 +125,11 @@ describe("two machines with the same root", () => {
 		).toEqual({
 			kind: "workspace",
 			reason: "containing",
-			workspace: workspace("there", "/srv/app", machineOfHost("build-host")),
+			workspace: workspace(
+				aWorkspaceId("there"),
+				"/srv/app",
+				machineOfHost("build-host"),
+			),
 		});
 	});
 
@@ -158,8 +167,12 @@ describe("two machines with the same root", () => {
  * focus — it is the window that made the terminal.
  */
 describe("an open that says which workbench it came from", () => {
-	const alpha = workspace("alpha-id", "/work/alpha", THIS_MACHINE);
-	const beta = workspace("beta-id", "/work/beta", THIS_MACHINE);
+	const alpha = workspace(
+		aWorkspaceId("alpha-id"),
+		"/work/alpha",
+		THIS_MACHINE,
+	);
+	const beta = workspace(aWorkspaceId("beta-id"), "/work/beta", THIS_MACHINE);
 	const open = [alpha, beta];
 	const fromAlpha = "local\talpha-id\tnone";
 
@@ -187,7 +200,11 @@ describe("an open that says which workbench it came from", () => {
 	});
 
 	it("lands in Scratch when the terminal is Scratch's own: a Workspace, named by its id", () => {
-		const scratch = workspace("today-id", "/daily/today", THIS_MACHINE);
+		const scratch = workspace(
+			aWorkspaceId("today-id"),
+			"/daily/today",
+			THIS_MACHINE,
+		);
 		expect(
 			routeOpen(
 				"/work/alpha/f.ts",
@@ -261,7 +278,7 @@ describe("an open that says which workbench it came from", () => {
 	/** A Workspace on a host, reached from a pane on that host. */
 	it("lands in a remote Workspace's window for a pane on that host", () => {
 		const remote = workspace(
-			"remote-id",
+			aWorkspaceId("remote-id"),
 			"/srv/app",
 			machineOfHost("build-host"),
 		);
@@ -284,8 +301,13 @@ describe("an open that says which workbench it came from", () => {
  */
 describe("an open that came from an Agent's own pane", () => {
 	const agent = "agent-id";
-	const alpha = workspace("alpha-id", "/work/alpha", THIS_MACHINE, [agent]);
-	const beta = workspace("beta-id", "/work/beta", THIS_MACHINE);
+	const alpha = workspace(
+		aWorkspaceId("alpha-id"),
+		"/work/alpha",
+		THIS_MACHINE,
+		[agent],
+	);
+	const beta = workspace(aWorkspaceId("beta-id"), "/work/beta", THIS_MACHINE);
 	const open = [alpha, beta];
 	const fromAgent = `local\talpha-id\t${agent}`;
 
@@ -343,9 +365,14 @@ describe("an open that came from an Agent's own pane", () => {
 });
 
 describe("where a file link in a GUI Agent's conversation opens", () => {
-	const agent = { workspaceId: "alpha", agentId: anAgentId("agent-1") };
-	const alpha = workspace("alpha", "/work/alpha", THIS_MACHINE, ["agent-1"]);
-	const beta = workspace("beta", "/work/beta", THIS_MACHINE);
+	const agent = {
+		workspaceId: aWorkspaceId("alpha"),
+		agentId: anAgentId("agent-1"),
+	};
+	const alpha = workspace(aWorkspaceId("alpha"), "/work/alpha", THIS_MACHINE, [
+		"agent-1",
+	]);
+	const beta = workspace(aWorkspaceId("beta"), "/work/beta", THIS_MACHINE);
 
 	it("opens beside the Agent when its own Workspace contains the file", () => {
 		expect(
@@ -381,13 +408,20 @@ describe("where a file link in a GUI Agent's conversation opens", () => {
 	});
 
 	it("does not take a Workspace on another machine for the containing one", () => {
-		const remote = workspace("remote", "/srv/app", machineOfHost("box"), [
-			"agent-2",
-		]);
-		const local = workspace("local-app", "/srv/app", THIS_MACHINE);
+		const remote = workspace(
+			aWorkspaceId("remote"),
+			"/srv/app",
+			machineOfHost("box"),
+			["agent-2"],
+		);
+		const local = workspace(
+			aWorkspaceId("local-app"),
+			"/srv/app",
+			THIS_MACHINE,
+		);
 		expect(
 			routeAgentOpen("/srv/app/x.ts", machineOfHost("box"), [local, remote], {
-				workspaceId: "remote",
+				workspaceId: aWorkspaceId("remote"),
 				agentId: anAgentId("agent-2"),
 			}),
 		).toEqual({
@@ -406,8 +440,10 @@ describe("where a file link in a GUI Agent's conversation opens", () => {
 });
 
 describe("an open and the Workspace on screen", () => {
-	const alpha = workspace("alpha", "/work/alpha", THIS_MACHINE, ["a1"]);
-	const beta = workspace("beta", "/work/beta", THIS_MACHINE);
+	const alpha = workspace(aWorkspaceId("alpha"), "/work/alpha", THIS_MACHINE, [
+		"a1",
+	]);
+	const beta = workspace(aWorkspaceId("beta"), "/work/beta", THIS_MACHINE);
 	const open = [alpha, beta];
 
 	it("from a pane in another Workspace lands in the Workspace on screen", () => {
@@ -417,7 +453,7 @@ describe("an open and the Workspace on screen", () => {
 				THIS_MACHINE,
 				open,
 				"local\talpha\ta1",
-				"beta",
+				aWorkspaceId("beta"),
 			),
 		).toEqual({ kind: "workspace", reason: "active", workspace: beta });
 	});
@@ -429,7 +465,7 @@ describe("an open and the Workspace on screen", () => {
 				THIS_MACHINE,
 				open,
 				"local\talpha\ta1",
-				"alpha",
+				aWorkspaceId("alpha"),
 			),
 		).toEqual({
 			kind: "workspace",
@@ -446,30 +482,46 @@ describe("an open and the Workspace on screen", () => {
 				THIS_MACHINE,
 				open,
 				"local\tclosed-id\tnone",
-				"beta",
+				aWorkspaceId("beta"),
 			),
 		).toEqual({ kind: "workspace", reason: "active", workspace: beta });
 	});
 
 	it("never crosses machines: a path on another computer is not the active one's", () => {
-		const remote = workspace("remote", "/srv/app", machineOfHost("build-host"));
+		const remote = workspace(
+			aWorkspaceId("remote"),
+			"/srv/app",
+			machineOfHost("build-host"),
+		);
 		expect(
 			routeOpen(
 				"/work/alpha/f.ts",
 				THIS_MACHINE,
 				[alpha, remote],
 				"local\talpha\tnone",
-				"remote",
+				aWorkspaceId("remote"),
 			),
 		).toEqual({ kind: "workspace", reason: "origin", workspace: alpha });
 	});
 
 	it("from outside DevHub (no origin) ignores the Workspace on screen and goes to the containing one", () => {
 		expect(
-			routeOpen("/work/alpha/f.ts", THIS_MACHINE, open, undefined, "beta"),
+			routeOpen(
+				"/work/alpha/f.ts",
+				THIS_MACHINE,
+				open,
+				undefined,
+				aWorkspaceId("beta"),
+			),
 		).toEqual({ kind: "workspace", reason: "containing", workspace: alpha });
 		expect(
-			routeOpen("/elsewhere/f.ts", THIS_MACHINE, open, undefined, "beta"),
+			routeOpen(
+				"/elsewhere/f.ts",
+				THIS_MACHINE,
+				open,
+				undefined,
+				aWorkspaceId("beta"),
+			),
 		).toEqual({ kind: "scratch", reason: "no-containing-workspace" });
 	});
 });

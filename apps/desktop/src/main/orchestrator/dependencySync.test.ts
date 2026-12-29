@@ -1,16 +1,11 @@
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { knownItem } from "../../model/github.testKit.js";
 import { linkKey, type KnownItem } from "../../model/github.js";
 import type { BlockedByWrite } from "./githubWrites.js";
 import { describe, expect, it } from "vitest";
 import { bothRead } from "../../model/refusal.js";
 import { taskRef } from "../../model/plan.js";
-import {
-	readBack,
-	ORCH,
-	world,
-	tick,
-	issueAt,
-} from "./orchestratorWorld.testKit.js";
+import { readBack, ORCH, world, issueAt } from "./orchestratorWorld.testKit.js";
 
 describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 	const A = "https://github.com/acme/app/issues/1";
@@ -26,7 +21,6 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 			nodeId: `N${String(number)}`,
 			...(blockedBy === undefined ? {} : { blockedBy }),
 		});
-	const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 	function fakeGitHub() {
 		const writes: BlockedByWrite[][] = [];
@@ -57,16 +51,16 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 			read(B, 2, []),
 		];
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		run.service.githubPolled();
-		await tick();
+		await nextMoment();
 		expect(run.store.tasks().map((one) => one.id)).toEqual([a.id, b.id]);
 		expect(
 			run.to.some((one) => one.agent === ORCH && one.text.includes(C)),
 		).toBe(true);
 		const made = run.service.tasks.newTask({ title: "lib を直す", issue: C });
 		run.service.githubPolled();
-		await tick();
+		await nextMoment();
 		const tasks = run.service.board.taskWires();
 		const after = tasks
 			.find((one) => one.id === a.id)!
@@ -82,7 +76,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		).toBe(true);
 		// Read again: nothing more to do.
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(run.service.board.taskWires()).toHaveLength(tasks.length);
 		expect(gh.writes).toEqual([]);
 	});
@@ -94,19 +88,19 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		const b = run.service.tasks.newTask({ title: "B", issue: B });
 		run.store.addEdges(
 			[{ from: taskRef(b.id), to: taskRef(a.id) }],
-			run.clock.now,
+			run.clock.now(),
 		);
 		run.invariant.items = [read(A, 1, []), read(B, 2, [])];
 		run.later(1_000);
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(gh.writes).toEqual([
 			[{ kind: "add", blocked: A.toLowerCase(), blocker: B.toLowerCase() }],
 		]);
 		// GitHub not read back yet: its old answer changes nothing, however
 		// many readings give it (settling until the write shows).
 		for (let poll = 0; poll < 6; poll++) run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		const after = () =>
 			run.service.board
 				.taskWires()
@@ -117,12 +111,12 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		// GitHub has it now: agreed.
 		run.invariant.items = [read(A, 1, [knownItem(B)]), read(B, 2, [])];
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(gh.writes).toHaveLength(1);
 		// Taken off on GitHub: the edge goes, and nothing is written.
 		run.invariant.items = [read(A, 1, []), read(B, 2, [])];
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(after()).toEqual([]);
 		expect(gh.writes).toHaveLength(1);
 	});
@@ -139,7 +133,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		run.service.modes.setMode("off");
 		run.store.addEdges(
 			[{ from: taskRef(b.id), to: taskRef(a.id) }],
-			run.clock.now,
+			run.clock.now(),
 		);
 		run.invariant.items = [
 			read(A, 1, []),
@@ -148,7 +142,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		];
 		run.later(1_000);
 		for (let poll = 0; poll < 3; poll++) run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(gh.writes).toEqual([]);
 		const after = (id: number) =>
 			run.service.board
@@ -159,7 +153,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		// A pinned task goes as in full: its pair is written while off.
 		run.service.tasks.setPinned(a.id, true);
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(gh.writes).toEqual([
 			[{ kind: "add", blocked: A.toLowerCase(), blocker: B.toLowerCase() }],
 		]);
@@ -167,7 +161,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		run.service.tasks.setPinned(a.id, false);
 		run.store.addEdges(
 			[{ from: taskRef(a.id), to: taskRef(c.id) }],
-			run.clock.now,
+			run.clock.now(),
 		);
 		run.invariant.items = [
 			read(A, 1, [knownItem(B)]),
@@ -175,11 +169,11 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 			read(C, 3, [knownItem(B)]),
 		];
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(gh.writes).toHaveLength(1);
 		run.service.modes.setMode("full");
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(gh.writes).toEqual([
 			[{ kind: "add", blocked: A.toLowerCase(), blocker: B.toLowerCase() }],
 			[{ kind: "add", blocked: C.toLowerCase(), blocker: A.toLowerCase() }],
@@ -194,17 +188,17 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		run.invariant.items = [read(A, 1, [knownItem(B)]), read(B, 2, [])];
 		run.later(1_000);
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		run.store.editEdges(
 			{
 				add: [],
 				remove: [{ from: taskRef(b.id), to: taskRef(a.id) }],
 			},
-			run.clock.now,
+			run.clock.now(),
 		);
 		gh.refuse.add(B.toLowerCase());
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(gh.writes).toEqual([
 			[{ kind: "remove", blocked: A.toLowerCase(), blocker: B.toLowerCase() }],
 		]);
@@ -220,7 +214,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		// Not tried again within the hour, not imported back.
 		run.service.githubPolled();
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(gh.writes).toHaveLength(1);
 		expect(failures()).toHaveLength(1);
 		expect(
@@ -230,12 +224,12 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		// 「再試行」: written again now; GitHub takes it, the notice goes.
 		gh.refuse.delete(B.toLowerCase());
 		failures()[0]![1].retry!();
-		await settle();
+		await loopTurn();
 		expect(gh.writes).toHaveLength(2);
 		// GitHub read back without the pair: the failure no longer holds.
 		run.invariant.items = [read(A, 1, []), read(B, 2, [])];
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(failures()).toEqual([]);
 	});
 
@@ -248,9 +242,9 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		const inside = knownItem(B, { title: "B" });
 		const poll = async () => {
 			run.service.githubPolled();
-			await settle();
+			await loopTurn();
 			run.routerDone();
-			await settle();
+			await loopTurn();
 		};
 		const said = () =>
 			run.to.filter(
@@ -267,7 +261,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		// GitHub's answer shows it.
 		run.store.addEdges(
 			[{ from: taskRef(b.id), to: taskRef(a.id) }],
-			run.clock.now,
+			run.clock.now(),
 		);
 		await poll();
 		expect(gh.writes).toHaveLength(1);
@@ -295,13 +289,13 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		const b = run.service.tasks.newTask({ title: "B", issue: B });
 		run.store.addEdges(
 			[{ from: taskRef(b.id), to: taskRef(a.id) }],
-			run.clock.now,
+			run.clock.now(),
 		);
 		run.invariant.items = [read(A, 1, []), read(B, 2, [])];
 		gh.refuse.add(B.toLowerCase());
 		run.later(1_000);
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		const failures = () =>
 			[...run.notices.keys()].filter((key) =>
 				key.startsWith("orchestrator:sync_refused:"),
@@ -309,12 +303,12 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		expect(failures()).toHaveLength(1);
 		run.invariant.items = [read(A, 1, undefined), read(B, 2, [])];
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(failures()).toHaveLength(1);
 		// Its task closed: nothing waits to be written, says the next reading.
 		await run.service.endings.dropTask(a.id);
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(failures()).toEqual([]);
 	});
 
@@ -330,7 +324,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		run.service.endings.dropTask(made.id);
 		run.service.githubPolled();
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(
 			run.service.board.taskWires().some((one) => one.issue?.title === "lib"),
 		).toBe(false);
@@ -354,8 +348,8 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 			run.store.rows().filter((one) => one.kind === "dependency_sync");
 		expect(rows()).toMatchObject([{ subject: `item ${linkKey(A)}` }]);
 		expect(new Set(reads)).toEqual(new Set([A]));
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		expect(rows()).toEqual([]);
 		expect(run.to.filter((one) => one.text.includes(C))).toEqual([]);
 	});
@@ -367,7 +361,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		run.invariant.items = blocked;
 		run.later(1_000);
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		const rows = () =>
 			run.store
 				.rows()
@@ -380,7 +374,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		// GitHub read, no Issue in it: nothing blocks anything.
 		run.invariant.items = [];
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(rows()).toEqual([]);
 		// The router ends its turn on the first: one turn per subject.
 		run.status(ORCH, "working");
@@ -388,7 +382,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		// Blocked again: a new condition, said again.
 		run.invariant.items = blocked;
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		expect(told()).toBe(2);
 	});
 
@@ -404,7 +398,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		const b = first.service.tasks.newTask({ title: "B", issue: B });
 		first.store.addEdges(
 			[{ from: taskRef(b.id), to: taskRef(a.id) }],
-			first.clock.now,
+			first.clock.now(),
 		);
 		gh.refuse.add(B.toLowerCase());
 		const items = [
@@ -414,7 +408,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		first.invariant.items = items;
 		first.later(1_000);
 		first.service.githubPolled();
-		await settle();
+		await loopTurn();
 		const told = (run: ReturnType<typeof world>) =>
 			run.to.filter((one) => one.agent === ORCH).map((one) => one.text);
 		// A refused write is DevHub's own failure, on the アプリ内通知: never
@@ -437,7 +431,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		const run = world({
 			items: [],
 			store: readBack(first),
-			start: first.clock.now,
+			start: first.clock.now(),
 			writeBlockedBy: gh.writeBlockedBy,
 			blockedByProblem: problem,
 		});
@@ -445,7 +439,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		run.later(1_000);
 		run.service.githubPolled();
 		run.service.githubPolled();
-		await settle();
+		await loopTurn();
 		// Tried again (the retry's wait is not kept), refused again: nothing
 		// told again; the failure stands on this run's アプリ内通知, once.
 		expect(gh.writes.length).toBeGreaterThan(1);
@@ -489,7 +483,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		const again = world({
 			...options,
 			store: readBack(run),
-			start: run.clock.now,
+			start: run.clock.now(),
 		});
 		again.later(1_000);
 		again.service.githubPolled();

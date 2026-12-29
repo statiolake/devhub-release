@@ -5,6 +5,7 @@
  * side, the composer by `a`, a changing key's beep, the Editor's keys.
  */
 
+import { anEditorBinding } from "../../../model/keybindings.testKit";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   ActionItem,
@@ -183,13 +184,12 @@ describe("a view's keys", () => {
     expect(said()).toEqual([..."hjklwb", "gg", "G", "%", "<C-d>", "<C-u>"]);
     setPersonBindings({
       bindings: [
-        {
+        anEditorBinding({
           keys: ["<C-n>"],
           place: "normal",
           command: "motion:down",
-          args: [],
           source: ["keybindings", 0],
-        },
+        }),
       ],
       taken: [],
       places: placeTables(),

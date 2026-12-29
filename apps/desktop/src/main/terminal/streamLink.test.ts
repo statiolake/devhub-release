@@ -1,7 +1,8 @@
+import type { EventPort } from "../../ipc/eventPort.js";
 import { describe, expect, it } from "vitest";
 
 import { encodeLinkFrame, LinkFrameReader } from "../../ipc/frames.js";
-import { StreamLink, type LinkPort } from "./streamLink.js";
+import { StreamLink } from "./streamLink.js";
 
 /** A link port whose far end is this test: what was posted, and its close. */
 function fakePort() {
@@ -9,7 +10,7 @@ function fakePort() {
 	let onMessage: (event: { data: unknown }) => void = () => undefined;
 	let onClose: () => void = () => undefined;
 	let closed = false;
-	const port: LinkPort = {
+	const port: EventPort = {
 		postMessage: (message) => posted.push(message),
 		on(event: "message" | "close", listener: (event: never) => void) {
 			if (event === "message")

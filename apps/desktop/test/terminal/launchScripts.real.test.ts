@@ -4,6 +4,8 @@
  * its secrets in no argv.
  */
 
+import { overriding } from "../../src/model/overriding.testKit";
+import { anAgentId, aWorkspaceId } from "../../src/model/ids.testKit";
 import { needs } from "../../src/model/needs.testKit";
 import {
   realpathSync,
@@ -19,7 +21,6 @@ import { afterEach, describe, it, expect } from "vitest";
 import { charterFor } from "../../src/main/orchestrator/orchestratorCharter";
 import { PTY_SESSION } from "../../src/main/pty/tmux/names";
 import { localRuntime } from "../../src/main/runtime/registry";
-import type { Runtime } from "../../src/main/runtime/runtime";
 import { EXEC_ARGUMENT_LIMIT } from "../../src/main/terminal/launchScripts";
 import {
   tmuxCommandBytes,
@@ -58,8 +59,8 @@ describe(
      */
     it("starts and restarts a command far over tmux's command limit", async () => {
       const test = fixture("agent-long", undefined, { counting: true });
-      const workspaceId = "00000000-0000-4000-8000-0000000000a8";
-      const agentId = "00000000-0000-4000-8000-0000000000b8";
+      const workspaceId = aWorkspaceId("00000000-0000-4000-8000-0000000000a8");
+      const agentId = anAgentId("00000000-0000-4000-8000-0000000000b8");
       const root = realpathSync(test.home);
       const target = { machine: THIS_MACHINE, agentId, workspaceId, root };
       const record = {
@@ -152,8 +153,8 @@ describe(
         test.runtime,
         {
           machine: THIS_MACHINE,
-          agentId: "00000000-0000-4000-8000-0000000000bc",
-          workspaceId: "00000000-0000-4000-8000-0000000000ac",
+          agentId: anAgentId("00000000-0000-4000-8000-0000000000bc"),
+          workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000ac"),
           root: realpathSync(test.home),
         },
         { file: line, args: [], env: { HOME: realpathSync(test.home) } },
@@ -178,8 +179,8 @@ describe(
           test.runtime,
           {
             machine: THIS_MACHINE,
-            agentId: "00000000-0000-4000-8000-0000000000bd",
-            workspaceId: "00000000-0000-4000-8000-0000000000ad",
+            agentId: anAgentId("00000000-0000-4000-8000-0000000000bd"),
+            workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000ad"),
             root: realpathSync(test.home),
           },
           {
@@ -225,8 +226,8 @@ describe(
     function agentTarget(home: string, n: string) {
       return {
         machine: THIS_MACHINE,
-        agentId: `00000000-0000-4000-8000-0000000000${n}`,
-        workspaceId: `00000000-0000-4000-8000-0000000001${n}`,
+        agentId: anAgentId(`00000000-0000-4000-8000-0000000000${n}`),
+        workspaceId: aWorkspaceId(`00000000-0000-4000-8000-0000000001${n}`),
         root: realpathSync(home),
       };
     }
@@ -325,24 +326,15 @@ describe(
       const test = fixture("agent-sweep-fails", undefined, {
         reportAnomaly: (failure, what) =>
           reported.push(`${what}: ${String(failure)}`),
-        host: new Proxy(here, {
-          get(target, property) {
-            const value = Reflect.get(target, property, target) as unknown;
-            if (property === "exec")
-              return (spec: Parameters<Runtime["exec"]>[0]) =>
-                spec.argv[0] === "find"
-                  ? target.exec({
-                      ...spec,
-                      argv: [
-                        "/bin/sh",
-                        "-c",
-                        "echo 'find: denied' >&2; exit 1",
-                      ],
-                    })
-                  : target.exec(spec);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        }) as Runtime,
+        host: overriding(here, {
+          exec: (spec) =>
+            spec.argv[0] === "find"
+              ? here.exec({
+                  ...spec,
+                  argv: ["/bin/sh", "-c", "echo 'find: denied' >&2; exit 1"],
+                })
+              : here.exec(spec),
+        }),
       });
       await launchAgent(test.runtime, agentTarget(test.home, "c5"), sleeper);
       expect(reported).toEqual([
@@ -359,8 +351,8 @@ describe(
       const test = fixture("agent-env-long", undefined, { counting: true });
       const target = {
         machine: THIS_MACHINE,
-        agentId: "00000000-0000-4000-8000-0000000000bb",
-        workspaceId: "00000000-0000-4000-8000-0000000000ab",
+        agentId: anAgentId("00000000-0000-4000-8000-0000000000bb"),
+        workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000ab"),
         root: realpathSync(test.home),
       };
       await expect(
@@ -397,14 +389,14 @@ describe(
       mkdirSync(join(test.home, "secrets"), { mode: 0o700 });
       writeFileSync(stored, value, { mode: 0o600 });
       const marker = join(test.home, "agent-secret.txt");
-      const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab3";
+      const agentId = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab3");
 
       await launchAgent(
         test.runtime,
         {
           machine: THIS_MACHINE,
           agentId,
-          workspaceId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3",
+          workspaceId: aWorkspaceId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3"),
           root: test.home,
         },
         {

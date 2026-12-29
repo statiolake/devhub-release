@@ -20,6 +20,8 @@
  * through `Cmd+Q X` — which main raises the sheet for itself — worked.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit";
+import { bareSnapshot } from "../snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
 import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import type { ModalRequest } from "../../ipc/modals";
@@ -35,59 +37,43 @@ import type {
   AgentProfilesWire,
   AppAppearanceWire,
   AppOutcomeWire,
-  AppSnapshotWire,
 } from "../../ipc/appShell";
 import type { SidebarBridge } from "../../ipc/contract";
 import { SidebarApp } from "./SidebarApp";
 import {
-  SCRATCH_ID,
+  agentRow,
+  workspaceRow,
   scratchWorkspace,
-} from "../components/sidebar/scratch.fixture";
-import { stands } from "../state.fixture";
+} from "../../ipc/appShell.testKit";
+import { standing } from "../../ipc/standing";
 import { fakeOf } from "../../model/fake.testKit";
 
 const AGENT_ID = "5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d";
-const WORKSPACE_ID = "63752e9f-c93d-4d49-87f0-70f352eea8b0";
+const WORKSPACE_ID = aWorkspaceId("63752e9f-c93d-4d49-87f0-70f352eea8b0");
 const CONFIRMATION_ID = "0d2f8f8e-1f37-4a1f-9b3d-1b0a5a5c6d7e";
 
-const SNAPSHOT = {
-  schemaVersion: 1,
+const SNAPSHOT = bareSnapshot({
   revision: 7,
-  readiness: "ready",
   showing: WORKSPACE_ID,
   selection: { context: { kind: "agent", agentId: AGENT_ID } },
   sidebar: { width: 240, collapsed: false },
-  smartButtons: {},
-  scratchWorkspaceId: SCRATCH_ID,
   workspaces: [
     scratchWorkspace(),
-    {
-      id: WORKSPACE_ID,
-      label: "folderA",
-      location: { kind: "local" },
+    workspaceRow(WORKSPACE_ID, "folderA", {
       root: "/tmp/folderA",
       displayRoot: "/tmp/folderA",
       key: "/tmp/folderA",
       groupKey: "/tmp/folderA",
-      state: { kind: "available" },
-      pinned: true,
-      close: { kind: "idle" },
-      canCreateAgent: true,
       agents: [
-        {
-          id: AGENT_ID,
-          workspaceId: WORKSPACE_ID,
+        agentRow(AGENT_ID, WORKSPACE_ID, {
           name: "claude 1",
-          profile: { id: "claude", kind: "claude", chosenModel: undefined },
           ordinal: 1,
           drawn: { status: "working", unread: undefined },
-          activity: undefined,
-          close: { kind: "idle" },
-        },
+        }),
       ],
-    },
+    }),
   ],
-} as unknown as AppSnapshotWire;
+});
 
 const APPEARANCE = {
   colorScheme: "light",
@@ -118,13 +104,13 @@ function mount() {
     async (): Promise<AppOutcomeWire> => CONFIRMATION_REQUIRED,
   );
   window.devhub = fakeOf<SidebarBridge>("SidebarBridge", {
-    onSnapshot: stands(SNAPSHOT),
+    onSnapshot: standing(SNAPSHOT),
     dispatch,
-    onAppearance: stands(APPEARANCE),
-    onOrchestratorBoard: stands(EMPTY_BOARD),
-    onRepositoryStatus: stands({ workspaces: [] }),
-    onUsageLimits: stands({ clis: [] }),
-    onAgentProfiles: stands(PROFILES),
+    onAppearance: standing(APPEARANCE),
+    onOrchestratorBoard: standing(EMPTY_BOARD),
+    onRepositoryStatus: standing({ workspaces: [] }),
+    onUsageLimits: standing({ clis: [] }),
+    onAgentProfiles: standing(PROFILES),
     onTheme: () => () => undefined,
     onFocusSidebar: () => () => undefined,
     onPromptCaches: () => () => undefined,

@@ -5,6 +5,7 @@
  * field never loses focus to the frame first; the caret goes to the end.
  */
 
+import { caretToEnd } from "../fieldCaret";
 import type { MouseEvent } from "react";
 
 /** What a press means for itself, and the field must leave alone. */
@@ -20,6 +21,5 @@ export function pressFocusesField(
     return;
   event.preventDefault();
   field.focus({ preventScroll: true });
-  const end = field.value.length;
-  field.setSelectionRange(end, end);
+  caretToEnd(field);
 }

@@ -8,11 +8,9 @@
  * the rules being tested are git's.
  */
 
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { localRuntime } from "../runtime/registry.js";
+import { describe, expect, it } from "vitest";
 import type { ExecRequest, Runtime } from "../runtime/runtime.js";
 import { CancellationToken } from "../terminal/ports.js";
 import {
@@ -22,24 +20,39 @@ import {
 } from "./gitReadings.js";
 import { ensureWorktree, wantedWorktree } from "./gitCheckouts.js";
 import { runGit, type GitCommand } from "./git.js";
-import { TRUSTING } from "./gitRepository.testKit.js";
+import {
+	command,
+	TRUSTING,
+	eachWithARepository,
+	originWith,
+	parent,
+	repository,
+} from "./gitRepository.testKit.js";
 import {
 	repositoryWorktrees,
 	sessionWorktree,
 	type SessionWorktreeTarget,
 } from "./sessionWorktree.js";
 
-const command: GitCommand = {
-	runtime: localRuntime(),
-	git: "git",
-	addedEnvironment: {
-		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_CONFIG_SYSTEM: "/dev/null",
-		GIT_AUTHOR_NAME: "DevHub Test",
-		GIT_AUTHOR_EMAIL: "test@example.com",
-		GIT_COMMITTER_NAME: "DevHub Test",
-		GIT_COMMITTER_EMAIL: "test@example.com",
-	},
+/** A git that is left as it starts to make a worktree. */
+const leftWhileAdding = (git: GitCommand) => {
+	const { runtime } = git;
+	const cancel = new CancellationToken();
+	const leaving: Pick<Runtime, "exec" | "environment"> = {
+		exec: (request: ExecRequest) => {
+			const answer = runtime.exec(request);
+			if (request.argv.includes("add")) cancel.cancel();
+			return answer;
+		},
+		environment: () => runtime.environment(),
+	};
+	return {
+		cancel,
+		git: {
+			...git,
+			runtime: Object.assign(Object.create(runtime) as Runtime, leaving),
+		},
+	};
 };
 
 const BRANCH = { kind: "branch" } as const;
@@ -50,9 +63,6 @@ const resumeFolder = async (
 	clone: string,
 	worktree: SessionWorktreeTarget,
 ) => (await wantedWorktree(git, sessionWorktree(clone, worktree))).path;
-
-let parent: string;
-let repository: string;
 
 /** A commit on `branch` (made from `main`), dated `seconds` after the epoch. */
 async function commitOn(branch: string, seconds: number): Promise<void> {
@@ -76,32 +86,7 @@ async function commitOn(branch: string, seconds: number): Promise<void> {
 	});
 }
 
-/** A bare `origin` this clone fetched, with `branch` on it and not here. */
-async function originWith(branch: string): Promise<void> {
-	const origin = join(parent, "origin.git");
-	await runGit(command, ["init", "--bare", "-b", "main", origin]);
-	await runGit(command, ["remote", "add", "origin", origin], {
-		cwd: repository,
-	});
-	await runGit(command, ["push", "origin", "main", `main:${branch}`], {
-		cwd: repository,
-	});
-	await runGit(command, ["fetch", "origin"], { cwd: repository });
-}
-
-beforeEach(async () => {
-	parent = await realpath(await mkdtemp(join(tmpdir(), "devhub-branches-")));
-	repository = join(parent, "widget");
-	await mkdir(repository);
-	await runGit(command, ["init", "-b", "main", repository]);
-	await writeFile(join(repository, "README"), "widget\n");
-	await runGit(command, ["add", "README"], { cwd: repository });
-	await runGit(command, ["commit", "-m", "first"], { cwd: repository });
-});
-
-afterEach(async () => {
-	await rm(parent, { recursive: true, force: true });
-});
+eachWithARepository();
 
 describe("the branches the workspace picker offers", () => {
 	it("are local and remote-only ones, newest commit first, each once, with where each is checked out", async () => {
@@ -227,18 +212,7 @@ describe("a worktree somebody is shown the making of", () => {
 			["fresh", false],
 			["mine", true],
 		] as const) {
-			const cancel = new CancellationToken();
-			// A git that is left as it starts to make the worktree.
-			const leaving: GitCommand = {
-				...command,
-				runtime: Object.assign(Object.create(command.runtime) as Runtime, {
-					exec: (request: ExecRequest) => {
-						const answer = command.runtime.exec(request);
-						if (request.argv.includes("add")) cancel.cancel();
-						return answer;
-					},
-				}),
-			};
+			const { git: leaving, cancel } = leftWhileAdding(command);
 			await expect(
 				ensureWorktree(leaving, repository, CREATE, name, { cancel }),
 			).rejects.toMatchObject({ code: "cancelled" });
@@ -255,19 +229,11 @@ describe("a worktree somebody is shown the making of", () => {
 			"#!/bin/sh\necho left > left-by-a-hook\n",
 			{ mode: 0o755 },
 		);
-		const cancel = new CancellationToken();
-		const leaving: GitCommand = {
+		// Its hook runs.
+		const { git: leaving, cancel } = leftWhileAdding({
 			...command,
-			// Its hook runs.
 			trust: TRUSTING,
-			runtime: Object.assign(Object.create(command.runtime) as Runtime, {
-				exec: (request: ExecRequest) => {
-					const answer = command.runtime.exec(request);
-					if (request.argv.includes("add")) cancel.cancel();
-					return answer;
-				},
-			}),
-		};
+		});
 		const left: string[] = [];
 		await expect(
 			ensureWorktree(leaving, repository, CREATE, "kept", {

@@ -10,6 +10,8 @@
  * messages, `devhub --tell`'s usage) is another reader's and is not read.
  */
 
+import { treeOf } from "../model/sourceImports.testKit";
+import { blankText } from "../model/blankText";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
@@ -89,9 +91,7 @@ export function saidFiles(src: string): SaidFile[] {
         file,
         ...(file.startsWith("model/configTables/")
           ? {
-              source: source.replace(REFERENCE_WORDS, (words) =>
-                words.replace(/[^\n]/gu, " "),
-              ),
+              source: source.replace(REFERENCE_WORDS, blankText),
               whole: source,
             }
           : { source }),
@@ -202,7 +202,7 @@ function masked(
   source: string,
   file: string,
 ): { readonly source: string; readonly tree: ts.SourceFile } {
-  const tree = parsed(source, file, true);
+  const tree = treeOf({ path: file, text: source });
   /** Where a parenthesis is taken out of sight. */
   const blank: number[] = [];
   const holds = holdsParenthesis(source);
@@ -326,17 +326,6 @@ function holdsParenthesis(source: string): (node: ts.Node) => boolean {
   };
 }
 
-/** `source` as a tree; with `parents`, each node knowing what it is in. */
-function parsed(source: string, file: string, parents = false): ts.SourceFile {
-  return ts.createSourceFile(
-    file,
-    source,
-    ts.ScriptTarget.Latest,
-    parents,
-    file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  );
-}
-
 /** One character to change: `length` characters at `at` become `to`. */
 export interface Misplaced {
   readonly at: number;
@@ -441,7 +430,7 @@ function misplacedIn(pieces: readonly Piece[]): Misplaced[] {
 export function misplacedParentheses(
   source: string,
   file: string,
-  tree = parsed(source, file),
+  tree = treeOf({ path: file, text: source }),
 ): Misplaced[] {
   const found: Misplaced[] = [];
   /** The text of a literal between its quotes, where it lies. */

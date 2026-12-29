@@ -10,13 +10,15 @@ hundred, with nothing to say so.
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 import sys
 import time
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from owned_process import running  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parent / "test-local.sh"
 KIT = Path(__file__).resolve().parent.parent / "apps" / "desktop" / "src" / "main" / "ownedProcess.testKit.ts"
@@ -28,14 +30,6 @@ def reaper() -> str:
 	match = re.search(r"^REAPER='\n(.*?)^'$", text, re.S | re.M)
 	assert match, "no REAPER in test-local.sh"
 	return match.group(1)
-
-
-def running(pid: int) -> bool:
-	try:
-		stat = Path(f"/proc/{pid}/stat").read_text()
-	except OSError:
-		return False
-	return stat[stat.rindex(")") + 2] != "Z"
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "the reaper is Linux's")

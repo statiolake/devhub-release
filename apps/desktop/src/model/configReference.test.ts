@@ -390,7 +390,7 @@ describe("settings check", () => {
     expect(unread).toContain("ファイルは書き換えません。");
     // What is in force before a file has been read: not the defaults alone.
     expect(unread).toContain(
-      "許可にあたる設定はデフォルトではなく、いちばん厳しい値: terminal.remote_clipboard_read = false",
+      "許可にあたる設定は、デフォルトではなく、いちばん厳しい値にします: terminal.remote_clipboard_read = false",
     );
   });
 });

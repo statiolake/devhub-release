@@ -1,5 +1,6 @@
 /** The page's side of the LSP client: a server's messages, and its edit given to the applier. */
 
+import { aDiagnostic } from "../../model/languageRequests.testKit";
 import { describe, expect, it } from "vitest";
 import type { Diagnostic } from "../../model/languageRequests";
 import { joinFileDiagnostics, pageServerPorts } from "./languageServers";
@@ -117,16 +118,7 @@ describe("joinFileDiagnostics", () => {
     line: number,
     severity: Diagnostic["severity"],
     message: string,
-  ): Diagnostic => ({
-    range: {
-      startLineNumber: line,
-      startColumn: 1,
-      endLineNumber: line,
-      endColumn: 2,
-    },
-    severity,
-    message,
-  });
+  ): Diagnostic => aDiagnostic(line, 1, severity, message);
 
   it("joins the servers' and the extensions' by file, each file's sorted, the files by place and path", () => {
     expect(

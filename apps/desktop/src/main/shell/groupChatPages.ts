@@ -3,13 +3,14 @@
  * or the Agents moved, and what the person did on it carried out.
  */
 
-import { GROUP_CALLS, type GroupAction } from "../../ipc/group.js";
+import { onceSoon } from "./onceSoon.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { GROUP_CALLS, type GroupActionHeard } from "../../ipc/group.js";
 import type { RegionKind } from "../../ipc/calls.js";
 import type { AppModel } from "../../model/appModel.js";
-import type { UserIntent } from "../../model/intents.js";
-import { agentId as parseAgentId } from "../../model/ids.js";
+import { goTo, type UserIntent } from "../../model/intents.js";
 import { holdingGroupPage } from "../pane/groupPages.js";
-import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { changed } from "../pageStates.js";
 import type { LateServices } from "./lateServices.js";
 import type { RegionInstance } from "./regionInstances.js";
@@ -23,14 +24,13 @@ export interface GroupChatPagesPorts {
 
 export class GroupChatPages {
 	readonly #ports: GroupChatPagesPorts;
-	#syncDue = false;
 
 	constructor(ports: GroupChatPagesPorts) {
 		this.#ports = ports;
 	}
 
 	/** A Workspace's group chat moved: its page host, if it has one, is told. */
-	publish(workspaceId: string): void {
+	publish(workspaceId: WorkspaceId): void {
 		const side = shellWindow().regions.of("pageHost", workspaceId);
 		if (side !== undefined) changed(GROUP_CALLS.onGroup, side);
 	}
@@ -39,21 +39,16 @@ export class GroupChatPages {
 	 * The groups read the agents once per turn of the event loop, however
 	 * many projections it sent, and every group page follows them.
 	 */
-	syncSoon(): void {
-		if (this.#syncDue) return;
-		this.#syncDue = true;
-		setImmediate(() => {
-			this.#syncDue = false;
-			const groups = this.#ports.services.groups;
-			groups.observe();
-			for (const workspaceId of holdingGroupPage(this.#ports.model()))
-				this.publish(workspaceId);
-		});
-	}
+	readonly syncSoon = onceSoon(() => {
+		const groups = this.#ports.services.groups;
+		groups.observe();
+		for (const workspaceId of holdingGroupPage(this.#ports.model()))
+			this.publish(workspaceId);
+	});
 
 	/** Answers `GROUP_CALLS`, each naming the instance of its page. */
 	answer(
-		ipc: Pick<PageIpc, "handle" | "on">,
+		ipc: PageAnswers,
 		/** The region's instance a request names; an ended one is refused. */
 		region: (id: unknown, kind: RegionKind) => RegionInstance,
 	): void {
@@ -70,7 +65,10 @@ export class GroupChatPages {
 	}
 
 	/** What the person did on a グループ tab. */
-	async #act(workspaceId: string, action: GroupAction): Promise<void> {
+	async #act(
+		workspaceId: WorkspaceId,
+		action: GroupActionHeard,
+	): Promise<void> {
 		const { groups } = this.#ports.services;
 		switch (action.kind) {
 			case "send":
@@ -101,11 +99,9 @@ export class GroupChatPages {
 				groups.read(workspaceId);
 				return;
 			case "open-agent":
-				await this.#ports.dispatch({
-					type: "select_context",
-					context: { kind: "agent", agentId: parseAgentId(action.agentId) },
-					reason: "explicit",
-				});
+				await this.#ports.dispatch(
+					goTo({ kind: "agent", agentId: action.agentId }),
+				);
 				return;
 		}
 	}

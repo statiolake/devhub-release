@@ -24,14 +24,21 @@
  * how many there are, and refusing goes back to the dialog.
  */
 
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { bytesOf } from "../../model/bytes.js";
+import { onOneLine } from "../../model/cutText.js";
+import { underPolicy } from "../../model/htmlPolicy.js";
+import { writeFile } from "node:fs/promises";
 import { basename, join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { QuickPickRequestWire } from "../../ipc/quickPick.js";
-import type { SlideImages, SlidesPdf } from "../../ipc/slides.js";
+import {
+	UNNAMED_DECK,
+	type SlideImages,
+	type SlidesPdf,
+} from "../../ipc/slides.js";
 import { clipboardPng } from "./clipboardImage.js";
 import { Refusal } from "../../model/refusal.js";
+import { inTemporaryFolder } from "../temporaryFolder.js";
 
 /** What the printed document is allowed: its own styles and data: images, nothing else. */
 export const PRINT_CSP =
@@ -122,12 +129,12 @@ async function chosenPaths(
 
 /** A name a dialog can suggest: no directory, nothing a file system minds. */
 export function safeFileName(name: string, fallback: string): string {
-	const cleaned = name
-		.replace(/[/\\:*?"<>|]+/gu, " ")
-		.replace(/\p{Cc}+/gu, " ")
-		.replace(/\.{2,}/gu, " ")
-		.replace(/\s+/gu, " ")
-		.trim()
+	const cleaned = onOneLine(
+		name
+			.replace(/[/\\:*?"<>|]+/gu, " ")
+			.replace(/\p{Cc}+/gu, " ")
+			.replace(/\.{2,}/gu, " "),
+	)
 		.slice(0, 80)
 		.replace(/^\.+/u, "");
 	return cleaned === "" ? fallback : cleaned;
@@ -138,11 +145,7 @@ export function safeFileName(name: string, fallback: string): string {
  * in it, so nothing after can load before the policy is in force.
  */
 export function printDocument(html: string): string {
-	const policy = `<meta http-equiv="Content-Security-Policy" content="${PRINT_CSP}">`;
-	const doctype = /^\s*<!doctype[^>]*>/iu.exec(html);
-	return doctype === null
-		? `<!doctype html>${policy}${html}`
-		: `${doctype[0]}${policy}${html.slice(doctype[0].length)}`;
+	return underPolicy(html, PRINT_CSP);
 }
 
 /** CSS pixels to the inches `printToPDF` sizes a page in. */
@@ -166,32 +169,32 @@ export function confine(window: Electron.BrowserWindow, allowed: string): void {
 }
 
 /** Print `request` to PDF bytes in a window of its own. */
-export async function printSlides(
+export function printSlides(
 	host: Pick<SlideExportHost, "createWindow">,
 	request: SlidesPdf,
 ): Promise<Uint8Array> {
-	const directory = await mkdtemp(join(tmpdir(), "devhub-slides-"));
-	const file = join(directory, "slides.html");
-	const window = host.createWindow(printWindowOptions());
-	try {
-		await writeFile(file, printDocument(request.html), "utf8");
-		const url = pathToFileURL(file).href;
-		confine(window, url);
-		await window.loadURL(url);
-		const pdf = await window.webContents.printToPDF({
-			printBackground: true,
-			preferCSSPageSize: true,
-			pageSize: {
-				width: inches(request.width),
-				height: inches(request.height),
-			},
-			margins: { top: 0, bottom: 0, left: 0, right: 0 },
-		});
-		return new Uint8Array(pdf.buffer, pdf.byteOffset, pdf.byteLength);
-	} finally {
-		window.destroy();
-		await rm(directory, { recursive: true, force: true });
-	}
+	return inTemporaryFolder("slides", async (directory) => {
+		const file = join(directory, "slides.html");
+		const window = host.createWindow(printWindowOptions());
+		try {
+			await writeFile(file, printDocument(request.html), "utf8");
+			const url = pathToFileURL(file).href;
+			confine(window, url);
+			await window.loadURL(url);
+			const pdf = await window.webContents.printToPDF({
+				printBackground: true,
+				preferCSSPageSize: true,
+				pageSize: {
+					width: inches(request.width),
+					height: inches(request.height),
+				},
+				margins: { top: 0, bottom: 0, left: 0, right: 0 },
+			});
+			return bytesOf(pdf);
+		} finally {
+			window.destroy();
+		}
+	});
 }
 
 /** Ask where, and save the deck there as a PDF; `undefined` when cancelled. */
@@ -209,7 +212,7 @@ export async function saveSlidesPdf(
 			host,
 			{
 				title: "スライドを PDF として保存",
-				defaultPath: `${safeFileName(slides.name, "slides")}.pdf`,
+				defaultPath: `${safeFileName(slides.name, UNNAMED_DECK)}.pdf`,
 				filters: [{ name: "PDF", extensions: ["pdf"] }],
 			},
 			(chosen) => [
@@ -264,7 +267,7 @@ export async function saveSlideImages(
 			host,
 			{
 				title: "スライドを画像として保存",
-				defaultPath: `${safeFileName(slides.name, "slides")}.png`,
+				defaultPath: `${safeFileName(slides.name, UNNAMED_DECK)}.png`,
 				message: several
 					? `${images.length} 枚のスライドを、選んだ名前の横に name-01.png、name-02.png… として保存します。`
 					: undefined,

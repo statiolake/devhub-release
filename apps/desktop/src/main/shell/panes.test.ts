@@ -4,13 +4,28 @@
  * the service are `pane/treeLayout.test.ts`'s and `pane/paneService.test.ts`'s.
  */
 
-import { describe, expect, it, vi } from "vitest";
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PANE_CALLS } from "../../ipc/panes.js";
 import { LockedRefusal, NothingThereRefusal } from "../../model/layoutTree.js";
 import type { PaneAnswer } from "../pane/paneCall.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
-import { Panes, type PanesPorts } from "./panes.js";
+import { Panes, PERSON_OWN, type PanesPorts } from "./panes.js";
+import { FakePanes } from "../pane/paneService.testKit.js";
+import type { PaneCaller } from "../pane/paneCall.js";
+import type { TreeLayout } from "../pane/treeLayout.js";
+import { questionsFor } from "../questions/questions.testKit.js";
+import { GrantStore } from "../../model/grantStore.js";
+import type { UserIntent } from "../../model/intents.js";
+import { agentIdWritten } from "../../model/ids.js";
+import {
+	localWorkspace,
+	scratchModel,
+} from "../../model/workspaces.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
 function world(inSidebar = false) {
@@ -104,7 +119,77 @@ describe("a key with nothing there for it", () => {
 describe("the browser's tabs", () => {
 	it("ask nothing of a tree nobody has asked for yet", async () => {
 		const { panes, said } = world();
-		await panes.browserTabsChanged("550e8400-e29b-41d4-a716-446655440001");
+		await panes.browserTabsChanged(
+			aWorkspaceId("550e8400-e29b-41d4-a716-446655440001"),
+		);
 		expect(said).toEqual([]);
+	});
+});
+
+describe("an Agent DevHub does not have, by a word that is no id of one", () => {
+	const dirs: string[] = [];
+	afterEach(() => {
+		for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true });
+	});
+
+	/** The service as it is wired, over panes that are only in memory. */
+	function wired() {
+		const dir = mkdtempSync(join(tmpdir(), "devhub-panes-"));
+		dirs.push(dir);
+		const model = scratchModel();
+		const workspace = localWorkspace("/home/user/app");
+		model.addWorkspace(workspace);
+		const stood: string[] = [];
+		const did: UserIntent[] = [];
+		const panes = new Panes(
+			fakeOf<PanesPorts>("PanesPorts", {
+				model: () => model,
+				statePath: join(dir, "state.json"),
+				notices: {
+					fileSaid: () => undefined,
+					stands: (_key: string, message: string) => stood.push(message),
+				},
+				workspaces: () => [
+					{
+						id: workspace.id,
+						name: "app",
+						root: workspace.root,
+						machine: workspace.machine,
+						scratch: false,
+					},
+				],
+				terminalAccess: new GrantStore({ defaults: () => [] }),
+				questions: questionsFor().questions,
+				dispatchOwn: (intent: UserIntent) => did.push(intent),
+			}),
+		);
+		const tree = new FakePanes();
+		vi.spyOn(panes, "layout").mockReturnValue(tree as unknown as TreeLayout);
+		return { service: panes.service(), workspace, tree, stood, did };
+	}
+
+	it("is refused as one that is not there, in `pane share --with`", async () => {
+		const { service, workspace } = wired();
+		const person: PaneCaller = { ...PERSON_OWN, workspaceId: workspace.id };
+		for (const name of ["fix-login", "two words"])
+			await expect(
+				service.runWords("pane", ["share", "left", "--with", name], person),
+			).rejects.toThrow(`エージェント ${name} はいません`);
+	});
+
+	it("is said once, and guarded as an Agent, where a made-up DEVHUB_ORIGIN names it", async () => {
+		const { service, workspace, tree, stood, did } = wired();
+		const agentId = agentIdWritten("not-an-id")!;
+		const caller: PaneCaller = {
+			actor: { kind: "agent", agentId },
+			workspaceId: workspace.id,
+		};
+		await service.runWords("pane", ["focus", "left"], caller);
+		await service.runWords("pane", ["focus", "left"], caller);
+		expect(tree.acts).toEqual(["focus %1", "focus %1"]);
+		expect(stood).toEqual([
+			expect.stringContaining("DevHub にないエージェント not-an-id から"),
+		]);
+		expect(did[0]).toMatchObject({ type: "page_touched", agentId });
 	});
 });

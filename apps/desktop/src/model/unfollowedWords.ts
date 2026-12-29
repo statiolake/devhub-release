@@ -20,6 +20,16 @@ export function watchLimitAdvice(technical: string, platform: string): string {
   return `同時に監視できるフォルダの数の上限に達しています。${how}と、監視できるようになります。`;
 }
 
+/** Which folders are read by polling: `first`, of `count`; `shown`: after it, by what of DevHub's shows them. */
+export function unwatchedWords(
+  first: string,
+  count: number,
+  shown = "",
+): string {
+  const rest = count > 1 ? ` ほか ${String(count - 1)} 件のフォルダ` : "";
+  return `${first}${rest} の変更を監視できないため${shown}、約 1 分ごとに読み直しています。`;
+}
+
 /** Which folders, by what of DevHub's shows them; what still works, what helps, and that it resumes. */
 export function unfollowedWords(unfollowed: {
   readonly first: string;
@@ -29,6 +39,5 @@ export function unfollowedWords(unfollowed: {
   readonly platform: string;
 }): string {
   const { first, count, shownIn, technical, platform } = unfollowed;
-  const rest = count > 1 ? ` ほか ${String(count - 1)} 件のフォルダ` : "";
-  return `${first}${rest} の変更を監視できないため（${shownIn}）、約 1 分ごとに読み直しています。${watchLimitAdvice(technical, platform)}監視は自動で再開します。`;
+  return `${unwatchedWords(first, count, `（${shownIn}）`)}${watchLimitAdvice(technical, platform)}監視は自動で再開します。`;
 }

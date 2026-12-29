@@ -5,9 +5,13 @@
  * by main's `#configuration` in `hosts.ts`.
  */
 
+import { WORKSPACE_SIDES } from "../../model/workspaceFile.js";
+import { orLate } from "../orLate.js";
+import { type Reason } from "../../model/refusal.js";
+import { isRecord } from "../../model/record.js";
+import type { HostedServer } from "../../model/hostedServer.js";
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
 import type { JsonValue } from "../../model/jsonValue.js";
-import type { LspServerConfigWire } from "../../ipc/extensionHost.js";
 import type { Config } from "../../model/config.js";
 import type { LanguageServerPackages } from "../languageServers/packages.js";
 import { extensionCommandId } from "../../model/keybindings.js";
@@ -26,6 +30,7 @@ import { machineName, machinePrefix } from "../../model/machineName.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import { failureReason } from "../failureReason.js";
 import { isWithin } from "../../model/pathWithin.js";
+import type { LspServerInfo } from "../../ipc/extensionHost.js";
 
 /** What installs a server's `package`. */
 export type SettingsPackages = Pick<
@@ -39,6 +44,8 @@ export type SettingsPackages = Pick<
  * is answered at once, a first download or `go install` is not waited for.
  */
 export const INSTALL_WAIT_MS = 2_000;
+
+const noNode = (why: Reason) => `${NODE_PROGRAM} がありません: ${why.shown}`;
 
 /**
  * The settings' servers, for a host of `roles` on `place`: a server naming
@@ -57,11 +64,11 @@ export async function languageServersWire(
 	installed: () => void = () => undefined,
 	waitMs = INSTALL_WAIT_MS,
 	now: () => Date = () => new Date(),
-): Promise<LspServerConfigWire[]> {
+): Promise<HostedServer[]> {
 	if (!roles.includes("toolchain")) return [];
 	return Promise.all(
 		Object.entries(editor.language_servers).map(([name, server]) => {
-			const base: LspServerConfigWire = {
+			const base: HostedServer = {
 				name,
 				source: { kind: "settings" },
 				command: [...server.command],
@@ -84,14 +91,7 @@ export async function languageServersWire(
 				{ ...server, package: server.package },
 				place,
 			);
-			let timer: ReturnType<typeof setTimeout> | undefined;
-			const waited = new Promise<undefined>((resolve) => {
-				timer = setTimeout(() => {
-					resolve(undefined);
-				}, waitMs);
-			});
-			return Promise.race([wire, waited]).then((done) => {
-				clearTimeout(timer);
+			return orLate(wire, waitMs, undefined).then((done) => {
 				if (done !== undefined) return done;
 				void wire.then(installed);
 				return {
@@ -138,13 +138,13 @@ export async function partServersWire(
 	log: (line: string) => void,
 	packages?: Pick<SettingsPackages, "installed">,
 	problem: (line: string) => void = log,
-): Promise<LspServerConfigWire[]> {
+): Promise<HostedServer[]> {
 	const names = new Set(taken);
 	// The folder as the place names it: none when it is not mounted there.
 	const root = place.paths.toToolchain(folder);
-	const out: LspServerConfigWire[] = [];
+	const out: HostedServer[] = [];
 	for (const extension of source.config().extensions) {
-		const declared = (["machine", "toolchain"] as const).flatMap((role) => {
+		const declared = WORKSPACE_SIDES.flatMap((role) => {
 			const part = extension.manifest.parts[role];
 			if (part === undefined || !roles.includes(role)) return [];
 			if (extension.approved[role] === undefined) return [];
@@ -164,9 +164,8 @@ export async function partServersWire(
 				continue;
 			}
 			const refuse = (why: string): void => {
-				log(notRun(extension, server, why));
 				names.add(server.id);
-				out.push({ ...declaredServer(extension, server), unavailable: why });
+				out.push(refusedServer(extension, server, why, log));
 			};
 			if (directory === undefined) {
 				refuse(undelivered!);
@@ -177,7 +176,11 @@ export async function partServersWire(
 				server.command.some((word) => word.includes(WORKSPACE_FOLDER))
 			) {
 				refuse(
-					`${WORKSPACE_FOLDER} はワークスペースのフォルダ ${folder} を指していますが、${machineName(place.names) === "" ? "" : `${machineName(place.names)} に`}マウントされていません`,
+					joined(
+						`${WORKSPACE_FOLDER} はワークスペースのフォルダ ${folder} を指していますが、`,
+						machinePrefix(place.names, "に"),
+						"マウントされていません",
+					),
 				);
 				continue;
 			}
@@ -214,9 +217,7 @@ export async function partServersWire(
 			}
 			const node = await nodeFor(server.command, () => place.nodeProgram());
 			if (node.kind === "unavailable") {
-				refuse(
-					`${machineName(place.names) === "" ? "" : `${machineName(place.names)} に`}${NODE_PROGRAM} がありません: ${node.reason.shown}`,
-				);
+				refuse(joined(machinePrefix(place.names, "に"), noNode(node.reason)));
 				continue;
 			}
 			names.add(server.id);
@@ -243,9 +244,9 @@ export async function uiServersWire(
 	devhubVersion: string,
 	log: (line: string) => void,
 	problem: (line: string) => void = log,
-): Promise<LspServerConfigWire[]> {
+): Promise<HostedServer[]> {
 	const names = new Set<string>();
-	const out: LspServerConfigWire[] = [];
+	const out: HostedServer[] = [];
 	for (const extension of extensions) {
 		const part = extension.manifest.parts.ui;
 		if (part === undefined || part.servers.length === 0) continue;
@@ -256,9 +257,8 @@ export async function uiServersWire(
 				continue;
 			}
 			const refuse = (why: string): void => {
-				log(notRun(extension, server, why));
 				names.add(server.id);
-				out.push({ ...declaredServer(extension, server), unavailable: why });
+				out.push(refusedServer(extension, server, why, log));
 			};
 			if (server.package !== undefined) {
 				refuse(
@@ -274,7 +274,7 @@ export async function uiServersWire(
 			}
 			const program = await nodeFor(server.command, node);
 			if (program.kind === "unavailable") {
-				refuse(`${NODE_PROGRAM} がありません: ${program.reason.shown}`);
+				refuse(noNode(program.reason));
 				continue;
 			}
 			names.add(server.id);
@@ -342,7 +342,7 @@ function notRun(
 function declaredServer(
 	{ repository, manifest }: ExtensionServed,
 	server: ServerDeclaration,
-): LspServerConfigWire {
+): HostedServer {
 	return {
 		name: server.id,
 		source: { kind: "part", extension: repository },
@@ -366,7 +366,7 @@ function resolvedServer(
 	server: ServerDeclaration,
 	resolve: (word: string) => string,
 	devhubVersion: string,
-): LspServerConfigWire {
+): HostedServer {
 	const variables: OptionVariables = {
 		devhubVersion,
 		extensionVersion: extension.manifest.version,
@@ -400,11 +400,7 @@ function gate(
 	extension: string,
 	repository: string,
 	server: ServerDeclaration,
-): {
-	readonly enabledBy?: string;
-	readonly statusCommand?: string;
-	readonly statusPage?: string;
-} {
+): Pick<LspServerInfo, "enabledBy" | "statusCommand" | "statusPage"> {
 	return {
 		...(server.enabledBy === undefined
 			? {}
@@ -437,7 +433,7 @@ function filled(value: JsonValue, variables: OptionVariables): JsonValue {
 			.replaceAll(DEVHUB_VERSION, variables.devhubVersion)
 			.replaceAll(EXTENSION_VERSION, variables.extensionVersion);
 	if (Array.isArray(value)) return value.map((one) => filled(one, variables));
-	if (typeof value === "object" && value !== null)
+	if (isRecord(value))
 		return Object.fromEntries(
 			Object.entries(value).map(([key, one]) => [key, filled(one, variables)]),
 		);
@@ -454,10 +450,10 @@ function filledTable(
 /** `ready` as it is run without a package: its `${node}` too, and whose its words are. */
 function runBy(
 	node: NodeProgram | { readonly kind: "none" },
-	ready: LspServerConfigWire,
+	ready: HostedServer,
 	server: ServerDeclaration,
 	resolve: (word: string) => string,
-): LspServerConfigWire {
+): HostedServer {
 	const resolved = node.kind === "resolved" ? node : undefined;
 	const rooted = rootedWords(server.command);
 	const own = extensionWords(server.command, resolve);
@@ -481,4 +477,15 @@ function runBy(
 			? {}
 			: { env: { ...resolved.environment } }),
 	};
+}
+
+/** `server` as one that cannot be run here, with why; said in the log. */
+function refusedServer(
+	extension: Parameters<typeof declaredServer>[0],
+	server: Parameters<typeof declaredServer>[1],
+	why: string,
+	log: (line: string) => void,
+): HostedServer {
+	log(notRun(extension, server, why));
+	return { ...declaredServer(extension, server), unavailable: why };
 }

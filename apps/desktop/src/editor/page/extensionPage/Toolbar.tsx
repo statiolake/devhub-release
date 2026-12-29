@@ -18,10 +18,12 @@ import {
   Failure,
   Waiting,
 } from "../../../shell/components/shell/SurfaceState";
-import { actionTitle } from "./actionTitle";
+import { PageButton } from "./PageButton";
 import { stripItems, type StripItem } from "./model";
+import { chosenLabel } from "./formModel";
 import { PageIcon } from "./PageIcon";
-import type { ExtensionPage } from "./surface";
+import { toneStyle } from "./tone";
+import type { NodeViewProps } from "./surface";
 
 function StripButton({
   item,
@@ -37,22 +39,13 @@ function StripButton({
   readonly quiet: boolean;
   readonly press: (index: number) => void;
 }) {
-  const disabled = item.kind === "button" ? item.disabled : undefined;
   return (
-    <button
-      type="button"
-      className="mac-button"
+    <PageButton
+      action={item}
       data-kind={quiet ? "quiet" : undefined}
       tabIndex={-1}
-      aria-disabled={disabled === undefined ? undefined : true}
       aria-haspopup={item.kind === "select" ? "listbox" : undefined}
       data-focused={focused ? "" : undefined}
-      // The key is told in the tooltip, after the name; the face is the name.
-      title={disabled ?? actionTitle(item)}
-      onPointerDown={(event) => {
-        // The page keeps the keys; the press is the model's.
-        event.preventDefault();
-      }}
       onClick={() => {
         press(index);
       }}
@@ -61,8 +54,7 @@ function StripButton({
         <>
           <span className="devhub-extension-page-dim">{item.label}</span>
           <span className="devhub-extension-page-value">
-            {item.options.find((option) => option.value === item.value)
-              ?.label ?? item.value}
+            {chosenLabel(item.options, item.value)}
           </span>
         </>
       ) : (
@@ -71,8 +63,13 @@ function StripButton({
           <span>{item.label}</span>
         </>
       )}
-    </button>
+    </PageButton>
   );
+}
+
+/** What tells an item from the others of its strip: two buttons may do one action. */
+function stripKey(item: StripItem, at: number): string {
+  return item.kind === "select" ? item.id : `${item.action}-${String(at)}`;
 }
 
 export function Toolbar({
@@ -80,14 +77,8 @@ export function Toolbar({
   region,
   node,
   focused,
-}: {
-  readonly page: ExtensionPage;
-  readonly region: string;
-  readonly node: ToolbarNode;
-  /** The item with the accent, while the toolbar has the keys. */
-  readonly focused: number | undefined;
-}) {
-  let at = -1;
+}: NodeViewProps<ToolbarNode, number | undefined>) {
+  const items = stripItems(node);
   return (
     <div className="mac-toolbar" role="toolbar">
       {node.items.map((item, position) => {
@@ -96,21 +87,16 @@ export function Toolbar({
             <span
               key={`text-${String(position)}`}
               className="mac-toolbar-text"
-              data-tone={item.tone}
+              style={toneStyle(item.tone)}
             >
               {item.text}
             </span>
           );
         }
-        at += 1;
-        const index = at;
+        const index = items.indexOf(item);
         return (
           <StripButton
-            key={
-              item.kind === "select"
-                ? item.id
-                : `${item.action}-${String(position)}`
-            }
+            key={stripKey(item, position)}
             item={item}
             index={index}
             focused={focused === index}
@@ -130,12 +116,7 @@ export function EmptyView({
   region,
   node,
   focused,
-}: {
-  readonly page: ExtensionPage;
-  readonly region: string;
-  readonly node: EmptyNode;
-  readonly focused: number | undefined;
-}) {
+}: NodeViewProps<EmptyNode, number | undefined>) {
   if (node.state === "waiting") return <Waiting label={node.message} />;
   const items = stripItems(node);
   const words =
@@ -149,11 +130,7 @@ export function EmptyView({
       <div className="mac-toolbar mac-empty-actions" role="toolbar">
         {items.map((item, index) => (
           <StripButton
-            key={
-              item.kind === "select"
-                ? item.id
-                : `${item.action}-${String(index)}`
-            }
+            key={stripKey(item, index)}
             item={item}
             index={index}
             focused={focused === index}

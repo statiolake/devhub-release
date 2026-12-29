@@ -1,5 +1,8 @@
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
+import { requestId } from "../../model/conversation.js";
+import { aRequestChoice } from "../../model/conversation.testKit.js";
 import { sessionId, type AgentId } from "../../model/ids.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { injected } from "../../model/injectedTexts.js";
 import type { PermissionAsk } from "../../model/conversationReadings.js";
@@ -22,9 +25,7 @@ import {
 	causes,
 	failures,
 	world,
-	settle,
 	nags,
-	tick,
 	startFailedOf,
 	followed,
 	issueAt,
@@ -71,7 +72,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			// Active from the words to the end of the leader's turn on them:
 			// nothing is notified meanwhile (no start_member).
 			run.later(61_000);
-			await settle();
+			await loopTurn();
 			// 確認中: the leader's turn on the words is about it.
 			expect(run.service.states.all().get(task.id)?.kind).toBe("checking");
 			// Its leader rows (start_member) stand as facts, untold.
@@ -90,7 +91,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			expect(run.store.task(task.id)?.instruction).toBeUndefined();
 			// A member bound later is not told the words again.
 			run.service.tasks.bindTask(task.id, WORKER);
-			await settle();
+			await loopTurn();
 			expect(open().instructTo).toBe("member");
 			expect(
 				run.to.filter(
@@ -108,16 +109,16 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			expect(run.store.task(task.id)?.instruction).toMatchObject([
 				{ from: "person", text: "先に README を直して" },
 			]);
-			const again = world({ store: readBack(run), start: run.clock.now });
+			const again = world({ store: readBack(run), start: run.clock.now() });
 			for (let pass = 0; pass < 3; pass += 1) {
 				again.service.observe();
-				await settle();
+				await loopTurn();
 			}
 			expect(leaderSaid(again, "先に README を直して")).toHaveLength(1);
 			again.routerDone();
 			expect(again.store.task(task.id)?.instruction).toBeUndefined();
 			again.later(61_000);
-			await settle();
+			await loopTurn();
 			expect(leaderSaid(again, "先に README を直して")).toHaveLength(1);
 		});
 
@@ -151,7 +152,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			run.agents.unshift({
 				id: ORCH,
 				name: "orchestrator",
-				workspaceId: "w",
+				workspaceId: aWorkspaceId("w"),
 				status: "idle",
 				close: "idle",
 				presentation: "gui",
@@ -181,9 +182,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const task = run.service.tasks.newTask({ title: "移行" });
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
-		await tick();
+		await nextMoment();
 		run.service.memberWords.instruct(task.id, "先に README を直して");
-		await tick();
+		await nextMoment();
 		const told = () =>
 			run.to.filter(
 				(one) =>
@@ -191,15 +192,15 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			);
 		expect(told()).toHaveLength(1);
 		expect(told()[0]!.text).toMatch(/^マスターより: 先に README を直して/u);
-		await settle();
+		await loopTurn();
 		expect(run.store.task(task.id)?.instruction).toBeUndefined();
 		// Off: still the person's words go, and nothing else.
 		run.service.modes.setMode("off");
-		await tick();
+		await nextMoment();
 		run.status(WORKER, "idle");
-		await tick();
+		await nextMoment();
 		run.service.memberWords.instruct(task.id, "やっぱり止めて");
-		await tick();
+		await nextMoment();
 		expect(
 			run.to.filter(
 				(one) => one.agent === WORKER && one.text.includes("やっぱり止めて"),
@@ -211,7 +212,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	describe("the person's instruction interrupts", () => {
 		/** A world whose members' turns can be interrupted, each one recorded. */
 		const interrupting = (
-			interrupt: (agentId: string) => Promise<void> = () => Promise.resolve(),
+			interrupt: (agentId: AgentId) => Promise<void> = () => Promise.resolve(),
 		) => {
 			const steps: string[] = [];
 			const run = world({
@@ -235,13 +236,13 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const { run, task, steps, told } = interrupting();
 			run.status(WORKER, "working");
 			run.service.memberWords.instruct(task.id, "先に README を直して");
-			await settle();
+			await loopTurn();
 			expect(steps).toEqual([`interrupt ${WORKER}`]);
 			// Held on the task until the turn has ended: never typed over it.
 			expect(told("先に README を直して")).toEqual([]);
 			expect(run.store.task(task.id)?.instruction).toHaveLength(1);
 			run.status(WORKER, "idle");
-			await settle();
+			await loopTurn();
 			expect(told("先に README を直して")).toHaveLength(1);
 			expect(told("先に README を直して")[0]!.text).toMatch(
 				/^マスターより: 先に README を直して/u,
@@ -257,7 +258,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const { run, task, steps, told } = interrupting();
 			run.status(WORKER, "idle");
 			run.service.memberWords.instruct(task.id, "メモを残して");
-			await settle();
+			await loopTurn();
 			expect(steps).toEqual([]);
 			expect(told("メモを残して")).toHaveLength(1);
 		});
@@ -268,15 +269,13 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				permission?: unknown;
 			};
 			agent.permission = {
-				request: "r1",
+				request: requestId("r1"),
 				what: "rm -rf build",
-				choices: [
-					{ id: "allow", label: "Allow once", tone: "allow", takesText: false },
-				],
+				choices: [aRequestChoice({ id: "allow", tone: "allow" })],
 			} satisfies PermissionAsk;
 			run.status(WORKER, "waiting");
 			run.service.memberWords.instruct(task.id, "消さないで");
-			await settle();
+			await loopTurn();
 			expect(steps).toEqual([]);
 			expect(told("消さないで")).toHaveLength(1);
 		});
@@ -287,7 +286,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			expect(run.service.memberWords.instructMember(task.id, "続けて")).toBe(
 				"live",
 			);
-			await settle();
+			await loopTurn();
 			expect(steps).toEqual([]);
 			expect(told("続けて")).toHaveLength(1);
 		});
@@ -297,15 +296,15 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			run.status(WORKER, "working");
 			run.service.memberWords.instruct(task.id, "一つ目");
 			run.service.memberWords.instruct(task.id, "二つ目");
-			await settle();
+			await loopTurn();
 			run.later(1_000);
 			run.service.memberWords.instructMember(task.id, "リーダーの三つ目");
 			run.service.memberWords.instruct(task.id, "四つ目");
-			await settle();
+			await loopTurn();
 			expect(steps).toEqual([`interrupt ${WORKER}`]);
 			expect(told("一つ目")).toEqual([]);
 			run.status(WORKER, "idle");
-			await settle();
+			await loopTurn();
 			const message = told("一つ目");
 			expect(message).toHaveLength(1);
 			const text = message[0]!.text;
@@ -318,7 +317,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			// Its next turn at work: the person's next words interrupt again.
 			run.status(WORKER, "working");
 			run.service.memberWords.instruct(task.id, "五つ目");
-			await settle();
+			await loopTurn();
 			expect(steps).toEqual([`interrupt ${WORKER}`, `interrupt ${WORKER}`]);
 		});
 
@@ -326,10 +325,10 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const stuck = interrupting();
 			stuck.run.status(WORKER, "working");
 			stuck.run.service.memberWords.instruct(stuck.task.id, "止まって");
-			await settle();
+			await loopTurn();
 			expect(stuck.told("止まって")).toEqual([]);
 			stuck.run.pass(INTERRUPT_GRACE_MS);
-			await settle();
+			await loopTurn();
 			expect(stuck.told("止まって")).toHaveLength(1);
 			expect(stuck.run.logs.some((line) => line.includes("did not end"))).toBe(
 				true,
@@ -337,7 +336,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const failing = interrupting(() => Promise.reject(new Error("gone")));
 			failing.run.status(WORKER, "working");
 			failing.run.service.memberWords.instruct(failing.task.id, "止まって");
-			await settle();
+			await loopTurn();
 			expect(failing.told("止まって")).toHaveLength(1);
 			expect(
 				failing.run.logs.some((line) =>
@@ -364,7 +363,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const task = run.service.tasks.newTask({ title: "移行" });
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		const header = () => run.service.board.wire().plan.run;
 		const before = header();
 		run.service.memberWords.instruct(task.id, "先に README を直して");
@@ -380,9 +379,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		// (waiting behind the limit) is dropped: its member is not told it
 		// before its turn on the instruction is seen.
 		take?.(true);
-		await settle();
+		await loopTurn();
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(run.store.task(task.id)?.instruction).toBeUndefined();
 		expect(nags(run)).toEqual([]);
 	});
@@ -408,14 +407,14 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		for (let pass = 0; pass < 3; pass++) {
 			run.later(60_000);
 			run.service.observe();
-			await settle();
+			await loopTurn();
 		}
 		expect(told()).toHaveLength(1);
 		expect(nags(run)).toEqual([]);
 		take?.(true);
-		await settle();
+		await loopTurn();
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(told()).toHaveLength(1);
 		expect(run.store.task(task.id)?.instruction).toBeUndefined();
 	});
@@ -440,7 +439,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const passes = async () => {
 				for (let pass = 0; pass < 3; pass += 1) {
 					run.service.observe();
-					await settle();
+					await loopTurn();
 				}
 			};
 			const words = () => run.store.task(task.id)?.instruction;
@@ -543,7 +542,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			issueAt(ISSUE1, { title: "API整理", comments: { count: 0 } }),
 		];
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		run.invariant.items = [
 			issueAt(ISSUE1, {
 				title: "API整理",
@@ -558,7 +557,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			}),
 		];
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		// Nobody moved it: told so first, by resuming it.
 		expect(starts[0]).toEqual({
 			agentId: WORKER,
@@ -568,10 +567,10 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		// Handed over, its agent never seen at work: the task stays 処理中
 		// (no second resume on the session) until HANDOVER_MS, logged.
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		expect(starts).toHaveLength(1);
 		run.later(HANDOVER_MS);
-		await settle();
+		await loopTurn();
 		expect(run.logs.join("\n")).toMatch(/never seen at work: released/u);
 		// Released unseen: a failed start, said to the leader as one.
 		expect(startFailedOf(run, task.id)?.shown).toMatch(
@@ -589,11 +588,11 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		run.service.tasks.bindTask(task.id, WORKER);
 		expect(startFailedOf(run, task.id)).toBeUndefined();
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		expect(starts[1]).toEqual({
 			agentId: WORKER,
 			text: expect.stringMatching(
@@ -608,7 +607,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				.map((one) => one.rungs?.length),
 		).toEqual([1]);
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		expect(
 			starts.slice(2).some((one) => one.text.includes("のコメントがあります")),
 		).toBe(false);
@@ -625,7 +624,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				run.agents.push({
 					id: NEW,
 					name: "resumed",
-					workspaceId: "w",
+					workspaceId: aWorkspaceId("w"),
 					status: "idle",
 					close: "idle",
 					presentation: "gui",
@@ -649,14 +648,14 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		);
 		observeAll(run, []);
 		run.service.memberWords.instruct(task.id, "続きをやって");
-		await settle();
+		await loopTurn();
 		expect(starts).toHaveLength(1);
 		expect(starts[0]!.text).toContain("続きをやって");
 		// Passes in the gap between the handover and the agent's first turn:
 		// no second resume, no no_progress, the task 処理中.
 		for (let i = 0; i < 3; i += 1) {
 			run.later(15);
-			await settle();
+			await loopTurn();
 		}
 		expect(starts).toHaveLength(1);
 		expect(
@@ -666,7 +665,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		run.status(NEW, "working");
 		// Seen at work: the hold is over. Its turn ends idle: now no_progress.
 		run.status(NEW, "idle");
-		await settle();
+		await loopTurn();
 		expect(starts).toHaveLength(1);
 		expect(
 			run.to.filter(
@@ -682,7 +681,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				run.agents.push({
 					id: NEW,
 					name: "resumed",
-					workspaceId: "w",
+					workspaceId: aWorkspaceId("w"),
 					status: "idle",
 					close: "idle",
 					presentation: "gui",
@@ -706,9 +705,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		);
 		observeAll(run, []);
 		run.service.memberWords.instruct(task.id, "続きをやって");
-		await settle();
+		await loopTurn();
 		run.later(HANDOVER_MS + 1_000);
-		await settle();
+		await loopTurn();
 		expect(run.logs.join("\n")).toMatch(/never seen at work: released/u);
 		expect(startFailedOf(run, task.id)).toBeUndefined();
 		expect(noticesOf(run, task.id).map((one) => one.kind)).not.toContain(
@@ -752,7 +751,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				run.agents.push({
 					id,
 					name: "the person's",
-					workspaceId: "w",
+					workspaceId: aWorkspaceId("w"),
 					status: "idle",
 					close: "idle",
 					presentation: "gui",
@@ -777,9 +776,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const busy = run.service.tasks.newTask({ title: "動いている" });
 		run.service.tasks.bindTask(busy.id, OTHER);
 		run.status(OTHER, "working");
-		await settle();
+		await loopTurn();
 		run.service.memberWords.instruct(task.id, "続きをやって");
-		await settle();
+		await loopTurn();
 		expect(starts).toEqual([]);
 		open(HOLDER, false);
 		// The slot is free: the resume's turn comes.
@@ -788,14 +787,14 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		for (let pass = 0; pass < 5; pass += 1) {
 			run.later(5 * 60_000);
 			run.service.observe();
-			await settle();
+			await loopTurn();
 		}
 		expect(starts).toEqual([]);
 		expect(startFailedOf(run, task.id)).toBeUndefined();
 		expect(run.service.troubles.all().filter(troubleOpen)).toEqual([]);
 		held = false;
 		close(HOLDER);
-		await settle();
+		await loopTurn();
 		expect(starts.map((one) => one.text)).toEqual([
 			expect.stringContaining("続きをやって"),
 		]);
@@ -809,10 +808,10 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				Promise.reject(new Error("no such session")),
 			);
 			run.service.memberWords.instruct(task.id, "続きをやって");
-			await settle();
+			await loopTurn();
 			expect(startFailedOf(run, task.id)).toBeDefined();
 			open(HOLDER, managed);
-			await settle();
+			await loopTurn();
 			expect(startFailedOf(run, task.id)).toBeUndefined();
 		},
 	);
@@ -824,7 +823,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const task = run.service.tasks.newTask({ title: "手伝い" });
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.memberWords.runBackground(task.id, newAgent(task.id));
-		await settle();
+		await loopTurn();
 		run.service.observe();
 		expect(startFailedOf(run, task.id)).toBeDefined();
 	});
@@ -862,7 +861,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		closeInStore(run, task.id, "要らなくなった");
 		closeInStore(run, busy.id, "済み");
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(started).toEqual([]);
 		expect(startFailedOf(run, task.id)).toBeUndefined();
 	});

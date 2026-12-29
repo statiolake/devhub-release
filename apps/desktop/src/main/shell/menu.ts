@@ -31,16 +31,16 @@
  * per surface, which is why the same list builds this submenu.
  */
 
+import { CLOSE_WORKSPACE } from "../../model/closing.js";
 import { electron } from "../electron.js";
-import { resolveChord } from "./chords.js";
+import { type CommandGround, actsNow } from "./chords.js";
 import { EDITING_COMMAND_GROUPS } from "./editingCommands.js";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import { commandById, type CommandId } from "../../model/commands.js";
 import { noteMainActivity } from "../diagnostics/eventLoopLag.js";
 
 export interface MenuHost {
-	/** What a command is resolved by now, as its key has it (`ChordHost.snapshot`). */
-	snapshot(): AppSnapshotWire;
+	/** What a command is resolved by now, as its key has it (`ChordHost.ground`). */
+	ground(): CommandGround;
 	/**
 	 * Which window the menu is currently about.
 	 *
@@ -70,14 +70,9 @@ const SOMETIMES: readonly CommandId[] = [
 	"open_recently_closed",
 ];
 
-/**
- * Whether a row's command has something to act on now: what its key and the
- * command line would find (`resolveChord`). Its row is disabled without it,
- * rather than doing nothing or acting on something else.
- */
-function hasSomething(id: CommandId, snapshot: AppSnapshotWire): boolean {
-	return resolveChord(id, snapshot) !== undefined;
-}
+const closeFocusedWindow = (): void => {
+	electron.BrowserWindow.getFocusedWindow()?.close();
+};
 
 /**
  * The Edit menu, read from the one list of editing commands.
@@ -122,7 +117,7 @@ export function settingsLabel(awaiting: number): string {
 
 function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 	const awaiting = menuHost.extensionsAwaiting();
-	const now = menuHost.snapshot();
+	const now = menuHost.ground();
 	/** A command's row: its words, or `label` where the menu says it another way. */
 	const commandRow = (
 		id: CommandId,
@@ -130,7 +125,7 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 	): Electron.MenuItemConstructorOptions => ({
 		id,
 		label,
-		enabled: !SOMETIMES.includes(id) || hasSomething(id, now),
+		enabled: !SOMETIMES.includes(id) || actsNow(id, now),
 		click: () => {
 			menuHost.runCommand(id);
 		},
@@ -169,7 +164,7 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 							{
 								label: "設定を閉じる",
 								click: () => {
-									electron.BrowserWindow.getFocusedWindow()?.close();
+									closeFocusedWindow();
 								},
 							},
 						]
@@ -180,11 +175,11 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 							commandRow("import_from_browser"),
 							{ type: "separator" },
 							// The selected Workspace's, read when it is chosen.
-							commandRow("close_workspace", "ワークスペースを閉じる"),
+							commandRow("close_workspace", CLOSE_WORKSPACE),
 							{
 								label: "ウインドウを閉じる",
 								click: () => {
-									electron.BrowserWindow.getFocusedWindow()?.close();
+									closeFocusedWindow();
 								},
 							},
 						],
@@ -269,11 +264,11 @@ export function refreshMenu(): void {
 		installed = { key, menu };
 		return;
 	}
-	const now = host.snapshot();
+	const now = host.ground();
 	for (const id of SOMETIMES) {
 		const item = installed.menu.getMenuItemById(id);
 		if (item === null) continue;
-		const enabled = hasSomething(id, now);
+		const enabled = actsNow(id, now);
 		if (item.enabled !== enabled) item.enabled = enabled;
 	}
 }

@@ -257,24 +257,12 @@
   width: var(--icon-size-small);
   height: var(--icon-size-small);
   flex: none;
-  color: var(--tertiary);
+  color: var(--state-ink, var(--tertiary));
 }
 
 .mac-item-link-glyph svg {
   width: 100%;
   height: 100%;
-}
-
-.mac-item-link-glyph[data-state="open"] {
-  color: var(--status-idle);
-}
-
-.mac-item-link-glyph[data-state="done"] {
-  color: var(--status-done);
-}
-
-.mac-item-link-glyph[data-state="closed"] {
-  color: var(--severity-error);
 }
 
 .mac-item-link-number {

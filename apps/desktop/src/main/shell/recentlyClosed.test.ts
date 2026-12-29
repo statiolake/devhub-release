@@ -5,20 +5,17 @@
  * `model/recentlyClosed.test.ts`'s; the folder's open is `folderOpens.test.ts`'s.
  */
 
-import { anAgentId } from "../../model/ids.testKit.js";
+import { aTaskAgent } from "../../model/taskAgents.testKit.js";
+import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
+import { OWN_SESSION_KEY } from "../../model/ownSessions.js";
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { freshState } from "../../model/stateRecord.js";
 import { savedStateOver } from "./savedState.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppModel } from "../../model/appModel.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import {
-	agentId,
-	agentProfileId,
-	type WorkspaceId,
-	sessionId,
-} from "../../model/ids.js";
+import { agentId, type WorkspaceId, sessionId } from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
 import type { IntentOutcome, UserIntent } from "../../model/intents.js";
 import type { Task } from "../../model/tasks.js";
@@ -31,7 +28,7 @@ import {
 	localWorkspace,
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { codex, addRunningAgent } from "../../model/agents.testKit.js";
 import { errorWireAt, NamedFailure, withDetail } from "../../model/failure.js";
 import { RETRY_LABEL } from "../../model/noticeWords.js";
 import type { WorktreeWanted } from "../../model/worktrees.js";
@@ -76,22 +73,11 @@ vi.mock("./shellWindow.js", async (original) => ({
 const { RecentlyClosed } = await import("./recentlyClosed.js");
 const { localRuntime } = await import("../runtime/registry.js");
 
-const codex = AgentProfile.create(
-	agentProfileId("codex"),
-	"Codex",
-	"codex",
-	"codex",
-	[],
-	new Map(),
-);
-const configured: ConfiguredAgentProfile = {
-	id: "codex",
-	display_name: "Codex",
+const configured: ConfiguredAgentProfile = aConfiguredAgentProfile({
+	id: anAgentProfileId("codex"),
 	kind: "codex",
 	command: "codex",
-	args: [],
-	env: {},
-};
+});
 
 /** A model with its Scratch alone; what is opened or started goes into it. */
 function world(ports: Partial<RecentlyClosedPorts> = {}) {
@@ -148,7 +134,7 @@ function world(ports: Partial<RecentlyClosedPorts> = {}) {
 			};
 		},
 		openPage: async (_workspaceId, page, tab) => {
-			pages.push({ page, tab });
+			pages.push({ page, tab: tab });
 		},
 		...ports,
 	});
@@ -176,7 +162,7 @@ const agent = (
 	name: string,
 	more: Partial<ClosedAgentRecord> = {},
 ): ClosedAgentRecord => ({
-	profile_id: "codex",
+	profile_id: anAgentProfileId("codex"),
 	profile_kind: "codex",
 	display_name: name,
 	session: sessionId(`session-${name}`),
@@ -228,6 +214,17 @@ describe("an entry", () => {
 		expect(written).toEqual([
 			{ agent: one.id, session: sessionId("session-1") },
 		]);
+	});
+
+	it("of a Workspace leaves out the sessions DevHub ran in it for itself, as closing one of them does", async () => {
+		const { model, addAgent, closed } = world();
+		const workspace = localWorkspace(FOLDER);
+		model.addWorkspace(workspace);
+		const own = addAgent(workspace.id);
+		own.setMeta(OWN_SESSION_KEY, "gate_checker");
+		expect(await closed.closedAgentEntry(own.id)).toBeUndefined();
+		const closing = await closed.closedWorkspaceEntry(workspace.id);
+		expect(closing?.entry).toMatchObject({ kind: "workspace", agents: [] });
 	});
 
 	it("carries an Agent's loop to whichever Agent goes on with its session, tried again too, until that one is closed", async () => {
@@ -393,7 +390,7 @@ describe("a closed Workspace", () => {
 			world();
 		state.recently_closed = [
 			workspaceEntry(FOLDER, [
-				agent("a", { agent_id: "aaaa0000" }),
+				agent("a", { agent_id: anAgentId("aaaa0000") }),
 				agent("b", { named: true }),
 			]),
 		];
@@ -540,7 +537,7 @@ describe("a closed Agent", () => {
 		const { state, opened, started, said, closed } = world();
 		state.recently_closed = [
 			agentEntry({
-				profile_id: "codex",
+				profile_id: anAgentProfileId("codex"),
 				profile_kind: "codex",
 				display_name: "a",
 			}),
@@ -557,19 +554,16 @@ describe("a closed Agent", () => {
 		tasks.push(
 			{
 				id: taskId(3),
-				agents: [
-					{ agentId: anAgentId("other"), name: "a", sessions: [], boundAt: 0 },
-				],
+				agents: [aTaskAgent({ agentId: anAgentId("other"), name: "a" })],
 			},
 			{
 				id: taskId(4),
 				agents: [
-					{
+					aTaskAgent({
 						agentId: anAgentId("before"),
 						name: "a",
 						sessions: [sessionId("session-a")],
-						boundAt: 0,
-					},
+					}),
 				],
 			},
 		);
@@ -586,7 +580,9 @@ describe("a closed Agent", () => {
 
 	it("whose profile is no longer in the settings is refused", async () => {
 		const { state, started, said, closed } = world();
-		state.recently_closed = [agentEntry(agent("a", { profile_id: "gone" }))];
+		state.recently_closed = [
+			agentEntry(agent("a", { profile_id: anAgentProfileId("gone") })),
+		];
 		await closed.reopenClosed();
 		expect(started).toEqual([]);
 		expect(said()[0]?.detail).toContain("プロファイル「gone」");

@@ -18,20 +18,25 @@
  * database is in WAL mode and waits for the disk at a checkpoint only.
  */
 
+import { named } from "../../model/cutText.js";
 import { chmodSync, closeSync, mkdirSync, openSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { PRIVATE_FILE, PRIVATE_FOLDER } from "../../model/atomicFile.js";
-import { sessionId, type SessionId } from "../../model/ids.js";
-import type { MachineId } from "../../model/machineId.js";
+import { asSessionId, type SessionId } from "../../model/ids.js";
+import { isMachineId, type MachineId } from "../../model/machineId.js";
 import type { SessionOwner } from "../../model/tokenReport.js";
 import type { UsageEvent, UsageRecord } from "../../model/tokenRequest.js";
-import type {
-	TokenCli,
-	TranscriptState,
+import {
+	type TokenCli,
+	type TranscriptState,
 } from "../../model/tokenTranscripts.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import {
+	saidWithoutSome,
+	freeAside,
+	JsonShapeRefused,
+	eachRead,
 	goneOnUnread,
 	goneOnWithout,
 	isNewer,
@@ -84,12 +89,56 @@ CREATE TABLE files (
 PRAGMA user_version = ${String(USAGE_DB_VERSION)};
 `;
 
-/** Which session of which CLI, where. */
-export interface SessionKey {
-	readonly machine: MachineId;
-	readonly cli: TokenCli;
-	readonly session: SessionId;
+/** What is left out, as its notice calls it: what a session used. */
+export const usageOf = (session: unknown) =>
+	`セッション ${named(String(session))} の使用量`;
+
+/** What `take` makes of each row; those it refuses, with why. */
+function eachUnread(
+	rows: Iterable<Record<string, unknown>>,
+	take: (row: Record<string, unknown>) => void,
+) {
+	const unread: { id: number; record: string; why: string }[] = [];
+	for (const row of rows)
+		eachRead(
+			[row],
+			(record, why) => unread.push({ id: Number(row["id"]), record, why }),
+			() => usageOf(row["session"]),
+			take,
+		);
+	return unread;
 }
+
+function sessionOfRow(row: Record<string, unknown>): Session {
+	const { machine, session, cwd, owner } = row;
+	const id = asSessionId(session);
+	if (!isMachineId(machine) || id === undefined)
+		throw new JsonShapeRefused(
+			`it is of ${JSON.stringify([machine, session])}, which is no session on a machine`,
+		);
+	return {
+		id: Number(row["id"]),
+		machine,
+		cli: row["cli"] as TokenCli,
+		session: id,
+		cwd: (cwd as string | null) ?? undefined,
+		owner: owner === null ? undefined : (parsed(owner) as SessionOwner),
+	};
+}
+
+/** The JSON of a column. */
+function parsed(text: unknown): unknown {
+	try {
+		return JSON.parse(String(text));
+	} catch (error: unknown) {
+		if (error instanceof SyntaxError)
+			throw new JsonShapeRefused("who ran it is not JSON");
+		throw error;
+	}
+}
+
+/** Which session of which CLI, where. */
+export type SessionKey = Pick<UsageRecord, "machine" | "cli" | "session">;
 
 /** How far a transcript was read, and what its lines said besides usage. */
 export interface ReadFile {
@@ -122,12 +171,16 @@ export class UsageStore {
 	readonly #sessions = new Map<string, Session>();
 	readonly #byId = new Map<number, Session>();
 	readonly #statements = new Map<string, StatementSync>();
+	/** The rows of `sessions` that do not read, none of whose requests is counted. */
+	#unread: readonly {
+		readonly id: number;
+		readonly record: string;
+		readonly why: string;
+	}[] = [];
 
 	private constructor(db: DatabaseSync) {
 		this.#db = db;
-		const version = Number(
-			db.prepare("PRAGMA user_version").get()?.["user_version"],
-		);
+		const version = this.#version();
 		if (isNewer(version, USAGE_DB_VERSION))
 			throw new JsonNewer(version, USAGE_DB_VERSION);
 		db.exec(
@@ -158,14 +211,16 @@ export class UsageStore {
 	/**
 	 * The database at `path`, or, where that one cannot be used, what goes on
 	 * without it: one that does not read is set aside for a new one; a newer
-	 * DevHub's, or one that cannot be opened, stays as it is.
+	 * DevHub's, or one that cannot be opened, stays as it is. A session in it
+	 * that does not read is let go of, a copy with it kept.
 	 */
 	static open(path: string): {
 		readonly store: UsageStore;
 		readonly refused: FileSaid | undefined;
 	} {
 		try {
-			return { store: UsageStore.in(path), refused: undefined };
+			const store = UsageStore.in(path);
+			return { store, refused: store.#letGoUnread(path) };
 		} catch (error: unknown) {
 			const damaged = [SQLITE_CORRUPT, SQLITE_NOTADB].includes(
 				Number((error as { errcode?: unknown }).errcode),
@@ -210,23 +265,44 @@ export class UsageStore {
 		}
 	}
 
+	/** The version of the schema the database was written with; 0: nothing written yet. */
+	#version(): number {
+		return Number(
+			this.#db.prepare("PRAGMA user_version").get()?.["user_version"],
+		);
+	}
+
 	#readSessions(): void {
 		this.#sessions.clear();
 		this.#byId.clear();
-		if (this.#db.prepare("PRAGMA user_version").get()?.["user_version"] === 0)
-			return;
-		for (const row of this.#db.prepare("SELECT * FROM sessions").iterate())
-			this.#known({
-				id: Number(row["id"]),
-				machine: row["machine"] as MachineId,
-				cli: row["cli"] as TokenCli,
-				session: sessionId(String(row["session"])),
-				cwd: (row["cwd"] as string | null) ?? undefined,
-				owner:
-					row["owner"] === null
-						? undefined
-						: (JSON.parse(String(row["owner"])) as SessionOwner),
-			});
+		this.#unread = [];
+		if (this.#version() === 0) return;
+		this.#unread = eachUnread(
+			this.#db.prepare("SELECT * FROM sessions").iterate(),
+			(row) => this.#known(sessionOfRow(row)),
+		);
+	}
+
+	/**
+	 * The sessions that did not read, and their requests, out of the database at
+	 * `path`: the next start has nothing of it to say again. What was in it is in
+	 * the copy.
+	 */
+	#letGoUnread(path: string): FileSaid | undefined {
+		const unread = this.#unread;
+		if (unread.length === 0) return undefined;
+		const copy = freeAside(path);
+		// Not a link, as of a file that is replaced whole: this one is written in place.
+		this.#sql("VACUUM INTO ?").run(copy);
+		this.#whole(() => {
+			for (const { id } of unread) {
+				this.#sql("DELETE FROM requests WHERE session = ?").run(id);
+				this.#sql("DELETE FROM subagents WHERE session = ?").run(id);
+				this.#sql("DELETE FROM sessions WHERE id = ?").run(id);
+			}
+		});
+		this.#unread = [];
+		return saidWithoutSome(path, unread, copy);
 	}
 
 	#known(session: Session): Session {

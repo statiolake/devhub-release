@@ -15,7 +15,7 @@
  * at each place that reports a lookup.
  */
 
-import type { SettingsUnavailableRuntimeWire } from "../../ipc/settings.js";
+import type { MissingProgram } from "../../model/configuredProgram.js";
 import {
 	agentCliRemedy,
 	executableMissing,
@@ -33,7 +33,7 @@ import {
 } from "./loginEnvironment.js";
 
 /** Why an executable could not be found, in terms that name the cause. */
-function programMissing(resolved: SettingsUnavailableRuntimeWire): Reason {
+function programMissing(resolved: MissingProgram): Reason {
 	const login = establishedLoginEnvironment();
 	return executableMissing(
 		resolved,
@@ -42,15 +42,24 @@ function programMissing(resolved: SettingsUnavailableRuntimeWire): Reason {
 }
 
 /** The same of a profile's command, with what the person can do about it. */
-export function agentProgramMissing(
-	resolved: SettingsUnavailableRuntimeWire,
-): Reason {
+export function agentProgramMissing(resolved: MissingProgram): Reason {
 	const { message, shown } = programMissing(resolved);
 	const remedy = agentCliRemedy(resolved.configured);
 	return {
 		message: `${message} ${remedy.message}, then try again.`,
 		shown: `${shown}${remedy.shown}から、もう一度試してください。`,
 	};
+}
+
+/** The lookup of `git` on `runtime`: with the environment terminals and Agents get. */
+export async function findGit(
+	config: Pick<Config, "runtimes">,
+	runtime: Runtime,
+) {
+	return runtime.resolveProgram(
+		config.runtimes.git,
+		(await childEnvironmentMade())["PATH"] ?? "",
+	);
 }
 
 /**
@@ -69,10 +78,7 @@ export async function resolveGit(
 	runtime: Runtime = localRuntime(),
 	trust?: (runtime: Runtime) => GitTrust,
 ): Promise<GitCommand> {
-	const git = await runtime.resolveProgram(
-		config.runtimes.git,
-		(await childEnvironmentMade())["PATH"] ?? "",
-	);
+	const git = await findGit(config, runtime);
 	if (git.kind === "unavailable") {
 		throw new NamedFailure(
 			withReason(errorWireAt("workspace_unavailable"), programMissing(git)),

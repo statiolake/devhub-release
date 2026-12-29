@@ -7,6 +7,7 @@
  * first, in their order; every other container is a **group**: a chip and
  * its tabs, in the order the containers were first opened.
  */
+import type { BrowserTabId } from "./browserTabId.js";
 import { GROUP_COLOURS } from "./themes/meaningColours.js";
 
 /** A tab is never narrower than this; under it, something leaves the row. */
@@ -81,7 +82,7 @@ export function groupColours(
 export interface FitRun {
   readonly key?: string;
   readonly chip: number;
-  readonly tabs: readonly number[];
+  readonly tabs: readonly BrowserTabId[];
 }
 
 /**
@@ -94,18 +95,18 @@ export interface FitRun {
 export function fitInnerTabs(
   width: number,
   runs: readonly FitRun[],
-  current: number,
+  current: BrowserTabId,
   foldedByPerson: ReadonlySet<string>,
 ): {
   readonly folded: ReadonlySet<string>;
-  readonly hidden: readonly number[];
+  readonly hidden: readonly BrowserTabId[];
 } {
   const folded = new Set<string>(
     runs.flatMap((run) =>
       run.key !== undefined && foldedByPerson.has(run.key) ? [run.key] : [],
     ),
   );
-  const hidden = new Set<number>();
+  const hidden = new Set<BrowserTabId>();
   const home = runs.findIndex((run) => run.tabs.includes(current));
   const shownOf = (run: FitRun) =>
     run.key !== undefined && folded.has(run.key)

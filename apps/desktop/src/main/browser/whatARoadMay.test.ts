@@ -6,6 +6,7 @@
  * the diff.
  */
 
+import { anAgentId } from "../../model/ids.testKit.js";
 import { request } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import type { BrowserGrant } from "../../model/grants.js";
@@ -173,7 +174,7 @@ async function world(situation: keyof typeof SITUATIONS) {
 	);
 	const tab = await (grants.includes("private")
 		? new AgentBrowser(impl, () => grants, {
-				id: "a1",
+				id: anAgentId("a1"),
 				label: "claude 1",
 			}).openTab(HERE)
 		: impl.openTab(HERE));
@@ -185,7 +186,8 @@ async function world(situation: keyof typeof SITUATIONS) {
 		return opened(url, options);
 	});
 	impl.onTabClosed(() => done.push("a tab closed"));
-	for (const grant of grants) host.agents.setGrant("a1", grant, true);
+	for (const grant of grants)
+		host.agents.setGrant(anAgentId("a1"), grant, true);
 	if (locked === true) tab.mux.guard.lock([5]);
 	const log: AuditedAct[] = [];
 	const record = audit.record.bind(audit);
@@ -228,7 +230,9 @@ const verbOn =
 	async ({ host, begin, takeOver }: World) => {
 		takeOver();
 		begin();
-		return (await host.agents.run("a1", browserCommand(words), caller)).data;
+		return (
+			await host.agents.run(anAgentId("a1"), browserCommand(words), caller)
+		).data;
 	};
 
 /** `source` as a script, which the person takes the browser from as it begins. */
@@ -238,7 +242,7 @@ const script =
 		begin();
 		begun = takeOver;
 		const ran = await host.agents.run(
-			"a1",
+			anAgentId("a1"),
 			browserCommand(["run", "-"], source),
 			HOST,
 		);
@@ -253,7 +257,7 @@ const cdp =
 		params: Record<string, unknown> = {},
 	) =>
 	async ({ host, begin, takeOver }: World) => {
-		const url = await host.agents.endpoint.endpointFor("a1");
+		const url = await host.agents.endpoint.endpointFor(anAgentId("a1"));
 		begin();
 		await admitted(url);
 		const socket = new WebSocket(url);
@@ -477,7 +481,7 @@ async function answered(
 		...(log.length === 0 ? ["    log: nothing"] : []),
 		...log.map((entry) => `    log: ${logged(entry)}`),
 	].join("\n");
-	made.host.agents.gone("a1");
+	made.host.agents.gone(anAgentId("a1"));
 	made.host.agents.endpoint.close();
 	return lines;
 }

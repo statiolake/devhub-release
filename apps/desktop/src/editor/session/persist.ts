@@ -10,7 +10,11 @@
  * until it says otherwise.
  */
 
-import { readStored, storedText } from "../../model/editorSessionFile";
+import {
+  isWrittenKind,
+  readStored,
+  storedText,
+} from "../../model/editorSessionFile";
 import {
   emptySession,
   ok,
@@ -68,7 +72,7 @@ export function parseSession(
     buffers.set(b.number, {
       ...b,
       loaded: false,
-      ...(b.kind === "file" || b.kind === "untitled" ? {} : { readOnly: true }),
+      ...(isWrittenKind(b.kind) ? {} : { readOnly: true }),
     });
   const windows = new Map<WindowId, Win>();
   const effects: SessionEffect[] = [];

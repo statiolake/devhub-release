@@ -5,16 +5,24 @@
  */
 
 import type { Agent } from "./agent.js";
+import { turnReadable } from "./turns.js";
 import { FOLLOWED_KINDS, isFollowedKind } from "./agentProfile.js";
 import type { WorkspaceId } from "./ids.js";
 import type { MachineId } from "./machineId.js";
 import { beingClosed } from "./close.js";
 import { type AgentId } from "./ids.js";
 import { type TaskId } from "./orchestrationIds.js";
-import { type TaskAgent, primaryOf } from "./taskAgents.js";
+import {
+  type TaskAgent,
+  lastSession,
+  memberAgentOf,
+  agentOfTask,
+} from "./taskAgents.js";
 import type { ResumeObstacle } from "./resumeObstacle.js";
 import type { Moment } from "./taskMoment.js";
 import type { Task } from "./tasks.js";
+import type { Addressee } from "./row.js";
+import type { WorkRecord } from "./workAgents.js";
 
 /**
  * Whether the task's agent record `entry` takes `agent` now — the one rule
@@ -25,7 +33,7 @@ import type { Task } from "./tasks.js";
  * record resumes (its last) — never with one of its earlier sessions.
  */
 export function recordTakes(
-  entry: { readonly agentId: AgentId; readonly sessions: readonly string[] },
+  entry: WorkRecord,
   agent: Pick<Agent, "id" | "session">,
   isOpen: (agentId: AgentId) => boolean,
 ): "named" | "continues" | undefined {
@@ -33,7 +41,7 @@ export function recordTakes(
   if (
     agent.session !== undefined &&
     !isOpen(entry.agentId) &&
-    entry.sessions.at(-1) === agent.session
+    lastSession(entry) === agent.session
   )
     return "continues";
   return undefined;
@@ -49,9 +57,9 @@ export type Follow = "followed" | "terminal" | "unfollowed";
 
 export function followOf(
   agent: Agent,
-  orchestrator: string | undefined,
+  orchestrator: AgentId | undefined,
 ): Follow {
-  if (agent.presentation !== "gui") return "terminal";
+  if (!turnReadable(agent)) return "terminal";
   return agent.managed &&
     FOLLOWED_KINDS.has(agent.profile.kind) &&
     agent.id !== orchestrator
@@ -71,11 +79,11 @@ export type Presence =
   | { readonly kind: "open"; readonly agent: Agent; readonly follow: Follow };
 
 export function presenceOf(
-  record: { readonly agentId: AgentId; readonly sessions: readonly string[] },
+  record: WorkRecord,
   roster: readonly Agent[],
-  orchestrator: string | undefined,
+  orchestrator: AgentId | undefined,
 ): Presence {
-  const isOpen = (id: string) => roster.some((one) => one.id === id);
+  const isOpen = (id: AgentId) => roster.some((one) => one.id === id);
   let continuing: Agent | undefined;
   for (const agent of roster) {
     const takes = recordTakes(record, agent, isOpen);
@@ -92,6 +100,16 @@ export function presenceOf(
       };
 }
 
+/** Whether the open agent `agentId` is the one `record` is now (`presenceOf`). */
+function goesOnAs(
+  record: Parameters<typeof presenceOf>[0],
+  agentId: AgentId,
+  roster: readonly Agent[],
+): boolean {
+  const presence = presenceOf(record, roster, undefined);
+  return presence.kind === "open" && presence.agent.id === agentId;
+}
+
 /**
  * The open task whose agent record takes the agent `agentId` now — the one
  * answer to "which task is this agent's", read by every reader of a task's
@@ -103,25 +121,17 @@ export function presenceOf(
  */
 export function taskTaking<
   T extends {
-    readonly done?: unknown;
-    readonly agents: readonly {
-      readonly agentId: AgentId;
-      readonly sessions: readonly string[];
-    }[];
+    readonly agents: readonly WorkRecord[];
   },
 >(
   tasks: readonly T[],
   agentId: AgentId,
   roster: readonly Agent[],
 ): T | undefined {
-  const open = tasks.filter((task) => task.done === undefined);
   return (
-    open.find((task) => task.agents.some((one) => one.agentId === agentId)) ??
-    open.find((task) =>
-      task.agents.some((record) => {
-        const presence = presenceOf(record, roster, undefined);
-        return presence.kind === "open" && presence.agent.id === agentId;
-      }),
+    tasks.find((task) => task.agents.some((one) => one.agentId === agentId)) ??
+    tasks.find((task) =>
+      task.agents.some((record) => goesOnAs(record, agentId, roster)),
     )
   );
 }
@@ -132,19 +142,14 @@ export function taskTaking<
  * is. What a write keyed by the record (direct talk) goes to, before a
  * save's observe takes the record to the agent.
  */
-export function recordTaking<
-  R extends { readonly agentId: AgentId; readonly sessions: readonly string[] },
->(
+export function recordTaking<R extends WorkRecord>(
   task: { readonly agents: readonly R[] },
   agentId: AgentId,
   roster: readonly Agent[],
 ): R | undefined {
   return (
-    task.agents.find((one) => one.agentId === agentId) ??
-    task.agents.find((record) => {
-      const presence = presenceOf(record, roster, undefined);
-      return presence.kind === "open" && presence.agent.id === agentId;
-    })
+    agentOfTask(task, agentId) ??
+    task.agents.find((record) => goesOnAs(record, agentId, roster))
   );
 }
 
@@ -156,11 +161,7 @@ export function recordTaking<
 export function agentsByTask<
   T extends {
     readonly id: TaskId;
-    readonly done?: unknown;
-    readonly agents: readonly {
-      readonly agentId: AgentId;
-      readonly sessions: readonly string[];
-    }[];
+    readonly agents: readonly WorkRecord[];
   },
 >(tasks: readonly T[], roster: readonly Agent[]): ReadonlyMap<TaskId, Agent[]> {
   const out = new Map<TaskId, Agent[]>();
@@ -182,17 +183,12 @@ export function agentsByTask<
 export function agentsTaken<
   T extends {
     readonly id: TaskId;
-    readonly done?: unknown;
-    readonly agents: readonly {
-      readonly agentId: AgentId;
-      readonly sessions: readonly string[];
-    }[];
+    readonly agents: readonly WorkRecord[];
   },
 >(task: T, tasks: readonly T[], roster: readonly Agent[]): Agent[] {
-  if (task.done !== undefined) return [];
   // Only what its own records hold now can be its: those alone are asked of
   // every task.
-  const held = new Set<string>();
+  const held = new Set<AgentId>();
   for (const record of task.agents) {
     const presence = presenceOf(record, roster, undefined);
     if (presence.kind === "open") held.add(presence.agent.id);
@@ -254,7 +250,7 @@ export function agentsOfTask(
   task: Pick<Task, "agents">,
   roster: readonly Agent[],
   taken: readonly Agent[],
-  obstacles: ReadonlyMap<string, ResumeObstacle>,
+  obstacles: ReadonlyMap<AgentId, ResumeObstacle>,
   workspaceAt: (machine: MachineId, folder: string) => WorkspaceId | undefined,
 ): readonly AgentOfTask[] {
   return task.agents.map((record) => {
@@ -281,7 +277,7 @@ export function agentsOfTask(
  * Who holds a task now, by the presence of its records (`presenceOf`):
  * `terminal`, a terminal is one of its agents (any record, not only the
  * member: nothing of it is read, so nothing else is true of the task);
- * else its primary's record (`primaryOf`) — `live`, open, followed and
+ * else its member's record (`memberAgentOf`) — `live`, open, followed and
  * not stopping; `unfollowed`, open and not followed; `resumable`, closed
  * with a session of a kind that resumes; `sessionsNotRead`, closed while the
  * roster's sessions are not read yet (a launch, before the first save
@@ -313,6 +309,15 @@ export function holderOpen(holder: TaskHolder): boolean {
   return "agent" in holder;
 }
 
+/**
+ * Who receives the master's words for a task `holder` holds: its member when
+ * one is bound (whatever holds it but nobody), else the leader, who owns the
+ * task.
+ */
+export function receivesWords(holder: TaskHolder): Addressee {
+  return holder.kind === "none" ? "leader" : "member";
+}
+
 export function holderOf(
   task: Task,
   {
@@ -327,7 +332,7 @@ export function holderOf(
     if (presence.kind === "open" && presence.follow === "terminal")
       return { kind: "terminal", agent: presence.agent };
   }
-  const picked = primaryOf(task)?.agent;
+  const picked = memberAgentOf(task)?.agent;
   if (picked === undefined) return { kind: "none" };
   const presence = presenceOf(picked, roster, orchestrator);
   if (presence.kind === "open") {

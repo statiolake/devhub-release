@@ -5,9 +5,9 @@ import {
 	type ConversationHost,
 	handedOn,
 	HOST_METHODS,
+	openedOnce,
 } from "../agent/conversation/conversationHost.js";
 import { HostLink } from "../agent/conversation/hostLink.js";
-import { openingFailure } from "../agent/conversation/hostFailure.js";
 import { brokeredRuntime, StreamBroker } from "./brokeredRuntime.js";
 import type { EngineQuestion, JournalPlace } from "./protocol.js";
 
@@ -20,23 +20,17 @@ export function mainsHost(
 	streams: StreamBroker,
 	ask: (question: EngineQuestion) => Promise<unknown>,
 ): ConversationHost {
-	let link: Promise<HostLink> | undefined;
-	const linked = () =>
-		(link ??= (async () => {
-			const place = (await ask({
-				kind: "journal",
-			})) as JournalPlace;
-			return new HostLink(
-				brokeredRuntime(agentId, place.machine, streams, (question) =>
-					ask(question),
-				),
-				place.directory,
-			);
-		})().catch((failure: unknown) => {
-			// Asked again by the next attach rather than kept as the answer.
-			link = undefined;
-			throw openingFailure(failure);
-		}));
+	const linked = openedOnce(async () => {
+		const place = (await ask({
+			kind: "journal",
+		})) as JournalPlace;
+		return new HostLink(
+			brokeredRuntime(agentId, place.machine, streams, (question) =>
+				ask(question),
+			),
+			place.directory,
+		);
+	});
 	return {
 		async *lines(fromOffset, cancel, following) {
 			yield* (await linked()).lines(fromOffset, cancel, following);

@@ -10,6 +10,8 @@
  * when several failures apply the first of them is the operation's.
  */
 
+import { socketPathMost } from "../runtime/socketDirectory.js";
+import { bufferOf } from "../../model/bytes.js";
 import { programSaid } from "../../model/programSaid.js";
 import { failureText } from "../../model/failure.js";
 import type { ExecLimits, ExecResult } from "../runtime/runtime.js";
@@ -26,6 +28,26 @@ import {
 	type CommandSpec,
 	type OutputStream,
 } from "./childRun.js";
+import { saidLines } from "../../model/cutText.js";
+
+export const NOT_ASKED_FOR = "a record from a listing DevHub did not ask for";
+
+/**
+ * The variables that have a value, which is all an environment ever is.
+ *
+ * `process.env` and everything derived from it can hold `undefined`, and a PTY
+ * is handed a map of strings. Dropping rather than stringifying: a variable
+ * whose value is the word "undefined" is a variable a shell will act on.
+ */
+export function definedEnvironment(
+	environment: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+	const defined: Record<string, string> = {};
+	for (const [name, value] of Object.entries(environment)) {
+		if (value !== undefined) defined[name] = value;
+	}
+	return defined;
+}
 
 export const MAX_OUTPUT_BYTES = 128 * 1024;
 export const MAX_STDERR_BYTES = 16 * 1024;
@@ -176,10 +198,7 @@ export function runBounded(
 						// Settled is settled: what a killed child still had in its pipe
 						// is not news to a caller that has its answer.
 						if (settled) return;
-						onOutput(
-							Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength),
-							stream,
-						);
+						onOutput(bufferOf(chunk), stream);
 					},
 		);
 		const finish = (failure?: unknown, output?: ExecResult) => {
@@ -205,8 +224,8 @@ export function runBounded(
 						finish(undefined, {
 							code: outcome.code,
 							signal: outcome.signal,
-							stdout: asBuffer(outcome.stdout),
-							stderr: asBuffer(outcome.stderr),
+							stdout: bufferOf(outcome.stdout),
+							stderr: bufferOf(outcome.stderr),
 						});
 						return;
 					case "spawn-error":
@@ -250,12 +269,6 @@ export function runBounded(
 	});
 }
 
-function asBuffer(bytes: Uint8Array): Buffer {
-	return Buffer.isBuffer(bytes)
-		? bytes
-		: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-}
-
 /** The `ErrnoException` a child's failure was, as near as data can say it. */
 function errnoError(error: ChildError): NodeJS.ErrnoException {
 	const rebuilt: NodeJS.ErrnoException = new Error(error.message);
@@ -279,6 +292,13 @@ export function shapeFailure(broke: string): PortFailure {
 	});
 }
 
+/** Provider output as text, which has no NUL. */
+function textOf(output: Buffer): string {
+	const text = decodeUtf8(output);
+	if (text.includes("\0")) throw shapeFailure("a NUL byte");
+	return text;
+}
+
 /**
  * Split provider output into records.
  *
@@ -286,8 +306,7 @@ export function shapeFailure(broke: string): PortFailure {
  * not a partial answer to be used anyway.
  */
 export function parseLines(output: Buffer): string[] {
-	const text = decodeUtf8(output);
-	if (text.includes("\0")) throw shapeFailure("a NUL byte");
+	const text = textOf(output);
 	const lines: string[] = [];
 	for (const raw of text.split("\n")) {
 		const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
@@ -311,6 +330,11 @@ export function parseLines(output: Buffer): string[] {
 export const FIELD_SEPARATOR = "\u001f";
 export const RECORD_SEPARATOR = "\u001e";
 
+function notTooMuch(output: Buffer): void {
+	if (output.byteLength > MAX_OUTPUT_BYTES)
+		throw shapeFailure("too much of it");
+}
+
 /**
  * Cut one client's whole answer into the records DevHub asked tmux to frame.
  *
@@ -330,10 +354,8 @@ export const RECORD_SEPARATOR = "\u001e";
  * provider output, not a partial answer to be used anyway.
  */
 export function splitRecords(output: Buffer): string[] {
-	if (output.byteLength > MAX_OUTPUT_BYTES)
-		throw shapeFailure("too much of it");
-	const text = decodeUtf8(output);
-	if (text.includes("\0")) throw shapeFailure("a NUL byte");
+	notTooMuch(output);
+	const text = textOf(output);
 	if (text.length === 0) return [];
 	const chunks = text.split(RECORD_SEPARATOR);
 	// Every record is terminated, so what follows the last one is exactly the
@@ -348,6 +370,14 @@ export function splitRecords(output: Buffer): string[] {
 	});
 }
 
+/** The fields of one record DevHub wrote the format of: that many, or it is malformed. */
+export function fieldsOf(record: string, count: number): string[] {
+	const fields = record.split(FIELD_SEPARATOR);
+	if (fields.length !== count)
+		throw shapeFailure("a record of the wrong width");
+	return fields;
+}
+
 /**
  * Parse the answer of one `-F` listing into records of fixed width.
  *
@@ -357,10 +387,7 @@ export function splitRecords(output: Buffer): string[] {
  */
 export function parseRecords(output: Buffer, fieldCount: number): string[][] {
 	return splitRecords(output).map((record) => {
-		const fields = record.split(FIELD_SEPARATOR);
-		if (fields.length !== fieldCount) {
-			throw shapeFailure("a record of the wrong width");
-		}
+		const fields = fieldsOf(record, fieldCount);
 		for (const field of fields) {
 			if (field.length > MAX_ROOT_METADATA_BYTES) {
 				throw shapeFailure("a field longer than it can hold");
@@ -381,8 +408,7 @@ export function parseRecords(output: Buffer, fieldCount: number): string[][] {
  * embedded newlines are the lines the rules read.
  */
 export function parseCapture(output: Buffer): string {
-	if (output.byteLength > MAX_OUTPUT_BYTES)
-		throw shapeFailure("too much of it");
+	notTooMuch(output);
 	return decodeUtf8(output);
 }
 
@@ -469,12 +495,7 @@ const MAX_SOCKET_LINE = 512;
  * last; a line before it is a warning out of a sourced config.
  */
 export function serverReach(stderr: Buffer): ServerReach {
-	const said = stderr
-		.toString("utf8")
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0)
-		.at(-1);
+	const said = saidLines(stderr.toString("utf8")).at(-1);
 	if (said === undefined) return { kind: "reached" };
 	const lower = said.toLowerCase();
 	if (lower.startsWith("no server running") || lower === "no server") {
@@ -499,8 +520,8 @@ export function serverReach(stderr: Buffer): ServerReach {
 				kind: "socket_unusable",
 				failure: portFailure("socket_path_too_long", {
 					reason: {
-						message: `${path} is ${String(Buffer.byteLength(path, "utf8"))} bytes; macOS allows 103 and Linux 107. Set TMUX_TMPDIR to a shorter directory.`,
-						shown: `tmux のソケットのパス ${path} は ${String(Buffer.byteLength(path, "utf8"))} バイトで、長すぎます（macOS は 103、Linux は 107 バイトまで）。環境変数 TMUX_TMPDIR に短いパスのフォルダを指定してから、DevHub を起動し直してください。`,
+						message: `${path} is ${String(Buffer.byteLength(path, "utf8"))} bytes; macOS allows ${String(socketPathMost("darwin"))} and Linux ${String(socketPathMost("linux"))}. Set TMUX_TMPDIR to a shorter directory.`,
+						shown: `tmux のソケットのパス ${path} は ${String(Buffer.byteLength(path, "utf8"))} バイトで、長すぎます（macOS は ${String(socketPathMost("darwin"))}、Linux は ${String(socketPathMost("linux"))} バイトまで）。環境変数 TMUX_TMPDIR に短いパスのフォルダを指定してから、DevHub を起動し直してください。`,
 					},
 				}),
 			};

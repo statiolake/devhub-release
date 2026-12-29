@@ -23,7 +23,14 @@
  * (`activityExcerpt`).
  */
 
-import type { WaitVerdict } from "../../model/waitVerdict.js";
+import { isOneOf } from "../../model/oneOf.js";
+import { openingOf } from "../../model/replyWord.js";
+import { fencedCode } from "../../model/markdownCode.js";
+import {
+	WAIT_VERDICTS,
+	type OnlyWaits,
+	type WaitVerdict,
+} from "../../model/waitVerdict.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 
 /** The most of the transcript's end the question carries. */
@@ -32,7 +39,7 @@ export const WAIT_EXCERPT_CHARS = 4_000;
 /** The question one member's activity is judged with (`activityExcerpt`). */
 export function waitPrompt(excerpt: string): string {
 	return [
-		"You classify. Do not run tools. Reply with one word: BACKGROUND, FOREGROUND, NEEDED, PROGRESS or UNCLEAR.",
+		"You classify. Reply with one word: BACKGROUND, FOREGROUND, NEEDED, PROGRESS or UNCLEAR.",
 		"Below are the latest entries of a coding agent working on a task: its words, its tool calls (command, foreground or background, status, how long it has run) and the CLI's background task list. DevHub looks at it every 10 minutes: BACKGROUND and FOREGROUND interrupt the agent and tell it not to wait, every other answer leaves it alone until the next look.",
 		"First decide whether it only waits, or works. PROGRESS: it is doing the task's work (reading, editing, testing, asking, reporting).",
 		'A call of `devhub --tell agent child --text "…"` is no wait, in the foreground or the background: another agent does part of the task\'s work in it. Judge it PROGRESS.',
@@ -45,26 +52,19 @@ export function waitPrompt(excerpt: string): string {
 	].join("\n");
 }
 
-/** The verdict a reply gives; undefined when it names none. */
+/** The verdict a reply gives; undefined when it opens with none. */
 export function waitVerdict(reply: string): WaitVerdict | undefined {
-	const word = /\b(BACKGROUND|FOREGROUND|NEEDED|PROGRESS|UNCLEAR)\b/iu.exec(
-		reply,
-	)?.[1];
-	return word === undefined ? undefined : (word.toLowerCase() as WaitVerdict);
+	const word = openingOf(reply)?.word.toLowerCase();
+	return isOneOf(WAIT_VERDICTS, word) ? word : undefined;
 }
 
 /**
  * What DevHub saw, as `illegal_wait` opens with it (`{WHY}`): the wait,
  * and whether it interrupted the turn (`interrupted`).
  */
-export function waitWhy(
-	verdict: "background" | "foreground",
-	interrupted: boolean,
-): string {
+export function waitWhy(verdict: OnlyWaits, interrupted: boolean): string {
 	if (verdict === "foreground")
-		return interrupted
-			? "終わる見込みのない、またはタスクに要らない待ち (sleep やポーリング) だけの呼び出しに見えたので、番を中断しました"
-			: "終わる見込みのない、またはタスクに要らない待ち (sleep やポーリング) だけになっているように見えます";
+		return `終わる見込みのない、またはタスクに要らない待ち (sleep やポーリング) だけ${interrupted ? "の呼び出しに見えたので、番を中断しました" : "になっているように見えます"}`;
 	return interrupted
 		? "終わる見込みのない、またはタスクに要らないバックグラウンドの作業を待つだけの番に見えたので、番を中断しました"
 		: "番を終えたあと、終わる見込みのない、またはタスクに要らないバックグラウンドの作業を待つだけになっているように見えます";
@@ -82,7 +82,7 @@ const WAIT_REPORT_EXCERPT_CHARS = 1_500;
 export function waitAgainReport(
 	name: string,
 	task: TaskId,
-	verdict: "background" | "foreground",
+	verdict: OnlyWaits,
 	excerpt: string,
 ): string {
 	const how =
@@ -97,8 +97,6 @@ export function waitAgainReport(
 		`判定: ${verdict.toUpperCase()}`,
 		"",
 		"直近のようす:",
-		"```",
-		excerpt.slice(-WAIT_REPORT_EXCERPT_CHARS),
-		"```",
+		fencedCode(excerpt.slice(-WAIT_REPORT_EXCERPT_CHARS)),
 	].join("\n");
 }

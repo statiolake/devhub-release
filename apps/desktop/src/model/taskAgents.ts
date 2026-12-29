@@ -6,16 +6,19 @@
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
+import { sameJson } from "./jsonValue.js";
+import { refuse } from "./escalationChecks.js";
 import { taskMark } from "./orchestrationIds.js";
 import { shortId } from "./idNames.js";
 import { folderKey } from "./location.js";
 import { type MachineId, THIS_MACHINE } from "./machineId.js";
 import type { AgentPresentation } from "./agentProfile.js";
 import type { Agent } from "./agent.js";
-import type { SessionId, AgentId } from "./ids.js";
+import type { SessionId, AgentId, AgentProfileId } from "./ids.js";
 import type { SessionRuns } from "./conversation.js";
 import type { FolderObstacle } from "./resumeObstacle.js";
-import { type Task, openOnly, refuse } from "./tasks.js";
+import { type Task } from "./tasks.js";
+import { HOUR_MS } from "./clock.js";
 
 /**
  * An agent bound to the task, and what it takes to bring it back: kept
@@ -27,7 +30,7 @@ export interface TaskAgent {
   readonly name: string;
   /** The name was given by a person or the orchestrator (`--name`). */
   readonly named?: boolean;
-  readonly profileId?: string;
+  readonly profileId?: AgentProfileId;
   /** The CLI: only Claude's and Codex's sessions are resumed. */
   readonly kind?: string;
   /** The model it ran on over its profile's own (`agentModel.ts`). */
@@ -91,16 +94,16 @@ export const TASK_SESSIONS_MAX = 10;
 
 /**
  * A task's agents, at most `TASK_AGENTS_MAX`, the oldest dropped first —
- * never its primary (`primary`), which stays while it is the primary.
+ * never its member (`member`), which stays while it is the member.
  */
 function keptAgents(
   agents: readonly TaskAgent[],
-  primary: AgentId | undefined,
+  member: AgentId | undefined,
 ): readonly TaskAgent[] {
   let over = agents.length - TASK_AGENTS_MAX;
   if (over <= 0) return agents;
   return agents.filter((one) => {
-    if (over <= 0 || one.agentId === primary) return true;
+    if (over <= 0 || one.agentId === member) return true;
     over -= 1;
     return false;
   });
@@ -133,44 +136,58 @@ export function earlierRuns(
 ): readonly AgentId[] {
   const ids = records
     .filter(
-      (entry) => entry.agentId === agentId || entry.sessions.at(-1) === session,
+      (entry) => entry.agentId === agentId || lastSession(entry) === session,
     )
     .flatMap((entry) => [...(entry.ranAs ?? []), entry.agentId]);
   return [...new Set(ids)].filter((id) => id !== agentId);
 }
 
+/** What `task` keeps of the agent `agentId`. */
+export function agentOfTask<R extends { readonly agentId: AgentId }>(
+  task: { readonly agents: readonly R[] },
+  agentId: AgentId | undefined,
+): R | undefined {
+  return task.agents.find((one) => one.agentId === agentId);
+}
+
+/** The CLI session `agent resume` goes on with: the last its record names. */
+export function lastSession<S extends string>(record: {
+  readonly sessions: readonly S[];
+}): S | undefined {
+  return record.sessions.at(-1);
+}
+
+/** The agents of `task` the person is talking with now (`TaskAgent.directTalk`). */
+export function talkedWith(task: Pick<Task, "agents">): readonly TaskAgent[] {
+  return task.agents.filter((one) => one.directTalk !== undefined);
+}
+
 /**
  * An agent bound (or bound again: its entry is brought to the end) as the
- * task's member (`Task.primary`). The one before stays on the record as
+ * task's member (`Task.member`). The one before stays on the record as
  * what worked on it; that it is not at work any more is the caller's to
  * see to (`memberInTheWay`).
  */
 export function bindAgent(
   task: Task,
-  agent: { readonly agentId: AgentId; readonly name: string },
+  agent: Pick<TaskAgent, "agentId" | "name">,
   now: number,
 ): Task {
-  openOnly(task);
-  const earlier = task.agents.find((one) => one.agentId === agent.agentId);
+  const earlier = agentOfTask(task, agent.agentId);
   const entry: TaskAgent = earlier ?? {
     agentId: agent.agentId,
     name: agent.name,
     sessions: [],
     boundAt: now,
   };
-  const {
-    stoppedAt: _stopped,
-    sessionGone: _gone,
-    folderGone: _folder,
-    ...live
-  } = entry;
+  const live = goingAgain(entry);
   return {
     ...task,
     agents: keptAgents(
       [...task.agents.filter((one) => one.agentId !== agent.agentId), live],
       agent.agentId,
     ),
-    primary: agent.agentId,
+    member: agent.agentId,
     updatedAt: now,
   };
 }
@@ -186,7 +203,7 @@ export function memberInTheWay(
   open: (agentId: AgentId) => boolean,
   agentId?: AgentId,
 ): string | undefined {
-  const member = task.agents.find((one) => one.agentId === task.primary);
+  const member = memberAgentOf(task)?.agent;
   if (
     member === undefined ||
     member.agentId === agentId ||
@@ -207,19 +224,13 @@ export function memberInTheWay(
  */
 export function succeedAgent(
   task: Task,
-  was: string,
-  agent: { readonly agentId: AgentId; readonly name: string },
+  was: AgentId,
+  agent: Pick<TaskAgent, "agentId" | "name">,
   now: number,
 ): Task {
-  openOnly(task);
-  const old = task.agents.find((one) => one.agentId === was);
+  const old = agentOfTask(task, was);
   if (old === undefined) return bindAgent(task, agent, now);
-  const {
-    stoppedAt: _stopped,
-    sessionGone: _gone,
-    folderGone: _folder,
-    ...kept
-  } = old;
+  const kept = goingAgain(old);
   const entry: TaskAgent = {
     ...kept,
     agentId: agent.agentId,
@@ -233,7 +244,7 @@ export function succeedAgent(
       ),
       entry,
     ],
-    primary: agent.agentId,
+    member: agent.agentId,
     updatedAt: now,
   };
 }
@@ -248,10 +259,10 @@ export function succeedAgent(
  * same task when none is.
  */
 export function withoutSuperseded(task: Task): Task {
-  let primary = task.primary;
+  let member = task.member;
   const ids = new Map<AgentId, readonly AgentId[]>();
   const agents = task.agents.filter((one, at) => {
-    const last = one.sessions.at(-1);
+    const last = lastSession(one);
     if (one.stoppedAt === undefined || last === undefined) return true;
     const later = task.agents
       .slice(at + 1)
@@ -260,7 +271,7 @@ export function withoutSuperseded(task: Task): Task {
           other.agentId !== one.agentId && other.sessions.includes(last),
       );
     if (later === undefined) return true;
-    if (primary === one.agentId) primary = later.agentId;
+    if (member === one.agentId) member = later.agentId;
     ids.set(later.agentId, [
       ...(ids.get(later.agentId) ?? []),
       ...(one.ranAs ?? []),
@@ -270,14 +281,14 @@ export function withoutSuperseded(task: Task): Task {
     return false;
   });
   if (agents.length === task.agents.length) return task;
-  const { primary: _was, ...rest } = task;
+  const { member: _was, ...rest } = task;
   return {
     ...rest,
     agents: agents.map((one) => ({
       ...one,
       ...ranAs(one, one.agentId, ids.get(one.agentId)),
     })),
-    ...(primary === undefined ? {} : { primary }),
+    ...(member === undefined ? {} : { member }),
   };
 }
 
@@ -298,25 +309,30 @@ export function ranIn(
   );
 }
 
-/** The task's member and the ones before it (`primaryOf`). */
+/** The task's member and the ones before it (`memberAgentOf`). */
 export interface TaskAgentPick {
   readonly agent: TaskAgent;
   /** The task's other agents among those it chose from, latest first. */
   readonly others: readonly TaskAgent[];
 }
 
+/** An agent as a refusal points at it: the id a command takes, and its name. */
+export function idAndName(agent: Pick<TaskAgent, "agentId" | "name">): string {
+  return `${agent.agentId} (${agent.name})`;
+}
+
 /**
  * The one agent a task names when its member is wanted (`agent resume %T`,
  * `agent send %T`, its events, the master's words, a stall's nudge): its
- * primary (`Task.primary`), never another — none recorded is none.
- * `among` narrows it (the ones open now, for a message): a primary it
- * does not allow is none. Undefined: no primary, or not allowed.
+ * member (`Task.member`), never another — none recorded is none.
+ * `among` narrows it (the ones open now, for a message): a member it
+ * does not allow is none. Undefined: no member, or not allowed.
  */
-export function primaryOf(
+export function memberAgentOf(
   task: Task,
   among: (agent: TaskAgent) => boolean = () => true,
 ): TaskAgentPick | undefined {
-  const agent = task.agents.find((one) => one.agentId === task.primary);
+  const agent = agentOfTask(task, task.member);
   if (agent === undefined || !among(agent)) return undefined;
   return {
     agent,
@@ -334,7 +350,7 @@ export function withDirectTalk(
   agentId: AgentId,
   since: number | undefined,
 ): Task {
-  const entry = task.agents.find((one) => one.agentId === agentId);
+  const entry = agentOfTask(task, agentId);
   if (entry === undefined || entry.directTalk === since) return task;
   return {
     ...task,
@@ -359,7 +375,7 @@ export function markWorked(task: Task, agentId: AgentId, now: number): Task {
 }
 
 /**
- * The agent taken off the task; the primary taken off leaves none (never
+ * The agent taken off the task; the member taken off leaves none (never
  * another chosen for the leader: `start_member` asks it).
  */
 export function unbindAgent(task: Task, agentId: AgentId, now: number): Task {
@@ -367,26 +383,40 @@ export function unbindAgent(task: Task, agentId: AgentId, now: number): Task {
     refuse(
       `エージェント ${agentId} は ${taskMark(task.id)} に付いていません。`,
     );
-  const { primary, ...rest } = task;
+  const { member, ...rest } = task;
   return {
     ...rest,
     agents: task.agents.filter((one) => one.agentId !== agentId),
-    ...(primary === undefined || primary === agentId ? {} : { primary }),
+    ...(member === undefined || member === agentId ? {} : { member }),
     updatedAt: now,
   };
+}
+
+/**
+ * `tasks` with the agents `ids` on `bound` alone: an agent works on one task
+ * at a time, so each leaves every other open task, its member there with it.
+ */
+export function withAgentsOn(
+  tasks: readonly Task[],
+  bound: Task,
+  ids: ReadonlySet<AgentId>,
+  now: number,
+): readonly Task[] {
+  return tasks.map((one) =>
+    one.id === bound.id
+      ? bound
+      : one.agents
+          .filter(({ agentId }) => ids.has(agentId))
+          .reduce((next, { agentId }) => unbindAgent(next, agentId, now), one),
+  );
 }
 
 /**
  * Where an open Agent runs, and on which model: what its record keeps of it
  * that the Agent itself does not hold.
  */
-export interface TaskAgentPlace {
-  /** The model it was given over its profile's own (`agentModel.ts`). */
-  readonly model?: string;
-  readonly machine: MachineId;
-  readonly folder: string;
-  readonly branch?: string;
-}
+export type TaskAgentPlace = Pick<TaskAgent, "model" | "branch"> &
+  Required<Pick<TaskAgent, "machine" | "folder">>;
 
 /**
  * `task` with its stopped agent `agentId` recorded as running `session`, a
@@ -402,7 +432,7 @@ export function withSessionGone(
   const agents = task.agents.map((entry) => {
     if (
       entry.agentId !== agentId ||
-      entry.sessions.at(-1) !== session ||
+      lastSession(entry) !== session ||
       entry.sessionGone === session
     )
       return entry;
@@ -429,7 +459,7 @@ export function withFolderGone(
     if (
       entry.agentId !== agentId ||
       !ranIn(entry, machineRanOn(entry), folder) ||
-      JSON.stringify(entry.folderGone) === JSON.stringify(gone)
+      sameJson(entry.folderGone, gone)
     )
       return entry;
     moved = true;
@@ -482,9 +512,68 @@ export function observedAgent(
     ...(entry.directTalk === undefined ? {} : { directTalk: entry.directTalk }),
   };
   const same =
-    JSON.stringify({ ...entry, seenAt: 0 }) ===
-      JSON.stringify({ ...next, seenAt: 0 }) &&
+    sameJson({ ...entry, seenAt: 0 }, { ...next, seenAt: 0 }) &&
     entry.seenAt !== undefined &&
-    now - entry.seenAt < 60 * 60_000;
+    now - entry.seenAt < HOUR_MS;
   return same ? entry : { ...next, seenAt: now };
+}
+
+/**
+ * `task` with each of its agents' records as seen now (`seenOf`: the open
+ * Agent it is now, if any), and those that stopped with a session to ask
+ * their CLI about. The same task when nothing moved.
+ */
+export function observedTask(
+  task: Task,
+  seenOf: (entry: TaskAgent) => Agent | undefined,
+  place: (agent: Agent) => TaskAgentPlace,
+  now: number,
+): { readonly task: Task; readonly stopped: readonly TaskAgent[] } {
+  const agents = task.agents.map((entry) =>
+    observedAgent(entry, seenOf(entry), place, now),
+  );
+  if (agents.every((one, at) => one === task.agents[at]))
+    return { task, stopped: [] };
+  const stopped = agents.filter(
+    (one, at) =>
+      task.agents[at]!.stoppedAt === undefined &&
+      one.stoppedAt !== undefined &&
+      one.sessions.length > 0,
+  );
+  // The member follows its record to the agent going on with it.
+  const at = task.agents.findIndex((one) => one.agentId === task.member);
+  const member = at < 0 ? undefined : agents[at]!.agentId;
+  // Resumed under a new id twice over: one entry per conversation.
+  const unique = agents.filter(
+    (one, index) =>
+      agents.findIndex((other) => other.agentId === one.agentId) === index,
+  );
+  const { member: _was, ...rest } = task;
+  return {
+    task: withoutSuperseded({
+      ...rest,
+      agents: unique,
+      ...(member === undefined ? {} : { member }),
+    }),
+    stopped,
+  };
+}
+
+/** Why task `task` has no agent to bring back or speak to, and what gives it one: no member is recorded (`memberAgentOf`). */
+export function noMemberText(task: Task): string {
+  const mark = taskMark(task.id);
+  const start = `始めてください (agent new --task ${String(task.id)} … / issue assign … --task ${String(task.id)})`;
+  return task.agents.length === 0
+    ? `${mark} にはエージェントがいません。${start}。`
+    : `${mark} には担当がいません。前のエージェントを id で再開すると担当になります (agent resume <agent>: ${task.agents.map((one) => `${shortId(one.agentId)} ${one.name}`).join(", ")})。新しいエージェントに任せるなら、${start}。`;
+}
+
+/** The entry of one that goes on: nothing said of its having stopped. */
+function goingAgain({
+  stoppedAt: _stopped,
+  sessionGone: _gone,
+  folderGone: _folder,
+  ...entry
+}: TaskAgent): TaskAgent {
+  return entry;
 }

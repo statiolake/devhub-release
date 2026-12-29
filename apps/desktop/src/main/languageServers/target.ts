@@ -14,6 +14,8 @@
  *   `linux_x64` before `linux_x64_musl`, and a musl host gets the first.
  */
 
+import { PROBE_LIMITS } from "../runtime/remoteScript.js";
+import { joined } from "../../model/japaneseSpacing.js";
 import { machineScript, whyFailed } from "../runtime/machineScript.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
@@ -24,7 +26,7 @@ import {
 } from "../runtime/nodeBuild.js";
 import { architectureName } from "../runtime/remoteShellRuntime.js";
 import { type ToolchainRuntime } from "../runtime/runtime.js";
-import { machineName } from "../../model/machineName.js";
+import { machinePrefix } from "../../model/machineName.js";
 import { Refusal } from "../../model/refusal.js";
 
 /** A place, as a package's targets are matched against it. */
@@ -65,6 +67,13 @@ export interface Targeted {
 	readonly target?: string | readonly string[];
 }
 
+export function anyHolds(
+	targets: readonly string[],
+	place: PlaceTarget,
+): boolean {
+	return targets.some((one) => targetHolds(one, place));
+}
+
 /**
  * The first candidate whose target holds (mason's `coalesce_by_target`), or
  * `undefined`. A single candidate that is not a list is taken as it is,
@@ -78,9 +87,7 @@ export function coalesceByTarget<T extends Targeted>(
 	return (candidates as readonly T[]).find((candidate) => {
 		const target = candidate.target;
 		if (target === undefined) return false;
-		return typeof target === "string"
-			? targetHolds(target, place)
-			: target.some((one) => targetHolds(one, place));
+		return anyHolds(typeof target === "string" ? [target] : target, place);
 	});
 }
 
@@ -136,14 +143,10 @@ export async function probeTarget(
 		argv: machineScript(script),
 		deadline: OperationDeadline.in(PROBE_TIMEOUT_MS),
 		cancel: new CancellationToken(),
-		limits: {
-			stdoutBytes: 16 * 1024,
-			stderrBytes: 16 * 1024,
-			overflow: { kind: "truncate" },
-		},
+		limits: PROBE_LIMITS,
 	});
 	if (result.code !== 0) {
-		const failed = `DevHub は${machineName(place.names) === "" ? "" : ` ${machineName(place.names)} で`}、どのシステムか (uname) を確かめられませんでした`;
+		const failed = `${joined("DevHub は", machinePrefix(place.names, "で"))}、どのシステムか (uname) を確かめられませんでした`;
 		throw new Refusal(`${failed}: ${whyFailed(result)}`, `${failed}。`);
 	}
 	return readTarget(result.stdout.toString("utf8"));

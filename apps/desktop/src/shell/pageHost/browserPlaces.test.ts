@@ -7,6 +7,10 @@
  * taken for that place, is drawn in it; each page side by side has its own.
  */
 
+import { HandFrames } from "../frames.testKit";
+import { nextMoment } from "../../model/waiting.testKit";
+import type { BrowserTabId } from "../../model/browserTabId";
+import { aWorkspaceId, aBrowserTabId } from "../../model/ids.testKit";
 import {
   afterEach,
   beforeAll,
@@ -25,30 +29,13 @@ import { fakeOf } from "../../model/fake.testKit";
 const LEFT: LayoutRect = { x: 0, y: 40, width: 400, height: 300 };
 const RIGHT: LayoutRect = { x: 410, y: 40, width: 400, height: 300 };
 
-/** The frames asked for and not drawn yet. */
-let frames: FrameRequestCallback[] = [];
-
-function drawFrames(): void {
-  const now = frames;
-  frames = [];
-  for (const one of now) one(0);
-}
+let frames: HandFrames;
 
 beforeAll(() => {
-  globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
-  globalThis.requestAnimationFrame = (callback) => {
-    frames.push(callback);
-    return frames.length;
-  };
-  globalThis.cancelAnimationFrame = () => undefined;
+  frames = new HandFrames();
 });
 
 beforeEach(() => {
-  frames = [];
   HTMLImageElement.prototype.decode = () => Promise.resolve();
 });
 
@@ -110,18 +97,19 @@ function setUp() {
     float(now: boolean) {
       floating = now;
       places.place();
-      drawFrames();
+      frames.run();
     },
-    still(tab: number, rect: LayoutRect, url = `data:still-${String(tab)}`) {
-      hearStill?.({ workspaceId: "w", tab, rect, url });
+    still(
+      tab: BrowserTabId,
+      rect: LayoutRect,
+      url = `data:still-${String(tab)}`,
+    ) {
+      hearStill?.({ workspaceId: aWorkspaceId("w"), tab, rect, url });
     },
     covers: () => [...layer.querySelectorAll<HTMLElement>(".browser-still")],
     last: () => said.at(-1)?.pages ?? [],
   };
 }
-
-/** Let a still's decoding be heard. */
-const decoded = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("a page's place", () => {
   it("has the corners of the card it is in", () => {
@@ -133,8 +121,8 @@ describe("a page's place", () => {
     document.body.append(card);
     const slot = slotAt(LEFT);
     card.append(slot);
-    one.places.slot("w", 1, slot);
-    drawFrames();
+    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slot);
+    frames.run();
     expect(one.last()[0]?.radius).toBe(10);
   });
 });
@@ -144,23 +132,29 @@ describe("a page that has not come yet", () => {
     const one = setUp();
     const slot = slotAt(LEFT);
     slot.setAttribute("data-awaited", "");
-    one.places.slot("w", 1, slot);
-    drawFrames();
+    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slot);
+    frames.run();
     expect(one.last()[0]?.show).toBe("live");
-    expect([one.places.page("w", 1).shown(), one.shown]).toEqual([false, []]);
+    expect([
+      one.places.page(aWorkspaceId("w"), aBrowserTabId(1)).shown(),
+      one.shown,
+    ]).toEqual([false, []]);
     slot.removeAttribute("data-awaited");
     // The document's change is heard, and the pages laid at the next frame.
-    await decoded();
-    drawFrames();
-    expect([one.places.page("w", 1).shown(), one.shown]).toEqual([true, [1]]);
+    await nextMoment();
+    frames.run();
+    expect([
+      one.places.page(aWorkspaceId("w"), aBrowserTabId(1)).shown(),
+      one.shown,
+    ]).toEqual([true, [1]]);
   });
 });
 
 describe("a covered page", () => {
   it("is said covered at once, and its place is a plain surface before its still comes", () => {
     const one = setUp();
-    one.places.slot("w", 1, slotAt(LEFT));
-    drawFrames();
+    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slotAt(LEFT));
+    frames.run();
     expect(one.last()).toEqual([
       { workspaceId: "w", tab: 1, rect: LEFT, radius: 0, show: "live" },
     ]);
@@ -177,13 +171,13 @@ describe("a covered page", () => {
 
   it("draws its still in its place, for the place it was taken for only", async () => {
     const one = setUp();
-    one.places.slot("w", 1, slotAt(LEFT));
+    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slotAt(LEFT));
     one.float(true);
-    one.still(1, RIGHT);
-    await decoded();
+    one.still(aBrowserTabId(1), RIGHT);
+    await nextMoment();
     expect(one.covers()[0]?.querySelector("img")).toBeNull();
-    one.still(1, LEFT);
-    await decoded();
+    one.still(aBrowserTabId(1), LEFT);
+    await nextMoment();
     expect(one.covers()[0]?.querySelector("img")?.src).toBe("data:still-1");
   });
 
@@ -194,17 +188,17 @@ describe("a covered page", () => {
       });
     const one = setUp();
     const slot = slotAt(LEFT);
-    one.places.slot("w", 1, slot);
+    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slot);
     one.float(true);
-    one.still(1, LEFT, "data:before");
-    await decoded();
+    one.still(aBrowserTabId(1), LEFT, "data:before");
+    await nextMoment();
     one.float(false);
     await gone();
     one.float(true);
     const shown = () => one.covers()[0]?.querySelector("img")?.src;
     expect(shown()).toBe("data:before");
-    one.still(1, LEFT, "data:now");
-    await decoded();
+    one.still(aBrowserTabId(1), LEFT, "data:now");
+    await nextMoment();
     expect(shown()).toBe("data:now");
     expect(one.covers()[0]?.querySelectorAll("img")).toHaveLength(1);
     one.float(false);
@@ -217,13 +211,13 @@ describe("a covered page", () => {
 
   it("has its own cover and still side by side", async () => {
     const one = setUp();
-    one.places.slot("w", 1, slotAt(LEFT));
-    one.places.slot("w", 2, slotAt(RIGHT));
+    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slotAt(LEFT));
+    one.places.slot(aWorkspaceId("w"), aBrowserTabId(2), slotAt(RIGHT));
     one.float(true);
     expect(one.last().map((page) => page.show)).toEqual(["covered", "covered"]);
     expect(one.covers()).toHaveLength(2);
-    one.still(2, RIGHT);
-    await decoded();
+    one.still(aBrowserTabId(2), RIGHT);
+    await nextMoment();
     const [left, right] = one.covers();
     expect(left?.querySelector("img")).toBeNull();
     expect(right?.querySelector("img")?.src).toBe("data:still-2");
@@ -232,16 +226,16 @@ describe("a covered page", () => {
   it("is a plain surface again after it left the screen and came back covered", async () => {
     const one = setUp();
     const slot = slotAt(LEFT);
-    one.places.slot("w", 1, slot);
+    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slot);
     one.float(true);
-    one.still(1, LEFT);
-    await decoded();
-    one.places.slot("w", 1, undefined);
-    drawFrames();
+    one.still(aBrowserTabId(1), LEFT);
+    await nextMoment();
+    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), undefined);
+    frames.run();
     expect(one.last()).toEqual([]);
     expect(one.covers()).toHaveLength(0);
-    one.places.slot("w", 1, slot);
-    drawFrames();
+    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slot);
+    frames.run();
     expect(one.last()[0]?.show).toBe("covered");
     expect(one.covers()[0]?.querySelector("img")).toBeNull();
   });
@@ -251,19 +245,19 @@ describe("a covered page", () => {
     HTMLImageElement.prototype.decode = () =>
       Promise.reject(new Error("bad picture"));
     const one = setUp();
-    one.places.slot("w", 1, slotAt(LEFT));
+    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slotAt(LEFT));
     one.float(true);
-    one.still(1, LEFT);
-    await decoded();
+    one.still(aBrowserTabId(1), LEFT);
+    await nextMoment();
     expect(one.covers()[0]?.querySelector("img")).toBeNull();
     expect(String(said.mock.calls[0]?.[0])).toMatch(/bad picture/u);
   });
 
   it("is live again once nothing floats, its cover gone a moment later", () => {
-    // The timers only: the frames are this file's own (`drawFrames`).
+    // The timers only: the frames are this file's own.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const one = setUp();
-    one.places.slot("w", 1, slotAt(LEFT));
+    one.places.slot(aWorkspaceId("w"), aBrowserTabId(1), slotAt(LEFT));
     one.float(true);
     one.float(false);
     expect(one.last()[0]?.show).toBe("live");

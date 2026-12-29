@@ -25,6 +25,20 @@ const REDUCED = css.slice(at, end);
 
 let worn: string[] = [];
 
+/** The page's own answer (`test/sharedPage.ts`: the person asked nothing). */
+let asked: typeof window.matchMedia | undefined;
+
+/** The person asked for less motion, until `shedMotion`; `false` that they did not. */
+export function lessMotion(less = true): void {
+  asked ??= window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: less && query === REDUCED_MOTION,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof window.matchMedia;
+}
+
 /** Puts `names` on the document: every motion token when none is named. */
 export function wearMotion(...names: readonly string[]): void {
   for (const sheet of reducedMotion() ? [ALWAYS, REDUCED] : [ALWAYS])
@@ -37,8 +51,10 @@ export function wearMotion(...names: readonly string[]): void {
     }
 }
 
-/** Takes them off again. */
+/** Takes them off again, and what the person asked. */
 export function shedMotion(): void {
   for (const name of worn) document.documentElement.style.removeProperty(name);
   worn = [];
+  if (asked) window.matchMedia = asked;
+  asked = undefined;
 }

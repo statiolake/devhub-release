@@ -33,11 +33,13 @@ export interface DiagramTheme {
   readonly sunken: string;
   readonly accent: string;
   readonly accentInk: string;
-  readonly waiting: string;
+  /** What a note is tinted with. */
+  readonly note: string;
   readonly fontFamily: string;
 }
 
-const TOKENS = {
+/** The token of `tokens.css` each is. */
+export const DIAGRAM_TOKENS = {
   background: "--surface",
   ink: "--primary",
   secondary: "--secondary",
@@ -47,7 +49,7 @@ const TOKENS = {
   sunken: "--sunken",
   accent: "--accent",
   accentInk: "--accent-ink",
-  waiting: "--waiting",
+  note: "--status-working",
 } as const;
 
 /**
@@ -69,10 +71,10 @@ export function resolveDiagramTheme(view: Window = window): DiagramTheme {
       return parseCssColor(view.getComputedStyle(probe).color);
     };
     const background =
-      read(TOKENS.background) ?? parseCssColor(COPY_THEME.background)!;
+      read(DIAGRAM_TOKENS.background) ?? parseCssColor(COPY_THEME.background)!;
     const opaque = { ...background, a: 1 };
-    const entries = Object.entries(TOKENS).map(([key, token]) => {
-      const name = key as keyof typeof TOKENS;
+    const entries = Object.entries(DIAGRAM_TOKENS).map(([key, token]) => {
+      const name = key as keyof typeof DIAGRAM_TOKENS;
       const value = name === "background" ? opaque : read(token);
       return [
         name,
@@ -85,7 +87,10 @@ export function resolveDiagramTheme(view: Window = window): DiagramTheme {
     return {
       scheme,
       fontFamily,
-      ...(Object.fromEntries(entries) as Record<keyof typeof TOKENS, string>),
+      ...(Object.fromEntries(entries) as Record<
+        keyof typeof DIAGRAM_TOKENS,
+        string
+      >),
     };
   } finally {
     probe.remove();
@@ -110,7 +115,7 @@ export const COPY_THEME: DiagramTheme = {
   sunken: "#e9e9e9",
   accent: "#3d6a8a",
   accentInk: "#ffffff",
-  waiting: "#b25000",
+  note: "#b25000",
   fontFamily:
     '-apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif',
 };

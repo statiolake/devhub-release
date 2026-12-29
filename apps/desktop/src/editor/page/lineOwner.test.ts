@@ -86,6 +86,15 @@ describe("the line's own acts, with the person's `:` and `<C-o>` for something e
     }
   });
 
+  it("given with its !, where its name ends", async () => {
+    const e = await editor();
+    e.keys("x");
+    e.line("1bd | s/$/?/");
+    e.press("破棄して閉じる");
+    await settled();
+    expect(e.controller.session.buffers.get(1)?.listed ?? false).toBe(false);
+  });
+
   it("the chord opens it, from insert mode too, one command and back", async () => {
     const e = await editor();
     rebound(

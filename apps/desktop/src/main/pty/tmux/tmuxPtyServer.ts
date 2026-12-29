@@ -9,6 +9,9 @@
  * (`boundary.test.ts` holds the line).
  */
 
+import { jsonIn } from "../../../model/jsonValue.js";
+import type { PtyId } from "../../../model/ptyId.js";
+import { isRecord } from "../../../model/record.js";
 import type { MachineId } from "../../../model/machineId.js";
 import { posix } from "node:path";
 import { readLayout } from "../../../model/layoutRead.js";
@@ -28,9 +31,9 @@ import type {
 	PtyText,
 } from "../ptyServer.js";
 import { sendsFor } from "./input.js";
-import { paneFacts, PANE_STATE, restoreSequence } from "./restore.js";
-import { FIELD_SEPARATOR } from "../../terminal/command.js";
+import { paneSnapshot } from "./restore.js";
 import { programRunning } from "../../terminal/paneActivity.js";
+import type { TextRange } from "../../../model/paneCommands.js";
 
 /** Each machine's PTY server, over that machine's runtime. */
 export function tmuxPtyServers(
@@ -97,7 +100,7 @@ export class TmuxPtyServer implements PtyServer {
 	}
 
 	async resize(
-		id: string,
+		id: PtyId,
 		size: PtySize,
 		cancel = new CancellationToken(),
 	): Promise<void> {
@@ -105,7 +108,7 @@ export class TmuxPtyServer implements PtyServer {
 	}
 
 	async input(
-		id: string,
+		id: PtyId,
 		input: PtyInput,
 		cancel = new CancellationToken(),
 	): Promise<void> {
@@ -113,39 +116,28 @@ export class TmuxPtyServer implements PtyServer {
 	}
 
 	async signal(
-		id: string,
+		id: PtyId,
 		signal: PtySignal,
 		cancel = new CancellationToken(),
 	): Promise<void> {
 		await this.runtime.ptySignal(id, signal, cancel);
 	}
 
-	async kill(id: string, cancel = new CancellationToken()): Promise<void> {
+	async kill(id: PtyId, cancel = new CancellationToken()): Promise<void> {
 		await this.runtime.ptyKill(id, cancel);
 	}
 
 	async snapshot(
-		id: string,
+		id: PtyId,
 		cancel = new CancellationToken(),
 	): Promise<PtySnapshot> {
 		const { fields, lines } = await this.runtime.ptySnapshot(id, cancel);
-		const cols = Number(fields[PANE_STATE.width]) || 0;
-		const rows = Number(fields[PANE_STATE.height]) || 0;
-		const alternate = fields[PANE_STATE.alternate] === "1";
-		return {
-			cols,
-			rows,
-			vt: new TextEncoder().encode(restoreSequence(lines, fields)),
-			facts: paneFacts(fields, FIELD_SEPARATOR),
-			alternate,
-			history: Math.max(0, lines.length - rows),
-			historyLimit: Number(fields[PANE_STATE.historyLimit]) || 0,
-		};
+		return paneSnapshot(lines, fields);
 	}
 
 	async text(
-		id: string,
-		range: "screen" | "all" | { readonly lines: number },
+		id: PtyId,
+		range: TextRange,
 		styled = false,
 		cancel = new CancellationToken(),
 	): Promise<PtyText> {
@@ -166,13 +158,8 @@ export function adoptedOf(from: string | undefined): {
 	readonly adopted?: AdoptedTab;
 } {
 	if (from === undefined) return {};
-	let value: unknown;
-	try {
-		value = JSON.parse(from);
-	} catch {
-		return {};
-	}
-	if (typeof value !== "object" || value === null) return {};
+	const value = jsonIn(from);
+	if (!isRecord(value)) return {};
 	const tab = value as Record<string, unknown>;
 	const { group, order, active } = tab;
 	if (

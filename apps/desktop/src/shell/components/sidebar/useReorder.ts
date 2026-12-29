@@ -23,6 +23,7 @@
  * the window and never under this list.
  */
 
+import type { RowId } from "../../../model/workspaceOrder";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AppSnapshotWire } from "../../../ipc/appShell";
 import { carryPage, DRAGGED_PAGE_TYPE } from "../../pageDrops/registry";
@@ -79,13 +80,13 @@ export interface Reorder {
 interface DragState {
   readonly source: DragSource;
   /** The row the line is in front of; `undefined` is the end of the range. */
-  readonly before: string | undefined;
+  readonly before: RowId | undefined;
   /** Whether the pointer is over a gap this row may use at all. */
   readonly over: boolean;
 }
 
 /** No drag: no lane, the same empty one each time. */
-const NO_LANE: readonly string[] = [];
+const NO_LANE: readonly RowId[] = [];
 
 export function useReorder(snapshot: AppSnapshotWire): Reorder {
   // The column's one dispatch, taken here rather than passed in: a drag ends
@@ -108,7 +109,7 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
 
   /** The pointer is over a gap this row may use: the line goes there. */
   const hover = useCallback(
-    (event: React.DragEvent, gap: string | undefined) => {
+    (event: React.DragEvent, gap: RowId | undefined) => {
       if (!drag) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "move";

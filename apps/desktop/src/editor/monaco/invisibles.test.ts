@@ -4,8 +4,9 @@
  * decorations of a real Monaco editor under jsdom.
  */
 
+import { codeLabel } from "../../model/hexText";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { codeLabel, InvisibleMarks, scanLine } from "./invisibles";
+import { InvisibleMarks, scanLine } from "./invisibles";
 import { monacoUnderJsdom } from "./jsdom.testKit";
 import { monaco } from "./load";
 import { editorOptions } from "./options";

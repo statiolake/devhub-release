@@ -16,10 +16,29 @@ export function baseName(path: string): string {
   );
 }
 
+/** A file's name cut where its extension starts, the dot with it: `["a.tar", ".gz"]`; `["", …]` never (`.env` has none). */
+export function cutExtension(
+  name: string,
+): readonly [stem: string, extension: string] {
+  const dot = name.lastIndexOf(".");
+  return dot <= 0 ? [name, ""] : [name.slice(0, dot), name.slice(dot)];
+}
+
 /** The folder a path is in, a `/` after it aside: `a` of `a/b/`; `/` for a child of the root, nothing for a bare name. */
 export function parentPath(path: string): string {
   const cut = stripSlashes(path).lastIndexOf("/");
   return cut === 0 ? "/" : path.slice(0, Math.max(cut, 0));
+}
+
+/** An absolute path and every folder above it, nearest first, `/` last. */
+export function selfAndAncestors(path: string): readonly string[] {
+  const out = [path];
+  for (;;) {
+    const at = out[out.length - 1]!;
+    const up = parentPath(at);
+    if (up === at) return out;
+    out.push(up);
+  }
 }
 
 /** The path of `name` in `folder`. */
@@ -50,8 +69,20 @@ function settled(path: string): {
  * judged by a path takes `placePath`, or asks `climbsAboveRoot`.
  */
 export function normalisePath(root: string, path: string): string {
-  const full = path.startsWith("/") ? path : `${root}/${path}`;
-  return `/${settled(full).parts.join("/")}`;
+  return tidyPath(wholePath(root, path));
+}
+
+/** `path` from `/`, a relative one being `root`'s, its `.` and `..` left as they are. */
+export const wholePath = (root: string, path: string): string =>
+  path.startsWith("/") ? path : `${root}/${path}`;
+
+/** Whether `path` is a path from `/`: a NUL is in none. */
+export const isAbsolutePath = (path: string): boolean =>
+  path.startsWith("/") && !path.includes("\0");
+
+/** The same of a path from `/`, whether or not it says so. */
+export function tidyPath(path: string): string {
+  return `/${settled(path).parts.join("/")}`;
 }
 
 /**
@@ -60,7 +91,7 @@ export function normalisePath(root: string, path: string): string {
  * writes of a folder they mean.
  */
 export function placePath(path: string): string | undefined {
-  if (!path.startsWith("/") || path.includes("\0")) return undefined;
+  if (!isAbsolutePath(path)) return undefined;
   const { parts, climbs } = settled(path);
   return climbs ? undefined : `/${parts.join("/")}`;
 }

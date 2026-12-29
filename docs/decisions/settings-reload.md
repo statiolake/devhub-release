@@ -1,10 +1,7 @@
 # Settings files changed outside DevHub: decision records
 
 Why a change to one of the person's settings files that DevHub did not
-write itself is asked about before it is applied. Append-only, the oldest
-first: a record is never edited to match a later change; a later decision
-is a new record that names the one it changes. Paths without a prefix are
-under `apps/desktop/src/`.
+write itself is asked about before it is applied. How a record is kept: [README](../README.md#decision-records).
 
 ## 1. A change made outside DevHub is asked about, with its diff (2026-12)
 

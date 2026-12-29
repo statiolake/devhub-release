@@ -1,4 +1,7 @@
-import { aPageId } from "../../model/ids.testKit.js";
+import { nextMoment } from "../../model/waiting.testKit.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { aPtySpec } from "../pty/ptyServer.testKit.js";
+import { aPageId, aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import type { PageId } from "../../model/pageId.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +25,7 @@ import { TreeLayout } from "./treeLayout.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 
-const W = "11111111-1111-4111-8111-111111111111";
+const W = aWorkspaceId("11111111-1111-4111-8111-111111111111");
 const CONTAINER_TERMINAL = {
 	docker: "docker",
 	containerId: "c1",
@@ -58,11 +61,7 @@ function setup(
 				layout = next;
 				ended = next === undefined ? why : undefined;
 				writes.push(next);
-				drawn.push(
-					(next === undefined ? [] : allPanes(next)).map((one) =>
-						labels.at(-1)?.get(one.id),
-					),
-				);
+				drawn.push(allPanes(next).map((one) => labels.at(-1)?.get(one.id)));
 			},
 			ended: () => ended,
 			setLabels: (_w, next, drawnAs) => {
@@ -233,7 +232,7 @@ describe("a Workspace's terminal laid out by DevHub", () => {
 		const asked: string[] = [];
 		const agents: PageKindPort = fakeOf<PageKindPort>("PageKindPort", {
 			of: "agent",
-			pages: (workspaceId: string) => {
+			pages: (workspaceId: WorkspaceId) => {
 				asked.push(workspaceId);
 				return Promise.resolve([]);
 			},
@@ -446,21 +445,23 @@ describe("a Workspace's terminal laid out by DevHub", () => {
 			what: { kind: "new", of: "terminal", terminal: SHELL },
 		});
 		server.end(second);
-		await server.spawn({
-			id: "rstray001",
-			owner: { kind: "terminal" },
-			workspaceId: W,
-			root: "/",
-			keepAfterExit: false,
-		});
+		await server.spawn(
+			aPtySpec({
+				id: aPageId("rstray001"),
+				owner: { kind: "terminal" },
+				workspaceId: W,
+				root: "/",
+			}),
+		);
 		// Another Workspace's PTY, and an Agent's: neither is this tree's.
-		await server.spawn({
-			id: "rother001",
-			owner: { kind: "terminal" },
-			workspaceId: "22222222-2222-4222-8222-222222222222",
-			root: "/",
-			keepAfterExit: false,
-		});
+		await server.spawn(
+			aPtySpec({
+				id: aPageId("rother001"),
+				owner: { kind: "terminal" },
+				workspaceId: aWorkspaceId("22222222-2222-4222-8222-222222222222"),
+				root: "/",
+			}),
+		);
 		const panes = (await tree.list(W))!;
 		expect(panes.map((pane) => pane.id)).toEqual([first, "rstray001"]);
 		expect(panesIn(layout()!)).toEqual([
@@ -489,14 +490,14 @@ describe("a Workspace's terminal laid out by DevHub", () => {
 		const { server } = setupServer;
 		server.end(second);
 		tree.exited(
-			["33333333-3333-4333-8333-333333333333", W],
+			[aWorkspaceId("33333333-3333-4333-8333-333333333333"), W],
 			"terminal",
 			second,
 			(f) => {
 				throw f;
 			},
 		);
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		await nextMoment();
 		expect(panesIn(layout()!)).toEqual([{ id: first, tab: 0 }]);
 	});
 
@@ -508,7 +509,7 @@ describe("a Workspace's terminal laid out by DevHub", () => {
 		const ended = async (meanwhile: () => void) => {
 			tree.exited([W], "terminal", only, (f) => said.push(f));
 			meanwhile();
-			await new Promise((resolve) => setTimeout(resolve, 0));
+			await nextMoment();
 		};
 		await ended(() => undefined);
 		expect(said).toHaveLength(1);
@@ -530,7 +531,7 @@ describe("a Workspace's terminal laid out by DevHub", () => {
 		tree.exited([W], "terminal", kept, (f) => {
 			throw f;
 		});
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		await nextMoment();
 		expect(panesIn(layout()!).map((one) => one.id)).toEqual([first, kept]);
 		expect(server.ptys.has(kept)).toBe(true);
 	});
@@ -548,15 +549,16 @@ describe("a Workspace's terminal laid out by DevHub", () => {
 		const other = "22222222-2222-4222-8222-222222222222";
 		for (const [id, owner, workspaceId] of [
 			["rother001", { kind: "terminal" }, other],
-			["e1", { kind: "agent", agentId: "a1" }, W],
+			["e1", { kind: "agent", agentId: anAgentId("a1") }, W],
 		] as const)
-			await server.spawn({
-				id,
-				owner,
-				workspaceId,
-				root: "/",
-				keepAfterExit: false,
-			});
+			await server.spawn(
+				aPtySpec({
+					id: aPageId(id),
+					owner,
+					workspaceId: aWorkspaceId(workspaceId),
+					root: "/",
+				}),
+			);
 		await endWorkspaceTerminals(server, W);
 		const left = (await server.list()).map((pty) => pty.id).sort();
 		expect(left).not.toContain(first);
@@ -669,13 +671,14 @@ describe("a locked tab, through the tree", () => {
 	it("keeps its panes when a page is gone; what runs beside it is taken in as an ordinary tab", async () => {
 		const { tree, layout, agent, server } = locked();
 		agent.pages.delete("a-1");
-		await server.spawn({
-			id: "rstray001",
-			owner: { kind: "terminal" },
-			workspaceId: W,
-			root: "/",
-			keepAfterExit: false,
-		});
+		await server.spawn(
+			aPtySpec({
+				id: aPageId("rstray001"),
+				owner: { kind: "terminal" },
+				workspaceId: W,
+				root: "/",
+			}),
+		);
 		await tree.list(W);
 		expect(layout()!.tabs[0]).toEqual(LOCKED.tabs[0]);
 		expect(layout()!.tabs).toHaveLength(2);
@@ -869,13 +872,14 @@ describe("a bound pane whose partner's page ended by itself", () => {
 describe("an arrangement that did not read", () => {
 	it("takes back in everything still running, each in a tab of its own: terminals, Agents and Editor windows", async () => {
 		const server = new FakePtyServer();
-		await server.spawn({
-			id: "rterm0001",
-			owner: { kind: "terminal" },
-			workspaceId: W,
-			root: "/",
-			keepAfterExit: false,
-		});
+		await server.spawn(
+			aPtySpec({
+				id: aPageId("rterm0001"),
+				owner: { kind: "terminal" },
+				workspaceId: W,
+				root: "/",
+			}),
+		);
 		const agent = kind("agent");
 		agent.pages.set("a-1", { id: "a-1", label: "Agent" });
 		const editor = kind("editor");
@@ -1457,7 +1461,7 @@ describe("a pane holds a stack: something opened over a pane", () => {
 			[first, "terminal", true],
 		]);
 		expect(tree.held(W)).toEqual([first]);
-		expect(tree.held("no such workspace")).toEqual([]);
+		expect(tree.held(aWorkspaceId("no such workspace"))).toEqual([]);
 	});
 
 	it("close --top ends only what the pane shows; a close of the pane ends everything it holds, all or none", async () => {
@@ -1534,9 +1538,6 @@ class SlowPtyServer extends FakePtyServer {
 	}
 }
 
-/** Everything queued so far has run: the tree's own step, up to a backend's answer. */
-const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-
 describe("a key is answered before the backend is", () => {
 	it("lays a new terminal's pane out at once, makes its PTY after, and has what draws it wait", async () => {
 		const server = new SlowPtyServer();
@@ -1549,7 +1550,7 @@ describe("a key is answered before the backend is", () => {
 			what,
 			fresh: () => what,
 		});
-		await settled();
+		await nextMoment();
 		// The pane is in the tree, with the keyboard; its PTY is not made yet,
 		// and a reading meanwhile (`fresh`) did not take it for one that ended.
 		const made = paneIdsOf(layout()!.tabs[0]!.root).find((id) => id !== first)!;
@@ -1560,11 +1561,11 @@ describe("a key is answered before the backend is", () => {
 		void tree.made(W, "terminal", made).then((answer) => {
 			here = answer;
 		});
-		await settled();
+		await nextMoment();
 		expect(here).toBeUndefined();
 		server.letGo();
 		expect(await splitting).toBe(made);
-		await settled();
+		await nextMoment();
 		// Made here and not drawn yet: said once, to its first view.
 		expect(here).toBe(true);
 		expect(await tree.made(W, "terminal", made)).toBe(false);
@@ -1583,7 +1584,7 @@ describe("a key is answered before the backend is", () => {
 			focus: true,
 			what: { kind: "new", of: "terminal", terminal: SHELL },
 		});
-		await settled();
+		await nextMoment();
 		expect(layout()!.tabs).toHaveLength(2);
 		const made = layout()!.tabs[1]!.focused;
 		server.letGo();
@@ -1603,7 +1604,7 @@ describe("a key is answered before the backend is", () => {
 		});
 		server.holding = true;
 		const closing = tree.close(W, [other], false);
-		await settled();
+		await nextMoment();
 		expect(panesIn(layout()!)).toEqual([{ id: first, tab: 0 }]);
 		expect(server.ptys.has(other)).toBe(true);
 		server.letGo();

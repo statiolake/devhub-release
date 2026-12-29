@@ -30,12 +30,12 @@
  *   for main to have each change of them on disk (`keep-held`).
  */
 
+import { bufferOf } from "../../model/bytes.js";
 import type { CodexNow } from "../agent/conversation/agentAdapter.js";
 import { SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
 import { EnginePages, type EnginePort, notOpen } from "./enginePages.js";
 import { mainsHost } from "./mainsHost.js";
 import type { AsideOutcome } from "../../model/aside.js";
-import { Buffer } from "node:buffer";
 
 import type { ConversationEvent } from "../../model/conversation.js";
 import type { AgentId } from "../../model/ids.js";
@@ -52,7 +52,7 @@ import {
 } from "../agent/conversation/hostLink.js";
 import { FactsTold } from "./factsTold.js";
 import { SLEEP_OFF } from "../agent/conversation/sleepPlan.js";
-import { StreamBroker, type StreamPort } from "./brokeredRuntime.js";
+import { StreamBroker } from "./brokeredRuntime.js";
 import {
 	errorFromWire,
 	errorToWire,
@@ -160,7 +160,7 @@ export class ConversationEngine {
 				const port = ports[0];
 				if (port === undefined)
 					throw new Error(`stream ${message.stream} came without its port`);
-				this.#streams.port(message.stream, port as unknown as StreamPort);
+				this.#streams.port(message.stream, port);
 				return;
 			}
 			case "stream-end": {
@@ -178,11 +178,7 @@ export class ConversationEngine {
 						: {
 								code: end.code,
 								signal: end.signal,
-								stderr: Buffer.from(
-									end.stderr.buffer,
-									end.stderr.byteOffset,
-									end.stderr.byteLength,
-								),
+								stderr: bufferOf(end.stderr),
 							},
 				);
 				return;

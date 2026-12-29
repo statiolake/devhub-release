@@ -90,8 +90,11 @@ types the answers are made of. The core, the page, `lsp/request` on the
 hosts' port and the host that asks the server all name these, so what a
 server's answer is made into is checked against what the page reads. A
 feature is added there, and the compiler lists the rest: its words, how
-several servers' answers are one (`MERGE`) and what of LSP it is
-(`EXCHANGES`, `extensionHost/lsp/convert.ts`).
+several servers' answers are one (`MERGE`), the LSP request it is asked by
+(`REQUESTS`, `extensionHost/lsp/features.ts`; the capabilities it is offered
+and registered by are read from the protocol package's declaration of that
+request) and its parameters and answer (`EXCHANGES`,
+`extensionHost/lsp/convert.ts`).
 
 A `PendingAnswer`'s `server` names who answers (`rust-analyzer`) and `what` what is
 asked, in the feature's words (`定義`): the messages and the status bar say
@@ -617,7 +620,7 @@ https://pypi.org/simple --target <staging>/site --report …` with the
   every server; the command is the delivered bin. The rest (a server's
   lifecycle, its stop and resume, `:lsp info`) is any server's. **Never
   swallowed**: a package that could not be had makes the server's wire
-  carry `unavailable` (`LspServerConfigWire.unavailable`: the package, the
+  carry `unavailable` (`HostedServer.unavailable`: the package, the
   place, the target and what failed, in the person's words); the host never
   starts it and shows it `failed` with that sentence (status item, `:lsp
 info`), and main's log has the program's words. A package DevHub cannot
@@ -702,7 +705,7 @@ info`), and main's log has the program's words. A package DevHub cannot
     off for every server is a `disable` on each.
 - **Where they reach.** `LanguageServerConfig.rootRequired`/`disable`
   (declared in `model/configTables/editor.ts`), the settings window (its help names them),
-  `LspServerConfigWire.rootRequired`/`disable` (`languageServersWire`,
+  `HostedServer.rootRequired`/`disable` (`languageServersWire`,
   `packages.ts`; a part's servers have `false` and none) and
   `model/diagnosticReason.ts`.
 
@@ -760,7 +763,7 @@ server's settings are written.
 - **The layers**, lowest first, merged key by key for objects, any
   other value (a list too) replaced whole by the higher layer's:
   1. a part's own defaults for its server (`servers[].settings` of its
-     manifest, `LspServerConfigWire.settings`): the extension's, below
+     manifest, `HostedServer.settings`): the extension's, below
      everything the person writes;
   2. `editor-settings.toml` in DevHub's settings directory, beside
      `settings.toml` (`USER_SETTINGS`; `~/.config/devhub/`,
@@ -792,12 +795,18 @@ command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
   value is the server's own and kept whole in every file
   (`[deno.suggest.imports.hosts] "https://deno.land" = true`).
   `settingWritten` writes a key's dots as tables. What a file gives that names no setting is
-  said, never taken quietly (`settingsTree`): a key with an empty part
+  said, never taken quietly (`settingsTree`, `workspaceSettings`): in the
+  two TOML files a value `settings.toml` declares (`editor.tab_width`,
+  `appearance.mode`, `version`; `TreeRules.own`), which DevHub reads there
+  and nowhere else, is left out, unless an extension of its table's name
+  declares settings, and any other value in such a table (`editor.tabSize`)
+  is given to the servers, and only logged and listed by `settings check`; a key with an empty part
   (`"a..b"`, `""`) or a part `__proto__` is left out, a setting VS Code's
   file gives twice (`"a.b"` and `"a": { "b" }`) takes the later one, and
   a language override is left out (in
   `.vscode/settings.json` as what DevHub does not read; in the two TOML
-  files as a key it does not take).
+  files as a key it does not take). A key of any other name is not judged:
+  which sections a server or a part asks for is its own to say.
 - **Out of `settings.toml`.** `[editor.language_servers.<name>] settings`
   is refused on load (`retired_key`, the sentence naming
   `editor-settings.toml` and its spelling), never read: one fact in one
@@ -810,7 +819,7 @@ command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
   `[csharp-ls]`): `init_options` is refused as `settings` is, the hint
   naming that spelling, so nothing is written twice and there is one
   place a server's options are written. A settings server's
-  `LspServerConfigWire.settings` and `initOptions` are `{}`.
+  `HostedServer.settings` and `initOptions` are `{}`.
 - **Watched.** `editor-settings.toml` is read on this Mac and watched as
   `settings.toml` is: its folder (and a link's target's) through
   `watchSettingsFile` (`runningSettings.ts`). It is held as `settings.toml`
@@ -831,7 +840,8 @@ command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
   shows it, and to the person as a standing condition, one per scope (the
   person's file, or one Workspace: `settings-tree:<id>`, through main's
   keyed `report`), up while it holds and resolved when it is
-  mended or the Workspace closes; a broken `editor-settings.toml` is said
+  mended or the Workspace closes, with what is wrong in the file itself
+  drawn in it; a broken `editor-settings.toml` is said
   when its watch fires, whether or not a Workspace reads it. A file that
   does not read, or a Workspace whose folder is not found on its machine,
   stands at what each file last gave that did, as `settings.toml` does,
@@ -911,7 +921,7 @@ command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
     told stands until trust changes;
   - **its servers** (`WorkspaceSettings.whyUntrusted`): each server of a
     `machine` or `toolchain` host is sent with why it waits
-    (`LspServerConfigWire.untrusted`), and is asked about once more just
+    (`HostedServer.untrusted`), and is asked about once more just
     before a host spawns it (`host/program`), so that a trust taken back
     since is a refusal all the same. A server is started for the root
     nearest its document, which is another folder than the Workspace's when a
@@ -1155,7 +1165,7 @@ fn)`, `languages`, the part's own declared servers only, as "A part talks
   its hooks are the part's. A `ui` part's server cannot name one.
 - **The wire.** `HostConfiguration.workspaceSettings` (for the UI host,
   whose servers serve every Workspace, the person's layer alone); `host/workspaceSettings`;
-  `LspServerConfigWire.initOptionsSection`; `lsp/part/launch`;
+  `HostedServer.initOptionsSection`; `lsp/part/launch`;
   `broker/workspaceSettings`; `API_MEMBERS`
   `workspace.settings.get`/`set` (call), `onDidChange` (subscribe),
   `languages.resolveLaunch` (register); `BROKER_MESSAGES`
@@ -1207,13 +1217,14 @@ fn)`, `languages`, the part's own declared servers only, as "A part talks
   (`watchedFiles.ts`), its messages through its parts' hooks
   (`partHooks.ts`) and where its program is found (`program.ts`), `connection.ts`
   LSP's framing and JSON-RPC, Microsoft's `vscode-jsonrpc` ("Microsoft's
-  wire, DevHub's client"), `convert.ts` positions, paths, requests and answers,
+  wire, DevHub's client"), `features.ts` what each feature is
+  in the protocol, `convert.ts` positions, paths, requests and answers,
   `docText.ts` the host's copy of each document, `writeGate.ts`). Every
   host runs the client; a host is given the servers of its roles.
 - **Configuration: `host/configuration`.** The host asks main on its
   control port once, at its start (`HostConfiguration`: `folder`, the
   Workspace's on its machine, `null` for the UI host; `servers`,
-  `LspServerConfigWire[]`; `mounts`, the toolchain's `docker inspect`
+  `HostedServer[]`; `mounts`, the toolchain's `docker inspect`
   mounts or `null` for the machine). Main answers from
   `ExtensionHostsPorts.languageServers(workspace, roles, place)` (async;
   `main/extensionHosts/servers.ts`: the settings' table, to a host with
@@ -1276,7 +1287,7 @@ fn)`, `languages`, the part's own declared servers only, as "A part talks
   `{ on: "toolchain" }`. Diagnostics are matched to documents by the
   decoded path, not the URI's spelling.
 - **Requests.** `lsp/request` → the feature's entry of `EXCHANGES`
-  (`convert.ts`: its LSP method, its parameters and its answer) → the
+  (`convert.ts`: its parameters and its answer; its method is `features.ts`') → the
   feature's `FeatureAnswer`: `Location | Location[] |
 LocationLink[]`; hover's `MarkupContent`, `MarkedString` or a list (plain
   text escaped as Markdown, a list joined by `---`); completion's list or
@@ -1425,7 +1436,7 @@ A `ui` part's servers, in the UI host on this Mac:
   document of its languages), and a name already taken is one of the
   host's `problems`. `partServersWire` resolves `${node}` too, with the
   place's `nodeProgram()`; a Node unavailable there makes the server
-  `unavailable`. `LspServerConfigWire.env` carries the program's environment,
+  `unavailable`. `HostedServer.env` carries the program's environment,
   set on top of the host's for that server only (the host
   deletes `ELECTRON_RUN_AS_NODE` from its own). The UI host's
   `host/configuration` is `{ folder: null, servers, mounts: null }`.
@@ -1984,7 +1995,7 @@ NoBeforeUndoStop | NoAfterUndoStop)`; `cancel` is
 LspTriggers` (by feature: `completion`), from its capabilities'
   `completionProvider.triggerCharacters` and a registration's
   `registerOptions.triggerCharacters` (kept per registration id,
-  `convert.ts` `triggersOf`, `triggersOfRegistration`). `PageHosts`
+  `features.ts` `triggersOf`, `triggersOfRegistration`). `PageHosts`
   `triggerCharacters(doc, feature)` joins those of the servers that
   provide the feature. The fake server provides `.` and answers completion;
   pyright's test asks for completion after `gr`.
@@ -2024,9 +2035,8 @@ InlineItem[] }`: `insertText`, `range?`, `command?`, `filterText?`,
   buffer's `LanguageFeatures` (`hosts.ts` merges every server's items,
   `MERGE.inlineCompletion = "inline"`) with how it was asked (Monaco's
   explicit trigger or a cycle: `invoked`) and the model's indent options.
-  `debounceDelayMs` is `INLINE_DEBOUNCE_MS`; Monaco's cancel is
-  `$/cancelRequest`, so a new request supersedes the last; a server's error
-  is said as `E: <server>: <message>`. `inlineSuggest.enabled` stays off:
+  `debounceDelayMs` is `INLINE_DEBOUNCE_MS`; a cancel and a server's error
+  are completion's (above), so a new request supersedes the last. `inlineSuggest.enabled` stays off:
   Monaco asks nothing and takes no key itself. `windowInline` drives its
   controller's model (`inlineInternals`: `trigger`, `accept`,
   `acceptNextWord`, `acceptNextLine`, `next`, `previous`, `stop`), whose

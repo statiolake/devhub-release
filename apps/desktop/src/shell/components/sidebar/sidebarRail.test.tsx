@@ -11,6 +11,8 @@
  * what a rail cannot honour is gone, and that the state survives a restart.
  */
 
+import { aWorkspaceId } from "../../../model/ids.testKit";
+import { bareSnapshot } from "../../snapshot.fixture";
 import { knownItem, pullState } from "../../../model/github.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -27,7 +29,11 @@ import { scratchModel } from "../../../model/workspaces.testKit";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import {
+  agentRow,
+  workspaceRow,
+  scratchWorkspace,
+} from "../../../ipc/appShell.testKit";
 import {
   resetTooltipForTests,
   tooltipRequest,
@@ -53,45 +59,24 @@ function snapshot(
   collapsed: boolean,
   agent: Record<string, unknown> = {},
 ): AppSnapshotWire {
-  return {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
+  return bareSnapshot({
     selection: {
       context: { kind: "workspace", workspaceId: "w-1" },
     },
     sidebar: { width: 248, collapsed },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
     workspaces: [
       scratchWorkspace(),
-      {
-        id: "w-1",
-        label: "widget",
-        location: { kind: "local" },
-        root: "/projects/widget",
-        displayRoot: "/projects/widget",
-        key: "/projects/widget",
-        state: { kind: "available" },
-        pinned: true,
-        close: { kind: "idle" },
-        canCreateAgent: true,
+      workspaceRow("w-1", "widget", {
         agents: [
-          {
-            id: "a-1",
-            workspaceId: "w-1",
-            ordinal: 0,
+          agentRow("a-1", aWorkspaceId("w-1"), {
             name: "Codex",
-            profile: { id: "p", kind: "claude", chosenModel: undefined },
             drawn: { status: "idle", unread: "idle" },
-            close: { kind: "idle" },
-            activity: undefined,
             ...agent,
-          },
+          }),
         ],
-      },
+      }),
     ],
-  } as unknown as AppSnapshotWire;
+  });
 }
 
 /** A repository row with every line the expanded Sidebar can draw. */

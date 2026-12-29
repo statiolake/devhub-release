@@ -16,12 +16,13 @@
  * running in.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
 import type { Workspace } from "../../model/workspace.js";
 import { failureText } from "../../model/failure.js";
 import type { GitReading } from "../../model/gitChanges.js";
 import type { GitBaseWire } from "../../ipc/editorGit.js";
 import type { Runtime } from "../runtime/runtime.js";
-import { GIT_LIMITS, type GitCommand } from "./git.js";
+import { type GitCommand, mayBeCut } from "./git.js";
 import { readGitChanges, readIndexed } from "./gitReadings.js";
 
 /** A burst of writes (a build, a checkout) is read once it has settled this long. */
@@ -38,7 +39,7 @@ export interface CheckoutChangesDeps {
 	/** The machine a Workspace's folder is on, as git there is asked. */
 	readonly runtimeOf: (workspace: Workspace) => Runtime;
 	/** The Workspace on screen: another's Editor is seen by nobody, and is read once it is come to. */
-	readonly selected: () => string | undefined;
+	readonly selected: () => WorkspaceId | undefined;
 }
 
 interface Checkout {
@@ -57,11 +58,11 @@ interface Checkout {
 }
 
 export class CheckoutChanges {
-	readonly #checkouts = new Map<string, Checkout>();
+	readonly #checkouts = new Map<WorkspaceId, Checkout>();
 
 	constructor(private readonly deps: CheckoutChangesDeps) {}
 
-	#of(id: string): Checkout {
+	#of(id: WorkspaceId): Checkout {
 		let checkout = this.#checkouts.get(id);
 		if (checkout === undefined) {
 			checkout = {
@@ -102,7 +103,7 @@ export class CheckoutChanges {
 	}
 
 	/** Hear `id`'s changes, now and as they change, until the answer is called. */
-	follow(id: string, listener: (reading: GitReading) => void): () => void {
+	follow(id: WorkspaceId, listener: (reading: GitReading) => void): () => void {
 		const checkout = this.#of(id);
 		checkout.listeners.add(listener);
 		if (checkout.last !== undefined) listener(checkout.last);
@@ -117,7 +118,7 @@ export class CheckoutChanges {
 	}
 
 	/** Something happened in `id`'s checkout: read again soon, if anybody shows it. */
-	touched(id: string): void {
+	touched(id: WorkspaceId): void {
 		const checkout = this.#checkouts.get(id);
 		if (checkout === undefined || checkout.listeners.size === 0) return;
 		checkout.stale = true;
@@ -130,13 +131,13 @@ export class CheckoutChanges {
 	}
 
 	/** The person came to `id`: what was put off while nobody saw it is read. */
-	arrived(id: string): void {
+	arrived(id: WorkspaceId): void {
 		const checkout = this.#checkouts.get(id);
 		if (checkout?.stale === true) this.#soon(id, checkout);
 	}
 
 	/** A Workspace that is closed keeps nothing. */
-	keepOnly(ids: ReadonlySet<string>): void {
+	keepOnly(ids: ReadonlySet<WorkspaceId>): void {
 		for (const [id, checkout] of this.#checkouts) {
 			if (ids.has(id)) continue;
 			clearTimeout(checkout.timer);
@@ -144,7 +145,7 @@ export class CheckoutChanges {
 		}
 	}
 
-	#soon(id: string, checkout: Checkout): void {
+	#soon(id: WorkspaceId, checkout: Checkout): void {
 		if (checkout.reading || this.deps.selected() !== id) return;
 		clearTimeout(checkout.timer);
 		checkout.timer = setTimeout(
@@ -156,7 +157,7 @@ export class CheckoutChanges {
 		);
 	}
 
-	async #again(id: string, checkout: Checkout): Promise<void> {
+	async #again(id: WorkspaceId, checkout: Checkout): Promise<void> {
 		const workspace = this.deps.workspaces().find((one) => one.id === id);
 		// Closed, or its machine does not answer: a round reads it once it does.
 		if (
@@ -181,7 +182,7 @@ export class CheckoutChanges {
 	}
 
 	/** The file `path` of `id`'s Workspace as the index has it. */
-	async base(id: string, path: string): Promise<GitBaseWire> {
+	async base(id: WorkspaceId, path: string): Promise<GitBaseWire> {
 		const workspace = this.deps.workspaces().find((one) => one.id === id);
 		if (workspace === undefined)
 			return { kind: "none", reason: "ワークスペースは閉じています" };
@@ -199,7 +200,7 @@ export class CheckoutChanges {
 				reason: "Git が管理していないか、マージが衝突しているファイルです",
 			};
 		const text = read.text ?? known?.text ?? "";
-		if (Buffer.byteLength(text) >= GIT_LIMITS.stdoutBytes)
+		if (mayBeCut(text))
 			return { kind: "none", reason: "ファイルが大きすぎます" };
 		if (text.startsWith(LFS_POINTER))
 			return { kind: "none", reason: "Git LFS のファイルです" };

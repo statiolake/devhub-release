@@ -12,11 +12,70 @@
  *   which activate a row with none under it.
  */
 
+import { clamp } from "../../model/clamp";
+import { sameList } from "../../model/sameList";
+import { parseKeys } from "../core/keys";
 import type { Key } from "../core/types";
 
-/** What `key` makes of the count typed so far, or `undefined`: it is no digit of one. */
-export function countTyped(count: string, key: Key): string | undefined {
-  return /^[1-9]$/u.test(key) || (key === "0" && count !== "")
+/** The keys that do one thing, and what the help calls it. */
+export interface KeyRow<Act extends string = string> {
+  readonly act: Act;
+  /** Each as it is typed (`gg`, `<C-d>`). */
+  readonly keys: readonly string[];
+  readonly label: string;
+}
+
+/** What `typed` does by `rows`, or `undefined`: it is none of their keys. */
+export function actOf<Act extends string>(
+  rows: readonly KeyRow<Act>[],
+  typed: readonly Key[],
+): Act | undefined {
+  return rows.find((row) =>
+    row.keys.some((keys) => {
+      return sameList(parseKeys(keys), typed);
+    }),
+  )?.act;
+}
+
+export const MOVE_KEYS = [
+  { act: "down", keys: ["j", "<Down>"], label: "移動" },
+  { act: "up", keys: ["k", "<Up>"], label: "移動" },
+  { act: "first", keys: ["gg"], label: "移動" },
+  { act: "last", keys: ["G"], label: "移動" },
+  { act: "halfDown", keys: ["<C-d>"], label: "移動" },
+  { act: "halfUp", keys: ["<C-u>"], label: "移動" },
+] as const satisfies readonly KeyRow[];
+
+export const FOLD_KEYS = [
+  { act: "activate", keys: ["<CR>", "o"], label: "行を開閉・実行" },
+  { act: "toggle", keys: ["za"], label: "行を開閉・実行" },
+  { act: "open", keys: ["l", "<Right>"], label: "行を開閉・実行" },
+  { act: "close", keys: ["h", "<Left>"], label: "行を開閉・実行" },
+] as const satisfies readonly KeyRow[];
+
+/** The first keys of the ones above that are longer than one (`gg`, `za`). */
+const BEGINNINGS = new Set(
+  [...MOVE_KEYS, ...FOLD_KEYS].flatMap((row) =>
+    row.keys.flatMap((keys: string) => {
+      const typed = parseKeys(keys);
+      return typed.length > 1 ? [typed[0]] : [];
+    }),
+  ),
+);
+
+/**
+ * What `key` makes of the count typed so far, or `undefined`: it is no digit
+ * of one, or belongs to the longer key begun after it.
+ */
+export function countTyped(
+  {
+    count,
+    pending,
+  }: { readonly count: string; readonly pending: readonly Key[] },
+  key: Key,
+): string | undefined {
+  return pending.length === 0 &&
+    (/^[1-9]$/u.test(key) || (key === "0" && count !== ""))
     ? count + key
     : undefined;
 }
@@ -25,9 +84,9 @@ export function countOf(count: string): number | undefined {
   return count === "" ? undefined : Number.parseInt(count, 10);
 }
 
-/** Whether `key` begins a longer one of these keys (`gg`, `za`). */
-export function beginsRowKey(key: Key): boolean {
-  return key === "g" || key === "z";
+/** Whether what is typed so far begins a longer one of these keys (`gg`, `za`). */
+export function beginsRowKey(typed: readonly Key[]): boolean {
+  return typed.length === 1 && BEGINNINGS.has(typed[0]);
 }
 
 /** The rows, the cursor's among them (-1: none has it), and what half a page of them is. */
@@ -52,26 +111,24 @@ export function rowMove(
 ): RowMove | undefined {
   const last = length - 1;
   const to = (row: number): RowMove =>
-    length === 0 ? BEEP : { kind: "to", to: Math.max(0, Math.min(last, row)) };
+    length === 0 ? BEEP : { kind: "to", to: clamp(row, 0, last) };
   const down = (by: number) => (at < last ? to(at + by) : BEEP);
   const up = (by: number) => (at > 0 ? to(at - by) : BEEP);
   const page = Math.max(1, count ?? halfPage);
   const scrolled = (move: RowMove, by: number): RowMove =>
     move.kind === "to" ? { ...move, by } : move;
-  switch (keys.join("")) {
-    case "j":
-    case "<Down>":
+  switch (actOf<(typeof MOVE_KEYS)[number]["act"]>(MOVE_KEYS, keys)) {
+    case "down":
       return down(count ?? 1);
-    case "k":
-    case "<Up>":
+    case "up":
       return up(count ?? 1);
-    case "gg":
+    case "first":
       return to((count ?? 1) - 1);
-    case "G":
+    case "last":
       return to(count === undefined ? last : count - 1);
-    case "<C-d>":
+    case "halfDown":
       return scrolled(down(page), page);
-    case "<C-u>":
+    case "halfUp":
       return scrolled(up(page), -page);
   }
   return undefined;
@@ -112,9 +169,8 @@ export function rowStep(
   if (move !== undefined) return move;
   const row = rows[at];
   const toggled = { kind: row?.open === true ? "close" : "open" } as const;
-  switch (keys.join("")) {
-    case "l":
-    case "<Right>": {
+  switch (actOf<(typeof FOLD_KEYS)[number]["act"]>(FOLD_KEYS, keys)) {
+    case "open": {
       if (row === undefined) return BEEP;
       if (!row.parent) return { kind: "into" };
       if (!row.open) return { kind: "open" };
@@ -123,20 +179,32 @@ export function rowStep(
         ? { kind: "to", to: at + 1 }
         : BEEP;
     }
-    case "h":
-    case "<Left>": {
+    case "close": {
       if (row === undefined) return BEEP;
       if (row.open) return { kind: "close" };
       let to = at - 1;
       while (to >= 0 && !under(rows[to]!, row)) to -= 1;
       return to < 0 ? BEEP : { kind: "up", to };
     }
-    case "za":
+    case "toggle":
       return row?.parent === true ? toggled : BEEP;
-    case "<CR>":
-    case "o":
+    case "activate":
       if (row === undefined) return BEEP;
       return row.parent ? toggled : { kind: "activate" };
   }
   return undefined;
+}
+
+/**
+ * The row focused once the rows changed from `before` to `now`, by id: the
+ * same one; where it is gone the one now in its place, else the first.
+ */
+export function focusKept(
+  focus: string | undefined,
+  before: readonly string[],
+  now: readonly string[],
+): string | undefined {
+  if (focus !== undefined && now.includes(focus)) return focus;
+  const stood = focus === undefined ? -1 : before.indexOf(focus);
+  return now[Math.max(0, Math.min(stood, now.length - 1))];
 }

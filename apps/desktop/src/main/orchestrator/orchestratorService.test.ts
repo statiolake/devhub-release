@@ -1,11 +1,12 @@
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { workspaceRoot } from "../../model/location.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import { knownItem, pullState } from "../../model/github.testKit.js";
 import type { KnownItem } from "../../model/github.js";
 import { taskId, type TaskId } from "../../model/orchestrationIds.js";
-import { agentTask } from "../../model/boardReading.js";
+import { agentTask } from "../../ipc/boardReading.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { taskRef } from "../../model/plan.js";
@@ -32,10 +33,8 @@ import {
 	REC,
 	BODY,
 	troubles,
-	settle,
 	forkWorld,
 	nags,
-	tick,
 	startFailedOf,
 } from "./orchestratorWorld.testKit.js";
 
@@ -46,7 +45,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		const task = run.service.tasks.newTask({ title: "A" });
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "idle");
-		await tick();
+		await nextMoment();
 		expect(troubles(run)).toHaveLength(0);
 		expect(run.to).toContainEqual({
 			agent: WORKER,
@@ -64,7 +63,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			task: taskId(2),
 			prompt,
 		},
-		caller: { agentId: ORCH, workspaceId: "w", machine: THIS_MACHINE },
+		caller: {
+			agentId: ORCH,
+			workspaceId: aWorkspaceId("w"),
+			machine: THIS_MACHINE,
+		},
 		asker: "leader",
 	});
 
@@ -81,7 +84,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// Accepted, the slot full: 処理中 all the same.
 		expect(run.service.states.all().get(two.id)?.kind).toBe("processing");
 		closeInStore(run, one.id, "済み");
-		await settle();
+		await loopTurn();
 		expect(troubles(run)).toEqual([]);
 		expect(startFailedOf(run, two.id)).toMatchObject({
 			text: expect.stringContaining("no such profile") as string,
@@ -95,7 +98,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		);
 		expect(run.service.escalations.all()).toEqual([]);
 		run.service.memberWords.runBackground(two.id, START("もう一度"));
-		await settle();
+		await loopTurn();
 		expect(startFailedOf(run, two.id)).toMatchObject({
 			count: 2,
 		});
@@ -111,7 +114,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			1,
 		);
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(run.sent.join("\n")).toMatch(
 			/\[task\.notice\] %1「移行の続き」[\s\S]*start_member/u,
 		);
@@ -126,7 +129,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		run.service.observe();
 		expect(run.service.states.all().get(task.id)?.kind).toBe("checking");
 		expect(run.sent.join("\n")).toContain("担当がいません");
-		// No agent at all: start its primary.
+		// No agent at all: start its member.
 		expect(run.sent.join("\n")).toContain("agent new --task 1");
 		expect(troubles(run)).toEqual([]);
 		expect(run.service.troubles.all()).toEqual([]);
@@ -172,22 +175,22 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// While they talk: the state, then a real change of it (a new head).
 		pull(2, "aaaaaaa");
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		pull(3, "bbbbbbb");
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		expect(aboutIt()).toEqual([]);
 		// The talk over: said once, as it stands now.
 		run.service.directTalk.setDirectTalk(WORKER, false);
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		const forksDone = async () => {
 			for (const id of [...started]) {
 				run.status(id, "working");
 				run.status(id, "idle");
 				ends.get(id)?.("済み");
 			}
-			await settle();
+			await loopTurn();
 		};
 		await forksDone();
 		// Its turn on DevHub's word that the talk ended (the handover held
@@ -196,11 +199,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		expect(aboutIt()).toEqual([]);
 		await forksDone();
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		const said = aboutIt();
 		expect(said).toHaveLength(1);
 		// As it stands now: the threads as last read.
@@ -288,7 +291,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			}),
 		];
 		run.status(WORKER, "idle");
-		await settle();
+		await loopTurn();
 		const ci = run.to.filter(
 			(one) => one.agent === WORKER && one.text.includes("CI が失敗しています"),
 		);
@@ -332,7 +335,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		run.status(WORKER, "working");
 		run.invariant.items = items(2);
 		run.status(WORKER, "idle");
-		await settle();
+		await loopTurn();
 		const told = (one: ReturnType<typeof world>, words: string) =>
 			one.to.filter((to) => to.agent === WORKER && to.text.includes(words));
 		expect(told(run, "CI が失敗しています")).toHaveLength(1);
@@ -359,30 +362,30 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		fresh.status(WORKER, "working");
 		fresh.invariant.items = items(2, "passing");
 		fresh.status(WORKER, "idle");
-		await settle();
+		await loopTurn();
 		expect(told(fresh, "返信待ちのレビュースレッドが 2 件")).toHaveLength(1);
 		fresh.status(WORKER, "working");
 		fresh.invariant.items = items(3, "passing");
 		fresh.status(WORKER, "idle");
-		await settle();
+		await loopTurn();
 		expect(told(fresh, "返信待ちのレビュースレッドが 3 件")).toHaveLength(1);
 		expect(told(fresh, "CI が失敗しています")).toEqual([]);
 		// DevHub restarts on the store as saved, the same facts read.
 		const again = world({
 			items: items(2),
 			store: readBack(run),
-			start: run.clock.now,
+			start: run.clock.now(),
 		});
 		again.status(WORKER, "idle");
 		for (let pass = 0; pass < 3; pass++) {
 			again.later(61_000);
-			await settle();
+			await loopTurn();
 		}
 		expect(told(again, "CI が失敗しています")).toEqual([]);
 		// More unresolved threads than recorded: news, waiting for the member.
 		again.invariant.items = items(3);
 		again.later(61_000);
-		await settle();
+		await loopTurn();
 		expect(
 			observed(again).map((one) => [
 				one.kind,
@@ -405,7 +408,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		);
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "idle");
-		await tick();
+		await nextMoment();
 		const asked = run.service.escalations.raise({
 			origin: "leader",
 			kind: "question",
@@ -414,7 +417,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			title: "方式を決める",
 			markdown: BODY,
 		});
-		await tick();
+		await nextMoment();
 		expect(filed(run.service, task.id)).toBe("answer");
 		run.invariant.items = [
 			issueAt(ISSUE1, { title: "API整理" }),
@@ -425,7 +428,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			}),
 		];
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		const ci = () =>
 			run.to.filter(
 				(one) =>
@@ -434,9 +437,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		// Open: the person decides first; nothing reaches the member.
 		expect(ci()).toEqual([]);
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		run.later(20 * 60_000);
-		await settle();
+		await loopTurn();
 		expect(ci()).toEqual([]);
 		expect(nags(run)).toEqual([]);
 		expect(
@@ -447,19 +450,19 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		// Answered: the leader's turn on the answer is work on the task; once
 		// it is over, the event goes, once.
 		await run.service.answers.give(asked.id, "その方式で進めて");
-		await tick();
+		await nextMoment();
 		expect(ci()).toEqual([]);
 		run.routerDone();
-		await settle();
+		await loopTurn();
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		expect(ci()).toHaveLength(1);
 		run.status(WORKER, "working");
-		await tick();
+		await nextMoment();
 		run.status(WORKER, "idle");
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		expect(ci()).toHaveLength(1);
 	});
 
@@ -490,20 +493,20 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const busy = run.service.tasks.newTask({ title: "動いている" });
 		run.service.tasks.bindTask(busy.id, OTHER);
 		run.status(OTHER, "working");
-		await tick();
+		await nextMoment();
 		const task = run.service.tasks.newTask({ title: "止まる", issue: ISSUE1 });
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(nags(run)).toEqual([]);
 		// A comment arrives while no_progress waits behind the limit.
 		commentOn(run, ISSUE1);
 		run.status(OTHER, "idle");
-		await settle();
+		await loopTurn();
 		// The other task's run holds the one slot until its agent's facts
 		// read it (`handover.ts`); the pass after frees it.
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		expect(nags(run)).toEqual([]);
 		expect(
 			run.to.filter(
@@ -542,11 +545,11 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const task = run.service.tasks.newTask({ title: "次" });
 			run.service.memberWords.runBackground(task.id, newAgent(task.id));
 			const seen = run.service.board.taskWire(run.store.task(task.id)!);
-			await settle();
+			await loopTurn();
 			const before = [...started];
 			closeInStore(run, busy.id, "済み");
 			run.service.observe();
-			await settle();
+			await loopTurn();
 			return {
 				state: seen.state,
 				before,
@@ -578,7 +581,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const next = run.service.tasks.newTask({ title: "次" });
 		run.service.tasks.bindTask(next.id, WORKER);
 		run.service.memberWords.runBackground(next.id, newAgent(next.id));
-		await settle();
+		await loopTurn();
 		const wire = () => run.service.board.wire();
 		const of = (id: number) =>
 			tasksIn(wire(), "moving").find((one) => one.id === id);
@@ -599,7 +602,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		// The slot frees: it starts, and is marked no more.
 		closeInStore(run, busy.id, "済み");
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(started).toEqual([next.id]);
 		expect(of(next.id)?.queued).toBeUndefined();
 		expect(agentTask(wire(), WORKER)?.queued).toBeUndefined();
@@ -618,7 +621,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		run.status(WORKER, "working");
 		const held = run.service.tasks.newTask({ title: "三" });
 		run.service.memberWords.runBackground(held.id, newAgent(held.id));
-		await settle();
+		await loopTurn();
 		const board = run.service.board.wire();
 		expect(
 			tasksIn(board, "moving").map((task) => [
@@ -697,8 +700,8 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const notRead = run.service.tasks.newTask({ title: "未読", issue: unread });
 		run.invariant.items = [unassigned, reviewing];
 		run.later(1_000);
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		expect(run.store.task(drop.id)).toBeUndefined();
 		expect(finished).toEqual([drop.id]);
 		expect(run.store.task(keep.id)).toBeDefined();
@@ -747,7 +750,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		commented(4, "[devhub] 進捗を書いた", true);
 		commented(5, "ここは仕様が違うのでは?");
 		run.status(WORKER, "idle");
-		await settle();
+		await loopTurn();
 		// One message: the new comment only — the first reading is the
 		// baseline, and DevHub's own moved it silently. It says where, not
 		// the words: the member reads them to answer.
@@ -808,23 +811,23 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		});
 		run.status(WORKER, "idle");
 		run.routerDone();
-		await settle();
+		await loopTurn();
 		const state = () => escalationState(run.service.escalations.byId(one.id)!);
 		expect(state()).toBe("open");
 		commented(4, "me", "メモ: 先に API を見る");
-		await settle();
+		await loopTurn();
 		expect(fromMaster()).toEqual([]);
 		expect(told()).toEqual([]);
 		expect(state()).toBe("open");
 		// Another's comment waits while it is open.
 		commented(5, "carol", "ここは仕様が違うのでは?");
-		await settle();
+		await loopTurn();
 		expect(told()).toEqual([]);
 		expect(state()).toBe("open");
 		// The member's own run withdraws it, as ever.
 		run.status(WORKER, "working");
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		expect(state()).toBe("withdrawn");
 	});
 });

@@ -21,13 +21,13 @@
  * holds the command of the DevHub that connects to it.
  */
 
-import { createHash } from "node:crypto";
+import { sha256Sums } from "../../model/sha256Sums.js";
+import { sha256Hex } from "../../model/sha256.js";
 import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { HostTool, ToolDelivery, ToolTarball } from "./toolDelivery.js";
 import { type Reason, Refusal } from "../../model/refusal.js";
-import { appCopyDamaged, appLacks, appLacksFor } from "./appPrograms.js";
+import { appLacks, appLacksFor, appCopy } from "./appPrograms.js";
 
 export class BundledToolDelivery implements ToolDelivery {
 	readonly tool: HostTool;
@@ -62,9 +62,8 @@ export class BundledToolDelivery implements ToolDelivery {
 							"(the build:devhub-cli step).",
 					)
 				: undefined;
-		this.version =
-			text === undefined ? "" : sha256Of(Buffer.from(text)).slice(0, 12);
-		this.#sums = parseSums(text ?? "");
+		this.version = text === undefined ? "" : sha256Hex(text, 12);
+		this.#sums = sha256Sums(text ?? "");
 	}
 
 	async tarball(platform: string): Promise<ToolTarball> {
@@ -81,11 +80,7 @@ export class BundledToolDelivery implements ToolDelivery {
 			);
 		}
 		const path = join(this.#root, name);
-		const bytes = new Uint8Array(await readFile(path));
-		const digest = sha256Of(bytes);
-		if (digest !== pinned) {
-			throw appCopyDamaged(this.tool, path, digest, pinned);
-		}
+		const bytes = await appCopy(this.tool, path, pinned);
 		return {
 			bytes,
 			format: "binary",
@@ -93,22 +88,6 @@ export class BundledToolDelivery implements ToolDelivery {
 			verifiedSha256: pinned,
 		};
 	}
-}
-
-/** `<sha256>  <platform>/<tool>` per line, as `sha256sum` writes it. */
-function parseSums(text: string): ReadonlyMap<string, string> {
-	const sums = new Map<string, string>();
-	for (const line of text.split("\n")) {
-		const match = /^([0-9a-f]{64}) {2}(\S+)$/u.exec(line.trim());
-		if (match?.[1] !== undefined && match[2] !== undefined) {
-			sums.set(match[2], match[1]);
-		}
-	}
-	return sums;
-}
-
-function sha256Of(bytes: Uint8Array): string {
-	return createHash("sha256").update(bytes).digest("hex");
 }
 
 /** For `setRuntimeProfile`: the delivery of one bundled tool. */

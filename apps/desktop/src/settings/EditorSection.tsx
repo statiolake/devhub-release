@@ -3,7 +3,6 @@
  */
 
 import { Fragment, useState } from "react";
-import type { Config } from "../model/config";
 import { putAt, setTo } from "../model/settingsChange";
 import {
   FILE_SETTINGS,
@@ -22,7 +21,7 @@ import {
   LANGUAGE_ID,
   type SettingDeclaration,
 } from "../model/settingLayers";
-import { SettingRow, type ApplyEdits } from "./SettingRow";
+import { SettingRow, type SettingsPartProps } from "./SettingRow";
 import {
   EmptyLine,
   Form,
@@ -48,13 +47,7 @@ export function addServerRow(language: string): string | undefined {
  * not become a form); what the window does is show it, and write the table
  * of a common one (`model/knownLanguageServers.ts`).
  */
-export function EditorSection({
-  config,
-  change,
-}: {
-  readonly config: Config;
-  readonly change: ApplyEdits;
-}) {
+export function EditorSection({ config, change }: SettingsPartProps) {
   useSettingShown("editor");
   const servers = Object.entries(config.editor.language_servers);
   const addable = KNOWN_LANGUAGE_SERVERS.filter(
@@ -65,13 +58,14 @@ export function EditorSection({
       ),
   );
   const values = config.editor.settings;
+  const defaultOf = (key: string) =>
+    FILE_SETTINGS.find((one) => one.key === key)?.default;
   const set = (key: string, value: SettingValue) => {
-    const declared = FILE_SETTINGS.find((one) => one.key === key);
     // The default is no value: the key leaves the file.
     change([
       putAt(
         ["editor", "settings", key],
-        value === declared?.default ? undefined : value,
+        value === defaultOf(key) ? undefined : value,
       ),
     ]);
   };
@@ -80,11 +74,10 @@ export function EditorSection({
   // A language's value equal to the global one is no value: the key
   // leaves its section, and the global one shows through.
   const setFor = (language: string, key: string, value: SettingValue) => {
-    const declared = FILE_SETTINGS.find((one) => one.key === key);
     change([
       putAt(
         ["editor", "languages", language, key],
-        value === (values[key] ?? declared?.default) ? undefined : value,
+        value === (values[key] ?? defaultOf(key)) ? undefined : value,
       ),
     ]);
   };

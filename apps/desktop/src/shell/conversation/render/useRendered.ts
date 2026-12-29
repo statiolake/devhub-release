@@ -5,6 +5,7 @@
  * thread; what is left here is laying out its answer.
  */
 
+import { whileAsked } from "../../useReading";
 import type { Root } from "hast";
 import { useContext, useEffect, useMemo, useState } from "react";
 import type { Colouring, GrammarId } from "../highlight";
@@ -43,13 +44,9 @@ function useAnswer<T>(
   const pending = now instanceof Promise ? now : undefined;
   useEffect(() => {
     if (pending === undefined || key === undefined) return;
-    let current = true;
-    void pending.then((value) => {
-      if (current) setHeld({ key, value });
+    return whileAsked(pending, (value) => {
+      setHeld({ key, value });
     });
-    return () => {
-      current = false;
-    };
   }, [pending, key]);
   if (now !== undefined && pending === undefined) return now as T;
   if (held !== undefined && (held.key === key || keepLast)) return held.value;

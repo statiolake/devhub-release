@@ -8,6 +8,7 @@
  * that pane's box, and nothing more until it comes back.
  */
 
+import type { PageId } from "../../model/pageId";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { LayoutRect } from "../../model/geometry";
 import {
@@ -19,34 +20,34 @@ import {
 
 export interface HandleAsk {
   /** The pane whose handle was asked for. */
-  readonly near: string | undefined;
+  readonly near: PageId | undefined;
   /** The pane the pointer is in, or in whose corner of the gap it is. */
-  readonly over: string | undefined;
+  readonly over: PageId | undefined;
 }
 
 export function useHandleAsk(
   root: RefObject<HTMLElement | null>,
-  boxes: ReadonlyMap<string, LayoutRect> | undefined,
+  boxes: ReadonlyMap<PageId, LayoutRect> | undefined,
   /** Whether what a pane shows is a native view. */
-  native: (pane: string) => boolean,
+  native: (pane: PageId) => boolean,
 ): HandleAsk {
-  const [near, setNear] = useState<string>();
-  const [over, setOver] = useState<string>();
+  const [near, setNear] = useState<PageId>();
+  const [over, setOver] = useState<PageId>();
   const now = useRef({ boxes, native });
   now.current = { boxes, native };
   useEffect(() => {
-    let open: string | undefined;
-    let asked: string | undefined;
+    let open: PageId | undefined;
+    let asked: PageId | undefined;
     let resting: number | undefined;
     // A press is about what is under it (the gap is the divider's grab), so
     // from it on nothing asks, until the pointer has let go and gone out of
     // the corners: a divider's drag opens no handle, nor does its end.
     let pressed = false;
-    const say = (id: string | undefined) => {
+    const say = (id: PageId | undefined) => {
       open = id;
       setNear(id);
     };
-    const ask = (id: string | undefined) => {
+    const ask = (id: PageId | undefined) => {
       if (asked === id) return;
       asked = id;
       window.clearTimeout(resting);

@@ -11,16 +11,17 @@
  * at it in.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
+import type { KeyState } from "../../model/apiKey.js";
 import type { SocketPreflight } from "../../model/socketPreflight.js";
 import type { MachineId } from "../../model/machineId.js";
+import type { TrustUnit, UntrustedFolder } from "../../model/trust.js";
 import {
 	type GitFolderWire,
 	TRUST_CALLS,
-	type UntrustedFolderWire,
 	type TrustFolderListingWire,
 	type TrustGrantWire,
 	type TrustMachineWire,
-	type TrustUnitWire,
 } from "../../ipc/trust.js";
 import { SECRET_CALLS } from "../../ipc/secrets.js";
 import type { SecretDesk } from "../secrets/secretDesk.js";
@@ -49,7 +50,6 @@ import {
 	loginEnvironmentSaid,
 	type LoginEnvironment,
 } from "./loginEnvironment.js";
-import type { KeyStateWire } from "../../ipc/appShell.js";
 import type { RunningSettings } from "./runningSettings.js";
 import type { ExtensionPresses } from "../extensions/presses.js";
 import { EXTENSION_CALLS } from "../../ipc/extensions.js";
@@ -110,7 +110,7 @@ interface SettingsHost {
 		"read" | "look" | "press" | "putAway"
 	>;
 	/** What is known of Claude's API key, never the key; undefined: none named, or nothing yet. */
-	claudeApiKeyState?(): KeyStateWire | undefined;
+	claudeApiKeyState?(): KeyState | undefined;
 	/** The person's 「再試行」 on it (`AgentBilling.readKeyAgain`). */
 	readApiKeyAgain?(): Promise<void>;
 }
@@ -130,10 +130,10 @@ export interface SettingsTrustHost {
 	/** Trust everything under a folder of a machine. */
 	trustParent(machine: MachineId, path: string): Promise<void>;
 	/** The open Workspaces whose own settings files are not read, for want of trust. */
-	untrusted(): readonly UntrustedFolderWire[];
+	untrusted(): readonly UntrustedFolder[];
 	onUntrustedChanged(listener: () => void): () => void;
 	/** Trust what `workspace`'s files wait for, when it is still `unit`. */
-	trustWaiting(workspace: string, unit: TrustUnitWire): void;
+	trustWaiting(workspace: WorkspaceId, unit: TrustUnit): void;
 	/** The folders whose repository's own programs DevHub's git does not use. */
 	gitFolders(): readonly GitFolderWire[];
 	onGitFoldersChanged(listener: () => void): () => void;
@@ -141,23 +141,24 @@ export interface SettingsTrustHost {
 	askGitFolder(machine: MachineId, folder: string): Promise<void>;
 }
 
-function requireTrust(): SettingsTrustHost {
-	const trust = requireHost().trust;
-	if (!trust) throw new Error("workspace trust is not available here");
-	return trust;
+/** A part of the host, or why the page cannot have it. */
+function required<Part extends keyof SettingsHost>(
+	part: Part,
+	without: string,
+): NonNullable<SettingsHost[Part]> {
+	const found = requireHost()[part];
+	if (found === undefined || found === null) throw new Error(without);
+	return found;
 }
 
-function requireSecrets(): SettingsSecretsHost {
-	const secrets = requireHost().secrets;
-	if (!secrets) throw new Error("the secrets page is not available here");
-	return secrets;
-}
+const requireTrust = () =>
+	required("trust", "workspace trust is not available here");
 
-function requireExtensions(): NonNullable<SettingsHost["extensions"]> {
-	const extensions = requireHost().extensions;
-	if (!extensions) throw new Error("extensions are not available here");
-	return extensions;
-}
+const requireSecrets = () =>
+	required("secrets", "the secrets page is not available here");
+
+const requireExtensions = () =>
+	required("extensions", "extensions are not available here");
 
 export interface SettingsThemesHost {
 	themes(): Promise<SettingsThemesWire>;
@@ -165,18 +166,15 @@ export interface SettingsThemesHost {
 	revertTemporary(): void;
 }
 
-function requireThemes(): SettingsThemesHost {
-	const themes = requireHost().themes;
-	if (!themes) throw new Error("the colour themes are not available here");
-	return themes;
-}
+const requireThemes = () =>
+	required("themes", "the colour themes are not available here");
 
 let host: SettingsHost | undefined;
 /** How many times what the page shows may have changed (`SettingsRead`). */
 let revision = 0;
 /** The Settings page is recording keys (`SETTINGS_CALLS.recordKeys`). */
 let recordingKeys = false;
-const sessionId = randomUUID();
+const runId = randomUUID();
 
 export const settingsWindow = new PageWindow({
 	page: "settings",
@@ -317,7 +315,7 @@ async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 			})(),
 		},
 		diagnostics: {
-			sessionId,
+			runId,
 			logDirectory: settings.logDirectory,
 			previousExit: settings.previousExit(),
 		},
@@ -375,7 +373,7 @@ function registerIpc(): void {
 				await electron.clipboard.writeText(
 					JSON.stringify(
 						{
-							sessionId: snapshot.diagnostics.sessionId,
+							runId: snapshot.diagnostics.runId,
 							previousExit: snapshot.diagnostics.previousExit,
 							runtimeHealth: snapshot.runtime.health,
 							configDiagnostic: snapshot.diagnostic?.code,

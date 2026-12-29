@@ -28,7 +28,16 @@
 import type { EditorSettingValue } from "../../model/editorSettings";
 import { GRAPHEMES } from "../../model/graphemes";
 import type { Language } from "./languageFeatures";
-import { cellsAt, cellsOf, indentOf, isBlank, isBlankLine } from "./text";
+import {
+  cellsAt,
+  cellsOf,
+  indentOf,
+  isBlank,
+  isBlankLine,
+  lastGraphemeStart,
+  withoutTrailingBlanks,
+  blanksTo,
+} from "./text";
 
 // ---- the settings -------------------------------------------------------------------
 
@@ -112,14 +121,9 @@ function eatsSpace(c: number): boolean {
   );
 }
 
-/** The last grapheme of `text` (a base with its marks, a surrogate pair). */
-function lastGrapheme(text: string): string | undefined {
-  if (text === "") return undefined;
-  // A grapheme is never longer than this in practice; segment only the tail.
-  const tail = text.slice(Math.max(0, text.length - 32));
-  let last: string | undefined;
-  for (const s of GRAPHEMES.segment(tail)) last = s.segment;
-  return last;
+/** The last grapheme of `text` (a base with its marks, a surrogate pair); nothing of nothing. */
+function lastGrapheme(text: string): string {
+  return text.slice(lastGraphemeStart(text));
 }
 
 // ---- the comment leader of a line -------------------------------------------------
@@ -166,13 +170,20 @@ export function leaderAt(
   line: string,
   tokens: readonly string[],
 ): Leader | undefined {
-  let start = 0;
-  while (isBlank(line[start])) start++;
+  const start = indentOf(line).length;
   const token = tokenAt(line, start, tokens);
   if (token === undefined) return undefined;
   let end = start + token.length;
   while (isBlank(line[end])) end++;
   return { start, token, end };
+}
+
+/** `leaderAt` as formatting knows it: none unless comments are formatted (`editor.format_comments`). */
+export function formattedLeader(
+  line: string,
+  settings: FormatSettings,
+): Leader | undefined {
+  return settings.formatComments ? leaderAt(line, settings.tokens) : undefined;
 }
 
 /** Whether `line` ends in a line comment: a token at its start or after a blank (`int i; // x`). */
@@ -237,7 +248,7 @@ export function joinStep(
   const rest = next.slice(drop);
   if (rest === "" || rest.startsWith(")") || before === "")
     return { drop, separator: "" };
-  const end = lastGrapheme(before) ?? "";
+  const end = lastGrapheme(before);
   if (end === "\t") return { drop, separator: "" };
   const a = cp(end);
   const b = cp(rest);
@@ -252,7 +263,7 @@ export function joinStep(
   let stop = end;
   if (end === " ") {
     separator = "";
-    stop = lastGrapheme(before.slice(0, -1)) ?? "";
+    stop = lastGrapheme(before.slice(0, -1));
   }
   if (rules.joinSpaces && (stop === "." || stop === "!" || stop === "?"))
     separator += " ";
@@ -548,7 +559,7 @@ export function wrapLine(
   rules: WrapRules,
 ): { readonly lines: string[]; readonly cursor: number } {
   const lines: string[] = [];
-  const typed = cursor - (lastGrapheme(line.slice(0, cursor))?.length ?? 0);
+  const typed = lastGraphemeStart(line.slice(0, cursor));
   // The line now is `head` and then `line` from `from`.
   let head = "";
   let from = 0;
@@ -610,17 +621,15 @@ export function formatLines(
   width: number,
   settings: FormatSettings,
 ): string[] {
-  const tokens = settings.formatComments ? settings.tokens : [];
   const out: string[] = [];
   let paragraph: string[] = [];
-  const leaderOf = (l: string) => leaderAt(l, tokens);
   const flush = () => {
     if (paragraph.length > 0)
-      out.push(...formatParagraph(paragraph, width, tokens, settings));
+      out.push(...formatParagraph(paragraph, width, settings));
     paragraph = [];
   };
   for (const line of lines) {
-    const leader = leaderOf(line);
+    const leader = formattedLeader(line, settings);
     const body = line.slice(leader?.end ?? 0);
     if (isBlankLine(body)) {
       flush();
@@ -630,7 +639,7 @@ export function formatLines(
     const previous = paragraph[paragraph.length - 1];
     if (
       previous !== undefined &&
-      (leaderOf(previous)?.token !== leader?.token ||
+      (formattedLeader(previous, settings)?.token !== leader?.token ||
         (settings.trailingBlank && !/[ \t]$/u.test(previous)) ||
         itemOf(body, settings) !== undefined)
     )
@@ -673,37 +682,32 @@ export function continuationPrefix(
   if (item === undefined) return own;
   const cells = cellsOf(first.slice(0, leaderEnd + item.length), tabSize);
   return leader
-    ? own + " ".repeat(Math.max(0, cells - cellsOf(own, tabSize)))
+    ? own + blanksTo(cells, own, tabSize)
     : indentOfCells(cells, tabSize, settings.insertSpaces);
 }
 
 function formatParagraph(
   paragraph: readonly string[],
   width: number,
-  tokens: readonly string[],
   settings: FormatSettings,
 ): string[] {
   const { tabSize } = settings;
   const first = paragraph[0];
-  const leader = leaderAt(first, tokens);
+  const leader = formattedLeader(first, settings);
   const leaderEnd = leader?.end ?? 0;
   const prefix = continuationPrefix(first, leader, settings, paragraph[1]);
 
-  const join: JoinRules = {
-    spaces: true,
-    joinSpaces: settings.joinSpaces,
-    multibyte: settings.joinMultibyte,
-    tokens: [],
-  };
+  // The leaders are off already: a paragraph's lines share one.
+  const join: JoinRules = { ...joinRules(settings, true), tokens: [] };
   let joined = first;
   for (const next of paragraph.slice(1)) {
-    const own = leaderAt(next, tokens);
+    const own = formattedLeader(next, settings);
     const text = next.slice(own?.end ?? 0);
     const { drop, separator } = joinStep(joined, joined, text, join);
     joined += separator + text.slice(drop);
   }
-  if (!settings.trailingBlank) joined = joined.replace(/[ \t]+$/u, "");
-  const { lines } = wrapLine(joined, joined.replace(/[ \t]+$/u, "").length, {
+  if (!settings.trailingBlank) joined = withoutTrailingBlanks(joined);
+  const { lines } = wrapLine(joined, withoutTrailingBlanks(joined).length, {
     width,
     tabSize,
     breaks: settings.breaks,

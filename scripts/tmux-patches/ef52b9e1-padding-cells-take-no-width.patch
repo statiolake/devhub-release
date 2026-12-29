@@ -1,0 +1,35 @@
+tmux upstream commit ef52b9e1cbdba16b673db75f8c73cfed7b307a28 (master,
+after 3.8a), without the $OpenBSD$ id line:
+
+    Do not treat compact padding cells as width 1, make them width 0. GitHub
+    issue 5718 from dustgle at gmail dot com.
+
+In 3.7c the right half of a wide character is read back one cell wide, so
+fitting a line to a new width counts three cells for each wide character:
+a Japanese line is wrapped at two thirds of the pane, wider or narrower,
+with blanks past the wrap. Drop the patch once DevHub builds a release that
+has the commit.
+
+--- a/grid.c
++++ b/grid.c
+@@ -42,7 +42,7 @@
+ 
+ /*
+  * Padding grid cell data. Padding cells are the only zero width cell that
+- * appears in the grid - because of this, they are always extended cells.
++ * appears in the grid.
+  */
+ static const struct grid_cell grid_padding_cell = {
+ 	{ { '!' }, 0, 0, 0 }, 0, GRID_FLAG_PADDING, 8, 8, 8, 0
+@@ -574,7 +574,10 @@
+ 	if (gce->flags & GRID_FLAG_BG256)
+ 		gc->bg |= COLOUR_FLAG_256;
+ 	gc->us = 8;
+-	utf8_set(&gc->data, gce->data.data);
++	if (gc->flags & GRID_FLAG_PADDING)
++		memcpy(&gc->data, &grid_padding_cell.data, sizeof gc->data);
++	else
++		utf8_set(&gc->data, gce->data.data);
+ 	gc->link = 0;
+ }
+ 

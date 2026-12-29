@@ -9,6 +9,7 @@
  * bridge.
  */
 
+import { workspaceById } from "../../ipc/snapshotReading";
 import type { WorkspaceId } from "../../model/ids";
 import type { ShellBridge } from "../../ipc/contract";
 import { treeOf, type WindowArrangementWire } from "../../ipc/window";
@@ -31,8 +32,7 @@ export function editorTreeOptions(
         listener(
           treeTabsOf(
             treeOf(arrangement, workspaceId),
-            snapshot?.workspaces.find((one) => one.id === workspaceId)
-              ?.terminalLabels,
+            workspaceById(snapshot, workspaceId)?.terminalLabels,
           ),
         );
       };

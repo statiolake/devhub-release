@@ -82,7 +82,7 @@ function ToolTitle({ entry }: { readonly entry: ToolEntry }) {
       data-path={path === undefined ? undefined : ""}
     >
       <span className="conversation-tool-verb">{verb}:</span>{" "}
-      <span className="conversation-tool-target">
+      <code className="conversation-tool-target">
         {path === undefined ? (
           <LinkedText text={target} />
         ) : (
@@ -90,7 +90,7 @@ function ToolTitle({ entry }: { readonly entry: ToolEntry }) {
             <PathLabel path={target} whole={path} />
           </PathLink>
         )}
-      </span>
+      </code>
     </span>
   );
 }

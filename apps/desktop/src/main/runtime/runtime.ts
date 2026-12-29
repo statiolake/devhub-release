@@ -22,6 +22,8 @@
  * `cadence`, which is a number for a loop.
  */
 
+import type { CommandSpec } from "../terminal/childRun.js";
+import type { ConfiguredProgram } from "../../model/configuredProgram.js";
 import type { ProgramEnded } from "../../model/endedWords.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { TailscaleSignIn } from "./tailscaleCheck.js";
@@ -31,7 +33,6 @@ import type { FileAsk, FileFound, FileSaved } from "./wholeFile.js";
 import type { CancellationToken } from "../terminal/ports.js";
 import type { Pty, PtyLaunch, PtyPlan } from "../terminal/pty.js";
 import type { StreamEnds } from "../terminal/streamRun.js";
-import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import type { MachineSilence } from "../../model/machineSilence.js";
 import type { FollowFailed } from "./followedFolder.js";
 import {
@@ -43,9 +44,12 @@ import {
 import type { PathMap } from "./pathMap.js";
 import type { Reason } from "../../model/refusal.js";
 import type { MachineNames } from "../../model/machineName.js";
+import type { DirectoryEntry } from "../../model/directoryEntry.js";
 
 /**
- * What an answer bigger than its cap means.
+ * What an answer bigger than its cap means. `truncate`: the start of each
+ * stream is kept. `fail`: more stdout than its cap is no answer, and stderr,
+ * which only says why, never fails a run: its end is kept.
  *
  * The two callers disagree, and they are both right, so the disagreement is a
  * parameter rather than a rule the seam picks for them. tmux's answers are
@@ -143,16 +147,8 @@ export type PtyRequest = PtyLaunch;
  *
  * Where its bytes go past its reader is `StreamEnds`.
  */
-export type StreamRequest = StreamEnds & {
-	/** The program and its arguments — never a shell string. See `ExecRequest`. */
-	readonly argv: readonly string[];
-	/** Absolute, on the runtime's machine. */
-	readonly cwd?: string;
-	/** Absent: the machine's own environment. See `ExecRequest.env`. */
-	readonly env?: Readonly<Record<string, string | undefined>>;
-	/** Cancelling it is `kill()`. */
-	readonly cancel: CancellationToken;
-};
+export type StreamRequest = StreamEnds &
+	Pick<ExecRequest, "argv" | "cwd" | "env" | "cancel">;
 
 /** How a stream's program ended, and the end of what it said on stderr. */
 export interface StreamEnd extends ProgramEnded {
@@ -221,18 +217,12 @@ export class RuntimeFileError extends NamedFailure {
 		super(
 			withReason(errorWireAt("file_unreadable"), {
 				message: `${path}: ${code ?? "unknown"}`,
-				shown: `${path}: ${code === undefined ? "理由は分かりません" : plainReason(code)}`,
+				shown: `${path}: ${plainReason(code)}`,
 			}),
 			options,
 		);
 		this.name = "RuntimeFileError";
 	}
-}
-
-/** One entry of a directory listing. */
-export interface DirEntry {
-	readonly name: string;
-	readonly directory: boolean;
 }
 
 /**
@@ -370,20 +360,23 @@ export interface TerminalLauncherSpec {
  * (`/usr/share/terminfo`, built in), and the empty record says so rather than
  * the absence of a field.
  */
-export type TmuxProgram =
-	| {
-			readonly kind: "resolved";
-			readonly path: string;
-			readonly environment: Readonly<Record<string, string>>;
-	  }
-	| { readonly kind: "unavailable"; readonly reason: Reason };
+export type TmuxProgram = OwnProgram<RunnableProgram>;
 
 /**
  * One of DevHub's own programs on a machine (the `devhub` command, `rg`), as an
  * absolute path there; `unavailable` carries the sentence to show.
  */
-export type ToolProgram =
-	| { readonly kind: "resolved"; readonly path: string }
+export type ToolProgram = OwnProgram<Pick<RunnableProgram, "path">>;
+
+/** A program of DevHub's own, absolute on its machine, and what its environment needs beside the machine's for it to be itself. */
+export interface RunnableProgram {
+	readonly path: string;
+	readonly environment: Readonly<Record<string, string>>;
+}
+
+/** What a machine answers when asked for one of DevHub's own programs. */
+type OwnProgram<Answer> =
+	| ({ readonly kind: "resolved" } & Answer)
 	| { readonly kind: "unavailable"; readonly reason: Reason };
 
 /**
@@ -397,13 +390,7 @@ export type ToolProgram =
  * `~/.devhub-server/node/<version>/bin/node`, with nothing to add. Never a
  * node found on the PATH (`docs/bundled-binaries.md`).
  */
-export type NodeProgram =
-	| {
-			readonly kind: "resolved";
-			readonly path: string;
-			readonly environment: Readonly<Record<string, string>>;
-	  }
-	| { readonly kind: "unavailable"; readonly reason: Reason };
+export type NodeProgram = OwnProgram<RunnableProgram>;
 
 /** A machine's `devhub` command, and whether it can reach DevHub. */
 export interface TerminalLauncher {
@@ -430,13 +417,17 @@ export interface TerminalLauncher {
 	 * DevHub runs on (that skill is written at startup), and where none was
 	 * asked for.
 	 */
-	readonly skill?:
-		| {
-				readonly root: string;
-				readonly skillFile: string;
-				readonly cli: string;
-		  }
-		| undefined;
+	readonly skill?: MachineSkill | undefined;
+}
+
+/** The `/devhub` skill as it is written on a machine. */
+export interface MachineSkill {
+	/** The directory handed to Claude's `--add-dir`. */
+	readonly root: string;
+	/** The SKILL.md itself, for Codex's instructions. */
+	readonly skillFile: string;
+	/** The launcher the skill tells the Agent to run. */
+	readonly cli: string;
 }
 
 /** A `forwardLoopbackPort` held open. */
@@ -451,9 +442,7 @@ export interface LoopbackForward {
 }
 
 /** A program, its arguments, and what it needs in its environment. */
-export interface MachineCommand {
-	readonly file: string;
-	readonly args: readonly string[];
+export interface MachineCommand extends Pick<CommandSpec, "file" | "args"> {
 	readonly env: Readonly<Record<string, string>>;
 }
 
@@ -537,7 +526,7 @@ export interface Runtime {
 	resolveProgram(
 		configured: string,
 		searchPath: string,
-	): Promise<SettingsResolvedRuntimeWire>;
+	): Promise<ConfiguredProgram>;
 
 	/**
 	 * The tmux this machine's adapter runs, installed on it if that is what
@@ -620,7 +609,7 @@ export interface Runtime {
 		mode?: number,
 	): Promise<FileSaved>;
 	/** What is in a folder; it fails after `PROBE_TIMEOUT_MS`, on every machine. */
-	readdir(path: string): Promise<readonly DirEntry[]>;
+	readdir(path: string): Promise<readonly DirectoryEntry[]>;
 	removeTree(path: string): Promise<void>;
 	makeDirectory(path: string): Promise<void>;
 	realpath(path: string): Promise<string>;
@@ -793,4 +782,15 @@ export interface ToolchainRuntime
 	> {
 	readonly id: ToolchainId;
 	reading(): ToolchainReading;
+}
+
+/** `configured` as `place` finds it with the PATH of its own environment. */
+export async function programOn(
+	place: Pick<Runtime, "environment" | "resolveProgram">,
+	configured: string,
+): Promise<ConfiguredProgram> {
+	return place.resolveProgram(
+		configured,
+		(await place.environment())["PATH"] ?? "",
+	);
 }

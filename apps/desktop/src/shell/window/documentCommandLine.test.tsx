@@ -19,7 +19,6 @@ import type { CommandLineNowWire } from "../../ipc/commandLine";
 import type { ShellBridge } from "../../ipc/contract";
 import type { LineEditorOptions } from "../../editor/page/lineEditor";
 import { fakeOf } from "../../model/fake.testKit";
-import { installResizeObserver } from "../conversation/surface.testKit";
 
 const { lines } = vi.hoisted(() => ({ lines: [] as LineEditorOptions[] }));
 
@@ -83,7 +82,6 @@ function opened() {
 }
 
 beforeAll(() => {
-  installResizeObserver();
   Element.prototype.scrollIntoView = () => undefined;
 });
 afterEach(() => {

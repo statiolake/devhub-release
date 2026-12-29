@@ -19,7 +19,7 @@
  * shadows. The composer stands under it, in the flow, and lies over no line;
  * pickers, the `/` list and the find bar are floats. What is new arrives by
  * `conversation-rise-in` (entries, cards, queued messages) or
- * `conversation-pop-in` (small controls); nothing loops but what says work is
+ * `mac-pop-in` (small controls); nothing loops but what says work is
  * going on, and that stops under Reduce Motion.
  */
 @import "./transcript.css";

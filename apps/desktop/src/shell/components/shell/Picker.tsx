@@ -80,6 +80,12 @@
  * control too: it is narrowed by typing, and Return does what the row says.
  */
 
+import { clamp } from "../../../model/clamp";
+import { caretToEnd } from "../../fieldCaret";
+import { grouped } from "../../../model/amounts";
+import { overflows, roomBelow } from "../../scrollRoom";
+import { useComposing } from "../../useComposing";
+import { isNowhere } from "../../window/focusAt";
 import { Segmented } from "../Segmented";
 import { withKeys } from "../../../model/keyNotation";
 import {
@@ -92,7 +98,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { PanelLayer } from "./Panel";
+import { PanelLayer, panelSheet } from "./Panel";
 import {
   activeRow,
   headingAt,
@@ -106,7 +112,7 @@ import {
   type Candidate,
   type PickerState,
 } from "../../../model/picker";
-import { readKey } from "../../../model/vimKeys";
+import { readKey, keyParts, type KeyInput } from "../../../model/vimKeys";
 import {
   pageCommandName,
   type PickerCommandId,
@@ -124,6 +130,7 @@ import {
   openCmdline,
   type CmdlineEnv,
   type CmdlineState,
+  BACKSPACE,
 } from "../../../editor/core/cmdline";
 import type { Key } from "../../../editor/core/types";
 import { isImeComposing } from "../../../model/ime";
@@ -137,7 +144,7 @@ import {
 } from "./PickerParts";
 import { ListRow, rowsPerPage, rowId, walks } from "../ListRow";
 import { Waiting } from "./SurfaceState";
-import type { LayoutRect } from "../../../model/geometry";
+import type { LayoutRect, Point } from "../../../model/geometry";
 import { PickerResume } from "../../picker/resume";
 import { SheetLeave } from "../../picker/sheetLeave";
 import {
@@ -429,16 +436,10 @@ export const NOTHING_LISTED = {
   emptyNoItems: "選択できるものはありません。",
 } as const satisfies Pick<PickerProps, "emptyNoMatch" | "emptyNoItems">;
 
+/** A command as it is; those that take a row say how (`PickerChoice`). */
 type PickerAction =
-  | "down"
-  | "up"
-  | "pageDown"
-  | "pageUp"
-  | "cancel"
-  | "send"
-  | "scope"
-  | "complete"
-  | { readonly split: boolean; readonly alternate: boolean };
+  | Exclude<PickerCommandId, "choose" | "split" | "alternate" | "makeDefault">
+  | Pick<PickerChoice, "split" | "alternate">;
 
 /** What each of the `picker` place's commands does (`model/pagePlaces.ts`). */
 const PICKER_ACTIONS: Readonly<
@@ -473,30 +474,24 @@ function pickerAction(key: Key): PickerAction | undefined {
  */
 function chordHeld(
   id: "alternate" | "split",
-  event: {
-    readonly metaKey: boolean;
-    readonly ctrlKey: boolean;
-    readonly altKey: boolean;
-    readonly shiftKey: boolean;
-  },
+  event: Pick<KeyInput, "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
 ): boolean {
   const key = placeBindings("picker").find(
     (b) => b.command === pageCommandName("picker", id),
   )?.keys[0];
-  const held = (key === undefined ? null : /^<((?:[DCMS]-)+)/u.exec(key))?.[1];
-  if (held === undefined) return false;
+  if (key === undefined) return false;
+  const { modifiers: held } = keyParts(key);
+  if (held.size === 0) return false;
   return (
-    held.includes("D-") === event.metaKey &&
-    held.includes("C-") === event.ctrlKey &&
-    held.includes("M-") === event.altKey &&
-    held.includes("S-") === event.shiftKey
+    held.has("D") === event.metaKey &&
+    held.has("C") === event.ctrlKey &&
+    held.has("M") === event.altKey &&
+    held.has("S") === event.shiftKey
   );
 }
 
 /** Keys the command line's input has (history, completion) that mean nothing in a list's field. */
 const SWALLOWED = new Set<Key>(["<S-Tab>", "<S-Up>", "<S-Down>"]);
-
-const BACKSPACE = new Set<Key>(["<BS>", "<C-h>"]);
 
 /** No registers to put: outside the Editor. */
 const NO_LINE_ENV: CmdlineEnv = {
@@ -591,7 +586,7 @@ export function Picker({
   const headingId = useId();
   const questionId = useId();
   const listId = useId();
-  const composing = useRef(false);
+  const [composing, composition] = useComposing();
   const restoreTo = useRef<HTMLElement | null>(null);
   const layout = useRef(new BaseKeys());
 
@@ -615,9 +610,7 @@ export function Picker({
    * on, not a selection to be replaced, so the caret goes after it.
    */
   const input = useInitialFocus<HTMLInputElement>((element) => {
-    if (initialQuery.length > 0) {
-      element.setSelectionRange(initialQuery.length, initialQuery.length);
-    }
+    if (initialQuery.length > 0) caretToEnd(element);
   });
   const listRef = useRef<HTMLUListElement | null>(null);
   const line = useRef<CmdlineState>(openCmdline(":", initialQuery));
@@ -674,8 +667,7 @@ export function Picker({
       queueMicrotask(() => {
         interrupted = undefined;
         const now = document.activeElement;
-        if (target.isConnected && (now === null || now === document.body))
-          target.focus();
+        if (target.isConnected && isNowhere(now)) target.focus();
       });
     },
     [],
@@ -726,7 +718,7 @@ export function Picker({
    * selects only when its screen position differs from the last one seen; the
    * first one seen is only where it was resting, and selects nothing.
    */
-  const pointerAt = useRef<{ x: number; y: number } | null>(null);
+  const pointerAt = useRef<Point | null>(null);
   const pointerMoved = (event: React.MouseEvent): boolean => {
     const last = pointerAt.current;
     pointerAt.current = { x: event.screenX, y: event.screenY };
@@ -745,10 +737,7 @@ export function Picker({
   // every row a two-line row. Why a row cannot be chosen is no second line
   // but a sentence, which its row alone grows by.
   const twoLines = rows.some((one) => one.item.detail !== undefined);
-  const drawCount = Math.min(
-    rows.length,
-    Math.max(drawnRows, active + ROWS_DRAWN / 2),
-  );
+  const drawCount = clamp(active + ROWS_DRAWN / 2, drawnRows, rows.length);
 
   // Only keyboard-driven changes scroll: a row under a hovering pointer is
   // already visible, and nudging the list beneath it makes it jump.
@@ -762,7 +751,7 @@ export function Picker({
     // Scroll the nearest scrollable ancestor by hand so outer containers and
     // the window never move. Instant, so reduced motion is respected.
     let scroller: HTMLElement | null = list;
-    while (scroller && scroller.scrollHeight <= scroller.clientHeight) {
+    while (scroller && !overflows(scroller)) {
       scroller = scroller.parentElement;
     }
     if (!scroller || scroller === document.body) {
@@ -865,7 +854,7 @@ export function Picker({
       const field = input.current;
       if (text === undefined || field === null) return;
       field.value = text;
-      field.setSelectionRange(text.length, text.length);
+      caretToEnd(field);
       line.current = cmdlineTyped(line.current, text, text.length);
       typed(text);
       return;
@@ -974,7 +963,7 @@ export function Picker({
   const showEmpty = state.ranked.length === 0 && emptyMessage !== undefined;
   // The rows under it, every one of them, so it never says another number
   // than the list shows.
-  const count = `${rows.length.toLocaleString()} 件${capped ? "以上" : ""}`;
+  const count = `${grouped(rows.length)} 件${capped ? "以上" : ""}`;
 
   // The preview column is the source's declaration (`PickerPreviewColumn`):
   // there from the first frame or never, whatever rows come, go or change.
@@ -983,7 +972,7 @@ export function Picker({
   return (
     <PanelLayer anchor={anchor} inPlace={inPlace} onPressOutside={leave}>
       <section
-        className={`picker${anchor === undefined ? "" : " is-popover"}${columned ? " has-preview" : ""}`}
+        {...panelSheet(anchor, columned ? "has-preview" : "")}
         role="dialog"
         aria-modal="true"
         // Named by the heading that is now on screen rather than by a label
@@ -1023,12 +1012,7 @@ export function Picker({
             // Answered: the field keeps the keyboard so nothing else grabs it,
             // and takes nothing.
             readOnly={taken !== undefined}
-            onCompositionStart={() => {
-              composing.current = true;
-            }}
-            onCompositionEnd={() => {
-              composing.current = false;
-            }}
+            {...composition}
             onChange={(event) => {
               typed(event.target.value);
             }}
@@ -1071,8 +1055,7 @@ export function Picker({
                 const list = event.currentTarget;
                 if (
                   drawCount < rows.length &&
-                  list.scrollTop + list.clientHeight >
-                    list.scrollHeight - list.clientHeight
+                  roomBelow(list) < list.clientHeight
                 ) {
                   setDrawnRows(drawCount + ROWS_DRAWN);
                 }
@@ -1087,7 +1070,7 @@ export function Picker({
                 return (
                   <li key={item.id} role="presentation">
                     {heading === undefined ? null : (
-                      <div className="picker-group" role="presentation">
+                      <div className="mac-list-heading" role="presentation">
                         {heading}
                       </div>
                     )}

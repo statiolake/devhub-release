@@ -1,5 +1,10 @@
 /** A task as it stands at one moment (`TaskMoment`), for the tests of the rules that decide on it. */
 
+import { requestId } from "./conversation.js";
+import { aSuppressedEvent } from "./escalationKinds.testKit.js";
+import { aCleanupHold } from "./tasks.testKit.js";
+import { aGate } from "./plan.testKit.js";
+import { anEscalationRecord } from "./escalations.testKit.js";
 import { gateId, escalationId, taskId, troubleId } from "./orchestrationIds.js";
 import { type Hold } from "./wait.js";
 import { usageLimitMarks, type Condition, type RowKind } from "./condition.js";
@@ -35,7 +40,7 @@ export function aTask(over: Partial<Task> = {}): Task {
     premiseRev: 1,
     pulls: [],
     agents: [RECORD],
-    primary: anAgentId("a1"),
+    member: anAgentId("a1"),
     createdAt: 0,
     updatedAt: 0,
     ...over,
@@ -59,17 +64,15 @@ export function aRow(kind: RowKind, rung?: Rung): Row {
 
 /** An escalation of task 1 on the board, with `over`. */
 export function anEscalation(over: Partial<Escalation> = {}): Escalation {
-  return {
-    id: 1,
-    taskId: 1,
+  return anEscalationRecord({
+    id: escalationId(1),
+    taskId: taskId(1),
     title: "質問",
-    question: { markdown: "どちら?" },
-    links: [],
-    createdAt: 0,
+    question: { markdown: "どちら?", at: 0 },
     origin: "member",
     kind: "question",
     ...over,
-  } as Escalation;
+  });
 }
 
 /** An open report on task 1, with `over`. */
@@ -146,7 +149,7 @@ export const NOW: Moment = {
   taken: new Map(),
   sessionsRead: true,
   plan: new Plan({ tasks: [], gates: [], edges: [] }),
-  leader: "leader",
+  leader: anAgentId("leader"),
   leaderStarting: false,
   off: false,
   away: false,
@@ -160,12 +163,7 @@ export const NOW: Moment = {
 const GATED = new Plan({
   tasks: [aTask()],
   gates: [
-    {
-      id: gateId(1),
-      conditions: [],
-      by: { kind: "agent", agentId: anAgentId("a1") },
-      createdAt: 0,
-    },
+    aGate({ id: gateId(1), by: { kind: "agent", agentId: anAgentId("a1") } }),
   ],
   edges: [{ from: gateRef(gateId(1)), to: taskRef(taskId(1)) }],
 });
@@ -184,12 +182,10 @@ function holding(hold: OwnHold | undefined): {
     case "cleanup":
       return {
         task: {
-          cleanupHold: {
+          cleanupHold: aCleanupHold({
             what: hold.what,
-            why: "",
             leftovers: [{ root: "/w/x", reason: "残り" }],
-            at: 0,
-          },
+          }),
         },
       };
     case "usage":
@@ -271,9 +267,13 @@ export function taskMoment(said: Said = {}): TaskMoment {
             id: anAgentId("asks"),
             ...(asks === "prompt"
               ? {
-                  permission: { request: "r1", what: "Bash: pwd", choices: [] },
+                  permission: {
+                    request: requestId("r1"),
+                    what: "Bash: pwd",
+                    choices: [],
+                  },
                 }
-              : { question: { request: "r1", questions: [] } }),
+              : { question: { request: requestId("r1"), questions: [] } }),
           }),
         ]),
     ...(working
@@ -316,12 +316,10 @@ export function taskMoment(said: Said = {}): TaskMoment {
         ? {}
         : {
             suppressed: [
-              {
+              aSuppressedEvent({
                 event: muted.kind as EventSuppression["event"],
-                subject: "",
                 by: { kind: "escalation", id: escalationId(1) },
-                at: 0,
-              },
+              }),
             ],
           }),
     },

@@ -8,6 +8,7 @@
  * page and `unread` names what DevHub has not read of it.
  */
 
+import { isRecord } from "../../../model/record.js";
 import {
 	type GitHubItem,
 	gitHubItemUrl,
@@ -80,11 +81,7 @@ export function answerJson(data: unknown): unknown {
 }
 
 function isFields(value: unknown): value is Fields {
-	return (
-		typeof value === "object" &&
-		value !== null &&
-		Object.getPrototypeOf(value) === Object.prototype
-	);
+	return isRecord(value) && Object.getPrototypeOf(value) === Object.prototype;
 }
 
 function isItem(data: Fields): data is Fields & GitHubItem {

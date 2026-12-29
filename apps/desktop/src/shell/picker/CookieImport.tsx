@@ -28,12 +28,17 @@
  * the keyboard does.
  */
 
+import { clamp } from "../../model/clamp";
+import { toggled } from "../../model/toggled";
+import { grouped } from "../../model/amounts";
 import { stepTo } from "../accessibility/roleKeys";
 import { useRef, useState } from "react";
+import type { ModalRequest } from "../../ipc/modals";
 import { Dialog } from "../components/shell/Dialog";
 import {
   type CookieSiteRow,
   FULL_MODE_NOTE,
+  broughtWords,
   IMPORT_KIND_LABELS,
   IMPORT_KINDS,
   type ImportChoice,
@@ -42,19 +47,21 @@ import {
   initiallyChecked,
   importOffer,
   PASSWORD_NOTE,
-  type PasswordsKeptOut,
   cookieRowKey,
   SENSITIVE_LABELS,
 } from "../../model/cookieSites";
 import { useInitialFocus } from "./initialFocus";
 
-export interface CookieImportProps {
-  readonly source: string;
-  readonly sites: readonly CookieSiteRow[];
-  /** How many saved passwords DevHub has already, the same: not listed. */
-  readonly same: number;
-  /** The saved passwords, where none can be brought in: not listed. */
-  readonly keptOut: PasswordsKeptOut | undefined;
+const otherKind = (kind: ImportKind): ImportKind =>
+  kind === "cookies" ? "passwords" : "cookies";
+
+const KEPT_APART = "銀行・金融、メール、ログイン・認証のサイトは、";
+
+export interface CookieImportProps
+  extends Omit<
+    Extract<ModalRequest, { readonly kind: "cookie-import" }>,
+    "kind" | "importId"
+  > {
   /** What is checked: 「取り込む」. */
   readonly onImport: (choice: ImportChoice) => void;
   readonly onCancel: () => void;
@@ -65,8 +72,6 @@ type Checked = Readonly<Record<keyof ImportChoice, ReadonlySet<string>>>;
 /** What a row's box of `kind` chooses. */
 const chosenBy = (row: CookieSiteRow, kind: ImportKind): keyof ImportChoice =>
   row.replaces === undefined ? kind : "replace";
-
-const counted = (n: number) => n.toLocaleString("en-US");
 
 /** A kind as it follows の in a box's name, spaced as Japanese spaces a Latin word. */
 const AFTER_NO: Readonly<Record<ImportKind, string>> = {
@@ -118,13 +123,13 @@ export function CookieImport({
     if (rows.length === 0) return undefined;
     const count = rows.reduce((sum, row) => sum + row[kind], 0);
     const on = new Set(rows.map((row) => row.site)).size;
-    return `${IMPORT_KIND_LABELS[kind]} ${counted(count)} 件（${counted(on)} サイト${more}）`;
+    return broughtWords(kind, count, on, more);
   };
   const parts = [
     brought("cookies"),
     brought(
       "passwords",
-      replaced > 0 ? `、うち ${counted(replaced)} 件は置き換え` : "",
+      replaced > 0 ? `、うち ${grouped(replaced)} 件は置き換え` : "",
     ),
   ].filter((part) => part !== undefined);
   const nothing = parts.length === 0;
@@ -133,8 +138,10 @@ export function CookieImport({
   // The box a row's focus lands on: the kind asked for, or the row's other
   // one when it has none of that kind (every row has one of the two).
   const kindOn = (row: CookieSiteRow, kind: ImportKind): ImportKind =>
-    row[kind] > 0 ? kind : kind === "cookies" ? "passwords" : "cookies";
-  const currentRow = Math.max(0, Math.min(active.row, shown.length - 1));
+    row[kind] > 0 ? kind : otherKind(kind);
+  // -1 while none is shown.
+  const rowWithin = (row: number) => clamp(row, 0, shown.length - 1);
+  const currentRow = rowWithin(active.row);
   const currentKind =
     shown[currentRow] === undefined
       ? active.kind
@@ -156,15 +163,13 @@ export function CookieImport({
   const toggle = (row: CookieSiteRow, kind: ImportKind) => {
     const what = chosenBy(row, kind);
     const key = cookieRowKey(row);
-    setChecked((before) => {
-      const next = new Set(before[what]);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return { ...before, [what]: next };
-    });
+    setChecked((before) => ({
+      ...before,
+      [what]: toggled(before[what], key),
+    }));
   };
   const move = (row: number, kind: ImportKind) => {
-    const index = Math.max(0, Math.min(shown.length - 1, row));
+    const index = rowWithin(row);
     const target = shown[index];
     if (target === undefined) return;
     const on = kindOn(target, kind);
@@ -181,16 +186,16 @@ export function CookieImport({
       title={IMPORT_HEADING}
       question={
         keptOut === undefined
-          ? `${source} の Cookie と保存されたパスワードを、サイトごとに選んだ分だけ取り込みます。Cookie は DevHub のブラウザに、パスワードは DevHub のログイン情報になります。銀行・金融、メール、ログイン・認証のサイトは、どちらも最初は選ばれていません。${
+          ? `${source} の Cookie と保存されたパスワードを、サイトごとに選んだ分だけ取り込みます。Cookie は DevHub のブラウザに、パスワードは DevHub のログイン情報になります。${KEPT_APART}どちらも最初は選ばれていません。${
               offer.replace.length === 0
                 ? ""
                 : "DevHub にあるものと違うパスワードは、選んだものだけを置き換えます。"
             }${
               same === 0
                 ? ""
-                : `DevHub にあるものと同じパスワード ${counted(same)} 件は、一覧に出していません。`
+                : `DevHub にあるものと同じパスワード ${grouped(same)} 件は、一覧に出していません。`
             }`
-          : `${source} の Cookie を、サイトごとに選んだ分だけ DevHub のブラウザに取り込みます。銀行・金融、メール、ログイン・認証のサイトは、最初は選ばれていません。保存されたパスワード ${counted(keptOut.count)} 件は取り込めません。${keptOut.reason.shown}`
+          : `${source} の Cookie を、サイトごとに選んだ分だけ DevHub のブラウザに取り込みます。${KEPT_APART}最初は選ばれていません。保存されたパスワード ${grouped(keptOut.count)} 件は取り込めません。${keptOut.reason.shown}`
       }
       note={
         keptOut === undefined ? (
@@ -355,13 +360,12 @@ export function CookieImport({
                         event.key === "ArrowRight"
                       ) {
                         event.preventDefault();
-                        const other =
-                          kind === "cookies" ? "passwords" : "cookies";
+                        const other = otherKind(kind);
                         if (row[other] > 0) move(index, other);
                       }
                     }}
                   />
-                  {`${counted(row[kind])} 件`}
+                  {`${grouped(row[kind])} 件`}
                 </label>
               ),
             )}

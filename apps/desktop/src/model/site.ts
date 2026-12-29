@@ -9,6 +9,9 @@
 
 import { getDomain } from "tldts";
 
+export const ALL_A_SITE_LEFT =
+  "（Cookie、保存したデータ、キャッシュ、サービスワーカー）";
+
 /**
  * The site of a host, or of a cookie's domain. An address, a single label
  * (`localhost`) and a public suffix itself are each their own.

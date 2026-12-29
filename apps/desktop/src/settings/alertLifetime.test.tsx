@@ -29,7 +29,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SettingsRead } from "../ipc/settings";
-import type { SettingsClient } from "./client";
+import type { SettingsApi } from "../ipc/settings";
 import { SettingsApp } from "./SettingsApp";
 import { reportUnhandled } from "../shell/failure";
 import { testClient, testConfig, testSnapshot } from "./settings.testKit";
@@ -57,7 +57,7 @@ function harness({ refuse = false }: { refuse?: boolean } = {}) {
   const attempted = () => attempts;
   let refusal: ConfigDiagnostic = REFUSAL;
   let push: ((read: SettingsRead) => void) | undefined;
-  const client: SettingsClient = {
+  const client: SettingsApi = {
     ...base.client,
     change: async (change) => {
       attempts += 1;

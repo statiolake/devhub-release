@@ -34,24 +34,26 @@
  * asks for are being read, filled in place.
  */
 
+import { busyMarks } from "../shell/components/busyMarks";
+import type { ExtensionAsk } from "../model/extensions/status";
 import { BusyGlyph } from "../shell/components/BusyGlyph";
 import { Fold } from "../shell/components/Fold";
 import { Waiting } from "../shell/components/shell/SurfaceState";
 import { useCallback, useEffect, useState } from "react";
-import type { Config } from "../model/config";
 import { setTo } from "../model/settingsChange";
-import type {
-  ExtensionAskWire,
-  ExtensionPress,
-  ExtensionPressedWire,
-  ExtensionsSettingsApi,
-  ExtensionsWire,
-  PressOf,
+import {
+  isUnderWay,
+  type ExtensionPress,
+  type ExtensionPressedWire,
+  type ExtensionsSettingsApi,
+  type ExtensionsWire,
+  type PressOf,
 } from "../ipc/extensions";
 import {
   extensionMismatch,
   extensionNeeds,
   extensionStateWords,
+  extensionInstallWords,
 } from "../model/extensionStanding";
 import {
   EmptyLine,
@@ -62,10 +64,10 @@ import {
   useSettingShown,
   Row,
 } from "./controls";
-import type { ApplyEdits } from "./SettingRow";
-import { RETRY_LABEL } from "../model/noticeWords";
+import type { SettingsPartProps } from "./SettingRow";
+import { NOT_NOW_LABEL, RETRY_LABEL } from "../model/noticeWords";
 import { failureLine } from "../model/failure";
-import type { Readout } from "../ipc/failure";
+import type { Readout } from "../model/appError";
 import { failureWords } from "../shell/failure";
 
 /** How an extension comes to be here. */
@@ -89,15 +91,12 @@ function RepositoryName({ repository }: { readonly repository: string }) {
 interface Confirm {
   readonly tag: string;
   readonly title: string;
-  readonly asks: readonly ExtensionAskWire[];
+  readonly asks: readonly ExtensionAsk[];
   /** Newer than the settings name: once allowed, they name it. */
   readonly newer: boolean;
   /** Installed by a press now, so "Not now" can put it away. */
   readonly fresh: boolean;
 }
-
-const isUnderWay = (pressed: ExtensionPressedWire | undefined): boolean =>
-  pressed?.stands === "waiting" || pressed?.stands === "working";
 
 /** What a press under way is doing. */
 function underWayWords(pressed: ExtensionPressedWire): string {
@@ -122,7 +121,7 @@ export function Asks({
   asks,
   open = false,
 }: {
-  readonly asks: readonly ExtensionAskWire[];
+  readonly asks: readonly ExtensionAsk[];
   readonly open?: boolean;
 }) {
   const counts = asks
@@ -156,10 +155,8 @@ export function ExtensionsGroup({
   config,
   change,
   api,
-}: {
-  readonly config: Config;
-  readonly change: ApplyEdits;
-  readonly api: ExtensionsSettingsApi | undefined;
+}: SettingsPartProps & {
+  readonly api: ExtensionsSettingsApi;
 }) {
   const [heard, setHeard] = useState<ExtensionsWire>();
   const [listFailure, setListFailure] = useState<string>();
@@ -171,18 +168,16 @@ export function ExtensionsGroup({
     setHeard(read.value);
     setListFailure(undefined);
   }, []);
-  const said = (asked: Promise<void>) => {
+  const said = useCallback((asked: Promise<void>) => {
     asked.catch((error: unknown) => {
       setListFailure(failureWords(error));
     });
-  };
+  }, []);
   const look = useCallback(() => {
-    api?.look().catch((error: unknown) => {
-      setListFailure(failureWords(error));
-    });
-  }, [api]);
+    said(api.look());
+  }, [api, said]);
   useEffect(() => {
-    const stop = api?.onExtensions(hear);
+    const stop = api.onExtensions(hear);
     look();
     return stop;
   }, [api, hear, look]);
@@ -190,7 +185,7 @@ export function ExtensionsGroup({
   const rows = heard?.rows;
   const pressedOn = (name: string) => heard?.pressed[name];
   const press = (...presses: readonly PressOf[]) => {
-    if (api !== undefined) said(api.press(presses));
+    said(api.press(presses));
   };
   const pressOne = (repository: string, one: ExtensionPress) => {
     press({ repository, press: one });
@@ -265,8 +260,7 @@ export function ExtensionsGroup({
               type="button"
               className="mac-button"
               data-kind="primary"
-              data-busy={running ? "" : undefined}
-              aria-busy={running || undefined}
+              {...busyMarks(running)}
               disabled={running}
               aria-describedby="sf-extension-sync-why"
               onClick={matchAll}
@@ -428,11 +422,7 @@ export function ExtensionsGroup({
                     });
                   }}
                 >
-                  {row?.state === "damaged"
-                    ? `${extension.version} を再インストール`
-                    : row?.installedTag === undefined
-                      ? `${extension.version} をインストール`
-                      : `${extension.version} に更新`}
+                  {extensionInstallWords(extension.version, row)}
                 </button>
               </div>
             ) : null}
@@ -466,10 +456,10 @@ export function ExtensionsGroup({
                       className="mac-button"
                       disabled={busy}
                       onClick={() => {
-                        if (api !== undefined) said(api.putAway(name));
+                        said(api.putAway(name));
                       }}
                     >
-                      今はしない
+                      {NOT_NOW_LABEL}
                     </button>
                   ) : null}
                   <span className="mac-caption">
@@ -551,6 +541,11 @@ export function ExtensionsGroup({
                 {problem}
               </p>
             ))}
+            {(row?.remarks ?? []).map((remark) => (
+              <p key={remark} className="mac-caption">
+                {remark}
+              </p>
+            ))}
           </section>
         );
       })}
@@ -601,10 +596,8 @@ export function ExtensionsSection({
   config,
   change,
   extensions,
-}: {
-  readonly config: Config;
-  readonly change: ApplyEdits;
-  readonly extensions?: ExtensionsSettingsApi;
+}: SettingsPartProps & {
+  readonly extensions: ExtensionsSettingsApi;
 }) {
   useSettingShown("extensions");
   return (

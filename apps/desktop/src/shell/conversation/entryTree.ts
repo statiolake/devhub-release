@@ -10,6 +10,8 @@
  * props as they were and `memo` can skip them.
  */
 
+import { sameList } from "../../model/sameList";
+import { entryParent } from "../../model/conversation";
 import { KeyedListeners } from "../../model/listeners";
 import { latestPlan } from "../../model/conversationReadings";
 import type {
@@ -35,14 +37,6 @@ export interface EntryTree {
 export const NO_ENTRIES: readonly TranscriptEntry[] = [];
 export const NO_REQUESTS: readonly PendingRequest[] = [];
 
-function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let index = 0; index < a.length; index += 1) {
-    if (a[index] !== b[index]) return false;
-  }
-  return true;
-}
-
 function reuse<K, T>(
   grouped: Map<K, T[]>,
   previous: ReadonlyMap<K, readonly T[]> | undefined,
@@ -50,7 +44,7 @@ function reuse<K, T>(
   const kept = new Map<K, readonly T[]>();
   for (const [key, items] of grouped) {
     const before = previous?.get(key);
-    kept.set(key, before && sameItems(before, items) ? before : items);
+    kept.set(key, before && sameList(before, items) ? before : items);
   }
   return kept;
 }
@@ -61,7 +55,7 @@ export function entryTree(
 ): EntryTree {
   const children = new Map<EntryId | null, TranscriptEntry[]>();
   for (const entry of transcript.entries) {
-    const parent = entry.kind === "turn-end" ? null : entry.parent;
+    const parent = entryParent(entry);
     let group = children.get(parent);
     if (!group) {
       group = [];
@@ -87,7 +81,7 @@ export function entryTree(
     children: reuse(children, previous?.children),
     requests: reuse(requests, previous?.requests),
     unattached:
-      previous && sameItems(previous.unattached, unattached)
+      previous && sameList(previous.unattached, unattached)
         ? previous.unattached
         : unattached,
     latestPlan: latestPlan(transcript)?.entry,

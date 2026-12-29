@@ -6,7 +6,8 @@
  * ssh: `stdPlace.test.ts`.
  */
 
-import { execFileSync } from "node:child_process";
+import { git } from "../../src/model/git.testKit.js";
+import { until } from "../../src/model/waiting.testKit.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -230,28 +231,6 @@ describe("std/watch's rule", () => {
 const machine = {
   place: { role: "machine" },
 } as unknown as ExtensionContext;
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "t",
-      GIT_AUTHOR_EMAIL: "t@example.com",
-      GIT_COMMITTER_NAME: "t",
-      GIT_COMMITTER_EMAIL: "t@example.com",
-    },
-  });
-}
-
-async function until(what: string, check: () => boolean, ms = 10_000) {
-  const deadline = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
 
 describe("std/watch on this machine", () => {
   const open: Watch[] = [];

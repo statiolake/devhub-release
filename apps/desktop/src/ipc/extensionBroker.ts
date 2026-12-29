@@ -44,6 +44,8 @@
  * Pure, with type-only imports, like `extensionHost.ts`.
  */
 
+import type { WorkspaceId } from "../model/ids.js";
+import type { StoredList, ListDrawn } from "../model/editorSessionFile.js";
 import type { ProgramEnded } from "../model/endedWords.js";
 import type { ApprovedCapabilities } from "../model/extensions/capabilities.js";
 import type {
@@ -58,6 +60,9 @@ import type {
 	ServerLaunch,
 	TextEdit,
 	WorkspaceInfo,
+	FrameSource,
+	ServerLaunchOverride,
+	ExtensionContext,
 } from "../../../../packages/extension-api/devhub.js";
 import type { JsonValue } from "../model/jsonValue.js";
 import type { WorkspaceSide } from "../model/workspaceFile.js";
@@ -70,6 +75,7 @@ import type {
 } from "../model/extensions/manifest.js";
 import type { ExtensionCommandWire } from "./extensionCommands.js";
 import type { LspServerStatus } from "./extensionHost.js";
+import { HOUR_MS } from "../model/clock.js";
 
 /**
  * Where a Workspace's host runs, told with its port (`UiHostConnect`): the
@@ -106,22 +112,26 @@ export interface BrokerConfig {
 	readonly extensions: readonly BrokerExtension[];
 }
 
+/** The extension of `repository` among those that may run; undefined: none is. */
+export const extensionOf = (
+	config: BrokerConfig,
+	repository: string,
+): BrokerExtension | undefined =>
+	config.extensions.find((one) => one.repository === repository);
+
 /** A part's own facts, given to its `activate` (`ExtensionContext`'s). */
 export interface PartInit {
-	readonly extension: {
-		readonly repository: string;
-		readonly name: string;
-		readonly version: string;
-		/** The unpacked directory in the part's place. */
-		readonly directory: string;
-	};
+	readonly extension: Pick<
+		ExtensionContext["extension"],
+		"name" | "version" | "directory"
+	> & { readonly repository: string };
 	readonly role: PartRole;
 	/** The part's bundled file, absolute in its place. */
 	readonly main: string;
 	/** The Workspace's folder in the part's place; absent for a `ui` part. */
 	readonly root?: string;
 	/** The Workspace a `machine` or `toolchain` part serves. */
-	readonly workspace?: WorkspaceInfo;
+	readonly workspace?: OpenWorkspace;
 	/** Its settings in effect (`extensionPartSettings`). */
 	readonly settings: PartSettingsWire;
 }
@@ -139,6 +149,10 @@ export interface PartAddress {
 	readonly role: PartRole;
 }
 
+/** One word for a part, to keep it by. */
+export const partKey = ({ extension, role }: PartAddress): string =>
+	`${extension}\u0000${role}`;
+
 /** One part's call to another's `handle`d method. */
 export interface PartCallParams {
 	readonly extension: string;
@@ -146,14 +160,12 @@ export interface PartCallParams {
 	readonly to: PartRole;
 	readonly method: string;
 	readonly args: readonly JsonValue[];
-	/** The Workspace whose part a `ui` part reaches (`part(role, { workspace })`). */
+	/** The Workspace whose part a `ui` part reaches, as it named it (`part(role, { workspace })`). */
 	readonly workspace?: string;
 }
 
 /** A part's call into DevHub: an `API_MEMBERS` member and its arguments. */
-export interface ExtCallParams {
-	readonly extension: string;
-	readonly role: PartRole;
+export interface ExtCallParams extends PartAddress {
 	readonly member: string;
 	readonly args: readonly JsonValue[];
 	/**
@@ -163,19 +175,22 @@ export interface ExtCallParams {
 	readonly subscription?: string;
 }
 
+/** An extension's list buffer to make (`editor.listBuffer`); `id` is the broker's. */
+export interface NewListBuffer
+	extends Pick<StoredList, "title" | "text">,
+		ListDrawn {
+	readonly id: string;
+}
+
 /** A `BROKER_MESSAGES` entry, to a part's subscription. */
-export interface PartEventParams {
-	readonly extension: string;
-	readonly role: PartRole;
+export interface PartEventParams extends PartAddress {
 	/** A key of `BROKER_MESSAGES`. */
 	readonly message: string;
 	readonly subscription: string;
 	readonly args: readonly JsonValue[];
 }
 
-export interface PartExitedParams extends ProgramEnded {
-	readonly extension: string;
-	readonly role: PartRole;
+export interface PartExitedParams extends PartAddress, ProgramEnded {
 	/** Its last lines of stderr. */
 	readonly stderr: string;
 }
@@ -196,7 +211,7 @@ export interface ExtensionInfoWire {
 		readonly node: NodeFlags | null;
 		/** Each instance: where it runs and its state. */
 		readonly instances: readonly {
-			readonly workspace: string | null;
+			readonly workspace: WorkspaceId | null;
 			readonly place: string;
 			readonly state: PartStateWire;
 			readonly message?: string;
@@ -212,11 +227,9 @@ export interface RegisteredCommandWire {
 }
 
 /** An Editor extension's ex command, as the Editor page defines it (`EditorStartWire.commands`). */
-export interface EditorCommandWire {
-	readonly repository: string;
-	readonly name: string;
-	readonly ex: string;
-}
+export type EditorCommandWire = Required<
+	Pick<ExtensionCommandWire, "repository" | "name" | "ex">
+>;
 
 // ---- pages -------------------------------------------------------------------------
 
@@ -237,7 +250,7 @@ export type PartFile = { readonly file: string } | { readonly beyond: string };
 
 /** What a `pane` line would do, as far as who may run it goes (`main/extensions/paneLine.ts`). */
 export interface PaneLineWire {
-	/** The Workspace it names; `null`: none. */
+	/** The Workspace it names, as it is written there; `null`: none. */
 	readonly workspace: string | null;
 	/** It is about the whole window: the questions waiting in it. */
 	readonly wholeWindow: boolean;
@@ -245,24 +258,32 @@ export interface PaneLineWire {
 	readonly starts: { readonly program: string | null } | null;
 }
 
+/** An open Workspace's facts, as the extension API has them, by DevHub's own id. */
+export interface OpenWorkspace extends WorkspaceInfo {
+	readonly id: WorkspaceId;
+}
+
+/** One part in one place. */
+export interface PlacedPart {
+	readonly repository: string;
+	readonly role: PartRole;
+	/** The Workspace it serves; `null` for a `ui` part. */
+	readonly workspace: WorkspaceId | null;
+}
+
 /**
  * A member main answers (`ext/service`): the clipboard, the
  * browser, a Workspace's terminal, notifications and questions, secrets,
- * storage, Agents. `workspace` is the caller's own Workspace (a `ui` part's
- * is the page that last activated it; `null` before any); `args` are the
- * member's as a part sent them, a Workspace member's first one the id
+ * storage, Agents. `args` are the member's as a part sent them, a Workspace member's first one the id
  * (`page.reveal`'s too: the one its page is open in).
  */
-export interface MainServiceParams {
-	readonly repository: string;
-	readonly role: PartRole;
-	readonly workspace: string | null;
+export interface MainServiceParams extends PlacedPart {
 	/**
 	 * The Workspaces the caller serves: a host part's own; a `ui` part's,
 	 * those it has a page open in. What acts on an Agent or a page of a
 	 * Workspace goes by it (`API_MEMBERS`' `served` and `agent`).
 	 */
-	readonly reach: readonly string[];
+	readonly reach: readonly WorkspaceId[];
 	/** An `API_MEMBERS` path. */
 	readonly member: string;
 	readonly args: readonly JsonValue[];
@@ -274,7 +295,7 @@ export interface MainServiceParams {
  * or its container and nowhere else.
  */
 export type TerminalRunArgs = readonly [
-	workspace: string,
+	workspace: WorkspaceId,
 	argv: readonly string[],
 	options: {
 		readonly in: WorkspaceSide | "container";
@@ -285,39 +306,42 @@ export type TerminalRunArgs = readonly [
 /**
  * A surface opens an extension's page (`page/open`): the broker starts its
  * `ui` part (a long wait) and sends it `pages.open`.
- * `pageId` is the surface's, unique in it; the broker keys the page by its
+ * `surfacePage` is the surface's, unique in it; the broker keys the page by its
  * port and this id.
  */
 export interface PageOpenParams {
 	readonly extension: string;
-	readonly pageId: string;
+	readonly surfacePage: string;
 }
+
+/** Whose message the parts' `middleware` is given: DevHub's (`send`), or the server's (`receive`). */
+export type HookWay = "send" | "receive";
 
 /** What happened on a page, from its surface (`page/event`). */
 export type PageEventParams =
 	| {
-			readonly pageId: string;
+			readonly surfacePage: string;
 			readonly event: "action";
 			readonly name: string;
 			readonly item: JsonValue;
 	  }
-	| { readonly pageId: string; readonly event: "show" | "hide" | "close" };
+	| { readonly surfacePage: string; readonly event: "show" | "hide" | "close" };
 
 /** The page's tree, to its surface (`page/render`); `regions` are `PageNode`s. */
 export interface PageRenderParams {
-	readonly pageId: string;
+	readonly surfacePage: string;
 	readonly regions: readonly JsonValue[];
 }
 
 /** The page's badge (`page/badge`); `null` clears it. */
 export interface PageBadgeParams {
-	readonly pageId: string;
+	readonly surfacePage: string;
 	readonly badge: number | string | null;
 }
 
 /** The page's whole set of notices (`page/notices`); `[]` resolves them. */
 export interface PageNoticesParams {
-	readonly pageId: string;
+	readonly surfacePage: string;
 	readonly notices: readonly PageNotice[];
 }
 
@@ -327,39 +351,31 @@ export interface PageNoticesParams {
  * it is the program's.
  */
 export interface PageFailedParams {
-	readonly pageId: string;
+	readonly surfacePage: string;
 	readonly message: string;
 	readonly refused: boolean;
 }
 
 /** Move the page's focus (`page/reveal`), which main has shown; `target` is a `RevealTarget`, or null. */
 export interface PageRevealParams {
-	readonly pageId: string;
+	readonly surfacePage: string;
 	readonly target: JsonValue;
 }
 
 /**
- * A web frame's source as its surface asks for its files: the
- * extension's own `page/` directory (`page`: the entry, a path under it) or
- * a directory a part served (`served`: the broker's id, `frames.serve`).
- */
-export type FrameSourceWire =
-	| { readonly page: string }
-	| { readonly served: string; readonly path: string };
-
-/**
  * A file of a page's frame (`frame/read`): `path` is under the source's
- * directory; the answer is the bytes, base64.
+ * directory (the extension's own `page/`, or the one a part served, by the
+ * broker's id); the answer is the bytes, base64.
  */
 export interface FrameReadParams {
-	readonly pageId: string;
-	readonly source: FrameSourceWire;
+	readonly surfacePage: string;
+	readonly source: FrameSource;
 	readonly path: string;
 }
 
 /** A frame's message (`devhub.post` there; `frame/message`), or one to it (`frame.post`; `frame/post`). */
 export interface FrameMessageParams {
-	readonly pageId: string;
+	readonly surfacePage: string;
 	/** The `frame` node's id. */
 	readonly frame: string;
 	readonly message: JsonValue;
@@ -380,9 +396,9 @@ export interface EditorMarksParams<T> {
 /**
  * A part instance: `starting` (asked for, `activate` not done), `running`,
  * `stopped` (deactivated, its host gone), `crashed` (died, restarting
- * under the rule), `down` (died more often than the rule allows). An
- * instance whose start failed (no host there, `activate` threw) is not
- * kept: the next event starts it afresh, and the failure is in the log.
+ * under the rule; or its `activate` threw, and the next event starts it
+ * afresh), `down` (died more often than the rule allows). An instance with
+ * no host there to start in is not kept.
  */
 export type PartStateWire =
 	| "starting"
@@ -438,15 +454,18 @@ export interface LspPartHooks {
  */
 export const DEACTIVATE_MS = 5_000;
 
+/** Whose names a part's files are told in: the machine's, or the part's own place's. */
+export type FilesSide = "machine" | "place";
+
 /** How long a part's calls wait, either way: on a person (`ui.ask`) or a long build. */
-export const PART_CALL_TIMEOUT_MS = 60 * 60_000;
+export const PART_CALL_TIMEOUT_MS = HOUR_MS;
 
 /**
  * The broker's requests, by method. `part/call` goes both ways: a host
  * asks the broker for another part, and the broker asks the target's host.
  */
 export interface BrokerMethods {
-	/** Main: the parts of `repository` that are down are let go, to start afresh at their next event. */
+	/** Main: the parts of `repository` that are down or did not activate are let go, to start afresh at their next event. */
 	"broker/retry": {
 		readonly params: { readonly repository: string };
 		readonly result: null;
@@ -457,20 +476,21 @@ export interface BrokerMethods {
 	 * coming (`down`, in the person's words).
 	 */
 	"ext/host": {
-		readonly params: { readonly workspace: string; readonly role: PartRole };
+		readonly params: {
+			readonly workspace: WorkspaceId;
+			readonly role: PartRole;
+		};
 		readonly result: { readonly down: string | null };
 	};
 	"ext/deliver": {
-		readonly params: {
-			readonly repository: string;
-			readonly workspace: string;
-			readonly role: PartRole;
+		readonly params: Omit<PlacedPart, "workspace"> & {
+			readonly workspace: WorkspaceId;
 		};
 		readonly result:
 			| {
 					readonly directory: string;
 					readonly root: string;
-					readonly workspace: WorkspaceInfo;
+					readonly workspace: OpenWorkspace;
 					/** It may start because the folder is trusted: asked again when trust changes. */
 					readonly byTrust: boolean;
 			  }
@@ -535,7 +555,7 @@ export interface BrokerMethods {
 	 * settings from it.
 	 */
 	"broker/settingsTree": {
-		readonly params: { readonly workspace: string | null };
+		readonly params: { readonly workspace: WorkspaceId | null };
 		readonly result: { readonly [key: string]: JsonValue };
 	};
 	/**
@@ -553,8 +573,8 @@ export interface BrokerMethods {
 	};
 	/** The broker asks main for a Workspace's facts, for `pages.open`. */
 	"ext/workspace": {
-		readonly params: { readonly workspace: string };
-		readonly result: WorkspaceInfo;
+		readonly params: { readonly workspace: WorkspaceId };
+		readonly result: OpenWorkspace;
 	};
 	/** The broker asks main what a `pane` line of a part's would do; `null`: it does not read. */
 	"ext/paneLine": {
@@ -573,7 +593,7 @@ export interface BrokerMethods {
 	 */
 	"command/run": {
 		readonly params: {
-			readonly workspace: string;
+			readonly workspace: WorkspaceId;
 			readonly extension: string;
 			readonly id: string;
 			/** The words after the id: a key binding's `args` (`model/keybindings.ts`). */
@@ -591,7 +611,7 @@ export interface BrokerMethods {
 	 */
 	"command/list": {
 		readonly params: {
-			readonly workspace: string;
+			readonly workspace: WorkspaceId;
 			readonly extension: string;
 		};
 		readonly result: { readonly commands: readonly RegisteredCommandWire[] };
@@ -604,10 +624,10 @@ export interface BrokerMethods {
 	 */
 	"ext/files": {
 		readonly params: {
-			readonly workspace: string;
+			readonly workspace: WorkspaceId;
 			readonly role: PartRole;
 			readonly files: readonly string[];
-			readonly to: "machine" | "place";
+			readonly to: FilesSide;
 		};
 		readonly result: { readonly files: readonly PartFile[] };
 	};
@@ -637,13 +657,7 @@ export interface BrokerMethods {
 	};
 	/** The broker to the Editor page: a new `list` buffer, below the current window; `id` is the broker's. */
 	"editor/listBuffer": {
-		readonly params: {
-			readonly id: string;
-			readonly title: string;
-			readonly text: string;
-			readonly language?: string;
-			readonly follow?: boolean;
-		};
+		readonly params: NewListBuffer;
 		readonly result: null;
 	};
 	/** The broker to the Editor page: text added at a list buffer's end. */
@@ -675,7 +689,7 @@ export interface BrokerMethods {
 	 */
 	"link/file": {
 		readonly params: {
-			readonly workspace: string;
+			readonly workspace: WorkspaceId;
 			readonly file: string;
 			readonly line?: number;
 		};
@@ -687,7 +701,7 @@ export interface BrokerMethods {
 	 * `failures` says each that did not.
 	 */
 	"broker/resume": {
-		readonly params: { readonly workspace: string };
+		readonly params: { readonly workspace: WorkspaceId };
 		readonly result: { readonly failures: readonly string[] };
 	};
 	/** The broker to a part's host: its request to its server (`languages.sendRequest`). */
@@ -702,7 +716,7 @@ export interface BrokerMethods {
 	};
 	/** A host to the broker: DevHub's message (`send`) or the server's (`receive`), through the parts' `middleware`. */
 	"lsp/part/hook": {
-		readonly params: LspPartMessage & { readonly hook: "send" | "receive" };
+		readonly params: LspPartMessage & { readonly hook: HookWay };
 		readonly result: JsonValue;
 	};
 	/**
@@ -717,10 +731,7 @@ export interface BrokerMethods {
 			readonly server: string;
 			readonly launch: ServerLaunch;
 		};
-		readonly result: {
-			readonly command?: readonly string[];
-			readonly env?: { readonly [name: string]: string };
-		} | null;
+		readonly result: ServerLaunchOverride | null;
 	};
 	/** A host to a part's process (Node IPC): run `activate`. */
 	"part/activate": { readonly params: PartInit; readonly result: null };
@@ -736,19 +747,21 @@ export interface BrokerNotifications {
 	 * stopped when refused; those an event would have started start.
 	 */
 	"broker/trustChanged": null;
+	/** The broker to main: a part started, stopped or failed: `ext/info` says how they stand. */
+	"broker/partsChanged": null;
 	/** Main to the broker: the theme changed (`ui.onDidChangeTheme`). */
 	"broker/themeChanged": null;
 	/** Main to the broker: a Workspace's Agents, or the one beside it, changed (`agents.onDidChange`). */
-	"broker/agentsChanged": { readonly workspace: string };
+	"broker/agentsChanged": { readonly workspace: WorkspaceId };
 	/**
 	 * Main to the broker: `workspace` has been inactive for
 	 * `INACTIVE_STOP_MS`: its `machine` and `toolchain` parts
 	 * stop (`deactivate`, then the usual stop), remembered for `broker/resume`.
 	 */
-	"broker/suspend": { readonly workspace: string };
+	"broker/suspend": { readonly workspace: WorkspaceId };
 	/** Main to the broker: a Workspace's settings changed (`workspace.settings.onDidChange`). */
 	"broker/workspaceSettings": {
-		readonly workspace: string;
+		readonly workspace: WorkspaceId;
 		readonly settings: { readonly [key: string]: JsonValue };
 	};
 	/**
@@ -767,11 +780,10 @@ export interface BrokerNotifications {
 	/** The Editor page to the broker: its current window changed (`ui.active`); `null` for none. */
 	"ui/active": { readonly active: ActiveEditorWire | null };
 	"ext/notify": ExtCallParams;
-	"ext/unsubscribe": {
-		readonly extension: string;
-		readonly role: PartRole;
-		readonly subscription: string;
-	};
+	"ext/unsubscribe": Pick<
+		PartEventParams,
+		"extension" | "role" | "subscription"
+	>;
 	"part/exited": PartExitedParams;
 	/** The broker to a part's host: `languages.sendNotification`. */
 	"lsp/part/notify": LspPartMessage;

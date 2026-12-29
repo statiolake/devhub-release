@@ -36,16 +36,18 @@
  * before the controller, read the file a second time on its own.
  */
 
+import { oneAtATime } from "../../model/inTurn.js";
+import { settingsRefused } from "../../model/requestRefusals.js";
 import { failureStack } from "../../model/failure.js";
 import { Listeners } from "../../model/listeners.js";
-import { isMissing } from "../../model/atomicFile.js";
+import { isMissing } from "../../model/isMissing.js";
 import { maskConfig, unmaskConfig } from "../../model/configSecrets.js";
 import { type SettingsChange, withEdits } from "../../model/settingsChange.js";
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { basename, dirname, join } from "node:path";
-import type { AppErrorWire } from "../../ipc/failure.js";
+import type { AppError } from "../../model/appError.js";
 import { applyInjectedTexts } from "../../model/injectedTexts.js";
 import { ConfigError, type ConfigDiagnostic } from "../../model/configError.js";
 import {
@@ -76,9 +78,12 @@ import {
 	type ProfileLocations,
 } from "../../model/profile.js";
 import { hintSentences, leftOutNotice } from "../../model/diagnosticReason.js";
-import { RELOAD_LABEL, type PendingChange } from "../../model/pendingChange.js";
+import {
+	type PendingChange,
+	WaitingChange,
+	changedOutsideWords,
+} from "../../model/pendingChange.js";
 import { UNSHOWN_CHANGE } from "../../model/settingsDiff.js";
-import { settingsRefused } from "../../model/wire.js";
 import {
 	SETTINGS_FILE_NAME,
 	USER_SETTINGS,
@@ -106,7 +111,7 @@ export interface SettingsListener {
 	 * The file was edited into something DevHub cannot read; what DevHub runs
 	 * on has not changed. Said once per refusal.
 	 */
-	readonly refused?: (notice: AppErrorWire) => void;
+	readonly refused?: (notice: AppError) => void;
 	/**
 	 * What was accepted leaves these entries of the file out (`leftOut`), said
 	 * after `accepted`; not again while they are the same.
@@ -129,21 +134,21 @@ export interface SettingsReader {
 
 export class RunningSettings implements SettingsReader {
 	#config!: Config;
-	/** The last of what reads or writes the file in turn (`#inTurn`). */
-	#last: Promise<unknown> = Promise.resolve();
+	/** What reads the file to act on it, or writes it, one at a time, in the order asked. */
+	readonly #inTurn = oneAtATime();
 	#setAside: SetAsideProfile | undefined;
 	/** Whether `#config` came from the file, rather than being `closedConfig`. */
 	#fromFile: boolean;
 	/** The notice the launch raised, if it could not use the file. */
-	readonly #launchRefusal: AppErrorWire | undefined;
+	readonly #launchRefusal: AppError | undefined;
 	/** What was last said to be wrong with the file, so that what stays so is said once. */
 	#said: string | undefined;
 	/** Whether that is the whole file (rather than entries of the file in use). */
 	#wholeRefused: boolean;
 	/** The file as it is now, read and not adopted: it waits for the person. */
-	#pending:
-		| { readonly loaded: LoadedConfig; readonly change: PendingChange }
-		| undefined;
+	readonly #waiting = new WaitingChange<LoadedConfig>((change) => {
+		this.#listeners.each((listener) => listener.pending?.(change));
+	});
 	readonly #listeners = new Listeners<SettingsListener>();
 
 	private constructor(
@@ -225,13 +230,9 @@ export class RunningSettings implements SettingsReader {
 				"[devhub] settings could not be read:",
 				failureStack(error),
 			);
-			// A load that failed for a reason the store did not name is still
-			// the file not loading; the log has the error itself.
-			const diagnostic: ConfigDiagnostic =
-				error instanceof ConfigError ? error.diagnostic : { code: "io" };
 			return new RunningSettings(store, profile, {
 				kind: "refused",
-				diagnostic,
+				diagnostic: diagnosticOf(error),
 			});
 		}
 	}
@@ -278,7 +279,7 @@ export class RunningSettings implements SettingsReader {
 	}
 
 	/** Why this run started without the file (`closedConfig`), when it did. */
-	get launchRefusal(): AppErrorWire | undefined {
+	get launchRefusal(): AppError | undefined {
 		return this.#launchRefusal;
 	}
 
@@ -328,35 +329,33 @@ export class RunningSettings implements SettingsReader {
 		return this.#inTurn(() => this.#check());
 	}
 
+	/** What the file says now is what DevHub runs by; nothing waits for the person's word. */
+	#take(loaded: LoadedConfig): void {
+		this.#waiting.withdraw();
+		this.store.adopt(loaded);
+		this.#accept(loaded);
+	}
+
 	async #check(): Promise<void> {
 		let outcome: Awaited<ReturnType<ConfigStore["peek"]>>;
 		try {
 			outcome = await this.store.peek();
 		} catch (error) {
 			// Nothing of a file that does not read waits for an answer.
-			this.#withdraw();
-			this.#refuse(
-				error instanceof ConfigError ? error.diagnostic : { code: "io" },
-			);
+			this.#waiting.withdraw();
+			this.#refuse(diagnosticOf(error));
 			return;
 		}
 		const current = this.store.current();
-		if (outcome.kind === "changed" && current === undefined) {
-			this.store.adopt(outcome.loaded);
-			this.#accept(outcome.loaded);
-			return;
-		}
+		if (outcome.kind === "changed" && current === undefined)
+			return this.#take(outcome.loaded);
 		if (current === undefined) return;
 		const lines =
 			outcome.kind === "unchanged"
 				? undefined
 				: pendingLines(current.config, outcome.loaded.config);
-		if (outcome.kind === "changed" && lines?.length === 0) {
-			this.#withdraw();
-			this.store.adopt(outcome.loaded);
-			this.#accept(outcome.loaded);
-			return;
-		}
+		if (outcome.kind === "changed" && lines?.length === 0)
+			return this.#take(outcome.loaded);
 		// The file reads again while a refusal of the whole file stood: that
 		// refusal no longer holds, and is over as a fixed file's is (the next
 		// breakage is said again). Entries the bytes in use leave out still
@@ -364,17 +363,17 @@ export class RunningSettings implements SettingsReader {
 		if (this.#wholeRefused) this.#accept(current);
 		if (outcome.kind === "unchanged" || lines === undefined) {
 			// Put back as it was last accepted: nothing waits.
-			this.#withdraw();
+			this.#waiting.withdraw();
 			return;
 		}
-		if (this.#pending?.loaded.revision === outcome.loaded.revision) return;
-		const change: PendingChange = {
-			file: this.store.paths.file,
-			revision: outcome.loaded.revision,
-			lines,
-		};
-		this.#pending = { loaded: outcome.loaded, change };
-		this.#listeners.each((listener) => listener.pending?.(change));
+		this.#waiting.ask(
+			{
+				file: this.store.paths.file,
+				revision: outcome.loaded.revision,
+				lines,
+			},
+			outcome.loaded,
+		);
 	}
 
 	/**
@@ -383,7 +382,7 @@ export class RunningSettings implements SettingsReader {
 	 * Level-triggered: what the Settings window shows while it waits.
 	 */
 	get pending(): PendingChange | undefined {
-		return this.#pending?.change;
+		return this.#waiting.change;
 	}
 
 	/**
@@ -396,22 +395,15 @@ export class RunningSettings implements SettingsReader {
 	acceptPending(revision: ContentRevision): Promise<boolean> {
 		return this.#inTurn(async () => {
 			await this.#check();
-			const pending = this.#pending;
-			if (pending === undefined || pending.loaded.revision !== revision)
-				return false;
-			this.#pending = undefined;
-			this.store.adopt(pending.loaded);
-			this.#listeners.each((listener) => listener.pending?.(undefined));
-			this.#accept(pending.loaded);
+			let taken: LoadedConfig | undefined;
+			this.#waiting.accept(revision, (loaded) => {
+				this.store.adopt(loaded);
+				taken = loaded;
+			});
+			if (taken === undefined) return false;
+			this.#accept(taken);
 			return true;
 		});
-	}
-
-	/** Nothing waits any more, said if something did. */
-	#withdraw(): void {
-		if (this.#pending === undefined) return;
-		this.#pending = undefined;
-		this.#listeners.each((listener) => listener.pending?.(undefined));
 	}
 
 	/**
@@ -480,12 +472,8 @@ export class RunningSettings implements SettingsReader {
 		if (
 			outcome?.kind === "changed" &&
 			outcome.loaded.revision === contentRevision(text)
-		) {
-			this.#withdraw();
-			this.store.adopt(outcome.loaded);
-			this.#accept(outcome.loaded);
-			return;
-		}
+		)
+			return this.#take(outcome.loaded);
 		await this.#check();
 	}
 
@@ -532,7 +520,7 @@ export class RunningSettings implements SettingsReader {
 	 * made outside DevHub waits: for what acts before it saves.
 	 */
 	checkWritable(): void {
-		if (this.#pending !== undefined)
+		if (this.#waiting.change !== undefined)
 			throw new ChangedOutside(this.store.paths.file);
 		this.store.checkWritable();
 	}
@@ -568,13 +556,6 @@ export class RunningSettings implements SettingsReader {
 					this.store.change(revision, (config) => config, [change.path]),
 				);
 		}
-	}
-
-	/** What reads the file to act on it, or writes it, one at a time, in the order asked. */
-	#inTurn<T>(act: () => Promise<T>): Promise<T> {
-		const mine = this.#last.then(act);
-		this.#last = mine.catch(() => undefined);
-		return mine;
 	}
 
 	/**
@@ -651,7 +632,7 @@ export class RunningSettings implements SettingsReader {
 	 * ends that (`closedConfigSaid`), unless the reason says its own way
 	 * back; the last accepted settings after.
 	 */
-	#notice(diagnostic: ConfigDiagnostic): AppErrorWire {
+	#notice(diagnostic: ConfigDiagnostic): AppError {
 		return settingsRefused(
 			this.store.paths.file,
 			diagnostic,
@@ -689,7 +670,7 @@ export class ChangedOutside extends ConfigError {
 	constructor(file: string) {
 		super({
 			code: "conflict",
-			hint: `${basename(file)} が DevHub の外で変更されていて、その変更がまだ適用されていないため、書き込みませんでした。通知の「${RELOAD_LABEL}」でその変更を適用するか、ファイルを元に戻してから、もう一度行ってください。`,
+			hint: changedOutsideWords(file),
 		});
 		this.name = "ChangedOutside";
 	}
@@ -780,4 +761,12 @@ export function watchSettingsFile(
 		for (const watcher of watchers.values()) watcher.close();
 		watchers.clear();
 	};
+}
+
+/**
+ * Why a load failed. One that did for a reason the store did not name is
+ * still the file not loading.
+ */
+function diagnosticOf(error: unknown): ConfigDiagnostic {
+	return error instanceof ConfigError ? error.diagnostic : { code: "io" };
 }

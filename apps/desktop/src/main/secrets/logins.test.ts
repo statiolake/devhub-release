@@ -1,3 +1,4 @@
+import { aLoginEntry } from "./logins.testKit.js";
 import { drawnLine } from "../../model/notice.js";
 import {
 	mkdtempSync,
@@ -167,12 +168,13 @@ describe("DevHub's own login entries", () => {
 			logins: [{ ref: "devhub://web/example-admin" }],
 		});
 		expect(() =>
-			logins.add({
-				ref: "devhub://web/example-admin",
-				origins: ["https://example.com"],
-				user: "bob",
-				hints: [],
-			}),
+			logins.add(
+				aLoginEntry({
+					ref: "devhub://web/example-admin",
+					origins: ["https://example.com"],
+					user: "bob",
+				}),
+			),
 		).toThrow(/もうあります/u);
 		expect(
 			logins.edit("devhub://web/example-admin", { user: "bob@example.com" }),

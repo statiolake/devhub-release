@@ -3,7 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -81,7 +81,7 @@ func WaitForClose(world WaitWorld) error {
 			return nil
 		}
 		if look%WaitPingEvery == 0 && !world.DevhubAnswers() {
-			return fmt.Errorf("DevHub が %s で待ち受けていません。ファイルが開いたまま止まったので、ファイルは閉じられず、閉じることでの保存もされていません。", world.SocketPath)
+			return errors.New(notListening(world.SocketPath) + "ファイルが開いたまま止まったので、ファイルは閉じられず、閉じることでの保存もされていません。")
 		}
 		world.Pause(WaitPoll)
 	}

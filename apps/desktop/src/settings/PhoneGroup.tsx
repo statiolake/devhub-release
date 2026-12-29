@@ -14,12 +14,16 @@
  * them all out. A failure is said under the row it happened in.
  */
 
+import {
+  SETTINGS_HEADINGS,
+  SHOW_QR_LABEL,
+  PHONE_PAGE,
+} from "../model/settingsSections";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Config } from "../model/config";
 import { setTo } from "../model/settingsChange";
-import type { ApplyEdits } from "./SettingRow";
+import type { SettingsPartProps } from "./SettingRow";
 import type { WebCodeWire, WebSignInApi, WebStatusWire } from "../ipc/web";
-import { Group, Row, SwitchRow } from "./controls";
+import { Group, Row, SwitchRow, useAttempt } from "./controls";
 import { failureWords } from "../shell/failure";
 import { Waiting } from "../shell/components/shell/SurfaceState";
 import { timeLength } from "../model/amounts";
@@ -58,16 +62,14 @@ export function PhoneGroup({
   client,
   config,
   change,
-}: {
+}: SettingsPartProps & {
   readonly client: WebSignInApi;
-  readonly config: Config;
-  readonly change: ApplyEdits;
 }) {
   const { enabled } = config.web;
   const [status, setStatus] = useState<WebStatusWire>();
   const [code, setCode] = useState<WebCodeWire>();
   const [codeError, setCodeError] = useState<string>();
-  const [signOutError, setSignOutError] = useState<string>();
+  const signOut = useAttempt();
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => client.onStatus(setStatus), [client]);
@@ -117,7 +119,7 @@ export function PhoneGroup({
 
   if (status === undefined) {
     return (
-      <Group heading="スマートフォン">
+      <Group heading={SETTINGS_HEADINGS.phone}>
         <Row>
           <Waiting line label="スマートフォン用ページの状態を読み込み中…" />
         </Row>
@@ -126,16 +128,14 @@ export function PhoneGroup({
   }
 
   const left = code === undefined ? 0 : Math.max(0, code.expiresAt - now);
-  const minutes = Math.floor(left / 60_000);
-  const seconds = Math.floor((left % 60_000) / 1000);
 
   return (
     <Group
-      heading="スマートフォン"
+      heading={SETTINGS_HEADINGS.phone}
       note={`コードは 1 回だけ ${timeLength(CODE_MS)}間有効。サインインは ${timeLength(SESSION_MS)}間有効。`}
     >
       <SwitchRow
-        label="スマートフォン用ページ"
+        label={PHONE_PAGE}
         setting="web.enabled"
         help={status.opens}
         checked={enabled}
@@ -155,13 +155,13 @@ export function PhoneGroup({
               disabled={status.listening === undefined}
               onClick={show}
             >
-              QR コードを表示
+              {SHOW_QR_LABEL}
             </button>
           ) : (
             <div className="sf-qr-box" ref={codeBox}>
               <QrCode modules={code.modules} />
               <span className="mac-caption">
-                残り {String(minutes)}:{String(seconds).padStart(2, "0")}
+                残り {timeLength(left, { running: true })}
                 {" — "}期限が切れると新しいコードに替わる。
               </span>
               <button
@@ -177,7 +177,7 @@ export function PhoneGroup({
           )}
         </Row>
       ) : null}
-      <Row label="サインイン中" help={signOutError}>
+      <Row label="サインイン中" help={signOut.failure}>
         <div className="sf-phone-sessions">
           {status.sessions.length === 0 ? (
             <span>スマートフォンなし</span>
@@ -196,10 +196,7 @@ export function PhoneGroup({
               type="button"
               className="mac-button"
               onClick={() => {
-                setSignOutError(undefined);
-                client.signOutAll().catch((failure: unknown) => {
-                  setSignOutError(failureWords(failure));
-                });
+                signOut.attempt(client.signOutAll());
               }}
             >
               すべてのスマートフォンをサインアウト

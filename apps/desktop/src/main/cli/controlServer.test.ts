@@ -62,64 +62,74 @@ function serverOf(
 	return startControlServer(socketPath, startedWith(handlers), machine);
 }
 
-function ask(socketPath: string, line: string): Promise<ControlResponse> {
-	return new Promise((resolve, reject) => {
-		const socket = connect(socketPath);
-		let buffer = "";
-		socket.setEncoding("utf8");
-		socket.on("connect", () => socket.write(line));
-		socket.on("data", (chunk: string) => {
-			buffer += chunk;
-		});
+/**
+ * A client of the socket that says `first` once it is connected: the lines
+ * that come back, each heard as it comes, until the server closes.
+ */
+function client(
+	socketPath: string,
+	first: string,
+	heard: (line: object) => void = () => undefined,
+) {
+	const socket = connect(socketPath);
+	const lines: object[] = [];
+	let buffer = "";
+	socket.setEncoding("utf8");
+	socket.on("connect", () => socket.write(first));
+	socket.on("data", (chunk: string) => {
+		const whole = (buffer + chunk).split("\n");
+		buffer = whole.pop() ?? "";
+		for (const text of whole) {
+			const line = JSON.parse(text) as object;
+			lines.push(line);
+			heard(line);
+		}
+	});
+	const closed = new Promise<object[]>((resolve, reject) => {
 		socket.on("error", reject);
 		socket.on("close", () => {
-			resolve(JSON.parse(buffer.split("\n")[0] ?? "") as ControlResponse);
+			resolve(lines);
 		});
 	});
+	return {
+		lines,
+		closed,
+		say: (text: string) => void socket.write(text),
+		leave: () => void socket.destroy(),
+	};
+}
+
+/** The first line answered to `line`, once the server has closed. */
+async function ask(socketPath: string, line: string): Promise<ControlResponse> {
+	const [answer] = await client(socketPath, line).closed;
+	if (answer === undefined) throw new Error("closed without an answer");
+	return answer as ControlResponse;
 }
 
 /**
  * Lines sent one after another on one connection, each once the one before
  * it is answered: the answers, and whether the server closed after the last.
  */
-function converse(
+async function converse(
 	socketPath: string,
-	lines: readonly string[],
+	[first = "", ...rest]: readonly string[],
 ): Promise<{ answers: ControlResponse[]; closed: boolean }> {
-	return new Promise((resolve, reject) => {
-		const socket = connect(socketPath);
-		const answers: ControlResponse[] = [];
-		let buffer = "";
-		let closed = false;
-		const settle = () => {
-			// A moment for a close that follows the last answer to arrive.
-			setTimeout(() => {
-				socket.destroy();
-				resolve({ answers, closed });
-			}, 50);
-		};
-		socket.setEncoding("utf8");
-		socket.on("connect", () => socket.write(lines[0] ?? ""));
-		socket.on("data", (chunk: string) => {
-			buffer += chunk;
-			for (;;) {
-				const newline = buffer.indexOf("\n");
-				if (newline < 0) return;
-				answers.push(JSON.parse(buffer.slice(0, newline)) as ControlResponse);
-				buffer = buffer.slice(newline + 1);
-				const next = lines[answers.length];
-				if (next === undefined) {
-					settle();
-					return;
-				}
-				socket.write(next);
-			}
-		});
-		socket.on("end", () => {
-			closed = true;
-		});
-		socket.on("error", reject);
+	const answered = Promise.withResolvers<void>();
+	const one = client(socketPath, first, () => {
+		const next = rest.shift();
+		if (next === undefined) answered.resolve();
+		else one.say(next);
 	});
+	await Promise.race([answered.promise, one.closed]);
+	// A moment for a close that follows the last answer to arrive.
+	const closed = await Promise.race([
+		one.closed.then(() => true),
+		new Promise<false>((resolve) => {
+			setTimeout(() => resolve(false), 50);
+		}),
+	]);
+	one.leave();
+	return { answers: one.lines as ControlResponse[], closed };
 }
 
 describe("the DevHub control socket", () => {
@@ -243,11 +253,11 @@ describe("the DevHub control socket", () => {
 
 	/**
 	 * `devhub clipboard copy|paste` from a host's pane: the text goes to the
-	 * Mac and comes back as the paste's data, 16 MiB of it at most, and a
+	 * Mac and comes back as the paste's data, 16 MB of it at most, and a
 	 * refused paste says why. A large request is read in time linear in its
 	 * size (the chunks joined once), so it costs main no more than its copy.
 	 */
-	it("carries the clipboard both ways, 16 MiB at most", async () => {
+	it("carries the clipboard both ways, 16 MB at most", async () => {
 		const big = "x".repeat(MAX_CLIPBOARD_BYTES);
 		expect(
 			await ask(
@@ -267,7 +277,7 @@ describe("the DevHub control socket", () => {
 		);
 		expect(over.ok).toBe(false);
 		expect(over.message).toMatch(
-			/何も実行していません \(request\.text is not at most 16 MiB of text\)/u,
+			/何も実行していません \(request\.text is not at most 16 MB of text\)/u,
 		);
 		readingOff = true;
 		expect(
@@ -855,26 +865,8 @@ describe("a request while DevHub starts", () => {
 	});
 
 	/** The lines that come back for one request, each as it comes. */
-	function asked(request: object) {
-		const socket = connect(socketPath);
-		const lines: unknown[] = [];
-		let buffer = "";
-		socket.setEncoding("utf8");
-		socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
-		socket.on("data", (chunk: string) => {
-			buffer += chunk;
-			const whole = buffer.split("\n");
-			buffer = whole.pop() ?? "";
-			lines.push(...whole.map((line) => JSON.parse(line) as unknown));
-		});
-		socket.on("error", () => undefined);
-		const closed = new Promise<unknown[]>((resolve) => {
-			socket.on("close", () => {
-				resolve(lines);
-			});
-		});
-		return { lines, closed, leave: () => socket.destroy() };
-	}
+	const asked = (request: object) =>
+		client(socketPath, `${JSON.stringify(request)}\n`);
 
 	it("is told that it waits, and answered once DevHub has started", async () => {
 		const version = asked({ kind: "version" });
@@ -1072,39 +1064,22 @@ describe("a toolchain request on the socket", () => {
 
 	const request = `${JSON.stringify({ kind: "toolchain", argv: ["ls", "-l"], cwd: "/w" })}\n`;
 
+	const b64 = (text: string) => Buffer.from(text).toString("base64");
+
 	/**
 	 * A command with `input` to send, as `devhub toolchain` is: it says nothing
 	 * until its stdin is asked for. The frames it was sent, once it is over.
 	 */
 	function command(input: readonly string[], seen?: (frame: object) => void) {
-		const socket = connect(socketPath);
-		const frames: object[] = [];
-		let buffer = "";
-		socket.setEncoding("utf8");
-		socket.on("connect", () => socket.write(request));
-		socket.on("data", (chunk: string) => {
-			buffer += chunk;
-			const whole = buffer.split("\n");
-			buffer = whole.pop() ?? "";
-			for (const line of whole) {
-				const frame = JSON.parse(line) as object;
-				frames.push(frame);
-				seen?.(frame);
-				if (!("stdin" in frame)) continue;
-				for (const text of input)
-					socket.write(`${JSON.stringify({ stdin: b64(text) })}\n`);
-				socket.write('{"stdinEnd":true}\n');
-			}
+		const one = client(socketPath, request, (frame) => {
+			seen?.(frame);
+			if (!("stdin" in frame)) return;
+			for (const text of input)
+				one.say(`${JSON.stringify({ stdin: b64(text) })}\n`);
+			one.say('{"stdinEnd":true}\n');
 		});
-		const closed = new Promise<object[]>((resolve, reject) => {
-			socket.on("error", reject);
-			socket.on("close", () => {
-				resolve(frames);
-			});
-		});
-		return { closed, leave: () => socket.destroy() };
+		return one;
 	}
-	const b64 = (text: string) => Buffer.from(text).toString("base64");
 
 	it("asks for what is piped in once the program is there for it", async () => {
 		await server?.close();

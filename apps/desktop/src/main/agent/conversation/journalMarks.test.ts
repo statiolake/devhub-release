@@ -49,15 +49,15 @@ describe("a journal's marks", () => {
 			read(JSON.stringify({ type: "devhub_limit", record: stop }));
 		expect(old({ entry: "t1", at: 5 })).toEqual({
 			type: "devhub_limit",
-			record: { n: 1, stop: { entry: "t1", at: 5 } },
+			record: { n: 1, stop: { entry: entryId("t1"), at: 5 } },
 		});
 		expect(old({ entry: "t1" })).toEqual({
 			type: "devhub_limit",
-			record: { n: 2, stop: { entry: "t1" } },
+			record: { n: 2, stop: { entry: entryId("t1") } },
 		});
 		const now = {
 			type: "devhub_limit",
-			record: { n: 3, stop: { entry: "t2" } },
+			record: { n: 3, stop: { entry: entryId("t2") } },
 		} as const;
 		expect(read(ownLineText(now))).toEqual(now);
 	});

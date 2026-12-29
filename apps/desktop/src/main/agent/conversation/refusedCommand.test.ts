@@ -7,7 +7,7 @@ import {
 	type SessionFacts,
 	type Transcript,
 } from "../../../model/conversation.js";
-import { tool } from "../../../model/conversation.testKit.js";
+import { tool, aSlashCommand } from "../../../model/conversation.testKit.js";
 import { TranscriptFold } from "../../../model/transcriptFold.js";
 import type { AskedCommand } from "./protocolAdapter.js";
 import { refusedCommand } from "./refusedCommand.js";
@@ -41,15 +41,7 @@ const task = (id: string, stoppable: true | { readonly reason: string }) => ({
 });
 
 const MCP: Partial<SessionFacts> = {
-	commands: [
-		{
-			trigger: "/",
-			name: "mcp",
-			description: "",
-			argumentHint: undefined,
-			route: "mcp",
-		},
-	],
+	commands: [aSlashCommand({ trigger: "/", name: "mcp", route: "mcp" })],
 };
 
 describe("a command an Agent does not take", () => {

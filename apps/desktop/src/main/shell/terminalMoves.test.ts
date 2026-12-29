@@ -1,10 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { AppModel } from "../../model/appModel.js";
-import { AgentProfile } from "../../model/agentProfile.js";
 import { Workspace } from "../../model/workspace.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { agentId, workspaceId } from "../../model/ids.js";
 import { workspaceLocation } from "../../model/location.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { codex, addRunningAgent } from "../../model/agents.testKit.js";
 import type { LiveAgentSession } from "../agent/sessions.js";
 import { TerminalMoves } from "./terminalMoves.js";
 import { bothRead, Refusal } from "../../model/refusal.js";
@@ -22,19 +21,7 @@ function terminalAgent() {
 			workspaceLocation({ kind: "local", path: "/srv/api" }),
 		),
 	);
-	addRunningAgent(
-		model,
-		WORKSPACE,
-		AGENT,
-		AgentProfile.create(
-			agentProfileId("codex"),
-			"Codex",
-			"codex",
-			"codex",
-			[],
-			new Map(),
-		),
-	);
+	addRunningAgent(model, WORKSPACE, AGENT, codex);
 	const live = [{ agentId: AGENT, runs: "cli" } as unknown as LiveAgentSession];
 	const changed = vi.fn();
 	const startAgain = vi.fn(() => Promise.resolve());
@@ -43,7 +30,6 @@ function terminalAgent() {
 	const moves = new TerminalMoves(
 		{
 			model: () => model,
-			machineOf: () => THIS_MACHINE,
 			report: () => {},
 			startChanged: changed,
 		},

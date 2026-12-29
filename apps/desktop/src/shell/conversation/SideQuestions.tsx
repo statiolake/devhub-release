@@ -9,31 +9,31 @@
  * nothing: its line says it is there.
  */
 
+import { ASIDES_NAME } from "../../model/aside";
+import { quoted } from "../../model/markdownQuote";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Aside, AsideTools } from "../../model/aside";
 import type { DraftPart } from "../../model/draft";
-import type { EntryId, Transcript } from "../../model/conversation";
+import { entryId, type Transcript } from "../../model/conversation";
 import type { Usage } from "../../model/usage";
 import { tokenCount } from "../../model/amounts";
 import { Empty, Waiting } from "../components/shell/SurfaceState";
 import { workMark } from "../components/StatusMark";
 import type { BackgroundRow } from "./BackgroundTasks";
-import { CopyButton } from "./CopyButton";
+import { CopyButton, COPY_ANSWER } from "./CopyButton";
 import { useConversationActions } from "./ConversationContext";
 import { useFollowScroll } from "./followScroll";
 import { useFreshEntries } from "./freshEntries";
 import { Markdown } from "./Markdown";
 import { useSourceNow } from "./sourceClock";
+import { Notice } from "./Notice";
 import { MessageField } from "./SubagentMessage";
 import type { SidePane } from "./subagentLayout";
-
-/** What the pane is called wherever it is named. */
-export const ASIDES_NAME = "横の質問";
 
 const ASIDE: DraftPart = { kind: "aside" };
 
 /** The pane's place among the subagents: no entry of a transcript has it. */
-export const ASIDES_PANE = "devhub:asides" as EntryId;
+export const ASIDES_PANE = entryId("devhub:asides");
 
 const TOOLS_WORD: Readonly<Record<AsideTools, string>> = {
   none: "ツールなし",
@@ -44,10 +44,7 @@ const TOOLS_WORD: Readonly<Record<AsideTools, string>> = {
 export function quotedAside(aside: Aside): string {
   const said =
     aside.outcome?.kind === "answered" ? `\n\n${aside.outcome.answer}` : "";
-  return `${ASIDES_NAME}: ${aside.question}${said}`
-    .split("\n")
-    .map((line) => (line === "" ? ">" : `> ${line}`))
-    .join("\n");
+  return quoted(`${ASIDES_NAME}: ${aside.question}${said}`);
 }
 
 /** The questions' line under the composer, which opens their pane; none before the first. */
@@ -190,7 +187,7 @@ function SideQuestions({
           <ColdCache usage={usage} />
           <MessageField
             label={ASIDES_NAME}
-            placeholder="横の質問"
+            placeholder={ASIDES_NAME}
             sendLabel="質問する"
             tip="この会話について質問"
             part={ASIDE}
@@ -249,20 +246,12 @@ function Answer({
       data-entry-id={`aside-answer:${aside.id}`}
     >
       {outcome.kind === "failed" ? (
-        <div className="conversation-notice" data-level="error" role="alert">
-          <span
-            className="conversation-notice-mark mac-severity mac-severity-error"
-            aria-hidden="true"
-          />
-          <div className="conversation-notice-body">
-            <div className="conversation-notice-text">{outcome.reason}</div>
-          </div>
-        </div>
+        <Notice level="error" text={outcome.reason} />
       ) : (
         <div className="conversation-assistant">
           <Markdown source={outcome.answer} streaming={false} />
           <div className="conversation-message-actions">
-            <CopyButton text={outcome.answer} label="回答をコピー" />
+            <CopyButton text={outcome.answer} label={COPY_ANSWER} />
             {quote === undefined ? null : (
               <button
                 type="button"

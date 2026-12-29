@@ -17,10 +17,11 @@
 import { mergeTouching, wholeLines } from "../lineSpans";
 import type { ChangeContext, OperatorTarget, AfterChange } from "../context";
 import { formatSettings } from "../options/formatoptions";
+import { widthOf } from "../options/textwidth";
 import { formatSpans } from "../formatting";
 import { defineOperator } from "../registry";
-import { formatLines, leaderAt } from "../textFormat";
-import { firstNonBlankOf, linesOf } from "../targets";
+import { formatLines, formattedLeader } from "../textFormat";
+import { firstNonBlankOf, linesBetween, linesOf } from "../targets";
 
 /** Where a line's text starts, its comment leader aside. */
 type LeaderEnd = (line: string) => number;
@@ -68,14 +69,11 @@ function format(
   keep: boolean,
 ): void {
   const settings = formatSettings(ctx);
-  const width = settings.textWidth || 79;
-  const tokens = settings.formatComments ? settings.tokens : [];
-  const leader: LeaderEnd = (l) => leaderAt(l, tokens)?.end ?? 0;
+  const width = widthOf(settings.textWidth);
+  const leader: LeaderEnd = (l) => formattedLeader(l, settings)?.end ?? 0;
   for (const target of targets) {
     const [start, last] = linesOf(target);
-    const before: string[] = [];
-    for (let l = start; l <= last; l++)
-      before.push(ctx.buffer.getLineContent(l));
+    const before = linesBetween(ctx.buffer, start, last);
     const out = formatLines(before, width, settings);
     const head = ctx.cursors.cursors[target.cursor].head;
 
@@ -112,9 +110,7 @@ function format(
         : after.map({ lineNumber: start, column: 1 }).lineNumber;
       if (keep) {
         if (!inside) return after.map(head);
-        const text: string[] = [];
-        for (let i = 0; i < out.length; i++)
-          text.push(after.buffer.getLineContent(top + i));
+        const text = linesBetween(after.buffer, top, top + out.length - 1);
         const at = placeAfterText(text, cursorText, leader);
         return { lineNumber: top + at.line, column: at.column + 1 };
       }

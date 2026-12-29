@@ -19,6 +19,8 @@
  * of the box's `--dictation-level`, and costs nothing.
  */
 
+import { clamp } from "../../model/clamp";
+import { devicePixels } from "../cssZoom";
 import { useEffect, useRef } from "react";
 import { reducedMotion } from "../reducedMotion";
 
@@ -46,7 +48,7 @@ export function loudnessOf(samples: Float32Array): number {
   const rms = Math.sqrt(sum / Math.max(1, samples.length));
   if (rms <= 0) return 0;
   const db = 20 * Math.log10(rms);
-  return Math.min(1, Math.max(0, (db - FLOOR_DB) / (CEILING_DB - FLOOR_DB)));
+  return clamp((db - FLOOR_DB) / (CEILING_DB - FLOOR_DB), 0, 1);
 }
 
 /** A bar for each kept level, newest at the right edge; what is off the left edge is not drawn. */
@@ -130,7 +132,7 @@ export function DictationWaveform({
         colourAt = now;
         colour = getComputedStyle(element).color;
       }
-      const scale = window.devicePixelRatio || 1;
+      const scale = devicePixels(element);
       const width = element.clientWidth;
       const height = element.clientHeight;
       const pixelsWide = Math.round(width * scale);

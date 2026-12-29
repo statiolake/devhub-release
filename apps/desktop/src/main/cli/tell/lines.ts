@@ -5,7 +5,13 @@
  * are its command is not here.
  */
 
-import { conditionsChecked, beforeChecked } from "../../../model/gateRules.js";
+import { hasWords } from "../../../model/hasWords.js";
+import { NOTHING_LINKED } from "../../../model/injectedTexts.js";
+import {
+	conditionsChecked,
+	beforeChecked,
+	GATE_WAIT_NOTE,
+} from "../../../model/gateRules.js";
 import { readFilePosition } from "../../../model/devhubLink.js";
 import { PENDING_STATES } from "../../../model/escalations.js";
 import type { CommandOf } from "./call.js";
@@ -30,7 +36,7 @@ import {
 	readsOnly,
 	type PaneCommandName,
 } from "../../../model/paneCommands.js";
-import { askHow, RAISE_NEW } from "../../../model/ruleCards.js";
+import { askHow, RAISE_NEW, PROXY_ANSWER } from "../../../model/ruleCards.js";
 import {
 	typedAgentName,
 	count,
@@ -51,6 +57,7 @@ import {
 	CPU_PROFILE_MAX_SECONDS,
 	type CardedVerb,
 	type DeclaredCard,
+	EXEC_EXAMPLE,
 } from "../../../model/verbCards.js";
 import {
 	isOrchestratorMode,
@@ -62,8 +69,8 @@ import {
 	isTokenGrouping,
 	isTokenView,
 } from "../../../model/tokenGroupings.js";
-import { END_OF_OPTIONS } from "../../../model/argumentWords.js";
-import type { TellCommand } from "./command.js";
+import { END_OF_OPTIONS, splitList } from "../../../model/argumentWords.js";
+import type { TellCommand, MetaChange } from "./command.js";
 import {
 	optionNotHere,
 	leftOverWords,
@@ -71,10 +78,20 @@ import {
 	TellLine,
 	type ByName,
 	type Flagged,
+	valueWanted,
 } from "./line.js";
-import { parseSince, parseUntil } from "./tokens.js";
+import { parseSince } from "./tokens.js";
+import { typedMoment } from "../../../model/clockTime.js";
 import { Refusal } from "../../../model/refusal.js";
 import { isEnvironmentName } from "../../../model/agentProfile.js";
+
+const TITLE_WANTED = "--title を付けてください。";
+
+/** The refusal of `--all`, which `verb` took while closed tasks were kept. */
+const noAll = (verb: string): Refusal =>
+	new Refusal(
+		`${verb} の --all はなくなりました。DevHub は開いているタスクだけを持ちます (完了したものはすぐ外れます)。${verb} を使ってください。`,
+	);
 
 /**
  * `--managed` / `--unmanaged`: true, false, or undefined when neither is
@@ -105,9 +122,7 @@ function metaChange(
 	op: "set" | "unset",
 	key: string | undefined,
 	words: readonly string[],
-):
-	| { readonly op: "set"; readonly key: string; readonly value: string }
-	| { readonly op: "unset"; readonly key: string } {
+): MetaChange {
 	if (key === undefined) throw new Refusal(missingWords("KEY"));
 	const keyProblem = metaKeyProblem(key);
 	if (keyProblem !== undefined) throw new Refusal(keyProblem);
@@ -140,13 +155,13 @@ function judged(
 		readonly text: string | undefined;
 	},
 ): ScreenJudgement {
-	const answer = `${spelled} answer --text "<メンバーへの言葉>" --reason "<理由>"`;
+	const answer = `${spelled} ${PROXY_ANSWER}`;
 	const release = `${spelled} release --reason "<理由>"`;
 	if (verdict !== "answer" && verdict !== "release")
 		throw new Refusal(
 			`${what}には判定を付けてください: ${answer} か ${release}。`,
 		);
-	if (reason === undefined || reason.trim() === "")
+	if (!hasWords(reason))
 		throw new Refusal(
 			`--reason "<理由>" を付けてください: ${what}の内容から、なぜこの判定かを書きます。`,
 		);
@@ -157,7 +172,7 @@ function judged(
 			);
 		return { verdict, reason: reason.trim() };
 	}
-	if (text === undefined || text.trim() === "")
+	if (!hasWords(text))
 		throw new Refusal(
 			'answer には --text "<メンバーへの言葉>" を付けてください: メンバーがすることで、あなたの指示として送ります。',
 		);
@@ -321,20 +336,19 @@ export const LINES: {
 	},
 	"agent-goal": (line) => {
 		const form = formOf("agent-goal");
+		const byText = `目標は --text で渡してください: ${form}`;
 		const agent = line.value("agent");
 		const [typedAction, extra] = line.rest("action");
 		if (agent === undefined)
 			throw new Refusal(`<agent> を付けてください: ${form}`);
 		if (extra !== undefined)
-			throw new Refusal(
-				`${JSON.stringify(extra)} は余分です。目標は --text で渡してください: ${form}`,
-			);
+			throw new Refusal(`${JSON.stringify(extra)} は余分です。${byText}`);
 		const text = line.value("text");
 		if (typedAction !== undefined) {
 			const action = GOAL_ACTIONS.find((one) => one === typedAction);
 			if (action === undefined)
 				throw new Refusal(
-					`${JSON.stringify(typedAction)} は分かりません。目標は --text で渡してください: ${form}`,
+					`${JSON.stringify(typedAction)} は分かりません。${byText}`,
 				);
 			if (text !== undefined || line.has("budget"))
 				throw new Refusal(
@@ -435,8 +449,7 @@ export const LINES: {
 				equals > 2 && word.startsWith("--")
 					? word.slice(equals + 1)
 					: words[++index];
-			if (value === undefined)
-				throw new Refusal(`${name} に値を渡してください。`);
+			if (value === undefined) throw new Refusal(valueWanted(name));
 			const into = parts.at(-1) ?? loose;
 			if (name === "--q") {
 				if (
@@ -692,7 +705,7 @@ export const LINES: {
 		const end = line.words.indexOf(END_OF_OPTIONS);
 		if (end < 0)
 			throw new Refusal(
-				`secrets exec では、実行するプログラムを -- のあとに書いてください: ${formOf("secrets-exec")}。例: devhub --tell secrets exec --stdin devhub://local/api-header -- curl -sS -H @- https://api.example.com/`,
+				`secrets exec では、実行するプログラムを -- のあとに書いてください: ${formOf("secrets-exec")}。${EXEC_EXAMPLE}`,
 			);
 		const given = line.of(line.words.slice(0, end));
 		const [early] = given.rest("argv");
@@ -811,7 +824,7 @@ export const LINES: {
 				`--since には window、today、week、7d、期間 (90m、12h、3d)、日付 (2026-11-12、2026-11-12T09:00) のどれかを渡してください (${sinceText ?? ""} ではなく)。`,
 			);
 		const untilText = line.value("until");
-		const until = untilText === undefined ? undefined : parseUntil(untilText);
+		const until = untilText === undefined ? undefined : typedMoment(untilText);
 		if (untilText !== undefined && until === undefined)
 			throw new Refusal(
 				`--until には日時 (2026-11-12T18:00) を渡してください (${untilText} ではなく)。`,
@@ -849,7 +862,7 @@ export const LINES: {
 		// task (the buttons a kind takes, the contact) DevHub says
 		// together when it raises it (`Escalations.raise`).
 		const problems: string[] = [];
-		if (title === undefined) problems.push("--title を付けてください。");
+		if (title === undefined) problems.push(TITLE_WANTED);
 		if (task === undefined)
 			problems.push(
 				`--task を付けてください: エスカレーションはタスクについての問いです (メンバーなら自分のタスク)。DevHub が誤っているならエスカレーションではなく ${formOf("trouble-new")} で困りごとにしてください。`,
@@ -992,11 +1005,11 @@ export const LINES: {
 			};
 		if (verdict === "return" || verdict === "send-back")
 			throw new Refusal(
-				`escalation screen … ${verdict} はなくなりました。文面だけで判断できないものはスクリーナーが差し戻しています。手元のもの (本文、Issue と PR、「■ リーダーの記憶」) で escalation screen ID answer --text "<メンバーへの言葉>" --reason "<理由>" と代理回答し、確かめてほしいことはその言葉でメンバーに頼んでください。回答してはいけない部類だけ escalation screen ID release --reason "<理由>" で上げます。`,
+				`escalation screen … ${verdict} はなくなりました。文面だけで判断できないものはスクリーナーが差し戻しています。手元のもの (本文、Issue と PR、「■ リーダーの記憶」) で escalation screen ID ${PROXY_ANSWER} と代理回答し、確かめてほしいことはその言葉でメンバーに頼んでください。回答してはいけない部類だけ escalation screen ID release --reason "<理由>" で上げます。`,
 			);
 		if (verdict === "leader")
 			throw new Refusal(
-				'escalation screen … leader はなくなりました。あなたがリーダーです — escalation screen ID answer --text "<メンバーへの言葉>" --reason "<理由>" で自分で決めてください。',
+				`escalation screen … leader はなくなりました。あなたがリーダーです — escalation screen ID ${PROXY_ANSWER} で自分で決めてください。`,
 			);
 		if (verdict === "withdraw")
 			throw new Refusal(
@@ -1022,7 +1035,7 @@ export const LINES: {
 	},
 	"trouble-new": (line) => {
 		const title = line.value("title");
-		if (title === undefined || title.trim() === "")
+		if (!hasWords(title))
 			throw new Refusal(
 				`trouble new には --title が要ります: ${formOf("trouble-new")}`,
 			);
@@ -1076,7 +1089,7 @@ export const LINES: {
 	},
 	"memory-edit": (line) => {
 		const { line: n, text } = line.byName();
-		if (text === undefined || text.trim() === "")
+		if (!hasWords(text))
 			throw new Refusal(
 				`memory edit には --text "<書き直した 1 行>" が要ります: memory edit ${String(n)} --text "…" (消すなら memory forget ${String(n)})。`,
 			);
@@ -1089,7 +1102,7 @@ export const LINES: {
 				"task new --link はなくなりました。タスクは 1 つの Issue のために作るか (task new --title … --issue <Issue の URL>)、Issue なしで作ります (Issue より前の作業)。pull request は task link で付けます (GitHub がその Issue に関連付けたものは DevHub も付けます)。ほかはリンクしません (ほかの URL、ラベルなし)。何も作っていません。",
 			);
 		const title = line.value("title");
-		if (title === undefined) throw new Refusal("--title を付けてください。");
+		if (title === undefined) throw new Refusal(TITLE_WANTED);
 		const issue = line.value("issue");
 		const priority = priorityPlace(line);
 		const after = line.value("after") ?? [];
@@ -1166,12 +1179,7 @@ export const LINES: {
 					`task deps set に ${taskMark(id)} が 2 回あります。その全体を 1 回で書いてください。`,
 				);
 			seen.add(id);
-			const after = word
-				.slice(at + 1)
-				.split(",")
-				.map((one) => one.trim())
-				.filter((one) => one !== "")
-				.map(typedTaskId);
+			const after = splitList(word.slice(at + 1)).map(typedTaskId);
 			return { id, after: [...new Set(after)] };
 		});
 		return { verb: "task-deps-set", sets };
@@ -1185,17 +1193,11 @@ export const LINES: {
 		return { verb: "task-priority", order: line.of(words).rest("order") };
 	},
 	"task-plan": (line) => {
-		if (line.words.includes("--all"))
-			throw new Refusal(
-				"task plan の --all はなくなりました。DevHub は開いているタスクだけを持ちます (完了したものはすぐ外れます)。task plan を使ってください。",
-			);
+		if (line.words.includes("--all")) throw noAll("task plan");
 		return { verb: "task-plan", ...line.byName() };
 	},
 	"task-list": (line) => {
-		if (line.words.includes("--all"))
-			throw new Refusal(
-				"task list の --all はなくなりました。DevHub は開いているタスクだけを持ちます (完了したものはすぐ外れます)。task list を使ってください。",
-			);
+		if (line.words.includes("--all")) throw noAll("task list");
 		return { verb: "task-list", ...line.byName() };
 	},
 	"task-gate-new": (line) => {
@@ -1219,10 +1221,7 @@ export const LINES: {
 	},
 	"task-gate-wait": (line) => {
 		const note = line.value("note");
-		if (note === undefined || note.trim() === "")
-			throw new Refusal(
-				'task gate wait には --note "<確かめたこと>" を付けてください: 何を確かめ、まだ満たされていなかったか。',
-			);
+		if (!hasWords(note)) throw new Refusal(GATE_WAIT_NOTE);
 		return { verb: "task-gate-wait", id: line.value("id")!, note };
 	},
 	"task-gate-edit": (line) => {
@@ -1243,7 +1242,7 @@ export const LINES: {
 	"task-link": (line) => {
 		if (line.has("under") || line.has("not-under"))
 			throw new Refusal(
-				"task link --under / --not-under はなくなりました。タスクの pull request はその 1 つの Issue のもので、置く場所はありません。別の Issue の下の pull request はその Issue のタスクのものです。何もリンクしていません。",
+				`task link --under / --not-under はなくなりました。タスクの pull request はその 1 つの Issue のもので、置く場所はありません。別の Issue の下の pull request はその Issue のタスクのものです。${NOTHING_LINKED}`,
 			);
 		const [link, ...more] = line.rest("url");
 		if (link === undefined || more.length > 0)
@@ -1253,7 +1252,7 @@ export const LINES: {
 		const { url, label } = splitLink(link);
 		if (label !== undefined)
 			throw new Refusal(
-				"タスクのリンクにはもうラベルがありません。task link には <task> <pull request> を URL だけで付けてください。何もリンクしていません。",
+				`タスクのリンクにはもうラベルがありません。task link には <task> <pull request> を URL だけで付けてください。${NOTHING_LINKED}`,
 			);
 		return { verb: "task-link", id: line.value("id")!, url };
 	},

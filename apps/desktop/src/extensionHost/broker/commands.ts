@@ -4,21 +4,25 @@
  * part that registers them, started if need be.
  */
 
+import { byCodeUnit } from "../../model/nameOrder.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { stringsIn } from "../../model/record.js";
+import { hears } from "../../ipc/extensionAccess.js";
+import { refused } from "../../ipc/extensionHost.js";
 import type {
   CommandContext,
   FileTreeContext,
   PartRole,
-  WorkspaceInfo,
 } from "../../../../../packages/extension-api/devhub.js";
 import type { ExtensionCommandWire } from "../../ipc/extensionCommands.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import type {
   BrokerExtension,
   RegisteredCommandWire,
+  OpenWorkspace,
 } from "../../ipc/extensionBroker.js";
 import { extensionCommandWire } from "../../ipc/extensionCommands.js";
 import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
-import { refused } from "../../ipc/extensionAccess.js";
 import type { Service } from "./access.js";
 import type { PartFiles } from "./partFiles.js";
 import type { SubscriptionView, Subscriptions } from "./subscriptions.js";
@@ -34,9 +38,13 @@ export interface CommandsBroker
   /** One of them (refused otherwise). */
   extension(repository: string): BrokerExtension;
   /** Its part running for `workspace`, started if need be. */
-  start(repository: string, role: PartRole, workspace: string): Promise<void>;
+  start(
+    repository: string,
+    role: PartRole,
+    workspace: WorkspaceId,
+  ): Promise<void>;
   /** A Workspace's facts, from main. */
-  workspace(workspace: string): Promise<WorkspaceInfo>;
+  workspace(workspace: WorkspaceId): Promise<OpenWorkspace>;
   readonly files: PartFiles;
 }
 
@@ -59,7 +67,7 @@ export class BrokerCommands {
 
   /** The part that registers an extension's subcommands, started if need be. */
   async #commandPart(
-    workspace: string,
+    workspace: WorkspaceId,
     repository: string,
   ): Promise<{ extension: BrokerExtension; role: PartRole }> {
     await this.#ports.ready;
@@ -75,17 +83,15 @@ export class BrokerCommands {
   #registered(
     repository: string,
     role: PartRole,
-    workspace: string,
+    workspace: WorkspaceId,
   ): (subscription: SubscriptionView) => boolean {
     return (s) =>
-      s.repository === repository &&
-      s.role === role &&
-      (role === "ui" || s.workspace === workspace);
+      s.repository === repository && s.role === role && hears(s, workspace);
   }
 
   /** `:{Ex} id args…`: its part started (the first command activates it), then `commands.run`. */
   async run(
-    workspace: string,
+    workspace: WorkspaceId,
     repository: string,
     words: readonly string[],
     context?: CommandContext,
@@ -153,7 +159,7 @@ export class BrokerCommands {
    */
   async #treeFor(
     role: PartRole,
-    workspace: string,
+    workspace: WorkspaceId,
     tree: FileTreeContext,
     what: string,
   ): Promise<FileTreeContext> {
@@ -172,17 +178,29 @@ export class BrokerCommands {
     return { root: root ?? top ?? folder, paths: reached };
   }
 
+  /**
+   * Which subscriptions are the commands of `repository`'s part for
+   * `workspace`, once it runs; undefined for one with nothing approved for its
+   * role, which registers and completes nothing.
+   */
+  async #registering(
+    workspace: WorkspaceId,
+    repository: string,
+  ): Promise<((subscription: SubscriptionView) => boolean) | undefined> {
+    const { manifest, approved } = this.#ports.extension(repository);
+    const part = manifest.command?.part;
+    if (part === undefined || approved[part] === undefined) return undefined;
+    const { role } = await this.#commandPart(workspace, repository);
+    return this.#registered(repository, role, workspace);
+  }
+
   /** The commands `repository`'s part registers for `workspace`, by id, each with the title it gives. */
   async registered(
-    workspace: string,
+    workspace: WorkspaceId,
     repository: string,
   ): Promise<readonly RegisteredCommandWire[]> {
-    // A part with nothing approved for its role registers nothing.
-    const candidate = this.#ports.extension(repository);
-    const part = candidate.manifest.command?.part;
-    if (part === undefined || candidate.approved[part] === undefined) return [];
-    const { role } = await this.#commandPart(workspace, repository);
-    const mine = this.#registered(repository, role, workspace);
+    const mine = await this.#registering(workspace, repository);
+    if (mine === undefined) return [];
     return this.#ports
       .subscriptionsOf("commands.register", mine)
       .map((s) => {
@@ -192,23 +210,17 @@ export class BrokerCommands {
           ...(typeof title === "string" ? { title } : {}),
         };
       })
-      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      .sort((a, b) => byCodeUnit(a.id, b.id));
   }
 
   /** Tab on the word after `words` of `:{Ex}`: none before it, the ids of its subcommands; else the part's `complete` for the id's arguments typed so far. */
   async complete(
-    workspace: string,
+    workspace: WorkspaceId,
     repository: string,
     words: readonly string[],
   ): Promise<{ readonly candidates: readonly string[] }> {
-    // A part with nothing approved for its role completes nothing.
-    const candidate = this.#ports.extension(repository);
-    const part = candidate.manifest.command?.part;
-    if (part === undefined || candidate.approved[part] === undefined) {
-      return { candidates: [] };
-    }
-    const { role } = await this.#commandPart(workspace, repository);
-    const mine = this.#registered(repository, role, workspace);
+    const mine = await this.#registering(workspace, repository);
+    if (mine === undefined) return { candidates: [] };
     const [id, ...args] = words;
     if (words.length === 0) {
       return {
@@ -226,9 +238,7 @@ export class BrokerCommands {
       `${repository} ${String(id)}`,
     );
     return {
-      candidates: Array.isArray(answer)
-        ? answer.filter((a): a is string => typeof a === "string")
-        : [],
+      candidates: stringsIn(answer),
     };
   }
 }

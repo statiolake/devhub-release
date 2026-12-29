@@ -7,17 +7,24 @@
 import type { AgentId } from "./ids.js";
 
 /**
+ * Every verdict; the check answers with one, in capitals (`waitPrompt`).
+ *
  * - `background`, `foreground`: it waits as it must not, on background work
  *   or in a running call.
  * - `needed`: it waits, and rightly: on something that ends by itself and
  *   that its work needs. Left alone, and looked at again.
  */
-export type WaitVerdict =
-  | "background"
-  | "foreground"
-  | "needed"
-  | "progress"
-  | "unclear";
+export const WAIT_VERDICTS = [
+  "background",
+  "foreground",
+  "needed",
+  "progress",
+  "unclear",
+] as const;
+export type WaitVerdict = (typeof WAIT_VERDICTS)[number];
+
+/** The verdicts that it waits as it must not. */
+export type OnlyWaits = Extract<WaitVerdict, "background" | "foreground">;
 
 /** A verdict on one Agent. */
 export interface WaitJudged {

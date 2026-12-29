@@ -8,8 +8,8 @@
  * selection: what the window at the desk shows is the window's own.
  */
 
-import type { AgentId } from "../model/ids";
-import { isNumbered, taskId, type TaskId } from "../model/orchestrationIds";
+import { agentIdWritten, type AgentId } from "../model/ids";
+import { parseTaskId, type TaskId } from "../model/orchestrationIds";
 import { Listeners } from "../model/listeners";
 
 export type Route =
@@ -38,15 +38,14 @@ export function parseRoute(pathname: string): Route {
   if (first === "agents" && parts.length === 1) return { kind: "agents" };
   if (first === "orchestrator" && parts.length === 1)
     return { kind: "orchestrator" };
-  if (first === "task" && parts.length === 2 && /^\d+$/.test(second ?? "")) {
-    const id = Number(second);
-    if (isNumbered(id)) return { kind: "task", id: taskId(id) };
+  if (first === "task" && second !== undefined && parts.length === 2) {
+    const id = /^\d+$/u.test(second) ? parseTaskId(second) : undefined;
+    if (id !== undefined) return { kind: "task", id };
   }
   if (first === "agent" && second !== undefined && parts.length === 2) {
-    const agentId = segment(second);
+    const agentId = agentIdWritten(segment(second));
     // As the address has it: whether there is one, the snapshot says.
-    if (agentId !== undefined)
-      return { kind: "agent", agentId: agentId as AgentId };
+    if (agentId !== undefined) return { kind: "agent", agentId };
   }
   return { kind: "unknown", path: pathname };
 }

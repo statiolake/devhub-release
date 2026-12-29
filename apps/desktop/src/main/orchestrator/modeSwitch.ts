@@ -1,22 +1,25 @@
-import { usageOver, type UsageOver } from "../../model/usageClis.js";
+import {
+	usageOver,
+	type CliLimits,
+	type UsageOver,
+} from "../../model/usageClis.js";
 import { offFor } from "../../model/taskMoment.js";
-import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
 import type { Task } from "../../model/tasks.js";
 import { NetworkWatch } from "./networkWatch.js";
 import { clockAt } from "./eventWords.js";
 import type { OrchestratorMode } from "../../model/orchestratorModes.js";
 import { autoOffDue, nextAutoOffAt } from "../../model/autoOff.js";
 import { OrchestratorModeControl, type ModeChange } from "./mode.js";
+import type { EventFate, EventLogEntry } from "./eventDispatcher.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
+import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard.js";
 
 /** One event in the log, as `orchestrator events` shows it. */
-export interface EventLogView {
-	readonly seq: number;
-	readonly at: number;
+export interface EventLogView
+	extends Pick<EventLogEntry, "seq" | "at" | "reason"> {
 	readonly type: string;
-	readonly fate: string;
-	/** Why it was dropped (`off`) or dropped-stale. */
-	readonly reason?: string;
+	/** `noted`: a line of DevHub's own, no event. */
+	readonly fate: EventFate | "noted";
 	readonly line: string;
 	readonly event: Record<string, unknown>;
 }
@@ -44,7 +47,7 @@ export class ModeSwitch {
 	constructor(private readonly ports: ModeSwitchPorts) {}
 
 	/** The usage readout as last seen, for the automatic switch. */
-	#usage: UsageLimitsWire = { clis: [] };
+	#usage: readonly CliLimits[] = [];
 
 	/** The hour whose switch was made (or was current at launch): once each. */
 	#autoOffSlot: number | undefined;
@@ -63,11 +66,7 @@ export class ModeSwitch {
 	}
 
 	/** A line of DevHub's own in `orchestrator events`, beside the events. */
-	note(note: {
-		type: string;
-		line: string;
-		event: Record<string, unknown>;
-	}): void {
+	note(note: Pick<EventLogView, "type" | "line" | "event">): void {
 		this.notes.push({
 			seq: 0,
 			at: this.ports.now(),
@@ -130,7 +129,7 @@ export class ModeSwitch {
 	}
 
 	/** When the nightly switch turned it off (still off), and the next. */
-	get autoOff(): { readonly at?: number; readonly nextAt?: number } {
+	get autoOff(): NonNullable<OrchestratorBoardWire["autoOff"]> {
 		const next =
 			this.ports.mode.mode === "off"
 				? undefined
@@ -170,14 +169,14 @@ export class ModeSwitch {
 	}
 
 	/** The usage readout moved: the automatic switch follows it. */
-	observeUsage(limits: UsageLimitsWire): void {
+	observeUsage(limits: readonly CliLimits[]): void {
 		this.#usage = limits;
 		this.#observeMode();
 	}
 
 	#over(): UsageOver | undefined {
 		return usageOver(
-			this.#usage.clis,
+			this.#usage,
 			this.ports.host.settings().saving_threshold,
 			this.ports.now(),
 		);
@@ -204,10 +203,7 @@ export class ModeSwitch {
 		// `saving_threshold` may have moved.
 		this.#observeMode();
 		// And the nightly window: its next hour, not the one it is in now.
-		this.#autoOffSlot = autoOffDue(
-			this.ports.host.settings().auto_off,
-			this.ports.now(),
-		);
+		this.#passThisHour();
 		this.ports.observe();
 	}
 
@@ -216,6 +212,11 @@ export class ModeSwitch {
 	 * turning it on at 21:30 is the person's until 22:00.
 	 */
 	start(): void {
+		this.#passThisHour();
+	}
+
+	/** The auto-off hour it is in now, if any, counts as switched. */
+	#passThisHour(): void {
 		this.#autoOffSlot = autoOffDue(
 			this.ports.host.settings().auto_off,
 			this.ports.now(),
@@ -223,7 +224,7 @@ export class ModeSwitch {
 	}
 
 	/** The usage readout as last seen. */
-	get usage(): UsageLimitsWire {
+	get usage(): readonly CliLimits[] {
 		return this.#usage;
 	}
 }

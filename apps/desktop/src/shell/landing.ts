@@ -25,6 +25,8 @@
  * an exact place after a gesture can.
  */
 
+import { clamp } from "../model/clamp";
+
 /** A frame, at 60 Hz (ms). */
 export const FRAME_MS = 16;
 
@@ -74,8 +76,8 @@ export function land(
   const v = Math.max(0, velocity * dir);
   const minMs = options.minMs ?? LAND_MIN_MS;
   const maxMs = Math.max(minMs, (options.maxMs ?? landMaxMs)(d));
-  const ms = Math.min(maxMs, Math.max(minMs, (SLOPE * d) / v));
-  const slope = Math.min(3 * d, Math.max(1.5 * d, v * ms));
+  const ms = clamp((SLOPE * d) / v, minMs, maxMs);
+  const slope = clamp(v * ms, 1.5 * d, 3 * d);
   return { from, to, start: now, ms, slope: dir * slope };
 }
 

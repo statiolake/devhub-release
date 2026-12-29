@@ -11,6 +11,10 @@
  *   nothing is filtered (`ordered`).
  */
 
+import type {
+  EditorSearchEventWire,
+  EditorGrepMatchWire,
+} from "../../../ipc/editorFiles";
 import type { BufferNumber } from "../../session/model";
 
 export type PickerSource = "files" | "buffers" | "grep" | "symbols";
@@ -47,14 +51,7 @@ export type FoundItem =
    * match as UTF-16 columns of `text` (1-based; `length` 0 when its end is
    * not known).
    */
-  | {
-      readonly kind: "match";
-      readonly path: string;
-      readonly line: number;
-      readonly column: number;
-      readonly length: number;
-      readonly text: string;
-    };
+  | ({ readonly kind: "match"; readonly length: number } & EditorGrepMatchWire);
 
 /** How the search behind the list stands. */
 export interface PickerStatus {
@@ -64,6 +61,20 @@ export interface PickerStatus {
   readonly capped: boolean;
   readonly error?: string;
   readonly warning?: string;
+}
+
+/** How a search stands once main says it is over: `error` in the words of `failed`. */
+export function endedStatus(
+  event: Extract<EditorSearchEventWire, { kind: "done" | "error" }>,
+  failed: (message: string) => string = (message) => message,
+): PickerStatus {
+  return event.kind === "error"
+    ? { loading: false, capped: false, error: failed(event.message) }
+    : {
+        loading: false,
+        capped: event.capped,
+        ...(event.warning === undefined ? {} : { warning: event.warning }),
+      };
 }
 
 /** What identifies an item across batches and rankings. */

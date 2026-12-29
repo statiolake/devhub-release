@@ -21,6 +21,8 @@
  * `View.windowRows` too.
  */
 
+import { clamp } from "../../../model/clamp";
+import { lineEnd } from "../buffer";
 import { clampPos } from "../cursors";
 import type {
   ChangeContext,
@@ -32,7 +34,7 @@ import { positionAtWantX, wantedX } from "../change";
 import { defineAction, defineState } from "../registry";
 import { startOfLine } from "../options/startofline";
 import { scrolloff } from "../options/window";
-import { isVisual, type Cursor, type Pos } from "../types";
+import { primaryOf, isVisual, type Cursor, type Pos } from "../types";
 import { cursorRows, rowOf, type ScrollPlace } from "../view";
 import { firstNonBlankOf } from "../targets";
 
@@ -81,12 +83,12 @@ function onRow(
  */
 export function scrollTo(ctx: CommandContext, top: number): number | undefined {
   const { first, total } = window(ctx);
-  const to = Math.min(Math.max(top, 1), total);
+  const to = clamp(top, 1, total);
   ctx.view.scrollByViewLines(to - first);
   const last = Math.min(to + ctx.view.windowRows() - 1, total);
   const keep = cursorRows({ first: to, last }, total, ctx.option(scrolloff));
-  const row = rowOf(ctx.view, ctx.cursors.cursors[ctx.cursors.primary]);
-  const kept = Math.min(Math.max(row, keep.from), keep.to);
+  const row = rowOf(ctx.view, primaryOf(ctx.cursors));
+  const kept = clamp(row, keep.from, keep.to);
   return kept === row ? undefined : kept;
 }
 
@@ -150,7 +152,7 @@ function halfPage(ctx: ChangeContext): number {
 /** Every cursor `rows` view lines down (negative: up), within the file. */
 function moveAll(ctx: ChangeContext, rows: number, total: number): void {
   ctx.cursors.cursors.forEach((cursor, index) => {
-    const to = Math.min(Math.max(rowOf(ctx.view, cursor) + rows, 1), total);
+    const to = clamp(rowOf(ctx.view, cursor) + rows, 1, total);
     ctx.placeCursor(index, onRow(ctx, cursor, to));
   });
 }
@@ -163,7 +165,7 @@ export const scrollHalfDown = defineAction({
   modes: ["normal", "visual"],
   run(ctx) {
     const { last, total } = window(ctx);
-    const primary = ctx.cursors.cursors[ctx.cursors.primary];
+    const primary = primaryOf(ctx.cursors);
     if (rowOf(ctx.view, primary) >= total) {
       ctx.fail();
       return;
@@ -183,7 +185,7 @@ export const scrollHalfUp = defineAction({
   modes: ["normal", "visual"],
   run(ctx) {
     const { first, total } = window(ctx);
-    const primary = ctx.cursors.cursors[ctx.cursors.primary];
+    const primary = primaryOf(ctx.cursors);
     if (rowOf(ctx.view, primary) <= 1) {
       ctx.fail();
       return;
@@ -241,10 +243,7 @@ function scrollLine(
     });
   }
   const rowAtStart = ctx.view.modelToView({ lineNumber: line, column: 1 });
-  const rowAtEnd = ctx.view.modelToView({
-    lineNumber: line,
-    column: ctx.buffer.getLineMaxColumn(line),
-  });
+  const rowAtEnd = ctx.view.modelToView(lineEnd(ctx.buffer, line));
   const viewLine =
     at === "top"
       ? rowAtStart.viewLine

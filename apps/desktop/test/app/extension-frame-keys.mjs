@@ -26,29 +26,37 @@
 //   preview.
 //
 //   scripts/with-xvfb.sh node test/app/extension-frame-keys.mjs   (after the build)
-import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import {
-  appendFileSync,
-  cpSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+  COMMAND_LINE,
+  COMMAND_LINE_FIELD,
+  PLAIN_SPACES,
+} from "../harness/onScreen.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
+import assert from "node:assert/strict";
+import { appendFileSync, cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { asked } from "../../out/main/extensions/approval.js";
 import {
   EXTENSION_ASSET,
   installExtension,
-  sha256Of,
 } from "../../out/main/extensions/install.js";
 import { ExtensionLock } from "../../out/main/extensions/lock.js";
 import { makeTgz } from "../../src/main/extensions/tgz.fixture.ts";
-import { isShellDocument, startApp, freePort } from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import { sha256Hex } from "../../src/model/sha256.ts";
+import {
+  key,
+  newRun,
+  pointAt,
+  type,
+  until,
+  windowOf,
+  xdotool,
+} from "../harness/drive.mjs";
 
+const run = await newRun("dh-frame-", { firstEnds: true });
+const { root, paths, port } = run;
+const { check } = run;
+const { inDocument, inTarget } = windowOf(port);
 const REPOSITORY = "example/frames";
 const TAG = "v1.0.0";
 
@@ -135,7 +143,7 @@ async function installed(root) {
           subject: [
             {
               name: EXTENSION_ASSET,
-              digest: { sha256: sha256Of(readFileSync(args[3])) },
+              digest: { sha256: sha256Hex(readFileSync(args[3])) },
             },
           ],
           predicateType: "https://in-toto.io/attestation/release/v0.1",
@@ -153,10 +161,6 @@ async function installed(root) {
   lock.recordApproval(REPOSITORY, asked(manifest));
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const root = mkdtempSync(join(tmpdir(), "dh-frame-"));
-const paths = makeProfile(root);
-const port = await freePort();
 const extensions = join(root, "extensions");
 await installed(extensions);
 appendFileSync(
@@ -167,65 +171,11 @@ writeFileSync(
   join(paths.workspaceA, "preview.md"),
   "# Preview\n\n```html\n<p>a page of its own</p>\n```\n",
 );
-const app = await startApp(paths, {
-  port,
-  logPath: join(root, "app.log"),
+const app = await run.start({
   size: [1200, 800],
   seed: (userData) =>
     cpSync(extensions, join(userData, "extensions"), { recursive: true }),
 });
-
-/** X input, as a person's keyboard and mouse give it. */
-const xdotool = (...args) =>
-  execFileSync("xdotool", args, { env: process.env }).toString();
-const type = (text) => xdotool("type", "--delay", "40", text);
-const key = (...keys) => xdotool("key", "--delay", "60", ...keys);
-
-/** One evaluation in a target. */
-async function evaluate(url, expression) {
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  try {
-    const answer = new Promise((resolve, reject) => {
-      ws.onclose = () => reject(new Error("the target closed"));
-      setTimeout(() => reject(new Error("no answer in 10 s")), 10_000).unref();
-      ws.onmessage = (event) => {
-        const m = JSON.parse(event.data);
-        if (m.id !== 1) return;
-        if (m.error) reject(new Error(JSON.stringify(m.error)));
-        else if (m.result.exceptionDetails)
-          reject(new Error(JSON.stringify(m.result.exceptionDetails)));
-        else resolve(m.result.result.value);
-      };
-    });
-    ws.send(
-      JSON.stringify({
-        id: 1,
-        method: "Runtime.evaluate",
-        params: { expression, awaitPromise: true, returnByValue: true },
-      }),
-    );
-    return await answer;
-  } finally {
-    ws.close();
-  }
-}
-
-/** `expression` in the target `is` names, or `undefined` while it cannot answer. */
-async function inTarget(is, expression) {
-  const list = await (
-    await fetch(`http://127.0.0.1:${String(port)}/json/list`)
-  ).json();
-  const target = list.find(is);
-  if (target === undefined) return undefined;
-  return evaluate(target.webSocketDebuggerUrl, expression).catch(
-    () => undefined,
-  );
-}
-const inDocument = (expression) => inTarget(isShellDocument, expression);
 
 const FRAME = ".page-host-page iframe";
 const PREVIEW = ".devhub-editor-preview iframe";
@@ -234,8 +184,8 @@ const PREVIEW = ".devhub-editor-preview iframe";
 const STATE = `(() => {
   const at = document.activeElement;
   const shown = [...document.querySelectorAll(".region[data-region='page']:not([data-hidden]) .pane-page")];
-  const line = document.querySelector(".devhub-editor-cmdline");
-  const field = line?.querySelector(".devhub-editor-cmdline-line");
+  const line = document.querySelector(${JSON.stringify(COMMAND_LINE)});
+  const field = line?.querySelector(${JSON.stringify(COMMAND_LINE_FIELD)});
   // The line typed in: the one the field shows (those above are history).
   const box = field?.getBoundingClientRect();
   const typed = [...(field?.querySelectorAll(".view-line") ?? [])].find((one) => {
@@ -255,7 +205,7 @@ const STATE = `(() => {
     preview: preview === null || preview.getBoundingClientRect().width === 0 ? null : preview.closest(".pane-page")?.dataset.pane,
     line: line === null ? null : {
       keys: field.contains(at),
-      text: (typed?.textContent ?? "").replace(/\\u00a0/g, " "),
+      text: (typed?.textContent ?? "")${PLAIN_SPACES},
     },
   };
 })()`;
@@ -271,17 +221,19 @@ const frame = () =>
     "({ ...window.got, keys: document.hasFocus(), hidden: document.hidden })",
   );
 
-/** The document and the frame once `is` holds of them; a failure says both. */
-async function until(what, is, timeout = 15_000) {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    const now = { ...(await inDocument(STATE)), inFrame: await frame() };
-    if (now.shown !== undefined && is(now)) return now;
-    if (Date.now() > deadline)
-      throw new Error(`timed out: ${what}; now ${JSON.stringify(now)}`);
-    await sleep(200);
-  }
-}
+/** The document and the frame once `is` holds of them; one that never comes says both. */
+const sees = (what, is, timeout = 15_000) => {
+  let now;
+  return until(
+    what,
+    async () => {
+      now = { ...(await inDocument(STATE)), inFrame: await frame() };
+      return now.shown !== undefined && is(now) && now;
+    },
+    timeout,
+    async () => `now ${JSON.stringify(now)}`,
+  );
+};
 
 /** The one focused pane on screen is a page of the kind `of`. */
 const chosen = (now, of) => now.chosen.length === 1 && now.chosen[0].of === of;
@@ -292,23 +244,22 @@ const inATerminal = (now) =>
 
 /** A letter typed now is the frame's, and the last it was given. */
 async function typedInTheFrame(letter) {
-  const { letters } = (await until("the keys in the frame", inTheFrame))
-    .inFrame;
+  const { letters } = (await sees("the keys in the frame", inTheFrame)).inFrame;
   type(letter);
-  await until(
+  await sees(
     `${letter} in the frame`,
     (now) => now.inFrame?.letters === letters + letter,
   );
 }
 
 /** `<D-q>:`, `line` typed in it, and `<CR>`. */
-async function run(line) {
+async function typedLine(line) {
   key("super+q", "colon");
-  await until("the command line, with the keys", (now) => now.line?.keys);
+  await sees("the command line, with the keys", (now) => now.line?.keys);
   type(line);
-  await until(`${line} in the line`, (now) => now.line?.text === line);
+  await sees(`${line} in the line`, (now) => now.line?.text === line);
   key("Return");
-  await until("the line closed", (now) => now.line === null);
+  await sees("the line closed", (now) => now.line === null);
 }
 
 /** A press in the middle of what is on screen of the element `selector` names. */
@@ -320,46 +271,23 @@ async function press(selector) {
       y: (Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2,
     };
   })()`);
-  const window = Object.fromEntries(
-    xdotool("getwindowfocus", "getwindowgeometry", "--shell")
-      .trim()
-      .split("\n")
-      .map((one) => one.split("=")),
-  );
-  xdotool(
-    "mousemove",
-    "--sync",
-    String(Math.round(Number(window.X) + at.x)),
-    String(Math.round(Number(window.Y) + at.y)),
-  );
+  pointAt(at.x, at.y);
   // What the move drew is on screen before the press, as a person sees it.
   await sleep(300);
   xdotool("click", "1");
 }
 
-let failed = false;
-/** Each starts where the one before left the keys, so the first that fails ends the run. */
-async function check(name, fn) {
-  try {
-    await fn();
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    console.log(`not ok - ${name}`);
-    throw error;
-  }
-}
-
 try {
   const A = paths.workspaceA;
   app.cli([A], root);
-  app.cli(["--tell", "pane", "tab", "new", "--workspace", A], root);
-  await until("the Workspace's terminal, with the keys", inATerminal, 30_000);
+  app.newTab(A);
+  await sees("the Workspace's terminal, with the keys", inATerminal, 30_000);
 
   await check(
     "the page opened by its command has the keys in its frame, and a letter typed is the frame's",
     async () => {
-      await run(`show_page:${REPOSITORY}`);
-      const now = await until("the keys in the frame", inTheFrame, 30_000);
+      await typedLine(`show_page:${REPOSITORY}`);
+      const now = await sees("the keys in the frame", inTheFrame, 30_000);
       assert.deepEqual(now.shown.toSorted(), ["page", "terminal"]);
       assert.equal(now.inFrame.letters, "");
       await typedInTheFrame("a");
@@ -372,7 +300,7 @@ try {
     async () => {
       const before = (await frame()).letters;
       key("super+q", "h");
-      const now = await until("the keys in the terminal", inATerminal);
+      const now = await sees("the keys in the terminal", inATerminal);
       assert.equal(now.inFrame.letters, before, "the frame was given a chord");
       key("super+q", "l");
       await typedInTheFrame("c");
@@ -384,9 +312,9 @@ try {
     async () => {
       const before = (await frame()).letters;
       key("super+q", "colon");
-      await until("the command line, with the keys", (now) => now.line?.keys);
+      await sees("the command line, with the keys", (now) => now.line?.keys);
       type("xyz");
-      const now = await until(
+      const now = await sees(
         "xyz in the line",
         (seen) => seen.line?.text === "xyz",
       );
@@ -396,7 +324,7 @@ try {
         "the frame was given what was typed in the line",
       );
       key("ctrl+c");
-      await until("the line closed", (seen) => seen.line === null);
+      await sees("the line closed", (seen) => seen.line === null);
       await typedInTheFrame("d");
     },
   );
@@ -406,7 +334,7 @@ try {
     async () => {
       const before = (await frame()).escapes;
       key("Escape", "Escape");
-      const now = await until(
+      const now = await sees(
         "the keys on the page",
         (seen) => seen.page && !seen.inFrame?.keys && chosen(seen, "page"),
       );
@@ -425,9 +353,9 @@ try {
     async () => {
       const { letters } = await frame();
       key("super+q", "h");
-      await until("the keys in the terminal", inATerminal);
+      await sees("the keys in the terminal", inATerminal);
       key("super+q", "C");
-      await until(
+      await sees(
         "a tab with a terminal alone",
         (now) =>
           inATerminal(now) && now.shown.length === 1 && now.inFrame.hidden,
@@ -437,10 +365,10 @@ try {
       await inFrame("window.focus()");
       await sleep(300);
       type("z");
-      const away = await until("the keys still in the terminal", inATerminal);
+      const away = await sees("the keys still in the terminal", inATerminal);
       assert.equal(away.inFrame.letters, letters, "a hidden frame had a key");
-      await run(`ext:${REPOSITORY}:reveal`);
-      const back = await until(
+      await typedLine(`ext:${REPOSITORY}:reveal`);
+      const back = await sees(
         "the page on screen",
         (now) =>
           inTheFrame(now) && now.shown.length === 2 && !now.inFrame.hidden,
@@ -454,9 +382,9 @@ try {
     "a press in the frame makes its pane the focused one, with the keys in it",
     async () => {
       key("super+q", "h");
-      const before = await until("the keys in the terminal", inATerminal);
+      const before = await sees("the keys in the terminal", inATerminal);
       await press(FRAME);
-      const now = await until("the page's pane chosen", inTheFrame);
+      const now = await sees("the page's pane chosen", inTheFrame);
       assert.equal(now.inFrame.presses, before.inFrame.presses + 1);
       await typedInTheFrame("g");
     },
@@ -464,7 +392,7 @@ try {
 
   await check("the pane is closed by its chord, from the frame", async () => {
     key("super+q", "x");
-    await until(
+    await sees(
       "the terminal alone, with the keys, and the frame gone",
       (now) =>
         inATerminal(now) && now.shown.length === 1 && now.inFrame === undefined,
@@ -475,13 +403,13 @@ try {
     "a press in an HTML preview makes its pane the focused one, and a pane chord works from it",
     async () => {
       app.cli(["preview.md"], A);
-      const editor = await until(
+      const editor = await sees(
         "the file in the Editor, with the keys",
         (now) => now.within === "editor" && chosen(now, "editor"),
         30_000,
       );
-      await run("toggle_markdown_preview");
-      const beside = await until(
+      await typedLine("toggle_markdown_preview");
+      const beside = await sees(
         "the preview's frame beside it",
         (now) =>
           typeof now.preview === "string" &&
@@ -490,12 +418,12 @@ try {
         30_000,
       );
       await press(PREVIEW);
-      await until(
+      await sees(
         "the preview's pane chosen",
         (now) => now.chosen[0]?.pane === beside.preview,
       );
       key("super+q", "h");
-      await until(
+      await sees(
         "the Editor's pane chosen",
         (now) => now.chosen[0]?.pane === editor.chosen[0].pane,
       );
@@ -507,10 +435,10 @@ try {
   await check(
     "what is typed right after the command line's chord in the frame is the line's",
     async () => {
-      await run(`show_page:${REPOSITORY}`);
-      await until("the page again, with the keys", inTheFrame, 30_000);
+      await typedLine(`show_page:${REPOSITORY}`);
+      await sees("the page again, with the keys", inTheFrame, 30_000);
       xdotool("key", "--delay", "0", "super+q", "colon", "x", "y", "z");
-      const now = await until(
+      const now = await sees(
         "xyz in the line",
         (seen) => seen.line?.keys && seen.line.text === "xyz",
       );
@@ -518,22 +446,7 @@ try {
     },
   );
 } catch (error) {
-  failed = true;
-  console.log(String(error.stack ?? error));
+  await run.threw(error);
 } finally {
-  app.stop();
-  // The app's last writes can still be landing as it goes.
-  if (failed) console.log(`the run's files: ${root}`);
-  else
-    try {
-      rmSync(root, {
-        recursive: true,
-        force: true,
-        maxRetries: 10,
-        retryDelay: 200,
-      });
-    } catch {
-      // What the app's last processes still write: the run's own, in tmp.
-    }
+  run.end();
 }
-if (failed) process.exit(1);

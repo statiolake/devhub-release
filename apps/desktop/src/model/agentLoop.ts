@@ -18,6 +18,7 @@ import {
   loopIsFixed,
   loopOfAnother,
   NO_LOOP_FOR_AGENT,
+  NO_LOOP_RUNS,
 } from "./agentLoopForAgents.js";
 import { limitStop } from "./conversationReadings.js";
 import { standingOf } from "./conversationStanding.js";
@@ -189,15 +190,11 @@ export function loopRefused(
   by: LoopSetter,
   caps: LoopCaps,
 ): string | undefined {
+  const live = liveLoop(loop);
   if (request.action === "set") {
-    if (
-      by.kind === "self" &&
-      loop !== undefined &&
-      loop.ended === undefined &&
-      loop.by.kind !== "self"
-    )
+    if (by.kind === "self" && live !== undefined && live.by.kind !== "self")
       return loopOfAnother(
-        loop.by.kind === "agent" ? ` ${loop.by.name} が` : "人が",
+        live.by.kind === "agent" ? ` ${live.by.name} が` : "人が",
       );
     if (request.instruction.trim() === "")
       return `繰り返す指示が空です。${LOOP_USAGE}`;
@@ -210,12 +207,12 @@ export function loopRefused(
     return undefined;
   }
   if (request.action === "stop" && loop !== undefined) return undefined;
-  if (loop === undefined || loop.ended !== undefined)
+  if (live === undefined)
     return by.kind === "person"
-      ? "このエージェントに動いている繰り返しはありません。始めるには、入力欄で /loop <間隔> <指示> を使ってください。"
+      ? `${NO_LOOP_RUNS}始めるには、入力欄で /loop <間隔> <指示> を使ってください。`
       : NO_LOOP_FOR_AGENT;
   if (request.action !== "next") return undefined;
-  if (loop.paced === "fixed") return loopIsFixed(intervalWords(loop.every));
+  if (live.paced === "fixed") return loopIsFixed(intervalWords(live.every));
   if (
     request.every < MIN_LOOP_INTERVAL_MS ||
     request.every > MAX_AGENT_INTERVAL_MS
@@ -324,6 +321,13 @@ export function loopGoesOn<L extends Pick<ShownLoop, "ended" | "paused">>(
 export const LOOP_SENTENCE =
   "繰り返し中: 同じ指示を何度も送っています。会話の入力欄の上で止められます。";
 
+/** `loop` while it is to go on, paused or not: not one that ended, nor none. */
+export function liveLoop<L extends { readonly ended?: unknown }>(
+  loop: L | undefined,
+): L | undefined {
+  return loop?.ended === undefined ? loop : undefined;
+}
+
 /** A loop's state in a word or two, as the bar and `--tell` say it. */
 export function loopStatusWords(loop: ShownLoop): string {
   if (loop.ended !== undefined) return "終了";
@@ -331,14 +335,16 @@ export function loopStatusWords(loop: ShownLoop): string {
   return loop.due ? "実行待ち" : "動作中";
 }
 
+/** Why what an Agent goes on with by itself (a goal, a loop) paused when its program ended. */
+export const PROGRAM_GONE_WHY = "エージェントのプログラムが止まったため";
+
 /** Why it stands as it does, where the state alone does not say; `hold`: `loopHeldBy`. */
 export function loopWhy(
   loop: ShownLoop,
   hold: LoopHold | undefined,
 ): string | undefined {
   if (loop.ended !== undefined) return endWords(loop, loop.ended);
-  if (loop.paused === "program")
-    return "エージェントのプログラムが止まったため";
+  if (loop.paused === "program") return PROGRAM_GONE_WHY;
   if (loop.paused === "closed") return "エージェントを閉じたため";
   if (loop.paused !== undefined) return undefined;
   if (loop.due)
@@ -387,6 +393,9 @@ export function loopActions(
   return [loop.paused === undefined ? "pause" : "resume", "stop"];
 }
 
+/** The line that stops an Agent's own loop. */
+export const LOOP_STOP_LINE = "devhub --tell agent loop stop";
+
 /**
  * What the Agent is sent for the run the loop now stands at (`runs`, this one
  * counted): the instruction, and what it can do about its loop. A CLI's own
@@ -395,7 +404,6 @@ export function loopActions(
 export function loopMessage(loop: AgentLoop): string {
   if (loop.paced === "fixed" && loop.instruction.startsWith("/"))
     return loop.instruction;
-  const stop = "devhub --tell agent loop stop";
   const note =
     loop.runs >= loop.maxRuns
       ? loop.maxRuns === 1
@@ -405,6 +413,6 @@ export function loopMessage(loop: AgentLoop): string {
           loop.paced === "agent"
             ? `次に来る時は devhub --tell agent loop next <${formatInterval(MIN_LOOP_INTERVAL_MS)}〜${formatInterval(MAX_AGENT_INTERVAL_MS)}> で決める。決めなければ ${intervalWords(loop.every)}後にまた来る`
             : `${intervalWords(loop.every)}ごとに来る`
-        }。用が済んだら ${stop} で終える`;
+        }。用が済んだら ${LOOP_STOP_LINE} で終える`;
   return `${loop.instruction}\n\n(${note}。)`;
 }

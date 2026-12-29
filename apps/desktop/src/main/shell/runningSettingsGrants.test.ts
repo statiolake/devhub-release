@@ -13,16 +13,15 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CONFIG_SCHEMA_VERSION } from "../../model/configTables/index.js";
-import { ConfigStore } from "../../model/configStore.js";
 import type { Config } from "../../model/config.js";
 import type { ConfigDiagnostic } from "../../model/configError.js";
 import type { PendingChange } from "../../model/pendingChange.js";
-import { DEFAULT_PROFILE, profileLocations } from "../../model/profile.js";
 import {
 	makeScratchDir,
 	removeScratchDir,
 } from "../../model/scratch.testKit.js";
 import { RunningSettings } from "./runningSettings.js";
+import { settingsIn } from "./runningSettings.testKit.js";
 
 const VERSION = `version = ${String(CONFIG_SCHEMA_VERSION)}\n`;
 /** The level `[terminal] agent_access` was before: a string, not read now. */
@@ -48,12 +47,7 @@ function write(text: string): void {
 	writeFileSync(file, text, "utf8");
 }
 
-async function opened(): Promise<RunningSettings> {
-	return RunningSettings.load(
-		new ConfigStore({ file }),
-		profileLocations(DEFAULT_PROFILE, directory),
-	);
-}
+const opened = () => settingsIn(directory);
 
 function heard(settings: RunningSettings): {
 	readonly accepted: Config[];

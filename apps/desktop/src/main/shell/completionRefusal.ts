@@ -5,7 +5,7 @@
  * that no failure has two ways onto the screen.
  */
 
-import type { AppErrorWire } from "../../ipc/failure.js";
+import type { AppError } from "../../model/appError.js";
 import { StaleCompletion, type ProviderEvent } from "../../model/intents.js";
 import { errorWire, NamedFailure } from "../../model/failure.js";
 import { isInvariantViolation } from "./invariant.js";
@@ -16,7 +16,7 @@ export type CompletionRefusal =
 	| {
 			readonly kind: "answer";
 			/** Drawn as an app notice, when nothing has drawn it yet. */
-			readonly publish?: AppErrorWire;
+			readonly publish?: AppError;
 			/** What the request waiting on the operation is refused with. */
 			readonly rejection: unknown;
 	  };

@@ -24,8 +24,9 @@
  * (`stdioLink.ts`), so the tests give it channels of their own.
  */
 
-import type { PartRole } from "../../../../packages/extension-api/devhub.js";
+import type { WorkspaceId } from "../model/ids.js";
 import {
+  isOpen,
   describePeer,
   HOST_CONFIGURATION_TIMEOUT_MS,
   RpcPeer,
@@ -35,6 +36,7 @@ import {
   type HostPeerStatus,
   type HostConfiguration,
   type RpcChannel,
+  type HostLog,
 } from "../ipc/extensionHost.js";
 import type { HostPlaceWire } from "../ipc/extensionBroker.js";
 import { failureText } from "../model/failure.js";
@@ -53,12 +55,8 @@ const PROGRAM_CHECK_TIMEOUT_MS = 2 * 60_000;
 /** Log lines kept for main while its port is not there yet. */
 const EARLY_LOG_LINES = 200;
 
-export interface ExtensionHostOptions {
-  readonly roles: readonly PartRole[];
-  readonly pid: number;
-  readonly node: string;
-  /** The sha256 (hex) of the `host.js` it runs (`HostIdentity.digest`). */
-  readonly digest: string;
+export interface ExtensionHostOptions
+  extends Pick<HostIdentity, "roles" | "pid" | "node" | "digest"> {
   readonly now: () => number;
   /** A line for stderr: where the log goes when main cannot be told. */
   readonly stderr: (line: string) => void;
@@ -92,7 +90,7 @@ export class ExtensionHost {
   readonly #identity: HostIdentity;
   readonly #started: number;
   readonly #connections = new Set<Connection>();
-  readonly #early: { level: HostLogLevel; text: string }[] = [];
+  readonly #early: HostLog[] = [];
   #main: RpcPeer | undefined;
   readonly #lsp: LspClient;
   /** Gives the servers main's answer, once it is asked; nothing after the first. */
@@ -100,6 +98,11 @@ export class ExtensionHost {
 
   constructor(options: ExtensionHostOptions) {
     this.#options = options;
+    /** Main, where it hears of this host's servers: the UI host's are its parts', and main asks nothing of them. */
+    const listening = (): RpcPeer | undefined =>
+      options.roles.includes("ui") || this.#main?.closed === true
+        ? undefined
+        : this.#main;
     this.#lsp = new LspClient({
       configuration: new Promise<HostConfiguration>((resolve) => {
         this.#configure = resolve;
@@ -111,38 +114,27 @@ export class ExtensionHost {
       ...(options.redact === undefined ? {} : { redact: options.redact }),
       // Asked just before each server's spawn; no main, no answer, no start.
       checkProgram: async (server, root, argv, programs) => {
-        const main = this.#main;
-        if (main === undefined || main.closed)
-          throw new Error("main's port is not there");
-        const { refused } = await main.request(
+        const { refused } = await this.#mainRpc().request(
           "host/program",
           { server, root, argv, programs },
           PROGRAM_CHECK_TIMEOUT_MS,
         );
         return refused ?? undefined;
       },
-      // The UI host's servers are its parts': main asks nothing of them.
       failing: (failures) => {
-        const main = this.#main;
-        if (options.roles.includes("ui") || main === undefined || main.closed)
-          return;
-        main.notify("host/serverFailures", { failures });
+        listening()?.notify("host/serverFailures", { failures });
       },
       wanted: (servers) => {
-        const main = this.#main;
-        if (options.roles.includes("ui") || main === undefined || main.closed)
-          return;
-        main.notify("host/serversWanted", { servers });
+        listening()?.notify("host/serversWanted", { servers });
       },
       // The UI host's servers are DevHub's, fed by every page: each
       // is told the folders of the Workspaces it serves, asked of main.
       ...(options.roles.includes("ui")
         ? {
-            folderOf: async (workspace: string) => {
-              const main = this.#main;
-              if (main === undefined || main.closed)
-                throw new Error("main's port is not there");
-              return (await main.request("host/folder", { workspace })).folder;
+            folderOf: async (workspace: WorkspaceId) => {
+              return (
+                await this.#mainRpc().request("host/folder", { workspace })
+              ).folder;
             },
           }
         : {}),
@@ -158,6 +150,12 @@ export class ExtensionHost {
 
   get identity(): HostIdentity {
     return this.#identity;
+  }
+
+  /** Main, to ask it something: refused while it is not there. */
+  #mainRpc(): RpcPeer {
+    if (!isOpen(this.#main)) throw new Error("main's port is not there");
+    return this.#main;
   }
 
   /** The peers it holds now. */
@@ -241,7 +239,7 @@ export class ExtensionHost {
 
   /** A line of the host's log, to main. */
   log(level: HostLogLevel, text: string): void {
-    if (this.#main !== undefined && !this.#main.closed) {
+    if (isOpen(this.#main)) {
       this.#main.notify("host/log", { level, text });
       return;
     }

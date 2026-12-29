@@ -21,13 +21,15 @@
  *   keeps it, to be converted again at the next start.
  */
 
+import { isWhole } from "../../model/jsonValue.js";
+import { sha256Hex } from "../../model/sha256.js";
+import { COPY_DETAIL_LABEL } from "../../model/noticeWords.js";
 import { isRecord } from "../../model/record.js";
 import { machineIdOf, machineId, machinePlace } from "../../model/machineId.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { drawnLine } from "../../model/notice.js";
 import { type MachineId } from "../../model/machineId.js";
-import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
@@ -38,7 +40,11 @@ import {
 	recordForm,
 } from "../storage/jsonFile.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
-import { parseWorkspaceKey, workspaceKey } from "./storage.js";
+import {
+	parseWorkspaceKey,
+	workspaceKey,
+	type ExtensionStorage,
+} from "./storage.js";
 
 /**
  * The Review extension's repository: where DevHub's own レビュー tab went
@@ -86,23 +92,10 @@ interface ReviewState {
 	readonly comments: readonly JsonValue[];
 }
 
-export interface ReviewMigrationStorage {
-	get(
-		repository: string,
-		workspace: string,
-		key: string,
-	): Promise<JsonValue | undefined>;
-	set(
-		repository: string,
-		workspace: string,
-		key: string,
-		value: JsonValue | undefined,
-	): Promise<void>;
-	entries(
-		repository: string,
-		key: string,
-	): Promise<readonly (readonly [string, JsonValue])[]>;
-}
+export type ReviewMigrationStorage = Pick<
+	ExtensionStorage,
+	"get" | "set" | "entries"
+>;
 
 export interface ReviewMigrationPorts {
 	readonly userData: string;
@@ -125,7 +118,7 @@ const BLOB = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
 /** The ref the Review tab kept a folder's snapshots under. */
 export function reviewSnapshotRef(entryKey: string): string {
-	const id = createHash("sha256").update(entryKey).digest("hex").slice(0, 32);
+	const id = sha256Hex(entryKey, 32);
 	return `refs/devhub-review/${id}`;
 }
 
@@ -148,19 +141,17 @@ function scopeOfDiff(diff: string): ReviewImportScope | undefined {
 
 function comment(value: unknown): Record<string, unknown> | undefined {
 	if (!isRecord(value)) return undefined;
-	const int = (v: unknown, least: number) =>
-		typeof v === "number" && Number.isInteger(v) && v >= least;
 	const ok =
-		int(value.id, 1) &&
+		isWhole(value.id, 1) &&
 		typeof value.path === "string" &&
 		(value.side === "new" || value.side === "old") &&
-		int(value.start, 1) &&
-		int(value.end, value.start as number) &&
+		isWhole(value.start, 1) &&
+		isWhole(value.end, value.start as number) &&
 		typeof value.quote === "string" &&
 		typeof value.body === "string" &&
 		(value.kind === "comment" || value.kind === "question") &&
 		(value.state === "pending" || value.state === "sent") &&
-		(value.sentAt === undefined || int(value.sentAt, 0));
+		(value.sentAt === undefined || isWhole(value.sentAt, 0));
 	if (!ok) return undefined;
 	return {
 		id: value.id,
@@ -259,12 +250,7 @@ export function convertReviewEntry(
 		}
 	} else if (kept.comments !== undefined) drop("its comments", kept.comments);
 	const above = Math.max(0, ...used) + 1;
-	const nextId =
-		typeof kept.nextId === "number" &&
-		Number.isInteger(kept.nextId) &&
-		kept.nextId >= above
-			? kept.nextId
-			: above;
+	const nextId = isWhole(kept.nextId, above) ? kept.nextId : above;
 
 	const diffs: { scope: ReviewImportScope; marks: Record<string, string> }[] =
 		[];
@@ -367,6 +353,9 @@ function decodeReviews(value: unknown): Record<string, unknown> {
 	return reviews;
 }
 
+/** Where the reviews were kept before the extension had them. */
+export const REVIEW_FILE = "review.json";
+
 /**
  * Converts `<userData>/review.json`, when there is one, and deletes it.
  * Run before the extension's parts start, so none reads the state while
@@ -375,7 +364,7 @@ function decodeReviews(value: unknown): Record<string, unknown> {
 export async function convertReviewFile(
 	ports: ReviewMigrationPorts,
 ): Promise<void> {
-	const path = join(ports.userData, "review.json");
+	const path = join(ports.userData, REVIEW_FILE);
 	const { value: reviews, refused } = await readJsonFileAsync(
 		path,
 		decodeReviews,
@@ -430,7 +419,7 @@ export async function convertReviewFile(
 				...(said.length === failed
 					? []
 					: [
-							"読めないものと、Review 拡張ですでに新しいレビューを始めたフォルダのものは、移さずに外しました。外した内容は「詳細をコピー」で取り出せます。",
+							`読めないものと、Review 拡張ですでに新しいレビューを始めたフォルダのものは、移さずに外しました。外した内容は「${COPY_DETAIL_LABEL}」で取り出せます。`,
 						]),
 			].join("\n"),
 			technical: said.join("\n"),
@@ -454,17 +443,17 @@ function parseImport(value: JsonValue): ReviewImport {
 /**
  * Each Workspace whose import the extension has taken (`diffs` empty): its
  * snapshots' ref deleted on its machine, then the key. Only those of
- * `workspace` when it is given. A failure is said and left for the next.
+ * `storageKey` when it is given. A failure is said and left for the next.
  */
 export async function settleReviewImports(
 	ports: Pick<ReviewMigrationPorts, "storage" | "git" | "log">,
-	workspace?: string,
+	storageKey?: string,
 ): Promise<void> {
 	for (const [key, value] of await ports.storage.entries(
 		REVIEW_EXTENSION,
 		REVIEW_IMPORT_KEY,
 	)) {
-		if (workspace !== undefined && key !== workspace) continue;
+		if (storageKey !== undefined && key !== storageKey) continue;
 		try {
 			const taken = parseImport(value);
 			if (taken.diffs.length > 0) continue;

@@ -11,6 +11,7 @@
  *   against the exact operation generation that asked for it.
  */
 
+import type { PageId } from "./pageId.js";
 import type { RootUnreadable } from "./close.js";
 import type { MachineId } from "./machineId.js";
 import type { NavigationDirection } from "./navigationHistory.js";
@@ -39,20 +40,20 @@ import {
 import type { WorktreeStep } from "./workspace.js";
 import { DomainError, DomainErrorCode as Code } from "./domainError.js";
 import type { Brand } from "./brand.js";
-import type { PageKind, PageLook } from "./pageKinds.js";
+import type { PageKind, PageLook, PlacedPage } from "./pageKinds.js";
 import type { WorkspaceLayout } from "./layoutShape.js";
 import type { PanePlace } from "./layoutTree.js";
 import type {
   CloseInspectionInputs,
   CloseInspectionProjection,
 } from "./closeInspection.js";
-import type { AppErrorWire } from "../ipc/failure.js";
+import type { AppError } from "./appError.js";
 import type { AppSnapshot } from "./appModel.js";
 import type { AgentMeta } from "./agentMeta.js";
 import type { StartModel } from "./agentModel.js";
 import type { OrchestratorView } from "./orchestratorView.js";
 import type { SmartButtonsSpot } from "./smartButtons.js";
-import type { TerminalZoomDirection } from "./terminalZoom.js";
+import type { ZoomStep } from "./terminalZoom.js";
 import type { WorkspaceTerminalObservation } from "./terminalActivity.js";
 import type { WorktreeWanted } from "./worktrees.js";
 import type { Reason } from "./refusal.js";
@@ -192,28 +193,6 @@ export function requestedLocation(
 }
 
 /**
- * The same machine this request named, at a path that has now been resolved.
- *
- * The step that resolves a typed path has a request and not a location — that
- * is the whole reason the request type exists — and what it produces is the
- * same request with `~/src` replaced by what `realpath` said. It is a function
- * so that a kind added later is a compile error here, rather than a call site
- * that rebuilt the request by hand and kept compiling while dropping which
- * machine it named.
- */
-export function requestedAtPath(
-  requested: RequestedWorkspaceLocation,
-  path: string,
-): RequestedLocation {
-  switch (requested.kind) {
-    case "local":
-      return { kind: "local", path };
-    case "ssh":
-      return { kind: "ssh", host: requested.host, path };
-  }
-}
-
-/**
  * Where a request is, for a Japanese sentence, put before its path: empty
  * when it is this Mac, else `<host> の `.
  */
@@ -337,7 +316,7 @@ export type UserIntent =
    */
   | {
       readonly type: "terminal_zoom";
-      readonly direction: TerminalZoomDirection;
+      readonly direction: ZoomStep;
     }
   /**
    * Where the GUI Agents' Smart Buttons were dragged to — anchored to the
@@ -641,7 +620,7 @@ export type UserIntent =
   /** The Agents something is written to and not sent, by main's `Drafts`; never saved with the model. */
   | {
       readonly type: "agents_written";
-      readonly agentIds: ReadonlySet<string>;
+      readonly agentIds: ReadonlySet<AgentId>;
     }
   /**
    * One round's reading of the Workspace terminals on one machine
@@ -671,22 +650,19 @@ export type UserIntent =
   | {
       readonly type: "terminal_labels_set";
       readonly workspaceId: WorkspaceId;
-      readonly labels: ReadonlyMap<string, string>;
+      readonly labels: ReadonlyMap<PageId, string>;
       /** What those drawn as other than their kind are drawn as, by the pane's or the page's id. */
-      readonly looks: ReadonlyMap<string, PageLook>;
+      readonly looks: ReadonlyMap<PageId, PageLook>;
     }
   /**
    * An Agent acts on a page of its Workspace (`AppModel.touchPage`): a pane
    * named or opened by `pane`/`term`, a browser tab by its verbs. Not
    * persisted, as the turn it lasts is not.
    */
-  | {
+  | ({
       readonly type: "page_touched";
-      readonly workspaceId: WorkspaceId;
-      readonly of: PageKind;
-      readonly page: string;
       readonly agentId: AgentId;
-    }
+    } & PlacedPage)
   /** The person has a Workspace's pages of a kind (`AppModel.handOverPages`). */
   | {
       readonly type: "pages_handed_over";
@@ -698,6 +674,19 @@ export type UserIntent =
   | { readonly type: "window_closed" }
   | { readonly type: "quit" };
 
+/** What the Agent port refused with (`portRefusal`). */
+export interface PortRefusal {
+  readonly code: AgentFailureCode;
+  /**
+   * What the adapter could say about the failure, to each of its readers.
+   * Absent where it knows nothing more than the code; it never carries user
+   * content — only the runtime's own refusal.
+   */
+  readonly reason?: Reason;
+  /** The reference of the secret it was refused for the want of, when that is why. */
+  readonly secret?: string;
+}
+
 /**
  * The close of an Agent, as the Agent port answered it.
  *
@@ -708,11 +697,9 @@ export type UserIntent =
  */
 export type AgentCloseResult =
   | { readonly kind: "closed" }
-  | {
+  | (Omit<PortRefusal, "secret"> & {
       readonly kind: "failed";
-      readonly code: AgentFailureCode;
-      readonly reason?: Reason;
-    };
+    });
 
 /**
  * A profile looked up for one launch, on the machine its Agent would run on.
@@ -738,31 +725,9 @@ export type AgentLaunchResult =
   | { readonly kind: "started"; readonly profile: AgentProfile }
   /** Its Agent was closed while it started: nothing of it is left. */
   | { readonly kind: "closed" }
-  | {
+  | (PortRefusal & {
       readonly kind: "failed";
-      /**
-       * What the Agent port called the refusal — `portRefusal`'s answer.
-       *
-       * It used to be a `DiagnosticCode` nothing read, and the code that
-       * reached the person was whatever the wire made of "the agent port
-       * failed": `agent_runtime_unavailable`, for every launch that ever
-       * failed, including a tmux answering perfectly that had refused one
-       * session. The port's own word travels now, all the way to the wire.
-       */
-      readonly code: AgentFailureCode;
-      /**
-       * What the adapter could say about the failure, to each of its readers.
-       *
-       * The diagnostic is the model's vocabulary and stays closed; this is
-       * what the person reads underneath it, and what an Agent asking after
-       * the launch is told. It is optional because an adapter that genuinely
-       * knows nothing more must not be made to invent something, and never
-       * carries user content — only the runtime's own refusal.
-       */
-      readonly reason?: Reason;
-      /** The reference of the secret it was refused for the want of, when that is why. */
-      readonly secret?: string;
-    };
+    });
 
 /**
  * What is to become of the folder a worktree Workspace sits in.
@@ -811,7 +776,7 @@ export type ProviderEvent =
       readonly type: "workspace_path_unresolved";
       readonly token: OperationToken;
       /** What whoever asked is refused with. */
-      readonly failure: AppErrorWire;
+      readonly failure: AppError;
       /** Why, as its row says it, which names the Workspace itself. */
       readonly reason: string;
       /** The refusal is said by whoever asked, and nowhere beside. */
@@ -894,7 +859,7 @@ export type ProviderEvent =
        * and detail — for whoever asked for the operation. The request is
        * answered in exactly these words, never in a port's catch-all.
        */
-      readonly failure: AppErrorWire;
+      readonly failure: AppError;
     };
 
 /**
@@ -953,3 +918,8 @@ export type DetachReason = Extract<
   UserIntent["type"],
   "window_closed" | "quit"
 >;
+
+/** The person goes to `context` on purpose, by name, a link or a button: a place in Back and Forward at once (`NavigationReason`). */
+export function goTo<C extends NavigationContext>(context: C) {
+  return { type: "select_context", context, reason: "explicit" } as const;
+}

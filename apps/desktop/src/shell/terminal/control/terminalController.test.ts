@@ -9,6 +9,9 @@
  * and at this moment.
  */
 
+import { HandFrames } from "../../frames.testKit";
+import { anAttachmentId } from "../../../model/ids.testKit";
+import { drawnAt } from "../../cssZoom.testKit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   TerminalFailure,
@@ -37,8 +40,7 @@ const ROWS = 5;
 
 /** The host's size, in pixels. */
 let size: { width: number; height: number };
-/** The animation frames asked for and not run yet. */
-let due: FrameRequestCallback[];
+let frames: HandFrames;
 /** Main asks a surface for its scrollback mode (`terminal_scroll_mode`). */
 let enterScrollMode: (surfaceKey: string) => void;
 let clipboard: string[];
@@ -52,28 +54,13 @@ beforeEach(() => {
   // those gives it.
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
   size = { width: COLS * CELL.width, height: ROWS * CELL.height };
-  due = [];
+  frames = new HandFrames();
   clipboard = [];
   raised = [];
   made = [];
   // Where the last test left its terminal (`keptViews.ts`).
   keepView(`terminal:${KEY}`, undefined);
-  vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) =>
-    due.push(run),
-  );
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
-  vi.stubGlobal("matchMedia", () => ({
-    matches: false,
-    addEventListener() {},
-    removeEventListener() {},
-  }));
+
   const context = new Proxy(
     {},
     {
@@ -126,9 +113,7 @@ const settled = async () => {
 };
 /** One animation frame. */
 const frame = () => {
-  const now = due;
-  due = [];
-  for (const run of now) run(performance.now());
+  frames.run();
 };
 
 /** An attach as the pty host got it, answered when the test says. */
@@ -182,7 +167,9 @@ class TestTerminal {
       channelId: "channel",
       attach: (request, onMessage) =>
         new Promise((resolve, reject) => {
-          const attachmentId = `view ${String(this.attaches.length + 1)}`;
+          const attachmentId = anAttachmentId(
+            `view ${String(this.attaches.length + 1)}`,
+          );
           this.attaches.push({
             request,
             says: onMessage,
@@ -732,6 +719,53 @@ describe("a machine that does not answer", () => {
     // One is coming: it is not asked for twice.
     t.silent(false);
     expect(t.attaches).toHaveLength(2);
+  });
+});
+
+describe("a pane drawn larger (CSS zoom)", () => {
+  const ZOOM = 2;
+  let undo: () => void;
+  beforeEach(() => {
+    // Boxes, the pointer and the wheel are in the window's pixels then.
+    undo = drawnAt(ZOOM);
+    size = {
+      width: COLS * CELL.width * ZOOM,
+      height: ROWS * CELL.height * ZOOM,
+    };
+  });
+  afterEach(() => {
+    undo();
+  });
+
+  it("has the cells that fit it, not those of its size before", () => {
+    const t = new TestTerminal();
+    expect(t.view.request).toMatchObject({
+      cols: COLS,
+      rows: ROWS,
+      pixelWidth: size.width,
+      pixelHeight: size.height,
+    });
+  });
+
+  it("finds the cell under the pointer", async () => {
+    const t = await attached({}, { mouse: true });
+    t.mouse("mousemove", {
+      clientX: 3 * CELL.width * ZOOM + 1,
+      clientY: 2 * CELL.height * ZOOM + 1,
+    });
+    expect(t.take()).toEqual([
+      {
+        kind: "mouse",
+        input: { ...AT, x: 3, y: 2, action: "move", button: undefined },
+      },
+    ]);
+  });
+
+  it("moves as far as the wheel does", async () => {
+    const t = await attached(scrolledBack(20));
+    t.wheel(-30 * ZOOM);
+    frame();
+    expect(t.take()).toEqual([{ kind: "wheel", lines: -4 }]);
   });
 });
 

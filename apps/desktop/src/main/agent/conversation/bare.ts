@@ -31,9 +31,12 @@
  * is what they share.
  */
 
-import type { ProgramEnded } from "../../../model/endedWords.js";
-import { isSessionId, type SessionId } from "../../../model/ids.js";
-import { isJsonObject, type JsonObject } from "../../../model/jsonValue.js";
+import { type SessionId } from "../../../model/ids.js";
+import {
+	isJsonObject,
+	type JsonObject,
+	jsonIn,
+} from "../../../model/jsonValue.js";
 
 /** The whole system prompt of a bare session: the question says the form. */
 export const BARE_INSTRUCTIONS =
@@ -62,11 +65,6 @@ export interface OneShotCli {
 }
 
 /** What a one-shot run left: its output and how it ended. */
-export interface OneShotExit extends ProgramEnded {
-	readonly stdout: string;
-	/** Its last words on stderr (a tail). */
-	readonly stderr: string;
-}
 
 /** A one-shot run's answer: its final text (trimmed), and the session it kept. */
 export interface OneShotReply {
@@ -85,27 +83,14 @@ export interface OneShotRead {
 	readonly unanswered: (why: string) => never;
 }
 
-function jsonOf(text: string): unknown {
-	try {
-		return JSON.parse(text) as unknown;
-	} catch {
-		return undefined;
-	}
-}
-
 /**
  * The messages on a run's stdout, in order, in every form a CLI writes them:
  * one object, one array of them, or one per line. A line that is not JSON is
  * a note of the CLI's (or of a wrapper around it) beside them.
  */
 export function messagesOf(stdout: string): readonly JsonObject[] {
-	const whole = jsonOf(stdout);
+	const whole = jsonIn(stdout);
 	const written =
-		whole === undefined ? stdout.split("\n").map(jsonOf) : [whole];
+		whole === undefined ? stdout.split("\n").map(jsonIn) : [whole];
 	return written.flat().filter(isJsonObject);
-}
-
-/** The session a run says it ran in; undefined: it names none that can be gone on with. */
-export function sessionOf(id: unknown): SessionId | undefined {
-	return typeof id === "string" && isSessionId(id) ? id : undefined;
 }

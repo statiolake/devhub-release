@@ -3,6 +3,7 @@
  * what an escalation or a finished task says.
  */
 
+import { isSessionId } from "../../../../model/ids.js";
 import { isThisMachine } from "../../../../model/machineId.js";
 import {
 	typedTaskId,
@@ -124,11 +125,8 @@ async function linkTarget(
 		case "orchestrator":
 			return link;
 		case "session": {
-			const agentId = await ports.sessionAgent(link.session);
-			if (agentId === undefined)
-				throw new Refusal(
-					`セッション ${JSON.stringify(link.session)} を動かしているエージェントはいません。devhub:session リンクはそれを動かすエージェントを表示します。エージェントは devhub --tell agent list で見てください。`,
-				);
+			if ((await ports.sessionAgent(link.session)) === undefined)
+				throw noAgentOf(link.session);
 			return link;
 		}
 		case "file": {
@@ -159,6 +157,12 @@ async function linkTarget(
 	}
 }
 
+function noAgentOf(session: string): Refusal {
+	return new Refusal(
+		`セッション ${JSON.stringify(session)} を動かしているエージェントはいません。devhub:session リンクはそれを動かすエージェントを表示します。エージェントは devhub --tell agent list で見てください。`,
+	);
+}
+
 async function makeLink(
 	ports: Ports,
 	call: TellCall,
@@ -178,6 +182,7 @@ async function makeLink(
 			case "orchestrator":
 				return { kind: "orchestrator" };
 			case "session":
+				if (!isSessionId(target)) throw noAgentOf(target);
 				return { kind: "session", session: target };
 			case "file":
 				return {

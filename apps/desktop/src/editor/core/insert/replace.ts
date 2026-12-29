@@ -15,10 +15,14 @@
  * mode would type. `<Del>` is insert mode's entry (`insert/basic.ts`).
  */
 
+import { rangeInLine } from "../../../model/rangeInLine";
+import { lineEnd } from "../buffer";
 import type { InsertContext, Pos } from "../context";
 import { tabAt } from "../options/indent";
 import { defineAction, defineInsertAction, defineState } from "../registry";
-import { graphemes, nextGrapheme, previousGrapheme } from "../text";
+import { COMMIT_KEY, CHAR_KEY, typedText } from "../keys";
+import { nextGrapheme, previousGrapheme } from "../text";
+import { toEndOf, toStartOf } from "../change";
 
 /** What one typed character overwrote. */
 interface Overwritten {
@@ -47,46 +51,47 @@ export const replaceMode = defineAction({
   },
 });
 
+/** What each cursor overwrote is what `at` makes of what it had, which edits and places the cursor. */
+function eachStack(
+  ctx: InsertContext,
+  at: (
+    head: Pos,
+    index: number,
+    stack: readonly Overwritten[],
+  ) => readonly Overwritten[],
+): void {
+  const before = ctx.get(overwritten);
+  ctx.set(
+    overwritten,
+    ctx.cursors.cursors.map(({ head }, index) =>
+      at(head, index, before[index] ?? []),
+    ),
+  );
+}
+
 /** `textAt` over the character under each cursor. */
 function overwrite(
   ctx: InsertContext,
   textAt: (head: Pos, line: string) => string,
 ): void {
-  const before = ctx.get(overwritten);
-  const next: (readonly Overwritten[])[] = [];
-  ctx.cursors.cursors.forEach((cursor, index) => {
-    const { lineNumber, column } = cursor.head;
+  eachStack(ctx, (head, index, stack) => {
+    const { lineNumber, column } = head;
     const line = ctx.buffer.getLineContent(lineNumber);
     const endColumn =
       column - 1 < line.length ? nextGrapheme(line, column - 1) + 1 : column;
-    const typed = textAt(cursor.head, line);
-    const ref = ctx.edit(
-      {
-        startLineNumber: lineNumber,
-        startColumn: column,
-        endLineNumber: lineNumber,
-        endColumn,
-      },
-      typed,
-    );
-    ctx.placeCursor(index, (after) => {
-      const end = after.rangeOf(ref);
-      return {
-        lineNumber: end.endLineNumber,
-        column: end.endColumn,
-      };
-    });
-    next[index] = [
-      ...(before[index] ?? []),
+    const typed = textAt(head, line);
+    const ref = ctx.edit(rangeInLine(lineNumber, column, endColumn), typed);
+    ctx.placeCursor(index, toEndOf(ref));
+    return [
+      ...stack,
       { typed, original: line.slice(column - 1, endColumn - 1) },
     ];
   });
-  ctx.set(overwritten, next);
 }
 
 export const replaceChar = defineInsertAction({
   id: "replaceChar",
-  keys: ["<Char>"],
+  keys: [CHAR_KEY],
   modes: ["replace"],
   run(ctx) {
     overwrite(ctx, () => ctx.chars[0]);
@@ -107,40 +112,26 @@ const LINE_BREAK = "\n";
 
 export const replaceCommit = defineInsertAction({
   id: "replaceCommit",
-  keys: ["<Commit>"],
+  keys: [COMMIT_KEY],
   modes: ["replace"],
   run(ctx) {
-    const typed = graphemes(ctx.chars[0]).map((g) => g.text);
-    const before = ctx.get(overwritten);
-    const next: (readonly Overwritten[])[] = [];
-    ctx.cursors.cursors.forEach((cursor, index) => {
+    const typed = typedText(ctx.chars[0]);
+    eachStack(ctx, (head, index, stack) => {
       // Monaco has typed the text before the cursor: what follows it, one
       // character for each typed, is what the text overwrites.
-      const { lineNumber, column } = cursor.head;
+      const { lineNumber, column } = head;
       const line = ctx.buffer.getLineContent(lineNumber);
-      const stack = [...(before[index] ?? [])];
+      const over = [...stack];
       let end = column - 1;
       for (const g of typed) {
         const from = end;
         if (end < line.length) end = nextGrapheme(line, end);
-        stack.push({ typed: g, original: line.slice(from, end) });
+        over.push({ typed: g, original: line.slice(from, end) });
       }
-      next[index] = stack;
-      const ref = ctx.edit(
-        {
-          startLineNumber: lineNumber,
-          startColumn: column,
-          endLineNumber: lineNumber,
-          endColumn: end + 1,
-        },
-        "",
-      );
-      ctx.placeCursor(index, (after) => {
-        const range = after.rangeOf(ref);
-        return { lineNumber: range.startLineNumber, column: range.startColumn };
-      });
+      const ref = ctx.edit(rangeInLine(lineNumber, column, end + 1), "");
+      ctx.placeCursor(index, toStartOf(ref));
+      return over;
     });
-    ctx.set(overwritten, next);
   },
 });
 
@@ -149,29 +140,12 @@ export const replaceNewline = defineInsertAction({
   keys: ["<CR>"],
   modes: ["replace"],
   run(ctx) {
-    const before = ctx.get(overwritten);
-    const next: (readonly Overwritten[])[] = [];
-    ctx.cursors.cursors.forEach((cursor, index) => {
-      const { lineNumber, column } = cursor.head;
-      const ref = ctx.edit(
-        {
-          startLineNumber: lineNumber,
-          startColumn: column,
-          endLineNumber: lineNumber,
-          endColumn: column,
-        },
-        LINE_BREAK,
-      );
-      ctx.placeCursor(index, (after) => {
-        const range = after.rangeOf(ref);
-        return { lineNumber: range.endLineNumber, column: range.endColumn };
-      });
-      next[index] = [
-        ...(before[index] ?? []),
-        { typed: LINE_BREAK, original: "" },
-      ];
+    eachStack(ctx, (head, index, stack) => {
+      const { lineNumber, column } = head;
+      const ref = ctx.edit(rangeInLine(lineNumber, column, column), LINE_BREAK);
+      ctx.placeCursor(index, toEndOf(ref));
+      return [...stack, { typed: LINE_BREAK, original: "" }];
     });
-    ctx.set(overwritten, next);
   },
 });
 
@@ -180,14 +154,10 @@ export const replaceBackspace = defineInsertAction({
   keys: ["<BS>"],
   modes: ["replace"],
   run(ctx) {
-    const before = ctx.get(overwritten);
-    const next: (readonly Overwritten[])[] = [];
-    ctx.cursors.cursors.forEach((cursor, index) => {
-      const { lineNumber, column } = cursor.head;
+    eachStack(ctx, (head, index, stack) => {
+      const { lineNumber, column } = head;
       const line = ctx.buffer.getLineContent(lineNumber);
-      const stack = before[index] ?? [];
       const last = stack[stack.length - 1];
-      next[index] = stack;
       if (last?.typed === LINE_BREAK && column === 1 && lineNumber > 1) {
         // Right after a line break typed here: join the lines again.
         const ref = ctx.edit(
@@ -199,51 +169,33 @@ export const replaceBackspace = defineInsertAction({
           },
           "",
         );
-        ctx.placeCursor(index, (after) => {
-          const range = after.rangeOf(ref);
-          return {
-            lineNumber: range.startLineNumber,
-            column: range.startColumn,
-          };
-        });
-        next[index] = stack.slice(0, -1);
-      } else if (
+        ctx.placeCursor(index, toStartOf(ref));
+        return stack.slice(0, -1);
+      }
+      if (
         last !== undefined &&
         last.typed !== LINE_BREAK &&
         line.slice(0, column - 1).endsWith(last.typed)
       ) {
         const startColumn = column - last.typed.length;
         const ref = ctx.edit(
-          {
-            startLineNumber: lineNumber,
-            startColumn,
-            endLineNumber: lineNumber,
-            endColumn: column,
-          },
+          rangeInLine(lineNumber, startColumn, column),
           last.original,
         );
-        ctx.placeCursor(index, (after) => {
-          const range = after.rangeOf(ref);
-          return {
-            lineNumber: range.startLineNumber,
-            column: range.startColumn,
-          };
-        });
-        next[index] = stack.slice(0, -1);
-      } else if (column > 1) {
+        ctx.placeCursor(index, toStartOf(ref));
+        return stack.slice(0, -1);
+      }
+      if (column > 1) {
         ctx.placeCursor(index, {
           lineNumber,
           column: previousGrapheme(line, column - 1) + 1,
         });
       } else if (lineNumber > 1) {
-        ctx.placeCursor(index, {
-          lineNumber: lineNumber - 1,
-          column: ctx.buffer.getLineMaxColumn(lineNumber - 1),
-        });
+        ctx.placeCursor(index, lineEnd(ctx.buffer, lineNumber - 1));
       } else {
         ctx.placeCursor(index, { lineNumber, column });
       }
+      return stack;
     });
-    ctx.set(overwritten, next);
   },
 });

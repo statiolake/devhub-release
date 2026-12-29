@@ -20,13 +20,15 @@ import {
   useRef,
   useState,
   type HTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { followSash } from "../window/pointerDrag";
+import { dividerLies, dividerStep } from "./dividerKeys";
 
 /** What one drag does, by the sizes as they were when it took hold. */
 export interface DividerDrag {
-  /** The pointer is this many pixels along from where it took hold. */
+  /** The pointer is this many of its own pixels along from where it took hold. */
   readonly to: (delta: number) => void;
   /**
    * It ended after moving: what is drawn stays (`kept`), or is put back.
@@ -38,6 +40,8 @@ export interface DividerDrag {
 export function Divider({
   axis,
   take,
+  onStep,
+  onKeyDown,
   className,
   ...rest
 }: {
@@ -46,6 +50,8 @@ export function Divider({
   readonly className: string;
   /** The pointer took hold: what this drag does. */
   readonly take: () => DividerDrag;
+  /** The arrows across it move it too, by this many pixels (`dividerStep`): it is then reached by the keyboard. */
+  readonly onStep?: (by: number) => void;
 } & Omit<HTMLAttributes<HTMLDivElement>, "className" | "onPointerDown">) {
   const [dragging, setDragging] = useState(false);
   const giveUp = useRef<(() => void) | undefined>(undefined);
@@ -71,9 +77,23 @@ export function Divider({
       },
     });
   };
+  const stepped = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const by = dividerStep(event, axis);
+    if (by === undefined) return onKeyDown?.(event);
+    event.preventDefault();
+    onStep?.(by);
+  };
   return (
     <div
       {...rest}
+      {...(onStep === undefined
+        ? { onKeyDown }
+        : {
+            role: "separator",
+            "aria-orientation": dividerLies(axis),
+            tabIndex: 0,
+            onKeyDown: stepped,
+          })}
       className={`mac-sash ${className}`}
       data-axis={axis}
       data-dragging={dragging ? "" : undefined}

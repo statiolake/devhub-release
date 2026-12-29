@@ -3,8 +3,9 @@
  * the remedies it offers, which main carries out (`answerAgentFailure`).
  */
 
+import { aWorkspaceId, anAgentId } from "./ids.testKit.js";
+import { agentRow } from "../ipc/appShell.testKit.js";
 import { agentProfileId } from "./ids.js";
-import { NO_INJECTION } from "./agentReading.js";
 import { describe, expect, it } from "vitest";
 import type { AgentFailureStateWire, AgentWire } from "../ipc/appShell.js";
 import {
@@ -15,19 +16,13 @@ import {
 import { bothRead } from "./refusal.js";
 
 function agent(more: Partial<AgentWire> = {}): AgentWire {
-  return {
-    id: "agent-1",
-    workspaceId: "workspace-1",
+  return agentRow("agent-1", aWorkspaceId("workspace-1"), {
     name: "Codex 1",
     ordinal: 1,
     profile: { id: "codex", kind: "codex", chosenModel: undefined },
-    presentation: "gui",
     drawn: { status: "error", unread: undefined },
-    close: { kind: "idle" },
-    activity: undefined,
-    injection: NO_INJECTION,
     ...more,
-  } as unknown as AgentWire;
+  });
 }
 
 function said(failure: AgentFailureStateWire, more: Partial<AgentWire> = {}) {
@@ -41,7 +36,7 @@ const remedies = (failure: AgentFailureStateWire, more?: Partial<AgentWire>) =>
 
 describe("an Agent's failure notice", () => {
   it("is keyed by its Agent alone: a failure that changes updates it in place", () => {
-    expect(agentFailureKey("agent-1")).toBe("agent-failure:agent-1");
+    expect(agentFailureKey(anAgentId("agent-1"))).toBe("agent-failure:agent-1");
   });
 
   it("names the failure, then says what happened and the CLI's own words", () => {

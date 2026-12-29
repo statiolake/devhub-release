@@ -32,8 +32,7 @@
  * than a person being asked about servers nobody could show them.
  */
 
-import { isRecord } from "../../model/record.js";
-import { posix } from "node:path";
+import { isRecord, isStringList } from "../../model/record.js";
 import { failureText } from "../../model/failure.js";
 import { parseTomlValue } from "../../model/tomlSource.js";
 import type { ProjectLook } from "./projectFiles.js";
@@ -41,6 +40,7 @@ import type { GuiAgentKind } from "../../model/agentProfile.js";
 import { plainJson } from "../../model/jsonc.js";
 import { Refusal } from "../../model/refusal.js";
 import { shownText } from "../../model/secretShapes.js";
+import type { McpTransport } from "../../model/mcpIdentity.js";
 
 /** Where opencode reads a folder's own configuration from. */
 export const OPENCODE_CONFIGS = [
@@ -86,7 +86,7 @@ export interface McpServerConfig {
 	readonly name: string;
 	/** The file that names it: absolute. */
 	readonly file: string;
-	readonly transport: "stdio" | "http";
+	readonly transport: McpTransport;
 	readonly command?: string;
 	readonly args: readonly string[];
 	readonly env: readonly (readonly [string, string])[];
@@ -128,7 +128,7 @@ function transportOf(
 	file: string,
 	name: string,
 	server: Record<string, unknown>,
-): "stdio" | "http" {
+): McpTransport {
 	const command = "command" in server;
 	const url = "url" in server;
 	if (command && url)
@@ -154,25 +154,17 @@ function cwdOf(
 	return { cwd };
 }
 
-/** `folder` and every folder above it, nearest first, `/` last. */
-export function selfAndAncestors(folder: string): string[] {
-	const out: string[] = [];
-	let at = posix.normalize(folder);
-	for (;;) {
-		out.push(at);
-		const up = posix.dirname(at);
-		if (up === at) return out;
-		at = up;
-	}
-}
-
 /** The files each CLI reads its project MCP servers from (`ProjectFile.place`). */
-const SERVER_FILES: ReadonlySet<string> = new Set([
-	".mcp.json",
-	".cursor/mcp.json",
-	".codex/config.toml",
-	...OPENCODE_CONFIGS,
-]);
+export const MCP_FILES = {
+	claude: [".mcp.json"],
+	codex: [".codex/config.toml"],
+	cursor: [".cursor/mcp.json"],
+	opencode: OPENCODE_CONFIGS,
+} as const satisfies Partial<Record<GuiCli, readonly string[]>>;
+
+const SERVER_FILES: ReadonlySet<string> = new Set(
+	Object.values(MCP_FILES).flat(),
+);
 
 /** Every server `cli` would connect from the files of a look (`projectFiles.ts`). */
 export function discoverMcpServers(
@@ -212,7 +204,7 @@ function strings(
 	value: unknown,
 ): string[] {
 	if (value === undefined) return [];
-	if (!Array.isArray(value) || !value.every((each) => typeof each === "string"))
+	if (!isStringList(value))
 		throw serverUnreadable(file, name, `'s ${what} is not a list of strings`);
 	return value as string[];
 }
@@ -245,6 +237,9 @@ function parseJson(file: string, text: string): unknown {
 	}
 }
 
+const notAnObject = (file: string, name: string) =>
+	serverUnreadable(file, name, ` is not an object`);
+
 /** Claude's `.mcp.json` and Cursor's `.cursor/mcp.json`: `mcpServers`. */
 function mcpServersJson(file: string, text: string): McpServerConfig[] {
 	const servers = (parseJson(file, text) as { mcpServers?: unknown } | null)
@@ -252,8 +247,7 @@ function mcpServersJson(file: string, text: string): McpServerConfig[] {
 	if (!isRecord(servers))
 		throw unreadableServers(file, ` has no "mcpServers" object`);
 	return Object.entries(servers).map(([name, server]): McpServerConfig => {
-		if (!isRecord(server))
-			throw serverUnreadable(file, name, ` is not an object`);
+		if (!isRecord(server)) throw notAnObject(file, name);
 		if (transportOf(file, name, server) === "http")
 			return {
 				name,
@@ -265,17 +259,7 @@ function mcpServersJson(file: string, text: string): McpServerConfig[] {
 				headers: stringMap(file, name, "headers", server["headers"]),
 				also: alsoOf(server, ["url", "headers"]),
 			};
-		return {
-			name,
-			file,
-			transport: "stdio",
-			command: server["command"] as string,
-			args: strings(file, name, "args", server["args"]),
-			env: stringMap(file, name, "env", server["env"]),
-			...cwdOf(file, name, server),
-			headers: [],
-			also: alsoOf(server, ["command", "args", "env", "cwd"]),
-		};
+		return commandServer(file, name, server);
 	});
 }
 
@@ -338,19 +322,7 @@ function codexServers(file: string, text: string): McpServerConfig[] {
 					},
 				];
 			}
-			return [
-				{
-					name,
-					file,
-					transport: "stdio",
-					command: server["command"] as string,
-					args: strings(file, name, "args", server["args"]),
-					env: stringMap(file, name, "env", server["env"]),
-					...cwdOf(file, name, server),
-					headers: [],
-					also: alsoOf(server, ["command", "args", "env", "cwd"]),
-				},
-			];
+			return [commandServer(file, name, server)];
 		},
 	);
 }
@@ -377,8 +349,7 @@ function opencodeServers(file: string, text: string): McpServerConfig[] {
 		throw unreadableServers(file, `: "mcp" is not an object`);
 	return Object.entries(servers).flatMap(
 		([name, server]): McpServerConfig[] => {
-			if (!isRecord(server))
-				throw serverUnreadable(file, name, ` is not an object`);
+			if (!isRecord(server)) throw notAnObject(file, name);
 			if (server["enabled"] === false) return [];
 			const shape = transportOf(file, name, {
 				...server,
@@ -435,4 +406,23 @@ function opencodeServers(file: string, text: string): McpServerConfig[] {
 			);
 		},
 	);
+}
+
+/** A server `file` starts by `command` and `args`, as `.mcp.json` and Codex both write one. */
+function commandServer(
+	file: string,
+	name: string,
+	server: Record<string, unknown>,
+): McpServerConfig {
+	return {
+		name,
+		file,
+		transport: "stdio",
+		command: server["command"] as string,
+		args: strings(file, name, "args", server["args"]),
+		env: stringMap(file, name, "env", server["env"]),
+		...cwdOf(file, name, server),
+		headers: [],
+		also: alsoOf(server, ["command", "args", "env", "cwd"]),
+	};
 }

@@ -12,10 +12,9 @@
 import type { StrokeKind } from "./strokes";
 
 /** A cell's style: its lines (`StrokeKind`) and the rest. Colours are 24-bit RGB. */
-export interface HlAttr extends Readonly<Partial<Record<StrokeKind, boolean>>> {
-  readonly foreground?: number;
-  readonly background?: number;
-  readonly special?: number;
+export interface HlAttr
+  extends Readonly<Partial<Record<StrokeKind, boolean>>>,
+    Partial<DefaultColours> {
   readonly reverse?: boolean;
   readonly italic?: boolean;
   readonly bold?: boolean;
@@ -33,16 +32,19 @@ export interface Grid {
   readonly dirty: Set<number>;
 }
 
+/** The colours of a cell that names none. */
+export interface DefaultColours {
+  readonly foreground: number;
+  readonly background: number;
+  readonly special: number;
+}
+
 /** The grid, the styles its cells name, and the default colours. */
 export interface GridState {
   /** Absent until the first frame says its size. */
   grid: Grid | undefined;
   readonly hl: Map<number, HlAttr>;
-  readonly defaults: {
-    foreground: number;
-    background: number;
-    special: number;
-  };
+  defaults: DefaultColours;
 }
 
 /** A grid and how much of it is on screen, from its first row. */
@@ -70,10 +72,6 @@ export interface GridChanges {
 
 export const NO_CHANGES: GridChanges = { whole: false, scrolled: 0 };
 
-export function initialGridState(defaults: {
-  readonly foreground: number;
-  readonly background: number;
-  readonly special: number;
-}): GridState {
+export function initialGridState(defaults: DefaultColours): GridState {
   return { grid: undefined, hl: new Map(), defaults: { ...defaults } };
 }

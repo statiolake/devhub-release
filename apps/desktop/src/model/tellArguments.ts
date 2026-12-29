@@ -9,7 +9,12 @@
  * (`Refusal`). Pure.
  */
 
+import { isWhole } from "./jsonValue.js";
+import { isOneOf } from "./oneOf.js";
+import { numberTyped } from "./numberTyped.js";
+import { splitList } from "./argumentWords.js";
 import { parseInterval } from "./interval.js";
+import { typedMoment } from "./clockTime.js";
 import {
   type GateId,
   type TaskId,
@@ -18,7 +23,7 @@ import {
   parseGateId,
   parseTaskId,
 } from "./orchestrationIds.js";
-import { parseMetaPair } from "./agentMeta.js";
+import { parseMetaPair, type AgentMetaPair } from "./agentMeta.js";
 import { modelProblem } from "./agentModel.js";
 import { AGENT_NAME_PROBLEMS, agentNameProblem } from "./agentName.js";
 import type { FlagParameter, Parameter, Signature } from "./commandLine.js";
@@ -27,6 +32,7 @@ import { GateTermError, parseGateTerm, type GateTerm } from "./gateTerms.js";
 import { parseNodeRef, type NodeRef } from "./plan.js";
 import type { Schema } from "./schema.js";
 import { Refusal } from "./refusal.js";
+import type { LabelledLinks } from "./escalationChecks.js";
 
 /** What an argument's text is: `named` is how the line names the argument (`--last`). */
 export interface ReadsText<T> {
@@ -38,18 +44,22 @@ export interface ReadsText<T> {
 /** What the texts of an argument given any number of times are, together. */
 export type GathersTexts<T> = (texts: readonly string[], named: string) => T;
 
-/** A verb's positional. */
-export interface TellPositional extends Parameter {
-  /** How a refusal names it; none: `<name>`. */
+/** How a word of a `devhub --tell` line is shown and read, an argument's or a flag's. */
+interface TellReads {
+  /** What its value is called in a refusal and in a form of the verb; none: the words it may be, else `<name>`. */
   readonly shown?: string;
-  /** How a form of the verb shows it, where that is shorter; none: as a refusal names it. */
-  readonly brief?: string;
   /** The words it may be, where what reads them says a refusal of its own. */
   readonly values?: readonly string[];
   /** What its text is; none: the text, as it is written. */
   readonly reads?: ReadsText<unknown>;
   /** The field's value where it is not given; none: no field. */
   readonly absent?: unknown;
+}
+
+/** A verb's positional. */
+export interface TellPositional extends Parameter, TellReads {
+  /** How a form of the verb shows it, where that is shorter; none: as a refusal names it. */
+  readonly brief?: string;
 }
 
 /**
@@ -62,21 +72,13 @@ export interface TellPositional extends Parameter {
 export type Unsaid = "gone" | "wrong turn" | "DevHub's ssh gives it";
 
 /** A verb's flag. */
-export interface TellFlag extends FlagParameter {
-  /** What its value is called in a form of the verb; none: the words it may be, else `<name>`. */
-  readonly shown?: string;
-  /** The words it may be, where what reads them says a refusal of its own. */
-  readonly values?: readonly string[];
+export interface TellFlag extends FlagParameter, TellReads {
   /** The command's field it fills; none: its name in camel case. */
   readonly key?: string;
-  /** What its text is; none: the text, as it is written. */
-  readonly reads?: ReadsText<unknown>;
   /** What its texts are together: it may be given any number of times. */
   readonly gathers?: GathersTexts<unknown>;
   /** Given as `-`, its text is what is piped in. */
   readonly stdin?: true;
-  /** The field's value where the flag is not given; none: no field. */
-  readonly absent?: unknown;
   /** The line is refused with this where the flag is not given. */
   readonly required?: Said;
   /** Why `--help` does not say it of this verb; none: it says it. */
@@ -163,7 +165,7 @@ export function oneOf<const T extends string>(
   allowed: readonly T[],
 ): ReadsText<T> {
   const reads = (text: string, named: string) => {
-    if (!(allowed as readonly string[]).includes(text))
+    if (!isOneOf(allowed, text))
       throw new Refusal(
         `${named} には ${allowed.join("、")} のどれかを渡してください。`,
       );
@@ -235,7 +237,7 @@ export function typedTroubleId(verb: string): ReadsText<TroubleId> {
 export function memoryLine(verb: string): ReadsText<number> {
   return (text) => {
     const n = Number(text);
-    if (!Number.isInteger(n) || n < 1)
+    if (!isWhole(n, 1))
       throw new Refusal(
         `memory ${verb} には記憶の行の番号を渡してください (${JSON.stringify(text)} ではなく。番号は memory show で見られます)。`,
       );
@@ -243,15 +245,10 @@ export function memoryLine(verb: string): ReadsText<number> {
   };
 }
 
-/** The whole of an ISO date, or date and time: `Date.parse` passes over words after one. */
-const ISO_TIME =
-  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)? ?(?:Z|UTC|GMT|[+-]\d{2}:?\d{2})?)?$/iu;
-
-/** An ISO date and time (local unless it says otherwise), as ms. */
+/** An ISO date and time (`typedMoment`), as ms. */
 export const isoTime: ReadsText<number> = (text, named) => {
-  const trimmed = text.trim();
-  const ms = ISO_TIME.test(trimmed) ? Date.parse(trimmed) : Number.NaN;
-  if (!Number.isFinite(ms))
+  const ms = typedMoment(text);
+  if (ms === undefined)
     throw new Refusal(
       `${named} には 2026-11-10T09:00 や 2026-11-10 のような ISO の日時を渡してください (${JSON.stringify(text)} ではなく)。`,
     );
@@ -271,10 +268,7 @@ export const nodeRef: ReadsText<NodeRef> = (text, named) => {
 /** The plan's nodes, `A,B` and again; a text that names none is refused. */
 export const nodeRefs: GathersTexts<readonly NodeRef[]> = (texts, named) =>
   texts.flatMap((text) => {
-    const refs = text
-      .split(",")
-      .map((one) => one.trim())
-      .filter((one) => one !== "");
+    const refs = splitList(text);
     return (refs.length === 0 ? [text] : refs).map((one) =>
       nodeRef(one, named),
     );
@@ -282,8 +276,8 @@ export const nodeRefs: GathersTexts<readonly NodeRef[]> = (texts, named) =>
 
 /** A priority: a finite number. */
 export function priorityValue(text: string): number {
-  const value = Number(text);
-  if (text.trim() === "" || !Number.isFinite(value))
+  const value = numberTyped(text);
+  if (!Number.isFinite(value))
     throw new Refusal(
       `優先度は数です (大きいほど先)。${JSON.stringify(text)} は使えません。`,
     );
@@ -351,10 +345,7 @@ export function splitLink(value: string): {
 }
 
 /** An escalation's links, and the labels of those that have one. */
-export const links: GathersTexts<{
-  readonly links: readonly string[];
-  readonly linkLabels?: Readonly<Record<string, string>>;
-}> = (texts) => {
+export const links: GathersTexts<LabelledLinks> = (texts) => {
   const split = texts.map(splitLink);
   const labels = split.flatMap(({ url, label }) =>
     label === undefined ? [] : [[url, label] as const],
@@ -405,10 +396,8 @@ export function typedAgentName(text: string): string {
 }
 
 /** `KEY=VALUE`s, checked (`agentMeta.ts`); a key given twice is refused. */
-export const metaPairs: GathersTexts<
-  readonly { readonly key: string; readonly value: string }[]
-> = (texts) => {
-  const pairs: { readonly key: string; readonly value: string }[] = [];
+export const metaPairs: GathersTexts<readonly AgentMetaPair[]> = (texts) => {
+  const pairs: AgentMetaPair[] = [];
   for (const text of texts) {
     const pair = parseMetaPair(text);
     if (typeof pair === "string") throw new Refusal(pair);

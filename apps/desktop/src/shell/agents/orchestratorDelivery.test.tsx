@@ -7,6 +7,7 @@
  * waits to be delivered, so there is no pending count.
  */
 
+import { QUIET } from "./quietBridge.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -32,11 +33,8 @@ import { agentsValue } from "./agents.fixture";
 
 const runCommandLine = vi.fn(() => Promise.resolve(null));
 window.devhub = {
-  // No projection comes: what reads it (a key's name) has none.
-  onSnapshot: () => () => undefined,
+  ...QUIET,
   saveDraft: () => Promise.resolve(true),
-  onDraftElsewhere: () => () => undefined,
-  onDraftPictures: () => () => undefined,
   getDraftPictures: () => Promise.resolve([]),
   addDraftPicture: () => Promise.resolve(null),
   dropDraftPicture: () => Promise.resolve(),
@@ -44,17 +42,6 @@ window.devhub = {
   runCommandLine,
   conversation: { resolvePaths: () => Promise.resolve([]) },
 } as unknown as typeof window.devhub;
-
-// jsdom lays nothing out, so there is nothing for the board to watch its
-// controls' width by.
-vi.stubGlobal(
-  "ResizeObserver",
-  class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  },
-);
 
 forgetOrchestratorMemory();
 afterEach(() => {

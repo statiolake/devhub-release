@@ -72,10 +72,6 @@ export interface PreviewWindowPorts {
   readonly reportFailure: (error: unknown) => void;
 }
 
-function isRelative(path: string): boolean {
-  return !isAbsoluteOrBelowHome(path);
-}
-
 function previewActions(
   ports: PreviewWindowPorts,
   preview: PreviewWindowsModel,
@@ -87,13 +83,13 @@ function previewActions(
     openLink: ports.openLink,
     // A relative path with no folder (a container file's) names nothing.
     resolvePaths: async (cwd, paths) => {
-      const asked = paths.filter((p) => cwd !== undefined || !isRelative(p));
+      const names = (p: string) =>
+        cwd !== undefined || isAbsoluteOrBelowHome(p);
+      const asked = paths.filter(names);
       const found =
         asked.length === 0 ? [] : await ports.resolvePaths(cwd ?? "/", asked);
       let at = 0;
-      return paths.map((p) =>
-        cwd !== undefined || !isRelative(p) ? (found[at++] ?? null) : null,
-      );
+      return paths.map((p) => (names(p) ? (found[at++] ?? null) : null));
     },
     readEmbedFile: ports.readEmbedFile,
     embedSignature: ports.embedSignature,

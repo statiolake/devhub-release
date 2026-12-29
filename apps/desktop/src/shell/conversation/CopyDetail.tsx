@@ -1,5 +1,5 @@
-import { COPY_DETAIL_LABEL } from "../../model/noticeWords";
-import { useCopied } from "../components/shell/copying";
+import { COPIED_LABEL, COPY_DETAIL_LABEL } from "../../model/noticeWords";
+import { useCopy } from "../components/shell/copying";
 import { useConversationActions } from "./ConversationContext";
 
 /**
@@ -8,7 +8,7 @@ import { useConversationActions } from "./ConversationContext";
  */
 export function CopyDetail({ detail }: { readonly detail: string }) {
   const { writeClipboard, reportFailure } = useConversationActions();
-  const [copiedAt, setCopiedAt] = useCopied<number>();
+  const [copied, say] = useCopy(reportFailure);
   return (
     <button
       type="button"
@@ -16,13 +16,10 @@ export function CopyDetail({ detail }: { readonly detail: string }) {
       data-size="small"
       data-kind="quiet"
       onClick={() => {
-        void writeClipboard(detail).then(
-          () => setCopiedAt(Date.now()),
-          reportFailure,
-        );
+        say(writeClipboard(detail));
       }}
     >
-      {copiedAt === undefined ? COPY_DETAIL_LABEL : "コピーしました"}
+      {copied ? COPIED_LABEL : COPY_DETAIL_LABEL}
     </button>
   );
 }

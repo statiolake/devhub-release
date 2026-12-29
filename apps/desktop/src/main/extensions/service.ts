@@ -7,19 +7,20 @@
  * here runs but on a press: DevHub's start installs and asks nothing.
  */
 
+import type {
+	ExtensionAsk,
+	ExtensionRuntime,
+	ExtensionStatus,
+} from "../../model/extensions/status.js";
 import type { Config } from "../../model/config.js";
 import type { ExtensionInfoWire } from "../../ipc/extensionBroker.js";
-import type {
-	ExtensionAskWire,
-	ExtensionRuntimeWire,
-	ExtensionStatusWire,
-	UpdateAsk,
-} from "../../ipc/extensions.js";
+import type { UpdateAsk } from "../../ipc/extensions.js";
 import {
 	extensionMismatch,
 	extensionNotRunning,
 } from "../../model/extensionStanding.js";
 import { failureText } from "../../model/failure.js";
+import type { ManifestProblem } from "../../model/extensions/shape.js";
 import { asked, asks } from "./approval.js";
 import { checkExtensionConfig } from "./checks.js";
 import { InstallRefused, installExtension, type RunGh } from "./install.js";
@@ -31,6 +32,7 @@ import {
 import type { ExtensionLock } from "./lock.js";
 import { UpdateChecker } from "./updates.js";
 import { Refusal } from "../../model/refusal.js";
+import type { NotRunningExtension } from "../../model/commandLineEntries.js";
 
 export interface ExtensionServiceOptions {
 	/** `<userData>/extensions`. */
@@ -50,7 +52,7 @@ export interface ExtensionServiceOptions {
 }
 
 /** What is on this Mac for one configured extension: no network asked. */
-type Local = Omit<ExtensionStatusWire, "available" | "updateError" | "runtime">;
+type Local = Omit<ExtensionStatus, "available" | "updateError" | "runtime">;
 
 export class ExtensionService {
 	readonly #options: ExtensionServiceOptions;
@@ -109,10 +111,7 @@ export class ExtensionService {
 	 * (`extensionNotRunning`), in the settings' order: what the command line
 	 * names in its place. Throws when the lock cannot be read.
 	 */
-	notRunning(): readonly {
-		readonly repository: string;
-		readonly reason: string;
-	}[] {
+	notRunning(): readonly NotRunningExtension[] {
 		return this.#rows().flatMap((row) => {
 			const why = extensionNotRunning(row);
 			return why === undefined
@@ -137,7 +136,7 @@ export class ExtensionService {
 	 * Every configured extension, then each installed one the settings do
 	 * not name (`not-in-settings`, at its locked tag).
 	 */
-	async status(updates: UpdateAsk): Promise<readonly ExtensionStatusWire[]> {
+	async status(updates: UpdateAsk): Promise<readonly ExtensionStatus[]> {
 		const config = this.#options.config();
 		const configured = await Promise.all(
 			this.#rows().map((row) => this.#row(row, updates)),
@@ -147,7 +146,7 @@ export class ExtensionService {
 			.list()
 			.filter((entry) => config[entry.repository] === undefined)
 			.map(
-				(entry): ExtensionStatusWire => ({
+				(entry): ExtensionStatus => ({
 					repository: entry.repository,
 					state: "not-in-settings",
 					version: entry.tag,
@@ -158,7 +157,7 @@ export class ExtensionService {
 		return [...configured, ...unnamed];
 	}
 
-	async #row(local: Local, updates: UpdateAsk): Promise<ExtensionStatusWire> {
+	async #row(local: Local, updates: UpdateAsk): Promise<ExtensionStatus> {
 		const { repository, version, state, enabled } = local;
 		const update = await this.#updates.check(repository, version, updates);
 		const runtime =
@@ -174,9 +173,7 @@ export class ExtensionService {
 	}
 
 	/** The broker's instances, read as one state; no UI host yet is none. */
-	async #runtime(
-		repository: string,
-	): Promise<ExtensionRuntimeWire | undefined> {
+	async #runtime(repository: string): Promise<ExtensionRuntime | undefined> {
 		let info: ExtensionInfoWire | undefined;
 		try {
 			info = await this.#options.info?.(repository);
@@ -212,7 +209,7 @@ export class ExtensionService {
 		tag: string,
 	): Promise<{
 		readonly title: string;
-		readonly asks: readonly ExtensionAskWire[];
+		readonly asks: readonly ExtensionAsk[];
 	}> {
 		const config = this.#options.config();
 		const installed = await installExtension(
@@ -291,6 +288,9 @@ export function checkExtensionsAtStart(
 	open();
 }
 
+const said = ({ path, message }: ManifestProblem): string =>
+	`${path}: ${message}`;
+
 /** `stands` as the row of `repository` says it. */
 function local(
 	repository: string,
@@ -315,11 +315,7 @@ function local(
 		title: manifest.title,
 		asks: asks(manifest),
 		activation: manifest.activation,
-		problems: [
-			...why,
-			...[...checkExtensionConfig(manifest, config), ...stands.unread].map(
-				(problem) => `${problem.path}: ${problem.message}`,
-			),
-		],
+		problems: [...why, ...checkExtensionConfig(manifest, config).map(said)],
+		remarks: stands.unread.map(said),
 	};
 }

@@ -1,61 +1,10 @@
 /** What every window with one page of its own does (`pageWindow.ts`). */
 
-import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { displays } from "./displays.testKit.js";
+import { FakeWindow } from "./pageWindow.testKit.js";
 
-const { FakeWindow } = await vi.hoisted(async () => {
-	const { EventEmitter: Emitter } = await import("node:events");
-	class FakeWindow extends Emitter {
-		static made: FakeWindow[] = [];
-		destroyed = false;
-		focused = false;
-		minimized = false;
-		bounds = { x: 0, y: 0, width: 600, height: 400 };
-		url = "";
-		readonly webContents: EventEmitter = Object.assign(new Emitter(), {
-			send: vi.fn(),
-			isDestroyed: () => this.destroyed,
-			getURL: () => this.url,
-		});
-		readonly show = vi.fn();
-		readonly focus = vi.fn();
-		readonly restore = vi.fn();
-		constructor(readonly options: Electron.BrowserWindowConstructorOptions) {
-			super();
-			FakeWindow.made.push(this);
-		}
-		readonly isDestroyed = () => this.destroyed;
-		readonly isFocused = () => this.focused;
-		readonly isMinimized = () => this.minimized;
-		readonly getNormalBounds = () => this.bounds;
-		readonly isFullScreen = () => false;
-		readonly isMaximized = () => false;
-		/** Drawn, then put where it is by the person. */
-		movedTo(bounds: Electron.Rectangle) {
-			this.emit("show");
-			this.bounds = bounds;
-			this.emit("move");
-		}
-		loadURL(url: string) {
-			this.url = url;
-			return Promise.resolve();
-		}
-		close() {
-			this.emit("close");
-			this.destroyed = true;
-			this.emit("closed");
-		}
-	}
-	return { FakeWindow };
-});
-
-vi.mock("../electron.js", async () => ({
-	electron: {
-		BrowserWindow: FakeWindow,
-		screen: (await import("./displays.testKit.js")).screen,
-	},
-}));
+vi.mock("../electron.js", async () => import("./pageWindow.testKit.js"));
 
 const { PageWindow, pageWindows } = await import("./pageWindow.js");
 

@@ -10,13 +10,18 @@
  * the Agent. The Agent's field is always there: a variable whose shape depends
  * on what wrote it is one every reader has to branch on.
  */
-import { agentIdWritten, type AgentId } from "./ids.js";
+import {
+  agentIdWritten,
+  type AgentId,
+  type WorkspaceId,
+  workspaceIdWritten,
+} from "./ids.js";
 
 import { isMachineId, type MachineId } from "./machineId.js";
 
 export interface PaneOrigin {
   readonly machine: MachineId;
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   /** Undefined: a pane that is not an Agent's. */
   readonly agentId: AgentId | undefined;
 }
@@ -26,7 +31,7 @@ const NO_AGENT = "none";
 
 export function originValue(
   origin: Omit<PaneOrigin, "agentId"> & {
-    readonly agentId: string | undefined;
+    readonly agentId: AgentId | undefined;
   },
 ): string {
   return [origin.machine, origin.workspaceId, origin.agentId ?? NO_AGENT].join(
@@ -43,8 +48,9 @@ export function originValue(
 export function parsePaneOrigin(
   value: string | undefined,
 ): PaneOrigin | undefined {
-  const [machine, workspaceId, written, ...more] = value?.split("	") ?? [];
-  if (!isMachineId(machine) || !workspaceId || more.length > 0)
+  const [machine, workspace, written, ...more] = value?.split("	") ?? [];
+  const workspaceId = workspaceIdWritten(workspace);
+  if (!isMachineId(machine) || workspaceId === undefined || more.length > 0)
     return undefined;
   if (written === NO_AGENT) return { machine, workspaceId, agentId: undefined };
   const agentId = agentIdWritten(written);

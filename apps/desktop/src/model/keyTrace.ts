@@ -12,6 +12,9 @@
  * dump never holds a password typed into a terminal).
  */
 
+import { timeOfDay } from "./clockTime.js";
+import { Ring } from "./perfRecord.js";
+
 export interface KeyTraceEntry {
   /** Milliseconds since the epoch. */
   readonly t: number;
@@ -21,29 +24,22 @@ export interface KeyTraceEntry {
 }
 
 export class KeyTrace {
-  readonly #ring: (KeyTraceEntry | undefined)[];
-  #next = 0;
+  readonly #ring: Ring<KeyTraceEntry>;
 
   constructor(
     readonly size = 200,
     private readonly now: () => number = Date.now,
   ) {
-    this.#ring = new Array<KeyTraceEntry | undefined>(size);
+    this.#ring = new Ring(size);
   }
 
   add(at: string, text: string): void {
-    this.#ring[this.#next] = { t: this.now(), at, text: text.slice(0, 300) };
-    this.#next = (this.#next + 1) % this.size;
+    this.#ring.add({ t: this.now(), at, text: text.slice(0, 300) });
   }
 
   /** Oldest first. */
   entries(): KeyTraceEntry[] {
-    const out: KeyTraceEntry[] = [];
-    for (let i = 0; i < this.size; i++) {
-      const entry = this.#ring[(this.#next + i) % this.size];
-      if (entry !== undefined) out.push(entry);
-    }
-    return out;
+    return this.#ring.entries();
   }
 }
 
@@ -61,9 +57,6 @@ export function traceKeyName(name: string): string {
 export function formatKeyTrace(entries: readonly KeyTraceEntry[]): string {
   return [...entries]
     .sort((a, b) => a.t - b.t)
-    .map(
-      (e) =>
-        `${new Date(e.t).toISOString().slice(11, 23)} ${e.at.padEnd(9)} ${e.text}`,
-    )
+    .map((e) => `${timeOfDay(e.t, "milliseconds")} ${e.at.padEnd(9)} ${e.text}`)
     .join("\n");
 }

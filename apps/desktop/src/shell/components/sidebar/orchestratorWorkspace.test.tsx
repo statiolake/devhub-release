@@ -6,24 +6,25 @@
  * other than the orchestrator are drawn under the Orchestrator row.
  */
 
+import type { WorkspaceId } from "../../../model/ids";
+import { EMPTY_BOARD } from "../../../ipc/orchestratorBoard";
+import { bareSnapshot } from "../../snapshot.fixture";
 import { workspaceRoot } from "../../../model/location";
 import { aWorkspaceId, anAgentId } from "../../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire } from "../../../ipc/appShell";
-import { EMPTY_BOARD } from "../../../ipc/orchestratorBoard";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
-import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
-import { fakeOf } from "../../../model/fake.testKit";
+import {
+  agentRow,
+  ON_SCRATCH,
+  SCRATCH_ID,
+  scratchWorkspace,
+} from "../../../ipc/appShell.testKit";
+import { mount } from "./mount.testKit";
+
+/** The board of an Orchestrator whose Agent is `orch`. */
+const LEADING = { ...EMPTY_BOARD, orchestratorAgentId: anAgentId("orch") };
 
 const showContextMenu = vi.fn(() => Promise.resolve("show-editor"));
 
@@ -47,30 +48,17 @@ afterEach(() => {
 
 const ROOT_ID = aWorkspaceId("orchestrator-ws");
 
-function agent(id: string, workspaceId: string, status = "idle") {
-  return {
-    id,
-    workspaceId,
-    ordinal: 0,
-    name: id,
-    profile: { id: "p", kind: "claude", chosenModel: undefined },
+function agent(id: string, workspaceId: WorkspaceId, status = "idle") {
+  return agentRow(id, workspaceId, {
     drawn: { status: status, unread: undefined },
-    close: { kind: "idle" },
-    activity: undefined,
-  };
+  });
 }
 
 function snapshot(
   context: AppSnapshotWire["selection"]["context"] = ON_SCRATCH,
 ): AppSnapshotWire {
-  return {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
+  return bareSnapshot({
     selection: { context },
-    sidebar: { width: 248 },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
     orchestratorAgentId: "orch",
     orchestratorWorkspaceId: ROOT_ID,
     workspaces: [
@@ -95,32 +83,7 @@ function snapshot(
         key: "/src/app",
       }),
     ],
-  } as unknown as AppSnapshotWire;
-}
-
-function mount(value: AppSnapshotWire) {
-  const dispatch = vi.fn().mockResolvedValue(undefined);
-  render(
-    <SidebarContext.Provider
-      value={fakeOf<SidebarValue>("SidebarValue", {
-        dispatch,
-        openLink: vi.fn(),
-        closeWorkspace: vi.fn(),
-        reportFailure: vi.fn(),
-        agentProfiles: {
-          availability: "available",
-          profiles: [],
-        },
-        usageLimits: { clis: [] },
-        repositoryStatus: { workspaces: [] },
-        board: { ...EMPTY_BOARD, orchestratorAgentId: "orch" },
-        appearance: undefined,
-      })}
-    >
-      <Sidebar snapshot={value} />
-    </SidebarContext.Provider>,
-  );
-  return dispatch;
+  });
 }
 
 const topRows = () =>
@@ -132,7 +95,7 @@ const topRows = () =>
 
 describe("the Orchestrator row's Workspace", () => {
   it("is not listed as an ordinary row", () => {
-    mount(snapshot());
+    mount(snapshot(), LEADING);
     const labels = topRows().map(
       (row) => row.querySelector(".row-label")?.textContent,
     );
@@ -143,7 +106,7 @@ describe("the Orchestrator row's Workspace", () => {
   });
 
   it("lists its agents under the Orchestrator row in one column, the orchestrator itself being the row", () => {
-    mount(snapshot());
+    mount(snapshot(), LEADING);
     const row = topRows()[0]!;
     expect(row).toHaveAttribute("aria-expanded", "true");
     const group = within(row).getByRole("group", {
@@ -174,7 +137,7 @@ describe("the Orchestrator row's Workspace", () => {
   });
 
   it("selects a child agent's pane", () => {
-    const dispatch = mount(snapshot());
+    const dispatch = mount(snapshot(), LEADING);
     const group = screen.getByRole("group", {
       name: "Orchestrator の作業",
     });
@@ -188,7 +151,10 @@ describe("the Orchestrator row's Workspace", () => {
   });
 
   it("highlights the Orchestrator row while its child is selected, on the child", () => {
-    mount(snapshot({ kind: "agent", agentId: anAgentId("researcher") }));
+    mount(
+      snapshot({ kind: "agent", agentId: anAgentId("researcher") }),
+      LEADING,
+    );
     const group = screen.getByRole("group", {
       name: "Orchestrator の作業",
     });
@@ -198,7 +164,7 @@ describe("the Orchestrator row's Workspace", () => {
   });
 
   it("offers the restarts on the row's menu, and no Show Editor: its Workspace's Editor is an ordinary tab", () => {
-    const dispatch = mount(snapshot({ kind: "orchestrator" }));
+    const dispatch = mount(snapshot({ kind: "orchestrator" }), LEADING);
     fireEvent.contextMenu(topRows()[0]!.querySelector(".orchestrator-row")!);
     expect(showContextMenu).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -218,7 +184,7 @@ describe("the Orchestrator row's Workspace", () => {
   });
 
   it("starts a helper in the orchestrator's folder from its +", () => {
-    mount(snapshot());
+    mount(snapshot(), LEADING);
     expect(
       within(topRows()[0]!).getByRole("button", {
         name: /^Orchestrator にエージェントを作成/u,

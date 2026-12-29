@@ -5,15 +5,14 @@
 
 import { CLI_WORDS } from "../../../model/cliDefaults.js";
 import type { KindTaking } from "../../../model/agentProfile.js";
-import { endedAs } from "../../../model/endedWords.js";
+import { endedAs, type ProgramRan } from "../../../model/endedWords.js";
 import type { JsonObject } from "../../../model/jsonValue.js";
-import { programSaid } from "../../../model/programSaid.js";
+import { programSaid, quotedStart } from "../../../model/programSaid.js";
 import { Refusal } from "../../../model/refusal.js";
 import { scrubSecrets } from "../../../model/secretShapes.js";
 import {
 	messagesOf,
 	type OneShotCli,
-	type OneShotExit,
 	type OneShotRead,
 	type OneShotReply,
 } from "./bare.js";
@@ -44,7 +43,7 @@ export const oneShotArgs = (
  */
 export function oneShotReply(
 	kind: OneShotKind,
-	exit: OneShotExit,
+	exit: ProgramRan,
 ): OneShotReply {
 	const messages = messagesOf(exit.stdout);
 	const ended = endedAs(exit);
@@ -70,9 +69,6 @@ export function oneShotReply(
 	return ONE_SHOT[kind].reply(read);
 }
 
-/** How much of the output a refusal quotes. */
-const QUOTED_OUTPUT = 200;
-
 /**
  * The rest of a refusal whose run left no answer: what it wrote instead (each
  * message's type, and how it starts, without secrets), why that may be, and
@@ -96,5 +92,5 @@ function writtenInstead(
 		types.length === 0
 			? "It wrote no JSON message."
 			: `It wrote these messages: ${[...new Set(types)].join(", ")}.`;
-	return `${wrote} ${why} Its output starts: ${text.slice(0, QUOTED_OUTPUT)}${text.length > QUOTED_OUTPUT ? "…" : ""}`;
+	return `${wrote} ${why} Its output starts: ${quotedStart(text)}`;
 }

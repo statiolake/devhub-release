@@ -3,6 +3,7 @@
  * what it gave back.
  */
 
+import { listIn } from "../../../../model/record.js";
 import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
 import type { CollabAgentStatus } from "./protocol/v2/CollabAgentStatus.js";
 import type { CollabTool, Item } from "./items.js";
@@ -172,31 +173,29 @@ export function commandPart(
  */
 export function mcpParts(result: JsonValue): ToolOutput {
 	const content = isJsonObject(result) ? result.content : undefined;
-	const parts = (Array.isArray(content) ? content : []).flatMap(
-		(part): ToolOutputPart[] => {
-			if (!isJsonObject(part)) return [];
-			const { type, text, data, mimeType } = part;
-			if (type === "text" && typeof text === "string")
-				return [{ kind: "text", text }];
-			if (
-				type === "image" &&
-				typeof data === "string" &&
-				typeof mimeType === "string"
-			) {
-				return [
-					{
-						kind: "image",
-						image: {
-							mediaType: mimeType,
-							source: { kind: "data", base64: data },
-							label: "image",
-						},
+	const parts = listIn(content).flatMap((part): ToolOutputPart[] => {
+		if (!isJsonObject(part)) return [];
+		const { type, text, data, mimeType } = part;
+		if (type === "text" && typeof text === "string")
+			return [{ kind: "text", text }];
+		if (
+			type === "image" &&
+			typeof data === "string" &&
+			typeof mimeType === "string"
+		) {
+			return [
+				{
+					kind: "image",
+					image: {
+						mediaType: mimeType,
+						source: { kind: "data", base64: data },
+						label: "image",
 					},
-				];
-			}
-			return [];
-		},
-	);
+				},
+			];
+		}
+		return [];
+	});
 	return parts.length > 0
 		? parts
 		: [{ kind: "text", text: JSON.stringify(result, null, 2) }];

@@ -3,6 +3,7 @@
  * elicitation), as the card DevHub draws and how each answer is spelled back.
  */
 
+import { fileDiffs } from "./items.js";
 import {
 	ALLOW_FOR_SESSION,
 	ALLOW_FOR_TURN,
@@ -22,7 +23,7 @@ import type {
 	UserInputRequest,
 } from "./decode.js";
 import type { CodexFileChange } from "./items.js";
-import type { RequestReply } from "../openRequests.js";
+import type { RequestReply, RequestCard } from "../openRequests.js";
 import { givenTo } from "../../../../model/questionAnswer.js";
 import {
 	elicitationChoices,
@@ -50,17 +51,14 @@ interface FormReply {
 	readonly answered: ((result: JsonValue) => AnswerEntry) | undefined;
 }
 
-export interface CodexRequestCard {
-	readonly subject: PendingRequest["subject"];
-	readonly choices: readonly RequestChoice[];
-	readonly reply: RequestReply;
+export interface CodexRequestCard extends RequestCard {
 	readonly answered: FormReply["answered"];
 }
 
 function requestCard(
 	subject: PendingRequest["subject"],
 	/** Each choice with what app-server is answered for it. */
-	choices: readonly (RequestChoice & { readonly result: JsonValue })[],
+	choices: readonly Choice[],
 	answers: FormReply | undefined,
 ): CodexRequestCard {
 	const byChoice = new Map(choices.map((choice) => [choice.id, choice.result]));
@@ -80,6 +78,28 @@ function requestCard(
 	};
 }
 
+type Choice = RequestChoice & { readonly result: JsonValue };
+
+/** The two ways to allow a command or a change to files, each with what app-server is answered. */
+const allowing = (
+	decide: (decision: "accept" | "acceptForSession") => JsonValue,
+): readonly Choice[] => [
+	{ id: "accept", ...ALLOW_ONCE, result: decide("accept") },
+	{
+		id: "acceptForSession",
+		...ALLOW_FOR_SESSION,
+		result: decide("acceptForSession"),
+	},
+];
+
+/** The two ways to deny one. */
+const denying = (
+	decide: (decision: "decline" | "cancel") => JsonValue,
+): readonly Choice[] => [
+	{ id: "decline", ...DENY, result: decide("decline") },
+	{ id: "cancel", ...DENY_AND_STOP, result: decide("cancel") },
+];
+
 export function commandCard(
 	request: CommandApproval,
 	/** The request as Codex sent it. */
@@ -91,18 +111,7 @@ export function commandCard(
 		({
 			decision,
 		}) satisfies CommandExecutionRequestApprovalResponse as JsonValue;
-	const choices: (RequestChoice & { result: JsonValue })[] = [
-		{
-			id: "accept",
-			...ALLOW_ONCE,
-			result: decide("accept"),
-		},
-		{
-			id: "acceptForSession",
-			...ALLOW_FOR_SESSION,
-			result: decide("acceptForSession"),
-		},
-	];
+	const choices: Choice[] = [...allowing(decide)];
 	if (request.execpolicyAmendment !== null) {
 		choices.push({
 			id: "execpolicy",
@@ -129,18 +138,7 @@ export function commandCard(
 			}),
 		});
 	});
-	choices.push(
-		{
-			id: "decline",
-			...DENY,
-			result: decide("decline"),
-		},
-		{
-			id: "cancel",
-			...DENY_AND_STOP,
-			result: decide("cancel"),
-		},
-	);
+	choices.push(...denying(decide));
 	const subject: PendingRequest["subject"] =
 		request.command !== null
 			? {
@@ -175,34 +173,10 @@ export function fileChangeCard(
 	return requestCard(
 		{
 			kind: "file-change",
-			files: changes.map((change) => ({
-				path: change.path,
-				unifiedDiff: change.diff,
-			})),
+			files: fileDiffs(changes),
 			reason: undefined,
 		},
-		[
-			{
-				id: "accept",
-				...ALLOW_ONCE,
-				result: decide("accept"),
-			},
-			{
-				id: "acceptForSession",
-				...ALLOW_FOR_SESSION,
-				result: decide("acceptForSession"),
-			},
-			{
-				id: "decline",
-				...DENY,
-				result: decide("decline"),
-			},
-			{
-				id: "cancel",
-				...DENY_AND_STOP,
-				result: decide("cancel"),
-			},
-		],
+		[...allowing(decide), ...denying(decide)],
 		undefined,
 	);
 }

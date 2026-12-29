@@ -1,3 +1,8 @@
+import {
+	aWorkspaceId,
+	aPageId,
+	aBrowserTabId,
+} from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { OWNED } from "../../model/pageKinds.js";
 import { browserPages } from "./browserPages.js";
@@ -15,7 +20,7 @@ describe("a browser tab as a page", () => {
 					: [],
 			newTab: (workspaceId, url) => {
 				made.push(url === undefined ? workspaceId : `${workspaceId} ${url}`);
-				return Promise.resolve(9);
+				return Promise.resolve(aBrowserTabId(9));
 			},
 			tabUrl: (_workspaceId, tab) =>
 				tab === "3" ? "https://example.test/a" : undefined,
@@ -23,13 +28,13 @@ describe("a browser tab as a page", () => {
 		});
 		expect(port.of).toBe("browser");
 		expect(OWNED.browser).toBe(false);
-		const pages = await port.pages("w1");
+		const pages = await port.pages(aWorkspaceId("w1"));
 		expect(pages.map((one) => one.id)).toEqual(["3", "7"]);
-		expect(await port.pages("w2")).toEqual([]);
-		expect(port.refusal("w1", pages[0]!, [])).toBeUndefined();
+		expect(await port.pages(aWorkspaceId("w2"))).toEqual([]);
+		expect(port.refusal(aWorkspaceId("w1"), pages[0]!, [])).toBeUndefined();
 		expect(
-			await port.make!("w1", {
-				pane: "r1",
+			await port.make!(aWorkspaceId("w1"), {
+				pane: aPageId("r1"),
 				size: { cols: 80, rows: 24 },
 				place: { kind: "tab", focus: true },
 			}),

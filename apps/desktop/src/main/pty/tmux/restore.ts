@@ -11,8 +11,11 @@
  * wide characters, vim in the alternate screen, and less.
  */
 
+import { endedWords } from "../../../model/endedWords.js";
+import { FIELD_SEPARATOR } from "../../terminal/command.js";
+import type { PtySnapshot } from "../ptyServer.js";
 import type { PageFacts } from "../../../model/pageLabel.js";
-import { PTY_DEAD, PTY_END, PTY_FACTS } from "./names.js";
+import { PTY_DEAD, PTY_END, PTY_FACTS, ptyEnd } from "./names.js";
 
 /**
  * The modes a program set that tmux knows: the format that says one, the
@@ -90,15 +93,12 @@ export function captureWords(
 	return ["capture-pane", "-p", "-e", "-N", "-F", "-t", target, "-S", from];
 }
 
-/** What the pane is called by, from `PANE_STATE_FIELDS`' answer split on `separator`. */
-export function paneFacts(
-	fields: readonly string[],
-	separator: string,
-): PageFacts {
+/** What the pane is called by, from `PANE_STATE_FIELDS`' answer. */
+function paneFacts(fields: readonly string[]): PageFacts {
 	return {
 		command: fields[PANE_STATE.command] ?? "",
 		cwd: fields[PANE_STATE.cwd] ?? "",
-		title: fields.slice(PANE_STATE.title).join(separator),
+		title: fields.slice(PANE_STATE.title).join(FIELD_SEPARATOR),
 	};
 }
 
@@ -199,11 +199,11 @@ function written(
  * (tmux's own line there would push the first row of it out of sight).
  */
 function ended(fields: readonly string[], height: number): string {
-	const signal = fields[PANE_STATE.deadSignal] ?? "";
-	const how =
-		signal === ""
-			? `終了コード ${fields[PANE_STATE.deadStatus] ?? ""}`
-			: `シグナル ${signal}`;
+	const { status, signal } = ptyEnd(
+		fields[PANE_STATE.deadStatus],
+		fields[PANE_STATE.deadSignal],
+	);
+	const how = endedWords({ code: status ?? null, signal: signal ?? null });
 	const below =
 		fields[PANE_STATE.alternate] === "1"
 			? `\x1b[${String(height)};1H\r\n`
@@ -211,6 +211,23 @@ function ended(fields: readonly string[], height: number): string {
 				? "\r\n"
 				: "";
 	return `${below}\x1b[2m終了しました（${how}）\x1b[0m\x1b[?25l`;
+}
+
+/** The pane as tmux has it now, from its captured `lines` and its state's `fields`. */
+export function paneSnapshot(
+	lines: readonly string[],
+	fields: readonly string[],
+): PtySnapshot {
+	const rows = Number(fields[PANE_STATE.height]) || 24;
+	return {
+		cols: Number(fields[PANE_STATE.width]) || 80,
+		rows,
+		vt: new TextEncoder().encode(restoreSequence(lines, fields)),
+		facts: paneFacts(fields),
+		alternate: fields[PANE_STATE.alternate] === "1",
+		history: Math.max(0, lines.length - rows),
+		historyLimit: Number(fields[PANE_STATE.historyLimit]) || 0,
+	};
 }
 
 /**

@@ -24,11 +24,15 @@
 
 import { timeLength } from "../../model/amounts.js";
 import { LOGIN_CODE_MS } from "../../model/browserVerbCards.js";
-import { isWebAddress } from "../../model/outsideLinks.js";
-import { type AgentRoad } from "./audit.js";
+import { webAddress } from "../../model/outsideLinks.js";
+import { type AgentRoad, type SecretOutcome } from "./audit.js";
 import { grantToggleName } from "../../model/commands.js";
 import { failureText } from "../../model/failure.js";
-import { fillLoginsRefusal, type AgentGrant } from "../../model/grants.js";
+import {
+	fillLoginsRefusal,
+	type AgentGrant,
+	EACH_FILL,
+} from "../../model/grants.js";
 import { maskOf } from "../../model/redactions.js";
 import {
 	type ApprovedLogin,
@@ -37,6 +41,8 @@ import {
 	type FillRequest,
 	type LoginCandidate,
 	viaWords,
+	type AskingAgent,
+	approvedBy,
 } from "../secrets/credentials.js";
 import { handedOut } from "../secrets/handedOut.js";
 import { handOut } from "../secrets/handOut.js";
@@ -48,16 +54,16 @@ import {
 } from "./documentGuard.js";
 import { keepClipboard } from "./clipboardKept.js";
 import { devhubWorld, handOf } from "./devhubWorlds.js";
-import { framesOf } from "./pagePoint.js";
+import { framesOf, objectOf, letGo } from "./pagePoint.js";
 import { refOf, type AxNode } from "./snapshot.js";
 import type { BrowserTab } from "./types.js";
 
+const NOW_LOCKED =
+	"このページが変わるまで evaluate と CDP の直接の命令は使えない";
+
 /** Who asks for a fill, and how they may. */
-export interface FillContext {
+export interface FillContext extends AskingAgent {
 	readonly tab: BrowserTab;
-	readonly workspaceId: string;
-	readonly agentId: string;
-	readonly agentName: string;
 	/** `cli` (a verb) or `script` (`page.fillLogin`): the log's road. */
 	readonly road: Exclude<AgentRoad, "cdp">;
 	readonly credentials: Credentials;
@@ -88,13 +94,8 @@ type LoginFieldRole = "user" | "password" | "otp" | "secret";
 
 /** The page's origin, or a refusal for a page that is not a site. */
 function originOf(tab: BrowserTab): string {
-	let url: URL;
-	try {
-		url = new URL(tab.contents.getURL());
-	} catch {
-		url = new URL("about:blank");
-	}
-	if (!isWebAddress(url))
+	const url = webAddress(tab.contents.getURL());
+	if (url === undefined)
 		throw new NotTheAgentsTurn(
 			`このタブのページ (${tab.contents.getURL()}) はサイトのページではないため、ログイン情報を入力しません。ログインするサイトを開いてから (devhub --tell browser navigate https://…) もう一度頼んでください。`,
 		);
@@ -135,7 +136,7 @@ export async function listLogins(context: FillContext): Promise<FillOutcome> {
 	const list = await credentials.logins(context.tab.contents.getURL());
 	if (list.candidates.length === 0)
 		return {
-			message: `### Result\n${credentials.noLogin(origin, list)}`,
+			message: credentials.noLogin(origin, list),
 			data: { origin, logins: [], unread: list.unread },
 		};
 	const lines = list.candidates.map(
@@ -143,7 +144,7 @@ export async function listLogins(context: FillContext): Promise<FillOutcome> {
 			`- ${one.user} — ${one.source}${one.title === "" ? "" : ` ${one.title}`}${one.exact ? "" : ` (${one.origin} の項目)`}${one.hints.length === 0 ? "" : `: ${one.hints.join(" / ")}`}`,
 	);
 	return {
-		message: `### Result\n${origin} のログイン情報 (値は出さない。使うものを fill-login --user <ID> で選ぶ。入力のたびにマスターが承認する):\n${lines.join("\n")}${list.unread.length === 0 ? "" : `\n${list.unread.join("\n")}`}`,
+		message: `${origin} のログイン情報 (値は出さない。使うものを fill-login --user <ID> で選ぶ。${EACH_FILL}):\n${lines.join("\n")}${list.unread.length === 0 ? "" : `\n${list.unread.join("\n")}`}`,
 		data: {
 			origin,
 			logins: list.candidates.map((one) => ({
@@ -224,9 +225,7 @@ async function findField(
 		})) as { node: { backendNodeId: number } };
 		return node.backendNodeId;
 	} finally {
-		void tab.mux
-			.devhub("Runtime.releaseObject", { objectId })
-			.catch(() => undefined);
+		letGo(handOf(tab.mux), objectId);
 	}
 }
 
@@ -253,6 +252,37 @@ function fieldProblem(
 	}
 }
 
+/** What `onField` answers of a node the page's own document does not have. */
+const GONE = Symbol("not in the page's document");
+type Gone = typeof GONE;
+
+/** What `source` answers, called on a node in DevHub's world of the page's own document. */
+async function onField(
+	tab: BrowserTab,
+	context: number,
+	node: number,
+	source: string,
+	values: readonly unknown[] = [],
+): Promise<unknown> {
+	const send = handOf(tab.mux);
+	const objectId = await objectOf(send, {
+		backendNodeId: node,
+		executionContextId: context,
+	}).catch(() => undefined);
+	if (objectId === undefined) return GONE;
+	try {
+		const { result } = (await send("Runtime.callFunctionOn", {
+			objectId,
+			functionDeclaration: source,
+			arguments: values.map((value) => ({ value })),
+			returnByValue: true,
+		})) as { result: { value?: unknown } };
+		return result.value;
+	} finally {
+		letGo(send, objectId);
+	}
+}
+
 /**
  * Checks `node` for `role` in DevHub's world, focusing and selecting it when
  * `focus`; throws the Agent's refusal for a field that may not take it.
@@ -264,36 +294,16 @@ async function prepare(
 	role: LoginFieldRole,
 	focus: boolean,
 ): Promise<void> {
-	let objectId: string | undefined;
-	try {
-		const { object } = (await tab.mux.devhub("DOM.resolveNode", {
-			backendNodeId: node,
-			executionContextId: context,
-		})) as { object: { objectId?: string } };
-		objectId = object.objectId;
-	} catch {
-		objectId = undefined;
-	}
-	if (objectId === undefined)
+	const problem = (await onField(tab, context, node, PREPARE_SOURCE, [
+		role,
+		focus,
+	])) as { problem?: string; type?: string; tag?: string } | undefined | Gone;
+	if (problem === GONE)
 		throw new NotTheAgentsTurn(
 			`${refOf(node)} はこのページにない (消えたか、フレームの中にある)。snapshot を取り直して ref を確かめてください。`,
 		);
-	try {
-		const answer = (await tab.mux.devhub("Runtime.callFunctionOn", {
-			objectId,
-			functionDeclaration: PREPARE_SOURCE,
-			arguments: [{ value: role }, { value: focus }],
-			returnByValue: true,
-		})) as {
-			result: { value?: { problem?: string; type?: string; tag?: string } };
-		};
-		const problem = fieldProblem(answer.result.value ?? {}, node, role);
-		if (problem !== undefined) throw new NotTheAgentsTurn(problem);
-	} finally {
-		void tab.mux
-			.devhub("Runtime.releaseObject", { objectId })
-			.catch(() => undefined);
-	}
+	const refused = fieldProblem(problem ?? {}, node, role);
+	if (refused !== undefined) throw new NotTheAgentsTurn(refused);
 }
 
 /** Focus and select `node`, and insert `text` there: DevHub's own typing. */
@@ -322,6 +332,14 @@ async function checkClean(tab: BrowserTab, verb: string): Promise<void> {
 	if (touch === undefined || touch.asks === true) return;
 	const { removed, left } = await guard.takeOff();
 	throw new NotTheAgentsTurn(touchedRefusal(touch, verb, removed, left));
+}
+
+/** The log's line of an approval: by what, and what the person was told with the question. */
+function approvedNote(
+	via: Parameters<typeof viaWords>[0],
+	asking: DocumentTouch | undefined,
+): string {
+	return `${approvedBy(via)}${asking === undefined ? "" : `。${askedFor(asking)}と知らせた`}`;
 }
 
 /** What the person is to be asked for in a document checked clean (`checkClean`), if anything. */
@@ -422,6 +440,14 @@ function filling<Given>(
 	});
 }
 
+/** A fill's line in the credentials' log. */
+type LoginLog = (
+	outcome: Exclude<SecretOutcome, "failed">,
+	candidate: LoginCandidate | undefined,
+	detail: string,
+	textLength?: number,
+) => void;
+
 /** `browser fill-login` / `page.fillLogin`. */
 export async function fillLogin(
 	context: FillContext,
@@ -431,12 +457,7 @@ export async function fillLogin(
 	const { tab } = context;
 	const origin = originOf(tab);
 	const verb = request.otp ? "fill-login --otp" : "fill-login";
-	const log = (
-		outcome: "ok" | "refused",
-		candidate: LoginCandidate | undefined,
-		detail: string,
-		textLength?: number,
-	) => {
+	const log: LoginLog = (outcome, candidate, detail, textLength) => {
 		credentials.record({
 			by: { kind: "agent", agentId: context.agentId },
 			road: context.road,
@@ -471,12 +492,7 @@ async function fillPassword(
 	credentials: Credentials,
 	origin: string,
 	request: LoginFillRequest,
-	log: (
-		outcome: "ok" | "refused",
-		candidate: LoginCandidate | undefined,
-		detail: string,
-		textLength?: number,
-	) => void,
+	log: LoginLog,
 ): Promise<FillOutcome> {
 	const { tab } = context;
 	const list = await credentials.logins(tab.contents.getURL());
@@ -525,7 +541,7 @@ async function fillPassword(
 					try {
 						const length = await fillOtp(
 							chosen,
-							`${context.agentName} の ${origin} へのログイン (${chosen.user}) のワンタイムパスワード`,
+							otpFor(context.agentName, origin, chosen.user),
 							(text) => insert(tab, fresh, otpNode, "otp", text),
 						);
 						code = `、ワンタイムパスワード ${maskOf(length)}`;
@@ -542,14 +558,9 @@ async function fillPassword(
 					asking !== undefined,
 				);
 			}
-			log(
-				"ok",
-				chosen,
-				`承認: ${viaWords(approved.via)}${asking === undefined ? "" : `。${askedFor(asking)}と知らせた`}`,
-				value.length,
-			);
+			log("ok", chosen, approvedNote(approved.via, asking), value.length);
 			return {
-				message: `### Result\nログイン情報を入力しました: user ${chosen.user}、パスワード ${maskOf(value.length)}${code}。${userNode === undefined ? "ユーザー ID の欄は見つからなかったので、ID は入れていません (要るなら type で入れる)。" : ""}送信はしていない: ログインボタンを click するか press-key Enter で送る。このページが変わるまで evaluate と CDP の直接の命令は使えない。${askedWords(asking)}`,
+				message: `ログイン情報を入力しました: user ${chosen.user}、パスワード ${maskOf(value.length)}${code}。${userNode === undefined ? "ユーザー ID の欄は見つからなかったので、ID は入れていません (要るなら type で入れる)。" : ""}送信はしていない: ログインボタンを click するか press-key Enter で送る。${NOW_LOCKED}。${askedWords(asking)}`,
 				data: {
 					user: chosen.user,
 					filled: true,
@@ -568,12 +579,7 @@ async function fillCode(
 	context: FillContext,
 	credentials: Credentials,
 	origin: string,
-	log: (
-		outcome: "ok" | "refused",
-		candidate: LoginCandidate | undefined,
-		detail: string,
-		textLength?: number,
-	) => void,
+	log: LoginLog,
 ): Promise<FillOutcome> {
 	const { tab } = context;
 	const { chosen, warned } = credentials.otpFor(
@@ -594,12 +600,12 @@ async function fillCode(
 	const give = async (how: string, asking?: DocumentTouch) => {
 		const length = await fillOtp(
 			chosen,
-			`${context.agentName} の ${origin} へのログイン (${chosen.user}) のワンタイムパスワード`,
+			otpFor(context.agentName, origin, chosen.user),
 			async (text) => insert(tab, await world(tab), node, "otp", text),
 		);
 		log("ok", chosen, how, length);
 		return {
-			message: `### Result\nワンタイムパスワードを入力しました: user ${chosen.user}、コード ${maskOf(length)}。送信はしていない。${askedWords(asking)}`,
+			message: `ワンタイムパスワードを入力しました: user ${chosen.user}、コード ${maskOf(length)}。送信はしていない。${askedWords(asking)}`,
 			data: { user: chosen.user, filled: true, codeLength: length },
 		};
 	};
@@ -611,10 +617,10 @@ async function fillCode(
 			"fill-login --otp",
 			node,
 			{ origin, kind: "code", candidates: [chosen] },
-			({ via }, asking) => give(`承認: ${viaWords(via)}`, asking),
+			({ via }, asking) => give(approvedBy(via), asking),
 		);
 	tab.mux.guard.lock([node]);
-	return give("approved with its login");
+	return give("ログインの承認に含まれる");
 }
 
 /**
@@ -654,7 +660,7 @@ export async function fillSecret(
 	const origin = originOf(tab);
 	const field = element ?? refOf(node);
 	const log = (
-		outcome: "ok" | "refused",
+		outcome: Exclude<SecretOutcome, "failed">,
 		detail: string,
 		textLength?: number,
 	) => {
@@ -693,13 +699,9 @@ export async function fillSecret(
 						"secret",
 						value.reveal("fill"),
 					);
-					log(
-						"ok",
-						`承認: ${viaWords(via)}${asking === undefined ? "" : `。${askedFor(asking)}と知らせた`}`,
-						value.length,
-					);
+					log("ok", approvedNote(via, asking), value.length);
 					return {
-						message: `### Result\n${chosen.item} を ${field} に入力しました: ${maskOf(value.length)}。送信はしていない。このページが変わるまで evaluate と CDP の直接の命令は使えない${(await shownAsText(tab, node)) ? "。この欄は値を伏せずに表示するので、このページが変わるまでスクリーンショットも撮れない" : ""}。${askedWords(asking)}`,
+						message: `${chosen.item} を ${field} に入力しました: ${maskOf(value.length)}。送信はしていない。${NOW_LOCKED}${(await shownAsText(tab, node)) ? "。この欄は値を伏せずに表示するので、このページが変わるまでスクリーンショットも撮れない" : ""}。${askedWords(asking)}`,
 						data: {
 							ref: reference,
 							field: refOf(node),
@@ -722,25 +724,14 @@ export async function fillSecret(
 /** Whether a field DevHub filled shows its value as text now (a "show password" toggle). */
 async function shownAsText(tab: BrowserTab, node: number): Promise<boolean> {
 	try {
-		const scope = await world(tab);
-		const { object } = (await tab.mux.devhub("DOM.resolveNode", {
-			backendNodeId: node,
-			executionContextId: scope,
-		})) as { object: { objectId?: string } };
-		if (object.objectId === undefined) return false;
-		try {
-			const answer = (await tab.mux.devhub("Runtime.callFunctionOn", {
-				objectId: object.objectId,
-				functionDeclaration:
-					"function(){ return this.isConnected && this.type !== 'password'; }",
-				returnByValue: true,
-			})) as { result: { value?: unknown } };
-			return answer.result.value === true;
-		} finally {
-			void tab.mux
-				.devhub("Runtime.releaseObject", { objectId: object.objectId })
-				.catch(() => undefined);
-		}
+		return (
+			(await onField(
+				tab,
+				await world(tab),
+				node,
+				"function(){ return this.isConnected && this.type !== 'password'; }",
+			)) === true
+		);
 	} catch {
 		// The field went with its document: nothing of it is drawn.
 		return false;
@@ -784,3 +775,7 @@ export async function screenshotRefusal(
 		return "DevHub が入力したシークレットの値が、いまこのページに見えているため、スクリーンショットは撮りません (画像の中の値は伏せられないため)。値が見えない状態に戻すか、別のページに移ってから撮ってください。";
 	return undefined;
 }
+
+/** What a one-time code is asked of the keeper for, as the person is told. */
+const otpFor = (agent: string, origin: string, user: string): string =>
+	`${agent} の ${origin} へのログイン (${user}) のワンタイムパスワード`;

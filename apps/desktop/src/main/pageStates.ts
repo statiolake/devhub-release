@@ -9,6 +9,8 @@
  * document that comes asks again, and is told it as it stands by then.
  */
 
+import { onDocumentGone } from "./pageDocument.js";
+import { isRecord } from "../model/record.js";
 import type { State } from "../ipc/calls.js";
 import { InvariantViolation } from "../model/invariant.js";
 import { Listeners } from "../model/listeners.js";
@@ -55,7 +57,7 @@ const phones = new Listeners<(channel: string, value: unknown) => void>();
 /** A state as JSON, but for the field its declaration sets aside: with it a page would draw the same again. */
 function saidBy(value: unknown, aside: string | undefined): string {
 	return JSON.stringify(
-		aside === undefined || typeof value !== "object" || value === null
+		aside === undefined || !isRecord(value)
 			? value
 			: { ...value, [aside]: undefined },
 	);
@@ -235,8 +237,8 @@ function statesOf(page: StatePage): Set<PageState> {
 		for (const state of all) state.letGo(page);
 		all.clear();
 	};
-	if (!("state" in page)) page.on("did-navigate", gone);
-	page.once("destroyed", gone);
+	if ("state" in page) page.once("destroyed", gone);
+	else onDocumentGone(page, gone);
 	return all;
 }
 

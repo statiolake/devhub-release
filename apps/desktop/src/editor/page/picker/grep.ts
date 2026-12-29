@@ -106,11 +106,7 @@ export function matchItem(
 
 /** `matches` by path (a folder's files together), line and column: they come as they are found. */
 export function inOrder<
-  T extends {
-    readonly path: string;
-    readonly line: number;
-    readonly column: number;
-  },
+  T extends Pick<EditorGrepMatchWire, "path" | "line" | "column">,
 >(matches: readonly T[]): readonly T[] {
   // A `/` before every other character: `a/x` before `a-b`.
   const key = (path: string) => path.replaceAll("/", "\0");

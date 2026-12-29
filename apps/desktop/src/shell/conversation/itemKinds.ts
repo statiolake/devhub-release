@@ -24,6 +24,7 @@ import {
   useContext,
   useEffect,
   useSyncExternalStore,
+  useMemo,
 } from "react";
 import type { ItemKindWire } from "../../ipc/links";
 import { type IssueReference, issueNameKey } from "../../model/github";
@@ -100,34 +101,28 @@ export function useItemKind(
   const owner = item?.owner;
   const repository = item?.repository;
   const number = item?.number;
-  const subscribe = useCallback(
-    (listener: () => void) =>
+  const asked = useMemo(
+    () =>
       kinds === undefined ||
       owner === undefined ||
       repository === undefined ||
       number === undefined
-        ? noSubscribe()
-        : kinds.subscribe({ owner, repository, number }, listener),
+        ? undefined
+        : { kinds, item: { owner, repository, number } },
     [kinds, owner, repository, number],
   );
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      asked === undefined
+        ? noSubscribe()
+        : asked.kinds.subscribe(asked.item, listener),
+    [asked],
+  );
   const kind = useSyncExternalStore(subscribe, () =>
-    kinds === undefined ||
-    owner === undefined ||
-    repository === undefined ||
-    number === undefined
-      ? undefined
-      : kinds.kind({ owner, repository, number }),
+    asked?.kinds.kind(asked.item),
   );
   useEffect(() => {
-    if (
-      kinds === undefined ||
-      owner === undefined ||
-      repository === undefined ||
-      number === undefined
-    )
-      return;
-    if (kind === undefined || kind === "unknown")
-      kinds.want({ owner, repository, number });
-  }, [kinds, owner, repository, number, kind]);
+    if (kind === undefined || kind === "unknown") asked?.kinds.want(asked.item);
+  }, [asked, kind]);
   return kind;
 }

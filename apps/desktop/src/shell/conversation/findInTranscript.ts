@@ -21,6 +21,9 @@
  * page's own (`FIND_FOLD`) is told to open by `REVEAL_EVENT`.
  */
 
+import { firstHolding } from "../../model/firstHolding";
+import { overflows, overflowsAcross } from "../scrollRoom";
+import { ownBox } from "../cssZoom";
 import { foldCase } from "../../model/find";
 import { markScrollIntent } from "./followScroll";
 
@@ -179,15 +182,13 @@ export class SectionText {
 
   /** Which of `nodes` holds the character at `offset` (an `end` closes the node before it, not opens the next). */
   nodeAt(offset: number, end = false): number {
-    let low = 0;
-    let high = this.starts.length - 1;
-    while (low < high) {
-      const middle = (low + high + 1) >> 1;
-      const start = this.starts[middle]!;
-      if (end ? start < offset : start <= offset) low = middle;
-      else high = middle - 1;
-    }
-    return low;
+    // The one before the first that starts past it.
+    return (
+      firstHolding(1, this.starts.length, (at) => {
+        const start = this.starts[at]!;
+        return end ? start >= offset : start > offset;
+      }) - 1
+    );
   }
 
   /** The characters `offset` to `offset + length` of `text`, as a range of the document. */
@@ -227,6 +228,8 @@ export function revealMatch(match: Range, root: Element): void {
   }
 }
 
+const scrolls = (overflow: string): boolean => /auto|scroll/.test(overflow);
+
 /**
  * Scroll a match to the middle of everything that scrolls around it, from the
  * inside out: a code block's own sideways scroll, then the transcript's.
@@ -240,16 +243,12 @@ export function scrollMatchIntoView(match: Range): void {
     element = element.parentElement
   ) {
     const style = getComputedStyle(element);
-    const down =
-      /auto|scroll/.test(style.overflowY) &&
-      element.scrollHeight > element.clientHeight;
-    const across =
-      /auto|scroll/.test(style.overflowX) &&
-      element.scrollWidth > element.clientWidth;
+    const down = scrolls(style.overflowY) && overflows(element);
+    const across = scrolls(style.overflowX) && overflowsAcross(element);
     if (!down && !across) continue;
     markScrollIntent(element);
-    const box = match.getBoundingClientRect();
-    const view = element.getBoundingClientRect();
+    const box = ownBox(element, match.getBoundingClientRect());
+    const view = ownBox(element);
     if (down)
       element.scrollTop +=
         box.top + box.height / 2 - (view.top + view.height / 2);

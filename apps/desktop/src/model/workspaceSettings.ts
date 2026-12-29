@@ -31,6 +31,8 @@
  * reads them), so the page, the hosts and main share it.
  */
 
+import { stringsIn } from "./record.js";
+import { UNTRUSTED_WORD } from "./trust.js";
 import { failureText } from "./failure.js";
 import { DEVHUB_FOLDER } from "./devhubFolder.js";
 import type { JsonValue } from "./jsonValue.js";
@@ -41,6 +43,7 @@ import {
   LANGUAGE_SECTION,
   type SettingDeclaration,
 } from "./settingLayers.js";
+import type { Reason } from "./refusal.js";
 import { forWantOfTrust, type SettingsProblem } from "./settingsProblems.js";
 import { Refusal } from "./refusal.js";
 import { isTable, renderKey } from "./tomlValue.js";
@@ -48,8 +51,9 @@ import { plainJson } from "./jsonc.js";
 import {
   climbsAboveRoot,
   joinPath,
-  normalisePath,
+  tidyPath,
   parentPath,
+  wholePath,
 } from "./pathNames.js";
 
 export type SettingsTree = { readonly [key: string]: JsonValue };
@@ -118,9 +122,14 @@ export const FILE_LAYERS: readonly FileLayer[] = SETTINGS_LAYERS.filter(
   (layer): layer is FileLayer => layer.fileName !== undefined,
 );
 
-/** The layer whose file is `fileName` (`SettingsLayer.fileName`). */
+/** The layer whose file is `fileName`, if one's is (`SettingsLayer.fileName`). */
+export function layerOfFile(fileName: string): FileLayer | undefined {
+  return FILE_LAYERS.find((one) => one.fileName === fileName);
+}
+
+/** The layer whose file is `fileName`, one there is. */
 export function fileLayer(fileName: string): FileLayer {
-  const layer = FILE_LAYERS.find((one) => one.fileName === fileName);
+  const layer = layerOfFile(fileName);
   if (layer === undefined) throw new Error(`no settings layer has ${fileName}`);
   return layer;
 }
@@ -169,13 +178,13 @@ export function retiredLayerFileText(old: string): string {
 export function settingsFilesWhere(): string {
   const where = (owner: SettingsLayerOwner): string =>
     owner === "person"
-      ? "beside DevHub's own settings file"
-      : "in the Workspace's folder";
+      ? "DevHub の設定ファイルの隣の"
+      : "ワークスペースのフォルダの";
   return `${FILE_LAYERS.map(
-    (layer) => `\`${layer.fileName}\` ${where(layer.owner)}`,
+    (layer) => `${where(layer.owner)} \`${layer.fileName}\``,
   ).join(
     " < ",
-  )} (lowest first; DevHub writes only \`${WRITTEN_LAYER.fileName}\`)`;
+  )} (あとのものほど優先。DevHub が書くのは \`${WRITTEN_LAYER.fileName}\` だけ)`;
 }
 
 /**
@@ -387,8 +396,8 @@ export const PROGRAM_SETTINGS = [
  */
 export function settingPath(value: string, folder: string): string {
   const named = value.replaceAll("${workspaceFolder}", folder);
-  const full = named.startsWith("/") ? named : `${folder}/${named}`;
-  return climbsAboveRoot(full) ? full : normalisePath("/", full);
+  const full = wholePath(folder, named);
+  return climbsAboveRoot(full) ? full : tidyPath(full);
 }
 
 /**
@@ -410,9 +419,8 @@ export function programTarget(
 /** The text values `PROGRAM_SETTINGS`' key `key` has in `tree` (a list's, or one). */
 export function programValues(tree: SettingsTree, key: string): string[] {
   const value = settingsSection(tree, key);
-  const all = Array.isArray(value) ? value : [value];
-  return all.filter(
-    (one): one is string => typeof one === "string" && one !== "",
+  return stringsIn(Array.isArray(value) ? value : [value]).filter(
+    (one) => one !== "",
   );
 }
 
@@ -446,10 +454,21 @@ export type DeclaredSetting = Pick<
 
 /**
  * What the merge enforces, the one place it is kept. `declared`: the
- * extensions' settings, each a value of its type in every layer.
+ * extensions' settings, each a value of its type in every layer. What a
+ * server or a part asks of the tree is its own to say, so a key under
+ * neither is not judged.
  */
 export interface TreeRules {
   readonly declared: readonly DeclaredSetting[];
+  /**
+   * Whether `settings.toml` declares a value at `path` (`settingsFileHas`),
+   * which DevHub reads there and nowhere else: one in a TOML layer is left
+   * out and said, unless an extension of its table's name declares settings.
+   * With its table alone, whether that is one of `settings.toml`'s: any other
+   * value in it is kept, for a server may ask for it (`editor.tabSize`), and
+   * said as what DevHub itself does not use.
+   */
+  readonly own: (path: readonly string[]) => boolean;
   /**
    * Why a `PROGRAM_SETTINGS` key's value (as written) may not run: the
    * program it names (`programTarget`) is in a folder or repository not
@@ -513,13 +532,25 @@ function forWantOfTrustSaid(trust: Parameters<typeof forWantOfTrust>[0]) {
   return `${forWantOfTrust(trust)}${"unknown" in trust ? `（${trust.unknown}）` : ""}`;
 }
 
+/** When a repository's own settings file is read at all. */
+const READ_ONLY_WHEN =
+  "フォルダにある設定ファイルを DevHub が読み書きするのは、";
+export const READ_WHEN_TRUSTED = `${READ_ONLY_WHEN}マスターがそのフォルダを信頼しているときだけです`;
+
+/** Where the person trusts a folder, as they are told to. */
+const TRUST_IT = `エディタのステータスバーの「${UNTRUSTED_WORD}」を押すか、${settingsPath("Trust")}で`;
+
 /**
  * Why a repository's own settings file is neither read nor written.
  */
 export function untrustedText(
   trust: { readonly place: string } | { readonly unknown: string },
-): string {
-  return `${forWantOfTrustSaid(trust)}です。フォルダにある設定ファイルを DevHub が読み書きするのは、マスターがそのフォルダを信頼しているときだけです（${settingsPath("Trust")}）`;
+): Reason {
+  const why = `${forWantOfTrustSaid(trust)}です。`;
+  return {
+    message: `${why}${READ_WHEN_TRUSTED}（${settingsPath("Trust")}）`,
+    shown: `${why}${READ_ONLY_WHEN}フォルダを信頼しているときだけです。${TRUST_IT}信頼してください`,
+  };
 }
 
 /**
@@ -527,8 +558,12 @@ export function untrustedText(
  */
 export function waitsForTrustText(
   trust: { readonly place: string } | { readonly unknown: string },
-): string {
-  return `${forWantOfTrustSaid(trust)}、起動していません。マスターがエディタのステータスバーの「未信頼」か${settingsPath("Trust")}で信頼すると、すぐに起動します`;
+): Reason {
+  const why = `${forWantOfTrustSaid(trust)}、起動していません。`;
+  return {
+    message: `${why}マスターがエディタのステータスバーの「${UNTRUSTED_WORD}」か${settingsPath("Trust")}で信頼すると、すぐに起動します`,
+    shown: `${why}${TRUST_IT}信頼すると、すぐに起動します`,
+  };
 }
 
 /** `keys` as each language section of `tree` would hold them: `language.<id>.<key>`. */
@@ -596,6 +631,63 @@ function languageSections(
     : { ...rest, [LANGUAGE_SECTION]: out };
 }
 
+/** A TOML layer's tree without what is DevHub's own (`TreeRules.own`), said by table. */
+function withoutOwn(
+  tree: SettingsTree,
+  { declared, own }: Pick<TreeRules, "declared" | "own">,
+  problems: SettingsProblem[],
+  { fileName: file, format }: Pick<FileLayer, "fileName" | "format">,
+): SettingsTree {
+  if (format !== "toml") return tree;
+  const kept: Record<string, JsonValue> = {};
+  for (const [key, value] of Object.entries(tree)) {
+    if (
+      key === LANGUAGE_SECTION ||
+      !own([key]) ||
+      declared.some((one) => one.key.startsWith(`${key}.`))
+    ) {
+      put(kept, key, value);
+      continue;
+    }
+    const misplaced: string[] = [];
+    const others: string[] = [];
+    const rest = pruned(value, [key], (path) => {
+      const mine = own(path);
+      (mine ? misplaced : others).push(path.map(renderKey).join("."));
+      return !mine;
+    });
+    if (rest !== undefined) put(kept, key, rest);
+    if (misplaced.length > 0)
+      problems.push({
+        file,
+        kind: "key",
+        message: `${misplaced.join("、")} は settings.toml に書く項目です。ここでは使いません（settings.toml に移してください）`,
+      });
+    if (others.length > 0)
+      problems.push({
+        file,
+        kind: "unhonoured",
+        message: `${others.join("、")} は DevHub の設定ではありません。DevHub は使わず、言語サーバーと拡張機能に渡します`,
+      });
+  }
+  return kept;
+}
+
+/** `value` with only the values in it that `keep` takes, by their path; nothing where none is left. */
+function pruned(
+  value: JsonValue,
+  at: readonly string[],
+  keep: (path: readonly string[]) => boolean,
+): JsonValue | undefined {
+  if (!isTable(value)) return keep(at) ? value : undefined;
+  const out: Record<string, JsonValue> = {};
+  for (const [key, one] of Object.entries(value)) {
+    const rest = pruned(one, [...at, key], keep);
+    if (rest !== undefined) put(out, key, rest);
+  }
+  return Object.keys(out).length === 0 ? undefined : out;
+}
+
 /** Each leaf of `tree` by its dotted key (a table is walked, any other value is a leaf). */
 function leaves(
   tree: SettingsTree,
@@ -633,7 +725,7 @@ export function workspaceSettings(
     const flat = layers[layer.id];
     if (flat === undefined) continue;
     let own = languageSections(
-      settingsTree(flat, problems, layer),
+      withoutOwn(settingsTree(flat, problems, layer), rules, problems, layer),
       rules.declared,
       problems,
       layer.fileName,

@@ -109,7 +109,12 @@ describe("a change of the extensions", () => {
 		expect(did).toEqual(["reconfigure", "rules", "settings", "follow"]);
 		expect(refreshMenu).toHaveBeenCalledTimes(1);
 		expect(extensions.enabled).toBe(EXTENSIONS);
-		expect(extensions.withPage).toEqual([EXTENSIONS[0]]);
+		expect(extensions.pages).toEqual([
+			{
+				repository: EXTENSIONS[0]!.repository,
+				title: EXTENSIONS[0]!.manifest.page!.title,
+			},
+		]);
 	});
 
 	it("is the only time they are read", () => {
@@ -139,7 +144,7 @@ describe("a change of the extensions", () => {
 		});
 		extensions.changed();
 		expect(extensions.enabled).toEqual([]);
-		expect(extensions.withPage).toEqual([]);
+		expect(extensions.pages).toEqual([]);
 		expect(did).toEqual(["reconfigure", "rules", "settings", "follow"]);
 	});
 
@@ -219,6 +224,17 @@ describe("one that does not run", () => {
 		expect(opened).toHaveBeenCalledWith("Extensions");
 		extensions.sayNotRunning(CHARTS, undefined);
 		expect(toasts()).toEqual([]);
+	});
+
+	it("names the person's commands as their file, with no button to the extensions", () => {
+		const { extensions, notices, toasts } = world();
+		extensions.sayNotRunning("_user/commands", "it does not read");
+		expect(toasts()).toEqual([
+			"自分のコマンド（commands.ts）を実行できません。",
+		]);
+		expect(
+			notices.board.toasts()[0]!.actions?.map((one) => one.label) ?? [],
+		).not.toContain("拡張機能を開く");
 	});
 });
 

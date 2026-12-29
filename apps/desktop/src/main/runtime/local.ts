@@ -13,6 +13,9 @@
  * folder are read within the limits every machine has (`fileThreads.ts`).
  */
 
+import { meansAbsent } from "../../model/meansAbsent.js";
+import type { ConfiguredProgram } from "../../model/configuredProgram.js";
+import { LONGEST_TIMER_MS } from "../../model/clock.js";
 import type { MachineId } from "../../model/machineId.js";
 import { IDENTITY_PATH_MAP } from "./pathMap.js";
 import { existsSync } from "node:fs";
@@ -23,7 +26,7 @@ import { basename, join } from "node:path";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { RoundTrips } from "./roundTrips.js";
 import { OperationDeadline, runBounded } from "../terminal/command.js";
-import { PortFailure } from "../terminal/ports.js";
+import { PortFailure, isTimedOut } from "../terminal/ports.js";
 import { openPty, type Pty, type PtyPlan } from "../terminal/pty.js";
 import { followFolder, type FollowFailed } from "./followedFolder.js";
 import { gitDirectoryOf } from "./gitDirectory.js";
@@ -35,11 +38,9 @@ import { resolveExecutable } from "../shell/runtimes.js";
 import { childEnvironmentMade } from "../shell/loginEnvironment.js";
 import { bundledRg, bundledRgMissing } from "./bundledRg.js";
 import { bundledTmux, bundledTmuxMissing } from "../terminal/bundledTmux.js";
-import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import {
 	RuntimeFileError,
 	type ByteStream,
-	type DirEntry,
 	type ExecRequest,
 	type ExecResult,
 	type FileKind,
@@ -56,10 +57,10 @@ import {
 	type TmuxProgram,
 	type Watcher,
 } from "./runtime.js";
-import { failureText } from "../../model/failure.js";
+import { failureText, DISK_UNANSWERED } from "../../model/failure.js";
 import { FileThreads, beforeDeadline } from "./fileThreads.js";
 import { listBy, readFileBy, saveFileBy } from "./filesByCommand.js";
-import { PROBE_TIMEOUT_MS } from "./remoteScript.js";
+import { PROBE_TIMEOUT_MS, NOTHING_TO_RUN } from "./remoteScript.js";
 import {
 	FILE_LOOK_TIMEOUT_MS,
 	readHere,
@@ -69,11 +70,13 @@ import {
 	type FileFound,
 	type FileSaved,
 } from "./wholeFile.js";
-import { meansAbsent } from "./meansAbsent.js";
 import { appLacks } from "./appPrograms.js";
 import { Refusal } from "../../model/refusal.js";
 import type { MachineNames } from "../../model/machineName.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import type { DirectoryEntry } from "../../model/directoryEntry.js";
+
+const NO_PROGRAM = "a runtime stream needs a program to run";
 
 /**
  * What the loops cost on this machine.
@@ -96,10 +99,10 @@ export const LOCAL_CADENCE: RuntimeCadence = {
 };
 
 /** Why a save here is `unanswered`. */
-const DISK_SILENT = "ディスクが時間内に応答しませんでした。";
+const DISK_SILENT = `${DISK_UNANSWERED}。`;
 
-/** The longest a timer goes: a command that is to end by itself. */
-const UNTIL_IT_ENDS_MS = 2 ** 31 - 1;
+/** A command that is to end by itself. */
+const UNTIL_IT_ENDS_MS = LONGEST_TIMER_MS;
 
 /**
  * A file's failure here by its errno, one that did not answer in time
@@ -119,16 +122,14 @@ function fileError(path: string, error: unknown): RuntimeFileError {
 	});
 }
 
-/**
- * What a script of DevHub's own runs in, where it calls nothing but the
- * system's programs (`sh`, `ps`, `tail`, `awk`): where macOS and Linux keep
- * them, and NixOS, which has them in its current system. It needs neither the
- * login shell's answer nor anything of the environment DevHub was started in.
- */
-export const SYSTEM_ENVIRONMENT: Readonly<Record<string, string>> =
-	Object.freeze({
-		PATH: "/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin",
-	});
+/** `work` on the file at `path`, its failure the file's (`fileError`). */
+async function named<T>(path: string, work: () => Promise<T>): Promise<T> {
+	try {
+		return await work();
+	} catch (error: unknown) {
+		throw fileError(path, error);
+	}
+}
 
 export class LocalRuntime implements Runtime {
 	readonly #environment: () => Promise<Readonly<Record<string, string>>>;
@@ -187,7 +188,7 @@ export class LocalRuntime implements Runtime {
 	resolveProgram(
 		configured: string,
 		searchPath: string,
-	): Promise<SettingsResolvedRuntimeWire> {
+	): Promise<ConfiguredProgram> {
 		return resolveExecutable(configured, searchPath);
 	}
 
@@ -265,7 +266,7 @@ export class LocalRuntime implements Runtime {
 	async exec(request: ExecRequest): Promise<ExecResult> {
 		const file = request.argv[0];
 		if (file === undefined) {
-			throw new Error("a runtime exec needs a program to run");
+			throw new Error(NOTHING_TO_RUN);
 		}
 		// Every command DevHub runs is a fork and an exec. They live for
 		// milliseconds, so nothing outside the process can see how many there
@@ -313,7 +314,7 @@ export class LocalRuntime implements Runtime {
 	async commandLaunch(argv: readonly string[]): Promise<StreamLaunch> {
 		const [file, ...args] = argv;
 		if (file === undefined) {
-			throw new Error("a runtime stream needs a program to run");
+			throw new Error(NO_PROGRAM);
 		}
 		activityCounters.record(COUNTER.process(basename(file)));
 		return { file, args, cwd: undefined, env: await this.environment() };
@@ -322,7 +323,7 @@ export class LocalRuntime implements Runtime {
 	spawnStream(request: StreamRequest): ByteStream {
 		const file = request.argv[0];
 		if (file === undefined) {
-			throw new Error("a runtime stream needs a program to run");
+			throw new Error(NO_PROGRAM);
 		}
 		activityCounters.record(COUNTER.process(basename(file)));
 		return openByteStream(
@@ -368,15 +369,13 @@ export class LocalRuntime implements Runtime {
 	}
 
 	async readFile(path: string, ask: FileAsk): Promise<FileFound> {
-		try {
-			return await this.#fileThreads.run(
+		return named(path, () =>
+			this.#fileThreads.run(
 				FILE_LOOK_TIMEOUT_MS,
 				(underWay) => readHere(path, ask, underWay),
 				() => readFileBy((request) => this.exec(request), path, ask),
-			);
-		} catch (error: unknown) {
-			throw fileError(path, error);
-		}
+			),
+		);
 	}
 
 	async saveFile(
@@ -426,15 +425,14 @@ export class LocalRuntime implements Runtime {
 					),
 			);
 		} catch (error: unknown) {
-			if (error instanceof PortFailure && error.code === "timed_out")
-				return { kind: "unanswered", reason: DISK_SILENT };
+			if (isTimedOut(error)) return { kind: "unanswered", reason: DISK_SILENT };
 			throw fileError(path, error);
 		}
 	}
 
-	async readdir(path: string): Promise<readonly DirEntry[]> {
-		try {
-			return await this.#fileThreads.run(
+	async readdir(path: string): Promise<readonly DirectoryEntry[]> {
+		return named(path, () =>
+			this.#fileThreads.run(
 				PROBE_TIMEOUT_MS,
 				async () =>
 					(await readdir(path, { withFileTypes: true })).map((entry) => ({
@@ -442,34 +440,20 @@ export class LocalRuntime implements Runtime {
 						directory: entry.isDirectory(),
 					})),
 				() => listBy((request) => this.exec(request), path),
-			);
-		} catch (error: unknown) {
-			throw fileError(path, error);
-		}
+			),
+		);
 	}
 
 	async removeTree(path: string): Promise<void> {
-		try {
-			await rm(path, { recursive: true, force: true });
-		} catch (error: unknown) {
-			throw fileError(path, error);
-		}
+		return named(path, () => rm(path, { recursive: true, force: true }));
 	}
 
 	async makeDirectory(path: string): Promise<void> {
-		try {
-			await mkdir(path, { recursive: true });
-		} catch (error: unknown) {
-			throw fileError(path, error);
-		}
+		await named(path, () => mkdir(path, { recursive: true }));
 	}
 
 	async realpath(path: string): Promise<string> {
-		try {
-			return await realpath(path);
-		} catch (error: unknown) {
-			throw fileError(path, error);
-		}
+		return named(path, () => realpath(path));
 	}
 
 	async linkAt(path: string): Promise<string | undefined> {

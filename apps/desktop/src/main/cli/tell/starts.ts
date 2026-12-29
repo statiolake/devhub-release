@@ -4,6 +4,8 @@
  * `run_background`, and what is recorded on the Agent it made.
  */
 
+import { cardOf } from "../../../model/verbCards.js";
+import type { AgentId } from "../../../model/ids.js";
 import { taskMark } from "../../../model/orchestrationIds.js";
 import { openAgents } from "./agents.js";
 import type { TellPorts, TellAnswer } from "./ports.js";
@@ -17,9 +19,10 @@ import {
 import type { Task } from "../../../model/tasks.js";
 import { parseGitHubItemUrl } from "../../../model/github.js";
 import { PARENT_KEY } from "../../../model/ownSessions.js";
-import type { AgentMeta } from "../../../model/agentMeta.js";
+import type { AgentMeta, AgentMetaPair } from "../../../model/agentMeta.js";
 import { Refusal } from "../../../model/refusal.js";
 import { startRefusal } from "../../orchestrator/invariant.js";
+import type { StartHow } from "../../pane/paneCall.js";
 
 type Ports = Pick<TellPorts, "orchestrator" | "setAgentMeta" | "workspaces">;
 
@@ -54,19 +57,25 @@ export function refuseSecondAgent(
 function parentFor(
 	ports: Pick<Ports, "orchestrator">,
 	call: TellCall,
-	how: "started" | "resumed",
-): string | undefined {
+	how: StartHow,
+): AgentId | undefined {
 	if (call.asker() === "leader") return ports.orchestrator.orchestratorAgentId;
 	return how === "started" ? call.caller?.agentId : undefined;
 }
 
-/** Every pair of `meta` onto a new agent, in order, then what DevHub records. */
-export async function tag(
-	ports: Pick<Ports, "setAgentMeta">,
-	agentId: string,
-	meta: readonly { readonly key: string; readonly value: string }[],
+/**
+ * What every start (a new agent, an Issue's, a session gone on with) puts on
+ * its agent, after its task's bind and in this order: the leader's
+ * management, every pair of `meta`, then what DevHub records.
+ */
+export async function takeUp(
+	ports: Pick<TellPorts, "manageAgent" | "setAgentMeta">,
+	agentId: AgentId,
+	managed: boolean,
+	meta: readonly AgentMetaPair[],
 	record: AgentMeta,
 ): Promise<void> {
+	if (managed) await ports.manageAgent(agentId);
 	for (const pair of meta)
 		await ports.setAgentMeta(agentId, pair.key, pair.value);
 	for (const [key, value] of Object.entries(record))
@@ -77,7 +86,7 @@ export async function tag(
 export function startRecord(
 	ports: Pick<Ports, "orchestrator">,
 	call: TellCall,
-	how: "started" | "resumed",
+	how: StartHow,
 ): AgentMeta {
 	const parent = parentFor(ports, call, how);
 	const by = startedBy(call);
@@ -94,7 +103,7 @@ export function startRecord(
 export function paneStartRecord(
 	ports: Pick<Ports, "orchestrator">,
 	call: TellCall,
-	how: "started" | "resumed",
+	how: StartHow,
 ): AgentMeta {
 	if (call.callerIsOrchestratorSide())
 		throw new Refusal(
@@ -169,7 +178,7 @@ export function startInBackground(
 	const id = String(task.id);
 	const mark = taskMark(task.id);
 	return {
-		message: `開始しました: DevHub が ${mark} の ${command.verb.replace("-", " ")} を実行し、エージェントは起動しだい ${mark} に付きます。${mark} は処理中です (エージェントは task show ${id} で分かります)。`,
+		message: `開始しました: DevHub が ${mark} の ${cardOf(command.verb)!.spelled} を実行し、エージェントは起動しだい ${mark} に付きます。${mark} は処理中です (エージェントは task show ${id} で分かります)。`,
 		data: { started: true, task: task.id },
 	};
 }

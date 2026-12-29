@@ -32,7 +32,8 @@ import {
   matchCaseFor,
   type Match,
 } from "../search";
-import { comparePos, isVisual, range } from "../types";
+import { comparePos, isVisual } from "../types";
+import { charRange } from "../targets";
 
 /** The `count`-th match from `from` for `gn` (`backwards`: `gN`), the one under it first; `undefined` with the error given. */
 export function matchAt(
@@ -106,7 +107,7 @@ function defineObject(id: string, key: string, backwards: boolean) {
       const match = matchAt(ctx, from, count, backwards);
       if (match === undefined) return undefined;
       if (!isVisual(ctx.mode)) {
-        return { type: "char", range: range(match.start, match.end) };
+        return charRange(match.start, match.end);
       }
       // the selection extends from its anchor to the match
       const anchorEnd = moveChars(ctx.buffer, cursor.anchor, 1);
@@ -115,7 +116,7 @@ function defineObject(id: string, key: string, backwards: boolean) {
           ? cursor.anchor
           : match.start;
       const end = comparePos(anchorEnd, match.end) > 0 ? anchorEnd : match.end;
-      return { type: "char", range: range(start, end) };
+      return charRange(start, end);
     },
   });
 }

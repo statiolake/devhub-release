@@ -5,6 +5,8 @@
  * its turnstile, each record read back by `restore`).
  */
 
+import { loopTurn } from "../../../model/waiting.testKit.js";
+import { HandClock } from "../../../model/clock.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentGoal } from "../../../model/goal.js";
 import { applyEvents } from "../../../model/transcriptFold.js";
@@ -25,11 +27,6 @@ import {
 	type GoalRecord,
 } from "./goalKeeper.js";
 import { keeperPorts } from "./keeper.testKit.js";
-import { HandClock } from "./limitResume.testKit.js";
-
-const settled = async () => {
-	for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
-};
 
 interface World {
 	transcript: Transcript;
@@ -112,11 +109,11 @@ function world(from?: World, over: { live?: boolean } = {}) {
 						prompt,
 						answer: async (reply) => {
 							resolve(reply);
-							await settled();
+							await loopTurn();
 						},
 						fail: async (why) => {
 							reject(why);
-							await settled();
+							await loopTurn();
 						},
 					});
 				}),
@@ -169,7 +166,7 @@ function world(from?: World, over: { live?: boolean } = {}) {
 			} as unknown as TranscriptEntry),
 			turn("none"),
 		);
-		await settled();
+		await loopTurn();
 	};
 	const answer = (reply: string) => it.checks.at(-1)!.answer(reply);
 	return {
@@ -201,7 +198,7 @@ async function started(
 	const w = world();
 	w.state("none");
 	await w.keeper.request({ action: "set", objective, tokenBudget });
-	await settled();
+	await loopTurn();
 	return w;
 }
 
@@ -395,7 +392,7 @@ describe("a check that gives no verdict", () => {
 	/** The time of the next try comes. */
 	const wait = async (w: W, ms: number) => {
 		w.clock.advance(ms);
-		await settled();
+		await loopTurn();
 	};
 
 	it.each([
@@ -424,7 +421,7 @@ describe("a check that gives no verdict", () => {
 			await go(w);
 			expect(w.shown?.status).toBe("check-failed");
 			expect(w.shown?.lastReason).toContain("4 回続けて");
-			expect(w.clock.pending).toBe(0);
+			expect(w.clock.waits.length).toBe(0);
 			expect(w.it.sent).toHaveLength(1);
 			// Gone on with, the same turn's end is judged again.
 			await w.keeper.request({ action: "resume" });
@@ -514,7 +511,7 @@ describe("what the person asks of it", () => {
 		const w = await started();
 		await w.end({ outcome: "interrupted" });
 		await w.keeper.request({ action: "resume" });
-		await settled();
+		await loopTurn();
 		expect(w.it.sent).toHaveLength(2);
 		expect(w.it.sent[1]).toContain("目標: ");
 	});
@@ -566,10 +563,10 @@ describe("a DevHub that restarts", () => {
 		w.keeper.stop();
 		const unsent = again(w);
 		await unsent.answer("NOT_YET: まだ");
-		await settled();
+		await loopTurn();
 		expect(unsent.it.sent).toHaveLength(2);
 		const running = again(unsent);
-		await settled();
+		await loopTurn();
 		expect(running.it.sent).toHaveLength(2);
 		expect(running.shown?.status).toBe("active");
 	});
@@ -634,7 +631,7 @@ describe("an Agent closed and opened again", () => {
 		});
 		next.keeper.restore(next.it.records[0]!);
 		next.keeper.look();
-		await settled();
+		await loopTurn();
 		expect(next.it.sent).toEqual([]);
 		expect(next.shown).toMatchObject({
 			status: "paused",
@@ -642,7 +639,7 @@ describe("an Agent closed and opened again", () => {
 			lastReason: "エージェントを閉じたため、一時停止しました。",
 		});
 		await next.keeper.request({ action: "resume" });
-		await settled();
+		await loopTurn();
 		expect(next.it.sent).toHaveLength(1);
 		expect(next.it.sent[0]).toContain("次の目標に取り組んでください");
 		await next.end({ usage: { inputTokens: 5, outputTokens: 5 } });

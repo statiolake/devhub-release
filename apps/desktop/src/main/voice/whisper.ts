@@ -24,21 +24,28 @@
  * is better than both waiting for a GPU they share badly.
  */
 
+import { clamp } from "../../model/clamp.js";
+import { endTo } from "../../model/cutText.js";
+import { oneAtATime } from "../../model/inTurn.js";
+import { SETTINGS_HEADINGS } from "../../model/settingsSections.js";
+import { settingsPath } from "../../model/menuPath.js";
 import { endedAs, type ProgramEnded } from "../../model/endedWords.js";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { availableParallelism, tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { basename, join } from "node:path";
 
 import { programSaid } from "../../model/programSaid.js";
-import { VOICE_MAX_SECONDS, VOICE_SAMPLE_RATE } from "../../ipc/voice.js";
+import { VOICE_SAMPLE_RATE } from "../../ipc/voice.js";
 import type { VoiceLanguage } from "../../model/voiceInput.js";
-import { needsSpace } from "../../model/spokenText.js";
+import { joinSpoken } from "../../model/spokenText.js";
 import type { Transcriber } from "./dictationStream.js";
 import { Refusal } from "../../model/refusal.js";
 import { failureText, plainReason } from "../../model/failure.js";
-import { SPEECH_PROGRAMS } from "../shell/appRoot.js";
+import { SPEECH_PROGRAMS, speechDirectories } from "../shell/appRoot.js";
 import { ProgramFailure, runToEnd } from "../terminal/programRun.js";
+import { inTemporaryFolder } from "../temporaryFolder.js";
+import { limitLength } from "../../model/amounts.js";
 
 /**
  * Where the recogniser's programs may be, most specific first: what the
@@ -53,11 +60,7 @@ export function whisperCandidates(
 	env: Readonly<Record<string, string | undefined>>,
 ): readonly string[] {
 	const named = env.DEVHUB_WHISPER_DIR;
-	return [
-		...(named ? [named] : []),
-		join(appRoot, "..", "whisper"),
-		join(appRoot, "..", "..", "dist", "whisper"),
-	];
+	return [...(named ? [named] : []), ...speechDirectories(appRoot)];
 }
 
 /** The recogniser's programs: what the app carries. The model is not one. */
@@ -142,18 +145,9 @@ export function wavFile(
 	return file;
 }
 
-/**
- * Why a recording is not one main transcribes, or `undefined` when it is.
- * The page is trusted to record; it is not trusted to have recorded sanely.
- */
-export function recordingRefusal(pcm: unknown): string | undefined {
-	if (!(pcm instanceof Uint8Array))
-		return "The recording did not arrive as audio.";
-	if (pcm.byteLength % 2 !== 0) return "The recording is not 16-bit audio.";
-	if (pcm.byteLength === 0) return "Nothing was recorded.";
-	if (pcm.byteLength > VOICE_MAX_SECONDS * VOICE_SAMPLE_RATE * 2)
-		return `A recording is at most ${VOICE_MAX_SECONDS / 60} minutes long.`;
-	return undefined;
+/** How long a recording is: 16-bit samples, one channel. */
+export function pcmSeconds(pcm: Uint8Array): number {
+	return pcm.byteLength / 2 / VOICE_SAMPLE_RATE;
 }
 
 /**
@@ -180,7 +174,7 @@ export function whisperArgs(options: {
 		"-l",
 		options.language,
 		"-t",
-		String(Math.max(1, Math.min(8, options.threads))),
+		String(clamp(options.threads, 1, 8)),
 		"-nt",
 		"-np",
 		"-otxt",
@@ -228,27 +222,21 @@ export function isNonSpeech(segment: string): boolean {
  * either side is Japanese, which has no spaces to put back.
  */
 export function cleanTranscript(raw: string): string {
-	const segments = raw
+	return raw
 		.split(/\r?\n/)
 		.map((line) => line.trim())
-		.filter((line) => !isNonSpeech(line));
-	let text = "";
-	for (const segment of segments) {
-		if (text === "") text = segment;
-		else
-			text += needsSpace(text.at(-1)!, segment[0]!) ? ` ${segment}` : segment;
-	}
-	return text;
+		.filter((line) => !isNonSpeech(line))
+		.reduce(joinSpoken, "");
 }
 
 /** The program's last words, for a failure: its stderr's tail, shortened. */
 function tail(text: string): string {
-	const trimmed = programSaid(text);
-	return trimmed.length > 400 ? `…${trimmed.slice(-400)}` : trimmed;
+	return endTo(programSaid(text), 400);
 }
 
-const SMALLER_MODEL =
-	"設定の「音声入力」のモデルが large-v3-turbo なら、small に変えてください。";
+const VOICE_SETTINGS = settingsPath("General", SETTINGS_HEADINGS.voice);
+
+const SMALLER_MODEL = `${VOICE_SETTINGS} のモデルが large-v3-turbo なら、small に変えてください。`;
 
 /** The recogniser, a program of the app's own, did not start. */
 export function recogniserNotStarted(
@@ -267,20 +255,18 @@ export function recogniserTooSlow(
 	deadlineMs: number,
 	cause?: unknown,
 ): Refusal {
-	const seconds = String(Math.round(deadlineMs / 1000));
 	return new Refusal(
-		`The recogniser took longer than ${seconds} seconds and was stopped.`,
-		`音声の認識が ${seconds} 秒以内に終わらなかったため、止めました。短く区切って話してください。${SMALLER_MODEL}`,
+		`The recogniser took longer than ${limitLength(deadlineMs, "en")} and was stopped.`,
+		`音声の認識が ${limitLength(deadlineMs)}以内に終わらなかったため、止めました。短く区切って話してください。${SMALLER_MODEL}`,
 		{ cause },
 	);
 }
 
 /** The recogniser was not ready to take audio in the time it is given. */
 export function recogniserNotReady(startupMs: number, said: string): Refusal {
-	const seconds = String(startupMs / 1000);
 	return new Refusal(
-		`The recogniser did not start within ${seconds} seconds${after(said)}`,
-		`音声認識の準備が ${seconds} 秒以内に終わりませんでした。もう一度試してください。${SMALLER_MODEL}`,
+		`The recogniser did not start within ${limitLength(startupMs, "en")}${after(said)}`,
+		`音声認識の準備が ${limitLength(startupMs)}以内に終わりませんでした。もう一度試してください。${SMALLER_MODEL}`,
 	);
 }
 
@@ -297,7 +283,7 @@ export function recogniserStopped(ended: ProgramEnded, said: string): Error {
 	)
 		? new Refusal(
 				message,
-				`音声認識モデルを読み込めませんでした。設定の「音声入力」でモデルを削除してからダウンロードし直してください。${SMALLER_MODEL}`,
+				`音声認識モデルを読み込めませんでした。${VOICE_SETTINGS} でモデルを削除してからダウンロードし直してください。${SMALLER_MODEL}`,
 			)
 		: new Error(message);
 }
@@ -318,7 +304,7 @@ export function transcriptionDeadlineMs(seconds: number): number {
 
 export class Whisper implements Transcriber {
 	readonly live = false;
-	private queue: Promise<unknown> = Promise.resolve();
+	private readonly inTurn = oneAtATime();
 
 	constructor(private readonly install: WhisperInstall) {}
 
@@ -327,14 +313,11 @@ export class Whisper implements Transcriber {
 		pcm: Uint8Array,
 		{ language }: { readonly language: VoiceLanguage },
 	): Promise<string> {
-		const run = this.queue.then(() => this.run(pcm, language));
-		this.queue = run.catch(() => undefined);
-		return run;
+		return this.inTurn(() => this.run(pcm, language));
 	}
 
-	private async run(pcm: Uint8Array, language: VoiceLanguage): Promise<string> {
-		const directory = await mkdtemp(join(tmpdir(), "devhub-voice-"));
-		try {
+	private run(pcm: Uint8Array, language: VoiceLanguage): Promise<string> {
+		return inTemporaryFolder("voice", async (directory) => {
 			const wav = join(directory, "recording.wav");
 			const outputBase = join(directory, "transcript");
 			await writeFile(wav, wavFile(pcm));
@@ -346,12 +329,10 @@ export class Whisper implements Transcriber {
 					language,
 					threads: availableParallelism(),
 				}),
-				transcriptionDeadlineMs(pcm.byteLength / 2 / VOICE_SAMPLE_RATE),
+				transcriptionDeadlineMs(pcmSeconds(pcm)),
 			);
 			return cleanTranscript(await readFile(`${outputBase}.txt`, "utf8"));
-		} finally {
-			await rm(directory, { recursive: true, force: true });
-		}
+		});
 	}
 
 	private async recognise(

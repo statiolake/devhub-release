@@ -51,6 +51,9 @@ const (
 	LaunchCommandVariable = "DEVHUB_LAUNCH_COMMAND"
 )
 
+// ThisMachine is MachineVariable's value where DevHub itself runs (testdata/known.json).
+const ThisMachine = "local"
+
 // Caller is what DevHub stated about the pane this runs in.
 type Caller struct {
 	Origin string // DEVHUB_ORIGIN
@@ -190,13 +193,13 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 	}
 	socketPath := env[ControlSocketVariable]
 	if socketPath == "" {
-		fmt.Fprintf(io_.Stderr, "%s が設定されていません。%s を実行して、これを設定するランチャーを書いてください。\n", ControlSocketVariable, InstallCommandHint)
+		fmt.Fprintln(io_.Stderr, noSocketNamed())
 		return 1
 	}
 	waiting := sayWaiting(io_.Stderr)
 	caller := Caller{Origin: env[OriginVariable], Machine: env[MachineVariable], Tty: io_.Tty}
 	var launcher Launcher
-	if caller.Machine == "" || caller.Machine == "local" {
+	if caller.Machine == "" || caller.Machine == ThisMachine {
 		if launch, err := ParseLaunchCommand(env[LaunchCommandVariable]); err != nil {
 			launcher = NoLauncher(socketPath, err)
 		} else {
@@ -329,7 +332,7 @@ func send(command Command, socketPath string, launcher Launcher, caller Caller, 
 	return 0, nil
 }
 
-// printTell prints a tell answer the way the TypeScript CLI did: with
+// printTell prints a tell answer: with
 // --json, `{"ok": true, ...data}` indented by two (or `{"ok":false,
 // "error":…}` on stdout and the sentence on stderr); otherwise the sentence.
 func printTell(response Response, io_ IO) int {

@@ -4,6 +4,7 @@
  * window's own components over the phone's bridge.
  */
 
+import { aWorkspaceId } from "../model/ids.testKit";
 import {
   act,
   cleanup,
@@ -25,7 +26,7 @@ import { createRouter } from "./router";
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
-const W = "550e8400-e29b-41d4-a716-446655440000";
+const W = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
 const READS_A_LIST: ReadonlySet<string> = new Set([
   PICKER_CALLS.listAgentSessions.channel,
   WORKSPACE_OPENING_CALLS.listSshHosts.channel,

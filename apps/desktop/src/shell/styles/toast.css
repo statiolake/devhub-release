@@ -75,7 +75,7 @@
 .page-notices-here > .toast {
   flex: none;
   animation: mac-arrive var(--motion-base) var(--ease-enter);
-  box-shadow: 0 0 0 1px var(--level-edge);
+  box-shadow: 0 0 0 var(--hairline) var(--level-edge);
 }
 
 /* One notice. */
@@ -103,13 +103,8 @@
 
 /* How many those are, under the ones that are seen. */
 .toast-counted {
-  --ground: var(--raised);
-
   padding: var(--space-1) var(--space-3);
   align-self: flex-end;
-  border-radius: var(--radius-large);
-  background: var(--raised);
-  box-shadow: var(--elevation-float);
   color: var(--secondary);
   font-size: var(--text-small);
 }
@@ -134,15 +129,6 @@
   /* No row gap: the detail and actions rows are there for every notice,
      empty or not, and a gap between empty rows is padding at the foot of a
      notice that has neither. The parts that are there space themselves. */
-}
-
-/* On screen it is the float (`docs/design-language.md`, "Notice"). */
-.toast {
-  --ground: var(--raised);
-
-  border-radius: var(--radius-large);
-  background: var(--raised);
-  box-shadow: var(--elevation-float);
 }
 
 /* A notice takes its severity's colour in its mark only: no motion and no

@@ -1,5 +1,5 @@
 # What the fake GitHub answers in GraphQL: the fields DevHub's queries select
-# (`src/main/orchestrator/githubQuery.ts`). `githubFakeSchema.test.ts` holds
+# (`src/main/orchestrator/githubQuery.ts`, `src/main/shell/github.ts`). `githubFakeSchema.test.ts` holds
 # every query the app builds against it, so a field the app starts to ask
 # for cannot be left out here.
 scalar URI
@@ -46,6 +46,16 @@ type PageInfo {
 }
 type Repository {
   nameWithOwner: String!
+  issue(number: Int!): Issue
+}
+type Ref {
+  name: String!
+}
+type LinkedBranch {
+  ref: Ref
+}
+type LinkedBranchConn {
+  nodes: [LinkedBranch]
 }
 type Comment {
   url: URI
@@ -128,6 +138,7 @@ type Issue implements Node & UniformResourceLocatable {
     includeClosedPrs: Boolean
   ): PullConn
   blockedBy(first: Int): IssueConn
+  linkedBranches(first: Int): LinkedBranchConn
   timelineItems(
     itemTypes: [IssueTimelineItemsItemType]
     last: Int
@@ -207,6 +218,7 @@ type Query {
     first: Int
     after: String
   ): SearchConn
+  repository(owner: String!, name: String!): Repository
   repositoryOwner(login: String!): RepositoryOwner
   resource(url: URI!): UniformResourceLocatable
   nodes(ids: [ID!]!): [Node]!

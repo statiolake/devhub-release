@@ -9,6 +9,10 @@
  * conversation and the Claude adapter are the real ones; the host is a fake.
  */
 
+import { HandClock } from "../../model/clock.testKit.js";
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { settle } from "../agent/conversation/conversation.testKit.js";
+import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { SLEEP_OFF } from "../agent/conversation/sleepPlan.js";
 import { conversationWith } from "../agent/conversation/ports.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,18 +23,12 @@ import { fakeOf } from "../../model/fake.testKit.js";
 import { addRunningAgent } from "../../model/agents.testKit.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
-import {
-	FakeClaudeHost,
-	settle,
-} from "../agent/conversation/claudeHost.testKit.js";
+import { FakeClaudeHost } from "../agent/conversation/claudeHost.testKit.js";
 import type { AgentConversation } from "../agent/conversation/conversation.js";
 import { SLEEP_MARK } from "../agent/conversation/conversationHost.js";
 import { handleOf, keepingOf } from "../agent/conversation/handle.testKit.js";
 import { HostLinkFailure } from "../agent/conversation/hostFailure.js";
-import {
-	HandClock,
-	memoryRecords,
-} from "../agent/conversation/limitResume.testKit.js";
+import { memoryRecords } from "../agent/conversation/limitResume.testKit.js";
 import { HeldRecord } from "../agent/conversation/heldRecord.js";
 import { RESAY_MS } from "../agent/conversation/heldQueue.js";
 import { AgentRounds, type AgentRoundsParts } from "./agentRounds.js";
@@ -76,21 +74,20 @@ async function agent() {
 		model,
 		model.scratchWorkspaceId,
 		AGENT,
-		toDomainProfile({
-			id: "claude",
-			display_name: "Claude",
-			kind: "claude",
-			command: "claude",
-			args: [],
-			env: {},
-		}),
+		toDomainProfile(
+			aConfiguredAgentProfile({
+				id: anAgentProfileId("claude"),
+				display_name: "Claude",
+				kind: "claude",
+				command: "claude",
+			}),
+		),
 	);
 	const rounds = new AgentRounds(
 		{
 			engine: fakeOf<EngineClient>("EngineClient", {
 				codexChanged: () => undefined,
 			}),
-			machineOf: () => THIS_MACHINE,
 			model: () => model,
 			observeBilling: undefined,
 			observed: () => undefined,

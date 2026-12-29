@@ -28,34 +28,29 @@ import type {
 	EditorSearchEventWire,
 	EditorSearchRequestWire,
 } from "../../ipc/editorFiles.js";
-import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { deliveredDirectory } from "../runtime/machineHome.js";
 import { bundledRg, bundledRgMissing } from "../runtime/bundledRg.js";
 import { LocalRuntime } from "../runtime/local.js";
 import type { Runtime, ToolProgram } from "../runtime/runtime.js";
-import { SshRuntime } from "../runtime/ssh.js";
 import type { ToolDelivery } from "../runtime/toolDelivery.js";
 import { EditorSearch, searchArgv } from "./search.js";
-import { FAKE_SSH, FAKE_SSH_VERSION } from "../runtime/fakeSsh.fixture.js";
-import { FAKE_TMUX } from "../runtime/sshRuntime.testKit.js";
+import {
+	fakeRuntime,
+	withFakeSsh,
+	FAKE_ENVIRONMENT,
+} from "../runtime/sshRuntime.testKit.js";
 import { bothRead } from "../../model/refusal.js";
 
-let bin: string;
-let sockets: string;
+withFakeSsh();
+
 let remoteHome: string;
 let workshop: string;
 
 beforeAll(async () => {
-	bin = await mkdtemp(join(tmpdir(), "devhub-editor-fake-ssh-"));
-	sockets = makeSocketDir("edssh");
 	remoteHome = await mkdtemp(join(tmpdir(), "devhub-editor-home-"));
 	workshop = await mkdtemp(join(tmpdir(), "devhub-editor-rgbuild-"));
-	await writeFile(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
-	await chmod(join(bin, "ssh"), 0o700);
 });
 afterAll(async () => {
-	await rm(bin, { recursive: true, force: true });
-	await rm(sockets, { recursive: true, force: true });
 	await rm(remoteHome, { recursive: true, force: true });
 	await rm(workshop, { recursive: true, force: true });
 });
@@ -92,17 +87,11 @@ const runtimes: [string, () => Runtime][] = [
 	[
 		"ssh",
 		() =>
-			new SshRuntime({
-				host: "build-box.example.com",
-				controlDirectory: join(sockets, "c"),
-				sshPath: join(bin, "ssh"),
-				sshVersion: FAKE_SSH_VERSION,
+			fakeRuntime({
 				localEnvironment: {
-					...process.env,
-					SHELL: "/bin/sh",
+					...FAKE_ENVIRONMENT,
 					HOME: remoteHome,
 				},
-				tmux: FAKE_TMUX,
 				rg: rgDelivery(workshop),
 			}),
 	],

@@ -79,6 +79,7 @@ import {
   renderValue,
   type TomlValue,
   isTableList,
+  renderPair,
 } from "./tomlValue.js";
 import {
   samePath,
@@ -108,7 +109,7 @@ function renderBlock(
     value as Record<string, TomlValue>,
   )) {
     if (isTable(entry)) nested.push(renderBlock([...path, key], entry));
-    else lines.push(`${renderKey(key)} = ${renderValue(entry)}`);
+    else lines.push(renderPair(key, entry));
   }
   return [
     ...(inList || lines.length > 0 || nested.length === 0
@@ -463,7 +464,7 @@ function changedText(
         ...(added.get(at) ?? []),
         ...keys.flatMap(([key, value]) =>
           prefix === ""
-            ? [`${renderKey(key)} = ${renderValue(value)}`]
+            ? [renderPair(key, value)]
             : dotted(`${prefix}${renderKey(key)}`, value),
         ),
       ]);

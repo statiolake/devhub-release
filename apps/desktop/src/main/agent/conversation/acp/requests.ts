@@ -14,13 +14,9 @@ import { ProtocolMismatch } from "../protocolAdapter.js";
 import { isJsonObject } from "../../../../model/jsonValue.js";
 import { field, stringField } from "./wire.js";
 import { permissionSubject, callEntry } from "./toolCalls.js";
-import type { RequestReply } from "../openRequests.js";
+import type { RequestCard } from "../openRequests.js";
 import { givenTo } from "../../../../model/questionAnswer.js";
-import type {
-	EntryId,
-	RequestChoice,
-	RequestSubject,
-} from "../../../../model/conversation.js";
+import type { EntryId, RequestChoice } from "../../../../model/conversation.js";
 
 /** The request that asks leave for a call. */
 export const ASK_PERMISSION = "session/request_permission";
@@ -39,10 +35,7 @@ export const cancelLine = (session: string): string =>
 		params: { sessionId: session },
 	});
 
-export interface AcpRequestCard {
-	readonly subject: RequestSubject;
-	readonly choices: readonly RequestChoice[];
-	readonly reply: RequestReply;
+export interface AcpRequestCard extends RequestCard {
 	/** The call a permission is about. */
 	readonly call: EntryId | undefined;
 }

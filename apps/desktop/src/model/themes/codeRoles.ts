@@ -2,12 +2,12 @@
  * The Editor's colours for code drawn outside it (`ShellPalette.code`): an
  * extension's web frame that draws a diff or a listing of its own draws it in
  * these (`--dh-code-*`, `docs/extensions.md`, "The UI parts"), so it reads as
- * the same file does in the Editor.
+ * the same file does in the Editor; what a find bar found is marked in its
+ * two for a match, in a terminal too (`shell/terminal/control/colors.ts`).
  */
 
 import type { CodeColor } from "../palette.js";
-import { editorRoles, scopeColour } from "./editorRoles.js";
-import type { Theme } from "./theme.js";
+import { editorRoles, scopeColour, type ThemeColours } from "./editorRoles.js";
 
 /** The TextMate scope each syntax colour is the colour of. */
 const SCOPES = {
@@ -25,7 +25,7 @@ const SCOPES = {
   punctuation: "punctuation",
 } as const;
 
-export function codeColors(theme: Theme): Record<CodeColor, string> {
+export function codeColors(theme: ThemeColours): Record<CodeColor, string> {
   const roles = editorRoles(theme);
   const { colors } = roles;
   const syntax = Object.fromEntries(

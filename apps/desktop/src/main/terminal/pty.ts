@@ -13,7 +13,7 @@
  * native module present.
  */
 
-import type { HubRoute } from "./hubChild.js";
+import type { TerminalSize } from "../../ipc/terminal.js";
 import type { CommandSpec } from "./childRun.js";
 import { cleanSpawnArgs } from "./cleanSpawn.js";
 import { ownSshRuns } from "./ownSsh.js";
@@ -70,29 +70,16 @@ export function nodePty(): NodePtyModule {
 	return cached;
 }
 
-export interface PtyLaunch {
-	/** The absolute path of the program to run. Always the tmux client. */
-	readonly file: string;
-	readonly args: readonly string[];
+export interface PtyLaunch
+	extends TerminalSize,
+		Pick<CommandSpec, "file" | "args" | "env" | "hub" | "ownSsh"> {
 	readonly cwd: string;
-	readonly cols: number;
-	readonly rows: number;
-	readonly pixelWidth: number;
-	readonly pixelHeight: number;
-	/** The whole of its environment, on every machine. See `ExecRequest.env`. */
-	readonly env: Readonly<Record<string, string | undefined>>;
 	/**
 	 * Run on plain pipes, not a terminal: a tmux control client, whose
 	 * commands a terminal would echo and cut at its line length. A machine
 	 * that wraps the launch (an SSH host) opens no terminal for it either.
 	 */
 	readonly pipes?: boolean;
-	/**
-	 * A `pipes` client run through its host's hub instead of as `file`
-	 * (`hubChild.ts`): one ssh session for all of a host's terminals.
-	 */
-	readonly hub?: HubRoute;
-	readonly ownSsh?: CommandSpec["ownSsh"];
 }
 
 /** The narrow PTY the attachment logic owns. */
@@ -102,12 +89,7 @@ export interface Pty {
 	/** `exitCode` is the program's, when the platform reported one. */
 	onExit(listener: (exitCode?: number) => void): void;
 	write(bytes: Uint8Array): void;
-	resize(size: {
-		cols: number;
-		rows: number;
-		pixelWidth: number;
-		pixelHeight: number;
-	}): void;
+	resize(size: TerminalSize): void;
 	kill(): void;
 	pause(): void;
 	resume(): void;
@@ -144,6 +126,9 @@ export function notNested(
 	return env;
 }
 
+/** The terminfo entry a client attaches with; the bundled tmux ships it (`TERMINFO_ENTRIES`, scripts/build_tmux.py). */
+const CLIENT_TERM = "xterm-256color";
+
 /**
  * What the attached client's environment says of its terminal.
  *
@@ -167,7 +152,7 @@ export function terminalEnvironment(
 	base: Readonly<Record<string, string | undefined>>,
 ): Record<string, string | undefined> {
 	const env: Record<string, string | undefined> = { ...base };
-	env.TERM = "xterm-256color";
+	env.TERM = CLIENT_TERM;
 	env.COLORTERM = "truecolor";
 	return env;
 }
@@ -195,7 +180,7 @@ export const openPty: PtyFactory = (launch) => {
 		launch.env,
 	);
 	const process_ = nodePty().spawn(file, [...args], {
-		name: "xterm-256color",
+		name: CLIENT_TERM,
 		cwd: launch.cwd,
 		cols: launch.cols,
 		rows: launch.rows,

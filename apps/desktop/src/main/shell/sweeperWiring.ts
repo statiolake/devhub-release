@@ -12,11 +12,12 @@ import type { AppModel } from "../../model/appModel.js";
 import { agentHostFiles } from "../agent/conversation/hostCommand.js";
 import { controlSocketPath } from "../cli/protocol.js";
 import { runtimeById } from "../runtime/registry.js";
-import { remoteProfileTag } from "../terminal/launcher.js";
+import { remoteProfileTag } from "../runtime/profileTag.js";
 import type { TerminalRuntimes } from "../terminal/terminalRuntimes.js";
 import type { Notices } from "./notices.js";
 import type { StateBesidesModel } from "./savedState.js";
-import { SessionSweeper, type SweepAccounting } from "./sessionSweep.js";
+import { SessionSweeper } from "./sessionSweep.js";
+import type { SweepAccounting } from "../terminal/sessionAccounting.js";
 import { workspaceMachines } from "./workspaceMachines.js";
 
 /** What the sweep is made of. */

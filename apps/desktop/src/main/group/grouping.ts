@@ -14,8 +14,8 @@
  * once anything else happens in the group its button is gone from both.
  */
 
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import type { GROUPING_CALLS } from "../../ipc/group.js";
-import { agentId as parseAgentId } from "../../model/ids.js";
 import type { AppModel } from "../../model/appModel.js";
 import { groupingOf, type GroupRoster } from "../../model/grouping.js";
 import { UNDO_LABEL } from "../../model/noticeWords.js";
@@ -25,12 +25,15 @@ import type { Questions } from "../questions/questions.js";
 import type { Notices } from "../shell/notices.js";
 import type { GroupService } from "./groupService.js";
 
+const LEAVES_THE_GROUP =
+	"外すには、グループのページでメンバーの × を押してください。";
+
 export interface GroupingPorts {
 	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly groups: () => Pick<GroupService, "wire" | "joinTogether">;
 	/** Show the Workspace's group with the keys: what puts back what was on screen. */
-	readonly show: (workspaceId: string) => Promise<() => Promise<void>>;
+	readonly show: (workspaceId: WorkspaceId) => Promise<() => Promise<void>>;
 	readonly questions: Pick<Questions, "act" | "pick">;
 	readonly notices: Pick<Notices, "report" | "resolve">;
 }
@@ -50,16 +53,16 @@ export class Grouping {
 		chooseGrouping: (agentId) => this.choose(agentId),
 	};
 
-	#roster(workspaceId: string): GroupRoster {
+	#roster(workspaceId: WorkspaceId): GroupRoster {
 		const { members, others } = this.#ports.groups().wire(workspaceId);
 		return { members, others };
 	}
 
 	/** Put `agentId` together with `onto`: another Agent, or (undefined) the group of `workspaceId` itself. */
 	async group(
-		workspaceId: string,
-		agentId: string,
-		onto: string | undefined,
+		workspaceId: WorkspaceId,
+		agentId: AgentId,
+		onto: AgentId | undefined,
 	): Promise<void> {
 		const grouping = groupingOf(this.#roster(workspaceId), agentId, onto);
 		if (grouping.kind === "refused") throw new Refusal(grouping.reason);
@@ -79,15 +82,14 @@ export class Grouping {
 			key,
 			level: "info",
 			summary: grouping.done,
-			detail:
-				"入ったエージェントには、グループでの最初の番まで何も伝わりません。番は、グループにメッセージを送ると回ります。外すには、グループのページでメンバーの × を押してください。",
+			detail: `入ったエージェントには、グループでの最初の番まで何も伝わりません。番は、グループにメッセージを送ると回ります。${LEAVES_THE_GROUP}`,
 			actions: [
 				{
 					label: UNDO_LABEL,
 					run: async () => {
 						if (!takeOut())
 							throw new Refusal(
-								"取り消せませんでした: グループには、そのあと別の変化がありました。外すには、グループのページでメンバーの × を押してください。",
+								`取り消せませんでした: グループには、そのあと別の変化がありました。${LEAVES_THE_GROUP}`,
 							);
 						await putBack();
 					},
@@ -100,11 +102,9 @@ export class Grouping {
 	}
 
 	/** The person picks which Agent of its Workspace `agentId` is put together with. */
-	async choose(agentId: string): Promise<void> {
+	async choose(agentId: AgentId): Promise<void> {
 		const act = this.#ports.questions.act();
-		const workspace = this.#ports
-			.model()
-			.workspaceForAgent(parseAgentId(agentId));
+		const workspace = this.#ports.model().workspaceForAgent(agentId);
 		if (workspace === undefined)
 			throw new Refusal(
 				`the agent ${agentId} is no longer there`,

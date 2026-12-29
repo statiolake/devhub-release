@@ -10,44 +10,17 @@
  * (`E: rust の言語サーバーはどれも参照を提供していません`).
  */
 
-import { FEATURE_WORDS, noLanguageServer } from "../languageFeatures";
-import { showLocationList } from "../locations";
+import { serves } from "../languageFeatures";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
+import { go } from "./definition";
 
 export const references = defineAction({
   id: "references",
   title: "参照を一覧で表示",
   english: "List References",
   keys: ["gr"],
-  run(ctx) {
-    if (!ctx.features.provides("references")) {
-      ctx.error(noLanguageServer(ctx, "references"));
-      return;
-    }
-    const head = ctx.cursors.cursors[ctx.cursors.primary].head;
-    const pending = ctx.features.request("references", {
-      pos: head,
-      includeDeclaration: true,
-    });
-    ctx.awaitResult(
-      pending,
-      (after, locations) => {
-        if (locations.length === 0) {
-          after.error(
-            `E: ${pending.server}: ${FEATURE_WORDS.references}が見つかりません`,
-          );
-          return;
-        }
-        showLocationList(
-          after,
-          `${FEATURE_WORDS.references}: ${String(locations.length)} 箇所`,
-          locations,
-        );
-      },
-      { deadlineMs: DEADLINE_MS.short },
-    );
-  },
+  run: (ctx) => go(ctx, "references", { list: "always" }),
 });
 
 export const documentSymbols = defineAction({
@@ -56,10 +29,7 @@ export const documentSymbols = defineAction({
   english: "List Document Symbols",
   keys: ["gO"],
   run(ctx) {
-    if (!ctx.features.provides("documentSymbol")) {
-      ctx.error(noLanguageServer(ctx, "documentSymbol"));
-      return;
-    }
+    if (!serves(ctx, "documentSymbol")) return;
     const pending = ctx.features.request("documentSymbol", {});
     ctx.awaitResult(
       pending,

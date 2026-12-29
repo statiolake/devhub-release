@@ -18,22 +18,28 @@
  * is the point of showing it on the machine.
  */
 
+import type { Brand } from "../../model/brand.js";
+import { sha256Hex, isSha256Hex } from "../../model/sha256.js";
+import { asRecord } from "../../model/record.js";
 import { Listeners } from "../../model/listeners.js";
 import type { FileSaid } from "../storage/fileSaid.js";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import {
 	goneOnWithout,
 	JsonShapeRefused,
+	eachRead,
+	type LeaveOut,
 	readJsonFile,
 	recordForm,
 } from "../storage/jsonFile.js";
 import { CODE_MS, SESSION_MS } from "../../ipc/web.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import { USER_DATA_FILES } from "../storage/recordFiles.js";
+import { DAY_MS } from "../../model/clock.js";
 
 /** Within this much of its end, the page asks for a new sign-in. */
-export const RENEW_WARNING_MS = 24 * 60 * 60 * 1000;
+export const RENEW_WARNING_MS = DAY_MS;
 /** At most this many sessions; the oldest goes first beyond it. */
 const MAX_SESSIONS = 20;
 
@@ -41,8 +47,11 @@ export function webSessionsPath(userDataPath: string): string {
 	return join(userDataPath, USER_DATA_FILES.webSessions);
 }
 
+/** Which sign-in of a phone it is, not a conversation's (`SessionId`). */
+export type WebSessionId = Brand<string, "WebSessionId">;
+
 export interface WebSession {
-	readonly id: string;
+	readonly id: WebSessionId;
 	readonly createdAt: number;
 	readonly expiresAt: number;
 }
@@ -61,10 +70,10 @@ export interface PhoneSecrets {
 }
 
 const isHash = (value: unknown): boolean =>
-	typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+	typeof value === "string" && isSha256Hex(value);
 
 function hashOf(secret: string): string {
-	return createHash("sha256").update(secret).digest("hex");
+	return sha256Hex(secret);
 }
 
 function sameHash(a: string, b: string): boolean {
@@ -74,9 +83,9 @@ function sameHash(a: string, b: string): boolean {
 }
 
 function isStored(value: unknown): value is StoredWebSession {
-	if (typeof value !== "object" || value === null) return false;
-	const each = value as Record<string, unknown>;
+	const each = asRecord(value);
 	return (
+		each !== undefined &&
 		typeof each["id"] === "string" &&
 		isHash(each["hash"]) &&
 		isHash(each["pageHash"]) &&
@@ -93,13 +102,25 @@ const SESSIONS = recordForm(2, "sessions");
  */
 const WITHOUT_PAGE_SECRETS = 1;
 
-function decodeSessions(value: unknown): StoredWebSession[] {
+function decodeSessions(
+	value: unknown,
+	leaveOut: LeaveOut,
+): StoredWebSession[] {
 	if ((value as { version?: unknown } | null)?.version === WITHOUT_PAGE_SECRETS)
 		return [];
 	const rows = SESSIONS.body(value);
 	if (!Array.isArray(rows))
 		throw new JsonShapeRefused("it has no list of sessions");
-	return rows.filter(isStored);
+	return eachRead(
+		rows.entries(),
+		leaveOut,
+		([index]) => `${String(index + 1)} 台目のスマートフォンのサインイン`,
+		([, row]: [number, unknown]) => {
+			if (!isStored(row))
+				throw new JsonShapeRefused("it is not a sign-in's hashes and times");
+			return row;
+		},
+	);
 }
 
 export class WebSessions {
@@ -118,14 +139,17 @@ export class WebSessions {
 	constructor(path: string, now: () => number = Date.now) {
 		this.#path = path;
 		this.#now = now;
-		const { sessions, problem } = WebSessions.#load(path);
+		const { sessions, problem, withoutSome } = WebSessions.#load(path);
 		this.#sessions = sessions;
 		this.problem = problem;
+		// Written now: the next start has nothing of it to say again.
+		if (withoutSome) this.#save();
 	}
 
 	static #load(path: string): {
 		sessions: StoredWebSession[];
 		problem?: FileSaid;
+		withoutSome?: boolean;
 	} {
 		try {
 			const { value, refused } = readJsonFile(
@@ -135,7 +159,9 @@ export class WebSessions {
 			);
 			return {
 				sessions: value ?? [],
-				...(refused === undefined ? {} : { problem: refused }),
+				...(refused === undefined
+					? {}
+					: { problem: refused, withoutSome: value !== undefined }),
 			};
 		} catch (error) {
 			// The page for a phone is not what DevHub's start hangs on: it runs
@@ -198,7 +224,7 @@ export class WebSessions {
 		};
 		const now = this.#now();
 		const stored: StoredWebSession = {
-			id: randomBytes(6).toString("hex"),
+			id: randomBytes(6).toString("hex") as WebSessionId,
 			hash: hashOf(secrets.cookie),
 			pageHash: hashOf(secrets.page),
 			createdAt: now,
@@ -247,13 +273,13 @@ export class WebSessions {
 	}
 
 	/** Whether the session `id`, checked before, still lasts. */
-	stands(id: string): boolean {
+	stands(id: WebSessionId): boolean {
 		if (this.#prune()) this.#trySave();
 		return this.#sessions.some((each) => each.id === id);
 	}
 
 	/** Sign out the phone of the session `id`. */
-	end(id: string): void {
+	end(id: WebSessionId): void {
 		const before = this.#sessions.length;
 		this.#sessions = this.#sessions.filter((each) => each.id !== id);
 		if (this.#sessions.length !== before) this.#ended();

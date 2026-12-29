@@ -11,7 +11,7 @@
  */
 
 import type { Lines } from "./buffer";
-import { isBlank, nextGrapheme, previousGrapheme } from "./text";
+import { graphemeAt, isBlank, nextGrapheme, previousGrapheme } from "./text";
 
 /** A position as Vim's `pos_T`: a 1-based line and a 0-based offset, which may be the line's end (its NUL). */
 export interface At {
@@ -69,7 +69,7 @@ export class TextWalk {
   /** The character at `p`, or "" at a line's end (Vim's NUL). */
   at(p: At): string {
     const t = this.line(p.line);
-    return p.col < t.length ? t.slice(p.col, nextGrapheme(t, p.col)) : "";
+    return graphemeAt(t, p.col);
   }
 
   inc(p: At): number {

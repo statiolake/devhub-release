@@ -1,18 +1,8 @@
 /**
- * What holds a Workspace open, and the Workspaces nothing holds, closed
- * (`docs/window-and-pages.md`, "What holds a Workspace open").
- *
- * The rule (the person: 「人側のサイドバーに表示されているなら残し、もうされて
- * ないなら閉じる」): once the last agent in a Workspace has gone, it stays if
- * it is among the person's rows of the Sidebar, and is closed if it is not.
- * Whether it is among them is the Sidebar's own fact
- * (`sidebarWorkspaces(...).rows`: the person opened it, `pinned`, or an
- * agent of theirs is in it), read here, never restated. So a Workspace
- * stays open while one of these holds it:
- *
- * - it is Scratch, or the Orchestrator row's own Workspace: always;
- * - it is among the person's rows: until the person closes it;
- * - an agent is in it.
+ * The Workspaces nothing holds, closed. What holds one is the model's rule
+ * (`model/unheldWorkspaces.ts`): once the last agent in a Workspace has gone,
+ * it stays if it is among the person's rows of the Sidebar, and is closed if
+ * it is not.
  *
  * Being the orchestrator's (`managed`) does not hold it: drawn only under
  * the Orchestrator row, it is closed like any other once its last agent has
@@ -44,40 +34,19 @@
  * which only unpins it) reaches it.
  */
 
+import { limitLength } from "../../model/amounts.js";
+import type { Clock } from "../../model/clock.js";
+import { ArmedTimers } from "./armedTimers.js";
 import type { WorkspaceId } from "../../model/ids.js";
-import {
-	sidebarWorkspaces,
-	type SidedAgent,
-	type SidedWorkspace,
-} from "../../model/sidebarOrder.js";
 import { reasonOf } from "../../model/failure.js";
 import { type Reason, reasonIn } from "../../model/refusal.js";
 
 export const UNHELD_CLOSE_DELAY_MS = 60_000;
 
-/** Of a Workspace, what the rule reads: what the Sidebar draws it by. */
-export interface HeldWorkspace extends SidedWorkspace {
-	readonly agents: readonly SidedAgent[];
-}
-
 /** One to close, by what a line calls it. */
 export interface UnheldWorkspace {
 	readonly id: WorkspaceId;
 	readonly label: string;
-}
-
-/** The Workspaces nothing holds open now, in the order given. */
-export function unheldWorkspaces<W extends HeldWorkspace>(places: {
-	readonly workspaces: readonly W[];
-	readonly scratchWorkspaceId: string;
-	readonly orchestratorWorkspaceId?: string | undefined;
-}): readonly W[] {
-	const sides = sidebarWorkspaces(places);
-	const held = new Set<W>([sides.scratch, ...sides.rows]);
-	if (sides.orchestrator !== undefined) held.add(sides.orchestrator);
-	return places.workspaces.filter(
-		(workspace) => !held.has(workspace) && workspace.agents.length === 0,
-	);
 }
 
 export interface UnheldClosePorts {
@@ -89,38 +58,30 @@ export interface UnheldClosePorts {
 	) => Promise<{ readonly problem?: Reason }>;
 	/** A line for the log; `failed`: it did not close, and why, said to the person too. */
 	readonly note: (line: string, failed?: Reason) => void;
-	readonly setTimer: (ms: number, run: () => void) => { cancel(): void };
+	readonly after: Clock["after"];
 }
 
 export class UnheldCloser {
-	readonly #pending = new Map<WorkspaceId, { cancel(): void }>();
+	readonly #armed: ArmedTimers<WorkspaceId>;
 	/** Tried and refused: not tried again while it stays unheld. */
 	readonly #failed = new Set<WorkspaceId>();
 
 	constructor(
 		private readonly ports: UnheldClosePorts,
 		private readonly delayMs = UNHELD_CLOSE_DELAY_MS,
-	) {}
+	) {
+		this.#armed = new ArmedTimers(
+			(run) => this.ports.after(this.delayMs, run),
+			(id) => void this.#closeIfStill(id),
+		);
+	}
 
 	/** Read again: each unheld Workspace armed, every other disarmed. */
 	observe(): void {
 		const ids = new Set(this.ports.unheld().map((one) => one.id));
 		for (const id of [...this.#failed])
 			if (!ids.has(id)) this.#failed.delete(id);
-		for (const [id, timer] of this.#pending)
-			if (!ids.has(id)) {
-				timer.cancel();
-				this.#pending.delete(id);
-			}
-		for (const id of ids)
-			if (!this.#pending.has(id) && !this.#failed.has(id))
-				this.#pending.set(
-					id,
-					this.ports.setTimer(this.delayMs, () => {
-						this.#pending.delete(id);
-						void this.#closeIfStill(id);
-					}),
-				);
+		this.#armed.keep(new Set([...ids].filter((id) => !this.#failed.has(id))));
 	}
 
 	/** At the end of the delay: still unheld, closed. */
@@ -137,7 +98,7 @@ export class UnheldCloser {
 			}));
 		if (closed.problem === undefined)
 			this.ports.note(
-				`[workspace.unheld_closed] ${workspace.label}: エージェントがいなくなって ${String(this.delayMs / 1000)} 秒、人のサイドバーにないので閉じた`,
+				`[workspace.unheld_closed] ${workspace.label}: エージェントがいなくなって ${limitLength(this.delayMs)}、人のサイドバーにないので閉じた`,
 			);
 		else {
 			this.#failed.add(id);

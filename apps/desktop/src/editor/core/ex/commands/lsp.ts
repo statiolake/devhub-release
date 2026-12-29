@@ -23,12 +23,14 @@
  * a host's refusal is an error in its words.
  */
 
+import { isOneOf } from "../../../../model/oneOf";
 import { vimError } from "../../../../model/vimErrors";
 import { LSP_INFO, lspInfoText } from "../../lspInfo";
 import { applyFormatting, formatOptions } from "../../formatting";
-import { noLanguageServer, serversUntrusted } from "../../languageFeatures";
+import { serves, serversUntrusted } from "../../languageFeatures";
 import { askLater, DEADLINE_MS } from "../../pending";
 import { defineEx } from "../../registry";
+import { lineWords } from "../../../../model/commandLineEntries";
 
 const SUBCOMMANDS = [
   "info",
@@ -72,12 +74,9 @@ export const lsp = defineEx({
   args: "raw",
   complete: "extension",
   run(ctx) {
-    const words = ctx.command.args
-      .trim()
-      .split(/\s+/u)
-      .filter((w) => w !== "");
+    const words = lineWords(ctx.command.args);
     const [sub = "info", name, ...rest] = words;
-    if (!(SUBCOMMANDS as readonly string[]).includes(sub)) {
+    if (!isOneOf(SUBCOMMANDS, sub)) {
       ctx.error(
         `E: :lsp ${sub}: ${SUBCOMMANDS.join("、")} のいずれでもありません`,
       );
@@ -88,10 +87,7 @@ export const lsp = defineEx({
       return;
     }
     if (sub === "format") {
-      if (!ctx.features.provides("formatting")) {
-        ctx.error(noLanguageServer(ctx, "formatting"));
-        return;
-      }
+      if (!serves(ctx, "formatting")) return;
       ctx.awaitResult(
         ctx.features.request("formatting", formatOptions(ctx)),
         (after, edits) => {

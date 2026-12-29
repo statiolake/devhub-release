@@ -4,22 +4,24 @@
  * (`OrchestratorServicePorts`, which says what each is for).
  */
 
+import { personText } from "../../model/conversation.js";
 import { runningWork } from "../../model/runningWork.js";
 import {
 	activityExcerpt,
 	transcriptExcerpt,
 } from "../../model/devhubEscalation.js";
 import { declineQuestions } from "../../model/conversationReadings.js";
-import { agentId as parseAgentId } from "../../model/ids.js";
+import { type AgentId } from "../../model/ids.js";
 import type {
 	PendingRequest,
 	RequestAnswer,
 	Transcript,
+	RequestId,
 } from "../../model/conversation.js";
 import type { Config } from "../../model/config.js";
 import { Refusal } from "../../model/refusal.js";
 import { wordsAfterTold } from "../../model/turns.js";
-import type { TakenWords } from "../orchestrator/eventDispatcher.js";
+import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import { leaderTurnOf } from "../orchestrator/leaderWords.js";
 import type { OrchestratorServicePorts } from "../orchestrator/orchestratorService.js";
 import { limitResumeSettingsOf } from "./agentConversations.js";
@@ -31,7 +33,7 @@ export interface MemberConversationsPorts {
 	/** The settings as they are when asked. */
 	readonly config: () => Config;
 	/** The Agents there are. */
-	readonly agentIds: () => ReadonlySet<string>;
+	readonly agentIds: () => ReadonlySet<AgentId>;
 }
 
 export type MemberConversations = Pick<
@@ -56,17 +58,17 @@ export function memberConversations(
 ): MemberConversations {
 	const { services, agentIds, config } = ports;
 	const runningTools = new RunningTools(agentIds);
-	const conversation = (agentId: string) =>
-		services.agents.conversations.of(parseAgentId(agentId));
-	const transcriptOf = (agentId: string): Promise<Transcript | undefined> =>
-		services.agents.conversations.transcript(parseAgentId(agentId));
+	const conversation = (agentId: AgentId) =>
+		services.agents.conversations.of(agentId);
+	const transcriptOf = (agentId: AgentId): Promise<Transcript | undefined> =>
+		services.agents.conversations.transcript(agentId);
 	/** What the Agent's CLI asked as `request` answered as its card is; false: it is over, or takes no such answer. */
 	const answerOpen = async (
-		agentId: string,
-		request: string,
+		agentId: AgentId,
+		request: RequestId,
 		answerOf: (open: PendingRequest) => RequestAnswer | undefined,
 	): Promise<boolean> => {
-		const its = await services.agents.conversations.find(parseAgentId(agentId));
+		const its = await services.agents.conversations.find(agentId);
 		if (its === undefined)
 			throw new Refusal(
 				`${agentId} has no conversation DevHub reads`,
@@ -93,27 +95,19 @@ export function memberConversations(
 		// Settled when the agent's CLI took the words, with the write's
 		// receipt (or never will).
 		deliver: (agentId, text, pictures, origin = "event", noLonger) =>
-			new Promise<TakenWords | "withdrawn" | false>((settle, failed) => {
+			new Promise<WordsOutcome>((settle, failed) => {
 				const { adapter } = services.agents;
-				const id = parseAgentId(agentId);
+
 				const held = adapter.queueInjection({
-					agentId: id,
+					agentId: agentId,
 					text,
 					origin,
 					pictures,
-					settled: (outcome) => {
-						settle(
-							outcome.kind === "written"
-								? { written: outcome.written }
-								: outcome.kind === "withdrawn"
-									? "withdrawn"
-									: false,
-						);
-					},
+					settled: settle,
 				});
 				// Those being written by then arrive, and are said to have.
 				noLonger?.addEventListener("abort", () => {
-					adapter.cancelInjection(id, held).catch(failed);
+					adapter.cancelInjection(agentId, held).catch(failed);
 				});
 			}),
 		// The person's instruction for a member at work: its turn
@@ -149,9 +143,9 @@ export function memberConversations(
 		personMessage: async (agentId) => {
 			const transcript = await transcriptOf(agentId);
 			const last = transcript?.entries.findLast(
-				(one) => one.kind === "user" && one.origin === "person",
+				(one) => personText(one) !== undefined,
 			);
-			return last?.kind === "user" ? last.text : undefined;
+			return last && personText(last);
 		},
 		// A rule's escalation carries the transcript just before it.
 		transcript: async (agentId) => {

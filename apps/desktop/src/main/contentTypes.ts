@@ -32,3 +32,7 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 /** What `path` is served as; undefined: no type is known for its extension. */
 export const contentTypeOf = (path: string): string | undefined =>
 	CONTENT_TYPES[extname(path).toLowerCase()];
+
+/** The type `path` is served with where any file is: bytes, when its own is not known. */
+export const servedTypeOf = (path: string): string =>
+	contentTypeOf(path) ?? "application/octet-stream";

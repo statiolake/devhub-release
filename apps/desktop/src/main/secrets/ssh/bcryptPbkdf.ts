@@ -85,34 +85,19 @@ class Blowfish {
 		block[at + 1] = left;
 	}
 
-	/** `Blowfish_expandstate`: the key schedule with a salt (`data`). */
-	expand(data: Uint8Array, key: Uint8Array): void {
+	/** `Blowfish_expandstate` with a salt (`data`), `Blowfish_expand0state` without: the key schedule. */
+	expand(key: Uint8Array, data?: Uint8Array): void {
 		const keyStream = new WordStream(key);
 		for (let index = 0; index < 18; index += 1)
 			this.p[index] = (this.p[index]! ^ keyStream.next()) >>> 0;
-		const dataStream = new WordStream(data);
+		const dataStream = data && new WordStream(data);
 		const block = new Uint32Array(2);
 		const fill = (target: Uint32Array) => {
 			for (let index = 0; index < target.length; index += 2) {
-				block[0] = (block[0]! ^ dataStream.next()) >>> 0;
-				block[1] = (block[1]! ^ dataStream.next()) >>> 0;
-				this.encipher(block);
-				target[index] = block[0]!;
-				target[index + 1] = block[1]!;
-			}
-		};
-		fill(this.p);
-		fill(this.s);
-	}
-
-	/** `Blowfish_expand0state`: the key schedule without a salt. */
-	expand0(key: Uint8Array): void {
-		const keyStream = new WordStream(key);
-		for (let index = 0; index < 18; index += 1)
-			this.p[index] = (this.p[index]! ^ keyStream.next()) >>> 0;
-		const block = new Uint32Array(2);
-		const fill = (target: Uint32Array) => {
-			for (let index = 0; index < target.length; index += 2) {
+				if (dataStream) {
+					block[0] = (block[0]! ^ dataStream.next()) >>> 0;
+					block[1] = (block[1]! ^ dataStream.next()) >>> 0;
+				}
 				this.encipher(block);
 				target[index] = block[0]!;
 				target[index + 1] = block[1]!;
@@ -149,10 +134,10 @@ const MAGIC = Buffer.from("OxychromaticBlowfishSwatDynamite", "ascii");
 /** `bcrypt_hash`: 32 bytes from the hashed passphrase and salt. */
 function bcryptHash(sha2pass: Buffer, sha2salt: Buffer): Buffer {
 	const state = new Blowfish();
-	state.expand(sha2salt, sha2pass);
+	state.expand(sha2pass, sha2salt);
 	for (let round = 0; round < 64; round += 1) {
-		state.expand0(sha2salt);
-		state.expand0(sha2pass);
+		state.expand(sha2salt);
+		state.expand(sha2pass);
 	}
 	const data = new Uint32Array(8);
 	for (let index = 0; index < 8; index += 1)

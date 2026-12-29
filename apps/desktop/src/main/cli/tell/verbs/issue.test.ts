@@ -460,7 +460,7 @@ describe("issue assign, its choices named", () => {
 		ports.assignIssue = (request) => {
 			requests.push(request);
 			return Promise.resolve({
-				workspaceId: "w1",
+				workspaceId: aWorkspaceId("w1"),
 				agentId: anAgentId("issue-agent"),
 				origin: request.offline ? "on-disk" : "fetched",
 			});
@@ -528,7 +528,7 @@ describe("issue assign, its choices named", () => {
 		ports.assignIssue = (request) => {
 			requests.push(request);
 			return Promise.resolve({
-				workspaceId: "w-remote",
+				workspaceId: aWorkspaceId("w-remote"),
 				agentId: anAgentId("issue-agent"),
 			});
 		};

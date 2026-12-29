@@ -2,7 +2,9 @@
  * The figures of the Token Manager, as every table of it writes them.
  */
 
-import type { TokenTotalsWire } from "../ipc/tokenUsage.js";
+import { tokenCount } from "./amounts.js";
+import type { TokenView } from "./tokenGroupings.js";
+import type { TokenTotals } from "./tokenUsage.js";
 
 /** Dollars DevHub counts, at list price: $0.004 · $1.23 · $1,234, wherever they are shown. */
 export function formatCost(dollars: number): string {
@@ -40,7 +42,7 @@ export function formatBilled(
  * requests are missing from — never a part that reads as the whole.
  */
 export function pricedFigure(
-  totals: Pick<TokenTotalsWire, "total" | "unpricedTokens">,
+  totals: Pick<TokenTotals, "total" | "unpricedTokens">,
   figure: string,
   none: string,
 ): string {
@@ -54,3 +56,57 @@ export function formatRate(rate: number | null): string {
   const percent = rate * 100;
   return `${percent.toFixed(percent >= 10 || percent === 0 ? 0 : 1)}%`;
 }
+
+export type TokenFigureKey =
+  | "input"
+  | "cacheRead"
+  | "cacheWrite"
+  | "output"
+  | "total"
+  | "weightedInput"
+  | "hitRate"
+  | "cost";
+
+/** One figure of a row: what it is worth, for the order, and as it is written. */
+export interface TokenFigure {
+  readonly key: TokenFigureKey;
+  readonly value: (totals: TokenTotals) => number;
+  /** `none`: the words where no request of it had a price (`pricedFigure`). */
+  readonly text: (totals: TokenTotals, none: string) => string;
+}
+
+const counted = (
+  key: TokenFigureKey,
+  value: (totals: TokenTotals) => number,
+): TokenFigure => ({ key, value, text: (t) => tokenCount(value(t)) });
+
+/** The figures a table of each view has, in order: the page's and the command line's. */
+export const TOKEN_FIGURES: Readonly<
+  Record<TokenView, readonly TokenFigure[]>
+> = {
+  raw: [
+    counted("input", (t) => t.input),
+    counted("cacheRead", (t) => t.cacheRead),
+    counted("cacheWrite", (t) => t.cacheWrite5m + t.cacheWrite1h),
+    counted("output", (t) => t.output),
+    counted("total", (t) => t.total),
+  ],
+  weighted: [
+    {
+      key: "weightedInput",
+      value: (t) => t.weightedInput,
+      text: (t, none) => pricedFigure(t, tokenCount(t.weightedInput), none),
+    },
+    counted("output", (t) => t.output),
+    {
+      key: "hitRate",
+      value: (t) => t.hitRate ?? -1,
+      text: (t) => formatRate(t.hitRate),
+    },
+    {
+      key: "cost",
+      value: (t) => t.cost,
+      text: (t, none) => pricedFigure(t, formatCost(t.cost), none),
+    },
+  ],
+};

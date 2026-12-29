@@ -6,7 +6,7 @@
  */
 
 import { clockTime } from "../model/clockTime";
-import { RESTARTED } from "./linkWords";
+import { RESTARTED, CONNECTING } from "./linkWords";
 import { RETRY_LABEL } from "../model/noticeWords";
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { Waiting } from "../shell/components/shell/SurfaceState";
@@ -60,7 +60,7 @@ export function BarLine({ subtitle }: { readonly subtitle?: string }) {
       {behind ? (
         <Waiting
           line
-          label={`DevHub に接続中… ${clockTime(state.since, Date.now())} 時点の表示`}
+          label={`${CONNECTING} ${clockTime(state.since, Date.now())} 時点の表示`}
         />
       ) : null}
     </p>

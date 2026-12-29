@@ -11,6 +11,7 @@ import { RichText, type ThreadPlaces } from "./orchestratorRichText";
 import { NO_VISUAL_SHOWN } from "../../model/escalationVisuals";
 import { LinkChip } from "./OrchestratorLinks";
 import { ReportCard } from "./OrchestratorReport";
+import type { ReportPlace } from "./OrchestratorReport";
 
 /**
  * What a question was raised in, as DevHub recorded it: a small line — for
@@ -110,7 +111,7 @@ export function QuestionCard({
   children,
 }: {
   readonly question: EscalationWire;
-  readonly place: "popover" | "page";
+  readonly place: ReportPlace;
   /** Its links, less what `place` shows of the task already. */
   readonly links: readonly string[];
   readonly now: number;

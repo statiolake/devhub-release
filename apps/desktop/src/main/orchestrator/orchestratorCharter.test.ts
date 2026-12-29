@@ -1,3 +1,4 @@
+import { NO_OWN_BROWSER } from "../../model/grants.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { gateId } from "../../model/orchestrationIds.js";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -368,7 +369,7 @@ describe("the charter, by role", () => {
 		expect(text).toContain(
 			"DevHub のブラウザ (devhub --tell browser navigate <URL> / wait-for --load / take-screenshot、/devhub-browser) で",
 		);
-		expect(text).toContain("Playwright や puppeteer を入れたり");
+		expect(text).toContain(NO_OWN_BROWSER);
 		expect(text).not.toContain("--purpose");
 		for (const gone of ["solver", "review_light", "review_deep", "chore"])
 			expect(text).not.toContain(gone);

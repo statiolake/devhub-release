@@ -1,3 +1,6 @@
+import { anAgentId } from "../../model/ids.testKit";
+import { Markdown } from "./Markdown";
+import { ConversationActionsProvider } from "./ConversationContext";
 /**
  * Drawing a ConversationSurface in a test: fake actions to watch, and a
  * transcript to draw and draw again.
@@ -25,73 +28,31 @@ installFindKeys(document);
 // The window's bridge, which the find bar reads the bound keys through.
 window.devhub ??= quietBridge();
 
-/**
- * A ResizeObserver whose callbacks the test runs, installed until
- * `restore`: jsdom lays nothing out, so "the browser laid this out at another
- * size" is the test's to say (`resized`).
- */
-export function fakeResizeObserver(): {
-  /** Every observer watching `target` is told it resized. */
-  resized(target: Element): void;
-  /** Whether something watches `target` in `box`. */
-  watches(target: Element, box?: ResizeObserverBoxOptions): boolean;
-  restore(): void;
-} {
-  const observers: {
-    readonly callback: () => void;
-    readonly watched: {
-      target: Element;
-      box: ResizeObserverBoxOptions | undefined;
-    }[];
-  }[] = [];
-  const original = globalThis.ResizeObserver;
-  globalThis.ResizeObserver = class {
-    private readonly entry: (typeof observers)[number];
-    constructor(callback: () => void) {
-      this.entry = { callback, watched: [] };
-      observers.push(this.entry);
-    }
-    observe(target: Element, options?: ResizeObserverOptions) {
-      this.entry.watched.push({ target, box: options?.box });
-    }
-    unobserve() {}
-    disconnect() {
-      this.entry.watched.length = 0;
-    }
-  } as unknown as typeof ResizeObserver;
-  return {
-    resized(target) {
-      for (const each of observers) {
-        if (each.watched.some((watched) => watched.target === target)) {
-          each.callback();
-        }
-      }
-    },
-    watches(target, box) {
-      return observers.some((each) =>
-        each.watched.some(
-          (watched) => watched.target === target && watched.box === box,
-        ),
-      );
-    },
-    restore() {
-      globalThis.ResizeObserver = original;
-    },
+/** What the places of the conversation's drafts ask, as one test watches them. */
+interface DraftCalls {
+  readonly saveDraft: (words: string, part?: DraftPart) => Promise<unknown>;
+  readonly beginDraft: (
+    field: string,
+    words: string,
+    part?: DraftPart,
+  ) => Promise<string>;
+  readonly keptDraft: (part: DraftPart) => Promise<string>;
+  readonly onDraftElsewhere: (
+    listener: (words: string) => void,
+    part?: DraftPart,
+  ) => () => void;
+}
+
+export type FakeActions = ConversationActions & DraftCalls;
+
+export function fakeActions(overrides: Partial<FakeActions> = {}): FakeActions {
+  const calls: DraftCalls = {
+    saveDraft: vi.fn(() => Promise.resolve()),
+    beginDraft: vi.fn(() => Promise.resolve("")),
+    keptDraft: vi.fn(() => Promise.resolve("")),
+    onDraftElsewhere: vi.fn(() => () => undefined),
+    ...overrides,
   };
-}
-
-/** jsdom lays nothing out, so there is nothing for it to observe. */
-export function installResizeObserver(): void {
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
-}
-
-export function fakeActions(
-  overrides: Partial<ConversationActions> = {},
-): ConversationActions {
   return {
     writeClipboard: vi.fn(() => Promise.resolve()),
     // As a page's own: written once it is made, refused when it is not.
@@ -130,17 +91,24 @@ export function fakeActions(
     openResume: vi.fn(),
     openMcp: vi.fn(),
     restart: vi.fn(() => Promise.resolve()),
-    draftKey: (part?: DraftPart) => draftKey(draftIn("A1", part)),
-    saveDraft: vi.fn(() => Promise.resolve()),
-    beginDraft: vi.fn(() => Promise.resolve("")),
-    keptDraft: vi.fn(() => Promise.resolve("")),
+    ...calls,
+    // Each with the part it is of last, and none for the composer's.
+    draft: (part?: DraftPart) => {
+      const of = part === undefined ? [] : ([part] as const);
+      return {
+        key: draftKey(draftIn(anAgentId("A1"), part)),
+        get: () => calls.keptDraft(part!),
+        begin: (field, words) => calls.beginDraft(field, words, ...of),
+        save: (words) => calls.saveDraft(words, ...of),
+        heard: (listener) => calls.onDraftElsewhere(listener, ...of),
+      };
+    },
     draftPictures: {
       get: vi.fn(() => Promise.resolve([])),
       add: vi.fn(() => Promise.resolve(null)),
       drop: vi.fn(() => Promise.resolve()),
       heard: vi.fn(() => () => undefined),
     },
-    onDraftElsewhere: vi.fn(() => () => undefined),
     // No path names a file unless a test says so.
     resolvePaths: vi.fn((_cwd: string | undefined, paths: readonly string[]) =>
       Promise.resolve(paths.map(() => null)),
@@ -282,4 +250,30 @@ export function settingValue(name: string): string | undefined {
 export function openSetting(name: string): readonly HTMLElement[] {
   fireEvent.click(settingPicker(name));
   return within(screen.getByRole("listbox", { name })).getAllByRole("option");
+}
+
+/**
+ * A pane of a given width: every ResizeObserver reports it as soon as it
+ * observes, as the browser does for a box it has laid out.
+ */
+export function paneWidth(width: number) {
+  globalThis.ResizeObserver = class {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      this.callback(
+        [{ target, contentRect: { width } } as unknown as ResizeObserverEntry],
+        this as unknown as ResizeObserver,
+      );
+    }
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+}
+
+export function drawMarkdown(source: string) {
+  return render(
+    <ConversationActionsProvider value={fakeActions()}>
+      <Markdown source={source} streaming={false} />
+    </ConversationActionsProvider>,
+  );
 }

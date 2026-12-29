@@ -4,7 +4,8 @@
  * gate that holds nothing gone — each with the tasks it touches.
  */
 
-import { termShort } from "./gateTerms.js";
+import { refuse } from "./escalationChecks.js";
+import { termsShort } from "./gateTerms.js";
 import { type GateId, taskId, type TaskId } from "./orchestrationIds.js";
 import {
   Plan,
@@ -15,6 +16,9 @@ import {
   gateRef,
   type PlanEdge,
   type Ownership,
+  sameEdge,
+  type NodeRef,
+  type Gate,
 } from "./plan.js";
 import {
   type TasksFile,
@@ -22,13 +26,49 @@ import {
   type EmptiedGate,
 } from "./tasksFile.js";
 import { defaultPriority } from "./priority.js";
-import {
-  type NewTask,
-  type Task,
-  bumped,
-  createTask,
-  refuse,
-} from "./tasks.js";
+import { type NewTask, type Task, bumped, createTask } from "./tasks.js";
+
+/** The file without gate `id` and the edges at it: no task's `rev` moves. */
+export function cutGate(file: TasksFile, id: GateId): TasksFile {
+  const ref = gateRef(id);
+  return {
+    ...file,
+    gates: file.gates.filter((one) => one.id !== id),
+    edges: file.edges.filter((edge) => edge.from !== ref && edge.to !== ref),
+  };
+}
+
+/**
+ * `file`, written over `before` at `now`, with each gate whose last
+ * predecessor went in the write (its task closed, its gate met, its edge
+ * removed) armed from then (`Gate.freedAt`).
+ */
+export function withGatesFreed(
+  file: TasksFile,
+  before: TasksFile,
+  now: number,
+): TasksFile {
+  const held = (edges: readonly PlanEdge[]) =>
+    new Set(edges.map((edge) => edge.to));
+  const [was, is] = [held(before.edges), held(file.edges)];
+  const freed = (id: GateId) => was.has(gateRef(id)) && !is.has(gateRef(id));
+  return file.gates.some((one) => freed(one.id))
+    ? {
+        ...file,
+        gates: file.gates.map((one) =>
+          freed(one.id) ? { ...one, freedAt: now } : one,
+        ),
+      }
+    : file;
+}
+
+/** The records of the gates gone, `record` the newest: the last so many. */
+function withEmptied(
+  file: TasksFile,
+  record: EmptiedGate,
+): TasksFile["emptiedGates"] {
+  return [...file.emptiedGates, record].slice(-EMPTIED_GATES_MAX);
+}
 
 /**
  * The file with every **empty** gate deleted: one that holds nothing — no
@@ -40,16 +80,10 @@ import {
  * bookkeeping and nothing more: no task's `rev` moves, and nothing is
  * said of it — it held nothing.
  */
-export function withoutEmptyGates(
-  file: TasksFile,
-  now: number,
-  _before?: TasksFile,
-): TasksFile {
+export function withoutEmptyGates(file: TasksFile, now: number): TasksFile {
   let next = file;
   for (;;) {
-    const open = new Set(
-      next.tasks.filter((one) => one.done === undefined).map((one) => one.id),
-    );
+    const open = new Set(next.tasks.map((one) => one.id));
     const gateIds = new Set(next.gates.map((one) => one.id));
     const empty = next.gates.find((gate) => {
       if (gate.conditions.length === 0) return true;
@@ -63,16 +97,13 @@ export function withoutEmptyGates(
       );
     });
     if (empty === undefined) return next;
-    const ref = gateRef(empty.id);
-    const words = empty.conditions.map(termShort).join(" / ");
     next = {
-      ...next,
-      gates: next.gates.filter((one) => one.id !== empty.id),
-      edges: next.edges.filter((edge) => edge.from !== ref && edge.to !== ref),
-      emptiedGates: [
-        ...next.emptiedGates,
-        { gate: empty.id, words, at: now },
-      ].slice(-EMPTIED_GATES_MAX),
+      ...cutGate(next, empty.id),
+      emptiedGates: withEmptied(next, {
+        gate: empty.id,
+        words: termsShort(empty.conditions),
+        at: now,
+      }),
     };
   }
 }
@@ -127,8 +158,7 @@ export function withEdges(
 ): TasksFile {
   let next = file;
   for (const edge of edges) {
-    if (next.edges.some((one) => one.from === edge.from && one.to === edge.to))
-      continue;
+    if (next.edges.some((one) => sameEdge(one, edge))) continue;
     checkEdge(planOf(next), edge.from, edge.to);
     next = touch({ ...next, edges: [...next.edges, edge] }, edge, now);
   }
@@ -151,7 +181,7 @@ export function withGateMet(
   /** False on load: a record moved, nothing changed since it was read. */
   count = true,
 ): TasksFile {
-  const gate = file.gates.find((one) => one.id === id);
+  const gate = gateIn(file, id);
   if (gate === undefined) return file;
   const ref = gateRef(id);
   const after = new Set(
@@ -163,14 +193,12 @@ export function withGateMet(
   );
   const record: EmptiedGate = {
     gate: id,
-    words: gate.conditions.map(termShort).join(" / "),
+    words: termsShort(gate.conditions),
     at: now,
     how,
   };
   return {
-    ...file,
-    gates: file.gates.filter((one) => one.id !== id),
-    edges: file.edges.filter((edge) => edge.from !== ref && edge.to !== ref),
+    ...cutGate(file, id),
     tasks: file.tasks.map((one) => {
       if (!after.has(one.id)) return one;
       const task = count ? bumped(one, now) : one;
@@ -179,7 +207,7 @@ export function withGateMet(
         metWaits: [...new Set([...(one.metWaits ?? []), record.words])],
       };
     }),
-    emptiedGates: [...file.emptiedGates, record].slice(-EMPTIED_GATES_MAX),
+    emptiedGates: withEmptied(file, record),
   };
 }
 
@@ -191,7 +219,7 @@ export function withoutEdges(
 ): TasksFile {
   let next = file;
   for (const edge of edges) {
-    if (!next.edges.some((one) => one.from === edge.from && one.to === edge.to))
+    if (!next.edges.some((one) => sameEdge(one, edge)))
       refuse(
         `${refWords(edge.to)} is not after ${refWords(edge.from)} in the plan.`,
       );
@@ -209,12 +237,23 @@ export function withoutEdges(
   return next;
 }
 
+/** `tasks`, each that is among the plan's `refs` counted as moved (`bumped`). */
+export function touched(
+  tasks: readonly Task[],
+  refs: readonly NodeRef[],
+  now: number,
+): readonly Task[] {
+  const ids = new Set<number>(refs.filter(isTaskRef).map((ref) => refId(ref)));
+  return tasks.map((one) => (ids.has(one.id) ? bumped(one, now) : one));
+}
+
 function touch(file: TasksFile, edge: PlanEdge, now: number): TasksFile {
-  const ids = new Set(
-    [edge.from, edge.to].filter(isTaskRef).map((ref) => refId(ref)),
-  );
-  return {
-    ...file,
-    tasks: file.tasks.map((one) => (ids.has(one.id) ? bumped(one, now) : one)),
-  };
+  return { ...file, tasks: touched(file.tasks, [edge.from, edge.to], now) };
+}
+
+export function gateIn(
+  file: Pick<TasksFile, "gates">,
+  id: GateId,
+): Gate | undefined {
+  return file.gates.find((one) => one.id === id);
 }

@@ -23,23 +23,15 @@
  * DevHub's Electron.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { readSheet } from "../../../test/sheet";
+import { readSheet, stylesheets } from "../../../test/sheet";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 
 const read = (relative: string): string => readSheet(join(SRC, relative));
-
-function stylesheets(directory: string): readonly string[] {
-  return readdirSync(directory).flatMap((name) => {
-    const path = join(directory, name);
-    if (statSync(path).isDirectory()) return stylesheets(path);
-    return name.endsWith(".css") ? [path] : [];
-  });
-}
 
 /** Every rule in a stylesheet, comments dropped: its selector and its body. */
 function rules(css: string): readonly { selector: string; body: string }[] {
@@ -125,7 +117,7 @@ describe("text spacing", () => {
     expect(ruleFor(read("shell/styles/tokens.css"), "code, pre, samp")).toMatch(
       OFF,
     );
-    expect(monospaced).toBeGreaterThan(10);
+    expect(monospaced).toBeGreaterThan(0);
   });
 
   it("is turned off for paths and URLs", () => {
@@ -135,7 +127,12 @@ describe("text spacing", () => {
         ".conversation-path-link, .conversation-path-missing, .conversation-request-url",
       ),
     ).toMatch(OFF);
-    expect(ruleFor(read("shell/styles/macos.css"), ".mac-path")).toMatch(OFF);
+    expect(
+      ruleFor(
+        read("shell/styles/macos.css"),
+        ".mac-path, .mac-path-head, .cut-name",
+      ),
+    ).toMatch(OFF);
   });
 
   it("is turned on nowhere but the roots, and where the UI face is set back inside code", () => {

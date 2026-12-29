@@ -1,3 +1,4 @@
+import { hasWords } from "../../model/hasWords.js";
 import type { Ledger } from "./ledger.js";
 import {
 	gateMark,
@@ -5,19 +6,19 @@ import {
 	type GateId,
 	type TaskId,
 } from "../../model/orchestrationIds.js";
-import { isItemOpen, type KnownItem } from "../../model/github.js";
 import {
-	gateRef,
-	isTaskRef,
-	refId,
-	taskRef,
-	type Gate,
-} from "../../model/plan.js";
+	isItemOpen,
+	type KnownItem,
+	pullStands,
+	laneWords,
+	stateSansDraft,
+} from "../../model/github.js";
+import { gateRef, taskRef, type Gate } from "../../model/plan.js";
 import { type NewGate, gateNote } from "../../model/gateRules.js";
 import type { TaskStore } from "./taskStore.js";
 import { itemsByKey } from "./invariant.js";
 import {
-	termWords,
+	termsWords,
 	changeWords,
 	type ItemChange,
 } from "../../model/gateTerms.js";
@@ -73,7 +74,7 @@ export class Gates {
 
 	/** `task gate pass`: the orchestrator says the gate's condition came. */
 	passGate(id: GateId, note: string | undefined): Gate {
-		const how = `リーダーが通した${note === undefined || note.trim() === "" ? "" : `: ${gateNote(note)}`}`;
+		const how = `リーダーが通した${hasWords(note) ? `: ${gateNote(note)}` : ""}`;
 		return this.ports.store.gateMet(id, how, this.ports.now());
 	}
 
@@ -125,12 +126,9 @@ export class Gates {
 		try {
 			for (const { id } of this.ports.store.gates()) {
 				const gate = this.ports.store.gate(id);
-				if (gate === undefined || gate.satisfied !== undefined) continue;
+				if (gate === undefined) continue;
 				const plan = this.ports.tasks.plan();
-				const held = plan
-					.succs(gateRef(id))
-					.filter(isTaskRef)
-					.map((ref) => refId(ref));
+				const held = plan.heldBy(id);
 				const loop = plan.satisfierLoop(id);
 				if (loop !== undefined) {
 					this.#takeGateOff(gate, held, loop, true);
@@ -138,7 +136,7 @@ export class Gates {
 				}
 				for (const taskId of held) {
 					const task = this.ports.store.task(taskId);
-					if (task === undefined || task.done !== undefined) continue;
+					if (task === undefined) continue;
 					if (this.ports.store.gate(id) === undefined) break;
 					const no = cards ? plan.cardsRefuse(taskId) : undefined;
 					if (no?.read === true)
@@ -164,7 +162,7 @@ export class Gates {
 		why: string,
 		whole: boolean,
 	): void {
-		const words = `${gateMark(gate.id)} (${gate.conditions.map(termWords).join("; ")}) を ${tasks.map(taskMark).join(", ") || "計画"} から外しました (${why})`;
+		const words = `${gateMark(gate.id)} (${termsWords(gate.conditions)}) を ${tasks.map(taskMark).join(", ") || "計画"} から外しました (${why})`;
 		this.ports.host.log(`[devhub] orchestrator: ${words}`);
 		// The notice is kept before the gate goes: a crash cannot lose it.
 		this.ports.ledger.addOneOff("gate_removed", [words]);
@@ -178,7 +176,7 @@ export class Gates {
 
 	/**
 	 * The open gates' conditions, read: an item changed since the gate was
-	 * armed, a time come. The first met satisfies the gate, once (latched);
+	 * armed, a time come. The first met satisfies the gate, once;
 	 * a party's word is `task gate pass`'s.
 	 */
 	watchGates(now: number): void {
@@ -251,7 +249,7 @@ export class Gates {
 		return false;
 	}
 
-	/** Gate `id` met by `words`: latched. */
+	/** Gate `id` met by `words`. */
 	#gateMet(id: GateId, words: string): void {
 		this.ports.store.gateMet(id, words, this.ports.now());
 	}
@@ -266,19 +264,11 @@ function itemChange(item: KnownItem): ItemChange {
 	const { pull } = item;
 	return {
 		// Kept on disk: a draft is said as open, and none as `none`.
-		state: isItemOpen(item.state) ? "open" : item.state,
+		state: stateSansDraft(item.state),
 		...(item.updatedAt === undefined ? {} : { updatedAt: item.updatedAt }),
 		// A pull request's details, once read (absent: not read, not none).
-		...(pull === undefined
-			? {}
-			: {
-					review: pull.review ?? "none",
-					unresolved: pull.conversations.unresolved,
-					checks: pull.checks?.state ?? "none",
-				}),
+		...(pull === undefined ? {} : pullStands(pull)),
 		assignees: [...(item.assignees ?? [])].sort(),
-		lanes: item.boards.map(
-			(one) => `${one.ref}: ${one.lane ?? "Status 未設定"}`,
-		),
+		lanes: item.boards.map((one) => `${one.ref}: ${laneWords(one)}`),
 	};
 }

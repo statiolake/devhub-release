@@ -10,26 +10,22 @@
  * here by the others who look one up.
  */
 
+import { paneOfAgent } from "../pane/ports.js";
 import type { OpenSplit } from "../../ipc/editor.js";
 import {
 	namesOfMachine,
 	type MachineId,
 	isThisMachine,
 } from "../../model/machineId.js";
-import { folderNotFile } from "../../model/failure.js";
 import { rootsOn } from "./openNamed.js";
 import type { ResolvedPath } from "../cli/canonical.js";
-import { checkLinkedFile, requireThere } from "./fileGone.js";
+import { checkLinkedFile, requireFile } from "./fileGone.js";
 import type { FileSelection } from "../cli/fileSelection.js";
 import { workspaceRootFor } from "../cli/resolve.js";
 import type { FileRange } from "../../ipc/conversation.js";
 import { fileSelection } from "../agent/conversation/pathLinks.js";
 import { routeAgentOpen } from "../cli/route.js";
-import {
-	agentId as parseAgentId,
-	type AgentId,
-	type WorkspaceId,
-} from "../../model/ids.js";
+import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import { Refusal } from "../../model/refusal.js";
 import { runtimeById } from "../runtime/registry.js";
 import type { AppModel } from "../../model/appModel.js";
@@ -39,6 +35,7 @@ import type { LeaderTurns } from "../orchestrator/leaderTurns.js";
 import type { OrchestratorService } from "../orchestrator/orchestratorService.js";
 import { AgentNotOpen, WorkspaceNotOpen } from "../../model/notOpen.js";
 import { machineCalled } from "../../model/machineName.js";
+import type { SourceLocation } from "../../model/configError.js";
 
 export interface LinkedFilesPorts {
 	/** The model as it is when asked. */
@@ -96,16 +93,15 @@ export class LinkedFiles {
 		const workspace = this.#ports.model().workspaceForAgent(agentId);
 		if (!workspace) throw new AgentNotOpen(agentId);
 		const target = await this.#linked(machine, path, workspace.root);
-		if (target.isDirectory) {
-			throw folderNotFile(target.path);
-		}
 		// A glance (Alt+click): an Editor window over the Agent's own pane,
 		// which shows the conversation again when the window closes. An
 		// Agent with no pane of the tree's opens the ordinary way.
 		if (over && workspace.machine === machine) {
-			const pane = await this.#ports
-				.layout()
-				.holder(workspace.id, "agent", (page) => page.id === agentId);
+			const pane = await paneOfAgent(
+				this.#ports.layout(),
+				workspace.id,
+				agentId,
+			);
 			if (pane !== undefined) {
 				await this.#ports.layout().push(workspace.id, pane, {
 					kind: "new",
@@ -144,6 +140,15 @@ export class LinkedFiles {
 		);
 	}
 
+	/** The open Workspace `workspaceId`, and the file `path` names in it. */
+	async #linkedIn(workspaceId: WorkspaceId, path: string) {
+		const workspace = this.#ports.model().workspace(workspaceId);
+		if (workspace === undefined)
+			throw new WorkspaceNotOpen(workspaceId, { of: "このファイル" });
+		const target = await this.#linked(workspace.machine, path, workspace.root);
+		return { workspace, target };
+	}
+
 	/**
 	 * `editor.open` for an extension: the file, checked like a link's,
 	 * handed to the Workspace's Editor at `at`; the エディタ page is shown
@@ -153,15 +158,11 @@ export class LinkedFiles {
 	async openForExtension(
 		workspaceId: WorkspaceId,
 		path: string,
-		at: { readonly line: number; readonly column: number } | undefined,
+		at: SourceLocation | undefined,
 		reveal: boolean,
 		split?: OpenSplit,
 	): Promise<void> {
-		const workspace = this.#ports.model().workspace(workspaceId);
-		if (workspace === undefined)
-			throw new WorkspaceNotOpen(workspaceId, { of: "このファイル" });
-		const machine = workspace.machine;
-		const target = await this.#linked(machine, path, workspace.root);
+		const { workspace, target } = await this.#linkedIn(workspaceId, path);
 		if (reveal)
 			await this.#ports.showWorkspacePage(workspaceId, "editor", {
 				focus: true,
@@ -179,18 +180,11 @@ export class LinkedFiles {
 	 * Workspace must hold it: a link cannot open a file anywhere else.
 	 */
 	async openLinkedFile(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		path: string,
 		range: FileRange | undefined,
 	): Promise<void> {
-		const workspace = this.#ports
-			.model()
-			.workspaces.find((one) => one.id === workspaceId);
-		if (workspace === undefined)
-			throw new WorkspaceNotOpen(workspaceId, { of: "このファイル" });
-		const machine = workspace.machine;
-		const target = await this.#linked(machine, path, workspace.root);
-		if (target.isDirectory) throw folderNotFile(target.path);
+		const { workspace, target } = await this.#linkedIn(workspaceId, path);
 		if (
 			!this.#ports.model().workspaces.includes(workspace) ||
 			workspaceRootFor(target.path, [workspace.root]) === undefined
@@ -234,7 +228,7 @@ export class LinkedFiles {
 	 */
 	conversationFolders(agentId: AgentId): readonly string[] {
 		const model = this.#ports.model();
-		const own = model.workspaceForAgent(parseAgentId(agentId));
+		const own = model.workspaceForAgent(agentId);
 		const folders: string[] = [];
 		const add = (folder: string | undefined) => {
 			if (folder !== undefined && !folders.includes(folder))
@@ -246,7 +240,7 @@ export class LinkedFiles {
 			agentId === orchestrator.orchestratorAgentId ||
 			orchestrator.leaderTurns.isFork(agentId)
 		) {
-			const machine = this.agentMachine(parseAgentId(agentId));
+			const machine = this.agentMachine(agentId);
 			for (const workspace of model.workspaces)
 				if (
 					workspace.machine === machine &&
@@ -280,14 +274,14 @@ export class LinkedFiles {
 		);
 	}
 
-	/** A linked file that is there, or the refusal saying why it is not; `base`: the folder it was named from. */
+	/** A linked file that is there, or the refusal saying why it is not (a folder is none); `base`: the folder it was named from. */
 	async #linked(
 		machine: MachineId,
 		path: string,
 		base: string,
 	): Promise<ResolvedPath> {
 		const target = await this.checkLinked(machine, path);
-		await requireThere(target, runtimeById(machine), path, {
+		await requireFile(target, runtimeById(machine), path, {
 			base,
 			roots: rootsOn(this.#ports.model(), machine),
 		});

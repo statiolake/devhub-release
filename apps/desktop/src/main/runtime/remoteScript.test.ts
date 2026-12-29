@@ -1,11 +1,12 @@
 /** How a script sent to a machine is composed, and what its complaint means. */
 
 import { describe, expect, it } from "vitest";
-import { errnoFromMessage, remoteScript } from "./remoteScript.js";
+import { remoteScript } from "./remoteScript.js";
 import { fakeRuntime, withFakeSsh } from "./sshRuntime.testKit.js";
 import { Buffer } from "node:buffer";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
+import { errnoFromMessage } from "../../model/errnoSaid.js";
 
 withFakeSsh();
 

@@ -7,7 +7,7 @@
  * A line is typed as in a shell: words apart by blanks, `'…'` one word.
  */
 
-import { isRecord } from "../../../model/record.js";
+import { keysInOrder } from "../../../model/record.js";
 import { tellFromWords } from "./request.js";
 
 /** A line of every verb of `browser`. */
@@ -811,18 +811,9 @@ export function pinned(line: string): string {
 				break;
 			case "tell": {
 				const { kind: _kind, ...rest } = words;
-				said.push(JSON.stringify(rest, sorted));
+				said.push(JSON.stringify(rest, keysInOrder));
 				return said.join("\n");
 			}
 		}
 	}
-}
-
-/** Keys in one order, whichever way the command was built. */
-function sorted(_key: string, value: unknown): unknown {
-	return isRecord(value)
-		? Object.fromEntries(
-				Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-			)
-		: value;
 }

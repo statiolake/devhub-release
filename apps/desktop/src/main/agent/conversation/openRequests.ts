@@ -23,6 +23,12 @@ export interface RequestReply {
 	) => JsonValue;
 }
 
+/** A request as an adapter reads it: what is asked, the rows, and how it is answered. */
+export interface RequestCard
+	extends Pick<PendingRequest, "subject" | "choices"> {
+	readonly reply: RequestReply;
+}
+
 interface Open<Held> {
 	readonly request: PendingRequest;
 	readonly reply: RequestReply;

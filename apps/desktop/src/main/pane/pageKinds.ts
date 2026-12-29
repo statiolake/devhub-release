@@ -4,6 +4,7 @@
  * end unasked.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
 import type { ClosedPageRecord } from "../../model/recentlyClosed.js";
 import {
 	OWNED,
@@ -23,6 +24,7 @@ import type {
 	PaneContext,
 	PaneWhat,
 	Variant,
+	ShowablePage,
 } from "./ports.js";
 
 /** A page that ends with the pane that owns it. */
@@ -54,7 +56,7 @@ export class PageKinds implements NewPageKinds {
 	}
 
 	/** Every kind's variants, in the kinds' order: the picker's new rows. */
-	async variants(workspaceId: string): Promise<readonly Variant[]> {
+	async variants(workspaceId: WorkspaceId): Promise<readonly Variant[]> {
 		const each = await Promise.all(
 			this.all()
 				.filter((port) => port.make !== undefined)
@@ -69,7 +71,7 @@ export class PageKinds implements NewPageKinds {
 	}
 
 	/** Every kind's things from before, in the kinds' order. */
-	async resumable(workspaceId: string): Promise<readonly Variant[]> {
+	async resumable(workspaceId: WorkspaceId): Promise<readonly Variant[]> {
 		const each = await Promise.all(
 			this.all().map(
 				(port) => port.resumable?.(workspaceId) ?? Promise.resolve([]),
@@ -84,20 +86,8 @@ export class PageKinds implements NewPageKinds {
 			.map((port) => port.of);
 	}
 
-	async showable(workspaceId: string): Promise<
-		readonly {
-			readonly of: PageKind;
-			readonly page: string;
-			readonly label: string;
-			readonly detail?: string;
-		}[]
-	> {
-		const out: {
-			of: PageKind;
-			page: string;
-			label: string;
-			detail?: string;
-		}[] = [];
+	async showable(workspaceId: WorkspaceId): Promise<readonly ShowablePage[]> {
+		const out: ShowablePage[] = [];
 		for (const port of this.all()) {
 			if (OWNED[port.of]) continue;
 			for (const one of await port.pages(workspaceId))
@@ -111,7 +101,7 @@ export class PageKinds implements NewPageKinds {
 		return out;
 	}
 
-	askEnd(workspaceId: string, pane: Pane): boolean {
+	askEnd(workspaceId: WorkspaceId, pane: Pane): boolean {
 		const port = this.of(pane.of);
 		if (
 			port.askEnd === undefined ||
@@ -122,15 +112,15 @@ export class PageKinds implements NewPageKinds {
 		return true;
 	}
 
-	closed(workspaceId: string, pane: Pane): ClosedPageRecord | undefined {
+	closed(workspaceId: WorkspaceId, pane: Pane): ClosedPageRecord | undefined {
 		return this.of(pane.of).closed?.(workspaceId, pageOfPane(pane));
 	}
 
-	context(workspaceId: string, pane: Pane): PaneContext {
+	context(workspaceId: WorkspaceId, pane: Pane): PaneContext {
 		return this.of(pane.of).context?.(workspaceId, pageOfPane(pane)) ?? {};
 	}
 
-	same(workspaceId: string, pane: Pane, tab: boolean): PaneWhat {
+	same(workspaceId: WorkspaceId, pane: Pane, tab: boolean): PaneWhat {
 		const port = this.of(pane.of);
 		if (port.same !== undefined)
 			return port.same(workspaceId, pageOfPane(pane), tab);
@@ -161,13 +151,13 @@ export class PageKinds implements NewPageKinds {
 		return this.#ports.get(of)?.modelLays === true;
 	}
 
-	lookOf(workspaceId: string, of: PageKind, page: string): PageLook {
+	lookOf(workspaceId: WorkspaceId, of: PageKind, page: string): PageLook {
 		return this.#ports.get(of)?.lookOf?.(workspaceId, page) ?? of;
 	}
 
 	/** A kind's pages in the Workspace now, by id. */
 	async pages(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		of: PageKind,
 	): Promise<ReadonlyMap<string, PageEntry>> {
 		const pages = await this.of(of).pages(workspaceId);
@@ -176,7 +166,7 @@ export class PageKinds implements NewPageKinds {
 
 	/** Refuses a page that the Workspace does not have (any more). */
 	async mustHave(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		of: PageKind,
 		page: string,
 	): Promise<PageEntry> {
@@ -194,7 +184,7 @@ export class PageKinds implements NewPageKinds {
 	 * unasked, and why (`PageKindPort.refusal`).
 	 */
 	refusals<T extends EndingPage>(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		ending: readonly T[],
 	): readonly (T & { readonly reason: EndLoss })[] {
 		return ending.flatMap((one) => {

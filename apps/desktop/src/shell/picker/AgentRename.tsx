@@ -20,13 +20,14 @@
  * while the sheet is up, the sheet goes, exactly as it did when the sidebar
  * drew it.
  *
- * A refusal keeps the sheet and re-asks with what was typed still in the field,
- * the way `NewProjectSheet` does — the picker locks itself onto the row it took,
- * so re-asking is remounting it.
+ * A refusal keeps the sheet and re-asks with what was typed still in the field
+ * (`useAskedAgain`).
  */
 
-import { agentById } from "../../model/snapshotReading";
-import { useEffect, useState } from "react";
+import { useAskedAgain } from "../components/shell/useAskedAgain";
+import type { AgentId } from "../../model/ids.js";
+import { snapshotIn, agentById } from "../../ipc/snapshotReading";
+import { useEffect } from "react";
 import {
   AGENT_NAME_PROBLEMS,
   agentNameProblem,
@@ -37,7 +38,7 @@ import { PickerProblem } from "../components/shell/PickerParts";
 import { usePicker } from "./PickerContext";
 
 export interface AgentRenameProps {
-  readonly agentId: string;
+  readonly agentId: AgentId;
   readonly onDismiss: () => void;
 }
 
@@ -46,21 +47,11 @@ const RENAME_TO_TYPED = "devhub:rename-to-typed";
 
 export function AgentRename({ agentId, onDismiss }: AgentRenameProps) {
   const { state, dispatch } = usePicker();
-  /**
-   * Every Agent there is, or nothing while this page is still being told.
-   *
-   * The picker's projection can still be in flight while the sheet
-   * mounts. "I have not been told" is not "the Agent
-   * is gone" — reading them as the same thing closes the sheet on the frame it
-   * opens and leaves the layer up with nothing on it.
-   */
-  const snapshot = state.status === "ready" ? state.snapshot : undefined;
-  const agent = snapshot && agentById(snapshot, agentId);
+  /** Undefined: not told yet (`snapshotIn`). */
+  const snapshot = snapshotIn(state);
+  const agent = agentById(snapshot, agentId);
 
-  const [failure, setFailure] = useState<string>();
-  /** What was typed into the attempt that failed, so it comes back with it. */
-  const [typed, setTyped] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
+  const { attempt, problem: failure, typed, askAgain } = useAskedAgain();
 
   // An Agent that is no longer running cannot be renamed, so the question
   // stops being asked rather than standing with a row that can only fail.
@@ -75,9 +66,7 @@ export function AgentRename({ agentId, onDismiss }: AgentRenameProps) {
     const trimmed = text.trim();
     const problem = agentNameProblem(trimmed);
     if (problem !== undefined) {
-      setFailure(AGENT_NAME_PROBLEMS[problem]);
-      setTyped(text);
-      setAttempt((count) => count + 1);
+      askAgain(AGENT_NAME_PROBLEMS[problem], text);
       return;
     }
     void dispatch({
@@ -89,17 +78,14 @@ export function AgentRename({ agentId, onDismiss }: AgentRenameProps) {
         onDismiss();
         return;
       }
-      setFailure(
+      askAgain(
         "エージェント名を変更できませんでした。もう一度お試しください。",
+        text,
       );
-      setTyped(text);
-      setAttempt((count) => count + 1);
     });
   };
   return (
     <Dialog
-      // Re-asking is remounting: the dialog is set up once, and stops
-      // listening the moment it is answered.
       key={attempt}
       title="エージェント名を変更"
       field={{ label: "エージェント名", initial: typed ?? agent.name }}

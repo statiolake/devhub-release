@@ -57,11 +57,19 @@
  * Pure, but for what it takes off a tab (`takeOff`), through that tab's mux.
  */
 
+import { sameJson } from "../../model/jsonValue.js";
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import { isRecord } from "../../model/record.js";
 import { type MethodEffect, effectOf } from "./pageMethods.js";
 import { CERTIFICATES_KEPT, NotAllowed } from "./policy.js";
 import { recordedTime, timeOfDay } from "../../model/clockTime.js";
 import { siteOf } from "../../model/site.js";
 import { failureText } from "../../model/failure.js";
+import { cookieHost } from "./cookieShapes.js";
+
+/** What makes a page a secret was filled into whole again. */
+export const UNLOCKED_BY =
+	"別のページに移る (devhub --tell browser navigate <url>) か、フォームを送るなどしてページが変わると、また使えます。";
 
 /** Something an Agent left on in a tab: what it is called, and what takes it off. */
 interface StaysOn {
@@ -92,6 +100,18 @@ export type EndMethod =
 interface End {
 	readonly method: EndMethod;
 	readonly params: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * Whether what refused to come off is off all the same. A script taken off as
+ * one page comes in place of another is gone from both, and Chromium answers
+ * that it is not found, then and every time after.
+ */
+function isGone(method: EndMethod, error: unknown): boolean {
+	return (
+		method === "Page.removeScriptToEvaluateOnNewDocument" &&
+		failureText(error).includes("Script not found")
+	);
 }
 
 /** A command, taken off by itself said neutrally or by its counterpart. */
@@ -226,17 +246,14 @@ export const STAYS_ON: Readonly<
 
 const NEW_SCRIPT = "新しいページで動くスクリプトを入れた";
 
-/** One that is on: in which of the tab's sessions (`""`: the page's own), and its touch. */
-export interface StandingDocument extends StaysOn {
-	readonly session: string;
-	readonly touch: DocumentTouch;
-}
-
-/** A command of an Agent's sent to the page and not answered yet. */
+/** A command of an Agent's sent to the page and not answered yet: in which of the tab's sessions (`""`: the page's own), and its touch. */
 interface UnderWay {
 	readonly session: string;
 	readonly touch: DocumentTouch;
 }
+
+/** One that is on. */
+export interface StandingDocument extends StaysOn, UnderWay {}
 
 /** Whether a command, as sent, is what `end` says. */
 function isEnd(
@@ -246,8 +263,8 @@ function isEnd(
 ): boolean {
 	return (
 		end.method === method &&
-		Object.entries(end.params).every(
-			([name, value]) => JSON.stringify(params[name]) === JSON.stringify(value),
+		Object.entries(end.params).every(([name, value]) =>
+			sameJson(params[name], value),
 		)
 	);
 }
@@ -405,12 +422,10 @@ export function sitesNamed(
 ): readonly string[] {
 	return Object.entries(params).flatMap(([name, value]) => {
 		if (name === "domain")
-			return typeof value === "string" ? [value.replace(/^\./u, "")] : [];
+			return typeof value === "string" ? [cookieHost(value)] : [];
 		if (name === "cookies" || name === "storageId")
 			return (Array.isArray(value) ? value : [value]).flatMap((one) =>
-				typeof one === "object" && one !== null
-					? sitesNamed(one as Record<string, unknown>)
-					: [],
+				isRecord(one) ? sitesNamed(one as Record<string, unknown>) : [],
 			);
 		return /^(?:url|origin|securityOrigin|storageKey)$/u.test(name)
 			? [originOf(value)]
@@ -478,7 +493,7 @@ export interface DocumentTouch {
 	/** The site touched, where that is what is asked about: clearing its data ends it. */
 	readonly site?: string;
 	/** The other tab of the group whose document it touched, by id. */
-	readonly tab?: number;
+	readonly tab?: BrowserTabId;
 	/** It was in a page beside this one, gone now, that may have reached this one. */
 	readonly beside?: true;
 }
@@ -493,7 +508,7 @@ export class LockedPage extends NotAllowed {
 }
 
 export function lockedRefusal(): string {
-	return "このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。snapshot (欄の値は伏せます)、click、type、press-key は使えます。take-screenshot は、入力した値が画面に見えていないときだけ使えます。別のページに移る (devhub --tell browser navigate <url>) か、ページが自分で移ると、また使えます。";
+	return `このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。snapshot (欄の値は伏せます)、click、type、press-key は使えます。take-screenshot は、入力した値が画面に見えていないときだけ使えます。${UNLOCKED_BY}`;
 }
 
 /** What the Agent did, to go before 「ため」 or 「ことがある」. */
@@ -579,7 +594,7 @@ interface GuardedTab {
 export class DocumentGuard {
 	#group = new PageGroup();
 	#through: GuardedTab | undefined;
-	#tab: number | undefined;
+	#tab: BrowserTabId | undefined;
 	/** The main frame's documents, counted. */
 	#document = 0;
 	/** What touched this document first. */
@@ -628,7 +643,7 @@ export class DocumentGuard {
 	 * Its tab was made: its id, and the guard of the tab whose window it holds
 	 * (`window.opener`: a popup Chromium made), whose group it is in.
 	 */
-	made(tab: number, opener?: DocumentGuard): void {
+	made(tab: BrowserTabId, opener?: DocumentGuard): void {
 		this.#tab = tab;
 		if (opener === undefined) return;
 		this.#group = opener.#group;
@@ -688,7 +703,7 @@ export class DocumentGuard {
 	hear(
 		method: string,
 		params: Readonly<Record<string, unknown>>,
-		sessionId: string | undefined,
+		cdpSession: string | undefined,
 	): void {
 		if (method === "Target.attachedToTarget") {
 			const info = params["targetInfo"] as { url?: unknown } | undefined;
@@ -707,7 +722,7 @@ export class DocumentGuard {
 			return;
 		}
 		if (method !== "Page.frameNavigated") return;
-		const session = sessionId ?? "";
+		const session = cdpSession ?? "";
 		const frame = params["frame"] as
 			| {
 					parentId?: string;
@@ -912,7 +927,7 @@ export class DocumentGuard {
 		answer: unknown,
 		{ session, touch }: UnderWay,
 	): void {
-		if (typeof answer !== "object" || answer === null) return;
+		if (!isRecord(answer)) return;
 		if (STAYS_ON[method]?.(params) !== undefined) return;
 		this.#stands(
 			STAYS_ON[method]?.(params, answer as Record<string, unknown>),
@@ -987,12 +1002,15 @@ export class DocumentGuard {
 						one.ends.params,
 						one.session === "" ? undefined : one.session,
 					);
-					guard.#touch ??= one.touch;
-					guard.#standing.delete(key);
-					removed.push(one.thing);
 				} catch (error) {
-					left.push(`${one.thing} (${failureText(error)})`);
+					if (!isGone(one.ends.method, error)) {
+						left.push(`${one.thing} (${failureText(error)})`);
+						continue;
+					}
 				}
+				guard.#touch ??= one.touch;
+				guard.#standing.delete(key);
+				removed.push(one.thing);
 			}
 		return { removed, left };
 	}

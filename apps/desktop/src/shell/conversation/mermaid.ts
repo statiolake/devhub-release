@@ -19,9 +19,11 @@
  * — the answer settling, the transcript scrolled back — is the same promise.
  */
 
+import { limitLength } from "../../model/amounts";
 import {
   MAX_MERMAID_SOURCE,
   MAX_SVG_OUTPUT,
+  tooLargeToDraw,
   prepareSvg,
   type SvgResult,
 } from "./diagramSvg";
@@ -34,7 +36,7 @@ import {
   DIAGRAMS_ORIGIN,
   DIAGRAMS_PAGE,
   SHELL_ORIGIN,
-} from "../../ipc/origins";
+} from "../../model/origins";
 
 export { DIAGRAMS_ORIGIN };
 const FRAME_PAGE = DIAGRAMS_PAGE;
@@ -99,7 +101,7 @@ function frameDrawer(): Drawer {
         waiting.delete(id);
         resolve({
           ok: false,
-          error: `図の描画が ${FRAME_PATIENCE_MS / 1000} 秒以内に終わりませんでした。`,
+          error: `図の描画が ${limitLength(FRAME_PATIENCE_MS)}以内に終わりませんでした。`,
         });
       }, FRAME_PATIENCE_MS);
       waiting.set(id, (result) => {
@@ -165,7 +167,7 @@ export function renderMermaid(
       if (source.length > MAX_MERMAID_SOURCE)
         return {
           ok: false,
-          error: `図が大きすぎて描画できません（${source.length} 文字）。`,
+          error: tooLargeToDraw(`${source.length} 文字`),
         };
       const made = await theDrawer()(source, theme);
       return made.ok

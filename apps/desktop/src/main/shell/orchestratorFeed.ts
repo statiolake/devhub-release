@@ -9,17 +9,18 @@
  * (`releaseTerminalAgents`).
  */
 
-import { systemTimer } from "../orchestrator/heldTimers.js";
+import { openAgentIds } from "./openIds.js";
+import { onceSoon } from "./onceSoon.js";
+import {
+	type WorkspaceRepositories,
+	repositoryOf,
+} from "../../model/workspaceRepository.js";
+import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { graphQlRate } from "../../model/githubBudget.js";
 import { gitHubBudgets } from "./githubHttp.js";
 import type { TaskAgentPlace } from "../../model/taskAgents.js";
 import type { Notices } from "./notices.js";
-import type { RepositoryStatusWire } from "../../ipc/repositoryStatus.js";
-import {
-	agentId as parseAgentId,
-	type WorkspaceId,
-	type AgentId,
-} from "../../model/ids.js";
+import { type WorkspaceId, type AgentId } from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
 import type { UserIntent } from "../../model/intents.js";
 import type { LateServices } from "./lateServices.js";
@@ -58,7 +59,7 @@ export interface OrchestratorFeedPorts {
 	/** Where what GitHub says of an item is kept, whoever asked it. */
 	readonly items: GitHubItemKeeper;
 	/** What git and GitHub last said of each Workspace. */
-	readonly repositories: () => RepositoryStatusWire;
+	readonly repositories: () => WorkspaceRepositories;
 	/** The environment `gh` is run in (`childEnvironmentMade`). */
 	readonly environment: () => Promise<Readonly<Record<string, string>>>;
 	/** The pace of every blind poll. */
@@ -69,7 +70,6 @@ export interface OrchestratorFeedPorts {
 
 export class OrchestratorFeed {
 	readonly #ports: OrchestratorFeedPorts;
-	#syncDue = false;
 	#syncing = false;
 	/**
 	 * The items the invariant is read off — every open Issue or pull request
@@ -112,7 +112,7 @@ export class OrchestratorFeed {
 				this.githubStatus.publish();
 				this.#ports.services.orchestrator.board.publish();
 			},
-			setTimer: systemTimer,
+			after: SYSTEM_CLOCK.after,
 			pace: this.#ports.pace,
 			now: Date.now,
 			random: Math.random,
@@ -123,7 +123,7 @@ export class OrchestratorFeed {
 
 	/** Every Agent open now: whom a task's record may name (`recordTakes`). */
 	openAgentIds(): ReadonlySet<AgentId> {
-		return new Set(this.#ports.model().agents.map((agent) => agent.id));
+		return openAgentIds(this.#ports.model());
 	}
 
 	/** The open Agents the orchestrator follows (`followOf`): whom a task's record keeps up with. */
@@ -149,9 +149,7 @@ export class OrchestratorFeed {
 
 	/** What git and GitHub last said of Workspace `id`. */
 	#repository(id: WorkspaceId) {
-		return this.#ports
-			.repositories()
-			.workspaces.find((one) => one.workspaceId === id);
+		return repositoryOf(this.#ports.repositories(), id);
 	}
 
 	/** Workspace `id`'s pull request, as the Sidebar has it. */
@@ -270,14 +268,7 @@ export class OrchestratorFeed {
 	 * projections the turn sent: a burst of them (agents' statuses moving
 	 * together) is one projection to the orchestrator, read at its end.
 	 */
-	syncSoon(): void {
-		if (this.#syncDue) return;
-		this.#syncDue = true;
-		setImmediate(() => {
-			this.#syncDue = false;
-			this.sync();
-		});
-	}
+	readonly syncSoon = onceSoon(() => this.sync());
 
 	/**
 	 * The model's Orchestrator row follows the store: the agent it names, while
@@ -289,21 +280,19 @@ export class OrchestratorFeed {
 		this.#ports.syncRoot();
 		const model = this.#ports.model();
 		const stored = service.orchestratorAgentId;
-		const wanted = stored === undefined ? undefined : parseAgentId(stored);
-		if (model.orchestratorAgentId !== wanted && !this.#syncing) {
+		if (model.orchestratorAgentId !== stored && !this.#syncing) {
 			// After the projection that showed the difference has gone out:
 			// this runs inside one, and a dispatch from here would re-enter it.
 			this.#syncing = true;
 			queueMicrotask(() => {
 				this.#syncing = false;
 				const now = service.orchestratorAgentId;
-				const agentId = now === undefined ? undefined : parseAgentId(now);
-				if (this.#ports.model().orchestratorAgentId === agentId) return;
+				if (this.#ports.model().orchestratorAgentId === now) return;
 				if (now === undefined && stored !== undefined)
 					service.leaderTurns.release();
 				this.#ports.apply({
 					type: "orchestrator_assigned",
-					...(agentId === undefined ? {} : { agentId }),
+					...(now === undefined ? {} : { agentId: now }),
 				});
 			});
 		}

@@ -1,39 +1,29 @@
+import {
+  aUserEntry,
+  anAssistantEntry,
+  aTurnEndEntry,
+} from "./conversation.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   toolEntry,
   type EntryId,
   type TranscriptEntry,
 } from "./conversation.js";
-import { wordsAfterTold } from "./turns.js";
+import { noAnswer, wordsAfterTold } from "./turns.js";
 
 describe("the turn that took words told an agent (wordsAfterTold)", () => {
   const id = (one: string) => one as EntryId;
-  const user = (text: string): TranscriptEntry => ({
-    kind: "user",
-    id: id(text),
-    parent: null,
-    text,
-    images: [],
-    origin: "event",
-    rewindable: false,
-  });
-  const said = (markdown: string): TranscriptEntry => ({
-    kind: "assistant",
-    id: id(markdown),
-    parent: null,
-    blocks: [{ kind: "text", markdown }],
-    streaming: false,
-  });
-  const ended: TranscriptEntry = {
-    kind: "turn-end",
+  const user = (text: string): TranscriptEntry =>
+    aUserEntry({ id: id(text), text, origin: "event", rewindable: false });
+  const said = (markdown: string): TranscriptEntry =>
+    anAssistantEntry({
+      id: id(markdown),
+      blocks: [{ kind: "text", markdown }],
+    });
+  const ended: TranscriptEntry = aTurnEndEntry({
     id: id("end"),
     outcome: "completed",
-    detail: undefined,
-    usage: undefined,
-    durationMs: undefined,
-    stopped: undefined,
-    answers: [],
-  };
+  });
   const told = "%1: 作業が止まっています。次の一手を進めてください。";
 
   it("is the last words of the turn after the last message carrying its first line, wrapped or not, never a later turn's", () => {
@@ -135,5 +125,45 @@ describe("the turn that took words told an agent (wordsAfterTold)", () => {
       undefined,
     );
     expect(wordsAfterTold([user("x")], "\n  \n")).toBe(undefined);
+  });
+});
+
+describe("why words told will have no answer (noAnswer)", () => {
+  const broken = {
+    state: {
+      phase: "broken",
+      failure: { code: "refused", detail: "no such model" },
+    },
+    dropped: [],
+  } as const;
+  const ready = { state: { phase: "ready", turn: "none" } } as const;
+  const lost = [{ send: "one", reason: "cli_gone" }] as const;
+  const open = { over: false, text: "half" };
+
+  it("is a conversation that broke with its turn open, not one that broke after it completed", () => {
+    expect(noAnswer(broken, { send: "one" }, open)?.message).toContain(
+      "no such model",
+    );
+    expect(
+      noAnswer(
+        broken,
+        { send: "one" },
+        { over: true, text: "done", outcome: "completed" },
+      ),
+    ).toBeUndefined();
+  });
+
+  it("is the drop of the message itself, or of any where none is named; and a turn cut short", () => {
+    const dropped = { ...ready, dropped: lost };
+    expect(noAnswer(dropped, { send: "one" }, open)).toBeDefined();
+    expect(noAnswer(dropped, { send: "two" }, open)).toBeUndefined();
+    expect(noAnswer(dropped, undefined, undefined)).toBeDefined();
+    expect(
+      noAnswer({ ...ready, dropped: [] }, undefined, {
+        over: true,
+        text: undefined,
+        outcome: "interrupted",
+      })?.message,
+    ).toBe("its turn ended interrupted");
   });
 });

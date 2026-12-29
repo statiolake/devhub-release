@@ -3,13 +3,13 @@
  * flags of its client. How an agent's pane is drawn is General's.
  */
 
-import type { SettingsResolvedRuntimeWire } from "../ipc/settings";
-import type { Config } from "../model/config";
+import { TMUX_OPTIONS, TMUX_SOCKET } from "../model/settingsSections";
+import type { ConfiguredProgram } from "../model/configuredProgram";
 import { listEdits } from "../model/settingsChange";
 import { RUNTIMES, TMUX_ARGUMENTS } from "../model/configTables/runtimes";
 import { TERMINAL } from "../model/configTables/terminal";
 import { ResolvedValue } from "./ResolvedValue";
-import { settingRows, textProblem, type ApplyEdits } from "./SettingRow";
+import { settingRows, textProblem, type SettingsPartProps } from "./SettingRow";
 import { Form, Group, ResetLink, Row, TextField } from "./controls";
 
 export function TerminalSection({
@@ -21,15 +21,13 @@ export function TerminalSection({
   effectiveSocket,
   shell,
   busy,
-}: {
-  readonly config: Config;
-  readonly change: ApplyEdits;
+}: SettingsPartProps & {
   readonly socketDraft: string;
   readonly onSocketDraft: (next: string) => void;
   readonly onSocketChange: () => void;
   readonly effectiveSocket: string;
   /** What the shell comes to on this machine. */
-  readonly shell: SettingsResolvedRuntimeWire;
+  readonly shell: ConfiguredProgram;
   readonly busy: boolean;
 }) {
   const socketProblem = (name: string) =>
@@ -66,7 +64,7 @@ export function TerminalSection({
         note="ソケットを変えると、そこにある DevHub のセッションを閉じる。"
       >
         <Row
-          label="ソケット"
+          label={TMUX_SOCKET}
           help={
             moved
               ? `未反映 — DevHub はまだ「${effectiveSocket}」を使っています。`
@@ -91,7 +89,7 @@ export function TerminalSection({
             }
           />
         </Row>
-        <Row label="オプション" setting="runtimes.tmux_args">
+        <Row label={TMUX_OPTIONS} setting="runtimes.tmux_args">
           <div className="sf-checks">
             {[...TMUX_ARGUMENTS].map(([option, says]) => (
               <label key={option} className="sf-check">

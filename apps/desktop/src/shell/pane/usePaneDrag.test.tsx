@@ -6,7 +6,7 @@
  * the page takes what is dragged, and the layout's under the modifier.
  */
 
-import { aPageId } from "../../model/ids.testKit";
+import { aPageId, aWorkspaceId } from "../../model/ids.testKit";
 import type { PageId } from "../../model/pageId";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
@@ -56,8 +56,8 @@ const TAB: LayoutTab = {
 };
 const LAYOUT: WorkspaceLayout = { tabs: [TAB], active: 0 };
 const BOXES = new Map([
-  ["a", { x: 0, y: 0, width: 300, height: 300 }],
-  ["b", { x: 308, y: 0, width: 300, height: 300 }],
+  [aPageId("a"), { x: 0, y: 0, width: 300, height: 300 }],
+  [aPageId("b"), { x: 308, y: 0, width: 300, height: 300 }],
 ]);
 const MIDDLE_OF_B = { clientX: 458, clientY: 150 };
 
@@ -65,10 +65,10 @@ function dragged(onB?: PageDrop["page"]) {
   const acted: (readonly string[])[] = [];
   function Tree() {
     const { drag, startPane } = usePaneDrag({
-      workspaceId: "w1",
+      workspaceId: aWorkspaceId("w1"),
       layout: LAYOUT,
       boxes: BOXES,
-      labels: { a: "writer", b: "reviewer" },
+      labels: { [aPageId("a")]: "writer", [aPageId("b")]: "reviewer" },
       root: () => document.body,
       act: (words) => acted.push(words),
     });
@@ -77,7 +77,7 @@ function dragged(onB?: PageDrop["page"]) {
         <span
           data-testid="grip"
           onPointerDown={(event) => {
-            startPane("a", event);
+            startPane(aPageId("a"), event);
           }}
         />
         <div
@@ -241,15 +241,18 @@ describe("the tab on screen dragged out of the strip", () => {
     function Tree() {
       const [active, setActive] = useState(0);
       held.drag = usePaneDrag({
-        workspaceId: "w1",
+        workspaceId: aWorkspaceId("w1"),
         layout: {
           tabs: ["a", "b"].slice(0, count).map((id) => alone(aPageId(id))),
           active,
         },
         boxes: new Map([
-          [active === 0 ? "a" : "b", { x: 0, y: 0, width: 300, height: 300 }],
+          [
+            active === 0 ? aPageId("a") : aPageId("b"),
+            { x: 0, y: 0, width: 300, height: 300 },
+          ],
         ]),
-        labels: { a: "writer", b: "reviewer" },
+        labels: { [aPageId("a")]: "writer", [aPageId("b")]: "reviewer" },
         root: () => document.body,
         act: (words) => {
           acted.push(words);

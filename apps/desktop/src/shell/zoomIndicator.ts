@@ -41,18 +41,13 @@ export function installZoomIndicator(document: Document): () => void {
         zIndex: "var(--z-tooltip)",
         pointerEvents: "none",
         borderRadius: "var(--radius-medium)",
-        // Lifted off whatever is under it, in either scheme: the terminal's
-        // ground is close to `--surface` in Dark.
-        background:
-          "color-mix(in srgb, var(--primary, #000) 16%, var(--surface, #fff))",
-        border:
-          "1px solid color-mix(in srgb, var(--primary, #000) 22%, transparent)",
-        color: "var(--primary, #000)",
-        boxShadow: "0 1px 2px rgba(0,0,0,.15), 0 2px 6px rgba(0,0,0,.1)",
-        fontFamily: "system-ui, sans-serif",
-        fontWeight: "600",
+        // A float as every other is (`docs/design-language.md`, "Floats").
+        background: "var(--raised)",
+        color: "var(--primary)",
+        boxShadow: "var(--elevation-float)",
+        fontWeight: "var(--weight-semibold)",
         fontVariantNumeric: "tabular-nums",
-        transition: "opacity 150ms linear",
+        transition: "opacity var(--motion-fast) var(--ease-standard)",
       } satisfies Partial<CSSStyleDeclaration>);
       // A float of the window's (`window/floats.ts`).
       floatLayer(document).append(badge);

@@ -16,10 +16,6 @@ import { describe, expect, it, vi } from "vitest";
 import { LspConnection } from "./connection.js";
 import {
   exchange,
-  featuresOf,
-  featuresOfRegistration,
-  triggersOf,
-  triggersOfRegistration,
   pathsOf,
   pathToUri,
   snippetText,
@@ -28,6 +24,12 @@ import {
   type Asking,
   type SemanticLegend,
 } from "./convert.js";
+import {
+  featuresOf,
+  featuresOfRegistration,
+  triggersOf,
+  triggersOfRegistration,
+} from "./features.js";
 import { DocText } from "./docText.js";
 import { globOf } from "./glob.js";
 import { WriteGate } from "./writeGate.js";

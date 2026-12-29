@@ -63,16 +63,17 @@
  * it finds for them.
  */
 
+import { sha256Hex } from "../../model/sha256.js";
+import { mainCheckout } from "../../model/worktrees.js";
 import { asRecord } from "../../model/record.js";
 import { readWorkTreeAnswer } from "../shell/folderInGit.js";
 import { type SavingMachine, writeText } from "./wholeText.js";
-import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { failureText } from "../../model/failure.js";
 import type { Runtime } from "./runtime.js";
 import { isWithin, pathBelow } from "../../model/pathWithin.js";
 import { plainJson } from "../../model/jsonc.js";
-import { gitdirLink } from "./gitDirectory.js";
+import { gitdirLink } from "../../model/gitdirLink.js";
 
 /** Where common dirs are mounted in a container. */
 export const CONTAINER_GIT_ROOT = "/opt/devhub/git";
@@ -110,6 +111,17 @@ export type WorktreeMount =
 			readonly commonDir: string;
 			readonly reason: string;
 	  };
+
+/**
+ * Whether the folder is in a linked worktree: it has a git dir of its own
+ * (`.git/worktrees/<name>`) beside the common one, which is the main
+ * checkout's.
+ */
+export function isLinkedWorktree(
+	facts: Pick<WorktreeFacts, "gitDir" | "commonDir">,
+): boolean {
+	return facts.gitDir !== facts.commonDir;
+}
 
 /** Where the folder is in git (`shell/folderInGit.ts`), and its link. */
 export interface WorktreeFacts {
@@ -246,20 +258,24 @@ export function containerLayout(
 /**
  * The fixed container path for a common dir: the repository's folder name,
  * made safe, and a hash of the host path so two repositories of one name
- * never share it.
+ * never share it. The containers made before are mounted at it, so what it
+ * takes from a bare repository's folder does not follow how a remote's name
+ * is read (`withoutGitSuffix`).
  */
 export function containerCommonDir(commonDir: string): string {
+	const main = mainCheckout(commonDir);
 	const repository =
-		posix.basename(commonDir) === ".git"
-			? posix.basename(posix.dirname(commonDir))
+		main !== undefined
+			? posix.basename(main)
 			: posix.basename(commonDir).replace(/\.git$/u, "");
 	const safe = repository.replace(/[^A-Za-z0-9._-]/gu, "_") || "repository";
-	const hash = createHash("sha256")
-		.update(commonDir)
-		.digest("hex")
-		.slice(0, 12);
+	const hash = sha256Hex(commonDir, 12);
 	return `${CONTAINER_GIT_ROOT}/${safe}-${hash}.git`;
 }
+
+/** What it is to have no `git` directory mounted. */
+const noGitInside = (directory: string) =>
+	`${directory} is not mounted and git will not work inside the container.`;
 
 /**
  * The mount a folder needs, from what git said about it and where the
@@ -272,9 +288,7 @@ export function planWorktreeMount(
 	layout: ContainerLayout | undefined,
 	workspace?: WorkspaceOverride | { readonly unsupported: string },
 ): WorktreeMount {
-	// The main checkout's git dir *is* the common dir; only a linked worktree
-	// has one of its own (`.git/worktrees/<name>`) beside it.
-	if (facts === undefined || facts.gitDir === facts.commonDir) {
+	if (facts === undefined || !isLinkedWorktree(facts)) {
 		return { kind: "none" };
 	}
 	// No readable `.git` file: a worktree laid out some way DevHub does not
@@ -297,8 +311,7 @@ export function planWorktreeMount(
 			commonDir,
 			reason:
 				`DevHub could not read where the definition puts the folder, so ` +
-				`the repository's .git (${commonDir}) is not mounted and git will ` +
-				`not work inside the container.`,
+				noGitInside(`the repository's .git (${commonDir})`),
 		};
 	}
 	if (layout.kind === "compose") {
@@ -337,8 +350,7 @@ export function planWorktreeMount(
 				kind: "unsupported",
 				commonDir,
 				reason:
-					`${mounts.unsupported} So the repository's .git (${commonDir}) ` +
-					`is not mounted and git will not work inside the container. ` +
+					`${mounts.unsupported} So ${noGitInside(`the repository's .git (${commonDir})`)} ` +
 					`Take the " out of that path: rename the folder, or change the ` +
 					`path in the definition if it is the container's.`,
 			}
@@ -405,6 +417,10 @@ export function upArguments(mount: WorktreeMount): readonly string[] {
 /** The machine's files, as much of its runtime as the plan writes with. */
 export type WorktreeFiles = Pick<Runtime, "stat"> & SavingMachine;
 
+/** A file of the plan that could not be written, as a sentence opens with it. */
+const notWritten = (file: string, failure: unknown): string =>
+	`DevHub could not write ${file} (${failureText(failure)})`;
+
 /**
  * Write the files the plan needs on the machine before `up`: the container's
  * `.git` file when it is not there yet (never a rewrite: see the top of this
@@ -429,7 +445,7 @@ export async function writeWorktreeFiles(
 				0o644,
 			);
 		} catch (failure: unknown) {
-			unwritten = `DevHub could not write ${mount.workspace.file} (${failureText(failure)}), so the worktree is not placed where its main checkout would be.`;
+			unwritten = `${notWritten(mount.workspace.file, failure)}, so the worktree is not placed where its main checkout would be.`;
 			const { workspace: _dropped, ...rest } = mount;
 			planned = rest;
 		}
@@ -441,7 +457,7 @@ export async function writeWorktreeFiles(
 	} catch (failure: unknown) {
 		return {
 			mount: { kind: "none" },
-			unwritten: `DevHub could not write ${mount.dotGitFile} (${failureText(failure)}), so the repository's .git is not mounted and git will not work inside the container.`,
+			unwritten: `${notWritten(mount.dotGitFile, failure)}, so ${noGitInside("the repository's .git")}`,
 		};
 	}
 	return unwritten === undefined
@@ -494,13 +510,6 @@ export interface WorkspaceOverride {
 	readonly mounts: readonly string[];
 	/** The worktree's top level in the container. */
 	readonly containerToplevel: string;
-}
-
-/** The main checkout of a repository whose common dir is `commonDir`. */
-export function mainCheckout(commonDir: string): string | undefined {
-	return posix.basename(commonDir) === ".git"
-		? posix.dirname(commonDir)
-		: undefined;
 }
 
 /**

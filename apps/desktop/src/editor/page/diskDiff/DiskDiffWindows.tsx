@@ -3,17 +3,10 @@
  * window. It opens at its first change.
  */
 
-import {
-  lazy,
-  Suspense,
-  useLayoutEffect,
-  useRef,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
-import { createPortal } from "react-dom";
+import { lazy, Suspense, useLayoutEffect, useRef, type ReactNode } from "react";
 import { monaco } from "../../monaco/load";
 import type { EditorController } from "../controller";
+import { OverWindows } from "../OverWindows";
 import { bufferName, bufferOf } from "../../session/model";
 
 const PageView = lazy(() =>
@@ -27,16 +20,12 @@ export function DiskDiffWindows({
 }: {
   readonly controller: EditorController;
 }) {
-  useSyncExternalStore(
-    (listener) => controller.subscribe(listener),
-    () => controller.chrome.now(),
-  );
   return (
-    <>
-      {[...controller.windows.mounted.values()].map((m) => {
+    <OverWindows controller={controller}>
+      {(m) => {
         const page = controller.diskDiff.over(m.window, m.buffer);
         if (page === undefined) return null;
-        return createPortal(
+        return (
           <OnceCompared
             key={page.id}
             then={() => {
@@ -56,12 +45,10 @@ export function DiskDiffWindows({
                 />
               </Suspense>
             </div>
-          </OnceCompared>,
-          m.host,
-          `disk-diff-${String(m.window)}`,
+          </OnceCompared>
         );
-      })}
-    </>
+      }}
+    </OverWindows>
   );
 }
 

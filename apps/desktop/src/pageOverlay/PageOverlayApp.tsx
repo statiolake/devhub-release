@@ -23,15 +23,15 @@
  * toolbar's and `Cmd+Q Cmd+T`.
  */
 
+import type { Point } from "../model/geometry";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { CursorState, DrawnPin } from "../ipc/pageOverlay";
 import type { PageOverlayApi, PageOverlayWire } from "../ipc/pageOverlay";
-import { toAppError } from "../shell/failure";
+import { raise } from "../shell/failure";
 import { pageBridge } from "../shell/bridge";
 import type { Bridge } from "../ipc/calls";
 import type { PAGE_CALLS } from "../ipc/page";
 import { Hand } from "../shell/pageHost/browserIcons";
-import { pinMark } from "../model/pinMark";
+import { pinMark, type DrawnPin } from "../model/pinMark";
 import "../shell/styles/tokens.css";
 import "../shell/styles/macos.css";
 import "../shell/pageHost/pageHost.css";
@@ -40,11 +40,9 @@ import "./pageOverlay.css";
 /** How far the pointer moves before it is the person's, not a page redrawn under it at rest. */
 const MOVED_PX = 3;
 
-function raise(error: unknown): void {
-  pageBridge<Bridge<typeof PAGE_CALLS>>("current").raiseFailure(
-    toAppError(error),
-  );
-}
+const raised = (error: unknown): void => {
+  raise(pageBridge<Bridge<typeof PAGE_CALLS>>("current"), error);
+};
 
 export function PageOverlayApp({
   client,
@@ -55,11 +53,11 @@ export function PageOverlayApp({
   useEffect(() => {
     const off = client.onOverlay(setDrawn);
     // After the listener: what main holds is sent in answer to this.
-    client.act({ kind: "listening" }).catch(raise);
+    client.act({ kind: "listening" }).catch(raised);
     return off;
   }, [client]);
   // Where the pointer was last: a move is the person's once it went from there.
-  const rest = useRef<{ x: number; y: number } | undefined>(undefined);
+  const rest = useRef<Point | undefined>(undefined);
   if (drawn === undefined) return null;
   const over = drawn.over;
   if (over.kind === "mark")
@@ -89,7 +87,7 @@ export function PageOverlayApp({
           was !== undefined &&
           Math.hypot(event.clientX - was.x, event.clientY - was.y) > MOVED_PX
         )
-          client.act({ kind: "person-moved" }).catch(raise);
+          client.act({ kind: "person-moved" }).catch(raised);
       }}
       // Nothing of the page's is reached through it: no wheel, no menu.
       onWheel={(event) => {
@@ -125,7 +123,7 @@ export function PageOverlayApp({
             event.preventDefault();
           }}
           onClick={() => {
-            client.act({ kind: "take-over" }).catch(raise);
+            client.act({ kind: "take-over" }).catch(raised);
           }}
         >
           <Hand />
@@ -176,12 +174,9 @@ function Cursor({
   state,
   glideMs,
   glide,
-}: {
-  client: PageOverlayApi;
-  state: CursorState;
-  glideMs: number;
-  glide: number;
-}): ReactNode {
+}: { client: PageOverlayApi } & NonNullable<
+  PageOverlayWire["cursor"]
+>): ReactNode {
   const box = state.box;
   // Ripples and frames are for presses and reads from now on, not for the
   // count the overlay first hears.
@@ -239,7 +234,7 @@ function Pointer({
   typing,
 }: {
   client: PageOverlayApi;
-  at: { readonly x: number; readonly y: number };
+  at: Point;
   glideMs: number;
   glide: number;
   typing: boolean;
@@ -260,7 +255,7 @@ function Pointer({
       );
     void Promise.all(gliding.map((one) => one.finished)).then(
       () => {
-        client.act({ kind: "arrived", glide }).catch(raise);
+        client.act({ kind: "arrived", glide }).catch(raised);
       },
       () => undefined,
     );

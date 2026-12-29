@@ -1,3 +1,8 @@
+import {
+	aCompactionEntry,
+	aPendingMessage,
+} from "../../../model/conversation.testKit.js";
+import { aUsage, aPromptCache } from "../../../model/usage.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	EMPTY_TRANSCRIPT,
@@ -32,36 +37,24 @@ function idle(
 	return {
 		...EMPTY_TRANSCRIPT,
 		state: { phase: "ready", turn: "none" },
-		usage: {
-			inputTokens: undefined,
-			outputTokens: undefined,
-			cachedInputTokens: undefined,
+		usage: aUsage({
 			contextTokens,
-			contextWindow: undefined,
-			costUsd: undefined,
-			rateLimits: undefined,
-			promptCache: {
+			promptCache: aPromptCache({
 				ttlSeconds: 300,
 				ttlKnown: true,
 				expiresAt,
-				hitRatio: undefined,
 				requests: 1,
-				misses: 0,
-				recacheTokens: undefined,
-			},
-		},
+			}),
+		}),
 		...more,
 	};
 }
 
-const COMPACTION: TranscriptEntry = {
-	kind: "compaction",
+const COMPACTION: TranscriptEntry = aCompactionEntry({
 	id: entryId("compaction:1"),
-	parent: null,
-	trigger: "manual",
 	preTokens: 50_000,
 	postTokens: 3_000,
-};
+});
 
 /** Restful since START, nothing spent, no failed sleep. */
 const RESTFUL = {
@@ -143,12 +136,11 @@ describe("sleepPlan", () => {
 			sleepPlan(
 				idle(warm, {
 					pending: [
-						{
+						aPendingMessage({
 							id: "held:1" as never,
 							text: "hi",
-							images: [],
 							state: { kind: "waiting" },
-						},
+						}),
 					],
 				}),
 				ON,

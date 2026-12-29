@@ -38,7 +38,7 @@
  *   (`:help 'wildmenu'`); any other key goes on from the line as it reads.
  */
 
-import { oneCaret } from "../core/types";
+import { primaryOf, oneCaret } from "../core/types";
 import { hostPlatform } from "../../model/keyNotation";
 import { createEngine } from "../core/createEngine";
 import type { BoundCommands, SharedServices } from "../core/services";
@@ -71,6 +71,7 @@ import { lineDrawn } from "./lineLayer";
 import { lineRegistry } from "./linePaste";
 import { personKeymap, placeCommandOfKey } from "./personKeymap";
 import { ServerFailures } from "./serverFailures";
+import { noCompletions } from "../../model/commandLine";
 
 /** The language of a command line's model: only the line's provider answers it. */
 export const LINE_LANGUAGE = "devhub-command-line";
@@ -179,13 +180,14 @@ export class LineEditor {
       automaticLayout: true,
       fixedOverflowWidgets: true,
       // The Editor's font, wherever the line is: one fact (`wearEditorTheme`).
-      ...(theme === undefined ? {} : fontOptions(theme)),
+      ...(theme === undefined ? {} : fontOptions(theme.font)),
     });
     this.#fitHeight();
     const buffer = new MonacoBuffer(outsideBufferId(), this.#model);
     const view = new MonacoView(this.#editor);
     this.#menu = windowMenu(
       this.#editor,
+      options.root,
       () => {
         this.#asked(acceptCompletion);
       },
@@ -271,7 +273,7 @@ export class LineEditor {
     const unsubscribe = subscribeEditorTheme(() => {
       const worn = wornEditorTheme();
       if (worn === undefined) return;
-      this.#editor.updateOptions(fontOptions(worn));
+      this.#editor.updateOptions(fontOptions(worn.font));
       this.#fitHeight();
     });
     this.#disposables.push({
@@ -338,7 +340,7 @@ export class LineEditor {
 
   #key(key: Key): void {
     const engine = this.#engine;
-    const idle = !engine.pending && engine.awaitedLine === undefined;
+    const idle = !engine.inCommand;
     const list = this.options.list;
     if (list !== undefined && idle && engine.mode === "insert") {
       if (this.#menu.visible()) {
@@ -468,7 +470,7 @@ export class LineEditor {
   /** The primary cursor, as the engine has it (Monaco's is drawn later). */
   #head() {
     const set = this.#engine.cursors;
-    return set.cursors[set.primary].head;
+    return primaryOf(set).head;
   }
 
   #cursorLine(): string {
@@ -583,7 +585,7 @@ export function prepareLine(doc: Document): void {
       root,
       history: [],
       start: "",
-      complete: (_text, caret) => ({ from: caret, to: caret, items: [] }),
+      complete: (_text, caret) => noCompletions(caret),
       submit: () => undefined,
       cancel: () => undefined,
       say: () => undefined,

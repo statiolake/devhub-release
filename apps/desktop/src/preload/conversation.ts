@@ -11,6 +11,7 @@
  * never through main.
  */
 
+import type { AgentId } from "../model/ids.js";
 import { ipcRenderer } from "electron";
 import {
 	CONVERSATION_CALLS,
@@ -20,8 +21,8 @@ import {
 	type ConversationAttachment,
 	type ConversationEventBatch,
 	type ConversationEventListener,
+	type ConversationSnapshot,
 } from "../ipc/conversation.js";
-import type { Transcript } from "../model/conversation.js";
 import type {
 	EngineToPage,
 	PageToEngine,
@@ -29,8 +30,8 @@ import type {
 import { familyBridge } from "./bridge.js";
 
 const stream = familyBridge(CONVERSATION_STREAM_CALLS);
-const listeners = new Map<string, ConversationEventListener>();
-const restarts = new Map<string, () => void>();
+const listeners = new Map<AgentId, ConversationEventListener>();
+const restarts = new Map<AgentId, () => void>();
 
 const deliver = (batch: ConversationEventBatch) => {
 	for (const [agentId, revision, event] of batch) {
@@ -44,7 +45,7 @@ const portWaiters: (() => void)[] = [];
 const attaching = new Map<
 	number,
 	{
-		resolve: (snapshot: { transcript: Transcript; revision: number }) => void;
+		resolve: (snapshot: ConversationSnapshot) => void;
 		reject: (error: Error) => void;
 	}
 >();
@@ -100,9 +101,9 @@ function toEngine(port: MessagePort, message: PageToEngine): void {
 
 /** The snapshot of a conversation the engine runs, asked of the engine. */
 async function engineSnapshot(
-	agentId: string,
+	agentId: AgentId,
 	generation: number,
-): Promise<{ transcript: Transcript; revision: number }> {
+): Promise<ConversationSnapshot> {
 	const port = await portOf(generation);
 	const rid = nextAttach++;
 	return new Promise((resolve, reject) => {

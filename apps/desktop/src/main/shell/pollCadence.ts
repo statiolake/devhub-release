@@ -70,33 +70,13 @@ export function stretchFactor(presence: PersonPresence): number {
 	return presence.onBattery ? away * 2 : away;
 }
 
-/** A wait armed with `PollPace.after`. */
-export interface PollWait {
-	cancel(): void;
-}
-
-/** What a polling loop waits on. */
-export interface PollPace {
-	/**
-	 * Run `run` once, `baseMs` from now times the factor as it stands — and
-	 * as it will stand: a factor that moves re-decides when this is due.
-	 */
-	after(baseMs: number, run: () => void): PollWait;
-}
-
-/** A pace that is never stretched: the loops' own intervals (tests, mostly). */
-export const STEADY_PACE: PollPace = {
-	after(baseMs, run) {
-		const timer = setTimeout(run, baseMs);
-		// As `SYSTEM_CLOCK`'s: a poll is never what keeps the process alive.
-		timer.unref();
-		return {
-			cancel: () => {
-				clearTimeout(timer);
-			},
-		};
-	},
-};
+/**
+ * What a polling loop waits on: `run` once, `baseMs` from now times the
+ * factor as it stands — and as it will stand: a factor that moves re-decides
+ * when this is due. `SYSTEM_CLOCK` is one that is never stretched: the loops'
+ * own intervals.
+ */
+export type PollPace = Pick<Clock, "after">;
 
 interface Armed {
 	readonly baseMs: number;
@@ -142,7 +122,7 @@ export class PollCadence implements PollPace {
 		return this.#listeners.add(listener);
 	}
 
-	after(baseMs: number, run: () => void): PollWait {
+	after(baseMs: number, run: () => void): () => void {
 		const wait: Armed = {
 			baseMs,
 			armedAt: this.clock.now(),
@@ -151,10 +131,8 @@ export class PollCadence implements PollPace {
 		};
 		this.#waits.add(wait);
 		this.#arm(wait);
-		return {
-			cancel: () => {
-				this.#disarm(wait);
-			},
+		return () => {
+			this.#disarm(wait);
 		};
 	}
 
@@ -186,21 +164,19 @@ export function paceEvery(
 	pace: PollPace,
 	baseMs: () => number,
 	run: () => void,
-): PollWait {
-	let wait: PollWait | undefined;
+): () => void {
+	let disarm: (() => void) | undefined;
 	let stopped = false;
 	const arm = (): void => {
-		wait = pace.after(baseMs(), () => {
+		disarm = pace.after(baseMs(), () => {
 			if (stopped) return;
 			arm();
 			run();
 		});
 	};
 	arm();
-	return {
-		cancel: () => {
-			stopped = true;
-			wait?.cancel();
-		},
+	return () => {
+		stopped = true;
+		disarm?.();
 	};
 }

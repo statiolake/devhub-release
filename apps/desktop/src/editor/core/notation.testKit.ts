@@ -1,3 +1,6 @@
+import { graphemes } from "../../model/graphemes";
+import type { TextEdit } from "./types";
+import type { Range } from "./types";
 /**
  * The cursor notation of the editor's tests:
  * a buffer's text with its cursors written into it.
@@ -20,7 +23,6 @@
 
 import type { CursorPlace, CursorPlaces, Pos } from "./types";
 import { comparePos } from "./types";
-import { graphemes } from "./text";
 
 export interface Parsed {
   readonly text: string;
@@ -229,3 +231,10 @@ export function print(
   }
   return out + escaped(text.slice(at));
 }
+
+export const p = (lineNumber: number, column: number): Pos => ({
+  lineNumber,
+  column,
+});
+
+export const edit = (range: Range, text: string): TextEdit => ({ range, text });

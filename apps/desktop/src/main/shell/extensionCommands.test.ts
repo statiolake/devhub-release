@@ -4,6 +4,7 @@
  * What the broker does with one is `extensionHosts/hosts.test.ts`'s.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it, vi } from "vitest";
 import type { BrokerExtension } from "../../ipc/extensionBroker.js";
@@ -15,7 +16,7 @@ import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
-const W = "550e8400-e29b-41d4-a716-446655440001";
+const W = aWorkspaceId("550e8400-e29b-41d4-a716-446655440001");
 const REVIEW = "alice/review-relay";
 function world() {
 	const said: BoardNotice[] = [];
@@ -40,7 +41,12 @@ function world() {
 		notices: noticesInto(said),
 		model: () => ({ selectedWorkspaceId: () => undefined }),
 		keys: () => fakeOf<ChordHost>("ChordHost", {}),
-		tasks: () => ({ task: () => undefined }),
+		tasks: () =>
+			fakeOf<ReturnType<ExtensionCommandsPorts["tasks"]>>("TaskStore", {
+				requireTask: (id: number) => {
+					throw new Error(`no %${String(id)}`);
+				},
+			}),
 		orchestrator: () =>
 			fakeOf<ReturnType<ExtensionCommandsPorts["orchestrator"]>>(
 				"OrchestratorService",
@@ -175,6 +181,6 @@ describe("an entry of a task", () => {
 		const { commands } = world();
 		await expect(
 			commands.runTaskCommand(taskId(7), REVIEW, "open"),
-		).rejects.toThrow("#7");
+		).rejects.toThrow("%7");
 	});
 });

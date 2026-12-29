@@ -19,7 +19,7 @@ describe("the phone's addresses", () => {
   it("name every pane, and read back what they name", () => {
     const routes: Route[] = [
       { kind: "agents" },
-      { kind: "agent", agentId: anAgentId("a 1/x") },
+      { kind: "agent", agentId: anAgentId("a%1/x") },
       { kind: "orchestrator" },
       { kind: "task", id: taskId(12) },
     ];
@@ -27,6 +27,12 @@ describe("the phone's addresses", () => {
       expect(parseRoute(routePath(route))).toEqual(route);
     expect(parseRoute("/")).toEqual({ kind: "agents" });
     expect(parseRoute("/task/0")).toEqual({ kind: "unknown", path: "/task/0" });
+    // As many digits as any command takes for a task, and no more.
+    expect(parseRoute("/task/999999999")).toEqual({
+      kind: "task",
+      id: taskId(999_999_999),
+    });
+    expect(parseRoute("/task/1000000000").kind).toBe("unknown");
     // The side panel is gone (`docs/web-ui.md`): its old addresses name nothing.
     for (const path of ["/agent/A1/side", "/agent/A1/side/review"])
       expect(parseRoute(path)).toEqual({ kind: "unknown", path });

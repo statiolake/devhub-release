@@ -1,12 +1,13 @@
 /** Hot exit's page half: placing the kept buffers in the session, and how a kept file comes back. */
 
+import { anEditorHotExitBufferWire } from "../../ipc/editorHotExit.testKit";
 import { machineFile } from "../../model/workspaceFile";
-import { oneWindow } from "../core/tree.testKit";
+import { must, oneWindow } from "../core/tree.testKit";
 import { describe, expect, it } from "vitest";
 import type { EditorHotExitBufferWire } from "../../ipc/editorHotExit";
 import type { EditorFileReadWire } from "../../ipc/editorFiles";
 import { addUntitled } from "../session/buffers";
-import { type Session, type SessionStep } from "../session/model";
+import { type Session } from "../session/model";
 import { openPath } from "../session/open";
 import { parseSession, serializeSession } from "../session/persist";
 import {
@@ -17,28 +18,23 @@ import {
   restoreFile,
 } from "./hotExit";
 
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
-
 const at = (lineNumber: number, column: number) => ({ lineNumber, column });
 
 const file = (
   number: number,
   path: string,
   extra: Partial<EditorHotExitBufferWire> = {},
-): EditorHotExitBufferWire => ({
-  number,
-  kind: "file",
-  file: machineFile(path),
-  text: "kept\n",
-  base: "h1",
-  bom: false,
-  encoding: "utf-8",
-  cursor: at(1, 2),
-  ...extra,
-});
+): EditorHotExitBufferWire =>
+  anEditorHotExitBufferWire({
+    number,
+    kind: "file",
+    file: machineFile(path),
+    text: "kept\n",
+    base: "h1",
+    encoding: "utf-8",
+    cursor: at(1, 2),
+    ...extra,
+  });
 
 /** a (shown), b (hidden, not loaded after a restart), and an untitled buffer 3 (hidden). */
 function restarted(): Session {
@@ -62,15 +58,12 @@ describe("placing the kept buffers", () => {
   it("a kept buffer no window shows is loaded, so the next list still has it", () => {
     const s = restarted();
     expect(s.buffers.get(2)?.loaded).toBe(false);
-    const untitled: EditorHotExitBufferWire = {
+    const untitled: EditorHotExitBufferWire = anEditorHotExitBufferWire({
       number: 3,
       kind: "untitled",
-      text: "scratch",
-      base: null,
-      bom: false,
       encoding: "utf-8",
       cursor: at(1, 7),
-    };
+    });
     const { step, placed } = placeHotExit(s, [file(2, "/work/b"), untitled]);
     expect(step.effects).toEqual([
       { type: "loadBuffer", buffer: 2 },
@@ -254,15 +247,13 @@ describe("a kept record placed in another buffer", () => {
   it("is that buffer's backup, its text one chunk", () => {
     expect(
       keptBackup(
-        {
+        anEditorHotExitBufferWire({
           number: 4,
           kind: "untitled",
           text: "kept",
-          base: null,
-          bom: false,
           encoding: "utf-8",
           cursor: at(1, 2),
-        },
+        }),
         7,
       ),
     ).toEqual({

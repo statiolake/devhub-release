@@ -35,6 +35,10 @@
  * How the file has a message (`StoredMessage`) is known here alone.
  */
 
+import { eachRead } from "../../storage/jsonFile.js";
+import { agentIdWritten } from "../../../model/ids.js";
+import type { AgentId } from "../../../model/ids.js";
+import { isRecord } from "../../../model/record.js";
 import {
 	attachedImages,
 	INJECTED_ORIGINS,
@@ -54,7 +58,7 @@ import { RecordRefused, type AgentRecordsKind } from "./agentRecords.js";
 
 /** One held message as the file has it. */
 interface StoredMessage {
-	readonly id: string;
+	readonly id: PendingId;
 	readonly text: string;
 	readonly images: readonly SentImage[];
 	/** Why it did not go: it stands. */
@@ -94,18 +98,21 @@ export const ENDED_WRITE = maybeSent(
 );
 
 export const HELD_RECORDS: AgentRecordsKind<readonly PendingMessage[]> = {
+	id: agentIdWritten,
 	key: "held",
+	called: "エージェントに送るために預かっていたメッセージ",
 	lost: "各 GUI エージェントが後で送るために預かっていたメッセージは送りません（本文は元のファイルにあります）",
-	decode: (value, agentId) => {
+	decode: (value, agentId, leaveOut) => {
 		if (!Array.isArray(value))
 			throw new RecordRefused(`the held messages of ${agentId} are not a list`);
-		return value.map((each: unknown, index): PendingMessage => {
+		const named = ([index]: [number, unknown]) =>
+			`エージェント ${agentId} に送るために預かっていた ${String(index + 1)} 件目のメッセージ`;
+		return eachRead(value.entries(), leaveOut, named, ([index, each]) => {
 			const record = each as Partial<
 				Record<keyof StoredMessage, unknown>
 			> | null;
 			if (
-				typeof record !== "object" ||
-				record === null ||
+				!isRecord(record) ||
 				typeof record.id !== "string" ||
 				typeof record.text !== "string" ||
 				!(record.failure === undefined || typeof record.failure === "string") ||
@@ -155,7 +162,7 @@ export const HELD_RECORDS: AgentRecordsKind<readonly PendingMessage[]> = {
 };
 
 /** Whose of DevHub's a message on disk is: all there is to say of one that survives. */
-function devhubOrigin(value: unknown, agentId: string): InjectedOrigin {
+function devhubOrigin(value: unknown, agentId: AgentId): InjectedOrigin {
 	const { origin } = (value ?? {}) as { readonly origin?: unknown };
 	const found = INJECTED_ORIGINS.find((each) => each === origin);
 	if (found === undefined)
@@ -211,7 +218,7 @@ export function withGiven(
 /** `held` with DevHub's words `id`, which were under review, agreed to as `text`. */
 export function withAgreed(
 	held: readonly PendingMessage[],
-	id: string,
+	id: PendingId,
 	text: string,
 ): readonly PendingMessage[] {
 	return held.map((each) =>

@@ -1,9 +1,11 @@
+import { recordedLines } from "./recorded.testKit.js";
+import { loopTurn, untilIs } from "../../../model/waiting.testKit.js";
+import type { Transcript } from "../../../model/conversation.js";
 /**
  * What the tests of a conversation hold it with: the CLIs that answer on a
  * fake host (`fakeHost.testKit.ts`), and a clock.
  */
 
-import type { Clock } from "../../../model/clock.js";
 import { conversationWith } from "./ports.testKit.js";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -30,20 +32,16 @@ import { ProtocolMismatch } from "./protocolAdapter.js";
 import type { HeldKeeping, LetGo } from "./heldMessages.js";
 import { errorWire } from "../../../model/failure.js";
 
-const FIXTURE = readFileSync(
-	join(
-		dirname(fileURLToPath(import.meta.url)),
-		"fixtures",
-		"claude-permission-turn.ndjson",
+const FIXTURE = recordedLines(
+	readFileSync(
+		join(
+			dirname(fileURLToPath(import.meta.url)),
+			"fixtures",
+			"claude-permission-turn.ndjson",
+		),
+		"utf8",
 	),
-	"utf8",
-)
-	.split("\n")
-	.filter((line) => line.startsWith("> ") || line.startsWith("< "))
-	.map((line) => ({
-		side: line.startsWith(">") ? "sent" : "received",
-		line: line.slice(2),
-	}));
+);
 
 /** What a lost link's reading says after its reason, while the round follows it again. */
 export const TRIES_AGAIN =
@@ -92,8 +90,7 @@ export function scriptedCli(host: FakeHost): {
 }
 
 export async function settle(): Promise<void> {
-	for (let turn = 0; turn < 50; turn += 1)
-		await new Promise((resolve) => setImmediate(resolve));
+	for (let turn = 0; turn < 100; turn += 1) await loopTurn();
 }
 
 export function recording(): {
@@ -294,47 +291,21 @@ export async function drawnAs(settled: Promise<unknown>) {
 	);
 }
 
-/**
- * A clock whose timers count only the time the machine was awake, as a Mac's
- * do: `sleep` moves the time of day on and no timer with it.
- */
-export class AwakeClock implements Clock {
-	#now: number;
-	#awake = 0;
-	#timers: { at: number; then: () => void; off: boolean }[] = [];
+/** The transcript, once it is as asked. */
+export const until = (
+	conversation: AgentConversation,
+	done: (transcript: Transcript) => boolean,
+): Promise<Transcript> =>
+	untilIs(
+		"the conversation gets there",
+		() => conversation.reading().transcript,
+		done,
+	);
 
-	constructor(now: number) {
-		this.#now = now;
-	}
+export const idle = (transcript: Transcript) =>
+	transcript.state.phase === "ready" && transcript.state.turn === "none";
 
-	now(): number {
-		return this.#now;
-	}
-
-	after(ms: number, then: () => void): () => void {
-		const timer = { at: this.#awake + ms, then, off: false };
-		this.#timers.push(timer);
-		return () => {
-			timer.off = true;
-		};
-	}
-
-	/** The machine sleeps for `ms`. */
-	sleep(ms: number): void {
-		this.#now += ms;
-	}
-
-	/** The machine is awake for `ms`, calling every timer that comes due. */
-	advance(ms: number): void {
-		this.#now += ms;
-		this.#awake += ms;
-		for (;;) {
-			const due = this.#timers
-				.filter((each) => !each.off && each.at <= this.#awake)
-				.sort((a, b) => a.at - b.at)[0];
-			if (due === undefined) return;
-			due.off = true;
-			due.then();
-		}
-	}
-}
+export const turnsEnded = (count: number) => (transcript: Transcript) =>
+	idle(transcript) &&
+	transcript.entries.filter((entry) => entry.kind === "turn-end").length ===
+		count;

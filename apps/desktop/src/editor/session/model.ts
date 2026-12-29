@@ -30,12 +30,15 @@
  * or read again (`reloadBuffer`).
  */
 
-import { normalisePath } from "../../model/pathNames";
+import { tidyPath } from "../../model/pathNames";
 import { oneCaret } from "../core/types";
-import type { BufferKind } from "../../model/editorSessionFile";
+import type {
+  StoredList,
+  StoredBuffer,
+  ListDrawn,
+} from "../../model/editorSessionFile";
 import type { BufferId, CursorPlaces, Pos } from "../core/types";
 import { bufferTitle, unsavedRefusal } from "../../model/editorSession";
-import type { FileRef } from "../../model/workspaceFile";
 import type { TextEncoding } from "../../model/textEncoding";
 
 export type BufferNumber = BufferId;
@@ -52,22 +55,7 @@ export interface Conflict {
  * (`<CR>` on a line opens it in the Editor window last used). It is kept
  * in the session, so a list survives `:restart` as it was made.
  */
-export interface ListContent {
-  readonly title: string;
-  readonly text: string;
-  /** An extension's list buffer (`editor.listBuffer`): its text's language. */
-  readonly language?: string;
-  /** An extension's list buffer: a window on its last line stays there as text is appended. */
-  readonly follow?: boolean;
-  /**
-   * A command's output buffer (`output.ts`): the command that made it
-   * (`:ls`, `:lsp info`), one buffer per command, its text replaced at
-   * each run.
-   */
-  readonly output?: string;
-  /** An output about one buffer (`:lsp info`'s): that buffer, whose state it follows. */
-  readonly about?: BufferNumber;
-}
+export type ListContent = StoredList & ListDrawn;
 
 /** A loaded buffer's text, as the session asks it. */
 export interface BufferText {
@@ -75,23 +63,9 @@ export interface BufferText {
   readonly modified: boolean;
 }
 
-export interface BufferEntry {
+export interface BufferEntry
+  extends Pick<StoredBuffer, "kind" | "file" | "listed" | "lastCursor"> {
   readonly number: BufferNumber;
-  /**
-   * `list`: a buffer of no file whose text is made with it (`ListContent`),
-   * read-only, shown by its title. `preview`: the Markdown preview (`docs/editor.md` "Markdown preview"),
-   * read-only, drawn by the page from the window it is bound to (`previewOf`).
-   * `lspTrace`: the LSP trace (`docs/language-servers.md` "The LSP
-   * trace"), read-only, drawn by the page from the hosts' records.
-   * `files`: the file tree (`fileTree.ts`), drawn by the page.
-   */
-  readonly kind: BufferKind;
-  /**
-   * A `file`'s file, its path normalised (`normalisePath`), and no other
-   * buffer's. A **container file** (`container-workspaces.md` "Path mapping")
-   * is read, written and polled through the Workspace's toolchain.
-   */
-  readonly file?: FileRef;
   /** Its file's own path, where `file` reaches it by a link or another case (`EditorFileReadWire`), as last read. */
   readonly real?: string;
   /** Other paths opened that turned out to be its file (`joinBuffer`): they mean this buffer. */
@@ -101,8 +75,6 @@ export interface BufferEntry {
    * it draws (`session/preview.ts`). It belongs to no buffer.
    */
   readonly previewOf?: WindowId;
-  /** In the buffer list (`:ls`); `:bd` unlists. */
-  readonly listed: boolean;
   /** It has a text model. Every buffer some window shows is loaded. */
   readonly loaded: boolean;
   /**
@@ -120,8 +92,6 @@ export interface BufferEntry {
   /** Not modifiable (`-` in `:ls`). */
   readonly readOnly?: boolean;
   readonly conflict?: Conflict;
-  /** The primary cursor, last known (`:ls`'s `line N`, where a new window starts). */
-  readonly lastCursor?: Pos;
   /** A list's title, text and window (`kind: "list"` alone). */
   readonly list?: ListContent;
 }
@@ -267,13 +237,20 @@ export type SessionEffect =
    */
   | { readonly type: "restartEditor" };
 
+/** Unsaved changes a command would lose: whose, and by what. */
+export interface UnsavedLoss {
+  readonly buffer: BufferNumber;
+  /** The buffer closed, or its file read again over them. */
+  readonly by: "close" | "reopen";
+}
+
 export interface SessionStep {
   readonly session: Session;
   readonly effects: readonly SessionEffect[];
   /** The command fails with this message (`E37: …`). `session` and `effects` still apply. */
   readonly error?: string;
-  /** With `error`: the buffer whose unsaved changes the command would lose (`failedUnsaved`). */
-  readonly unsaved?: BufferNumber;
+  /** With `error`: the unsaved changes the command would lose (`failedUnsaved`). */
+  readonly unsaved?: UnsavedLoss;
   /** The command fails with no message (Vim's beep). */
   readonly beep?: boolean;
 }
@@ -300,10 +277,14 @@ export function failed(session: Session, error: string): SessionStep {
 export function failedUnsaved(
   session: Session,
   buffer: BufferNumber,
+  by: UnsavedLoss["by"],
   code: "E37" | "E89" = "E37",
 ): SessionStep {
   const name = bufferName(session, bufferOf(session, buffer));
-  return { ...failed(session, unsavedRefusal(name, code)), unsaved: buffer };
+  return {
+    ...failed(session, unsavedRefusal(name, code)),
+    unsaved: { buffer, by },
+  };
 }
 
 /** Nothing changes, and the command fails with no message. */
@@ -365,6 +346,14 @@ export function bufferOf(session: Session, buffer: BufferNumber): BufferEntry {
   const entry = session.buffers.get(buffer);
   if (!entry) throw new Error(`session: there is no buffer ${String(buffer)}`);
   return entry;
+}
+
+/** The window that shows `buffer` the keys go to: the current one when it does, else the first that does. */
+export function windowShowing(
+  session: Session,
+  buffer: BufferNumber | undefined,
+): WindowId | undefined {
+  return buffer === undefined ? undefined : windowsShowing(session, buffer)[0];
 }
 
 /** The current window's buffer (`%`). */
@@ -433,7 +422,7 @@ export function machinePath(
 
 /** A buffer's name (`bufferTitle`, the one rule main reads kept windows by). */
 export function bufferName(session: Session, entry: BufferEntry): string {
-  return bufferTitle(entry, normalisePath("/", session.root));
+  return bufferTitle(entry, tidyPath(session.root));
 }
 
 /**
@@ -453,6 +442,11 @@ export function namedInCommand(
 /** The buffer's text is not its file's, as its text is now; one with no text has no changes. */
 export function isModified(entry: BufferEntry): boolean {
   return entry.text?.modified === true;
+}
+
+/** An untitled buffer nobody has written in: one to take, not to keep. */
+export function isBlankUntitled(entry: BufferEntry): boolean {
+  return entry.kind === "untitled" && !isModified(entry);
 }
 
 // ---- changing (for the operations of this folder) -----------------------------------

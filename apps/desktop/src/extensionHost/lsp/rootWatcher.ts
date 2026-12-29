@@ -39,6 +39,7 @@
 import type { Dirent, Stats } from "node:fs";
 import { lstat, readdir, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
+import { FileChangeType, WatchKind } from "vscode-languageserver-protocol/node";
 import {
   Following,
   isGone,
@@ -81,8 +82,12 @@ export const FLUSH_MS = 100;
  */
 export const MAX_PENDING = 50_000;
 
-/** LSP's `FileChangeType`: 1 created, 2 changed, 3 deleted. */
-export type FileChangeType = 1 | 2 | 3;
+/** The kind a server registers to be told of a change of each type. */
+const WATCHED_AS: Readonly<Record<FileChangeType, WatchKind>> = {
+  [FileChangeType.Created]: WatchKind.Create,
+  [FileChangeType.Changed]: WatchKind.Change,
+  [FileChangeType.Deleted]: WatchKind.Delete,
+};
 
 export interface WatchedChange {
   readonly path: string;
@@ -93,9 +98,9 @@ export interface WatchedChange {
 export interface RootSubscriber {
   /**
    * Whether a change of `path` (absolute) of this kind is one it registered
-   * for. `bit` is LSP's `WatchKind`: 1 create, 2 change, 4 delete.
+   * for. `kind` is one of its bits.
    */
-  matches(path: string, bit: 1 | 2 | 4): boolean;
+  matches(path: string, kind: WatchKind): boolean;
   /** The names of `EXCLUDED` its patterns ask for by name. */
   included(): ReadonlySet<string>;
   /** The batch's changes it matched; never empty. */
@@ -107,7 +112,7 @@ export interface RootSubscriber {
 
 export interface RootWatcherOptions {
   /** Walk the tree here (`tree`) or let the platform recurse (`native`). */
-  readonly mode?: "tree" | "native";
+  readonly mode?: WatchMode;
 }
 
 /** What a directory that is not watched held when it was last read: each entry, and what tells a change of it. */
@@ -120,15 +125,18 @@ interface Walk {
   failure: unknown;
 }
 
+/** How a root is watched: a watch per folder, or one the system keeps over the tree. */
+export type WatchMode = "tree" | "native";
+
 /** The mode a platform watches in: see the top of this file. */
-export function defaultMode(platform = process.platform): "tree" | "native" {
+export function defaultMode(platform = process.platform): WatchMode {
   return platform === "linux" ? "tree" : "native";
 }
 
 /** One root's watcher. Made and closed by `watchRoot`. */
 export class RootWatcher {
   readonly root: string;
-  readonly #mode: "tree" | "native";
+  readonly #mode: WatchMode;
   readonly #subscribers = new Set<RootSubscriber>();
   /** `tree`: one watch per directory; `native`: the root's one. */
   readonly #watches = new Map<string, FolderWatch>();
@@ -497,7 +505,8 @@ export class RootWatcher {
     const changes: WatchedChange[] = [];
     const renamed: string[] = [];
     for (const [path, kind] of batch) {
-      if (kind === "change") changes.push({ path, type: 2 });
+      if (kind === "change")
+        changes.push({ path, type: FileChangeType.Changed });
       else renamed.push(path);
     }
     // Whether each renamed path is there: created, or deleted. One that
@@ -520,7 +529,12 @@ export class RootWatcher {
       const stat = stats[i]!;
       changes.push({
         path,
-        type: stat === "gone" ? 3 : stat === "unknown" ? 2 : 1,
+        type:
+          stat === "gone"
+            ? FileChangeType.Deleted
+            : stat === "unknown"
+              ? FileChangeType.Changed
+              : FileChangeType.Created,
       });
       // A root watched whole needs no walk of its new directories; one that
       // could not be watched is compared by directory, as a tree's.
@@ -539,10 +553,7 @@ export class RootWatcher {
     });
     for (const subscriber of this.#subscribers) {
       const mine = changes.filter((change) =>
-        subscriber.matches(
-          change.path,
-          change.type === 1 ? 1 : change.type === 2 ? 2 : 4,
-        ),
+        subscriber.matches(change.path, WATCHED_AS[change.type]),
       );
       if (mine.length > 0) subscriber.changed(mine);
     }

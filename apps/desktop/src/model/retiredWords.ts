@@ -7,6 +7,8 @@
  * Imports nothing: read while the settings' tables are loaded.
  */
 
+import { commandTitle } from "./commands.js";
+
 /** Why an agent taken back from the orchestrator is said no more. */
 const NO_TAKING_BACK =
   "マスターがエージェントを Orchestrator から取り戻すことはなくなりました: 空いたタスクは別のエージェントのもので、マスターはメンバーと直接話します (`direct_talk`)";
@@ -15,6 +17,8 @@ const NO_TAKING_BACK =
 const renamed = (now: string): string => `\`${now}\` に改名されました`;
 
 /** The task loop's notices, which replaced the old idle and stalled types. */
+const LEADER_DECIDES_AS_RULE =
+  "タスクについてリーダーが決めることは規則の種類のエスカレーションです";
 const THE_LOOP =
   "誰も動かしていないタスクは DevHub が扱います: メンバーには動いていないこと (`no_progress`)、リーダーにはメンバーがいないこと (`start_member`) を伝え、どれも同じ段 (メンバー、リーダー、マスターへの困りごと) を上がります";
 const CLOSED_BY_DEVHUB =
@@ -65,8 +69,7 @@ export const RETIRED_WORDS = {
     "gate.stalled":
       "予定の時刻を過ぎたゲートは、そのゲートについての専用の番 (`devhub.gate_overdue`) で、止めているタスクを添えてリーダーに 1 度伝えます",
     "task.human_direct": DIRECT_TALK,
-    "escalation.withdrawn":
-      "DevHub は、メンバーが動き出したときやマスターが一括で確かめ直したとき (「一括再確認」) にエージェントのエスカレーションを取り下げ、上げた者に見直すよう伝えます",
+    "escalation.withdrawn": `DevHub は、メンバーが動き出したときやマスターが一括で確かめ直したとき (「${commandTitle("orchestrator_recheck")}」) にエージェントのエスカレーションを取り下げ、上げた者に見直すよう伝えます`,
     "task.unowned": THE_LOOP,
     "task.stalled": THE_LOOP,
     "task.runnable": FREED_BY_THE_PLAN,
@@ -80,13 +83,11 @@ export const RETIRED_WORDS = {
     "escalation.stale": PREMISE_AT_ANSWER,
     triage:
       "対応の要ることは、起きたときに 1 度、それぞれ 1 行で伝えます。計画の見直しは `timer.review_plan`、ゲートの確認は `gate.check` です",
-    needs_action:
-      "対応の要ることごとに 1 つの種類に分かれ、起きたときに 1 度伝えます: `agent.untasked`、`gate.check`。タスクについてリーダーが決めることは規則の種類のエスカレーションです",
+    needs_action: `対応の要ることごとに 1 つの種類に分かれ、起きたときに 1 度伝えます: \`agent.untasked\`、\`gate.check\`。${LEADER_DECIDES_AS_RULE}`,
     escalation_withdrawn: PREMISE_AT_ANSWER,
     "task.integration":
       "統合はふつうのタスクになりました (`task new … --after A --before B`)。衝突を見つけた者が作ります: 知らせることはありません",
-    unsettled:
-      "変化ごとに 1 つの種類に分かれました (`agent.untasked`、`gate.check`): どの行も対象とすることを言います。タスクについてリーダーが決めることは規則の種類のエスカレーションです",
+    unsettled: `変化ごとに 1 つの種類に分かれました (\`agent.untasked\`、\`gate.check\`): どの行も対象とすることを言います。${LEADER_DECIDES_AS_RULE}`,
     "escalation.stalled": MANAGED_STOPS,
     "escalation.waiting_reminder": WAITING_IS_THE_PLAN,
     "escalation.wait_due": `時刻は計画のゲートになりました: ${FREED_BY_THE_PLAN}`,
@@ -139,9 +140,9 @@ export const RETIRED_WORDS = {
   /** A key of a workflow's state. */
   "workflow state": {
     done_allowed:
-      'done_allowed はなくなりました: done_allowed = true なら done = "confirm" (task done がマスターに聞く)、done_allowed = true と done_confirm = false なら done = "self" (task done ですぐ閉じる) と書き、done_allowed を消してください (docs/orchestrator.md「Workflows」)。',
+      'done_allowed はなくなりました: done_allowed = true なら done = "confirm"、done_allowed = true と done_confirm = false なら done = "self" と書き、done_allowed を消してください (docs/orchestrator.md「Workflows」)。',
     done_confirm:
-      'done_confirm はなくなりました: done_allowed = true と done_confirm = false なら done = "self" (task done ですぐ閉じる)、done_confirm = true なら done = "confirm" と書き、done_allowed と done_confirm を消してください (docs/orchestrator.md「Workflows」)。',
+      'done_confirm はなくなりました: done_allowed = true と done_confirm = false なら done = "self"、done_confirm = true なら done = "confirm" と書き、done_allowed と done_confirm を消してください (docs/orchestrator.md「Workflows」)。',
     requires_review:
       'requires_review はなくなりました: マスターの承認はワークフローの工程になりました。マスターがその工程を承認してから入れる状態 (レビューのあとの状態) に approval = "<step>" と書き、requires_review を消してください (docs/orchestrator.md「Workflows」)。',
   },

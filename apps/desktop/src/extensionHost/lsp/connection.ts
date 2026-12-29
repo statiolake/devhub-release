@@ -38,7 +38,7 @@ import {
   type MessageConnection,
 } from "vscode-jsonrpc/node";
 
-import { failureText } from "../../model/failure.js";
+import { failureText, asError } from "../../model/failure.js";
 import type { TraceSink } from "./trace.js";
 
 export { CancellationTokenSource, ResponseError };
@@ -46,6 +46,10 @@ export type { CancellationToken };
 
 /** DevHub's error code: the server went away before it answered. */
 export const LSP_GONE = -32099;
+
+/** The two methods of LSP's base protocol, which the packages export no name of. */
+export const PROGRESS = "$/progress";
+export const CANCEL_REQUEST = "$/cancelRequest";
 
 type RequestHandler = (params: unknown) => unknown | Promise<unknown>;
 
@@ -229,7 +233,7 @@ export class LspConnection {
     // `$/progress` the library takes for its own; a token of the server's
     // is "unhandled" there, and heard here.
     this.#connection.onUnhandledProgress((params) => {
-      this.#notifications.get("$/progress")?.(params);
+      this.#notifications.get(PROGRESS)?.(params);
     });
     this.#connection.listen();
   }
@@ -276,10 +280,7 @@ export class LspConnection {
         // The library closed with the server's pipes, which can come before
         // its exit: the call waits for `end`, and fails as the did.
         if (failure instanceof ConnectionError) return;
-        if (this.#pending.delete(call))
-          reject(
-            failure instanceof Error ? failure : new Error(String(failure)),
-          );
+        if (this.#pending.delete(call)) reject(asError(failure));
       };
       let sent: Promise<unknown>;
       try {
@@ -351,8 +352,4 @@ export class LspConnection {
       throw new ResponseError(ErrorCodes.InternalError, failureText(failure));
     }
   }
-}
-
-export function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

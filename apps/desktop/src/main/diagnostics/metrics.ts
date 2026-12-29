@@ -15,6 +15,8 @@ import type { TitleBarMode } from "../../model/configTables/appearance.js";
 import type { RuntimeReading } from "../runtime/runtime.js";
 import type { NoticesReading } from "./notices.js";
 import type { WorkspaceRepositoryRound } from "./rounds.js";
+import type { ClientInfo } from "../terminal/ports.js";
+import type { ElectronProcess } from "./taskTree.js";
 
 /**
  * What DevHub knows about one of its own renderers: one of its pages. The
@@ -39,17 +41,12 @@ export interface ViewIdentity {
 }
 
 /** The subset of `Electron.ProcessMetric` a reading needs. */
-export interface ProcessMetricInput {
-	readonly pid: number;
-	readonly type: string;
-	readonly name?: string;
+export interface ProcessMetricInput extends ElectronProcess {
 	readonly cpu: { readonly percentCPUUsage: number };
 	readonly memory: { readonly workingSetSize: number };
 }
 
-export interface ProcessReading {
-	readonly pid: number;
-	readonly type: string;
+export interface ProcessReading extends Pick<ElectronProcess, "pid" | "type"> {
 	readonly name: string | undefined;
 	readonly cpuPercent: number;
 	readonly memoryKb: number;
@@ -115,7 +112,7 @@ export interface MetricsReport {
 	 * that leak becomes a number. Compare it with the terminals that are open:
 	 * a count that climbs across window reloads is clients being left behind.
 	 */
-	readonly terminalClients: readonly TerminalClientReading[];
+	readonly terminalClients: readonly ClientInfo[];
 	/**
 	 * The machines DevHub is running things on, one entry each.
 	 *
@@ -212,26 +209,23 @@ export interface RuntimeCostReading extends RuntimeReading {
 	readonly execPerRound: number;
 }
 
-/** One attached tmux client, as a reading names it. */
-export interface TerminalClientReading {
-	readonly tty: string;
-	readonly session: string;
-}
-
-export interface MetricsInput {
+export interface MetricsInput
+	extends Pick<
+		MetricsReport,
+		| "uptimeMs"
+		| "titleBar"
+		| "mainProcessCpu"
+		| "views"
+		| "counters"
+		| "terminalClients"
+		| "terminalLauncher"
+		| "pendingSweeps"
+		| "repositoryRounds"
+		| "notices"
+	> {
 	readonly takenAt: number;
-	readonly uptimeMs: number;
-	readonly titleBar: TitleBarMode;
-	readonly mainProcessCpu: CpuTime;
 	readonly processMetrics: readonly ProcessMetricInput[];
-	readonly views: readonly ViewIdentity[];
-	readonly counters: CountersReading;
-	readonly terminalClients: readonly TerminalClientReading[];
 	readonly runtimes: readonly RuntimeReading[];
-	readonly terminalLauncher: readonly TerminalLauncherStatus[];
-	readonly pendingSweeps: readonly MachineId[];
-	readonly repositoryRounds: readonly WorkspaceRepositoryRound[];
-	readonly notices: NoticesReading;
 	/** Reconcile rounds in the last minute, by machine. See `rounds.ts`. */
 	readonly roundsLastMinute: (id: MachineId) => number;
 }

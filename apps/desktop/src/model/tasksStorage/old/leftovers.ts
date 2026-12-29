@@ -3,8 +3,8 @@
  * dropped in a file of any version, each thing said.
  */
 
+import { isRecord, stringsIn, recordsIn, listIn } from "../../record.js";
 import { isNumbered, type GateId, gateId } from "../../orchestrationIds.js";
-import { isRecord } from "../../escalationChecks.js";
 import { screenedKind } from "../../escalationKinds.js";
 import { onTheBoard } from "../../escalationRules.js";
 import { escalationState } from "../../escalations.js";
@@ -13,9 +13,13 @@ import { termWords } from "../../gateTerms.js";
 import { withoutGate } from "../../gateRules.js";
 import { gateRef, isTaskRef, refId } from "../../plan.js";
 import { withOneOffs } from "../../row.js";
-import type { TasksFile } from "../../tasksFile.js";
+import {
+  type TasksFile,
+  escalationsTold,
+  type ToldTasks,
+} from "../../tasksFile.js";
 import { conditionFrom, edgeFrom } from "../current/plan.js";
-import { eachOf, itemRef, list, type Stored } from "./values.js";
+import { eachOf, itemRef, type Stored } from "./values.js";
 import { withGuessedSatisfier } from "./versions1to5.js";
 
 /** A task's keys an older build kept that nothing reads now, and what each was. */
@@ -112,8 +116,8 @@ export function withLeftoversTold(
 function withoutLinkChecks(value: Stored, { said, notices }: Told): Stored {
   if (!("linkChecks" in value)) return value;
   const { linkChecks, ...rest } = value;
-  const tasks = list(value["tasks"]).filter(isRecord);
-  const checks = list(linkChecks);
+  const tasks = recordsIn(value["tasks"]);
+  const checks = listIn(linkChecks);
   if (checks.length === 0)
     said.push(
       `an empty list of link checks (linkChecks) was dropped: nothing waits on GitHub apart from the pull-request sync.`,
@@ -127,14 +131,8 @@ function withoutLinkChecks(value: Stored, { said, notices }: Told): Stored {
     }
     const id = check["task"];
     const task = tasks.find((one) => one["id"] === id);
-    const pulls = list(check["pulls"]).filter(
-      (one): one is string => typeof one === "string",
-    );
-    if (
-      task !== undefined &&
-      !isRecord(task["done"]) &&
-      typeof task["issue"] === "string"
-    ) {
+    const pulls = stringsIn(check["pulls"]);
+    if (task !== undefined && typeof task["issue"] === "string") {
       said.push(
         `%${String(id)}'s link check was dropped: its pull requests stay under its Issue and are settled against GitHub by the pull-request sync.`,
       );
@@ -143,9 +141,7 @@ function withoutLinkChecks(value: Stored, { said, notices }: Told): Stored {
     const why =
       task === undefined
         ? "the task is gone"
-        : isRecord(task["done"])
-          ? "the task is done"
-          : "the task has no Issue, and which Issue the pull request closes is no longer read from GitHub for a conversion";
+        : "the task has no Issue, and which Issue the pull request closes is no longer read from GitHub for a conversion";
     if (pulls.length === 0)
       said.push(
         `%${String(id)}'s link check, with no pull request, was dropped: ${why}.`,
@@ -154,7 +150,7 @@ function withoutLinkChecks(value: Stored, { said, notices }: Told): Stored {
       said.push(
         `%${String(id)}'s pull request ${pr}, waiting on a link check, was dropped: ${why}; the task starts with no pull requests.`,
       );
-    if (task !== undefined && !isRecord(task["done"]) && pulls.length > 0)
+    if (task !== undefined && pulls.length > 0)
       notices.links_changed.push(
         `- %${String(id)}「${String(task["title"])}」: PR ${pulls.map((one) => itemRef(one) ?? one).join(", ")} を外した: PR が閉じる Issue は変換のために GitHub から読まなくなった。このタスクは Issue なし`,
       );
@@ -230,11 +226,11 @@ const GONE_TERMS: readonly unknown[] = [
  */
 function withoutGoneGates(value: Stored, told: Told): Stored {
   const gone = (conditions: unknown) =>
-    list(conditions).find(
+    listIn(conditions).find(
       (one): one is Stored => isRecord(one) && GONE_TERMS.includes(one["kind"]),
     );
   const takenOff = (what: string, conditions: unknown, from: string) => {
-    const words = list(conditions).map((one) => {
+    const words = listIn(conditions).map((one) => {
       if (isRecord(one) && one["kind"] === "cmd")
         return `cmd '${String(one["command"])}'`;
       if (isRecord(one) && GONE_TERMS.includes(one["kind"]))
@@ -253,7 +249,7 @@ function withoutGoneGates(value: Stored, told: Told): Stored {
     const { until, waitNote, checkAt, ...rest } = one;
     void waitNote;
     void checkAt;
-    if (!isRecord(one["done"]) && one["wakeMet"] === undefined)
+    if (one["wakeMet"] === undefined)
       takenOff("待ち", until, `%${String(one["id"])}`);
     return rest;
   });
@@ -261,7 +257,7 @@ function withoutGoneGates(value: Stored, told: Told): Stored {
     if (gone(one["conditions"]) === undefined) return one;
     if (!(met && isRecord(one["satisfied"])) && isNumbered(one["id"])) {
       const id = gateId(one["id"]);
-      const held = list(value["edges"]).flatMap((edge) => {
+      const held = listIn(value["edges"]).flatMap((edge) => {
         const { from, to } = edgeFrom(edge) ?? {};
         return from === gateRef(id) && to !== undefined && isTaskRef(to)
           ? [`%${String(refId(to))}`]
@@ -276,7 +272,7 @@ function withoutGoneGates(value: Stored, told: Told): Stored {
     }
     return {
       ...one,
-      conditions: list(one["conditions"]).map((each) =>
+      conditions: listIn(one["conditions"]).map((each) =>
         !isRecord(each) || !GONE_TERMS.includes(each["kind"])
           ? each
           : each["kind"] === "cmd"
@@ -384,10 +380,7 @@ export function retireStopEscalations(
  * put on the board as one raised now is (`onTheBoard`): its screening and
  * the screener's verdict dropped, its kind's buttons. Each said.
  */
-export function unscreenApprovals(file: TasksFile): {
-  readonly file: TasksFile;
-  readonly said: readonly string[];
-} {
+export function unscreenApprovals(file: TasksFile): ToldTasks {
   const said: string[] = [];
   const escalations = file.escalations.map((one) => {
     if (!unreleased(one) || screenedKind(one.kind)) return one;
@@ -399,9 +392,7 @@ export function unscreenApprovals(file: TasksFile): {
     void _screener;
     return onTheBoard(rest);
   });
-  return said.length === 0
-    ? { file, said }
-    : { file: { ...file, escalations }, said };
+  return escalationsTold(file, escalations, said);
 }
 
 /**
@@ -411,10 +402,7 @@ export function unscreenApprovals(file: TasksFile): {
  * (`Escalation.screening`): shown, the screener reads it on its way to the
  * master, as one raised now. DevHub's (a condition) are no agent's. Each said.
  */
-export function screenLeaderDrafts(file: TasksFile): {
-  readonly file: TasksFile;
-  readonly said: readonly string[];
-} {
+export function screenLeaderDrafts(file: TasksFile): ToldTasks {
   const said: string[] = [];
   const escalations = file.escalations.map((one) => {
     if (
@@ -432,9 +420,7 @@ export function screenLeaderDrafts(file: TasksFile): {
     );
     return { ...one, screening: {} };
   });
-  return said.length === 0
-    ? { file, said }
-    : { file: { ...file, escalations }, said };
+  return escalationsTold(file, escalations, said);
 }
 
 /**

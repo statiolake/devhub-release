@@ -2,7 +2,7 @@
  * A task (`%12`) or an escalation (`!12`) written in DevHub's notation, drawn
  * as a link to it: on the Orchestrator screen, the task's popover over the
  * diagram, or the escalation's task page — where `devhub:task/12` and
- * `devhub:escalation/12` go (`model/devhubLinkNavigation.ts`).
+ * `devhub:escalation/12` go (`ipc/devhubLinkNavigation.ts`).
  *
  * Unlike a `devhub:` chip, the author's own text stays: `%12` reads as it
  * was written, with the title on hover. A number the page does not know —
@@ -14,33 +14,27 @@
  * (`linkMenu.ts`).
  */
 
+import type { ClosedKind } from "../../model/archive";
 import type { ReactNode } from "react";
 import {
-  formatDevhubLink,
   resolveDevhubLink,
   linkTargetName,
   type DevhubLink,
 } from "../../model/devhubLink";
-import { useDevhubLinks } from "./DevhubLink";
-import { devhubMenu, linkMenuHandlers } from "./linkMenu";
+import { linkHandlers, useDevhubLinks } from "./DevhubLink";
 
 export function RefLink({
   to,
   children,
 }: {
-  readonly to: Extract<DevhubLink, { kind: "task" | "escalation" }>;
+  readonly to: Extract<DevhubLink, { kind: ClosedKind }>;
   readonly children: ReactNode;
 }) {
   const links = useDevhubLinks();
   if (links === undefined) return <>{children}</>;
   const resolved = resolveDevhubLink(to, links.places);
   if (!resolved.found) return <>{children}</>;
-  const open = () => links.navigate(resolved.target);
-  const menu = linkMenuHandlers(
-    () => devhubMenu(formatDevhubLink(to), { open, copyLink: links.copyLink }),
-    links.showContextMenu,
-    links.reportFailure,
-  );
+  const { onPress, ...menu } = linkHandlers(resolved.target, links);
   return (
     <button
       type="button"
@@ -48,13 +42,8 @@ export function RefLink({
       className="conversation-ref-link"
       data-kind={to.kind}
       title={linkTargetName(resolved.target)}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        void open().catch(links.reportFailure);
-      }}
-      onContextMenu={menu.onContextMenu}
-      onKeyDown={menu.onKeyDown}
+      onClick={onPress}
+      {...menu}
     >
       {children}
     </button>

@@ -4,6 +4,8 @@
  * `test/browser`'s.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import type { AgentId } from "../../model/ids.js";
 import { EventEmitter } from "node:events";
 import { questionsFor } from "../questions/questions.testKit.js";
 import type { BrowserGrant } from "../../model/grants.js";
@@ -91,7 +93,7 @@ export function browser(
 		readonly full?: object;
 		/** Each page as it is made. */
 		readonly prepare?: (page: FakeContents) => void;
-		readonly touched?: (tab: BrowserTab, agentId: string) => void;
+		readonly touched?: (tab: BrowserTab, agentId: AgentId) => void;
 	} = {},
 ) {
 	const state: { grants: readonly BrowserGrant[] } = { grants: ["private"] };
@@ -102,7 +104,7 @@ export function browser(
 	const impl: InstanceType<typeof WorkspaceBrowserImpl> =
 		new WorkspaceBrowserImpl({
 			clearSite: () => Promise.reject(new Error("not in this test")),
-			workspaceId: "w1",
+			workspaceId: aWorkspaceId("w1"),
 			profile: {
 				session: full as unknown as Electron.Session,
 				partition: "persist:w1",
@@ -144,6 +146,7 @@ export function browser(
 			),
 			targetUrl: () => undefined,
 			changed: () => undefined,
+			isOnScreen: () => true,
 			onScreen: () => false,
 			pageOnScreen: () => false,
 			overlay: () => undefined,

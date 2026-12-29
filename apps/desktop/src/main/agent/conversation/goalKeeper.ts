@@ -36,20 +36,27 @@
  * until the past has been read (`KeeperPorts.live`).
  */
 
-import { cutTo } from "../../../model/cutText.js";
+import { ofThisTurn } from "../../../model/conversationReadings.js";
+import { PROGRAM_GONE_WHY } from "../../../model/agentLoop.js";
+import { isTopMessage } from "../../../model/turns.js";
+import { cutTo, withoutStop } from "../../../model/cutText.js";
 import {
 	standsHeld,
-	underReview,
 	type ConversationEvent,
 	type Transcript,
 	type TurnEndEntry,
 	turnOf,
+	ownWords,
+	type EntryId,
+	firstAgreed,
 } from "../../../model/conversation.js";
 import { activityExcerpt } from "../../../model/devhubEscalation.js";
 import {
 	type GoalRequest,
 	type GoalStatus,
 	goalOver,
+	goalGoesOn,
+	hasItWork,
 } from "../../../model/goal.js";
 import {
 	GOAL_REASON_CHARS,
@@ -75,6 +82,9 @@ export const SILENT_CHECKS = 3;
  */
 export const RETRIES_MS: readonly number[] = [60_000, 5 * 60_000, 15 * 60_000];
 
+/** How far a goal's conversation went: its last message or turn's end, `start` for none yet, or `CLOSED`. */
+export type GoalMark = EntryId | "start" | typeof CLOSED;
+
 /** A goal as it is kept: `checking` and `check-waiting` are only ever shown, of an active one. */
 interface KeptGoal {
 	readonly objective: string;
@@ -82,7 +92,7 @@ interface KeptGoal {
 	/** Whether the Agent has been given the objective since it was set or gone on with. */
 	readonly told: boolean;
 	/** The last message or turn's end dealt with (`goalMarker`). */
-	readonly seen: string;
+	readonly seen: GoalMark;
 	/** Checks that found it unmet. */
 	readonly checks: number;
 	/** How many of the last of them were in a row over a turn with no tool call. */
@@ -91,14 +101,14 @@ interface KeptGoal {
 	readonly tokensUsed: number | undefined;
 	readonly tokenBudget: number | undefined;
 	/** The last message or turn's end when it was set: its spending is what comes after. */
-	readonly since: string;
+	readonly since: GoalMark;
 	/** What it had spent when the Agent it was set on was closed: its turns' ends are not in this journal. */
 	readonly spentBefore?: number | undefined;
 	/** `AgentGoal.lastReason`. */
 	readonly reason: string | undefined;
 	/** The check of the turn's end `end` failed so many times in a row, and is due again. */
 	readonly retry?:
-		| { readonly end: string; readonly failures: number; readonly at: number }
+		| { readonly end: EntryId; readonly failures: number; readonly at: number }
 		| undefined;
 }
 
@@ -132,12 +142,12 @@ export function goalOpening(objective: string): string {
 
 /** The words that send it back to work after a check found the goal unmet. */
 export function goalContinuation(reason: string): string {
-	return `目標はまだ達成されていません: ${reason.replace(/[。.\s]+$/u, "")}。続けてください。`;
+	return `目標はまだ達成されていません: ${withoutStop(reason.trimEnd())}。続けてください。`;
 }
 
 /** The conversation's last top-level message or turn's end; `start`: none yet. */
 export function goalMarker(transcript: Transcript): {
-	readonly id: string;
+	readonly id: Exclude<GoalMark, typeof CLOSED>;
 	readonly end: TurnEndEntry | undefined;
 	/** Where in the entries it is; -1 for none. */
 	readonly at: number;
@@ -146,23 +156,14 @@ export function goalMarker(transcript: Transcript): {
 	for (let at = entries.length - 1; at >= 0; at -= 1) {
 		const entry = entries[at]!;
 		if (entry.kind === "turn-end") return { id: entry.id, end: entry, at };
-		if (
-			(entry.kind === "user" || entry.kind === "command") &&
-			entry.parent === null
-		)
-			return { id: entry.id, end: undefined, at };
+		if (isTopMessage(entry)) return { id: entry.id, end: undefined, at };
 	}
 	return { id: "start", end: undefined, at: -1 };
 }
 
 /** Whether the turn that ended at `at` called a tool. */
 function calledTool(transcript: Transcript, at: number): boolean {
-	for (let index = at - 1; index >= 0; index -= 1) {
-		const entry = transcript.entries[index]!;
-		if (entry.kind === "turn-end") return false;
-		if (entry.kind === "tool") return true;
-	}
-	return false;
+	return [...ofThisTurn(transcript, at)].some((entry) => entry.kind === "tool");
 }
 
 /** What a turn spent, by its own report: a goal's tokens leave out what the cache gave. */
@@ -198,17 +199,9 @@ function added(
 
 /** The Agent's last words, whole: what an excerpt cuts. */
 function lastWords(transcript: Transcript, at: number): string | undefined {
-	for (let index = at - 1; index >= 0; index -= 1) {
-		const entry = transcript.entries[index]!;
-		if (entry.kind === "turn-end") return undefined;
-		if (entry.kind !== "assistant" || entry.parent !== null) continue;
-		const words = entry.blocks
-			.flatMap((block) =>
-				block.kind === "text" ? [block.markdown.trim()] : [],
-			)
-			.filter((each) => each !== "")
-			.join("\n");
-		if (words !== "") return words;
+	for (const entry of ofThisTurn(transcript, at)) {
+		const words = ownWords(entry);
+		if (words !== undefined) return words;
 	}
 	return undefined;
 }
@@ -232,7 +225,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 	protected readonly origin = "goal";
 	protected readonly shows = "goal";
 	/** The check that is out: on which turn's end. */
-	#check: { readonly end: string } | undefined;
+	#check: { readonly end: EntryId } | undefined;
 	/** Set while a check that failed is due again. */
 	readonly #retry: DueTimer;
 
@@ -261,7 +254,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 			n: 1,
 			goal: {
 				...goal,
-				...(goal.status === "active" || goal.status === "usage-limited"
+				...(goalGoesOn(goal.status)
 					? {
 							status: "paused",
 							reason: "エージェントを閉じたため、一時停止しました。",
@@ -291,7 +284,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 	 * could check.
 	 */
 	async request(request: GoalRequest): Promise<void> {
-		if (request.action === "set" || request.action === "resume") {
+		if (hasItWork(request)) {
 			if (request.action === "resume") this.#resumable();
 			await this.judge.ready().catch((failure: unknown) => {
 				throw new ConversationRefused(
@@ -351,7 +344,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 			case "pause": {
 				const goal = this.#set("止める");
 				if (goal.status === "paused") return;
-				if (goal.status !== "active" && goal.status !== "usage-limited")
+				if (!goalGoesOn(goal.status))
 					throw new ConversationRefused(
 						"この目標はもう進んでいないので、一時停止するものがありません。外すには /goal clear を使ってください。",
 					);
@@ -384,7 +377,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 
 	/** Nothing goes on by itself then, the goal included, read back as much as now. */
 	override programGone(): void {
-		this.#pause("エージェントのプログラムが止まったため");
+		this.#pause(PROGRAM_GONE_WHY);
 	}
 
 	/**
@@ -408,7 +401,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 			return this.#pause("別のセッションに移ったため");
 		if (state.phase === "broken")
 			return this.#pause(`会話が止まったため (${state.failure.detail})`);
-		const next = transcript.pending.find((each) => !underReview(each));
+		const next = firstAgreed(transcript.pending);
 		if (next !== undefined && standsHeld(next))
 			return this.#pause("送れなかったメッセージが残っているため");
 		const marker = goalMarker(transcript);
@@ -616,7 +609,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 
 	#pause(why: string): void {
 		const goal = this.value;
-		if (goal?.status !== "active" && goal?.status !== "usage-limited") return;
+		if (goal === undefined || !goalGoesOn(goal.status)) return;
 		this.#dropCheck();
 		this.#change({
 			...goal,

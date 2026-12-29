@@ -20,20 +20,21 @@
  * a pointer lost on the way (`window/pointerDrag.ts`).
  */
 
+import type { WorkspaceId } from "../../model/ids";
 import type { PageId } from "../../model/pageId";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { copiesOnDrop } from "../../model/droppedPaths";
 import { hostPlatform } from "../../model/keyNotation";
 import {
-  allPanes,
+  paneShown,
   paneIdsOf,
   tabIndexOf,
   type WorkspaceLayout,
 } from "../../model/layoutShape";
 import { pageHeld } from "../../model/pageKinds";
 import { unitOf } from "../../model/layoutTree";
-import type { LayoutRect } from "../../model/geometry";
+import type { LayoutRect, Point } from "../../model/geometry";
 import { motionMs } from "../motion";
 import {
   clearDrag,
@@ -49,7 +50,7 @@ import {
   pageOver,
 } from "../pageDrops/router";
 import { forgetDropOrigin, noteDropOrigin } from "../window/paneDropOrigin";
-import { followPointer, useDragMark } from "../window/pointerDrag";
+import { followDrag, useDragMark } from "../window/pointerDrag";
 import {
   bodyOf,
   edgeDropRect,
@@ -63,7 +64,7 @@ import {
   type PaneDrop,
 } from "./paneDrop";
 import { tabName } from "../../model/tabNames";
-import { DRAG_THRESHOLD, MEANT_MS } from "../../model/hand";
+import { MEANT_MS } from "../../model/hand";
 
 /** How long a tab is under a dragged pane before it is shown, where motion is off. */
 const DWELL_MS = MEANT_MS;
@@ -73,13 +74,13 @@ type PaneDragSource = { readonly pane: PageId } | { readonly tab: number };
 
 export interface PaneDrag {
   /** The panes in the air: they dim in place. */
-  readonly panes: ReadonlySet<string>;
+  readonly panes: ReadonlySet<PageId>;
   readonly drop: PaneDrop | undefined;
 }
 
 interface Flight {
   readonly source: PaneDragSource;
-  readonly panes: ReadonlySet<string>;
+  readonly panes: ReadonlySet<PageId>;
   readonly name: string;
   /** The tab dragged was the one on screen: it is shown again if it goes nowhere. */
   readonly back: boolean;
@@ -95,11 +96,11 @@ interface Flight {
 }
 
 export interface PaneDragPorts {
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   readonly layout: WorkspaceLayout | undefined;
   /** The panes on screen, in the tree's own coordinates. */
-  readonly boxes: ReadonlyMap<string, LayoutRect> | undefined;
-  readonly labels: Readonly<Record<string, string>> | undefined;
+  readonly boxes: ReadonlyMap<PageId, LayoutRect> | undefined;
+  readonly labels: Readonly<Record<PageId, string>> | undefined;
   /** The tree's own element, which holds the strip. */
   root(): HTMLElement | null;
   act(words: readonly string[]): void;
@@ -111,19 +112,16 @@ function modifierName(): string {
 }
 
 /** The page drawn in a pane now; none where its page is drawn in another. */
-function pageIn(pane: string): Element | null {
+function pageIn(pane: PageId): Element | null {
   return document.querySelector(`.pane-page[data-pane="${CSS.escape(pane)}"]`);
 }
 
 export function usePaneDrag(ports: PaneDragPorts): {
   readonly drag: PaneDrag | undefined;
   /** A press on a pane's grip. */
-  startPane(pane: string, event: ReactPointerEvent<HTMLElement>): void;
+  startPane(pane: PageId, event: ReactPointerEvent<HTMLElement>): void;
   /** A tab over the panes; undefined: back in the strip, or given up. */
-  tabOut(
-    tab: number,
-    at: { readonly x: number; readonly y: number } | undefined,
-  ): void;
+  tabOut(tab: number, at: Point | undefined): void;
   /** The tab over the panes was let go. */
   tabLetGo(): void;
 } {
@@ -188,7 +186,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
     const origin = root()?.getBoundingClientRect();
     if (at?.moved !== true || origin === undefined) return;
     const isPane = "pane" in at.source;
-    const none = new Map<string, LayoutRect>();
+    const none = new Map<PageId, LayoutRect>();
     const asked: { page: ReturnType<typeof pageOver> } = { page: undefined };
     const drop = paneDropAt(
       { x: at.x - origin.left, y: at.y - origin.top },
@@ -296,10 +294,8 @@ export function usePaneDrag(ports: PaneDragPorts): {
         "pane" in source ? unitOf(layout, source.pane) : paneIdsOf(tab!.root);
       const held = "pane" in source ? source.pane : ids[0];
       const page =
-        "tab" in source && ids.length > 1
-          ? undefined
-          : allPanes(layout).find((one) => one.id === held);
-      const called = (id: string) => labels?.[id] ?? "";
+        "tab" in source && ids.length > 1 ? undefined : paneShown(layout, held);
+      const called = (id: PageId) => labels?.[id] ?? "";
       const name =
         tab === undefined
           ? ids.map(called).join("  ·  ")
@@ -340,26 +336,16 @@ export function usePaneDrag(ports: PaneDragPorts): {
       const holds = (keys: { altKey: boolean; ctrlKey: boolean }) =>
         copiesOnDrop(hostPlatform(), keys);
       const key = (pressed: KeyboardEvent) => {
-        if (pressed.type === "keydown" && pressed.key === "Escape") {
-          pressed.preventDefault();
-          pressed.stopImmediatePropagation();
-          giveUp.current();
-          return;
-        }
         if (at.swaps === holds(pressed)) return;
         at.swaps = holds(pressed);
         look();
       };
-      giveUp.current = followPointer(event.nativeEvent, {
+      giveUp.current = followDrag(event.nativeEvent, {
         // The body, not the grip: the grip goes with its tab when another
         // tab is shown under the drag.
         on: document.body,
         moved: (moved) => {
-          at.moved ||=
-            Math.hypot(
-              moved.clientX - event.clientX,
-              moved.clientY - event.clientY,
-            ) >= DRAG_THRESHOLD;
+          at.moved = true;
           at.x = moved.clientX;
           at.y = moved.clientY;
           at.swaps = holds(moved);
@@ -382,10 +368,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
   useDragMark(drag === undefined ? undefined : "is-moving-pane");
 
   const tabOut = useCallback(
-    (
-      tab: number,
-      at: { readonly x: number; readonly y: number } | undefined,
-    ) => {
+    (tab: number, at: Point | undefined) => {
       if (at === undefined) {
         land();
         return;
@@ -428,7 +411,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
 /** Where the mark of a drop the layout does is, in the tree's own coordinates. */
 function markOf(
   drop: PaneDrop | undefined,
-  boxes: ReadonlyMap<string, LayoutRect>,
+  boxes: ReadonlyMap<PageId, LayoutRect>,
   source: PaneDragSource,
   layout: WorkspaceLayout | undefined,
 ): LayoutRect | undefined {

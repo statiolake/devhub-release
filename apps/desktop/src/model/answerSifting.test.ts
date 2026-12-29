@@ -22,7 +22,7 @@ describe("who reads the master's worded answer", () => {
     );
     expect(prompt).toContain("題: DB を移すか\n今夜か来週か");
     expect(prompt).toContain("選択肢: 今夜 / 来週");
-    expect(prompt).toContain("選んだ選択肢: 今夜\n静かな時間に");
+    expect(prompt).toContain("選択肢「今夜」 補足「静かな時間に」");
   });
 
   it.each([

@@ -1,3 +1,4 @@
+import { HandClock } from "../../model/clock.testKit.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { dispatcherIn } from "./events.fixture.js";
 import { describe, expect, it } from "vitest";
@@ -5,44 +6,14 @@ import type { OrchestratorConfig } from "../../model/configTables/orchestrator.j
 import type { OrchestratorEvent } from "./events.js";
 import { OrchestratorTimers } from "./timers.js";
 
-function clock() {
-	let now = 0;
-	const timers: { at: number; run: () => void; live: boolean }[] = [];
-	return {
-		now: () => now,
-		setTimer: (ms: number, run: () => void) => {
-			const timer = { at: now + ms, run, live: true };
-			timers.push(timer);
-			return {
-				cancel: () => {
-					timer.live = false;
-				},
-			};
-		},
-		advance(ms: number) {
-			const until = now + ms;
-			for (;;) {
-				const next = timers
-					.filter((one) => one.live && one.at <= until)
-					.sort((a, b) => a.at - b.at)[0];
-				if (next === undefined) break;
-				next.live = false;
-				now = next.at;
-				next.run();
-			}
-			now = until;
-		},
-	};
-}
-
 function world(defaults: OrchestratorConfig["timers"][number][]) {
-	const time = clock();
+	const time = new HandClock();
 	const fired: OrchestratorEvent[] = [];
 	const timers = new OrchestratorTimers({
 		defaults: () => defaults,
 		dispatch: (event) => fired.push(event),
 		now: time.now,
-		setTimer: time.setTimer,
+		after: time.after,
 	});
 	timers.sync();
 	return { time, fired, timers, defaults };
@@ -83,7 +54,7 @@ describe("the orchestrator's timers", () => {
 	});
 
 	it("are sent each on time, alone, even mid-turn and in saving", () => {
-		const time = clock();
+		const time = new HandClock();
 		const sent: string[] = [];
 		const dispatcher = dispatcherIn({
 			mode: "saving",
@@ -91,6 +62,7 @@ describe("the orchestrator's timers", () => {
 			settings: () => ({
 				event_prompt: "{EVENT}",
 				init_prompt: undefined,
+				permissions: [],
 				events: ["*"],
 			}),
 			deliver: (_agent, text) => {
@@ -105,7 +77,7 @@ describe("the orchestrator's timers", () => {
 			],
 			dispatch: (event) => dispatcher.dispatch(event),
 			now: time.now,
-			setTimer: time.setTimer,
+			after: time.after,
 		});
 		timers.sync();
 		time.advance(120_000);
@@ -123,7 +95,7 @@ describe("the orchestrator's timers", () => {
 	});
 
 	it("are off while off: each firing is dropped, logged, nothing is sent on turning on, and the next goes on schedule", () => {
-		const time = clock();
+		const time = new HandClock();
 		const sent: string[] = [];
 		const dispatcher = dispatcherIn({
 			mode: "off",
@@ -131,6 +103,7 @@ describe("the orchestrator's timers", () => {
 			settings: () => ({
 				event_prompt: "{EVENT}",
 				init_prompt: undefined,
+				permissions: [],
 				events: ["timer.*"],
 			}),
 			deliver: (_agent, text) => {
@@ -145,7 +118,7 @@ describe("the orchestrator's timers", () => {
 			],
 			dispatch: (event) => dispatcher.dispatch(event),
 			now: time.now,
-			setTimer: time.setTimer,
+			after: time.after,
 		});
 		timers.sync();
 		time.advance(150_000);

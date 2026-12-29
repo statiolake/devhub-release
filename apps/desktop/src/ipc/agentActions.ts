@@ -4,7 +4,7 @@
  * of it. Its page asks, on the desktop and on the phone.
  */
 
-import type { AgentActionTrigger } from "../model/agentActions.js";
+import type { ConfiguredAgentAction } from "../model/configTables/agentActions.js";
 import {
 	type AgentFailureRemedy,
 	isAgentFailureRemedy,
@@ -15,20 +15,9 @@ import { agent, by, named, takes } from "./takes.js";
 import type { AgentId } from "../model/ids.js";
 
 /** One thing DevHub can say to an agent, and what makes it say it. */
-export interface AgentActionWire {
-	readonly id: string;
+export interface AgentActionWire
+	extends Pick<ConfiguredAgentAction, "id" | "trigger" | "button"> {
 	readonly displayName: string;
-	/**
-	 * What fires it. The Issue flow offers every `issue` action as a choice;
-	 * every other trigger is a Smart Button's, drawn on an Agent's pane while
-	 * its condition holds (`smartButtonTriggers` in `model/agentActions.ts`).
-	 */
-	readonly trigger: AgentActionTrigger;
-	/**
-	 * Whether it is drawn as a Smart Button when its trigger holds. Always false
-	 * for an Issue action. The Agent actions sheet lists it either way.
-	 */
-	readonly button: boolean;
 }
 
 export const AGENT_ACTION_CALLS = family("agentActions", {
@@ -44,10 +33,7 @@ export const AGENT_ACTION_CALLS = family("agentActions", {
 	 * settled idle screen, so a shortcut pressed while the Agent is working
 	 * lands when it is next listening. A refusal says why.
 	 */
-	runAgentAction: call<
-		(agentId: string, actionId: string) => AppOutcomeWire,
-		[agentId: AgentId, actionId: string]
-	>({
+	runAgentAction: call<(agentId: AgentId, actionId: string) => AppOutcomeWire>({
 		heard: takes(["agentId", agent], ["actionId", named]),
 		phone: "acts",
 	}),
@@ -57,7 +43,7 @@ export const AGENT_ACTION_CALLS = family("agentActions", {
 	 * still offers it. Its own failure rejects.
 	 */
 	answerAgentFailure: call<
-		(agentId: string, remedy: AgentFailureRemedy) => void
+		(agentId: AgentId, remedy: AgentFailureRemedy) => void
 	>({
 		heard: takes(
 			["agentId", agent],

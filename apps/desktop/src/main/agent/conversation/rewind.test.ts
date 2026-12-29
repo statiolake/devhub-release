@@ -5,6 +5,7 @@
  * a second DevHub attaching to what the first left.
  */
 
+import { anAgentId } from "../../../model/ids.testKit.js";
 import { conversationWith } from "./ports.testKit.js";
 import {
 	reapHostGroups,
@@ -16,7 +17,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { rewindTargets } from "../../../model/conversationReadings.js";
-import type { Transcript } from "../../../model/conversation.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import type { AgentConversation } from "./conversation.js";
@@ -27,6 +27,7 @@ import {
 	hostSessionCommand,
 } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
+import { turnsEnded, idle, until } from "./conversation.testKit.js";
 
 /** The gitignored scratch root; never the OS temp directory. */
 const SCRATCH_ROOT = fileURLToPath(
@@ -48,7 +49,7 @@ function stateDirectory(): string {
 	const directory = agentStateDirectory(
 		home,
 		"0123456789ab",
-		"00000000-0000-4000-8000-0000000000e2",
+		anAgentId("00000000-0000-4000-8000-0000000000e2"),
 	);
 	mkdirSync(directory, { recursive: true });
 	return directory;
@@ -103,20 +104,6 @@ describe("rewinding through a real host", () => {
 								)
 							: [],
 				);
-		const until = async (
-			conversation: AgentConversation,
-			done: (transcript: Transcript) => boolean,
-		) => {
-			for (let tries = 0; tries < 200; tries += 1) {
-				if (done(conversation.reading().transcript)) return;
-				await new Promise((resolve) => setTimeout(resolve, 25));
-			}
-			throw new Error(
-				`the conversation did not get there: ${JSON.stringify(conversation.reading())}`,
-			);
-		};
-		const idle = (transcript: Transcript) =>
-			transcript.state.phase === "ready" && transcript.state.turn === "none";
 
 		const hosted = (link: HostLink) =>
 			hostOn(
@@ -130,10 +117,6 @@ describe("rewinding through a real host", () => {
 		});
 		conversation.start();
 		await until(conversation, idle);
-		const turnsEnded = (count: number) => (transcript: Transcript) =>
-			idle(transcript) &&
-			transcript.entries.filter((entry) => entry.kind === "turn-end").length ===
-				count;
 		for (const [index, text] of ["Say one", "Say two", "Say three"].entries()) {
 			await conversation.submit(text, []);
 			await until(conversation, turnsEnded(index + 1));

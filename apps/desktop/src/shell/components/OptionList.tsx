@@ -17,6 +17,7 @@
  * second line on each instead.
  */
 
+import { isAlone } from "../../model/keyPress";
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { placeCommandOf } from "../../editor/page/personKeymap";
 import { movedTo } from "../../model/picker";
@@ -64,8 +65,7 @@ export function optionKeyMove(
     case "pageUp":
       return movedTo(at, count, -page());
   }
-  const plain =
-    !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+  const plain = isAlone(event);
   return ends && plain && (event.key === "Home" || event.key === "End")
     ? stepTo(event.key, at, count)
     : undefined;
@@ -143,9 +143,9 @@ export function OptionList({
                 )}
                 {option.subtitle === undefined ? (
                   <>
-                    <span className="mac-option-name">{option.name}</span>
+                    <code className="mac-option-name">{option.name}</code>
                     {option.hint ? (
-                      <span className="mac-option-hint">{option.hint}</span>
+                      <code className="mac-option-hint">{option.hint}</code>
                     ) : null}
                     {option.description ? (
                       <span className="mac-option-description">

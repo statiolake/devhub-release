@@ -9,6 +9,7 @@
  * they are, unasked.
  */
 
+import type { WorkspaceId } from "../../model/ids";
 import type { DropPlacementWire } from "../../ipc/pageDrops";
 import { isPictureType } from "../../model/pictures";
 import {
@@ -27,10 +28,10 @@ export interface AgentDropPorts {
    * own (`DropInput.workspaceId`). None: the copy is offered, saying why
    * it cannot be made.
    */
-  readonly workspaceId: string | undefined;
+  readonly workspaceId: WorkspaceId | undefined;
   /** `ShellBridge.placeDroppedFiles`. */
   place(
-    workspaceId: string | undefined,
+    workspaceId: WorkspaceId | undefined,
     paths: readonly string[],
     canAttach: boolean,
   ): Promise<DropPlacementWire>;

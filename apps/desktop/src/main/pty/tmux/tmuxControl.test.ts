@@ -3,12 +3,12 @@ import {
 	ControlParser,
 	tmuxCommandLine,
 	layoutPanes,
-	parseLayout,
 	quoteArg,
 	quoteData,
 	unescapeOutput,
 	type ControlEvent,
 } from "./tmuxControl.js";
+import { parseLayout } from "../../../model/tmuxWindowLayout.js";
 
 const enc = (text: string) => new TextEncoder().encode(text);
 const dec = (bytes: Uint8Array) => new TextDecoder().decode(bytes);

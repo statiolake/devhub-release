@@ -20,8 +20,6 @@ export const MIN_COLUMN_PX = 280;
 export const MIN_CONVERSATION_PX = 400;
 /** The lowest an open pane in the column is dragged to. */
 export const MIN_PANE_PX = 96;
-/** How far one arrow key moves a sash. */
-export const SASH_STEP_PX = 16;
 
 export interface ColumnState {
   /** The column's width in px, or undefined for its default share. */

@@ -1,3 +1,4 @@
+import { aFailedAct } from "./failedAct.testKit.js";
 import { troubleId, taskId, escalationId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -26,14 +27,14 @@ import {
 import { isStep, stepRule, waitMarks, type Wait } from "./wait.js";
 
 /** `act` failed `tries` times in a row, tried again in five minutes. */
-const failure = (act: TaskAct, tries: number): FailedAct => ({
-  act,
-  reason: { message: "HTTP 502", shown: "502" },
-  tries,
-  since: 0,
-  at: 60_000,
-  next: 360_000,
-});
+const failure = (act: TaskAct, tries: number): FailedAct =>
+  aFailedAct({
+    act,
+    reason: { message: "HTTP 502", shown: "502" },
+    tries,
+    at: 60_000,
+    next: 360_000,
+  });
 
 const draft = anEscalation({ draft: { by: "a1", at: 0 } } as never);
 const screening = anEscalation({ screening: { by: "a1" } } as never);

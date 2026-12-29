@@ -1,9 +1,12 @@
 /** The order of a level of the tree, and which rows begin open. */
 
+import { byName } from "../model/nameOrder";
 import type { TaskRowWire } from "../ipc/taskManager";
 
-/** Footprint, in RAM, or CPU. */
-export type SortKey = "memory" | "resident" | "cpu";
+/** The columns sorted by, as they stand in the table: footprint, in RAM, CPU. */
+export const SORTS = ["memory", "resident", "cpu"] as const;
+
+export type SortKey = (typeof SORTS)[number];
 
 const VALUE: Readonly<Record<SortKey, (row: TaskRowWire) => number>> = {
   memory: (row) => row.memoryBytes,
@@ -25,7 +28,7 @@ export function sortTaskRows(
     (a, b) =>
       primary(b) - primary(a) ||
       secondary(b) - secondary(a) ||
-      a.label.localeCompare(b.label),
+      byName(a.label, b.label),
   );
 }
 

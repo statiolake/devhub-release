@@ -18,9 +18,10 @@ import {
 	RECORD_SEPARATOR,
 	shapeFailure,
 	MAX_ROOT_METADATA_BYTES,
+	NOT_ASKED_FOR,
 } from "./command.js";
 import type { OwnedSessionRecord } from "./ports.js";
-import { isCanonicalUuid } from "../../model/ids.js";
+import { isWorkspaceId, isAgentId } from "../../model/ids.js";
 
 export const CONTEXT_OPTION = "@devhub-context";
 export const WORKSPACE_ID_OPTION = "@devhub-workspace-id";
@@ -86,15 +87,17 @@ const MAX_SESSIONS = 1024;
 /** The part of a listing that says whether DevHub wrote the session. */
 type SessionMarking = Pick<
 	SessionInfo,
-	"name" | "context" | "workspaceId" | "root" | "agentId"
+	"name" | "context" | "workspaceMark" | "root" | "agentMark"
 >;
 
 export interface SessionInfo {
 	readonly name: string;
 	readonly context: string | undefined;
-	readonly workspaceId: string | undefined;
+	/** `@devhub-workspace-id` as it reads: a Workspace's id, or a word (`GLOBAL_ID`). */
+	readonly workspaceMark: string | undefined;
 	readonly root: string | undefined;
-	readonly agentId: string | undefined;
+	/** `@devhub-agent-id` as it reads: an Agent's id, or a word (`NO_AGENT`). */
+	readonly agentMark: string | undefined;
 	/** The DevHub that made it (`OWNER_OPTION`); undefined for one from before. */
 	readonly owner: string | undefined;
 }
@@ -146,13 +149,13 @@ export function sessionsFrom(records: readonly string[][]): SessionInfo[] {
 	}
 	return records.map((record) => {
 		if (record[0] !== SESSION_RECORD) {
-			throw shapeFailure("a record from a listing DevHub did not ask for");
+			throw shapeFailure(NOT_ASKED_FOR);
 		}
 		return {
 			name: record[1],
 			context: markerValue(record[2]),
-			workspaceId: markerValue(record[3]),
-			agentId: agentIdMarker(markerValue(record[4])),
+			workspaceMark: markerValue(record[3]),
+			agentMark: agentIdMarker(markerValue(record[4])),
 			owner: markerValue(record[5]),
 			// Last, because it is the field whose value may itself contain a
 			// newline; the record separator is what ends it either way.
@@ -181,42 +184,52 @@ export function markedRecord(
 	/** This person's home there, which Scratch's root is. */
 	home: string,
 ): OwnedSessionRecord | undefined {
-	const { name, context, workspaceId, root, agentId } = session;
-	if (workspaceId === undefined || root === undefined || !isRootMetadata(root))
+	const { name, context, workspaceMark, root, agentMark } = session;
+	if (
+		workspaceMark === undefined ||
+		root === undefined ||
+		!isRootMetadata(root)
+	)
 		return undefined;
 	if (context === AGENT_CONTEXT)
-		return isCanonicalUuid(agentId ?? "") &&
-			isCanonicalUuid(workspaceId) &&
-			name === agentSessionName(agentId ?? "")
+		return agentMark !== undefined &&
+			isAgentId(agentMark) &&
+			isWorkspaceId(workspaceMark) &&
+			name === agentSessionName(agentMark)
 			? {
 					kind: "agent",
-					agentId: agentId ?? "",
-					workspaceId,
+					agentId: agentMark,
+					workspaceId: workspaceMark,
 					sessionName: name,
 				}
 			: undefined;
 	// No other session is an Agent's.
-	if (agentId !== NO_AGENT) return undefined;
+	if (agentMark !== NO_AGENT) return undefined;
 	switch (context) {
 		// The anchor an older build's bootstrap made.
 		case GLOBAL_CONTEXT:
-			return workspaceId === GLOBAL_ID &&
+			return workspaceMark === GLOBAL_ID &&
 				name === SCRATCH_SESSION &&
 				root === home
 				? { kind: "scratch", sessionName: name }
 				: undefined;
 		case PTY_CONTEXT:
-			return workspaceId === GLOBAL_ID && name === PTY_SESSION
+			return workspaceMark === GLOBAL_ID && name === PTY_SESSION
 				? { kind: "pty-session", sessionName: name }
 				: undefined;
 		case WORKSPACE_CONTEXT:
-			return isCanonicalUuid(workspaceId) && isWorkspaceSessionName(name, root)
-				? { kind: "workspace", workspaceId, sessionName: name }
+			return isWorkspaceId(workspaceMark) && isWorkspaceSessionName(name, root)
+				? { kind: "workspace", workspaceId: workspaceMark, sessionName: name }
 				: undefined;
 		case TERMINAL_CONTEXT: {
 			const terminalId = terminalIdOfSession(name);
-			return isCanonicalUuid(workspaceId) && terminalId !== undefined
-				? { kind: "terminal", terminalId, workspaceId, sessionName: name }
+			return isWorkspaceId(workspaceMark) && terminalId !== undefined
+				? {
+						kind: "terminal",
+						terminalId,
+						workspaceId: workspaceMark,
+						sessionName: name,
+					}
 				: undefined;
 		}
 		default:

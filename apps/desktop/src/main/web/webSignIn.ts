@@ -9,11 +9,14 @@
  * the page reads it and redeems it once.
  */
 
+import { SETTINGS_HEADINGS, PHONE_PAGE } from "../../model/settingsSections.js";
+import { settingsPath } from "../../model/menuPath.js";
+import { SIGN_IN_FRAGMENT } from "../../ipc/webWire.js";
 import { failureText } from "../../model/failure.js";
 import { drawnLine } from "../../model/notice.js";
 import type { WebContents } from "electron";
 import { failureReason } from "../failureReason.js";
-import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { changed } from "../pageStates.js";
 import type { PhonePage } from "./phonePage.js";
 import qrcode from "qrcode-generator";
@@ -28,6 +31,8 @@ import { withPort } from "./webAddresses.js";
 import type { WebListening } from "./webServer.js";
 import type { WebSessions } from "./webSessions.js";
 import { Refusal } from "../../model/refusal.js";
+
+const NOT_FROM_A_PHONE = "スマートフォンからは開けません。";
 
 /** What Settings → Phone is drawn from, as DevHub runs now (`phonePage.ts`). */
 export interface WebSignInState {
@@ -108,7 +113,7 @@ export function pageAddress(
 			url,
 			warning:
 				config.url === undefined
-					? `スマートフォンからは開けません。${hostRefused}`
+					? `${NOT_FROM_A_PHONE}${hostRefused}`
 					: hostRefused,
 		};
 	}
@@ -123,8 +128,7 @@ export function pageAddress(
 			/^https?:\/\/[^/]+\.ts\.net(:\d+)?(\/|$)/i.test(url)
 			? {
 					url,
-					warning:
-						"このマシンに Tailscale のアドレスがありません。Tailscale が切断されていると、スマートフォンからは開けません。Tailscale を起動して接続してください。",
+					warning: `このマシンに Tailscale のアドレスがありません。Tailscale が切断されていると、${NOT_FROM_A_PHONE}Tailscale を起動して接続してください。`,
 				}
 			: { url };
 	}
@@ -132,15 +136,14 @@ export function pageAddress(
 	if (config.host !== undefined) {
 		return {
 			url,
-			warning: `スマートフォンからは開けません。settings.toml の [web] host が "${config.host}" なので、このマシンの中でだけ待ち受けています。host の行を消して設定を再読み込みすると、Tailscale のアドレスでも待ち受けます。tailscale serve を使うなら、[web] url にその https のアドレスを設定してください。`,
+			warning: `${NOT_FROM_A_PHONE}settings.toml の [web] host が "${config.host}" なので、このマシンの中でだけ待ち受けています。host の行を消して設定を再読み込みすると、Tailscale のアドレスでも待ち受けます。tailscale serve を使うなら、[web] url にその https のアドレスを設定してください。`,
 		};
 	}
 	// One found and not listened on is said as that failure.
-	if (onTailscale) return { url, warning: "スマートフォンからは開けません。" };
+	if (onTailscale) return { url, warning: NOT_FROM_A_PHONE };
 	return {
 		url,
-		warning:
-			"スマートフォンからは開けません。このマシンに Tailscale のアドレスがないので、このマシンの中でだけ待ち受けています。Tailscale を起動して接続すると、数秒でそのアドレスでも待ち受けます。",
+		warning: `${NOT_FROM_A_PHONE}このマシンに Tailscale のアドレスがないので、このマシンの中でだけ待ち受けています。Tailscale を起動して接続すると、数秒でそのアドレスでも待ち受けます。`,
 	};
 }
 
@@ -205,13 +208,13 @@ export function webStatus(state: WebSignInState): WebStatusWire {
 export function showCode(state: WebSignInState): WebCodeWire {
 	if (!state.config.enabled)
 		throw new Refusal(
-			"スマートフォン用ページはオフです。設定の「スマートフォン」でオンにしてください。",
+			`${PHONE_PAGE}はオフです。${settingsPath("General", SETTINGS_HEADINGS.phone)} でオンにしてください。`,
 		);
 	const listening = answering(state);
 	if (listening === undefined) throw new Refusal(notRunning(state));
 	const address = pageAddress(state.config, listening, state.hostRefused);
 	const { code, expiresAt } = state.sessions.mintCode();
-	const url = `${address.url}/#signin=${code}`;
+	const url = `${address.url}/${SIGN_IN_FRAGMENT}${code}`;
 	return { url, page: address.url, expiresAt, modules: qrModules(url) };
 }
 
@@ -229,7 +232,7 @@ function signOutAll(sessions: WebSessions): void {
 }
 
 export function registerWebSignInIpc(options: {
-	readonly pageIpc: Pick<PageIpc, "handle" | "on">;
+	readonly pageIpc: PageAnswers;
 	readonly settingsPage: () => WebContents | undefined;
 	readonly page: Pick<PhonePage, "state" | "onChanged">;
 	readonly sessions: WebSessions;

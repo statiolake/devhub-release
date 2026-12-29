@@ -12,6 +12,7 @@
  *   DevHub's, which keeps `window.opener`; every other open is a new tab
  *   (`popupDisposition`).
  */
+import { clamp } from "../../model/clamp.js";
 
 /**
  * The preferences a tab's page is given (`tabViews.ts`), with `preload`
@@ -87,7 +88,7 @@ export function popupWindowOptions(
 			features,
 		);
 		const value = match === null ? fallback : Number(match[1]);
-		return Math.max(200, Math.min(1600, value));
+		return clamp(value, 200, 1600);
 	};
 	return {
 		width: size("width", 600),

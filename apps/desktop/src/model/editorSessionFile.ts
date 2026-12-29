@@ -11,6 +11,9 @@
  * error.
  */
 
+import { isWhole } from "./jsonValue.js";
+import type { Pos } from "../../../../packages/extension-api/devhub.js";
+import { isRecord, listIn } from "./record.js";
 import { machineFile, type FileRef } from "./workspaceFile.js";
 
 /**
@@ -51,28 +54,40 @@ export function fileOfStored(stored: {
  */
 export const EDITOR_SESSION_VERSION = 3;
 
-interface StoredPos {
-  readonly lineNumber: number;
-  readonly column: number;
-}
-
 /** At least one cursor, and which is the primary. */
 interface StoredCursors {
   readonly cursors: readonly {
-    readonly head: StoredPos;
-    readonly anchor: StoredPos;
+    readonly head: Pos;
+    readonly anchor: Pos;
   }[];
   readonly primary: number;
 }
 
-interface StoredList {
+/** How a list buffer of an extension's is drawn; the session file does not keep it. */
+export interface ListDrawn {
+  readonly language?: string;
+  readonly follow?: boolean;
+}
+
+/** A list buffer's own text, as it is shown and kept. */
+export interface StoredList {
   readonly title: string;
   readonly text: string;
+  /** A command's output buffer (`editor/session/output.ts`): the command that made it (`:ls`, `:lsp info`), one buffer per command, its text replaced at each run. */
   readonly output?: string;
+  /** An output about one buffer (`:lsp info`'s): that buffer, whose state it follows. */
   readonly about?: number;
 }
 
-/** What a buffer of the Editor is (`BufferEntry.kind`, `editor/session/model.ts`). */
+/**
+ * What a buffer of the Editor is. `list`: of no file, its text made with it,
+ * read-only, shown by its title. `preview`: the Markdown preview
+ * (`docs/editor.md` "Markdown preview"), read-only, drawn by the page from the
+ * window it is bound to (`previewOf`). `lspTrace`: the LSP trace
+ * (`docs/language-servers.md` "The LSP trace"), read-only, drawn by the page
+ * from the hosts' records. `files`: the file tree (`fileTree.ts`), drawn by
+ * the page.
+ */
 export type BufferKind = (typeof BUFFER_KINDS)[number];
 
 const BUFFER_KINDS = [
@@ -94,10 +109,16 @@ export function isWrittenKind(kind: BufferKind): kind is WrittenKind {
 export interface StoredBuffer {
   readonly number: number;
   readonly kind: BufferKind;
-  /** A `file`'s, and no other's. */
+  /**
+   * A `file`'s, its path normalised (`normalisePath`), and no other's. A
+   * container file (`container-workspaces.md` "Path mapping") is read, written
+   * and polled through the Workspace's toolchain.
+   */
   readonly file?: FileRef;
+  /** In the buffer list (`:ls`); `:bd` unlists. */
   readonly listed: boolean;
-  readonly lastCursor?: StoredPos;
+  /** The primary cursor, last known (`:ls`'s `line N`, where a new window starts). */
+  readonly lastCursor?: Pos;
   readonly list?: StoredList;
   readonly previewOf?: number;
 }
@@ -132,51 +153,36 @@ export function storedText(session: StoredSession): string {
   });
 }
 
-type Json = Record<string, unknown>;
-
-function isObject(v: unknown): v is Json {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function isNumber(v: unknown): v is number {
-  return typeof v === "number" && Number.isInteger(v) && v > 0;
-}
-
-function asPos(v: unknown): StoredPos | undefined {
-  return isObject(v) && isNumber(v.lineNumber) && isNumber(v.column)
+function asPos(v: unknown): Pos | undefined {
+  return isRecord(v) && isWhole(v.lineNumber, 1) && isWhole(v.column, 1)
     ? { lineNumber: v.lineNumber, column: v.column }
     : undefined;
 }
 
 function asList(v: unknown): StoredList | undefined {
-  if (!isObject(v) || typeof v.title !== "string" || typeof v.text !== "string")
+  if (!isRecord(v) || typeof v.title !== "string" || typeof v.text !== "string")
     return undefined;
   return {
     title: v.title,
     text: v.text,
     ...(typeof v.output === "string" ? { output: v.output } : {}),
-    ...(isNumber(v.about) ? { about: v.about } : {}),
+    ...(isWhole(v.about, 1) ? { about: v.about } : {}),
   };
 }
 
 function asPlaces(v: unknown): StoredCursors | undefined {
-  if (!isObject(v) || !Array.isArray(v.cursors) || v.cursors.length === 0) {
+  if (!isRecord(v) || !Array.isArray(v.cursors) || v.cursors.length === 0) {
     return undefined;
   }
   const cursors = [];
   for (const c of v.cursors) {
-    const head = isObject(c) ? asPos(c.head) : undefined;
-    const anchor = isObject(c) ? asPos(c.anchor) : undefined;
+    const head = isRecord(c) ? asPos(c.head) : undefined;
+    const anchor = isRecord(c) ? asPos(c.anchor) : undefined;
     if (!head || !anchor) return undefined;
     cursors.push({ head, anchor });
   }
   const primary = v.primary;
-  if (
-    typeof primary !== "number" ||
-    !Number.isInteger(primary) ||
-    primary < 0 ||
-    primary >= cursors.length
-  ) {
+  if (!isWhole(primary, 0) || primary >= cursors.length) {
     return undefined;
   }
   return { cursors, primary };
@@ -191,18 +197,19 @@ export function readStored(raw: string | undefined): StoredSession | undefined {
     return undefined;
   }
   if (
-    !isObject(parsed) ||
+    !isRecord(parsed) ||
     (parsed.version !== EDITOR_SESSION_VERSION &&
       parsed.version !== 2 &&
       parsed.version !== 1)
   )
     return undefined;
   const n = parsed.next;
-  if (!isObject(n) || !isNumber(n.buffer) || !isNumber(n.window))
+  if (!isRecord(n) || !isWhole(n.buffer, 1) || !isWhole(n.window, 1))
     return undefined;
   const buffers = new Map<number, StoredBuffer>();
-  for (const b of Array.isArray(parsed.buffers) ? parsed.buffers : []) {
-    if (!isObject(b) || !isNumber(b.number) || buffers.has(b.number)) continue;
+  for (const b of listIn(parsed.buffers)) {
+    if (!isRecord(b) || !isWhole(b.number, 1) || buffers.has(b.number))
+      continue;
     const kind = BUFFER_KINDS.find((one) => one === b.kind);
     if (kind === undefined) continue;
     const list = kind === "list" ? asList(b.list) : undefined;
@@ -218,21 +225,21 @@ export function readStored(raw: string | undefined): StoredSession | undefined {
       listed: b.listed !== false,
       ...(lastCursor ? { lastCursor } : {}),
       ...(list ? { list } : {}),
-      ...(kind === "preview" && isNumber(b.previewOf)
+      ...(kind === "preview" && isWhole(b.previewOf, 1)
         ? { previewOf: b.previewOf }
         : {}),
     });
   }
   const windows = new Map<number, StoredWindow>();
-  for (const w of Array.isArray(parsed.windows) ? parsed.windows : []) {
-    if (!isObject(w) || !isNumber(w.id) || windows.has(w.id)) continue;
-    if (!isNumber(w.buffer) || !buffers.has(w.buffer)) continue;
+  for (const w of listIn(parsed.windows)) {
+    if (!isRecord(w) || !isWhole(w.id, 1) || windows.has(w.id)) continue;
+    if (!isWhole(w.buffer, 1) || !buffers.has(w.buffer)) continue;
     const cursors = new Map<number, StoredCursors>();
-    for (const c of Array.isArray(w.cursors) ? w.cursors : []) {
-      const places = isObject(c) ? asPlaces(c.places) : undefined;
+    for (const c of listIn(w.cursors)) {
+      const places = isRecord(c) ? asPlaces(c.places) : undefined;
       if (
-        isObject(c) &&
-        isNumber(c.buffer) &&
+        isRecord(c) &&
+        isWhole(c.buffer, 1) &&
         buffers.has(c.buffer) &&
         places
       ) {
@@ -242,7 +249,7 @@ export function readStored(raw: string | undefined): StoredSession | undefined {
     windows.set(w.id, {
       id: w.id,
       buffer: w.buffer,
-      ...(isNumber(w.alternate) && buffers.has(w.alternate)
+      ...(isWhole(w.alternate, 1) && buffers.has(w.alternate)
         ? { alternate: w.alternate }
         : {}),
       cursors: [...cursors].map(([buffer, places]) => ({ buffer, places })),

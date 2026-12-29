@@ -39,9 +39,19 @@
  * page slot transparent (`data-page-host-page`).
  */
 
+import { sameJson } from "../../model/jsonValue";
+import { oncePerFrame } from "../oncePerFrame";
+import { hasNoArea } from "../../model/geometry";
+import type { BrowserTabId } from "../../model/browserTabId";
+import type { WorkspaceId } from "../../model/ids";
 import { failureText } from "../../model/failure";
 import { Listeners } from "../../model/listeners";
-import { placedAt, sameRect, type LayoutRect } from "../../model/geometry";
+import {
+  placedAt,
+  sameRect,
+  type LayoutRect,
+  wholeRect,
+} from "../../model/geometry";
 import type { ShellBridge } from "../../ipc/contract";
 import type {
   BrowserPlaceWire,
@@ -50,6 +60,7 @@ import type {
   BrowserTabRef,
   BrowserTargetUrlWire,
 } from "../../ipc/browser";
+import { tabHintSource } from "../statusBar/hintSource";
 import { setStatusHint } from "../statusBar/registry";
 import { floatLayer, floatsShown, watchFloats } from "../window/floats";
 
@@ -62,7 +73,7 @@ export interface BrowserPlacesPorts {
     | "onBrowserTargetUrl"
   >;
   /** A tab's page came on screen live: the keys placed on its pane are its (`keyboard.ts`). */
-  readonly shown?: (workspaceId: string, tab: number) => void;
+  readonly shown?: (workspaceId: WorkspaceId, tab: BrowserTabId) => void;
   /** Whether anything floats now (`floats.ts`): the float layer shows something. */
   readonly floating?: () => boolean;
   /** Whether the Sidebar is lifted over the content now: a region, never in the layer. */
@@ -97,7 +108,7 @@ export function onPagePlaces(listener: () => void): () => void {
 }
 
 function setPagePlaces(next: readonly LayoutRect[]): void {
-  if (JSON.stringify(next) === JSON.stringify(pagePlaces)) return;
+  if (sameJson(next, pagePlaces)) return;
   pagePlaces = next;
   pagePlacesHeard.tell();
 }
@@ -105,23 +116,8 @@ function setPagePlaces(next: readonly LayoutRect[]): void {
 /** How long a page's cover stays under it once it is live again: its view's first frame. */
 export const STILL_LINGER_MS = 150;
 
-function key(workspaceId: string, tab: number): string {
+function key(workspaceId: WorkspaceId, tab: BrowserTabId): string {
   return `${workspaceId}\n${String(tab)}`;
-}
-
-/** The status bar's source for the link under the pointer in a tab's page. */
-function hintSource(workspaceId: string, tab: number): string {
-  return `browser:${key(workspaceId, tab)}`;
-}
-
-/** The tab whose page a status bar source is (`hintSource`); none for another source. */
-export function tabOfHintSource(
-  source: string,
-): { readonly workspaceId: string; readonly tab: number } | undefined {
-  if (!source.startsWith("browser:")) return undefined;
-  const [workspaceId, tab] = source.slice("browser:".length).split("\n");
-  if (workspaceId === undefined || tab === undefined) return undefined;
-  return { workspaceId, tab: Number(tab) };
 }
 
 /** A covered page's place in the layer: a plain surface, its still in it once drawn. */
@@ -142,7 +138,11 @@ function radiusOf(card: Element): number {
 export class BrowserPlaces {
   private readonly slots = new Map<
     string,
-    { readonly workspaceId: string; readonly tab: number; element: HTMLElement }
+    {
+      readonly workspaceId: WorkspaceId;
+      readonly tab: BrowserTabId;
+      element: HTMLElement;
+    }
   >();
   private readonly covers = new Map<string, Cover>();
   /** Each page's last still, for its next cover of that size to begin with. */
@@ -153,7 +153,9 @@ export class BrowserPlaces {
   /** The pages with a place on screen, and whether each is live there: come, and not covered. */
   private readonly live = new Map<string, boolean>();
   private said: string | undefined;
-  private frame: number | undefined;
+  private readonly laying = oncePerFrame(() => {
+    this.measure();
+  });
   private readonly resized = new ResizeObserver(() => {
     this.place();
   });
@@ -175,7 +177,7 @@ export class BrowserPlaces {
       }),
       ports.bridge.onBrowserTargetUrl((target: BrowserTargetUrlWire) => {
         setStatusHint(
-          hintSource(target.workspaceId, target.tab),
+          tabHintSource(target.workspaceId, target.tab),
           target.url === "" ? undefined : target.url,
         );
       }),
@@ -215,8 +217,8 @@ export class BrowserPlaces {
    * `undefined` when the slot went (its pane closed, or shows it no more).
    */
   slot(
-    workspaceId: string,
-    tab: number,
+    workspaceId: WorkspaceId,
+    tab: BrowserTabId,
     element: HTMLElement | undefined,
   ): void {
     const id = key(workspaceId, tab);
@@ -229,13 +231,13 @@ export class BrowserPlaces {
       this.resized.observe(element);
     } else {
       this.lastStills.delete(id);
-      setStatusHint(hintSource(workspaceId, tab), undefined);
+      setStatusHint(tabHintSource(workspaceId, tab), undefined);
     }
     this.place();
   }
 
   /** A tab's page, for the keyboard (`keyboard.ts`). */
-  page(workspaceId: string, tab: number): BrowserPageHandle {
+  page(workspaceId: WorkspaceId, tab: BrowserTabId): BrowserPageHandle {
     const id = key(workspaceId, tab);
     return {
       key: id,
@@ -249,11 +251,7 @@ export class BrowserPlaces {
 
   /** Lay the pages again at the next frame: something of the layout moved. */
   place(): void {
-    if (this.frame !== undefined) return;
-    this.frame = requestAnimationFrame(() => {
-      this.frame = undefined;
-      this.measure();
-    });
+    this.laying.ask();
   }
 
   /** Rule (b): whether anything floats now. */
@@ -264,26 +262,18 @@ export class BrowserPlaces {
 
   /** Rules (a) and (b): every page on screen, where and how it is seen. */
   private measure(): void {
-    if (this.frame !== undefined) {
-      cancelAnimationFrame(this.frame);
-      this.frame = undefined;
-    }
+    this.laying.stop();
     const floats = this.slots.size > 0 && this.floating();
     this.floated = floats;
     const pages: BrowserPlaceWire[] = [];
-    const cameLive: { workspaceId: string; tab: number }[] = [];
+    const cameLive: BrowserTabRef[] = [];
     const onScreen = new Set<string>();
     for (const [id, slot] of this.slots) {
       if (slot.element.closest(".region[data-hidden]") !== null) continue;
       const box = slot.element.getBoundingClientRect();
-      if (box.width <= 0 || box.height <= 0) continue;
+      if (hasNoArea(box)) continue;
       const card = slot.element.closest(".region");
-      const rect: LayoutRect = {
-        x: Math.round(box.left),
-        y: Math.round(box.top),
-        width: Math.round(box.width),
-        height: Math.round(box.height),
-      };
+      const rect = wholeRect(box);
       onScreen.add(id);
       let show: BrowserPlaceWire["show"] = "live";
       if (floats) {
@@ -419,10 +409,10 @@ export class BrowserPlaces {
     for (const stop of this.stops) stop();
     this.resized.disconnect();
     this.mutated.disconnect();
-    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
+    this.laying.stop();
     for (const id of [...this.covers.keys()]) this.drop(id);
     for (const slot of this.slots.values())
-      setStatusHint(hintSource(slot.workspaceId, slot.tab), undefined);
+      setStatusHint(tabHintSource(slot.workspaceId, slot.tab), undefined);
     this.slots.clear();
     setPagePlaces([]);
     this.ports.bridge.browserPlaces({ pages: [] });

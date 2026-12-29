@@ -1,6 +1,12 @@
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
 import { readFileSync } from "node:fs";
 import type { Capability } from "../../../../../packages/extension-api/devhub.js";
-import type { BrokerExtension } from "../../ipc/extensionBroker.js";
+import type {
+	BrokerExtension,
+	OpenWorkspace,
+} from "../../ipc/extensionBroker.js";
 import { RPC_ERRORS } from "../../ipc/extensionHost.js";
 import {
 	API_MEMBERS,
@@ -8,7 +14,6 @@ import {
 } from "../../model/extensions/apiMembers.js";
 import type { PartPlace } from "../../model/extensions/capabilities.js";
 import { parseManifest } from "../../model/extensions/manifestCheck.js";
-import type { WorkspaceInfo } from "../../../../../packages/extension-api/devhub.js";
 import { join, posix } from "node:path";
 import { describe, expect, it } from "vitest";
 import { publishedThemeOf } from "../../model/publishedTheme.js";
@@ -30,8 +35,8 @@ import { makeTempDir } from "../../model/temp.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { IDENTITY_PATH_MAP, pathMapFromMounts } from "../runtime/pathMap.js";
 
-const info: WorkspaceInfo = {
-	id: "w1",
+const info: OpenWorkspace = {
+	id: aWorkspaceId("w1"),
 	label: "app",
 	folder: "/Users/me/app",
 	machine: { kind: "local" },
@@ -58,10 +63,9 @@ function sample(
 		}),
 	);
 	if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
-	return {
+	return aBrokerExtension({
 		repository: "me/sample",
 		manifest: parsed.manifest,
-		tag: "v1",
 		approved: {
 			ui: capabilities,
 			machine: capabilities,
@@ -69,8 +73,7 @@ function sample(
 		},
 		grants,
 		directory: "/ext",
-		secrets: {},
-	};
+	});
 }
 
 const directory = makeTempDir("devhub-storage-");
@@ -193,7 +196,8 @@ function make(
 						{ id: "a2", name: "Codex" },
 					]
 				: [],
-		workspaceOfAgent: (agent) => (agent === "a1" ? "w1" : undefined),
+		workspaceOfAgent: (agent) =>
+			agent === "a1" ? aWorkspaceId("w1") : undefined,
 		sendToAgent: (agent, text) => {
 			sent.push(`${agent}:${text}`);
 		},
@@ -201,7 +205,10 @@ function make(
 			opens.push([workspace, path, at, reveal, ...(split ? [split] : [])]);
 			return Promise.resolve();
 		},
-		workspaces: () => [info, { ...info, id: "w2", folder: "/elsewhere" }],
+		workspaces: () => [
+			info,
+			{ ...info, id: aWorkspaceId("w2"), folder: "/elsewhere" },
+		],
 		places: () => Promise.resolve({ info, machine, toolchain }),
 		theme: () => undefined,
 		font: () => ({ family: '"SF Mono", monospace', size: 13 }),
@@ -270,7 +277,7 @@ function make(
 		member: string,
 		args: unknown[],
 		role: "ui" | "machine" | "toolchain" = "machine",
-		workspace: string | null = "w1",
+		workspace: WorkspaceId | null = aWorkspaceId("w1"),
 		place: PartPlace | undefined = { kind: "local" },
 	) =>
 		new ExtensionServices(ports).call(
@@ -330,7 +337,7 @@ describe("the Workspace a part may name", () => {
 			);
 			// A ui part is no Workspace's: the one it was last asked from too.
 			await expect(
-				one.call(member, ["w1", "k"], "ui", "w1"),
+				one.call(member, ["w1", "k"], "ui", aWorkspaceId("w1")),
 				member,
 			).rejects.toMatchObject(permission);
 			await expect(one.call(member, [3]), member).rejects.toThrow(
@@ -353,7 +360,13 @@ describe("the Workspace a part may name", () => {
 	it("is another's for a part away from this Mac only by its host's line, which the refusal gives", async () => {
 		const away: PartPlace = { kind: "remote", hostKey: "build-box" };
 		const read = (one: ReturnType<typeof make>, place?: PartPlace) =>
-			one.call("workspace.settings.get", ["w2", null], "machine", "w1", place);
+			one.call(
+				"workspace.settings.get",
+				["w2", null],
+				"machine",
+				aWorkspaceId("w1"),
+				place,
+			);
 		await expect(read(make(), away)).rejects.toMatchObject({
 			...permission,
 			data: {
@@ -374,8 +387,8 @@ describe("the Workspace a part may name", () => {
 				{
 					repository: "me/sample",
 					role: "machine",
-					workspace: "w1",
-					reach: ["w1"],
+					workspace: aWorkspaceId("w1"),
+					reach: [aWorkspaceId("w1")],
 					member: "workspace.settings.set",
 					args: ["w2", "k", 1],
 				},
@@ -400,11 +413,11 @@ describe("the Workspace a part may name", () => {
 
 	it("is where its page is open when it reveals the page, without `workspaces`", async () => {
 		const { call, shown } = make(without);
-		await call("page.reveal", ["w1"], "ui", "w1");
+		await call("page.reveal", ["w1"], "ui", aWorkspaceId("w1"));
 		expect(shown).toEqual([["w1", "me/sample"]]);
-		await expect(call("page.reveal", ["w2"], "ui", "w1")).rejects.toThrow(
-			/not a Workspace this part serves/u,
-		);
+		await expect(
+			call("page.reveal", ["w2"], "ui", aWorkspaceId("w1")),
+		).rejects.toThrow(/not a Workspace this part serves/u);
 		expect(shown).toHaveLength(1);
 	});
 });
@@ -445,7 +458,7 @@ describe("main's services", () => {
 		expect(picks).toEqual([["w1", "sample"]]);
 		const other = make();
 		await expect(
-			other.call("browser.pickElement", ["w2"], "ui", "w2"),
+			other.call("browser.pickElement", ["w2"], "ui", aWorkspaceId("w2")),
 		).resolves.toBeNull();
 		await expect(call("browser.pickElement", ["w2"])).rejects.toThrow(
 			/w2 is not a Workspace this part serves, so browser.pickElement cannot reach it/u,
@@ -649,8 +662,8 @@ describe("main's services", () => {
 				{
 					repository: "me/other",
 					role: "machine",
-					workspace: "w1",
-					reach: ["w1"],
+					workspace: aWorkspaceId("w1"),
+					reach: [aWorkspaceId("w1")],
 					member: "storage.get",
 					args: ["k"],
 				},
@@ -753,7 +766,7 @@ describe("main's services", () => {
 		const read = (name: string) =>
 			call("workspace.editor.read", ["w1", `/workspace/${name}`], "toolchain");
 		await expect(read("huge.log")).rejects.toThrow(
-			/\/workspace\/huge\.log.*256 MiB/u,
+			/\/workspace\/huge\.log.*256 MB/u,
 		);
 		await expect(read("none.rs")).rejects.toThrow(
 			"/workspace/none.rs is not there",
@@ -768,9 +781,14 @@ describe("main's services", () => {
 		to: "machine" | "place",
 		...files: string[]
 	) =>
-		(await new ExtensionServices(made.ports).files("w1", role, files, to)).map(
-			(one) => ("beyond" in one ? null : one.file),
-		);
+		(
+			await new ExtensionServices(made.ports).files(
+				aWorkspaceId("w1"),
+				role,
+				files,
+				to,
+			)
+		).map((one) => ("beyond" in one ? null : one.file));
 
 	it.each(["machine", "place"] as const)(
 		"reaches the Workspace's folder alone, by where a file really is (to: %s)",
@@ -856,7 +874,7 @@ describe("main's services", () => {
 	it("says why a file is beyond a part, and what the person can do", async () => {
 		const services = new ExtensionServices(make().ports);
 		const [machine] = await services.files(
-			"w1",
+			aWorkspaceId("w1"),
 			"machine",
 			["/etc/x"],
 			"machine",
@@ -867,7 +885,7 @@ describe("main's services", () => {
 			) as string,
 		});
 		const [toolchain] = await services.files(
-			"w1",
+			aWorkspaceId("w1"),
 			"toolchain",
 			["/etc/x"],
 			"machine",

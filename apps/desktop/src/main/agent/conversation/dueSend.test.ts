@@ -1,7 +1,7 @@
+import { HandClock } from "../../../model/clock.testKit.js";
 import type { Clock } from "../../../model/clock.js";
 import { describe, expect, it } from "vitest";
 import { DueTimer } from "./dueSend.js";
-import { HandClock } from "./limitResume.testKit.js";
 
 describe("DueTimer", () => {
 	it("calls once, at its time", () => {
@@ -27,7 +27,7 @@ describe("DueTimer", () => {
 		clock.advance(1000);
 		expect(due).toBe(0);
 		timer.disarm();
-		expect(clock.pending).toBe(0);
+		expect(clock.waits.length).toBe(0);
 		clock.advance(3000);
 		expect(due).toBe(0);
 	});

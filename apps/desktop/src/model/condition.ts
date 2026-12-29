@@ -13,6 +13,8 @@
  * Pure.
  */
 
+import { isOneOf } from "./oneOf.js";
+import type { RequestId } from "./conversation.js";
 import { agentIdWritten, type AgentId } from "./ids.js";
 import type { TaskId } from "./orchestrationIds.js";
 import { subjectKey, taskSubject } from "./subject.js";
@@ -106,11 +108,11 @@ export interface Condition {
 }
 
 export function isRowKind(value: string): value is RowKind {
-  return (ROW_KINDS as readonly string[]).includes(value);
+  return isOneOf(ROW_KINDS, value);
 }
 
 export function isConditionKind(value: string): value is ConditionKind {
-  return (CONDITION_KINDS as readonly string[]).includes(value);
+  return isOneOf(CONDITION_KINDS, value);
 }
 
 /** What a condition is, whatever it is about: its kind, with its marks where it has any. */
@@ -133,6 +135,14 @@ export function sameCondition(
     a.kind === b.kind &&
     a.marks === b.marks
   );
+}
+
+/** Whether `one` is among `conditions`. */
+export function isAmong(
+  conditions: readonly Condition[],
+  one: Condition,
+): boolean {
+  return conditions.some((each) => sameCondition(each, one));
 }
 
 /** The marks of what is so of agent `agentId` as a whole. */
@@ -200,7 +210,10 @@ export function agentCondition<Kind extends ConditionKind>(
  * `agent answer` checks the person answered before the leader passes their
  * answer to the CLI.
  */
-export function permissionMarks(agentId: AgentId, request: string): string {
+export function permissionMarks(
+  agentId: AgentId,
+  request: RequestId | "",
+): string {
   return `${agentMarks(agentId)} request=${request}`;
 }
 
@@ -230,8 +243,20 @@ export function readUsageLimitMarks(marks: string): UsageLimitRef | undefined {
 }
 
 /** The marks of a member's question (`question`): one per question. */
-export function questionMarks(agentId: AgentId, request: string): string {
+export function questionMarks(
+  agentId: AgentId,
+  request: RequestId | "",
+): string {
   return `member_question ${agentMarks(agentId)} request=${request}`;
+}
+
+/** The condition of a member's question. */
+export function questionCondition(
+  taskId: TaskId,
+  agentId: AgentId,
+  request: RequestId,
+) {
+  return taskCondition("question", taskId, questionMarks(agentId, request));
 }
 
 /**
@@ -282,4 +307,15 @@ export function readCredentialQuestionMarks(
     question: match[2]!,
     since: Number(match[3]),
   };
+}
+
+/** The question a `credential_question` escalation was raised on; undefined of any other. */
+export function credentialQuestionOf(escalation: {
+  readonly kind: string;
+  readonly condition?: { readonly marks: string } | undefined;
+}): CredentialQuestionRef | undefined {
+  return escalation.kind !== "credential_question" ||
+    escalation.condition === undefined
+    ? undefined
+    : readCredentialQuestionMarks(escalation.condition.marks);
 }

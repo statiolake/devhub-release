@@ -1,3 +1,6 @@
+import { START_ANEW } from "./resumeObstacle.js";
+import type { RequestId } from "./conversation.js";
+import { commandTitle } from "./commands.js";
 import {
   type AgentFailure,
   cliStoppedItself,
@@ -12,7 +15,7 @@ import {
   underWay,
 } from "./agentLaunch.js";
 import { type AgentMeta, checkedMeta, NO_META, withMeta } from "./agentMeta.js";
-import { devhubLabel, isAgentName } from "./agentName.js";
+import { devhubLabel, checkedAgentName } from "./agentName.js";
 import {
   type AgentPresentation,
   type AgentProfile,
@@ -159,8 +162,8 @@ export function agentRestart(agent: AgentToRestart): AgentRestart {
   }
   /** What to do instead, where a restarted CLI could not be followed. */
   const instead = isFollowedKind(agent.profile.kind)
-    ? "「このエージェントの CLI をターミナルで開く」で続けてください"
-    : "新しいエージェントを始めてください";
+    ? `「${commandTitle("open_cli_in_terminal")}」で続けてください`
+    : START_ANEW;
   switch (agent.failure?.code) {
     case "conversation_host_lost":
       return {
@@ -192,30 +195,23 @@ export interface AgentReconciliation {
 }
 
 /** Validated, provider-free restoration record for an existing Agent. */
-export interface AgentRestoreRecord {
-  readonly id: AgentId;
-  readonly workspaceId: WorkspaceId;
-  readonly profile: AgentProfile;
-  readonly ordinal: number;
-  /** The name a person gave it. See `Agent.givenName`. */
-  readonly givenName?: string;
-  /** Its own key/value pairs (`agentMeta.ts`); absent is none. */
-  readonly meta?: AgentMeta;
-  /** Under the orchestrator's management. See `Agent.managed`; absent is not. */
-  readonly managed?: boolean;
-  /** Why this Agent is unread, or nothing if it has been read. */
-  readonly unread?: UnreadReason;
+export interface AgentRestoreRecord
+  extends Pick<Agent, "id" | "workspaceId" | "profile" | "ordinal">,
+    Partial<Pick<Agent, "givenName" | "meta" | "managed" | "unread">> {
   /** What it was asked for with, when it had not started; absent: it had. */
   readonly ask?: Pick<AgentAsk, "extraArgs" | "resume" | "model">;
 }
 
+/** Whether `value` can number an Agent among those of its name. */
+export function isOrdinal(value: number): boolean {
+  return Number.isInteger(value) && value !== 0;
+}
+
 function agentRestoreRecord(record: AgentRestoreRecord): AgentRestoreRecord {
-  if (!Number.isInteger(record.ordinal) || record.ordinal === 0) {
+  if (!isOrdinal(record.ordinal)) {
     throw invalid(DomainErrorCode.InvalidOrdinal);
   }
-  if (record.givenName !== undefined && !isAgentName(record.givenName)) {
-    throw invalid(DomainErrorCode.InvalidDisplayName);
-  }
+  if (record.givenName !== undefined) checkedAgentName(record.givenName);
   if (record.meta === undefined) return record;
   let meta: AgentMeta;
   try {
@@ -291,7 +287,7 @@ export class Agent extends Closable {
   /** Its status when it last did anything but upkeep. See `workStatus`. */
   private workStatusValue: AgentStatus = "unknown";
   /** The question DevHub is declining, by its request. See `declining`. */
-  private decliningValue: string | undefined;
+  private decliningValue: RequestId | undefined;
 
   private constructor(
     readonly id: AgentId,
@@ -393,7 +389,7 @@ export class Agent extends Closable {
     if (profile.kind !== this.profileValue.kind) {
       throw invalid(DomainErrorCode.InvalidProfile);
     }
-    if (!Number.isInteger(ordinal) || ordinal === 0) {
+    if (!isOrdinal(ordinal)) {
       throw invalid(DomainErrorCode.InvalidOrdinal);
     }
     this.profileValue = profile;
@@ -554,8 +550,13 @@ export class Agent extends Closable {
     );
   }
 
+  /** Its question, while somebody is to be told of it: none it has, nor one DevHub is declining. */
+  get openQuestion(): QuestionAsk | undefined {
+    return this.declining ? undefined : this.question;
+  }
+
   /** DevHub is declining its question `request`; undefined: no longer, declined or not. */
-  declineQuestion(request: string | undefined): void {
+  declineQuestion(request: RequestId | undefined): void {
     this.decliningValue = request;
   }
 
@@ -699,9 +700,7 @@ export class Agent extends Closable {
   }
 
   rename(name: string): boolean {
-    if (!isAgentName(name)) {
-      throw invalid(DomainErrorCode.InvalidDisplayName);
-    }
+    checkedAgentName(name);
     // The same words are news when they were DevHub's until now: a person
     // who types "Claude 2" over the label "Claude 2" has named it.
     if (this.givenNameValue === name) return false;

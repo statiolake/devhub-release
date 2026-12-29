@@ -12,6 +12,7 @@
  * are exactly the colours written here.
  */
 
+import { clamp } from "../clamp.js";
 import {
   contrast,
   hexOfOklch,
@@ -20,6 +21,7 @@ import {
   withContrast,
   HUE_SLOTS,
   TEXT_CONTRAST,
+  clearer,
 } from "./color.js";
 import { DEVHUB_THEMES } from "./devhubThemes.js";
 import type { MeaningColours } from "../palette.js";
@@ -84,9 +86,7 @@ export function meaningColoursOf(theme: Theme): MeaningColours {
   // Never stronger than in DevHub's own theme, and never under half of it:
   // a grey would no longer be told from its neighbour.
   const quiet =
-    own === undefined
-      ? 1
-      : Math.min(1, Math.max(0.5, strength(theme) / strength(own)));
+    own === undefined ? 1 : clamp(strength(theme) / strength(own), 0.5, 1);
   const toned = (pair: Pair, ratio: number, strength = quiet): string => {
     const lch = oklchOf(pair[side]);
     return withContrast(
@@ -118,8 +118,7 @@ export function meaningColoursOf(theme: Theme): MeaningColours {
 function groupColours(ground: string, side: 0 | 1): string[] {
   // Towards whichever end of lightness the ground is further from: a ground
   // in the middle is dark by its kind and still reads best under a darker ink.
-  const away =
-    contrast("#ffffff", ground) >= contrast("#000000", ground) ? 1 : -1;
+  const away = clearer("#ffffff", "#000000", ground) === "#ffffff" ? 1 : -1;
   const own = GROUP_COLOURS.map((pair) => oklchOf(pair[side]));
   let moved = GROUP_COLOURS.map((pair) => pair[side]);
   for (let step = 1; step <= 50; step += 1) {

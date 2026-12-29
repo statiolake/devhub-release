@@ -1,3 +1,5 @@
+import { loopTurn } from "../../model/waiting.testKit.js";
+import { aPendingMessage } from "../../model/conversation.testKit.js";
 import { afterEach, describe, expect, it } from "vitest";
 import type { WebContents } from "electron";
 import {
@@ -22,7 +24,6 @@ import {
 import { Drafts } from "../drafts/drafts.js";
 import { ConversationRegistry } from "../agent/conversation/registry.js";
 import type { ConversationHandle } from "../agent/conversation/handle.js";
-import type { PageIpc } from "../pageIpc.js";
 import type { GuiConversations } from "./agentConversations.js";
 import {
 	answerConversations,
@@ -30,6 +31,7 @@ import {
 } from "./conversationIpc.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import type { NoticeBoard } from "./noticeBoard.js";
+import { heardIpc } from "../pageIpc.testKit.js";
 
 type Notice = Parameters<NoticeBoard["report"]>[0];
 
@@ -56,19 +58,8 @@ function fakePage() {
 }
 
 function harness() {
-	type Handler = (event: { sender: unknown }, ...args: unknown[]) => unknown;
-	/** A door, and what is answered behind it. */
-	const door = () => {
-		const handlers = new Map<string, Handler>();
-		const ipc = fakeOf<Pick<PageIpc, "handle" | "on">>("PageIpc", {
-			handle: (channel: string, handler: Handler) => {
-				handlers.set(channel, handler);
-			},
-		});
-		return { handlers, ipc };
-	};
-	const pages = door();
-	const phones = door();
+	const pages = heardIpc();
+	const phones = heardIpc();
 	const page = fakePage();
 	/** Each time the page's Retry reached the conversation. */
 	const followedAgain: AgentId[] = [];
@@ -173,27 +164,21 @@ function harness() {
 		},
 	};
 	answerConversations(options);
-	// What is thrown at once is refused all the same, as it is over IPC.
-	const invokeFrom = async (
-		sender: unknown,
-		{ channel }: { readonly channel: string },
-		...args: unknown[]
-	) => pages.handlers.get(channel)!({ sender }, ...args);
 	const invoke = (
 		member: { readonly channel: string },
 		...args: unknown[]
-	): Promise<unknown> => invokeFrom(page, member, ...args);
-	const invokeFromPhone = async (
-		{ channel }: { readonly channel: string },
+	): Promise<unknown> => pages.ask(page, member, ...args);
+	const invokeFromPhone = (
+		member: { readonly channel: string },
 		...args: unknown[]
-	) => phones.handlers.get(channel)!({ sender: null }, ...args);
+	) => phones.ask(null, member, ...args);
 	return {
 		page,
 		pages,
 		phones,
 		invokeFromPhone,
 		invoke,
-		invokeFrom,
+		invokeFrom: pages.ask,
 		conversations,
 		followedAgain,
 		drafts,
@@ -258,10 +243,8 @@ describe("which pages reach the conversations", () => {
 			Object.values(family as Record<string, { kind: string; channel: string }>)
 				.filter(({ kind }) => kind === "call")
 				.map(({ channel }) => channel);
-		expect([...phones.handlers.keys()]).toEqual(
-			channels(PHONE_CONVERSATION_CALLS),
-		);
-		expect([...pages.handlers.keys()].sort()).toEqual(
+		expect(phones.answered()).toEqual(channels(PHONE_CONVERSATION_CALLS));
+		expect(pages.answered().toSorted()).toEqual(
 			[
 				...channels(CONVERSATION_CALLS),
 				...channels(CONVERSATION_STREAM_CALLS),
@@ -278,13 +261,13 @@ describe("which pages reach the conversations", () => {
 });
 
 describe("a waiting message removed", () => {
-	const message = (words: Partial<PendingMessage>): PendingMessage => ({
-		id: pendingId("held:1"),
-		text: "",
-		images: [],
-		state: { kind: "waiting" },
-		...words,
-	});
+	const message = (words: Partial<PendingMessage>): PendingMessage =>
+		aPendingMessage({
+			id: pendingId("held:1"),
+			text: "",
+			state: { kind: "waiting" },
+			...words,
+		});
 
 	it("is told with its words and a button that puts it back", async () => {
 		const { invoke, held, told, putBack } = harness();
@@ -324,7 +307,6 @@ describe("the Agent pane's Retry", () => {
 });
 
 describe("the person's message", () => {
-	const turn = () => new Promise((resolve) => setImmediate(resolve));
 	/** The message, and that it leaves its field empty. */
 	const send = (id: string, text: string) =>
 		[{ id: pendingId(id), text, images: [] }, { words: "" }] as const;
@@ -339,7 +321,7 @@ describe("the person's message", () => {
 		);
 		// The page's field is empty at once, and it says so.
 		typed("");
-		await turn();
+		await loopTurn();
 		expect(sends).toHaveLength(1);
 		expect(kept()).toBe("fix the build");
 		typed("and then");
@@ -358,7 +340,7 @@ describe("the person's message", () => {
 		);
 		typed("and then");
 		const refused = expect(answer).rejects.toThrow("disk full");
-		await turn();
+		await loopTurn();
 		sends[0]!.refuse(new Error("disk full"));
 		await refused;
 		expect(kept()).toBe("fix the build\n\nand then");
@@ -377,7 +359,7 @@ describe("the person's message", () => {
 			AGENT,
 			...send("held:1", "one"),
 		);
-		await turn();
+		await loopTurn();
 		const reloaded = attach();
 		sends[0]!.hold({ revision: 1 });
 		await first;
@@ -385,7 +367,7 @@ describe("the person's message", () => {
 		const second = expect(
 			invoke(CONVERSATION_CALLS.send, AGENT, ...send("held:2", "two")),
 		).rejects.toThrow("disk full");
-		await turn();
+		await loopTurn();
 		const again = attach();
 		sends[1]!.refuse(new Error("disk full"));
 		await second;
@@ -398,7 +380,7 @@ describe("the person's message", () => {
 		const first = expect(
 			invoke(CONVERSATION_CALLS.send, AGENT, ...send("held:1", "one")),
 		).rejects.toThrow("disk full");
-		await turn();
+		await loopTurn();
 		sends[0]!.refuse(new Error("disk full"));
 		await first;
 		// The draft is the person's words alone.
@@ -408,11 +390,11 @@ describe("the person's message", () => {
 			AGENT,
 			...send("held:2", "two"),
 		);
-		await turn();
+		await loopTurn();
 		sends[1]!.hold({ revision: 1 });
 		await second;
 		void invoke(CONVERSATION_CALLS.send, AGENT, ...send("held:3", "three"));
-		await turn();
+		await loopTurn();
 		expect(sends.map((each) => each.message.text)).toEqual([
 			"(直接会話)\n\none",
 			"(直接会話)\n\ntwo",

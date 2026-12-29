@@ -7,7 +7,7 @@
  * (`secretReaderLines`).
  */
 
-import { meansAbsent } from "../runtime/meansAbsent.js";
+import { meansAbsent } from "../../model/meansAbsent.js";
 import { constants, promises as fs } from "node:fs";
 import { failureText } from "../../model/failure.js";
 import { failureReason } from "../failureReason.js";
@@ -18,6 +18,10 @@ export interface SecretFileStat {
 	readonly uid: number;
 	isFile(): boolean;
 	isSymbolicLink(): boolean;
+}
+
+function symlinkRefusal(path: string): string {
+	return `${path} はシンボリックリンクです。DevHub はシークレットを専用のファイルからだけ読みます`;
 }
 
 /**
@@ -31,8 +35,7 @@ export function secretFileRefusal(
 	stat: SecretFileStat,
 	uid: number | undefined = process.getuid?.(),
 ): string | undefined {
-	if (stat.isSymbolicLink())
-		return `${path} はシンボリックリンクです。DevHub はシークレットを専用のファイルからだけ読みます`;
+	if (stat.isSymbolicLink()) return symlinkRefusal(path);
 	if (!stat.isFile())
 		return `${path} はファイルではありません。DevHub はシークレットをファイルからだけ読みます`;
 	if (uid !== undefined && stat.uid !== uid)
@@ -77,10 +80,7 @@ export async function readSecretFile(
 	} catch (failure: unknown) {
 		if (meansAbsent(failure)) return { kind: "absent" };
 		if ((failure as NodeJS.ErrnoException).code === "ELOOP")
-			return {
-				kind: "refused",
-				reason: `${path} はシンボリックリンクです。DevHub はシークレットを専用のファイルからだけ読みます`,
-			};
+			return { kind: "refused", reason: symlinkRefusal(path) };
 		return {
 			kind: "refused",
 			reason: `${path} を開けませんでした（${failureReason(failure, `${path} was not opened`)}）`,

@@ -132,8 +132,7 @@ bundled Symbols font first in every font stack and fits each icon to its cell.
 
 ## The Editor's colours
 
-The Editor (`docs/editor.md`) is Monaco, which is themed the way VS Code is:
-workbench colours by their ids, and token colours by TextMate scopes. A
+The Editor (`docs/editor.md`, "Theme") is Monaco. A
 DevHub theme is a terminal palette, so the step from one to the other is
 fixed in one place, `editorRoles(theme)` (`model/themes/editorRoles.ts`);
 `monacoTheme.ts` turns that into Monaco's theme (each Monarch token to its

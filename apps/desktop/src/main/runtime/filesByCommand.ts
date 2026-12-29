@@ -5,9 +5,11 @@
  * while its disk does not answer (`fileThreads.ts`).
  */
 
-import { exitOf, machineScript } from "./machineScript.js";
+import { endedAs } from "../../model/endedWords.js";
+import { isSha256Hex } from "../../model/sha256.js";
+import { machineScript } from "./machineScript.js";
 import { Buffer } from "node:buffer";
-import type { DirEntry, ExecRequest, ExecResult } from "./runtime.js";
+import type { ExecRequest, ExecResult } from "./runtime.js";
 import {
 	FILE_LOOK_TIMEOUT_MS,
 	type FileAsk,
@@ -32,11 +34,13 @@ import {
 import { CancellationToken } from "../terminal/ports.js";
 import {
 	PROBE_LIMITS,
+	wholeAnswer,
 	PROBE_TIMEOUT_MS,
 	saidFileError,
 } from "./remoteScript.js";
 import { failureText } from "../../model/failure.js";
 import { programWhy } from "../../model/programSaid.js";
+import type { DirectoryEntry } from "../../model/directoryEntry.js";
 
 type RunCommand = (request: ExecRequest) => Promise<ExecResult>;
 
@@ -55,10 +59,7 @@ export async function readFileBy(
 		argv: machineScript(READ_FILE, readArguments(path, ask)),
 		deadline,
 		cancel: new CancellationToken(),
-		limits: {
-			...PROBE_LIMITS,
-			stdoutBytes: answerBytes(ask.atMost),
-		},
+		limits: wholeAnswer(answerBytes(ask.atMost)),
 		onOutput: (chunk) => {
 			if (begun === undefined) return;
 			begun += chunk.toString("latin1", 0, ANSWER_LINE_BYTES);
@@ -101,7 +102,7 @@ export async function saveFileBy(
 	} catch (failure: unknown) {
 		return { kind: "unanswered", reason: failureText(failure) };
 	}
-	const said = programWhy(result.stderr.toString("utf8"));
+	const said = programWhy(result.stderr);
 	switch (result.code) {
 		case 0:
 			return fileSaved(result.stdout, said, version);
@@ -111,7 +112,7 @@ export async function saveFileBy(
 			// The script ends in 0 or 1: this is the way to it (ssh's 255).
 			return {
 				kind: "unanswered",
-				reason: said || exitOf(result),
+				reason: said || endedAs(result),
 			};
 	}
 }
@@ -185,11 +186,7 @@ export async function versionsBy(
 		batch.forEach((_, at) => {
 			const line = lines[at] ?? "";
 			versions.push(
-				line === "absent"
-					? null
-					: /^[0-9a-f]{64}$/u.test(line)
-						? line
-						: undefined,
+				line === "absent" ? null : isSha256Hex(line) ? line : undefined,
 			);
 		});
 	}
@@ -202,16 +199,19 @@ const LIST_DIRECTORY = [
 	`echo "ls: $1: No such file or directory" >&2; exit 1`,
 ].join("\n");
 
+/** The most of a folder's names read: hundreds of thousands of them. */
+const LISTING_BYTES = 16 * 1024 * 1024;
+
 /** `Runtime.readdir` as one command, wherever `run` runs it. */
 export async function listBy(
 	run: RunCommand,
 	path: string,
-): Promise<readonly DirEntry[]> {
+): Promise<readonly DirectoryEntry[]> {
 	const result = await run({
 		argv: machineScript(LIST_DIRECTORY, [path]),
 		deadline: OperationDeadline.in(PROBE_TIMEOUT_MS),
 		cancel: new CancellationToken(),
-		limits: PROBE_LIMITS,
+		limits: wholeAnswer(LISTING_BYTES),
 	});
 	if (result.code !== 0) throw saidFileError(path, result);
 	return result.stdout

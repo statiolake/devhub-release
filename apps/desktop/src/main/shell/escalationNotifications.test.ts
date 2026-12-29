@@ -166,6 +166,18 @@ describe("escalation notifications", () => {
 		expect(sent.map((one) => one.escalationId)).toEqual([1, 2]);
 	});
 
+	it("notifies the one waiting on a task once the one before it is answered", () => {
+		const n = make();
+		step(n);
+		onTask.set(1, "open");
+		onTask.set(2, "open");
+		step(n);
+		expect(sent.map((one) => one.escalationId)).toEqual([1]);
+		onTask.set(1, "answered");
+		step(n);
+		expect(sent.map((one) => one.escalationId)).toEqual([1, 2]);
+	});
+
 	it("is debounced: one closed within it reached nobody", () => {
 		const n = make();
 		step(n);
@@ -186,15 +198,19 @@ describe("escalation notifications", () => {
 		step(n);
 		expect(sent).toHaveLength(0);
 		model.showOrchestratorView({ kind: "graph", popover: "t7" });
+		onTask.clear();
 		onTask.set(2, "open");
 		step(n);
 		expect(sent).toHaveLength(0);
+		// One stands on a task at a time: the next waits for the one before.
+		onTask.clear();
 		// Another task's page, the bare graph, not focused: not looking.
 		tracking.set(3, "open");
 		step(n);
 		model.showOrchestratorView({ kind: "graph" });
 		onTask.set(4, "open");
 		step(n);
+		onTask.clear();
 		model.setWindowFocused(false);
 		model.showOrchestratorView({ kind: "task", id: taskId(7) });
 		onTask.set(5, "open");

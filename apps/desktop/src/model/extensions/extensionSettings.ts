@@ -16,6 +16,14 @@ import {
 import { settingsSection, type SettingsTree } from "../workspaceSettings.js";
 import type { ExtensionManifest } from "./manifest.js";
 
+/** What a part that names a setting its manifest does not declare is told. */
+export const settingNotDeclared = (
+  name: unknown,
+  extension: string,
+  declared: Readonly<Record<string, unknown>>,
+): string =>
+  `${JSON.stringify(name)} is not a setting of ${extension}: its manifest declares ${Object.keys(declared).join(", ") || "none"}`;
+
 /**
  * A setting's key in the settings tree: under the extension's name, as a
  * VS Code extension's settings are under its prefix (`docker.interval`,

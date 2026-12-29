@@ -21,12 +21,20 @@
  * then is said whole: which file, whose, and what to do.
  */
 
-import { machineScript, statOf, whyFailed } from "../runtime/machineScript.js";
+import { PROBE_LIMITS } from "../runtime/remoteScript.js";
+import { later } from "../../model/later.js";
+import { failureSaying } from "../../model/failure.js";
+import {
+	machineScript,
+	statOf,
+	whyFailed,
+	EVERY_PROCESS_FUNCTION,
+} from "../runtime/machineScript.js";
 import { programSaid } from "../../model/programSaid.js";
 import { shellQuote } from "../../model/shellQuote.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import { posix } from "node:path";
-import { timeLength } from "../../model/amounts.js";
+import { timeLength, limitLength } from "../../model/amounts.js";
 import { errorWireAt, NamedFailure, withSummary } from "../../model/failure.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
@@ -148,9 +156,7 @@ export async function pastOutsiders<T>(
 }
 
 function refused(words: string, ran: string): NamedFailure {
-	return new NamedFailure(
-		withSummary(errorWireAt("workspace_unavailable"), words + ran),
-	);
+	return failureSaying("workspace_unavailable", words + ran);
 }
 
 /** Wait for the lock to go; `false` when it is still there at `until`. */
@@ -162,7 +168,7 @@ async function released(
 	while (Date.now() < until) {
 		wait.cancel?.check();
 		if ((await wait.runtime.stat(lock)) === "absent") return true;
-		await new Promise((resolve) => setTimeout(resolve, LOOK_EVERY_MS));
+		await later(LOOK_EVERY_MS);
 	}
 	return false;
 }
@@ -182,7 +188,7 @@ async function heldWords(
 	waitMs: number,
 	wait: OutsideWait,
 ): Promise<string> {
-	const waited = `${String(Math.round(waitMs / 1000))} 秒待ちましたが、DevHub の外の git が使うロック ${lock} が外れませんでした。`;
+	const waited = `${limitLength(waitMs)}待ちましたが、DevHub の外の git が使うロック ${lock} が外れませんでした。`;
 	const remove = `ほかに git が動いていないことを確かめ、このファイルを消してから（rm ${shellQuote(lock)}）、もう一度実行してください。`;
 	const there = machineCalled(wait.runtime.names, "で");
 	let found: LockHolders;
@@ -223,9 +229,10 @@ interface LockHolders {
  * `pid elapsed folder arguments`, by tabs. A process's folder is `/proc`'s to
  * say on Linux and `lsof`'s on a Mac.
  */
-const HOLDERS_SCRIPT = `made=$(${statOf(["mtime"], '"$1"')}) || exit 1
+const HOLDERS_SCRIPT = `${EVERY_PROCESS_FUNCTION}
+made=$(${statOf(["mtime"], '"$1"')}) || exit 1
 echo $(($(date +%s) - made))
-{ ps -A -o pid= -o etime= -o args= 2>/dev/null || ps -o pid= -o etime= -o args=; } |
+every_process -o pid= -o etime= -o args= |
   while read -r pid elapsed args; do
     program=\${args%% *}
     [ "\${program##*/}" = git ] || continue
@@ -242,11 +249,7 @@ async function lockHolders(
 		argv: machineScript(HOLDERS_SCRIPT, [lock]),
 		deadline: OperationDeadline.in(HOLDER_TIMEOUT_MS),
 		cancel: wait.cancel ?? new CancellationToken(),
-		limits: {
-			stdoutBytes: 256 * 1024,
-			stderrBytes: 4 * 1024,
-			overflow: { kind: "truncate" },
-		},
+		limits: PROBE_LIMITS,
 	});
 	if (answer.code !== 0) throw new Error(whyFailed(answer));
 	return readHolders(answer.stdout.toString("utf8"), await wait.checkouts());

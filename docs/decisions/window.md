@@ -1,9 +1,7 @@
 # The window as one document: decision records
 
 Why `docs/window-and-pages.md` and `docs/process-model.md` say a main window
-is one document. Append-only, the oldest first: a record is never edited to
-match a later change; a later decision is a new record that names the one it
-changes.
+is one document. How a record is kept: [README](../README.md#decision-records).
 
 ## 1. One document per main window (2026-12)
 

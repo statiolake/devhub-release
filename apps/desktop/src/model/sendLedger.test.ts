@@ -1,3 +1,8 @@
+import {
+  aUserEntry,
+  aTurnEndEntry,
+  anAssistantEntry,
+} from "./conversation.testKit.js";
 import { sessionId } from "./ids.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TranscriptFold, TranscriptInvariantError } from "./transcriptFold.js";
@@ -14,29 +19,17 @@ const sending = (...ids: string[]): ConversationEvent => ({
 });
 const taken = (id: string, send: string): ConversationEvent => ({
   type: "entry",
-  entry: {
-    kind: "user",
+  entry: aUserEntry({
     id: entryId(id),
-    parent: null,
     text: send,
-    images: [],
     origin: "person",
     rewindable: true,
     send,
-  },
+  }),
 });
 const ended = (id: string, answers: string[]): ConversationEvent => ({
   type: "entry",
-  entry: {
-    kind: "turn-end",
-    id: entryId(id),
-    outcome: "completed",
-    detail: undefined,
-    usage: undefined,
-    durationMs: undefined,
-    stopped: undefined,
-    answers,
-  },
+  entry: aTurnEndEntry({ id: entryId(id), answers }),
 });
 /** `send` written, taken as `u<n>`, answered by `t<n>`. */
 const answered = (n: number, send = `s${String(n)}`): ConversationEvent[] => [
@@ -140,13 +133,10 @@ describe("the account of the messages DevHub wrote", () => {
       ...answered(4),
       {
         type: "entry",
-        entry: {
-          kind: "assistant",
+        entry: anAssistantEntry({
           id: entryId("a5"),
-          parent: null,
           blocks: [{ kind: "text", markdown: "ok" }],
-          streaming: false,
-        },
+        }),
       },
       { type: "retracted", entries: [entryId("a5")] },
       sending("s5"),
@@ -158,15 +148,12 @@ describe("the account of the messages DevHub wrote", () => {
       sending("s8"),
       {
         type: "entry",
-        entry: {
-          kind: "user",
+        entry: aUserEntry({
           id: entryId("u8"),
-          parent: null,
           text: "s8",
-          images: [],
           origin: "person",
           rewindable: true,
-        },
+        }),
       },
       taken("u8", "s8"),
       sending(),

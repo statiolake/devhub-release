@@ -22,10 +22,12 @@
  * real command prints.
  */
 
+import { procBytes } from "./procKib.js";
 import type {
 	MemoryBreakdownWire as MemoryBreakdown,
 	MemoryPressureWire as MemoryPressure,
 	SystemMemoryWire as SystemMemory,
+	SystemMemoryWire,
 } from "../../ipc/taskManager.js";
 
 export type { MemoryBreakdown, MemoryPressure, SystemMemory };
@@ -144,16 +146,10 @@ export function usedOf(breakdown: MemoryBreakdown): number {
  * `PageTables`), compressed zswap's pool (`Zswap`, storing `Zswapped`),
  * cached `Buffers + Cached + SReclaimable`, free `MemFree`.
  */
-export function parseMeminfo(text: string): {
-	readonly totalBytes: number;
-	readonly usedBytes: number;
-	readonly breakdown: MemoryBreakdown;
-	readonly swapTotalBytes: number;
-	readonly swapUsedBytes: number;
-} {
-	const kib = (name: string): number =>
-		(Number(new RegExp(`^${name}:\\s+(\\d+)`, "mu").exec(text)?.[1]) || 0) *
-		1024;
+export function parseMeminfo(
+	text: string,
+): Omit<SystemMemoryWire, "pressure" | "pressureSource"> {
+	const kib = (name: string): number => procBytes(text, name) ?? 0;
 	const total = kib("MemTotal");
 	const swapTotal = kib("SwapTotal");
 	return {

@@ -3,6 +3,8 @@
  * added, and its telling whenever the model or one of those facts moves.
  */
 
+import type { PageId } from "../../model/pageId.js";
+import type { RepositoryOf, DirectOf } from "../../model/drawnOrder.js";
 import {
 	type AgentWire,
 	type AppOutcomeWire,
@@ -13,7 +15,8 @@ import {
 import type { AppCoordinator } from "../../model/coordinator.js";
 import {
 	type AgentId,
-	workspaceId as parseWorkspaceId,
+	type WorkspaceId,
+	type AgentProfileId,
 } from "../../model/ids.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import type { GrantStore } from "../../model/grantStore.js";
@@ -21,15 +24,13 @@ import type { TerminalGrant } from "../../model/grants.js";
 import type { IntentOutcome } from "../../model/intents.js";
 import type { KeysByLine } from "../../model/keybindings.js";
 import { allPanes } from "../../model/layoutShape.js";
-import { asKnownNow } from "../../model/wire.js";
+import { asKnownNow } from "./snapshotWire.js";
 import {
 	outcomeWire,
 	promptCachesWire,
 	snapshotWire,
-	type RepositoryOf,
 	type HomeOf,
-	type DirectOf,
-} from "../../model/wire.js";
+} from "./snapshotWire.js";
 import { apiBillingOf } from "../agent/claudeBilling.js";
 import type { BrowserAgents } from "../browser/browserAgents.js";
 import type { TellMemory } from "../cli/tell/memory.js";
@@ -56,7 +57,7 @@ export interface ProjectionPorts {
 	readonly machines: Pick<MachineReach, "silenceOf">;
 	readonly cards: Pick<CredentialCards, "wire">;
 	readonly browserGrants: BrowserAgents["held"];
-	readonly terminalGrants: GrantStore<TerminalGrant>["held"];
+	readonly terminalGrants: GrantStore<TerminalGrant, PageId>["held"];
 	/** The key table's keys, by the line each runs. */
 	readonly keysByLine: () => KeysByLine;
 	/** The settings DevHub runs on (`RunningSettings.revision`). */
@@ -167,24 +168,14 @@ export class Projection {
 				...(billingVia === undefined
 					? {}
 					: { billing: "api" as const, billingVia }),
-				...(ask === undefined
-					? {}
-					: {
-							apiAsk: {
-								...(ask.resetsAt === undefined
-									? {}
-									: { resetsAt: ask.resetsAt }),
-								agents: ask.agents,
-								...(ask.noKey === undefined ? {} : { noKey: ask.noKey }),
-							},
-						}),
+				...(ask === undefined ? {} : { apiAsk: ask }),
 			};
 		};
 		return {
 			...wire,
 			workspaces: wire.workspaces.map((workspace) => ({
 				...workspace,
-				...this.#ports.machines.silenceOf(parseWorkspaceId(workspace.id)),
+				...this.#ports.machines.silenceOf(workspace.id),
 				// Each Agent's own grants (`BrowserAgents.held`).
 				agents: workspace.agents.map((agent) => ({
 					...billed(agent),
@@ -194,9 +185,7 @@ export class Projection {
 				// Each pane's terminal's grants (`terminalAccess`), by pane id.
 				terminalAccess: Object.fromEntries(
 					allPanes(
-						this.#ports.coordinator.model.terminalLayout(
-							parseWorkspaceId(workspace.id),
-						) ?? { tabs: [], active: 0 },
+						this.#ports.coordinator.model.terminalLayout(workspace.id),
 					).map((pane) => [pane.id, this.#ports.terminalGrants(pane.id)]),
 				),
 			})),
@@ -204,17 +193,17 @@ export class Projection {
 	}
 
 	/** The profile an Agent was started with, when it is known. */
-	#profileIdOf(agentId: string): string | undefined {
+	#profileIdOf(agentId: AgentId): AgentProfileId | undefined {
 		return this.#profileOf(agentId)?.id;
 	}
 
 	/** The profile an Agent was launched with (its copy, kept from the launch). */
-	#profileOf(agentId: string): AgentProfile | undefined {
-		return this.#ports.coordinator.model.agent(agentId as AgentId)?.profile;
+	#profileOf(agentId: AgentId): AgentProfile | undefined {
+		return this.#ports.coordinator.model.agent(agentId)?.profile;
 	}
 
 	/** Each Workspace's name, as the Sidebar says it. */
-	labels(): ReadonlyMap<string, string> {
+	labels(): ReadonlyMap<WorkspaceId, string> {
 		return new Map(
 			this.snapshot().workspaces.map(
 				(workspace) => [workspace.id, workspace.label] as const,

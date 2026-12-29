@@ -11,6 +11,8 @@
  * filled in once the sheet is up, previewed, and launched the same way.
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { aWorkspaceId } from "../../model/ids.testKit";
 import { sessionId, agentProfileId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -22,21 +24,21 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { hostPlatform } from "../../model/keyNotation";
 
 /** The platform's chord for the alternate choice: Command on the Mac, Control off it. */
-const CHORD = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 import type { PickerValue } from "./PickerContext";
 import { PickerContext } from "./PickerContext";
 import { agentCliMissing } from "../../model/runtimeMissing";
 import { AgentPicker } from "./AgentPicker";
 import { Refusal } from "../../model/refusal";
 import { fakeOf } from "../../model/fake.testKit";
+import { optionNames } from "./options.testKit";
+import { deferred } from "../../model/waiting.testKit";
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
-const WORKSPACE = "550e8400-e29b-41d4-a716-446655440000";
+const WORKSPACE = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
 
 const ROOT = "/projects/widget";
 const PLACE = { kind: "local", path: ROOT };
@@ -111,26 +113,6 @@ function mount(
   return { dispatch, listAgentSessions, previewAgentSession };
 }
 
-/** A listing that answers only when the test says so. */
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-}
-
-/** Each row as its name and, after a bar, its second line. */
-function optionNames(): string[] {
-  return screen.getAllByRole("option").map((option) => {
-    const title = option.querySelector(".mac-list-title")?.textContent ?? "";
-    const detail = option.querySelector(".mac-list-subtitle")?.textContent;
-    return detail === undefined ? title : `${title} | ${detail}`;
-  });
-}
-
 function row(name: RegExp) {
   return screen.getByRole("option", { name });
 }
@@ -166,7 +148,7 @@ describe("launching from New Agent", () => {
     narrowTo("codex");
     fireEvent.keyDown(screen.getByRole("dialog"), {
       key: "Enter",
-      ...CHORD,
+      ...COMMAND_HELD,
     });
     expect(dispatch).toHaveBeenCalledWith({
       type: "create_agent",
@@ -179,7 +161,7 @@ describe("launching from New Agent", () => {
     const { dispatch } = mount();
     fireEvent.keyDown(screen.getByRole("dialog"), {
       key: "Enter",
-      ...CHORD,
+      ...COMMAND_HELD,
       shiftKey: true,
     });
     expect(dispatch).toHaveBeenCalledWith(

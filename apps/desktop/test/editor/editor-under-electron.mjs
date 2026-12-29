@@ -41,6 +41,21 @@
  *   the mouse and the theme.
  */
 
+import { ownMain, runMain, suite } from "../harness/suite.mjs";
+import { sendKey, sendMouse, sendPress, heldFor } from "../harness/input.mjs";
+import { until } from "../../src/model/waiting.testKit.ts";
+import { LARGE_MODEL_LINES } from "../../src/editor/monaco/largeModel.ts";
+import {
+  EDITOR_INPUT,
+  EDITOR_QUESTION,
+  EDITOR_UP,
+  PLAIN_SPACES,
+  plainSpaces,
+  pressing,
+  SUGGESTION_ROWS,
+  SUGGESTIONS,
+} from "../harness/onScreen.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -59,6 +74,7 @@ import {
 import { dirname, join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { channelsOf } from "../harness/channels.mjs";
+import { middleOf } from "../harness/onScreen.mjs";
 
 const require = createRequire(import.meta.url);
 const {
@@ -67,7 +83,6 @@ const {
   clipboard,
   ipcMain,
   MessageChannelMain,
-  protocol,
 } = require("electron");
 
 const OUT = new URL("../../out/test-editor/", import.meta.url);
@@ -83,7 +98,11 @@ const { CONTEXT_MENU_CALLS } = await import(
 const { CLIPBOARD_CALLS } = await import(
   new URL("main-out/ipc/clipboard.js", OUT).href
 );
+const { panesOfTab } = await import(
+  new URL("main-out/model/layoutShape.js", OUT).href
+);
 const { PANE_CALLS } = await import(new URL("main-out/ipc/panes.js", OUT).href);
+const { SAID_CALLS } = await import(new URL("main-out/ipc/said.js", OUT).href);
 const { WINDOW_CALLS } = await import(
   new URL("main-out/ipc/window.js", OUT).href
 );
@@ -114,7 +133,7 @@ const { DEVHUB_THEMES } = await import(
 const { shellPaletteOfTheme } = await import(
   new URL("main-out/model/themes/theme.js", OUT).href
 );
-const { editorKeybindingsWire, MainKeymap } = await import(
+const { editorKeybindings, MainKeymap } = await import(
   new URL("main-out/model/keybindings.js", OUT).href
 );
 const { parseKeys } = await import(
@@ -133,38 +152,8 @@ let writeDelay = 0;
 const SHOTS = process.env.EDITOR_SHOTS;
 if (SHOTS) app.commandLine.appendSwitch("force-device-scale-factor", "2");
 
-// Made, and removed once Electron has gone, by run-under-electron.sh.
-const scratch = process.env.DEVHUB_TEST_SCRATCH;
-if (!scratch) {
-  throw new Error(
-    "DEVHUB_TEST_SCRATCH is unset: run this through run-under-electron.sh",
-  );
-}
-app.setPath("userData", join(scratch, "profile"));
-app.on("window-all-closed", () => undefined);
+const scratch = ownMain();
 
-// As main.ts registers it (step 4 there).
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: "devhub-app",
-    privileges: {
-      secure: true,
-      standard: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      codeCache: true,
-    },
-  },
-]);
-
-// A failure outside a test (the page never loading) ends the run, rather than
-// leaving Electron up with no window to close.
-const abort = (error) => {
-  console.log(`not ok - the run\n  ${String(error?.stack ?? error)}`);
-  app.exit(1);
-};
-process.on("unhandledRejection", abort);
-process.on("uncaughtException", abort);
 /**
  * What runs outside a case (the page loading, the steps between two cases)
  * has three minutes each time; a case has its own half minute (`test`). One
@@ -173,10 +162,9 @@ process.on("uncaughtException", abort);
  */
 let outside;
 function outsideACase() {
-  outside = setTimeout(
-    () => abort(new Error("3 minutes passed outside a case")),
-    180_000,
-  ).unref();
+  outside = setTimeout(() => {
+    throw new Error("3 minutes passed outside a case");
+  }, 180_000).unref();
 }
 outsideACase();
 
@@ -201,64 +189,15 @@ const MOD = MAC ? "meta" : "control";
  * letters are Vim's there).
  */
 const PICKER = MAC ? ["meta"] : ["control", "shift"];
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-let failed = 0;
-/**
- * The tests to run, when not all (`DEVHUB_EDITOR_TESTS`): parts of their
- * names, separated by `|`, as the browser suite's `DEVHUB_BROWSER_TESTS`.
- * A test left out may leave out what a later one starts from.
- */
-const NAMED = process.env.DEVHUB_EDITOR_TESTS?.split("|").filter(Boolean);
-// Set but empty names no test: that is every test, not none.
-const ONLY = NAMED === undefined || NAMED.length === 0 ? undefined : NAMED;
-async function test(name, run) {
-  if (ONLY !== undefined && !ONLY.some((part) => name.includes(part))) return;
-  let timer;
-  const started = Date.now();
-  clearTimeout(outside);
-  try {
-    await Promise.race([
-      run(),
-      new Promise((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("timed out after 30s")),
-          30_000,
-        );
-      }),
-    ]);
-    console.log(`ok - ${name} (${Date.now() - started} ms)`);
-  } catch (error) {
-    failed += 1;
-    console.log(
-      `not ok - ${name}\n  ${String(error?.stack ?? error).replaceAll("\n", "\n  ")}`,
-    );
-  } finally {
-    clearTimeout(timer);
-    outsideACase();
-  }
-}
+const { test, ended } = suite({
+  only: process.env.DEVHUB_EDITOR_TESTS,
+  seconds: 30,
+  before: () => clearTimeout(outside),
+  after: outsideACase,
+});
 
-async function until(what, check, ms = 10_000) {
-  const deadline = Date.now() + ms;
-  for (;;) {
-    if (await check()) return;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await sleep(50);
-  }
-}
-
-// Not `await app.whenReady()` at the top: Electron emits `ready` only once
-// the entry module has finished, and a top-level wait for it never would.
-// A failure outside a case (the set-up, the teardown) ends the run: left
-// unhandled, Electron ran on with nothing to do and the stage never ended.
-app
-  .whenReady()
-  .then(main)
-  .catch((error) => {
-    console.error(error);
-    app.exit(1);
-  });
+runMain(main);
 
 /** The Editor page's main, as `main/editorHost/editorHost.ts` answers it. */
 const failures = [];
@@ -292,8 +231,7 @@ const sessions = [];
 let worn = DEVHUB_THEMES.find((theme) => theme.name === "DevHub Light");
 const themeWire = () => ({
   theme: editorTheme(worn),
-  fontFamily: "monospace",
-  fontSize: 13,
+  font: { family: "monospace", size: 13 },
 });
 /**
  * The page's extension host, faked: one `machine+toolchain` end per
@@ -346,8 +284,8 @@ const fakeHost = {
    */
   standings: {},
 };
-/** The fake host's `lsp/standing` for document `doc` of `language`. */
-function fakeStanding(doc, language) {
+/** The fake host's `lsp/standing` for document `doc` of `language`: off, as a host says it, for a server the document is withheld from. */
+function fakeStanding(doc, language, withheld = []) {
   return {
     doc,
     servers: fakeHost.servers
@@ -357,16 +295,22 @@ function fakeStanding(doc, language) {
       .map(
         (one) =>
           fakeHost.standings[one.name] ??
-          (one.state === "failed"
-            ? { name: one.name, state: "failed", reason: one.message }
-            : {
+          (withheld.includes(one.name)
+            ? {
                 name: one.name,
-                state: "running",
-                root: "/w",
-                pid: 4242,
-                documents: 1,
-                restarts: 0,
-              }),
+                state: "off",
+                reason: `この文書では ${one.enabledBy} が false です`,
+              }
+            : one.state === "failed"
+              ? { name: one.name, state: "failed", reason: one.message }
+              : {
+                  name: one.name,
+                  state: "running",
+                  root: "/w",
+                  pid: 4242,
+                  documents: 1,
+                  restarts: 0,
+                }),
       ),
   };
 }
@@ -493,7 +437,10 @@ function startFakeHost(contents) {
   rpc.on("doc/save", ({ doc }) => fakeHost.log.push(`save ${String(doc)}`));
   rpc.on("doc/withheld", ({ doc, withheld }) => {
     const kept = fakeHost.docs.get(doc);
-    if (kept !== undefined) kept.withheld = withheld;
+    if (kept !== undefined) {
+      kept.withheld = withheld;
+      rpc.notify("lsp/standing", fakeStanding(doc, kept.language, withheld));
+    }
     fakeHost.log.push(`withheld ${String(doc)} [${withheld.join(",")}]`);
   });
   rpc.on("doc/close", ({ doc }) => {
@@ -581,6 +528,7 @@ function answerTheEditorPage() {
         CONTEXT_MENU_CALLS,
         PROJECTION_CALLS,
         PANE_CALLS,
+        SAID_CALLS,
         WINDOW_CALLS,
         EDITORS_CALLS,
         COMMAND_LINE_CALLS,
@@ -629,6 +577,7 @@ function answerTheEditorPage() {
     file: { global: {}, languages: {} },
     workspaces: {},
     run: { global: {}, languages: {} },
+    runRevision: 0,
     untrusted: {},
   };
   const wire = () => structuredClone(editorSettings);
@@ -653,11 +602,13 @@ function answerTheEditorPage() {
       personBindings,
     );
   });
-  ipcMain.on(
+  ipcMain.handle(
     EDITOR_CALLS.setEditorSetting.channel,
     (event, key, value, language) => {
       write(editorSettings.run, key, value, language);
+      editorSettings.runRevision += 1;
       publishSettings(event.sender);
+      return editorSettings.runRevision;
     },
   );
   ipcMain.handle(
@@ -762,7 +713,7 @@ function answerTheEditorPage() {
   ipcMain.handle(
     EDITOR_FILE_CALLS.writeEditorFile.channel,
     async (_event, request) => {
-      if (writeDelay > 0) await new Promise((r) => setTimeout(r, writeDelay));
+      if (writeDelay > 0) await sleep(writeDelay);
       const path = filePath(request.file);
       const now = read(path);
       const was = now.kind === "text" ? now.hash : null;
@@ -1078,11 +1029,11 @@ let editorSettingsHeld;
 let editorSettingsTo;
 /**
  * The person's bindings in the Editor's modes, as main sends them
- * (`EditorKeybindingsWire`): none, until a test binds some (`bindKeys`);
+ * (`EditorKeybindings`): none, until a test binds some (`bindKeys`);
  * the page places' tables (the tree, the picker, a field), DevHub's
  * defaults on this platform, as main sends them.
  */
-const PLACE_TABLES = editorKeybindingsWire(
+const PLACE_TABLES = editorKeybindings(
   [],
   new MainKeymap([], hostPlatform()),
 ).places;
@@ -1154,13 +1105,15 @@ async function main() {
    * `data-item`): its words, its tooltip, its tone, its icon's class and
    * whether it is pressed; null when the bar has none of that id.
    */
+  /** A status item's tone: its icon's. */
+  const TONE_OF_ONE = `one.querySelector("[data-tone]")?.dataset.tone ?? ""`;
   const statusItem = (id) =>
     page(`(() => {
       const one = document.querySelector(${JSON.stringify(STATUS_ITEMS)} + ' [data-item=${JSON.stringify(id)}]');
       return one === null ? null : {
         text: one.textContent,
         tooltip: one.title,
-        tone: one.dataset.tone ?? "",
+        tone: ${TONE_OF_ONE},
         icon: one.querySelector(".status-bar-icon > *")?.className ?? "",
         pressable: one.tagName === "BUTTON",
       };
@@ -1179,7 +1132,7 @@ async function main() {
     personBindings = {
       bindings: bindings.map((one, index) => ({
         args: [],
-        source: `keybindings[${String(index)}]`,
+        source: ["keybindings", index],
         ...one,
         keys: parseKeys(one.keys),
       })),
@@ -1217,6 +1170,10 @@ async function main() {
     if ("thrown" in got) throw new Error(`${call} threw: ${got.thrown}`);
     return got.value;
   };
+  /** The text of the buffer in the window, what the message line says, and the file tree. */
+  const value = () => probe("value()");
+  const message = () => probe("message()");
+  const tree = () => probe("tree()");
   /**
    * What stands about a file of the Editor's (`fileNotices`), its key
    * starting with `prefix`: over its window's text, never a toast.
@@ -1267,25 +1224,22 @@ async function main() {
   async function dispatched(type, send) {
     const before = await page(INPUT);
     send();
-    const deadline = Date.now() + 10_000;
-    for (;;) {
-      const now = await page(INPUT);
-      // A key that reloads the page is taken by the page it reloaded.
-      if (now.page !== before.page || now[type] > before[type]) return;
-      if (Date.now() > deadline)
-        throw new Error(`the page did not get the ${type} sent to it`);
-      await sleep(5);
-    }
+    await until(
+      `the ${type} sent to the page`,
+      async () => {
+        const now = await page(INPUT);
+        // A key that reloads the page is taken by the page it reloaded.
+        return now.page !== before.page || now[type] > before[type];
+      },
+      10_000,
+      { everyMs: 5 },
+    );
   }
 
   /** One key, as the OS gives it: keyDown, the character it types, keyUp. */
   async function key(keyCode, modifiers = []) {
     await dispatched("keyup", () => {
-      win.webContents.sendInputEvent({ type: "keyDown", keyCode, modifiers });
-      if ([...keyCode].length === 1 && !modifiers.some((m) => m !== "shift")) {
-        win.webContents.sendInputEvent({ type: "char", keyCode, modifiers });
-      }
-      win.webContents.sendInputEvent({ type: "keyUp", keyCode, modifiers });
+      sendKey(win.webContents, keyCode, modifiers);
     });
     await sleep(40);
     // A window key's pane command answered, as the person sees it before
@@ -1295,7 +1249,7 @@ async function main() {
 
   /** Count every event that reaches Monaco's textarea itself. */
   const COUNT = `(() => {
-    const input = document.querySelector("textarea.inputarea");
+    const input = document.querySelector(${JSON.stringify(EDITOR_INPUT)});
     window.reached = { keydown: 0, keypress: 0, beforeinput: 0, input: 0 };
     for (const type of Object.keys(window.reached)) {
       input.addEventListener(type, () => { window.reached[type] += 1; });
@@ -1322,11 +1276,7 @@ async function main() {
 
   await win.loadURL(`${SHELL_ORIGIN}/test/editor/page.html`);
   // A page that never mounts says why: what it raised, logged or failed to load.
-  await until("the editor", () =>
-    page(
-      `!!window.devhubEditorProbe && !!document.querySelector(".monaco-editor")`,
-    ),
-  ).catch((error) => {
+  await until("the editor", () => page(EDITOR_UP)).catch((error) => {
     const why = [
       ...failures.map(
         (one) =>
@@ -1334,9 +1284,10 @@ async function main() {
       ),
       ...logged,
       ...(loadFailure === undefined ? [] : [`load failure: ${loadFailure}`]),
+      ...workspaceTree.anomalies.map((one) => `the tree: ${one}`),
     ];
     throw new Error(
-      `${error.message}\n${why.length === 0 ? "the page raised, logged and failed nothing" : why.join("\n")}`,
+      `${error.message}\n${why.length === 0 ? "the page raised, logged and failed nothing, nor did the tree" : why.join("\n")}`,
     );
   });
   win.focus();
@@ -1382,12 +1333,14 @@ async function main() {
     );
     assert.equal(
       await page(
-        `document.activeElement?.matches("textarea.inputarea") ?? false`,
+        `document.activeElement?.matches(${JSON.stringify(EDITOR_INPUT)}) ?? false`,
       ),
       true,
     );
     assert.equal(
-      await page(`document.querySelector("textarea.inputarea").readOnly`),
+      await page(
+        `document.querySelector(${JSON.stringify(EDITOR_INPUT)}).readOnly`,
+      ),
       true,
     );
     assert.equal(await probe("mode()"), "normal");
@@ -1507,7 +1460,9 @@ async function main() {
     await key("a");
     assert.equal(await probe("mode()"), "insert");
     assert.equal(
-      await page(`document.querySelector("textarea.inputarea").readOnly`),
+      await page(
+        `document.querySelector(${JSON.stringify(EDITOR_INPUT)}).readOnly`,
+      ),
       false,
     );
     assert.equal(await probe("ownCarets()"), false);
@@ -1553,7 +1508,9 @@ async function main() {
     await key("Escape");
     assert.equal(await probe("mode()"), "normal");
     assert.equal(
-      await page(`document.querySelector("textarea.inputarea").readOnly`),
+      await page(
+        `document.querySelector(${JSON.stringify(EDITOR_INPUT)}).readOnly`,
+      ),
       true,
     );
     assert.deepEqual((await probe("cursors()")).cursors, [[2, 3, 2, 3]]);
@@ -1600,7 +1557,9 @@ async function main() {
       assert.equal(await probe("value()"), expected, call);
     }
     assert.equal(
-      await page(`document.querySelector("textarea.inputarea").readOnly`),
+      await page(
+        `document.querySelector(${JSON.stringify(EDITOR_INPUT)}).readOnly`,
+      ),
       true,
     );
   });
@@ -1662,7 +1621,7 @@ async function main() {
   await test("paste, copy and cut never reach Monaco: they are the engine's <Paste> <Copy> <Cut>", async () => {
     await probe(`setValue("ab\\n")`);
     await page(`(() => {
-      const input = document.querySelector("textarea.inputarea");
+      const input = document.querySelector(${JSON.stringify(EDITOR_INPUT)});
       window.clip = 0;
       for (const t of ["paste", "copy", "cut"]) input.addEventListener(t, () => { window.clip += 1; });
     })()`);
@@ -1700,14 +1659,7 @@ async function main() {
     button = "left",
   ) {
     const send = () =>
-      win.webContents.sendInputEvent({
-        type,
-        x: Math.round(at.x),
-        y: Math.round(at.y),
-        button,
-        clickCount,
-        modifiers,
-      });
+      sendMouse(win.webContents, type, at, { button, clickCount, modifiers });
     // A move is not always dispatched (none where the pointer already is).
     if (type === "mouseDown") await dispatched("mousedown", send);
     else if (type === "mouseUp") await dispatched("mouseup", send);
@@ -2141,7 +2093,9 @@ async function main() {
       [1, 1],
     );
     assert.equal(
-      await page(`document.querySelectorAll(".monaco-editor").length`),
+      await page(
+        `document.querySelectorAll(".devhub-editor-window .monaco-editor").length`,
+      ),
       2,
     );
     // One path line per window and no status line in any: the window's
@@ -2233,7 +2187,9 @@ async function main() {
     assert.deepEqual(await shape(), [2, 1]);
     assert.equal((await probe("session()")).currentTab, 1);
     assert.equal(
-      await page(`document.querySelectorAll(".monaco-editor").length`),
+      await page(
+        `document.querySelectorAll(".devhub-editor-window .monaco-editor").length`,
+      ),
       1,
     );
     assert.equal(await probe("value()"), "");
@@ -2241,7 +2197,9 @@ async function main() {
     await probe("nextTab()");
     assert.equal((await probe("session()")).currentTab, 0);
     assert.equal(
-      await page(`document.querySelectorAll(".monaco-editor").length`),
+      await page(
+        `document.querySelectorAll(".devhub-editor-window .monaco-editor").length`,
+      ),
       2,
     );
     assert.equal(await probe("value()"), "one\none\ntwo\n");
@@ -2265,11 +2223,13 @@ async function main() {
     await probe(
       `setValue(${JSON.stringify(Array.from({ length: 300 }, (_, i) => `line ${String(i + 1)}`).join("\n"))})`,
     );
-    await until(
-      "the scrollbar",
-      async () => (await rectOf(".monaco-editor .scrollbar.vertical")) !== null,
-    );
-    const bar = await rectOf(".monaco-editor .scrollbar.vertical");
+    // Drawn for these lines: its slider is as long as the track until then,
+    // and a press below it would be below the window.
+    const { bar, slider } = await until("the scrollbar", async () => {
+      const bar = await rectOf(".monaco-editor .scrollbar.vertical");
+      const slider = await rectOf(".monaco-editor .scrollbar.vertical .slider");
+      return bar && slider?.height < bar.height / 2 && { bar, slider };
+    });
     const text = await rectOf(".monaco-editor");
     assert.equal(bar.width, 8);
     assert.equal(bar.x + bar.width, text.x + text.width);
@@ -2277,17 +2237,9 @@ async function main() {
     // Monaco's scrollbar takes the pointer (its pointerdown is
     // preventDefault'ed, so no mousedown is dispatched to wait for).
     const press = async (type, at, modifiers = []) => {
-      win.webContents.sendInputEvent({
-        type,
-        x: Math.round(at.x),
-        y: Math.round(at.y),
-        button: "left",
-        clickCount: 1,
-        modifiers,
-      });
+      sendMouse(win.webContents, type, at, { modifiers });
       await sleep(120);
     };
-    const slider = await rectOf(".monaco-editor .scrollbar.vertical .slider");
     await press("mouseDown", {
       x: bar.x + 4,
       y: slider.y + slider.height + 30,
@@ -2314,7 +2266,9 @@ async function main() {
   await test("a change of the session: :tabnext (the Editor has no gt), and CTRL-^ from inside a command", async () => {
     await page(RESET);
     const editors = () =>
-      page(`document.querySelectorAll(".monaco-editor").length`);
+      page(
+        `document.querySelectorAll(".devhub-editor-window .monaco-editor").length`,
+      );
     assert.equal((await probe("session()")).currentTab, 0);
     await probe(`ex("tabnext")`);
     assert.equal((await probe("session()")).currentTab, 1);
@@ -2403,8 +2357,6 @@ async function main() {
     writeFileSync(path, "one\ntwo\n");
     // What the tests before this one were told is theirs.
     const saidBefore = notices.length;
-    const value = () => probe("value()");
-    const message = () => probe("message()");
     await probe(`open(${JSON.stringify(path)})`);
     await until("the file's text", async () => (await value()) === "one\ntwo");
     assert.deepEqual(await probe("buffer()"), {
@@ -2512,7 +2464,7 @@ async function main() {
         if (diff === null) return null;
         const text = (side) =>
           [...diff.querySelectorAll(".editor." + side + " .view-line")]
-            .map((line) => line.textContent.replaceAll("\u00a0", " "));
+            .map((line) => line.textContent${PLAIN_SPACES});
         return {
           old: text("original"),
           new: text("modified"),
@@ -2675,8 +2627,6 @@ async function main() {
     const path = join(scratch, "ten.txt");
     const ten = `${Array.from({ length: 10 }, (_, i) => `line ${String(i + 1)}`).join("\n")}\n`;
     writeFileSync(path, ten);
-    const value = () => probe("value()");
-    const message = () => probe("message()");
     await probe(`open(${JSON.stringify(path)})`);
     // Ten lines, not an eleventh empty one after them.
     await until(
@@ -2730,7 +2680,6 @@ async function main() {
     mkdirSync(join(CONTAINER, "etc"), { recursive: true });
     writeFileSync(inside, "127.0.0.1 localhost\n");
     // The machine's /etc/hosts is not it: nothing of it is read here.
-    const value = () => probe("value()");
     await probe(`ex("tabe container:/etc/hosts")`);
     await until(
       "the container file's text",
@@ -2779,7 +2728,6 @@ async function main() {
     const path = join(scratch, "files-a.txt");
     const other = join(scratch, "files-b.txt");
     writeFileSync(path, "one\ntwo\n");
-    const value = () => probe("value()");
     await probe(`ex("e ${path}")`);
     await until("the file's text", async () => (await value()) === "one\ntwo");
     // :w {file}: a copy, this buffer is not saved by it.
@@ -2808,7 +2756,7 @@ async function main() {
       .slice(beforeExists)
       .find((one) => /files-b\.txt は既にあります。$/u.test(one.summary));
     assert.equal(exists.key, undefined);
-    assert.deepEqual(exists.actions, ["上書き"]);
+    assert.deepEqual(exists.actions, [{ label: "上書き" }]);
     assert.equal(readFileSync(other, "utf8"), "theirs\n");
     pressNotice(exists, 0);
     await until(
@@ -2860,7 +2808,7 @@ async function main() {
   /** Type text as the OS does, a key at a time. */
   async function type(text) {
     for (const ch of text) {
-      await key(ch, /[A-Z:?"]/u.test(ch) ? ["shift"] : []);
+      await key(ch, heldFor(ch));
     }
   }
 
@@ -3042,7 +2990,7 @@ async function main() {
     await key("Enter");
     const question = () =>
       page(`(() => {
-        const q = document.querySelector(".devhub-editor-question");
+        const q = document.querySelector(${JSON.stringify(EDITOR_QUESTION)});
         return q && {
           text: q.textContent,
           font: getComputedStyle(q).fontFamily,
@@ -3190,9 +3138,8 @@ async function main() {
     const agent = join(scratch, "agent.txt");
     writeFileSync(hot, "one\ntwo\n");
     writeFileSync(agent, "mine\n");
-    const value = () => probe("value()");
     const kept = keptBuffers;
-    const keptPaths = () => kept().map((b) => b.path ?? b.text);
+    const keptPaths = () => kept().map((b) => b.file?.path ?? b.text);
     const toTabOf = async (path) => {
       for (let i = 0; i < 8 && (await probe("buffer()")).path !== path; i++)
         await probe("nextTab()");
@@ -3213,19 +3160,19 @@ async function main() {
     await until("main keeps the three", () =>
       [hot, agent, "hello"].every((one) => keptPaths().includes(one)),
     );
-    const record = kept().find((b) => b.path === hot);
+    const record = kept().find((b) => b.file?.path === hot);
     assert.equal(record.text, "ne\ntwo");
     assert.equal(record.kind, "file");
     assert.equal(typeof record.base, "string");
     assert.equal(kept().find((b) => b.text === "hello").kind, "untitled");
     // Only the buffer that changed is sent again, as its chunks.
-    const numberOf = (path) => kept().find((b) => b.path === path).number;
+    const numberOf = (path) => kept().find((b) => b.file?.path === path).number;
     const sentBefore = new Map(backupsSent);
     await toTabOf(hot);
     await probe(`key("x")`);
     await until(
       "hot.txt sent again",
-      () => kept().find((b) => b.path === hot)?.text === "ne\nto",
+      () => kept().find((b) => b.file?.path === hot)?.text === "ne\nto",
     );
     assert.equal(
       backupsSent.get(numberOf(agent)),
@@ -3235,7 +3182,7 @@ async function main() {
     await probe(`key("u")`);
     await until(
       "hot.txt as it was",
-      () => kept().find((b) => b.path === hot)?.text === "ne\ntwo",
+      () => kept().find((b) => b.file?.path === hot)?.text === "ne\ntwo",
     );
     for (let i = 0; i < 8 && (await value()) !== "hello"; i++)
       await probe("nextTab()");
@@ -3248,9 +3195,7 @@ async function main() {
     await page("window.beforeTheRestart = true");
     win.webContents.reload();
     await until("the page again", () =>
-      page(
-        `!window.beforeTheRestart && !!window.devhubEditorProbe && !!document.querySelector(".monaco-editor")`,
-      ),
+      page(`!window.beforeTheRestart && ${EDITOR_UP}`),
     );
     win.webContents.focus();
 
@@ -3325,10 +3270,10 @@ async function main() {
   }
   const picker = () => probe("picker()");
   const textareas = () =>
-    page(`document.querySelectorAll("textarea.inputarea").length`);
+    page(`document.querySelectorAll(${JSON.stringify(EDITOR_INPUT)}).length`);
   const previewText = () =>
     page(
-      `document.querySelector(".devhub-picker-preview .view-lines")?.textContent.replaceAll("\\u00a0", " ") ?? ""`,
+      `document.querySelector(".devhub-picker-preview .view-lines")?.textContent${PLAIN_SPACES} ?? ""`,
     );
 
   await test("files: <D-e> lists the folder, typing ranks it, the preview shows the file, <CR> opens it", async () => {
@@ -3564,7 +3509,7 @@ async function main() {
       // A named list of its own kind, which refuses changes (E21).
       let here = await probe("where()");
       assert.equal(here.kind, "list");
-      assert.equal(here.name, "Grep: a -g *.md");
+      assert.equal(here.name, "Grep: a -- -g *.md");
       await key("x");
       assert.match(await probe("message()"), /^E21: /u);
       // Said at the cursor, plainly, as a read-only editor says it.
@@ -3581,14 +3526,12 @@ async function main() {
       await page("window.beforeTheRestart = true");
       await probe(`ex("restart")`).catch(() => undefined);
       await until("the page again", () =>
-        page(
-          `!window.beforeTheRestart && !!window.devhubEditorProbe && !!document.querySelector(".monaco-editor")`,
-        ),
+        page(`!window.beforeTheRestart && ${EDITOR_UP}`),
       );
       win.webContents.focus();
       here = await probe("where()");
       assert.equal(here.kind, "list");
-      assert.equal(here.name, "Grep: a -g *.md");
+      assert.equal(here.name, "Grep: a -- -g *.md");
       assert.equal(here.readOnly, true);
       assert.equal(await probe("value()"), list.join("\n"));
       assert.equal((await probe("buffer()")).modified, false);
@@ -3640,7 +3583,6 @@ async function main() {
     writeFileSync(join(root, "src", "a.ts"), "export const a = 1;\n");
     writeFileSync(join(root, ".env"), "");
     writeFileSync(join(root, "README.md"), "# hi\n");
-    const tree = () => probe("tree()");
     const focusedEditor = () => probe("currentFocused()");
     await probe(`treeRoot(${JSON.stringify(root)})`);
     assert.equal((await tree()).open, false);
@@ -3769,7 +3711,6 @@ async function main() {
   });
 
   await test(":restart reloads the page; the session, an unsaved buffer and its view come back", async () => {
-    const value = () => probe("value()");
     const tabs = (await probe("session()")).tabs;
     await probe("tabNew()");
     const lines = Array.from({ length: 200 }, (_, i) => `row ${String(i)}`);
@@ -3798,9 +3739,7 @@ async function main() {
     await page("window.beforeTheRestart = true");
     await probe(`ex("restart")`).catch(() => undefined);
     await until("the page again", () =>
-      page(
-        `!window.beforeTheRestart && !!window.devhubEditorProbe && !!document.querySelector(".monaco-editor")`,
-      ),
+      page(`!window.beforeTheRestart && ${EDITOR_UP}`),
     );
     win.webContents.focus();
     assert.equal((await probe("session()")).tabs, tabs + 1);
@@ -3818,7 +3757,6 @@ async function main() {
   });
 
   await test("keys fed after a window change go on in the new window: :b N | %s, :sp | b M, a macro's window key (the person's binding) then dd", async () => {
-    const value = () => probe("value()");
     const before = await probe("session()");
     await probe("tabNew()");
     await probe(`ex("norm i1")`);
@@ -4087,7 +4025,7 @@ async function main() {
     const text = `setValue("one\\ntwo\\nthree\\nfour")`;
     const typed = async (keys) => {
       for (const k of keys) {
-        await key(k, k === k.toUpperCase() && k !== "$" ? ["shift"] : []);
+        await key(k, heldFor(k));
       }
     };
     for (const [keys, want] of [
@@ -4130,9 +4068,8 @@ async function main() {
 
   await test("while :s///c asks, a click into the file tree leaves the key to it", async () => {
     const before = await probe("session()");
-    const tree = () => probe("tree()");
     const asked = () =>
-      page(`!!document.querySelector(".devhub-editor-question")`);
+      page(`!!document.querySelector(${JSON.stringify(EDITOR_QUESTION)})`);
     const root = mkdtempSync(join(scratch, "tree-asked-"));
     writeFileSync(join(root, "a.txt"), "a\n");
     writeFileSync(join(root, "b.txt"), "b\n");
@@ -4149,10 +4086,7 @@ async function main() {
     await type(":s/x/y/gc");
     await key("Enter");
     await until("the question", asked);
-    const row = await page(`(() => {
-      const r = document.querySelector(".devhub-editor-tree-row").getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    })()`);
+    const row = await page(middleOf(".devhub-editor-tree-row"));
     const cursorBefore = (await tree()).cursor;
     await mouse("mouseDown", row);
     await mouse("mouseUp", row);
@@ -4479,8 +4413,6 @@ async function main() {
   });
 
   await test("write then quit: :wqa, :xa, :w | q, :wq, ZZ wait for the writes; a failed write stops the quit", async () => {
-    const value = () => probe("value()");
-    const message = () => probe("message()");
     const a = join(scratch, "quit-a.txt");
     const b = join(scratch, "quit-b.txt");
     const reset = () => {
@@ -4589,7 +4521,6 @@ async function main() {
   });
 
   await test(":q in the editor's only window closes its place, its buffer kept; a modified one asks first, from the : line and from a key", async () => {
-    const value = () => probe("value()");
     const file = join(scratch, "only.txt");
     const fresh = async () => {
       writeFileSync(file, "one\ntwo\n");
@@ -4911,7 +4842,7 @@ async function main() {
           label: servers.map((one) => one.textContent).join("|"),
           // A server's state is its item's icon.
           icon: servers.map((one) => one.querySelector(".status-bar-icon > *")?.className ?? "").join("|"),
-          tone: servers.map((one) => one.dataset.tone ?? "").join("|"),
+          tone: servers.map((one) => ${TONE_OF_ONE}).join("|"),
           detail: document.querySelector(${JSON.stringify(STATUS_ITEMS)} + ' [data-item="editor.language"]').title,
         };
       })()`);
@@ -5301,9 +5232,7 @@ async function main() {
     // Copying what is shown gives the transcript: a header, one line per
     // message, the document's text summarized, not given.
     await clipboard.writeText("");
-    await page(
-      `[...document.querySelectorAll(".lsp-trace button")].find((one) => one.textContent === "表示中をコピー").click()`,
-    );
+    await page(pressing(".lsp-trace button", "表示中をコピー"));
     await until("copied", async () => (await clipboard.readText()) !== "");
     const copied = await clipboard.readText();
     assert.match(copied, /^# DevHub LSP trace\n/u);
@@ -5315,9 +5244,7 @@ async function main() {
     assert.doesNotMatch(copied, /fn main/u);
     assert.doesNotMatch(copied, /hover/u, "only what the filter shows");
     // Clear asks the host to forget, and the view is empty.
-    await page(
-      `[...document.querySelectorAll(".lsp-trace button")].find((one) => one.textContent === "クリア").click()`,
-    );
+    await page(pressing(".lsp-trace button", "クリア"));
     await until("the host cleared", () => fakeHost.traceCleared > 0);
     // Closing the view asks the host to stop; `editor.lsp_trace` keeps it
     // on, and a new end hears it before it is asked anything. `:bd` closes
@@ -5377,7 +5304,7 @@ async function main() {
   await test("a large file opens in Monaco's large-file mode, said in the status bar, with no folds; one past the confirmation limit is asked about", async () => {
     await emptied();
     const big = join(scratch, "big.ts");
-    const lines = 310_000;
+    const lines = LARGE_MODEL_LINES + 10_000;
     writeFileSync(
       big,
       Array.from({ length: lines }, (_, i) =>
@@ -5413,7 +5340,7 @@ async function main() {
     );
     assert.match(
       treeAsked.at(-1).title,
-      /remote\.asked はとても大きなファイルです（12\.0 MB）/u,
+      /remote\.asked はとても大きなファイルです（12 MB）/u,
     );
     // "Don't Open": refused, read-only, said in the text's place.
     await probe(`ex("bwipe!")`);
@@ -5421,7 +5348,7 @@ async function main() {
     const beforeRefusal = notices.length;
     await probe(`open(${JSON.stringify(asked)})`);
     await until("the refusal", async () =>
-      /remote\.asked を開いていません.*大きすぎるため（12\.0 MB）開いていません.*それでも開く/su.test(
+      /remote\.asked を開いていません.*大きすぎるため（12 MB）開いていません.*それでも開く/su.test(
         await page(
           `document.querySelector(".devhub-editor-unread")?.textContent ?? ""`,
         ),
@@ -5465,11 +5392,12 @@ async function main() {
       async () => (await probe("size()")).lines === 3000,
     );
     // Past the large-file threshold: a new model, in its large-file mode.
-    const many = Array.from({ length: 310_000 }, () => "x").join("\n");
+    const count = LARGE_MODEL_LINES + 10_000;
+    const many = Array.from({ length: count }, () => "x").join("\n");
     writeFileSync(grows, many);
     await until(
       "the large reload",
-      async () => (await probe("size()")).lines === 310_000,
+      async () => (await probe("size()")).lines === count,
     );
     assert.equal((await probe("size()")).tooLargeForTokenization, true);
     assert.equal((await probe("buffer()")).modified, false);
@@ -5482,7 +5410,10 @@ async function main() {
     await probe(`open(${JSON.stringify(small)})`);
     await until("small.txt", async () => (await probe("value()")) === "one");
     await probe(`ex(${JSON.stringify(`r ${grows}`)})`);
-    await until("the :r", async () => (await probe("size()")).lines > 300_000);
+    await until(
+      "the :r",
+      async () => (await probe("size()")).lines > LARGE_MODEL_LINES,
+    );
     assert.equal((await probe("size()")).tooLargeForTokenization, true);
     assert.equal((await probe("buffer()")).modified, true);
     // Said once, as an info notice: what was there before cannot be undone.
@@ -5519,7 +5450,7 @@ async function main() {
           stray.push(where + ": Monaco's caret is shown");
         }
       }
-      const input = editor.querySelector("textarea.inputarea");
+      const input = editor.querySelector(${JSON.stringify(EDITOR_INPUT)});
       if (input === document.activeElement) {
         if (!input.readOnly) stray.push(where + ": the input is editable");
         if (input.classList.contains("ime-input")) stray.push(where + ": the input is shown for a composition");
@@ -5738,16 +5669,8 @@ async function main() {
     await until("the page focused", () => page("document.hasFocus()"));
   };
   const clickAt = async (at) => {
-    for (const type of ["mouseDown", "mouseUp"]) {
-      win.webContents.sendInputEvent({
-        type,
-        x: Math.round(at.x),
-        y: Math.round(at.y),
-        button: "left",
-        clickCount: 1,
-      });
-      await sleep(40);
-    }
+    await sendPress(win.webContents, at, { held: 40 });
+    await sleep(40);
   };
 
   await test("outside insert mode no caret but DevHub's: <Esc>, visual mode, a click, a window switch", async () => {
@@ -5921,14 +5844,16 @@ async function main() {
     await type(":s/x/y/gc");
     await key("Enter");
     await until("asked", () =>
-      page(`!!document.querySelector(".devhub-editor-question")`),
+      page(`!!document.querySelector(${JSON.stringify(EDITOR_QUESTION)})`),
     );
     await caretsLookRight("while :s///c asks");
     await key("q");
     await until(
       "the question ended",
       async () =>
-        !(await page(`!!document.querySelector(".devhub-editor-question")`)),
+        !(await page(
+          `!!document.querySelector(${JSON.stringify(EDITOR_QUESTION)})`,
+        )),
     );
     await caretsLookRight("after :s///c");
     // two windows, a tab page of one, back
@@ -5998,7 +5923,7 @@ async function main() {
   const detailsFit = () =>
     page(`(() => {
       const panel = document.querySelector(".suggest-details-container");
-      const menu = document.querySelector(".suggest-widget.visible");
+      const menu = document.querySelector(${JSON.stringify(SUGGESTIONS)});
       if (!panel || !menu || panel.offsetWidth === 0) return null;
       const details = panel.querySelector(".suggest-details");
       const body = details?.querySelector(".body");
@@ -6098,7 +6023,7 @@ async function main() {
       );
       assert.equal(
         await page(
-          `document.activeElement?.matches("textarea.inputarea") ?? false`,
+          `document.activeElement?.matches(${JSON.stringify(EDITOR_INPUT)}) ?? false`,
         ),
         true,
         "the input keeps the focus",
@@ -6322,7 +6247,7 @@ async function main() {
       const windows = await probe("windows()");
       const current = windows.find((w) => w.current).window;
       const host = await page(
-        `document.querySelector(".suggest-widget.visible")?.closest(".devhub-editor-window")?.dataset.window`,
+        `document.querySelector(${JSON.stringify(SUGGESTIONS)})?.closest(".monaco-editor[data-window]")?.dataset.window`,
       );
       assert.equal(host, String(current));
       await noLeak("two windows");
@@ -6435,7 +6360,7 @@ async function main() {
     /** The menu over the line: its rows, and the selected one. */
     const menu = () =>
       page(`(() => {
-        const rows = [...document.querySelectorAll(".suggest-widget.visible .monaco-list-row")];
+        const rows = [...document.querySelectorAll(${JSON.stringify(SUGGESTION_ROWS)})];
         // A command's row reads its name, as inserted (its title is the
         // dim detail at the right).
         const label = (r) => r?.querySelector(".label-name")?.textContent ?? null;
@@ -6548,7 +6473,7 @@ async function main() {
       );
       const drawn = () =>
         page(`(() => {
-          const widget = document.querySelector(".suggest-widget.visible");
+          const widget = document.querySelector(${JSON.stringify(SUGGESTIONS)});
           const details = document.querySelector(".suggest-details-container .suggest-details, .suggest-details");
           const row = widget?.querySelector(".monaco-list-row.focused");
           if (!widget || !row) return null;
@@ -6610,11 +6535,11 @@ async function main() {
       await type(":tab");
       await key("Tab");
       await until("the tab commands listed", () =>
-        page(`[...document.querySelectorAll(".suggest-widget.visible .monaco-list-row")]
+        page(`[...document.querySelectorAll(${JSON.stringify(SUGGESTION_ROWS)})]
           .some((row) => row.querySelector(".label-name")?.textContent === "tabnext")`),
       );
       const rights = await page(`[...document.querySelectorAll(
-        ".suggest-widget.visible .monaco-list-row .details-label")]
+        ${JSON.stringify(`${SUGGESTION_ROWS} .details-label`)})]
         .map((el) => ({ text: el.textContent, cut: el.scrollWidth > el.clientWidth + 1 }))`);
       assert.ok(
         rights.every((r) => r.text !== "エディタ" && !r.cut),
@@ -6887,7 +6812,7 @@ async function main() {
         await page(
           `[...document.querySelectorAll(".devhub-diagnostic-inline")].map((el) => el.textContent)`,
         )
-      ).map((text) => text.replaceAll("\u00a0", " "));
+      ).map(plainSpaces);
     try {
       fakeHost.rpc.notify("lsp/diagnostics", {
         doc: number,
@@ -7110,8 +7035,7 @@ async function main() {
       [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
     );
     // Monaco draws the ghost text's spaces as no-break spaces.
-    const ghost = async () =>
-      (await probe("ghost()")).text.replaceAll("\u00a0", " ");
+    const ghost = async () => plainSpaces((await probe("ghost()")).text);
     const failedBefore = failures.length;
     const noticedBefore = notices.length;
     try {
@@ -7323,7 +7247,7 @@ async function main() {
         // ground under `--elevation-float`, no line around it; the tokens
         // as the page resolves them, under the widget.
         const want = await page(`(() => {
-          const host = document.querySelector(".suggest-widget.visible").parentElement;
+          const host = document.querySelector(${JSON.stringify(SUGGESTIONS)}).parentElement;
           const probe = document.createElement("div");
           host.append(probe);
           const read = (property, value, as = "backgroundColor") => {
@@ -7371,16 +7295,8 @@ async function main() {
       await openSuggest();
       const outside = await probe("outsideChanges()");
       const at = (await suggest()).rowPoint;
-      for (const type of ["mouseDown", "mouseUp"]) {
-        win.webContents.sendInputEvent({
-          type,
-          x: Math.round(at.x),
-          y: Math.round(at.y),
-          button: "left",
-          clickCount: 1,
-        });
-        await sleep(60);
-      }
+      await sendPress(win.webContents, at, { held: 60 });
+      await sleep(60);
       await until(
         "fooBar accepted",
         async () => (await probe("value()")) === "fooBar\n",
@@ -7390,7 +7306,7 @@ async function main() {
       assert.equal(await probe("mode()"), "insert");
       assert.equal(
         await page(
-          `document.activeElement?.matches("textarea.inputarea") ?? false`,
+          `document.activeElement?.matches(${JSON.stringify(EDITOR_INPUT)}) ?? false`,
         ),
         true,
         "the input keeps the focus",
@@ -7414,11 +7330,7 @@ async function main() {
     // tab on screen is closed.
     {
       const shown = workspaceTree.layout?.tabs[workspaceTree.layout.active];
-      const ids = (node) =>
-        node.kind === "pane"
-          ? [node.id]
-          : node.children.flatMap((child) => ids(child.node));
-      for (const id of shown === undefined ? [] : ids(shown.root))
+      for (const { id } of shown === undefined ? [] : panesOfTab(shown))
         if (id !== shown.focused)
           await workspaceTree.act(["close", id, "--force"]);
     }
@@ -7516,9 +7428,7 @@ async function main() {
       false,
     );
     // A link goes through the Editor's link opener.
-    await page(
-      `[...document.querySelectorAll(".devhub-editor-preview a")].find((a) => a.textContent === "site").click()`,
-    );
+    await page(pressing(".devhub-editor-preview a", "site"));
     await until("the link", async () =>
       openedLinks.includes("https://example.com/page"),
     );
@@ -7951,6 +7861,5 @@ async function main() {
   }
 
   win.destroy();
-  console.log(failed === 0 ? "# all passed" : `# ${String(failed)} failed`);
-  app.exit(failed === 0 ? 0 : 1);
+  return ended();
 }

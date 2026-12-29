@@ -6,7 +6,8 @@
  * region's home — and a region never takes the focus from another.
  */
 
-import { aWorkspaceId } from "../../model/ids.testKit";
+import { nextMoment } from "../../model/waiting.testKit";
+import { aWorkspaceId, aPageId, aBrowserTabId } from "../../model/ids.testKit";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   KeyboardCheckWire,
@@ -75,7 +76,7 @@ const terminal288: ChildIdentity = {
   workspaceId: aWorkspaceId("w"),
   of: "terminal",
   page: "9",
-  pane: "9",
+  pane: aPageId("9"),
 };
 
 /** A GUI Agent's conversation, at its pane. */
@@ -84,7 +85,7 @@ const conversation: ChildIdentity = {
   workspaceId: aWorkspaceId("w"),
   of: "agent",
   page: "a",
-  pane: "p2",
+  pane: aPageId("p2"),
 };
 
 const at = (identity: ChildIdentity, sequence = 0): KeyboardPlacementWire => ({
@@ -277,7 +278,7 @@ describe("what the pointer is over", () => {
         workspaceId: aWorkspaceId("w1"),
         of: "browser",
         page: "7",
-        pane: "p1",
+        pane: aPageId("p1"),
       },
       address,
     );
@@ -298,7 +299,7 @@ describe("the keyboard placed on a browser tab's pane", () => {
     workspaceId: aWorkspaceId("w1"),
     of: "browser",
     page: "7",
-    pane: "p1",
+    pane: aPageId("p1"),
   };
   /**
    * The pane (a tab of its strip, its address) and its page, a view of
@@ -330,7 +331,10 @@ describe("the keyboard placed on a browser tab's pane", () => {
     strip.focus();
     place(at(tab));
     expect(page.asked).toBe(1);
-    browserPageFocused({ workspaceId: "w1", tab: 7 });
+    browserPageFocused({
+      workspaceId: aWorkspaceId("w1"),
+      tab: aBrowserTabId(7),
+    });
     // Held: placed again, it is not asked again.
     place(at(tab));
     expect(page.asked).toBe(1);
@@ -355,10 +359,10 @@ describe("the keyboard placed on a browser tab's pane", () => {
     place(at(tab));
     expect(document.activeElement).toBe(element);
     // Another tab's page coming is not this pane's.
-    browserPageShown("w1", 8);
+    browserPageShown(aWorkspaceId("w1"), aBrowserTabId(8));
     expect(page.asked).toBe(0);
     page.on = true;
-    browserPageShown("w1", 7);
+    browserPageShown(aWorkspaceId("w1"), aBrowserTabId(7));
     expect(page.asked).toBe(1);
   });
 
@@ -370,7 +374,10 @@ describe("the keyboard placed on a browser tab's pane", () => {
     place(at(tab));
     expect(page.asked).toBe(1);
     address.focus();
-    browserPageFocused({ workspaceId: "w1", tab: 7 });
+    browserPageFocused({
+      workspaceId: aWorkspaceId("w1"),
+      tab: aBrowserTabId(7),
+    });
     // A sheet over it: its picture stands there, and does until after the
     // sheet has gone.
     page.on = false;
@@ -380,7 +387,7 @@ describe("the keyboard placed on a browser tab's pane", () => {
     expect(document.activeElement).toBe(element);
     expect(page.asked).toBe(1);
     page.on = true;
-    browserPageShown("w1", 7);
+    browserPageShown(aWorkspaceId("w1"), aBrowserTabId(7));
     expect(page.asked).toBe(2);
   });
 
@@ -390,7 +397,10 @@ describe("the keyboard placed on a browser tab's pane", () => {
     const sheet = input(true);
     regionOf({ kind: "picker" }, sheet);
     page.on = true;
-    browserPageFocused({ workspaceId: "w1", tab: 7 });
+    browserPageFocused({
+      workspaceId: aWorkspaceId("w1"),
+      tab: aBrowserTabId(7),
+    });
     browserPageFocused(undefined);
     address.focus();
     page.on = false;
@@ -407,7 +417,7 @@ describe("the keyboard placed on a browser tab's pane", () => {
     // The person went to the conversation meanwhile.
     composer.focus();
     page.on = true;
-    browserPageShown("w1", 7);
+    browserPageShown(aWorkspaceId("w1"), aBrowserTabId(7));
     expect(document.activeElement).toBe(composer);
     expect(page.asked).toBe(0);
   });
@@ -423,7 +433,10 @@ describe("the keyboard placed on a browser tab's pane", () => {
     expect(document.activeElement).toBe(composer);
     composer.blur();
     // Main puts the keys in the page only now.
-    browserPageFocused({ workspaceId: "w1", tab: 7 });
+    browserPageFocused({
+      workspaceId: aWorkspaceId("w1"),
+      tab: aBrowserTabId(7),
+    });
     expect(document.activeElement).toBe(composer);
   });
 });
@@ -434,7 +447,7 @@ describe("the keys between a browser page and the document", () => {
     workspaceId: aWorkspaceId("w1"),
     of: "browser",
     page: "7",
-    pane: "p1",
+    pane: aPageId("p1"),
   };
 
   /**
@@ -479,7 +492,10 @@ describe("the keys between a browser page and the document", () => {
     });
     place(at(tab));
     expect(page.asked).toBe(1);
-    browserPageFocused({ workspaceId: "w1", tab: 7 });
+    browserPageFocused({
+      workspaceId: aWorkspaceId("w1"),
+      tab: aBrowserTabId(7),
+    });
     const restore = unfocusedDocument();
     // The command line opened from the page.
     line.focus();
@@ -508,7 +524,10 @@ describe("the keys between a browser page and the document", () => {
     const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     try {
       place(at(tab));
-      browserPageFocused({ workspaceId: "w1", tab: 7 });
+      browserPageFocused({
+        workspaceId: aWorkspaceId("w1"),
+        tab: aBrowserTabId(7),
+      });
       expect(document.activeElement).toBe(element);
       expect(page.asked).toBe(1);
       // A divider pressed: the window's keys are the document's, whose focus
@@ -516,13 +535,19 @@ describe("the keys between a browser page and the document", () => {
       browserPageFocused(undefined);
       expect(page.asked).toBe(2);
       // Another app in front: the page is asked nothing.
-      browserPageFocused({ workspaceId: "w1", tab: 7 });
+      browserPageFocused({
+        workspaceId: aWorkspaceId("w1"),
+        tab: aBrowserTabId(7),
+      });
       focused.mockReturnValue(false);
       browserPageFocused(undefined);
       expect(page.asked).toBe(2);
       // On something of the document's, the keys are the document's.
       focused.mockReturnValue(true);
-      browserPageFocused({ workspaceId: "w1", tab: 7 });
+      browserPageFocused({
+        workspaceId: aWorkspaceId("w1"),
+        tab: aBrowserTabId(7),
+      });
       const line = input();
       document.body.append(line);
       line.focus();
@@ -563,7 +588,10 @@ describe("the keys between a browser page and the document", () => {
     const restore = unfocusedDocument();
     // The person presses the page: main says it holds the keys, and
     // places the keyboard on its pane.
-    browserPageFocused({ workspaceId: "w1", tab: 7 });
+    browserPageFocused({
+      workspaceId: aWorkspaceId("w1"),
+      tab: aBrowserTabId(7),
+    });
     place(at(tab));
     expect(document.activeElement).toBe(element);
     expect(took).not.toHaveBeenCalled();
@@ -821,12 +849,12 @@ describe("what main is told", () => {
     place(at(conversation));
     row.focus();
     row.dispatchEvent(new Event("pointerup", { bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextMoment();
     expect(document.activeElement).toBe(composer);
     // A row dragged: the browser ends the press with the drag's end alone.
     row.focus();
     row.dispatchEvent(new Event("dragend", { bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextMoment();
     expect(document.activeElement).toBe(composer);
   });
 });
@@ -846,7 +874,7 @@ describe("a press released on nothing that takes keys", () => {
   }
   const released = async (on: Element) => {
     on.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextMoment();
   };
   afterEach(() => {
     document.getSelection()?.removeAllRanges();
@@ -1016,7 +1044,7 @@ describe("the keyboard of a modal", () => {
   const pressed = async (on: Element, focuses: HTMLElement) => {
     focuses.focus();
     on.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextMoment();
   };
   afterEach(() => {
     document.getElementById("floats")?.remove();
@@ -1102,7 +1130,7 @@ describe("a placement landing", () => {
       workspaceId: aWorkspaceId("w"),
       of: "terminal",
       page: "9",
-      pane: "9",
+      pane: aPageId("9"),
     };
     place(at(pane, 4));
     // Its region is not drawn yet: the keys go on waiting in main.
@@ -1124,7 +1152,7 @@ describe("a landed placement, checked once settled", () => {
     workspaceId: aWorkspaceId("w"),
     of: "terminal",
     page: "3",
-    pane: "3",
+    pane: aPageId("3"),
   };
 
   function watched() {

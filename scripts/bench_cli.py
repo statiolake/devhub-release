@@ -31,7 +31,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import platform
 import statistics
 import subprocess
 import sys
@@ -40,7 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from built_app import CONTROL_SOCKET_VARIABLE, LAUNCH_COMMAND_VARIABLE, cli_binary  # noqa: E402
-from product_metadata import DESKTOP_DIR  # noqa: E402
+from product_metadata import DESKTOP_DIR, host_target  # noqa: E402
 
 # name -> (argv after `devhub`, stdin or None)
 COMMANDS: dict[str, tuple[list[str], str | None]] = {
@@ -61,10 +60,7 @@ STAGES = ("start", "dial", "app", "again", "print")
 
 
 def default_devhub() -> Path:
-	machine = platform.machine()
-	arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
-	system = "darwin" if sys.platform == "darwin" else "linux"
-	return cli_binary(DESKTOP_DIR, f"{system}-{arch}")
+	return cli_binary(DESKTOP_DIR, host_target())
 
 
 def parse_trace(stderr: str) -> dict[str, float]:

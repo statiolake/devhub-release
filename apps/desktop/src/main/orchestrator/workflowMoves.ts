@@ -1,3 +1,6 @@
+import { listed } from "../../model/cutText.js";
+import { sameList } from "../../model/sameList.js";
+import { sameJson } from "../../model/jsonValue.js";
 import {
 	taskMark,
 	taskTag,
@@ -17,6 +20,8 @@ import {
 	type WorkflowReading,
 	type WorkflowBreach,
 	type WorkflowPlacement,
+	stateIn,
+	isAmbiguousWith,
 } from "../../model/projectWorkflow.js";
 import { stateSteps } from "../../model/configTables/workflows.js";
 import { APPROVE_YES } from "../../model/escalationKinds.js";
@@ -26,7 +31,7 @@ import type { Finding } from "../../model/row.js";
 import { taskCondition } from "../../model/condition.js";
 import type { TaskStore } from "./taskStore.js";
 import { injected } from "../../model/injectedTexts.js";
-import { type TaskWorkflow, controllingIssue } from "./taskCards.js";
+import { type TaskWorkflow } from "./taskCards.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { TaskCards } from "./taskCards.js";
 import type { CardReads } from "./cardReads.js";
@@ -73,24 +78,18 @@ export class WorkflowMoves {
 				`${taskMark(id)} はもうワークフローに入るところです。`,
 			);
 		this.#workflowEntering.add(id);
-		try {
-			await this.ports.cardReads.readCards({
+		const readAnew = () =>
+			this.ports.cardReads.readCards({
 				operation: "task workflow enter",
 				tasks: [id],
 				fresh: true,
 			});
+		try {
+			await readAnew();
 			const read = () => {
 				const task = this.ports.store.requireTask(id);
-				const key = controllingIssue(task);
-				const issue =
-					key === undefined
-						? undefined
-						: this.ports.cards.reading().byKey?.get(key);
-				if (
-					task.done !== undefined ||
-					issue === undefined ||
-					!isItemOpen(issue.state)
-				)
+				const issue = this.ports.cards.controllingRead(task);
+				if (issue === undefined || !isItemOpen(issue.state))
 					throw new PlanError(
 						"ワークフローに入れるのは、開いている Issue のある開いたタスクだけです。",
 					);
@@ -149,23 +148,16 @@ export class WorkflowMoves {
 						: undefined);
 			if (chosen === undefined)
 				throw new PlanError(
-					`ワークフローの状態が選ばれませんでした。候補: ${candidates.map((one) => one.name).join(", ") || "なし"}。状態を指定してください。`,
+					`ワークフローの状態が選ばれませんでした。候補: ${listed(candidates.map((one) => one.name))}。状態を指定してください。`,
 				);
 			if (name === undefined && candidates.length > 1) {
-				await this.ports.cardReads.readCards({
-					operation: "task workflow enter",
-					tasks: [id],
-					fresh: true,
-				});
+				await readAnew();
 				if (read().workflow.signature !== workflow.signature)
 					throw new PlanError(
 						"状態を選んでいる間に Issue が変わりました。読み直してからやり直してください。",
 					);
 			}
-			if (
-				reads.kind === "ambiguous" &&
-				reads.candidates.some((one) => one.name === chosen)
-			) {
+			if (isAmbiguousWith(reads, chosen)) {
 				this.ports.cards.rememberWorkflow(workflow, chosen);
 				this.ports.observe();
 				return chosen;
@@ -188,17 +180,12 @@ export class WorkflowMoves {
 					onProject: workflow.onProject,
 				},
 			);
-			await this.ports.cardReads.readCards({
-				operation: "task workflow enter",
-				tasks: [id],
-				fresh: true,
-			});
+			await readAnew();
 			this.ports.observe();
 			const observed = this.ports.cards.cardsOf(
 				this.ports.store.requireTask(id),
 			).workflow?.reading;
-			if (observed?.kind === "matched" && observed.state.name === chosen)
-				return chosen;
+			if (stateIn(observed)?.name === chosen) return chosen;
 			throw new PlanError(
 				"GitHub は変更を受け付けましたが、期待した状態がまだ読めません。少ししてから確かめてください。",
 			);
@@ -326,37 +313,34 @@ export class WorkflowMoves {
 		// state"). A move into a drop state drops the task in the pass, the
 		// main leader told (`TaskEndings.dropByWorkflow`). The first reading since
 		// DevHub started is no move.
-		const paused =
-			reading.kind === "matched" && reading.state.work === "paused";
+		const state = stateIn(reading);
+		const paused = state?.work === "paused";
 		const was = this.#paused.get(task.id);
 		this.#paused.set(task.id, paused);
-		if (was === false && paused && reading.kind === "matched")
+		if (was === false && paused)
 			this.ports.ledger.recordOnce(
 				task.id,
 				"card_held",
 				injected("card_held", {
 					TASK: String(task.id),
-					STATE: reading.state.name,
+					STATE: state.name,
 					CARD:
 						this.ports.cards.cardsOf(task).workflow?.url ?? task.issue ?? "",
 					AT: new Date(this.ports.now()).toISOString(),
 					// The workflow's rules come first:
 					// a state the master's leave guards is not the leader's to undo.
 					RULE:
-						reading.state.exit_approval === undefined
+						state.exit_approval === undefined
 							? injected("card_held_free", { TASK: String(task.id) })
 							: injected("card_held_locked", {
 									TASK: String(task.id),
-									STEP: reading.state.exit_approval,
+									STEP: state.exit_approval,
 								}),
 				}),
 			);
-		const steps =
-			reading.kind !== "matched" ? undefined : stateSteps(reading.state);
+		const steps = state && stateSteps(state);
 		const approvals = approvalsAfterReading(task.approvals, steps);
-		if (
-			JSON.stringify(approvals ?? {}) !== JSON.stringify(task.approvals ?? {})
-		) {
+		if (!sameJson(approvals ?? {}, task.approvals ?? {})) {
 			this.ports.store.setApprovals(task.id, approvals);
 			this.ports.host.log(
 				`[proceed] ${taskMark(task.id)}: ${Object.keys(task.approvals ?? {})
@@ -389,7 +373,6 @@ export class WorkflowMoves {
 		this.#primaryResetDone = true;
 		if (this.ports.host.settings().github.workflows === undefined) return;
 		const resets = this.ports.store.tasks().flatMap((task) => {
-			if (task.done !== undefined) return [];
 			const workflow = this.ports.cards.cardsOf(task).workflow;
 			if (workflow?.reading.kind !== "unmatched") return [];
 			const primary = primaryEntryPoint(workflow.states);
@@ -432,11 +415,5 @@ function sameWorkflowPlacement(
 	a: WorkflowPlacement,
 	b: WorkflowPlacement,
 ): boolean {
-	return (
-		a.lane === b.lane &&
-		a.assignees.length === b.assignees.length &&
-		a.assignees.every(
-			(name, index) => name.toLowerCase() === b.assignees[index]?.toLowerCase(),
-		)
-	);
+	return a.lane === b.lane && sameList(a.assignees, b.assignees);
 }

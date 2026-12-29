@@ -61,6 +61,18 @@ export function PanelLayer({
   return inPlace ? layer : createPortal(layer, host);
 }
 
+/**
+ * What a sheet on the layer is, a picker's list or a panel: a float with the
+ * large corner, at the window's height, or a popover's from a control.
+ */
+export function panelSheet(anchor: LayoutRect | undefined, own: string) {
+  return {
+    className: `mac-float picker ${own}${anchor === undefined ? "" : " is-popover"}`,
+    "data-shape": "panel",
+    "data-height": anchor === undefined ? "modal" : undefined,
+  };
+}
+
 export interface PanelProps {
   /** What it is called: its heading's id, or the words where it has none. */
   readonly name: { readonly labelledBy: string } | { readonly label: string };
@@ -100,7 +112,7 @@ export function Panel({
     >
       <section
         ref={panel}
-        className={`picker ${className}${anchor === undefined ? "" : " is-popover"}`}
+        {...panelSheet(anchor, className)}
         role="dialog"
         aria-modal="true"
         aria-labelledby={"labelledBy" in name ? name.labelledBy : undefined}

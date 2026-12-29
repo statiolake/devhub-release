@@ -1,3 +1,5 @@
+import { ADD_A_PROFILE } from "../../model/waitReports.js";
+import { skippedList } from "../../model/orchestratorPurposes.js";
 import { clockTime } from "../../model/clockTime.js";
 import { because, type Wording } from "../../model/notice.js";
 import type { Reason } from "../../model/refusal.js";
@@ -134,19 +136,15 @@ export class OwnFailures {
 			this.failureOver("no_profile");
 			return;
 		}
-		const at = (ms: number | undefined) =>
-			ms === undefined ? "復帰時刻不明" : `${clockTime(ms, Date.now())} まで`;
+		const now = Date.now();
 		this.failure(
 			"no_profile",
 			{
 				summary:
 					"使えるプロファイルがありません: リーダーを起動できず配信を保留しています",
 				detail: [
-					`${failure.until === undefined ? "いま" : at(failure.until)}使えるプロファイルがありません。急ぐなら、設定ウインドウの Orchestrator の「… のプロファイル」に別の CLI のプロファイルを足してください。`,
-					...failure.skipped.map(
-						(one) =>
-							`- ${one.profile}（${one.unusable.provider}）: ${one.unusable.reason.shown}、${at(one.unusable.until)}`,
-					),
+					`${failure.until === undefined ? "いま" : `${clockTime(failure.until, now)} まで`}使えるプロファイルがありません。${ADD_A_PROFILE}`,
+					...skippedList(failure.skipped, now),
 				].join("\n"),
 			},
 			() => {

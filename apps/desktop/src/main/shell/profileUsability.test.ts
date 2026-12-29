@@ -6,12 +6,15 @@
  * and `model/orchestratorSettings.test.ts`'s.
  */
 
+import { limitOverAt } from "../../model/conversationReadings.js";
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
+import { codex } from "../../model/agents.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CliLimits } from "../../model/usageClis.js";
 import { defaultConfig, type Config } from "../../model/config.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId } from "../../model/ids.js";
+import { agentId, type AgentProfileId } from "../../model/ids.js";
 import type { OrchestratorPurposes } from "../../model/orchestratorPurposes.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import { quietNotices } from "./notices.testKit.js";
@@ -24,18 +27,17 @@ import { bothRead } from "../../model/refusal.js";
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a1");
 
 const profile = (
-	id: string,
+	id: AgentProfileId,
 	kind: "claude" | "codex",
 	more: Partial<ConfiguredAgentProfile> = {},
-): ConfiguredAgentProfile => ({
-	id,
-	display_name: id,
-	kind,
-	command: kind,
-	args: [],
-	env: {},
-	...more,
-});
+): ConfiguredAgentProfile =>
+	aConfiguredAgentProfile({
+		id,
+		display_name: id,
+		kind,
+		command: kind,
+		...more,
+	});
 
 /** Settings with these profiles and purposes, over the defaults. */
 function settings(
@@ -82,12 +84,15 @@ afterEach(() => {
 describe("a profile", () => {
 	it("nobody has is said so, and one whose CLI was not found keeps why until a check finds it", async () => {
 		const found = new Set<string>();
-		const { usability } = world(settings([profile("codex", "codex")]), {
-			resolveHere: async (id) =>
-				found.has(id)
-					? { kind: "resolved" }
-					: { kind: "failed", reason: bothRead("codex がありません") },
-		});
+		const { usability } = world(
+			settings([profile(anAgentProfileId("codex"), "codex")]),
+			{
+				resolveHere: async (id) =>
+					found.has(id)
+						? { kind: "resolved" }
+						: { kind: "failed", reason: bothRead("codex がありません") },
+			},
+		);
 		expect(usability.profileUnusable("gone", "paid")).toEqual({
 			provider: "?",
 			reason: { message: "no profile gone", shown: "プロファイル gone がない" },
@@ -107,11 +112,14 @@ describe("a profile", () => {
 	});
 
 	it("whose check throws is unusable for what was thrown", async () => {
-		const { usability } = world(settings([profile("codex", "codex")]), {
-			resolveHere: async () => {
-				throw new Error("the lookup ended");
+		const { usability } = world(
+			settings([profile(anAgentProfileId("codex"), "codex")]),
+			{
+				resolveHere: async () => {
+					throw new Error("the lookup ended");
+				},
 			},
-		});
+		);
 		await usability.refreshProfileUsability();
 		expect(usability.profileUnusable("codex", "paid")).toMatchObject({
 			reason: { message: "not usable: the lookup ended" },
@@ -123,24 +131,16 @@ describe("a profile", () => {
 		const stops = new Map<string, number>();
 		const waits: { cli: string; until: number }[] = [];
 		const { model, usability } = world(
-			settings([profile("codex", "codex"), profile("claude", "claude")]),
+			settings([
+				profile(anAgentProfileId("codex"), "codex"),
+				profile(anAgentProfileId("claude"), "claude"),
+			]),
 			{
 				limitResumeAt: (id) => stops.get(id),
 				usageWaits: () => waits,
 			},
 		);
-		model.addAgent(
-			model.scratchWorkspaceId,
-			AGENT,
-			AgentProfile.create(
-				agentProfileId("codex"),
-				"Codex",
-				"codex",
-				"codex",
-				[],
-				new Map(),
-			),
-		);
+		model.addAgent(model.scratchWorkspaceId, AGENT, codex);
 		expect(usability.profileUnusable("codex", "paid")).toBeUndefined();
 		stops.set(AGENT, until);
 		expect(usability.profileUnusable("codex", "paid")).toMatchObject({
@@ -151,15 +151,20 @@ describe("a profile", () => {
 		waits.push({ cli: "claude", until });
 		expect(usability.profileUnusable("claude", "paid")).toMatchObject({
 			provider: "claude",
-			until,
+			until: limitOverAt(until),
 		});
 	});
 
 	it("says what its CLI's plan has left, and why it cannot start past the threshold", () => {
 		const { usage, usability } = world(
-			settings([profile("codex", "codex"), profile("key", "claude")]),
+			settings([
+				profile(anAgentProfileId("codex"), "codex"),
+				profile(anAgentProfileId("key"), "claude"),
+			]),
 		);
-		expect(usability.profileLeft("codex", "codex")).toEqual({});
+		expect(usability.profileLeft(anAgentProfileId("codex"), "codex")).toEqual(
+			{},
+		);
 		const resetsAt = Date.now() + 3_600_000;
 		usage.clis = [
 			{
@@ -168,7 +173,7 @@ describe("a profile", () => {
 			},
 			{ cli: "claude", note: "no_plan_limits" },
 		];
-		expect(usability.profileLeft("codex", "codex")).toEqual({
+		expect(usability.profileLeft(anAgentProfileId("codex"), "codex")).toEqual({
 			left: {
 				kind: "windows",
 				windows: [{ window: "5-hour", percent: 3, resetsAt }],
@@ -178,7 +183,7 @@ describe("a profile", () => {
 				until: resetsAt,
 			},
 		});
-		expect(usability.profileLeft("key", "claude")).toEqual({
+		expect(usability.profileLeft(anAgentProfileId("key"), "claude")).toEqual({
 			left: { kind: "none" },
 		});
 	});
@@ -188,7 +193,10 @@ describe("a purpose", () => {
 	it("starts on its first usable profile, a switch logged once", async () => {
 		let down = false;
 		const config = settings(
-			[profile("codex", "codex"), profile("claude", "claude")],
+			[
+				profile(anAgentProfileId("codex"), "codex"),
+				profile(anAgentProfileId("claude"), "claude"),
+			],
 			{ gate_checker: ["codex", "claude"] },
 		);
 		const { usability } = world(config, {
@@ -213,7 +221,9 @@ describe("a purpose", () => {
 
 	it("goes on with the API key only once no plan is left, which is said", () => {
 		const { usage, usability } = world(
-			settings([profile("claude", "claude")], { gate_checker: ["claude"] }),
+			settings([profile(anAgentProfileId("claude"), "claude")], {
+				gate_checker: ["claude"],
+			}),
 			{ apiUsable: () => true },
 		);
 		usage.clis = [
@@ -237,7 +247,10 @@ describe("a purpose", () => {
 	it("that works is not given a bare profile, nor said to be; a quick step is", () => {
 		const { usability } = world(
 			settings(
-				[profile("haiku", "claude", { bare: true }), profile("codex", "codex")],
+				[
+					profile(anAgentProfileId("haiku"), "claude", { bare: true }),
+					profile(anAgentProfileId("codex"), "codex"),
+				],
 				{ gate_checker: ["haiku"], quick_text: ["haiku", "codex"] },
 			),
 		);
@@ -255,7 +268,7 @@ describe("a purpose", () => {
 describe("a profile the settings make unusable", () => {
 	it("is said for as long as they give its key as plain text", () => {
 		const plain = settings([
-			profile("codex", "codex", {
+			profile(anAgentProfileId("codex"), "codex", {
 				env: { OPENAI_API_KEY: "s3cret-api-key" },
 			}),
 		]);
@@ -265,7 +278,9 @@ describe("a profile the settings make unusable", () => {
 		expect(said()).toEqual([
 			"プロファイル codex は、API キーが設定に平文で書かれているため起動できません。",
 		]);
-		usability.publishUnusableProfiles(settings([profile("codex", "codex")]));
+		usability.publishUnusableProfiles(
+			settings([profile(anAgentProfileId("codex"), "codex")]),
+		);
 		expect(said()).toEqual([]);
 	});
 
@@ -275,7 +290,11 @@ describe("a profile the settings make unusable", () => {
 		const { usability, said } = world(config, {
 			setAside: () =>
 				aside
-					? { profile: profile("mine", "claude"), purposes: [], account: false }
+					? {
+							profile: profile(anAgentProfileId("mine"), "claude"),
+							purposes: [],
+							account: false,
+						}
 					: undefined,
 		});
 		usability.publishUnusableProfiles(config);

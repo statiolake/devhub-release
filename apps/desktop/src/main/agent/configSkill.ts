@@ -13,6 +13,7 @@
  * (`codexDevhubInstructions`). `devhub --tell skill --config` prints it.
  */
 
+import { RELOAD_LABEL } from "../../model/pendingChange.js";
 import { closedPermissions } from "../../model/configPermissions.js";
 import { retiredLines } from "../../model/retiredKeys.js";
 import {
@@ -20,7 +21,10 @@ import {
 	type ConfigKeyReference,
 } from "../../model/configReference.js";
 import { injectedTextsDoc } from "../../model/injectedTexts.js";
-import { settingsFilesWhere } from "../../model/workspaceSettings.js";
+import {
+	INIT_OPTIONS_SECTION_IS,
+	SERVER_OPTIONS_WRITTEN,
+} from "../../model/configTables/editor.js";
 import { SETTINGS_SECTION_NAMES } from "../../model/settingsSections.js";
 
 export const CONFIG_SKILL_NAME = "devhub-config";
@@ -62,8 +66,8 @@ description: DevHub のすべての設定 - settings.toml のキー (セクシ�
 ## ファイル
 
 - \`~/.config/devhub/settings.toml\` (\`$XDG_CONFIG_HOME\` があれば \`$XDG_CONFIG_HOME/devhub/\`。既定でない DevHub プロファイル \`DEVHUB_PROFILE=<p>\` は \`~/.config/devhub-<p>/settings.toml\` を読む)。DevHub 自身の設定ファイルはこれだけで、重ね合わせはない。古い \`settings.local.toml\` や \`config.toml\` は読まない。書かない。
-- 知らないキーや受け付けない値は、その項目だけを使わずに言う (通知は件数を言い、キーと理由は設定ウインドウの「${SETTINGS_SECTION_NAMES.Advanced}」に出る)。ほかの項目はそのまま使う。プロファイルなど [[...]] の要素は、そのどれかのキーが悪ければ要素ごと使わない。許可にあたるキーは別で、キーやそれを含む表が読み取れないあいだは、既定ではなくいちばん厳しい値にする (${closedPermissions()})。DevHub は保存した編集をすぐ読むが、適用はしない: 設定が変わる編集は、マスターが DevHub の通知 (か設定ウインドウ) で差分を見て「再読み込み」を押すまで待ち、それまで DevHub はこれまでの設定で動く。TOML として読めないファイルなら最後に使っていた設定のまま動く (起動時ならデフォルト。ただし、許可にあたるキーは同じく、いちばん厳しい値)。使えない項目は書かれたままファイルに残り、DevHub からの書き込み (設定ウインドウの保存など) を妨げない: 書き込みは変えたところだけを変え、使えない項目が消えるのは、マスターがそのキーに値を設定したとき、設定ウインドウで「削除」を押したとき、その画面をデフォルトに戻したときだけ。読み取れない値の代わりに中身のある表やリストが書かれている項目へは、値を設定しても上書きせずに断る: 残すものを移してから「削除」する。TOML として読めないファイルへの書き込みだけは断る。
-- 言語サーバーに伝えるもの (VS Code の設定を TOML のキーで: \`rust-analyzer.check.command = "clippy"\`、\`[gopls]\`。引用した \`"a.b"\` は 1 つのキーで、どの設定も指さない) はここにはない: 設定ツリー、${settingsFilesWhere()} にある。ここの \`[editor.language_servers.<name>]\` はサーバーの動かし方 (\`command\`、\`languages\`、\`root_markers\`、\`init_options_section\`: ツリーのうち \`initializationOptions\` として渡すセクション) を言う。そこに \`init_options\` や \`settings\` のキーを書くと断る。
+- 知らないキーや受け付けない値は、その項目だけを使わずに言う (通知は件数を言い、キーと理由は設定ウインドウの「${SETTINGS_SECTION_NAMES.Advanced}」に出る)。ほかの項目はそのまま使う。プロファイルなど [[...]] の要素は、そのどれかのキーが悪ければ要素ごと使わない。許可にあたるキーは別で、キーやそれを含む表が読み取れないあいだは、既定ではなくいちばん厳しい値にする (${closedPermissions()})。DevHub は保存した編集をすぐ読むが、適用はしない: 設定が変わる編集は、マスターが DevHub の通知 (か設定ウインドウ) で差分を見て「${RELOAD_LABEL}」を押すまで待ち、それまで DevHub はこれまでの設定で動く。TOML として読めないファイルなら最後に使っていた設定のまま動く (起動時ならデフォルト。ただし、許可にあたるキーは同じく、いちばん厳しい値)。使えない項目は書かれたままファイルに残り、DevHub からの書き込み (設定ウインドウの保存など) を妨げない: 書き込みは変えたところだけを変え、使えない項目が消えるのは、マスターがそのキーに値を設定したとき、設定ウインドウで「削除」を押したとき、その画面をデフォルトに戻したときだけ。読み取れない値の代わりに中身のある表やリストが書かれている項目へは、値を設定しても上書きせずに断る: 残すものを移してから「削除」する。TOML として読めないファイルへの書き込みだけは断る。
+- 言語サーバーに伝えるもの (サーバーのオプション) はここにはない: ${SERVER_OPTIONS_WRITTEN}。ここの \`[editor.language_servers.<name>]\` はサーバーの動かし方 (\`command\`、\`languages\`、\`root_markers\`、\`init_options_section\`: ${INIT_OPTIONS_SECTION_IS}) を言う。
 - テーマは同じファイルの \`[themes."<name>"]\` の表 (docs/themes.md)。実行時の状態 (DevHub のユーザーデータの \`state.json\`) は DevHub のもの: 手で編集しない。
 
 ## 編集する
@@ -71,7 +75,7 @@ description: DevHub のすべての設定 - settings.toml のキー (セクシ�
 - マスターのためにファイルを自分で編集する: DevHub がひとりでに書き換えることはない。書くのは、ファイルがないときの起動 (設定は何も書かず、版とコメントだけ) と、マスターが設定ウインドウで保存したとき (変えたキーだけを書き、コメントと順序を保つ。裏で変わったファイルは上書きしない) だけ。
 - まずヘッダーのコメントも含めてファイルを読む: 設定ファイルがほかから生成されている (マスターの dotfiles など) なら、生成されたファイルではなく元を編集する。そう書いたヘッダーがないか確かめる。
 - 頼まれたキーだけを変え、コメントと順序を保つ。ファイルにないキーは既定のまま動いている (既定は下の一覧に)。既定に戻すには、キーを消すか、既定の値を書く。
-- 編集しただけでは設定は変わらない。確かめたあと、マスターに「DevHub の通知に差分が出ているので、よければ「再読み込み」を押してください」と伝える。隣の \`editor-settings.toml\` と \`commands.ts\` も同じ。
+- 編集しただけでは設定は変わらない。確かめたあと、マスターに「DevHub の通知に差分が出ているので、よければ「${RELOAD_LABEL}」を押してください」と伝える。隣の \`editor-settings.toml\` と \`commands.ts\` も同じ。
 - それから必ず確かめる:
 
       "${cli}" --tell settings check                 # DevHub が読むとおりに settings.toml と editor-settings.toml を

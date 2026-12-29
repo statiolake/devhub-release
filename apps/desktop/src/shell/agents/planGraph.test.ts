@@ -1,3 +1,4 @@
+import { aGateWire, aTaskAgentWire } from "../../ipc/orchestratorBoard.testKit";
 import { gateRef, type NodeRef } from "../../model/plan";
 import { anAgentId } from "../../model/ids.testKit";
 import {
@@ -12,7 +13,12 @@ import {
   type GateWire,
   type TaskWire,
 } from "../../ipc/orchestratorBoard";
-import { NODE_HEIGHT, NODE_WIDTH, crossings, planGraph } from "./planGraph";
+import {
+  NODE_HEIGHT,
+  NODE_WIDTH,
+  planGraph,
+  type PlanGraph,
+} from "./planGraph";
 import { askingTask, taskWire, type TaskOverrides } from "./task.fixture";
 
 const after = (ref: NodeRef, satisfied = false) => ({
@@ -46,7 +52,7 @@ function gate(
   preds: NodeRef[] = [],
   patch: Partial<GateWire> = {},
 ): GateWire {
-  return {
+  return aGateWire({
     id,
     ref: gateRef(id),
     state: preds.length === 0 ? "open" : "waiting",
@@ -59,9 +65,8 @@ function gate(
     ],
     by: "upstream maintainer",
     after: preds,
-    before: [],
     ...patch,
-  };
+  });
 }
 
 function graph(
@@ -85,6 +90,24 @@ function graph(
 it("draws a node a quarter wider than the 208 it was", () => {
   expect(NODE_WIDTH).toBeGreaterThanOrEqual(256);
 });
+
+/** How many pairs of lines cross between two adjacent layers. */
+function crossings(graph: PlanGraph): number {
+  const byRef = new Map(graph.nodes.map((one) => [one.ref, one]));
+  const spans = graph.edges
+    .map((edge) => ({ from: byRef.get(edge.from)!, to: byRef.get(edge.to)! }))
+    .filter((one) => one.to.layer === one.from.layer + 1);
+  let count = 0;
+  for (let i = 0; i < spans.length; i += 1)
+    for (let j = i + 1; j < spans.length; j += 1) {
+      const a = spans[i]!;
+      const b = spans[j]!;
+      if (a.from.layer !== b.from.layer) continue;
+      if ((a.from.order - b.from.order) * (a.to.order - b.to.order) < 0)
+        count += 1;
+    }
+  return count;
+}
 
 describe("the plan's diagram", () => {
   it("puts the roots in the first column and each node at its longest path from a root, a join right of the deeper of what it waits on", () => {
@@ -159,13 +182,12 @@ describe("the plan's diagram", () => {
         askingTask(taskId(5)),
         task(taskId(6), [], {
           agents: [
-            {
+            aTaskAgentWire({
               agentId: anAgentId("a"),
               name: "a",
               live: true,
               status: "working",
-              resumable: false,
-            },
+            }),
           ],
         }),
         task(taskId(7), [], {
@@ -339,13 +361,12 @@ describe("the diagram's coordinates", () => {
         askingTask(taskId(3), { plan: { after: [], before: [] } }),
         task(taskId(1), [], {
           agents: [
-            {
+            aTaskAgentWire({
               agentId: anAgentId("a"),
               name: "a",
               live: true,
               status: "working",
-              resumable: false,
-            },
+            }),
           ],
         }),
         task(taskId(2), [], {

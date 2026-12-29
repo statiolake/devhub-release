@@ -1,10 +1,15 @@
 /**
- * What DevHub says of each kind of failure (`AppErrorCodeWire`): the sentence it is
+ * What DevHub says of each kind of failure (`AppErrorCode`): the sentence it is
  * shown as, and how it is raised as a notice. Read by `failure.ts`.
  */
 
 import type { NoticeLevel } from "./notice.js";
-import type { AppErrorCodeWire } from "../ipc/failure.js";
+import type { AppErrorCode } from "./appError.js";
+
+export const AGENT_ENDED = "エージェントが終了しました";
+
+export const STATE_NOT_SAVED =
+  "ワークスペースとエージェントの状態を保存できませんでした";
 
 /**
  * The sentence each failure is shown as.
@@ -14,7 +19,7 @@ import type { AppErrorCodeWire } from "../ipc/failure.js";
  * error area, a Surface that failed, a log line. A raising site that writes
  * its own words is how one condition ends up with two names.
  */
-export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
+export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCode, string>> = {
   invalid_intent: "その操作は今は使用できません。",
   // The refusal's own sentence (`Refusal.shown`) says why and what to do.
   request_refused: "その操作はできません。",
@@ -28,8 +33,7 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
   operation_timed_out: "要求された操作が完了しませんでした。",
   // Raised with why in the title and what to do as its detail
   // (`stateNotSaved`, `model/failure.ts`).
-  persistence_degraded:
-    "ワークスペースとエージェントの状態を保存できませんでした。",
+  persistence_degraded: `${STATE_NOT_SAVED}。`,
   // All that is said of a failure nobody worded: that it is DevHub's own.
   unexpected_failure:
     "DevHub の中で問題が起きたため、処理を完了できませんでした。",
@@ -38,7 +42,7 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
   color_theme_unavailable:
     "DevHub の設定で指定したカラーテーマが使用できないため、DevHub 標準のテーマを適用しています。",
   agent_not_connected: "エージェントの画面を表示できません。",
-  agent_exited: "エージェントが終了しました。",
+  agent_exited: `${AGENT_ENDED}。`,
   agent_runtime_unavailable: "エージェントを実行できません。",
   agent_profile_unavailable:
     "このプロファイルからエージェントを起動できませんでした。",
@@ -103,7 +107,7 @@ export interface AppErrorNotice {
 }
 
 export const APP_ERROR_NOTICE: Readonly<
-  Partial<Record<AppErrorCodeWire, AppErrorNotice>>
+  Partial<Record<AppErrorCode, AppErrorNotice>>
 > = {
   // An answer to a key or a command that does nothing now: one line.
   invalid_intent: { level: "info", raw: true },

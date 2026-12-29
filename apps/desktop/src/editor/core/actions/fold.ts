@@ -35,9 +35,10 @@
  */
 
 import { clampPos } from "../cursors";
-import type { ChangeContext, MotionContext } from "../context";
+import { vimError } from "../../../model/vimErrors";
+import type { ChangeContext } from "../context";
 import { defineAction, defineMotion } from "../registry";
-import { isVisual, type Cursor, type Pos } from "../types";
+import { isVisual, type Pos } from "../types";
 import type { FoldRegion } from "../view";
 
 /** The regions containing `line`, outermost first. */
@@ -83,7 +84,7 @@ function setFolds(ctx: ChangeContext, collapsed: boolean, pick: Pick): void {
     for (const r of pick(chain, regions)) starts.add(r.startLine);
   }
   if (!found) {
-    ctx.error("E490: 折りたたみがありません");
+    ctx.error(vimError.noFold);
     return;
   }
   if (starts.size > 0) {
@@ -258,93 +259,76 @@ function lineStart(lineNumber: number): Pos {
   return { lineNumber, column: 1 };
 }
 
-/** Repeat `step` `count` times; the last line reached, or `undefined` when it never moved. */
-function repeat(
-  line: number,
-  count: number,
-  step: (from: number) => number | undefined,
-): Pos | undefined {
-  let at = line;
-  let moved = false;
-  for (let i = 0; i < count; i++) {
-    const next = step(at);
-    if (next === undefined) break;
-    at = next;
-    moved = true;
-  }
-  return moved ? lineStart(at) : undefined;
+/** A linewise jump that goes `count` times where `step` finds, as far as there are folds; it fails where it finds none. */
+function foldMotion(
+  id: string,
+  key: string,
+  step: (regions: readonly FoldRegion[], from: number) => number | undefined,
+) {
+  return defineMotion({
+    id,
+    keys: [key],
+    type: "linewise",
+    jump: true,
+    run(ctx, cursor, count) {
+      const regions = ctx.view.folding.regions();
+      let at: number | undefined;
+      for (let i = 0; i < count; i++) {
+        const next = step(regions, at ?? cursor.head.lineNumber);
+        if (next === undefined) break;
+        at = next;
+      }
+      return at === undefined ? undefined : lineStart(at);
+    },
+  });
 }
 
-export const foldNext = defineMotion({
-  id: "foldNext",
-  keys: ["zj"],
-  type: "linewise",
-  jump: true,
-  run(ctx: MotionContext, cursor: Cursor, count: number) {
-    const regions = ctx.view.folding.regions();
-    const hidden = hiddenStarts(regions);
-    return repeat(
-      cursor.head.lineNumber,
-      count,
-      (from) =>
-        regions
-          .filter((r) => r.startLine > from && !hidden.has(r.startLine))
-          .map((r) => r.startLine)
-          .sort((a, b) => a - b)[0],
-    );
-  },
-});
+/** The regions a jump visits: a closed one is one fold, whatever is in it. */
+function visited(regions: readonly FoldRegion[]): FoldRegion[] {
+  const hidden = hiddenStarts(regions);
+  return regions.filter((r) => !hidden.has(r.startLine));
+}
 
-export const foldPrevious = defineMotion({
-  id: "foldPrevious",
-  keys: ["zk"],
-  type: "linewise",
-  jump: true,
-  run(ctx: MotionContext, cursor: Cursor, count: number) {
-    const regions = ctx.view.folding.regions();
-    const hidden = hiddenStarts(regions);
-    return repeat(cursor.head.lineNumber, count, (from) => {
-      const before = regions
-        .filter((r) => r.endLine < from && !hidden.has(r.startLine))
-        .sort((a, b) => b.endLine - a.endLine || b.startLine - a.startLine)[0];
-      if (!before) return undefined;
-      return before.collapsed ? before.startLine : before.endLine;
-    });
-  },
-});
+/** The innermost open fold `line` is in, of those `also` takes. */
+const openAt = (
+  regions: readonly FoldRegion[],
+  line: number,
+  also: (region: FoldRegion) => boolean,
+): FoldRegion | undefined =>
+  chainAt(regions, line)
+    .filter((r) => !r.collapsed && also(r))
+    .at(-1);
 
-export const foldStart = defineMotion({
-  id: "foldStart",
-  keys: ["[z"],
-  type: "linewise",
-  jump: true,
-  run(ctx: MotionContext, cursor: Cursor, count: number) {
-    const regions = ctx.view.folding.regions();
-    return repeat(
-      cursor.head.lineNumber,
-      count,
-      (from) =>
-        chainAt(regions, from)
-          .filter((r) => !r.collapsed && r.startLine < from)
-          .at(-1)?.startLine,
-    );
-  },
-});
+export const foldNext = foldMotion(
+  "foldNext",
+  "zj",
+  (regions, from) =>
+    visited(regions)
+      .map((r) => r.startLine)
+      .filter((line) => line > from)
+      .sort((a, b) => a - b)[0],
+);
 
-export const foldEnd = defineMotion({
-  id: "foldEnd",
-  keys: ["]z"],
-  type: "linewise",
-  jump: true,
-  run(ctx: MotionContext, cursor: Cursor, count: number) {
-    const regions = ctx.view.folding.regions();
-    return repeat(
-      cursor.head.lineNumber,
-      count,
-      (from) =>
-        chainAt(regions, from)
-          .filter((r) => !r.collapsed && r.endLine > from)
-          .at(-1)?.endLine,
-    );
+export const foldPrevious = foldMotion(
+  "foldPrevious",
+  "zk",
+  (regions, from) => {
+    const before = visited(regions)
+      .filter((r) => r.endLine < from)
+      .sort((a, b) => b.endLine - a.endLine || b.startLine - a.startLine)[0];
+    return before?.collapsed === true ? before.startLine : before?.endLine;
   },
-});
+);
+
+export const foldStart = foldMotion(
+  "foldStart",
+  "[z",
+  (regions, from) =>
+    openAt(regions, from, (r) => r.startLine < from)?.startLine,
+);
+
+export const foldEnd = foldMotion(
+  "foldEnd",
+  "]z",
+  (regions, from) => openAt(regions, from, (r) => r.endLine > from)?.endLine,
+);

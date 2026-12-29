@@ -51,8 +51,10 @@
  * is said by it when it finds it.
  */
 
+import { sameList } from "./sameList.js";
+import { isOneOf } from "./oneOf.js";
+import { FILES_NAME, PREVIEW_NAME } from "./editorSession.js";
 import { sequenceId } from "./keySequence.js";
-import type { EditorKeybindingsWire } from "../ipc/editor.js";
 import { failureText } from "./failure.js";
 import { joined } from "./japaneseSpacing.js";
 import {
@@ -71,9 +73,9 @@ import {
   PAGE_PLACES,
   isPagePlace,
   pageCommandName,
-  pagePlace,
   pagePlaceOf,
   type PagePlaceName,
+  takesOneKey,
 } from "./pagePlaces.js";
 import { parseKeys, printKeys, type Key } from "./vimKeys.js";
 import {
@@ -168,9 +170,9 @@ export const PLACE_NAMES: Readonly<Record<BindingPlace, string>> = {
   pageHost: "ペーンの見出しとツールバー",
   browser: "ブラウザ",
   editor: "エディタ",
-  preview: "Markdown プレビュー",
+  preview: PREVIEW_NAME,
   modal: "ダイアログ",
-  files: "ファイルツリー",
+  files: FILES_NAME,
   picker: "ピッカー、ダイアログ",
   field: "入力欄",
   screen: "ターミナルの画面",
@@ -191,7 +193,7 @@ const placesSaid = (places: readonly BindingPlace[]) =>
   places.map(placeSaid).join("、");
 
 export function isEditorMode(place: BindingPlace): place is EditorMode {
-  return (EDITOR_MODES as readonly string[]).includes(place);
+  return isOneOf(EDITOR_MODES, place);
 }
 
 /**
@@ -480,6 +482,12 @@ const RETIRED_COMMANDS: Readonly<Record<string, string>> = {
     "continue_in_gui は、会話画面のあるエージェントをターミナルで動かす形とともになくなりました。いつも会話画面で表示するので、この割り当ては消してください",
 };
 
+/** The bindings rows make, and what is wrong with the rows that make none. */
+export interface KeybindingsRead {
+  readonly bindings: readonly Binding[];
+  readonly problems: readonly KeybindingProblem[];
+}
+
 /**
  * The person's entries, each read into a binding per place, with what is
  * wrong with each. Every entry is checked, whatever platform it is for; only
@@ -488,10 +496,7 @@ const RETIRED_COMMANDS: Readonly<Record<string, string>> = {
 export function readKeybindings(
   specs: readonly KeybindingSpec[],
   platform: Platform,
-): {
-  readonly bindings: readonly Binding[];
-  readonly problems: readonly KeybindingProblem[];
-} {
+): KeybindingsRead {
   return readRows(specs, platform, (index) => ["keybindings", index]);
 }
 
@@ -504,10 +509,7 @@ function readRows(
   specs: readonly KeybindingSpec[],
   platform: Platform,
   sourceOf: (index: number) => BindingSource,
-): {
-  readonly bindings: readonly Binding[];
-  readonly problems: readonly KeybindingProblem[];
-} {
+): KeybindingsRead {
   const bindings: Binding[] = [];
   const problems: KeybindingProblem[] = [];
   specs.forEach((spec, index) => {
@@ -544,10 +546,7 @@ function readRows(
       return;
     }
     const places = spec.in as readonly BindingPlace[];
-    // Every page place but the tree takes one key at a time (`pagePlaces.ts`).
-    const single = places.filter(
-      (p) => isPagePlace(p) && !pagePlace(p).sequences,
-    );
+    const single = places.filter(takesOneKey);
     if (keys.length > 1 && single.length > 0) {
       bad(
         "invalid_key",
@@ -561,9 +560,7 @@ function readRows(
         bad("unknown_platform", "on", "OS がありません");
         return;
       }
-      const strange = spec.on.filter(
-        (p) => !(PLATFORMS as readonly string[]).includes(p),
-      );
+      const strange = spec.on.filter((p) => !isOneOf(PLATFORMS, p));
       if (strange.length > 0) {
         bad(
           "unknown_platform",
@@ -652,8 +649,8 @@ function readRows(
   return { bindings, problems };
 }
 
-/** Whether one key sequence is a prefix of the other, or the same. */
-function overlaps(a: readonly Key[], b: readonly Key[]): boolean {
+/** Whether one key sequence is a prefix of the other, or the same: no table can tell them apart. */
+export function overlaps(a: readonly Key[], b: readonly Key[]): boolean {
   const n = Math.min(a.length, b.length);
   for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false;
   return true;
@@ -803,9 +800,7 @@ function narrowed(
   platforms: readonly Platform[],
 ): KeybindingSpec[] {
   const left = spec.in.filter((p) => p !== place);
-  const on = (spec.on ?? PLATFORMS).filter(
-    (p) => !(platforms as readonly string[]).includes(p),
-  );
+  const on = (spec.on ?? PLATFORMS).filter((p) => !isOneOf(platforms, p));
   return [
     ...(left.length === 0 ? [] : [{ ...spec, in: left }]),
     ...(spec.in.includes(place) && on.length > 0
@@ -820,10 +815,21 @@ interface Line {
   readonly args: readonly string[];
 }
 
+/** `written` as DevHub writes keys; undefined: it names none. */
+function canonicalKeys(written: string): string | undefined {
+  try {
+    return printKeys(parseKeys(written));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The line as written: the command and its arguments. */
+export const lineText = ({ command, args }: Line) =>
+  [command, ...args].join(" ");
+
 const sameLine = (a: Line, b: Line) =>
-  a.command === b.command &&
-  a.args.length === b.args.length &&
-  a.args.every((word, index) => word === b.args[index]);
+  a.command === b.command && sameList(a.args, b.args);
 
 /** A line of the table, and every key that runs it. */
 export interface KeyLine extends Line {
@@ -911,12 +917,8 @@ function editedOn(
   );
   // A row of the person's that removes one of its defaults is of it too.
   const removesOne = (row: KeybindingSpec) => {
-    try {
-      const keys = printKeys(parseKeys(row.keys));
-      return row.in.some((place) => onShipped.has(`${place}\u0000${keys}`));
-    } catch {
-      return false;
-    }
+    const keys = canonicalKeys(row.keys);
+    return row.in.some((place) => onShipped.has(`${place}\u0000${keys}`));
   };
   const varies = [...shipped, ...specs].some(
     (row) =>
@@ -1004,14 +1006,10 @@ export function resetLine(
       ? spec.in
       : spec.command === ""
         ? spec.in.filter((place) => {
-            try {
-              const keys = printKeys(parseKeys(spec.keys));
-              return line.defaults.some(
-                (d) => d.place === place && printKeys(d.keys) === keys,
-              );
-            } catch {
-              return false;
-            }
+            const keys = canonicalKeys(spec.keys);
+            return line.defaults.some(
+              (d) => d.place === place && printKeys(d.keys) === keys,
+            );
           })
         : [];
     let rows = [spec];
@@ -1102,7 +1100,7 @@ export function toPressFirst(
     (b.source !== "default" ? 0 : b.on !== undefined ? 1 : 2);
   const lines = new Map<string, Binding[]>();
   for (const b of bindings) {
-    const line = [b.command, ...b.args].join(" ");
+    const line = lineText(b);
     const rows = lines.get(line);
     if (rows === undefined) lines.set(line, [b]);
     else rows.push(b);
@@ -1140,7 +1138,7 @@ export type KeysByLine = Readonly<Record<string, readonly string[]>>;
 export function keysByLine(bindings: readonly Binding[]): KeysByLine {
   const rows = new Map<string, Set<string>>();
   for (const binding of bindings) {
-    const line = [binding.command, ...binding.args].join(" ");
+    const line = lineText(binding);
     const keys = rows.get(line) ?? new Set<string>();
     keys.add(describeKeys(binding.keys));
     rows.set(line, keys);
@@ -1175,13 +1173,10 @@ export function nameWithKeys(
 export function boundLines(
   bindings: readonly Binding[],
   isCommand: (id: string) => boolean,
-): readonly {
-  readonly command: string;
-  readonly args: readonly string[];
+): readonly (Pick<Binding, "command" | "args"> & {
   readonly keys: readonly string[];
-}[] {
-  const rows: { command: string; args: readonly string[]; keys: string[] }[] =
-    [];
+})[] {
+  const rows: (Pick<Binding, "command" | "args"> & { keys: string[] })[] = [];
   for (const { command, args, keys } of bindings) {
     if (isCommand(command)) continue;
     let row = rows.find((one) => sameLine(one, { command, args }));
@@ -1201,15 +1196,15 @@ export function describeKeys(keys: readonly Key[]): string {
 }
 
 /**
- * What the Editor resolves (`EditorKeybindingsWire`): the person's bindings
+ * What the Editor resolves (`EditorKeybindings`): the person's bindings
  * in its modes, `global`'s and the `editor` region's, whose keys main
  * takes first, and each page place's table (`places`: DevHub's defaults
  * after the person's word, `placeTable`).
  */
-export function editorKeybindingsWire(
+export function editorKeybindings(
   specs: readonly KeybindingSpec[],
   keymap: MainKeymap,
-): EditorKeybindingsWire {
+): EditorKeybindings {
   const { bindings } = readKeybindings(specs, keymap.platform);
   const table = (place: PagePlaceName) =>
     placeTable(defaultBindings(keymap.platform), bindings, place);
@@ -1228,4 +1223,16 @@ export function editorKeybindingsWire(
       popover: table("popover"),
     },
   };
+}
+
+/**
+ * What the Editor resolves of the key-binding table (`editorKeybindings`): the person's bindings in its modes, and the
+ * keys main's layer takes before the Editor sees them.
+ */
+export interface EditorKeybindings {
+  readonly bindings: readonly EditorBinding[];
+  /** The `global` and the `editor` region's bindings, as main takes them. */
+  readonly taken: readonly Binding[];
+  /** Each page place's table (`model/pagePlaces.ts`): DevHub's defaults after the person's word. */
+  readonly places: Readonly<Record<PagePlaceName, readonly Binding[]>>;
 }

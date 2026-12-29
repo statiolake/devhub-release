@@ -4,7 +4,8 @@
  * the person.
  */
 
-import { pullKeysOf } from "../../model/cardTree.js";
+import { noPurposeProfile } from "../../model/orchestratorPurposes.js";
+import { pullKeysOf, controllingIssue } from "../../model/cardTree.js";
 import { raiserOf } from "../../model/screening.js";
 import { readRaised, escalationRef } from "../../model/raised.js";
 import {
@@ -16,7 +17,11 @@ import { returnedWords } from "./memberMessages.js";
 import { reasonOf } from "../../model/failure.js";
 import { pendingSteps } from "../../model/projectWorkflow.js";
 import { workflowSteps } from "../../model/configTables/workflows.js";
-import { escalationState, type Escalation } from "../../model/escalations.js";
+import {
+	escalationState,
+	type Escalation,
+	isScreened,
+} from "../../model/escalations.js";
 import type { Task } from "../../model/tasks.js";
 import {
 	cardFactsLine,
@@ -41,7 +46,6 @@ import { EventDispatcher } from "./eventDispatcher.js";
 import { SCREENING_EVENT } from "./events.js";
 import { injected } from "../../model/injectedTexts.js";
 import { bothRead, reasonIn } from "../../model/refusal.js";
-import { controllingIssue } from "./taskCards.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { Escalations } from "./escalations.js";
 import type { TaskCards } from "./taskCards.js";
@@ -98,7 +102,7 @@ export class ScreeningRounds {
 		const id = readRaised(due.marks, "escalation")?.id;
 		const one = id === undefined ? undefined : this.ports.store.escalation(id);
 		// The notice is read off the escalations this same pass.
-		if (one === undefined || escalationState(one) !== "screening") {
+		if (one === undefined || !isScreened(one)) {
 			this.ports.acts.actFailed(task.id, "screening", {
 				message: `代理判断待ちの通知 ${due.marks} が、代理判断待ちのエスカレーションを指していない`,
 				shown: "代理判断を待つはずのエスカレーションが見つからない",
@@ -221,7 +225,7 @@ export class ScreeningRounds {
 	 */
 	runScreeners(): void {
 		for (const one of this.ports.store.escalations()) {
-			if (escalationState(one) !== "screening") continue;
+			if (!isScreened(one)) continue;
 			const on = this.ports.store.task(one.taskId);
 			if (on === undefined || this.ports.modes.holds(on)) continue;
 			if (one.screener !== undefined || this.#screenerRunning.has(one.id))
@@ -244,9 +248,7 @@ export class ScreeningRounds {
 						reply === undefined
 							? {
 									kind: "unreadable" as const,
-									reason: bothRead(
-										"スクリーナーを動かせるプロファイルがない（設定ウインドウの Orchestrator の「スクリーナーのプロファイル」と「短い問いのプロファイル」）",
-									),
+									reason: bothRead(noPurposeProfile("screener", "quick_text")),
 								}
 							: screenerReplyOf(reply),
 					(error: unknown) => {
@@ -300,11 +302,7 @@ export class ScreeningRounds {
 	#screened(id: EscalationId, reply: ScreenerReply): void {
 		const store = this.ports.store;
 		const one = store.escalation(id);
-		if (
-			one === undefined ||
-			escalationState(one) !== "screening" ||
-			one.screener !== undefined
-		) {
+		if (one === undefined || !isScreened(one) || one.screener !== undefined) {
 			this.ports.host.log(
 				`[screener] ${escalationRef(id)}: no longer waiting for the screener (${one === undefined ? "gone" : escalationState(one)}): its verdict is not used`,
 			);

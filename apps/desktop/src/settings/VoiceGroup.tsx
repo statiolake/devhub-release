@@ -17,20 +17,19 @@
  * up: only what was downloaded can be deleted, and what is on turned off.
  */
 
+import { SETTINGS_HEADINGS } from "../model/settingsSections";
 import { megabytes } from "../model/amounts";
 import { useEffect, useState } from "react";
 import { setTo } from "../model/settingsChange";
 import type { ApplyEdits } from "./SettingRow";
-import type {
-  VoiceConsentWire,
-  VoiceModelWire,
-  VoiceSetupApi,
-  VoiceSetupWire,
-} from "../ipc/voice";
+import type { VoiceConsentWire, VoiceSetupApi } from "../ipc/voice";
 import {
   chosenModel,
+  downloadFigures,
   downloadPercent,
   type VoiceModelId,
+  type VoiceModel,
+  type VoiceStanding,
 } from "../model/voiceInput";
 import {
   VoiceConsentPicker,
@@ -39,8 +38,7 @@ import {
 } from "../shell/voice/VoiceConsent";
 import { RETRY_LABEL } from "../model/noticeWords";
 import { Waiting } from "../shell/components/shell/SurfaceState";
-import { failureWords } from "../shell/failure";
-import { Group, Popup, Row, SwitchRow } from "./controls";
+import { Group, Popup, Row, SwitchRow, useAttempt } from "./controls";
 
 type Sheet =
   | {
@@ -51,7 +49,7 @@ type Sheet =
   | { readonly kind: "disable" }
   | { readonly kind: "delete"; readonly model: VoiceModelId };
 
-function described(model: VoiceModelWire): string {
+function described(model: VoiceModel): string {
   return `${model.label}（${model.file}、${model.size}）`;
 }
 
@@ -62,32 +60,25 @@ export function VoiceGroup({
   readonly client: VoiceSetupApi;
   readonly change: ApplyEdits;
 }) {
-  const [setup, setSetup] = useState<VoiceSetupWire>();
+  const [setup, setSetup] = useState<VoiceStanding>();
   const [sheet, setSheet] = useState<Sheet>();
-  const [error, setError] = useState<string>();
+  const { failure, attempt } = useAttempt();
 
   useEffect(() => client.onSetup(setSetup), [client]);
 
   if (setup === undefined)
     return (
-      <Group heading="音声入力">
+      <Group heading={SETTINGS_HEADINGS.voice}>
         <Row>
           <Waiting line label="音声入力の状態を読み込み中…" />
         </Row>
       </Group>
     );
 
-  const act = <T,>(work: Promise<T>, came?: (value: T) => void) => {
-    setError(undefined);
-    work.then(came).catch((failure: unknown) => {
-      setError(failureWords(failure));
-    });
-  };
-
   const model = chosenModel(setup);
   /** Turn on (or switch to) `id`; main says what is asked before a download. */
   const choose = (id: VoiceModelId, turningOn: boolean, agreed = false) => {
-    act(client.enable(id, agreed), (came) => {
+    attempt(client.enable(id, agreed), (came) => {
       if (came !== true)
         setSheet({ kind: "consent", consent: came.asks, turningOn });
     });
@@ -100,7 +91,7 @@ export function VoiceGroup({
 
   return (
     <Group
-      heading="音声入力"
+      heading={SETTINGS_HEADINGS.voice}
       note={
         setup.recogniser
           ? "認識はこのマシン上だけで行い、音声はどこにも送らない。"
@@ -140,7 +131,7 @@ export function VoiceGroup({
         </Row>
       ) : null}
       {setup.recogniser && model !== undefined ? (
-        <Row label="状態" help={error}>
+        <Row label="状態" help={failure}>
           <ModelStatus
             setup={setup}
             model={model}
@@ -148,10 +139,10 @@ export function VoiceGroup({
               choose(model.id, false);
             }}
             onRetry={() => {
-              act(client.retry());
+              attempt(client.retry());
             }}
             onCancel={() => {
-              act(client.cancelDownload());
+              attempt(client.cancelDownload());
             }}
           />
         </Row>
@@ -195,7 +186,7 @@ export function VoiceGroup({
           models={downloaded.map(described)}
           onDisable={(deleteModels) => {
             setSheet(undefined);
-            act(client.disable(deleteModels));
+            attempt(client.disable(deleteModels));
           }}
           onCancel={() => {
             setSheet(undefined);
@@ -207,7 +198,7 @@ export function VoiceGroup({
           model={described(deleting)}
           onDelete={() => {
             setSheet(undefined);
-            act(client.deleteModel(deleting.id));
+            attempt(client.deleteModel(deleting.id));
           }}
           onCancel={() => {
             setSheet(undefined);
@@ -226,8 +217,8 @@ function ModelStatus({
   onRetry,
   onCancel,
 }: {
-  readonly setup: VoiceSetupWire;
-  readonly model: VoiceModelWire;
+  readonly setup: VoiceStanding;
+  readonly model: VoiceModel;
   readonly onDownload: () => void;
   readonly onRetry: () => void;
   readonly onCancel: () => void;
@@ -267,9 +258,8 @@ function ModelStatus({
             max={100}
             {...(percent === undefined ? {} : { value: percent })}
           />
-          {percent === undefined
-            ? `${megabytes(state.received)} ダウンロード済み`
-            : `${String(percent)}%（${megabytes(state.received)} / ${megabytes(state.total!)}）`}
+          {downloadFigures(state.received, state.total) ??
+            `${megabytes(state.received)} ダウンロード済み`}
           <button type="button" className="mac-button" onClick={onCancel}>
             キャンセル
           </button>

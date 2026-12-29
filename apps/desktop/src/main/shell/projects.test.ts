@@ -5,6 +5,7 @@
  * leads the clone list. Unset, both are what the workspace sources imply.
  */
 
+import { aFilesystemSource } from "../../model/configTables/workspaceSources.testKit.js";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -17,16 +18,13 @@ import {
 	defaultProjectDirectory,
 } from "./projects.js";
 
-const source: WorkspaceSource = {
-	type: "filesystem",
+const source: WorkspaceSource = aFilesystemSource({
 	id: "code",
 	path: "/srv/code",
 	min_depth: 1,
 	max_depth: 1,
 	kinds: ["directory"],
-	include_hidden: false,
-	exclude_names: [],
-};
+});
 
 function configWith(
 	directory: string | undefined,

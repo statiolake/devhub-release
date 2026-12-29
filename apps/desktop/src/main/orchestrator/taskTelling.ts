@@ -1,5 +1,6 @@
+import { agentOfTask } from "../../model/taskAgents.js";
 import { shortId } from "../../model/idNames.js";
-import { eventOf, exhausted } from "../../model/taskMoment.js";
+import { eventOf, exhausted, isReached } from "../../model/taskMoment.js";
 import type { AgentId } from "../../model/ids.js";
 import { failureText } from "../../model/failure.js";
 import { escalationRef } from "../../model/raised.js";
@@ -11,7 +12,7 @@ import {
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import { linkName } from "../../model/github.js";
 import { basename } from "node:path";
-import { toldLine, type TurnWords } from "../../model/turns.js";
+import { toldLine } from "../../model/turns.js";
 import type { TaskStates } from "./taskStates.js";
 import type { Ledger } from "./ledger.js";
 import type { TaskCards } from "./taskCards.js";
@@ -51,8 +52,10 @@ import type { TaskStore } from "./taskStore.js";
 import { EventDispatcher } from "./eventDispatcher.js";
 import { injected } from "../../model/injectedTexts.js";
 import { failureReason } from "../failureReason.js";
-import type { OrchestratorServicePorts } from "./orchestratorService.js";
-import { questionGone } from "./cliAsks.js";
+import type {
+	OrchestratorServicePorts,
+	LastWords,
+} from "./orchestratorService.js";
 import type { ForkPool } from "./forks.js";
 import type { MemberWords } from "./memberWords.js";
 import type { Members } from "./members.js";
@@ -130,7 +133,7 @@ export class TaskTelling {
 		action: Extract<LoopAction, { kind: "tell" }>,
 		holder: TaskHolder,
 	): void {
-		const reached = holder.kind === "live" || holder.kind === "resumable";
+		const reached = isReached(holder);
 		const row = eventOf(this.ports.states().momentOf(task), reached);
 		const member = recordOf(holder);
 		if (row === undefined || nextRung(row) !== action.rung) return;
@@ -293,7 +296,8 @@ export class TaskTelling {
 			{
 				now,
 				name: (id) =>
-					names.get(id) ?? task?.agents.find((one) => one.agentId === id)?.name,
+					names.get(id) ??
+					(task === undefined ? undefined : agentOfTask(task, id)?.name),
 			},
 			held
 				? heldReportCan(taskId, task.cleanupHold?.leftovers ?? [])
@@ -331,7 +335,7 @@ export class TaskTelling {
 			kind: "unread",
 			reason: failureReason(error, "reading what an agent said back"),
 		});
-		const of = (turn: TurnWords | "not_found" | "gone"): ToldWords =>
+		const of = (turn: LastWords): ToldWords =>
 			turn === "gone" || turn === "not_found"
 				? { kind: turn }
 				: {
@@ -475,11 +479,10 @@ export class TaskTelling {
 			raise.taskId === undefined ? undefined : store.task(raise.taskId);
 		if (
 			task !== undefined &&
-			task.done === undefined &&
 			overridingTrouble({ troubles: store.troubles() }, task.id) !== undefined
 		)
 			return undefined;
-		if (level && task !== undefined && task.done === undefined) {
+		if (level && task !== undefined) {
 			const now = judge(this.ports.states().momentOf(task), "member");
 			if (now === "active") return undefined;
 		}
@@ -500,28 +503,14 @@ export class TaskTelling {
 	 * board, by DevHub.
 	 */
 	#forwardExhausted(task: Task, notice: Row): void {
-		const found = this.ports.cliAsks().questionOf(task, notice.marks);
-		// The notice is read off the live questions this same pass.
-		if (found === undefined) {
-			this.ports.acts.actFailed(
-				task.id,
-				"question",
-				questionGone(notice.marks),
-			);
-			return;
-		}
 		this.ports
 			.cliAsks()
-			.raiseQuestion(
-				found.agent,
+			.toBoard(
 				task,
-				found.ask,
-				"リーダーのターンで答えが出なかった: DevHub がマスターに回した",
+				notice.marks,
+				"リーダーのターンで答えが出なかった",
+				"the leader's turn did not answer it",
 			);
-		this.ports.acts.actWorked(task.id, "question");
-		this.ports.host.log(
-			`[devhub] ${notice.marks}: the leader's turn did not answer it: forwarded to the board`,
-		);
 	}
 
 	/**
@@ -542,7 +531,7 @@ export class TaskTelling {
 	 * only once it was (`leaderReach`). In memory: after a restart, the
 	 * leader is waited for until it is listed.
 	 */
-	#leaderListed: string | undefined;
+	#leaderListed: AgentId | undefined;
 
 	/**
 	 * `agentId`'s transcript, just before the problem, appended to what

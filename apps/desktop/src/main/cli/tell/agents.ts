@@ -2,6 +2,7 @@
  * The open Agents, whichever Workspace each is in.
  */
 
+import type { AgentId } from "../../../model/ids.js";
 import type { Agent } from "../../../model/agent.js";
 import type { TellPorts, TellClock } from "./ports.js";
 import type { TellMemory } from "./memory.js";
@@ -18,7 +19,7 @@ export function openAgents(
 /** The one of them with this id. */
 export function openAgent(
 	ports: Pick<TellPorts, "workspaces">,
-	id: string | undefined,
+	id: AgentId | undefined,
 ): Agent | undefined {
 	return openAgents(ports).find((agent) => agent.id === id);
 }

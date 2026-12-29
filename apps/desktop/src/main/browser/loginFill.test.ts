@@ -1,5 +1,6 @@
 /** A fill where an Agent touched the site before: who is asked, and what is told. */
 
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { fakeOf } from "../../model/fake.testKit.js";
 import type { Credentials, FillRequest } from "../secrets/credentials.js";
@@ -64,8 +65,8 @@ function signIn(
 				},
 			},
 		} as never),
-		workspaceId: "w1",
-		agentId: "a1",
+		workspaceId: aWorkspaceId("w1"),
+		agentId: anAgentId("a1"),
 		agentName: "a1",
 		road: "cli",
 		grants: () => ["fill_logins"],

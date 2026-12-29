@@ -6,24 +6,26 @@
  * run `extensionNotRunning.test.ts`'s.
  */
 
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it, vi } from "vitest";
 import { commandLineEntries } from "../../model/commandLineEntries.js";
 import { extensionRowId } from "../../model/commands.js";
 import { workspaceId } from "../../model/ids.js";
-import { scratchModel, wireOf } from "../../model/workspaces.testKit.js";
+import { scratchModel } from "../../model/workspaces.testKit.js";
 import type { PaneAnswer } from "../pane/paneCall.js";
 import {
 	CommandLine,
 	type CommandLineNow,
 	type CommandLinePorts,
 } from "./commandLine.js";
+import { groundOf } from "./chords.testKit.js";
 import type { ChordHost } from "./keyboard.js";
 import { quietNotices } from "./notices.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
 const W = workspaceId("550e8400-e29b-41d4-a716-446655440001");
-const AGENT = "550e8400-e29b-41d4-a716-4466554400b1";
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400b1");
 const REVIEW = "alice/review-relay";
 
 function world() {
@@ -31,8 +33,8 @@ function world() {
 	const runTaskCommand = vi.fn(async () => undefined);
 	const paneRun = vi.fn();
 	const openLog = vi.fn();
-	const keys: Pick<ChordHost, "snapshot" | "open_log"> = {
-		snapshot: () => wireOf(scratchModel()),
+	const keys: Pick<ChordHost, "ground" | "open_log"> = {
+		ground: () => groundOf(scratchModel()),
 		open_log: openLog,
 	};
 	const answer: PaneAnswer = { message: "", data: null, output: false };
@@ -50,9 +52,9 @@ function world() {
 		entries: commandLineEntries({
 			bindings: [],
 			available: () => true,
-			profiles: [{ id: "codex", label: "Codex" }],
+			profiles: [{ id: anAgentProfileId("codex"), label: "Codex" }],
 			task: {
-				id: 7,
+				id: taskId(7),
 				offers: [{ repository: REVIEW, entry: { id: "open", title: "開く" } }],
 			},
 			extensions: [{ repository: REVIEW, title: "Review", palette: [] }],

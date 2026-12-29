@@ -51,6 +51,9 @@
  *   already there: not until the pointer moves.
  */
 
+import { isWithin, staysIn } from "../../window/focusAt";
+import { useOutsidePress } from "../../window/outsidePress";
+import type { Point } from "../../../model/geometry";
 import { previewLayout, sidebarPointer } from "../../window/arrangement";
 import { hideTooltip } from "../../tooltip/tooltipState";
 import { motionMs } from "../../motion";
@@ -168,7 +171,7 @@ export function useSidebarOverlay(
   holdingRef.current = holding;
 
   /** Where the pointer was last seen in the window. */
-  const lastPointer = useRef<{ x: number; y: number } | undefined>(undefined);
+  const lastPointer = useRef<Point | undefined>(undefined);
   /** Whether the pointer is on the card (the rail included) right now. */
   const pointerInside = useRef(false);
   /** Whether the last thing the person did here was a key rather than the pointer. */
@@ -364,18 +367,17 @@ export function useSidebarOverlay(
     scheduleClose();
   }, [scheduleClose]);
 
+  // A press in the room the shadow is drawn in: outside the card, inside
+  // this region. The card goes at once so the next click reaches what is
+  // under it; this one was already this region's.
+  useOutsidePress(true, closeNow, [pane]);
+
   // What happens outside the pane, or is not a pointer at all.
   useEffect(() => {
     const document = pane.current?.ownerDocument;
     if (!document) return;
-    // A press in the room the shadow is drawn in: outside the card, inside
-    // this region. The card goes at once so the next click reaches what is
-    // under it; this one was already this region's.
-    const pointerDown = (event: PointerEvent) => {
+    const pointerDown = () => {
       keyboardMode.current = false;
-      const element = pane.current;
-      if (!element || !(event.target instanceof Node)) return;
-      if (!element.contains(event.target)) closeNow();
     };
     const keyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") return;
@@ -387,18 +389,13 @@ export function useSidebarOverlay(
     const focusOut = (event: FocusEvent) => {
       const element = pane.current;
       if (!element) return;
-      const next = event.relatedTarget;
-      if (next instanceof Node && element.contains(next)) return;
+      if (staysIn(element, event)) return;
       if (!pointerInside.current) scheduleClose();
     };
     // During an HTML drag the pointer reports nothing; `dragover` is where
     // it is.
     const dragOver = (event: DragEvent) => {
-      const element = pane.current;
-      pointerInside.current =
-        element !== null &&
-        event.target instanceof Node &&
-        element.contains(event.target);
+      pointerInside.current = isWithin(pane.current, event.target);
     };
     // The window going to the back closes nothing: whatever the pointer does
     // meanwhile is decided by the answer once DevHub is in front again.
@@ -412,7 +409,7 @@ export function useSidebarOverlay(
       document.removeEventListener("focusout", focusOut);
       document.removeEventListener("dragover", dragOver, true);
     };
-  }, [cancelClose, closeNow, pane, scheduleClose]);
+  }, [cancelClose, pane, scheduleClose]);
 
   // Nothing outlives the page: a card left floating by a page that has gone
   // would be a region over the workbench nobody draws.

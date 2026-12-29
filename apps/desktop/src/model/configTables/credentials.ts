@@ -1,6 +1,8 @@
+import { grantLabel, EACH_FILL } from "../grants.js";
 import { setting, type ConfigTable } from "./declare.js";
 import { SOURCES, sourcesRule } from "./secretReferences.js";
 import { SETTINGS_SECTION_NAMES } from "../settingsSections.js";
+import { devhubSource } from "../secretRef.js";
 
 /**
  * The namespace of DevHub's own login entries (`devhub://web/<site>-<n>`),
@@ -17,7 +19,7 @@ export const LOGINS_NAMESPACE = "web";
 export const CREDENTIALS = {
   name: "credentials",
   docs: "docs/secrets.md",
-  note: `ブラウザのログイン情報の出どころ。サイトごとには何も書かない: ページのオリジンに合う項目が、ここに並べた出どころから見つかる。DevHub の項目は、設定ウインドウの「${SETTINGS_SECTION_NAMES.Secrets}」で登録する（サイト・ID・メモ・パスワード。パスワードは DevHub の保存先にだけ置く）。エージェントが入力を頼めるのは、ブラウザの許可「ログイン情報を入力する」があるときだけで、入力のたびにマスターが承認する。`,
+  note: `ブラウザのログイン情報の出どころ。サイトごとには何も書かない: ページのオリジンに合う項目が、ここに並べた出どころから見つかる。DevHub の項目は、設定ウインドウの「${SETTINGS_SECTION_NAMES.Secrets}」で登録する（サイト・ID・メモ・パスワード。パスワードは DevHub の保存先にだけ置く）。エージェントが入力を頼めるのは、ブラウザの許可「${grantLabel("fill_logins")}」があるときだけで、${EACH_FILL}。`,
   keys: {
     /**
      * In the order their logins are offered. `devhub://web` holds the entries
@@ -26,7 +28,7 @@ export const CREDENTIALS = {
     sources: setting(
       { type: "list", of: { type: "string" } },
       {
-        default: [`devhub://${LOGINS_NAMESPACE}`],
+        default: [devhubSource(LOGINS_NAMESPACE)],
         rule: sourcesRule,
         means:
           "ログイン情報を探す出どころ。この順に候補になる。devhub://<名前空間> は DevHub の項目のうちその名前空間に参照を置くもの。op://<保管庫>（1Password）はその保管庫のログイン項目で、Web サイトがページに合うもの（ユーザー名が ID、タグがヒント）。読めなかった出どころは、候補を探すときにその理由を言う。",

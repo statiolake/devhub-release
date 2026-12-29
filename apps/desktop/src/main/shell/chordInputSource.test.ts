@@ -1,3 +1,4 @@
+import { loopTurn } from "../../model/waiting.testKit.js";
 import { describe, expect, it } from "vitest";
 
 import { ChordInputSource, type InputSourcePort } from "./chordInputSource.js";
@@ -20,11 +21,6 @@ class FakeInputSource implements InputSourcePort {
 	}
 }
 
-/** Let the requests made so far be answered. */
-async function settle(): Promise<void> {
-	await new Promise((resolve) => setImmediate(resolve));
-}
-
 describe("the input source when a chord arms", () => {
 	function world() {
 		const port = new FakeInputSource(JAPANESE);
@@ -38,7 +34,7 @@ describe("the input source when a chord arms", () => {
 	it("selects an ASCII-capable source when the chord arms", async () => {
 		const { port, source, reported } = world();
 		source.armed();
-		await settle();
+		await loopTurn();
 		expect(port.current).toBe(ABC);
 		expect(reported).toEqual([]);
 	});
@@ -46,9 +42,9 @@ describe("the input source when a chord arms", () => {
 	it("puts nothing back afterwards: there is no restore to ask for", async () => {
 		const { port, source } = world();
 		source.armed();
-		await settle();
+		await loopTurn();
 		source.armed();
-		await settle();
+		await loopTurn();
 		// Only selects, never a request for the source it switched from.
 		expect(port.log).toEqual(["ascii", "ascii"]);
 		expect(port.current).toBe(ABC);
@@ -58,9 +54,9 @@ describe("the input source when a chord arms", () => {
 		const { port, source, reported } = world();
 		port.failure = new Error("the helper is not there");
 		source.armed();
-		await settle();
+		await loopTurn();
 		source.armed();
-		await settle();
+		await loopTurn();
 		expect(reported).toEqual([port.failure]);
 		expect(port.log).toEqual(["ascii"]);
 	});

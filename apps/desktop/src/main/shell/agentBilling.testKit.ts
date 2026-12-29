@@ -1,6 +1,10 @@
+import { anExecResult } from "../runtime/runtime.testKit.js";
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import type { AgentProfileId } from "../../model/ids.js";
+import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
+import type { KeyState } from "../../model/apiKey.js";
 import { defaultConfig, type Config } from "../../model/config.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
-import type { KeyStateWire } from "../../ipc/appShell.js";
 import type { ClaudeConfig } from "../../model/configTables/claude.js";
 import type { SecretRef } from "../../model/secretRef.js";
 import { SecretValue } from "../secrets/secretValue.js";
@@ -12,19 +16,19 @@ import type { Runtime } from "../runtime/runtime.js";
 
 /** A Claude profile whose `CLAUDE_CONFIG_DIR` is `configDir`, or its CLI's own. */
 /** The one Claude profile there is where a test says no others. */
-export const PROFILE = "claude";
+export const PROFILE = anAgentProfileId("claude");
 
 export const claudeProfile = (
-	id: string,
+	id: AgentProfileId,
 	configDir?: string,
-): ConfiguredAgentProfile => ({
-	id,
-	display_name: id,
-	kind: "claude",
-	command: "claude",
-	args: [],
-	env: configDir === undefined ? {} : { CLAUDE_CONFIG_DIR: configDir },
-});
+): ConfiguredAgentProfile =>
+	aConfiguredAgentProfile({
+		id,
+		display_name: id,
+		kind: "claude",
+		command: "claude",
+		env: configDir === undefined ? {} : { CLAUDE_CONFIG_DIR: configDir },
+	});
 
 /**
  * An `AgentBilling` over the files in `folder`, with these settings on the
@@ -59,8 +63,8 @@ export function billingIn(
 		remainingUsd: 0,
 	};
 	/** What is known of each key: one not named here is registered. */
-	const keys = new Map<string, KeyStateWire>();
-	const keyState = (source: SecretRef): KeyStateWire =>
+	const keys = new Map<string, KeyState>();
+	const keyState = (source: SecretRef): KeyState =>
 		keys.get(source.uri) ?? "registered";
 	let credit = true;
 	const billing = new AgentBilling({
@@ -113,7 +117,7 @@ export function billingIn(
 			({
 				exec: async ({ argv }: { readonly argv: readonly string[] }) => {
 					ran.push(argv);
-					return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+					return anExecResult();
 				},
 			}) as unknown as Runtime,
 		changed: () => undefined,

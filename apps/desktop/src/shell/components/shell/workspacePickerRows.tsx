@@ -4,12 +4,18 @@
  * alone.
  */
 
-import type { RequestedLocation } from "../../../model/location";
+import { workspaceIdWritten, type WorkspaceId } from "../../../model/ids";
+import { FOLDER_SIGN, PLUS_SIGN } from "../signs";
+import {
+  sshHostWords,
+  onThisMac,
+  type RequestedLocation,
+} from "../../../model/location";
 import { useEffect, useState } from "react";
 import type { PickerChoice, PickerItem } from "./Picker";
 import { PathLabel } from "./PathLabel";
 import { aliasFromRowId, HostGlyph } from "./SshSheets";
-import { sidebarOrder, sidebarWorkspaces } from "../../../model/sidebarOrder";
+import { workspacesAsListed } from "../../../model/sidebarOrder";
 import { type AppSnapshotWire } from "../../../ipc/appShell";
 import { searchText } from "../../../model/fuzzy";
 import { canNameBranch } from "../../../model/worktrees";
@@ -18,12 +24,17 @@ import type {
   WorkspacePickerCandidate,
 } from "../../../ipc/workspaceOpening";
 import { agoWords } from "../../../model/clockTime";
+import { joinPath } from "../../../model/pathNames.js";
+
+/** The row that clones, and the title of what it opens. */
+export const CLONE_A_PROJECT = "プロジェクトをクローン";
+
+const IS_OPEN = "開いている";
 
 /** A candidate row, and which source in Settings it came from. */
-interface PoolItem extends PickerItem {
-  readonly sourceRank: number;
-  /** The folder is not there yet, and choosing this row makes it. */
-  readonly missing: boolean;
+interface PoolItem
+  extends PickerItem,
+    Pick<WorkspacePickerCandidate, "sourceRank" | "missing"> {
   /** The query it is a row for alone (`WorkspacePickerCandidate.forQuery`). */
   readonly forQuery: string | undefined;
 }
@@ -72,29 +83,27 @@ type SidebarEntries = Pick<
 export function sidebarEntryItems(
   snapshot: SidebarEntries,
 ): readonly PickerItem[] {
-  return sidebarOrder(sidebarWorkspaces(snapshot)).map((workspace) => {
+  return workspacesAsListed(snapshot).map((workspace) => {
     return {
       id: `${SIDEBAR_ROW}${workspace.id}`,
       label: workspace.label,
       detail:
         workspace.location.kind === "ssh"
-          ? `SSH: ${workspace.location.host} · ${workspace.displayRoot}`
+          ? `${sshHostWords(workspace.location.host)} · ${workspace.displayRoot}`
           : workspace.displayRoot,
       searchText: searchText([
         workspace.root,
         workspace.displayRoot,
         workspace.label,
         // Typed with its slash too (`main/shell/workspacePicker.ts`).
-        ...(workspace.location.kind === "local"
-          ? [`${workspace.displayRoot}/`]
-          : []),
+        ...(onThisMac(workspace) ? [`${workspace.displayRoot}/`] : []),
       ]),
-      ...(workspace.location.kind === "local"
+      ...(onThisMac(workspace)
         ? { completes: `${workspace.displayRoot}/` }
         : {}),
       glyph:
         workspace.location.kind === "ssh" ? <HostGlyph /> : <FolderGlyph />,
-      accessory: () => "開いている",
+      accessory: () => IS_OPEN,
       open: true,
     };
   });
@@ -109,8 +118,8 @@ export function sidebarEntryItems(
  */
 export function openLocalRoots(snapshot: SidebarEntries): ReadonlySet<string> {
   return new Set(
-    sidebarOrder(sidebarWorkspaces(snapshot)).flatMap((workspace) =>
-      workspace.location.kind === "local" ? [workspace.root] : [],
+    workspacesAsListed(snapshot).flatMap((workspace) =>
+      onThisMac(workspace) ? [workspace.root] : [],
     ),
   );
 }
@@ -144,16 +153,20 @@ export function branchItems(
     const when = agoWords(now - branch.committedAt);
     const where =
       branch.worktree !== undefined ? (
-        <>
-          {list.repository} · {when} · <PathLabel path={branch.worktree} />
-        </>
+        <span className="mac-path-with">
+          {`${list.repository} · ${when} · `}
+          <PathLabel
+            path={branch.written ?? branch.worktree}
+            whole={branch.worktree}
+          />
+        </span>
       ) : branch.remote !== undefined ? (
         `${list.repository} · ${when} · ${branch.remote} にのみ存在 — 追跡するワークツリーを作成`
       ) : (
         `${list.repository} · ${when} · ワークツリーを作成`
       );
     const state = branch.open
-      ? "開いている"
+      ? IS_OPEN
       : branch.worktree !== undefined
         ? "ワークツリー"
         : branch.remote !== undefined
@@ -215,7 +228,7 @@ export function newBranchItem(
 function PlusGlyph() {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <path d="M8 3.6v8.8M3.6 8h8.8" />
+      {PLUS_SIGN}
     </svg>
   );
 }
@@ -239,7 +252,7 @@ export const ACTIONS: readonly PickerItem[] = [
   },
   {
     id: CLONE_PROJECT,
-    label: "プロジェクトをクローン…",
+    label: `${CLONE_A_PROJECT}…`,
     english: "Clone Project…",
     detail: "Git リポジトリをクローンして開く",
     glyph: <CloneGlyph />,
@@ -283,7 +296,7 @@ function EllipsisGlyph() {
 function FolderGlyph() {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <path d="M1.8 4.2a1 1 0 0 1 1-1h3l1.4 1.6h5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9.4a1 1 0 0 1-1-1z" />
+      {FOLDER_SIGN}
     </svg>
   );
 }
@@ -305,14 +318,15 @@ function poolItem(candidate: WorkspacePickerCandidate): PoolItem {
         // The row is an offer to make it, so it says so where every
         // other row says where it is. A path that is not there yet,
         // shown as though it were, is a row that fails when chosen.
-        <>
-          <PathLabel path={written} whole={path} /> — 未作成
-        </>
+        <span className="mac-path-with">
+          <PathLabel path={written} whole={path} />
+          {" — 未作成"}
+        </span>
       ) : (
         <PathLabel path={written} whole={path} />
       ),
     glyph: <FolderGlyph />,
-    completes: `${written === "/" ? "" : written}/`,
+    completes: joinPath(written, ""),
     sourceRank: candidate.sourceRank,
     missing,
     forQuery,
@@ -380,7 +394,7 @@ export function useCandidatePool(
  */
 export type Chosen =
   /** A Sidebar entry: selected, wherever it is. */
-  | { readonly kind: "select"; readonly workspaceId: string }
+  | { readonly kind: "select"; readonly workspaceId: WorkspaceId }
   | { readonly kind: "open"; readonly path: string; readonly create: boolean }
   | { readonly kind: "new"; readonly query: string }
   | { readonly kind: "clone"; readonly query: string }
@@ -433,7 +447,7 @@ export function chosenBy(
   if (id === NEW_PROJECT) return { kind: "new", query };
   if (id === CLONE_PROJECT) return { kind: "clone", query };
   if (id === SSH_CONNECT) return { kind: "ssh-connect" };
-  const workspaceId = after(SIDEBAR_ROW);
+  const workspaceId = workspaceIdWritten(after(SIDEBAR_ROW));
   if (workspaceId !== undefined) return { kind: "select", workspaceId };
   const host = aliasFromRowId(id);
   if (host !== undefined) return { kind: "ssh", host };

@@ -42,7 +42,7 @@ function keepIndentation(source: string): string {
 function OptionPreview({ option }: { readonly option: QuestionOption }) {
   return (
     <div
-      className="conversation-question-preview"
+      className="conversation-well conversation-question-preview"
       role="region"
       aria-label={`プレビュー: ${option.label}`}
     >

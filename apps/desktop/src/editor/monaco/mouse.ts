@@ -19,30 +19,13 @@
  * mouse does (`:help double-click`).
  */
 
+import { beforeGrapheme } from "../core/targets";
 import type { Lines } from "../core/buffer";
 import { normalise } from "../core/cursors";
-import { previousGrapheme } from "../core/text";
-import type { CursorPlace, CursorPlaces, Pos } from "../core/types";
-import { comparePos } from "../core/types";
+import type { CursorPlace, CursorPlaces } from "../core/types";
+import { comparePos, placesOf } from "../core/types";
 import { selectionsToPlaces } from "./buffer";
 import type { monaco } from "./load";
-
-/** The grapheme before `p` (on the line before, past its end, at column 1). */
-function before(lines: Lines, p: Pos): Pos {
-  if (p.column > 1) {
-    const text = lines.getLineContent(p.lineNumber);
-    return {
-      lineNumber: p.lineNumber,
-      column: previousGrapheme(text, p.column - 1) + 1,
-    };
-  }
-  if (p.lineNumber === 1) return p;
-  const above = p.lineNumber - 1;
-  return {
-    lineNumber: above,
-    column: lines.getLineContent(above).length + 1,
-  };
-}
 
 /** Monaco's selections (exclusive ends, the primary first) as the engine's places. */
 export function mouseToPlaces(
@@ -52,8 +35,10 @@ export function mouseToPlaces(
   const places = selectionsToPlaces(selections);
   const cursors = places.cursors.map((c): CursorPlace => {
     const order = comparePos(c.head, c.anchor);
-    if (order > 0) return { head: before(lines, c.head), anchor: c.anchor };
-    if (order < 0) return { head: c.head, anchor: before(lines, c.anchor) };
+    if (order > 0)
+      return { head: beforeGrapheme(lines, c.head), anchor: c.anchor };
+    if (order < 0)
+      return { head: c.head, anchor: beforeGrapheme(lines, c.anchor) };
     return c;
   });
   // Moving an end back can make heads meet: merged as the engine merges.
@@ -65,10 +50,7 @@ export function mouseToPlaces(
     },
     selects ? "visual" : "normal",
   );
-  return {
-    cursors: set.cursors.map((c) => ({ head: c.head, anchor: c.anchor })),
-    primary: set.primary,
-  };
+  return placesOf(set);
 }
 
 /** Report every selection the mouse makes; the result stops listening. */

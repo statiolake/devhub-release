@@ -1,15 +1,17 @@
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import type { AgentId } from "../../model/ids.js";
-import { SAVING_FORK_CAP } from "../../model/orchestratorModes.js";
-import { FORK_CAP, FAILED_HOLD_MS, FORK_TURN_WAIT_MS } from "./forks.js";
+import { FORK_CAP, SAVING_FORK_CAP } from "../../model/orchestratorModes.js";
+import { FAILED_HOLD_MS, FORK_TURN_WAIT_MS } from "./forks.js";
 import { answeredNext } from "./eventWords.js";
-import { boardEscalations } from "../../model/boardReading.js";
+import { boardEscalations } from "../../ipc/boardReading.js";
 import { charterFor } from "./orchestratorCharter.js";
 import { describe, expect, it } from "vitest";
 import { bothRead } from "../../model/refusal.js";
 import { INJECTED_TEXTS } from "../../model/injectedTexts.js";
-import { TASKS_FILE, TaskStore } from "./taskStore.js";
+import { TaskStore } from "./taskStore.js";
+import { TASKS_FILE } from "../../model/tasksFile.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTempDir } from "../../model/temp.testKit.js";
@@ -22,7 +24,6 @@ import {
 	ORCH,
 	WORKER,
 	OTHER,
-	tick,
 	stalls,
 	failures,
 	retries,
@@ -31,7 +32,6 @@ import {
 	BODY,
 	H,
 	MIN,
-	settle,
 	forkWorld,
 	asks,
 } from "./orchestratorWorld.testKit.js";
@@ -119,10 +119,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		run.service.modes.setMode("saving");
 		for (const title of ["A", "B", "C"])
 			run.service.events.dispatch({ type: "custom.work", text: title });
-		await settle();
+		await loopTurn();
 		// The first fork's first response is read: the rest start with it.
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(started).toHaveLength(SAVING_FORK_CAP);
 		const held = run.service.leaderTurns
 			.forkList()
@@ -146,7 +146,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		});
 		// The loop screens it on its next pass, at full's cap.
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(started).toHaveLength(SAVING_FORK_CAP + 1);
 		expect(firsts.get(started.at(-1)!)).toContain(`!${String(one.id)}`);
 	});
@@ -175,7 +175,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			agentId: WORKER,
 		});
 		await run.service.answers.give(words.id, "B 案にして");
-		await settle();
+		await loopTurn();
 		expect(started.length).toBeGreaterThan(0);
 		expect(told(words.id).map((one) => [one.text, one.origin])).toEqual([
 			[
@@ -208,7 +208,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		run.status(started[0]!, "working");
 		run.status(started[0]!, "idle");
 		ends.get(started[0]!)!("済み");
-		await settle();
+		await loopTurn();
 		expect(toRouter().some((one) => one.text.includes("済み"))).toBe(false);
 		// No fork took it: the main leader carries the answer (its delivery),
 		// so it has it there, once — no copy besides, now or on a later pass.
@@ -225,7 +225,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			agentId: WORKER,
 		});
 		await plain.service.answers.give(own.id, "C 案にして");
-		await settle();
+		await loopTurn();
 		// The leader's memory that DevHub's first message carries keeps the
 		// answer too: a record of it, not a copy.
 		const atRouter = plain.to.filter(
@@ -257,7 +257,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		expect(plain.store.escalation(own.id)?.leaderTold).toBeDefined();
 		expect(plain.store.escalation(own.id)?.leaderCopy).toBeUndefined();
 		plain.service.observe();
-		await settle();
+		await loopTurn();
 		expect(
 			plain.to.filter(
 				(one) =>
@@ -280,7 +280,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			agentId: WORKER,
 		});
 		await run.service.answers.give(one.id, "B 案にして");
-		await settle();
+		await loopTurn();
 		expect(started.length).toBeGreaterThan(0);
 		const copiesIn = (where: ReturnType<typeof world>) =>
 			where.to.filter(
@@ -294,10 +294,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		expect(run.store.escalation(one.id)?.leaderTold).toBeDefined();
 		// A restart before the fork's turn ended: the answer is due again and
 		// goes to a new leader turn; the main leader has it already.
-		const again = forkWorld({ store: readBack(run), start: run.clock.now });
+		const again = forkWorld({ store: readBack(run), start: run.clock.now() });
 		for (let pass = 0; pass < 3; pass += 1) {
 			again.run.service.observe();
-			await settle();
+			await loopTurn();
 		}
 		expect(again.started.length).toBeGreaterThan(0);
 		expect(
@@ -333,7 +333,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		});
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.service.observe();
-			await tick();
+			await nextMoment();
 		}
 		// Kept on the escalation, internal: never on the person's board.
 		expect(run.store.escalation(first.id)?.summary).toBe(
@@ -345,8 +345,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		expect(JSON.stringify(wire)).not.toContain("本番 DB の移行を今夜するか");
 		await run.service.answers.give(first.id, "今夜で");
 		run.service.observe();
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		// No summary step at answer time.
 		expect(prompts.some((one) => one.includes("今夜移行するか"))).toBe(false);
 		expect(
@@ -378,8 +378,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		});
 		await run.service.answers.give(second.id, "延ばさない");
 		run.service.observe();
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		const instead = run.to.filter(
 			(one) =>
 				one.agent === ORCH &&
@@ -412,7 +412,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		});
 		run.store.setScreener(
 			one.id,
-			{ at: run.clock.now, verdict: "master", reason: "本番への作用" },
+			{ at: run.clock.now(), verdict: "master", reason: "本番への作用" },
 			"本番 DB の移行を今夜するか",
 		);
 		// As a restart finds it: answered, its copy owed.
@@ -425,10 +425,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		const file = readBack(run);
 		expect(file.escalation(one.id)?.leaderCopy).toBeDefined();
 		expect(file.escalation(one.id)?.summary).toBe("本番 DB の移行を今夜するか");
-		const again = world({ store: file, start: run.clock.now });
+		const again = world({ store: file, start: run.clock.now() });
 		for (let pass = 0; pass < 3; pass += 1) {
 			again.service.observe();
-			await tick();
+			await nextMoment();
 		}
 		const copies = () =>
 			again.to.filter(
@@ -447,10 +447,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			`${LEADER_WORDS_HEAD}\n!${String(one.id)} 「今夜で」`,
 		);
 		expect(again.store.escalation(one.id)?.leaderCopy).toBeUndefined();
-		expect(again.store.escalation(one.id)?.leaderTold).toBe(again.clock.now);
+		expect(again.store.escalation(one.id)?.leaderTold).toBe(again.clock.now());
 		// Delivered, it is owed no more: later passes send nothing again.
 		again.service.observe();
-		await tick();
+		await nextMoment();
 		expect(copies()).toHaveLength(1);
 	});
 
@@ -467,7 +467,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		});
 		// The screener failed on it: no summary.
 		run.store.setScreener(one.id, {
-			at: run.clock.now,
+			at: run.clock.now(),
 			verdict: "failed",
 			reason: bothRead("スクリーナーが何も答えなかった"),
 		});
@@ -477,7 +477,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			words: [{ text: "今夜で" }],
 		});
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		const told = run.to.filter(
 			(each) =>
 				each.agent === ORCH &&
@@ -502,7 +502,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			interval: "1h",
 			source: "settings",
 		});
-		await settle();
+		await loopTurn();
 		expect(started).toHaveLength(1);
 		// (The router's own init turn took the first key.)
 		expect(run.service.leaderTurns.forkContext(started[0]!)).toMatchObject({
@@ -516,9 +516,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			{ title: "Slack を読む", ephemeral: true },
 			"fork-2",
 		);
-		await settle();
+		await loopTurn();
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		// ...the task is the fork's (確認中), and nothing about it goes elsewhere.
 		expect(run.service.states.all().get(made.id)?.kind).toBe("checking");
 		expect(started).toHaveLength(1);
@@ -526,10 +526,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// it to a leader to start a member — never left 放置.
 		run.status(started[0]!, "idle");
 		ends.get(started[0]!)!("済み");
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		expect(run.service.states.all().get(made.id)?.kind).not.toBe("neglected");
 		expect(started).toHaveLength(2);
 	});
@@ -543,7 +543,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			interval: "1h",
 			source: "settings",
 		});
-		await settle();
+		await loopTurn();
 		expect(run.service.leaderTurns.routerContext()).toEqual({
 			role: "router",
 			timer: true,
@@ -557,11 +557,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					one.text.includes("task.notice") &&
 					one.text.includes(`%${String(made.id)}`),
 			);
-		await settle();
+		await loopTurn();
 		expect(run.service.states.all().get(made.id)?.kind).toBe("checking");
 		expect(aboutIt()).toEqual([]);
 		run.status(ORCH, "idle");
-		await settle();
+		await loopTurn();
 		// Its turn over and the task still ownerless: the loop says it to the
 		// leader, to start a member — never 放置.
 		expect(run.service.states.all().get(made.id)?.kind).not.toBe("neglected");
@@ -578,15 +578,15 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		run.status(WORKER, "working");
 		for (const name of ["a", "b", "c", "d", "e"])
 			run.service.events.dispatch({ type: `custom.${name}`, text: name });
-		await settle();
+		await loopTurn();
 		// The first fork's first response is read: the rest start with it.
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(started).toHaveLength(FORK_CAP);
 		// Due while every leader slot is taken: it waits in the queue.
 		run.pass(31 * MIN);
 		run.later(0);
-		await settle();
+		await loopTurn();
 		const reviews = () =>
 			started.filter((id) => firsts.get(id)!.includes("[timer.review_plan]"));
 		expect(
@@ -601,13 +601,13 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		run.status(started[0]!, "working");
 		run.status(started[0]!, "idle");
 		ends.get(started[0]!)!("済み");
-		await settle();
+		await loopTurn();
 		run.pass(2 * H);
-		await settle();
+		await loopTurn();
 		expect(reviews()).toEqual([]);
 		// On: it goes, once.
 		run.service.modes.setMode("full");
-		await settle();
+		await loopTurn();
 		expect(reviews()).toHaveLength(1);
 	});
 
@@ -615,7 +615,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		const { run, started } = forkWorld();
 		run.status(ORCH, "working");
 		run.service.events.dispatch({ type: "custom.a", text: "a" });
-		await settle();
+		await loopTurn();
 		expect(started).toHaveLength(1);
 	});
 
@@ -624,15 +624,15 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		run.status(ORCH, "working");
 		for (const name of ["a", "b", "c", "d", "e", "f"])
 			run.service.events.dispatch({ type: `custom.${name}`, text: name });
-		await settle();
+		await loopTurn();
 		// The first fork's first response is read: the rest start with it.
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(started).toHaveLength(FORK_CAP);
 		run.status(started[0]!, "working");
 		run.status(started[0]!, "idle");
 		ends.get(started[0]!)!("済み");
-		await settle();
+		await loopTurn();
 		expect(started).toHaveLength(FORK_CAP + 1);
 	});
 
@@ -641,10 +641,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		run.status(ORCH, "working");
 		for (const name of ["a", "b", "c", "d", "e", "f"])
 			run.service.events.dispatch({ type: `custom.${name}`, text: name });
-		await settle();
+		await loopTurn();
 		// The first fork's first response is read: the rest start with it.
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		// The cap is full and "f" waits.
 		expect(started).toHaveLength(FORK_CAP);
 		const pinned = run.service.tasks.newTask({ title: "P" });
@@ -662,7 +662,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				},
 			],
 		});
-		await settle();
+		await loopTurn();
 		expect(started).toHaveLength(FORK_CAP + 1);
 	});
 });
@@ -828,7 +828,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		expect(asks(run, task.id)).toHaveLength(1);
 		// Taken: at work on them, then done — the leader's rung told.
 		for (const take of takes.splice(0)) take(true);
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "working");
 		run.status(ORCH, "idle");
 		expect(noticesOf(run, task.id)[0]!.rungs?.map((one) => one.to)).toEqual([
@@ -844,7 +844,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const task = run.service.tasks.newTask({ title: "誰もいない" });
 		run.service.observe();
 		expect(asks(run, task.id)).toHaveLength(1);
-		await tick();
+		await nextMoment();
 		expect(failures(run, task.id)).toEqual([["leader_turn", 1]]);
 		// The leader's start (no task) is a failure of its own.
 		expect(routerFailures(run, "router_turn_lost")).toHaveLength(1);
@@ -878,9 +878,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const [router] = run.agents.splice(at, 1);
 			if (order === "seen gone first") run.later(1_000);
 			for (const take of takes.splice(0)) take(false);
-			await tick();
+			await nextMoment();
 			run.later(1_000);
-			await tick();
+			await nextMoment();
 			expect(routerFailures(run, "router_turn_lost")).toEqual([]);
 			expect(run.service.troubles.all()).toEqual([]);
 			expect(run.logs.join("\n")).toContain("its session is gone");
@@ -892,11 +892,11 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			}
 			run.agents.splice(at, 0, router!);
 			run.later(61_000);
-			await tick();
+			await nextMoment();
 			expect(asks(run, a.id)).toHaveLength(2);
 			expect(asks(run, b.id)).toHaveLength(2);
 			for (const take of takes.splice(0)) take(true);
-			await tick();
+			await nextMoment();
 			run.status(ORCH, "working");
 			run.status(ORCH, "idle");
 			for (const id of [a.id, b.id])
@@ -918,12 +918,12 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.directTalk.setDirectTalk(WORKER, true);
 		run.service.directTalk.setDirectTalk(WORKER, false);
-		await tick();
+		await nextMoment();
 		// The member's turn on the words it is left with: the task is
 		// active till it ends.
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
-		await tick();
+		await nextMoment();
 		const told = () =>
 			run.sent.filter(
 				(text) =>
@@ -934,13 +934,13 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const at = run.agents.findIndex((one) => one.id === ORCH);
 		const [router] = run.agents.splice(at, 1);
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(noticesOf(run, task.id)).toMatchObject([{ kind: "direct_talk" }]);
 		expect(noticesOf(run, task.id)[0]!.rungs).toBeUndefined();
 		take = true;
 		run.agents.splice(at, 0, router!);
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(told()).toHaveLength(2);
 		run.status(ORCH, "working");
 		run.status(ORCH, "idle");
@@ -950,7 +950,6 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	it.each(["waiting for a fork's slot", "in a failed fork's hold"] as const)(
 		"a one-off notice (direct_talk) reaches a leader, %s: it never goes stale",
 		async (where) => {
-			const settle = () => new Promise((resolve) => setImmediate(resolve));
 			const started: AgentId[] = [];
 			const firsts: string[] = [];
 			const ends = new Map<string, (over: boolean) => void>();
@@ -963,7 +962,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				run.agents.push({
 					id,
 					name: "fork",
-					workspaceId: "w",
+					workspaceId: aWorkspaceId("w"),
 					status: "idle",
 					close: "idle",
 					presentation: "gui",
@@ -996,27 +995,27 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const task = run.service.tasks.newTask({ title: "話し終えた" });
 			run.service.tasks.bindTask(task.id, WORKER);
 			run.status(WORKER, "working");
-			await settle();
+			await loopTurn();
 			if (!hold) {
 				// Every slot taken: what comes next waits.
 				run.status(ORCH, "working");
 				for (const name of ["a", "b", "c", "d", "e"])
 					run.service.events.dispatch({ type: `custom.${name}`, text: name });
-				await settle();
+				await loopTurn();
 			}
 			run.service.directTalk.setDirectTalk(WORKER, true);
 			run.service.directTalk.setDirectTalk(WORKER, false);
-			await settle();
+			await loopTurn();
 			// The member's turn on the words it is left with ends: nobody at
 			// work on the task, the one-off is due.
 			run.status(WORKER, "idle");
-			await settle();
+			await loopTurn();
 			run.later(1_000);
-			await settle();
+			await loopTurn();
 			if (hold)
 				for (let look = 0; look < 4; look += 1) {
 					run.pass(FORK_TURN_WAIT_MS);
-					await settle();
+					await loopTurn();
 				}
 			for (let round = 0; round < 6; round += 1) {
 				if (hold) run.pass(FAILED_HOLD_MS);
@@ -1027,9 +1026,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 						ends.get(id)?.(true);
 						ends.delete(id);
 					}
-				await settle();
+				await loopTurn();
 				run.later(1_000);
-				await settle();
+				await loopTurn();
 			}
 			// A failed fork's first message is not a turn that ended: what it
 			// held stays due, the one-off with it. The failure is kept on the
@@ -1051,9 +1050,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 						ends.delete(id);
 					}
 					run.routerDone();
-					await settle();
+					await loopTurn();
 					run.later(RETRY_AFTER_MS.at(-1)!);
-					await settle();
+					await loopTurn();
 				}
 			}
 			const told = [
@@ -1067,7 +1066,6 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	it.each(["alone", "beside a deadline passed"] as const)(
 		"a start_member held in a failed fork never reaches the leader once a start is in flight (%s)",
 		async (beside) => {
-			const settle = () => new Promise((resolve) => setImmediate(resolve));
 			const started: AgentId[] = [];
 			const run: ReturnType<typeof world> = world({
 				runStart: () => new Promise<string>(() => undefined),
@@ -1079,7 +1077,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 						run.agents.push({
 							id,
 							name: "fork",
-							workspaceId: "w",
+							workspaceId: aWorkspaceId("w"),
 							status: "idle",
 							close: "idle",
 							presentation: "gui",
@@ -1092,16 +1090,20 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			});
 			const task = run.service.tasks.newTask({ title: "誰もいない" });
 			if (beside !== "alone") {
-				run.store.setDeadline(task.id, run.clock.now + 1_000, run.clock.now);
-				run.clock.now += 2_000;
+				run.store.setDeadline(
+					task.id,
+					run.clock.now() + 1_000,
+					run.clock.now(),
+				);
+				run.clock.jump(2_000);
 			}
 			run.service.observe();
-			await settle();
+			await loopTurn();
 			expect(started).toHaveLength(1);
 			// The fork never answers: failed, held for the person.
 			for (let look = 0; look < 3; look += 1) {
 				run.later(FORK_TURN_WAIT_MS);
-				await settle();
+				await loopTurn();
 			}
 			// The leader (or the loop) puts a start in flight meanwhile: the
 			// CLI refuses a second one from now on.
@@ -1112,10 +1114,10 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const at = run.to.length;
 			for (let look = 0; look < 4; look += 1) {
 				run.pass(FAILED_HOLD_MS);
-				await settle();
+				await loopTurn();
 			}
 			run.service.observe();
-			await settle();
+			await loopTurn();
 			expect(
 				run.to
 					.slice(at)

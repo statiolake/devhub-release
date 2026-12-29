@@ -4,6 +4,7 @@
  * decorations, and each window's signs and virtual text.
  */
 
+import { primaryOf } from "../core/types";
 import type { EditorSettingKey } from "../../model/editorSettings";
 import type { TextBuffer } from "../core/buffer";
 import type { Diagnostic } from "../../model/languageRequests";
@@ -74,7 +75,7 @@ export class DiagnosticsDrawn {
     this.inWindows.set(m.editor, {
       drawing: this.drawing(m.lines, m.window),
       list: this.of(m.buffer),
-      cursorLine: set.cursors[set.primary]!.head.lineNumber,
+      cursorLine: primaryOf(set).head.lineNumber,
     });
   }
 

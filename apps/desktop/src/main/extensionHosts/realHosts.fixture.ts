@@ -7,25 +7,33 @@
 
 import { deliveredDirectory } from "../runtime/machineHome.js";
 import { execFileSync } from "node:child_process";
-import {
-	chmod,
-	mkdir,
-	mkdtemp,
-	readFile,
-	rm,
-	writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MessageChannel, type MessagePort } from "node:worker_threads";
 import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { SshRuntime } from "../runtime/ssh.js";
-import { electronShaped } from "../runtime/ports.testKit.js";
+import { electronShaped } from "../../ipc/eventPort.testKit.js";
 import type { ToolDelivery } from "../runtime/toolDelivery.js";
 import { readHostScript, type HostScript } from "./delivery.js";
 import type { MeshChannel } from "./hosts.js";
-import { FAKE_SSH, FAKE_SSH_VERSION } from "../runtime/fakeSsh.fixture.js";
-import { FAKE_TMUX } from "../runtime/sshRuntime.testKit.js";
+import { fakeSshFolder } from "../runtime/fakeSsh.fixture.js";
+import {
+	FAKE_ENVIRONMENT,
+	fakeRuntime,
+} from "../runtime/sshRuntime.testKit.js";
+import { aHostIdentity } from "../../ipc/extensionHost.testKit.js";
+import {
+	type ExtensionHostOptions,
+	ExtensionHost,
+} from "../../extensionHost/host.js";
+import {
+	RpcPeer,
+	channelOfPort,
+	type ExtensionHostEndWire,
+	type ExtensionHostStateWire,
+} from "../../ipc/extensionHost.js";
+import { type PageEnds, type UiHostProcess } from "./hosts.js";
 
 export interface RealHosts {
 	readonly script: HostScript;
@@ -40,12 +48,10 @@ export interface RealHosts {
 }
 
 export async function realHosts(): Promise<RealHosts> {
-	const bin = await mkdtemp(join(tmpdir(), "devhub-hosts-fake-ssh-"));
+	const bin = fakeSshFolder();
 	const sockets = makeSocketDir("xhost");
 	const remoteHome = await mkdtemp(join(tmpdir(), "devhub-hosts-home-"));
 	const workshop = await mkdtemp(join(tmpdir(), "devhub-hosts-build-"));
-	await writeFile(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
-	await chmod(join(bin, "ssh"), 0o700);
 	const { buildExtensionHost } = (await import(
 		// @ts-expect-error: a script, with no types.
 		"../../../scripts/build-extension-host.mjs"
@@ -84,17 +90,13 @@ export async function realHosts(): Promise<RealHosts> {
 		script,
 		remoteHome,
 		sshRuntime: () =>
-			new SshRuntime({
-				host: "build-box.example.com",
+			fakeRuntime({
 				controlDirectory: join(sockets, "c"),
 				sshPath: join(bin, "ssh"),
-				sshVersion: FAKE_SSH_VERSION,
 				localEnvironment: {
-					...process.env,
-					SHELL: "/bin/sh",
+					...FAKE_ENVIRONMENT,
 					HOME: remoteHome,
 				},
-				tmux: FAKE_TMUX,
 				node,
 			}),
 		channel: () => {
@@ -106,10 +108,66 @@ export async function realHosts(): Promise<RealHosts> {
 			for (const port of opened.splice(0)) port.close();
 		},
 		dispose: async () => {
-			await rm(bin, { recursive: true, force: true });
 			await rm(sockets, { recursive: true, force: true });
 			await rm(remoteHome, { recursive: true, force: true });
 			await rm(workshop, { recursive: true, force: true });
 		},
 	};
+}
+
+/**
+ * The UI host's core in this process, its ports Node's: a utility process
+ * needs Electron. `attach`: what takes each peer it holds.
+ */
+export function inProcessUiHost(
+	digest: string,
+	attach?: ExtensionHostOptions["attach"],
+): UiHostProcess {
+	const host = new ExtensionHost({
+		roles: ["ui"],
+		pid: process.pid,
+		node: process.version,
+		digest,
+		now: () => performance.now(),
+		stderr: () => undefined,
+		...(attach === undefined ? {} : { attach }),
+	});
+	return {
+		connect: (message, port) =>
+			host.connect(message.peer, channelOfPort(port), message.place),
+		onExit: () => undefined,
+		kill: () => host.closeAll(),
+		lastStderr: () => "",
+	};
+}
+
+const PAGE_IDENTITY = aHostIdentity({ roles: [], pid: 0, node: "the page" });
+
+/** The Editor page: an `RpcPeer` on each end it is handed, answering `host/ping`. */
+export class TestPage implements PageEnds {
+	readonly peers = new Map<string, { generation: number; rpc: RpcPeer }>();
+	readonly states: ExtensionHostStateWire[] = [];
+	readonly anomalies: string[] = [];
+
+	deliver(end: ExtensionHostEndWire, port: MeshChannel["port1"]): void {
+		const key = end.peer.kind === "ui" ? "ui" : end.peer.roles.join("+");
+		const rpc = new RpcPeer(channelOfPort(port), {
+			name: key,
+			anomaly: (text) => this.anomalies.push(text),
+		});
+		rpc.handle("host/ping", () => PAGE_IDENTITY);
+		this.peers.get(key)?.rpc.close();
+		this.peers.set(key, { generation: end.generation, rpc });
+	}
+	state(state: ExtensionHostStateWire): void {
+		this.states.push(state);
+	}
+	stateOf(roles: string): ExtensionHostStateWire["state"] | undefined {
+		return this.states.filter((s) => s.roles.join("+") === roles).at(-1)?.state;
+	}
+	peer(key: string): RpcPeer {
+		const found = this.peers.get(key);
+		if (found === undefined) throw new Error(`the page has no end to ${key}`);
+		return found.rpc;
+	}
 }

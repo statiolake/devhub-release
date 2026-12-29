@@ -28,11 +28,14 @@
  *   of the block and `D C` go to the end of every line (`$`).
  */
 
+import { graphemeAtColumn } from "../text";
+import { clamp } from "../../../model/clamp";
+import { graphemes } from "../../../model/graphemes";
+import { lineWithin } from "../buffer";
 import { isVisual, order, type VisualMode, type CursorSet } from "../types";
 import type { ChangeContext, Pos, AfterChange } from "../context";
 import { clampPos } from "../cursors";
 import { defineAction, defineHook, defineState } from "../registry";
-import { graphemes } from "../text";
 
 interface VisualSelection {
   readonly anchor: Pos;
@@ -100,20 +103,14 @@ export const recordVisual = defineHook({
 
 /** The index of the grapheme at `column` of `text` (its length at the line end). */
 function indexAt(text: string, column: number): number {
-  const units = graphemes(text);
-  const found = units.findIndex((g) => g.index >= column - 1);
-  return found < 0 ? units.length : found;
+  return graphemeAtColumn(graphemes(text), column);
 }
 
 /** The column of grapheme `index` of `text`, the last one at most (1 on an empty line). */
 function columnOf(text: string, index: number): number {
   const units = graphemes(text);
   if (units.length === 0) return 1;
-  return units[Math.max(0, Math.min(index, units.length - 1))].index + 1;
-}
-
-function clampLine(ctx: ChangeContext, line: number): number {
-  return Math.min(Math.max(line, 1), ctx.buffer.getLineCount());
+  return units[clamp(index, 0, units.length - 1)].index + 1;
 }
 
 // ---- v V -------------------------------------------------------------------------
@@ -140,7 +137,7 @@ function counted(
       ? {
           mode: key,
           head: {
-            lineNumber: clampLine(ctx, from.lineNumber + count - 1),
+            lineNumber: lineWithin(ctx.buffer, from.lineNumber + count - 1),
             column: from.column,
           },
         }
@@ -149,7 +146,7 @@ function counted(
   const sel = last.selections[last.primary];
   const [start, end] = order(sel.anchor, sel.head);
   const lines = end.lineNumber - start.lineNumber + 1;
-  const lineAfter = clampLine(ctx, from.lineNumber + lines * count - 1);
+  const lineAfter = lineWithin(ctx.buffer, from.lineNumber + lines * count - 1);
   const first = indexAt(lineText(start.lineNumber), start.column);
   const final = indexAt(lineText(end.lineNumber), end.column);
   switch (last.mode) {

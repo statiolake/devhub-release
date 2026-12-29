@@ -21,8 +21,8 @@
  * trusted, so the tree this is given has them only then.
  */
 
+import { stringsIn } from "../../model/record.js";
 import type { JsonValue } from "../../model/jsonValue.js";
-import { accessSync, constants } from "node:fs";
 import { basename } from "node:path";
 import {
   mergeSettings,
@@ -33,22 +33,10 @@ import {
   settingsSection,
   type SettingsTree,
 } from "../../model/workspaceSettings.js";
-
-function executable(path: string): boolean {
-  try {
-    accessSync(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
+import { isRunnable } from "../../main/runtime/runnable.js";
 
 function texts(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter(
-        (one): one is string => typeof one === "string" && one !== "",
-      )
-    : [];
+  return stringsIn(value).filter((one) => one !== "");
 }
 
 /**
@@ -108,7 +96,7 @@ export function settingsProgram(
   const paths = texts(settingsSection(workspace, "ruff.path"));
   if (paths.length > 0) {
     const resolved = paths.map((one) => settingPath(one, folder));
-    const found = resolved.find(executable);
+    const found = resolved.find(isRunnable);
     if (found === undefined)
       return {
         kind: "failed",
@@ -120,7 +108,7 @@ export function settingsProgram(
   const [interpreter] = texts(settingsSection(workspace, "ruff.interpreter"));
   if (interpreter !== undefined) {
     const beside = programTarget("ruff.interpreter", interpreter, folder);
-    if (executable(beside))
+    if (isRunnable(beside))
       return { kind: "program", path: beside, why: "ruff.interpreter" };
   }
   return { kind: "same" };

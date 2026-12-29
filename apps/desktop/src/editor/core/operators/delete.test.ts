@@ -1,94 +1,13 @@
 /**
- * `d` (`:help d`), with motions and counts. The motions are stand-ins under
- * their exact ids.
+ * `d` (`:help d`), with motions and counts.
  */
 
 import { describe, expect, it } from "vitest";
-import type { MotionResult, TypedRange } from "../context";
-import { defineMotion, defineTextObject } from "../registry";
+import type { TypedRange } from "../context";
+import { defineTextObject } from "../registry";
 import { vim as harness } from "../vim.testKit";
-import type { Pos, RegisterValue } from "../types";
+import { line, char } from "../registers.testKit";
 
-const char = (...values: string[][]): RegisterValue => ({
-  type: "char",
-  values,
-});
-const line = (...values: string[][]): RegisterValue => ({
-  type: "line",
-  values,
-});
-
-// Stand-ins for the motions, under their exact ids.
-const wordForward = defineMotion({
-  id: "wordForward",
-  keys: ["w"],
-  type: "exclusive",
-  run(ctx, cursor, count): Pos | MotionResult | undefined {
-    const { lineNumber } = cursor.head;
-    const text = ctx.buffer.getLineContent(lineNumber);
-    let at = cursor.head.column - 1;
-    for (let i = 0; i < count; i++) {
-      const next = text.slice(at).search(/\s\S/u);
-      if (next < 0) return { lineNumber, column: text.length + 1 };
-      at += next + 1;
-    }
-    return { lineNumber, column: at + 1 };
-  },
-});
-const down = defineMotion({
-  id: "down",
-  keys: ["j"],
-  type: "linewise",
-  wantX: "keep",
-  run(ctx, cursor, count): Pos | undefined {
-    const lineNumber = cursor.head.lineNumber + count;
-    if (lineNumber > ctx.buffer.getLineCount()) return undefined;
-    return { lineNumber, column: 1 };
-  },
-});
-const up = defineMotion({
-  id: "up",
-  keys: ["k"],
-  type: "linewise",
-  wantX: "keep",
-  run(_ctx, cursor, count): Pos | undefined {
-    const lineNumber = cursor.head.lineNumber - count;
-    if (lineNumber < 1) return undefined;
-    return { lineNumber, column: 1 };
-  },
-});
-const lineEnd = defineMotion({
-  id: "lineEnd",
-  keys: ["$"],
-  type: "inclusive",
-  wantX: "eol",
-  run(ctx, cursor, count): Pos | undefined {
-    const lineNumber = cursor.head.lineNumber + count - 1;
-    if (lineNumber > ctx.buffer.getLineCount()) return undefined;
-    const n = ctx.buffer.getLineContent(lineNumber).length;
-    return { lineNumber, column: Math.max(1, n) };
-  },
-});
-const paragraphForward = defineMotion({
-  id: "paragraphForward",
-  keys: ["}"],
-  type: "exclusive",
-  numbered: true,
-  run(ctx, cursor): Pos {
-    let l = cursor.head.lineNumber + 1;
-    while (
-      l <= ctx.buffer.getLineCount() &&
-      ctx.buffer.getLineContent(l) !== ""
-    )
-      l++;
-    if (l > ctx.buffer.getLineCount())
-      return {
-        lineNumber: ctx.buffer.getLineCount(),
-        column: ctx.buffer.getLineMaxColumn(ctx.buffer.getLineCount()),
-      };
-    return { lineNumber: l, column: 1 };
-  },
-});
 // A test-only object: from the first non-blank to the end of the next line.
 const twoLines = defineTextObject({
   id: "test.twoLines",
@@ -110,7 +29,7 @@ const twoLines = defineTextObject({
 });
 const vim = (text: string) =>
   harness(text, {
-    entries: [wordForward, down, up, lineEnd, paragraphForward, twoLines],
+    entries: [twoLines],
   });
 
 describe("d with motions and counts", () => {

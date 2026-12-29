@@ -11,6 +11,8 @@
  * and the frames are run by the test.
  */
 
+import { lessMotion, shedMotion } from "../motion.testKit";
+import { HandFrames } from "../frames.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,17 +26,9 @@ import {
 } from "./DictationWaveform";
 
 /** The frames asked for and not yet run. */
-let frames = new Map<number, FrameRequestCallback>();
-let nextFrame = 1;
+let frames: HandFrames;
 /** What each frame filled, cleared at each clearRect. */
 let filled: { x: number; y: number; width: number; height: number }[] = [];
-let reduce = false;
-
-function runFrame(at: number) {
-  const due = [...frames.values()];
-  frames = new Map();
-  for (const callback of due) callback(at);
-}
 
 /** An analyser whose input is a steady `amplitude`. */
 function fakeAnalyser(amplitude = { value: 0 }) {
@@ -48,18 +42,8 @@ function fakeAnalyser(amplitude = { value: 0 }) {
 }
 
 beforeEach(() => {
-  frames = new Map();
+  frames = new HandFrames();
   filled = [];
-  reduce = false;
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-    const id = nextFrame++;
-    frames.set(id, callback);
-    return id;
-  });
-  vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: reduce && query.includes("reduce"),
-  }));
   const context = {
     setTransform() {},
     clearRect() {
@@ -83,6 +67,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  shedMotion();
 });
 
 function drawInBox(analyser: AnalyserNode) {
@@ -142,36 +127,36 @@ describe("the waveform", () => {
   it("draws what it hears on each frame, flowing left as time passes", () => {
     const { analyser, amplitude } = fakeAnalyser();
     drawInBox(analyser);
-    expect(frames.size).toBe(1);
+    expect(frames.asked).toBe(1);
     amplitude.value = 0.1;
-    runFrame(1_000);
+    frames.run(1_000);
     const first = filled.map((bar) => bar.x);
     expect(first.length).toBeGreaterThan(0);
     expect(Math.max(...first)).toBe(200 - BAR_WIDTH_PX);
-    runFrame(1_000 + 5_000 / BARS_PER_SECOND);
+    frames.run(1_000 + 5_000 / BARS_PER_SECOND);
     // More bars, the earlier ones further left.
     expect(filled.length).toBeGreaterThan(first.length);
     expect(Math.min(...filled.map((bar) => bar.x))).toBeLessThan(
       Math.min(...first),
     );
     // Each frame asks for the next.
-    expect(frames.size).toBe(1);
+    expect(frames.asked).toBe(1);
   });
 
   it("hands the level to the box for the button's halo", () => {
     const { analyser, amplitude } = fakeAnalyser();
     const { box } = drawInBox(analyser);
     amplitude.value = 0.5;
-    runFrame(1_000);
+    frames.run(1_000);
     expect(box.style.getPropertyValue("--dictation-level")).toBe("1.00");
   });
 
   it("skips frames closer than a 60 Hz display's", () => {
     const { analyser } = fakeAnalyser();
     drawInBox(analyser);
-    runFrame(1_000);
-    runFrame(1_004);
-    runFrame(1_008);
+    frames.run(1_000);
+    frames.run(1_004);
+    frames.run(1_008);
     expect(analyser.getFloatTimeDomainData).toHaveBeenCalledTimes(1);
   });
 
@@ -179,26 +164,26 @@ describe("the waveform", () => {
     const { analyser, amplitude } = fakeAnalyser();
     const { box, unmount } = drawInBox(analyser);
     amplitude.value = 0.2;
-    runFrame(1_000);
+    frames.run(1_000);
     expect(box.style.getPropertyValue("--dictation-level")).not.toBe("");
     unmount();
-    expect(frames.size).toBe(0);
+    expect(frames.asked).toBe(0);
     expect(box.style.getPropertyValue("--dictation-level")).toBe("");
-    runFrame(2_000);
+    frames.run(2_000);
     expect(analyser.getFloatTimeDomainData).toHaveBeenCalledTimes(1);
   });
 
   it("under Reduce Motion is a still level meter, a few times a second", () => {
-    reduce = true;
+    lessMotion();
     const { analyser, amplitude } = fakeAnalyser();
     drawInBox(analyser);
     amplitude.value = 0.5;
-    runFrame(1_000);
+    frames.run(1_000);
     expect(filled).toEqual([{ x: 0, y: 38, width: 200, height: 2 }]);
-    runFrame(1_050);
+    frames.run(1_050);
     expect(analyser.getFloatTimeDomainData).toHaveBeenCalledTimes(1);
     amplitude.value = 0;
-    runFrame(1_200);
+    frames.run(1_200);
     expect(filled[0]!.width).toBeLessThan(200);
   });
 });

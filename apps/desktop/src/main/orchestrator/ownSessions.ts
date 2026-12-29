@@ -28,6 +28,8 @@ import type { Close } from "../../model/close.js";
 import { isOwnSession } from "../../model/ownSessions.js";
 import { isClosing } from "../../model/close.js";
 import { type AgentId } from "../../model/ids.js";
+import type { UserIntent } from "../../model/intents.js";
+import type { AgentAdapter, InjectionRequest } from "../shell/adapters.js";
 
 /** How often rows of DevHub's own that no call holds are closed again. */
 export const OWN_SESSION_REAP_MS = 60_000;
@@ -62,18 +64,26 @@ export interface OwnSessionPorts {
 		readonly id: AgentId;
 		readonly started: Promise<unknown>;
 	}>;
-	/**
-	 * Its row is held by the call starting it, from now until it is closed
-	 * (`close` lets go of it): no reaping pass closes it meanwhile.
-	 */
-	readonly hold: (id: AgentId) => void;
-	/** Everything else it needs before it runs: its name, its first message. */
-	readonly setup: (id: AgentId) => Promise<void>;
-	/**
-	 * Close it: no call holds it any more, and its row goes. Reports its own
-	 * failure; a row left behind is reaped (`ownSessionsToClose`).
-	 */
-	readonly close: (id: AgentId) => void;
+	readonly ownSessions: {
+		/**
+		 * Its row is held by the call starting it, from now until it is closed
+		 * (`close` lets go of it): no reaping pass closes it meanwhile.
+		 */
+		readonly hold: (id: AgentId) => void;
+		/**
+		 * Close it: no call holds it any more, and its row goes. Reports its own
+		 * failure; a row left behind is reaped (`ownSessionsToClose`).
+		 */
+		readonly close: (id: AgentId) => void;
+	};
+	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
+	readonly queueInjection: AgentAdapter["queueInjection"];
+}
+
+/** What it is called, and the first message, which may name it. */
+interface OwnSessionBegins {
+	readonly name: string;
+	readonly first: (id: AgentId) => Omit<InjectionRequest, "agentId">;
 }
 
 /**
@@ -82,15 +92,17 @@ export interface OwnSessionPorts {
  */
 export async function startOwnSession(
 	ports: OwnSessionPorts,
+	{ name, first }: OwnSessionBegins,
 ): Promise<AgentId> {
 	const { id, started } = await ports.create();
-	ports.hold(id);
+	ports.ownSessions.hold(id);
 	try {
-		await ports.setup(id);
+		await ports.dispatch({ type: "rename_agent", agentId: id, name });
+		ports.queueInjection({ ...first(id), agentId: id });
 		await started;
 		return id;
 	} catch (error) {
-		ports.close(id);
+		ports.ownSessions.close(id);
 		throw error;
 	}
 }

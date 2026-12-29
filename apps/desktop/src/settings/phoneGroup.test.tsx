@@ -101,7 +101,7 @@ describe("Settings → Phone", () => {
         name: "スマートフォンでサインインするための QR コード",
       }),
     ).toBeVisible();
-    expect(screen.getByText(/残り 4:5\d|残り 5:00/)).toBeVisible();
+    expect(screen.getByText(/残り (4 分 5\d 秒|5 分)/)).toBeVisible();
     expect(api.showCode).toHaveBeenCalledTimes(1);
     // It is many times the button's height: brought into the window whole.
     expect(scrolledTo).toHaveBeenCalledExactlyOnceWith("sf-qr-box");

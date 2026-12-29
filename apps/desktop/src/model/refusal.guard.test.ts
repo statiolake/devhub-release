@@ -13,6 +13,7 @@
  * at a time (`quotedRaw`).
  */
 
+import { hasJapanese } from "./japaneseText.js";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import {
@@ -21,7 +22,6 @@ import {
   treeOf,
 } from "./sourceImports.testKit.js";
 
-const JAPANESE = /[\u3040-\u30ff\u3400-\u9fff]/u;
 /** The errors whose words are for a reader, which extend `Error` themselves. */
 const WORDED = new Set(["Refusal", "NamedFailure"]);
 
@@ -41,7 +41,7 @@ function saysJapanese(node: ts.Node): boolean {
     node.kind === ts.SyntaxKind.TemplateMiddle ||
     node.kind === ts.SyntaxKind.TemplateTail
   )
-    return JAPANESE.test((node as ts.LiteralLikeNode).text);
+    return hasJapanese((node as ts.LiteralLikeNode).text);
   return ts.forEachChild(node, saysJapanese) === true;
 }
 
@@ -62,7 +62,7 @@ function japaneseFrom(text: string, at: number): boolean {
     end < 0
       ? after
       : after.slice(0, after.indexOf("\n", after.indexOf("\n") + 1 + end) + 1);
-  return JAPANESE.test(said) || said.split("`").length % 2 === 0;
+  return hasJapanese(said) || said.split("`").length % 2 === 0;
 }
 
 /** `roots` and every class of `sources` that extends one of them, but `not` and what extends those. */

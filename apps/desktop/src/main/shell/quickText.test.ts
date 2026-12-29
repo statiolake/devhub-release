@@ -4,6 +4,8 @@
  * is kept of it.
  */
 
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,6 +52,10 @@ vi.mock("../orchestrator/quickAsk.js", async (original) => ({
 
 const { QuickText } = await import("./quickText.js");
 
+/** What a step asked "is it done?" is sent: the one rule of every step, then the question. */
+const TOLD =
+	"ツールは使わないでください。下の文面だけで答えてください。\n\nis it done?";
+
 const LEADER = "550e8400-e29b-41d4-a716-4466554400a0";
 const STARTED = agentId("550e8400-e29b-41d4-a716-4466554400a1");
 const HOME = workspaceId("550e8400-e29b-41d4-a716-4466554400b0");
@@ -78,15 +84,14 @@ afterEach(() => {
 
 const profile = (
 	more: Partial<ConfiguredAgentProfile> = {},
-): ConfiguredAgentProfile => ({
-	id: "quick",
-	display_name: "Quick",
-	kind: "claude",
-	command: "claude",
-	args: [],
-	env: {},
-	...more,
-});
+): ConfiguredAgentProfile =>
+	aConfiguredAgentProfile({
+		id: anAgentProfileId("quick"),
+		display_name: "Quick",
+		kind: "claude",
+		command: "claude",
+		...more,
+	});
 
 /** The pick itself, from `purposes`, each profile of them unusable as `unusable` says. */
 const picking = (
@@ -162,7 +167,7 @@ describe("a step on a bare profile", () => {
 			expect.objectContaining({
 				file: "claude",
 				cwd: join(userData, "one-shot"),
-				input: "is it done?",
+				input: TOLD,
 				env: expect.objectContaining({
 					PATH: "/usr/bin",
 					CLAUDE_CONFIG_DIR: "/home/user/.claude-b",
@@ -178,6 +183,14 @@ describe("a step on a bare profile", () => {
 			{ purpose: "quick_text", parent: LEADER },
 			{ name: "quick_text", named: false },
 		);
+	});
+
+	it("is asked with every secret its question carries replaced", async () => {
+		const { quickText } = world(profile({ bare: true }));
+		await quickText.ask(`token=ghp_${"a".repeat(30)}`);
+		const { input } = runOneShot.mock.calls[0]![0] as OneShotRun;
+		expect(input).toContain("[redacted]");
+		expect(input).not.toContain("ghp_");
 	});
 
 	it("is refused in words where the CLI has no one-shot mode, or only the API key is left", async () => {
@@ -235,7 +248,7 @@ describe("a step on any other profile", () => {
 			"start quick for quick_text",
 			`hold ${STARTED}`,
 			"rename_agent",
-			"queue is it done?",
+			`queue ${TOLD}`,
 			`close ${STARTED}`,
 		]);
 	});

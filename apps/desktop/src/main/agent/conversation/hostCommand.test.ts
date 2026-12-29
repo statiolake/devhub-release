@@ -1,6 +1,7 @@
+import { anAgentId } from "../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { savesTexts } from "../../runtime/textFile.testKit.js";
-import type { DirEntry, FileKind, Runtime } from "../../runtime/runtime.js";
+import type { FileKind, Runtime } from "../../runtime/runtime.js";
 import {
 	agentHostFiles,
 	agentStateDirectory,
@@ -8,12 +9,13 @@ import {
 	seedJournal,
 } from "./hostCommand.js";
 import { fakeOf } from "../../../model/fake.testKit.js";
+import type { DirectoryEntry } from "../../../model/directoryEntry.js";
 
 const TAG = "0123456789ab";
-const AGENT = "550e8400-e29b-41d4-a716-4466554400d0";
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400d0");
 
 /** A machine with a home and one directory listing, and the removals asked of it. */
-function machine(entries: readonly DirEntry[] | "absent") {
+function machine(entries: readonly DirectoryEntry[] | "absent") {
 	const removed: string[] = [];
 	const runtime = fakeOf<Runtime>("Runtime", {
 		home: () => Promise.resolve("/home/testuser"),
@@ -42,9 +44,9 @@ describe("a GUI Agent's host directory", () => {
 	});
 
 	it("refuses an id or a tag that could name a path elsewhere", () => {
-		expect(() => agentStateDirectory("/home/testuser", TAG, "../x")).toThrow(
-			/Agent id/,
-		);
+		expect(() =>
+			agentStateDirectory("/home/testuser", TAG, anAgentId("../x")),
+		).toThrow(/Agent id/);
 		expect(() => agentStateDirectory("/home/testuser", "../x", AGENT)).toThrow(
 			/profile tag/,
 		);

@@ -2,6 +2,7 @@
  * What the app keeps from one `devhub --tell` to the next.
  */
 
+import type { RequestId } from "../../../model/conversation.js";
 import { type AgentId } from "../../../model/ids.js";
 import type { EscalationId } from "../../../model/orchestrationIds.js";
 
@@ -10,7 +11,7 @@ export interface TellSeen {
 	/** The last entry `agent read` showed it. */
 	readonly cursor: string | undefined;
 	/** The open requests it has been shown (`agent read`, `agent requests`). */
-	readonly requests: ReadonlySet<string>;
+	readonly requests: ReadonlySet<RequestId>;
 	/** The failure it was shown, as `failureKey` words it. */
 	readonly failure: string | undefined;
 }
@@ -32,9 +33,9 @@ export interface TellSeen {
  *   snapshot (`observe`), so these are the app's clock, not the CLI's.
  */
 export class TellMemory {
-	readonly #seen = new Map<string, Map<string, TellSeen>>();
+	readonly #seen = new Map<string, Map<AgentId, TellSeen>>();
 	readonly #times = new Map<
-		string,
+		AgentId,
 		{
 			status: string;
 			since: number;
@@ -51,7 +52,7 @@ export class TellMemory {
 		}[],
 		now: number,
 	): void {
-		const live = new Set<string>();
+		const live = new Set<AgentId>();
 		for (const agent of agents) {
 			live.add(agent.id);
 			const known = this.#times.get(agent.id);
@@ -101,13 +102,13 @@ export class TellMemory {
 		ids.add(id);
 	}
 
-	seen(caller: string, agentId: string): TellSeen | undefined {
+	seen(caller: string, agentId: AgentId): TellSeen | undefined {
 		return this.#seen.get(caller)?.get(agentId);
 	}
 
 	/** `caller` has been shown this of `agentId`; what is left out stays as it was. */
-	mark(caller: string, agentId: string, seen: Partial<TellSeen>): void {
-		const byAgent = this.#seen.get(caller) ?? new Map<string, TellSeen>();
+	mark(caller: string, agentId: AgentId, seen: Partial<TellSeen>): void {
+		const byAgent = this.#seen.get(caller) ?? new Map<AgentId, TellSeen>();
 		this.#seen.set(caller, byAgent);
 		const before = byAgent.get(agentId);
 		byAgent.set(agentId, {

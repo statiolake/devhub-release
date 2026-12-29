@@ -5,6 +5,10 @@
 /* A drawing opened large, over the Agents page: the page dimmed behind,
    the drawing fitted to the window, arriving the way a popover does. */
 .conversation-lightbox {
+  /* What a picture may take of the window. */
+  --lightbox-width: calc(100vw - 2 * var(--space-8));
+  --lightbox-height: calc(100vh - 2 * var(--space-8));
+
   position: fixed;
   inset: 0;
   /* Nothing behind it scrolls while it is open: a wheel or a key at the
@@ -48,8 +52,8 @@
 }
 
 .conversation-lightbox-stage {
-  max-width: calc(100vw - 2 * var(--space-8));
-  max-height: calc(100vh - 2 * var(--space-8));
+  max-width: var(--lightbox-width);
+  max-height: var(--lightbox-height);
   overflow: auto;
   overscroll-behavior: contain;
   border-radius: var(--radius-large);
@@ -61,8 +65,8 @@
   display: block;
   width: auto;
   height: auto;
-  max-width: calc(100vw - 2 * var(--space-8));
-  max-height: calc(100vh - 2 * var(--space-8));
+  max-width: var(--lightbox-width);
+  max-height: var(--lightbox-height);
   padding: var(--space-4);
   object-fit: contain;
   cursor: zoom-in;
@@ -75,8 +79,6 @@
   left: 50%;
   padding: 0 var(--space-2);
   border-radius: var(--radius-pill);
-  background: var(--raised);
-  box-shadow: var(--elevation-float);
   color: var(--secondary);
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
@@ -91,8 +93,8 @@
 }
 
 .conversation-lightbox-page {
-  width: min(1200px, calc(100vw - 2 * var(--space-8)));
-  height: calc(100vh - 2 * var(--space-8));
+  width: min(1200px, var(--lightbox-width));
+  height: var(--lightbox-height);
   border-radius: var(--radius-large);
   box-shadow: var(--elevation-float);
 }
@@ -106,7 +108,7 @@
 .conversation-lightbox-slides img {
   display: block;
   width: min(
-    calc(100vw - 2 * var(--space-8)),
+    var(--lightbox-width),
     calc((100vh - 4 * var(--space-8)) * 16 / 9)
   );
   height: auto;
@@ -149,7 +151,6 @@
    drawn in it at its own size or smaller, never enlarged. */
 .conversation-image-open > img {
   display: block;
-  width: calc(6 * var(--space-8));
   height: calc(4 * var(--space-8));
   border-radius: var(--radius-medium);
   background: var(--sunken);
@@ -157,9 +158,13 @@
 }
 
 /* A thumbnail's caption: under it, at its width, one or two lines. */
+.conversation-image-open > img,
+.conversation-image-caption {
+  width: calc(6 * var(--space-8));
+}
+
 .conversation-image-caption {
   display: -webkit-box;
-  width: calc(6 * var(--space-8));
   margin-top: var(--space-1);
   overflow: hidden;
   color: var(--secondary);
@@ -183,7 +188,7 @@
 .conversation-attachment {
   display: flex;
   align-items: flex-start;
-  gap: 2px;
+  gap: var(--row-gap);
 }
 
 .conversation-attachment .conversation-image-open > img {

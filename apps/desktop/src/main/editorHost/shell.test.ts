@@ -1,3 +1,4 @@
+import { anExecResult } from "../runtime/runtime.testKit.js";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { IDENTITY_PATH_MAP, pathMapFromMounts } from "../runtime/pathMap.js";
@@ -31,12 +32,7 @@ function machineOnly(machine: Runtime): ShellTargets {
 	return { machine, toolchain: () => Promise.resolve(machine) };
 }
 
-const OK = {
-	code: 0,
-	signal: null,
-	stdout: Buffer.from("out\n"),
-	stderr: Buffer.from(""),
-};
+const OK = anExecResult({ stdout: "out\n" });
 
 /** A fake container over `/home/me/api`, bound at `/workspaces/api`. */
 function withContainer(): {
@@ -72,12 +68,7 @@ describe("the Editor's shell", () => {
 		const seen: ExecRequest[] = [];
 		const runtime = runtimeWith((r) => {
 			seen.push(r);
-			return Promise.resolve({
-				code: 0,
-				signal: null,
-				stdout: Buffer.from("out\n"),
-				stderr: Buffer.from(""),
-			});
+			return Promise.resolve(anExecResult({ stdout: "out\n" }));
 		});
 		const outcome = await runShellRequests(
 			machineOnly(runtime),
@@ -191,7 +182,7 @@ describe("the Editor's shell", () => {
 			new CancellationToken(),
 		);
 		expect(unmounted).toEqual({
-			error: "E: the folder /elsewhere is not in the container",
+			error: "E: /elsewhere is not in the container",
 		});
 		expect(inContainer).toEqual([]);
 		const down = await runShellRequests(

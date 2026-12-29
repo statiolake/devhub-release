@@ -23,6 +23,7 @@
  */
 
 import type { ExtensionContext } from "../../devhub.js";
+import { gitdirLink } from "./gitdirLink.js";
 import {
   CHECK_MS,
   POLL_MS,
@@ -313,16 +314,12 @@ async function gitDirectoryOf(
   const what = await kind(node, dotGit);
   if (what === "directory") return dotGit;
   if (what === "absent") throw new Error(`std/watch: ${dotGit} does not exist`);
-  const text = await node.fsPromises.readFile(dotGit, "utf8");
-  const line = text.split("\n")[0]?.trim() ?? "";
-  if (!line.startsWith("gitdir:")) {
+  const target = gitdirLink(await node.fsPromises.readFile(dotGit, "utf8"));
+  if (target === undefined) {
     throw new Error(
       `std/watch: ${dotGit} is not a directory and does not name one`,
     );
   }
-  const target = line.slice("gitdir:".length).trim();
-  if (target === "")
-    throw new Error(`std/watch: ${dotGit} names an empty gitdir`);
   return node.path.isAbsolute(target)
     ? target
     : node.path.resolve(worktree, target);

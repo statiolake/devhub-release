@@ -28,12 +28,11 @@
  * they have to be told.
  */
 
+import type { AgentId, WorkspaceId } from "../../../model/ids";
+import { workspaceById, workspaceOfAgent } from "../../../ipc/snapshotReading";
 import { readTreeItem } from "./treeItem";
 import { listedAgents, sidebarWorkspaces } from "../../../model/sidebarOrder";
-import {
-  type AppSnapshotWire,
-  type WorkspaceWire,
-} from "../../../ipc/appShell";
+import { type AppSnapshotWire } from "../../../ipc/appShell";
 import {
   moveAgent,
   moveWorkspace,
@@ -41,6 +40,7 @@ import {
   placeWorkspace,
   siblingsOf,
   type MoveDirection,
+  type RowId,
 } from "../../../model/workspaceOrder";
 
 /**
@@ -52,21 +52,19 @@ import {
  * sent is over `sidebarWorkspaces(snapshot).rows`, which it is not in.
  */
 export type DragSource =
-  | { readonly kind: "workspace"; readonly id: string }
+  | { readonly kind: "workspace"; readonly id: WorkspaceId }
   | {
       readonly kind: "agent";
-      readonly id: string;
-      readonly workspaceId: string;
+      readonly id: AgentId;
+      readonly workspaceId: WorkspaceId;
     };
 
 /** Every row of a group, in order — a group being contiguous on screen. */
 function agentsOf(
   snapshot: AppSnapshotWire,
-  workspaceId: string,
-): readonly string[] {
-  const workspace = snapshot.workspaces.find(
-    (one) => one.id === workspaceId,
-  ) as WorkspaceWire | undefined;
+  workspaceId: WorkspaceId,
+): readonly AgentId[] {
+  const workspace = workspaceById(snapshot, workspaceId);
   return workspace === undefined
     ? []
     : listedAgents(workspace.agents).map((agent) => agent.id);
@@ -81,7 +79,7 @@ function agentsOf(
 export function dropLane(
   snapshot: AppSnapshotWire,
   source: DragSource,
-): readonly string[] {
+): readonly RowId[] {
   if (source.kind === "agent") return agentsOf(snapshot, source.workspaceId);
   return siblingsOf(
     sidebarWorkspaces(snapshot).rows,
@@ -89,6 +87,9 @@ export function dropLane(
     source.id,
   ).map((workspace) => workspace.id);
 }
+
+/** The half of a row the pointer is over. */
+export type RowHalf = "top" | "bottom";
 
 /**
  * Which gap the pointer means, given the row it is over and where in it.
@@ -99,10 +100,10 @@ export function dropLane(
  * `undefined`. `"none"` is a row that is not a place this may be dropped.
  */
 export function gapUnder(
-  lane: readonly string[],
-  rowId: string,
-  half: "top" | "bottom",
-): string | undefined | "none" {
+  lane: readonly RowId[],
+  rowId: RowId,
+  half: RowHalf,
+): RowId | undefined | "none" {
   const at = lane.indexOf(rowId);
   if (at < 0) return "none";
   if (half === "top") return rowId;
@@ -134,10 +135,10 @@ export function gapUnder(
 export function gapOver(
   snapshot: AppSnapshotWire,
   source: DragSource,
-  lane: readonly string[],
-  rowId: string,
-  half: "top" | "bottom",
-): string | undefined | "none" {
+  lane: readonly RowId[],
+  rowId: RowId,
+  half: RowHalf,
+): RowId | undefined | "none" {
   if (lane.includes(rowId)) return gapUnder(lane, rowId, half);
   if (lane.length === 0) return "none";
   if (source.kind === "agent") {
@@ -152,15 +153,15 @@ export function gapOver(
   const at = rows.findIndex((row) => row.id === rowId);
   const target = rows[at];
   if (target === undefined) return "none";
-  const groupOf = (id: string) => rows.find((row) => row.id === id)?.groupKey;
+  const groupOf = (id: RowId) => rows.find((row) => row.id === id)?.groupKey;
   const group = target.groupKey;
   const kin = lane.filter((id) => groupOf(id) === group);
   if (kin.length === 0) return "none";
-  const indexOf = (id: string) => rows.findIndex((row) => row.id === id);
+  const indexOf = (id: RowId) => rows.findIndex((row) => row.id === id);
   const before = kin.filter((id) => indexOf(id) < at);
   if (before.length === 0) return kin[0];
   // After the group whose head is above this row: the next row of the lane.
-  const head = before[before.length - 1] as string;
+  const head = before.at(-1)!;
   const next = lane.indexOf(head) + 1;
   return next < lane.length ? lane[next] : undefined;
 }
@@ -175,11 +176,11 @@ export function gapOver(
  * end" and anywhere above it is "move to the start", whatever the distance.
  */
 export function gapAtY(
-  lane: readonly { readonly id: string; readonly rect: DOMRect }[],
+  lane: readonly { readonly id: RowId; readonly rect: DOMRect }[],
   clientY: number,
-): string | undefined {
+): RowId | undefined {
   for (const { id, rect } of lane) {
-    if (clientY < rect.top + rect.height / 2) return id;
+    if (halfOf(rect, clientY) === "top") return id;
   }
   return undefined;
 }
@@ -206,7 +207,7 @@ export function edgeScroll(
 }
 
 /** Which half of a row a pointer at `clientY` is in. */
-export function halfOf(rect: DOMRect, clientY: number): "top" | "bottom" {
+export function halfOf(rect: DOMRect, clientY: number): RowHalf {
   return clientY < rect.top + rect.height / 2 ? "top" : "bottom";
 }
 
@@ -220,13 +221,16 @@ export function halfOf(rect: DOMRect, clientY: number): "top" | "bottom" {
 export function dropIntent(
   snapshot: AppSnapshotWire,
   source: DragSource,
-  before: string | undefined,
+  before: RowId | undefined,
 ):
-  | { readonly type: "reorder_workspaces"; readonly order: readonly string[] }
+  | {
+      readonly type: "reorder_workspaces";
+      readonly order: readonly WorkspaceId[];
+    }
   | {
       readonly type: "reorder_agents";
-      readonly workspaceId: string;
-      readonly order: readonly string[];
+      readonly workspaceId: WorkspaceId;
+      readonly order: readonly AgentId[];
     }
   | undefined {
   if (source.kind === "agent") {
@@ -269,9 +273,7 @@ export function sourceOfTreeItem(
   const item = readTreeItem(treeItemId);
   if (item?.kind !== "agent") return item && { kind: item.kind, id: item.id };
   const { id } = item;
-  const owner = snapshot.workspaces.find((workspace) =>
-    workspace.agents.some((agent) => agent.id === id),
-  );
+  const owner = workspaceOfAgent(snapshot, id);
   return owner === undefined
     ? undefined
     : { kind: "agent", id, workspaceId: owner.id };

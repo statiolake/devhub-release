@@ -5,6 +5,7 @@
  * stopped when idle, and a failure that says why.
  */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
 import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
@@ -198,7 +199,7 @@ describe("the kept-loaded recogniser", () => {
 	it("says why when it exits before it is ready", async () => {
 		const { server, children } = harness({ healthyAfter: 1_000_000 });
 		const result = server.transcribe(pcm, { language: "en" });
-		await new Promise((r) => setTimeout(r, 0));
+		await nextMoment();
 		children[0]!.stderr.emit("data", "failed to load model");
 		children[0]!.emit("exit", 1, null);
 		const failed = await result.then(

@@ -6,6 +6,7 @@ import type {
 } from "../../../../../../packages/extension-api/devhub";
 import { sortedRows } from "./tableModel";
 import {
+  activateRow,
   clickRow,
   clickStrip,
   clickTableHeading,
@@ -688,6 +689,33 @@ describe("a code or diff view's keys", () => {
       "c",
       "<Tab> <S-Tab>",
     ]);
+  });
+});
+
+describe("the help of a region", () => {
+  it("names every key the region answers, the ones without a letter too", () => {
+    const bar: PageNode = {
+      type: "toolbar",
+      id: "bar",
+      items: [{ kind: "button", action: "a", label: "A" }],
+    };
+    const details = (node: PageNode) =>
+      helpQuestion(page([node])).choices.map((c) => c.detail);
+    expect(details(bar)).toEqual([
+      "h <Left> l <Right>",
+      "<CR> <Space> o",
+      "<Tab> <S-Tab>",
+    ]);
+    expect(keys(page([bar]), [" "]).effects).toHaveLength(1);
+    expect(details(files(tree))).toContain("<Esc>");
+    expect(details(files(tree))[0]).toBe("j <Down> k <Up> gg G <C-d> <C-u>");
+  });
+
+  it("a row is activated by a double click, one with rows under it only by its clicks", () => {
+    expect(activateRow(page(), "files", "a").effects).toEqual([
+      { type: "action", name: "activate", item: { node: "files", row: "a" } },
+    ]);
+    expect(activateRow(page(), "files", "dir").effects).toEqual([]);
   });
 });
 

@@ -43,14 +43,15 @@
 // start), which its generator picks, so a failure is reproduced by its seed:
 // `--first <seed> --seeds 1`. Every failure is printed with its stack; the
 // run exits 1 if there was one. `--keep` keeps every run's directory.
+import { START_STEPS, stepTrace } from "../../src/main/shell/startSteps.ts";
+import { seeded } from "../../src/model/random.testKit.ts";
+import { setTimeout as sleep } from "node:timers/promises";
 import { execFileSync, spawn } from "node:child_process";
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,7 +64,8 @@ import {
   signalProcess,
 } from "../../src/main/ownedProcess.testKit.ts";
 import { startApp, trustUnder } from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import { until, windowOf } from "../harness/drive.mjs";
+import { fakeClaudeIn, makeProfile } from "../harness/profile.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const argv = minimist(process.argv.slice(2), {
@@ -82,19 +84,6 @@ const SCENARIOS = [
 const QUITS = ["term", "int", "twice", "hidden", "cli"];
 /** How long a quit may take, from the signal to the process gone. */
 const EXIT_WITHIN_MS = 15_000;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** A small deterministic generator (mulberry32): the seed is the whole run. */
-function random(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 0x100000000;
-  };
-}
 
 /**
  * `devhub <args>` without waiting: a request in flight when the quit comes.
@@ -352,16 +341,16 @@ async function startWork(scenario, app, paths, next) {
  */
 const HELD_STAGES = [
   "main:ready",
-  "main:devhubコマンドの受付",
-  "main:設定の読み込み",
-  "main:ウインドウの作成",
-  "main:前回の状態の読み込み",
-  "main:画面の表示",
+  stepTrace(START_STEPS.commands),
+  stepTrace(START_STEPS.settings),
+  stepTrace(START_STEPS.window),
+  stepTrace(START_STEPS.lastState),
+  stepTrace(START_STEPS.screen),
 ];
 const LATE_STAGES = [
-  "main:ログインシェルの環境の読み取り",
-  "main:ターミナルの起動",
-  "main:起動の記録",
+  stepTrace(START_STEPS.loginEnvironment),
+  stepTrace(START_STEPS.terminals),
+  stepTrace(START_STEPS.record),
 ];
 const HELD_REFUSAL = "起動の途中で終了しました";
 
@@ -589,12 +578,13 @@ async function closeWindow(app) {
       `tell application "System Events" to tell (first process whose unix id is ${app.child.pid}) to click menu item "ウインドウを閉じる" of menu "ファイル" of menu bar 1`,
     ]);
   } else throw new Error(`no window close to send on ${process.platform}`);
-  const deadline = Date.now() + 5000;
-  while ((await cdpValue(app.port, "document.visibilityState")) !== "hidden") {
-    if (Date.now() > deadline)
-      throw new Error("the window's close did not hide it in 5 s");
-    await sleep(50);
-  }
+  await until(
+    "the window hidden by its close",
+    async () =>
+      (await windowOf(app.port).inDocument("document.visibilityState")) ===
+      "hidden",
+    5_000,
+  );
 }
 
 /**
@@ -603,64 +593,14 @@ async function closeWindow(app) {
  * display can be asked, the window is to be there too.
  */
 async function windowShown(app) {
-  const deadline = Date.now() + 20_000;
-  for (;;) {
-    const visibility = await cdpValue(
-      app.port,
-      "document.visibilityState",
-    ).catch(() => undefined); // no page to ask yet
-    if (
-      visibility === "visible" &&
-      (process.platform !== "linux" || windowsShown(app).length === 1)
-    )
-      return;
-    if (Date.now() > deadline)
-      throw new Error("the window did not appear in 20 s");
-    await sleep(50);
-  }
-}
-
-/** `expression`'s value in the shell page (the window's own), over CDP. */
-async function cdpValue(port, expression) {
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-  const page = targets.find(
-    (t) => t.type === "page" && /\/index\.html/.test(t.url),
+  await until(
+    "the window's first appearance",
+    async () =>
+      (await windowOf(app.port).inDocument("document.visibilityState")) ===
+        "visible" &&
+      (process.platform !== "linux" || windowsShown(app).length === 1),
+    20_000,
   );
-  if (!page)
-    throw new Error(
-      `no shell page among the app's CDP targets: ${targets.map((t) => t.url).join(", ")}`,
-    );
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  const answered = new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`no answer to ${expression} in 5 s`)),
-      5000,
-    );
-    ws.onmessage = (message) => {
-      const reply = JSON.parse(String(message.data));
-      if (reply.id !== 1) return;
-      clearTimeout(timer);
-      if (reply.error || reply.result?.exceptionDetails)
-        reject(new Error(`${expression}: ${JSON.stringify(reply)}`));
-      else resolve(reply.result?.result?.value);
-    };
-  });
-  ws.send(
-    JSON.stringify({
-      id: 1,
-      method: "Runtime.evaluate",
-      params: { expression, returnByValue: true },
-    }),
-  );
-  try {
-    return await answered;
-  } finally {
-    ws.close();
-  }
 }
 
 /** Waits for the app's process to end; its exit status, or undefined. */
@@ -763,32 +703,27 @@ function shutdownClean(userData) {
 }
 
 async function runSeed(seed) {
-  const next = random(seed);
+  const next = seeded(seed);
   const scenario = argv.scenario || SCENARIOS[(seed - 1) % SCENARIOS.length];
   const how = argv.quit || QUITS[(seed - 1) % QUITS.length];
   // A window is there to be closed only once its pages are answered.
   const stages =
-    how === "hidden" ? ["main:画面の表示"] : [...HELD_STAGES, ...LATE_STAGES];
+    how === "hidden"
+      ? [stepTrace(START_STEPS.screen)]
+      : [...HELD_STAGES, ...LATE_STAGES];
   const stage =
     scenario === "start"
       ? stages[Math.floor(next() * stages.length)]
       : undefined;
   const held = stage !== undefined && HELD_STAGES.includes(stage);
   const delay = Math.floor(next() * (stage === undefined ? 6000 : 100));
-  // Short: the control socket's path has to fit a socket address.
   const root = mkdtempSync(join(tmpdir(), "dh-quit-"));
   const paths = makeProfile(root);
   // Made here, empty: the app appends to it, and a file gone at the end is
   // a failure, not a pass (`diagnostics/mainErrors.ts`).
   const errorsFile = join(root, "main-errors.jsonl");
   writeFileSync(errorsFile, "");
-  const bin = join(root, "bin");
-  mkdirSync(bin, { recursive: true });
-  // The Orchestrator and its forks run `claude`: the harness's fake.
-  symlinkSync(
-    join(here, "..", "harness", "fake-claude.mjs"),
-    join(bin, "claude"),
-  );
+  const bin = fakeClaudeIn(root);
   const env = {
     PATH: `${bin}:${process.env.PATH}`,
     DEVHUB_TEST_MAIN_ERRORS: errorsFile,
@@ -845,7 +780,7 @@ async function runSeed(seed) {
       });
       if (stage !== "main:ready") {
         // Asked as soon as there is a socket to ask on: it waits for the start.
-        await reached(app, logPath, "main:devhubコマンドの受付");
+        await reached(app, logPath, stepTrace(START_STEPS.commands));
         inFlight = [
           cliAsync(app, ["--tell", "orchestrator", "status"], paths.workspaceA),
         ];

@@ -13,11 +13,14 @@
  * what `currentColor` is.
  */
 
-import { cutTo } from "../../model/cutText";
+import { kilobytes } from "../../model/amounts";
+import { cutTo, saidLines, firstSaid } from "../../model/cutText";
 import { failureText } from "../../model/failure";
+import { svgSays, type SvgSize } from "./svgSays";
+import type { FigureKindId } from "../../model/figures";
 
 /** The kinds drawn as a picture by `Diagram.tsx`. */
-export type DiagramKind = "mermaid" | "svg" | "vega-lite";
+export type DiagramKind = Exclude<FigureKindId, "image">;
 
 /** A source past these is drawn as its code, with a line saying why. */
 export const MAX_MERMAID_SOURCE = 20_000;
@@ -25,11 +28,7 @@ export const MAX_SVG_SOURCE = 512 * 1024;
 /** Mermaid's output, after drawing: past it the drawing is not kept. */
 export const MAX_SVG_OUTPUT = 2 * 1024 * 1024;
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-export interface SvgSize {
-  readonly width: number;
-  readonly height: number;
-}
+export const SVG_NS = "http://www.w3.org/2000/svg";
 
 export interface PreparedSvg {
   readonly svg: string;
@@ -59,52 +58,33 @@ export interface PrepareOptions {
 const MAX_SIDE = 4096;
 const DEFAULT_SIZE: SvgSize = { width: 300, height: 150 };
 
-function length(value: string | null): number | undefined {
-  if (value === null) return undefined;
-  const match = /^\s*([0-9]*\.?[0-9]+)\s*(px)?\s*$/.exec(value);
-  if (!match) return undefined;
-  const number = Number(match[1]);
-  return number > 0 ? number : undefined;
-}
-
-function viewBoxOf(root: Element): SvgSize | undefined {
-  const parts = root
-    .getAttribute("viewBox")
-    ?.trim()
-    .split(/[\s,]+/)
-    .map(Number);
-  if (parts?.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
-    return undefined;
-  }
-  const [, , width, height] = parts as [number, number, number, number];
-  return width > 0 && height > 0 ? { width, height } : undefined;
-}
-
 /**
  * The size a picture says it is: its own `width` and `height` in pixels,
  * else its `viewBox` (Mermaid writes `width="100%"` and a `viewBox`), else
  * the size an image with neither is drawn at.
  */
 export function svgSizeOf(root: Element): SvgSize {
-  const box = viewBoxOf(root);
-  let width = length(root.getAttribute("width"));
-  let height = length(root.getAttribute("height"));
-  if (width === undefined && height === undefined) {
-    ({ width, height } = box ?? DEFAULT_SIZE);
-  } else if (width === undefined) {
-    width = box ? (height! * box.width) / box.height : DEFAULT_SIZE.width;
-  } else if (height === undefined) {
-    height = box ? (width * box.height) / box.width : DEFAULT_SIZE.height;
-  }
-  const scale = Math.min(1, MAX_SIDE / Math.max(width, height!));
+  const { box, ...says } = svgSays((name) => root.getAttribute(name));
+  const { width = DEFAULT_SIZE.width, height = DEFAULT_SIZE.height } =
+    says.width === undefined && says.height === undefined && box !== undefined
+      ? box
+      : says;
+  const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
   return {
     width: Math.max(1, Math.round(width * scale)),
-    height: Math.max(1, Math.round(height! * scale)),
+    height: Math.max(1, Math.round(height * scale)),
   };
 }
 
+const unparsed = (why: string) =>
+  ({ ok: false, error: `SVG を解析できません: ${why}` }) as const;
+
+/** The refusal of a diagram whose source or drawing is `size`. */
+export const tooLargeToDraw = (size: string): string =>
+  `図が大きすぎて描画できません（${size}）。`;
+
 function firstLine(text: string): string {
-  return cutTo(text.trim().split("\n", 1)[0]!.trim(), 160);
+  return cutTo(firstSaid(text), 160);
 }
 
 /**
@@ -130,7 +110,7 @@ export function prepareSvg(
   if (markup.length > max) {
     return {
       ok: false,
-      error: `SVG が大きすぎて描画できません（${Math.round(markup.length / 1024)} KB）。`,
+      error: `SVG が大きすぎて描画できません（${kilobytes(markup.length)}）。`,
     };
   }
   let document: Document;
@@ -140,17 +120,11 @@ export function prepareSvg(
       "image/svg+xml",
     );
   } catch (error) {
-    return {
-      ok: false,
-      error: `SVG を解析できません: ${failureText(error)}`,
-    };
+    return unparsed(failureText(error));
   }
   const failure = document.getElementsByTagName("parsererror")[0];
   if (failure !== undefined) {
-    return {
-      ok: false,
-      error: `SVG を解析できません: ${firstLine(failure.textContent ?? "") || "XML の形式が不正"}`,
-    };
+    return unparsed(firstLine(failure.textContent ?? "") || "XML の形式が不正");
   }
   const root = document.documentElement;
   if (root.localName !== "svg" || root.namespaceURI !== SVG_NS) {
@@ -189,10 +163,7 @@ export function svgDataUrl(svg: string): string {
 /** What an error says, on one line, for the line under a source drawn instead. */
 export function errorLine(error: unknown): string {
   const text = failureText(error);
-  const lines = text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
+  const lines = saidLines(text);
   // Mermaid's parse error is a heading, the line with a caret under it, and
   // what it expected: the heading and the expectation say it.
   const said =

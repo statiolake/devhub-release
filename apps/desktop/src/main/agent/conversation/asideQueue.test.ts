@@ -1,9 +1,9 @@
 /** A side question: asked, answered in its two ways, waited for and kept. */
 
+import { HandClock } from "../../../model/clock.testKit.js";
 import { ASIDE_TIMEOUT_MS } from "../../../model/aside.js";
 import { conversationWith } from "./ports.testKit.js";
 import { describe, it, expect } from "vitest";
-import { HandClock } from "./limitResume.testKit.js";
 import { scriptedCli, settle } from "./conversation.testKit.js";
 import { FakeHost } from "./fakeHost.testKit.js";
 import {

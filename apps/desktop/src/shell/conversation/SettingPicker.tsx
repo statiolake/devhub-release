@@ -32,6 +32,10 @@
  * other profiles.
  */
 
+import { leavesBy } from "../components/shell/leavesBy";
+import { busyMarks } from "../components/busyMarks";
+import { MAKE_DEFAULT_LABEL } from "../../model/configTables/agents";
+import { isAlone } from "../../model/keyPress";
 import {
   type SessionAsk,
   type AgentSetting,
@@ -365,8 +369,7 @@ export function ChoosableSetting({
       if (row !== undefined) makeDefault(row);
       return;
     }
-    const plain =
-      !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+    const plain = isAlone(event);
     const at = highlighted ?? 0;
     const to = open
       ? optionKeyMove(event, at, rows.length, { ends: true })
@@ -391,10 +394,7 @@ export function ChoosableSetting({
       choose(rows[at]!);
     } else if (!plain) {
       return;
-    } else if (event.key === "Escape") {
-      // The list closes; the turn is not interrupted by the same key.
-      event.preventDefault();
-      event.stopPropagation();
+    } else if (leavesBy(event)) {
       close();
     } else if (event.key === "Tab") {
       close();
@@ -416,8 +416,7 @@ export function ChoosableSetting({
         aria-expanded={open}
         {...walks(open ? listId : undefined, highlighted ?? -1)}
         disabled={disabled}
-        aria-busy={busy || undefined}
-        data-busy={busy ? "" : undefined}
+        {...busyMarks(busy)}
         title={
           open
             ? undefined
@@ -450,7 +449,10 @@ export function ChoosableSetting({
       </button>
       <Lingers>
         {open ? (
-          <div className="conversation-setting-menu mac mac-float">
+          <div
+            className="conversation-setting-menu mac mac-float"
+            data-over="control"
+          >
             <ul
               ref={list}
               id={listId}
@@ -511,7 +513,7 @@ export function ChoosableSetting({
                           makeDefault(row);
                         }}
                       >
-                        既定にする
+                        {MAKE_DEFAULT_LABEL}
                       </span>
                     )}
                   </ListRow>

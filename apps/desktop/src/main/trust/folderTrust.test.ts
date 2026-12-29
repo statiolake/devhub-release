@@ -1,11 +1,12 @@
+import { anAgentId } from "../../model/ids.testKit.js";
+import type { AgentId } from "../../model/ids.js";
 import type { MachineId } from "../../model/machineId.js";
-import { createHash } from "node:crypto";
 import { readsTexts } from "../runtime/textFile.testKit.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TrustItemWire } from "../../ipc/trust.js";
+import type { TrustItem } from "../../model/trust.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { Refusal } from "../../model/refusal.js";
 import type { Runtime } from "../runtime/runtime.js";
@@ -26,11 +27,12 @@ import type { LookAtProject } from "./projectFiles.js";
 import type { McpProbe } from "./mcpIdentity.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+import { sha256Hex } from "../../model/sha256.js";
 
 /** The Agent that asks, where which it is does not matter. */
 const ASKER = {
 	waits: "agent",
-	agentId: "agent-1",
+	agentId: anAgentId("agent-1"),
 	name: "Reviewer",
 } as const;
 
@@ -116,12 +118,7 @@ function probeOf(world: World): McpProbe {
 	return {
 		realFile: (path) =>
 			Promise.resolve(world.files.has(path) ? path : undefined),
-		sha256: (path) =>
-			Promise.resolve(
-				createHash("sha256")
-					.update(world.files.get(path) ?? "")
-					.digest("hex"),
-			),
+		sha256: (path) => Promise.resolve(sha256Hex(world.files.get(path) ?? "")),
 		which: (command) =>
 			Promise.resolve(
 				world.files.has(`/usr/bin/${command}`)
@@ -274,7 +271,7 @@ const OWN = ["/holds/.config/devhub", "/holds/.devhub"];
 describe("FolderTrust", () => {
 	let directory: string;
 	let requests: TrustRequest[];
-	let answer: (item: TrustItemWire) => TrustAnswer;
+	let answer: (item: TrustItem) => TrustAnswer;
 	let world: World;
 	const file = () => join(directory, "folder-trust.json");
 	const loaded = () =>
@@ -342,7 +339,7 @@ describe("FolderTrust", () => {
 			items().flatMap((item) =>
 				item.kind === "unit" ? [[item.folder, item.because !== undefined]] : [],
 			);
-		const no = (path: string) => (item: TrustItemWire) => ({
+		const no = (path: string) => (item: TrustItem) => ({
 			trusted: item.kind !== "unit" || item.folder !== path,
 		});
 
@@ -604,7 +601,7 @@ describe("FolderTrust", () => {
 			now: () => new Date("2026-11-30T09:00:00.000Z"),
 		});
 		const [first, second, third] = [1, 2, 3].map(() => new CancellationToken());
-		const check = (agentId: string, gone: CancellationToken) =>
+		const check = (agentId: AgentId, gone: CancellationToken) =>
 			trust.check(
 				runtime,
 				THIS_MACHINE,
@@ -614,8 +611,8 @@ describe("FolderTrust", () => {
 				gone,
 			);
 		const settled = Promise.allSettled([
-			check("one", first!),
-			check("two", second!),
+			check(anAgentId("one"), first!),
+			check(anAgentId("two"), second!),
 		]);
 		await vi.waitFor(() => expect(asked).toHaveLength(2));
 		expect(asked.map((one) => one.asker.name)).toEqual(["one", "two"]);
@@ -627,7 +624,7 @@ describe("FolderTrust", () => {
 			"rejected",
 			"rejected",
 		]);
-		const again = check("three", third!);
+		const again = check(anAgentId("three"), third!);
 		await vi.waitFor(() => expect(asked).toHaveLength(3));
 		expect(looked).toHaveBeenCalledTimes(2);
 		third!.cancel();
@@ -901,7 +898,7 @@ describe("FolderTrust", () => {
 						binary: {
 							kind: "hashed",
 							path: "/work/app/bin/tool",
-							sha256: createHash("sha256").update("v1").digest("hex"),
+							sha256: sha256Hex("v1"),
 						},
 					},
 				},
@@ -1128,7 +1125,7 @@ describe("FolderTrust", () => {
 	describe("parent grants", () => {
 		const under =
 			(parent: string) =>
-			(item: TrustItemWire): TrustAnswer =>
+			(item: TrustItem): TrustAnswer =>
 				item.kind === "unit" ? { trusted: true, parent } : { trusted: true };
 
 		it("covers every folder and repository beneath it on that machine, and nothing beside it", async () => {
@@ -1426,8 +1423,7 @@ describe("FolderTrust", () => {
 			world.files.set("/usr/bin/node", "node");
 			world.files.set("/work/app/server.js", "server");
 			world.files.set("/work/app/helper.sh", "helper");
-			const hash = (text: string) =>
-				createHash("sha256").update(text).digest("hex");
+			const hash = (text: string) => sha256Hex(text);
 			const server = (name: string, identity: object) => ({
 				machine: "local",
 				key: name,

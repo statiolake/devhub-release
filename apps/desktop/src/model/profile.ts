@@ -81,6 +81,19 @@ export function resolveProfileName(
 }
 
 /** "dev" -> "Dev", "my-dev" -> "My Dev". For the parts humans read. */
+/** A folder of the XDG convention: the variable's when it is an absolute path, else its own place under the home folder. */
+export function xdgFolder(
+  environment: Readonly<Record<string, string | undefined>>,
+  variable: string,
+  home: string,
+  ...otherwise: readonly string[]
+): string {
+  const xdg = environment[variable];
+  return xdg !== undefined && xdg.startsWith("/")
+    ? xdg
+    : join(home, ...otherwise);
+}
+
 function titleCase(profile: string): string {
   return profile
     .split("-")
@@ -110,12 +123,11 @@ export function profileLocations(
   // The convention for everything else under `~/.config`, and what lets a
   // test or a second instance be pointed somewhere else without moving HOME
   // and taking the Keychain, the caches and the app's whole identity with it.
-  const rootOf = (variable: string, ...otherwise: readonly string[]) => {
-    const xdg = environment[variable];
-    return xdg !== undefined && xdg.startsWith("/")
-      ? xdg
-      : join(home, ...otherwise);
-  };
+  // The convention for everything else under `~/.config`, and what lets a
+  // test or a second instance be pointed somewhere else without moving HOME
+  // and taking the Keychain, the caches and the app's whole identity with it.
+  const rootOf = (variable: string, ...otherwise: readonly string[]) =>
+    xdgFolder(environment, variable, home, ...otherwise);
   const suffix = isDefault ? "" : `-${profile}`;
   return {
     profile,

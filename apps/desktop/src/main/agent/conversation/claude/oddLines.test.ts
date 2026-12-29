@@ -1,5 +1,6 @@
 /** What Claude says that DevHub does not know or cannot follow. */
 
+import { anAgentId } from "../../../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import {
 	assistantLine,
@@ -719,7 +720,7 @@ describe("the CLI's other system events", () => {
 			expect(texts).toEqual(["Looking.", "I can't help with that."]);
 			// `agent read`'s lines: the notice, never the refused words.
 			const read = adapter.transcript.entries
-				.map((each) => entryView(each, true, "a1")?.text)
+				.map((each) => entryView(each, true, anAgentId("a1"))?.text)
 				.filter((line) => line !== undefined)
 				.join("\n");
 			expect(read).toContain("I can't help with that.");

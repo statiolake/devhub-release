@@ -4,6 +4,12 @@
  * the keys are theirs.
  */
 
+import { onResize } from "../../../shell/onResize";
+import {
+  INDEXED_ROW,
+  indexInSight,
+  rowsInSight,
+} from "../../../shell/scrollRoom";
 import { useEffect, type RefObject } from "react";
 import type { ExtensionPage } from "./surface";
 
@@ -15,32 +21,15 @@ export function useRows(
 ): void {
   useEffect(() => {
     if (at < 0) return;
-    scroller.current
-      ?.querySelector(`[data-index="${String(at)}"]`)
-      ?.scrollIntoView({ block: "nearest" });
+    indexInSight(scroller.current, at);
   }, [scroller, at, count]);
   useEffect(() => {
     const element = scroller.current;
     if (element === null || !keyed) return;
     const measure = () => {
-      page.setHalfPage(rowsInSight(element) / 2);
+      page.setHalfPage(rowsInSight(element, INDEXED_ROW) / 2);
     };
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
+    return onResize([element], measure);
   }, [page, scroller, keyed]);
-}
-
-/**
- * How many rows a scrolling list shows: its height over a row's, as the
- * row is drawn (the one row height, `--row-height`, which this never
- * names a second time). With no row drawn yet there is nothing to page.
- */
-function rowsInSight(list: HTMLElement): number {
-  const row = list.querySelector<HTMLElement>("[data-index]");
-  const height = row?.getBoundingClientRect().height ?? 0;
-  return height > 0 ? list.clientHeight / height : 0;
 }

@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
 	"os"
+	"strconv"
 )
 
 // What one `--tell` may carry: a file, and all of them. The app's limits
@@ -13,6 +15,12 @@ const (
 	MaxAttachment      = 10 << 20
 	MaxAttachmentTotal = 25 << 20
 )
+
+// megabytes says a size as the app does (model/amounts.ts, testdata/known.json).
+func megabytes(bytes int64) string {
+	tenths := math.Round(float64(bytes) / (1 << 20) * 10)
+	return strconv.FormatFloat(tenths/10, 'f', -1, 64) + " MB"
+}
 
 // ReadAttachments reads the files an answer asked for (`--attach`), on this
 // machine: each a regular file, within the limits, base64 by its path. The
@@ -30,11 +38,11 @@ func ReadAttachments(paths []string) (map[string]string, error) {
 			return nil, fmt.Errorf("%s はファイルではありません。ファイルを付けてください", path)
 		}
 		if info.Size() > MaxAttachment {
-			return nil, fmt.Errorf("%s は %.1f MB あります。1 ファイル %d MB までにしてください", path, float64(info.Size())/(1<<20), MaxAttachment>>20)
+			return nil, fmt.Errorf("%s は %s あります。1 ファイル %s までにしてください", path, megabytes(info.Size()), megabytes(MaxAttachment))
 		}
 		total += info.Size()
 		if total > MaxAttachmentTotal {
-			return nil, fmt.Errorf("ファイルの合計が %d MB を超えています。1 回のコマンドで送れるのはそこまでです。分けて送ってください", MaxAttachmentTotal>>20)
+			return nil, fmt.Errorf("ファイルの合計が %s を超えています。1 回のコマンドで送れるのはそこまでです。分けて送ってください", megabytes(MaxAttachmentTotal))
 		}
 		bytes, err := os.ReadFile(path)
 		if err != nil {

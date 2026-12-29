@@ -22,6 +22,8 @@
  * and they never raise the "DevHub does not know this event" notice.
  */
 
+import { listIn } from "../../../../model/record.js";
+import { grouped } from "../../../../model/amounts.js";
 import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
 import { programSaid } from "../../../../model/programSaid.js";
 import type { SessionId } from "../../../../model/ids.js";
@@ -56,20 +58,23 @@ import {
 	type SentImage,
 	type Question,
 	type SentOrigin,
+	type PluginLoadError,
+	type SlashCommand,
+	type EntryLevel,
 } from "../../../../model/conversation.js";
 import type { UsageWindow } from "../../../../model/usage.js";
 
 export type ClaudeLine =
 	| {
 			readonly type: "control_response";
-			readonly requestId: string;
+			readonly controlId: string;
 			readonly outcome:
 				| { readonly ok: true; readonly payload: JsonObject | undefined }
 				| { readonly ok: false; readonly error: string };
 	  }
 	| {
 			readonly type: "can_use_tool";
-			readonly requestId: string;
+			readonly controlId: string;
 			readonly toolName: string;
 			readonly input: JsonObject;
 			readonly suggestions: readonly JsonObject[];
@@ -81,17 +86,17 @@ export type ClaudeLine =
 	/** An MCP server asking the person something (`SDKControlElicitationRequest`). */
 	| {
 			readonly type: "elicitation";
-			readonly requestId: string;
+			readonly controlId: string;
 			readonly elicitation: Elicitation;
 	  }
 	/** A control request from the CLI of a subtype DevHub does not serve. */
 	| {
 			readonly type: "control_request_unserved";
-			readonly requestId: string;
+			readonly controlId: string;
 			readonly subtype: string;
 			readonly raw: JsonObject;
 	  }
-	| { readonly type: "control_cancel_request"; readonly requestId: string }
+	| { readonly type: "control_cancel_request"; readonly controlId: string }
 	| {
 			readonly type: "init";
 			readonly sessionId: SessionId;
@@ -249,7 +254,7 @@ export type ClaudeLine =
 	/** Something the CLI says to the person in so many words: a recap, a warning, a refusal. */
 	| {
 			readonly type: "said";
-			readonly level: "info" | "warning" | "error";
+			readonly level: EntryLevel;
 			readonly words: NoticeLine;
 			/** The CLI's own text, when the words are DevHub's: the notice's detail. */
 			readonly detail: string | undefined;
@@ -265,7 +270,7 @@ export type ClaudeLine =
 			readonly type: "permission_denied";
 			readonly toolUseId: string | undefined;
 			/** The subagent the call was made in, by its agent id. */
-			readonly agentId: string | undefined;
+			readonly subagentId: string | undefined;
 			readonly toolName: string | undefined;
 			/** What decided: `classifier`, `rule`, `mode`, … */
 			readonly reasonType: string | undefined;
@@ -281,7 +286,7 @@ export type ClaudeLine =
 	| {
 			readonly type: "background_tasks";
 			readonly tasks: readonly {
-				readonly taskId: string;
+				readonly claudeTask: string;
 				/** `local_bash`, `local_agent`, or another kind the CLI has. */
 				readonly taskType: string;
 				readonly description: string;
@@ -356,11 +361,6 @@ export interface McpServerState {
 	 * `claudeai`, `managed`…); `mcp_status` says, `system/init` does not.
 	 */
 	readonly scope: string | undefined;
-}
-
-export interface PluginLoadError {
-	readonly plugin: string;
-	readonly message: string;
 }
 
 export interface ResultUsage {
@@ -538,6 +538,15 @@ export type UserBlock =
 			readonly raw: JsonObject;
 	  };
 
+/** What the text blocks of a line say, in order. */
+export function textsOf(
+	content: readonly (UserBlock | ContentBlock)[],
+): string[] {
+	return content.flatMap((block) =>
+		block.kind === "text" ? [block.text] : [],
+	);
+}
+
 /** DevHub's answer to a request of the CLI's: a permission's behavior, or an elicitation's action. */
 const SENT_ANSWERS = {
 	behavior: ["allow", "deny"],
@@ -557,18 +566,18 @@ export type SentLine =
 	  }
 	| {
 			readonly type: "control_request";
-			readonly requestId: string;
+			readonly controlId: string;
 			readonly request: ClaudeControl;
 	  }
 	| {
 			readonly type: "control_response";
-			readonly requestId: string;
+			readonly controlId: string;
 			readonly answer: SentAnswer;
 			/** What a permission's deny says to the CLI. */
 			readonly message?: string;
 	  }
 	/** DevHub's refusal of a control request it does not serve. */
-	| { readonly type: "control_refusal"; readonly requestId: string };
+	| { readonly type: "control_refusal"; readonly controlId: string };
 
 /**
  * The key DevHub adds to a user message it writes, saying who made the Agent
@@ -637,7 +646,7 @@ export function decodeReceived(
 		case "control_cancel_request":
 			return {
 				type: "control_cancel_request",
-				requestId: f.string(
+				controlId: f.string(
 					raw.request_id,
 					"control_cancel_request.request_id",
 				),
@@ -797,20 +806,20 @@ function decodeControlResponse(raw: JsonObject, f: Fields): ClaudeLine {
 		const payload = response.response;
 		return {
 			type: "control_response",
-			requestId,
+			controlId: requestId,
 			outcome: {
 				ok: true,
-				payload:
-					payload === undefined || payload === null
-						? undefined
-						: f.object(payload, "control_response.response.response"),
+				payload: f.optionalObject(
+					payload,
+					"control_response.response.response",
+				),
 			},
 		};
 	}
 	if (subtype === "error") {
 		return {
 			type: "control_response",
-			requestId,
+			controlId: requestId,
 			outcome: {
 				ok: false,
 				error: programSaid(
@@ -839,18 +848,23 @@ function decodeControlRequest(raw: JsonObject, f: Fields): ClaudeLine {
 	const { requestId, request, subtype } = controlRequest(raw, f);
 	const ask = readAsk(request, f);
 	if (ask === undefined)
-		return { type: "control_request_unserved", requestId, subtype, raw };
+		return {
+			type: "control_request_unserved",
+			controlId: requestId,
+			subtype,
+			raw,
+		};
 	const at = "control_request.request";
 	if (ask.subtype === "elicitation")
 		return {
 			type: "elicitation",
-			requestId,
+			controlId: requestId,
 			elicitation: elicitationOf(ask, at, f),
 		};
 	const { tool_name: toolName, input, decision_reason: reason } = ask;
 	return {
 		type: "can_use_tool",
-		requestId,
+		controlId: requestId,
 		toolName,
 		input,
 		questions:
@@ -896,9 +910,7 @@ function decodeQuestions(
 	at: string,
 	f: Fields,
 ): readonly Question[] {
-	return f.array(input.questions, `${at}.questions`).map((each, index) => {
-		const path = `${at}.questions[${index}]`;
-		const question = f.object(each, path);
+	return f.objects(input.questions, `${at}.questions`, (question, path) => {
 		const text = f.string(question.question, `${path}.question`);
 		return {
 			id: text,
@@ -931,11 +943,10 @@ function decodeQuestions(
 }
 
 export interface InitializeFacts {
-	readonly commands: readonly {
-		readonly name: string;
-		readonly description: string;
-		readonly argumentHint: string | undefined;
-	}[];
+	readonly commands: readonly Pick<
+		SlashCommand,
+		"name" | "description" | "argumentHint"
+	>[];
 	readonly models: readonly {
 		readonly id: string;
 		readonly label: string;
@@ -956,26 +967,24 @@ export function decodeInitialize(
 	const f = new Fields(version);
 	const at = "control_response(initialize).response.response";
 	const body = f.object(payload, at);
-	const list = (key: string) =>
-		body[key] === undefined ? [] : f.array(body[key], `${at}.${key}`);
 	return {
-		commands: list("commands").map((each, index) => {
-			const path = `${at}.commands[${index}]`;
-			const command = f.object(each, path);
-			const hint = f.optionalString(
-				command.argumentHint,
-				`${path}.argumentHint`,
-			);
-			return {
-				name: f.string(command.name, `${path}.name`),
-				description:
-					f.optionalString(command.description, `${path}.description`) ?? "",
-				argumentHint: hint === "" ? undefined : hint,
-			};
-		}),
-		models: list("models").map((each, index) => {
-			const path = `${at}.models[${index}]`;
-			const model = f.object(each, path);
+		commands: f.optionalObjects(
+			body.commands,
+			`${at}.commands`,
+			(command, path) => {
+				const hint = f.optionalString(
+					command.argumentHint,
+					`${path}.argumentHint`,
+				);
+				return {
+					name: f.string(command.name, `${path}.name`),
+					description:
+						f.optionalString(command.description, `${path}.description`) ?? "",
+					argumentHint: hint === "" ? undefined : hint,
+				};
+			},
+		),
+		models: f.optionalObjects(body.models, `${at}.models`, (model, path) => {
 			return {
 				id: f.string(model.value, `${path}.value`),
 				label: f.string(model.displayName, `${path}.displayName`),
@@ -1006,9 +1015,7 @@ function decodeMcpServers(
 	at: string,
 	f: Fields,
 ): readonly McpServerState[] {
-	return f.array(value, at).map((each, index) => {
-		const path = `${at}[${index}]`;
-		const server = f.object(each, path);
+	return f.objects(value, at, (server, path) => {
 		return {
 			name: f.string(server.name, `${path}.name`),
 			status: f.string(server.status, `${path}.status`),
@@ -1038,9 +1045,8 @@ export const RETRACTED_UUID_PREFIX = 24;
 
 /** Claude Code's `apiKeySource`: where its key is from, `none` and `oauth` being the sign-in of a plan. */
 function onKeyOf(source: string | undefined): boolean | undefined {
-	return source === undefined
-		? undefined
-		: source !== "none" && source !== "oauth";
+	if (source === undefined) return undefined;
+	return source !== "none" && source !== "oauth";
 }
 
 function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
@@ -1057,16 +1063,11 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 					raw.permissionMode,
 					`${at}.permissionMode`,
 				),
-				slashCommands: (raw.slash_commands === undefined
-					? []
-					: f.array(raw.slash_commands, `${at}.slash_commands`)
-				).map((each, index) =>
-					f.string(each, `${at}.slash_commands[${index}]`),
+				slashCommands: f.optionalStrings(
+					raw.slash_commands,
+					`${at}.slash_commands`,
 				),
-				tools: (raw.tools === undefined
-					? []
-					: f.array(raw.tools, `${at}.tools`)
-				).map((each, index) => f.string(each, `${at}.tools[${index}]`)),
+				tools: f.optionalStrings(raw.tools, `${at}.tools`),
 				version: f.optionalString(
 					raw.claude_code_version,
 					`${at}.claude_code_version`,
@@ -1082,17 +1083,16 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 					raw.mcp_servers === undefined
 						? undefined
 						: decodeMcpServers(raw.mcp_servers, `${at}.mcp_servers`, f),
-				pluginErrors: (raw.plugin_errors === undefined
-					? []
-					: f.array(raw.plugin_errors, `${at}.plugin_errors`)
-				).map((each, index) => {
-					const path = `${at}.plugin_errors[${index}]`;
-					const error = f.object(each, path);
-					return {
-						plugin: f.string(error.plugin, `${path}.plugin`),
-						message: f.string(error.message, `${path}.message`),
-					};
-				}),
+				pluginErrors: f.optionalObjects(
+					raw.plugin_errors,
+					`${at}.plugin_errors`,
+					(error, path) => {
+						return {
+							plugin: f.string(error.plugin, `${path}.plugin`),
+							message: f.string(error.message, `${path}.message`),
+						};
+					},
+				),
 			};
 		case "api_retry":
 			return {
@@ -1108,9 +1108,7 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 			};
 		case "compact_boundary": {
 			const metadata =
-				raw.compact_metadata === undefined
-					? {}
-					: f.object(raw.compact_metadata, `${at}.compact_metadata`);
+				f.optionalObject(raw.compact_metadata, `${at}.compact_metadata`) ?? {};
 			return {
 				type: "compact_boundary",
 				trigger: f.optionalString(
@@ -1142,6 +1140,7 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 					raw.permissionMode,
 					`${at}.permissionMode`,
 				),
+				// Not said: a status about something else leaves it as it was.
 				compacting: status === undefined ? undefined : status === "compacting",
 				compactFailure:
 					result === "failed"
@@ -1155,7 +1154,7 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 			return {
 				type: "permission_denied",
 				toolUseId: text("tool_use_id"),
-				agentId: text("agent_id"),
+				subagentId: text("agent_id"),
 				toolName: text("tool_name"),
 				reasonType: text("decision_reason_type"),
 				reason: text("decision_reason"),
@@ -1194,14 +1193,9 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 							),
 				originalModel: f.string(raw.original_model, `${at}.original_model`),
 				fallbackModel: f.string(raw.fallback_model, `${at}.fallback_model`),
-				retracted: (raw.retracted_message_uuids === undefined
-					? []
-					: f.array(
-							raw.retracted_message_uuids,
-							`${at}.retracted_message_uuids`,
-						)
-				).map((each, index) =>
-					f.string(each, `${at}.retracted_message_uuids[${index}]`),
+				retracted: f.optionalStrings(
+					raw.retracted_message_uuids,
+					`${at}.retracted_message_uuids`,
 				),
 				past: false,
 				raw,
@@ -1269,11 +1263,7 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 		// A stop hook's round, drawn only when a hook failed: hooks are the
 		// owner's configuration (below), and one that ran well says nothing.
 		case "stop_hook_summary": {
-			const errors = (
-				raw.hookErrors === undefined
-					? []
-					: f.array(raw.hookErrors, `${at}.hookErrors`)
-			).map((each, index) => f.string(each, `${at}.hookErrors[${index}]`));
+			const errors = f.optionalStrings(raw.hookErrors, `${at}.hookErrors`);
 			return errors.length === 0
 				? { type: "unused" }
 				: {
@@ -1291,23 +1281,21 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 		case "background_tasks_changed":
 			return {
 				type: "background_tasks",
-				tasks: (Array.isArray(raw.tasks) ? raw.tasks : []).flatMap(
-					(each: JsonValue) => {
-						const task = isJsonObject(each) ? each : undefined;
-						const taskId = softString(task?.task_id);
-						// A task with no id cannot be listed, stopped or matched.
-						if (task === undefined || taskId === undefined) return [];
-						return [
-							{
-								taskId,
-								taskType: softString(task.task_type) ?? "task",
-								description: softString(task.description) ?? taskId,
-								parent: softString(task.parent_task_id),
-								ambient: task.ambient === true,
-							},
-						];
-					},
-				),
+				tasks: listIn(raw.tasks).flatMap((each: JsonValue) => {
+					const task = isJsonObject(each) ? each : undefined;
+					const claudeTask = softString(task?.task_id);
+					// A task with no id cannot be listed, stopped or matched.
+					if (task === undefined || claudeTask === undefined) return [];
+					return [
+						{
+							claudeTask,
+							taskType: softString(task.task_type) ?? "task",
+							description: softString(task.description) ?? claudeTask,
+							parent: softString(task.parent_task_id),
+							ambient: task.ambient === true,
+						},
+					];
+				}),
 			};
 		case "session_state_changed":
 			return { type: "session_state", idle: raw.state === "idle" };
@@ -1340,11 +1328,8 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
  * is `reported`, said once per kind, so a newer CLI degrades to a quiet line.
  */
 function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
-	const said = (
-		level: "info" | "warning" | "error",
-		words: NoticeLine,
-		detail?: string,
-	) => ({ type: "said", level, words, detail }) as const;
+	const said = (level: EntryLevel, words: NoticeLine, detail?: string) =>
+		({ type: "said", level, words, detail }) as const;
 	const AGENT = AGENT_KIND_NAMES.claude;
 	switch (subtype) {
 		// The CLI's own words to the person, as its REPL shows them.
@@ -1398,7 +1383,7 @@ function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
 				NOTICE_WORDS.instructionsTooLong(),
 				total === undefined || limit === undefined
 					? "The instruction files (CLAUDE.md and the rest) are over the recommended size."
-					: `The instruction files (CLAUDE.md and the rest) total ${total.toLocaleString("en-US")} characters, over the recommended ${limit.toLocaleString("en-US")}.`,
+					: `The instruction files (CLAUDE.md and the rest) total ${grouped(total)} characters, over the recommended ${grouped(limit)}.`,
 			);
 		}
 		case "session_writes_lost":
@@ -1524,7 +1509,7 @@ function noticeLevel(
 	value: JsonValue | undefined,
 	at: string,
 	f: Fields,
-): "info" | "warning" | "error" {
+): EntryLevel {
 	const level = f.optionalString(value, at);
 	return level === "warning" || level === "error" ? level : "info";
 }
@@ -1563,10 +1548,7 @@ function decodeStreamEvent(event: JsonObject, f: Fields): StreamEvent {
 		case "message_stop":
 			return { kind: "message_stop" };
 		case "message_delta": {
-			const usage =
-				event.usage === undefined || event.usage === null
-					? undefined
-					: f.object(event.usage, `${at}.usage`);
+			const usage = f.optionalObject(event.usage, `${at}.usage`);
 			return {
 				kind: "message_delta",
 				outputTokens: f.optionalNumber(
@@ -1777,8 +1759,7 @@ function decodeAssistant(
 /** A message's `usage`, as it is counted: undefined where the CLI gave no such count. */
 function messageUsage(value: JsonValue | undefined, f: Fields) {
 	const at = "assistant.message.usage";
-	const usage =
-		value === undefined || value === null ? {} : f.object(value, at);
+	const usage = f.optionalObject(value, at) ?? {};
 	const count = (key: string) => f.optionalNumber(usage[key], `${at}.${key}`);
 	return {
 		at,
@@ -1807,10 +1788,7 @@ function cacheSample(
 	if (write === undefined && read === undefined) return undefined;
 	const splitAt = `${at}.${CLAUDE_USAGE.split}`;
 	const given = usage[CLAUDE_USAGE.split];
-	const split =
-		given === undefined || given === null
-			? undefined
-			: f.object(given, splitAt);
+	const split = f.optionalObject(given, splitAt);
 	return {
 		inputTokens: input ?? 0,
 		outputTokens: output ?? 0,
@@ -1955,9 +1933,7 @@ function answeredQuestions(
 ): AnsweredQuestions {
 	const answers = f.object(result.answers, `${at}.answers`);
 	const annotations =
-		result.annotations === undefined || result.annotations === null
-			? {}
-			: f.object(result.annotations, `${at}.annotations`);
+		f.optionalObject(result.annotations, `${at}.annotations`) ?? {};
 	const notes: Record<string, string> = {};
 	for (const [question, annotation] of Object.entries(annotations)) {
 		const path = `${at}.annotations[${JSON.stringify(question)}]`;
@@ -1975,9 +1951,7 @@ function answeredQuestions(
 				return [
 					question,
 					Array.isArray(answer)
-						? f
-								.array(answer, path)
-								.map((each, index) => f.string(each, `${path}[${index}]`))
+						? f.strings(answer, path)
 						: f.string(answer, path),
 				];
 			}),
@@ -1989,9 +1963,7 @@ function answeredQuestions(
 /** One hunk of a `structuredPatch`, as a unified diff writes it. */
 function unifiedHunk(hunk: JsonObject, at: string, f: Fields): string {
 	const n = (key: string) => f.number(hunk[key], `${at}.${key}`);
-	const lines = f
-		.array(hunk.lines, `${at}.lines`)
-		.map((line, index) => f.string(line, `${at}.lines[${index}]`));
+	const lines = f.strings(hunk.lines, `${at}.lines`);
 	return [
 		`@@ -${n("oldStart")},${n("oldLines")} +${n("newStart")},${n("newLines")} @@`,
 		...lines,
@@ -2032,9 +2004,7 @@ function toolResultParts(
 ): readonly ResultPart[] {
 	if (content === undefined || content === null) return [];
 	if (typeof content === "string") return [{ kind: "text", text: content }];
-	return f.array(content, at).map((each, index): ResultPart => {
-		const path = `${at}[${index}]`;
-		const block = f.object(each, path);
+	return f.objects(content, at, (block, path): ResultPart => {
 		const type = f.string(block.type, `${path}.type`);
 		switch (type) {
 			case "text":
@@ -2095,10 +2065,7 @@ function decodeResult(
 	raw: JsonObject,
 	f: Fields,
 ): Extract<ClaudeLine, { type: "result" }> {
-	const usage =
-		raw.usage === undefined || raw.usage === null
-			? undefined
-			: f.object(raw.usage, "result.usage");
+	const usage = f.optionalObject(raw.usage, "result.usage");
 	return {
 		type: "result",
 		isError: f.boolean(raw.is_error, "result.is_error"),
@@ -2107,10 +2074,7 @@ function decodeResult(
 		result: f.optionalString(raw.result, "result.result"),
 		modelTurns: f.optionalNumber(raw.num_turns, "result.num_turns"),
 		localCommand: f.optionalString(raw.local_command, "result.local_command"),
-		errors: (raw.errors === undefined
-			? []
-			: f.array(raw.errors, "result.errors")
-		).map((each, index) => f.string(each, `result.errors[${index}]`)),
+		errors: f.optionalStrings(raw.errors, "result.errors"),
 		costUsd: f.optionalNumber(raw.total_cost_usd, "result.total_cost_usd"),
 		contextWindows: contextWindows(raw.modelUsage, f),
 		usage:
@@ -2198,7 +2162,12 @@ export function fallbackLine(line: string): ClaudeLine | undefined {
 	if (raw.type === "control_request") {
 		const { requestId, subtype } = controlRequest(raw, f);
 		if (requestId !== UNREADABLE)
-			return { type: "control_request_unserved", requestId, subtype, raw };
+			return {
+				type: "control_request_unserved",
+				controlId: requestId,
+				subtype,
+				raw,
+			};
 	}
 	return undefined;
 }
@@ -2303,7 +2272,7 @@ export function decodeSent(line: string): SentLine {
 			const request = f.object(raw.request, "sent control_request.request");
 			return {
 				type: "control_request",
-				requestId: f.string(raw.request_id, "sent control_request.request_id"),
+				controlId: f.string(raw.request_id, "sent control_request.request_id"),
 				request:
 					readControl(request, f) ??
 					f.fail(
@@ -2322,7 +2291,7 @@ export function decodeSent(line: string): SentLine {
 				f.string(response.subtype, "sent control_response.response.subtype") ===
 				"error"
 			) {
-				return { type: "control_refusal", requestId };
+				return { type: "control_refusal", controlId: requestId };
 			}
 			const inner = f.object(
 				response.response,
@@ -2340,7 +2309,7 @@ export function decodeSent(line: string): SentLine {
 			}
 			return {
 				type: "control_response",
-				requestId,
+				controlId: requestId,
 				answer,
 				...(typeof inner.message === "string"
 					? { message: inner.message }

@@ -46,6 +46,14 @@
   height: 100%;
 }
 
+.devhub-editor-tree-rows .devhub-editor-tree-row {
+  /* A level: one glyph and one gap (`docs/design-language.md`, "The row"), so
+     a child's twisty stands under its folder's glyph. */
+  padding-left: calc(
+    var(--space-2) + var(--depth) * (var(--icon-size) + var(--space-2))
+  );
+}
+
 .devhub-editor-tree-row {
   white-space: nowrap;
   transition:
@@ -64,43 +72,17 @@
 
 :is(.devhub-editor-tree-row, .devhub-editor-tree-rows)[data-drop-target] {
   background: var(--selection-focused);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.devhub-editor-tree-icon {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--icon-size);
-  height: var(--icon-size);
-  color: var(--secondary);
+  box-shadow: var(--drop-edge);
 }
 
 .devhub-editor-tree-label {
   display: flex;
   min-width: 0;
-  text-autospace: no-autospace;
 }
 
-/* How git has the file (`page/gitMarks.ts`), a folder by what is in it, in
-   the roles its lines' marks have. The word is the row's tooltip's. */
-.devhub-editor-tree-row:is(
-    [data-git="changed"],
-    [data-git="renamed"],
-    [data-git="deleted"]
-  )
-  .devhub-editor-tree-label {
-  color: var(--devhub-editor-role-changed);
-}
-
-.devhub-editor-tree-row:is([data-git="added"], [data-git="untracked"])
-  .devhub-editor-tree-label {
-  color: var(--devhub-editor-role-added);
-}
-
-.devhub-editor-tree-row[data-git="conflict"] .devhub-editor-tree-label {
-  color: var(--severity-error);
+/* In the ink of how git has it (`stateInks.css`). The word is the row's tooltip's. */
+.devhub-editor-tree-row[data-git] .devhub-editor-tree-label {
+  color: var(--git-ink, inherit);
 }
 
 .devhub-editor-tree-status {

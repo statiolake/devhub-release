@@ -63,7 +63,10 @@ import type { MachineId } from "../../model/machineId.js";
 import { Listeners } from "../../model/listeners.js";
 import { failureStack } from "../../model/failure.js";
 import type { Reason } from "../../model/refusal.js";
-import { LINK, withoutLinks } from "../../model/withoutLinks.js";
+import { LINK, linkOf, withoutLinks } from "../../model/withoutLinks.js";
+import { saidLines } from "../../model/cutText.js";
+
+const ENDED_SILENTLY = "the connection ended without a word";
 
 /** What a held connection's banner said. */
 export interface TailscaleCheck {
@@ -370,11 +373,9 @@ export function isTailscaleHost(url: string): boolean {
 
 /** Tailscale's sign-in link, not any page of its: `login.…`, or `/a/…`. */
 function isSignInUrl(url: string): boolean {
-	if (!isTailscaleHost(url)) return false;
-	const parsed = new URL(url);
 	return (
-		parsed.hostname.toLowerCase() === "login.tailscale.com" ||
-		parsed.pathname.startsWith("/a/")
+		new URL(url).hostname.toLowerCase() === "login.tailscale.com" ||
+		isSignInPath(url)
 	);
 }
 
@@ -484,11 +485,9 @@ const TRANSPORT_LOST =
  * nothing, when what ended it was not Tailscale.
  */
 export function tailscaleSaid(stderr: string): string | undefined {
-	const own = stderr
-		.replace(/\r/gu, "")
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => /^tailscale:/iu.test(line));
+	const own = saidLines(stderr.replace(/\r/gu, "")).filter((line) =>
+		/^tailscale:/iu.test(line),
+	);
 	return own.length === 0 ? undefined : programSaid(own.join(" "));
 }
 
@@ -499,7 +498,7 @@ function firstHttpsUrl(text: string): string | undefined {
 function httpsUrls(text: string): readonly string[] {
 	const urls: string[] = [];
 	for (const match of text.matchAll(/https:\/\/[^\s"'<>]+/giu)) {
-		const candidate = match[0].replace(/[.,;:!?)\]]+$/u, "");
+		const candidate = linkOf(match[0]);
 		try {
 			const parsed = new URL(candidate);
 			// A user name or password in a link is how one dresses up a host
@@ -541,7 +540,7 @@ export function tailscaleRefusal(
 				SAID_LIMIT,
 			);
 		}
-		return "the connection ended without a word";
+		return ENDED_SILENTLY;
 	}
 	// The check scrolled out of what was kept: the end is what matters —
 	// the last banner, and ssh's last line.
@@ -557,7 +556,7 @@ export function tailscaleRefusal(
 		...lastBanner,
 		...(last !== undefined && !lastBanner.includes(last) ? [last] : []),
 	];
-	if (end.length === 0) return "the connection ended without a word";
+	if (end.length === 0) return ENDED_SILENTLY;
 	return programSaid(end.map(unbanner).join(" ")).slice(-SAID_LIMIT);
 }
 
@@ -569,19 +568,12 @@ function afterCheck(
 	stderr: string,
 	check?: TailscaleCheck,
 ): { readonly lines: string[]; readonly found: boolean } {
-	const lines = stderr
-		.replace(/\r/gu, "")
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0 && !KNOWN_HOSTS_NOTE.test(line));
+	const lines = saidLines(stderr.replace(/\r/gu, "")).filter(
+		(line) => !KNOWN_HOSTS_NOTE.test(line),
+	);
 	// The whole check, headscale's "Authentication checked" line among it:
 	// none of it is why the connection ended.
-	const asking = new Set(
-		(check?.said ?? "")
-			.split("\n")
-			.map((line) => line.trim())
-			.filter((line) => line.length > 0),
-	);
+	const asking = new Set(saidLines(check?.said ?? ""));
 	let from = -1;
 	lines.forEach((line, at) => {
 		if (asking.has(line)) from = at;
@@ -600,16 +592,12 @@ export function onTailscaleSignInChanged(listener: Listener): () => void {
 
 /** Say that a machine's Tailscale sign-in moved; the level is the runtime's. */
 export function tailscaleSignInChanged(machine: MachineId): void {
-	listeners.each((listener) => {
-		try {
-			listener(machine);
-		} catch (error: unknown) {
-			console.error(
-				`[devhub] ${machine}'s Tailscale sign-in moved and a listener threw`,
-				failureStack(error),
-			);
-		}
-	});
+	listeners.tellAll((error) => {
+		console.error(
+			`[devhub] ${machine}'s Tailscale sign-in moved and a listener threw`,
+			failureStack(error),
+		);
+	}, machine);
 }
 
 /** What `untilSignInStands` came to. */

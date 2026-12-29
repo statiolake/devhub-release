@@ -135,7 +135,7 @@ describe("automatic actions", () => {
     expect(fired(automatic, agent(pr(2), on, { status: "working" }))).toEqual(
       [],
     );
-    automatic.answered("a1", "unresolved_review_comments");
+    automatic.answered(anAgentId("a1"), "unresolved_review_comments");
     expect(fired(automatic, agent(pr(2), on))).toEqual([]);
   });
 

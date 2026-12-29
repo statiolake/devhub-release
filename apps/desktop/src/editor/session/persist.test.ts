@@ -4,23 +4,12 @@ import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { addList, deleteBuffers, noteCursors } from "./buffers";
 import { setModified } from "./session.testKit";
-import { oneWindow } from "../core/tree.testKit";
-import {
-  bufferName,
-  bufferOf,
-  type Session,
-  type SessionStep,
-  isModified,
-} from "./model";
+import { must, oneWindow } from "../core/tree.testKit";
+import { bufferName, bufferOf, type Session, isModified } from "./model";
 import { openPath } from "./open";
 import { parseSession, serializeSession } from "./persist";
 import { goToWindow, openWindow, windowsTold } from "./windows";
 import { keptWindows } from "../../model/editorSession";
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
 
 /** A window the tree made (on `buffer`, else `from`'s), with the keyboard. */
 function made(

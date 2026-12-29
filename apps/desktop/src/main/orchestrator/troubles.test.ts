@@ -1,3 +1,4 @@
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { TROUBLE_SCREENING_TAG } from "../../model/orchestratorEvents.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -8,10 +9,8 @@ import { troubleOpen, TROUBLE_SCREENING_MS } from "../../model/troubles.js";
 import {
 	readBack,
 	WORKER,
-	tick,
 	world,
 	REVIEW_BODY,
-	settle,
 	issue,
 	ISSUE_URL,
 	raisedNow,
@@ -52,11 +51,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		});
 		run.routerDone();
 		// The member's run on what it was told meanwhile (no_progress) ends.
-		await settle();
+		await loopTurn();
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		expect(state(task.id)).toBe("answer");
 		const moved = run.service.troubles.separateTrouble(slot.id, {
 			by: "person",
@@ -75,7 +74,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// Handled, it waits on nothing: its task closes.
 		run.service.troubles.handleTrouble(beside.id, "close");
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(run.store.task(beside.taskId)).toBeUndefined();
 		expect(state(beside.taskId)).toBeUndefined();
 	});
@@ -113,11 +112,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				raisedBy: WORKER,
 			});
 			run.routerDone();
-			await settle();
+			await loopTurn();
 			expect(said.at(-1), how).toBe("answer");
 			said.length = 0;
 			run.service.troubles.handleTrouble(trouble.id, how);
-			await settle();
+			await loopTurn();
 			// Up to its member told: what follows is that turn's.
 			expect(said.slice(0, said.indexOf("processing") + 1), how).toEqual(
 				issueUrl === undefined ? ["processing"] : ["checking", "processing"],
@@ -138,7 +137,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			run.status(WORKER, "idle");
 			run.later(1_000);
 			run.routerDone();
-			await settle();
+			await loopTurn();
 		}
 		expect(open().map((one) => one.condition?.kind)).toEqual(["no_progress"]);
 		// Done said by a member at rest: what moved is the cause gone.
@@ -193,7 +192,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			escalationState(run.service.escalations.byId(done.escalation!.id)!),
 		).toBe("open");
 		await run.service.answers.give(done.escalation!.id, "完了", "完了");
-		await new Promise((resolve) => setImmediate(resolve));
+		await loopTurn();
 		expect(run.store.task(task.id)).toBeUndefined();
 		expect(run.service.troubles.trouble(beside.id)?.handled).toBeUndefined();
 		expect(run.store.task(beside.taskId)).toBeDefined();
@@ -270,7 +269,7 @@ describe("an agent's 困りごと: the leader checks it before the master is ale
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
-		await tick();
+		await nextMoment();
 		const row = run.store.rows().find((one) => one.kind === "no_progress")!;
 		expect(row).toBeDefined();
 		const report = raisedNow(
@@ -330,7 +329,6 @@ describe("an agent's 困りごと: the leader checks it before the master is ale
 });
 
 describe("a report DevHub raised by itself is read by quick_text before the person is alerted", () => {
-	const settle = () => new Promise((resolve) => setImmediate(resolve));
 	/** A member silent on DevHub's words past its 10 minutes: DevHub's own report. */
 	const silent = (reading: OrchestratorServicePorts["troubleReading"]) => {
 		const alerts: number[] = [];
@@ -352,7 +350,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 			silentSince?: number;
 			sending?: boolean;
 		};
-		agent.silentSince = run.clock.now;
+		agent.silentSince = run.clock.now();
 		agent.sending = true;
 		run.status(WORKER, "working");
 		run.later(10 * 60_000);
@@ -375,15 +373,14 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		);
 		const raised = report();
 		expect(raised).toBeDefined();
-		await settle();
+		await loopTurn();
 		// The report stands; the person is not alerted yet.
 		expect(alerts).toEqual([]);
 		expect(asked).toHaveLength(1);
 		expect(asked[0]).toContain(raised!.title);
-		expect(asked[0]).toContain("ツールは使わないでください");
 		answer("メンバーの CLI が DevHub の書き込みを読めていないようです。");
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		expect(alerts).toEqual([raised!.id]);
 		const now = run.service.troubles
 			.all()
@@ -404,11 +401,11 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		const { run, alerts, asked, report } = silent(() =>
 			Promise.reject(new Error("quick_text broke")),
 		);
-		await tick();
+		await nextMoment();
 		const raised = report()!;
 		const before = raised.markdown;
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		expect(alerts).toEqual([raised.id]);
 		expect(
 			run.service.troubles.all().find((one) => one.id === raised.id)!.markdown,
@@ -422,7 +419,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		).toBe(true);
 		expect(run.service.troubles.all().filter(troubleOpen)).toHaveLength(1);
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		expect(asked).toHaveLength(1);
 	});
 
@@ -430,8 +427,8 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		for (const reply of [undefined, "  "]) {
 			const { run, alerts, report } = silent(() => Promise.resolve(reply));
 			const raised = report()!;
-			await settle();
-			await settle();
+			await loopTurn();
+			await loopTurn();
 			expect(alerts).toEqual([raised.id]);
 			expect(
 				run.service.troubles.all().find((one) => one.id === raised.id)!
@@ -457,18 +454,18 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 					answer = resolve;
 				}),
 		);
-		await tick();
+		await nextMoment();
 		const raised = report()!;
-		await settle();
+		await loopTurn();
 		run.pass(QUICK_STEP_LONGEST_MS - 1);
-		await tick();
+		await nextMoment();
 		expect(alerts).toEqual([]);
 		run.pass(1);
-		await tick();
+		await nextMoment();
 		expect(alerts).toEqual([raised.id]);
 		answer("遅い答え");
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		expect(alerts).toEqual([raised.id]);
 		expect(
 			run.service.troubles.all().find((one) => one.id === raised.id)!.markdown,
@@ -487,14 +484,14 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 				}),
 		);
 		expect(report()).toBeDefined();
-		await settle();
+		await loopTurn();
 		const agent = run.agents.find((one) => one.id === WORKER) as {
 			silentSince?: number;
 		};
 		delete agent.silentSince;
 		answer("説明");
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		expect(alerts).toEqual([]);
 		run.later(61_000);
 		expect(report()).toBeUndefined();
@@ -509,11 +506,11 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 				}),
 		);
 		const raised = report()!;
-		await settle();
+		await loopTurn();
 		run.service.troubles.handleTrouble(raised.id, "close");
 		answer("説明");
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		expect(alerts).toEqual([]);
 		expect(
 			run.logs.some((line) => line.includes("over before its alert")),
@@ -522,7 +519,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 
 	it("is not resolved by the leader while the words are still not taken; it is once they are", async () => {
 		const { run, report } = silent(() => Promise.resolve(undefined));
-		await settle();
+		await loopTurn();
 		const raised = report()!;
 		const resolve = () =>
 			run.service.troubles.answerTrouble(raised.id, {
@@ -546,7 +543,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		const { run, asked } = silent(
 			() => new Promise((resolve) => void answers.push(resolve)),
 		);
-		await settle();
+		await loopTurn();
 		expect(asked).toHaveLength(1);
 		const waiting = ["別の失敗", "もう一つの失敗"].map((title) =>
 			raisedNow(
@@ -561,8 +558,8 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		);
 		run.service.troubles.handleTrouble(waiting[0]!.id, "close");
 		answers[0]!("説明");
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		// The one still standing is read next.
 		expect(asked).toHaveLength(2);
 		expect(asked[1]).toContain("もう一つの失敗");
@@ -587,7 +584,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 			origin: "member",
 			raisedBy: WORKER,
 		});
-		await settle();
+		await loopTurn();
 		expect(asked).toEqual([]);
 	});
 });

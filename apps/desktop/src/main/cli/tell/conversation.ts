@@ -5,12 +5,13 @@
 
 import type { Agent } from "../../../model/agent.js";
 import type { TellPorts } from "./ports.js";
-import { requestId } from "../../../model/conversation.js";
+import { turnOf, brokenWords } from "../../../model/conversation.js";
 import type { ConversationHandle } from "../../agent/conversation/handle.js";
 import type {
 	PendingRequest,
 	RequestAnswer,
 	TranscriptEntry,
+	RequestId,
 } from "../../../model/conversation.js";
 import type { Usage } from "../../../model/usage.js";
 import type { AsideOutcome } from "../../../model/aside.js";
@@ -53,7 +54,7 @@ export interface TellConversation {
 	/** The person's words, held while a turn runs — the composer's own path. */
 	submit(text: string): Promise<void>;
 	interrupt(): Promise<void>;
-	answer(request: string, answer: RequestAnswer): Promise<void>;
+	answer(request: RequestId, answer: RequestAnswer): Promise<void>;
 	/** Ask on the side, as `by`: what came of it, once something has. */
 	aside(question: string, by: string): Promise<AsideOutcome>;
 	/** What its goal takes beyond set and clear; undefined: it can have none (`SessionFacts.goals`). */
@@ -82,13 +83,11 @@ export async function tellConversation(
 		requests: () => transcript.requests,
 		turn: () => {
 			const { state } = transcript;
-			return state.phase === "ready" ? state.turn : state.phase;
+			return turnOf(state) ?? state.phase;
 		},
 		failure: () => {
 			const { state } = transcript;
-			return state.phase === "broken"
-				? `${state.failure.code}: ${state.failure.detail}`
-				: undefined;
+			return state.phase === "broken" ? brokenWords(state.failure) : undefined;
 		},
 		usage: () => transcript.usage,
 		submit: async (text) => {
@@ -115,7 +114,7 @@ export async function tellConversation(
 		answer: async (request, answer) => {
 			await conversation.command({
 				kind: "answer",
-				request: requestId(request),
+				request: request,
 				answer,
 			});
 			await reread();

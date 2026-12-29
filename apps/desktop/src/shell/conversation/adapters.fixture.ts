@@ -9,41 +9,18 @@
  * as raw text).
  */
 
+import { type RecordedLine } from "../../main/agent/conversation/recorded.testKit";
 import type { Transcript } from "../../model/conversation";
 import type { ProtocolAdapter } from "../../main/agent/conversation/protocolAdapter";
-import { OldJournal } from "../../main/agent/conversation/oldJournal";
 import { ClaudeAdapter } from "../../main/agent/conversation/claude/adapter";
 import { CodexAdapter } from "../../main/agent/conversation/codex/adapter";
-
-/** One line of a Claude fixture: what DevHub wrote (`>`) or the CLI printed (`<`). */
-export interface ClaudeLine {
-  readonly side: "sent" | "received";
-  readonly line: string;
-}
-
-/** Read as a conversation reads its journal's (`OldJournal`): some are captures of an earlier DevHub. */
-export function claudeLines(fixture: string): readonly ClaudeLine[] {
-  const journal = new OldJournal();
-  return fixture
-    .split("\n")
-    .filter((text) => text !== "" && !text.startsWith("#"))
-    .map((text) => {
-      if (text.startsWith("> "))
-        return { side: "sent", line: journal.sent(text.slice(2)) };
-      if (text.startsWith("< "))
-        return { side: "received", line: journal.received(text.slice(2)) };
-      throw new Error(
-        `a Claude fixture line is neither "> " nor "< ": ${text}`,
-      );
-    });
-}
 
 /** Lines written back at once by the protocol are written, as the caller does. */
 function feed(adapter: ProtocolAdapter, step: { replies: readonly string[] }) {
   for (const reply of step.replies) feed(adapter, adapter.sent(reply));
 }
 
-export function claudeTranscript(lines: readonly ClaudeLine[]): Transcript {
+export function claudeTranscript(lines: readonly RecordedLine[]): Transcript {
   const adapter = new ClaudeAdapter("boot");
   for (const { side, line } of lines) {
     feed(
@@ -52,10 +29,6 @@ export function claudeTranscript(lines: readonly ClaudeLine[]): Transcript {
     );
   }
   return adapter.transcript;
-}
-
-export function codexLines(fixture: string): readonly string[] {
-  return fixture.split("\n").filter((line) => line !== "");
 }
 
 /**

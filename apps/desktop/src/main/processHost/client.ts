@@ -30,6 +30,10 @@
  * run is the new host's.
  */
 
+import { KeptChunks } from "../terminal/keptChunks.js";
+import { endedAs } from "../../model/endedWords.js";
+import { GIVEN_UP_WORDS } from "../../model/restartBudget.js";
+import { HELPERS } from "../process/helpers.js";
 import {
 	helperEntry,
 	SupervisedProcess,
@@ -55,6 +59,7 @@ import {
 } from "../terminal/childRun.js";
 import { OWN_SSH } from "../terminal/ownSsh.js";
 import { streamTransferOf, type FromHost, type ToHost } from "./protocol.js";
+import { definedEnvironment } from "../terminal/command.js";
 
 /** The process host as its client talks to it. */
 export type HostProcess = HelperProcess<ToHost, FromHost>;
@@ -66,7 +71,7 @@ export const PROCESS_HOST_ENTRY = helperEntry("processHost");
 /** The process host as an Electron utility process. */
 export const electronHostLauncher: ProcessHostLauncher = utilityProcess(
 	PROCESS_HOST_ENTRY,
-	"DevHub Process Host",
+	HELPERS.processHost.serviceName,
 );
 
 /**
@@ -76,26 +81,9 @@ export const electronHostLauncher: ProcessHostLauncher = utilityProcess(
 export const PROCESS_HOST_GIVEN_UP = {
 	key: "process-host-given-up",
 	summary: "DevHub のコマンド起動プロセスが停止しました。",
-	detail:
-		"続けて何度か終了したため、再起動していません。コマンドは DevHub 本体から起動するので、ターミナル、Git、エージェントはそのまま使えますが、キー入力への反応が遅くなることがあります。プロセスを再起動すると元に戻ります。",
+	detail: `${GIVEN_UP_WORDS}コマンドは DevHub 本体から起動するので、ターミナル、Git、エージェントはそのまま使えますが、キー入力への反応が遅くなることがあります。プロセスを再起動すると元に戻ります。`,
 	restart: "プロセスを再起動",
 } as const;
-
-/**
- * An environment as a plain object. Main's own `process.env` is what a
- * machine's commands default to (`SshRuntime`'s), and in Electron's browser
- * process it is a host object a utility process's `postMessage` refuses to
- * clone ("[object Object] could not be cloned"): every command for an SSH
- * host failed that way until this copy.
- */
-function plainEnv(
-	env: Readonly<Record<string, string | undefined>>,
-): Record<string, string> {
-	const plain: Record<string, string> = {};
-	for (const [name, value] of Object.entries(env))
-		if (value !== undefined) plain[name] = value;
-	return plain;
-}
 
 interface Pending {
 	readonly settle: (outcome: ChildOutcome) => void;
@@ -217,7 +205,7 @@ export function processHostRunner(
 					? "DevHub is quitting"
 					: end.how === "restarted"
 						? "the process host was restarted"
-						: `the process host ended (exit code ${String(end.code)})`,
+						: `the process host ended (${endedAs({ code: end.code })})`,
 			);
 		},
 		log,
@@ -237,7 +225,9 @@ export function processHostRunner(
 			target.postMessage({
 				type: "run",
 				id,
-				request: { ...request, env: plainEnv(request.env) },
+				// A copy: main's own `process.env`, which a machine's commands
+				// default to, is a host object `postMessage` cannot clone.
+				request: { ...request, env: definedEnvironment(request.env) },
 			});
 			return {
 				outcome,
@@ -256,24 +246,16 @@ export function processHostRunner(
 			});
 			// Chunks for a reader here, kept until it asks: the host sends them
 			// as they come, with no say from the reader in how fast.
-			const queued: Uint8Array[] = [];
-			let over = false;
-			let wake: (() => void) | undefined;
-			const ping = () => {
-				const woken = wake;
-				wake = undefined;
-				woken?.();
-			};
+			const chunks = new KeptChunks<Uint8Array>();
+			if (!reading) chunks.end();
 			streams.set(id, {
 				settle: (ending) => {
-					over = true;
-					ping();
+					chunks.end();
 					settle(ending);
 				},
 				chunk: reading
 					? (chunk) => {
-							queued.push(chunk);
-							ping();
+							chunks.add(chunk);
 						}
 					: undefined,
 			});
@@ -284,7 +266,7 @@ export function processHostRunner(
 					{
 						type: "stream",
 						id,
-						spawn: { ...spawn, env: plainEnv(spawn.env) },
+						spawn: { ...spawn, env: definedEnvironment(spawn.env) },
 						ports,
 					},
 					transfer.length === 0 ? undefined : transfer,
@@ -294,22 +276,8 @@ export function processHostRunner(
 				streams.delete(id);
 				throw failure;
 			}
-			async function* read(): AsyncGenerator<Uint8Array> {
-				if (!reading) return;
-				for (;;) {
-					const chunk = queued.shift();
-					if (chunk !== undefined) {
-						yield chunk;
-						continue;
-					}
-					if (over) return;
-					await new Promise<void>((resolve) => {
-						wake = resolve;
-					});
-				}
-			}
 			return {
-				stdout: read(),
+				stdout: chunks.read(),
 				exit,
 				kill: () => {
 					if (streams.has(id)) kill("stream-kill", id, target);

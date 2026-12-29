@@ -11,7 +11,7 @@
  * whose CLI may not read it, goes as a PNG the page makes of it (`sentAsIs`).
  */
 
-import type { GuiAgentKind } from "./agentProfile.js";
+import { GUI_AGENT_KINDS, type GuiAgentKind } from "./agentProfile.js";
 
 export interface PictureKind {
   /** What it is called to the person. */
@@ -31,24 +31,24 @@ export interface PictureKind {
   readonly takenBy: readonly GuiAgentKind[];
 }
 
-const EVERY: readonly GuiAgentKind[] = [
-  "claude",
-  "codex",
-  "opencode",
-  "cursor",
-  "acp",
-];
+/** The start of `bytes` read as text: enough for an SVG to say what it is, and its size. */
+export const textHead = (bytes: Uint8Array): string =>
+  new TextDecoder().decode(bytes.subarray(0, 4096));
 
-const starts = (bytes: Uint8Array, text: string, at = 0): boolean =>
+/** Whether `bytes` say `text`, a byte a character, at `at`. */
+export const bytesSay = (bytes: Uint8Array, text: string, at = 0): boolean =>
   [...text].every((char, i) => bytes[at + i] === char.charCodeAt(0));
 
-/** An `<svg>`, after what may stand before one; never a web page with one in it. */
+/** An `<svg>`, after what may stand before one: declarations, comments and a doctype of its own. */
 const SVG_START =
-  /^\s*(?!<!doctype html|<html)<(?:svg[\s>/]|[?!][\s\S]*?<svg[\s>/])/i;
+  /^\s*(?:(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!doctype\s+svg(?:\[[\s\S]*?\]|[^>[])*>)\s*)*<svg[\s>/]/i;
+
+/** Whether `text` begins as an SVG does; never a web page with one in it. */
+export const beginsWithSvg = (text: string): boolean => SVG_START.test(text);
 
 /** The brands of the ISO file at `bytes` (its `ftyp` box), one after another. */
 function brands(bytes: Uint8Array): readonly string[] {
-  if (!starts(bytes, "ftyp", 4)) return [];
+  if (!bytesSay(bytes, "ftyp", 4)) return [];
   const end = Math.min((bytes[2]! << 8) | bytes[3]!, bytes.length);
   const found: string[] = [];
   for (let at = 8; at + 4 <= end; at += 4)
@@ -61,29 +61,29 @@ export const PICTURE_KINDS: readonly PictureKind[] = [
     name: "PNG",
     mediaType: "image/png",
     endings: [".png"],
-    matches: (b) => starts(b, "\x89PNG\r\n"),
-    takenBy: EVERY,
+    matches: (b) => bytesSay(b, "\x89PNG\r\n\x1a\n"),
+    takenBy: GUI_AGENT_KINDS,
   },
   {
     name: "JPEG",
     mediaType: "image/jpeg",
     endings: [".jpg", ".jpeg"],
-    matches: (b) => starts(b, "\xff\xd8\xff"),
-    takenBy: EVERY,
+    matches: (b) => bytesSay(b, "\xff\xd8\xff"),
+    takenBy: GUI_AGENT_KINDS,
   },
   {
     name: "GIF",
     mediaType: "image/gif",
     endings: [".gif"],
-    matches: (b) => starts(b, "GIF8"),
+    matches: (b) => bytesSay(b, "GIF8"),
     takenBy: ["claude", "opencode", "cursor"],
   },
   {
     name: "WebP",
     mediaType: "image/webp",
     endings: [".webp"],
-    matches: (b) => starts(b, "RIFF") && starts(b, "WEBP", 8),
-    takenBy: EVERY,
+    matches: (b) => bytesSay(b, "RIFF") && bytesSay(b, "WEBP", 8),
+    takenBy: GUI_AGENT_KINDS,
   },
   {
     name: "AVIF",
@@ -97,15 +97,14 @@ export const PICTURE_KINDS: readonly PictureKind[] = [
     mediaType: "image/bmp",
     endings: [".bmp"],
     // Its four reserved bytes are zero.
-    matches: (b) => starts(b, "BM") && starts(b, "\0\0\0\0", 6),
+    matches: (b) => bytesSay(b, "BM") && bytesSay(b, "\0\0\0\0", 6),
     takenBy: [],
   },
   {
     name: "SVG",
     mediaType: "image/svg+xml",
     endings: [".svg"],
-    matches: (b) =>
-      SVG_START.test(new TextDecoder().decode(b.subarray(0, 4096))),
+    matches: (b) => beginsWithSvg(textHead(b)),
     takenBy: [],
   },
 ];
@@ -130,7 +129,7 @@ export function isPictureType(mediaType: string): boolean {
 
 /** Whether it goes to an Agent as it is, whichever CLI the Agent is of. */
 export function sentAsIs(kind: PictureKind): boolean {
-  return EVERY.every((cli) => kind.takenBy.includes(cli));
+  return GUI_AGENT_KINDS.every((cli) => kind.takenBy.includes(cli));
 }
 
 /** The kinds a message to an Agent may hold: those some CLI reads. */

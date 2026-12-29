@@ -7,6 +7,7 @@
  * `test/browser`.
  */
 
+import { aBrowserTabId } from "../../model/ids.testKit.js";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { LANGUAGE_GLOBALS } from "../../browserScript/language.js";
@@ -27,8 +28,10 @@ function port(
 			}
 			return answer(op, args);
 		},
-		tabs: () => [{ id: 1, url: "https://example.test/", incognito: false }],
-		current: () => 1,
+		tabs: () => [
+			{ id: aBrowserTabId(1), url: "https://example.test/", incognito: false },
+		],
+		current: () => aBrowserTabId(1),
 	};
 }
 
@@ -134,6 +137,10 @@ describe("browser run", () => {
 		expect(locator.message).toMatch(
 			/^locator\.dragTo は DevHub のブラウザでは使えない/u,
 		);
+		const option = await run(`page.getByRole("tab", { selected: true });`);
+		expect(option.message).toMatch(
+			/^getByRole の selected は DevHub のブラウザでは使えない/u,
+		);
 		// Awaiting a page is not a thenable's call.
 		expect((await run(`const p = await page; return p === page;`)).value).toBe(
 			"true",
@@ -168,7 +175,7 @@ describe("browser run", () => {
 				}
 				return null;
 			}),
-			tabs: () => [{ id: 1, url, incognito: false }],
+			tabs: () => [{ id: aBrowserTabId(1), url, incognito: false }],
 		};
 		const outcome = await run(
 			`await page.getByRole("button", { name: "Sign in" }).click();

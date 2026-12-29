@@ -1,7 +1,6 @@
-import { addRunningAgent } from "./agents.testKit.js";
+import { addRunningAgent, codex } from "./agents.testKit.js";
 import { AppModel, type AppSnapshot } from "./appModel.js";
-import { AgentProfile } from "./agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "./ids.js";
+import { agentId, workspaceId } from "./ids.js";
 import { Workspace } from "./workspace.js";
 import { workspaceLocation } from "./location.js";
 import { freshState, type PersistedAppState } from "./stateRecord.js";
@@ -25,14 +24,6 @@ export const WS_A = workspaceId("550e8400-e29b-41d4-a716-446655440000");
 export const WS_B = workspaceId("550e8400-e29b-41d4-a716-446655440001");
 export const AG_A = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 export const AG_B = agentId("550e8400-e29b-41d4-a716-4466554400a1");
-export const codex = AgentProfile.create(
-  agentProfileId("codex"),
-  "Codex",
-  "codex",
-  "codex",
-  [],
-  new Map(),
-);
 
 /** The same state with nothing left in it, which is still a valid state. */
 export function emptied(state: PersistedAppState): PersistedAppState {

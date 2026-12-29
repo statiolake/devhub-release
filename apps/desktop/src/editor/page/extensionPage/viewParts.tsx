@@ -16,6 +16,8 @@
  * `viewKeys.ts`); its `/` and `?` line is `ViewLine` here, under the view.
  */
 
+import { keysBack } from "../../../shell/window/focusAt";
+import { ownBox } from "../../../shell/cssZoom";
 import {
   useEffect,
   useMemo,
@@ -28,7 +30,6 @@ import { createPortal } from "react-dom";
 import type {
   Action,
   Composer,
-  Role,
   Thread,
   ViewMark,
 } from "../../../../../../packages/extension-api/devhub";
@@ -38,18 +39,31 @@ import { usePageNotices } from "../../../shell/pageNotices/registry";
 import { monaco } from "../../monaco/load";
 import { readingOptions } from "../../monaco/options";
 import { subscribeEditorTheme, wornEditorTheme } from "../../monaco/theme";
-import { actionTitle } from "./actionTitle";
+import { PageButton } from "./PageButton";
 import { MarkdownView } from "./Display";
 import { submitsField } from "../personKeymap";
 import { PAGE_INPUT } from "./List";
+import { TONES } from "./tone";
 import { windowBlurred } from "./windowBlurred";
 import type { ExtensionPage } from "./surface";
-import type { ViewKeys } from "./viewKeys";
+import { ViewKeys } from "./viewKeys";
+import { layoutOnResize } from "../layoutOnResize";
+import type { MergedLine } from "../../../model/lineDiff";
 import { CommandLine } from "../CommandLine";
+import { isSearchLine } from "../../core/cmdline";
 
 /** The Editor's theme as this page wears it; none until main's first word. */
 export function useEditorTheme(): EditorThemeWire | undefined {
   return useSyncExternalStore(subscribeEditorTheme, wornEditorTheme);
+}
+
+/** A drawn view's keys, once made (`setKeys`): the page's act on it while it is `focused`. */
+export function useActingKeys(focused: boolean) {
+  const [keys, setKeys] = useState<ViewKeys>();
+  useEffect(() => {
+    keys?.setKeys(focused);
+  }, [keys, focused]);
+  return [keys, setKeys] as const;
 }
 
 let models = 0;
@@ -68,7 +82,7 @@ export function viewModel(
 }
 
 /** Set a model's text when it changed: a part draws its whole tree again often. */
-export function setText(model: monaco.editor.ITextModel, text: string): void {
+function setText(model: monaco.editor.ITextModel, text: string): void {
   if (model.getValue() !== text) model.setValue(text);
 }
 
@@ -79,7 +93,7 @@ export function viewOptions(
   marks: boolean,
 ): monaco.editor.IEditorOptions & monaco.editor.IGlobalEditorOptions {
   return {
-    ...readingOptions(theme),
+    ...readingOptions(theme.font),
     readOnlyMessage: { value: "" },
     folding: false,
     lineNumbers,
@@ -103,17 +117,6 @@ export function lineIn(
 /** Each mark's look (glyph and tone) is a class of its own in one style element. */
 const markClasses = new Map<string, string>();
 
-const TONE_COLOR: Readonly<Record<Role, string>> = {
-  error: "var(--severity-error)",
-  removed: "var(--severity-error)",
-  warning: "var(--severity-warning)",
-  changed: "var(--severity-warning)",
-  info: "var(--accent)",
-  accent: "var(--accent)",
-  added: "var(--accent)",
-  hint: "var(--primary)",
-};
-
 /** A CSS string of any text: each character by its code point. */
 function cssString(text: string): string {
   return `"${[...text].map((c) => `\\${(c.codePointAt(0) ?? 0).toString(16)} `).join("")}"`;
@@ -136,14 +139,14 @@ export function markClass(doc: Document, mark: ViewMark): string {
   markClasses.set(key, name);
   style.append(
     `.${name}::before { content: ${cssString(mark.glyph)}; color: ${
-      mark.tone === undefined ? "var(--primary)" : TONE_COLOR[mark.tone]
+      TONES[mark.tone ?? "hint"].color
     }; }\n`,
   );
   return name;
 }
 
 /** The mark decorations of `marks`, at the view lines `at` gives (none: not shown). */
-export function markDecorations(
+function markDecorations(
   doc: Document,
   marks: readonly ViewMark[],
   at: (mark: ViewMark) => number | undefined,
@@ -160,6 +163,40 @@ export function markDecorations(
       },
     ];
   });
+}
+
+/**
+ * What a part gives a view, drawn in `editor`: `text` in `language`, and in
+ * `decorations` its marks at the lines `at` gives, over `grounds`.
+ */
+export function drawPart(
+  editor: monaco.editor.ICodeEditor,
+  model: monaco.editor.ITextModel,
+  decorations: monaco.editor.IEditorDecorationsCollection,
+  {
+    text,
+    language = "plaintext",
+    marks,
+    at,
+    grounds = [],
+  }: {
+    readonly text: string;
+    readonly language: string | undefined;
+    readonly marks: readonly ViewMark[];
+    readonly at: (mark: ViewMark) => number | undefined;
+    readonly grounds?: readonly monaco.editor.IModelDeltaDecoration[];
+  },
+): void {
+  setText(model, text);
+  monaco.editor.setModelLanguage(model, language);
+  decorations.set([
+    ...grounds,
+    ...markDecorations(
+      editor.getDomNode()?.ownerDocument ?? document,
+      marks,
+      at,
+    ),
+  ]);
 }
 
 /** A mark's `hover` as the editor's tooltip while the pointer is on its glyph. */
@@ -266,7 +303,7 @@ export function Zones({
           requestAnimationFrame(() => {
             const inner = dom.firstElementChild;
             if (!(inner instanceof HTMLElement)) return;
-            const height = Math.ceil(inner.getBoundingClientRect().height);
+            const height = Math.ceil(ownBox(inner).height);
             if (height === spec.heightInPx || height === 0) return;
             spec.heightInPx = height;
             editor.changeViewZones((again) => {
@@ -344,19 +381,11 @@ function ActionButton({
   readonly onPress: () => void;
 }) {
   return (
-    <button
-      type="button"
-      className="mac-button"
+    <PageButton
+      action={action}
       data-kind={primary === true ? "primary" : undefined}
-      title={actionTitle(action)}
-      onPointerDown={(event) => {
-        // The keys stay where they are; the press is the page's.
-        event.preventDefault();
-      }}
       onClick={onPress}
-    >
-      {action.label}
-    </button>
+    />
   );
 }
 
@@ -570,14 +599,11 @@ export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
   // What had the keys when `/` was typed (the side area's page, the
   // Editor's own field) has them again when the line is left.
   const context = useMemo(() => {
-    if (keys === undefined || (kind !== "/" && kind !== "?")) return undefined;
-    const had = document.activeElement;
-    return keys.lineContext(kind, () => {
-      if (had instanceof HTMLElement && had.isConnected) had.focus();
-    });
+    if (keys === undefined || !isSearchLine(kind)) return undefined;
+    return keys.lineContext(kind, keysBack());
   }, [keys, kind]);
   if (keys === undefined) return null;
-  if (context === undefined || (kind !== "/" && kind !== "?")) return null;
+  if (context === undefined || !isSearchLine(kind)) return null;
   return (
     <CommandLine kind={kind} start="" note={keys.lineNote} context={context} />
   );
@@ -612,4 +638,76 @@ export function ViewRefused({
         ],
   );
   return null;
+}
+
+/**
+ * The one editor a view draws in: made once the theme is known, with its
+ * marks' hover and its keys; what it shows is its view's to set.
+ */
+export function useOneEditor({
+  page,
+  region,
+  focused,
+  marks,
+  lineNumbers,
+  lineOf,
+  merged,
+  compose,
+}: {
+  readonly page: ExtensionPage;
+  readonly region: string;
+  readonly focused: boolean;
+  readonly marks: { readonly current: readonly ViewMark[] };
+  readonly lineNumbers: monaco.editor.LineNumbersType;
+  /** The line of the text a mark stands on. */
+  readonly lineOf: (
+    model: monaco.editor.ITextModel,
+    mark: ViewMark,
+  ) => number | undefined;
+  readonly merged?: () => readonly MergedLine[];
+  readonly compose?: () => void;
+}) {
+  const theme = useEditorTheme();
+  const host = useRef<HTMLDivElement | null>(null);
+  const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor>();
+  const [keys, setKeys] = useActingKeys(focused);
+  const decorations = useRef<
+    monaco.editor.IEditorDecorationsCollection | undefined
+  >(undefined);
+  const ready = theme !== undefined;
+  useEffect(() => {
+    if (!ready || host.current === null) return;
+    const model = viewModel("", "plaintext");
+    const made = monaco.editor.create(host.current, {
+      ...viewOptions(theme, lineNumbers, marks.current.length > 0),
+      model,
+    });
+    const hover = hoverMarks(
+      made,
+      () => marks.current,
+      (mark) => lineOf(model, mark),
+    );
+    const viewKeys = new ViewKeys({
+      page,
+      region,
+      sides: [{ editor: made, ...(merged === undefined ? {} : { merged }) }],
+      selectedText: () => selected(made),
+      ...(compose === undefined ? {} : { compose }),
+    });
+    const unlayout = layoutOnResize(made, host.current);
+    setEditor(made);
+    setKeys(viewKeys);
+    return () => {
+      unlayout();
+      viewKeys.dispose();
+      setKeys(undefined);
+      hover.dispose();
+      made.dispose();
+      model.dispose();
+      decorations.current = undefined;
+      setEditor(undefined);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one editor per drawn view
+  }, [ready, page, region]);
+  return { theme, host, editor, keys, decorations };
 }

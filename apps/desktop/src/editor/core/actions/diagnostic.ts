@@ -15,10 +15,17 @@ import {
   hoverSections,
   SEVERITY_WORDS,
 } from "../../../model/languageRequests";
-import { noLanguageServer } from "../languageFeatures";
+import { serves } from "../languageFeatures";
 import { defineAction } from "../registry";
 import { lastLineOf } from "../targets";
-import { comparePos, rangeEnd, rangeStart, type Pos } from "../types";
+import {
+  primaryOf,
+  comparePos,
+  strictlyBetween,
+  rangeEnd,
+  rangeStart,
+  type Pos,
+} from "../types";
 
 /** One diagnostic as Markdown: its severity and who said it, then its message. */
 export function diagnosticMarkdown(d: Diagnostic): string {
@@ -26,11 +33,32 @@ export function diagnosticMarkdown(d: Diagnostic): string {
   return `**${SEVERITY_WORDS[d.severity]}**${who === "" ? "" : ` · ${plainMarkdown(who)}`}\n\n${plainMarkdown(d.message)}`;
 }
 
-/** Plain text (a message is no Markdown: `__init__`, `list[str]`) as Markdown that shows it as it is, line by line. */
+/**
+ * Plain text (a message is no Markdown: `__init__`, `list[str]`) as Markdown
+ * that shows it as it is, line by line. Brackets are written as character
+ * references: the drawing reads a backslash before one as math's delimiter
+ * (`mathDelimiters.ts`).
+ */
 export function plainMarkdown(text: string): string {
   return text
-    .replace(/[\\`*_[\]<>#|~&$]/gu, (c) => `\\${c}`)
+    .replace(/[\\`*_<>#|~&$]/gu, (c) => `\\${c}`)
+    .replace(/\[/gu, "&#91;")
+    .replace(/\]/gu, "&#93;")
     .replace(/\n/gu, "\\\n");
+}
+
+/** The float that says `here`, the diagnostics at `at`. */
+export function openDiagnostics(
+  ctx: Pick<CommandContext, "floats">,
+  at: Pos,
+  here: readonly Diagnostic[],
+): void {
+  ctx.floats.open({
+    at,
+    markdown: diagnosticsMarkdown(here),
+    about: "diagnostic",
+    prefer: "below",
+  });
 }
 
 /** Several diagnostics as one float's Markdown, a rule between them. */
@@ -57,10 +85,7 @@ export function diagnosticsAt(
   return ctx.features.diagnostics().filter(({ range }) => {
     const start = rangeStart(range);
     const end = rangeEnd(range);
-    return (
-      comparePos(at, start) === 0 ||
-      (comparePos(start, at) < 0 && comparePos(at, end) < 0)
-    );
+    return comparePos(at, start) === 0 || strictlyBetween(at, start, end);
   });
 }
 
@@ -82,21 +107,13 @@ export const diagnosticFloat = defineAction({
   keys: ["gd", "g;"],
   run(ctx) {
     if (ctx.floats.focus("diagnostic")) return;
-    if (!ctx.features.provides("diagnostics")) {
-      ctx.error(noLanguageServer(ctx, "diagnostics"));
-      return;
-    }
-    const at = ctx.cursors.cursors[ctx.cursors.primary].head;
+    if (!serves(ctx, "diagnostics")) return;
+    const at = primaryOf(ctx.cursors).head;
     const here = onLine(ctx, at);
     if (here.length === 0) {
       ctx.error("カーソル位置に診断はありません");
       return;
     }
-    ctx.floats.open({
-      at,
-      markdown: diagnosticsMarkdown(here),
-      about: "diagnostic",
-      prefer: "below",
-    });
+    openDiagnostics(ctx, at, here);
   },
 });

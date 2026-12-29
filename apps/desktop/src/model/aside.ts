@@ -1,3 +1,5 @@
+export const ASK_IT_AGAIN = "もう一度聞いてください。";
+
 /**
  * 横の質問 (`/btw`): a question asked beside an Agent's conversation, answered
  * from that conversation without touching it (`docs/agent-gui.md`, "A
@@ -9,6 +11,9 @@
  * conversation as it is then and the earlier questions and answers given with
  * it, so nothing runs between two of them.
  */
+
+/** What it is called wherever it is named. */
+export const ASIDES_NAME = "横の質問";
 
 /**
  * How long a question may take. An answer is one request to the model, but on
@@ -60,8 +65,7 @@ export function asideLeft(aside: Aside): Aside {
         ...aside,
         outcome: {
           kind: "failed",
-          reason:
-            "答えが届く前に DevHub かエージェントが止まりました。もう一度聞いてください。",
+          reason: `答えが届く前に DevHub かエージェントが止まりました。${ASK_IT_AGAIN}`,
         },
       }
     : aside;

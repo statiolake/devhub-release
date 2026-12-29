@@ -3,11 +3,15 @@
  * (`main/shell/childAgents.ts`), and the child's answer is the command's.
  */
 
+import { sendLine } from "../words/agent.js";
+import { isSessionId } from "../../../../model/ids.js";
 import { shortId } from "../../../../model/idNames.js";
-import { agentProfileId, isSessionId } from "../../../../model/ids.js";
 import { isOwnSession } from "../../../../model/ownSessions.js";
 import { Refusal } from "../../../../model/refusal.js";
-import { MAX_AGENT_WAIT_SECONDS } from "../../../../model/verbCards.js";
+import {
+	MAX_AGENT_WAIT_SECONDS,
+	NEEDS_TASK_TEXT,
+} from "../../../../model/verbCards.js";
 import {
 	type Child,
 	childAnswerSaid,
@@ -49,8 +53,7 @@ async function child(
 	command: Extract<TellCommand, { verb: "agent-child" }>,
 ): Promise<TellAnswer> {
 	const parent = call.callerAgent(["agent", "child"]);
-	if (command.text.trim() === "")
-		throw new Refusal("--text に頼むことを付けてください。");
+	if (command.text.trim() === "") throw new Refusal(`${NEEDS_TASK_TEXT}。`);
 	if (isOwnSession(parent.meta))
 		throw new Refusal(
 			"子エージェントを始められるのは、サイドバーに自分の行があるエージェントだけです。ここは別のエージェントの会話の中で動くセッションなので、何も始めていません。自分で進めるか、要ることを最後の返答に書いて番を終えてください。",
@@ -69,7 +72,7 @@ async function child(
 	modelFits(profile, command.model, wrong);
 	if (wrong.length > 0) throw new Refusal(wrong.join("\n"));
 	const workspace = call.workspaceOf(parent);
-	const profileId = agentProfileId(profile!.id);
+	const profileId = profile!.id;
 	const { resume } = command;
 	if (resume !== undefined) {
 		if (!isSessionId(resume))
@@ -79,7 +82,7 @@ async function child(
 		const live = ports.knownSession(profileId, resume).liveAgentId;
 		if (live !== undefined)
 			throw new Refusal(
-				`セッション ${resume} はエージェント ${live} が動かしています。いま伝えるなら devhub --tell agent send ${shortId(live)} --text "…" を使ってください。何も始めていません。`,
+				`セッション ${resume} はエージェント ${live} が動かしています。いま伝えるなら ${sendLine(shortId(live))} を使ってください。何も始めていません。`,
 			);
 		if (
 			!(await ports.sessionPresent(

@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync } from "node:fs";
-import { isMissing } from "../model/atomicFile.js";
+import { isMissing } from "../model/isMissing.js";
 import { basename, dirname, join } from "node:path";
 
 /**
@@ -17,8 +17,12 @@ export function whereReally(path: string): string | undefined {
 	} catch (error: unknown) {
 		if (!isMissing(error)) throw error;
 	}
-	if (lstatSync(path, { throwIfNoEntry: false }) !== undefined)
-		return undefined;
+	if (isTaken(path)) return undefined;
 	const parent = whereReally(dirname(path));
 	return parent === undefined ? undefined : join(parent, basename(path));
+}
+
+/** Whether something has the name `path`: a link that leads nowhere too, which a write would follow. */
+export function isTaken(path: string): boolean {
+	return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }

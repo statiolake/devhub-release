@@ -3,6 +3,7 @@
  * round, given up on, and followed again when the person asks.
  */
 
+import { HandClock } from "../../../model/clock.testKit.js";
 import type { Clock } from "../../../model/clock.js";
 import { sessionId } from "../../../model/ids.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
@@ -18,7 +19,6 @@ import {
 import { FakeHost, FakeMachine, type LinkCommand } from "./fakeHost.testKit.js";
 import type { AgentConversation } from "./conversation.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import { HandClock } from "./limitResume.testKit.js";
 import { openedLater, SLEEP_MARK, hostOn } from "./conversationHost.js";
 import { portFailure } from "../../terminal/ports.js";
 import { bothRead } from "../../../model/refusal.js";

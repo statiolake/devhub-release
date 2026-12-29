@@ -137,7 +137,6 @@ describe("one controlling Issue per task, on load", () => {
   it("drops what is not a GitHub Issue or pull request, and a PR-only task's pull requests, each said", () => {
     const { parsed, file } = stored([
       task(1, { links: ["https://example.com/doc", P1] }),
-      task(2, { links: [I1, P2, I2], done: { at: 5 } }),
     ]);
     const {
       file: after,
@@ -154,18 +153,10 @@ describe("one controlling Issue per task, on load", () => {
     expect(notices[1]).toBe(
       "- %1「T1」: Issue がなく PR だけ (acme/app#10): PR が閉じる Issue は GitHub を読まないと決められないので、PR を外した。このタスクは Issue なし",
     );
-    // A done task keeps its first Issue; the rest is not split off.
-    expect(after.tasks.find((one) => one.id === 2)).toMatchObject({
-      issue: I1,
-      pulls: [],
-    });
-    expect(after.tasks).toHaveLength(2);
     // One line of the log per thing dropped.
     expect(said.slice(1)).toEqual([
       "%1's link https://example.com/doc was dropped: a task links only its Issue and that Issue's pull requests.",
       `%1's pull request ${P1} was dropped: the task has no Issue, and which Issue the pull request closes cannot be read without GitHub; the task starts with no pull requests.`,
-      `%2's pull request ${P2} was dropped: the task is done; the task starts with no pull requests.`,
-      `%2's further Issue ${I2} was dropped: the task is done, so it is not split into a task per Issue.`,
     ]);
   });
 

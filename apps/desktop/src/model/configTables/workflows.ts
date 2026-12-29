@@ -6,6 +6,7 @@
  * `projectWorkflow.ts`.
  */
 
+import { APPROVE_YES } from "../escalationKinds.js";
 import { joined } from "../japaneseSpacing.js";
 import { retiredWord } from "../retiredWords.js";
 import { OBSERVED_KINDS } from "../row.js";
@@ -38,6 +39,8 @@ const filled = (hint: string) => ({
   rule: (text: string) => (isBlank(text) ? refusal(hint) : undefined),
 });
 
+const NEEDS_A_START = "starts_with には、空でない文字列を書いてください。";
+
 /**
  * How the value of a fact is compared, by what the fact is: true or false,
  * one word, or some of them.
@@ -55,12 +58,8 @@ const COMPARED = {
       example: "open",
     }),
     starts_with: setting(TEXT, {
-      refused: () =>
-        refusal("starts_with には、空でない文字列を書いてください。"),
-      rule: (text) =>
-        text === ""
-          ? refusal("starts_with には、空でない文字列を書いてください。")
-          : undefined,
+      refused: () => refusal(NEEDS_A_START),
+      rule: (text) => (text === "" ? refusal(NEEDS_A_START) : undefined),
       means: "事実がこの文字列で始まる。",
       example: "release/",
     }),
@@ -226,9 +225,12 @@ const EXIT_APPROVAL_RULE =
 /** What `mute` takes, said when it is refused. */
 const MUTE_RULE = `mute には、タスクのカードで見るイベントを重複なく並べます: ${[...OBSERVED_KINDS].join(", ")}`;
 
+/** The ways a task is done in a state: what `done` takes. */
+const DONE_WAYS =
+  '"confirm"（task done が done を上げ、マスターの 完了 で閉じる）、"self"（task done で確かめずにすぐ閉じる。完了 と同じ）、"auto"（タスクがその状態に入るとすぐ DevHub が規則で閉じる）';
+
 /** What `done` takes, said when it is refused. */
-const DONE_RULE =
-  'done には "confirm" (task done がマスターに聞く)、"self" (task done ですぐ閉じる)、"auto" (タスクがこの状態に入るとすぐ DevHub が閉じる) のどれかを書きます';
+const DONE_RULE = `done には ${DONE_WAYS} のどれかを書きます`;
 
 /** `rule`, and what the state called `name` has instead. */
 const notBy = (rule: string, name: unknown, value: unknown): string =>
@@ -297,8 +299,7 @@ const STATE_KEYS = {
    */
   approval: setting(TEXT, {
     ...filled(APPROVAL_RULE),
-    means:
-      '"<step>" の状態には、その工程についてのメンバーのエスカレーション（--step）にマスターの答えが「すすめてよい」のときだけ入る（留まるのは止めず、出ると使い切る）。',
+    means: `"<step>" の状態には、その工程についてのメンバーのエスカレーション（--step）にマスターの答えが「${APPROVE_YES}」のときだけ入る（留まるのは止めず、出ると使い切る）。`,
     example: "publish",
   }),
   /**
@@ -310,8 +311,7 @@ const STATE_KEYS = {
    */
   exit_approval: setting(TEXT, {
     ...filled(EXIT_APPROVAL_RULE),
-    means:
-      '"<step>" の状態は、その工程の「すすめてよい」があるときだけ出られる。approval と exit_approval のどちらかを工程なしで越える GitHub での移動は、移動ごとに 1 度メンバー、リーダー、マスターに伝え、書き戻さない。',
+    means: `"<step>" の状態は、その工程の「${APPROVE_YES}」があるときだけ出られる。approval と exit_approval のどちらかを工程なしで越える GitHub での移動は、移動ごとに 1 度メンバー、リーダー、マスターに伝え、書き戻さない。`,
     example: "publish",
   }),
   /**
@@ -320,15 +320,15 @@ const STATE_KEYS = {
    * 「完了」 closes the task; `self` — `task done` closes it at once, as
    * 「完了」 would; `auto` — DevHub closes it by rule as soon as it is read
    * in the state (the completion evaluator), `task done` there closing it
-   * at once too. Absent: `task done` is refused there.
+   * at once too. Absent: `task done` there raises the escalation with the
+   * state said at its head, for the master to judge.
    */
   done: setting(
     { type: "enum", values: ["confirm", "self", "auto"] },
     {
       refused: (value, state) =>
         refusal(notBy(DONE_RULE, state?.["name"], value)),
-      means:
-        'その状態でのタスクの完了の仕方: "confirm"（task done が done を上げ、マスターの 完了 で閉じる）、"self"（task done で確かめずにすぐ閉じる。完了 と同じ）、"auto"（タスクがその状態に入るとすぐ DevHub が規則で閉じる — いつかは自分の when が言う。例: { fact = "cards.all_closed", equals = true }。エージェントを止め、ワークツリーを消す。そうした状態は work も entry も持たない）。なければ、そこでは task done を断る。',
+      means: `その状態でのタスクの完了の仕方: ${DONE_WAYS}。"auto" の状態に入るのがいつかは自分の when が言う（例: { fact = "cards.all_closed", equals = true }）。エージェントの番はなく、エージェントを止めてワークツリーを消す。そこで作業する者はいないので work も entry も drop も持たず、そこでの task done もすぐ閉じる。done がなければ、task done はいまの状態を先頭に書いて done を上げ、マスターが決める。`,
       example: "confirm",
     },
   ),
@@ -381,7 +381,7 @@ function stateRefusal(state: WorkflowState): ValueRefusal | undefined {
   if (auto && when.length === 0)
     return at(
       "done",
-      `状態「${name}」は done = "auto" で条件がありません: ほかのどの状態にも当てはまらないタスクをすべて閉じてしまいます。作業が終わる条件を when に書いてください (例: { fact = "cards.all_closed", equals = true })`,
+      `状態「${name}」は done = "auto" で条件がありません: ほかのどの状態にも当てはまらないタスクをすべて閉じてしまいます。作業が終わる条件を when に書いてください（例: { fact = "cards.all_closed", equals = true }）`,
     );
   // DevHub enters a task into a state to put work back in; entering one that
   // closes it would close the work instead.
@@ -393,7 +393,7 @@ function stateRefusal(state: WorkflowState): ValueRefusal | undefined {
   if (entry !== undefined && when.length === 0)
     return at(
       "entry",
-      `状態「${name}」には条件 (when) がありません: 入れたタスクがこの状態にあると読めません。when を書くか、entry を消してください`,
+      `状態「${name}」には条件（when）がありません: 入れたタスクがこの状態にあると読めません。when を書くか、entry を消してください`,
     );
   // The primary entry point is entered by DevHub: it needs an entry.
   if (primary !== undefined && entry === undefined)

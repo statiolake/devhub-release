@@ -29,6 +29,12 @@
  * more is a list, which is the picker.
  */
 
+import { caretToEnd } from "../../fieldCaret";
+import { ringPlace } from "../../../model/ringPlace";
+import { useBackdropPress } from "./backdropPress";
+import { FieldError } from "../FieldError";
+import { busyMarks } from "../busyMarks";
+import { tabStops } from "../../accessibility/tabStops";
 import { Answers } from "./Answers";
 import { answerKey } from "./answerKey";
 import { BusyGlyph } from "../BusyGlyph";
@@ -166,13 +172,14 @@ export function Dialog({
   ].filter((one) => one !== undefined);
   // Nothing to answer with is nothing to type.
   const answerable = given.some((one) => one.unavailable === undefined);
+  /** Nothing typed changes what is answered: it is answered, or cannot be. */
+  const fixed = taken !== undefined || !answerable;
   // What Return takes: the default answer, or Cancel where there is none.
   const fallback = answers.default?.id ?? CANCEL;
   const home = useInitialFocus<HTMLElement>((element) => {
     // A name is typed over; a message of several lines is amended.
     if (element instanceof HTMLInputElement) element.select();
-    else if (element instanceof HTMLTextAreaElement)
-      element.setSelectionRange(element.value.length, element.value.length);
+    else if (element instanceof HTMLTextAreaElement) caretToEnd(element);
   });
   const panel = useRef<HTMLElement>(null);
   const take = (id: string) => {
@@ -212,22 +219,20 @@ export function Dialog({
     }
     if (event.key === "Tab") {
       // The keys stay in the dialog.
-      const stops = [
-        ...(panel.current?.querySelectorAll<HTMLElement>(
-          // A roving tabindex's other members (`-1`) are no stop.
-          'input:not(:disabled):not([tabindex="-1"]), textarea, select, button:not(:disabled), [tabindex="0"]',
-        ) ?? []),
-      ];
+      const stops = panel.current === null ? [] : tabStops(panel.current);
       if (stops.length === 0) return;
       const at = stops.indexOf(document.activeElement as HTMLElement);
       // From no stop (the content's own home), to the first or the last.
       const next = event.shiftKey
         ? stops.at(at <= 0 ? -1 : at - 1)
-        : stops[(at + 1) % stops.length];
+        : stops[ringPlace(at + 1, stops.length)];
       event.preventDefault();
       next?.focus();
     }
   };
+  const backdrop = useBackdropPress(() => {
+    if (taken === undefined) onCancel();
+  });
   const button = (
     id: string,
     label: string,
@@ -248,8 +253,7 @@ export function Dialog({
             : undefined
       }
       data-destructive={more.destructive === true ? "" : undefined}
-      data-busy={taken === id ? "" : undefined}
-      aria-busy={taken === id || undefined}
+      {...busyMarks(taken === id)}
       disabled={
         more.unavailable !== undefined ||
         taken !== undefined ||
@@ -281,16 +285,7 @@ export function Dialog({
           destructive,
         });
   return createPortal(
-    <div
-      className="mac-dialog-scrim"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          event.preventDefault();
-          if (taken === undefined) onCancel();
-        }
-      }}
-    >
+    <div className="mac-dialog-scrim" role="presentation" {...backdrop}>
       <section
         ref={panel}
         className="mac-dialog mac"
@@ -320,7 +315,7 @@ export function Dialog({
             placeholder={field.placeholder}
             spellCheck={false}
             value={text}
-            readOnly={taken !== undefined || !answerable}
+            readOnly={fixed}
             onChange={(event) => {
               setText(event.target.value);
             }}
@@ -337,30 +332,21 @@ export function Dialog({
             spellCheck={false}
             autoComplete="off"
             value={text}
-            readOnly={taken !== undefined || !answerable}
+            readOnly={fixed}
             onChange={(event) => {
               setText(event.target.value);
             }}
           />
         )}
         {field?.error === undefined ? null : (
-          <p
-            id={errorId}
-            className="mac-field-note"
-            data-tone="error"
-            role="alert"
-          >
-            {field.error}
-          </p>
+          <FieldError id={errorId}>{field.error}</FieldError>
         )}
         {children}
 
         {/* One line either way: why it cannot go, or did not, in the
             place of what would have been said while it could. */}
         {(failure ?? problem) !== undefined ? (
-          <p className="mac-field-note" data-tone="error" role="alert">
-            {failure ?? problem}
-          </p>
+          <FieldError>{failure ?? problem}</FieldError>
         ) : note === undefined || note === null ? null : (
           <div className="mac-dialog-note" role="status">
             {note}

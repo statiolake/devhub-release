@@ -6,7 +6,7 @@
   container: conversation-composer / inline-size;
   position: relative;
   width: 100%;
-  max-width: calc(var(--measure) + 2 * var(--gutter));
+  max-width: var(--column-width);
   flex: none;
   padding: 0 var(--gutter) var(--space-3);
   margin: 0 auto;
@@ -24,7 +24,7 @@
   padding: var(--space-3) var(--space-3) var(--space-2);
   border-radius: var(--radius-large);
   background: var(--field);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
   cursor: text;
   transition: background-color var(--motion-base) var(--ease-standard);
 }
@@ -33,15 +33,10 @@
   background: var(--field-disabled);
 }
 
-/* The field is as tall as what is in it, from one line up to 40% of the
-   view, and the browser does the measuring (`field-sizing`). A script would
-   measure a pooled pane, mounted hidden, before it has a width. */
+/* The field grows (`.mac-field-grows`) from one line. */
 .conversation-composer-input {
-  field-sizing: content;
   min-height: var(--leading);
-  max-height: 40vh;
   line-height: var(--leading);
-  resize: none;
 }
 
 .conversation-composer-input:disabled {
@@ -54,7 +49,7 @@
 .conversation-skill {
   border-radius: var(--radius-small);
   background: color-mix(in srgb, var(--accent) var(--ink-tint), transparent);
-  box-shadow: 0 0 0 1px
+  box-shadow: 0 0 0 var(--hairline)
     color-mix(in srgb, var(--accent) var(--ink-tint), transparent);
   color: var(--accent-ink);
 }
@@ -127,7 +122,7 @@
 }
 
 .conversation-stop {
-  animation: conversation-pop-in var(--motion-slower) var(--ease-pop);
+  animation: mac-pop-in var(--motion-slower) var(--ease-pop);
 }
 
 /* Dictation (`dictation.ts`): the microphone, an icon button as quiet as
@@ -201,20 +196,14 @@
   color: var(--severity-error);
 }
 
-/* The commands or skills being completed (`OptionList`), over the field: as
-   the setting picker's, the one float with a list (`mac-float`), grown from
-   the edge it opens from. */
+/* The commands or skills being completed (`OptionList`): the float over the
+   field, as wide as it. Its box is the composer's, a gutter wider and, at the
+   top, a little taller than the field. */
 .conversation-completions {
-  position: absolute;
-  z-index: var(--z-pane-menu);
   right: var(--gutter);
   bottom: calc(100% - var(--space-1));
   left: var(--gutter);
-  display: flex;
-  flex-direction: column;
-  max-height: 40vh;
   transform-origin: 50% 100%;
-  animation: picker-popover-in var(--motion-base) var(--ease-enter);
 }
 
 /* Where the composer stands, for an Agent that has ended
@@ -227,7 +216,7 @@
   padding: var(--space-3);
   border-radius: var(--radius-large);
   background: var(--field);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
 }
 
 .conversation-ended-words {

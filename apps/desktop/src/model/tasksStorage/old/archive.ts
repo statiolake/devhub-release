@@ -1,6 +1,6 @@
 /** The archive's text (`model/archive.ts`) in an older form, turned into today's. */
 
-import { isRecord } from "../../escalationChecks.js";
+import { isRecord } from "../../record.js";
 
 /**
  * How the archive kept beside a tasks file of `version` is turned into

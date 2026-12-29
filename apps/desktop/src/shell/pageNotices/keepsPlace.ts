@@ -11,6 +11,8 @@
  *   scrolled just into it, the one move there is.
  */
 
+import { roomBelow } from "../scrollRoom";
+import { ownBox } from "../cssZoom";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 /** The room at a list's foot that keeps it in place, in px. */
@@ -40,9 +42,7 @@ export function useKeepsPlace(
       places.current.set(target, target.scrollTop);
       const room = roomOf(target);
       if (room === 0) return;
-      const under =
-        target.scrollHeight - target.clientHeight - target.scrollTop;
-      giveRoom(target, Math.max(0, room - Math.max(0, under)));
+      giveRoom(target, Math.max(0, room - Math.max(0, roomBelow(target))));
     };
     drawn.addEventListener("scroll", scrolled, true);
     return () => {
@@ -61,8 +61,8 @@ export function useKeepsPlace(
       const typed = document.activeElement;
       if (!(typed instanceof HTMLElement) || !page.current?.contains(typed))
         return;
-      const seen = page.current.getBoundingClientRect();
-      const field = typed.getBoundingClientRect();
+      const seen = ownBox(page.current);
+      const field = ownBox(typed);
       if (field.bottom > seen.top && field.top < seen.bottom + now - before)
         typed.scrollIntoView({ block: "nearest" });
       return;

@@ -20,6 +20,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { TEST_FILE } from "../test/testFiles.ts";
+
 const DESKTOP = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const REPO = resolve(DESKTOP, "../..");
 const API = join(REPO, "packages/extension-api");
@@ -31,6 +33,7 @@ const EVERYTHING = [
   "apps/desktop/test/freshModules.ts",
   "apps/desktop/test/sharedProcess.ts",
   "apps/desktop/test/sharedPage.ts",
+  "apps/desktop/test/testFiles.ts",
   "apps/desktop/test/tmuxSockets.ts",
   "apps/desktop/test/stubs/",
   "apps/desktop/tsconfig",
@@ -39,7 +42,6 @@ const EVERYTHING = [
 ];
 
 const CODE = /\.(?:[cm]?[jt]sx?)$/u;
-const TEST = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 
 const changed = process.argv.slice(2);
 if (
@@ -139,7 +141,7 @@ while (queue.length > 0) {
 }
 
 for (const file of [...reached].sort()) {
-  if (file.startsWith(`${DESKTOP}/`) && TEST.test(file) && isFile(file)) {
+  if (file.startsWith(`${DESKTOP}/`) && TEST_FILE.test(file) && isFile(file)) {
     console.log(relative(DESKTOP, file));
   }
 }

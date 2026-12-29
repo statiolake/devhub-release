@@ -5,7 +5,12 @@
  * `<id>/` beside it.
  */
 
-import { isSessionId, type SessionId } from "../../../../model/ids.js";
+import { PRIVATE_FOLDER } from "../../../../model/atomicFile.js";
+import {
+	isSessionId,
+	type SessionId,
+	asSessionId,
+} from "../../../../model/ids.js";
 import {
 	copyFileSync,
 	cpSync,
@@ -34,7 +39,7 @@ export function claudeProjectName(cwd: string): string {
 export const CLAUDE_TRANSCRIPT_END = ".jsonl";
 
 /** Session `session`'s file, in its project's folder; also as a script names it (`$1`, `$3`). */
-export const claudeSessionFile = (project: string, session: SessionId) =>
+export const claudeSessionFile = (project: string, session: string) =>
 	`${project}/${session}${CLAUDE_TRANSCRIPT_END}`;
 
 /** The folder of what the session spawned, beside its file. */
@@ -110,21 +115,24 @@ export const claudeProcess = (folder: string, pid: string) =>
 export function claudeProcessSession(text: string): SessionId | undefined {
 	try {
 		const value: unknown = JSON.parse(text);
-		const session = isJsonObject(value) ? value["sessionId"] : undefined;
-		return typeof session === "string" && isSessionId(session)
-			? session
-			: undefined;
+		return isJsonObject(value) ? asSessionId(value["sessionId"]) : undefined;
 	} catch {
 		// Cut off or no JSON: it names none, which the caller says.
 		return undefined;
 	}
 }
 
+/** What a transcript is a transcript of: a session, or one subagent of it. */
+export interface TranscriptOf {
+	readonly session: SessionId;
+	readonly subagent?: string;
+}
+
 /** What `path`, under config dir `configDir`, is the transcript of: a session, or a subagent of one. */
 export function claudeTranscriptOf(
 	configDir: string,
 	path: string,
-): { readonly session: SessionId; readonly subagent?: string } | undefined {
+): TranscriptOf | undefined {
 	const parts = pathBelow(path, claudeProjects(configDir))?.split("/") ?? [];
 	if (parts.length === 2 && parts[1]!.endsWith(CLAUDE_TRANSCRIPT_END))
 		return transcript(parts[1]!.slice(0, -CLAUDE_TRANSCRIPT_END.length));
@@ -177,7 +185,7 @@ export const localSessionFiles: SessionFiles = {
 			throw new Error(`not a session to copy: ${project}/${session}`);
 		const source = join(claudeProjects(from), project);
 		const target = join(claudeProjects(to), project);
-		mkdirSync(target, { recursive: true, mode: 0o700 });
+		mkdirSync(target, { recursive: true, mode: PRIVATE_FOLDER });
 		copyFileSync(
 			claudeSessionFile(source, session),
 			claudeSessionFile(target, session),

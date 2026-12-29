@@ -24,28 +24,32 @@
  */
 
 import type { MachineId } from "../../model/machineId.js";
-import { TmuxTerminalRuntime } from "./tmux.js";
-import { dirname, join } from "node:path";
 import {
-	remoteCliBinDirectory,
-	remotePaneToolsDirectory,
-	remoteProfileTag,
-} from "./launcher.js";
+	TmuxTerminalRuntime,
+	type TmuxTerminalRuntimeOptions,
+} from "./tmux.js";
+import { dirname, join } from "node:path";
+import { remoteCliBinDirectory, remotePaneToolsDirectory } from "./launcher.js";
+import { remoteProfileTag } from "../runtime/profileTag.js";
 import type { Runtime } from "../runtime/runtime.js";
 import type { SettingsReader } from "../shell/runningSettings.js";
-import type { SocketName, StateNames } from "./ports.js";
+import type { SocketName } from "./ports.js";
 import { themePublicationIfInstalled } from "../shell/themePublication.js";
 import { devhubProduct } from "../product.js";
 import { isThisMachine } from "../../model/machineId.js";
 
-export interface TerminalRuntimesOptions {
+/** What one adapter takes that is the same for every machine, and what each is made of. */
+export interface TerminalRuntimesOptions
+	extends Pick<
+		TmuxTerminalRuntimeOptions,
+		"effectiveSocketName" | "owner" | "named" | "reportAnomaly"
+	> {
 	/**
 	 * The settings DevHub runs on, asked as each machine's adapter is built:
 	 * `[runtimes] tmux_args` as it is then, the shell and the history as each
 	 * terminal is started.
 	 */
 	readonly settings: SettingsReader;
-	readonly effectiveSocketName: string;
 	/**
 	 * This DevHub's control socket, on this Mac.
 	 *
@@ -55,12 +59,6 @@ export interface TerminalRuntimesOptions {
 	 * put two `devhub` scripts at one name. See `remoteCliBinDirectory`.
 	 */
 	readonly controlSocketPath: string;
-	/** This DevHub's owner id (`terminal/owner.ts`), for every machine's sessions. */
-	readonly owner: string;
-	/** `TmuxTerminalRuntimeOptions.named`. */
-	readonly named: () => StateNames;
-	/** Where an anomaly nobody is waiting for goes (`TmuxTerminalRuntimeOptions.reportAnomaly`). */
-	readonly reportAnomaly?: (failure: unknown, what: string) => void;
 	/**
 	 * Put DevHub's `devhub` command on a machine that is not this one: the
 	 * shim in `remoteCliBinDirectory`, which every pane there has in front of

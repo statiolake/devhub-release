@@ -12,6 +12,7 @@
  * Pure.
  */
 
+import { withoutQuery } from "./urlText.js";
 import type { CommandId } from "./commands.js";
 
 /** Where a file opens other than the Editor. */
@@ -46,7 +47,7 @@ export function isBrowserOpener(value: unknown): value is BrowserOpener {
  * (`textLinks.ts`); a `file://` URL is read as its path.
  */
 export function isHtmlFile(path: string): boolean {
-  const bare = path.replace(/^file:\/\//iu, "").replace(/[?#].*$/u, "");
+  const bare = withoutQuery(path.replace(/^file:\/\//iu, ""));
   return /\.html?$/iu.test(bare);
 }
 

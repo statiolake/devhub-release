@@ -5,6 +5,7 @@
  * of each change.
  */
 
+import type { ForwardOperation } from "./controlMaster.js";
 import { reasonOf } from "../../model/failure.js";
 import { type Reason, Refusal, sameReason } from "../../model/refusal.js";
 import { programWhy } from "../../model/programSaid.js";
@@ -26,7 +27,7 @@ interface ControlSocketForwardPorts {
 	/** The master's process now; undefined: there is none. */
 	masterPid(): Promise<number | undefined>;
 	/** The master's own answer to a reverse forward of `spec`. */
-	mux(operation: "forward" | "cancel", spec: string): Promise<ExecResult>;
+	mux(operation: ForwardOperation, spec: string): Promise<ExecResult>;
 	sh(
 		script: string,
 		extra: { readonly args: readonly string[] },
@@ -127,7 +128,7 @@ export class ControlSocketForward {
 			if (removed.code !== 0) throw saidFileError(forward.remote, removed);
 			const result = await this.#ports.mux("forward", spec);
 			if (result.code !== 0)
-				throw this.#notForwarded(programWhy(result.stderr.toString("utf8")));
+				throw this.#notForwarded(programWhy(result.stderr));
 			const bound = await this.#ports.sh('test -S "$1"', {
 				args: [forward.remote],
 			});
@@ -137,7 +138,7 @@ export class ControlSocketForward {
 				args: [forward.cli],
 			});
 			if (probe.code !== 0) {
-				const said = programWhy(probe.stderr.toString("utf8"));
+				const said = programWhy(probe.stderr);
 				throw new Refusal(
 					`DevHub did not answer: ${said}`,
 					`${this.#ports.host} の devhub コマンドから DevHub につながりませんでした（devhub: ${said}）。`,

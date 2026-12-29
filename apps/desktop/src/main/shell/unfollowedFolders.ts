@@ -10,10 +10,11 @@ import { failureText } from "../../model/failure.js";
 import { unfollowedWords } from "../../model/unfollowedWords.js";
 import type { FollowFailed } from "../runtime/followedFolder.js";
 import type { BoardNotice } from "./noticeBoard.js";
+import { FILES_NAME } from "../../model/editorSession.js";
 
 /** What of DevHub's shows the folder. */
 const SHOWN_IN = {
-	tree: "ファイルツリー",
+	tree: FILES_NAME,
 	file: "エディタ",
 	settings: "設定ファイル",
 } as const;

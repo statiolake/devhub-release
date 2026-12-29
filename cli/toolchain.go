@@ -59,11 +59,7 @@ func runToolchain(command Command, socketPath string, launcher Launcher, caller 
 		if err != nil {
 			return Response{}, err
 		}
-		line, err := encodeLine(request)
-		if err == nil {
-			_, err = opened.connection.Write(line)
-		}
-		if err != nil {
+		if err := say(opened.connection, request); err != nil {
 			opened.Close()
 			return Response{}, err
 		}
@@ -106,16 +102,14 @@ func forwardStdin(stdin io.Reader, session *Session) {
 	for {
 		count, err := stdin.Read(buffer)
 		if count > 0 {
-			line, _ := encodeLine(toolchainInput{Stdin: base64.StdEncoding.EncodeToString(buffer[:count])})
-			if _, werr := session.connection.Write(line); werr != nil {
+			if say(session.connection, toolchainInput{Stdin: base64.StdEncoding.EncodeToString(buffer[:count])}) != nil {
 				return
 			}
 		}
 		if err != nil {
 			// EOF, or a stdin that cannot be read (a closed one): the program
 			// gets the end of its input either way.
-			line, _ := encodeLine(toolchainInput{StdinEnd: true})
-			_, _ = session.connection.Write(line)
+			_ = say(session.connection, toolchainInput{StdinEnd: true})
 			return
 		}
 	}

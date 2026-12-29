@@ -454,6 +454,24 @@ counts() {
 	EOF
 }
 
+# A stage's line in the summary: how it ended, how long it took, what its log counts.
+result() {
+	local name="$1" status="$2" took="$3" summary
+	summary="$(counts "$LOG_DIR/$name.log")"
+	if [ "$status" = 0 ]; then
+		RESULTS+=("$(printf '%-10s  ok    %4ds  %s' "$name" "$took" "$summary")")
+	else
+		RESULTS+=("$(printf '%-10s  FAIL  %4ds  %s (exit %s)' "$name" "$took" "$summary" "$status")")
+		FAILED=1
+	fi
+}
+
+stop_if_failed() {
+	[ "$FAILED" = 1 ] && [ "$STOP" = 1 ] || return 0
+	summarize
+	exit 1
+}
+
 run_stage() {
 	local name="$1"
 	shift
@@ -461,18 +479,9 @@ run_stage() {
 	printf '\n\033[1m==> %s\033[0m  (log: %s)\n' "$name" "${log#"$REPO_ROOT"/}"
 	"$@" 2>&1 | tee "$log"
 	status=${PIPESTATUS[0]}
-	local took=$((SECONDS - started)) summary
-	summary="$(counts "$log")"
-	if [ "$status" = 0 ]; then
-		RESULTS+=("$(printf '%-10s  ok    %4ds  %s' "$name" "$took" "$summary")")
-	else
-		RESULTS+=("$(printf '%-10s  FAIL  %4ds  %s (exit %s)' "$name" "$took" "$summary" "$status")")
-		FAILED=1
-		if [ "$STOP" = 1 ]; then
-			summarize
-			exit 1
-		fi
-	fi
+	local took=$((SECONDS - started))
+	result "$name" "$status" "$took"
+	stop_if_failed
 }
 
 # --- stamps -----------------------------------------------------------------
@@ -504,11 +513,15 @@ stamp_write() { # name hash witness
 	mkdir -p "$STAMP_DIR" && echo "$2 $(mtime "$3")" >"$STAMP_DIR/$1"
 }
 
+# What Electron runs of the built app: "main" in its package.json.
+desktop_main() { echo "apps/desktop/$(node -p 'require("./apps/desktop/package.json").main')"; }
+
 # The desktop build, unless the last one was of exactly these inputs: its
 # sources, the workspace's lockfile, and the key of its tools.
 # DEVHUB_REBUILD=1 builds regardless.
 desktop_build() {
-	local stamp witness=apps/desktop/out/bundle/main.js
+	local stamp witness
+	witness="$(desktop_main)"
 	stamp="$(tree_stamp apps/desktop packages cli pnpm-lock.yaml package.json pnpm-workspace.yaml \
 		-- "tools=$(python3 scripts/build_tools.py --print-key)" "os=$OS")"
 	if [ "${DEVHUB_REBUILD:-0}" != 1 ] && stamp_current desktop-build "$stamp" "$witness"; then
@@ -555,13 +568,13 @@ prepare_binaries() {
 # xterm: the person's other window, focused over DevHub's
 # (test/app/background-drawing.mjs, which minimizes DevHub's through libX11:
 # test/app/x-minimize.py).
-# musl-tools, patch, libkrb5-dev, bison, pkg-config: this machine's tmux, bash and OpenSSH are
-# built here (scripts/build_tools.py, natively; the other architecture's in
-# Docker, which is not installed here: docs/bundled-binaries.md).
+# The first line: this machine's tmux, bash and OpenSSH are built here with
+# what their container has (scripts/build_tools.py, natively; the other
+# architecture's in Docker, which is not installed here: docs/bundled-binaries.md).
 # Debian/Ubuntu package names; only installed when missing.
 LINUX_PACKAGES=(
-	xvfb xauth xdotool xterm fonts-dejavu-core fonts-noto-cjk openssh-client openssh-server lsof git curl ca-certificates build-essential python3
-	musl-tools patch libkrb5-dev bison pkg-config
+	$(sed -n '/--no-install-recommends/{n;s/\\$//p;}' "$REPO_ROOT/scripts/tools-build.Dockerfile")
+	xvfb xauth xdotool xterm fonts-dejavu-core fonts-noto-cjk openssh-client openssh-server lsof git curl
 	libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 libxkbfile1 libsecret-1-0
 	libdrm2 libxdamage1 libxrandr2 libxcomposite1 libatk-bridge2.0-0t64 libcups2t64 libkrb5-3 libgssapi-krb5-2
 )
@@ -643,7 +656,7 @@ provision() {
 	echo "go: $(go version)"
 	# The quick loop tests the sources, not the build: one there is kept as it
 	# is (the vitest stage makes the binaries it runs). The full run rebuilds.
-	if [ "$CHANGED" = 1 ] && [ -f apps/desktop/out/bundle/main.js ]; then
+	if [ "$CHANGED" = 1 ] && [ -f "$(desktop_main)" ]; then
 		echo "desktop build: kept as it is (--changed; the full run builds it again when its sources changed)"
 	else
 		desktop_build
@@ -718,22 +731,21 @@ stage_vitest() {
 	echo "vitest: a test's budget ${timeout_ms} ms ($beside suite(s) beside it; DEVHUB_TEST_TIMEOUT_MS)"
 	local vitest=(node_modules/.bin/vitest run --passWithNoTests --reporter=default --reporter=json --testTimeout="$timeout_ms")
 	local pids=() names=() i name
-	for i in $(seq 1 "$workers"); do
-		name="vitest-$i"
-		(cd apps/desktop && as_test_user env ${only[@]+"${only[@]}"} DEVHUB_VITEST_SHARD="$i/$workers" DEVHUB_VITEST_TIMINGS="$snapshot" \
-			"${vitest[@]}" --project node --project mocked --project page --outputFile.json="$LOG_DIR/$name.json") \
-			>"$LOG_DIR/$name.log" 2>&1 &
-		pids+=($!)
-		names+=("$name")
-	done
-	for i in $(seq 1 "$waiting_workers"); do
-		name="vitest-waiting-$i"
-		(cd apps/desktop && as_test_user env ${only[@]+"${only[@]}"} DEVHUB_VITEST_SHARD="$i/$waiting_workers" DEVHUB_VITEST_TIMINGS="$snapshot" \
-			"${vitest[@]}" --project waiting --outputFile.json="$LOG_DIR/$name.json") \
-			>"$LOG_DIR/$name.log" 2>&1 &
-		pids+=($!)
-		names+=("$name")
-	done
+	shards() { # the name each is logged by, how many, the projects
+		local called="$1" of="$2" projects=() one
+		shift 2
+		for one in "$@"; do projects+=(--project "$one"); done
+		for i in $(seq 1 "$of"); do
+			name="$called-$i"
+			(cd apps/desktop && as_test_user env ${only[@]+"${only[@]}"} DEVHUB_VITEST_SHARD="$i/$of" DEVHUB_VITEST_TIMINGS="$snapshot" \
+				"${vitest[@]}" "${projects[@]}" --outputFile.json="$LOG_DIR/$name.json") \
+				>"$LOG_DIR/$name.log" 2>&1 &
+			pids+=($!)
+			names+=("$name")
+		done
+	}
+	shards vitest "$workers" node mocked page
+	shards vitest-waiting "$waiting_workers" waiting
 	local failed=0 status
 	for i in "${!pids[@]}"; do
 		wait "${pids[$i]}"
@@ -971,73 +983,45 @@ stage_cli() {
 	as_test_user env GOCACHE="$cache" GOPATH="$gopath" GOFLAGS="-p=$(vitest_workers)" bash -c "$(package_script test:cli)"
 }
 
+# What the source build is taken through, one app after another, with real X
+# input: `test/app/<name>.mjs`, each of which says what it holds.
+APP_TESTS=(
+	terminal-scroll cli-open-focus shell-crash shell-security side-regions
+	browser-clicks extension-frame-keys background-drawing
+	restored-agents-start slow-login-shell command-line pane-cli even-panes
+	question-by-itself history-back pickers
+)
+
+# The desktop build, unless this run has made it: what it said is in the log named.
+built_already() {
+	: >"$1"
+	[ "$BUILT" != 1 ] || return 0
+	desktop_build >"$1" 2>&1 || { tail -40 "$1"; return 1; }
+	head -1 "$1"
+}
+
 stage_app() {
+	local one
 	if [ "$OS" = Darwin ] && [ -d dist/DevHub.app ]; then
 		scripts/smoke_packaged_app.py dist/DevHub.app
 		return
 	fi
 	local build="$LOG_DIR/app-build.log" layout="$REPO_ROOT/.spike/test-local/app-layout"
-	if [ "$BUILT" != 1 ]; then
-		desktop_build >"$build" 2>&1 || { tail -40 "$build"; return 1; }
-		head -1 "$build"
-	else
-		: >"$build"
-	fi
+	built_already "$build" || return 1
 	if [ "$OS" = Linux ]; then
-		# Two apps side by side, each on a display of its own: on the source
-		# build a Workspace terminal's scroll, frame by frame, and then where
-		# the keys go after `devhub FILE` (real X input), then the window's
-		# document crashed and what it held drawn again, its right areas
-		# answering while its pages and frames load, a press at the window
-		# reaching the browser's page, the keys and a press in an extension
-		# page's web frame, what it draws and keeps doing while
-		# minimized, a launch that restores an Agent with a notice to say
-		# before its runtimes are up, one whose login shell takes its time, the
-		# command line, the one picker
-		# (Go to and the Editor's files, one component), the trust question
-		# coming up while a message is typed, the terminal's panes
-		# through `devhub --tell pane|term` (and a question to the person
-		# answered from the CLI), the title bar's Back and Forward pressed
-		# for as long as each is enabled, and the smoke test of the packaged
-		# app's own tree, run by npm's Electron.
-		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" crash="$LOG_DIR/app-shell-crash.log" secured="$LOG_DIR/app-shell-security.log" sides="$LOG_DIR/app-side-regions.log" clicks="$LOG_DIR/app-browser-clicks.log" framed="$LOG_DIR/app-extension-frame-keys.log" behind="$LOG_DIR/app-background-drawing.log" restored="$LOG_DIR/app-restored-agents.log" slow="$LOG_DIR/app-slow-login-shell.log" line="$LOG_DIR/app-command-line.log" picked="$LOG_DIR/app-pickers.log" questioned="$LOG_DIR/app-question-by-itself.log" paned="$LOG_DIR/app-pane-cli.log" evened="$LOG_DIR/app-even-panes.log" walked="$LOG_DIR/app-history-back.log" started=$SECONDS
+		# Two apps side by side, each on a display of its own: the source build
+		# taken through APP_TESTS, and the smoke test of the packaged app's own
+		# tree, run by npm's Electron.
+		local started=$SECONDS
 		(
 			cd apps/desktop || exit 1
-			reaped ../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs >"$scroll" 2>&1
-			scrolled=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/cli-open-focus.mjs >"$focus" 2>&1
-			focused=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/shell-crash.mjs >"$crash" 2>&1
-			crashed=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/shell-security.mjs >"$secured" 2>&1
-			secured_=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/side-regions.mjs >"$sides" 2>&1
-			sided=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/browser-clicks.mjs >"$clicks" 2>&1
-			clicked=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/extension-frame-keys.mjs >"$framed" 2>&1
-			framed_=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/background-drawing.mjs >"$behind" 2>&1
-			drawn=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/restored-agents-start.mjs >"$restored" 2>&1
-			restarted=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/slow-login-shell.mjs >"$slow" 2>&1
-			slow_=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/command-line.mjs >"$line" 2>&1
-			lined=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/pane-cli.mjs >"$paned" 2>&1
-			paned_=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/even-panes.mjs >"$evened" 2>&1
-			evened_=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/question-by-itself.mjs >"$questioned" 2>&1
-			questioned_=$?
-			reaped ../../scripts/with-xvfb.sh node test/app/history-back.mjs >"$walked" 2>&1
-			walked_=$?
-			../../scripts/with-xvfb.sh node test/app/pickers.mjs >"$picked" 2>&1
-			picked_=$?
-			[ "$scrolled" = 0 ] && [ "$focused" = 0 ] && [ "$crashed" = 0 ] && [ "$secured_" = 0 ] && [ "$sided" = 0 ] && [ "$clicked" = 0 ] && [ "$framed_" = 0 ] && [ "$drawn" = 0 ] && [ "$restarted" = 0 ] && [ "$slow_" = 0 ] && [ "$lined" = 0 ] && [ "$paned_" = 0 ] && [ "$evened_" = 0 ] && [ "$questioned_" = 0 ] && [ "$walked_" = 0 ] && [ "$picked_" = 0 ]
+			failed=0
+			for one in "${APP_TESTS[@]}"; do
+				reaped ../../scripts/with-xvfb.sh node "test/app/$one.mjs" >"$LOG_DIR/app-$one.log" 2>&1 || failed=1
+			done
+			exit "$failed"
 		) &
-		local scrolling=$! smoked=0 scrolled=0
+		local testing=$! smoked=0 tested=0
 		if scripts/package-nightly.py --layout-only "$layout" >>"$build" 2>&1; then
 			local args=()
 			# Chromium refuses to run as root with its sandbox on.
@@ -1048,10 +1032,10 @@ stage_app() {
 			tail -40 "$build"
 			smoked=1
 		fi
-		wait "$scrolling" || scrolled=1
-		cat "$scroll" "$focus" "$crash" "$secured" "$sides" "$clicks" "$framed" "$behind" "$restored" "$slow" "$line" "$paned" "$evened" "$questioned" "$walked" "$picked"
-		echo "(terminal scroll, the open's keys, the document's crash, what it may frame and be granted, its right areas while pages load, a press reaching a page, the keys in an extension's frame, what it does while minimized, a launch restoring an Agent, a login shell that takes its time, the command line, the terminal's panes from the CLI, a question that comes up while a message is typed, Back and Forward pressed, and the one picker: exit $scrolled)"
-		[ "$smoked" = 0 ] && [ "$scrolled" = 0 ]
+		wait "$testing" || tested=1
+		for one in "${APP_TESTS[@]}"; do cat "$LOG_DIR/app-$one.log"; done
+		echo "(${APP_TESTS[*]}: exit $tested)"
+		[ "$smoked" = 0 ] && [ "$tested" = 0 ]
 	else
 		scripts/smoke_packaged_app.py --source || return 1
 		(cd apps/desktop && node test/app/terminal-scroll.mjs)
@@ -1062,10 +1046,7 @@ stage_app() {
 # row, which are every scenario and every way of quitting.
 stage_quit() {
 	local build="$LOG_DIR/quit-build.log"
-	if [ "$BUILT" != 1 ]; then
-		desktop_build >"$build" 2>&1 || { tail -40 "$build"; return 1; }
-		head -1 "$build"
-	fi
+	built_already "$build" || return 1
 	prepare_binaries >"$LOG_DIR/quit-binaries.log" 2>&1 || { tail -40 "$LOG_DIR/quit-binaries.log"; return 1; }
 	if [ "$OS" = Linux ]; then
 		(cd apps/desktop && reaped ../../scripts/with-xvfb.sh node test/app/quit-fuzz.mjs --seeds 6)
@@ -1111,7 +1092,7 @@ run_together() {
 		run_stage "$1" "$(stage_function "$1")"
 		return
 	fi
-	local name pids=() i=0 status took summary
+	local name pids=() i=0 status took
 	printf '\n\033[1m==> %s, side by side\033[0m  (logs: %s/<stage>.log)\n' "$*" "${LOG_DIR#"$REPO_ROOT"/}"
 	for name in "$@"; do
 		(
@@ -1129,18 +1110,9 @@ run_together() {
 		rm -f "$LOG_DIR/$name.status"
 		printf '\n\033[1m==> %s\033[0m  (log: %s, %ds)\n' "$name" "${LOG_DIR#"$REPO_ROOT"/}/$name.log" "$took"
 		cat "$LOG_DIR/$name.log"
-		summary="$(counts "$LOG_DIR/$name.log")"
-		if [ "$status" = 0 ]; then
-			RESULTS+=("$(printf '%-10s  ok    %4ds  %s' "$name" "$took" "$summary")")
-		else
-			RESULTS+=("$(printf '%-10s  FAIL  %4ds  %s (exit %s)' "$name" "$took" "$summary" "$status")")
-			FAILED=1
-		fi
+		result "$name" "$status" "$took"
 	done
-	if [ "$FAILED" = 1 ] && [ "$STOP" = 1 ]; then
-		summarize
-		exit 1
-	fi
+	stop_if_failed
 }
 
 # The stages run in three steps: provision; the checks that read the sources

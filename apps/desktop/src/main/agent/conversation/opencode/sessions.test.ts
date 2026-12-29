@@ -64,13 +64,13 @@ describe("OpenCode's sessions", () => {
 	});
 
 	it("previews a session's last words, the person's and the agent's", () => {
-		expect(opencodePreview(fixture("session-export.json"), 6)).toEqual([
+		expect(opencodePreview(fixture("session-export.json"))).toEqual([
 			{ role: "person", text: "Reply with just the word ONE." },
 			{ role: "agent", text: "ONE" },
 			{ role: "person", text: "Reply with just the word TWO." },
 			{ role: "agent", text: "TWO" },
 		]);
-		expect(opencodePreview(fixture("session-export.json"), 1)).toEqual([
+		expect(opencodePreview(fixture("session-export.json")).slice(-1)).toEqual([
 			{ role: "agent", text: "TWO" },
 		]);
 	});

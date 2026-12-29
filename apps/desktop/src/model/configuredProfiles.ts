@@ -3,6 +3,8 @@
  * an Agent can be switched to.
  */
 
+import { listed } from "./cutText.js";
+import type { AgentProfileId } from "./ids.js";
 import type { AgentProfile } from "./agentProfile.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "./agentProfile.js";
 import type { Config } from "./config.js";
@@ -35,12 +37,12 @@ export function launchProfile(
 /** That no profile has `id`; `known`: those there are, for whoever typed it. */
 export function noSuchProfileWords(
   id: string,
-  known?: readonly { readonly id: string }[],
+  known?: readonly { readonly id: AgentProfileId }[],
 ): string {
   const those =
     known === undefined
       ? ""
-      : `設定にあるプロファイルは ${known.map((one) => one.id).join(", ") || "なし"} です。`;
+      : `設定にあるプロファイルは ${profileNames(known)} です。`;
   return `「${id}」というエージェントプロファイルはありません。${those}`;
 }
 
@@ -73,4 +75,11 @@ export function switchChoices(
       switchProblem(from, one) === undefined &&
       (offered.has(one) || one.id === from.id),
   );
+}
+
+/** The configured profiles, by name, in a sentence. */
+export function profileNames(
+  known: readonly { readonly id: AgentProfileId }[],
+): string {
+  return listed(known.map((one) => one.id));
 }

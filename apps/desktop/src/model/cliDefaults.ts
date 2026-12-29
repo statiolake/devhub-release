@@ -23,6 +23,13 @@
  * (`SettingPickers.tsx`); a change is a change of `settings.toml`.
  */
 
+import { hasWords } from "./hasWords.js";
+import { isOneOf } from "./oneOf.js";
+import {
+  SETTING_NAMES,
+  type SettingName,
+  type SessionRuns,
+} from "./conversation.js";
 import { parseTomlValue } from "./tomlSource.js";
 
 /** The CLIs DevHub starts with a model and an effort of its own. */
@@ -31,26 +38,17 @@ export const CLI_NAMES = ["claude", "codex"] as const;
 export type CliName = (typeof CLI_NAMES)[number];
 
 export function isCliName(kind: string): kind is CliName {
-  return (CLI_NAMES as readonly string[]).includes(kind);
+  return isOneOf(CLI_NAMES, kind);
 }
 
 /** `[agents.<cli>]`: what a new session starts on. */
-export interface CliStart {
+export interface CliStart extends Readonly<Record<SettingName, string>> {
   /** A model name the CLI takes: an alias (`opus`) or a full id. */
   readonly model: string;
   /** An effort level the CLI takes (`CLAUDE_EFFORTS` for Claude). */
   readonly effort: string;
   /** A permission mode of the CLI's (`CLI_MODES`). */
   readonly mode: string;
-}
-
-/** The settings of `CliStart`, as the pickers and `setCliDefault` name them. */
-export type CliSetting = keyof CliStart;
-
-export const CLI_SETTINGS: readonly CliSetting[] = ["model", "effort", "mode"];
-
-export function isCliSetting(value: unknown): value is CliSetting {
-  return (CLI_SETTINGS as readonly unknown[]).includes(value);
 }
 
 /**
@@ -196,20 +194,63 @@ export const CLI_WORDS: Readonly<Record<CliName, string>> = {
 };
 
 /**
- * The value of the last `--flag value` or `--flag=value` in `args`, as the
- * CLI's parser reads a flag given twice.
+ * `args` without any `--flag value` or `--flag=value` of `flag`, and the
+ * value of the last, which is the one a CLI's parser takes of a flag given
+ * twice. A `--flag` with nothing after it says nothing, and is out too.
  */
-export function argumentValue(
+export function withoutFlag(
   args: readonly string[],
   flag: string,
-): string | undefined {
+): { readonly args: readonly string[]; readonly value: string | undefined } {
+  const kept: string[] = [];
   let value: string | undefined;
-  args.forEach((arg, index) => {
-    if (arg === flag && index + 1 < args.length) value = args[index + 1];
-    else if (arg.startsWith(`${flag}=`)) value = arg.slice(flag.length + 1);
-  });
-  return value;
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at] ?? "";
+    if (arg === flag) {
+      at += 1;
+      value = args[at] ?? value;
+    } else if (arg.startsWith(`${flag}=`)) value = arg.slice(flag.length + 1);
+    else kept.push(arg);
+  }
+  return { args: kept, value };
 }
+
+/** Claude's flag for each setting a session starts on. */
+export const CLAUDE_FLAGS = {
+  model: "--model",
+  effort: "--effort",
+  mode: "--permission-mode",
+} as const satisfies Readonly<Record<SettingName, string>>;
+
+/** The flags DevHub reads or writes in each CLI's arguments: each takes a value. */
+const VALUE_FLAGS: Readonly<Record<CliName, readonly string[]>> = {
+  claude: [
+    ...Object.values(CLAUDE_FLAGS),
+    "--advisor",
+    "--settings",
+    "--append-system-prompt",
+    "--append-system-prompt-file",
+  ],
+  codex: ["--model", "-m", "-c", "--config"],
+};
+
+/**
+ * The flag `args` end in with no value after it, which the CLI would refuse:
+ * a start from such a profile says so (`AgentProfiles.forLaunch`), since what
+ * is made of its arguments (`withoutFlag`) leaves the flag out.
+ */
+export function flagWithoutValue(
+  cli: CliName,
+  args: readonly string[],
+): string | undefined {
+  return VALUE_FLAGS[cli].find((flag) => flag === args.at(-1));
+}
+
+/** The value `args` gives `flag` (`withoutFlag`). */
+export const argumentValue = (
+  args: readonly string[],
+  flag: string,
+): string | undefined => withoutFlag(args, flag).value;
 
 /** Each `-c key=value` (or `--config key=value`, `--config=key=value`) override of `key` in `args`: the arguments it is, and its value as written. */
 function overridesOf(
@@ -328,7 +369,7 @@ function claudeMode(args: readonly string[]): string | undefined {
 export function namedOnCommandLine(
   cli: CliName,
   args: readonly string[],
-  which: CliSetting,
+  which: SettingName,
 ): string | undefined {
   const value =
     which === "mode"
@@ -341,7 +382,7 @@ export function namedOnCommandLine(
           (which === "model"
             ? (argumentValue(args, "--model") ?? argumentValue(args, "-m"))
             : undefined));
-  return value === undefined || value.trim() === "" ? undefined : value.trim();
+  return hasWords(value) ? value.trim() : undefined;
 }
 
 /** The `-c` overrides that start Codex on the mode `id` (`CODEX_MODES`). */
@@ -369,32 +410,22 @@ function codexModeOverrides(id: string): readonly string[] {
 export function withCliDefaults(
   cli: CliName,
   args: readonly string[],
-  start: {
-    readonly model?: string;
-    readonly effort: string;
-    readonly mode: string;
-    /** Claude only: the profile's `advisor`, as `--advisor`. */
-    readonly advisor?: string;
-  },
+  start: Omit<CliStart, "model"> &
+    Partial<Pick<CliStart, "model">> & { readonly advisor?: string },
 ): readonly string[] {
   if (cli === "claude") {
-    const flags = {
-      model: "--model",
-      effort: "--effort",
-      mode: "--permission-mode",
-    } as const;
     return [
       ...args,
       ...(start.advisor === undefined ||
       argumentValue(args, "--advisor") !== undefined
         ? []
         : ["--advisor", start.advisor]),
-      ...CLI_SETTINGS.flatMap((which) => {
+      ...SETTING_NAMES.flatMap((which) => {
         const value = start[which];
         return value === undefined ||
           namedOnCommandLine(cli, args, which) !== undefined
           ? []
-          : [flags[which], value];
+          : [CLAUDE_FLAGS[which], value];
       }),
     ];
   }
@@ -436,7 +467,7 @@ export function cliDefaultsOf(
   args: readonly string[],
   start: CliStart,
 ): CliDefaults {
-  const of = (which: CliSetting): CliDefault => {
+  const of = (which: SettingName): CliDefault => {
     const named = namedOnCommandLine(cli, args, which);
     return named === undefined
       ? { value: start[which], source: "settings" }
@@ -450,17 +481,7 @@ export function savedIn(cli: CliName): string {
   return `DevHub の settings.toml の [agents.${cli}]`;
 }
 
-/**
- * What a Claude command line starts the CLI on: its `--model` and
- * `--effort`. Claude does not report either before its first turn, so the
- * conversation shows these until it does (`ClaudeAdapter`).
- */
-export interface ClaudeStarted {
-  readonly model?: string;
-  readonly effort?: string;
-}
-
-export function claudeStarted(args: readonly string[]): ClaudeStarted {
+export function claudeStarted(args: readonly string[]): SessionRuns {
   const model = namedOnCommandLine("claude", args, "model");
   const effort = namedOnCommandLine("claude", args, "effort");
   return {

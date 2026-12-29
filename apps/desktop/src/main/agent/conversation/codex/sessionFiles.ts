@@ -3,8 +3,9 @@
  * id>.jsonl`, under its home's `sessions/YYYY/MM/DD`, or in
  * `archived_sessions` once archived.
  */
+import { twoDigits } from "../../../../model/clockTime.js";
 import { DAY_MS } from "../../../../model/clock.js";
-import { isSessionId, type SessionId } from "../../../../model/ids.js";
+import { type SessionId, asSessionId } from "../../../../model/ids.js";
 
 const THREADS = "sessions";
 const ARCHIVED = "archived_sessions";
@@ -27,7 +28,7 @@ export function rolloutThread(path: string): SessionId | undefined {
 		/(?:^|\/)rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([^/]+)\.jsonl$/u.exec(
 			path,
 		)?.[1];
-	return id !== undefined && isSessionId(id) ? id : undefined;
+	return asSessionId(id);
 }
 
 /**
@@ -39,14 +40,13 @@ export function rolloutThread(path: string): SessionId | undefined {
  * asked too. An id of another shape (an older Codex's) names no day: every
  * day's folder is listed, three levels down and no deeper.
  */
-export function codexThreadFolders(thread: string): readonly string[] {
+export function codexThreadFolders(thread: SessionId): readonly string[] {
 	const v7 = /^([0-9a-f]{8})-([0-9a-f]{4})-7[0-9a-f]{3}-/iu.exec(thread);
 	if (v7 === null) return [`${THREADS}/*/*/*`, ARCHIVED];
 	const made = Number.parseInt(`${v7[1]!}${v7[2]!}`, 16);
 	const day = (at: number) => {
 		const date = new Date(at);
-		const two = (n: number) => String(n).padStart(2, "0");
-		return `${THREADS}/${String(date.getUTCFullYear())}/${two(date.getUTCMonth() + 1)}/${two(date.getUTCDate())}`;
+		return `${THREADS}/${String(date.getUTCFullYear())}/${twoDigits(date.getUTCMonth() + 1)}/${twoDigits(date.getUTCDate())}`;
 	};
 	return [day(made), day(made - DAY_MS), day(made + DAY_MS), ARCHIVED];
 }

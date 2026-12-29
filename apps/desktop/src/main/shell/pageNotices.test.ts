@@ -4,6 +4,7 @@
  * are heard. What a declared notice becomes is `pageNoticeRelay.test.ts`'s.
  */
 
+import { aPageNoticeSaidWire } from "../../ipc/pageNotices.testKit.js";
 import { aPageId } from "../../model/ids.testKit.js";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
@@ -12,9 +13,8 @@ import {
 	PAGE_NOTICE_CALLS,
 	type PageNoticeSaidWire,
 } from "../../ipc/pageNotices.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId } from "../../model/ids.js";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
+import { agentId } from "../../model/ids.js";
 import type { WorkspaceLayout } from "../../model/layoutShape.js";
 import {
 	localWorkspace,
@@ -26,6 +26,7 @@ import type { PageNoticesPorts } from "./pageNotices.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto, quietNotices } from "./notices.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { heardIpc } from "../pageIpc.testKit.js";
 
 class Contents extends EventEmitter {
 	readonly id = 7;
@@ -39,15 +40,6 @@ vi.mock("./shellWindow.js", () => ({ shellDocument: () => contents }));
 const { answerNoticeCalls, PageNotices } = await import("./pageNotices.js");
 
 const AGENT = agentId("3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e");
-const claude = AgentProfile.create(
-	agentProfileId("claude"),
-	"Claude",
-	"claude",
-	"claude",
-	[],
-	new Map(),
-);
-
 function world(notices = quietNotices()) {
 	contents = new Contents();
 	const model = scratchModel();
@@ -77,39 +69,21 @@ function world(notices = quietNotices()) {
 					focused.push(pane);
 				},
 			}),
-		dispatch: async (intent) => dispatched.push(intent),
+		keysTo: async (id) => void dispatched.push(id),
 		bringToFront: () => undefined,
-		placeKeyboardOnSurface: () => undefined,
 	});
-	const heard = new Map<string, (...given: unknown[]) => unknown>();
-	const hear = (channel: string, answer: (...given: never[]) => unknown) => {
-		heard.set(channel, answer as (...given: unknown[]) => unknown);
-	};
-	const ipc = fakeOf<Parameters<typeof answerNoticeCalls>[0]>("PageIpc", {
-		handle: hear,
-		on: hear,
-	});
-	pages.answer(ipc);
-	answerNoticeCalls(ipc, notices.board, () => ({ hideAfterSeconds: 8 }));
+	const heard = heardIpc();
+	pages.answer(heard.ipc);
+	answerNoticeCalls(heard.ipc, notices.board, () => ({ hideAfterSeconds: 8 }));
 	const tell = (
 		said: readonly PageNoticeSaidWire[],
 		from: unknown = contents,
-	) =>
-		heard.get(PAGE_NOTICE_CALLS.tellPageNotices.channel)!(
-			{ sender: from },
-			said,
-		);
+	) => heard.tell(from, PAGE_NOTICE_CALLS.tellPageNotices, said);
 	return { pages, workspace, notices, focused, dispatched, heard, tell };
 }
 
-const said = (page: string): PageNoticeSaidWire => ({
-	page,
-	key: "trouble",
-	level: "info",
-	summary: "何かあります",
-	actions: [],
-	closable: false,
-});
+const said = (page: string): PageNoticeSaidWire =>
+	aPageNoticeSaidWire({ page, level: "info" });
 
 describe("a page's notice", () => {
 	it("names an Agent by its name and its Workspace, and shows it where it stands", async () => {
@@ -146,13 +120,9 @@ describe("the notices the document draws", () => {
 		const { notices, heard } = world();
 		notices.report({ level: "info", summary: "ひとつ" });
 		const [toast] = notices.board.toasts();
-		heard.get(NOTICE_CALLS.onNotices.channel)!({ sender: contents });
+		heard.tell(contents, NOTICE_CALLS.onNotices);
 		expect(contents.sent).toEqual([[NOTICE_CALLS.onNotices.channel, [toast]]]);
-		heard.get(NOTICE_CALLS.hide.channel)!(
-			{ sender: contents },
-			toast!.id,
-			"person",
-		);
+		heard.tell(contents, NOTICE_CALLS.hide, toast!.id, "person");
 		expect(notices.board.toasts()).toEqual([]);
 	});
 });

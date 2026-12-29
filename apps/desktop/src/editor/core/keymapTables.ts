@@ -19,7 +19,7 @@ import {
 import { EDITOR_MODES, appliesOn } from "../../model/keybindings";
 import type { Platform } from "../../model/keyNotation";
 import type { Key } from "./types";
-import { entryName, keyNotation } from "./entryKeys";
+import { entryName, keyNotation, isKeyless } from "./entryKeys";
 import type { When, Entry } from "./registry";
 
 interface Candidate {
@@ -76,7 +76,8 @@ export class Table {
   }
 }
 
-const show = (id: string) => printKeys(keysOfSequence(id));
+/** Keys as a table keys them, as they are written. */
+export const shownKeys = (id: string) => printKeys(keysOfSequence(id));
 
 function checkTable(
   name: string,
@@ -87,12 +88,12 @@ function checkTable(
     const first = keysOfSequence(id)[0];
     if (reserved.includes(first)) {
       throw new Error(
-        `keymap: ${list[0].source} claims ${show(id)}, but ${first} is the grammar's own in ${name} mode (parser.ts RESERVED)`,
+        `keymap: ${list[0].source} claims ${shownKeys(id)}, but ${first} is the grammar's own in ${name} mode (parser.ts RESERVED)`,
       );
     }
     if (table.prefixes.has(id)) {
       throw new Error(
-        `keymap: ${show(id)} (${list[0].source}) is a prefix of another key of ${table.prefixes.get(id) ?? "?"} in ${name} mode`,
+        `keymap: ${shownKeys(id)} (${list[0].source}) is a prefix of another key of ${table.prefixes.get(id) ?? "?"} in ${name} mode`,
       );
     }
     checkCandidates(name, id, list);
@@ -114,7 +115,7 @@ function checkCandidates(
     a.when.is !== b.when.is;
   if (!exclusive) {
     throw new Error(
-      `keymap: ${list.map((c) => c.source).join(" and ")} both claim ${show(id)} in ${name} mode`,
+      `keymap: ${list.map((c) => c.source).join(" and ")} both claim ${shownKeys(id)} in ${name} mode`,
     );
   }
 }
@@ -248,8 +249,7 @@ export function buildTables(
   const later: { keys: Key[]; candidate: Candidate; entry: Entry }[] = [];
 
   for (const entry of entries) {
-    if (entry.kind === "ex" || entry.kind === "option" || entry.kind === "hook")
-      continue;
+    if (isKeyless(entry)) continue;
     const source = entryName(entry);
     for (const one of entry.keys) {
       // Every key is checked, whatever platform it is for.
@@ -269,28 +269,25 @@ export function buildTables(
         if (here(mode))
           table(mode).add(keys, { binding, when: entry.when, source });
       };
+      const binding = bindingOf(entry);
+      /** In normal mode, once every operator's keys are known (below). */
+      const addLater = () => {
+        if (here("normal"))
+          later.push({
+            keys,
+            candidate: { binding, when: entry.when, source },
+            entry,
+          });
+      };
       switch (entry.kind) {
-        case "motion": {
-          const binding = bindingOf(entry);
-          for (const m of entryModes(entry)) {
-            add(m, binding);
-          }
-          break;
-        }
-        case "textObject": {
-          const binding = bindingOf(entry);
+        case "motion":
+        case "textObject":
           for (const m of entryModes(entry)) add(m, binding);
           break;
-        }
         case "operator": {
-          const binding = bindingOf(entry);
           const modes = entryModes(entry);
           if (modes.includes("normal") && here("normal")) {
-            later.push({
-              keys,
-              candidate: { binding, when: entry.when, source },
-              entry,
-            });
+            addLater();
             operatorKeys.set(sequenceId(keys), {
               id: entry.id,
               source,
@@ -309,20 +306,9 @@ export function buildTables(
               `registry: ${source} is repeatable in visual mode; a visual change that . repeats is an operator bound in visual mode`,
             );
           }
-          const binding = bindingOf(entry);
           for (const m of entryModes(entry)) {
-            if (m === "normal") {
-              if (here(m))
-                later.push({
-                  keys,
-                  candidate: {
-                    binding,
-                    when: entry.when,
-                    source,
-                  },
-                  entry,
-                });
-            } else add(m, binding);
+            if (m === "normal") addLater();
+            else add(m, binding);
           }
           break;
         }
@@ -332,24 +318,15 @@ export function buildTables(
               `keymap: ${source} claims the character ${keys[0]} in insert mode; plain characters are ${CHAR_KEY}'s`,
             );
           }
-          const binding = bindingOf(entry);
           for (const m of entryModes(entry)) add(m, binding);
           break;
         }
-        case "alias": {
-          const binding = bindingOf(entry);
+        case "alias":
           for (const m of entryModes(entry)) {
-            if (m === "normal") {
-              if (here(m))
-                later.push({
-                  keys,
-                  candidate: { binding, when: entry.when, source },
-                  entry,
-                });
-            } else add(m, binding);
+            if (m === "normal") addLater();
+            else add(m, binding);
           }
           break;
-        }
       }
     }
   }
@@ -390,14 +367,14 @@ export function buildTables(
     for (const key of t.bindings.keys()) {
       if (base.prefixes.has(key)) {
         throw new Error(
-          `keymap: ${show(key)} after the operator ${id} is a prefix of a motion's key in operator-pending mode`,
+          `keymap: ${shownKeys(key)} after the operator ${id} is a prefix of a motion's key in operator-pending mode`,
         );
       }
     }
     for (const key of base.bindings.keys()) {
       if (t.prefixes.has(key)) {
         throw new Error(
-          `keymap: the motion key ${show(key)} is a prefix of a key after the operator ${id}`,
+          `keymap: the motion key ${shownKeys(key)} is a prefix of a key after the operator ${id}`,
         );
       }
     }

@@ -15,24 +15,23 @@
  * goes on.
  */
 
+import { afterGrapheme, beforeGrapheme } from "../targets";
+import { lineEnd } from "../buffer";
 import { scrollPages } from "../actions/scroll";
 import type { InsertContext, Placement } from "../context";
 import { positionAtWantX, wantedX } from "../change";
 import { wraps } from "../options/whichwrap";
 import { defineInsertAction } from "../registry";
-import { nextGrapheme, previousGrapheme } from "../text";
-import type { Cursor, Pos } from "../types";
+import { type Cursor, type Pos, posEquals } from "../types";
 import {
   wordBackward,
   wordBackwardBig,
   wordForward,
   wordForwardBig,
 } from "../motions/word";
+import { normaliseResult } from "../commandTargets";
 
 type Mover = (ctx: InsertContext, cursor: Cursor) => Pos | undefined;
-
-const same = (a: Pos, b: Pos) =>
-  a.lineNumber === b.lineNumber && a.column === b.column;
 
 /** Move every cursor by `move`; the insert starts again where they land. */
 function moveAll(ctx: InsertContext, move: Mover): void {
@@ -40,7 +39,7 @@ function moveAll(ctx: InsertContext, move: Mover): void {
   let moved = false;
   for (const cursor of ctx.cursors.cursors) {
     const to = move(ctx, cursor);
-    if (to !== undefined && !same(to, cursor.head)) moved = true;
+    if (to !== undefined && !posEquals(to, cursor.head)) moved = true;
     places.push(to ?? cursor.head);
   }
   if (!moved) {
@@ -52,30 +51,17 @@ function moveAll(ctx: InsertContext, move: Mover): void {
   ctx.restartInsert();
 }
 
-const left: Mover = (ctx, { head }) => {
-  if (head.column > 1) {
-    const text = ctx.buffer.getLineContent(head.lineNumber);
-    return {
-      lineNumber: head.lineNumber,
-      column: previousGrapheme(text, head.column - 1) + 1,
-    };
-  }
-  if (!wraps(ctx, "[") || head.lineNumber === 1) return undefined;
-  const above = head.lineNumber - 1;
-  return { lineNumber: above, column: ctx.buffer.getLineMaxColumn(above) };
-};
+const left: Mover = (ctx, { head }) =>
+  head.column > 1 || (wraps(ctx, "[") && head.lineNumber > 1)
+    ? beforeGrapheme(ctx.buffer, head)
+    : undefined;
 
 const right: Mover = (ctx, { head }) => {
-  const text = ctx.buffer.getLineContent(head.lineNumber);
-  if (head.column - 1 < text.length) {
-    return {
-      lineNumber: head.lineNumber,
-      column: nextGrapheme(text, head.column - 1) + 1,
-    };
-  }
-  if (!wraps(ctx, "]") || head.lineNumber === ctx.buffer.getLineCount())
-    return undefined;
-  return { lineNumber: head.lineNumber + 1, column: 1 };
+  const inLine = head.column < lineEnd(ctx.buffer, head.lineNumber).column;
+  const more = head.lineNumber < ctx.buffer.getLineCount();
+  return inLine || (wraps(ctx, "]") && more)
+    ? afterGrapheme(ctx.buffer, head)
+    : undefined;
 };
 
 /** The cursor's x: where it is now (insert mode types, so curswant is where the caret is). */
@@ -99,15 +85,14 @@ function word(entry: typeof wordForward, forward: boolean): Mover {
       forced: undefined,
     });
     const found = entry.run(motionCtx as never, cursor, 1);
-    const result =
-      found === undefined ? undefined : "pos" in found ? found : { pos: found };
+    const result = found === undefined ? undefined : normaliseResult(found);
     // Past the last word of the buffer, forward is the line end.
     if (
       forward &&
       (result === undefined || ("partial" in result && result.partial === true))
     ) {
       const last = ctx.buffer.getLineCount();
-      return { lineNumber: last, column: ctx.buffer.getLineMaxColumn(last) };
+      return lineEnd(ctx.buffer, last);
     }
     return result?.pos;
   };
@@ -149,17 +134,16 @@ export const insertHome = key("insertHome", ["<Home>"], (_ctx, c) => ({
   lineNumber: c.head.lineNumber,
   column: 1,
 }));
-export const insertEnd = key("insertEnd", ["<End>"], (ctx, c) => ({
-  lineNumber: c.head.lineNumber,
-  column: ctx.buffer.getLineMaxColumn(c.head.lineNumber),
-}));
+export const insertEnd = key("insertEnd", ["<End>"], (ctx, c) =>
+  lineEnd(ctx.buffer, c.head.lineNumber),
+);
 export const insertBufferStart = key("insertBufferStart", ["<C-Home>"], () => ({
   lineNumber: 1,
   column: 1,
 }));
 export const insertBufferEnd = key("insertBufferEnd", ["<C-End>"], (ctx) => {
   const last = ctx.buffer.getLineCount();
-  return { lineNumber: last, column: ctx.buffer.getLineMaxColumn(last) };
+  return lineEnd(ctx.buffer, last);
 });
 export const insertWordBack = key(
   "insertWordBack",

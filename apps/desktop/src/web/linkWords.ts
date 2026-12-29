@@ -10,6 +10,9 @@ export const RESTARTED = "DevHub が再起動しました。";
 export const noAnswerBut = (status: number): string =>
   `DevHub が応答しませんでした（HTTP ${String(status)}）。`;
 
+/** The stream is being opened. */
+export const CONNECTING = "DevHub に接続中…";
+
 /** Nothing came back in `ms`. */
 export const noAnswerIn = (ms: number): string =>
   `DevHub が ${timeLength(ms)}以内に応答しませんでした。`;

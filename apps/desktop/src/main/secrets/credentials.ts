@@ -55,6 +55,12 @@
  * Every refusal is a `CredentialRefused`, complete on its own in Japanese.
  */
 
+import { ALL_A_SITE_LEFT } from "../../model/site.js";
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import type { ExecAsk } from "./exec.js";
+import type { CredentialQuestionRef } from "../../model/condition.js";
+import type { QuestionInput } from "../../model/questionInput.js";
 import { failureText } from "../../model/failure.js";
 import type {
 	PersonQuestion,
@@ -72,20 +78,39 @@ import {
 	vaultOf,
 } from "../../model/secretRef.js";
 import type { AuditedAct, AuditHistory, AuditLog } from "../browser/audit.js";
-import { matchLogins, type LoginBook, type LoginRecord } from "./logins.js";
+import {
+	matchLogins,
+	type LoginBook,
+	type LoginRecord,
+	sourcesWords,
+} from "./logins.js";
 import type { SecretResolver } from "./resolver.js";
 import { SecretValue } from "./secretValue.js";
 import type { OpLogin } from "./sources/op.js";
-import { Refusal } from "../../model/refusal.js";
+import {
+	Refusal,
+	RETRY_CHANGES_NOTHING,
+	ASK_WHY_FIRST,
+} from "../../model/refusal.js";
 import { timeLength } from "../../model/amounts.js";
 import { LOGIN_CODE_MS } from "../../model/browserVerbCards.js";
-import { failureReason } from "../failureReason.js";
+import { unreadReason } from "../failureReason.js";
 import {
 	machineName,
 	machinePrefix,
 	type MachineNames,
 } from "../../model/machineName.js";
 import { readableShellWord } from "../../model/shellQuote.js";
+
+const NOTHING_FILLED = "入力していません";
+
+const ASK_AGAIN = "もう一度頼んでください。";
+
+/** The person's noes, each quoted in what the Agent is told of it. */
+const DO_NOT_FILL = { label: "入力しない", english: "Don't Fill" };
+const TYPE_IT_MYSELF = { label: "自分で入力する", english: "Type It Myself" };
+const DO_NOT_RUN = { label: "実行しない", english: "Don't Run" };
+const DO_NOT_SIGN = { label: "使わせない", english: "Don't Allow" };
 
 /** A fill refused: the message says what happened, why, and what to do next. */
 export class CredentialRefused extends Refusal {
@@ -130,12 +155,24 @@ export interface LoginList {
 	readonly sources: readonly string[];
 }
 
-/** One fill the person is asked to approve. */
-export interface FillRequest {
-	readonly agentId: string;
+/** An Agent that asks for a credential, and the Workspace it asks from. */
+export interface AskingAgent {
+	readonly agentId: AgentId;
 	readonly agentName: string;
-	readonly workspaceId: string;
-	readonly tab: number;
+	readonly workspaceId: WorkspaceId;
+}
+
+/** Who asks for a credential: an Agent, or a program that is not one's. */
+export interface CredentialAsker extends Pick<AskingAgent, "agentName"> {
+	/** Undefined: DevHub's own ssh, or a terminal that is no Agent's, which `agentName` names. */
+	readonly agentId: AgentId | undefined;
+	/** Where it asks from; undefined: DevHub's own ssh, or no Workspace of DevHub's. */
+	readonly workspaceId: WorkspaceId | undefined;
+}
+
+/** One fill the person is asked to approve. */
+export interface FillRequest extends AskingAgent {
+	readonly tab: BrowserTabId;
 	/** The page's origin. */
 	readonly origin: string;
 	/** A login, the one-time code of one, or a value of `[secrets] for_agents` into a field. */
@@ -201,17 +238,18 @@ export interface CredentialsPorts {
 	readonly now?: () => number;
 }
 
+/** A variable, and the reference it is to be given, as it was asked. */
+export interface AskedVariable {
+	readonly name: string;
+	readonly ref: string;
+}
+
 /**
  * One run of a program with secrets the person is asked to approve
  * (`devhub --tell secrets exec`, `exec.ts`): who asks, every reference, the
  * whole argv and where it runs.
  */
-export interface ProgramRequest {
-	/** The asking Agent; undefined: a terminal that is not an Agent's. */
-	readonly agentId: string | undefined;
-	readonly agentName: string;
-	/** Where it asks from; undefined: no Workspace of DevHub's. */
-	readonly workspaceId: string | undefined;
+export interface ProgramRequest extends CredentialAsker {
 	/** Each variable and the reference it is given. */
 	readonly env: readonly { readonly name: string; readonly ref: SecretRef }[];
 	/** The reference written to its stdin. */
@@ -231,12 +269,7 @@ export interface ProgramRequest {
  * stays where it is. What ssh asks its askpass (a password, a passphrase,
  * a host key) is asked there, in its own words (`Credentials.ask`).
  */
-export interface SshRequest {
-	/** The asking Agent; undefined: a terminal that is not an Agent's. */
-	readonly agentId: string | undefined;
-	readonly agentName: string;
-	/** Where it asks from; undefined: no Workspace of DevHub's. */
-	readonly workspaceId: string | undefined;
+export interface SshRequest extends CredentialAsker {
 	/** The key, as the person reads it. */
 	readonly item: string;
 	/** The host, as far as it is known: `build.example.com`, or a sentence that it is not. */
@@ -256,12 +289,7 @@ export interface SshRequest {
  * made of `nothing` (what was not done) and `purpose` (what the Agent says
  * in an escalation instead of retrying).
  */
-export interface CredentialAsking {
-	/** The asking Agent; undefined: DevHub's own ssh, or a terminal that is no Agent's. */
-	readonly agentId: string | undefined;
-	readonly agentName: string;
-	/** Where it asks from; undefined: DevHub's own ssh, or no Workspace of DevHub's. */
-	readonly workspaceId: string | undefined;
+export interface CredentialAsking extends CredentialAsker {
 	/** Where `pane asks` says it is: ブラウザ, コマンド. */
 	readonly about: string;
 	readonly title: string;
@@ -307,11 +335,7 @@ export interface CredentialAsking {
 	 * (`QuestionCard.input`). Typing it in DevHub's window is the
 	 * person's own act: Touch ID is not asked after that row.
 	 */
-	readonly input?: {
-		readonly row: number;
-		readonly label: string;
-		readonly remember?: string;
-	};
+	readonly input?: Omit<QuestionInput, "row"> & { readonly row: number };
 	/**
 	 * Nothing here is approved by a button standing in for Touch ID (a
 	 * host key read and accepted, something typed): Touch ID is not asked,
@@ -323,14 +347,18 @@ export interface CredentialAsking {
 
 /** A code approved with its login, fillable until `until`. */
 interface OtpWindow {
-	readonly agentId: string;
-	readonly tab: number;
+	readonly agentId: AgentId;
+	readonly tab: BrowserTabId;
 	readonly origin: string;
 	readonly chosen: LoginCandidate;
 	/** The person approved the login knowing of a warning. */
 	readonly warned: boolean;
 	readonly until: number;
 }
+
+/** The log's word for what was approved, and how. */
+export const approvedBy = (via: ApprovedVia | "devhub"): string =>
+	`承認: ${viaWords(via)}`;
 
 /** How an approval was given, as the log and the answer say it; `devhub`: DevHub's own ssh, which asks nobody. */
 export function viaWords(via: ApprovedVia | "devhub"): string {
@@ -348,12 +376,7 @@ export function viaWords(via: ApprovedVia | "devhub"): string {
 
 /** What a program is, where it runs and what it is given, as the question, the log and the answer name them. */
 export function programWords(
-	run: {
-		readonly env: readonly { readonly name: string; readonly ref: string }[];
-		readonly stdin?: string;
-		readonly argv: readonly string[];
-		readonly cwd: string;
-	},
+	run: Pick<ExecAsk, "env" | "stdin" | "argv" | "cwd">,
 	machine: MachineNames,
 ): {
 	readonly command: string;
@@ -420,6 +443,16 @@ export class Credentials {
 		const candidates: LoginCandidate[] = [];
 		const insecure: LoginCandidate[] = [];
 		const { records, unread: bookUnread } = this.#ports.book.look();
+		const take = <T extends { readonly origins: readonly string[] }>(
+			items: readonly T[],
+			candidate: (item: T, origin: string, exact: boolean) => LoginCandidate,
+		): void => {
+			const found = matchLogins(items, pageUrl);
+			for (const { item, origin, exact } of found.matches)
+				candidates.push(candidate(item, origin, exact));
+			for (const item of found.insecure)
+				insecure.push(candidate(item, item.origins[0] ?? "", false));
+		};
 		for (const source of sources) {
 			const vault = vaultOf(source);
 			if (vault !== undefined) {
@@ -448,11 +481,7 @@ export class Credentials {
 					password: secretRef(`${source}/${item.id}/password`),
 					otp: () => op.otp(vault, item.id),
 				});
-				const found = matchLogins(items, pageUrl);
-				for (const { item, origin, exact } of found.matches)
-					candidates.push(candidate(item, origin, exact));
-				for (const item of found.insecure)
-					insecure.push(candidate(item, item.origins[0] ?? "", false));
+				take(items, candidate);
 				continue;
 			}
 			if (bookUnread !== undefined) {
@@ -474,11 +503,7 @@ export class Credentials {
 				exact,
 				password: ref,
 			});
-			const found = matchLogins(mine, pageUrl);
-			for (const { item, origin, exact } of found.matches)
-				candidates.push(candidate(item, origin, exact));
-			for (const item of found.insecure)
-				insecure.push(candidate(item, item.origins[0] ?? "", false));
+			take(mine, candidate);
 		}
 		// Exact origins first, whichever source.
 		candidates.sort((a, b) => Number(b.exact) - Number(a.exact));
@@ -496,13 +521,12 @@ export class Credentials {
 
 	/** Why no login matches `origin`: what the Agent is told, complete. */
 	noLogin(origin: string, list: LoginList): string {
-		const sources =
-			list.sources.length === 0 ? "なし" : list.sources.join(", ");
+		const sources = sourcesWords(list.sources);
 		if (list.insecure.length > 0)
 			return `${origin} は http のページで、合うログイン情報 (${list.insecure.map((one) => one.user).join(", ")}) は https のサイトのものなので、入力しません (暗号化されない通信にパスワードを流さないため)。https の URL を開き直してから (devhub --tell browser navigate https://…)、もう一度 fill-login してください。`;
 		if (list.unread.length > 0)
 			return `${origin} に合うログイン情報は、読めた出どころ ([credentials] sources: ${sources}) にはありませんでした。読めなかった出どころがあります:\n${list.unread.join("\n")}\nその理由のとおりにマスターに頼み、直ったらもう一度試してください。`;
-		return `${origin} に合うログイン情報は、[credentials] sources (${sources}) のどれにもありませんでした。マスターに、このサイトのログイン情報を DevHub か 1Password に登録してもらうよう頼んでください (DevHub なら、マスターが${SECRETS_PAGE}で、サイト ${origin} のログインとして ID とパスワードを登録する。1Password なら、sources に書いた保管庫のログイン項目の Web サイトに ${origin} を入れる)。再試行しても結果は変わりません。`;
+		return `${origin} に合うログイン情報は、[credentials] sources (${sources}) のどれにもありませんでした。マスターに、このサイトのログイン情報を DevHub か 1Password に登録してもらうよう頼んでください (DevHub なら、マスターが${SECRETS_PAGE}で、サイト ${origin} のログインとして ID とパスワードを登録する。1Password なら、sources に書いた保管庫のログイン項目の Web サイトに ${origin} を入れる)。${RETRY_CHANGES_NOTHING}。`;
 	}
 
 	/**
@@ -525,8 +549,9 @@ export class Credentials {
 
 	// -------------------------------------------------------------- approval
 
-	#key(agentId: string, item: string, origin: string): string {
-		return `${agentId}\u0000${item}\u0000${origin}`;
+	/** `agentId` undefined: a terminal, which is no Agent. */
+	#key(agentId: AgentId | undefined, item: string, origin: string): string {
+		return `${agentId ?? ""}\u0000${item}\u0000${origin}`;
 	}
 
 	/**
@@ -544,7 +569,7 @@ export class Credentials {
 			);
 		if (!this.#ports.forAgents().includes(parsed.uri))
 			throw new CredentialRefused(
-				`${parsed.uri} は [secrets] for_agents にないため、${notDone}。エージェントが使えるシークレットは、マスターがそこに書いた参照だけです。要るならマスターに「settings.toml の [secrets] for_agents に ${parsed.uri} を加えてください」と頼んでください。再試行しても結果は変わりません。`,
+				`${parsed.uri} は [secrets] for_agents にないため、${notDone}。エージェントが使えるシークレットは、マスターがそこに書いた参照だけです。要るならマスターに「settings.toml の [secrets] for_agents に ${parsed.uri} を加えてください」と頼んでください。${RETRY_CHANGES_NOTHING}。`,
 			);
 		return parsed;
 	}
@@ -562,7 +587,7 @@ export class Credentials {
 				: request.candidates.filter((one) => one.user === request.user);
 		if (offered.length === 0)
 			throw new CredentialRefused(
-				`ユーザー ID ${JSON.stringify(request.user)} のログイン情報は ${request.origin} にありません。あるのは ${request.candidates.map((one) => JSON.stringify(one.user)).join("、")} です (devhub --tell browser logins でヒントと一緒に見られます)。そのどれかを --user に付けて、もう一度頼んでください。`,
+				`ユーザー ID ${JSON.stringify(request.user)} のログイン情報は ${request.origin} にありません。あるのは ${request.candidates.map((one) => JSON.stringify(one.user)).join("、")} です (devhub --tell browser logins でヒントと一緒に見られます)。そのどれかを --user に付けて、${ASK_AGAIN}`,
 			);
 		const only = offered.length === 1 ? offered[0] : undefined;
 		const { warning, clearing } = request;
@@ -607,7 +632,7 @@ export class Credentials {
 			about: "ブラウザ",
 			title: `${value}の入力`,
 			what: `fill ${what} into ${request.origin}`,
-			body: `${request.agentName} が ${request.origin} のページに${what}を入力しようとしています。エージェントには値は渡らず、DevHub が欄に入力します。${code}${warning === undefined ? "" : `\n${warning}。それがまだ残っていて、入れた値をエージェントが読めるおそれがあります。自分で入力するときも、新しいシークレットタブで開けば、残っているものは動きません。${clearing === undefined ? "" : `「${clearing.site} のデータを消す」を選ぶと、このブラウザに ${clearing.site} が残したもの（Cookie、保存したデータ、キャッシュ、サービスワーカー）を消して、開いているページを読み込み直します。残っているものはなくなり、${clearing.site} へのサインインも切れます。`}\n`}`,
+			body: `${request.agentName} が ${request.origin} のページに${what}を入力しようとしています。エージェントには値は渡らず、DevHub が欄に入力します。${code}${warning === undefined ? "" : `\n${warning}。それがまだ残っていて、入れた値をエージェントが読めるおそれがあります。自分で入力するときも、新しいシークレットタブで開けば、残っているものは動きません。${clearing === undefined ? "" : `「${clearing.site} のデータを消す」を選ぶと、このブラウザに ${clearing.site} が残したもの${ALL_A_SITE_LEFT}を消して、開いているページを読み込み直します。残っているものはなくなり、${clearing.site} へのサインインも切れます。`}\n`}`,
 			rows: offered.map((one) => ({
 				label: `${named(one)} を入力する`,
 				english:
@@ -616,9 +641,9 @@ export class Credentials {
 						: `Fill ${request.kind === "code" ? "Code of " : ""}${one.user} (${one.source})`,
 			})),
 			...(warning === undefined
-				? { deny: { label: "入力しない", english: "Don't Fill" } }
+				? { deny: DO_NOT_FILL }
 				: {
-						deny: { label: "自分で入力する", english: "Type It Myself" },
+						deny: TYPE_IT_MYSELF,
 						warns: true as const,
 					}),
 			...(clearing === undefined
@@ -633,7 +658,7 @@ export class Credentials {
 								} catch (error) {
 									return `${warning}ため、マスターに確かめました。マスターは ${clearing.site} のデータを消すことを選びましたが、消し切れませんでした: ${failureText(error)} ${value}を入力していません。マスターにもそう知らせました。もう一度頼むと、マスターにまた確かめます。`;
 								}
-								return `${warning}ため、マスターに確かめました。マスターは、このブラウザの ${clearing.site} のデータ (Cookie、保存したデータ、キャッシュ、サービスワーカー) を消すことを選び、DevHub が消して、開いていたページを読み込み直しました。${clearing.site} へのサインインは切れています。${value}はまだ入力していません。snapshot でページを確かめ、evaluate も CDP も使わずに、もう一度頼んでください。`;
+								return `${warning}ため、マスターに確かめました。マスターは、このブラウザの ${clearing.site} のデータ (Cookie、保存したデータ、キャッシュ、サービスワーカー) を消すことを選び、DevHub が消して、開いていたページを読み込み直しました。${clearing.site} へのサインインは切れています。${value}はまだ入力していません。snapshot でページを確かめ、evaluate も CDP も使わずに、${ASK_AGAIN}`;
 							},
 						},
 					}),
@@ -643,9 +668,9 @@ export class Credentials {
 				`${request.agentName} が ${request.origin} に ${request.kind === "secret" ? offered[chosen]!.item : `${offered[chosen]!.user} の${value}`} を入力します`,
 			denied:
 				warning === undefined
-					? `マスターが入力を承認しなかった (「入力しない」を選んだ) ため、${value}を入力していません。`
-					: `${warning}ため、マスターに確かめました。マスターは、DevHub に入力させず、自分で入力することを選びました (「自分で入力する」)。${value}を入力していません。マスターが入力し終えたと言うまで待ってください。`,
-			nothing: "入力していません",
+					? `マスターが入力を承認しなかった (「${DO_NOT_FILL.label}」を選んだ) ため、${value}を入力していません。`
+					: `${warning}ため、マスターに確かめました。マスターは、DevHub に入力させず、自分で入力することを選びました (「${TYPE_IT_MYSELF.label}」)。${value}を入力していません。マスターが入力し終えたと言うまで待ってください。`,
+			nothing: NOTHING_FILLED,
 			purpose: "何のためにどのサイトに入りたいか",
 			...(request.gone === undefined ? {} : { gone: request.gone }),
 		});
@@ -680,7 +705,7 @@ export class Credentials {
 			request.machine,
 		);
 		const key = this.#key(
-			request.agentId ?? "",
+			request.agentId,
 			`exec ${given}`,
 			`${machineName(request.machine)} ${request.cwd} ${JSON.stringify(request.argv)}`,
 		);
@@ -707,13 +732,12 @@ export class Credentials {
 					english: "Run With Secrets",
 				},
 			],
-			deny: { label: "実行しない", english: "Don't Run" },
+			deny: DO_NOT_RUN,
 			choices: [request.argv[0] ?? ""],
 			place: directory,
 			touchReason: () =>
 				`${request.agentName} が ${request.argv[0] ?? ""} に ${given} を渡して実行します`,
-			denied:
-				"マスターが実行を承認しなかった (「実行しない」を選んだ) ため、シークレットを渡さず、コマンドを実行していません。",
+			denied: `マスターが実行を承認しなかった (「${DO_NOT_RUN.label}」を選んだ) ため、シークレットを渡さず、コマンドを実行していません。`,
 			nothing: "実行していません",
 			purpose: "何のためにそのコマンドをシークレット付きで実行したいか",
 			...(request.gone === undefined ? {} : { gone: request.gone }),
@@ -764,12 +788,12 @@ export class Credentials {
 						]
 					: []),
 			],
-			deny: { label: "使わせない", english: "Don't Allow" },
+			deny: DO_NOT_SIGN,
 			choices: key !== undefined ? ["once", "remember"] : [request.item],
 			place: request.host,
 			touchReason: () =>
 				`${request.agentName} の ssh が ${request.host} に ${request.item} の鍵での署名を使います`,
-			denied: `マスターが承認しなかった (「使わせない」を選んだ) ため、ssh に ${request.item} の鍵での署名を渡していません。`,
+			denied: `マスターが承認しなかった (「${DO_NOT_SIGN.label}」を選んだ) ため、ssh に ${request.item} の鍵での署名を渡していません。`,
 			nothing: "ssh に鍵での署名を渡していません",
 			purpose: SSH_PURPOSE,
 		});
@@ -792,11 +816,7 @@ export class Credentials {
 	 * question about a secret"). `since` too, since questions are numbered
 	 * afresh each run: false when that one does not stand.
 	 */
-	refuse(asked: {
-		readonly agentId: string;
-		readonly question: string;
-		readonly since: number;
-	}): boolean {
+	refuse(asked: CredentialQuestionRef): boolean {
 		return this.questions().some(
 			(one) =>
 				one.id === asked.question &&
@@ -834,7 +854,7 @@ export class Credentials {
 		const answer = await this.#ports.questions.put((id) =>
 			this.#question(id, asking, touch),
 		).answer;
-		const again = `理由を聞かずに繰り返さないでください。必要ならエスカレーションで、${asking.purpose}を伝えてください。`;
+		const again = `${ASK_WHY_FIRST}必要ならエスカレーションで、${asking.purpose}を伝えてください。`;
 		if (answer.kind === "unanswered")
 			throw new CredentialRefused(
 				`頼んだコマンドが終わったため、マスターへの頼みを取り下げました (マスターは答えていません)。何も${asking.nothing}。`,
@@ -846,12 +866,12 @@ export class Credentials {
 		const index = Number(answer.word) - 1;
 		if (!Number.isInteger(index) || asking.rows[index] === undefined)
 			throw new CredentialRefused(
-				`マスターの答えがどの候補でもなかったため、${asking.nothing}。もう一度頼んでください。`,
+				`マスターの答えがどの候補でもなかったため、${asking.nothing}。${ASK_AGAIN}`,
 			);
 		if (asking.input?.row === index) {
 			if (answer.text === undefined || answer.text === "")
 				throw new CredentialRefused(
-					`マスターが何も入力しなかったため、${asking.nothing}。もう一度頼んでください。`,
+					`マスターが何も入力しなかったため、${asking.nothing}。${ASK_AGAIN}`,
 				);
 			return {
 				index,
@@ -1004,7 +1024,7 @@ export class Credentials {
 
 	/** The password (or secret) of an approved candidate, resolved now. */
 	value(candidate: LoginCandidate, why: string): Promise<SecretValue> {
-		return this.resolveRef(candidate.password, why, "入力していません");
+		return this.resolveRef(candidate.password, why, NOTHING_FILLED);
 	}
 
 	/**
@@ -1022,15 +1042,15 @@ export class Credentials {
 			throw new CredentialRefused(
 				`${failureText(failure)} 何も${nothing}。`,
 				false,
-				`${failureReason(failure, `${ref.uri} was not read`)} 何も${nothing}。`,
+				`${unreadReason(failure, ref.uri)} 何も${nothing}。`,
 			);
 		}
 	}
 
 	/** After an approved login fill: its code is fillable for a while, unasked. */
 	openOtp(
-		agentId: string,
-		tab: number,
+		agentId: AgentId,
+		tab: BrowserTabId,
 		origin: string,
 		chosen: LoginCandidate,
 		warned: boolean,
@@ -1048,8 +1068,8 @@ export class Credentials {
 
 	/** The login whose code `fill-login --otp` fills now, or why none. */
 	otpFor(
-		agentId: string,
-		tab: number,
+		agentId: AgentId,
+		tab: BrowserTabId,
 		origin: string,
 	): Pick<OtpWindow, "chosen" | "warned"> {
 		const now = this.#now();
@@ -1069,7 +1089,7 @@ export class Credentials {
 	}
 
 	/** Every approval remembered (settings, store or an Agent's grant changed). */
-	forget(agentId?: string): void {
+	forget(agentId?: AgentId): void {
 		if (agentId === undefined) {
 			this.#remembered.clear();
 			this.#otp.length = 0;

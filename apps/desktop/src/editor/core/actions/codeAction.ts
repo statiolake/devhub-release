@@ -16,14 +16,17 @@
  * changing during that wait does not fail the command (`ignoreChanges`).
  */
 
-import { range } from "../types";
+import type { PickRow } from "../../../model/pickRow";
+import { primaryOf, range } from "../types";
 import type { ChangeContext, ExContext } from "../context";
 import type { CodeAction } from "../../../model/languageRequests";
-import { noLanguageServer, type PromptRow } from "../languageFeatures";
+import { serves } from "../languageFeatures";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
-import { endOf, primarySelection, startOf } from "../targets";
+import { asOneRange, primarySelection } from "../targets";
 import type { Range } from "../types";
+
+const CODE_ACTIONS = "コードアクション";
 
 /**
  * The range to ask about: the cursor's position, or the selection. A server
@@ -32,13 +35,12 @@ import type { Range } from "../types";
  */
 function rangeOf(ctx: ChangeContext): Range {
   const selection = primarySelection(ctx);
-  if (selection !== undefined)
-    return range(startOf(selection), endOf(ctx.buffer, selection));
-  const { head } = ctx.cursors.cursors[ctx.cursors.primary];
+  if (selection !== undefined) return asOneRange(ctx.buffer, selection);
+  const { head } = primaryOf(ctx.cursors);
   return range(head, head);
 }
 
-function rowOf(action: CodeAction): PromptRow {
+function rowOf(action: CodeAction): PickRow {
   return {
     label: action.title,
     ...(action.kind === undefined || action.kind === ""
@@ -82,10 +84,7 @@ export const codeAction = defineAction({
   keys: ["g."],
   modes: ["normal", "visual"],
   run(ctx) {
-    if (!ctx.features.provides("codeAction")) {
-      ctx.error(noLanguageServer(ctx, "codeAction"));
-      return;
-    }
+    if (!serves(ctx, "codeAction")) return;
     const range = rangeOf(ctx);
     if (ctx.mode !== "normal") ctx.enterMode("normal");
     const asking = ctx.features.request("codeAction", { range });
@@ -102,8 +101,8 @@ export const codeAction = defineAction({
           ...answered.filter((one) => one.preferred !== true),
         ];
         const choosing = after.prompts.choose({
-          title: "コードアクション",
-          question: "コードアクション",
+          title: CODE_ACTIONS,
+          question: CODE_ACTIONS,
           rows: actions.map(rowOf),
         });
         after.awaitResult(

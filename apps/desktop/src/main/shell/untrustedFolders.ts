@@ -10,7 +10,9 @@
  * for a view, and a folder closed takes it down without its cause ending.
  */
 
-import type { UntrustedFolderWire } from "../../ipc/trust.js";
+import { ASK_TRUST_LABEL, NOT_NOW_LABEL } from "../../model/noticeWords.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import type { UntrustedFolder } from "../../model/trust.js";
 import { untrustedCondition } from "../../model/settingsProblems.js";
 import { trustWords } from "../trust/folderTrust.js";
 import type { Notices } from "./notices.js";
@@ -18,15 +20,21 @@ import type { Notices } from "./notices.js";
 export interface UntrustedFoldersPorts {
 	readonly notices: Pick<Notices, "report" | "resolve" | "withdraw">;
 	/** The place a Workspace is of, the same whenever it is opened; `undefined`: it is closed. */
-	readonly placeOf: (workspaceId: string) => string | undefined;
+	readonly placeOf: (workspaceId: WorkspaceId) => string | undefined;
 	/** Whether an Editor of the Workspace is on screen. */
-	readonly editorInView: (workspaceId: string) => boolean;
+	readonly editorInView: (workspaceId: WorkspaceId) => boolean;
 	/** The question of trust, put to the person. */
-	readonly ask: (workspaceId: string) => Promise<void>;
+	readonly ask: (workspaceId: WorkspaceId) => Promise<void>;
 }
 
+/** What a note about an untrusted folder offers: to leave it so, or the question of trust. */
+export const trustActions = (ask: () => Promise<void>) => [
+	{ label: NOT_NOW_LABEL, run: () => undefined, leaves: true as const },
+	{ label: ASK_TRUST_LABEL, run: ask },
+];
+
 /** In words: what it goes without, and why. */
-export function untrustedWords(untrusted: UntrustedFolderWire) {
+export function untrustedWords(untrusted: UntrustedFolder) {
 	const { trust } = untrusted;
 	return untrustedCondition(untrusted.folder, untrusted, trustWords(trust));
 }
@@ -35,10 +43,10 @@ export class UntrustedFolders {
 	readonly #ports: UntrustedFoldersPorts;
 	/** What each Workspace with files not read goes without now, and whether its note is said. */
 	readonly #untrusted = new Map<
-		string,
+		WorkspaceId,
 		{
 			readonly key: string;
-			readonly untrusted: UntrustedFolderWire;
+			readonly untrusted: UntrustedFolder;
 			said: boolean;
 		}
 	>();
@@ -49,8 +57,8 @@ export class UntrustedFolders {
 
 	/** What a Workspace goes without changed; `undefined`: nothing any more, or it is closed. */
 	changed(
-		workspaceId: string,
-		untrusted: UntrustedFolderWire | undefined,
+		workspaceId: WorkspaceId,
+		untrusted: UntrustedFolder | undefined,
 	): void {
 		const place = this.#ports.placeOf(workspaceId);
 		if (!untrusted?.files.length || place === undefined) {
@@ -87,11 +95,11 @@ export class UntrustedFolders {
 	}
 
 	#say(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		{
 			key,
 			untrusted,
-		}: { readonly key: string; readonly untrusted: UntrustedFolderWire },
+		}: { readonly key: string; readonly untrusted: UntrustedFolder },
 	): void {
 		const words = untrustedWords(untrusted);
 		this.#ports.notices.report({
@@ -99,13 +107,7 @@ export class UntrustedFolders {
 			level: "info",
 			...words,
 			once: words.technical,
-			actions: [
-				{ label: "今はしない", run: () => undefined, leaves: true },
-				{
-					label: "信頼を確認…",
-					run: () => this.#ports.ask(workspaceId),
-				},
-			],
+			actions: trustActions(() => this.#ports.ask(workspaceId)),
 		});
 	}
 }

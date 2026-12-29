@@ -12,7 +12,7 @@
  * Nothing is drawn until the CLI has said how many tokens the context holds.
  */
 
-import type { CSSProperties } from "react";
+import { UsageBar } from "../components/UsageBar";
 import { tokenCount } from "../../model/amounts";
 import { contextPercent, type Usage } from "../../model/usage";
 import { usageLevel } from "../usageLevel";
@@ -33,12 +33,11 @@ export function ContextUsage({ usage }: { readonly usage: Usage | undefined }) {
     >
       {percent !== undefined ? (
         <span
-          className="conversation-context-meter"
+          className="mac-progress conversation-context-meter"
           aria-hidden="true"
-          style={
-            { "--context-fill": `${Math.min(percent, 100)}%` } as CSSProperties
-          }
-        />
+        >
+          <UsageBar percent={percent} />
+        </span>
       ) : null}
       {words}
     </div>

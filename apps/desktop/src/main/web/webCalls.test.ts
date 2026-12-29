@@ -3,6 +3,7 @@
  * declared, is added here too, and seen.
  */
 
+import { aWebSessionId } from "../../model/ids.testKit.js";
 import { expect, it } from "vitest";
 import { PHONE_CONVERSATION_CALLS } from "../../ipc/conversation.js";
 import { PHONE_CALLS, PHONE_STATES } from "../../ipc/phone.js";
@@ -23,7 +24,7 @@ it("hears what a phone left out as left out, though its JSON says `null`", async
 					heard(args),
 			channel,
 			given,
-			"S1",
+			aWebSessionId("S1"),
 			() => {
 				throw new Error("it is no stream's call");
 			},

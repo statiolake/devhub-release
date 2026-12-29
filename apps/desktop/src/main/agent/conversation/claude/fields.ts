@@ -3,6 +3,8 @@
  * a field of another shape is a mismatch that says where, and in which version.
  */
 
+import { listIn } from "../../../../model/record.js";
+import { momentIn } from "../../../../model/clockTime.js";
 import { type SessionId, isSessionId } from "../../../../model/ids.js";
 import {
 	isJsonObject,
@@ -31,9 +33,53 @@ export class Fields {
 		return value;
 	}
 
+	strings(value: JsonValue | undefined, path: string): readonly string[] {
+		return this.array(value, path).map((each, index) =>
+			this.string(each, `${path}[${index}]`),
+		);
+	}
+
+	/** The same, and none for a field that is not there. */
+	optionalStrings(
+		value: JsonValue | undefined,
+		path: string,
+	): readonly string[] {
+		return value === undefined ? [] : this.strings(value, path);
+	}
+
 	string(value: JsonValue | undefined, path: string): string {
 		if (typeof value !== "string") return this.fail(path, "a string");
 		return value;
+	}
+
+	/** Each object of an array, read with its own path. */
+	objects<Read>(
+		value: JsonValue | undefined,
+		path: string,
+		read: (each: JsonObject, path: string) => Read,
+	): readonly Read[] {
+		return this.array(value, path).map((each, index) => {
+			const at = `${path}[${index}]`;
+			return read(this.object(each, at), at);
+		});
+	}
+
+	/** The same, and none for a field that is not there. */
+	optionalObjects<Read>(
+		value: JsonValue | undefined,
+		path: string,
+		read: (each: JsonObject, path: string) => Read,
+	): readonly Read[] {
+		return value === undefined ? [] : this.objects(value, path, read);
+	}
+
+	optionalObject(
+		value: JsonValue | undefined,
+		path: string,
+	): JsonObject | undefined {
+		return value === undefined || value === null
+			? undefined
+			: this.object(value, path);
 	}
 
 	sessionId(value: JsonValue | undefined, path: string): SessionId {
@@ -55,8 +101,7 @@ export class Fields {
 	optionalTime(value: JsonValue | undefined, path: string): number | undefined {
 		const text = this.optionalString(value, path);
 		if (text === undefined) return undefined;
-		const time = Date.parse(text);
-		return Number.isNaN(time) ? this.fail(path, "an ISO 8601 time") : time;
+		return momentIn(text) ?? this.fail(path, "an ISO 8601 time");
 	}
 
 	optionalString(
@@ -100,7 +145,7 @@ export class SoftFields extends Fields {
 	}
 
 	override array(value: JsonValue | undefined): readonly JsonValue[] {
-		return Array.isArray(value) ? value : [];
+		return listIn(value);
 	}
 
 	override string(value: JsonValue | undefined): string {

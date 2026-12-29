@@ -9,7 +9,9 @@
  * arrangement. So everything said in one turn of main's work is held and
  * sent as one message (`DOCUMENT_BATCH_CHANNEL`) at its end, the first
  * microtask after it: before the answer to the request that caused it,
- * which goes out when its handler's promise settles. The document's
+ * which goes out when its handler's promise settles. The answer may still
+ * arrive first; a call whose page goes on from what was said waits for it
+ * (`Call.afterSaid`, `ipc/calls.ts`). The document's
  * preload hands each part to its channel's listeners in order, in one task
  * (`preload/shell.ts`), so the document applies the action's consequences
  * in one frame.

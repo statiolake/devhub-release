@@ -58,10 +58,6 @@
 
 /* The Sidebar's background ink, as a still dot: something is going on. */
 .conversation-background-mark {
-  width: var(--space-2);
-  height: var(--space-2);
-  flex: none;
-  border-radius: var(--radius-pill);
   background: var(--status-background);
 }
 
@@ -177,22 +173,8 @@
 }
 
 .conversation-context-meter {
-  position: relative;
-  overflow: hidden;
   width: var(--space-8);
-  height: var(--space-1);
   flex: none;
-  border-radius: var(--radius-pill);
-  background: var(--wash-strong);
-}
-
-.conversation-context-meter::after {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: var(--context-fill);
-  border-radius: inherit;
-  background: var(--usage-ink, var(--secondary));
-  content: "";
 }
 
 /* A narrow pane, a phone's page: how many work in the background and how

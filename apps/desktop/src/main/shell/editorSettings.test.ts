@@ -3,6 +3,7 @@
  * layers, what is set for this run, and what is written to a file.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { extensionSettingDeclarations } from "../../model/extensions/extensionSettings.js";
 import type { ExtensionManifest } from "../../model/extensions/manifest.js";
@@ -59,9 +60,9 @@ const NOTHING = { global: {}, languages: {} };
 describe("a Workspace whose own files are not read", () => {
 	it("has its pages told why, and told again once they are", () => {
 		const { settings, did } = world();
-		settings.untrusted("w1", "why");
+		settings.untrusted(aWorkspaceId("w1"), "why");
 		expect(settings.wire().untrusted).toEqual({ w1: "why" });
-		settings.untrusted("w1", undefined);
+		settings.untrusted(aWorkspaceId("w1"), undefined);
 		expect(settings.wire().untrusted).toEqual({});
 		expect(did).toEqual(["pages", "pages"]);
 	});
@@ -159,13 +160,13 @@ describe("the files' layer", () => {
 	it("is each Workspace's own tree over the person's, while it is open", () => {
 		const { settings, did } = world();
 		settings.read(null, { copilot: { enabled: true } });
-		settings.read("w-1", { copilot: { enabled: false } });
+		settings.read(aWorkspaceId("w-1"), { copilot: { enabled: false } });
 		// Read again and the same: nobody is told.
-		settings.read("w-1", { copilot: { enabled: false } });
+		settings.read(aWorkspaceId("w-1"), { copilot: { enabled: false } });
 		expect(did).toEqual(["pages", "pages"]);
 		const wire = settings.wire();
 		expect(wire.file.global["copilot.enabled"]).toBe(true);
-		expect(wire.workspaces["w-1"]?.global).toEqual({
+		expect(wire.workspaces[aWorkspaceId("w-1")]?.global).toEqual({
 			"copilot.enabled": false,
 		});
 

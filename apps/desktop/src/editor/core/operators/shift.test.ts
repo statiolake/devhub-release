@@ -1,26 +1,14 @@
-/** `>` `<` and `=`. The motions are stand-ins under their exact ids. */
+/** `>` `<` and `=`. */
 
 import { describe, expect, it } from "vitest";
-import { defineMotion } from "../registry";
 import { vim as harness } from "../vim.testKit";
-import type { Mode, Pos } from "../types";
+import type { Mode } from "../types";
 
-const down = defineMotion({
-  id: "down",
-  keys: ["j"],
-  type: "linewise",
-  wantX: "keep",
-  run(ctx, cursor, count): Pos | undefined {
-    const lineNumber = cursor.head.lineNumber + count;
-    if (lineNumber > ctx.buffer.getLineCount()) return undefined;
-    return { lineNumber, column: 1 };
-  },
-});
 const vim = (
   text: string,
   options: Record<string, number | boolean> = {},
   mode?: Mode,
-) => harness(text, { entries: [down], options, mode });
+) => harness(text, { options, mode });
 
 describe("editor.start_of_line", () => {
   it("leaves the cursor at the first non-blank after > < and =", () => {

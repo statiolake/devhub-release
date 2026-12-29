@@ -15,13 +15,13 @@ import {
   treeKey,
   treeRows,
   withListing,
-  type FileTreeEntry,
   type TreeState,
   type TreeStep,
 } from "./model";
+import type { DirectoryEntry } from "../../../model/directoryEntry";
 
-const dir = (name: string): FileTreeEntry => ({ name, directory: true });
-const file = (name: string): FileTreeEntry => ({ name, directory: false });
+const dir = (name: string): DirectoryEntry => ({ name, directory: true });
+const file = (name: string): DirectoryEntry => ({ name, directory: false });
 
 /** A tree on /w with: src/ (a.ts, lib/ (x.ts)), docs/, .env, README.md, b10.txt, b9.txt */
 function tree(): TreeState {

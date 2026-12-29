@@ -5,6 +5,9 @@
  * running on. `docs/decisions/layout.md` says until when.
  */
 
+import { isPtyId, type PtyId, ptyIdWritten } from "../../model/ptyId.js";
+import { oneAtATime } from "../../model/inTurn.js";
+import { workspaceIdWritten } from "../../model/ids.js";
 import type { AdoptedTab } from "../pty/ptyServer.js";
 import {
 	PTY_OPTION,
@@ -15,7 +18,6 @@ import type { Runtime } from "../runtime/runtime.js";
 import { FIELD_SEPARATOR, parseCapture } from "./command.js";
 import type { StateNames } from "./ports.js";
 import {
-	isPtyWindowId,
 	ptyWindowTarget,
 	ptyWindowMarks,
 	setWindowOption,
@@ -47,7 +49,7 @@ async function panesOf(
 	session: SessionInfo,
 	fields: readonly string[],
 ): Promise<string[][]> {
-	const listed = await at.run([
+	const listed = await at.must([
 		"list-panes",
 		"-s",
 		"-t",
@@ -55,7 +57,6 @@ async function panesOf(
 		"-F",
 		fields.join(FIELD_SEPARATOR),
 	]);
-	if (!listed.success) throw listed.refusal();
 	return parseCapture(listed.stdout)
 		.split("\n")
 		.filter((line) => line.length > 0)
@@ -63,7 +64,7 @@ async function panesOf(
 }
 
 /** Make `pane` a window of `devhub-pty` named `id`. */
-function breakOut(pane: string, id: string): string[] {
+function breakOut(pane: string, id: PtyId): string[] {
 	return [
 		"break-pane",
 		"-d",
@@ -80,7 +81,7 @@ function asPtySession(session: SessionInfo): string[] {
 
 export class OlderSessions {
 	/** The taking-in under way, which the next one waits for (`takeIn`). */
-	private takingIn: Promise<void> = Promise.resolve();
+	private readonly oneAtATime = oneAtATime();
 	/**
 	 * The sessions said to be left where they are. Every listing looks at them
 	 * again, so that one is taken in once it can be; it is said once.
@@ -142,23 +143,28 @@ export class OlderSessions {
 		  }
 		| undefined {
 		const named = this.o.named();
+		const ofNamedWorkspace = ({ workspaceMark }: SessionInfo) => {
+			const id = workspaceIdWritten(workspaceMark);
+			return id !== undefined && named.workspaces.has(id);
+		};
+		const ofNamedPty = ({ agentMark }: SessionInfo) => {
+			const id = ptyIdWritten(agentMark);
+			return id !== undefined && named.agents.has(id);
+		};
 		const ours = sessions.filter(
 			(session) =>
 				isMarked(session, this.o.home) &&
 				(session.owner === this.o.owner ||
-					(session.owner === undefined &&
-						session.workspaceId !== undefined &&
-						named.workspaces.has(session.workspaceId))),
+					(session.owner === undefined && ofNamedWorkspace(session))),
 		);
 		const agents = ours.filter(
 			(session) =>
 				session.context === AGENT_CONTEXT &&
-				(session.owner === this.o.owner ||
-					(session.agentId !== undefined && named.agents.has(session.agentId))),
+				(session.owner === this.o.owner || ofNamedPty(session)),
 		);
 		const terminals = ours.filter(
 			(session) =>
-				session.workspaceId !== undefined &&
+				session.workspaceMark !== undefined &&
 				(session.context === WORKSPACE_CONTEXT ||
 					session.context === TERMINAL_CONTEXT ||
 					(session.context === AGENT_CONTEXT && !agents.includes(session))),
@@ -166,15 +172,6 @@ export class OlderSessions {
 		return agents.length === 0 && terminals.length === 0
 			? undefined
 			: { agents, terminals };
-	}
-
-	private oneAtATime<T>(step: () => Promise<T>): Promise<T> {
-		const next = this.takingIn.then(step, step);
-		this.takingIn = next.then(
-			() => undefined,
-			() => undefined,
-		);
-		return next;
 	}
 
 	/**
@@ -191,10 +188,10 @@ export class OlderSessions {
 	): Promise<boolean> {
 		let any = false;
 		for (const session of sessions) {
-			if (session.context !== AGENT_CONTEXT || session.agentId === undefined)
+			if (session.context !== AGENT_CONTEXT || session.agentMark === undefined)
 				continue;
-			if (!isPtyWindowId(session.agentId)) continue;
-			const id = session.agentId;
+			if (!isPtyId(session.agentMark)) continue;
+			const id = session.agentMark;
 			const rows = await panesOf(at, session, [
 				"#{pane_id}",
 				`#{${AGENT_ID_OPTION}}`,
@@ -220,10 +217,10 @@ export class OlderSessions {
 				id,
 				// Taken in as this DevHub's, one from before owners included.
 				owner: this.o.owner,
-				workspaceId: session.workspaceId ?? "",
+				workspaceId: workspaceIdWritten(session.workspaceMark),
 				kind: "agent",
 			});
-			const moved = await at.run(
+			await at.must(
 				there
 					? [...breakOut(pane, id), ...marks]
 					: // No `devhub-pty` yet: the session becomes it, so no
@@ -239,7 +236,6 @@ export class OlderSessions {
 							...marks,
 						],
 			);
-			if (!moved.success) throw moved.refusal();
 			any = true;
 		}
 		return any;
@@ -319,11 +315,12 @@ export class OlderSessions {
 			}
 			for (const row of rows) {
 				const pane = row[4] ?? "";
-				const id = ids.get(pane) ?? "";
+				const id = ids.get(pane);
+				if (id === undefined) continue;
 				const there = await this.ptySessionThere(at);
 				const target = ptyWindowTarget(id);
 				const hint = from.get(pane);
-				const moved = await at.run([
+				await at.must([
 					...(there
 						? []
 						: // No `devhub-pty` yet: the session becomes it, and
@@ -333,7 +330,7 @@ export class OlderSessions {
 					...ptyWindowMarks(target, {
 						id,
 						owner: this.o.owner,
-						workspaceId: session.workspaceId ?? "",
+						workspaceId: workspaceIdWritten(session.workspaceMark),
 						kind: "terminal",
 					}),
 					// A Workspace's pane from before step 3 was its login shell.
@@ -343,7 +340,6 @@ export class OlderSessions {
 						? []
 						: [";", ...setWindowOption(target, PTY_FROM_OPTION, hint)]),
 				]);
-				if (!moved.success) throw moved.refusal();
 			}
 		}
 	}

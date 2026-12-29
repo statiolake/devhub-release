@@ -10,6 +10,9 @@
  * `historyScroll.ts`'s.
  */
 
+import { screenDensity } from "../../cssZoom";
+import { defaultsOf } from "./terminalView";
+import type { Size } from "../../../model/geometry";
 import { failureText } from "../../../model/failure";
 import { startupMark } from "../../startupMarks";
 import { pageKeyTrace } from "../../keyTrace";
@@ -18,11 +21,12 @@ import {
   cssColor,
   fontOf,
   type FontSpec,
+  movedUp,
 } from "../../grid/painter";
 import { terminalCellFont } from "../../grid/cellFont";
 import { NO_CHANGES, type GridChanges } from "../../grid/state";
 import { inkSpan, isWide } from "../../grid/cursorInk";
-import { MAX_CELLS, type TerminalSize } from "../../../ipc/terminal";
+import { MAX_CELLS, type TerminalSize, cellsHeld } from "../../../ipc/terminal";
 import type { ControlToPage } from "../../../ipc/terminalControl";
 import type { TerminalAppearance } from "../theme";
 import type { TerminalColors } from "./colors";
@@ -32,6 +36,7 @@ import { GridFit } from "./gridFit";
 import { HistoryScroll } from "./historyScroll";
 import { TerminalPreedit } from "./preedit";
 import type { RowMenuItem } from "../../components/sidebar/rowMenu";
+import { cellIn } from "../../../model/terminalSelection";
 import { gridRows, type Cell, type Rows } from "./selection";
 import {
   applyView,
@@ -58,9 +63,8 @@ export interface LiveProps {
 /** Every row painted again. */
 const WHOLE: GridChanges = { whole: true, scrolled: 0 };
 
-/** How many cells `room` of them hold, within what a terminal may have. */
-const cellsIn = (room: number): number =>
-  Math.min(MAX_CELLS, Math.max(2, Math.floor(room)));
+/** `cellsHeld`, within what a terminal may have. */
+const cellsIn = (room: number): number => Math.min(MAX_CELLS, cellsHeld(room));
 
 export class TerminalDisplay {
   readonly view: TerminalView;
@@ -154,13 +158,20 @@ export class TerminalDisplay {
 
   // ---- the size -----------------------------------------------------------
 
-  cell(): { readonly width: number; readonly height: number } {
+  cell(): Size {
     return this.#painter.cell();
+  }
+
+  /** The cell in the window's pixels, as boxes and the pointer are (`cssZoom`). */
+  windowCell(): Size {
+    const { width, height } = this.cell();
+    const zoom = this.#painter.zoom();
+    return { width: width * zoom, height: height * zoom };
   }
 
   #measure(): TerminalSize {
     const rect = this.#elements.host.getBoundingClientRect();
-    const { width, height } = this.cell();
+    const { width, height } = this.windowCell();
     return {
       cols: cellsIn(rect.width / width),
       rows: cellsIn(rect.height / height),
@@ -204,9 +215,7 @@ export class TerminalDisplay {
   }
 
   #watchDensity(): void {
-    const query = matchMedia(
-      `(resolution: ${String(window.devicePixelRatio || 1)}dppx)`,
-    );
+    const query = matchMedia(`(resolution: ${String(screenDensity())}dppx)`);
     const changed = () => {
       if (this.#disposed) return;
       this.#syncDensity();
@@ -371,7 +380,7 @@ export class TerminalDisplay {
   #followDisplay(): void {
     const { cursor, preedit } = this.#elements;
     const off = this.#painter.scrollOffset;
-    const t = off === 0 ? "" : `translateY(${String(-off)}px)`;
+    const t = movedUp(off);
     if (cursor.style.transform !== t) cursor.style.transform = t;
     if (preedit.style.transform !== t) preedit.style.transform = t;
   }
@@ -403,9 +412,7 @@ export class TerminalDisplay {
   colors(c: TerminalColors): void {
     const { view } = this;
     view.colors = c;
-    view.state.defaults.foreground = c.foreground;
-    view.state.defaults.background = c.background;
-    view.state.defaults.special = c.foreground;
+    view.state.defaults = defaultsOf(c);
     this.#pendingChanges.push(WHOLE);
     this.#paint();
   }
@@ -426,20 +433,24 @@ export class TerminalDisplay {
    */
   cellAt(event: MouseEvent): Cell {
     const rect = this.#elements.grids.getBoundingClientRect();
-    const { width, height } = this.cell();
+    const { width, height } = this.windowCell();
     return {
       x: Math.floor((event.clientX - rect.left) / width),
       y: Math.floor(
-        (event.clientY - rect.top + this.#painter.scrollOffset) / height,
+        (event.clientY - rect.top + this.#windowScrollOffset()) / height,
       ),
     };
+  }
+
+  #windowScrollOffset(): number {
+    return this.#painter.scrollOffset * this.#painter.zoom();
   }
 
   /** Where the cells from `start` to `end`, both whole, are in the window. */
   rectOf(start: Cell, end: Cell): DOMRect {
     const rect = this.#elements.grids.getBoundingClientRect();
-    const { width, height } = this.cell();
-    const off = this.#painter.scrollOffset;
+    const { width, height } = this.windowCell();
+    const off = this.#windowScrollOffset();
     return new DOMRect(
       rect.left + start.x * width,
       rect.top + start.y * height - off,
@@ -466,10 +477,7 @@ export class TerminalDisplay {
   }
 
   clamped(at: Cell): Cell {
-    return {
-      x: Math.max(0, Math.min(this.view.cols - 1, at.x)),
-      y: Math.max(0, Math.min(this.#shownRows() - 1, at.y)),
-    };
+    return cellIn(at, { width: this.view.cols, height: this.#shownRows() });
   }
 
   /** The grid's rows: the screen's and those under it the engine drew (`VtFrame.below`). */

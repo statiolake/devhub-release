@@ -32,6 +32,7 @@ import type {
 import { ConversationSurface } from "../../src/shell/conversation/ConversationSurface";
 import {
   type ConversationActions,
+  NO_DRAFT,
   NO_PICTURES,
 } from "../../src/shell/conversation/ConversationContext";
 import { NO_ISSUE_PLACE } from "../../src/shell/conversation/issueLinks";
@@ -117,8 +118,7 @@ function action(name: PropertyKey): unknown {
   if (name === "then" || name === "voice" || name === "filesGone")
     return undefined;
   if (name === "draftPictures") return NO_PICTURES;
-  if (name === "onDraftElsewhere") return () => () => undefined;
-  if (name === "keptDraft") return () => Promise.resolve("");
+  if (name === "draft") return () => NO_DRAFT;
   if (name === "resolvePaths")
     return (_cwd: string | undefined, paths: readonly string[]) =>
       Promise.resolve(paths.map(() => null));

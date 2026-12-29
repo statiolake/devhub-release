@@ -2,14 +2,15 @@ import { describe, expect, it } from "vitest";
 import type { OperatorTarget } from "./context";
 import { StringBuffer } from "./stringBuffer";
 import {
+  asOneRange,
   blockBetween,
   mergeTargets,
   motionTarget,
   selectionTarget,
+  targetHolds,
 } from "./targets";
 import type { Pos } from "./types";
-
-const p = (lineNumber: number, column: number): Pos => ({ lineNumber, column });
+import { p } from "./notation.testKit";
 const lines = new StringBuffer("  foo bar\nbaz\n\tqux\nend");
 
 describe("a motion's text, for an operator", () => {
@@ -242,5 +243,39 @@ describe("merging targets", () => {
     expect(() => mergeTargets([char(0, 1, 4), line(1, 1, 1)])).toThrow(
       /only targets of one type merge/u,
     );
+  });
+});
+
+describe("a selection, as one range and by what is in it", () => {
+  const selected = (
+    mode: "visual" | "visualLine" | "visualBlock",
+    anchor: Pos,
+    head: Pos,
+  ) => selectionTarget(lines, { anchor, head, wantX: 0 }, mode, 4);
+
+  it("ends after its last character, and whole lines at the last one's end", () => {
+    expect(
+      asOneRange(lines, selected("visual", p(1, 5), p(1, 3))),
+    ).toMatchObject({ startColumn: 3, endColumn: 6 });
+    expect(asOneRange(lines, selected("visualLine", p(1, 5), p(2, 1)))).toEqual(
+      {
+        startLineNumber: 1,
+        startColumn: 1,
+        endLineNumber: 2,
+        endColumn: 4,
+      },
+    );
+  });
+
+  it("holds the lines of whole lines, and only its columns otherwise", () => {
+    const whole = selected("visualLine", p(1, 5), p(1, 5));
+    expect(targetHolds(whole, p(1, 1))).toBe(true);
+    expect(targetHolds(whole, p(2, 1))).toBe(false);
+    const word = selected("visual", p(1, 3), p(1, 5));
+    expect(targetHolds(word, p(1, 5))).toBe(true);
+    expect(targetHolds(word, p(1, 6))).toBe(false);
+    const block = selected("visualBlock", p(1, 3), p(2, 3));
+    expect(targetHolds(block, p(2, 1))).toBe(false);
+    expect(targetHolds(block, p(2, 3))).toBe(true);
   });
 });

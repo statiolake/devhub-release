@@ -16,6 +16,7 @@
  * to be missing (`storage/appendedFile.ts`).
  */
 
+import type { AgentId } from "../../model/ids.js";
 import { DAY_MS } from "../../model/clock.js";
 import { existsSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -95,6 +96,9 @@ function entryOf(line: string): AuditEntry {
 const dated = record({ at: number });
 
 export type AuditEntry = Readonly<ReadBy<typeof auditEntry>>;
+
+/** How a use of a secret came out: `ok`, or why not. */
+export type SecretOutcome = Exclude<AuditEntry["outcome"], "held">;
 
 /** Who DevHub writes a line of. */
 export type AuditCaller = Exclude<AuditEntry["by"], { readonly kind: "said" }>;
@@ -249,7 +253,7 @@ export class AuditLog {
 	}
 
 	/** The latest lines of one Agent, oldest first. */
-	lines(agentId: string, last = 50): readonly AuditEntry[] {
+	lines(agentId: AgentId, last = 50): readonly AuditEntry[] {
 		this.flush();
 		return this.recent
 			.filter(({ by }) => by.kind === "agent" && by.agentId === agentId)

@@ -20,10 +20,13 @@
  * values: those are the command's or the setting's own check. Pure.
  */
 
-import { cutTo } from "./cutText.js";
+import { numberTyped } from "./numberTyped.js";
+import { named } from "./cutText.js";
 import { isRecord } from "./record.js";
 import { failureText } from "./failure.js";
 import { joined } from "./japaneseSpacing.js";
+
+const TRUE_OR_FALSE = "true か false";
 
 /** The sets only the context knows, a string completes from. */
 export type CandidateSource = "file" | "buffer" | "workspace" | "command";
@@ -135,7 +138,7 @@ const CANDIDATE_WORDS: Readonly<Record<CandidateSource, string>> = {
 export function describeSchema(schema: Schema): string {
   switch (schema.type) {
     case "boolean":
-      return "true か false";
+      return TRUE_OR_FALSE;
     case "number": {
       const what = schema.integer === true ? "整数" : "数値";
       const { minimum: lo, maximum: hi } = schema;
@@ -283,7 +286,7 @@ export function isOfKind(schema: Schema, value: unknown): boolean {
 /** A value as a message quotes it. */
 export function shown(value: unknown): string {
   if (value === undefined) return "（値なし）";
-  return cutTo(JSON.stringify(value), 60);
+  return named(JSON.stringify(value));
 }
 
 /** How a value of a list or an object is written, as a refusal says it. */
@@ -301,9 +304,9 @@ export function coerceWord(schema: Schema, word: string): Checked {
     case "boolean":
       return word === "true" || word === "false"
         ? { value: word === "true" }
-        : { error: isNot(typed(word), "true か false") };
+        : { error: isNot(typed(word), TRUE_OR_FALSE) };
     case "number": {
-      const n = word.trim() === "" ? Number.NaN : Number(word);
+      const n = numberTyped(word);
       const why = checkNumber(schema, n);
       return why === undefined
         ? { value: n }
@@ -327,7 +330,7 @@ export function coerceWord(schema: Schema, word: string): Checked {
 /** Text as a message says it: as typed, shortened, an empty one visible. */
 function typed(text: string): string {
   if (text === "") return '""';
-  return cutTo(text, 60);
+  return named(text);
 }
 
 /** The JSON of a list or an object, read and checked. */

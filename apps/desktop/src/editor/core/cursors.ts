@@ -3,7 +3,7 @@
  *
  * - `normalise`: sorted by head, cursors that cover the same text merged,
  *   the primary kept.
- * - `clamp`: the caret rule, after every command and every place the view
+ * - `clampSet`: the caret rule, after every command and every place the view
  *   reports.
  * - `mapPos` / `mapThroughEdits`: where a position, a cursor, a mark or a
  *   jump is after a batch of edits.
@@ -12,9 +12,12 @@
  *   failed at all of them (only then does a command fail).
  */
 
+import { clamp } from "../../model/clamp";
+import { linesOf, lineWithin } from "./buffer";
 import type { Lines } from "./buffer";
 import {
   comparePos,
+  strictlyBetween,
   order,
   isVisual,
   rangeEnd,
@@ -106,7 +109,7 @@ export function normalise(set: CursorSet, mode: Mode): CursorSet {
   return { cursors, primary };
 }
 
-// ---- clamp: the caret rule -----------------------------------------------------
+// ---- clampSet: the caret rule -----------------------------------------------------
 
 /**
  * A position on `lines` by the caret rule of `mode`: on the start of a
@@ -120,29 +123,31 @@ export function clampPos(lines: Lines, p: Pos, mode: Mode): Pos {
       `clamp: ${String(p.lineNumber)}:${String(p.column)} is not a position`,
     );
   }
-  const lineNumber = Math.min(Math.max(p.lineNumber, 1), lines.getLineCount());
+  const lineNumber = lineWithin(lines, p.lineNumber);
   const text = lines.getLineContent(lineNumber);
   const last = mode === "normal" ? lastGraphemeStart(text) : text.length;
-  const index = Math.min(Math.max(p.column - 1, 0), last);
+  const index = clamp(p.column - 1, 0, last);
   return { lineNumber, column: graphemeStart(text, index) + 1 };
+}
+
+/** A cursor whose ends are both places of `mode`: outside visual mode the head is its anchor. */
+export function clampCursor(lines: Lines, cursor: Cursor, mode: Mode): Cursor {
+  const head = clampPos(lines, cursor.head, mode);
+  return {
+    head,
+    anchor: isVisual(mode) ? clampPos(lines, cursor.anchor, mode) : head,
+    wantX: cursor.wantX,
+  };
 }
 
 /**
  * Every cursor by the caret rule (`clampPos`), with no selection outside
  * visual mode, and the set normalised.
  */
-export function clamp(lines: Lines, set: CursorSet, mode: Mode): CursorSet {
-  const visual = isVisual(mode);
+export function clampSet(lines: Lines, set: CursorSet, mode: Mode): CursorSet {
   return normalise(
     {
-      cursors: set.cursors.map((cursor) => {
-        const head = clampPos(lines, cursor.head, mode);
-        return {
-          head,
-          anchor: visual ? clampPos(lines, cursor.anchor, mode) : head,
-          wantX: cursor.wantX,
-        };
-      }),
+      cursors: set.cursors.map((cursor) => clampCursor(lines, cursor, mode)),
       primary: set.primary,
     },
     mode,
@@ -150,6 +155,26 @@ export function clamp(lines: Lines, set: CursorSet, mode: Mode): CursorSet {
 }
 
 // ---- mapping through edits ---------------------------------------------------
+
+/** Monaco's `Range.compareRangesUsingEnds`. */
+export function compareRangesUsingEnds(a: Range, b: Range): number {
+  return (
+    comparePos(rangeEnd(a), rangeEnd(b)) ||
+    comparePos(rangeStart(a), rangeStart(b))
+  );
+}
+
+/** The first two next to each other of `sorted` (by their ends, or their starts) that overlap: touching is not. */
+export function overlapIn(
+  sorted: readonly Range[],
+): readonly [Range, Range] | undefined {
+  for (let at = 1; at < sorted.length; at += 1) {
+    const [before, after] = [sorted[at - 1], sorted[at]];
+    if (comparePos(rangeStart(after), rangeEnd(before)) < 0)
+      return [before, after];
+  }
+  return undefined;
+}
 
 /** Monaco's edit order: by end, then start, then as given. */
 export function sortEdits(
@@ -159,10 +184,13 @@ export function sortEdits(
     .map((edit, index) => ({ edit, index }))
     .sort(
       (a, b) =>
-        comparePos(rangeEnd(a.edit.range), rangeEnd(b.edit.range)) ||
-        comparePos(rangeStart(a.edit.range), rangeStart(b.edit.range)) ||
-        a.index - b.index,
+        compareRangesUsingEnds(a.edit.range, b.edit.range) || a.index - b.index,
     );
+}
+
+/** The edits themselves in that order, as `rangesAfter` takes them. */
+export function inOrder(edits: readonly TextEdit[]): TextEdit[] {
+  return sortEdits(edits).map(({ edit }) => edit);
 }
 
 /**
@@ -190,7 +218,7 @@ export function rangesAfter(sorted: readonly TextEdit[]): Range[] {
         column: was.startColumn,
       };
     }
-    const lines = text.split(/\r\n|\r|\n/u);
+    const lines = linesOf(text);
     const end: Pos =
       lines.length === 1
         ? { lineNumber: start.lineNumber, column: start.column + text.length }
@@ -229,13 +257,13 @@ export function mapPos(
   edits: readonly TextEdit[],
   gravity: Gravity = "right",
 ): Mapped {
-  const sorted = sortEdits(edits).map(({ edit }) => edit);
+  const sorted = inOrder(edits);
   const after = rangesAfter(sorted);
   let last = -1;
   for (let i = 0; i < sorted.length; i++) {
     const start = rangeStart(sorted[i].range);
     const end = rangeEnd(sorted[i].range);
-    if (comparePos(start, p) < 0 && comparePos(p, end) < 0) {
+    if (strictlyBetween(p, start, end)) {
       return { pos: rangeStart(after[i]), deleted: true };
     }
     const empty = comparePos(start, end) === 0;
@@ -265,7 +293,7 @@ export function mapPos(
 /**
  * Every cursor's head and anchor through `edits`, curswant kept. The result
  * is not normalised: cursors the batch brought together are merged by
- * `normalise` (or `clamp`) after.
+ * `normalise` (or `clampSet`) after.
  */
 export function mapThroughEdits(
   set: CursorSet,
@@ -306,7 +334,7 @@ export function forEachCursor<R>(
 
 /**
  * Move every cursor with `move`; a cursor where it fails stays where it is.
- * The set is not normalised (moved cursors may meet): `clamp` it after.
+ * The set is not normalised (moved cursors may meet): `clampSet` it after.
  */
 export function moveCursors(
   set: CursorSet,

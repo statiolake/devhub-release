@@ -7,7 +7,7 @@
  * pty host's (`src/main/ptyHost/ptyHost.test.ts`).
  */
 
-import { aPageId } from "../../src/model/ids.testKit";
+import { aPageId, aWorkspaceId } from "../../src/model/ids.testKit";
 import { describe, expect, it, vi } from "vitest";
 import {
   AttachmentManager,
@@ -20,7 +20,7 @@ import {
   pageTarget,
   type TerminalTarget,
 } from "../../src/main/terminal/ports";
-import type { ExitReason } from "../../src/ipc/terminal";
+import type { ExitReason, AttachmentId } from "../../src/ipc/terminal";
 import { THIS_MACHINE } from "../../src/model/machineId";
 
 const SCRATCH_SURFACE = "page:00000000-0000-4000-8000-00000000005c:rpane0001";
@@ -30,7 +30,7 @@ const OTHER_WORKSPACE_SURFACE =
 
 const SCRATCH_TARGET = pageTarget(
   THIS_MACHINE,
-  "00000000-0000-4000-8000-00000000005c",
+  aWorkspaceId("00000000-0000-4000-8000-00000000005c"),
   aPageId("r0000000s"),
   "/scratch",
 );
@@ -40,14 +40,14 @@ function targetFor(surfaceKey: string): TerminalTarget {
   if (surfaceKey === OTHER_WORKSPACE_SURFACE) {
     return pageTarget(
       THIS_MACHINE,
-      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      aWorkspaceId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
       aPageId("r0000000b"),
       "/other",
     );
   }
   return pageTarget(
     THIS_MACHINE,
-    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    aWorkspaceId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
     aPageId("r0000000a"),
     "/ws",
   );
@@ -97,7 +97,7 @@ function harness(
       plan: (launch) => ({ launch, ended }),
       route: { page: {}, channelId: "c" },
       pool: `local\u0000devhub-pty:${surfaceKey}`,
-      pty: { id: "r0000000a", stream: "local" },
+      pty: { id: aPageId("r0000000a"), stream: "local" },
       ...overrides,
     };
   };
@@ -129,7 +129,7 @@ function harness(
 const identityOf = (
   receipt: {
     surfaceKey: string;
-    attachmentId: string;
+    attachmentId: AttachmentId;
     targetGeneration: number;
   },
   viewLabel: string,

@@ -2,10 +2,12 @@
  * A task's own page, pushed over the diagram.
  */
 
+import { leavesBy } from "../components/shell/leavesBy";
+import type { AgentId, WorkspaceId } from "../../model/ids";
 import { taskMark, type TaskId } from "../../model/orchestrationIds";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { TaskWire } from "../../ipc/orchestratorBoard";
-import { pendingBefore } from "../../model/boardReading";
+import { pendingBefore } from "../../ipc/boardReading";
 import type { AppSnapshotWire } from "../../ipc/appShell";
 import { taskPlaces, useTaskLinks, useTaskWorkspaces } from "./taskPlaces";
 import { RichText, type ThreadPlaces } from "./orchestratorRichText";
@@ -58,8 +60,8 @@ export const TaskView = memo(function TaskView({
   readonly workspaces: AppSnapshotWire["workspaces"];
   /** The person's answer was sent: at the click, not its round trip. */
   readonly onAnswered: (taskId: TaskId) => void;
-  readonly onFocusAgent: (agentId: string) => void;
-  readonly onFocusWorkspace: (workspaceId: string) => void;
+  readonly onFocusAgent: (agentId: AgentId) => void;
+  readonly onFocusWorkspace: (workspaceId: WorkspaceId) => void;
 }) {
   const links = useTaskLinks(task);
   // The same places across the board's revisions, so the thread's links are
@@ -122,15 +124,13 @@ export const TaskView = memo(function TaskView({
       onKeyDown={(event) => {
         // Esc goes back; in a composer, only while nothing is written.
         if (
-          event.key === "Escape" &&
           !(
             event.target instanceof HTMLTextAreaElement &&
             event.target.value !== ""
-          )
-        ) {
-          event.preventDefault();
+          ) &&
+          leavesBy(event)
+        )
           onBack();
-        }
       }}
     >
       <div className="orchestrator-reading-head">
@@ -167,7 +167,7 @@ export const TaskView = memo(function TaskView({
             {trustWaitWords(task.trustWait)}
           </p>
         )}
-        {task.state.kind !== "done" && task.mayBeStale !== undefined ? (
+        {task.mayBeStale !== undefined ? (
           <p className="orchestrator-reading-stale">
             <span className="mac-flag" data-tone="warning">
               古い可能性あり
@@ -289,12 +289,6 @@ export const TaskView = memo(function TaskView({
             />
           </QuestionCard>
         ))}
-        {task.done === undefined ? null : (
-          <div className="orchestrator-closed-note">
-            完了 {agoWords(now - task.done.at)}
-            {task.done.note === undefined ? "" : ` — ${task.done.note}`}
-          </div>
-        )}
         {(task.pastTroubles ?? []).map((one) => (
           <div key={one.id} className="orchestrator-closed-note">
             {raisedMark({ kind: "trouble", id: one.id })}「{one.title}」は
@@ -303,9 +297,7 @@ export const TaskView = memo(function TaskView({
             {agoWords(now - one.at)}）
           </div>
         ))}
-        {questions.length === 0 &&
-        task.troubles === undefined &&
-        task.state.kind !== "done" ? (
+        {questions.length === 0 && task.troubles === undefined ? (
           <div className="orchestrator-closed-note">
             {nothingToAnswer(task.state)}
           </div>
@@ -322,7 +314,7 @@ function ItemRows({
 }: {
   readonly task: TaskWire;
   /** The Agent it is about, over the task's own (`taskLinkTarget`). */
-  readonly agentId?: string;
+  readonly agentId?: AgentId;
 }) {
   const links = useTaskLinks(task);
   const menuFor = useItemMenus(links(agentId));

@@ -33,7 +33,12 @@
  * (`[[keybindings]]`), the `:` line and `devhub pane …` do the same.
  */
 
-import type { WorkspaceId } from "../../model/ids";
+import { ringPlace } from "../../model/ringPlace";
+import { hasNoArea, wholeOf } from "../../model/geometry";
+import { onResize } from "../onResize";
+import type { PageId } from "../../model/pageId";
+import { agentsOf, workspaceById } from "../../ipc/snapshotReading";
+import type { WorkspaceId, AgentId } from "../../model/ids";
 import { commandTitle } from "../../model/commands";
 import { usePageMarks } from "../pageMarks";
 import { startupMark } from "../startupMarks";
@@ -48,7 +53,7 @@ import {
 } from "react";
 import { agentStatus, type SaidStatus } from "../components/StatusMark";
 import { agentWord } from "../components/sidebar/status";
-import type { AgentWire } from "../../ipc/appShell";
+import type { AgentWire, AppAppearanceWire } from "../../ipc/appShell";
 import { shellBridge } from "../window/bridge";
 import { PaneSeam } from "./PaneSeam";
 import {
@@ -59,10 +64,11 @@ import {
 import { documentModel, useModel } from "../model/documentModel";
 import { APPEARANCE } from "../../model/configTables/appearance";
 import {
-  allPanes,
   type WorkspaceLayout,
   type LayoutTab,
   type PaneNode,
+  panesOfTab,
+  focusedInTab,
 } from "../../model/layoutShape";
 import { lockedAt, receivesBroadcast, unitOf } from "../../model/layoutTree";
 import {
@@ -70,24 +76,26 @@ import {
   pageKey,
   pageOfRef,
   type PageLook,
+  agentOnPage,
 } from "../../model/pageKinds";
 import { tabName, tabTitle, toldApart } from "../../model/tabNames";
 import { renderings } from "../../model/layoutRenderings";
 import { PANE_LEAST_WIDTH, pathKey } from "../../model/layoutPlaces";
 import { GROUP_COLOUR_COUNT } from "../../model/innerTabs";
-import { placedAt } from "../../model/geometry";
-import { dividedSizes, treePanes } from "../../model/windowLayout";
+import { placedAt, type Size } from "../../model/geometry";
+import { dividedSizes, treePanes, dividingIn } from "../../model/windowLayout";
 import type { PaneBridge } from "../../ipc/contract";
 import { treeOf } from "../../ipc/window";
-import { paneKeyWords } from "../../model/paneCommands";
+import { paneKeyWords, CLOSE_TAB } from "../../model/paneCommands";
 import { KeyHints } from "../components/shell/KeyHints";
 import { nameWithKeys } from "../../model/keybindings";
 import { useKeysByLine } from "../model/keysByLine";
-import { TabStrip } from "../components/tabStrip/TabStrip";
+import { TabStrip, type StripTab } from "../components/tabStrip/TabStrip";
 import { groupAgentItem, openRowMenu } from "../components/sidebar/rowMenu";
 import { runCommandLine } from "../window/runCommandLine";
 import { paneActs, paneMenu, tabMenu, type PaneMenuPorts } from "./paneMenu";
 import {
+  BROADCASTING,
   BroadcastGlyph,
   HandleGrip,
   PaneHandle,
@@ -100,6 +108,10 @@ import { usePaneDrag } from "./usePaneDrag";
 import { Empty, Failure } from "../components/shell/SurfaceState";
 import { measureFont } from "../grid/painter";
 import { terminalCellFont } from "../grid/cellFont";
+import { cellsHeld } from "../../ipc/terminal";
+import { operatedBy } from "../pageHost/pageName";
+
+const CHOOSE_WHAT_TO_OPEN = "開くものを選ぶ…";
 
 /** What a tab's marks and a pane's toucher read of an Agent. */
 type TabAgent = Pick<AgentWire, "id" | "drawn" | "name" | "ordinal">;
@@ -122,7 +134,7 @@ function tabMarks(
   agents: readonly TabAgent[],
   shown: boolean,
 ): { readonly state?: SaidStatus & { readonly whose: string } } {
-  const here = allPanes({ tabs: [tab], active: 0 })
+  const here = panesOfTab(tab)
     .filter((pane) => pane.of === "agent")
     .map((pane) => agents.find((one) => one.id === pageHeld(pane)))
     .filter((one) => one !== undefined)
@@ -147,18 +159,16 @@ function tabMarks(
  */
 function toucher(
   pane: PaneNode,
-  touches: Readonly<Record<string, string>> | undefined,
+  touches: Readonly<Record<string, AgentId>> | undefined,
   agents: readonly TabAgent[],
-): { readonly label: string; readonly colour: string } | undefined {
+): NonNullable<StripTab["touched"]> | undefined {
   const id = touches?.[pageOfRef(pane)];
   const agent =
     id === undefined ? undefined : agents.find((one) => one.id === id);
   if (agent === undefined) return undefined;
-  const slot =
-    (((agent.ordinal - 1) % GROUP_COLOUR_COUNT) + GROUP_COLOUR_COUNT) %
-    GROUP_COLOUR_COUNT;
+  const slot = ringPlace(agent.ordinal - 1, GROUP_COLOUR_COUNT);
   return {
-    label: `${agent.name} が操作中`,
+    label: operatedBy(agent.name),
     colour: `var(--group-${String(slot + 1)})`,
   };
 }
@@ -182,9 +192,7 @@ export const PaneApp = memo(function PaneApp({
     ["snapshot", "appearance", "arrangement"],
     ({ snapshot, appearance, arrangement }) => {
       if (snapshot === undefined) return undefined;
-      const workspace = snapshot.workspaces.find(
-        (one) => one.id === workspaceId,
-      );
+      const workspace = workspaceById(snapshot, workspaceId);
       // The tree outlives its Workspace by at most one projection: main
       // takes the region away once the Workspace is gone from the model.
       if (workspace === undefined) return null;
@@ -194,8 +202,7 @@ export const PaneApp = memo(function PaneApp({
         label: workspace.label,
         agents: workspace.agents.map(tabAgent),
         touches: workspace.touches,
-        touching: snapshot.workspaces
-          .flatMap((one) => one.agents)
+        touching: agentsOf(snapshot)
           .filter((agent) => touching.has(agent.id))
           .map(tabAgent),
         layout: treeOf(arrangement, workspace.id),
@@ -261,7 +268,7 @@ function TreeView({
   /** The Workspace's Agents: a tab wears the marks of the ones it shows. */
   readonly agents: readonly TabAgent[];
   /** The pages Agents act on now (`AppModel.touchPage`): a tab and a pane wear the Agent's colour. */
-  readonly touches: Readonly<Record<string, string>> | undefined;
+  readonly touches: Readonly<Record<string, AgentId>> | undefined;
   /** The Agents acting here (one may be another Workspace's). */
   readonly everyAgent: readonly TabAgent[];
   readonly layout: WorkspaceLayout | undefined;
@@ -269,28 +276,27 @@ function TreeView({
    * What each pane is called, by id: main's (`terminalLabels`), the one
    * source, so a tab never shown is called as one on screen.
    */
-  readonly labels: Readonly<Record<string, string>> | undefined;
+  readonly labels: Readonly<Record<PageId, string>> | undefined;
   /** What a page drawn as other than its kind is drawn as, by id. */
   readonly looks: Readonly<Record<string, PageLook>> | undefined;
   /** Its panes were lost, why (`terminalEnded`): said, nothing started. */
   readonly ended: string | undefined;
   readonly appearance:
-    | {
-        readonly terminalFontFamily: string;
-        readonly terminalFontSize: number;
-        readonly terminalLineHeight: number;
-        readonly terminalMargin: number;
-      }
+    | Pick<
+        AppAppearanceWire,
+        | "terminalFontFamily"
+        | "terminalFontSize"
+        | "terminalLineHeight"
+        | "terminalMargin"
+      >
     | undefined;
-  readonly size: { readonly width: number; readonly height: number };
+  readonly size: Size;
   readonly zoom: number;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const keys = useKeysByLine();
   const dividing = useWindowLayout(({ preview }) =>
-    preview.dividing?.workspaceId === workspaceId
-      ? preview.dividing
-      : undefined,
+    dividingIn(preview, workspaceId),
   );
   const acts = useMemo(
     () => paneActs(bridge, workspaceId, reportFailure),
@@ -328,15 +334,13 @@ function TreeView({
     let told = "";
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tell = () => {
-      const { width, height } = body.getBoundingClientRect();
+      const box = body.getBoundingClientRect();
+      const { width, height } = box;
       // A hidden region measures as nothing: it tells nothing.
-      if (width <= 0 || height <= 0) return;
+      if (hasNoArea(box)) return;
       const area = {
-        cols: Math.max(2, Math.floor((width - 2 * margin * zoom) / cell.width)),
-        rows: Math.max(
-          2,
-          Math.floor((height - 2 * margin * zoom) / cell.height),
-        ),
+        cols: cellsHeld((width - 2 * margin * zoom) / cell.width),
+        rows: cellsHeld((height - 2 * margin * zoom) / cell.height),
         // The design's narrowest pane, in cells of this font.
         least: { cols: Math.ceil(PANE_LEAST_WIDTH / cell.width) },
         // A fixed pane's pixels in cells (`LayoutArea.cell`).
@@ -348,29 +352,26 @@ function TreeView({
       bridge.paneShown(workspaceId, area).catch(reportFailure);
     };
     tell();
-    const observer = new ResizeObserver(() => {
+    const off = onResize([body], () => {
       if (timer !== undefined) clearTimeout(timer);
       timer = setTimeout(tell, 100);
     });
-    observer.observe(body);
     return () => {
-      observer.disconnect();
+      off();
       if (timer !== undefined) clearTimeout(timer);
     };
   }, [bridge, workspaceId, reportFailure, cell, margin, zoom, tabs]);
 
   // The one placement the pages' regions are laid by, in this
   // region's own coordinates.
-  const whole = { x: 0, y: 0, width: size.width, height: size.height };
+  const whole = wholeOf(size);
   const panes =
     layout === undefined ? undefined : treePanes(layout, whole, dividing);
   const shown = layout === undefined ? undefined : panes?.[layout.active];
   const active = layout?.tabs[layout.active];
   const rendered = layout === undefined ? undefined : renderings(layout);
   const onTab =
-    layout === undefined || active === undefined
-      ? []
-      : allPanes({ tabs: [active], active: 0 });
+    layout === undefined || active === undefined ? [] : panesOfTab(active);
   // More than one pane on screen: the one with the keys is marked.
   const many = active?.zoomed === undefined && onTab.length > 1;
 
@@ -393,7 +394,7 @@ function TreeView({
   if (layout !== undefined) {
     const tabsOf = new Map<string, Set<number>>();
     layout.tabs.forEach((tab, index) => {
-      for (const pane of allPanes({ tabs: [tab], active: 0 })) {
+      for (const pane of panesOfTab(tab)) {
         const key = pageOfRef(pane);
         const at = tabsOf.get(key) ?? new Set<number>();
         at.add(index);
@@ -413,7 +414,7 @@ function TreeView({
   // A tab wears the mark of the Agent acting on one of its pages: the one
   // with the keys first.
   const tabTouch = (tab: LayoutTab) => {
-    const panes = allPanes({ tabs: [tab], active: 0 });
+    const panes = panesOfTab(tab);
     const touched = [
       ...panes.filter((one) => one.id === tab.focused),
       ...panes.filter((one) => one.id !== tab.focused),
@@ -430,8 +431,8 @@ function TreeView({
       ? undefined
       : marks.get(pageKey(workspaceId, pane.of, pageHeld(pane)));
   const pageMark = (tab: LayoutTab) => {
-    const panes = allPanes({ tabs: [tab], active: 0 });
-    const git = markOf(panes.find((one) => one.id === tab.focused))?.git;
+    const panes = panesOfTab(tab);
+    const git = markOf(focusedInTab(tab))?.git;
     return {
       modified: panes.some((one) => markOf(one)?.modified === true),
       ...(git === undefined ? {} : { git }),
@@ -440,9 +441,7 @@ function TreeView({
   const tabsWere = useRef<readonly KeyedTab[]>([]);
   const tabsKeyed = tabKeys(
     tabsWere.current,
-    strip.map((tab) =>
-      allPanes({ tabs: [tab], active: 0 }).map((one) => one.id),
-    ),
+    strip.map((tab) => panesOfTab(tab).map((one) => one.id)),
   );
   useLayoutEffect(() => {
     tabsWere.current = tabsKeyed;
@@ -479,12 +478,10 @@ function TreeView({
         onDragOut={tabOut}
         onDropOut={tabLetGo}
         tabs={strip.map((tab, index) => {
-          const panes = allPanes({ tabs: [tab], active: 0 });
           const title = tabName(tab, labels);
           const { lead, number: of } = told[index]!;
           const number = String(index + 1);
-          const kind =
-            panes.find((one) => one.id === tab.focused)?.of ?? "terminal";
+          const kind = focusedInTab(tab)?.of ?? "terminal";
           return {
             key: tabsKeyed[index]!.key,
             // The kind of its focused page.
@@ -500,9 +497,9 @@ function TreeView({
               ? { locked: "固定されたタブ" }
               : {
                   close: {
-                    label: "タブを閉じる",
+                    label: CLOSE_TAB,
                     title: nameWithKeys(
-                      "タブを閉じる",
+                      CLOSE_TAB,
                       ["pane", ...paneKeyWords("X")],
                       keys,
                     ),
@@ -514,8 +511,7 @@ function TreeView({
             ...(tab.broadcast === true
               ? {
                   broadcast: {
-                    label:
-                      "同時入力中: このタブのターミナルのどれかに入力すると、すべてに入力されます",
+                    label: BROADCASTING,
                     glyph: <BroadcastGlyph />,
                   },
                 }
@@ -584,9 +580,9 @@ function TreeView({
             message="開いたターミナルやファイルがここに並びます。"
             actions={{
               primary: {
-                label: "開くものを選ぶ…",
+                label: CHOOSE_WHAT_TO_OPEN,
                 title: nameWithKeys(
-                  "開くものを選ぶ…",
+                  CHOOSE_WHAT_TO_OPEN,
                   ["pane", ...paneKeyWords("c")],
                   keys,
                 ),
@@ -639,9 +635,7 @@ function TreeView({
               {name === "" ? "このページ" : name}
             </span>
             <span className="mac-empty-message">
-              {live === ""
-                ? "別のペーンに表示中です。押すとここに表示します。"
-                : `${live} に表示中です。押すとここに表示します。`}
+              {`${live === "" ? "別のペーン" : `${live} `}に表示中です。押すとここに表示します。`}
             </span>
           </button>
         );
@@ -662,12 +656,15 @@ function TreeView({
       {onTab.map((pane) => {
         const box = shown?.panes.get(pane.id);
         if (box === undefined || layout === undefined) return null;
+        const { x, y } = handleCorner(box);
+        const corner = { top: y, right: size.width - x };
         const zoomed = active?.zoomed === pane.id;
         const focused = active?.focused === pane.id && (many || zoomed);
         const locked = lockedAt(layout, pane.id);
         const broadcast = receivesBroadcast(layout, pane.id);
         const under = pane.under?.at(-1);
         const touch = toucher(pane, touches, everyAgent);
+        const agentId = agentOnPage(pane);
         return [
           // The card's own edge, outside the card: the accent on the pane
           // with the keys while its tab shows more than one, or zoomed.
@@ -688,10 +685,7 @@ function TreeView({
           onTab.length > 1 || (layout.tabs.length > 1 && !locked) ? (
             <HandleGrip
               key={`grip:${pane.id}`}
-              style={{
-                top: handleCorner(box).y,
-                right: size.width - handleCorner(box).x,
-              }}
+              style={corner}
               shown={over === pane.id && near !== pane.id && drag === undefined}
             />
           ) : null,
@@ -699,10 +693,7 @@ function TreeView({
             key={`handle:${pane.id}`}
             pane={pane.id}
             // By the card's top right corner, where its grip is seen.
-            style={{
-              top: handleCorner(box).y,
-              right: size.width - handleCorner(box).x,
-            }}
+            style={corner}
             near={near === pane.id}
             beneath={under && (looks?.[under.id] ?? under.of)}
             shared={sharedPages.has(pageOfRef(pane))}
@@ -713,9 +704,9 @@ function TreeView({
             dragged={drag?.panes.has(pane.id) === true}
             act={act}
             menu={[
-              ...(pane.of === "agent"
-                ? [groupAgentItem(pageHeld(pane), reportFailure)]
-                : []),
+              ...(agentId === undefined
+                ? []
+                : [groupAgentItem(agentId, reportFailure)]),
               ...paneMenu(menuPorts, pane.id, {
                 locked,
                 alone: onTab.length === 1,

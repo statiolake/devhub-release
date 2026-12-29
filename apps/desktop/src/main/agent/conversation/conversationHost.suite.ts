@@ -11,9 +11,9 @@
 import { describe, expect, it } from "vitest";
 import { CancellationToken } from "../../terminal/ports.js";
 import { SLEEP_MARK, type ConversationHost } from "./conversationHost.js";
-import { HostLinkFailure } from "./hostFailure.js";
 import type { JournalLine } from "./hostLink.js";
 import { overOf } from "./hostOver.js";
+import { failureOf, readAll } from "./hostGroups.testKit.js";
 
 /** A host that runs, with a CLI that says nothing of itself and reads what it is written. */
 export interface PlayedHost {
@@ -48,28 +48,9 @@ async function next(
 	return seen;
 }
 
-/** Every line until the journal ends by itself. */
-async function all(lines: AsyncIterable<JournalLine>): Promise<JournalLine[]> {
-	const seen: JournalLine[] = [];
-	for await (const line of lines) seen.push(line);
-	return seen;
-}
-
 const texts = (lines: readonly JournalLine[]) => lines.map(({ line }) => line);
 const past = (...lines: readonly string[]) =>
 	Buffer.byteLength(lines.map((line) => `${line}\n`).join(""));
-
-async function failureOf(work: Promise<unknown>): Promise<HostLinkFailure> {
-	const outcome = await work.then(
-		() => undefined,
-		(failure: unknown) => failure,
-	);
-	if (!(outcome instanceof HostLinkFailure))
-		throw new Error(`expected a HostLinkFailure, got ${String(outcome)}`, {
-			cause: outcome,
-		});
-	return outcome;
-}
 
 export function describeConversationHost(
 	name: string,
@@ -123,7 +104,7 @@ export function describeConversationHost(
 		it("reads the journal of a host that is over to its end, without saying it follows it", async () => {
 			const { host, print, end } = await play();
 			print("one");
-			const open = all(host.lines(0, new CancellationToken()));
+			const open = readAll(host.lines(0, new CancellationToken()));
 			print("two");
 			await end();
 			expect(texts(await open)).toEqual(["one", "two"]);
@@ -131,7 +112,7 @@ export function describeConversationHost(
 			const rest = host.lines(past("one"), new CancellationToken(), () => {
 				followed += 1;
 			});
-			expect(texts(await all(rest))).toEqual(["two"]);
+			expect(texts(await readAll(rest))).toEqual(["two"]);
 			expect(followed).toBe(0);
 		}, 20_000);
 
@@ -185,7 +166,7 @@ export function describeConversationHost(
 			expect(await host.over(false)).toBe("said");
 			print(SLEEP_MARK);
 			expect(await host.over(false)).toBe("known");
-			const said = await all(host.lines(0, new CancellationToken()));
+			const said = await readAll(host.lines(0, new CancellationToken()));
 			const vanished = expect.objectContaining({ kind: "vanished" });
 			expect(said.map(({ line }) => overOf(line) ?? line)).toEqual([
 				"one",

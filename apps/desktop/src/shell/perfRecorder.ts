@@ -6,6 +6,7 @@
  * main reads them (`window.__devhubPerf`) for `devhub --tell perf`.
  */
 
+import { keyOfRegion, regionOf } from "./window/focusAt.js";
 import {
   Ring,
   type PagePerf,
@@ -28,9 +29,8 @@ declare global {
 /** What an input was on, in a few words: its region and its element. */
 function describe(target: Node | null): string {
   if (!(target instanceof Element)) return "?";
-  const region = target
-    .closest<HTMLElement>("[data-region-key]")
-    ?.dataset["regionKey"]?.split(":")
+  const region = keyOfRegion(regionOf(target))
+    ?.split(":")
     .slice(0, 3)
     .filter((one) => !/^[0-9a-f-]{20,}$/u.test(one))
     .join(":");

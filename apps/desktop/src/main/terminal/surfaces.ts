@@ -9,17 +9,17 @@
  * survive a window close, a Workspace switch, and a restart.
  */
 
+import type { PtyId } from "../../model/ptyId.js";
 import { failureText } from "../../model/failure.js";
 import type { MachineId } from "../../model/machineId.js";
 import { startupTrace } from "../diagnostics/startupTrace.js";
 import {
 	TerminalFailure,
 	type TerminalAttachReceipt,
-	type TerminalSize,
 } from "../../ipc/terminal.js";
 import {
 	AttachmentManager,
-	type HostedRoute,
+	type AttachSurfaceRequest,
 	type RequestIdentity,
 } from "./attachments.js";
 import {
@@ -28,7 +28,7 @@ import {
 	type TerminalTarget,
 } from "./ports.js";
 import type { TmuxTerminalRuntime } from "./tmux.js";
-import { PTY_SESSION } from "../pty/tmux/names.js";
+import { ptyName } from "../pty/tmux/names.js";
 import { machineStreamKey } from "./machineWatch.js";
 import type { PtyViewSpec } from "../ptyHost/protocol.js";
 
@@ -83,16 +83,6 @@ export function terminalFailureFromPort(failure: unknown): TerminalFailure {
 		default:
 			return new TerminalFailure("internal", options);
 	}
-}
-
-export interface AttachSurfaceRequest {
-	readonly target: TerminalTarget;
-	readonly surfaceKey: string;
-	/** The page the surface is mounted in; with the key, it names the owner. */
-	readonly viewLabel: string;
-	readonly size: TerminalSize;
-	/** The page as the pty host reaches it: the client talks to it there. */
-	readonly route: HostedRoute;
 }
 
 export interface TerminalSurfacesOptions {
@@ -214,7 +204,7 @@ export class TerminalSurfaces {
 }
 
 /** The PTY a view target names: an Agent's, or a pane's. */
-function ptyIdOf(target: TerminalTarget): string {
+function ptyIdOf(target: TerminalTarget): PtyId {
 	if (target.kind === "agent") return target.agentId;
 	if (target.kind === "page") return target.pageId;
 	throw new TerminalFailure("invalid_surface");
@@ -246,7 +236,7 @@ async function ptyViewOf(
 			throw new TerminalFailure("session_unavailable");
 	}
 	return {
-		pool: poolKey(target, `${PTY_SESSION}:${id}`),
+		pool: poolKey(target, ptyName(id)),
 		pty: { id, stream: machineStreamKey(target.machine) },
 	};
 }

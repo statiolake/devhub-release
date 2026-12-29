@@ -4,7 +4,7 @@
  */
 
 import type { monaco } from "../monaco/load";
-import { sizeClass } from "../monaco/options";
+import { type SizeClass, sizeClass } from "../monaco/options";
 import type { BufferNumber } from "../session/model";
 import type { FileState } from "./files";
 
@@ -66,16 +66,9 @@ export class Loaded {
 }
 
 /** The size class of a text (`sizeClass`), its lines counted. */
-export function textClass(text: string): "large" | "simple" | "advanced" {
+export function textClass(text: string): SizeClass {
   let lines = 1;
   for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1))
     lines++;
   return sizeClass(lines, text.length);
-}
-
-/** Whether Monaco made `model` in its large-file mode (`docs/editor.md` "Large files"). */
-export function isLargeModel(model: monaco.editor.ITextModel): boolean {
-  return (
-    model as unknown as { isTooLargeForTokenization(): boolean }
-  ).isTooLargeForTokenization();
 }

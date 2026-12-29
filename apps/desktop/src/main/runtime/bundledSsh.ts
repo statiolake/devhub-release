@@ -16,7 +16,8 @@
  *     out/openssh/licenses/{openssh,libressl,zlib}.txt
  */
 
-import { readFileSync } from "node:fs";
+import { hostToolsManifest } from "./toolDelivery.js";
+import { BUILT_WITH } from "./appPrograms.js";
 import { dirname, join } from "node:path";
 import {
 	APP_ROOT,
@@ -33,14 +34,7 @@ import {
  * the key tells the two builds apart (`controlStamp`).
  */
 export function bundledSshBuild(): string {
-	try {
-		const manifest = JSON.parse(
-			readFileSync(join(HOST_TOOLS, "manifest.json"), "utf8"),
-		) as { readonly opensshKey?: unknown };
-		return typeof manifest.opensshKey === "string" ? manifest.opensshKey : "";
-	} catch {
-		return "";
-	}
+	return hostToolsManifest(HOST_TOOLS)?.opensshKey ?? "";
 }
 
 /** Where it is, whether or not this build has one. */
@@ -74,9 +68,8 @@ export function sshHelperEnvironment(
 export function bundledSshMissing(sshPath: string): string {
 	return (
 		`This build of DevHub has no ssh (${sshPath} is missing), and SSH ` +
-		"Workspaces run DevHub's own OpenSSH, never one from the PATH. A " +
-		"packaged DevHub carries one; in a checkout, " +
-		"`pnpm --filter @devhub/desktop build:binaries` builds it."
+		"Workspaces run DevHub's own OpenSSH, never one from the PATH. " +
+		BUILT_WITH
 	);
 }
 

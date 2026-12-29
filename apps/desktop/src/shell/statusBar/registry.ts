@@ -16,6 +16,7 @@
  */
 
 import { Listeners } from "../../model/listeners";
+import { PageParts } from "../pageParts";
 import {
   createContext,
   useContext,
@@ -85,33 +86,25 @@ export interface StatusItem {
   };
 }
 
-const pages = new Map<string, readonly StatusItem[]>();
+const registered = new PageParts<StatusItem>("status items", (one) => one.id);
 const listeners = new Listeners<() => void>();
-const NONE: readonly StatusItem[] = [];
 
 function told(): void {
   listeners.tell();
 }
 
-/** A page's items, replacing what it registered before. */
+/** `part`'s items of `page`, replacing what it registered before; none: the part is gone. */
 export function registerStatus(
   page: string,
-  items: readonly StatusItem[],
+  own: readonly StatusItem[],
+  part = "",
 ): void {
-  const ids = new Set(items.map((one) => one.id));
-  if (ids.size !== items.length)
-    throw new Error(`status items of ${page} share an id`);
-  pages.set(page, items);
+  registered.declare(page, part, own);
   told();
 }
 
-/** The page is gone, and its items with it. */
-export function clearStatus(page: string): void {
-  if (pages.delete(page)) told();
-}
-
 export function statusItems(page: string | undefined): readonly StatusItem[] {
-  return page === undefined ? NONE : (pages.get(page) ?? NONE);
+  return registered.of(page);
 }
 
 export function watchStatus(listener: () => void): () => void {
@@ -120,7 +113,7 @@ export function watchStatus(listener: () => void): () => void {
 
 /** For tests: nothing registered. */
 export function resetStatus(): void {
-  pages.clear();
+  registered.clear();
   hints.clear();
   told();
 }
@@ -175,18 +168,6 @@ export const StatusPage = createContext<string | undefined>(undefined);
  * drawn by several components registers each part; the bar sees them as
  * one page's). Outside a page (a test, a preview) nothing is registered.
  */
-const parts = new Map<string, Map<string, readonly StatusItem[]>>();
-
-function publish(page: string): void {
-  const own = parts.get(page);
-  if (own === undefined || own.size === 0) {
-    parts.delete(page);
-    clearStatus(page);
-    return;
-  }
-  registerStatus(page, [...own.values()].flat());
-}
-
 export function useStatusItems(
   part: string,
   items: readonly StatusItem[],
@@ -210,10 +191,8 @@ export function useStatusItems(
     ) + (items.some((one) => one.card !== undefined) ? draws.current : "");
   useEffect(() => {
     if (page === undefined) return;
-    const own = parts.get(page) ?? new Map<string, readonly StatusItem[]>();
-    parts.set(page, own);
-    own.set(
-      part,
+    registerStatus(
+      page,
       // The callbacks are read as they are when pressed.
       latest.current.map((one, index) => ({
         ...one,
@@ -230,11 +209,10 @@ export function useStatusItems(
               },
             }),
       })),
+      part,
     );
-    publish(page);
     return () => {
-      own.delete(part);
-      publish(page);
+      registerStatus(page, [], part);
     };
   }, [page, part, drawn]);
 }

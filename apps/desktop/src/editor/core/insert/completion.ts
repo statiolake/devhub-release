@@ -20,9 +20,10 @@
  * - Leaving insert mode closes the menu.
  */
 
+import { graphemes } from "../../../model/graphemes";
 import type { HookContext, InsertContext } from "../context";
 import type { AcceptedItem } from "../languageFeatures";
-import { noLanguageServer } from "../languageFeatures";
+import { serves } from "../languageFeatures";
 import {
   autocomplete,
   completionDocumentation,
@@ -30,7 +31,8 @@ import {
 } from "../options/autocomplete";
 import { defineHook, defineInsertAction } from "../registry";
 import type { InsertLogItem } from "../repeat";
-import { charClassAt, graphemes, ScriptClass } from "../text";
+import { charClassAt, ScriptClass } from "../text";
+import { leavesInsert } from "../types";
 
 /** How the menu opens: the settings `editor.completion.documentation` and `editor.completion.preselect`. */
 function shown(ctx: HookContext | InsertContext): {
@@ -45,10 +47,7 @@ function shown(ctx: HookContext | InsertContext): {
 
 /** Open the menu, or say there is no server for it. */
 function open(ctx: InsertContext): void {
-  if (!ctx.features.provides("completion")) {
-    ctx.error(noLanguageServer(ctx, "completion"));
-    return;
-  }
+  if (!serves(ctx, "completion")) return;
   ctx.menu.open(shown(ctx));
   ctx.logAs([]);
 }
@@ -183,7 +182,6 @@ export const closeOnLeaving = defineHook({
   id: "completion.closeOnLeaving",
   on: "mode",
   run(ctx, event) {
-    if (event.from === "insert" && event.to !== "insert" && ctx.menu.visible())
-      ctx.menu.cancel();
+    if (leavesInsert(event) && ctx.menu.visible()) ctx.menu.cancel();
   },
 });

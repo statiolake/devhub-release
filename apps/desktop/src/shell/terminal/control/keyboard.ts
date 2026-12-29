@@ -5,6 +5,7 @@
  * while the terminal is in it.
  */
 
+import { imeEventOf } from "../../surfaces/imeEvents";
 import { placeCommandOf } from "../../../editor/page/personKeymap";
 import { traceKeyName } from "../../../model/keyTrace";
 import type { ImeEvent } from "../../../model/ime";
@@ -44,23 +45,20 @@ export class TerminalKeyboard {
     this.#loadLayout();
     input.addEventListener("keydown", this.#onKeyDown);
     input.addEventListener("keyup", this.#onKeyUp);
-    input.addEventListener("compositionstart", () => {
-      this.#onIme({ type: "compositionstart" });
-    });
-    input.addEventListener("compositionupdate", (event) => {
-      this.#onIme({ type: "compositionupdate", data: event.data });
-    });
-    input.addEventListener("compositionend", (event) => {
-      this.#onIme({ type: "compositionend", data: event.data });
-    });
-    input.addEventListener("blur", () => {
-      this.#onIme({ type: "reset" });
-    });
+    for (const heard of [
+      "compositionstart",
+      "compositionupdate",
+      "compositionend",
+      "input",
+      "blur",
+    ])
+      input.addEventListener(heard, (event) => {
+        this.#onIme(imeEventOf(event));
+      });
     // The input source may have changed while the keys were elsewhere.
     input.addEventListener("focus", () => {
       this.#loadLayout();
     });
-    input.addEventListener("input", this.#onInput);
     input.addEventListener("paste", this.#onPaste);
     input.addEventListener("copy", (event) => {
       // The Edit menu's Copy (Cmd+C), aimed at this textarea.
@@ -144,16 +142,6 @@ export class TerminalKeyboard {
     // as it began is let go, not sent.
     this.#preedit.event(this.#marks.inScrollMode ? { type: "reset" } : event);
   }
-
-  readonly #onInput = (event: Event): void => {
-    const e = event as InputEvent;
-    this.#onIme({
-      type: "input",
-      inputType: e.inputType,
-      data: e.data,
-      isComposing: e.isComposing,
-    });
-  };
 
   readonly #onPaste = (event: ClipboardEvent): void => {
     const text = event.clipboardData?.getData("text/plain") ?? "";

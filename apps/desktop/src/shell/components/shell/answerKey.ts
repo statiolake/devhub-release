@@ -14,6 +14,7 @@
  * Return picks, the first moments a card is on screen), is the surface's.
  */
 
+import { isAlone } from "../../../model/keyPress";
 import { submitsField } from "../../../editor/page/personKeymap";
 import { isImeComposing } from "../../../model/ime";
 
@@ -31,12 +32,7 @@ export function answerKey(
 ): "answer" | "held" | undefined {
   if (isImeComposing(event)) return undefined;
   const submits = submitsField(event);
-  const plain =
-    event.key === "Enter" &&
-    !event.shiftKey &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.altKey;
+  const plain = event.key === "Enter" && isAlone(event);
   if (!submits && !(plain && !target.matches("textarea"))) return undefined;
   if (event.repeat) return "held";
   return target.closest(ITS_OWN) === null ? "answer" : undefined;

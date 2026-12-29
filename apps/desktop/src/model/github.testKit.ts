@@ -49,3 +49,12 @@ export function pullState({
     ...rest,
   };
 }
+
+/** A whole `Checks`: a test names what its case is about. */
+export const aChecks = (over: Partial<Checks> = {}): Checks => ({
+  state: "failing",
+  total: 1,
+  failing: 0,
+  pending: 0,
+  ...over,
+});

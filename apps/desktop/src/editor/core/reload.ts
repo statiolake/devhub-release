@@ -11,7 +11,9 @@
  * keep).
  */
 
-import { oneCaret } from "./types";
+import { lineChanges } from "../../model/lineDiff";
+import { linesOf } from "./buffer";
+import { primaryOf, oneCaret, posEquals } from "./types";
 import type { Lines, TextBuffer } from "./buffer";
 import { mapPos } from "./cursors";
 import { linesEdit } from "./targets";
@@ -28,106 +30,24 @@ export interface Hunk {
   readonly newEnd: number;
 }
 
-/** A text's lines as a buffer holds them: split at every `\n` or `\r\n`. */
-export function linesOf(text: string): string[] {
-  return text.split(/\r?\n/u);
-}
-
-/** The pairs `[i, j]` with `a[i] === b[j]` kept by a shortest edit script, in order; `undefined` past `max` differences. */
-function myers(
-  a: readonly string[],
-  b: readonly string[],
-  max: number,
-): [number, number][] | undefined {
-  const n = a.length;
-  const m = b.length;
-  const limit = Math.min(n + m, max);
-  const offset = limit + 1;
-  const v = new Int32Array(2 * limit + 3);
-  const trace: Int32Array[] = [];
-  for (let d = 0; d <= limit; d++) {
-    trace.push(v.slice(offset - d - 1, offset + d + 2));
-    for (let k = -d; k <= d; k += 2) {
-      let x =
-        k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])
-          ? v[offset + k + 1]
-          : v[offset + k - 1] + 1;
-      let y = x - k;
-      while (x < n && y < m && a[x] === b[y]) {
-        x++;
-        y++;
-      }
-      v[offset + k] = x;
-      if (x >= n && y >= m) return backtrack(trace, n, m, d);
-    }
-  }
-  return undefined;
-}
-
-function backtrack(
-  trace: readonly Int32Array[],
-  n: number,
-  m: number,
-  depth: number,
-): [number, number][] {
-  const pairs: [number, number][] = [];
-  let x = n;
-  let y = m;
-  for (let d = depth; d >= 0; d--) {
-    // `trace[d]` holds v[-d-1 .. d+1] as it was before round d.
-    const at = (k: number) => trace[d][k + d + 1];
-    const k = x - y;
-    const prevK =
-      k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1;
-    const prevX = d === 0 ? 0 : at(prevK);
-    const prevY = d === 0 ? 0 : prevX - prevK;
-    while (x > prevX && y > prevY) {
-      pairs.push([x - 1, y - 1]);
-      x--;
-      y--;
-    }
-    x = prevX;
-    y = prevY;
-  }
-  return pairs.reverse();
-}
-
 /** What changed from `a` to `b`, as hunks in order. */
 export function lineHunks(
   a: readonly string[],
   b: readonly string[],
   max = MAX_DIFF,
 ): Hunk[] {
-  let head = 0;
-  while (head < a.length && head < b.length && a[head] === b[head]) head++;
-  let tail = 0;
-  while (
-    tail < a.length - head &&
-    tail < b.length - head &&
-    a[a.length - 1 - tail] === b[b.length - 1 - tail]
-  ) {
-    tail++;
-  }
-  const midA = a.slice(head, a.length - tail);
-  const midB = b.slice(head, b.length - tail);
-  if (midA.length === 0 && midB.length === 0) return [];
-  const pairs = myers(midA, midB, max) ?? [];
-  const hunks: Hunk[] = [];
-  let i = 0;
-  let j = 0;
-  for (const [pi, pj] of [...pairs, [midA.length, midB.length]]) {
-    if (pi > i || pj > j) {
-      hunks.push({
-        oldStart: head + i,
-        oldEnd: head + pi,
-        newStart: head + j,
-        newEnd: head + pj,
-      });
-    }
-    i = pi + 1;
-    j = pj + 1;
-  }
-  return hunks;
+  let shift = 0;
+  return lineChanges(a, b, max).map(({ start, count, was }) => {
+    const newStart = count === 0 ? start : start - 1;
+    const oldStart = newStart + shift;
+    shift += was.length - count;
+    return {
+      oldStart,
+      oldEnd: oldStart + was.length,
+      newStart,
+      newEnd: newStart + count,
+    };
+  });
 }
 
 /**
@@ -158,7 +78,7 @@ export function outsideEdit(
   before: CursorPlaces,
   batches: readonly (readonly TextEdit[])[],
 ): void {
-  let primary = before.cursors[before.primary].head;
+  let primary = primaryOf(before).head;
   buffer.pushStackElement();
   for (const edits of batches) {
     if (edits.length === 0) continue;
@@ -194,10 +114,7 @@ export function cursorsThrough(
   places.cursors.forEach((c, i) => {
     const head = mapPos(c.head, edits).pos;
     const anchor = mapPos(c.anchor, edits).pos;
-    const same = cursors.findIndex(
-      (o) =>
-        o.head.lineNumber === head.lineNumber && o.head.column === head.column,
-    );
+    const same = cursors.findIndex((o) => posEquals(o.head, head));
     if (same >= 0) {
       if (i === places.primary) primary = same;
       return;

@@ -7,7 +7,7 @@
  * buffers open then. A part that does not start is said.
  */
 
-import type { RpcPeer } from "../../ipc/extensionHost";
+import { isOpen, type RpcPeer } from "../../ipc/extensionHost";
 import { failureText } from "../../model/failure";
 import { LANGUAGE_ID } from "../../model/settingLayers";
 
@@ -39,7 +39,7 @@ export class LanguageActivation {
 
   #tell(): void {
     const rpc = this.#rpc;
-    if (rpc === undefined || rpc.closed) return;
+    if (!isOpen(rpc)) return;
     for (const id of this.#open) {
       if (this.#told.has(id)) continue;
       this.#told.add(id);

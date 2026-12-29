@@ -6,9 +6,9 @@
  * if not.
  */
 
-export const GATE_RECONSIDER: Readonly<
-	Record<"external" | "time" | "changed", string>
-> = {
+import type { GateTerm } from "../../../model/gateTerms.js";
+
+export const GATE_RECONSIDER: Readonly<Record<GateTerm["kind"], string>> = {
 	external:
 		"本当にこのゲートが必要ですか？ 他のメンバーの作業待ちなら、その Issue／PR の担当者を相手にすれば起こされなくなります。他のタスクの完了待ちなら、ゲートではなくタスク間の依存関係（task after）にしてください。",
 	time: "これは本当に時刻がきっかけですか？ 誰かからの連絡を待っているなら external: を使ってください。",
@@ -17,11 +17,8 @@ export const GATE_RECONSIDER: Readonly<
 };
 
 /** The prompts for a gate's condition kinds, each text once, in order. */
-export function gateReconsiderWords(kinds: readonly string[]): string[] {
-	const out: string[] = [];
-	for (const kind of kinds) {
-		const words = (GATE_RECONSIDER as Record<string, string | undefined>)[kind];
-		if (words !== undefined && !out.includes(words)) out.push(words);
-	}
-	return out;
+export function gateReconsiderWords(
+	kinds: readonly GateTerm["kind"][],
+): string[] {
+	return [...new Set(kinds.map((kind) => GATE_RECONSIDER[kind]))];
 }

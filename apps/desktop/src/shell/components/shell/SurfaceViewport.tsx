@@ -8,12 +8,13 @@
  * here" would be an empty room.
  */
 
+import { CLOSE_WORKSPACE } from "../../../model/closing";
+import { boardAlone } from "../../../model/navigationContext";
 import { selectedWorkspace } from "../../../model/sidebarOrder";
-import { RETRY_LABEL } from "../../../model/noticeWords";
+import { RETRY_LABEL, CONNECT_LABEL } from "../../../model/noticeWords";
 import { CLOSING_WORD } from "../../../model/stoppedAgent";
 import type { ReactNode } from "react";
 import type { WorkspaceWire } from "../../../ipc/appShell";
-import { boardAlone } from "../../../model/snapshotReading";
 import { contextOf, useModel } from "../../model/documentModel";
 import { useShellPage } from "../../ShellPageContext";
 import { useWindowLayout } from "../../window/arrangement";
@@ -33,13 +34,14 @@ import {
   openingWait,
   workspaceNotOpened,
 } from "../../../model/workspaceOpeningWords";
-import type { LayoutRect } from "../../../model/geometry";
-import { workbenchRect } from "../../../model/windowLayout";
+import { type LayoutRect, placedAt } from "../../../model/geometry";
+import { surfaceRect } from "../../../model/windowLayout";
+import { isWorkspaceAvailable } from "../../../model/workspace";
 
 /** Where the workbench is drawn now, from the window's layout as drawn. */
 function useWorkbenchArea(): LayoutRect | undefined {
   return useWindowLayout(({ size, state }) =>
-    state === undefined ? undefined : workbenchRect(size, state),
+    state === undefined ? undefined : surfaceRect(size, state),
   );
 }
 
@@ -66,7 +68,7 @@ function Opening({
       title={line}
       actions={
         connectsByPerson(silence) && connect !== undefined
-          ? { primary: { ...connect, label: "接続する" } }
+          ? { primary: { ...connect, label: CONNECT_LABEL } }
           : undefined
       }
     />
@@ -110,7 +112,7 @@ export function Unavailable({
         detail={state.detail}
         actions={{
           ...actions,
-          quiet: { label: "ワークスペースを閉じる", run: onClose },
+          quiet: { label: CLOSE_WORKSPACE, run: onClose },
         }}
       />
     );
@@ -142,7 +144,7 @@ export function Unavailable({
        */
       actions={
         closeFailed
-          ? { primary: { label: "ワークスペースを閉じる", run: onClose } }
+          ? { primary: { label: CLOSE_WORKSPACE, run: onClose } }
           : state.kind === "unavailable"
             ? actions
             : undefined
@@ -153,7 +155,7 @@ export function Unavailable({
 
 /**
  * The states no region has anything to show for, drawn in the rectangle the
- * workbench would be in (`workbenchRect`), and the dividers.
+ * workbench would be in (`surfaceRect`), and the dividers.
  */
 export function SurfaceViewport() {
   const { closeWorkspace } = useShellPage();
@@ -182,7 +184,7 @@ export function SurfaceViewport() {
   // At most two answers (`SurfaceAnswers`): the way on, and the one way
   // only this pane offers. Closing it is the Sidebar row's own close.
   const unavailableActions: SurfaceAnswers | undefined =
-    workspace === undefined || workspace.state.kind === "available"
+    workspace === undefined || isWorkspaceAvailable(workspace.state)
       ? undefined
       : {
           // The commands (`retry_workspace`, `locate_workspace`) on the
@@ -244,12 +246,7 @@ export function SurfaceViewport() {
         aria-busy={view.readiness !== "ready" ? "true" : undefined}
         aria-live={announce ? "polite" : undefined}
         data-surface-state={surfaceState}
-        style={{
-          left: `${String(area.x)}px`,
-          top: `${String(area.y)}px`,
-          width: `${String(area.width)}px`,
-          height: `${String(area.height)}px`,
-        }}
+        style={placedAt(area)}
       >
         {body}
       </section>

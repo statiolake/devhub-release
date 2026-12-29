@@ -3,7 +3,7 @@
  * snaps back.
  */
 
-import type { Clock } from "../../model/clock.js";
+import { HandClock } from "../../model/clock.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	paceEvery,
@@ -12,35 +12,6 @@ import {
 	stretchFactor,
 } from "./pollCadence.js";
 import { IDLE_CHECK_MS, nextIdleCheckMs } from "./presence.js";
-
-/** A clock that runs only when told. */
-function fakeClock(): Clock & { advance(ms: number): void } {
-	let now = 0;
-	const timers = new Set<{ at: number; run: () => void }>();
-	return {
-		now: () => now,
-		after: (ms, run) => {
-			const timer = { at: now + ms, run };
-			timers.add(timer);
-			return () => {
-				timers.delete(timer);
-			};
-		},
-		advance(ms) {
-			const end = now + ms;
-			for (;;) {
-				const due = [...timers]
-					.filter((one) => one.at <= end)
-					.sort((a, b) => a.at - b.at)[0];
-				if (due === undefined) break;
-				timers.delete(due);
-				now = due.at;
-				due.run();
-			}
-			now = end;
-		},
-	};
-}
 
 describe("stretchFactor", () => {
 	it.each([
@@ -59,7 +30,7 @@ describe("stretchFactor", () => {
 
 describe("PollCadence", () => {
 	it("runs a wait at its base while in front of a person", () => {
-		const clock = fakeClock();
+		const clock = new HandClock();
 		const cadence = new PollCadence(clock);
 		const ran: number[] = [];
 		cadence.after(300, () => ran.push(clock.now()));
@@ -68,7 +39,7 @@ describe("PollCadence", () => {
 	});
 
 	it("stretches a wait armed while away, and one already armed", () => {
-		const clock = fakeClock();
+		const clock = new HandClock();
 		const cadence = new PollCadence(clock);
 		const ran: string[] = [];
 		cadence.after(1_000, () => ran.push(`before@${String(clock.now())}`));
@@ -80,7 +51,7 @@ describe("PollCadence", () => {
 	});
 
 	it("snaps back on focus: what is past its base runs at once, the rest at its base", () => {
-		const clock = fakeClock();
+		const clock = new HandClock();
 		const cadence = new PollCadence(clock);
 		cadence.set({ focused: false, visible: false });
 		const ran: string[] = [];
@@ -96,7 +67,7 @@ describe("PollCadence", () => {
 	});
 
 	it("never runs a wait sooner than its base", () => {
-		const clock = fakeClock();
+		const clock = new HandClock();
 		const cadence = new PollCadence(clock);
 		const ran: number[] = [];
 		cadence.after(1_000, () => ran.push(clock.now()));
@@ -109,13 +80,13 @@ describe("PollCadence", () => {
 	});
 
 	it("a cancelled wait never runs, factor changes or not", () => {
-		const clock = fakeClock();
+		const clock = new HandClock();
 		const cadence = new PollCadence(clock);
 		let ran = false;
 		const wait = cadence.after(100, () => {
 			ran = true;
 		});
-		wait.cancel();
+		wait();
 		cadence.set({ idle: true });
 		cadence.set({ idle: false });
 		clock.advance(10_000);
@@ -123,7 +94,7 @@ describe("PollCadence", () => {
 	});
 
 	it("says when the factor moves, and only then", () => {
-		const cadence = new PollCadence(fakeClock());
+		const cadence = new PollCadence(new HandClock());
 		const heard: number[] = [];
 		cadence.onChange((factor) => heard.push(factor));
 		cadence.set({ focused: false });
@@ -136,7 +107,7 @@ describe("PollCadence", () => {
 
 describe("paceEvery", () => {
 	it("is a clock on the pace, stretched and snapped back with it", () => {
-		const clock = fakeClock();
+		const clock = new HandClock();
 		const cadence = new PollCadence(clock);
 		const ran: number[] = [];
 		const every = paceEvery(
@@ -149,7 +120,7 @@ describe("paceEvery", () => {
 		clock.advance(5_500);
 		cadence.set({ focused: true });
 		clock.advance(0);
-		every.cancel();
+		every();
 		clock.advance(10_000);
 		expect(ran).toEqual([1_000, 2_000, 5_000, 7_500]);
 	});

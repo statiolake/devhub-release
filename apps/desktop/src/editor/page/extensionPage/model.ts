@@ -22,23 +22,44 @@
  * and the fields' `i` are the lists' and the forms'.
  */
 
+import { clamp } from "../../../model/clamp";
+import { ringPlace } from "../../../model/ringPlace";
+import type { PickRow } from "../../../model/pickRow";
 import { typedOf } from "../../../model/keySequence";
-import { beginsRowKey, countOf, countTyped, rowStep } from "../rowKeys";
+import {
+  actOf,
+  beginsRowKey,
+  focusKept,
+  countOf,
+  countTyped,
+  FOLD_KEYS,
+  MOVE_KEYS,
+  rowStep,
+  type KeyRow,
+  type FoldingRow,
+} from "../rowKeys";
+import { activation } from "./activation";
+import { sideBySide } from "./diffModel";
 import { parseKeys } from "../../core/keys";
 import { draftOf, rendered, said, typed, unsaid, type Draft } from "./draft";
 import {
   EMPTY_FORM,
+  FORM_KEYS,
   askOptions,
+  buttonEffect,
   clickField,
   diffForm,
   formKey,
+  itemOf,
   leaveField,
   tellField,
   typeInto,
   type FormState,
 } from "./formModel";
 import {
+  focusedRowAt,
   EMPTY_TABLE,
+  TABLE_KEYS,
   diffTable,
   sortBy,
   sortedRows,
@@ -46,13 +67,17 @@ import {
   type TableState,
 } from "./tableModel";
 import type {
+  Action,
   ActionItem,
   DiffViewNode,
   EmptyNode,
   ListNode,
   ListRow,
   PageNode,
+  TableNode,
   ToolbarNode,
+  ToolbarItem,
+  Composer,
 } from "../../../../../../packages/extension-api/devhub";
 
 /** A key in the Editor's notation (`j`, `<C-d>`, `<S-Tab>`). */
@@ -69,7 +94,7 @@ export function childKey(
   node: PageNode,
   index: number,
 ): string {
-  return `${parent}/${node.id ?? `#${String(index)}`}`;
+  return `${parent}/${regionKey(node, index)}`;
 }
 
 export interface Leaf {
@@ -108,10 +133,7 @@ export interface ListState {
 }
 
 /** A diff's comment being written. */
-export interface ComposerState {
-  readonly id: string;
-  /** The part's `value` as last rendered. */
-  readonly value: string;
+export interface ComposerState extends Pick<Composer, "id" | "value"> {
   readonly draft: Draft;
 }
 
@@ -162,11 +184,7 @@ export interface QuickPickQuestion {
   readonly choices: readonly Choice[];
 }
 
-export interface Choice {
-  readonly label: string;
-  readonly detail?: string;
-  /** Why it cannot be taken now. */
-  readonly unavailable?: string;
+export interface Choice extends PickRow {
   /** What taking it does (none: the choice only informs). */
   readonly effect?: PageEffect;
 }
@@ -179,11 +197,8 @@ export interface PageStep {
 }
 
 /** A list row as drawn: its depth, whether it has children and is open. */
-export interface VisibleRow {
+export interface VisibleRow extends FoldingRow {
   readonly row: ListRow;
-  readonly depth: number;
-  readonly parent: boolean;
-  readonly open: boolean;
   /** A section's heading (sticky), not a row of the part's. */
   readonly heading: boolean;
 }
@@ -214,10 +229,24 @@ const FOCUSABLE = new Set<PageNode["type"]>([
   "frame",
 ]);
 
+/** Which button of the strip `key` the keys are on. */
+export const stripAt = (
+  state: Pick<ExtensionPageState, "strips">,
+  key: string,
+): number => state.strips.get(key) ?? 0;
+
+/** Whether a node has a composer drawn in it. */
+export const hasComposer = (
+  node: PageNode,
+): node is DiffViewNode & { readonly composer: Composer } =>
+  node.type === "diffView" && node.composer !== undefined;
+
+/** Whether a node's keys move among buttons side by side. */
+const isStrip = (node: PageNode | undefined): node is ToolbarNode | EmptyNode =>
+  node?.type === "toolbar" || node?.type === "empty";
+
 function takesKeys(node: PageNode): boolean {
-  if (node.type === "toolbar" || node.type === "empty") {
-    return stripItems(node).length > 0;
-  }
+  if (isStrip(node)) return stripItems(node).length > 0;
   return FOCUSABLE.has(node.type);
 }
 
@@ -228,26 +257,7 @@ function focusable(regions: readonly PageNode[]): string[] {
 }
 
 /** What a toolbar's or `empty`'s keys move among and press. */
-export type StripItem =
-  | {
-      readonly kind: "button";
-      readonly action: string;
-      readonly label: string;
-      readonly key?: string;
-      readonly icon?: string;
-      readonly disabled?: string;
-    }
-  | {
-      readonly kind: "select";
-      readonly id: string;
-      readonly label: string;
-      readonly value: string;
-      readonly options: readonly {
-        readonly value: string;
-        readonly label: string;
-      }[];
-      readonly key?: string;
-    };
+export type StripItem = Exclude<ToolbarItem, { readonly kind: "text" }>;
 
 /** The items of a toolbar or an `empty`'s buttons that take keys (its plain text does not). */
 export function stripItems(node: ToolbarNode | EmptyNode): StripItem[] {
@@ -309,6 +319,26 @@ const EMPTY_LIST: ListState = {
   collapsed: new Map(),
   partFocus: undefined,
 };
+
+/** How the list, the table or the form at `key` of the page stands: as one just drawn, until something is done to it. */
+export const listIn = (
+  { lists }: Pick<ExtensionPageState, "lists">,
+  key: string,
+): ListState => lists.get(key) ?? EMPTY_LIST;
+export const tableIn = (
+  { tables }: Pick<ExtensionPageState, "tables">,
+  key: string,
+): TableState => tables.get(key) ?? EMPTY_TABLE;
+export const formIn = (
+  { forms }: Pick<ExtensionPageState, "forms">,
+  key: string,
+): FormState => forms.get(key) ?? EMPTY_FORM;
+
+/** Where the row that has the list's focus is among the `rows` shown; -1: none of them. */
+export const focusedAt = (
+  rows: readonly VisibleRow[],
+  list: ListState | undefined,
+): number => rows.findIndex((one) => one.row.id === list?.focus);
 
 function isOpen(list: ListState, row: ListRow): boolean {
   return list.open.get(row.id) ?? !(row.collapsed ?? false);
@@ -376,16 +406,15 @@ function diffList(
   }
   const next: ListState = { ...was, open, collapsed, partFocus, focus };
   const shown = visibleRows(node, next);
-  if (shown.some((one) => one.row.id === focus)) return next;
-  // Gone (or never set): the row now where it was, else the first.
-  let index = 0;
-  if (focus !== undefined && previous !== undefined) {
-    const before = visibleRows(previous, was).findIndex(
-      (one) => one.row.id === focus,
-    );
-    if (before >= 0) index = Math.min(before, shown.length - 1);
-  }
-  return { ...next, focus: shown[Math.max(0, index)]?.row.id };
+  const stood = previous === undefined ? [] : visibleRows(previous, was);
+  return {
+    ...next,
+    focus: focusKept(
+      focus,
+      stood.map((one) => one.row.id),
+      shown.map((one) => one.row.id),
+    ),
+  };
 }
 
 /** The part rendered: its new regions, the person's state kept (the tree diff). */
@@ -420,7 +449,7 @@ export function renderPage(
           before?.type === "form" ? before : undefined,
         ),
       );
-    } else if (node.type === "diffView" && node.composer !== undefined) {
+    } else if (hasComposer(node)) {
       const { id, value } = node.composer;
       const was = state.composers.get(key);
       composers.set(key, {
@@ -451,19 +480,17 @@ export function renderPage(
       : keys.includes(state.region)
         ? state.region
         : keys[
-            Math.min(
-              Math.max(focusable(state.regions).indexOf(state.region), 0),
+            clamp(
+              focusable(state.regions).indexOf(state.region),
+              0,
               keys.length - 1,
             )
           ];
   const strips = new Map<string, number>();
   for (const { key, node } of leaves(regions)) {
-    if (node.type !== "toolbar" && node.type !== "empty") continue;
+    if (!isStrip(node)) continue;
     const count = stripItems(node).length;
-    strips.set(
-      key,
-      Math.min(state.strips.get(key) ?? 0, Math.max(0, count - 1)),
-    );
+    strips.set(key, Math.min(stripAt(state, key), Math.max(0, count - 1)));
   }
   return {
     ...state,
@@ -530,38 +557,140 @@ export function actionKeyAllowed(key: string): boolean {
   return first !== undefined && first !== "<Esc>";
 }
 
+type TableRow = TableNode["rows"][number];
+
+/** A key a part gave one of its actions, and what it does (`effect` is none while its button is disabled). */
+interface DeclaredKey extends Required<Pick<Action, "name" | "key" | "label">> {
+  readonly effect: PageEffect | undefined;
+}
+
+/**
+ * The keys `node` gives its actions, first match first: those of `rows` (of
+ * a list or a table), then a list's own, which act on the first of them; a
+ * form's buttons; a strip's items.
+ */
+function declaredKeys(
+  node: PageNode,
+  rows: readonly (ListRow | TableRow)[],
+): DeclaredKey[] {
+  const onRow = (
+    actions: readonly Action[] | undefined,
+    row: string | undefined,
+  ): DeclaredKey[] =>
+    (actions ?? []).flatMap(({ name, key, label }) =>
+      key === undefined
+        ? []
+        : [
+            {
+              name,
+              key,
+              label,
+              effect: { type: "action", name, item: { node: node.id, row } },
+            },
+          ],
+    );
+  switch (node.type) {
+    case "list":
+    case "table":
+      return [
+        ...rows.flatMap((row) => onRow(row.actions, row.id)),
+        ...(node.type === "list" ? onRow(node.actions, rows[0]?.id) : []),
+      ];
+    case "form":
+      return node.fields.flatMap((field) =>
+        field.kind !== "button" || field.key === undefined
+          ? []
+          : [
+              {
+                name: field.action,
+                key: field.key,
+                label: field.label,
+                effect: buttonEffect(node, field),
+              },
+            ],
+      );
+    case "toolbar":
+    case "empty":
+      return stripItems(node).flatMap((item) =>
+        item.key === undefined
+          ? []
+          : [
+              {
+                name: item.kind === "button" ? item.action : item.id,
+                key: item.key,
+                label: item.label,
+                effect: stripEffect(node, item),
+              },
+            ],
+      );
+    default:
+      return [];
+  }
+}
+
 /**
  * The actions of the regions whose keys are refused, as "`name` (`key`)":
  * not bound, and said on the page.
  */
 export function refusedActions(state: ExtensionPageState): string[] {
-  const refused = new Set<string>();
-  const check = (name: string, key: string | undefined): void => {
-    if (key !== undefined && !actionKeyAllowed(key)) {
-      refused.add(`${name}（${key}）`);
-    }
-  };
-  for (const { node } of leaves(state.regions)) {
-    if (node.type === "list") {
-      for (const action of node.actions ?? []) check(action.name, action.key);
-      for (const row of everyRow(listRows(node))) {
-        for (const action of row.actions ?? []) check(action.name, action.key);
-      }
-    } else if (node.type === "table") {
-      for (const row of node.rows) {
-        for (const action of row.actions ?? []) check(action.name, action.key);
-      }
-    } else if (node.type === "form") {
-      for (const field of node.fields) {
-        if (field.kind === "button") check(field.action, field.key);
-      }
-    } else if (node.type === "toolbar" || node.type === "empty") {
-      for (const item of stripItems(node)) {
-        check(item.kind === "button" ? item.action : item.id, item.key);
-      }
-    }
-  }
-  return [...refused];
+  const refused = leaves(state.regions)
+    .flatMap(({ node }) =>
+      declaredKeys(
+        node,
+        node.type === "list"
+          ? everyRow(listRows(node))
+          : node.type === "table"
+            ? node.rows
+            : [],
+      ),
+    )
+    .filter(({ key }) => !actionKeyAllowed(key));
+  return [...new Set(refused.map(({ name, key }) => `${name}（${key}）`))];
+}
+
+const REGION_KEYS = [
+  { act: "next", keys: ["<Tab>"], label: "次の領域" },
+  { act: "previous", keys: ["<S-Tab>"], label: "次の領域" },
+] as const satisfies readonly KeyRow[];
+
+const FRAME_KEYS: readonly KeyRow[] = [
+  { act: "enter", keys: ["<CR>"], label: "フレームに入る" },
+];
+
+const STRIP_KEYS = [
+  { act: "previous", keys: ["h", "<Left>"], label: "ボタン間を移動" },
+  { act: "next", keys: ["l", "<Right>"], label: "ボタン間を移動" },
+  { act: "press", keys: ["<CR>", "<Space>", "o"], label: "押す" },
+] as const satisfies readonly KeyRow[];
+
+/** A list's own, beside the ones of every list (`rowKeys.ts`). */
+const LIST_KEYS = [
+  { act: "filter", keys: ["/"], label: "絞り込み" },
+  { act: "clear", keys: ["<Esc>"], label: "絞り込みを解除" },
+  { act: "menu", keys: ["m", "<S-F10>"], label: "行のメニュー" },
+] as const satisfies readonly KeyRow[];
+
+/** DevHub's keys in each kind of region, for the help: the tables its keys are read by. */
+const KEYS_IN: Partial<Record<PageNode["type"], readonly KeyRow[]>> = {
+  list: [...MOVE_KEYS, ...FOLD_KEYS, ...LIST_KEYS],
+  table: [...MOVE_KEYS, ...TABLE_KEYS],
+  form: [
+    ...MOVE_KEYS,
+    ...FORM_KEYS,
+    // The field's own input hears it (`Form.tsx`).
+    { act: "leave", keys: ["<Esc>"], label: "フィールドを離れる" },
+  ],
+  toolbar: STRIP_KEYS,
+  empty: STRIP_KEYS,
+  frame: FRAME_KEYS,
+};
+
+/** `rows` as the help lists them: one line for each thing done. */
+function helpOf(rows: readonly KeyRow[]): Choice[] {
+  const lines = new Map<string, string[]>();
+  for (const { label, keys } of rows)
+    lines.set(label, [...(lines.get(label) ?? []), ...keys]);
+  return [...lines].map(([label, keys]) => ({ label, detail: keys.join(" ") }));
 }
 
 /** One key, with the page having the keys. */
@@ -578,15 +707,14 @@ export function pageKey(state: ExtensionPageState, key: PageKey): PageStep {
     state.pending.length === 0 &&
     (region?.node.type === "codeView" || region?.node.type === "diffView") &&
     (key !== "<Tab>" ||
-      (region.node.type === "diffView" && region.node.layout !== "inline")) &&
+      (region.node.type === "diffView" && sideBySide(region.node))) &&
     key !== "<S-Tab>"
   ) {
     return viewKey({ ...s, count: "" }, region.key, key);
   }
 
   // A count, unless a longer key is being typed.
-  const digits =
-    state.pending.length === 0 ? countTyped(state.count, key) : undefined;
+  const digits = countTyped(state, key);
   if (digits !== undefined) return step({ ...s, count: digits });
   const count = countOf(state.count);
   const c: ExtensionPageState = { ...s, count: "" };
@@ -602,20 +730,18 @@ export function pageKey(state: ExtensionPageState, key: PageKey): PageStep {
   const longer = actions.some(
     (one) => typedOf(actionKeys(one.key), pending) === "beginning",
   );
-  const builtinPrefix = pending.length === 1 && beginsRowKey(key);
+  const builtinPrefix = beginsRowKey(pending);
   if (longer || builtinPrefix) {
     return step({ ...c, count: state.count, pending });
   }
-  switch (key) {
-    case "<Tab>":
-    case "<S-Tab>": {
-      const keys = focusable(c.regions);
-      if (keys.length === 0) return beep(c);
-      const at = c.region === undefined ? -1 : keys.indexOf(c.region);
-      const by = key === "<Tab>" ? 1 : -1;
-      const next = keys[(at + by + keys.length) % keys.length];
-      return step({ ...c, region: next });
-    }
+  const to = actOf<(typeof REGION_KEYS)[number]["act"]>(REGION_KEYS, pending);
+  if (to !== undefined) {
+    const keys = focusable(c.regions);
+    if (keys.length === 0) return beep(c);
+    const at = c.region === undefined ? -1 : keys.indexOf(c.region);
+    const by = to === "next" ? 1 : -1;
+    const next = keys[ringPlace(at + by, keys.length)];
+    return step({ ...c, region: next });
   }
   if (pending.join("") === "g?") {
     return step(c, [{ type: "ask", question: helpQuestion(c) }]);
@@ -624,7 +750,7 @@ export function pageKey(state: ExtensionPageState, key: PageKey): PageStep {
   // by `<Tab>` reaching it: `<Esc><Esc>` out of it leaves the keys here. The
   // keys given to the page from outside go into it (`Frame.tsx`).
   if (region?.node.type === "frame") {
-    return key === "<CR>" && pending.length === 1
+    return actOf(FRAME_KEYS, pending) !== undefined
       ? step(c, [{ type: "frame", region: region.key }])
       : beep(c);
   }
@@ -632,20 +758,20 @@ export function pageKey(state: ExtensionPageState, key: PageKey): PageStep {
     return listKey(c, region.key, region.node, pending, count);
   }
   if (region?.node.type === "form") {
-    const form = c.forms.get(region.key) ?? EMPTY_FORM;
+    const form = formIn(c, region.key);
     const out = formKey(region.node, form, pending, count, c.halfPage);
     const forms = withEntry(c.forms, region.key, out.form);
     const next = { ...c, forms };
     return out.beep === true ? beep(next) : step(next, out.effects);
   }
   if (region?.node.type === "table") {
-    const table = c.tables.get(region.key) ?? EMPTY_TABLE;
+    const table = tableIn(c, region.key);
     const out = tableKey(region.node, table, pending, count, c.halfPage);
     const tables = withEntry(c.tables, region.key, out.table);
     const next = { ...c, tables };
     return out.beep === true ? beep(next) : step(next, out.effects);
   }
-  if (region?.node.type === "toolbar" || region?.node.type === "empty") {
+  if (region !== undefined && isStrip(region.node)) {
     return stripKey(c, region.key, region.node, pending);
   }
   return beep(c);
@@ -664,31 +790,16 @@ function viewKey(
   return step(state, [{ type: "view", region, key }]);
 }
 
-/** A key bound to an effect (`effect` is none while its button is disabled). */
-interface Binding {
-  readonly key: string;
-  readonly label: string;
-  readonly effect?: PageEffect;
-}
-
-const nodeItem = (node: string | undefined): ActionItem =>
-  node === undefined ? {} : { node };
-
 /** What taking a strip item does: the button's action, or the select's options asked. */
 function stripEffect(
   node: ToolbarNode | EmptyNode,
   item: StripItem,
 ): PageEffect | undefined {
-  const base = nodeItem(node.id);
-  if (item.kind === "button") {
-    return item.disabled === undefined
-      ? { type: "action", name: item.action, item: base }
-      : undefined;
-  }
+  if (item.kind === "button") return buttonEffect(node, item);
   return askOptions(item, item.value, (value) => ({
     type: "action",
     name: item.id,
-    item: { ...base, field: { id: item.id, value } },
+    item: itemOf(node, { id: item.id, value }),
   }));
 }
 
@@ -697,87 +808,42 @@ function stripEffect(
  * actions, the list's, then every toolbar's and `empty`'s buttons (a view's
  * title actions work wherever the keys are).
  */
-function bindings(state: ExtensionPageState): Binding[] {
-  const out: Binding[] = [];
+function bindings(state: ExtensionPageState): DeclaredKey[] {
   const region = focusedRegion(state);
-  if (region?.node.type === "list") {
-    const node = region.node;
-    const list = state.lists.get(region.key) ?? EMPTY_LIST;
-    const row = visibleRows(node, list).find(
-      (one) => one.row.id === list.focus,
-    );
-    if (row !== undefined && !row.heading) {
-      const item: ActionItem = { node: node.id, row: row.row.id };
-      for (const action of [
-        ...(row.row.actions ?? []),
-        ...(node.actions ?? []),
-      ]) {
-        if (action.key !== undefined && actionKeyAllowed(action.key)) {
-          out.push({
-            key: action.key,
-            label: action.label,
-            effect: { type: "action", name: action.name, item },
-          });
-        }
-      }
-    }
+  const row =
+    region === undefined
+      ? undefined
+      : focusedRow(state, region.key, region.node);
+  return [
+    ...(region === undefined || row === undefined
+      ? []
+      : declaredKeys(region.node, [row])),
+    ...leaves(state.regions).flatMap(({ node }) =>
+      node.type === "list" || node.type === "table"
+        ? []
+        : declaredKeys(node, []),
+    ),
+  ].filter(({ key }) => actionKeyAllowed(key));
+}
+
+/** The row of a list or a table its actions' keys act on: the focused one, never a section's heading. */
+function focusedRow(
+  state: ExtensionPageState,
+  key: string,
+  node: PageNode,
+): ListRow | TableRow | undefined {
+  if (node.type === "list") {
+    const list = listIn(state, key);
+    const rows = visibleRows(node, list);
+    const at = rows[focusedAt(rows, list)];
+    return at === undefined || at.heading ? undefined : at.row;
   }
-  if (region?.node.type === "table") {
-    const node = region.node;
-    const table = state.tables.get(region.key) ?? EMPTY_TABLE;
-    const row = sortedRows(node, table).find((one) => one.id === table.focus);
-    for (const action of row?.actions ?? []) {
-      if (action.key !== undefined && actionKeyAllowed(action.key)) {
-        out.push({
-          key: action.key,
-          label: action.label,
-          effect: {
-            type: "action",
-            name: action.name,
-            item: { node: node.id, row: row?.id },
-          },
-        });
-      }
-    }
+  if (node.type === "table") {
+    const table = tableIn(state, key);
+    const rows = sortedRows(node, table);
+    return rows[focusedRowAt(rows, table)];
   }
-  for (const { node } of leaves(state.regions)) {
-    if (node.type === "form") {
-      for (const field of node.fields) {
-        if (
-          field.kind !== "button" ||
-          field.key === undefined ||
-          !actionKeyAllowed(field.key)
-        ) {
-          continue;
-        }
-        out.push({
-          key: field.key,
-          label: field.label,
-          ...(field.disabled === undefined
-            ? {
-                effect: {
-                  type: "action",
-                  name: field.action,
-                  item: { node: node.id },
-                } as const,
-              }
-            : {}),
-        });
-      }
-      continue;
-    }
-    if (node.type !== "toolbar" && node.type !== "empty") continue;
-    for (const item of stripItems(node)) {
-      if (item.key === undefined || !actionKeyAllowed(item.key)) continue;
-      const effect = stripEffect(node, item);
-      out.push({
-        key: item.key,
-        label: item.label,
-        ...(effect === undefined ? {} : { effect }),
-      });
-    }
-  }
-  return out;
+  return undefined;
 }
 
 /** `g?`: the focused region's keys, the part's first, then DevHub's. */
@@ -787,8 +853,7 @@ export function helpQuestion(
   view?: readonly Choice[],
 ): QuickPickQuestion {
   if (view !== undefined) {
-    const around: Choice[] = [{ label: "次の領域", detail: "<Tab> <S-Tab>" }];
-    return { question: "キー", choices: [...view, ...around] };
+    return { question: "キー", choices: [...view, ...helpOf(REGION_KEYS)] };
   }
   const own: Choice[] = bindings(state).map((one) => ({
     label: one.label,
@@ -796,32 +861,10 @@ export function helpQuestion(
     ...(one.effect === undefined ? {} : { effect: one.effect }),
   }));
   const kind = focusedRegion(state)?.node.type;
-  const known = (label: string, detail: string): Choice => ({ label, detail });
-  const builtin: Choice[] = [];
-  if (kind === "list") {
-    builtin.push(
-      known("移動", "j k gg G <C-d> <C-u>"),
-      known("行を開閉", "<CR> o za l h"),
-      known("絞り込み", "/"),
-      known("行のメニュー", "m <S-F10>"),
-    );
-  } else if (kind === "table") {
-    builtin.push(
-      known("移動", "j k gg G <C-d> <C-u>"),
-      known("列", "h l"),
-      known("列で並べ替え", "s"),
-      known("行を実行", "<CR> o"),
-    );
-  } else if (kind === "form") {
-    builtin.push(
-      known("フィールド間を移動", "j k gg G <C-d> <C-u>"),
-      known("フィールドに入る・押す", "i a <CR>"),
-      known("フィールドを離れる", "<Esc>"),
-    );
-  } else if (kind === "toolbar" || kind === "empty") {
-    builtin.push(known("ボタン間を移動", "h l"), known("押す", "<CR>"));
-  }
-  builtin.push(known("次の領域", "<Tab> <S-Tab>"));
+  const builtin = helpOf([
+    ...((kind === undefined ? undefined : KEYS_IN[kind]) ?? []),
+    ...REGION_KEYS,
+  ]);
   return { question: "キー", choices: [...own, ...builtin] };
 }
 
@@ -832,23 +875,18 @@ function stripKey(
   pending: readonly PageKey[],
 ): PageStep {
   const items = stripItems(node);
-  const at = state.strips.get(key) ?? 0;
+  const at = stripAt(state, key);
   const move = (to: number): PageStep => {
     if (to < 0 || to >= items.length) return beep(state);
     const strips = withEntry(state.strips, key, to);
     return step({ ...state, strips });
   };
-  if (pending.length !== 1) return beep(state);
-  switch (pending[0]) {
-    case "h":
-    case "<Left>":
+  switch (actOf<(typeof STRIP_KEYS)[number]["act"]>(STRIP_KEYS, pending)) {
+    case "previous":
       return move(at - 1);
-    case "l":
-    case "<Right>":
+    case "next":
       return move(at + 1);
-    case "<CR>":
-    case " ":
-    case "o": {
+    case "press": {
       const item = items[at];
       const effect = item === undefined ? undefined : stripEffect(node, item);
       return effect === undefined ? beep(state) : step(state, [effect]);
@@ -864,9 +902,9 @@ function listKey(
   pending: readonly PageKey[],
   count: number | undefined,
 ): PageStep {
-  const list = state.lists.get(key) ?? EMPTY_LIST;
+  const list = listIn(state, key);
   const rows = visibleRows(node, list);
-  const index = rows.findIndex((one) => one.row.id === list.focus);
+  const index = focusedAt(rows, list);
   const current = rows[index];
   const withList = (next: ListState): ExtensionPageState => {
     const lists = withEntry(state.lists, key, next);
@@ -894,21 +932,13 @@ function listKey(
         : setOpen(current.row, moved.kind === "open");
     case "activate":
       if (current === undefined || current.heading) return beep(state);
-      return step(state, [
-        {
-          type: "action",
-          name: "activate",
-          item: { node: node.id, row: current.row.id },
-        },
-      ]);
+      return step(state, [activation(node.id, current.row.id)]);
     case "into":
     case "beep":
       return beep(state);
   }
-  if (pending.length > 1) return beep(state);
-  switch (pending[0]) {
-    case "m":
-    case "<S-F10>": {
+  switch (actOf<(typeof LIST_KEYS)[number]["act"]>(LIST_KEYS, pending)) {
+    case "menu": {
       const menu = current?.row.menu;
       if (current === undefined || menu === undefined || menu.length === 0) {
         return beep(state);
@@ -929,9 +959,9 @@ function listKey(
         },
       ]);
     }
-    case "/":
+    case "filter":
       return step({ ...state, filtering: true }, [{ type: "filter" }]);
-    case "<Esc>":
+    case "clear":
       return list.filter === ""
         ? beep(state)
         : step(withList({ ...list, filter: "" }));
@@ -946,7 +976,7 @@ export function setFilter(
 ): ExtensionPageState {
   const region = focusedRegion(state);
   if (region?.node.type !== "list") return state;
-  const list = state.lists.get(region.key) ?? EMPTY_LIST;
+  const list = listIn(state, region.key);
   const next = { ...list, filter: text };
   const shown = visibleRows(region.node, next);
   const lists = withEntry(state.lists, region.key, {
@@ -975,12 +1005,32 @@ export function clickRow(
 ): PageStep {
   const node = nodeOf(state, region);
   if (node?.type !== "list") return beep(state);
-  const list = state.lists.get(region) ?? EMPTY_LIST;
+  const list = listIn(state, region);
   const lists = withEntry(state.lists, region, { ...list, focus: row });
   const focused = { ...state, region, lists };
   const shown = visibleRows(node, list).find((one) => one.row.id === row);
   if (shown?.parent === true) return pageKey(focused, "<CR>");
   return step(focused);
+}
+
+/**
+ * A row double-clicked: activated as `<CR>` does, but for one with rows under
+ * it and a heading, which its clicks have opened and closed.
+ */
+export function activateRow(
+  state: ExtensionPageState,
+  region: string,
+  row: string,
+): PageStep {
+  const node = nodeOf(state, region);
+  if (node?.type === "table") return step(state, [activation(node.id, row)]);
+  if (node?.type !== "list") return beep(state);
+  const shown = visibleRows(node, listIn(state, region)).find(
+    (one) => one.row.id === row,
+  );
+  return shown === undefined || shown.parent || shown.heading
+    ? step(state)
+    : step(state, [activation(node.id, row)]);
 }
 
 /** A toolbar's or `empty`'s item pressed: its region has the keys, the item is pressed as `<CR>` does. */
@@ -990,7 +1040,7 @@ export function clickStrip(
   index: number,
 ): PageStep {
   const node = nodeOf(state, region);
-  if (node?.type !== "toolbar" && node?.type !== "empty") return beep(state);
+  if (!isStrip(node)) return beep(state);
   const strips = withEntry(state.strips, region, index);
   return stripKey({ ...state, region, strips }, region, node, ["<CR>"]);
 }
@@ -1003,7 +1053,7 @@ export function clickFormField(
 ): PageStep {
   const node = nodeOf(state, region);
   if (node?.type !== "form") return beep(state);
-  const out = clickField(node, state.forms.get(region) ?? EMPTY_FORM, index);
+  const out = clickField(node, formIn(state, region), index);
   const forms = withEntry(state.forms, region, out.form);
   return step({ ...state, region, forms }, out.effects);
 }
@@ -1018,7 +1068,7 @@ export function typeIntoField(
   const forms = withEntry(
     state.forms,
     region.key,
-    typeInto(state.forms.get(region.key) ?? EMPTY_FORM, text),
+    typeInto(formIn(state, region.key), text),
   );
   return { ...state, forms };
 }
@@ -1058,7 +1108,7 @@ export function tellWritten(
       forms = withEntry(forms, key, out.form);
       effects.push(...out.effects);
       beeped ||= out.beep === true;
-    } else if (node.type === "diffView" && node.composer !== undefined) {
+    } else if (hasComposer(node)) {
       const written = composers.get(key);
       if (written === undefined || !unsaid(written.draft)) continue;
       composers = withEntry(composers, key, {
@@ -1173,7 +1223,7 @@ export function clickTableRow(
   row: string,
 ): ExtensionPageState {
   const tables = withEntry(state.tables, region, {
-    ...(state.tables.get(region) ?? EMPTY_TABLE),
+    ...tableIn(state, region),
     focus: row,
   });
   return { ...state, region, tables };
@@ -1187,7 +1237,7 @@ export function clickTableHeading(
 ): PageStep {
   const node = nodeOf(state, region);
   if (node?.type !== "table") return beep(state);
-  const out = sortBy(node, state.tables.get(region) ?? EMPTY_TABLE, column);
+  const out = sortBy(node, tableIn(state, region), column);
   const tables = withEntry(state.tables, region, out.table);
   const next = { ...state, region, tables };
   return out.beep === true ? beep(next) : step(next);
@@ -1205,7 +1255,7 @@ export function revealRow(
   const found = leaf?.node;
   if (leaf === undefined || found?.type !== "list") return state;
   const key = leaf.key;
-  const list = state.lists.get(key) ?? EMPTY_LIST;
+  const list = listIn(state, key);
   const open = new Map(list.open);
   const path = (rows: readonly ListRow[]): ListRow[] | undefined => {
     for (const one of rows) {

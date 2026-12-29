@@ -179,9 +179,12 @@ describe("the file store", () => {
 		writeFileSync(join(where, "anthropic-api-key"), SECRET, { mode: 0o600 });
 		const store = new FileSecretStore(where);
 		const why = await store.whyAbsent(devhubRef("local", "anthropic-api-key"));
-		expect(why).toContain("devhub --tell secrets migrate");
-		expect(why).toContain("devhub.anthropic-api-key");
-		expect(why).not.toContain(SECRET);
+		expect(why?.message).toContain("devhub --tell secrets migrate");
+		expect(why?.shown).not.toContain("マスター");
+		for (const said of [why?.message, why?.shown]) {
+			expect(said).toContain("devhub.anthropic-api-key");
+			expect(said).not.toContain(SECRET);
+		}
 		expect(await store.whyAbsent(devhubRef("local", "other"))).toBeUndefined();
 		expect(
 			await store.whyAbsent(devhubRef("work", "anthropic-api-key")),
@@ -242,7 +245,7 @@ describe("running security", () => {
 	it("says one that was stopped before its end", async () => {
 		const result = await runProgram("/bin/sh", ["-c", "kill -9 $$"]);
 		expect(result.code).toBe(1);
-		expect(result.failure).toBe("/bin/sh が SIGKILL で止められました");
+		expect(result.failure).toBe("/bin/sh がシグナル SIGKILL で終わりました");
 	});
 
 	it("puts the reason in the Keychain's refusal, the value never", async () => {

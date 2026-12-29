@@ -4,6 +4,13 @@
  * are stood in for; the real profiles are `test/browser`'s.
  */
 
+import {
+	anAgentId,
+	aWorkspaceId,
+	aBrowserTabId,
+} from "../../model/ids.testKit.js";
+import type { AgentId } from "../../model/ids.js";
+import { aKeptTabs } from "./browserFile.testKit.js";
 import { questionsFor } from "../questions/questions.testKit.js";
 import type { BrowserGrant } from "../../model/grants.js";
 import type { EventEmitter } from "node:events";
@@ -29,7 +36,10 @@ describe("containers", () => {
 	it("opens a tab for an Agent at the web or a blank page only, in every container", async () => {
 		const { impl } = browser();
 		const opened = vi.spyOn(impl, "openTab");
-		const view = new AgentBrowser(impl, () => BOTH, { id: "a", label: "A" });
+		const view = new AgentBrowser(impl, () => BOTH, {
+			id: anAgentId("a"),
+			label: "A",
+		});
 		for (const url of [
 			"file:///etc/hosts",
 			"devhub:workspace",
@@ -104,8 +114,8 @@ describe("containers", () => {
 	});
 
 	describe("as an Agent sees it", () => {
-		const ONE = { id: "agent-1", label: "Claude" };
-		const TWO = { id: "agent-2", label: "Codex" };
+		const ONE = { id: anAgentId("agent-1"), label: "Claude" };
+		const TWO = { id: anAgentId("agent-2"), label: "Codex" };
 
 		it("with プライベート alone: the full session is out of reach, and a new tab goes in a container of its own", async () => {
 			const { impl, state } = browser();
@@ -136,7 +146,7 @@ describe("containers", () => {
 			const { impl } = browser();
 			for (const [name, of] of [
 				["mine", ONE.id],
-				["another's", "someone"],
+				["another's", anAgentId("someone")],
 				["the person's", undefined],
 			] as const)
 				impl.downloads.track(
@@ -151,12 +161,12 @@ describe("containers", () => {
 					name,
 					of,
 				);
-			const paths = (id: string) =>
+			const paths = (id: AgentId) =>
 				new AgentBrowser(impl, () => BOTH, { id, label: id })
 					.downloads()
 					.map((one) => one.path);
 			expect(paths(ONE.id)).toEqual(["mine"]);
-			expect(paths("nobody")).toEqual([]);
+			expect(paths(anAgentId("nobody"))).toEqual([]);
 		});
 
 		it("with Full Session too: the full session is in reach, by its name", async () => {
@@ -259,11 +269,11 @@ describe("containers", () => {
 			const a = await one.openTab("about:blank", { named: "x" });
 			await one.openTab("about:blank", { named: "y" });
 			const b = await two.openTab("about:blank");
-			impl.closeOwned("agent-1");
+			impl.closeOwned(anAgentId("agent-1"));
 			expect(impl.tabs().map((tab) => tab.id)).toEqual([b.id]);
 			expect(cleared).toContain(a.container.number);
 			// The name is free again, and a new container.
-			expect(impl.containers.ofAgent("agent-1")).toEqual([]);
+			expect(impl.containers.ofAgent(anAgentId("agent-1"))).toEqual([]);
 		});
 	});
 });
@@ -305,11 +315,11 @@ describe("a tab's first page", () => {
 		const made: FakeContents[] = [];
 		const handed: string[] = [];
 		/** The model's: the Agent operating each tab. */
-		const operating = new Map<number, string>();
+		const operating = new Map<number, AgentId>();
 		const impl: InstanceType<typeof WorkspaceBrowserImpl> =
 			new WorkspaceBrowserImpl({
 				clearSite: () => Promise.reject(new Error("not in this test")),
-				workspaceId: "w1",
+				workspaceId: aWorkspaceId("w1"),
 				profile: {
 					session: full as unknown as Electron.Session,
 					partition: "persist:w1",
@@ -330,6 +340,7 @@ describe("a tab's first page", () => {
 				),
 				targetUrl: () => undefined,
 				changed: () => undefined,
+				isOnScreen: () => true,
 				onScreen: () => false,
 				pageOnScreen: () => false,
 				overlay: () => undefined,
@@ -396,7 +407,7 @@ describe("a tab's first page", () => {
 		const before = open(0, "https://example.com/before");
 		expect([...impl.operated()]).toEqual([]);
 		// It acts on the first: what that opened before is its too.
-		impl.touch(first, "a1");
+		impl.touch(first, anAgentId("a1"));
 		const after = open(0, "https://example.com/after");
 		const further = open(opens.length - 1, "https://example.com/further");
 		const own = await impl.openTab("https://example.com/own");
@@ -405,8 +416,8 @@ describe("a tab's first page", () => {
 		);
 		expect(impl.operatorOf(own)).toBeUndefined();
 		// Another Agent at work on one of them keeps it.
-		impl.touch(after, "a2");
-		impl.touch(first, "a1");
+		impl.touch(after, anAgentId("a2"));
+		impl.touch(first, anAgentId("a1"));
 		expect(impl.operatorOf(after)).toBe("a2");
 	});
 
@@ -431,7 +442,7 @@ describe("a tab's first page", () => {
 		const heard: number[] = [];
 		impl.onTabAdded((one) => heard.push(one.id));
 		const agent = new AgentBrowser(impl, () => BOTH, {
-			id: "a1",
+			id: anAgentId("a1"),
 			label: "%1",
 		});
 		const shown = await impl.openTab("https://example.com/", {
@@ -467,7 +478,7 @@ describe("a tab's first page", () => {
 				});
 		});
 		const agent = new AgentBrowser(impl, () => BOTH, {
-			id: "a1",
+			id: anAgentId("a1"),
 			label: "%1",
 		});
 		const tab = agent.openTab("https://example.com/");
@@ -662,12 +673,13 @@ describe("a tab's first page", () => {
 		const { impl, made, handed } = pages((page) => {
 			page.loadURL = () => new Promise<void>(() => undefined);
 		});
-		impl.reopen({
-			urls: ["https://team.slack.example/archives/C1"],
-			ids: [4],
-			titles: ["Slack"],
-			front: 0,
-		});
+		impl.reopen(
+			aKeptTabs({
+				urls: ["https://team.slack.example/archives/C1"],
+				ids: [aBrowserTabId(4)],
+				titles: ["Slack"],
+			}),
+		);
 		// Not loaded until it is shown: shown, its first page loads.
 		impl.shown(impl.tabs()[0]!);
 		await new Promise((done) => setTimeout(done, 10));

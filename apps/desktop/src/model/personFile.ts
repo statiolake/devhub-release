@@ -10,8 +10,11 @@
 
 import { chmod, lstat, mkdir, realpath, stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import { fillDurably, isMissing, replaceFile } from "./atomicFile.js";
+import { fillDurably, replaceFile } from "./atomicFile.js";
+import { isMissing } from "./isMissing.js";
 import { Refusal } from "./refusal.js";
+
+export const LINK_LEFT_ALONE = "リンクは書き換えません。";
 
 /** Whether `file` is a symbolic link (whatever its target). */
 export async function isLink(file: string): Promise<boolean> {
@@ -29,7 +32,7 @@ async function written(file: string): Promise<string> {
     if (!isMissing(error)) throw error;
     if (await isLink(file))
       throw new Refusal(
-        `${file} はリンクで、リンク先のファイルがないため、書き込みませんでした。リンクは書き換えません。リンク先が読めるようになってから、もう一度行ってください。`,
+        `${file} はリンクで、リンク先のファイルがないため、書き込みませんでした。${LINK_LEFT_ALONE}リンク先が読めるようになってから、もう一度行ってください。`,
       );
     return file;
   }

@@ -1,7 +1,7 @@
 import type { AgentWire } from "../../../ipc/appShell";
 import { agentStatusWord, type AgentStatus } from "../../../model/agentStatus";
 import type { OrchestratorBoardWire } from "../../../ipc/orchestratorBoard";
-import { agentTask } from "../../../model/boardReading";
+import { agentTask } from "../../../ipc/boardReading";
 import {
   LAUNCH_FAILED_WORD,
   launchNote,

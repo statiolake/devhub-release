@@ -16,12 +16,13 @@
  * passphrase.
  */
 
+import { sshHostWords } from "../../../model/location";
 import type { SshConfigHost } from "../../../model/sshConfig";
-import { useEffect, useState } from "react";
-import { failureHeadline } from "../../failure";
+import { useState } from "react";
 import { usePicker } from "../../picker/PickerContext";
 import { Picker, type PickerItem } from "./Picker";
 import { searchText } from "../../../model/fuzzy";
+import { useReading } from "../../useReading";
 
 /** The row that means "the destination typed above". */
 const CONNECT_TYPED = "devhub:ssh-connect-typed";
@@ -70,7 +71,7 @@ export function sshHostItems(
 ): readonly PickerItem[] {
   return hosts.map((host) => ({
     id: sshHostRowId(host.alias),
-    label: `SSH: ${host.alias}`,
+    label: sshHostWords(host.alias),
     searchText: searchText(["ssh", host.alias, hostDetail(host) ?? ""]),
     detail: hostDetail(host),
     glyph: <HostGlyph />,
@@ -91,32 +92,13 @@ export function useSshHosts(): {
   readonly refusal: string | undefined;
 } {
   const { listSshHosts } = usePicker();
-  const [hosts, setHosts] = useState<readonly SshConfigHost[]>([]);
-  const [read, setRead] = useState(false);
-  const [refusal, setRefusal] = useState<string>();
-  useEffect(() => {
-    let live = true;
-    void listSshHosts().then(
-      (answer) => {
-        if (!live) return;
-        setHosts(answer);
-        setRead(true);
-      },
-      (error: unknown) => {
-        // The config could not be read, which is not the same as a config that
-        // names nothing — and the sheet said the second, in a sentence a person
-        // would have believed. It went to the window's failure area before
-        // this, which on the modal layer draws nothing at all.
-        if (!live) return;
-        setRefusal(failureHeadline(error));
-        setRead(true);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [listSshHosts]);
-  return { hosts, read, refusal };
+  const [hosts, setHosts] = useState<readonly SshConfigHost[]>();
+  const { failure } = useReading(listSshHosts, setHosts);
+  return {
+    hosts: hosts ?? NO_HOSTS,
+    read: hosts !== undefined || failure !== undefined,
+    refusal: failure,
+  };
 }
 
 /**
@@ -262,3 +244,5 @@ export function SshFolderSheet({
     />
   );
 }
+
+const NO_HOSTS: readonly SshConfigHost[] = [];

@@ -9,6 +9,7 @@
  * before the opening one when none follow.
  */
 
+import { rangeInLine } from "../../../model/rangeInLine";
 import type { TypedRange } from "../context";
 import { quoteescape } from "../options/quoteescape";
 import { defineTextObject } from "../registry";
@@ -112,12 +113,7 @@ function defineQuote(id: string, quote: string) {
       }
       return {
         type: "char",
-        range: {
-          startLineNumber: lineNumber,
-          startColumn: start + 1,
-          endLineNumber: lineNumber,
-          endColumn: end + 1,
-        },
+        range: rangeInLine(lineNumber, start + 1, end + 1),
       };
     },
   });

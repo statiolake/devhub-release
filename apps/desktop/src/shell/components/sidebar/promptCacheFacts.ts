@@ -1,3 +1,4 @@
+import { formatRate } from "../../../model/tokenFigures";
 import type { PromptCacheWire } from "../../../ipc/appShell";
 import { timeLength, tokenCount } from "../../../model/amounts";
 import type { RowFact } from "./rowDescription";
@@ -26,7 +27,7 @@ export function promptCacheFacts(
   const stats = [
     cache.hitRatio === undefined
       ? undefined
-      : `ヒット ${Math.round(cache.hitRatio * 100)}%`,
+      : `ヒット ${formatRate(cache.hitRatio)}`,
     `ミス ${cache.misses}`,
   ].filter((part): part is string => part !== undefined);
   const left = cache.expiresAt === undefined ? 0 : cache.expiresAt - now;

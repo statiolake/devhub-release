@@ -1,3 +1,5 @@
+import { command } from "./gitRepository.testKit.js";
+import { looseBeyondTold, looseTold } from "../../model/looseCommits.js";
 /**
  * What a folder says about itself, and what a disposal does about it.
  *
@@ -24,33 +26,21 @@ import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NamedFailure } from "../../model/failure.js";
 import { localRuntime } from "../runtime/registry.js";
-import { runGit, type GitCommand } from "./git.js";
+import { runGit } from "./git.js";
 import { lacksPermissions } from "../../model/scratch.testKit.js";
 import { busy, CLEAN } from "../../model/closeInspection.js";
 import { LeftoverWork } from "../orchestrator/taskEndings.js";
-import { checkTaskWorktrees, readLeftovers } from "./taskWorktrees.js";
+import {
+	checkTaskWorktrees,
+	readLeftovers,
+} from "../orchestrator/taskWorktrees.js";
 import {
 	disposeWorktreeFolder,
 	folderIsDirectory,
 	folderUnreadableReason,
-	looseBeyondTold,
-	looseTold,
 	readWorktreeFolder,
 	refuseUntoldCommits,
 } from "./worktreeFolder.js";
-
-const command: GitCommand = {
-	runtime: localRuntime(),
-	git: "git",
-	addedEnvironment: {
-		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_CONFIG_SYSTEM: "/dev/null",
-		GIT_AUTHOR_NAME: "DevHub Test",
-		GIT_AUTHOR_EMAIL: "test@example.com",
-		GIT_COMMITTER_NAME: "DevHub Test",
-		GIT_COMMITTER_EMAIL: "test@example.com",
-	},
-};
 
 let parent: string;
 let repository: string;

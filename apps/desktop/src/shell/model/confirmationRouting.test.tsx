@@ -20,43 +20,28 @@
  * nothing. The list below is the list of parts that can dispatch.
  */
 
+import { nextMoment } from "../../model/waiting.testKit";
+import { anAgentId } from "../../model/ids.testKit";
+import { bareSnapshot } from "../snapshot.fixture";
+import { GITHUB_IDLE } from "../../model/githubHealth";
 import "@testing-library/jest-dom/vitest";
-import { EMPTY_BOARD, GITHUB_IDLE } from "../../ipc/orchestratorBoard";
+import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import type {
-  AppIntentWire,
-  AppOutcomeWire,
-  AppSnapshotWire,
-} from "../../ipc/appShell";
-import { reportUnhandled, subscribeToUnhandled } from "../failure";
-import { raiseUnlessReported } from "./documentModel";
+import type { AppIntentWire, AppOutcomeWire } from "../../ipc/appShell";
+import { raise, reportUnhandled, subscribeToUnhandled } from "../failure";
 import { shellBridge } from "../window/bridge";
 import { ShellPageProvider, useShellPage } from "../ShellPageContext";
 import { SidebarProvider, useSidebar } from "../sidebar/SidebarContext";
 import { AgentsProvider, useAgents } from "../agents/AgentsContext";
 import { PickerProvider, usePicker } from "../picker/PickerContext";
-import {
-  ON_SCRATCH,
-  SCRATCH_ID,
-  scratchWorkspace,
-} from "../components/sidebar/scratch.fixture";
-import { stands } from "../state.fixture";
+import { standing } from "../../ipc/standing";
 
-const AGENT_ID = "5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d";
+const AGENT_ID = anAgentId("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d");
 const CONFIRMATION_ID = "0d2f8f8e-1f37-4a1f-9b3d-1b0a5a5c6d7e";
 
-const SNAPSHOT = {
-  schemaVersion: 1,
-  revision: 1,
-  readiness: "ready",
-  selection: { context: ON_SCRATCH },
-  sidebar: { width: 240, collapsed: false },
-  smartButtons: {},
-  scratchWorkspaceId: SCRATCH_ID,
-  workspaces: [scratchWorkspace()],
-} as unknown as AppSnapshotWire;
+const SNAPSHOT = bareSnapshot({ sidebar: { width: 240, collapsed: false } });
 
 const CONFIRMATION_REQUIRED = {
   kind: "confirmation_required",
@@ -68,19 +53,19 @@ const CONFIRMATION_REQUIRED = {
 /** Everything a page's model client subscribes to, answering with nothing. */
 function bridge(dispatch: () => Promise<AppOutcomeWire>) {
   return {
-    onSnapshot: stands(SNAPSHOT),
+    onSnapshot: standing(SNAPSHOT),
     dispatch,
-    onAppearance: stands({}),
+    onAppearance: standing({}),
     onWindowTitle: () => () => undefined,
-    onOrchestratorBoard: stands(EMPTY_BOARD),
-    onGitHubStatus: stands(GITHUB_IDLE),
-    onRepositoryStatus: stands({ workspaces: [] }),
-    onUsageLimits: stands({ clis: [] }),
-    onAgentProfiles: stands({
+    onOrchestratorBoard: standing(EMPTY_BOARD),
+    onGitHubStatus: standing(GITHUB_IDLE),
+    onRepositoryStatus: standing({ workspaces: [] }),
+    onUsageLimits: standing({ clis: [] }),
+    onAgentProfiles: standing({
       availability: "available",
       profiles: [],
     }),
-    onAgentActions: stands([]),
+    onAgentActions: standing([]),
     onWorkspacePicker: () => () => undefined,
     onTheme: () => () => undefined,
     onFocusSidebar: () => () => undefined,
@@ -260,7 +245,7 @@ describe("a dispatch refused with a failure main already drew", () => {
       await waitFor(() => {
         expect(dispatch).toHaveBeenCalled();
       });
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await nextMoment();
       expect(raiseFailure).not.toHaveBeenCalled();
     });
   }
@@ -293,7 +278,7 @@ describe("an unawaited request refused with a failure main already drew", () => 
       raiseFailure,
     } as never;
     const stop = subscribeToUnhandled((error) => {
-      raiseUnlessReported(shellBridge(), error);
+      raise(shellBridge(), error);
     });
     try {
       // Every part that can dispatch, drawn as the document draws them.

@@ -29,17 +29,21 @@ import {
   type EditorBinding,
   bindingSourceSaid,
 } from "../../model/keybindings";
-import type { Key } from "./types";
+import { isTyping, type Key } from "./types";
 import {
   Table,
   bindingOf,
   entryModes,
   lookupIn,
+  type KeyedEntry,
   type Tables,
   BARE_MODES,
+  shownKeys,
 } from "./keymapTables";
 import type { Entry } from "./registry";
 import { noSuchCommand } from "../../model/noSuchCommand";
+
+const CLEAR_IT_FIRST = '先に、そちらを command = "" で消してください';
 
 /** What is read of a binding whose keys main's layer takes before the Editor. */
 export type BoundKeys = Pick<EditorBinding, "keys" | "command" | "source">;
@@ -126,7 +130,7 @@ export function withPersonBindings(
             : [[keys, row.person === true] as const];
         })
         .sort(([, a], [, b]) => Number(b) - Number(a))
-        .map(([keys]) => printKeys(keysOfSequence(keys)))
+        .map(([keys]) => shownKeys(keys))
         .filter((keys) => !takenFirst.has(keys) && !NEVER_PRESSED.has(keys)),
     keymap: {
       lookup: (mode, keys, context) =>
@@ -155,10 +159,7 @@ function bindPerson(
     return `${cancel} は入力の途中を取り消すエディタ自身のキーなので、割り当てられません`;
   if (RESERVED[mode].includes(keys[0]))
     return `${keys[0]} は ${b.place} モードの文法のキー (回数、レジスタ、動きの種類の指定、テキストオブジェクトの i / a) なので、割り当ての始まりにできません`;
-  if (
-    (mode === "insert" || mode === "completion" || mode === "replace") &&
-    isPlainChar(keys[0])
-  )
+  if ((mode === "completion" || isTyping(mode)) && isPlainChar(keys[0]))
     return `${b.place} モードではふつうの文字はそのまま入力されるので、割り当ての始まりにできません (続きを時間で待つキーはありません)`;
 
   // Where it goes: after an operator whose keys begin these (`ds`
@@ -195,10 +196,10 @@ function bindPerson(
   const id = sequenceId(rest);
   const shorter = table.shorter(rest);
   if (shorter !== undefined)
-    return `${where}では、このキーの始まりに ${shorter} が割り当てられているので、このキーは打てません。先に、そちらを command = "" で消してください`;
+    return `${where}では、このキーの始まりに ${shorter} が割り当てられているので、このキーは打てません。${CLEAR_IT_FIRST}`;
   const longer = table.prefixes.get(id);
   if (longer !== undefined)
-    return `${where}では、このキーが ${longer} のキーの始まりなので、${longer} が打てなくなります。先に、そちらを command = "" で消してください`;
+    return `${where}では、このキーが ${longer} のキーの始まりなので、${longer} が打てなくなります。${CLEAR_IT_FIRST}`;
   // While the completion menu shows, its table is looked up before
   // insert mode's: neither may be a prefix of the other (the same keys
   // may be in both).
@@ -265,62 +266,29 @@ function resolvePerson(
   if (entry === undefined) return `エディタに ${entryName(named)} はありません`;
   // An insert mode command is the menu's too (`completion`: insert mode
   // while it shows).
-  const misplaced = (modes: readonly string[]) =>
+  const placed = (modes: readonly string[], one: KeyedEntry) =>
     modes.includes(mode) || (mode === "completion" && modes.includes("insert"))
-      ? undefined
+      ? ({ kind: "add", binding: bindingOf(one) } as const)
       : `${b.command} は ${modes.join(", ")} モードのコマンドなので、${b.place} には割り当てられません`;
   switch (entry.kind) {
-    case "motion": {
-      const no = misplaced(entryModes(entry));
-      if (no !== undefined) return no;
-      return {
-        kind: "add",
-        binding: bindingOf(entry),
-      };
-    }
-    case "textObject": {
+    case "motion":
+    case "operator":
+    case "action":
+    case "alias":
+      return placed(entryModes(entry), entry);
+    case "textObject":
       // Bound on keys of its own it stands alone, as a bare object does
       // (`gn`): its inner kind.
-      const no = misplaced(BARE_MODES);
-      if (no !== undefined) return no;
-      return { kind: "add", binding: bindingOf(entry) };
-    }
-    case "operator": {
-      const no = misplaced(entryModes(entry));
-      if (no !== undefined) return no;
-      return {
-        kind: "add",
-        binding: bindingOf(entry),
-      };
-    }
-    case "action": {
-      const no = misplaced(entryModes(entry));
-      if (no !== undefined) return no;
-      return {
-        kind: "add",
-        binding: bindingOf(entry),
-      };
-    }
-    case "insert": {
+      return placed(BARE_MODES, entry);
+    case "insert":
       // One of the menu's own is an insert mode command too.
-      const no = misplaced([
-        ...entryModes(entry),
-        ...(entry.modes?.includes("completion") === true ? ["insert"] : []),
-      ]);
-      if (no !== undefined) return no;
-      return {
-        kind: "add",
-        binding: bindingOf(entry),
-      };
-    }
-    case "alias": {
-      const no = misplaced(entryModes(entry));
-      if (no !== undefined) return no;
-      return {
-        kind: "add",
-        binding: bindingOf(entry),
-      };
-    }
+      return placed(
+        [
+          ...entryModes(entry),
+          ...(entry.modes?.includes("completion") === true ? ["insert"] : []),
+        ],
+        entry,
+      );
     default:
       return `${b.command} はキーに割り当てるコマンドではありません`;
   }

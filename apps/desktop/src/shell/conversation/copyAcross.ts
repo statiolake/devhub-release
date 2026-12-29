@@ -13,12 +13,16 @@
  * phone's browser takes no copy that begins later.
  */
 
+import { wordsSelected } from "../selection";
+import { COPY_FAILED } from "../../model/noticeWords";
 import type { CopyMaking, RichClipboard } from "../../ipc/clipboard";
 import { waitAfterMs } from "../motion";
-import type { AppErrorWire } from "../../ipc/failure";
+import type { AppError } from "../../model/appError";
 import { operationFailed } from "../failure";
 import { richHtmlOf } from "./MarkdownPreview";
 import { settledWithin } from "./within";
+
+const COPY_LATER = "数秒待ってから、もう一度コピーしてください。";
 
 /** A part of a transcript that is not in the document yet. */
 interface Part {
@@ -114,10 +118,7 @@ function copyOf(
 
 /** What is selected, the browser's own live range of it; nothing when nothing is. */
 function selected(): Range | undefined {
-  const selection = document.getSelection();
-  return selection === null || selection.isCollapsed
-    ? undefined
-    : selection.getRangeAt(0);
+  return wordsSelected() ? document.getSelection()!.getRangeAt(0) : undefined;
 }
 
 /** What a copy made now would not have as it is to be read. */
@@ -161,10 +162,10 @@ function copyLater(
   waiting = mine;
   let left: Lacks | undefined;
   /** What is said of it not being made: nothing when a later one is. */
-  let refused: ((error: unknown) => AppErrorWire) | undefined = (cause) =>
+  let refused: ((error: unknown) => AppError) | undefined = (cause) =>
     operationFailed(
-      "コピーできませんでした",
-      "会話の読み込みを待ってからのコピーを、クリップボードが受け付けませんでした。数秒待ってから、もう一度コピーしてください。",
+      COPY_FAILED,
+      `会話の読み込みを待ってからのコピーを、クリップボードが受け付けませんでした。${COPY_LATER}`,
       { cause },
     );
   const make = async (): Promise<RichClipboard> => {
@@ -230,7 +231,7 @@ function sameRange(a: Range, b: Range): boolean {
 }
 
 /** What is said of a copy that was made with `lacks` missing. */
-function lacking({ parts, unformatted }: Lacks): AppErrorWire {
+function lacking({ parts, unformatted }: Lacks): AppError {
   const details = [
     ...(parts.length > 0
       ? ["会話の読み込みが終わっていない部分は含まれていません。"]
@@ -243,6 +244,6 @@ function lacking({ parts, unformatted }: Lacks): AppErrorWire {
     parts.length > 0
       ? "選択範囲の一部だけをコピーしました"
       : "整形が終わっていない回答をコピーしました",
-    `${details.join("")}数秒待ってから、もう一度コピーしてください。`,
+    `${details.join("")}${COPY_LATER}`,
   );
 }

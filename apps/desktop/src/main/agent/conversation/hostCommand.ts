@@ -8,11 +8,13 @@
  * it.
  */
 
-import { isCanonicalUuid } from "../../../model/ids.js";
+import { PRIVATE_FILE } from "../../../model/atomicFile.js";
+import { type AgentId, isAgentId } from "../../../model/ids.js";
 import {
 	type AgentProfile,
 	guiAgentKind,
 } from "../../../model/agentProfile.js";
+import { isProfileTag } from "../../runtime/profileTag.js";
 import { LIVE_DIRECTORY } from "../../runtime/machineHome.js";
 import { writeText } from "../../runtime/wholeText.js";
 import { writtenRecord } from "./hostLink.js";
@@ -47,9 +49,6 @@ import { listsSessions } from "./sessionReading.js";
  */
 const AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9-]*$/u;
 
-/** What a profile tag (`remoteProfileTag`) looks like: a hex digest. */
-const PROFILE_TAG = /^[0-9a-f]+$/u;
-
 /**
  * `<home>/.devhub/agents-<profile tag>`: one DevHub profile's host directories
  * on a machine.
@@ -60,7 +59,7 @@ const PROFILE_TAG = /^[0-9a-f]+$/u;
  * the other profile's sweep takes for an Agent nobody has.
  */
 function agentsDirectory(home: string, profileTag: string): string {
-	if (!PROFILE_TAG.test(profileTag)) {
+	if (!isProfileTag(profileTag)) {
 		throw new Error(
 			`${JSON.stringify(profileTag)} is not a profile tag DevHub makes, so it cannot name a directory`,
 		);
@@ -78,7 +77,7 @@ function agentsDirectory(home: string, profileTag: string): string {
 export function agentStateDirectory(
 	home: string,
 	profileTag: string,
-	agentId: string,
+	agentId: AgentId,
 ): string {
 	if (!AGENT_ID.test(agentId)) {
 		throw new Error(
@@ -86,6 +85,15 @@ export function agentStateDirectory(
 		);
 	}
 	return posix.join(agentsDirectory(home, profileTag), agentId);
+}
+
+/**
+ * One machine's GUI Agent host directories (`hostCommand.ts`), by the id of
+ * the Agent each belongs to.
+ */
+export interface AgentHostFiles {
+	list(): Promise<readonly AgentId[]>;
+	remove(agentId: AgentId): Promise<void>;
 }
 
 /**
@@ -99,10 +107,7 @@ export function agentStateDirectory(
 export async function agentHostFiles(
 	runtime: Runtime,
 	profileTag: string,
-): Promise<{
-	list(): Promise<readonly string[]>;
-	remove(agentId: string): Promise<void>;
-}> {
+): Promise<AgentHostFiles> {
 	const home = await runtime.home();
 	const root = agentsDirectory(home, profileTag);
 	return {
@@ -112,8 +117,9 @@ export async function agentHostFiles(
 				(await runtime.readdir(root))
 					// An Agent id DevHub mints is a canonical UUID, and nothing
 					// else here is a host directory of this profile's.
-					.filter((entry) => entry.directory && isCanonicalUuid(entry.name))
+					.filter((entry) => entry.directory)
 					.map((entry) => entry.name)
+					.filter(isAgentId)
 			);
 		},
 		remove: (agentId) =>
@@ -143,7 +149,7 @@ export async function seedJournal(
 				runtime,
 				posix.join(stateDirectory, name),
 				head.join(""),
-				0o600,
+				PRIVATE_FILE,
 			);
 }
 

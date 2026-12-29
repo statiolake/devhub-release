@@ -21,6 +21,8 @@
  * again). This fails on that build.
  */
 
+import { runMain } from "../harness/suite.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -28,14 +30,13 @@ import { fileURLToPath } from "node:url";
 import { loadPage } from "../harness/page.mjs";
 
 const require = createRequire(import.meta.url);
-const { app, BrowserWindow } = require("electron");
+const { BrowserWindow } = require("electron");
 
 const PAGE = fileURLToPath(
   new URL("../../out/test-title-bar/drag-page.html", import.meta.url),
 );
 const LOG = process.env.ELECTRON_LOG_FILE;
 const BAND = 32;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Every hit-test region Electron logged, in order. */
 function updates() {
@@ -144,17 +145,9 @@ async function main() {
     show: true,
     useContentSize: true,
   });
-  let failed = false;
-  try {
-    const whole = await check(window, "shown");
-    await checkCut(window, whole);
-    await check(window, "hidden");
-  } catch (error) {
-    failed = true;
-    console.error(error);
-  } finally {
-    app.exit(failed ? 1 : 0);
-  }
+  const whole = await check(window, "shown");
+  await checkCut(window, whole);
+  await check(window, "hidden");
 }
 
-void app.whenReady().then(main);
+runMain(main);

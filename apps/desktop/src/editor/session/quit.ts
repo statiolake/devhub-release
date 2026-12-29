@@ -32,7 +32,7 @@ export function quitAll(
     args.force === true
       ? undefined
       : closing(session, [...session.windows.keys()]);
-  if (refused !== undefined) return failedUnsaved(session, refused);
+  if (refused !== undefined) return failedUnsaved(session, refused, "close");
   return ok(session, [
     pane(
       "close",

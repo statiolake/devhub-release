@@ -2,6 +2,8 @@
 
 /** `/btw`: the side questions' pane, and the ways to it and out of it. */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { anAside } from "../../model/aside.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -14,10 +16,9 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Aside } from "../../model/aside";
 import type { Transcript } from "../../model/conversation";
-import { hostPlatform } from "../../model/keyNotation";
 import { ASIDES_PANE, asideRow, quotedAside } from "./SideQuestions";
 import { WIDE_PANE_PX } from "./subagentLayout";
-import { draw, fakeActions, installResizeObserver } from "./surface.testKit";
+import { paneWidth, draw, fakeActions } from "./surface.testKit";
 import {
   assistant,
   opened,
@@ -27,15 +28,12 @@ import {
   foldedTranscript,
 } from "./transcripts.fixture";
 
-const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
-
-const ANSWERED: Aside = {
+const ANSWERED: Aside = anAside({
   id: "q1",
   question: "which file?",
-  by: undefined,
   at: 0,
   outcome: { kind: "answered", answer: "config.toml" },
-};
+});
 
 const base = foldedTranscript([entryEvent(assistant("hello", "working"))]);
 const withAsides = (asides: readonly Aside[]): Transcript => ({
@@ -44,28 +42,8 @@ const withAsides = (asides: readonly Aside[]): Transcript => ({
   session: { ...base.session, aside: { way: "fork", tools: "none" } },
 });
 
-function paneWidth(width: number) {
-  globalThis.ResizeObserver = class {
-    constructor(private readonly callback: ResizeObserverCallback) {}
-    observe(target: Element) {
-      this.callback(
-        [{ target, contentRect: { width } } as unknown as ResizeObserverEntry],
-        this as unknown as ResizeObserver,
-      );
-    }
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
-}
-
 describe("the questions' line under the composer", () => {
-  const OPEN: Aside = {
-    id: "q2",
-    question: "and why?",
-    by: undefined,
-    at: 7,
-    outcome: undefined,
-  };
+  const OPEN: Aside = anAside({ id: "q2", question: "and why?", at: 7 });
 
   it("is not there before the first question", () => {
     expect(asideRow([])).toBeUndefined();
@@ -105,7 +83,7 @@ const pane = () => screen.queryByRole("region", { name: "横の質問" });
 async function typed(line: string) {
   fireEvent.change(composer(), { target: { value: line } });
   await act(async () => {
-    fireEvent.keyDown(composer(), { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
   });
 }
 
@@ -114,7 +92,6 @@ beforeAll(() => {
 });
 afterEach(() => {
   cleanup();
-  installResizeObserver();
 });
 
 describe("a question on the side", () => {
@@ -205,7 +182,7 @@ describe("a question on the side", () => {
     const field = within(pane()!).getByRole("textbox", { name: "横の質問" });
     fireEvent.change(field, { target: { value: "and why?" } });
     await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+      fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     });
     expect(actions.askAside).toHaveBeenCalledWith("and why?");
     fireEvent.click(screen.getByRole("button", { name: "履歴を消す" }));
@@ -217,10 +194,9 @@ describe("a question on the side", () => {
   it("not asked yet is there again in the pane opened anew, and over once it is asked", async () => {
     paneWidth(WIDE_PANE_PX);
     const part = { kind: "aside" } as const;
-    const actions = {
-      ...fakeActions(),
+    const actions = fakeActions({
       keptDraft: vi.fn(() => Promise.resolve("and")),
-    };
+    });
     draw(withAsides([ANSWERED]), actions);
     await typed("/btw");
     const field = within(pane()!).getByRole("textbox", { name: "横の質問" });
@@ -228,12 +204,12 @@ describe("a question on the side", () => {
     fireEvent.change(field, { target: { value: "and why?" } });
     fireEvent.click(screen.getByRole("button", { name: "横の質問 を閉じる" }));
     expect(actions.saveDraft).toHaveBeenLastCalledWith("and why?", part);
-    actions.keptDraft.mockResolvedValue("and why?");
+    vi.mocked(actions.keptDraft).mockResolvedValue("and why?");
     await typed("/btw");
     const again = within(pane()!).getByRole("textbox", { name: "横の質問" });
     await waitFor(() => expect(again).toHaveValue("and why?"));
     await act(async () => {
-      fireEvent.keyDown(again, { key: "Enter", ...SUBMIT });
+      fireEvent.keyDown(again, { key: "Enter", ...COMMAND_HELD });
     });
     expect(again).toHaveValue("");
     expect(actions.saveDraft).toHaveBeenLastCalledWith("", part);

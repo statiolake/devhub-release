@@ -15,20 +15,18 @@
  * a line each, with what can be done about it where Stop would be.
  */
 
+import type { AgentId } from "../../model/ids";
 import {
   NOT_STARTED_YET,
   whyNotStopped,
 } from "../../model/conversationStanding";
 import { useMemo, useRef, type ReactNode, type RefObject } from "react";
 import type { AgentWire } from "../../ipc/appShell";
-import type {
-  OrchestratorBoardWire,
-  OrchestratorForkWire,
-} from "../../ipc/orchestratorBoard";
+import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
 import type { AgentFailureNotice } from "../../model/agentFailureNotice";
 import { entryId, WORK_STATE_WORDS } from "../../model/conversation";
 import { agentStatusWord, type AgentStatus } from "../../model/agentStatus";
-import { forkWaitSaid } from "../../model/forkWait";
+import { forkWaitSaid, type Fork } from "../../model/forkWait";
 import { ownMark } from "../components/sidebar/status";
 import { workMark, type SaidStatus } from "../components/StatusMark";
 import {
@@ -90,10 +88,10 @@ export interface ShownWork {
   /** The Agents, each with the delivery it handles, when it is a fork. */
   readonly agents: readonly {
     readonly agent: ShownAgent;
-    readonly fork: OrchestratorForkWire | undefined;
+    readonly fork: Fork | undefined;
   }[];
   /** The deliveries no Agent of those handles. */
-  readonly deliveries: readonly OrchestratorForkWire[];
+  readonly deliveries: readonly Fork[];
 }
 
 /**
@@ -102,7 +100,7 @@ export interface ShownWork {
  * names say what they name by its title. Undefined: nothing.
  */
 export function shownIn(
-  parent: string,
+  parent: AgentId,
   agents: readonly Omit<ShownAgent, "title" | "failed">[],
   board: OrchestratorBoardWire | undefined,
 ): ShownWork | undefined {
@@ -184,7 +182,7 @@ export function childAgent(
 }
 
 /** What a delivery that failed, or waits, can be told: where Stop would be. */
-function deliveryActs(fork: OrchestratorForkWire): BackgroundRow["acts"] {
+function deliveryActs(fork: Fork): BackgroundRow["acts"] {
   const drop = {
     label: "取り消し",
     tip:
@@ -240,10 +238,7 @@ export function childRow(
  * The line of a delivery to Agent `leader` that no Agent shown there handles:
  * nowhere to go.
  */
-export function deliveryRow(
-  fork: OrchestratorForkWire,
-  leader: string,
-): BackgroundRow {
+export function deliveryRow(fork: Fork, leader: AgentId): BackgroundRow {
   const line = {
     id: fork.key,
     title: fork.label,
@@ -305,7 +300,7 @@ export function deliveryRow(
  * Agent's own conversation, in a subagent's place.
  */
 export function useShownHere(
-  parent: string,
+  parent: AgentId,
   shown: ShownWork | undefined,
   draw: (
     child: ShownAgent,

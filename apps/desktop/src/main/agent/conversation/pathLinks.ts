@@ -15,7 +15,10 @@
  * regular file or a symlink to one (`test -f`); a folder is not a link.
  */
 
-import { exitOf, machineScript } from "../../runtime/machineScript.js";
+import { PROBE_LIMITS } from "../../runtime/remoteScript.js";
+import { splitLines } from "../../../model/lineDiff.js";
+import { endedWords } from "../../../model/endedWords.js";
+import { machineScript } from "../../runtime/machineScript.js";
 import { posix } from "node:path";
 import { programSaid } from "../../../model/programSaid.js";
 import { OperationDeadline } from "../../terminal/command.js";
@@ -90,22 +93,16 @@ async function filesAmong(
 		argv: machineScript(SCRIPT, paths, "devhub-path-links"),
 		deadline: OperationDeadline.in(TIMEOUT_MS),
 		cancel: new CancellationToken(),
-		limits: {
-			// Two bytes a path, and room to spare.
-			stdoutBytes: paths.length * 2 + 64,
-			stderrBytes: 8 * 1024,
-			overflow: { kind: "truncate" },
-		},
+		limits: PROBE_LIMITS,
 	});
 	if (result.code !== 0) {
 		const failed = `${joined("DevHub は", machinePrefix(machine.names, "で"))}、会話中のどのパスがファイルかを確かめられませんでした`;
 		throw new Refusal(
-			`${failed} (${exitOf(result)}): ${programSaid(result.stderr.toString("utf8"))}`,
+			`${failed} (${endedWords(result)}): ${programSaid(result.stderr.toString("utf8"))}`,
 			`${failed}。`,
 		);
 	}
-	const lines = result.stdout.toString("utf8").split("\n");
-	if (lines.at(-1) === "") lines.pop();
+	const lines = splitLines(result.stdout.toString("utf8"));
 	if (lines.length !== paths.length) {
 		throw new Refusal(
 			`${machinePrefix(machine.names)}/bin/sh に ${paths.length} 個のパスを尋ねましたが、答えは ${lines.length} 個でした`,

@@ -10,11 +10,10 @@
   flex-direction: column;
   padding: var(--space-1) var(--space-2);
   font-size: var(--text-small);
-  gap: 2px;
+  gap: var(--row-gap);
   transform-origin: 100% 0;
   animation: picker-popover-in var(--motion-base) var(--ease-enter);
-  transition: translate calc(var(--motion-fast) * var(--motion-travel))
-    var(--ease-standard);
+  transition: translate var(--motion-move);
 }
 
 .find-bar-row {
@@ -59,12 +58,13 @@
 }
 
 /* Every match, and the current one more strongly in a drawn document
-   (`conversation/findHighlights.ts`). */
+   (`conversation/findHighlights.ts`): the theme's own colours for a match,
+   the Editor's too (a plain mark until a theme has been resolved). */
 ::highlight(find-match) {
-  background-color: color-mix(in srgb, var(--status-working) 30%, transparent);
+  background-color: var(--code-match, var(--wash-strong));
 }
 
 ::highlight(find-match-current) {
-  background-color: var(--status-working);
+  background-color: var(--code-match-current, var(--primary));
   color: var(--surface);
 }

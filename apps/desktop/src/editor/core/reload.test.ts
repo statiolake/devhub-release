@@ -1,13 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { linesOf } from "./buffer";
 import { StringBuffer } from "./stringBuffer";
 import { vim, type Vim } from "./vim.testKit";
-import {
-  cursorsThrough,
-  lineHunks,
-  linesOf,
-  reload,
-  reloadEdits,
-} from "./reload";
+import { cursorsThrough, lineHunks, reload, reloadEdits } from "./reload";
 
 /** What `text` becomes with `edits` applied (through a buffer). */
 function applied(text: string, next: string): string {
@@ -71,6 +66,12 @@ describe("lineHunks", () => {
 });
 
 describe("reloadEdits", () => {
+  it("a lone \\r ends a line, as in the buffer", () => {
+    const buffer = new StringBuffer("a\rb\nc");
+    expect(reloadEdits(buffer, "a\rb\nc")).toEqual([]);
+    expect(applied("a\rb\nc", "a\rb\nd")).toBe("a\nb\nd");
+  });
+
   const cases: [string, string, string][] = [
     ["a change in the middle", "a\nb\nc\n", "a\nB\nc\n"],
     ["a line added at the end", "a\nb", "a\nb\nc"],

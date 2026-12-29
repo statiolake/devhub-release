@@ -5,12 +5,16 @@
  * is `cliOpens.test.ts`'s.
  */
 
+import { claude } from "../../model/agents.testKit.js";
 import { aPageId } from "../../model/ids.testKit.js";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, type WorkspaceId } from "../../model/ids.js";
+import {
+	agentId,
+	type WorkspaceId,
+	workspaceId as parseWorkspaceId,
+} from "../../model/ids.js";
 import {
 	makeScratchDir,
 	removeScratchDir,
@@ -52,18 +56,7 @@ function world(ports: Partial<LinkedFilesPorts> = {}) {
 	model.addWorkspace(workspace);
 	model.addWorkspace(beside);
 	const addAgent = (to: WorkspaceId, id: typeof AGENT) => {
-		model.addAgent(
-			to,
-			id,
-			AgentProfile.create(
-				agentProfileId("claude"),
-				"Claude",
-				"claude",
-				"claude",
-				[],
-				new Map(),
-			),
-		);
+		model.addAgent(to, id, claude);
 	};
 	addAgent(workspace.id, AGENT);
 	const routed: {
@@ -72,14 +65,15 @@ function world(ports: Partial<LinkedFilesPorts> = {}) {
 		line: number | undefined;
 		reason: string | undefined;
 	}[] = [];
-	const edited: { workspaceId: string; path: string; line?: number }[] = [];
+	const edited: { workspaceId: WorkspaceId; path: string; line?: number }[] =
+		[];
 	const pushed: { onto: string; what: PaneWhat }[] = [];
 	const offered: {
-		workspaceId: string;
+		workspaceId: WorkspaceId;
 		path: string;
 		line: number | undefined;
 	}[] = [];
-	const shown: { workspaceId: string; focus: boolean }[] = [];
+	const shown: { workspaceId: WorkspaceId; focus: boolean }[] = [];
 	const files = new LinkedFiles({
 		model: () => model,
 		layout: () => ({
@@ -286,9 +280,15 @@ describe("a `devhub:file` link", () => {
 		expect(await said(files.openLinkedFile(beside.id, file, undefined))).toBe(
 			`${file} はワークスペースのフォルダ ${beside.root} の中にありません。`,
 		);
-		expect(await said(files.openLinkedFile("gone", file, undefined))).toContain(
-			"もう開いていません",
-		);
+		expect(
+			await said(
+				files.openLinkedFile(
+					parseWorkspaceId("550e8400-e29b-41d4-a716-4466554400ff"),
+					file,
+					undefined,
+				),
+			),
+		).toContain("もう開いていません");
 		expect(routed).toEqual([]);
 	});
 });
@@ -304,6 +304,15 @@ describe("a file an extension opens", () => {
 		]);
 		await files.openForExtension(workspace.id, file, at, true);
 		expect(shown).toEqual([{ workspaceId: workspace.id, focus: true }]);
+	});
+
+	it("is refused for a folder, as a link's is, and nothing comes forward", async () => {
+		const { files, workspace, edited, shown } = world();
+		expect(
+			await said(files.openForExtension(workspace.id, app, undefined, true)),
+		).toContain("フォルダです");
+		expect(edited).toEqual([]);
+		expect(shown).toEqual([]);
 	});
 });
 

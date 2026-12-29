@@ -7,6 +7,7 @@
  * (`fileTree/tree.ts`, through `matchNote`) alike.
  */
 
+import type { SearchKind } from "../core/cmdline";
 import {
   typedSearchCount,
   showIncsearch,
@@ -16,12 +17,34 @@ import { placeWords, type TypedCount } from "../core/search";
 import type { Pos } from "../core/types";
 import type { monaco } from "../monaco/load";
 import type { MonacoView } from "../monaco/view";
-import type { LineNote } from "./CommandLine";
+import type { LineContext, LineNote, LineTarget } from "./CommandLine";
+
+/**
+ * What the one command line is opened with over what only searches (a tree,
+ * a code view): no `:` line, so no command of DevHub's or the Editor's to
+ * name. It gives no line its keys back: the keys going anywhere close it.
+ */
+export function searchLineContext(
+  target: Omit<LineTarget, "keepsLineAt" | "lineEdited">,
+  shares: Pick<LineContext, "history" | "commands" | "shared">,
+): LineContext {
+  return {
+    target: {
+      ...target,
+      keepsLineAt: () => false,
+      lineEdited: () => undefined,
+    },
+    entries: () => Promise.resolve([]),
+    editorCommands: [],
+    cancel: () => undefined,
+    ...shares,
+  };
+}
 
 export function previewLineSearch(
   host: HighlightHost,
   reveal: (pos: Pos) => void,
-  kind: "/" | "?",
+  kind: SearchKind,
   text: string,
   head: Pos,
 ): LineNote | undefined {

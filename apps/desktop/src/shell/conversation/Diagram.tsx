@@ -30,7 +30,8 @@
  * dark theme would otherwise be light-grey lines that vanish on white.
  */
 
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { COPY_IMAGE } from "./linkMenu";
+import { memo, useMemo } from "react";
 import { CodeBlock } from "./CodeBlock";
 import { useConversationActions } from "./ConversationContext";
 import { CopyButton } from "./CopyButton";
@@ -46,9 +47,10 @@ import { COPY_THEME, useDiagramTheme, type DiagramTheme } from "./diagramTheme";
 import { useDrawn, type Renderer } from "./kept";
 import { drawnMermaid, renderMermaid } from "./mermaid";
 import { drawnVegaLite, renderVegaLite } from "./vegaLite";
+import { UndrawnPreview } from "./UndrawnPreview";
 import type { PreviewProps } from "./Preview";
 import { COPY_SOURCE, headerLanguage, PreviewFigure } from "./PreviewFigure";
-import { Lightbox, LightboxPicture, opensLightbox } from "./Lightbox";
+import { Lightbox, LightboxPicture, useEnlarged } from "./Lightbox";
 import { Refusal } from "../../model/refusal";
 
 /** The items a right-click on a drawn diagram offers, in order. */
@@ -140,12 +142,12 @@ export const Diagram = memo(function Diagram({
           toggle={toggle}
         />
       ) : (
-        <div className="conversation-diagram-failed">
-          <CodeBlock code={code} info={info} settled />
-          <p className="conversation-diagram-error" role="note">
-            {NAMES[kind].what} を描画できません: {drawing.error}
-          </p>
-        </div>
+        <UndrawnPreview
+          code={code}
+          info={info}
+          what={`${NAMES[kind].what} `}
+          error={drawing.error}
+        />
       )}
     </div>
   );
@@ -157,16 +159,13 @@ function DrawnDiagram({
   info,
   picture,
   toggle,
-}: {
+}: Pick<PreviewProps, "code" | "info" | "toggle"> & {
   readonly kind: DiagramKind;
-  readonly code: string;
-  readonly info: string | undefined;
   readonly picture: PreparedSvg;
-  readonly toggle: ReactNode;
 }) {
   const { writeClipboard, writeClipboardImage } = useConversationActions();
   const url = useMemo(() => svgDataUrl(picture.svg), [picture.svg]);
-  const [enlarged, setEnlarged] = useState(false);
+  const { enlarged, enlarge, onClick, close } = useEnlarged();
 
   const pngOn = async (ground: string | undefined) => {
     const printed = await pictureForCopy(kind, code);
@@ -185,18 +184,14 @@ function DrawnDiagram({
       kind={kind}
       language={headerLanguage(info, kind)}
       actions={toggle}
-      copy={
-        <CopyButton copy={() => copyImage(undefined)} label="画像をコピー" />
-      }
+      copy={<CopyButton copy={() => copyImage(undefined)} label={COPY_IMAGE} />}
       menu={DIAGRAM_MENU.map(({ id, label }) => ({ id, label, run: run[id] }))}
-      enlarge={() => setEnlarged(true)}
+      enlarge={enlarge}
     >
       <div
         className="conversation-diagram-picture"
         data-enlarge
-        onClick={(event) => {
-          if (opensLightbox(event)) setEnlarged(true);
-        }}
+        onClick={onClick}
       >
         <img
           src={url}
@@ -207,7 +202,7 @@ function DrawnDiagram({
         />
       </div>
       {enlarged ? (
-        <Lightbox label={NAMES[kind].alt} onClose={() => setEnlarged(false)}>
+        <Lightbox label={NAMES[kind].alt} onClose={close}>
           <LightboxPicture
             src={url}
             alt={NAMES[kind].alt}

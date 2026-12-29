@@ -8,18 +8,19 @@ import {
 	type SessionId,
 	type AgentId,
 	agentProfileId,
-	agentId as parseAgentId,
+	type WorkspaceId,
 } from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
 import type { Workspace } from "../../model/workspace.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
 import { openWorkspace } from "./openNamed.js";
 import type { AppCoordinator } from "../../model/coordinator.js";
-import type {
-	IntentFocus,
-	IntentOutcome,
-	UserIntent,
-	OperationId,
+import {
+	goTo,
+	type IntentFocus,
+	type IntentOutcome,
+	type UserIntent,
+	type OperationId,
 } from "../../model/intents.js";
 import type { PanePlace } from "../../model/layoutTree.js";
 import type { AgentStart } from "../../model/paneCommands.js";
@@ -89,11 +90,7 @@ export class AskedAgents {
 						snapshot: this.#ports.coordinator.model.snapshot(),
 					})
 				: this.#ports.dispatch(
-						{
-							type: "select_context",
-							context: { kind: "agent", agentId: id },
-							reason: "explicit",
-						},
+						goTo({ kind: "agent", agentId: id }),
 						() => undefined,
 					);
 		const started = Promise.all([shown, again]).then(([outcome]) => outcome);
@@ -139,10 +136,7 @@ export class AskedAgents {
 				id = this.#ports.coordinator.agentOf(operation);
 				if (id === undefined) return;
 				for (const known of [...this.#contexts.keys()])
-					if (
-						this.#ports.coordinator.model.agent(parseAgentId(known))?.launch ===
-						undefined
-					)
+					if (this.#ports.coordinator.model.agent(known)?.launch === undefined)
 						this.#contexts.delete(known);
 				if (context !== undefined) this.#contexts.set(id, context);
 				asked(id);
@@ -170,7 +164,7 @@ export class AskedAgents {
 	 * agent`); undefined: a tab of its own.
 	 */
 	async start(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		start: AgentStart & { readonly profile: string },
 		place: PanePlace | undefined,
 		context?: SessionContext,

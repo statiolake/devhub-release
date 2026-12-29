@@ -105,6 +105,17 @@ export function runtimesLetGo(): boolean {
 	return phase === "stopped";
 }
 
+/**
+ * Says `ended`, what work in flight ended on, as the quit's, once the
+ * runtimes are let go of. False before that: a failure is a failure then, and
+ * its caller's to say.
+ */
+export function saidAsQuit(ended: string): boolean {
+	if (!runtimesLetGo()) return false;
+	console.log(`[devhub] quit: ${ended}`);
+	return true;
+}
+
 let quitAsked = new AbortController();
 
 /**

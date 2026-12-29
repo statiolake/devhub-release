@@ -3,6 +3,10 @@
  * (`shell/find/FindBar.tsx`): how a query is compared, wherever its text is
  * read (a drawn document, a terminal's rows in the pty host).
  */
+import { splitsPair } from "./splitsPair.js";
+
+/** The longest one slice of a search runs, in milliseconds, before what else its process does goes on. */
+export const SEARCH_SLICE_MS = 4;
 
 /** The find bar's switches. */
 export interface FindOptions {
@@ -48,11 +52,7 @@ const WORD = /[\p{L}\p{M}\p{N}_]/u;
 /** The character that ends before `offset`. */
 function before(text: string, offset: number): string {
   if (offset <= 0) return "";
-  const unit = text.charCodeAt(offset - 1);
-  return text.slice(
-    offset - (unit >= 0xdc00 && unit <= 0xdfff && offset > 1 ? 2 : 1),
-    offset,
-  );
+  return text.slice(offset - (splitsPair(text, offset - 1) ? 2 : 1), offset);
 }
 
 /** The character that starts at `offset`. */

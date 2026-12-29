@@ -131,7 +131,9 @@ printf '%s{"SAW_VSCODE_DEV":"'"\${VSCODE_DEV:-no}"'","SAW_NODE_ENV":"'"\${NODE_E
 			processEnvironment: { PATH: LAUNCHD_PATH, SHELL: shell },
 		});
 		expect(login.kind).toBe("failed");
-		expect(loginEnvironmentSaid(login).message).toContain("exited with code 3");
+		expect(loginEnvironmentSaid(login).message).toContain(
+			"ended with exit code 3",
+		);
 		expect(loginEnvironmentSaid(login).message).toContain(shell);
 	});
 
@@ -268,7 +270,7 @@ describe("adoptLoginEnvironment", () => {
 			kind: "failed",
 			shell: "/bin/zsh",
 			reason: {
-				message: "it exited with code 3.",
+				message: "it ended with exit code 3.",
 				shown: "終了コード 3 で終了した。",
 			},
 		});
@@ -468,7 +470,7 @@ describe("why an executable could not be found", () => {
 		// Both facts, in one sentence: what was not found, and why not.
 		expect(message).toContain(`could not find '${ABSENT_TOOL}' on PATH`);
 		expect(message).toContain("/bin/zsh");
-		expect(message).toContain("did not answer within 10 seconds");
+		expect(message).toContain("did not answer within 10 s");
 		// And to the person, in Japanese.
 		expect(shown).toContain(`PATH に ${ABSENT_TOOL} が見つかりません。`);
 		expect(shown).toContain("10 秒以内に応答しなかった。");

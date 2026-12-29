@@ -22,42 +22,42 @@
  * `#extCall`), and by main for what only main answers.
  */
 
-import type { WorkspaceInfo } from "../../../../../packages/extension-api/devhub.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { refused, partOf } from "../../ipc/extensionHost.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import type {
   ActiveEditorWire,
   MainServiceParams,
   PaneLineWire,
+  OpenWorkspace,
 } from "../../ipc/extensionBroker.js";
 import {
   API_MEMBERS,
   type ApiMemberName,
   isApiMember,
 } from "../../model/extensions/apiMembers.js";
-import { refused, type Caller } from "../../ipc/extensionAccess.js";
-import { read, type Service } from "./access.js";
+import { type Caller, hears } from "../../ipc/extensionAccess.js";
+import { read } from "./access.js";
 import { authorizePaneLine, terminalRunArgs } from "./programs.js";
 import type { PartFiles } from "./partFiles.js";
-import type { SubscriptionView, Subscriptions } from "./subscriptions.js";
+import type { SubscriptionView, MemberServices } from "./subscriptions.js";
 import type { Redactions } from "../../model/redactions.js";
 
 /** What the services need of the broker. */
-export interface ServicesBroker
-  extends Pick<Subscriptions, "ask" | "publish" | "subscriptionsOf"> {
-  serve(member: ApiMemberName, service: Service): void;
+export interface ServicesBroker extends MemberServices {
   /** Ask main (`ext/service`). */
   main(params: MainServiceParams): Promise<JsonValue>;
   /** The Workspace a caller serves; a `ui` part's is the page that last activated it. */
-  workspaceOf(caller: Caller): string | null;
+  workspaceOf(caller: Caller): WorkspaceId | null;
   /** Throws the refusal when `caller` may not use `member`. */
   authorize(caller: Caller, member: ApiMemberName): void;
   /** The Workspaces a part serves (`MainServiceParams.reach`). */
   reach(part: {
-    readonly workspace: string | null;
+    readonly workspace: WorkspaceId | null;
     readonly extension: { readonly repository: string };
-  }): readonly string[];
+  }): readonly WorkspaceId[];
   /** A Workspace's facts, from main. */
-  workspace(workspace: string): Promise<WorkspaceInfo>;
+  workspace(workspace: WorkspaceId): Promise<OpenWorkspace>;
   /** What a `pane` line would do, from main, which reads it. */
   paneLine(words: readonly string[]): Promise<PaneLineWire | null>;
   /** An enabled extension's manifest name (its settings' prefix), by repository. */
@@ -69,7 +69,7 @@ export interface ServicesBroker
 export class BrokerServices {
   readonly #broker: ServicesBroker;
   /** Each Workspace's Editor page's current window, as it last said. */
-  readonly #active = new Map<string, ActiveEditorWire | null>();
+  readonly #active = new Map<WorkspaceId, ActiveEditorWire | null>();
   /**
    * The Workspaces each subscriber of `ui.onDidChangeActive` was last told
    * have no current window: told once, so the cursor moving in a file beyond
@@ -77,7 +77,7 @@ export class BrokerServices {
    */
   readonly #toldNone = new WeakMap<SubscriptionView, Set<string>>();
   /** Workspaces whose Editor page has been seen: told once as opened. */
-  readonly #opened = new Set<string>();
+  readonly #opened = new Set<WorkspaceId>();
 
   constructor(broker: ServicesBroker) {
     this.#broker = broker;
@@ -86,7 +86,7 @@ export class BrokerServices {
     // What starts a program: where it may (`programs.ts`).
     broker.serve("workspace.terminal.run", async (caller, args) => {
       const member = "workspace.terminal.run";
-      const workspace = read.text(args[0], "the Workspace's id");
+      const workspace = read.workspace(args[0]);
       return broker.main(
         this.#asked(
           caller,
@@ -153,7 +153,7 @@ export class BrokerServices {
     return {
       repository: caller.extension.repository,
       role: caller.role,
-      workspace: this.#broker.workspaceOf(caller),
+      workspace: caller.workspace,
       reach: this.#broker.reach(caller),
       member,
       args,
@@ -174,7 +174,7 @@ export class BrokerServices {
     }
     if (declared.part !== caller.role) {
       throw refused(
-        `the secret slot "${slot}" belongs to the ${declared.part} part of ${manifest.name}, not its ${caller.role} part`,
+        `the secret slot "${slot}" belongs to ${partOf(declared.part, manifest.name)}, not its ${caller.role} part`,
       );
     }
     const ref = secrets[slot];
@@ -189,7 +189,7 @@ export class BrokerServices {
   /** `ui.active` for `role`: the page's answer, in that part's place; `null` for a file beyond its reach. */
   async #mapped(
     role: Caller["role"],
-    workspace: string,
+    workspace: WorkspaceId,
     repository: string,
   ): Promise<JsonValue> {
     const active = this.#active.get(workspace);
@@ -222,13 +222,12 @@ export class BrokerServices {
    * reach is not offered.
    */
   async offerFile(
-    workspace: string,
+    workspace: WorkspaceId,
     file: string,
     line: number | undefined,
   ): Promise<boolean> {
-    const holders = this.#broker.subscriptionsOf(
-      "links.handleFile",
-      (s) => s.workspace === workspace || s.workspace === null,
+    const holders = this.#broker.subscriptionsOf("links.handleFile", (s) =>
+      hears(s, workspace),
     );
     if (holders.length === 0) return false;
     const info = await this.#broker.workspace(workspace);
@@ -250,7 +249,7 @@ export class BrokerServices {
   }
 
   /** An Editor page came: it is a Workspace opened, once. */
-  pageAttached(workspace: string): void {
+  pageAttached(workspace: WorkspaceId): void {
     if (this.#opened.has(workspace)) return;
     this.#opened.add(workspace);
     void this.#broker.workspace(workspace).then(
@@ -262,23 +261,23 @@ export class BrokerServices {
   }
 
   /** The Editor page's current window changed (`ui/active`). */
-  activeChanged(workspace: string, active: ActiveEditorWire | null): void {
+  activeChanged(workspace: WorkspaceId, active: ActiveEditorWire | null): void {
     this.#active.set(workspace, active);
     void this.#tellActive(workspace);
   }
 
   /** The Editor page's port closed: no current window there. */
-  pageGone(workspace: string): void {
+  pageGone(workspace: WorkspaceId): void {
     if (this.#active.get(workspace) === undefined) return;
     this.#active.set(workspace, null);
     void this.#tellActive(workspace);
   }
 
-  async #tellActive(workspace: string): Promise<void> {
+  async #tellActive(workspace: WorkspaceId): Promise<void> {
     const active = this.#active.get(workspace);
     const subscribers = this.#broker.subscriptionsOf(
       "ui.onDidChangeActive",
-      (s) => s.workspace === workspace || s.workspace === null,
+      (s) => hears(s, workspace),
     );
     const asked = new Map<string, Promise<JsonValue>>();
     for (const subscriber of subscribers) {
@@ -322,7 +321,7 @@ export class BrokerServices {
   }
 
   /** main: a Workspace's Agents changed: told to the parts that may list them. */
-  agentsChanged(workspace: string): void {
+  agentsChanged(workspace: WorkspaceId): void {
     this.#broker.publish("agents.onDidChange", [workspace], (s) =>
       this.#broker
         .reach({
@@ -335,7 +334,7 @@ export class BrokerServices {
 
   /** main: a Workspace's settings changed. */
   settingsChanged(
-    workspace: string,
+    workspace: WorkspaceId,
     settings: { readonly [key: string]: JsonValue },
   ): void {
     this.#broker.publish(

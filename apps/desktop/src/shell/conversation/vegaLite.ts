@@ -22,6 +22,7 @@
  * spec's own `config` wins over both.
  */
 
+import { kilobytes } from "../../model/amounts";
 import { isRecord } from "../../model/record";
 import {
   MAX_SVG_OUTPUT,
@@ -123,7 +124,7 @@ async function draw(source: string, theme: DiagramTheme): Promise<SvgResult> {
   if (source.length > MAX_VEGA_SOURCE) {
     return {
       ok: false,
-      error: `グラフが大きすぎて描画できません（${Math.round(source.length / 1024)} KB）。`,
+      error: `グラフが大きすぎて描画できません（${kilobytes(source.length)}）。`,
     };
   }
   const parsed = parseSpec(source);

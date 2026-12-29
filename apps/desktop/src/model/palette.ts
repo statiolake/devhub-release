@@ -178,10 +178,7 @@ export function codeVariables(
  * correcting itself once the first snapshot arrives.
  */
 export function paletteStyleSheet(palette: ShellPalette): string {
-  const declarations = [...paletteVariables(palette), ...codeVariables(palette)]
-    .map(([name, value]) => `${name}: ${value};`)
-    .join("\n  ");
-  return `:root {\n  ${declarations}\n}`;
+  return rootRule([...paletteVariables(palette), ...codeVariables(palette)]);
 }
 
 /**
@@ -212,4 +209,14 @@ export function frameProperties(
       name.startsWith("--") ? `--dh-${name.slice(2)}` : name,
       value,
     ]);
+}
+
+/** Custom properties as the root rule a page's `<head>` carries. */
+export function rootRule(
+  variables: readonly (readonly [string, string])[],
+): string {
+  const declarations = variables
+    .map(([name, value]) => `${name}: ${value};`)
+    .join("\n  ");
+  return `:root {\n  ${declarations}\n}`;
 }

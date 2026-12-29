@@ -10,6 +10,7 @@
  * does not read is set aside (`storage/jsonFile.ts`).
  */
 
+import { COPY_DETAIL_LABEL } from "./noticeWords.js";
 import type { Wording } from "./notice.js";
 
 /**
@@ -70,23 +71,29 @@ export interface SettingsProblem {
 }
 
 import { settingsPath } from "./menuPath.js";
+import { baseName } from "./pathNames.js";
+import type { UntrustedFolder } from "./trust.js";
 
 /** `file: message`, as every place that shows one says it. */
 export function settingsProblemText(problem: SettingsProblem): string {
   return `${problem.file}: ${problem.message}`;
 }
 
-/** A folder's own name. */
-function lastPart(folder: string): string | undefined {
-  return folder
-    .split(/[\\/]/u)
-    .filter((part) => part !== "")
-    .pop();
+/**
+ * One fact as a message to the person says it (です・ます), and as a note of
+ * the settings does (常体): `docs/ui-glossary.md`, 文体.
+ */
+interface InRegister {
+  readonly message: string;
+  readonly note: string;
 }
 
 /** What trusting a folder lets happen: the trust is one, the Agents' too. */
-export const FOLDER_TRUST_COVERS =
-  "信頼すると、言語サーバーと拡張機能がフォルダの設定ですぐに動きます。エージェントも、起動するときに信頼を確認しなくなります。";
+export const FOLDER_TRUST_COVERS: InRegister = {
+  message:
+    "信頼すると、言語サーバーと拡張機能がフォルダの設定ですぐに動きます。エージェントも、起動するときに信頼を確認しなくなります。",
+  note: "信頼すると、言語サーバーと拡張機能がフォルダの設定ですぐに動く。エージェントも、起動するときに信頼を確認しなくなる。",
+};
 
 /** `names`: what names the programs git did not start (`GitFolderWire.programs`). */
 export function withoutPrograms(names: readonly string[]): string {
@@ -94,8 +101,11 @@ export function withoutPrograms(names: readonly string[]): string {
 }
 
 /** What DevHub's git goes without in a folder nobody trusts, and what trusting it does. */
-export const GIT_WITHOUT_PROGRAMS =
-  "フィルターが要るファイルが変更ありに見えたり、認証に失敗したりすることがあります。フォルダを信頼すると使います。";
+export const GIT_WITHOUT_PROGRAMS: InRegister = {
+  message:
+    "フィルターが要るファイルが変更ありに見えたり、認証に失敗したりすることがあります。フォルダを信頼すると使います。",
+  note: "フィルターが要るファイルが変更ありに見えたり、認証に失敗したりすることがある。フォルダを信頼すると使う。",
+};
 
 /**
  * What a Workspace in `folder` goes without since the folder is not trusted
@@ -105,11 +115,7 @@ export const GIT_WITHOUT_PROGRAMS =
  */
 export function untrustedCondition(
   folder: string,
-  without: {
-    readonly files: readonly string[];
-    readonly servers: readonly string[];
-    readonly extensions: readonly string[];
-  },
+  without: Pick<UntrustedFolder, "files" | "servers" | "extensions">,
   trust: { readonly place: string } | { readonly unknown: string },
 ): Wording {
   const { files, servers, extensions } = without;
@@ -118,7 +124,7 @@ export function untrustedCondition(
     ...(extensions.length === 0 ? [] : [`拡張機能 ${extensions.join("、")} `]),
   ].join("と");
   return {
-    summary: `${lastPart(folder) ?? folder} では${idle === "" ? "" : `、${idle}を起動していません。`}${
+    summary: `${baseName(folder)} では${idle === "" ? "" : `、${idle}を起動していません。`}${
       files.length === 0
         ? ""
         : `${idle === "" ? "、" : ""}フォルダの ${files.join("、")} を読んでいません。`
@@ -127,7 +133,7 @@ export function untrustedCondition(
       servers.length === 0
         ? ""
         : "信頼するまで、補完や診断、定義へのジャンプは使えません。"
-    }${"unknown" in trust ? "" : FOLDER_TRUST_COVERS}`,
+    }${"unknown" in trust ? "" : FOLDER_TRUST_COVERS.message}`,
     technical: [
       ...files.map((file) => `${folder}/${file}`),
       "unknown" in trust ? trust.unknown : trust.place,
@@ -135,12 +141,16 @@ export function untrustedCondition(
   };
 }
 
+const serversDown = (servers: readonly string[]) =>
+  `言語サーバー ${servers.join("、")} が動いていません。`;
+
 /**
  * What of the settings tree could not be taken, as the one standing
  * condition of its scope (`folder`: the Workspace's, for its own files;
  * absent: the person's file); `undefined` when nothing is wrong, which
  * takes it down. The notice names what is not used and what to do (a
- * sentence for each kind of what is wrong), and why each server does not run. Why with its paths is long (where a program
+ * sentence for each kind of what is wrong), why each server does not run and
+ * what is wrong in a file. Why with its paths is long (where a program
  * was looked for, its repository, the folder to trust), so that is what
  * 「詳細をコピー」 gives.
  */
@@ -151,13 +161,15 @@ export function settingsCondition(
   if (problems.length === 0) return undefined;
   const has = (...kinds: readonly SettingsProblemKind[]): boolean =>
     problems.some((problem) => kinds.includes(problem.kind));
-  const unused = [
-    ...new Set(
-      problems.flatMap((one) => (one.server === undefined ? [one.file] : [])),
-    ),
-  ];
+  const ofFiles = problems.filter((one) => one.server === undefined);
+  // The rest of a file with a key left out is used.
+  const unused = [...new Set(ofFiles.map((one) => one.file))].map((file) =>
+    ofFiles.every((one) => one.file !== file || one.kind === "key")
+      ? `${file} の一部`
+      : `${file} `,
+  );
   const down = [...new Set(problems.flatMap((one) => one.server ?? []))];
-  const name = folder === undefined ? undefined : lastPart(folder);
+  const name = folder === undefined ? undefined : baseName(folder);
   const reasons = [
     ...new Set(
       problems.flatMap((one) =>
@@ -167,15 +179,17 @@ export function settingsCondition(
       ),
     ),
   ];
+  /** Wrong in the file itself: said whole, for that is what is mended. */
+  const inFile = problems.filter(
+    ({ kind }) => kind === "unread" || kind === "key",
+  );
   return {
     summary: `${name === undefined ? "" : `${name} の`}${[
-      ...(down.length === 0
-        ? []
-        : [`言語サーバー ${down.join("、")} が動いていません。`]),
+      ...(down.length === 0 ? [] : [serversDown(down)]),
       ...(unused.length === 0
         ? []
         : [
-            `言語サーバーの設定のうち、${unused.join("、")} を使っていません。`,
+            `エディタの設定のうち、${unused.join("、").replaceAll(" 、", "、")}を使っていません。`,
           ]),
     ].join("")}`,
     detail: [
@@ -191,11 +205,16 @@ export function settingsCondition(
           ]
         : []),
       ...(has("unread", "key", "unhonoured")
-        ? ["読めなかった設定は、そのファイルを直すと使われます。"]
+        ? [
+            ...inFile.map((one) => `${settingsProblemText(one)}。`),
+            "読めなかった設定は、そのファイルを直すと使われます。",
+          ]
         : []),
-      ...(unused.length === 0
+      ...(problems.every(
+        (one) => one.server !== undefined || inFile.includes(one),
+      )
         ? []
-        : ["どれのことかは「詳細をコピー」で確認できます。"]),
+        : [`どれのことかは「${COPY_DETAIL_LABEL}」で確認できます。`]),
     ].join(""),
     technical: [
       ...(folder === undefined ? [] : [folder]),
@@ -215,7 +234,7 @@ export function packagesCondition(
   if (problems.length === 0) return undefined;
   const once = (texts: readonly string[]): string[] => [...new Set(texts)];
   return {
-    summary: `言語サーバー ${once(problems.flatMap((one) => one.server ?? [])).join("、")} が動いていません。`,
+    summary: serversDown(once(problems.flatMap((one) => one.server ?? []))),
     detail: once(problems.map((one) => one.message))
       .map((why) => (why.endsWith("。") ? why : `${why}。`))
       .join(""),

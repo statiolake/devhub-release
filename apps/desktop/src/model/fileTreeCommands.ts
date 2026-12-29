@@ -13,6 +13,9 @@ import { OFF_MAC, hostPlatform } from "./keyNotation.js";
 import { isWithin } from "./pathWithin.js";
 import { baseName, parentPath } from "./pathNames.js";
 
+/** The act on a file, in the tree and in a link's menu. */
+export const COPY_PATH = "パスをコピー";
+
 /**
  * A file tree command: its id, its words in the menu and on the command
  * line (`files:<id>`, with its English), and DevHub's default keys in
@@ -55,6 +58,9 @@ const mac = (keys: string): DefaultKeys => ({
   in: ["files"],
   on: ["mac"],
 });
+
+/** What putting a file in the trash is called, on the menu and on the button that does it. */
+export const TRASH = { title: "ゴミ箱に入れる", english: "Move to Trash" };
 
 /**
  * Every command, in the menu's order. The keys are nvim-tree's (`a` `r`
@@ -119,14 +125,13 @@ export const FILE_TREE_COMMANDS: readonly FileTreeCommand[] = [
   {
     id: "trash",
     group: 3,
-    title: "ゴミ箱に入れる",
-    english: "Move to Trash",
+    ...TRASH,
     keys: ["d", mac("<D-BS>"), { keys: "<Del>", in: ["files"], on: OFF_MAC }],
   },
   {
     id: "copyPath",
     group: 4,
-    title: "パスをコピー",
+    title: COPY_PATH,
     english: "Copy Path",
     keys: ["gy"],
   },
@@ -194,7 +199,13 @@ export function transferPlan(
   return { kind: "go" };
 }
 
+/** What each way a file goes to another folder is called. */
+export const TRANSFER_WORDS: Readonly<Record<TransferWay, string>> = {
+  move: "移動",
+  copy: "コピー",
+};
+
 /** Why a folder does not go into itself. */
 export function intoItself(from: string, way: TransferWay): string {
-  return `${baseName(from)} をそれ自身の中に${way === "move" ? "移動" : "コピー"}することはできません`;
+  return `${baseName(from)} をそれ自身の中に${TRANSFER_WORDS[way]}することはできません`;
 }

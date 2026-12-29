@@ -8,6 +8,9 @@
  * elsewhere, and not followed: they do not move as the person types.
  */
 
+import { hasNoArea } from "../../model/geometry";
+import { isSeen } from "../window/focusAt";
+import { onResize } from "../onResize";
 import { Listeners } from "../../model/listeners";
 import { useLayoutEffect, type RefObject } from "react";
 import type { LayoutRect } from "../../model/geometry";
@@ -27,10 +30,10 @@ export function clearPlacesNow(stack: HTMLElement): readonly LayoutRect[] {
       ? [keys]
       : [];
   return [...kept, ...typed].flatMap((element) => {
-    if (element.checkVisibility?.({ visibilityProperty: true }) === false)
-      return [];
-    const { x, y, width, height } = element.getBoundingClientRect();
-    return width === 0 || height === 0 ? [] : [{ x, y, width, height }];
+    if (!isSeen(element)) return [];
+    const box = element.getBoundingClientRect();
+    const { x, y, width, height } = box;
+    return hasNoArea(box) ? [] : [{ x, y, width, height }];
   });
 }
 
@@ -46,14 +49,13 @@ export function keptClear(
   if (element === null) return undefined;
   kept.add(element);
   tell();
-  const sizes =
-    typeof ResizeObserver === "undefined"
-      ? undefined
-      : new ResizeObserver(tell);
-  for (const one of [element, element.parentElement])
-    if (one !== null) sizes?.observe(one);
+  const { parentElement } = element;
+  const off = onResize(
+    parentElement === null ? [element] : [element, parentElement],
+    tell,
+  );
   return () => {
-    sizes?.disconnect();
+    off();
     kept.delete(element);
     tell();
   };

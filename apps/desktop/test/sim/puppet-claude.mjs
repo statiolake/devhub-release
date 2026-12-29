@@ -32,6 +32,7 @@
 // real `claude`.
 // Writes puppet.log, agents/<id>/{env.json,inbox.log,io.log} under $SIM_DIR;
 // a message's image blocks are listed in inbox.log under its text.
+import { setTimeout as sleep } from "node:timers/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { claudeWire, usageOf } from "../harness/claudeWire.mjs";
 import { built } from "../harness/profile.mjs";
@@ -49,13 +50,14 @@ import { join } from "node:path";
 
 const SIM = process.env.SIM_DIR;
 const argv = process.argv.slice(2);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const { DEVHUB_VARIABLES } = built("main/cli/devhubLine");
 const agentId =
   built("model/paneOrigin").parsePaneOrigin(
     process.env[DEVHUB_VARIABLES.origin],
   )?.agentId ?? "none";
-const ctx = process.env[DEVHUB_VARIABLES.context] ?? "";
+// What DevHub tells the session it is for: `role=worker task=3`
+// (`src/main/orchestrator/sessionContext.ts`).
+const ctx = process.env.DEVHUB_CONTEXT ?? "";
 const plog = (line) => {
   try {
     appendFileSync(
@@ -90,9 +92,7 @@ const resumed = ri >= 0 ? argv[ri + 1] : undefined;
 const forked = argv.includes("--fork-session");
 const SESSION = resumed && !forked ? resumed : randomUUID();
 const role =
-  built("main/orchestrator/sessionContext").parseContext(ctx)?.role ??
-  process.env.SIM_ROLE ??
-  "person";
+  /(?:^|\s)role=(\S+)/u.exec(ctx)?.[1] ?? process.env.SIM_ROLE ?? "person";
 const configDir =
   process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME, ".claude");
 const projDir = join(

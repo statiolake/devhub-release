@@ -1,4 +1,5 @@
-import { aPageId } from "./ids.testKit.js";
+import type { PageId } from "./pageId.js";
+import { aPageId, aWorkspaceId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   TERMINALS_IDLE,
@@ -14,12 +15,12 @@ import { workspaceLocation } from "./location.js";
 const WORKING = { status: "working", unread: undefined } as const;
 const UNREAD = { status: "idle", unread: "idle" } as const;
 
-function pane(id: string, running: boolean): TerminalPaneObservation {
+function pane(id: PageId, running: boolean): TerminalPaneObservation {
   return { id, running };
 }
 
-const NONE: ReadonlySet<string> = new Set();
-const on = (...ids: string[]): ReadonlySet<string> => new Set(ids);
+const NONE: ReadonlySet<PageId> = new Set();
+const on = (...ids: PageId[]): ReadonlySet<PageId> => new Set(ids);
 
 const A = aPageId("raaaaaaaa");
 const B = aPageId("rbbbbbbbb");
@@ -151,7 +152,7 @@ describe("the model's half of seen", () => {
   }
 
   /** One terminal working, then finished. */
-  function finish(app: ReturnType<typeof model>, id: string) {
+  function finish(app: ReturnType<typeof model>, id: PageId) {
     app.observeTerminalActivity([{ workspaceId: WS, panes: [pane(id, true)] }]);
     app.observeTerminalActivity([
       { workspaceId: WS, panes: [pane(id, false)] },
@@ -236,7 +237,7 @@ describe("the model's half of seen", () => {
     const app = model();
     const before = app.snapshot().revision;
     app.observeTerminalActivity([
-      { workspaceId: "gone", panes: [pane(A, true)] },
+      { workspaceId: aWorkspaceId("gone"), panes: [pane(A, true)] },
       { workspaceId: WS, panes: [pane(A, false)] },
     ]);
     expect(app.snapshot().revision).toBe(before);

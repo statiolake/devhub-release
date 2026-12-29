@@ -15,7 +15,8 @@
  * # The three lists
  *
  * The sidebar is a tree, and three of these commands step through it at
- * different levels. All three orders are computed here, from one projection, so
+ * different levels. All three orders are read from its sections as drawn
+ * (`CommandGround.sidebar`), so
  * `Cmd+Q 2` and two presses of `Cmd+Q Cmd+N` cannot disagree about what the
  * list is:
  *
@@ -26,14 +27,14 @@
  * which made every one of these cycles jump around the list on screen.
  *
  * - `sidebarEntries` — Scratch, then the workspaces. What a digit names (0 is Scratch).
- * - `everyAgent` — every Agent there is, in sidebar order, across workspaces.
- *   `Cmd+Q ]` stops at each of them and `Cmd+Q }` at the unread ones, both
- *   walking the tree below from the selection's own row, so that an editor
- *   steps from where it is drawn, and so the filtered cycle cannot disagree
- *   with the whole one about the order.
- * - `everyTab` — every row of the tree in order, of both kinds.
+ * - `everyTab` — every row of the tree in order, of both kinds. `Cmd+Q ]`
+ *   stops at each Agent of it and `Cmd+Q }` at the unread ones, both from the
+ *   selection's own row, so that an editor steps from where it is drawn, and
+ *   so the filtered cycle cannot disagree with the whole one about the order.
  */
 
+import { ringPlace } from "../../model/ringPlace.js";
+import type { RepositoryOf, DirectOf } from "../../model/drawnOrder.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 import type { WorkspaceId, AgentId } from "../../model/ids.js";
 import {
@@ -42,10 +43,9 @@ import {
 	workspaceOffers,
 } from "../../model/rowOffers.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
-import { isTaskRef, parseNodeRef, refId } from "../../model/plan.js";
 import type { OrchestratorMode } from "../../model/orchestratorModes.js";
 import type { TogglePlace } from "../../model/intents.js";
-import type { PrivacyPane } from "../../model/macPrivacy.js";
+import type { PrivacyPane } from "../../model/privacyPanes.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
 import {
 	browserCommandAvailable,
@@ -62,23 +62,23 @@ import {
 	type CommandId,
 } from "../../model/commands.js";
 import type { FindAct } from "../../ipc/window.js";
-import type { TerminalZoomDirection } from "../../model/terminalZoom.js";
-import type {
-	AgentWire,
-	AppIntentWire,
-	AppSnapshotWire,
-	ContextWire,
-	WorkspaceWire,
-} from "../../ipc/appShell.js";
+import type { ZoomStep } from "../../model/terminalZoom.js";
+import type { AppIntentWire, ContextWire } from "../../ipc/appShell.js";
+import type { BrowserChromeWire } from "../../ipc/pageHost.js";
+import type { Agent } from "../../model/agent.js";
+import type { AppModel } from "../../model/appModel.js";
+import type { Workspace } from "../../model/workspace.js";
 import {
-	selectedWorkspace,
 	listedAgents,
 	sidebarOrder,
-	sidebarWorkspaces,
 	type SidebarRow,
+	type SidebarSections,
 	tabOrder,
 	tabPosition,
+	unreadByPerson,
+	isOrchestratorsTab,
 } from "../../model/sidebarOrder.js";
+import { placeOfView } from "../../model/orchestratorView.js";
 
 /**
  * One keystroke as the main process sees it.
@@ -208,20 +208,20 @@ export type ChordEffect =
 	 */
 	| {
 			readonly kind: "show-workspace-page";
-			readonly workspaceId: string;
+			readonly workspaceId: WorkspaceId;
 			readonly page: WorkspacePage;
 	  }
 	/** Ask which Agent this one is put together with as a group (`group/grouping.ts`). */
-	| { readonly kind: "group-agent"; readonly agentId: string }
+	| { readonly kind: "group-agent"; readonly agentId: AgentId }
 	/** Take over a Workspace's browser from its Agent, or hand it back. */
-	| { readonly kind: "browser-take-over"; readonly workspaceId: string }
+	| { readonly kind: "browser-take-over"; readonly workspaceId: WorkspaceId }
 	/**
 	 * The Workspace's Editor shown with the keys, and its Markdown preview
 	 * opened beside the current window or closed.
 	 */
 	| {
 			readonly kind: "toggle-markdown-preview";
-			readonly workspaceId: string;
+			readonly workspaceId: WorkspaceId;
 	  }
 	/**
 	 * The Workspace's Editor's current file, an HTML one, opened in its
@@ -229,17 +229,17 @@ export type ChordEffect =
 	 */
 	| {
 			readonly kind: "open-editor-file-in-browser";
-			readonly workspaceId: string;
+			readonly workspaceId: WorkspaceId;
 			readonly where: BrowserOpener;
 	  }
 	/** One grant of an Agent's, checked or unchecked (`model/grants.ts`). */
 	| {
 			readonly kind: "toggle-agent-grant";
-			readonly agentId: string;
+			readonly agentId: AgentId;
 			readonly grant: AgentGrant;
 	  }
 	/** An Agent's grants, every one the settings' again. */
-	| { readonly kind: "reset-agent-grants"; readonly agentId: string }
+	| { readonly kind: "reset-agent-grants"; readonly agentId: AgentId }
 	/**
 	 * A browser pane's act (`BrowserCommandId`) on the page in front of the
 	 * Workspace's browser; its owner says whether it took the key (`Esc`
@@ -261,40 +261,43 @@ export type ChordEffect =
 	 */
 	| { readonly kind: "toggle-place"; readonly place: TogglePlace }
 	/** Ask which Agent to start in this Workspace: the Sidebar's `+`. */
-	| { readonly kind: "open-agent-picker"; readonly workspaceId: string }
+	| { readonly kind: "open-agent-picker"; readonly workspaceId: WorkspaceId }
 	/** Ask which of this Agent's configured actions to send it. */
-	| { readonly kind: "open-agent-actions"; readonly agentId: string }
+	| { readonly kind: "open-agent-actions"; readonly agentId: AgentId }
 	/** Ask what this Agent should be called: the row's Rename. */
-	| { readonly kind: "rename-agent"; readonly agentId: string }
+	| { readonly kind: "rename-agent"; readonly agentId: AgentId }
 	/** Stop this Agent, asked first as the row's own close asks. */
-	| { readonly kind: "close-agent"; readonly agentId: string }
+	| { readonly kind: "close-agent"; readonly agentId: AgentId }
 	/** Restart this Agent's session, asked first as the row menu's Restart Session asks. */
-	| { readonly kind: "restart-agent"; readonly agentId: string }
+	| { readonly kind: "restart-agent"; readonly agentId: AgentId }
 	/** Close it, and delete the worktree if that is what it is. */
-	| { readonly kind: "close-workspace"; readonly workspaceId: string }
+	| { readonly kind: "close-workspace"; readonly workspaceId: WorkspaceId }
 	/** Choose a container on its machine to attach (`DevHub: Attach Container…`). */
-	| { readonly kind: "attach-container"; readonly workspaceId: string }
+	| { readonly kind: "attach-container"; readonly workspaceId: WorkspaceId }
 	/** `DevHub: Reopen in Container`: the folder's dev container. */
-	| { readonly kind: "reopen-in-container"; readonly workspaceId: string }
+	| { readonly kind: "reopen-in-container"; readonly workspaceId: WorkspaceId }
 	/** A window of its terminal in the container (`DevHub: Open Container Terminal`). */
-	| { readonly kind: "open-container-terminal"; readonly workspaceId: string }
+	| {
+			readonly kind: "open-container-terminal";
+			readonly workspaceId: WorkspaceId;
+	  }
 	/** The Workspace's focused terminal enters its scrollback mode. */
-	| { readonly kind: "terminal-scroll-mode"; readonly workspaceId: string }
+	| { readonly kind: "terminal-scroll-mode"; readonly workspaceId: WorkspaceId }
 	/** Hand the Agent to the orchestrator. */
 	| { readonly kind: "manage-agent"; readonly agentId: AgentId }
 	/** A pane of macOS's privacy settings (`model/macPrivacy.ts`). */
 	| { readonly kind: "open-privacy-settings"; readonly pane: PrivacyPane }
 	/** The Agent's own CLI on its conversation, typed into a terminal. */
-	| { readonly kind: "open-cli-in-terminal"; readonly agentId: string }
+	| { readonly kind: "open-cli-in-terminal"; readonly agentId: AgentId }
 	/** Direct talk with the Agent on or off, whichever it is not. */
 	| { readonly kind: "toggle-direct-talk"; readonly agentId: AgentId }
 	/** Ask for a Workspace that is not available again. */
-	| { readonly kind: "retry-workspace"; readonly workspaceId: string }
+	| { readonly kind: "retry-workspace"; readonly workspaceId: WorkspaceId }
 	/** Ask where a Workspace that is not available is now, and look there. */
-	| { readonly kind: "locate-workspace"; readonly workspaceId: string }
+	| { readonly kind: "locate-workspace"; readonly workspaceId: WorkspaceId }
 	/**
 	 * The task open over the board deleted, asked first
-	 * (`main/shell/taskDeletion.ts`): with its worktrees, or only the task.
+	 * (`main/orchestrator/taskDeletion.ts`): with its worktrees, or only the task.
 	 */
 	| {
 			readonly kind: "delete-task";
@@ -322,7 +325,7 @@ export type ChordEffect =
 	/** The Agent panes' zoom (`model/terminalZoom.ts`). */
 	| {
 			readonly kind: "terminal-zoom";
-			readonly direction: TerminalZoomDirection;
+			readonly direction: ZoomStep;
 	  }
 	/** Back or Forward through the places the window has shown. */
 	| {
@@ -340,13 +343,26 @@ export type ChordEffect =
 	  };
 
 /**
- * The Orchestrator row's Workspace, the Workspaces under it, Scratch, then
- * the workspaces in sidebar order. See `sidebarOrder`.
+ * What a command is resolved on: the model, and what main's other parts know
+ * beside it, each its owner's answer now.
  */
-function orderedWorkspaces(
-	snapshot: AppSnapshotWire,
-): readonly WorkspaceWire[] {
-	return sidebarOrder(sidebarWorkspaces(snapshot));
+export interface CommandGround {
+	readonly model: AppModel;
+	/** The Sidebar's sections, in the order they are drawn (`drawnSidebar`). */
+	readonly sidebar: SidebarSections<WorkspaceId>;
+	readonly repositoryOf: RepositoryOf;
+	readonly directOf: DirectOf;
+	/** Whether the Workspace's machine does not answer (`MachineReach.silenceOf`). */
+	readonly silent: (workspaceId: WorkspaceId) => boolean;
+	/** How many closed Agents and Workspaces can be opened again. */
+	readonly recentlyClosed: number;
+	/** The selected Workspace's browser, if it has one (`BrowserHost.chrome`). */
+	readonly browser: BrowserChromeWire | undefined;
+	/**
+	 * The keys are in the selected Workspace's tree, not the Sidebar: there
+	 * close, rename and the next and previous are the pane's and the tab's.
+	 */
+	readonly keysInPanes: boolean;
 }
 
 /**
@@ -355,27 +371,9 @@ function orderedWorkspaces(
  * neither have the Workspaces under it (`sidebarWorkspaces`' `managed`): the
  * digits are the person's own places, and the orchestrator's come and go.
  */
-function sidebarEntries(snapshot: AppSnapshotWire): readonly SidebarRow[] {
-	const { scratch, rows } = sidebarWorkspaces(snapshot);
-	return [scratch, ...rows].map(
-		(workspace): SidebarRow => ({
-			kind: "workspace",
-			workspaceId: workspace.id,
-		}),
-	);
-}
-
-/**
- * Every Agent of its own there is (`listedAgents`), in sidebar order.
- *
- * Across workspaces, deliberately: an Agent is the unit of work, and which
- * folder it happens to be rooted in is not what somebody stepping through them
- * is choosing between. Confining the cycle to one workspace made `]` stop dead
- * at a boundary that means nothing to the person pressing it.
- */
-function everyAgent(snapshot: AppSnapshotWire): readonly AgentWire[] {
-	return orderedWorkspaces(snapshot).flatMap((workspace) =>
-		listedAgents(workspace.agents),
+function sidebarEntries({ sidebar }: CommandGround): readonly SidebarRow[] {
+	return [sidebar.scratch, ...sidebar.rows].map(
+		(workspaceId): SidebarRow => ({ kind: "workspace", workspaceId }),
 	);
 }
 
@@ -383,13 +381,22 @@ function everyAgent(snapshot: AppSnapshotWire): readonly AgentWire[] {
  * Every row of the tree, of both kinds, in the order it is drawn. The
  * Orchestrator row is not one of them (it has `Cmd+Q Shift+O`); the agents
  * under it are.
+ *
+ * The Agent cycles walk it across workspaces, deliberately: an Agent is the
+ * unit of work, and which folder it happens to be rooted in is not what
+ * somebody stepping through them is choosing between. Confining them to one
+ * workspace would make `]` stop dead at a boundary that means nothing to the
+ * person pressing it.
  */
-function everyTab(snapshot: AppSnapshotWire): readonly SidebarRow[] {
-	return tabOrder(orderedWorkspaces(snapshot)).filter((tab) =>
-		tab.kind === "workspace"
-			? tab.workspaceId !== snapshot.orchestratorWorkspaceId
-			: tab.agentId !== snapshot.orchestratorAgentId,
+function everyTab({ model, sidebar }: CommandGround): readonly SidebarRow[] {
+	return tabOrder(sidebarOrder(sidebar).map((id) => model.rowsOf(id))).filter(
+		(tab) => !isOrchestratorsTab(tab, model),
 	);
+}
+
+/** A Workspace's Agents of its own (`listedAgents`), in their order. */
+function agentsOf(model: AppModel, id: WorkspaceId): readonly AgentId[] {
+	return listedAgents(model.rowsOf(id).agents).map((agent) => agent.id);
 }
 
 /**
@@ -398,50 +405,28 @@ function everyTab(snapshot: AppSnapshotWire): readonly SidebarRow[] {
  * Scratch: it is today's folder, and a link to it would name another one
  * tomorrow.
  */
-export function copyLinkOf(snapshot: AppSnapshotWire): string | undefined {
-	const context = snapshot.selection.context;
+export function copyLinkOf(model: AppModel): string | undefined {
+	const context = model.selection.context;
 	switch (context.kind) {
 		case "agent":
 			return formatDevhubLink({ kind: "agent", agent: context.agentId });
 		case "workspace":
-			return context.workspaceId === snapshot.scratchWorkspaceId
+			return context.workspaceId === model.scratchWorkspaceId
 				? undefined
 				: formatDevhubLink({
 						kind: "workspace",
 						workspace: context.workspaceId,
 					});
 		case "orchestrator": {
-			const view = snapshot.orchestratorView?.view;
-			return formatDevhubLink(
-				view?.kind === "task"
-					? { kind: "task", id: view.id }
-					: { kind: "orchestrator" },
-			);
+			return formatDevhubLink(placeOfView(model.orchestratorView));
 		}
 	}
 }
 
-/**
- * The task open over the board while the Orchestrator row is selected: its
- * page, or its node's popover (`t12`). What `delete_task` acts on, as
- * `copyLinkOf` reads it.
- */
-export function taskInView(snapshot: AppSnapshotWire): TaskId | undefined {
-	if (snapshot.selection.context.kind !== "orchestrator") return undefined;
-	const view = snapshot.orchestratorView?.view;
-	if (view?.kind === "task") return view.id;
-	const ref = view?.kind === "graph" ? view.popover : undefined;
-	const node = ref === undefined ? undefined : parseNodeRef(ref);
-	return node !== undefined && isTaskRef(node) ? refId(node) : undefined;
-}
-
 /** The Agent the selection is on, or nothing when it is on a row. */
-export function selectedAgent(
-	snapshot: AppSnapshotWire,
-): AgentWire | undefined {
-	const context = snapshot.selection.context;
-	if (context.kind !== "agent") return undefined;
-	return everyAgent(snapshot).find((agent) => agent.id === context.agentId);
+export function selectedAgent(model: AppModel): Agent | undefined {
+	const context = model.selection.context;
+	return context.kind === "agent" ? model.agent(context.agentId) : undefined;
 }
 
 /**
@@ -450,16 +435,12 @@ export function selectedAgent(
  * Close Workspace is enabled by it (`menu.ts`).
  */
 function closeWorkspace(
-	snapshot: AppSnapshotWire,
-	workspace: WorkspaceWire | undefined,
+	model: AppModel,
+	workspace: Workspace | undefined,
 ): ChordEffect | undefined {
-	return workspace && workspaceOffers("close_workspace", workspace, snapshot)
+	return workspace && workspaceOffers("close_workspace", workspace, model)
 		? { kind: "close-workspace", workspaceId: workspace.id }
 		: undefined;
-}
-
-function wrap(index: number, length: number): number {
-	return ((index % length) + length) % length;
 }
 
 /**
@@ -491,7 +472,7 @@ function step(
 		(from.kind === "orchestrator" ? undefined : tabPosition(ring, from)) ??
 		(direction === 1 ? -1 : ring.length);
 	for (let offset = 1; offset <= ring.length; offset += 1) {
-		const index = wrap(current + direction * offset, ring.length);
+		const index = ringPlace(current + direction * offset, ring.length);
 		if (wanted(index)) {
 			return { kind: "select-context", context: ring[index] };
 		}
@@ -506,6 +487,11 @@ function step(
  */
 export type WorkspacePage = "terminal" | "browser" | "editor" | "group";
 
+/** Whether a command has something to act on now: what a menu's row and a command's line are offered by. */
+export function actsNow(commandId: CommandId, ground: CommandGround): boolean {
+	return resolveChord(commandId, ground) !== undefined;
+}
+
 /**
  * Turn a command into the one thing it should do now, or nothing.
  *
@@ -518,16 +504,17 @@ export type WorkspacePage = "terminal" | "browser" | "editor" | "group";
  */
 export function resolveChord(
 	commandId: CommandId,
-	snapshot: AppSnapshotWire,
+	ground: CommandGround,
 ): ChordEffect | undefined {
 	const definition = commandById(commandId);
 	if (!definition) return undefined;
 
-	const workspace = selectedWorkspace(snapshot);
-	const agent = selectedAgent(snapshot);
+	const { model } = ground;
+	const workspace = model.selectedWorkspace();
+	const agent = selectedAgent(model);
 	// Keys act on what has them: in a Workspace's tree, close, rename and
 	// the next and previous are the pane's and the tab's, an Agent's too.
-	if (snapshot.keysInPanes === true) {
+	if (ground.keysInPanes) {
 		switch (commandId) {
 			case "close_selection":
 				// What the pane shows; the pane goes with the last thing it holds.
@@ -544,7 +531,7 @@ export function resolveChord(
 	if (definition.needs === "agent" && !agent) return undefined;
 
 	if (isSelectEntryCommand(commandId)) {
-		const entries = sidebarEntries(snapshot);
+		const entries = sidebarEntries(ground);
 		// `ordinal` is the digit as typed: 0 is Scratch, 1 the first workspace.
 		const entry = entries[definition.ordinal ?? 0];
 		return entry
@@ -555,7 +542,7 @@ export function resolveChord(
 	if (isBrowserCommand(commandId)) {
 		// The tab in front of the Workspace's browser, when its act would
 		// do something there: the one predicate the toolbar's buttons read.
-		const { browser } = snapshot;
+		const { browser } = ground;
 		if (
 			!workspace ||
 			!browserCommandAvailable(
@@ -600,7 +587,7 @@ export function resolveChord(
 			// What a pane of a Workspace's tree shows is closed above.
 			return agent
 				? { kind: "close-agent", agentId: agent.id }
-				: closeWorkspace(snapshot, workspace);
+				: closeWorkspace(model, workspace);
 		}
 
 		case "restart_agent":
@@ -608,7 +595,7 @@ export function resolveChord(
 
 		case "open_cli_in_terminal":
 			return agent !== undefined &&
-				agentOffers(commandId, agent, snapshot.orchestratorAgentId)
+				agentOffers(commandId, agent, model.orchestratorAgentId)
 				? { kind: "open-cli-in-terminal", agentId: agent.id }
 				: undefined;
 
@@ -616,13 +603,12 @@ export function resolveChord(
 			// The conversation's switch: on an Agent the Orchestrator answers
 			// for, or one in direct talk now (main refuses, and says why, one
 			// that is on no task).
-			return agent !== undefined &&
-				(agent.direct === true || agent.managed === true)
+			return agent !== undefined && (ground.directOf(agent.id) || agent.managed)
 				? { kind: "toggle-direct-talk", agentId: agent.id }
 				: undefined;
 
 		case "close_workspace":
-			return closeWorkspace(snapshot, workspace);
+			return closeWorkspace(model, workspace);
 
 		case "retry_workspace":
 		case "locate_workspace":
@@ -634,7 +620,7 @@ export function resolveChord(
 				!(
 					commandId === "retry_workspace" &&
 					(workspace?.state.kind === "failed" ||
-						workspace?.silence !== undefined)
+						(workspace !== undefined && ground.silent(workspace.id)))
 				)
 			)
 				return undefined;
@@ -650,10 +636,10 @@ export function resolveChord(
 			// The small thing if you are standing on one, as Close is: the
 			// selected Agent, else its Workspace, where its row's menu offers it.
 			if (agent)
-				return agentOffers(commandId, agent, snapshot.orchestratorAgentId)
+				return agentOffers(commandId, agent, model.orchestratorAgentId)
 					? { kind: "manage-agent", agentId: agent.id }
 					: undefined;
-			if (!workspace || !workspaceOffers(commandId, workspace, snapshot))
+			if (!workspace || !workspaceOffers(commandId, workspace, model))
 				return undefined;
 			return {
 				kind: "intent",
@@ -683,7 +669,7 @@ export function resolveChord(
 		case "detach_container":
 		case "reopen_in_container":
 		case "open_container_terminal":
-			if (!workspace || !workspaceOffers(commandId, workspace, snapshot))
+			if (!workspace || !workspaceOffers(commandId, workspace, model))
 				return undefined;
 			if (commandId === "attach_container") {
 				return { kind: "attach-container", workspaceId: workspace.id };
@@ -703,9 +689,7 @@ export function resolveChord(
 
 		case "reopen_closed":
 		case "open_recently_closed":
-			// Main keeps the stack; a snapshot that does not say how long it is
-			// offers the command and main decides, the way history does.
-			if (snapshot.recentlyClosed === 0) return undefined;
+			if (ground.recentlyClosed === 0) return undefined;
 			return { kind: commandId };
 
 		case "toggle_sidebar":
@@ -720,21 +704,21 @@ export function resolveChord(
 		case "toggle_keep_awake":
 			return {
 				kind: "intent",
-				intent: { type: "keep_awake", on: snapshot.keepAwake !== true },
+				intent: { type: "keep_awake", on: !model.keepAwake },
 			};
 		case "orchestrator_start":
 			// Before there is one: once it runs, restarting is its own command.
-			return snapshot.orchestratorAgentId === undefined
+			return model.orchestratorAgentId === undefined
 				? { kind: commandId }
 				: undefined;
 		case "orchestrator_recheck":
 			// The board's rule: only while an orchestrator runs.
-			return snapshot.orchestratorAgentId === undefined
+			return model.orchestratorAgentId === undefined
 				? undefined
 				: { kind: commandId };
 		case "delete_task":
 		case "delete_task_and_worktree": {
-			const taskId = taskInView(snapshot);
+			const taskId = model.taskInView();
 			return taskId === undefined
 				? undefined
 				: {
@@ -752,7 +736,7 @@ export function resolveChord(
 		case "orchestrator_restart":
 		case "orchestrator_clean_restart":
 			// The row menu's rule: only while an orchestrator runs.
-			if (snapshot.orchestratorAgentId === undefined) return undefined;
+			if (model.orchestratorAgentId === undefined) return undefined;
 			return {
 				kind: "orchestrator-restart",
 				clean: commandId === "orchestrator_clean_restart",
@@ -760,7 +744,7 @@ export function resolveChord(
 
 		case "copy_link":
 		case "copy_markdown_link": {
-			const link = copyLinkOf(snapshot);
+			const link = copyLinkOf(model);
 			return link === undefined
 				? undefined
 				: {
@@ -788,16 +772,10 @@ export function resolveChord(
 
 		case "navigate_back":
 		case "navigate_forward": {
-			// A snapshot from before history existed says nothing, and then
-			// the move is offered and the model decides.
-			const forwards = commandId === "navigate_forward";
-			const history = snapshot.history;
-			if (history && !(forwards ? history.canGoForward : history.canGoBack))
-				return undefined;
-			return {
-				kind: "navigate-history",
-				direction: forwards ? "forward" : "back",
-			};
+			const direction = commandId === "navigate_forward" ? "forward" : "back";
+			return model.canNavigate(direction)
+				? { kind: "navigate-history", direction }
+				: undefined;
 		}
 
 		case "focus_editor":
@@ -805,7 +783,7 @@ export function resolveChord(
 			// `show_editor`. With no Workspace selected it is Scratch's.
 			return {
 				kind: "show-workspace-page",
-				workspaceId: workspace?.id ?? snapshot.scratchWorkspaceId,
+				workspaceId: workspace?.id ?? model.scratchWorkspaceId,
 				page: "editor",
 			};
 
@@ -888,7 +866,7 @@ export function resolveChord(
 			// not been in any: its place in the Workspace's tree. Only a
 			// Workspace with no Agents has nowhere to go.
 			const last =
-				workspace.lastAgentId ?? listedAgents(workspace.agents)[0]?.id;
+				model.lastAgentIn(workspace.id) ?? agentsOf(model, workspace.id)[0];
 			return last === undefined
 				? undefined
 				: {
@@ -900,14 +878,14 @@ export function resolveChord(
 		case "next_workspace":
 		case "previous_workspace": {
 			const direction = commandId === "next_workspace" ? 1 : -1;
-			const entries = sidebarEntries(snapshot);
+			const entries = sidebarEntries(ground);
 			if (entries.length < 2) return undefined;
 			// From wherever the selection is, the workspace it belongs to — an
 			// Agent is somewhere in this ring even though it is not a row of it.
 			return step(
 				entries,
 				workspace === undefined
-					? snapshot.selection.context
+					? model.selection.context
 					: { kind: "workspace", workspaceId: workspace.id },
 				direction,
 			);
@@ -924,25 +902,21 @@ export function resolveChord(
 				commandId === "previous_unread_agent";
 			// The tree rather than the Agents alone, so that every tab steps from
 			// its own row — an editor from its Workspace's, not from the Agent
-			// `Cmd+Q Cmd+J` would toggle to; only the Agents are stops, and in
-			// the same order `everyAgent` has them.
-			const tabs = everyTab(snapshot);
-			const unread = new Set(
-				everyAgent(snapshot)
-					.filter((one) => one.drawn.unread !== undefined)
-					.map((one) => one.id),
-			);
-			return step(
-				tabs,
-				snapshot.selection.context,
-				forwards ? 1 : -1,
-				(index) => {
-					const entry = tabs[index];
-					return (
-						entry.kind === "agent" && (!onlyUnread || unread.has(entry.agentId))
-					);
-				},
-			);
+			// `Cmd+Q Cmd+J` would toggle to; only the Agents are stops.
+			const tabs = everyTab(ground);
+			const owedLook = (id: AgentId): boolean => {
+				const one = model.agent(id);
+				return (
+					one !== undefined &&
+					unreadByPerson(one, ground.directOf(id)) !== undefined
+				);
+			};
+			return step(tabs, model.selection.context, forwards ? 1 : -1, (index) => {
+				const entry = tabs[index];
+				return (
+					entry.kind === "agent" && (!onlyUnread || owedLook(entry.agentId))
+				);
+			});
 		}
 
 		case "move_entry_up":
@@ -953,18 +927,18 @@ export function resolveChord(
 			// 1, always), and a chord with nothing to act on is a no-op like
 			// every other. Its Agents move like any Workspace's.
 			const direction = commandId === "move_entry_up" ? -1 : 1;
-			const context = snapshot.selection.context;
+			const context = model.selection.context;
 			if (
 				context.kind === "orchestrator" ||
 				(context.kind === "workspace" &&
-					!ordinaryWorkspace(context.workspaceId, snapshot))
+					!ordinaryWorkspace(context.workspaceId, model))
 			) {
 				return undefined;
 			}
 			if (context.kind === "agent") {
 				if (!workspace) return undefined;
 				const order = moveAgent(
-					listedAgents(workspace.agents).map((one) => one.id),
+					agentsOf(model, workspace.id),
 					context.agentId,
 					direction,
 				);
@@ -980,8 +954,8 @@ export function resolveChord(
 						};
 			}
 			const order = moveWorkspace(
-				sidebarWorkspaces(snapshot).rows,
-				(one) => one.groupKey,
+				ground.sidebar.rows.flatMap((id) => model.workspace(id) ?? []),
+				(one) => ground.repositoryOf(one.id),
 				context.workspaceId,
 				direction,
 			);
@@ -993,9 +967,9 @@ export function resolveChord(
 		case "next_tab":
 		case "previous_tab": {
 			const direction = commandId === "next_tab" ? 1 : -1;
-			const tabs = everyTab(snapshot);
+			const tabs = everyTab(ground);
 			if (tabs.length < 2) return undefined;
-			return step(tabs, snapshot.selection.context, direction);
+			return step(tabs, model.selection.context, direction);
 		}
 
 		default:

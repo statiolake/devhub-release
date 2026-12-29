@@ -16,11 +16,13 @@
  * finds the same PTY.
  */
 
+import { scratchDirectory } from "./scratch.ts";
+import { endTmuxServer, tmuxSocketDirectory } from "../tmuxServer.ts";
+import { until } from "../../src/model/waiting.testKit.ts";
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import {
-  mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -51,10 +53,6 @@ import { LibGhosttyVt } from "../../out/test-terminal/main/ptyHost/vt/libghostty
 
 /** This build of the modules is not where the app keeps them, so the app is named. */
 const APP_DIR = fileURLToPath(new URL("../..", import.meta.url));
-/** Scratch lives inside the repository, never in the OS temp directory. */
-const SCRATCH_ROOT = fileURLToPath(
-  new URL("../../../../.spike/", import.meta.url),
-);
 // The tmux DevHub runs, inside the app (out/tmux), as in test/tmuxSockets.ts.
 const TMUX = bundledTmux(APP_DIR);
 // On CI (`CI` set, as scripts/test-local.sh sets it too) a missing one fails,
@@ -65,40 +63,10 @@ if (TMUX === undefined && (process.env.CI ?? "") !== "") {
   );
 }
 
-function scratchDirectory(label) {
-  mkdirSync(SCRATCH_ROOT, { recursive: true });
-  return realpathSync(mkdtempSync(join(SCRATCH_ROOT, `devhub-${label}-`)));
-}
+const killTmuxServer = (socket) => endTmuxServer(TMUX, socket);
 
-/**
- * Stop the server on one of this run's sockets, and take the socket with it.
- *
- * tmux never unlinks a socket file — not when the server is killed, and not
- * when it exits through `kill-server` either — so removing it is this test's
- * job. That is safe here only because `run-under-electron.sh` gave the run its
- * own `TMUX_TMPDIR`; without it these files would pile up for ever in the
- * shared directory beside the developer's own live sockets. The vitest side
- * says the same thing at more length in `test/tmuxSockets.ts`; this copy exists
- * because that file is TypeScript and this interpreter has none.
- */
-function killTmuxServer(socket) {
-  try {
-    execFileSync(TMUX, ["-L", socket, "kill-server"], { stdio: "ignore" });
-  } catch {
-    // Not a swallow: no server on that socket is the state this wants.
-  }
-  rmSync(join(process.env.TMUX_TMPDIR, `tmux-${process.getuid()}`, socket), {
-    force: true,
-  });
-}
-
-// Set by `run-under-electron.sh`, and checked rather than defaulted: unset, the
-// tmux servers these tests start would put their sockets in the shared
-// /tmp/tmux-<uid>/ and leave them there for ever.
-assert.ok(
-  process.env.TMUX_TMPDIR,
-  "TMUX_TMPDIR is unset — run these tests through test/terminal/run-under-electron.sh, which gives the run its own tmux socket directory",
-);
+// Unset, it throws, before a server is started.
+tmuxSocketDirectory();
 
 function deadline(promise, milliseconds, what) {
   let timer;
@@ -118,9 +86,6 @@ function deadline(promise, milliseconds, what) {
     }),
   ]).finally(() => clearTimeout(timer));
 }
-
-const sleep = (milliseconds) =>
-  new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 /** Whether the server this test started is still there. */
 function serverIsAlive(socket) {
@@ -392,17 +357,10 @@ test(
         }
         return rows.join("\n");
       };
-      const waitFor = async (check, what) => {
-        const end = Date.now() + 20_000;
-        while (Date.now() < end) {
-          if (await check()) return;
-          await sleep(20);
-        }
-        assert.fail(`timed out waiting for ${what}\n${screen()}`);
-      };
-      await waitFor(
-        () => news.some((message) => message.kind === "layout"),
-        "the pane's layout",
+      const waitFor = (what, check) =>
+        until(what, check, 20_000, { seen: screen });
+      await waitFor("the pane's layout", () =>
+        news.some((message) => message.kind === "layout"),
       );
 
       // The quotes split the marker in the command the shell echoes back, so
@@ -415,9 +373,8 @@ test(
         },
       });
       assert.deepEqual(typed, { ok: true, value: undefined });
-      await waitFor(
-        () => screen().includes("DEVHUB_PTY_ROUNDTRIP"),
-        "the pane to echo the marker",
+      await waitFor("the pane to echo the marker", () =>
+        screen().includes("DEVHUB_PTY_ROUNDTRIP"),
       );
 
       // Broadcast (`pane broadcast`): what is typed in this view goes to
@@ -444,7 +401,7 @@ test(
         message: { kind: "text", text: `: > ${home}/both-$$` },
       });
       await toHost({ ...identity, message: { kind: "keys", keys: ["<CR>"] } });
-      await waitFor(() => ran("both-").length === 2, "both shells to run it");
+      await waitFor("both shells to run it", () => ran("both-").length === 2);
       // A paste goes to both as well.
       await toHost({
         ...identity,
@@ -453,8 +410,8 @@ test(
       // A bracketed paste is text in the line, not a run: Enter runs it.
       await toHost({ ...identity, message: { kind: "keys", keys: ["<CR>"] } });
       await waitFor(
-        () => ran("pasted-").length === 2,
         "both to take the paste",
+        () => ran("pasted-").length === 2,
       );
       // Off: this view's own PTY alone again.
       host.receive({ type: "broadcast", sets: [] });
@@ -463,8 +420,8 @@ test(
         message: { kind: "text", text: `: > ${home}/alone-$$\r` },
       });
       await waitFor(
-        () => ran("alone-").length === 1,
         "its own shell to run it",
+        () => ran("alone-").length === 1,
       );
       await sleep(300);
       assert.deepEqual(
@@ -475,9 +432,8 @@ test(
 
       surfaces.detach({ ...identity, viewLabel: "real-pty-window" });
       assert.equal(surfaces.attachmentCount, 0);
-      await waitFor(
-        () => news.some((message) => message.kind === "ended"),
-        "the view's end",
+      await waitFor("the view's end", () =>
+        news.some((message) => message.kind === "ended"),
       );
       assert.deepEqual(news.at(-1), { kind: "ended", reason: "detached" });
       // The whole point: the view is gone and the PTY is not.
@@ -513,7 +469,7 @@ test(
       // shows it (`ptyHost/host.ts`'s pool); the PTY ending is what ends it.
       assert.equal(host.clientCount, 1);
       await server.kill(PANE);
-      await waitFor(() => host.clientCount === 0, "the pooled view's end");
+      await waitFor("the pooled view's end", () => host.clientCount === 0);
     });
   },
 );

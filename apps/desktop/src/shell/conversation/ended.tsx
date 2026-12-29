@@ -41,17 +41,16 @@ export function endedActions(
   name: string,
   reportFailure: (error: unknown) => void,
 ): ConversationActions {
+  const cannotRun = () =>
+    Promise.reject(new Refusal(`${name} は停止中のため、実行できません。`));
   return {
-    ...noAgentActions(() =>
-      Promise.reject(new Refusal(`${name} は停止中のため、実行できません。`)),
-    ),
+    ...noAgentActions(cannotRun),
     ...pageActions(),
     openLink: (url, where) => shellBridge().openLink(url, undefined, where),
     // Its files are where it ran, which only the running Agent reads: a file
     // not drawn yet says so.
     filesGone: `${name} が停止中のため、このファイルは読めません。`,
-    openFile: () =>
-      Promise.reject(new Refusal(`${name} は停止中のため、実行できません。`)),
+    openFile: cannotRun,
     reportFailure,
   };
 }

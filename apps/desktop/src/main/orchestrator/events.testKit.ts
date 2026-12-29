@@ -58,12 +58,13 @@ export function world(
 		settings: () => ({
 			event_prompt: options.event_prompt ?? "handle: {EVENT}",
 			init_prompt: options.init_prompt,
+			permissions: [],
 			events: options.events ?? DEFAULT_ORCHESTRATOR.events,
 			...(options.resend === undefined ? {} : { state_resend: options.resend }),
 		}),
 		deliver: (_agent, text) => {
 			sent.push(text);
-			return {};
+			return { kind: "written", written: 0 };
 		},
 		...(options.mode === undefined ? {} : { mode: options.mode }),
 		forward: (_agent, texts, events) => {

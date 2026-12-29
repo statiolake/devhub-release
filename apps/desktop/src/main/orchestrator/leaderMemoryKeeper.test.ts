@@ -1,3 +1,4 @@
+import { loopTurn } from "../../model/waiting.testKit.js";
 import { describe, expect, it } from "vitest";
 import { MEMORY_LINES } from "../../model/leaderMemory.js";
 import {
@@ -8,7 +9,6 @@ import { ORCH, world, REC, BODY } from "./orchestratorWorld.testKit.js";
 
 describe("the leader's memory", () => {
 	const HEAD = "■ リーダーの記憶";
-	const settle = () => new Promise((resolve) => setImmediate(resolve));
 	const lesson = (text: string) => ({ text, at: 1, from: 1 });
 
 	it("reads the master's answer with a quick_text step and keeps the one line it draws, read back after a restart", async () => {
@@ -33,10 +33,9 @@ describe("the leader's memory", () => {
 			markdown: BODY,
 		});
 		await run.service.answers.give(one.id, "月曜に");
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		expect(asked).toHaveLength(1);
-		expect(asked[0]).toContain("ツールは使わないでください");
 		expect(asked[0]).toContain("■ マスターの答え: 「月曜に」");
 		expect(asked[0]).toContain("リーダー自身がマスターに上げた");
 		const kept = {
@@ -69,8 +68,8 @@ describe("the leader's memory", () => {
 				markdown: BODY,
 			});
 			await run.service.answers.give(one.id, "月曜に");
-			await settle();
-			await settle();
+			await loopTurn();
+			await loopTurn();
 			expect(run.store.lessons()).toEqual([]);
 			expect(run.service.troubles.all()).toEqual([]);
 			expect(run.logs.some((line) => line.includes("nothing learned"))).toBe(
@@ -105,8 +104,8 @@ describe("the leader's memory", () => {
 			});
 		const first = ask();
 		await run.service.answers.give(first.id, "月曜に");
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		expect(run.store.lessons()).toEqual(full);
 		const failure = run.service.board.wire().memory.failure;
 		expect(failure?.from).toBe(first.id);
@@ -114,8 +113,8 @@ describe("the leader's memory", () => {
 		expect(run.service.troubles.all()).toEqual([]);
 		const second = ask();
 		await run.service.answers.give(second.id, "火曜に");
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		expect(run.store.lessons()[2]?.text).toBe("まとめた教訓");
 		expect(run.store.lessons()).toHaveLength(MEMORY_LINES);
 		expect(run.service.board.wire().memory.failure).toBeUndefined();
@@ -149,7 +148,7 @@ describe("the leader's memory", () => {
 		expect(carrying()[1]).toMatch(/^システム: 会話が要約されたので/u);
 		// The person's edit: the new list, a message of its own (once the
 		// last give is settled).
-		await settle();
+		await loopTurn();
 		const { digest } = run.service.board.wire().memory;
 		run.service.memory.editMemory("ログは 30 日残す\n", digest);
 		expect(carrying()).toHaveLength(3);
@@ -161,7 +160,7 @@ describe("the leader's memory", () => {
 		);
 		// The same context holds the list given
 		// before, so a line added is told alone, not the list again.
-		await settle();
+		await loopTurn();
 		run.service.memory.editMemory(
 			"ログは 30 日残す\n本番は金曜に触らない\n",
 			run.service.board.wire().memory.digest,

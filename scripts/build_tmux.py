@@ -146,7 +146,15 @@ DOWNLOADS = SOURCES
 #   608f3078: a control client that exits with output queued for it can make
 #   the server exit with "fatal: not enough data", ending every session on it
 #   — every terminal and every Agent DevHub runs on that machine.
-TMUX_PATCHES = ("608f3078-discard-blocks-of-an-ignored-pane.patch",)
+#
+#   ef52b9e1, 43d1445d: a line with wide characters (Japanese, emoji) fitted
+#   to a new width is wrapped far short of the pane's edge, and falls into
+#   several lines.
+TMUX_PATCHES = (
+	"608f3078-discard-blocks-of-an-ignored-pane.patch",
+	"ef52b9e1-padding-cells-take-no-width.patch",
+	"43d1445d-keep-a-line-wrapped-in-reflow.patch",
+)
 TMUX_PATCH_DIR = Path(__file__).resolve().parent / "tmux-patches"
 
 # What DevHub publishes and installs, and what the binary says it is: the

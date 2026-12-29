@@ -4,7 +4,6 @@
  */
 
 import { SecretValue } from "../secretValue.js";
-import { generateKeyPairSync } from "node:crypto";
 import {
 	mkdtempSync,
 	readFileSync,
@@ -18,7 +17,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Refusal } from "../../../model/refusal.js";
 import type { DevhubRef } from "../../../model/secretRef.js";
 import { openKeyFile, PassphraseBook, passphraseRef } from "./passphrases.js";
-import { opensshKeyText, SshKeyRefused } from "./sshKeys.js";
+import { SshKeyRefused } from "./sshKeys.js";
+import { writeKey } from "./sshKeys.testKit.js";
 
 /** A test value: no secret. */
 const TEXT = "passphrase-for-tests-only";
@@ -47,10 +47,7 @@ function setup() {
 
 function keyFile(name: string): string {
 	const path = join(state, name);
-	const { privateKey } = generateKeyPairSync("ed25519");
-	writeFileSync(path, opensshKeyText(privateKey, name, TEXT), {
-		mode: 0o600,
-	});
+	writeKey(path, name, TEXT);
 	return path;
 }
 

@@ -28,8 +28,8 @@ afterEach(() => {
   resetStatus();
 });
 
-/** A pointer event as a finger raises it, at `y`. */
-function finger(type: string, y: number): void {
+/** A pointer event as a finger raises it, at `y`, on `at`. */
+function finger(type: string, y: number, at: EventTarget = window): void {
   const event = new MouseEvent(type, {
     bubbles: true,
     cancelable: true,
@@ -38,7 +38,7 @@ function finger(type: string, y: number): void {
   });
   Object.defineProperty(event, "pointerId", { value: 1 });
   act(() => {
-    window.dispatchEvent(event);
+    at.dispatchEvent(event);
   });
 }
 
@@ -117,12 +117,19 @@ describe("the phone's status sheet", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     finger("pointermove", foot - 40);
     expect(screen.getByRole("dialog", { name: "ステータス" })).toBeVisible();
-    fireEvent.click(document.querySelector(".web-sheet-backdrop")!);
+    const around = document.querySelector(".web-sheet-backdrop")!;
+    fireEvent.mouseDown(around);
+    fireEvent.click(around);
     expect(screen.queryByRole("dialog")).toBeNull();
     // A swipe that starts above the edge is the page's own.
     finger("pointerdown", foot - 200);
     finger("pointermove", foot - 300);
     expect(screen.queryByRole("dialog")).toBeNull();
+    // One on the handle opens it, wherever the handle is.
+    const handle = screen.getByRole("button", { name: /ステータス/u });
+    finger("pointerdown", foot - 200, handle);
+    finger("pointermove", foot - 300, handle);
+    expect(screen.getByRole("dialog", { name: "ステータス" })).toBeVisible();
   });
 
   it("takes the keys as it opens, and gives them back where they were on Escape", () => {

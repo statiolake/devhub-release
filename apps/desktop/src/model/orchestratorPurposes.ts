@@ -3,9 +3,10 @@
  * the profile each picks.
  */
 
-import type { PaidRoute } from "./purposeUsability.js";
+import type { PaidRoute, PurposePass } from "./purposeUsability.js";
 import type { OrchestratorConfig } from "./configTables/orchestrator.js";
-import type { Reason } from "./refusal.js";
+import type { Reason, ReasonReader } from "./refusal.js";
+import { clockTime } from "./clockTime.js";
 
 /**
  * What DevHub itself starts a session for, where no leader is there to
@@ -40,6 +41,12 @@ import type { Reason } from "./refusal.js";
 export const PURPOSES = ["quick_text", "screener", "gate_checker"] as const;
 export type Purpose = (typeof PURPOSES)[number];
 
+/** A purpose, and the profile it is on now, as a person reads it. */
+export interface PurposeProfile {
+  readonly purpose: Purpose;
+  readonly profile: string;
+}
+
 /** Each purpose as a person reads it; its key is only for settings.toml and the log. */
 export const PURPOSE_NAMES: Readonly<Record<Purpose, string>> = {
   quick_text: "短い問い",
@@ -52,11 +59,26 @@ export function purposeRow(purpose: Purpose): string {
   return `${PURPOSE_NAMES[purpose]}のプロファイル`;
 }
 
+/** Said where a step was asked of `purposes`, each taken in turn, and none has a profile to answer with. */
+export function noPurposeProfile(
+  purpose: Purpose,
+  ...otherwise: readonly Purpose[]
+): string {
+  const rows = [purpose, ...otherwise].map((one) => `「${purposeRow(one)}」`);
+  return `${PURPOSE_NAMES[purpose]}に使えるプロファイルがありません（設定ウインドウの Orchestrator の${rows.join("と")}）`;
+}
+
 /**
  * Each purpose's profiles, by priority: the first usable now is the one a new
  * session starts on (`pickPurposeProfile`). The file takes one id or a list.
  */
 export type OrchestratorPurposes = OrchestratorConfig["purposes"];
+
+/** The profiles set for `purpose`, first wanted first; one not set has none. */
+export const profilesFor = (
+  purposes: OrchestratorPurposes,
+  purpose: Purpose,
+): readonly string[] => purposes[purpose] ?? [];
 
 /**
  * Each purpose's chain, the purpose itself first: the purposes whose lists
@@ -95,6 +117,27 @@ export interface SkippedProfile {
   readonly unusable: Unusable;
 }
 
+/** The profiles passed over, each with why: on one line, to `reader`. */
+export function skippedWords(
+  skipped: readonly SkippedProfile[],
+  reader: ReasonReader = "message",
+): string {
+  return skipped
+    .map((one) => `${one.profile}: ${one.unusable.reason[reader]}`)
+    .join(reader === "message" ? "; " : "、");
+}
+
+/** The same as a list the person reads: whose limit each is at, and until when. */
+export function skippedList(
+  skipped: readonly SkippedProfile[],
+  now: number,
+): readonly string[] {
+  return skipped.map(
+    ({ profile, unusable: { provider, reason, until } }) =>
+      `- ${profile}（${provider}）: ${reason.shown}、${until === undefined ? "復帰時刻不明" : `${clockTime(until, now)} まで`}`,
+  );
+}
+
 export type PurposePick =
   /** The first usable profile, of `purpose` (the asked one or a fallback). */
   | {
@@ -131,14 +174,14 @@ export function pickPurposeProfile(
   purpose: Purpose,
   unusable: (
     profile: string,
-    pass: "subscription" | "paid",
+    pass: PurposePass,
   ) => Unusable | { readonly route: PaidRoute } | undefined = () => undefined,
 ): PurposePick {
   let skipped: SkippedProfile[] = [];
   for (const pass of ["subscription", "paid"] as const) {
     skipped = [];
     for (const one of PURPOSE_FALLBACK[purpose])
-      for (const profile of purposes[one] ?? []) {
+      for (const profile of profilesFor(purposes, one)) {
         const why = unusable(profile, pass);
         if (why === undefined)
           return { kind: "profile", profile, purpose: one };
@@ -179,7 +222,7 @@ export function workingPurposes(
   return Object.fromEntries(
     PURPOSES.map((purpose) => [
       purpose,
-      (purposes[purpose] ?? []).filter(
+      profilesFor(purposes, purpose).filter(
         (profile) => !USES_CLI.has(purpose) || !bare(profile),
       ),
     ]),

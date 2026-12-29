@@ -1,3 +1,4 @@
+import { FILES_IN_TABS } from "./general.js";
 import { isValidFontFamily } from "../fontFamily.js";
 import {
   MAX_TERMINAL_FONT_SIZE,
@@ -8,6 +9,9 @@ import {
   parseThemeSelection,
 } from "../themes/selection.js";
 import { setting, type ConfigTable, type TableValues } from "./declare.js";
+
+const THEME_MOVED =
+  'DevHub のテーマは VS Code のものではなく DevHub 自身のものになりました。`appearance.theme = "light:<name>,dark:<name>"` で、それぞれの外観に組み込みテーマか `[themes.<name>]` テーブルを指定します。';
 
 /** `[appearance]`. */
 export const APPEARANCE = {
@@ -234,7 +238,7 @@ export const APPEARANCE = {
       },
     ),
     editor_fast_scroll_speed: {
-      removed: `Neovim エディタのホイールの速さでしたが、DevHub に Neovim エディタはもうありません。ファイルはエディタタブで開きます（\`docs/editor.md\`）。`,
+      removed: `Neovim エディタのホイールの速さでしたが、DevHub に Neovim エディタはもうありません。${FILES_IN_TABS}`,
     },
     sidebar_density: {
       removed:
@@ -245,12 +249,10 @@ export const APPEARANCE = {
         "DevHub の色は `appearance.theme` が指定するテーマです。DevHub 自体のライトとダークは `appearance.mode` で選びます。",
     },
     theme_dark: {
-      moved:
-        'DevHub のテーマは VS Code のものではなく DevHub 自身のものになりました。`appearance.theme = "light:<name>,dark:<name>"` で、それぞれの外観に組み込みテーマか `[themes.<name>]` テーブルを指定します。',
+      moved: THEME_MOVED,
     },
     theme_light: {
-      moved:
-        'DevHub のテーマは VS Code のものではなく DevHub 自身のものになりました。`appearance.theme = "light:<name>,dark:<name>"` で、それぞれの外観に組み込みテーマか `[themes.<name>]` テーブルを指定します。',
+      moved: THEME_MOVED,
     },
     terminal_theme: {
       moved:

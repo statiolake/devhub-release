@@ -9,9 +9,11 @@
  * the stack, whichever bands there are.
  */
 .picker {
+  /* How tall one may be, wherever it is: less where the window is. */
+  --picker-height: 520px;
   display: flex;
   flex-direction: column;
-  max-height: min(520px, 76vh);
+  max-height: min(var(--picker-height), 76vh);
 }
 
 /* The one picker (`Picker.tsx`): a float under the title bar, over the
@@ -34,21 +36,16 @@
 
 .picker-layer > .picker {
   position: fixed;
-  top: calc(var(--titlebar-height) + var(--space-2));
+  top: var(--panel-top);
   right: 0;
   left: 0;
-  width: min(var(--picker-width), calc(100vw - 2 * var(--gutter)));
+  width: var(--panel-width);
   margin-inline: auto;
   max-height: min(
-    520px,
+    var(--picker-height),
     calc(100vh - var(--titlebar-height) - 2 * var(--space-2))
   );
   overflow: hidden;
-  border-radius: var(--radius-large);
-  background: var(--raised);
-  --ground: var(--raised);
-
-  box-shadow: var(--elevation-modal);
   animation: picker-popover-in var(--motion-base) var(--ease-enter);
 }
 
@@ -107,10 +104,9 @@
     calc(var(--anchor-x) + var(--popover-tail) - var(--space-2))
   );
   max-height: min(
-    520px,
+    var(--picker-height),
     calc(100vh - var(--anchor-bottom) - var(--popover-gap) - var(--space-3))
   );
-  box-shadow: var(--elevation-float);
   transform-origin: calc(100% - var(--popover-tail)) 0;
 }
 
@@ -131,7 +127,7 @@
    (docs/decisions/processes.md, record 3). `:first-child` invalidates only the
    old and the new first child. */
 .picker > :not(:first-child) {
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
 }
 
 /* The top band: the question, in the sheet's own voice. It is the first thing
@@ -140,7 +136,7 @@
 .picker-header {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--row-gap);
   padding: var(--space-3) var(--gutter);
 }
 
@@ -237,14 +233,6 @@
      inset (`tokens.css`, the scrollbar). */
   padding: var(--inset) 0 var(--inset) var(--inset);
   gap: var(--row-gap);
-}
-
-/* A group's heading over its first row, its text on the gutter. */
-.picker-group {
-  padding: var(--space-2) var(--space-2) var(--space-1);
-  color: var(--secondary);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-semibold);
 }
 
 /* Carries no margin of its own: the space around it is padding, the same way
@@ -377,7 +365,7 @@ span.picker-note-failure {
   /* The bar's kept room is part of the trailing gutter. */
   padding: var(--gutter) calc(var(--gutter) - var(--inset)) var(--gutter)
     var(--gutter);
-  border-left: 1px solid var(--line-soft);
+  border-left: var(--hairline) solid var(--line-soft);
   font-size: var(--text-small);
 }
 
@@ -519,7 +507,7 @@ span.picker-note-failure {
 .session-preview li {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--row-gap);
 }
 
 .session-preview-text {
@@ -569,7 +557,7 @@ span.picker-note-failure {
 
   .picker.mcp-panel > .picker-body > .picker-aside {
     flex: 1 1 auto;
-    border-top: 1px solid var(--line-soft);
+    border-top: var(--hairline) solid var(--line-soft);
     border-left: 0;
   }
 }

@@ -14,7 +14,9 @@
  * then drawn in a box of a fixed shape instead.
  */
 
+import { bytesSay, pictureKindOf, textHead } from "../../model/pictures";
 import { svgSays } from "./svgSays";
+import { fromBase64 } from "../../model/base64";
 
 export interface PictureSize {
   readonly width: number;
@@ -35,9 +37,6 @@ function sized(width: number, height: number): PictureSize | undefined {
     : undefined;
 }
 
-const ascii = (bytes: Uint8Array, at: number, text: string): boolean =>
-  [...text].every((char, i) => bytes[at + i] === char.charCodeAt(0));
-
 const u16be = (b: Uint8Array, at: number) => (b[at]! << 8) | b[at + 1]!;
 const u16le = (b: Uint8Array, at: number) => b[at]! | (b[at + 1]! << 8);
 const u24le = (b: Uint8Array, at: number) =>
@@ -49,20 +48,19 @@ const i32le = (b: Uint8Array, at: number) =>
   b[at]! | (b[at + 1]! << 8) | (b[at + 2]! << 16) | (b[at + 3]! << 24);
 
 function pngSize(b: Uint8Array): PictureSize | undefined {
-  if (b.length < 24 || !ascii(b, 1, "PNG") || !ascii(b, 12, "IHDR")) {
+  if (b.length < 24 || !bytesSay(b, "IHDR", 12)) {
     return undefined;
   }
   return sized(u32be(b, 16), u32be(b, 20));
 }
 
 function gifSize(b: Uint8Array): PictureSize | undefined {
-  if (b.length < 10 || !ascii(b, 0, "GIF8")) return undefined;
+  if (b.length < 10) return undefined;
   return sized(u16le(b, 6), u16le(b, 8));
 }
 
 /** The first start-of-frame marker's size, walking the segments to it. */
 function jpegSize(b: Uint8Array): PictureSize | undefined {
-  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return undefined;
   let at = 2;
   while (at + 9 < b.length) {
     if (b[at] !== 0xff) return undefined;
@@ -91,37 +89,41 @@ function jpegSize(b: Uint8Array): PictureSize | undefined {
 }
 
 function webpSize(b: Uint8Array): PictureSize | undefined {
-  if (b.length < 30 || !ascii(b, 0, "RIFF") || !ascii(b, 8, "WEBP")) {
-    return undefined;
-  }
-  if (ascii(b, 12, "VP8 ")) {
+  if (b.length < 30) return undefined;
+  if (bytesSay(b, "VP8 ", 12)) {
     return sized(u16le(b, 26) & 0x3fff, u16le(b, 28) & 0x3fff);
   }
-  if (ascii(b, 12, "VP8L")) {
+  if (bytesSay(b, "VP8L", 12)) {
     const bits = b[21]! | (b[22]! << 8) | (b[23]! << 16) | (b[24]! << 24);
     return sized((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
   }
-  if (ascii(b, 12, "VP8X")) {
+  if (bytesSay(b, "VP8X", 12)) {
     return sized(u24le(b, 24) + 1, u24le(b, 27) + 1);
   }
   return undefined;
 }
 
 function bmpSize(b: Uint8Array): PictureSize | undefined {
-  if (b.length < 26 || !ascii(b, 0, "BM")) return undefined;
+  if (b.length < 26) return undefined;
   return sized(Math.abs(i32le(b, 18)), Math.abs(i32le(b, 22)));
 }
 
+/** Where each kind (`PICTURE_KINDS`) says its size; an AVIF's is not read. */
+const SIZE_IN: Readonly<
+  Record<string, (bytes: Uint8Array) => PictureSize | undefined>
+> = {
+  "image/png": pngSize,
+  "image/gif": gifSize,
+  "image/jpeg": jpegSize,
+  "image/webp": webpSize,
+  "image/bmp": bmpSize,
+  "image/svg+xml": (bytes) => svgSize(textHead(bytes)),
+};
+
 /** A picture's size from its bytes, when its header says it. */
 export function pictureSizeOfBytes(bytes: Uint8Array): PictureSize | undefined {
-  return (
-    pngSize(bytes) ??
-    gifSize(bytes) ??
-    jpegSize(bytes) ??
-    webpSize(bytes) ??
-    bmpSize(bytes) ??
-    svgSize(new TextDecoder("utf-8").decode(bytes.subarray(0, 4096)))
-  );
+  const kind = pictureKindOf(bytes);
+  return kind === undefined ? undefined : SIZE_IN[kind.mediaType]?.(bytes);
 }
 
 /**
@@ -160,10 +162,7 @@ function headerBytes(url: string): Uint8Array | undefined {
   const jpeg = meta.startsWith("image/jpeg") || meta.startsWith("image/jpg");
   const take = jpeg ? body : body.slice(0, 64);
   try {
-    return Uint8Array.from(
-      atob(take.slice(0, take.length - (take.length % 4))),
-      (c) => c.charCodeAt(0),
-    );
+    return fromBase64(take.slice(0, take.length - (take.length % 4)));
   } catch {
     return undefined;
   }

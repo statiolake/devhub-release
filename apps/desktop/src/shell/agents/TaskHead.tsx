@@ -9,7 +9,8 @@ import { useTaskLinks } from "./taskPlaces";
 import { MaximizeIcon } from "../conversation/icons";
 import { taskMenuHandlers } from "./taskMenu";
 import { LinkedWords } from "./OrchestratorLinks";
-import { workflowStep } from "./NodeState";
+import { workflowStep, stepWords } from "./NodeState";
+import { named } from "../components/named";
 
 /**
  * A task's pin, on its node's corner and in its head: pinned, its
@@ -87,21 +88,20 @@ export function TaskHead({
           <LinkedWords text={task.title} target={links()} />
         </Title>
         {workflowStep(task) === undefined ? null : (
-          <p className="orchestrator-task-step">工程: {workflowStep(task)}</p>
+          <p className="orchestrator-task-step">
+            {stepWords(workflowStep(task) ?? "")}
+          </p>
         )}
       </div>
       <span className="orchestrator-task-actions">
-        {task.done === undefined ? (
-          <PinToggle task={task} className="orchestrator-popover-pin" />
-        ) : null}
+        <PinToggle task={task} className="orchestrator-popover-pin" />
         {onOpenTask === undefined ? null : (
           <button
             type="button"
             className="mac-icon-button"
             data-size="small"
             data-open-task=""
-            aria-label="全体を表示"
-            title="全体を表示"
+            {...named("全体を表示")}
             onClick={() => {
               onOpenTask(task);
             }}

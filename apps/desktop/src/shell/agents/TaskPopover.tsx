@@ -3,21 +3,18 @@
  * task itself.
  */
 
+import type { AgentId, WorkspaceId } from "../../model/ids";
+import { isChord } from "../../model/keyPress";
 import { taskMark } from "../../model/orchestrationIds";
 import { TASK_WORKSPACE_KEY } from "../../model/extensions/manifest";
 import { typesText } from "../typesText";
 import { gitHubItemUrl } from "../../model/github";
 import { escalationRef } from "../../model/raised";
 import type { TaskWire } from "../../ipc/orchestratorBoard";
-import {
-  taskPlaces,
-  useTaskLinks,
-  useTaskWorkspaces,
-  type TaskWorkspace,
-} from "./taskPlaces";
+import { taskPlaces, useTaskLinks, useTaskWorkspaces } from "./taskPlaces";
 import { useItemMenus } from "./OrchestratorLinks";
 import { linksBesides, taskItems } from "./taskItems";
-import { TaskPlaceChips } from "./TaskAgents";
+import { TaskPlaceChips, type TaskPlaceChipsProps } from "./TaskAgents";
 import { IssueItemLink, PullItemLink } from "./ItemRow";
 import { takeTaskKey, taskEntryButtons, useTaskOffers } from "./TaskEntries";
 import { useAgentsPart } from "./AgentsContext";
@@ -43,17 +40,7 @@ function TaskFacts({
   onFocusWorkspace,
   shortcut,
   contact,
-}: {
-  readonly task: TaskWire;
-  /** Where it is worked (`useTaskWorkspaces`): each selects it. */
-  readonly workspaces: readonly TaskWorkspace[];
-  readonly onFocusAgent: (agentId: string) => void;
-  readonly onFocusWorkspace: (workspaceId: string) => void;
-  /** `TASK_WORKSPACE_KEY` selects the first Workspace (the popover's own key). */
-  readonly shortcut: boolean;
-  /** An open question's agent: first of the task's, and where its links open. */
-  readonly contact?: string;
-}) {
+}: Required<TaskPlaceChipsProps>) {
   const links = useTaskLinks(task);
   const menuFor = useItemMenus(links(contact));
   const { issue, pulls } = taskItems(task);
@@ -91,6 +78,16 @@ function TaskFacts({
   );
 }
 
+/** A task's popover, and what its links open. */
+interface TaskOpens {
+  readonly task: TaskWire;
+  /** An agent pill: jump to it (the popover stays its entry's). */
+  readonly onFocusAgent: (agentId: AgentId) => void;
+  /** Its Workspace selected, as the sidebar does. */
+  readonly onFocusWorkspace: (workspaceId: WorkspaceId) => void;
+  readonly onOpenTask: (task: TaskWire) => void;
+}
+
 /**
  * Any task over the diagram: its head, its places and items (`t` goes to
  * the first Workspace), and the one composer at its foot.
@@ -100,12 +97,7 @@ function TaskDetails({
   onFocusAgent,
   onFocusWorkspace,
   onOpenTask,
-}: {
-  readonly task: TaskWire;
-  readonly onFocusAgent: (agentId: string) => void;
-  readonly onFocusWorkspace: (workspaceId: string) => void;
-  readonly onOpenTask: (task: TaskWire) => void;
-}) {
+}: TaskOpens & {}) {
   const workspaces = useTaskWorkspaces(task, undefined);
   const first = workspaces[0];
   const offers = useTaskOffers(task);
@@ -120,9 +112,7 @@ function TaskDetails({
         // has none; a pill's own keys are Enter).
         if (
           event.key !== TASK_WORKSPACE_KEY ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.altKey ||
+          isChord(event) ||
           first === undefined ||
           typesText(event.target)
         )
@@ -139,6 +129,7 @@ function TaskDetails({
         onFocusAgent={onFocusAgent}
         onFocusWorkspace={onFocusWorkspace}
         shortcut
+        contact={undefined}
       />
       {/* The instruction, always at the popover's foot. */}
       <PopoverFoot
@@ -172,16 +163,12 @@ export function TaskPopoverBody({
   onFocusAgent,
   onFocusWorkspace,
   onOpenTask,
-}: {
-  readonly task: TaskWire;
+}: TaskOpens & {
   readonly now: number;
   /** For what is raised's body: where its relative paths and pictures are. */
   readonly workspaces: AppSnapshotWire["workspaces"];
   readonly root: string | undefined;
-  readonly onOpenTask: (task: TaskWire) => void;
   readonly onAnswered: () => void;
-  readonly onFocusAgent: (agentId: string) => void;
-  readonly onFocusWorkspace: (workspaceId: string) => void;
 }) {
   const { subject, settled } = useAnswerSubject(task);
   const trouble = subject === undefined ? task.troubles?.[0] : undefined;
@@ -229,8 +216,7 @@ function QuestionDetails({
   onFocusAgent,
   onFocusWorkspace,
   onOpenTask,
-}: {
-  readonly task: TaskWire;
+}: TaskOpens & {
   /** The question answered (`useAnswerSubject`), when one is. */
   readonly subject: AnswerSubject | undefined;
   /** Else the trouble that stands. */
@@ -239,12 +225,7 @@ function QuestionDetails({
   readonly onSettled: () => void;
   readonly now: number;
   readonly places: ThreadPlaces;
-  readonly onOpenTask: (task: TaskWire) => void;
   readonly onAnswered: () => void;
-  /** An agent pill: jump to it (the popover stays its entry's). */
-  readonly onFocusAgent: (agentId: string) => void;
-  /** Its Workspace selected, as the sidebar does. */
-  readonly onFocusWorkspace: (workspaceId: string) => void;
 }) {
   const links = useTaskLinks(task);
   // The question answered, else the trouble that stands — never both.
@@ -268,9 +249,7 @@ function QuestionDetails({
         onFocusAgent={onFocusAgent}
         onFocusWorkspace={onFocusWorkspace}
         shortcut={false}
-        {...(question?.agentId === undefined
-          ? {}
-          : { contact: question.agentId })}
+        contact={question?.agentId}
       />
       {question === undefined ? null : (
         <QuestionCard

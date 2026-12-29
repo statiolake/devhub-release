@@ -15,12 +15,7 @@ import {
 } from "./model";
 import { openChosen, openPath } from "./open";
 import { goToWindow, openWindow } from "./windows";
-import { oneWindow } from "../core/tree.testKit";
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
+import { must, oneWindow } from "../core/tree.testKit";
 
 /** Two windows, `a.ts` in window 1, `b.ts` in window 2, which is current. */
 function twoWindows(): { session: Session; left: number; right: number } {

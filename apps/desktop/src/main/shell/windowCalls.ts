@@ -4,6 +4,7 @@
  * a page, a deck saved, and what a page could not do.
  */
 
+import type { AppModel } from "../../model/appModel.js";
 import { access, writeFile } from "node:fs/promises";
 import { PROJECTION_CALLS } from "../../ipc/appShell.js";
 import type { RegionKind } from "../../ipc/calls.js";
@@ -15,11 +16,12 @@ import { PAGE_CALLS } from "../../ipc/page.js";
 import { PAGE_DROP_CALLS } from "../../ipc/pageDrops.js";
 import { PAGE_HOST_PAGE_CALLS } from "../../ipc/pageHost.js";
 import { SLIDE_CALLS } from "../../ipc/slides.js";
+import { SAID_CALLS } from "../../ipc/said.js";
 import { WINDOW_CALLS } from "../../ipc/window.js";
 
 import type { EditorHost } from "../editorHost/editorHost.js";
 import { electron } from "../electron.js";
-import { type PageIpc, answerCalls } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { askForPage, type Questions } from "../questions/questions.js";
 import { writeClipboardImage } from "./clipboardImage.js";
 import { putClipboardText } from "./clipboardText.js";
@@ -41,6 +43,7 @@ import {
 /** What the window's questions are answered from. */
 export interface WindowCallParts {
 	readonly projection: Projection;
+	readonly model: () => AppModel;
 	readonly notices: Notices;
 	readonly questions: Questions;
 	readonly keyboard: KeyboardPlace;
@@ -48,12 +51,12 @@ export interface WindowCallParts {
 }
 
 export function answerWindowCalls(
-	ipc: Pick<PageIpc, "handle" | "on">,
+	ipc: PageAnswers,
 	/** The region's instance a request names; an ended one is refused. */
 	region: (id: unknown, kind: RegionKind) => RegionInstance,
 	parts: WindowCallParts,
 ): void {
-	const { projection, notices, questions, keyboard, editors } = parts;
+	const { projection, model, notices, questions, keyboard, editors } = parts;
 	answerCalls(ipc, PAGE_CALLS, {
 		// A failure that *began* on a page arrives here, and goes out on the
 		// same channel every failure main raises goes out on. One display site,
@@ -69,6 +72,16 @@ export function answerWindowCalls(
 		onSnapshot: () => projection.shown(),
 		onPromptCaches: () => projection.promptCaches(),
 	});
+	answerCalls(
+		ipc,
+		SAID_CALLS,
+		{
+			askSaid: () => {
+				shellWindow().document.tell(SAID_CALLS.onSaid, null);
+			},
+		},
+		shellDocument,
+	);
 	// The window, as the document draws it and says its focus of it.
 	answerCalls(
 		ipc,
@@ -151,9 +164,7 @@ export function answerWindowCalls(
 				placeDroppedFiles(
 					{
 						questions,
-						location: (id) =>
-							projection.snapshot().workspaces.find((one) => one.id === id)
-								?.location,
+						location: (id) => model().workspace(id)?.location,
 						copy: (id, dropped) => editors.copyDropped(id, dropped),
 					},
 					workspaceId,

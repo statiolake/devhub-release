@@ -12,102 +12,44 @@
 //
 //   scripts/with-xvfb.sh node test/app/pickers.mjs   (after the build)
 //   PICKER_SHOTS=dir  also saves a screenshot of each picker there
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isShellDocument, startApp, freePort } from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import { isShellDocument } from "../harness/app.mjs";
+import { cdp, key, newRun, type, until, windowOf } from "../harness/drive.mjs";
+import {
+  EDITOR_HAS_KEYS,
+  DOCUMENT_DRAWN,
+  laidOut,
+} from "../harness/onScreen.mjs";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const root = mkdtempSync(join(tmpdir(), "dh-pickers-"));
-const paths = makeProfile(root);
-const port = await freePort();
+let failures = 0;
+const run = await newRun("dh-pickers-", {
+  // What was on the screen when it failed.
+  seen: () => shot(`failed-${String((failures += 1))}`),
+});
+const { paths, port } = run;
+const { check } = run;
+const { targets, inDocument } = windowOf(port);
 const shots = process.env.PICKER_SHOTS;
-const app = await startApp(paths, {
-  port,
-  logPath: join(root, "app.log"),
+const app = await run.start({
   size: [1200, 800],
 });
 
-const xdotool = (...args) =>
-  execFileSync("xdotool", args, { env: process.env }).toString();
-const type = (text) => xdotool("type", "--delay", "40", text);
-const key = (...keys) => xdotool("key", "--delay", "60", ...keys);
 /** The Editor's files picker in normal mode: `<D-e>` on the Mac, `<C-S-e>` off it (`core/actions/pickers.ts`). */
 const FILES_KEY = process.platform === "darwin" ? "super+e" : "ctrl+shift+e";
-
-/** One CDP call on a target. */
-async function cdp(url, method, params) {
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  try {
-    const answer = new Promise((resolve, reject) => {
-      ws.onclose = () => {
-        reject(new Error("the page closed"));
-      };
-      setTimeout(() => {
-        reject(new Error("no answer in 10 s"));
-      }, 10_000).unref();
-      ws.onmessage = (event) => {
-        const m = JSON.parse(event.data);
-        if (m.id !== 1) return;
-        if (m.error) reject(new Error(JSON.stringify(m.error)));
-        else resolve(m.result);
-      };
-    });
-    ws.send(JSON.stringify({ id: 1, method, params }));
-    return await answer;
-  } finally {
-    ws.close();
-  }
-}
-
-const targets = async () =>
-  (await fetch(`http://127.0.0.1:${String(port)}/json/list`)).json();
-const documentTarget = async () => (await targets()).find(isShellDocument);
-
-async function inDocument(expression) {
-  const target = await documentTarget();
-  if (target === undefined) return undefined;
-  const result = await cdp(target.webSocketDebuggerUrl, "Runtime.evaluate", {
-    expression,
-    awaitPromise: true,
-    returnByValue: true,
-  }).catch(() => undefined);
-  if (result === undefined || result.exceptionDetails) return undefined;
-  return result.result.value;
-}
 
 async function shot(name) {
   if (!shots) return;
   mkdirSync(shots, { recursive: true });
-  const target = await documentTarget();
-  const { data } = await cdp(
-    target.webSocketDebuggerUrl,
-    "Page.captureScreenshot",
-    { format: "png" },
-  );
+  const target = (await targets()).find(isShellDocument);
+  const session = await cdp(target.webSocketDebuggerUrl);
+  const { data } = await session.send("Page.captureScreenshot", {
+    format: "png",
+  });
+  session.close();
   writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
-}
-
-let lastSeen;
-async function until(what, check, timeout = 30_000) {
-  const deadline = Date.now() + timeout;
-  lastSeen = undefined;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > deadline)
-      throw new Error(
-        `timed out: ${what}; last seen: ${JSON.stringify(lastSeen)}`,
-      );
-    await sleep(250);
-  }
 }
 
 /**
@@ -116,7 +58,7 @@ async function until(what, check, timeout = 30_000) {
  */
 const PICKER = `(() => {
   // the one drawn (a chooser kept mounted while hidden is not "up")
-  const sheet = [...document.querySelectorAll("section.picker")].find((n) => n.getClientRects().length > 0) ?? null;
+  const sheet = ${laidOut("section.picker")}[0] ?? null;
   if (sheet === null) return null;
   const field = sheet.querySelector(".picker-search input");
   const rows = [...sheet.querySelectorAll("[role=option]")];
@@ -159,25 +101,19 @@ const PICKER = `(() => {
 const picker = () => inDocument(PICKER);
 /** What has the keys and what is open, when no picker is. */
 const DESCRIBE = `({ active: document.activeElement?.outerHTML.slice(0, 200) ?? null, sheets: [...document.querySelectorAll(".mac-sheet")].map((n) => n.className + (n.getClientRects().length > 0 ? " (drawn)" : "")), pickers: document.querySelectorAll(".picker").length })`;
-const pickerSays = (what, check) =>
-  until(what, async () => {
-    const now = await picker();
-    lastSeen = now ?? (await inDocument(DESCRIBE));
-    return now !== null && now !== undefined && check(now) ? now : undefined;
-  });
-
-const failures = [];
-async function test(name, run) {
-  try {
-    await run();
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    failures.push(name);
-    // what was on the screen when it failed
-    await shot(`failed-${String(failures.length)}`).catch(() => undefined);
-    console.log(`not ok - ${name}\n  ${String(error.stack ?? error)}`);
-  }
-}
+const pickerSays = (what, says) => {
+  let last;
+  return until(
+    what,
+    async () => {
+      const now = await picker();
+      last = now ?? (await inDocument(DESCRIBE));
+      return now !== null && now !== undefined && says(now) ? now : undefined;
+    },
+    30_000,
+    async () => `last seen: ${JSON.stringify(last)}`,
+  );
+};
 
 /**
  * The keys, the same on any picker: what it showed at each step. `inEditor`
@@ -229,82 +165,65 @@ async function answers(name, inEditor) {
 }
 
 try {
-  await until("the window's document", () =>
-    inDocument(`document.querySelector("[data-region]") !== null`),
-  );
+  await until("the window's document", () => inDocument(DOCUMENT_DRAWN));
   // Two Workspaces on the Sidebar, and the Editor with a file of one: Go
   // to has both to list, the files picker the sample tree.
   app.cli([paths.workspaceB], paths.workspaceB);
   app.cli([paths.workspaceA], paths.workspaceA);
   app.cli(["src/core/core0.ts"], paths.workspaceA);
-  await until("the Editor with the keys", () =>
-    inDocument(
-      `document.hasFocus() && [...document.querySelectorAll(".region[data-of='editor']:not([data-hidden]) .view-lines")].some((el) => el.getBoundingClientRect().width > 0) && document.activeElement?.closest("[data-of='editor']") != null`,
-    ),
-  );
+  await until("the Editor with the keys", () => inDocument(EDITOR_HAS_KEYS));
 
   let goTo;
   let files;
-  await test("Go to (<D-q>g): the one picker, its keys", async () => {
+  await check("Go to (<D-q>g): the one picker, its keys", async () => {
     key("super+q");
     key("g");
     goTo = await answers("goto", false);
   });
 
-  await test("the Editor's files (<D-e>): the one picker, its keys", async () => {
-    // whatever the test before left open goes first
-    key("Escape");
-    await until("the Editor with the keys again", () =>
-      inDocument(
-        `document.hasFocus() && document.activeElement?.closest("[data-of='editor']") != null`,
-      ),
-    );
-    key("Escape");
-    key(FILES_KEY);
-    files = await answers("editor-files", true);
-  });
+  await check(
+    "the Editor's files (<D-e>): the one picker, its keys",
+    async () => {
+      // whatever the test before left open goes first
+      key("Escape");
+      await until("the Editor with the keys again", () =>
+        inDocument(
+          `document.hasFocus() && document.activeElement?.closest("[data-of='editor']") != null`,
+        ),
+      );
+      key("Escape");
+      key(FILES_KEY);
+      files = await answers("editor-files", true);
+    },
+  );
 
-  await test("one component, one look: the same bands, field, rows, fonts and colours", () => {
-    assert.ok(goTo && files, "both pickers were seen");
-    const [a, b] = [goTo.typed, files.typed];
-    // Go to says what its other key does under its list; the bands above
-    // are the same.
-    assert.deepEqual(a.bands.slice(0, 3), b.bands.slice(0, 3));
-    assert.deepEqual(a.bands.slice(0, 3), [
-      "picker-header",
-      "picker-search",
-      "picker-body",
-    ]);
-    assert.deepEqual(a.search, b.search);
-    assert.equal(a.row, b.row);
-    for (const part of Object.keys(a.look)) {
-      assert.deepEqual(a.look[part], b.look[part], `the ${part}'s look`);
-    }
-    // The selected row is a quiet wash of the accent under the ink
-    // (`docs/design-language.md`, "States, once"): its label keeps the ink,
-    // and its marks the accent every row's marks are in.
-    assert.equal(a.look.selectedMark.color, a.look.mark.color);
-    assert.equal(a.look.selectedLabel.color, a.look.row.color);
-  });
+  await check(
+    "one component, one look: the same bands, field, rows, fonts and colours",
+    () => {
+      assert.ok(goTo && files, "both pickers were seen");
+      const [a, b] = [goTo.typed, files.typed];
+      // Go to says what its other key does under its list; the bands above
+      // are the same.
+      assert.deepEqual(a.bands.slice(0, 3), b.bands.slice(0, 3));
+      assert.deepEqual(a.bands.slice(0, 3), [
+        "picker-header",
+        "picker-search",
+        "picker-body",
+      ]);
+      assert.deepEqual(a.search, b.search);
+      assert.equal(a.row, b.row);
+      for (const part of Object.keys(a.look)) {
+        assert.deepEqual(a.look[part], b.look[part], `the ${part}'s look`);
+      }
+      // The selected row is a quiet wash of the accent under the ink
+      // (`docs/design-language.md`, "States, once"): its label keeps the ink,
+      // and its marks the accent every row's marks are in.
+      assert.equal(a.look.selectedMark.color, a.look.mark.color);
+      assert.equal(a.look.selectedLabel.color, a.look.row.color);
+    },
+  );
 } catch (error) {
-  failures.push(String(error));
-  console.log(`not ok - ${String(error.stack ?? error)}`);
+  await run.threw(error);
 } finally {
-  app.stop();
-  if (failures.length === 0) {
-    try {
-      rmSync(root, {
-        recursive: true,
-        force: true,
-        maxRetries: 10,
-        retryDelay: 200,
-      });
-    } catch {
-      // What the app's last processes still write: the run's own, in tmp.
-    }
-  } else console.log(`the run's files: ${root}`);
-}
-if (failures.length > 0) {
-  console.log(`${String(failures.length)} failed`);
-  process.exit(1);
+  run.end();
 }

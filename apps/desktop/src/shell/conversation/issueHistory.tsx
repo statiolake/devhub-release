@@ -10,6 +10,7 @@
  * but the last entry's own.
  */
 
+import { isRecord } from "../../model/record";
 import { KeyedListeners } from "../../model/listeners";
 import {
   createContext,
@@ -33,7 +34,7 @@ import { IssueEvidenceProvider } from "./issueLinks";
 function stringsOf(value: unknown, into: string[]): void {
   if (typeof value === "string") into.push(value);
   else if (Array.isArray(value)) for (const one of value) stringsOf(one, into);
-  else if (typeof value === "object" && value !== null)
+  else if (isRecord(value))
     for (const one of Object.values(value)) stringsOf(one, into);
 }
 

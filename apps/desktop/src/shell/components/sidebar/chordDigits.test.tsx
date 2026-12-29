@@ -6,16 +6,17 @@
  * after the ninth keep their mark. Disarming puts every mark back.
  */
 
+import { nextMoment } from "../../../model/waiting.testKit";
+import { bareSnapshot } from "../../snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../../ipc/appShell";
 import type { ChordKeysWire } from "../../../ipc/window";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { modelCommitted } from "../../model/model.fixture";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { workspaceRow, scratchWorkspace } from "../../../ipc/appShell.testKit";
 import { fakeOf } from "../../../model/fake.testKit";
 
 // The document's Model hears the prefix once, for every test of the file.
@@ -50,35 +51,20 @@ afterEach(async () => {
 
 function workspace(n: number) {
   const name = `ws${String(n).padStart(2, "0")}`;
-  return {
-    id: `w-${name}`,
-    label: name,
-    location: { kind: "local" },
+  return workspaceRow(`w-${name}`, name, {
     root: `/home/example/${name}`,
     displayRoot: `~/${name}`,
     key: `/home/example/${name}`,
-    state: { kind: "available" },
-    pinned: true,
-    close: { kind: "idle" },
-    canCreateAgent: true,
-    agents: [],
-  };
+  });
 }
 
 function mount(count: number) {
-  const snapshot = {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
-    selection: { context: ON_SCRATCH },
-    sidebar: { width: 248 },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
+  const snapshot = bareSnapshot({
     workspaces: [
       scratchWorkspace({}),
       ...Array.from({ length: count }, (_u, i) => workspace(i + 1)),
     ],
-  } as unknown as AppSnapshotWire;
+  });
   const context = fakeOf<SidebarValue>("SidebarValue", {
     dispatch: vi.fn().mockResolvedValue(undefined),
     openLink: vi.fn(),
@@ -98,8 +84,7 @@ function mount(count: number) {
 }
 
 /** The digits are said after a pause on the prefix: none long here, without the tokens. */
-const paused = () =>
-  act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+const paused = () => act(() => nextMoment());
 
 /** Each top-level row's mark: its digit, or "glyph" for a drawn one. */
 function marks(container: HTMLElement): string[] {

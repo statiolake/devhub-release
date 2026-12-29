@@ -71,21 +71,12 @@
   transform: rotate(180deg);
 }
 
-/* The open picker: the menu under its control (`mac-float` with the one
-   row), over the composer's bar and never wider than it: in the narrowest
-   pane its rows are cut there and not by the pane. */
+/* The open picker: the float over its control, over the composer's bar and
+   never wider than it: in the narrowest pane its rows are cut there and not
+   by the pane. */
 .conversation-setting-menu {
-  position: absolute;
-  z-index: var(--z-pane-menu);
-  bottom: calc(100% + var(--space-1));
-  left: 0;
-  display: flex;
   width: max-content;
   max-width: min(24em, 100%);
-  max-height: 40vh;
-  flex-direction: column;
-  transform-origin: 0 100%;
-  animation: picker-popover-in var(--motion-base) var(--ease-enter);
 }
 
 /* Over the button it opened from, from its left edge; where the bar ends

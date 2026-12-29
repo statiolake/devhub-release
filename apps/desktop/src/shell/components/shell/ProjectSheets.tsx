@@ -23,13 +23,21 @@
  * at all.
  */
 
+import { useAskedAgain } from "./useAskedAgain";
+import { CLONE_A_PROJECT } from "./workspacePickerRows";
 import { useEffect, useState } from "react";
 import { cloneTarget, typedIn, type CloneLogin } from "../../../model/projects";
-import { failureHeadline } from "../../failure";
+import { failureWords } from "../../failure";
 import { usePicker } from "../../picker/PickerContext";
-import { cloneParentList, cloneParentOf } from "./cloneDestination";
+import {
+  cloneParentList,
+  cloneParentOf,
+  cloneTitle,
+  CHOOSE_THE_PARENT,
+} from "./cloneDestination";
 import { Picker } from "./Picker";
 import type { FoundFolders, AgentLaunch } from "../../../ipc/workspaceOpening";
+import { useReading, whileAsked } from "../../useReading";
 
 /**
  * The starting value for a path field: where projects live, with a trailing
@@ -38,15 +46,13 @@ import type { FoundFolders, AgentLaunch } from "../../../ipc/workspaceOpening";
 function useDefaultDirectory(): string | undefined {
   const { projectDefaultDirectory, reportFailure } = usePicker();
   const [directory, setDirectory] = useState<string>();
-  useEffect(() => {
-    let live = true;
-    void projectDefaultDirectory().then((value) => {
-      if (live) setDirectory(value);
-    }, reportFailure);
-    return () => {
-      live = false;
-    };
-  }, [projectDefaultDirectory, reportFailure]);
+  useEffect(
+    () =>
+      whileAsked(projectDefaultDirectory(), setDirectory, {
+        say: reportFailure,
+      }),
+    [projectDefaultDirectory, reportFailure],
+  );
   return directory;
 }
 
@@ -61,30 +67,10 @@ function useDefaultDirectory(): string | undefined {
 function useGitHubLogin(): CloneLogin {
   const { githubLogin } = usePicker();
   const [login, setLogin] = useState<CloneLogin>({ kind: "pending" });
-  useEffect(() => {
-    let live = true;
-    void githubLogin().then(
-      (answer) => {
-        if (live) setLogin(answer);
-      },
-      (error: unknown) => {
-        // `gh` not answering at all is the same kind of fact as `gh` saying it
-        // is signed out, and the preview line already knows how to say one of
-        // those. Without this the promise rejected into nothing, `login` stayed
-        // `pending` for the life of the sheet, and the row that clones a bare
-        // name was quietly missing with nothing on screen to say why.
-        if (!live) return;
-        setLogin({ kind: "unknown", reason: failureHeadline(error) });
-      },
-    );
-    // The answer can arrive after the sheet is gone — `gh` takes as long as it
-    // takes — and a hook that set state then would be answering a question
-    // nobody is still asking.
-    return () => {
-      live = false;
-    };
-  }, [githubLogin]);
-  return login;
+  // `gh` not answering at all is the same kind of fact as `gh` saying it is
+  // signed out, and the preview line says either.
+  const { failure } = useReading(githubLogin, setLogin);
+  return failure === undefined ? login : { kind: "unknown", reason: failure };
 }
 
 export interface ProjectSheetProps {
@@ -142,10 +128,7 @@ export function NewProjectSheet({
 }: ProjectSheetProps) {
   const { createProject } = usePicker();
   const defaultDirectory = useDefaultDirectory();
-  const [failure, setFailure] = useState<string>();
-  /** What was typed into the attempt that failed, so it comes back with it. */
-  const [typed, setTyped] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
+  const { attempt, problem, typed, askAgain } = useAskedAgain();
 
   // Where projects go, with whatever was already typed as the name of this
   // one. The caret lands after it, so a person who typed the whole name has
@@ -160,8 +143,6 @@ export function NewProjectSheet({
   return (
     <Picker
       preview="none"
-      // The picker's field is set up once, when it mounts, so re-asking is
-      // remounting — which is also how the wizard re-asks a step that failed.
       key={`${start ?? ""}:${String(attempt)}`}
       title="新しいプロジェクト"
       question={undefined}
@@ -181,14 +162,12 @@ export function NewProjectSheet({
           needsQuery: true,
         },
       ]}
-      problem={failure}
+      problem={problem}
       onChoose={(choice) => {
         void createProject(choice.query, withAgent).then(
           onDismiss,
           (error: unknown) => {
-            setFailure(failureHeadline(error));
-            setTyped(choice.query);
-            setAttempt((count) => count + 1);
+            askAgain(failureWords(error), choice.query);
           },
         );
       }}
@@ -231,8 +210,7 @@ export function CloneProjectSheet({
   const [typed, setTyped] = useState(initialQuery);
   const [draft, setDraft] = useState(initialQuery);
   const [parents, setParents] = useState<FoundFolders>();
-  const [failure, setFailure] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
+  const { attempt, problem, askAgain, say } = useAskedAgain();
 
   // Asked for once, when the sheet opens, rather than when the second question
   // is reached: the person is naming a repository for those seconds, and a
@@ -253,7 +231,7 @@ export function CloneProjectSheet({
       (error: unknown) => {
         if (abandon.signal.aborted) return;
         setParents({ folders: [], unanswered: undefined });
-        setFailure(failureHeadline(error));
+        say(failureWords(error));
       },
     );
     // The sheet is gone, so the walk it started is not wanted — and the signal
@@ -261,7 +239,7 @@ export function CloneProjectSheet({
     return () => {
       abandon.abort();
     };
-  }, [cloneParentDirectories]);
+  }, [cloneParentDirectories, say]);
 
   // What is going to be cloned, from what is in the field right now. The row
   // and the call that clones read the same value, so the preview cannot
@@ -275,7 +253,7 @@ export function CloneProjectSheet({
       <Picker
         preview="none"
         key={`repository:${String(attempt)}`}
-        title="プロジェクトをクローン"
+        title={CLONE_A_PROJECT}
         question={undefined}
         step={step}
         // The one thing here worth an example, because it is the form a person
@@ -303,10 +281,10 @@ export function CloneProjectSheet({
         // No row to take while it cannot be read, and the reason underneath —
         // rather than a row that exists only to refuse.
         note={previewed.kind === "unreadable" ? previewed.reason : undefined}
-        problem={failure}
+        problem={problem}
         onChoose={(choice) => {
           setTyped(choice.query);
-          setFailure(undefined);
+          say(undefined);
           setAsking("where");
         }}
         onCancel={onDismiss}
@@ -318,8 +296,8 @@ export function CloneProjectSheet({
     <Picker
       preview="none"
       key={`where:${String(attempt)}`}
-      title={`${name ?? "リポジトリ"} をクローン`}
-      question={`${name ?? "it"} のクローン先フォルダを選択してください。`}
+      title={cloneTitle(name)}
+      question={CHOOSE_THE_PARENT}
       step={step === undefined ? undefined : step + 1}
       // No starting value: the field filters the rows, so a path put there
       // first would hide the list it is meant to search. Where projects go
@@ -329,7 +307,7 @@ export function CloneProjectSheet({
         parents === undefined ? "クローン先の候補を読み込み中…" : undefined
       }
       note={parents?.unanswered?.shown}
-      problem={failure}
+      problem={problem}
       onChoose={(choice) => {
         if (committed.kind !== "clone") return;
         const parent = cloneParentOf(choice);
@@ -337,11 +315,8 @@ export function CloneProjectSheet({
           onDismiss,
           (error: unknown) => {
             // The reason is about the destination, so the question about the
-            // destination is the one asked again — with the reason under it,
-            // and a fresh field, which is what makes the sheet answer keys
-            // again after it locked itself on the row that was taken.
-            setFailure(failureHeadline(error));
-            setAttempt((count) => count + 1);
+            // destination is the one asked again.
+            askAgain(failureWords(error));
           },
         );
       }}
@@ -349,7 +324,7 @@ export function CloneProjectSheet({
         // Back to the repository, not out of the sheet: the person answered
         // one question and is being asked the next, and Escape undoes a step
         // wherever DevHub asks more than one.
-        setFailure(undefined);
+        say(undefined);
         setAsking("repository");
       }}
     />

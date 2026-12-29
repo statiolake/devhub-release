@@ -1,3 +1,4 @@
+import { aBrowserTabId } from "../../model/ids.testKit.js";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -55,7 +56,7 @@ async function script(guard: DocumentGuard, identifier: string) {
 function group() {
 	const guards = [1, 2, 3].map(() => new DocumentGuard(() => 0));
 	guards.forEach((guard, at) => {
-		guard.made(at + 1, guards[at - 1]);
+		guard.made(aBrowserTabId(at + 1), guards[at - 1]);
 	});
 	return guards as [DocumentGuard, DocumentGuard, DocumentGuard];
 }
@@ -154,6 +155,24 @@ describe("what an Agent did to a tab's document", () => {
 		expect(retried.touched()).toBeDefined();
 		retried.hear("Page.frameNavigated", NAVIGATED, undefined);
 		expect(retried.touched()).toBeUndefined();
+	});
+
+	it("has a script off that is not found, and leaves on what failed otherwise", async () => {
+		const guard = new DocumentGuard(() => 1);
+		await script(guard, "7");
+		guard.agentCommand("Fetch.enable");
+		guard.on({
+			devhub: async (method) => {
+				throw new Error(
+					method === "Fetch.disable" ? "closed" : "Script not found",
+				);
+			},
+			watchDocuments: async () => undefined,
+		});
+		const { removed, left } = await guard.takeOff();
+		expect(removed).toEqual(["新しいページで動くスクリプト 7"]);
+		expect(left).toEqual([expect.stringContaining("(closed)")]);
+		expect(await takeOff(guard)).toEqual([["Fetch.disable", {}]]);
 	});
 
 	it("is touched by certificates left unchecked, until a document after they are checked again", async () => {
@@ -571,14 +590,14 @@ describe("what an Agent did to a tab's document", () => {
 		const [first, second, third] = group();
 		third.lock([1]);
 		const late = new DocumentGuard();
-		late.made(4, first);
+		late.made(aBrowserTabId(4), first);
 		expect(late.locked()).toBe(true);
 		second.gone();
 		expect(first.locked()).toBe(true);
 		third.gone();
 		expect(first.locked()).toBe(false);
 		const alone = new DocumentGuard();
-		alone.made(5, undefined);
+		alone.made(aBrowserTabId(5), undefined);
 		first.agentCommand("Runtime.evaluate");
 		expect(late.touched()?.tab).toBe(1);
 		expect(alone.touched()).toBeUndefined();
@@ -615,8 +634,8 @@ describe("what an Agent did to a tab's document", () => {
 			new DocumentGuard(() => 0),
 			new DocumentGuard(() => 0),
 		];
-		opener.made(1);
-		popup.made(2, opener);
+		opener.made(aBrowserTabId(1));
+		popup.made(aBrowserTabId(2), opener);
 		opener.agentCommand("Runtime.evaluate");
 		goes(opener);
 		expect(opener.touched()?.tab).toBe(2);
@@ -681,7 +700,7 @@ describe("what an Agent did to a tab's document", () => {
 		expect(body("other")).not.toThrow();
 		// One whose document was not heard come: which request it was is not known.
 		const late = new DocumentGuard();
-		late.made(4, first);
+		late.made(aBrowserTabId(4), first);
 		expect(() => {
 			late.agentCommand("Network.getRequestPostData", { requestId: "other" });
 		}).toThrow(/本文は渡しません/u);
@@ -689,7 +708,7 @@ describe("what an Agent did to a tab's document", () => {
 
 	it("says which tab stands in a fill's way, and to open the page in a tab of its own", () => {
 		const said = touchedRefusal(
-			{ what: "Runtime.evaluate", at: 0, tab: 7 },
+			{ what: "Runtime.evaluate", at: 0, tab: aBrowserTabId(7) },
 			"fill-login",
 			[],
 		);

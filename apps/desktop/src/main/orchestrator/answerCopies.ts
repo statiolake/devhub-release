@@ -10,6 +10,8 @@ import { injected } from "../../model/injectedTexts.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { LeaderMemory } from "./leaderMemoryKeeper.js";
 
+const NOT_READ = "(読めなかった)";
+
 export interface AnswerCopiesPorts {
 	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log">;
@@ -181,8 +183,8 @@ export class AnswerCopies {
 						ID: String(id),
 						TASK: task,
 						WHO: sent.who,
-						TITLE: escalation?.title ?? "(読めなかった)",
-						BODY: escalation?.question.markdown ?? "(読めなかった)",
+						TITLE: escalation?.title ?? NOT_READ,
+						BODY: escalation?.question.markdown ?? NOT_READ,
 					});
 		if (store.escalation(id) !== undefined)
 			store.setLeaderTold(id, this.ports.now());

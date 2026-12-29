@@ -15,7 +15,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ExtensionContext } from "../../../../packages/extension-api/devhub.js";
 import {
   exec,
@@ -26,6 +26,7 @@ import {
   resolveProgram,
 } from "../../../../packages/extension-api/std/exec/index.js";
 import { runtimeUnavailable } from "../../src/model/runtimeMissing";
+import { pidRunning } from "../../src/main/ownedProcess.testKit.js";
 
 function part(
   role: "machine" | "toolchain" | "ui",
@@ -339,20 +340,40 @@ describe("std/exec in a machine part", () => {
       ["/bin/sh", "-c", `(sleep 30; touch ${marker}) & echo $$ $!; sleep 30`],
       { signal: controller.signal },
     );
-    let shell = 0;
-    let grandchild = 0;
-    for await (const line of stream) {
-      [shell, grandchild] = line.split(" ").map(Number) as [number, number];
-      controller.abort();
-    }
+    // The first line alone: the lines end only once the program has.
+    const line = await stream[Symbol.asyncIterator]().next();
+    const [shell, grandchild] = String(line.value).split(" ").map(Number) as [
+      number,
+      number,
+    ];
+    controller.abort();
     await endedWithin(stream.ended, 3000, () => shell);
     expect(Date.now() - started).toBeLessThan(5000);
     await new Promise((r) => setTimeout(r, 100));
-    // Gone, or a zombie nobody has reaped yet: no longer running.
-    const state = spawnSync("ps", ["-o", "stat=", "-p", String(grandchild)], {
-      encoding: "utf8",
-    }).stdout.trim();
-    expect(state === "" || state.startsWith("Z")).toBe(true);
+    expect(pidRunning(grandchild)).toBe(false);
+  });
+
+  it("kills what the program was starting as its group was signalled", async () => {
+    const controller = new AbortController();
+    const stream = lines(
+      machine,
+      ["/bin/sh", "-c", "sleep 30 & echo $$; wait"],
+      { signal: controller.signal },
+    );
+    const line = await stream[Symbol.asyncIterator]().next();
+    const shell = Number(line.value);
+    // As macOS does to one that is not in the group yet: the shell alone.
+    const real = process.kill.bind(process);
+    const kill = vi
+      .spyOn(process, "kill")
+      .mockImplementationOnce((pid, signal) => real(-pid, signal));
+    try {
+      controller.abort();
+      await endedWithin(stream.ended, 3000, () => shell);
+      expect(kill.mock.calls[0]).toEqual([-shell, "SIGKILL"]);
+    } finally {
+      kill.mockRestore();
+    }
   });
 
   it("cancels before it starts, and when a reader stops early", async () => {

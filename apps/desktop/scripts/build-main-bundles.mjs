@@ -44,11 +44,12 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isBuiltin } from "node:module";
 import { build } from "esbuild";
+import { layout, NODE_TARGET } from "./targets.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const src = join(root, "src");
 const out = join(root, "out");
-const bundleDirectory = join(out, "bundle");
+const bundleDirectory = join(root, layout.built.bundles);
 
 /** Each process: its loader's name under `out/bundle`, and its source entry. */
 export const ENTRIES = [
@@ -174,7 +175,7 @@ export async function buildMainBundles(outDir = bundleDirectory) {
       platform: "node",
       format: "esm",
       // Electron 44's Node is 24.
-      target: "node24",
+      target: NODE_TARGET,
       tsconfig: join(root, "tsconfig.main.json"),
       external: EXTERNAL,
       banner: { js: BANNER },

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { besidePages, boxesOverlap, stackPlace } from "./besidePages";
+import { boxesOverlap } from "../../model/geometry";
+import { besidePages, stackPlace } from "./besidePages";
 
 describe("whether two boxes share area", () => {
   it("is true where they share area, never where they only touch", () => {

@@ -36,7 +36,11 @@
  *   first. The arrows wrap; a page stops at either end.
  */
 
+import { clamp } from "./clamp.js";
 import { fuzzyMatch, type Ranked } from "./fuzzy.js";
+
+/** Said while the files a picker finds in are being listed. */
+export const LISTING_FILES = "ファイルの一覧を読み込み中…";
 
 export type { Ranked } from "./fuzzy.js";
 
@@ -200,7 +204,7 @@ export function movedTo(
   const above = field ? -1 : count - 1;
   if (at < 0) return by > 0 ? Math.min(by, count) - 1 : above;
   const to = at + by;
-  if (Math.abs(by) !== 1) return Math.max(0, Math.min(count - 1, to));
+  if (Math.abs(by) !== 1) return clamp(to, 0, count - 1);
   return to < 0 ? above : to % count;
 }
 
@@ -290,13 +294,9 @@ function withRanked<T extends Candidate>(
 
 export function openPicker<T extends Candidate>(
   items: readonly T[],
-  options: {
-    readonly query?: string;
-    readonly pinned?: readonly T[];
-    readonly ordered?: boolean;
-    /** The row to start on (a picker resumed as it was). */
-    readonly chosen?: string;
-  } = {},
+  options: Partial<
+    Pick<PickerState<T>, "query" | "pinned" | "ordered" | "chosen">
+  > = {},
 ): PickerState<T> {
   const query = options.query ?? "";
   const ordered = options.ordered === true;
@@ -358,12 +358,7 @@ export function setItems<T extends Candidate>(
 ): PickerState<T> {
   if (items === state.items) return state;
   const old = state.items;
-  if (
-    old.length > 0 &&
-    items.length >= old.length &&
-    items[0] === old[0] &&
-    items[old.length - 1] === old[old.length - 1]
-  ) {
+  if (isGrown(old, items)) {
     return items.length === old.length
       ? { ...state, items }
       : addItems(state, items.slice(old.length));
@@ -434,4 +429,14 @@ export function activeRow<T extends Candidate>(
   state: PickerState<T>,
 ): T | undefined {
   return state.rows[state.active]?.item;
+}
+
+/** Whether `items` is `old` with more after it: its ends are where they were. */
+export function isGrown<T>(old: readonly T[], items: readonly T[]): boolean {
+  return (
+    old.length > 0 &&
+    items.length >= old.length &&
+    items[0] === old[0] &&
+    items[old.length - 1] === old[old.length - 1]
+  );
 }

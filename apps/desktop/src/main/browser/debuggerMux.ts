@@ -33,6 +33,7 @@
  * first, so it is judged against contexts it has heard of, never a guess.
  */
 
+import { textOrJson } from "../../model/jsonValue.js";
 import { failureStack } from "../../model/failure.js";
 import { Listeners } from "../../model/listeners.js";
 import {
@@ -55,11 +56,12 @@ import type { LookMethod } from "./pagePoint.js";
 import { PagePress } from "./pagePress.js";
 import { PageWorlds } from "./worlds.js";
 import { Refusal } from "../../model/refusal.js";
+import type { BrowserFileChooser } from "./types.js";
 
 export type DebuggerEventListener = (
 	method: string,
 	params: Record<string, unknown>,
-	sessionId: string | undefined,
+	cdpSession: string | undefined,
 ) => void;
 
 /** What the mux needs of a web contents: its debugger, and whether it is gone. */
@@ -71,7 +73,7 @@ export interface DebuggerTarget {
 		sendCommand(
 			method: string,
 			params?: unknown,
-			sessionId?: string,
+			cdpSession?: string,
 		): Promise<unknown>;
 		on(
 			event: "message",
@@ -79,7 +81,7 @@ export interface DebuggerTarget {
 				event: unknown,
 				method: string,
 				params: Record<string, unknown>,
-				sessionId: string,
+				cdpSession: string,
 			) => void,
 		): unknown;
 		on(
@@ -90,6 +92,8 @@ export interface DebuggerTarget {
 	isDestroyed(): boolean;
 }
 
+const tabClosed = () => new Refusal("タブは閉じている。");
+
 /** The browser is switched off for Agents: said to the Agent as is. */
 export class GateClosed extends NotAllowed {}
 
@@ -98,7 +102,7 @@ export interface MuxClient {
 	send(
 		method: string,
 		params?: Readonly<Record<string, unknown>>,
-		sessionId?: string,
+		cdpSession?: string,
 	): Promise<unknown>;
 	/** Stop hearing this page. The attachment ends with the last client. */
 	close(): void;
@@ -112,9 +116,7 @@ export function refuseOnParameters(
 	if (method === "Page.navigate" || method === "Network.loadNetworkResource") {
 		const url = params["url"];
 		// An address that is not text is no address, whatever it reads as.
-		const refused = navigationRefusal(
-			typeof url === "string" ? url : JSON.stringify(url ?? null),
-		);
+		const refused = navigationRefusal(textOrJson(url ?? null));
 		if (refused !== undefined) return refused;
 	}
 	// A drag's files are given by the person's leave (`cdpEndpoint.ts`,
@@ -150,13 +152,6 @@ export type DevHubMethod =
 	| "Input.dispatchDragEvent"
 	| EndMethod;
 
-/** A page's file chooser, held instead of a dialog while an Agent has the page. */
-export interface FileChooserOpened {
-	readonly backendNodeId: number;
-	readonly sessionId?: string;
-	readonly multiple: boolean;
-}
-
 /**
  * What hears an Agent's command before it goes (`DebuggerMux.onAgentCommand`):
  * nothing, or a promise the command waits for.
@@ -164,7 +159,7 @@ export interface FileChooserOpened {
 export type AgentCommandListener = (
 	method: string,
 	params: Readonly<Record<string, unknown>>,
-	sessionId: string | undefined,
+	cdpSession: string | undefined,
 ) => Promise<void> | undefined;
 
 export class DebuggerMux {
@@ -195,8 +190,8 @@ export class DebuggerMux {
 	/** Which worlds an Agent may reach (`worlds.ts`). */
 	private readonly worlds = new PageWorlds();
 	/** An Agent's presses, pressed in the page (`pagePress.ts`). */
-	private readonly press = new PagePress((method, params, sessionId) =>
-		this.command(method, params, sessionId),
+	private readonly press = new PagePress((method, params, cdpSession) =>
+		this.command(method, params, cdpSession),
 	);
 	/** The commands sent and not yet answered, by how each is refused. */
 	private readonly inFlight = new Set<(error: Error) => void>();
@@ -207,7 +202,7 @@ export class DebuggerMux {
 	/** Whether file choosers were last intercepted on the attachment. */
 	private choosersHeld = false;
 	private readonly chooserListeners = new Listeners<
-		(chooser: FileChooserOpened) => void
+		(chooser: BrowserFileChooser) => void
 	>();
 	/** The attachment is the mux's own (not one it found already made). */
 	private attachedHere = false;
@@ -258,43 +253,47 @@ export class DebuggerMux {
 	): MuxClient {
 		this.ensureAttached();
 		const attached = new Set<unknown>();
-		const tell: DebuggerEventListener = (method, params, sessionId) => {
+		const tell: DebuggerEventListener = (method, params, cdpSession) => {
 			const told = this.guard.told(method, params);
 			if (told === undefined) return;
 			if (method === "Target.attachedToTarget")
 				attached.add(params["sessionId"]);
-			listener(method, told, sessionId);
+			listener(method, told, cdpSession);
 		};
 		const off = this.listeners.add(tell);
 		let open = true;
 		this.clientCount += 1;
 		this.clientsChanged();
 		return {
-			send: async (method, params = {}, sessionId) => {
+			send: async (method, params = {}, cdpSession) => {
 				if (!open) throw new Refusal("このページへの接続は閉じている。");
 				const shut = options.gate?.();
 				if (shut !== undefined) throw new GateClosed(shut);
 				if (!pageMethodAllowed(method)) throw new PolicyRefusal(method);
 				const refused = refuseOnParameters(method, params);
 				if (refused !== undefined) throw new NotAllowed(refused);
-				if (this.target.isDestroyed()) throw new Refusal("タブは閉じている。");
+				if (this.target.isDestroyed()) throw tabClosed();
 				this.ensureAttached();
-				const key = sessionId ?? "";
+				const key = cdpSession ?? "";
 				if (method === "Runtime.disable") return {};
 				if (this.worlds.read(method, params).namesContext)
-					await this.enableRuntime(key, sessionId);
+					await this.enableRuntime(key, cdpSession);
 				const outside = this.worlds.refuse(method, params, key);
 				if (outside !== undefined) throw new PolicyRefusal(method, outside);
 				if (method === "Runtime.enable") {
 					if (!this.runtimeEnabled.has(key))
-						return await this.enableRuntime(key, sessionId);
+						return await this.enableRuntime(key, cdpSession);
 					// Told once what this client sent before has answered, as
 					// Chromium would: Playwright files a context under its
 					// frame, and learns its frames from `Page.getFrameTree`,
 					// sent just before.
-					await this.command(method, params, sessionId);
+					await this.command(method, params, cdpSession);
 					for (const context of this.contexts.get(key)?.values() ?? []) {
-						listener("Runtime.executionContextCreated", { context }, sessionId);
+						listener(
+							"Runtime.executionContextCreated",
+							{ context },
+							cdpSession,
+						);
 					}
 					return {};
 				}
@@ -304,7 +303,7 @@ export class DebuggerMux {
 				// acts, so the person sees the press land where the cursor is.
 				const arrivals: Promise<void>[] = [];
 				this.commandListeners.each((listener) => {
-					const arrival = listener(method, params, sessionId);
+					const arrival = listener(method, params, cdpSession);
 					if (arrival !== undefined) arrivals.push(arrival);
 				});
 				if (arrivals.length > 0) {
@@ -313,8 +312,7 @@ export class DebuggerMux {
 					// tab, while the cursor was on its way.
 					const shutNow = options.gate?.();
 					if (shutNow !== undefined) throw new GateClosed(shutNow);
-					if (this.target.isDestroyed())
-						throw new Refusal("タブは閉じている。");
+					if (this.target.isDestroyed()) throw tabClosed();
 				}
 				const input = method.startsWith("Input.");
 				if (input && this.guard.locked()) {
@@ -330,14 +328,14 @@ export class DebuggerMux {
 					// A press never reaches Chromium as one: it would take the
 					// keyboard from the person (`pagePress.ts`).
 					if (this.press.handles(method, params))
-						return await this.press.mouse(params, sessionId);
-					const answer = await this.command(method, params, sessionId);
+						return await this.press.mouse(params, cdpSession);
+					const answer = await this.command(method, params, cdpSession);
 					const refused = this.worlds.refuseAnswer(method, answer, key);
 					if (refused !== undefined) {
 						await this.command(
 							"Runtime.releaseObject",
 							{ objectId: refused.objectId },
-							sessionId,
+							cdpSession,
 						).catch(() => undefined);
 						throw new PolicyRefusal(method, refused.reason);
 					}
@@ -352,7 +350,7 @@ export class DebuggerMux {
 								tell(
 									"Target.attachedToTarget",
 									{ ...one, waitingForDebugger: false },
-									sessionId,
+									cdpSession,
 								);
 					return answer;
 				} finally {
@@ -409,16 +407,16 @@ export class DebuggerMux {
 	async devhub(
 		method: DevHubMethod,
 		params: Readonly<Record<string, unknown>> = {},
-		sessionId?: string,
+		cdpSession?: string,
 	): Promise<unknown> {
-		if (this.target.isDestroyed()) throw new Refusal("タブは閉じている。");
+		if (this.target.isDestroyed()) throw tabClosed();
 		this.ensureAttached();
 		// DevHub's typing for an Agent (a fill) is the Agent's input, not the
 		// person's (`agentInputActive`).
 		const input = method.startsWith("Input.");
 		if (input) this.inputInFlight += 1;
 		try {
-			return await this.command(method, params, sessionId);
+			return await this.command(method, params, cdpSession);
 		} finally {
 			if (input) {
 				this.inputInFlight -= 1;
@@ -443,7 +441,7 @@ export class DebuggerMux {
 	 * showed no dialog, and the chooser waits for files
 	 * (`DOM.setFileInputFiles`, through `devhub`).
 	 */
-	onFileChooser(listener: (chooser: FileChooserOpened) => void): () => void {
+	onFileChooser(listener: (chooser: BrowserFileChooser) => void): () => void {
 		return this.chooserListeners.add(listener);
 	}
 
@@ -561,28 +559,28 @@ export class DebuggerMux {
 		}
 		if (this.wired) return;
 		this.wired = true;
-		this.target.debugger.on("message", (_event, method, params, sessionId) => {
-			const verdict = this.worlds.event(method, params, sessionId);
+		this.target.debugger.on("message", (_event, method, params, cdpSession) => {
+			const verdict = this.worlds.event(method, params, cdpSession);
 			if (verdict === "resume") {
 				// A pause in a world that is not the Agent's (the preload's,
 				// Electron's bundle): nobody may act in it, so nobody hears it.
 				void this.command(
 					"Debugger.resume",
 					{},
-					sessionId.length === 0 ? undefined : sessionId,
+					cdpSession.length === 0 ? undefined : cdpSession,
 				).catch(() => undefined);
 				return;
 			}
 			if (verdict === "keep") return;
-			this.track(method, params, sessionId);
-			this.guard.hear(method, params, sessionId);
-			if (this.guard.locked()) this.goOnUnheard(method, params, sessionId);
+			this.track(method, params, cdpSession);
+			this.guard.hear(method, params, cdpSession);
+			if (this.guard.locked()) this.goOnUnheard(method, params, cdpSession);
 			if (method === "Page.fileChooserOpened") {
 				const node = params["backendNodeId"];
 				if (typeof node === "number") {
-					const chooser: FileChooserOpened = {
+					const chooser: BrowserFileChooser = {
 						backendNodeId: node,
-						...(sessionId.length === 0 ? {} : { sessionId }),
+						...(cdpSession.length === 0 ? {} : { cdpSession }),
 						multiple: params["mode"] === "selectMultiple",
 					};
 					this.chooserListeners.tell(chooser);
@@ -591,7 +589,7 @@ export class DebuggerMux {
 			this.listeners.tell(
 				method,
 				params,
-				sessionId.length === 0 ? undefined : sessionId,
+				cdpSession.length === 0 ? undefined : cdpSession,
 			);
 		});
 		this.target.debugger.on("detach", () => {
@@ -615,9 +613,9 @@ export class DebuggerMux {
 	private goOnUnheard(
 		method: string,
 		params: Record<string, unknown>,
-		sessionId: string,
+		cdpSession: string,
 	): void {
-		const from = sessionId.length === 0 ? undefined : sessionId;
+		const from = cdpSession.length === 0 ? undefined : cdpSession;
 		const unlessGone = () => undefined;
 		if (method === "Debugger.paused")
 			void this.command("Debugger.resume", {}, from).catch(unlessGone);
@@ -635,28 +633,28 @@ export class DebuggerMux {
 	private track(
 		method: string,
 		params: Record<string, unknown>,
-		sessionId: string,
+		cdpSession: string,
 	): void {
 		this.press.event(method, params);
 		if (method === "Runtime.executionContextCreated") {
 			const context = params["context"] as Record<string, unknown> | undefined;
 			if (context === undefined) return;
-			let known = this.contexts.get(sessionId);
+			let known = this.contexts.get(cdpSession);
 			if (known === undefined) {
 				known = new Map();
-				this.contexts.set(sessionId, known);
+				this.contexts.set(cdpSession, known);
 			}
 			known.set(context["id"], context);
 		} else if (method === "Runtime.executionContextDestroyed") {
-			this.contexts.get(sessionId)?.delete(params["executionContextId"]);
+			this.contexts.get(cdpSession)?.delete(params["executionContextId"]);
 		} else if (method === "Runtime.executionContextsCleared") {
-			this.contexts.delete(sessionId);
+			this.contexts.delete(cdpSession);
 		} else if (method === "Target.attachedToTarget") {
-			const known = this.children.get(sessionId) ?? new Map();
-			this.children.set(sessionId, known.set(params["sessionId"], params));
+			const known = this.children.get(cdpSession) ?? new Map();
+			this.children.set(cdpSession, known.set(params["sessionId"], params));
 		} else if (method === "Target.detachedFromTarget") {
 			const child = params["sessionId"];
-			this.children.get(sessionId)?.delete(child);
+			this.children.get(cdpSession)?.delete(child);
 			if (typeof child === "string") {
 				this.contexts.delete(child);
 				this.children.delete(child);
@@ -672,11 +670,11 @@ export class DebuggerMux {
 	 */
 	private enableRuntime(
 		key: string,
-		sessionId: string | undefined,
+		cdpSession: string | undefined,
 	): Promise<unknown> {
 		const standing = this.runtimeEnabled.get(key);
 		if (standing !== undefined) return standing;
-		const enabled = this.command("Runtime.enable", {}, sessionId);
+		const enabled = this.command("Runtime.enable", {}, cdpSession);
 		this.runtimeEnabled.set(key, enabled);
 		enabled.catch(() => {
 			if (this.runtimeEnabled.get(key) === enabled)
@@ -695,12 +693,12 @@ export class DebuggerMux {
 	private command(
 		method: string,
 		params?: unknown,
-		sessionId?: string,
+		cdpSession?: string,
 	): Promise<unknown> {
 		return new Promise((resolve, reject) => {
 			this.inFlight.add(reject);
 			this.target.debugger
-				.sendCommand(method, params, sessionId)
+				.sendCommand(method, params, cdpSession)
 				.then(resolve, (error: unknown) => {
 					reject(
 						error instanceof Error &&

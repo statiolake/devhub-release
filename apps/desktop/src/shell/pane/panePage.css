@@ -61,7 +61,7 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
-  background: var(--terminal-background, var(--surface));
+  background: var(--surface);
 }
 
 /* What the page draws has the whole pane. */
@@ -93,7 +93,7 @@
   justify-content: center;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--line);
+  border: var(--hairline) solid var(--line);
   border-radius: var(--radius-large);
   background: none;
   color: var(--secondary);
@@ -112,13 +112,13 @@
   position: absolute;
   z-index: var(--z-chrome);
   border-radius: var(--radius-large);
-  box-shadow: 0 0 0 1px var(--level-edge);
+  box-shadow: 0 0 0 var(--hairline) var(--level-edge);
   pointer-events: none;
   transition: box-shadow var(--motion-fast) var(--ease-standard);
 }
 
 .pane-edge[data-focused] {
-  box-shadow: 0 0 0 1px var(--focus-ring);
+  box-shadow: 0 0 0 var(--hairline) var(--focus-ring);
 }
 
 /* A terminal that receives its tab's broadcast (`pane broadcast`): what is
@@ -126,18 +126,18 @@
    warning's colour where the focus edge is drawn; the terminal with the
    keys keeps its focus edge. It turns with the edge's own transition. */
 .pane-edge[data-broadcast]:not([data-focused]) {
-  box-shadow: 0 0 0 1px var(--severity-warning);
+  box-shadow: 0 0 0 var(--hairline) var(--severity-warning);
 }
 
 /* A key had nothing to do in the pane (no pane that way): its edge is lit
    and nudges 2px left and right once, as a locked tab's lock answers
-   (`devhub-tab-lock-*`), then is gone. */
+   (`mac-refused-nudge`), then is gone. */
 .pane-edge[data-refused] {
   opacity: 0;
   box-shadow: 0 0 0 2px var(--focus-ring);
   animation:
     pane-refused calc(var(--motion-fast) * 4) var(--ease-standard),
-    pane-refused-nudge calc(var(--motion-fast) * 4 * var(--motion-travel))
+    mac-refused-nudge calc(var(--motion-fast) * 4 * var(--motion-travel))
       var(--ease-standard);
 }
 
@@ -145,21 +145,6 @@
   25%,
   75% {
     opacity: 1;
-  }
-}
-
-@keyframes pane-refused-nudge {
-  0%,
-  25%,
-  75%,
-  100% {
-    transform: translateX(0);
-  }
-  42% {
-    transform: translateX(-2px);
-  }
-  58% {
-    transform: translateX(2px);
   }
 }
 
@@ -207,13 +192,13 @@ body.is-moving-pane {
    in a pane. */
 :root:is([data-keys-off-panes], [data-window-not-key])
   .pane-edge[data-focused] {
-  box-shadow: 0 0 0 1px var(--level-edge);
+  box-shadow: 0 0 0 var(--hairline) var(--level-edge);
 }
 
 /* A receiver says so whatever has the keys. */
 :root:is([data-keys-off-panes], [data-window-not-key])
   .pane-edge[data-broadcast] {
-  box-shadow: 0 0 0 1px var(--severity-warning);
+  box-shadow: 0 0 0 var(--hairline) var(--severity-warning);
 }
 
 /* So does a pane an Agent acts on. */
@@ -295,10 +280,8 @@ body.is-moving-pane {
   box-shadow: none;
   color: var(--primary);
   transition:
-    background-color calc(var(--motion-fast) * var(--motion-travel))
-      var(--ease-standard),
-    box-shadow calc(var(--motion-fast) * var(--motion-travel))
-      var(--ease-standard);
+    background-color var(--motion-move),
+    box-shadow var(--motion-move);
 }
 
 .pane-handle > * {
@@ -307,8 +290,8 @@ body.is-moving-pane {
   height: var(--control-height-small);
   overflow: hidden;
   transition:
-    width calc(var(--motion-fast) * var(--motion-travel)) var(--ease-standard),
-    opacity calc(var(--motion-fast) * var(--motion-travel)) var(--ease-standard);
+    width var(--motion-move),
+    opacity var(--motion-move);
 }
 
 .pane-handle svg {
@@ -363,8 +346,8 @@ body.is-moving-pane {
   opacity: 0;
   color: var(--secondary);
   transition:
-    width calc(var(--motion-fast) * var(--motion-travel)) var(--ease-standard),
-    opacity calc(var(--motion-fast) * var(--motion-travel)) var(--ease-standard);
+    width var(--motion-move),
+    opacity var(--motion-move);
 }
 
 /* At rest: only what says a state, each glyph 4 from the next. A press

@@ -13,7 +13,6 @@ import {
 	CONTAINER_GIT_ROOT,
 	CONTAINER_OVERRIDE_FILE,
 	configArguments,
-	mainCheckout,
 	parseDevcontainerJson,
 	planWorkspace,
 	containerCommonDir,
@@ -24,7 +23,8 @@ import {
 	upArguments,
 	type WorktreeFacts,
 } from "./worktreeMount.js";
-import { gitdirLink } from "./gitDirectory.js";
+import { mainCheckout } from "../../model/worktrees.js";
+import { gitdirLink } from "../../model/gitdirLink.js";
 
 const MAIN = "/Users/me/src/vscode-pahcer-ui";
 const COMMON = `${MAIN}/.git`;

@@ -9,6 +9,7 @@
  * move, by transform and opacity (`orchestratorScreen.css`, "the stack").
  */
 
+import { isNowhere } from "../window/focusAt";
 import type { NavigationDirection } from "../../model/navigationHistory";
 import {
   useCallback,
@@ -25,10 +26,7 @@ export type Nav = "idle" | "push" | "pop";
 /** Whether focus is where the pane may move it: inside it, or nowhere. */
 export function focusIsOurs(pane: HTMLElement | null): boolean {
   const active = document.activeElement;
-  return (
-    pane !== null &&
-    (active === null || active === document.body || pane.contains(active))
-  );
+  return pane !== null && (isNowhere(active) || pane.contains(active));
 }
 
 export interface NavStack<T> {

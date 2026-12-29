@@ -7,27 +7,27 @@
  *
  * A shape the model owns is not spelled again here: a list names the fields
  * of it that leave main, and both the type and the value come from the list
- * (`ipc/sent.ts`). What is spelled here is what only the wire has: a field
- * main adds, and one the projection (`model/wire.ts`) says in another way.
+ * (`model/sent.ts`). What is spelled here is what only the wire has: a field
+ * main adds, and one the projection (`main/shell/snapshotWire.ts`) says in another way.
  */
 
-import { session } from "./takes.js";
+import type { PageId } from "../model/pageId.js";
+import type { ExtensionTaskEntries } from "../model/taskCommands.js";
+import type { QuestionInput } from "../model/questionInput.js";
+import type { ApiAsk } from "../model/apiKey.js";
+import { session, confirmation, agentProfile } from "./takes.js";
 import type { DrawnAgent } from "../model/drawnAgent.js";
 import type { QuestionAnswerWire } from "./quickPick.js";
-import type { PageLook } from "../model/pageKinds.js";
 import type { Theme } from "../model/themes/theme.js";
 import { call, family, state } from "./calls.js";
-import type { TaskCommandsWire } from "./extensionCommands.js";
-import type { SentFields, Sent } from "./sent.js";
+import type { SentFields, Sent } from "../model/sent.js";
 import {
 	agent,
 	by,
 	flag,
-	type PageGiven,
 	kinds,
 	kindsOf,
 	listOf,
-	made,
 	named,
 	oneOf,
 	optional,
@@ -44,10 +44,9 @@ import type {
 	AppSnapshot as ModelSnapshot,
 	WorkspaceSnapshot as ModelWorkspace,
 } from "../model/appModel.js";
-import type { BrowserChromeWire } from "./pageHost.js";
 import type { PromptCache } from "../model/usage.js";
 import type { MachineSilence } from "../model/machineSilence.js";
-import { type AgentId, agentProfileId } from "../model/ids.js";
+import { type AgentId, type WorkspaceId } from "../model/ids.js";
 import type { TitleBarMode } from "../model/configTables/appearance.js";
 import { AGENT_NAME_RULE, isAgentName } from "../model/agentName.js";
 import type { AgentFailure } from "../model/agentFailure.js";
@@ -65,8 +64,8 @@ import type {
 import type { AgentGrant, HeldGrants, TerminalGrant } from "../model/grants.js";
 import {
 	type AppReadiness,
-	confirmationId,
 	type ConfirmationOutcomePurpose,
+	type IntentOutcome,
 } from "../model/intents.js";
 import {
 	type OrchestratorView,
@@ -78,9 +77,6 @@ import {
 	smartButtonsSpot,
 } from "../model/smartButtons.js";
 import type { TerminalActivity } from "../model/terminalActivity.js";
-
-export const APP_SHELL_SCHEMA_VERSION = 1 as const;
-export const MAX_SAFE_JS_INTEGER = 9007199254740991 as const;
 
 export interface AgentProfileWire
 	extends Sent<
@@ -111,26 +107,6 @@ export const AGENT_LAUNCH_FIELDS = {
 	step: true,
 	blank: true,
 } as const satisfies SentFields<AgentLaunch>;
-/**
- * What is known of an API key, said without it: it is there; none is; or it
- * could not be looked at (a locked Keychain), and may be there: `unread` says
- * why, complete on its own.
- */
-export type KeyStateWire =
-	| "registered"
-	| "missing"
-	| { readonly unread: string };
-
-/**
- * What the person does about an API key that cannot be had, never the key:
- * register it at the reference `register` (`ShellBridge.registerSecret`),
- * which is offered only where none is there, or what `hint` says of why it
- * could not be read.
- */
-export type KeyRemedyWire =
-	| { readonly register: string; readonly hint?: undefined }
-	| { readonly register?: undefined; readonly hint: string };
-
 /**
  * Why an operation on one Agent was refused: drawn in that Agent's own pane
  * and on its own row, never as an app-wide alert (a failure is shown at its
@@ -209,20 +185,8 @@ export interface AgentWire extends Sent<ModelAgent, typeof AGENT_FIELDS> {
 	 * its own profile.
 	 */
 	readonly account?: string;
-	/**
-	 * Claude's 5-hour limit stopped this Agent and DevHub asks whether to go
-	 * on with the API key (`[claude] api_switch_five_hour = "ask"`): when it
-	 * resets, and the names of every Agent the one answer covers.
-	 */
-	readonly apiAsk?: {
-		readonly resetsAt?: number;
-		readonly agents: readonly string[];
-		/**
-		 * No API key can be read: 「API で続ける」 is not offered, and this is
-		 * what the person does about it.
-		 */
-		readonly noKey?: KeyRemedyWire;
-	};
+	/** Claude's 5-hour limit stopped this Agent, and DevHub asks what it goes on with. */
+	readonly apiAsk?: ApiAsk;
 	/**
 	 * DevHub's questions to the person about this Agent's use of a secret
 	 * (`Credentials.questions`: a login filled, a command run with a secret,
@@ -313,8 +277,6 @@ export type OrchestratorViewStateWire = Sent<
 	typeof ORCHESTRATOR_VIEW_FIELDS
 >;
 
-const confirmation = made(confirmationId, "a question's id");
-
 /**
  * What a page asks the model for: the model's own intents (`UserIntent`),
  * those a page may raise, with what each takes. Main's own (a rename back, a
@@ -384,7 +346,7 @@ export const pageIntent = kinds("type", {
 	 */
 	create_agent: {
 		workspaceId: workspace,
-		profileId: made(agentProfileId, "an Agent profile's id"),
+		profileId: agentProfile,
 		resume: optional(session),
 	},
 	rename_agent: {
@@ -439,27 +401,8 @@ export const pageIntent = kinds("type", {
 });
 export type PageIntent = Taken<typeof pageIntent>;
 /** The same as a page spells it, its ids plain text. */
-export type AppIntentWire = PageGiven<PageIntent>;
+export type AppIntentWire = PageIntent;
 
-export type AppOutcomeWire =
-	| { readonly kind: "noop"; readonly snapshot: AppSnapshotWire }
-	| { readonly kind: "updated"; readonly snapshot: AppSnapshotWire }
-	| {
-			readonly confirmationId: string;
-			readonly kind: "confirmation_required";
-			readonly purpose: ConfirmationPurposeWire;
-			readonly snapshot: AppSnapshotWire;
-	  }
-	| {
-			readonly kind: "deferred";
-			readonly operationId: string;
-			readonly snapshot: AppSnapshotWire;
-	  }
-	| { readonly kind: "detached"; readonly snapshot: AppSnapshotWire }
-	| {
-			readonly kind: "persistence_degraded";
-			readonly snapshot: AppSnapshotWire;
-	  };
 export interface AppSnapshotWire
 	extends Sent<
 		ModelSnapshot,
@@ -469,9 +412,8 @@ export interface AppSnapshotWire
 		}
 	> {
 	/** The Workspace the content area holds; absent: none (`AppModel.showing`). */
-	readonly showing?: string;
+	readonly showing?: WorkspaceId;
 	readonly readiness: AppReadiness;
-	readonly schemaVersion: 1;
 	readonly selection: { readonly context: ContextWire };
 	/**
 	 * The agent the Orchestrator row shows, while one is assigned. It is
@@ -483,14 +425,14 @@ export interface AppSnapshotWire
 	 * configuration's order: a task's action area offers those whose `when`
 	 * holds (`model/taskCommands.ts`). Absent: none.
 	 */
-	readonly taskCommands?: readonly TaskCommandsWire[];
+	readonly taskCommands?: readonly ExtensionTaskEntries[];
 	/**
 	 * The Workspace that is the Orchestrator row's (the orchestrator's
 	 * folder), as Scratch's is Scratch's: never one of the ordinary rows, its
 	 * other agents drawn under the Orchestrator row. Absent while none is
 	 * open. See `docs/orchestrator.md`.
 	 */
-	readonly orchestratorWorkspaceId?: string;
+	readonly orchestratorWorkspaceId?: WorkspaceId;
 	/** The Keep awake switch is on: the Mac is kept from idle sleep. */
 	readonly keepAwake?: true;
 	/**
@@ -528,24 +470,6 @@ export interface AppSnapshotWire
 	readonly visited?: readonly ContextWire[];
 	/** The Orchestrator pane, as the model has it (`OrchestratorViewStateWire`). */
 	readonly orchestratorView?: OrchestratorViewStateWire;
-	/**
-	 * How many closed Agents and Workspaces `Cmd+Q Shift+T` could reopen
-	 * (`model/recentlyClosed.ts`). Main's, so only main's own snapshot for the
-	 * chords and the command line says it; absent means not said, and the command
-	 * is offered for main to decide.
-	 */
-	readonly recentlyClosed?: number;
-	/**
-	 * The keys are in the selected Workspace's tree, not the Sidebar: there
-	 * `Cmd+Q X`, `,`, `N` and `P` are the pane's and the tab's. Main's, like
-	 * `recentlyClosed`; absent is not.
-	 */
-	readonly keysInPanes?: true;
-	/**
-	 * The selected Workspace's browser, which its commands ask of
-	 * (`model/browserCommands.ts`): main's, like `recentlyClosed`.
-	 */
-	readonly browser?: BrowserChromeWire;
 }
 
 const SMART_BUTTONS_SPOT_FIELDS = {
@@ -618,6 +542,17 @@ export type ConfirmationPurposeWire = Sent<
 	ConfirmationOutcomePurpose,
 	typeof CONFIRMATION_FIELDS
 >;
+
+/** What came of an intent, its snapshot as the pages are sent it. */
+export const OUTCOME_FIELDS = {
+	kind: true,
+	confirmationId: true,
+	purpose: CONFIRMATION_FIELDS,
+	operationId: true,
+} as const satisfies SentFields<IntentOutcome>;
+export type AppOutcomeWire = Sent<IntentOutcome, typeof OUTCOME_FIELDS> & {
+	readonly snapshot: AppSnapshotWire;
+};
 
 /** What is selected. */
 export const CONTEXT_FIELDS = {
@@ -707,16 +642,18 @@ export type WorkspaceLocationWire = Sent<
 
 export interface WorkspaceWire
 	extends Sent<
-		ModelWorkspace,
-		Record<
-			"id" | "label" | "root" | "key" | "canCreateAgent" | "terminalEnded",
-			true
-		> & {
-			readonly location: typeof WORKSPACE_LOCATION_FIELDS;
-			readonly state: typeof WORKSPACE_STATE_FIELDS;
-			readonly close: typeof CLOSE_FIELDS;
-		}
-	> {
+			ModelWorkspace,
+			Record<
+				"id" | "label" | "root" | "key" | "canCreateAgent" | "terminalEnded",
+				true
+			> & {
+				readonly location: typeof WORKSPACE_LOCATION_FIELDS;
+				readonly state: typeof WORKSPACE_STATE_FIELDS;
+				readonly close: typeof CLOSE_FIELDS;
+			}
+		>,
+		/** Each absent while there is none. */
+		Partial<Pick<ModelWorkspace, "terminalLabels" | "pageLooks">> {
 	readonly agents: readonly AgentWire[];
 	/**
 	 * The same folder, written the way a person writes it: `~/projects/widget`.
@@ -743,7 +680,7 @@ export interface WorkspaceWire
 	 * come through main (a test's). Each Agent's grants are its own
 	 * (`AgentWire.grants`).
 	 */
-	readonly terminalAccess?: Readonly<Record<string, HeldGrants<TerminalGrant>>>;
+	readonly terminalAccess?: Readonly<Record<PageId, HeldGrants<TerminalGrant>>>;
 	/**
 	 * Its machine does not answer (`Runtime.silence`): since when, and what
 	 * DevHub does about it. Added as `terminalAccess` is. What is drawn from
@@ -788,22 +725,11 @@ export interface WorkspaceWire
 	 */
 	readonly pinned?: true;
 	/**
-	 * What each of its terminal panes is called, by id (`model/pageLabel.ts`):
-	 * main's, from the PTY server, for a pane never drawn as for one on
-	 * screen. Absent while it has none.
-	 */
-	readonly terminalLabels?: Readonly<Record<string, string>>;
-	/**
-	 * What its panes' pages that are drawn as other than their kind are drawn
-	 * as (the file tree), by id. Absent while there is none.
-	 */
-	readonly pageLooks?: Readonly<Record<string, PageLook>>;
-	/**
 	 * The pages its Agents are acting on in their turns, by kind and id
 	 * (`pageOfKind`): the Agent's id. The tab and the panes showing one
 	 * wear that Agent's colour. Absent while there is none.
 	 */
-	readonly touches?: Readonly<Record<string, string>>;
+	readonly touches?: Readonly<Record<string, AgentId>>;
 	/**
 	 * What the Workspace's own terminals are doing, in an Agent's terms:
 	 * `working` while a command runs in any of its tmux panes, and `unread`
@@ -850,16 +776,8 @@ export interface CredentialQuestionWire {
 	readonly title: string;
 	readonly question: string;
 	readonly rows: readonly QuestionAnswerWire[];
-	/**
-	 * What the person types with the row whose word is `row`: the field's
-	 * name, and the checkbox that keeps what was typed, when offered.
-	 * Masked as typed; the other rows take nothing typed.
-	 */
-	readonly input?: {
-		readonly row: string;
-		readonly label: string;
-		readonly remember?: string;
-	};
+	/** What the person types with one of the rows. */
+	readonly input?: QuestionInput;
 }
 
 /** The model as main projects it. How a page asks for a change is `INTENT_CALLS`. */
@@ -877,7 +795,8 @@ export const PROJECTION_CALLS = family("projection", {
 export const INTENT_CALLS = family(
 	"intent",
 	{
-		dispatch: call<(intent: AppIntentWire) => AppOutcomeWire, [PageIntent]>({
+		dispatch: call<(intent: AppIntentWire) => AppOutcomeWire>({
+			afterSaid: true,
 			heard: takes(["intent", pageIntent]),
 		}),
 	},
@@ -886,7 +805,7 @@ export const INTENT_CALLS = family(
 
 /** The same of a phone's page: what it asks for moves no keyboard. */
 export const PHONE_INTENT_CALLS = family("phoneIntent", {
-	dispatch: call<(intent: AppIntentWire) => AppOutcomeWire, [PageIntent]>({
+	dispatch: call<(intent: AppIntentWire) => AppOutcomeWire>({
 		heard: takes(["intent", pageIntent]),
 		phone: "acts",
 	}),

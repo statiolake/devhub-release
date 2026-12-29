@@ -10,6 +10,9 @@
  * row, as a double click does.
  */
 
+import { toggled } from "../../model/toggled";
+import { leavesBy } from "./shell/leavesBy";
+import { isChord, pressesControl } from "../../model/keyPress";
 import {
   useCallback,
   useState,
@@ -51,15 +54,11 @@ export function shownRows<R extends Branch<R>>(
 
 /** The rows the person opened or closed: each is the other way than it began. */
 export function useToggled(): [ReadonlySet<string>, (id: string) => void] {
-  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
+  const [ids, setIds] = useState<ReadonlySet<string>>(new Set());
   const toggle = useCallback((id: string) => {
-    setToggled((current) => {
-      const next = new Set(current);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
+    setIds((current) => toggled(current, id));
   }, []);
-  return [toggled, toggle];
+  return [ids, toggle];
 }
 
 /** What a window draws in a row. */
@@ -100,16 +99,15 @@ export function TreeTable<R extends Branch<R>>({
 } & Pick<HTMLAttributes<HTMLDivElement>, "className" | "aria-label">) {
   const [selected, setSelected] = useState<string>();
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
+    if (isChord(event)) return;
+    if (leavesBy(event)) {
       onClose();
       return;
     }
     const at = rows.findIndex((one) => one.row.id === selected);
     // A button in a row, or a heading, is pressed by its own Return and Space.
     const turns =
-      (event.key === "Enter" || event.key === " ") &&
+      pressesControl(event.key) &&
       event.target === event.currentTarget &&
       rows[at]?.open !== undefined;
     const to = turns ? "toggle" : treeStep(event.key, at, rows);
@@ -179,6 +177,35 @@ export function TreeTable<R extends Branch<R>>({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** A column's header, which sorts the levels by it when pressed. */
+export function SortHeader({
+  label,
+  title,
+  sorted,
+  onSort,
+  ...cell
+}: {
+  readonly label: string;
+  readonly title?: string;
+  readonly sorted: "ascending" | "descending" | undefined;
+  readonly onSort: () => void;
+  readonly className: string;
+  readonly "data-column"?: string;
+}) {
+  return (
+    <div {...cell} role="columnheader" aria-sort={sorted ?? "none"}>
+      <button
+        type="button"
+        className="mac-hit tm-sort"
+        title={title}
+        onClick={onSort}
+      >
+        {label}
+      </button>
     </div>
   );
 }

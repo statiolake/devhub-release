@@ -14,6 +14,11 @@
  * (`placeKeyboardIn`).
  */
 
+import { isWindowSeen } from "../onWindowSeen.js";
+import { sameJson } from "../../model/jsonValue.js";
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import type { Size } from "../../model/geometry.js";
+import { SIDEBAR_DEFAULT_WIDTH } from "../../model/sidebarWidth.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { Listeners } from "../../model/listeners.js";
 import { HeldKeys, type NeverLanded } from "./heldKeys.js";
@@ -156,7 +161,7 @@ export class ShellWindow {
 	 */
 	private state: LayoutState = {
 		titleBar: "shown",
-		sidebar: { width: 248, collapsed: false },
+		sidebar: { width: SIDEBAR_DEFAULT_WIDTH, collapsed: false },
 		surface: { kind: "none" },
 		// Nothing is on screen yet, so this is the answer that resolves to the
 		// window's own ground: there is no editor for it to name.
@@ -279,7 +284,7 @@ export class ShellWindow {
 			// focus meanwhile is only what they left.
 			keysStay: () =>
 				this.pages?.focused() === undefined && !this.heldKeys.unsettled(),
-			inFront: () => !this.window.isDestroyed() && this.window.isFocused(),
+			inFront: () => this.inFront(),
 			comeForward: (away) => this.comeForward(away),
 		});
 
@@ -403,7 +408,12 @@ export class ShellWindow {
 	 */
 	async pageRead(quit: AbortSignal): Promise<void> {
 		const { promise: over, resolve } = Promise.withResolvers<void>();
-		const timer = setTimeout(resolve, PAGE_READ_LIMIT_MS);
+		const timer = setTimeout(() => {
+			console.error(
+				`[devhub] start: the window's page was not read within ${String(PAGE_READ_LIMIT_MS)} ms; the start goes on without it`,
+			);
+			resolve();
+		}, PAGE_READ_LIMIT_MS);
 		const quits = () => {
 			resolve();
 		};
@@ -458,7 +468,7 @@ export class ShellWindow {
 	 * not in the window (`main/shell/livePages.ts`).
 	 */
 	syncTrees(entries: readonly WorkspaceTree[]): void {
-		if (JSON.stringify(entries) === JSON.stringify(this.trees)) return;
+		if (sameJson(entries, this.trees)) return;
 		this.trees = entries;
 		this.arrangementChanged();
 	}
@@ -481,7 +491,7 @@ export class ShellWindow {
 	 * Workspace's browser, whether the window is shown or not: what the
 	 * notices drawn in the same window read (`operatedNotices.ts`).
 	 */
-	browserInView(workspaceId: string, tab: number): boolean {
+	browserInView(workspaceId: WorkspaceId, tab: BrowserTabId): boolean {
 		if (this.window.isDestroyed()) return false;
 		return windowRegions(this.layoutInput()).some(
 			(child) =>
@@ -625,7 +635,7 @@ export class ShellWindow {
 		if (!this.keysOwed) return;
 		this.keysOwed = false;
 		if (isQuitting() || this.window.isDestroyed()) return;
-		if (!this.window.isVisible() || this.window.isMinimized()) return;
+		if (!isWindowSeen(this.window)) return;
 		if (process.platform === "darwin" && !devhubIsInFront()) return;
 		if (electron.BrowserWindow.getFocusedWindow() !== null) return;
 		this.window.focus();
@@ -898,6 +908,10 @@ export class ShellWindow {
 		};
 	}
 
+	private inFront(): boolean {
+		return !this.window.isDestroyed() && this.window.isFocused();
+	}
+
 	/**
 	 * Register the one reader of "is DevHub the window in front".
 	 *
@@ -906,7 +920,7 @@ export class ShellWindow {
 	 */
 	onWindowFocusChanged(changed: (focused: boolean) => void): void {
 		this.windowFocusChanged = changed;
-		changed(!this.window.isDestroyed() && this.window.isFocused());
+		changed(this.inFront());
 	}
 
 	/** What the window holds may have moved. */
@@ -916,7 +930,7 @@ export class ShellWindow {
 		this.placeKeyboardIfMoved();
 	}
 
-	private windowSize(): { width: number; height: number } {
+	private windowSize(): Size {
 		if (this.window.isDestroyed()) return { width: 0, height: 0 };
 		const [width, height] = this.window.getContentSize();
 		return { width, height };

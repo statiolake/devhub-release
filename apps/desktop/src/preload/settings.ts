@@ -17,24 +17,18 @@
 
 import { contextBridge } from "electron";
 import type { Bridge } from "../ipc/calls.js";
-import { CLIPBOARD_CALLS } from "../ipc/clipboard.js";
 import { COMMAND_RUN_CALLS } from "../ipc/commandLine.js";
 import { EXTENSION_CALLS } from "../ipc/extensions.js";
-import { PAGE_CALLS, WINDOW_KEY_CALLS } from "../ipc/page.js";
 import { SECRET_CALLS } from "../ipc/secrets.js";
 import { SETTINGS_CALLS, type SettingsApi } from "../ipc/settings.js";
 import { TRUST_CALLS } from "../ipc/trust.js";
 import { VOICE_SETUP_CALLS } from "../ipc/voice.js";
 import { WEB_SIGN_IN_CALLS } from "../ipc/web.js";
-import { familyBridge } from "./bridge.js";
+import { familyBridge, windowPageBridge } from "./bridge.js";
 
-const devhub: Bridge<typeof PAGE_CALLS> &
-	Bridge<typeof WINDOW_KEY_CALLS> &
-	Bridge<typeof COMMAND_RUN_CALLS> &
-	Pick<Bridge<typeof CLIPBOARD_CALLS>, "writeClipboard"> = {
-	...familyBridge(PAGE_CALLS),
-	...familyBridge(WINDOW_KEY_CALLS),
-	writeClipboard: familyBridge(CLIPBOARD_CALLS).writeClipboard,
+const devhub: ReturnType<typeof windowPageBridge> &
+	Bridge<typeof COMMAND_RUN_CALLS> = {
+	...windowPageBridge(),
 	...familyBridge(COMMAND_RUN_CALLS),
 };
 

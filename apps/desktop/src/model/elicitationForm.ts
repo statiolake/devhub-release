@@ -116,6 +116,10 @@ type Read =
   | { readonly value: JsonValue | undefined; readonly problem?: undefined }
   | { readonly value?: undefined; readonly problem: string };
 
+/** What a field left empty reads as. */
+const nothingIn = (field: FormField): Read =>
+  field.required ? { problem: "必須" } : { value: undefined };
+
 function readField(
   field: FormField,
   raw: string | readonly string[] | undefined,
@@ -128,8 +132,7 @@ function readField(
       );
     const chosen = raw as readonly string[];
     for (const value of chosen) offered(field, input.options, value);
-    if (chosen.length === 0)
-      return field.required ? { problem: "必須" } : { value: undefined };
+    if (chosen.length === 0) return nothingIn(field);
     if (input.minItems !== undefined && chosen.length < input.minItems)
       return { problem: `${input.minItems} 個以上選択` };
     if (input.maxItems !== undefined && chosen.length > input.maxItems)
@@ -148,8 +151,7 @@ function readField(
     return { value: raw === "true" };
   }
   const text = input.kind === "text" ? raw : raw.trim();
-  if (text === "")
-    return field.required ? { problem: "必須" } : { value: undefined };
+  if (text === "") return nothingIn(field);
   switch (input.kind) {
     case "text":
       if (input.minLength !== undefined && text.length < input.minLength)

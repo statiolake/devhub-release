@@ -12,7 +12,7 @@ import type { Bridge } from "../../ipc/calls";
 import type { COMMAND_RUN_CALLS } from "../../ipc/commandLine";
 import type { PAGE_CALLS } from "../../ipc/page";
 import { pageBridge } from "../bridge";
-import { toAppError } from "../failure";
+import { raise } from "../failure";
 import { Refusal } from "../../model/refusal";
 
 /** The two members a press needs, on whichever page it is pressed. */
@@ -30,6 +30,6 @@ export async function commandLineRun(line: string): Promise<void> {
 /** Run `line` from a press: why it did not run is said. */
 export function runCommandLine(line: string): void {
   commandLineRun(line).catch((error: unknown) => {
-    bridge().raiseFailure(toAppError(error));
+    raise(bridge(), error);
   });
 }

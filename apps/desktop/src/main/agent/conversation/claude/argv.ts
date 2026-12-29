@@ -1,3 +1,13 @@
+/** Messages in and out as JSON, one a line, with no terminal: `--verbose` is what `claude` asks beside the output format. */
+const STREAM_JSON: readonly string[] = [
+	"-p",
+	"--input-format",
+	"stream-json",
+	"--output-format",
+	"stream-json",
+	"--verbose",
+];
+
 /**
  * The command line that puts `claude` into its structured mode.
  *
@@ -15,17 +25,13 @@
  * `--append-system-prompt-file` adds to either and is left alone.
  */
 
+import { withoutFlag } from "../../../../model/cliDefaults.js";
 import type { AgentSessionCommand } from "../../../terminal/ports.js";
 import { CLAUDE_BARE_FLAGS } from "./bare.js";
 import { guiAgentInstructions } from "../linkInstructions.js";
 
 export const CLAUDE_STRUCTURED_FLAGS: readonly string[] = [
-	"-p",
-	"--input-format",
-	"stream-json",
-	"--output-format",
-	"stream-json",
-	"--verbose",
+	...STREAM_JSON,
 	"--include-partial-messages",
 	"--forward-subagent-text",
 	"--replay-user-messages",
@@ -77,7 +83,8 @@ export function claudeStructuredCommand(
 			env,
 			args: [...cli.args, ...CLAUDE_BARE_FLAGS, ...CLAUDE_STRUCTURED_FLAGS],
 		};
-	const { args, appended } = withoutAppendedPrompt(cli.args);
+	// The last is the one Claude would have read, so DevHub's goes after it.
+	const { args, value: appended } = withoutFlag(cli.args, APPEND_SYSTEM_PROMPT);
 	return {
 		...cli,
 		env,
@@ -87,39 +94,12 @@ export function claudeStructuredCommand(
 			"--disallowedTools",
 			...SCHEDULE_TOOLS,
 			APPEND_SYSTEM_PROMPT,
-			[...appended, guiAgentInstructions(devhubCli)].join("\n\n"),
+			`${appended ? `${appended}\n\n` : ""}${guiAgentInstructions(devhubCli)}`,
 		],
 	};
 }
 
 const APPEND_SYSTEM_PROMPT = "--append-system-prompt";
-
-/**
- * `args` without its `--append-system-prompt`s, and what they said. Only the
- * last counts to Claude, so only the last is kept.
- */
-function withoutAppendedPrompt(args: readonly string[]): {
-	readonly args: readonly string[];
-	readonly appended: readonly string[];
-} {
-	const kept: string[] = [];
-	let appended: string | undefined;
-	for (let at = 0; at < args.length; at++) {
-		const arg = args[at] ?? "";
-		if (arg === APPEND_SYSTEM_PROMPT && at + 1 < args.length) {
-			appended = args[at + 1];
-			at++;
-		} else if (arg.startsWith(`${APPEND_SYSTEM_PROMPT}=`)) {
-			appended = arg.slice(APPEND_SYSTEM_PROMPT.length + 1);
-		} else {
-			kept.push(arg);
-		}
-	}
-	return {
-		args: kept,
-		appended: appended === undefined || appended === "" ? [] : [appended],
-	};
-}
 
 /**
  * The command line of the background usage reader's `claude`
@@ -134,12 +114,7 @@ function withoutAppendedPrompt(args: readonly string[]): {
  * would stay connected for as long (seen with claude 2.1.336).
  */
 export const CLAUDE_USAGE_FLAGS: readonly string[] = [
-	"-p",
-	"--input-format",
-	"stream-json",
-	"--output-format",
-	"stream-json",
-	"--verbose",
+	...STREAM_JSON,
 	"--no-session-persistence",
 	"--strict-mcp-config",
 	"--settings",

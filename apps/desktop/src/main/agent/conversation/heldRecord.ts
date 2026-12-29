@@ -15,6 +15,7 @@
  * became of it (`WordsToSay.settled`).
  */
 
+import type { AgentId } from "../../../model/ids.js";
 import {
 	newPendingId,
 	standsHeld,
@@ -72,7 +73,7 @@ export type WordsOutcome =
 
 export class HeldRecord {
 	readonly #disk: AgentRecordStore<readonly PendingMessage[]>;
-	readonly #agentId: string;
+	readonly #agentId: AgentId;
 	readonly #changed: () => void;
 	readonly #settled = new Map<PendingId, (outcome: WordsOutcome) => void>();
 	#messages: readonly PendingMessage[];
@@ -80,7 +81,7 @@ export class HeldRecord {
 	constructor(
 		/** `held-messages.json`. */
 		disk: AgentRecordStore<readonly PendingMessage[]>,
-		agentId: string,
+		agentId: AgentId,
 		/** Told each time the list changed. */
 		changed: () => void = () => undefined,
 	) {
@@ -185,9 +186,10 @@ export class HeldRecord {
 	end(): void {
 		const untold = this.#messages.filter((each) => each.devhub !== undefined);
 		this.#put([]);
-		for (const { id, state, text } of untold) {
+		for (const message of untold) {
+			const { id, text } = message;
 			console.error(
-				`[devhub] agent ${this.#agentId} ended with text never delivered (${state.kind === "review" ? "under review" : "agreed"}): ${text.slice(0, 120)}`,
+				`[devhub] agent ${this.#agentId} ended with text never delivered (${underReview(message) ? "under review" : "agreed"}): ${text.slice(0, 120)}`,
 			);
 			this.#settle(id, { kind: "failed" });
 		}

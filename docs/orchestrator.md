@@ -155,7 +155,7 @@ button, the charter, the notices) is built from the one name 直接会話
   `escalation_answer` given to a leader turn as in full (someone acted,
   and holding it would leave the work a step behind them). Nothing else
   is done for it: no news, no notices, no screening, no nag.
-- **`is_gated()`.** True when an unsatisfied **predecessor** is before the
+- **A gate.** True when an unsatisfied **predecessor** is before the
   task in the plan (a task not done, a gate not met), and when its
   workflow state holds it (`work = "paused"`, or `waiting` / `deferred`
   with a gate recording the wait: "Workflows"). A gate, like an open
@@ -817,9 +817,9 @@ track the Issue. A tracked Issue stays linked when it is reassigned.
 ### The task's member
 
 **A task has one Agent**, its member (担当): the one bound to it, recorded as
-one fact, `Task.primary`. Its card and GitHub events, the master's words, nags,
+one fact, `Task.member`. Its card and GitHub events, the master's words, nags,
 `%T` and what an extension sends to "the agent beside" (review-relay's
-comments, `agents.send`) go to it, through `primaryOf`; nothing guesses
+comments, `agents.send`) go to it, through `memberAgentOf`; nothing guesses
 another. The Agents that were it before stay on the task's record
 (`Task.agents`), to be read and gone on with. An Agent is on at most one open
 task: binding moves it.
@@ -1135,8 +1135,8 @@ is the same agent. The entry keeps the ids it had (`ranAs`, at most 10), and
 what still runs under one of them is ended before the agent goes on
 (`docs/process-model.md`).
 
-**Which agent `%T` names** (`primaryOf`, `model/taskAgents.ts`). `%T`
-always names the task's member (`Task.primary`), never one that was it
+**Which agent `%T` names** (`memberAgentOf`, `model/taskAgents.ts`). `%T`
+always names the task's member (`Task.member`), never one that was it
 before: with none recorded it names none, and a message (`agent send %T
 --text …`) reaches the member only while it is open.
 
@@ -1475,7 +1475,7 @@ when = [
   | `approved` | the task's proceeded steps (`contains`; a step some state's guard names) |
 
 `wait.met` holds each gate met before the task as its node words it
-(`conditionShort`: an `external:'<what>'` gate as `「<what>」`, cut to its
+(`termShort`: an `external:'<what>'` gate as `「<what>」`, cut to its
 first 24 characters; several conditions joined with `/`), and `contains`
 matches one of them **whole**: `contains = "「レビュー」"` is met by
 `external:'レビュー'`, not by `external:'レビュー (2 人)'`. Words added to a
@@ -1690,8 +1690,11 @@ task of its own: "困りごと").
   (`escalations/<id>/`) once it is closed: each only when the archive says
   that the task or escalation is over. One no record names is kept (its record
   did not read, in this run or an earlier one), and what is made later is never
-  given its number. While the tasks file did not read whole, no folder and no
-  finished work's worktree is taken. The person's own pictures left unsent
+  given its number. What of the tasks file does not read is kept in
+  it from then on (`TasksFile.unread`, as it was stored, with where the file is
+  kept as it was), and while there is any, no folder and no finished work's
+  worktree is taken: a notice says so at every start, and its button
+  (「残すのをやめる」) lets go of it. The person's own pictures left unsent
   (`unsent/`) stay for 30 days.
 
 **The cleanup's hold: work left in a worktree is the leader's.** A
@@ -1845,7 +1848,7 @@ repository's `.git/worktrees/`), no Workspace is open on it and no other
 open task's agent ran there. The main checkout and a folder that is not a
 worktree are never removed (the confirm lists them as kept, with why).
 
-**Asked first** (`main/shell/taskDeletion.ts`), on the desktop in the
+**Asked first** (`main/orchestrator/taskDeletion.ts`), on the desktop in the
 window's quick pick (`native-picker.md`), its キャンセル row first so
 Return as it opens deletes nothing: the task,
 the agents stopped first, each worktree removed (or kept) with its branch
@@ -2165,9 +2168,9 @@ looks wrong but may be right is raised and said, never refused — the
 screening's 「事前確認で…」 lines): a mute
 of an event that does not stand now, about a pull request not the task's
 or muted already, a `devhub:` link that leads nowhere now (a `--link` is
-left out, a body's is said). An escalation on a task already done is not
-raised: the leader is told, and the raiser is told to make a task for
-what follows. `--kind` is gone (refused,
+left out, a body's is said). An escalation on a task already closed is
+refused, as every write to one is: the raiser is told what it was, and to make
+a task for what follows. `--kind` is gone (refused,
 saying how to ask: nothing names a kind). `--replaces` is gone
 (refused, saying so): one is amended while a draft, and a shown one is the
 task's until answered or withdrawn.
@@ -3897,7 +3900,7 @@ guess which one was meant.
   and `--task T` (the task it came from; with `--blocking`, the task it
   holds) or `--no-task` (a separate report from no task names none, as
   DevHub's own task-less reports do). A
-  report from a task already done is raised as a separate one, said so;
+  report from a task already closed is raised as a separate one, said so;
   never refused. The contact is the agent that raised it.
 - **Separate by default.** `--blocking` is for a trouble that stops the work
   ("I cannot go on because DevHub …"); its raiser then ends its turn, and
@@ -3931,8 +3934,8 @@ reports open now (`model/troubleSame.ts`):
   Logged (`[trouble] not raised … the same defect as trouble N`).
 - **No verdict: filed all the same** (「問答無用で出す」): no usable
   `quick_text` profile, the step failing, no answer within
-  `TROUBLE_SAME_MS` (the step's own bound and a little more, so a start that hangs
-  never holds the raiser), or an answer neither `NONE` nor exactly one
+  `QUICK_STEP_LONGEST_MS` (the step's own bound and a little more, so a start
+  that hangs never holds the raiser), or an answer neither `NONE` nor exactly one
   open report's number. Never swallowed: DevHub raises a separate report
   of its own (`sameCheckReport`, 「困りごとの重複を確かめられない（…）」:
   which report went unchecked and why), **one per cause** (its key,
@@ -4403,7 +4406,7 @@ the notice stands only while it cannot.
 | Workspace rows, `readBranchStatuses` (`shell/github.ts`, `branchReadings.ts`)     | a branch's pull request (number, title, state, draft, merged)                                                                                                   | every `repositoryPollMs` (1 min), every branch a Workspace is on; one somebody looks at or acts on, then, if it is older than 10 s                                             | `GET /repos/{o}/{r}/pulls?head={owner}:{branch}&state=all&sort=updated`                                       | —                                                                                                                                                                                                                                                                                                                                           |
 | same                                                                              | the Issue the branch names (title, state, URL)                                                                                                                  | same                                                                                                                                                                           | `GET /repos/{o}/{r}/issues/{n}`                                                                               | —                                                                                                                                                                                                                                                                                                                                           |
 | same                                                                              | the pull request's review decision, unresolved conversations, CI verdict and counts                                                                             | when REST saw the pull request, its head's check runs (`GET …/commits/{sha}/check-runs`) or combined status (`GET …/commits/{sha}/status`) move, else every `GRAPHQL_FLOOR_MS` | the change detectors                                                                                          | `reviewDecision` (required reviewers, CODEOWNERS), `reviewThreads.isResolved` (REST has no resolution), `statusCheckRollup` (GitHub's verdict, branch protection's `EXPECTED` included; never recomputed from REST, one fact in one place)                                                                                                  |
-| same                                                                              | the Issue's Projects lanes                                                                                                                                      | when the Issue's REST answer moved, else every 5 min                                                                                                                           | —                                                                                                             | an Issue's Project items: REST lists a Project's items, not an Issue's Projects. The branches due are asked for together, ten a request, as the pull requests are                                                                                                                                                                           |
+| same                                                                              | the Issue's Projects lanes                                                                                                                                      | when the Issue's REST answer moved, else every 5 min                                                                                                                           | —                                                                                                             | an Issue's Project items (not in REST, below). The branches due are asked for together, ten a request, as the pull requests are                                                                                                                                                                                                             |
 | assignment, `readPullRequestHead` (`shell/github.ts`, `issueAssignments.ts`)      | a pull request's head branch and repository, state                                                                                                              | once, on demand                                                                                                                                                                | `GET /repos/{o}/{r}/pulls/{n}`                                                                                | —                                                                                                                                                                                                                                                                                                                                           |
 | assignment, `readIssueLinkedBranch`                                               | an Issue's linked branches (Development)                                                                                                                        | once, on demand                                                                                                                                                                | —                                                                                                             | `linkedBranches`: not in REST                                                                                                                                                                                                                                                                                                               |
 | reference links, `readItemKinds` (`shell/github.ts`, `conversation/itemKinds.ts`) | whether a `#12` drawn on the Agents page is a pull request or an Issue                                                                                          | once per reference a document draws, kept for the document (a refusal or signed out: again after a minute)                                                                     | `GET /repos/{o}/{r}/issues/{n}` (`pull_request` in the answer)                                                | —                                                                                                                                                                                                                                                                                                                                           |
@@ -4481,7 +4484,7 @@ API's last requests failed for a rate limit and none succeeded since, or
 a limit is waited out (until when, and why): a `retry-after`, REST's
 backoff, GraphQL's points used up; **stale** once its reset went by or a request failed after it was
 read; the reading otherwise. All of it is a state of its own beside the
-board (`GitHubStatusWire`, `main/shell/githubStatus.ts`): its times and
+board (`GitHubStanding`, `model/githubHealth.ts`; `main/shell/githubStatus.ts` tells it): its times and
 counts move with every request, and the board does not. The pages are told
 it within a second of a request that ended, read or not, and when the
 polling itself moved. `orchestrator status` says the same, in the same
@@ -4582,8 +4585,8 @@ priority. It is the only order: the loop's pass, the board's lists, the
 graph's roots and `task plan` read it. `task priority set T1 T2 T3 …`
 submits every open task once, highest first, saved as one change;
 `task new` takes `--priority V`, `--priority-before T` or
-`--priority-after T`, and with none goes below the lowest. A done task
-drops its priority. `timer.review_plan` has the priorities re-checked.
+`--priority-after T`, and with none goes below the lowest. A closed task
+leaves the order. `timer.review_plan` has the priorities re-checked.
 
 Drag a task in the graph's left column above or below another task to change
 its priority. With the task focused, Alt+↑ and Alt+↓ move it one place in that
@@ -4623,8 +4626,8 @@ plan review ("The plan review").
   none); its gates are left as
   they are (they have their own commands). The edges to take out and the
   ones to put in are worked out from the plan as it is, applied to it as
-  one edit, checked on the result as a whole — a cycle, a task not there,
-  a done task, the gate rule — and written in one commit
+  one edit, checked on the result as a whole — a cycle, a task not
+  open, the gate rule — and written in one commit
   (`TaskStore.editEdges`), so everything that reads the plan (the
   loop, the board, the leader turns) sees the
   graph before and after, never a step between: a task is not unblocked
@@ -4749,7 +4752,8 @@ devhub --tell task gate wait 4 --note "Slack のスレッドを確認: まだ返
   date and its time typed apart (`--expect 2026-12-20 18:00`, unquoted) is
   said to be split, with the joined form.
 - **A gate holds something**: `--before` at least one node; `--after` arms
-  it only once those are satisfied.
+  it only once those are satisfied, and what is counted from its arming is
+  counted from the moment the last of them was.
 - **When a gate may be added**: before a task whose workflow state is
   `waiting` or `deferred`, or before a task with no cards. Refused before a
   task whose card is not read yet. Task-to-task edges are free, refused only
@@ -4959,7 +4963,7 @@ passes and the next is an interval on.
   mean other work should come first. It ends by saying what changed,
   `計画: <変えたこと>`, or `計画: 変更なし — <短い理由>`.
 - **What it carries: why it is due, and nothing of the plan.** One line of
-  what moved since the last review (`前回から: %7 完了、gate=3
+  what moved since the last review (`前回から: %7 閉じた、gate=3
 満たされた、マスターの行い 1 件`; `reviewChanges`, at most six, then a count),
   and the instruction to read the plan itself — `devhub --tell --json task
 plan` — then tend the deadlines at risk (`behind`, `late`, `overdue`: the
@@ -6065,8 +6069,7 @@ itself (its counts, the run mode, GitHub) is in the window's status bar
   no second kind of item to keep in step.
 - **It is the person's words**: a `person.new_request` event, delivered at once as its
   own message (`%3 マスターからの依頼 (…):` and, on the next line, the
-  text as typed) — in every mode, off included (what the person did,
-  `by_person`), and never by saving's gates. One sent with no orchestrator running
+  text as typed) — in every mode, off included (what the person did), and never by saving's gates. One sent with no orchestrator running
   waits for one, and goes once it starts, as do the ones kept from before a
   restart or let go with a stopped orchestrator (a task's request without
   `sentAt`, set when the turn that carried it is over).
@@ -6499,7 +6502,7 @@ row's boxes.
 **What an item is.** A helper is its agent's row. A managed Workspace is
 always the Workspace's own row, its agents under it, as anywhere in the
 Sidebar — with one agent (almost every worktree the orchestrator makes) as
-much as with several or none (`ManagedWorkspaceItem`). Drawn as its one agent's
+much as with several or none (`WorkspaceRow`). Drawn as its one agent's
 row, the Workspace itself would have no row, and switching to its terminal would
 select nothing the Sidebar shows (the person:
 「子供一つしかなくてもワークスペース自体を省略しないで」). It is always
@@ -6758,9 +6761,6 @@ is no Instruct… button to find first:
   instructs (the master's decision: what the field does follows from
   what is shown, so it is not said). To have the member go on instead,
   the person answers with words.
-- **A done task** shows the answer composer only while a
-  question of it is pending (its `done` question: 直してほしい goes back to
-  work), and nothing otherwise: an instruction to it is refused.
 
 Both take **pictures** — pasted (⌘V), dropped on the field, or, on
 the phone's page, chosen with the picture button — shown as thumbnails
@@ -6771,8 +6771,7 @@ read, too large, pictures on a CLI prompt) is said in the composer's
 alert, and nothing is sent.
 
 **A task's full page.** A link to a question
-(`devhub:escalation/N`; a `devhub:task/N` link opens its node's popover,
-and its page only when the task is done and so not drawn), opens the task
+(`devhub:escalation/N`; a `devhub:task/N` link opens its node's popover), opens the task
 in place over the diagram: its title and status, its card tree on rows of
 its own — **its Issue first** (what the work is), with
 repo#n, its title, Open or Closed (· 完了, 対応しない, 重複 when GitHub says why:
@@ -6833,7 +6832,7 @@ not sent yet in their fields (`docs/drafts.md`).
 (「エスカレのポップアップを開いているタイミング
 で画面の更新が入るとポップアップが閉じたり入力が中断させられたりする」).
 An unsent answer is kept with the question it was written to
-(`AnswerDraft`), and while it has words or pictures it is what the task's
+(`shell/agents/boardDrafts.ts`), and while it has words or pictures it is what the task's
 composer is about — in the popover and on the task's page alike
 (`answerSubject`) — whatever the board says since: an update changes how
 the question stands, never which one is drawn, so the same field keeps its
@@ -6875,7 +6874,7 @@ state, its member's CLI at its usage limit until the reset ("Usage
 limits"), or off. On the screen it
 is a node of the グラフ, below what it waits on, with its deadline or
 latest finish and its flags; its own view says in full what it waits on
-(short and in Japanese: 「#7 の後」, 「#123 が閉じたら」, a gate's satisfier
+(short and in Japanese: 「%7 の後」, 「#123 が閉じたら」, a gate's satisfier
 after it) and its 期限, its own or derived. `devhub --tell board` lists them
 (`待機 waiting (N):`; `--json` `tasks`, each with its `state` and why it
 waits), each task's `plan` carrying its predecessors (`after`: ref, kind,
@@ -7190,7 +7189,7 @@ command line carries it through the single-instance lock.
 `main/shell/openFromUrl.ts` queues them until DevHub is ready and follows
 them one at a time (`DevhubLinks.openDevhubUrl`): the window comes to the
 front, and the link is followed by the same function a chip is
-(`model/devhubLinkNavigation.ts`), so it is an explicit move Back returns
+(`ipc/devhubLinkNavigation.ts`), so it is an explicit move Back returns
 from. From outside, `devhub://agent/<id>` and a trailing `/` are read as the
 canonical link (`parseExternalDevhubUrl`); inside DevHub `//` is still
 refused. A link that does not read, or names nothing open, is one toast

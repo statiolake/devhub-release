@@ -60,14 +60,10 @@ function tell(
 	machine: MachineId,
 	what: string,
 ): void {
-	hearing.each((listener) => {
-		try {
-			listener(machine);
-		} catch (error: unknown) {
-			console.error(
-				`[devhub] ${machine} ${what} and a listener threw`,
-				failureStack(error),
-			);
-		}
-	});
+	hearing.tellAll((error) => {
+		console.error(
+			`[devhub] ${machine} ${what} and a listener threw`,
+			failureStack(error),
+		);
+	}, machine);
 }

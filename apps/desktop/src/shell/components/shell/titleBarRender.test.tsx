@@ -12,6 +12,7 @@
  * what it does.
  */
 
+import { bareSnapshot } from "../../snapshot.fixture";
 import { nameWithKeys } from "../../../model/keybindings";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -19,18 +20,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { displayKeys } from "../../../model/keyNotation";
 import type { Bridge } from "../../../ipc/calls";
 import type { COMMAND_RUN_CALLS } from "../../../ipc/commandLine";
-import type { AppAppearanceWire, AppSnapshotWire } from "../../../ipc/appShell";
+import type { AppAppearanceWire } from "../../../ipc/appShell";
 import type { ChordKeysWire } from "../../../ipc/window";
 import type { ShellPageBridge } from "../../../ipc/contract";
 import { ShellPageProvider } from "../../ShellPageContext";
 import { modelCommitted } from "../../model/model.fixture";
 import { bellAnchor, notificationsTitle, TitleBar } from "./TitleBar";
-import {
-  ON_SCRATCH,
-  SCRATCH_ID,
-  scratchWorkspace,
-} from "../sidebar/scratch.fixture";
-import { stands } from "../../state.fixture";
+import { standing } from "../../../ipc/standing";
 import { fakeOf } from "../../../model/fake.testKit";
 
 /** The bindings in effect as main says them: one rebound from the default. */
@@ -41,16 +37,10 @@ const KEYS = {
   open_notification_history: ["⌘Q ⌘M"],
 };
 
-const SNAPSHOT = {
-  schemaVersion: 1,
-  revision: 1,
-  readiness: "ready",
-  selection: { context: ON_SCRATCH },
+const SNAPSHOT = bareSnapshot({
   sidebar: { width: 248, collapsed: false },
-  scratchWorkspaceId: SCRATCH_ID,
-  workspaces: [scratchWorkspace()],
   keysByLine: KEYS,
-} as unknown as AppSnapshotWire;
+});
 
 const APPEARANCE = {
   titleBar: "shown",
@@ -72,10 +62,10 @@ function mount(
     "ShellPageBridge",
     {
       dispatch: vi.fn(async () => ({ kind: "updated", snapshot: SNAPSHOT })),
-      onSnapshot: stands(SNAPSHOT),
+      onSnapshot: standing(SNAPSHOT),
       onTheme: () => () => undefined,
       runCommandLine,
-      onAppearance: stands(APPEARANCE),
+      onAppearance: standing(APPEARANCE),
       onChordKeys: (listener: (keys: ChordKeysWire | undefined) => void) => {
         pushKeys = listener;
         return () => undefined;

@@ -13,7 +13,7 @@ import {
 	type QuestionRow,
 	type Questions,
 	type StandingQuestion,
-	whyUnanswered,
+	notDoneUnanswered,
 } from "../questions/questions.js";
 import {
 	type PaneAnswer,
@@ -109,7 +109,7 @@ export class PaneQuestions {
 					`何もしていません。マスターは何も選びませんでした (${ask.what})。`,
 				);
 			case "unanswered": {
-				const said = `${whyUnanswered(answer)}ので、何もしていません (${ask.what})。`;
+				const said = notDoneUnanswered(answer, ask.what);
 				throw caller.own === true && answer.why !== "timed-out"
 					? new Declined(said)
 					: new Refusal(said);

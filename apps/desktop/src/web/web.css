@@ -34,6 +34,11 @@ body {
   -webkit-touch-callout: none;
   display: flex;
   height: 100dvh;
+}
+
+/* What fills the screen stands clear of its notch and its corners. */
+.web-shell,
+#root > .surface {
   padding: env(safe-area-inset-top) env(safe-area-inset-right)
     env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
@@ -53,7 +58,7 @@ body {
 
 .web-shell[data-wide] .web-sidebar {
   flex: 0 0 320px;
-  border-right: 1px solid var(--line);
+  border-right: var(--hairline) solid var(--line);
 }
 
 .web-sidebar > .app-shell {
@@ -71,7 +76,7 @@ body {
   min-height: var(--web-bar-height);
   padding: 0 var(--space-2);
   background: var(--chrome);
-  border-bottom: 1px solid var(--level-edge);
+  border-bottom: var(--hairline) solid var(--level-edge);
 }
 
 .web-heading {
@@ -199,8 +204,6 @@ body {
    what it says is centred in it rather than squeezed into a corner. */
 #root > .surface {
   inset: 0;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right)
-    env(safe-area-inset-bottom) env(safe-area-inset-left);
   justify-content: center;
   overflow: auto;
 }
@@ -277,9 +280,7 @@ body {
 
 .web-confirm-detail {
   margin: 0;
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
+  display: block;
   font-size: var(--text-body);
   overflow-wrap: anywhere;
 }
@@ -313,10 +314,6 @@ body {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-large);
-  background: var(--raised);
-  font-size: var(--text-body);
-  box-shadow: var(--elevation-float);
 }
 
 .web-desktop-notice span {
@@ -494,11 +491,6 @@ body {
   color: var(--secondary);
 }
 
-.web-status-row[aria-checked="true"] {
-  background: var(--selection-focused);
-  color: var(--accent);
-}
-
 .web-status-row[aria-checked="true"] .web-status-state {
   color: var(--accent);
 }
@@ -530,18 +522,6 @@ body {
 .web-status-icon svg {
   width: var(--icon-size-small);
   height: var(--icon-size-small);
-}
-
-.web-status-item[data-tone="warning"] .web-status-icon {
-  color: var(--severity-warning);
-}
-
-.web-status-item[data-tone="error"] .web-status-icon {
-  color: var(--severity-error);
-}
-
-.web-status-item[data-tone="accent"] .web-status-icon {
-  color: var(--accent);
 }
 
 .web-status-count {

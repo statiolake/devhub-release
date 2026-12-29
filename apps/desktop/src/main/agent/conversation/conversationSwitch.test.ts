@@ -3,6 +3,11 @@
  * plans of the adapter that the conversation carries out.
  */
 
+import {
+	claudeMessage,
+	claudeEcho,
+	claudeResult,
+} from "./claudeCli.testKit.js";
 import { sessionId } from "../../../model/ids.js";
 import { conversationWith } from "./ports.testKit.js";
 import { describe, it, expect, vi } from "vitest";
@@ -207,16 +212,9 @@ describe("restarting a conversation its CLI stopped", () => {
 		const { host, conversation } = await turns(["first"]);
 		host.print(
 			JSON.stringify({
-				type: "assistant",
-				message: {
-					id: "msg_auth",
-					role: "assistant",
-					content: [
-						{ type: "text", text: "Invalid API key · Please run /login" },
-					],
-				},
-				parent_tool_use_id: null,
-				session_id: "s-1",
+				...claudeMessage("msg_auth", [
+					{ type: "text", text: "Invalid API key · Please run /login" },
+				]),
 				error: "authentication_failed",
 			}),
 		);
@@ -264,14 +262,9 @@ describe("restarting a conversation its CLI stopped", () => {
 		const refuse = () =>
 			host.print(
 				JSON.stringify({
-					type: "assistant",
-					message: {
-						id: `msg_auth_${String(host.journal.length)}`,
-						role: "assistant",
-						content: [{ type: "text", text: "OAuth token has expired" }],
-					},
-					parent_tool_use_id: null,
-					session_id: "s-1",
+					...claudeMessage(`msg_auth_${String(host.journal.length)}`, [
+						{ type: "text", text: "OAuth token has expired" },
+					]),
 					error: "authentication_failed",
 				}),
 			);
@@ -288,13 +281,7 @@ describe("restarting a conversation its CLI stopped", () => {
 			if (message.type !== "user") return write(line);
 			// The new CLI refuses the turn it is told to go on with.
 			host.print(
-				JSON.stringify({
-					type: "user",
-					message: { role: "user", content: message.message!.content },
-					parent_tool_use_id: null,
-					session_id: "s-1",
-					uuid: "u-again",
-				}),
+				JSON.stringify(claudeEcho(message.message!.content, "u-again")),
 			);
 			refuse();
 			endTurn(host);
@@ -315,26 +302,17 @@ describe("restarting a conversation its CLI stopped", () => {
 		await settle();
 		host.print(
 			JSON.stringify({
-				type: "assistant",
-				message: {
-					id: "msg_credit",
-					role: "assistant",
-					content: [{ type: "text", text: "Credit balance is too low" }],
-				},
-				parent_tool_use_id: null,
-				session_id: "s-1",
+				...claudeMessage("msg_credit", [
+					{ type: "text", text: "Credit balance is too low" },
+				]),
 				error: "billing_error",
 			}),
 		);
 		host.print(
 			JSON.stringify({
-				type: "result",
-				num_turns: 1,
-				subtype: "success",
+				...claudeResult(),
 				is_error: true,
-				duration_ms: 100,
 				result: "Credit balance is too low",
-				session_id: "s-1",
 			}),
 		);
 		await settle();
@@ -369,23 +347,14 @@ describe("restarting a conversation its CLI stopped", () => {
 			refused = true;
 			// The provider fails the turn: a result that is an error.
 			host.print(
-				JSON.stringify({
-					type: "user",
-					message: { role: "user", content: message.message!.content },
-					parent_tool_use_id: null,
-					session_id: "s-1",
-					uuid: "u-fail",
-				}),
+				JSON.stringify(claudeEcho(message.message!.content, "u-fail")),
 			);
 			host.print(
 				JSON.stringify({
-					type: "result",
-					num_turns: 1,
+					...claudeResult(),
 					subtype: "error_during_execution",
 					is_error: true,
-					duration_ms: 100,
 					result: "API Error: 500 Internal server error",
-					session_id: "s-1",
 				}),
 			);
 		};
@@ -433,13 +402,10 @@ describe("restarting a conversation its CLI stopped", () => {
 			cli.hold = false;
 			host.print(
 				JSON.stringify({
-					type: "result",
-					num_turns: 1,
+					...claudeResult(),
 					subtype: "error_during_execution",
 					is_error: true,
-					duration_ms: 100,
 					result: "API Error: 500 Internal server error",
-					session_id: "s-1",
 				}),
 			);
 			await settle();

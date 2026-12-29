@@ -20,10 +20,18 @@ import type {
 } from "../../../../../../packages/extension-api/devhub";
 import { monaco } from "../../monaco/load";
 import { mergeDiff, type MergedLine } from "../../../model/lineDiff";
-import { bothNumbers, numberWidth, viewLineOf } from "./diffModel";
-import type { ExtensionPage } from "./surface";
+import {
+  bothNumbers,
+  type DiffSide,
+  numberWidth,
+  sideBySide,
+  sideOf,
+  viewLineOf,
+} from "./diffModel";
+import type { ExtensionPage, NodeViewProps } from "./surface";
 import { ViewKeys } from "./viewKeys";
 import {
+  drawPart,
   ComposerView,
   ThreadView,
   focusWhenPlaced,
@@ -31,45 +39,29 @@ import {
   Zones,
   hoverMarks,
   lineIn,
-  markDecorations,
   selected,
-  setText,
   useEditorTheme,
+  useActingKeys,
   ViewLine,
   ViewRefused,
   viewModel,
   viewOptions,
   type ComposerField,
   type ZoneSpec,
+  useOneEditor,
 } from "./viewParts";
 import { layoutOnResize } from "../layoutOnResize";
 import { fontOptions } from "../../monaco/options";
-
-type Side = "old" | "new";
 
 export default function DiffView({
   page,
   region,
   node,
   focused,
-}: {
-  readonly page: ExtensionPage;
-  readonly region: string;
-  readonly node: DiffViewNode;
-  /** The page's keys act on this view. */
-  readonly focused: boolean;
-}) {
-  return node.layout === "inline" ? (
-    <InlineDiff
-      page={page}
-      region={region}
-      node={node}
-      focused={focused}
-      oldText={node.old.text}
-      newText={node.new.text}
-    />
-  ) : (
-    <SideBySideDiff
+}: NodeViewProps<DiffViewNode>) {
+  const Diff = sideBySide(node) ? SideBySideDiff : InlineDiff;
+  return (
+    <Diff
       page={page}
       region={region}
       node={node}
@@ -80,12 +72,7 @@ export default function DiffView({
   );
 }
 
-interface Props {
-  readonly page: ExtensionPage;
-  readonly region: string;
-  readonly node: DiffViewNode;
-  /** The page's keys act on this view. */
-  readonly focused: boolean;
+interface Props extends NodeViewProps<DiffViewNode> {
   readonly oldText: string;
   readonly newText: string;
 }
@@ -123,7 +110,7 @@ function zonesOf(
   region: string,
   node: DiffViewNode,
   field: ComposerField,
-  at: (line: number, side: Side) => number | undefined,
+  at: (line: number, side: DiffSide) => number | undefined,
 ): ZoneSpec[] {
   const out: ZoneSpec[] = [];
   for (const thread of node.threads ?? []) {
@@ -157,62 +144,26 @@ function zonesOf(
 }
 
 function InlineDiff({ page, region, node, focused, oldText, newText }: Props) {
-  const theme = useEditorTheme();
-  const host = useRef<HTMLDivElement | null>(null);
-  const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor>();
-  const [keys, setKeys] = useState<ViewKeys>();
-  useEffect(() => {
-    keys?.setKeys(focused);
-  }, [keys, focused]);
   const lines = useMemo(() => mergeDiff(oldText, newText), [oldText, newText]);
   const merged = useRef<readonly MergedLine[]>(lines);
   merged.current = lines;
   const marks = useRef<readonly ViewMark[]>(node.marks ?? []);
   marks.current = node.marks ?? [];
-  const decorations = useRef<
-    monaco.editor.IEditorDecorationsCollection | undefined
-  >(undefined);
   const { field, focus } = useComposerFocus(node);
   const focusRef = useRef(focus);
   focusRef.current = focus;
-  const ready = theme !== undefined;
-
-  useEffect(() => {
-    if (!ready || host.current === null) return;
-    const model = viewModel("", "plaintext");
-    const made = monaco.editor.create(host.current, {
-      ...viewOptions(theme, "on", marks.current.length > 0),
-      model,
-    });
-    const hover = hoverMarks(
-      made,
-      () => marks.current,
-      (mark) => viewLineOf(merged.current, mark.line, mark.side ?? "new"),
-    );
-    const viewKeys = new ViewKeys({
-      page,
-      region,
-      sides: [{ editor: made, merged: () => merged.current }],
-      selectedText: () => selected(made),
-      compose: () => {
-        focusRef.current();
-      },
-    });
-    const unlayout = layoutOnResize(made, host.current);
-    setEditor(made);
-    setKeys(viewKeys);
-    return () => {
-      unlayout();
-      viewKeys.dispose();
-      setKeys(undefined);
-      hover.dispose();
-      made.dispose();
-      model.dispose();
-      decorations.current = undefined;
-      setEditor(undefined);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one editor per drawn view
-  }, [ready, page, region]);
+  const { theme, host, editor, keys, decorations } = useOneEditor({
+    page,
+    region,
+    focused,
+    marks,
+    lineNumbers: "on",
+    lineOf: (_, mark) => viewLineOf(merged.current, mark.line, sideOf(mark)),
+    merged: () => merged.current,
+    compose: () => {
+      focusRef.current();
+    },
+  });
 
   // A layout effect: the text is in the model before the zones' effect
   // places a zone on one of its lines (a zone on a line not there yet is
@@ -221,16 +172,13 @@ function InlineDiff({ page, region, node, focused, oldText, newText }: Props) {
     if (editor === undefined || theme === undefined) return;
     const model = editor.getModel();
     if (model === null) return;
-    setText(model, lines.map((line) => line.text).join("\n"));
-    monaco.editor.setModelLanguage(model, node.language ?? "plaintext");
     const width = numberWidth(lines);
     editor.updateOptions({
-      ...fontOptions(theme),
+      ...fontOptions(theme.font),
       lineNumbers: (n) => bothNumbers(lines[n - 1], width),
       lineNumbersMinChars: 2 * width + 2,
       glyphMargin: (node.marks ?? []).length > 0,
     });
-    const doc = editor.getDomNode()?.ownerDocument ?? document;
     const grounds: monaco.editor.IModelDeltaDecoration[] = lines.flatMap(
       (line, index) =>
         line.kind === "same"
@@ -247,14 +195,15 @@ function InlineDiff({ page, region, node, focused, oldText, newText }: Props) {
             ],
     );
     decorations.current ??= editor.createDecorationsCollection();
-    decorations.current.set([
-      ...grounds,
-      ...markDecorations(doc, node.marks ?? [], (mark) =>
-        viewLineOf(lines, mark.line, mark.side ?? "new"),
-      ),
-    ]);
+    drawPart(editor, model, decorations.current, {
+      text: lines.map((line) => line.text).join("\n"),
+      language: node.language,
+      marks: node.marks ?? [],
+      at: (mark) => viewLineOf(lines, mark.line, sideOf(mark)),
+      grounds,
+    });
     keys?.update(node);
-  }, [editor, keys, lines, node, theme]);
+  }, [editor, keys, lines, node, theme, decorations]);
 
   const composerLine =
     node.composer === undefined
@@ -287,6 +236,16 @@ function InlineDiff({ page, region, node, focused, oldText, newText }: Props) {
   );
 }
 
+const SIDES = ["old", "new"] as const satisfies readonly DiffSide[];
+
+/** The editor `diff` draws `side` in. */
+function editorOn(
+  diff: monaco.editor.IDiffEditor,
+  side: DiffSide,
+): monaco.editor.ICodeEditor {
+  return side === "old" ? diff.getOriginalEditor() : diff.getModifiedEditor();
+}
+
 function SideBySideDiff({
   page,
   region,
@@ -298,14 +257,11 @@ function SideBySideDiff({
   const theme = useEditorTheme();
   const host = useRef<HTMLDivElement | null>(null);
   const [diff, setDiff] = useState<monaco.editor.IStandaloneDiffEditor>();
-  const [keys, setKeys] = useState<ViewKeys>();
-  useEffect(() => {
-    keys?.setKeys(focused);
-  }, [keys, focused]);
+  const [keys, setKeys] = useActingKeys(focused);
   const marks = useRef<readonly ViewMark[]>(node.marks ?? []);
   marks.current = node.marks ?? [];
   const decorations = useRef<
-    Map<Side, monaco.editor.IEditorDecorationsCollection>
+    Map<DiffSide, monaco.editor.IEditorDecorationsCollection>
   >(new Map());
   const { field, focus } = useComposerFocus(node);
   const focusRef = useRef(focus);
@@ -333,17 +289,14 @@ function SideBySideDiff({
     made.setModel({ original, modified });
     // The side the mouse last selected in is the one the Editor's copy copies.
     let last: monaco.editor.ICodeEditor = made.getModifiedEditor();
-    const sides: [Side, monaco.editor.ICodeEditor][] = [
-      ["old", made.getOriginalEditor()],
-      ["new", made.getModifiedEditor()],
-    ];
-    const listening = sides.flatMap(([side, one]) => [
+    const sides = SIDES.map((side) => ({ side, editor: editorOn(made, side) }));
+    const listening = sides.flatMap(({ side, editor: one }) => [
       one.onMouseDown(() => {
         last = one;
       }),
       hoverMarks(
         one,
-        () => marks.current.filter((mark) => (mark.side ?? "new") === side),
+        () => marks.current.filter((mark) => sideOf(mark) === side),
         (mark) => mark.line,
       ),
     ]);
@@ -351,7 +304,7 @@ function SideBySideDiff({
     const viewKeys = new ViewKeys({
       page,
       region,
-      sides: sides.map(([side, editor]) => ({ editor, side })),
+      sides,
       selectedText: () => selected(last),
       compose: () => {
         focusRef.current();
@@ -379,30 +332,22 @@ function SideBySideDiff({
     if (diff === undefined || theme === undefined) return;
     const models = diff.getModel();
     if (models === null) return;
-    setText(models.original, oldText);
-    setText(models.modified, newText);
-    const language = node.language ?? "plaintext";
-    monaco.editor.setModelLanguage(models.original, language);
-    monaco.editor.setModelLanguage(models.modified, language);
     diff.updateOptions({
-      ...fontOptions(theme),
+      ...fontOptions(theme.font),
       glyphMargin: (node.marks ?? []).length > 0,
     });
-    for (const [side, one] of [
-      ["old", diff.getOriginalEditor()],
-      ["new", diff.getModifiedEditor()],
-    ] as const) {
-      const doc = one.getDomNode()?.ownerDocument ?? document;
+    for (const side of SIDES) {
+      const one = editorOn(diff, side);
       const collection =
         decorations.current.get(side) ?? one.createDecorationsCollection();
       decorations.current.set(side, collection);
-      collection.set(
-        markDecorations(
-          doc,
-          (node.marks ?? []).filter((mark) => (mark.side ?? "new") === side),
-          (mark) => lineIn(one.getModel(), mark.line),
-        ),
-      );
+      const model = side === "old" ? models.original : models.modified;
+      drawPart(one, model, collection, {
+        text: side === "old" ? oldText : newText,
+        language: node.language,
+        marks: (node.marks ?? []).filter((mark) => sideOf(mark) === side),
+        at: (mark) => lineIn(model, mark.line),
+      });
     }
     keys?.update(node);
   }, [diff, keys, oldText, newText, node, theme]);
@@ -410,16 +355,11 @@ function SideBySideDiff({
   field.reveal = () => {
     const composer = node.composer;
     if (diff === undefined || composer === undefined) return;
-    revealZone(
-      composer.side === "old"
-        ? diff.getOriginalEditor()
-        : diff.getModifiedEditor(),
-      composer.line,
-    );
+    revealZone(editorOn(diff, composer.side), composer.line);
   };
   const lineOn =
-    (side: Side) =>
-    (line: number, wanted: Side): number | undefined =>
+    (side: DiffSide) =>
+    (line: number, wanted: DiffSide): number | undefined =>
       wanted === side ? line : undefined;
   return (
     <>

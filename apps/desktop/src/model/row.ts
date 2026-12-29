@@ -32,7 +32,7 @@
  *     `mention`, `pr_closed`, `issue_closed`, `review_approved` and
  *     `changes_requested` are one-off occurrences too, each waiting its
  *     turn in the task's queue.
- * - **A task has one member** (`Task.primary`): what is the member's goes to
+ * - **A task has one member** (`Task.member`): what is the member's goes to
  *   it; a task with none it can reach has `start_member` (the leader has an
  *   earlier one go on, or starts one).
  * - **GitHub on a task's cards goes to its member**:
@@ -46,8 +46,13 @@
  * Pure.
  */
 
-import { parseSubject, taskSubject } from "./subject.js";
-import { cutTo } from "./cutText.js";
+import { mutes, type EventSuppression } from "./escalationKinds.js";
+import { fencedCode } from "./markdownCode.js";
+import { quoted } from "./markdownQuote.js";
+import { markdownLabel } from "./markdownLabel.js";
+import { DEVHUB_SUBJECT, parseSubject, taskSubject } from "./subject.js";
+import type { Task } from "./tasks.js";
+import { cutTo, endTo, firstSaid } from "./cutText.js";
 import { type AgentId } from "./ids.js";
 import { limitOver } from "./conversationReadings.js";
 import {
@@ -65,7 +70,11 @@ import { clockTime } from "./clockTime.js";
 import { DIRECT_TALK } from "./directTalk.js";
 import { formatDevhubLink } from "./devhubLink.js";
 import type { Reason } from "./refusal.js";
-import { TROUBLE_BUTTONS, type Trouble } from "./troubles.js";
+import { TROUBLE_BUTTONS, type Trouble, BAR_REACHES } from "./troubles.js";
+
+const LEADER_TURN = "a leader turn of its own";
+
+export const CAN_HEADING = "## できること";
 
 /** A rung of the ladder: whom an event is told to (the master's is a trouble). */
 export type Rung = "member" | "leader" | "master";
@@ -75,6 +84,17 @@ export type Rung = "member" | "leader" | "master";
  * is a trouble or an escalation.
  */
 export type Addressee = Exclude<Rung, "master">;
+
+export function isAddressee(value: unknown): value is Addressee {
+  return value === "member" || value === "leader";
+}
+
+/** Whom a rung reaches, as the person reads it. */
+export const RUNG_WORDS: Readonly<Record<Rung, string>> = {
+  member: "メンバー",
+  leader: "リーダー",
+  master: "マスター",
+};
 
 /** Who an event is told to first, and how. */
 export interface KindRule {
@@ -234,20 +254,20 @@ export const ROW_RULES: Readonly<Record<RowKind, KindRule>> = {
 export function rowRulesTable(): string {
   const told: Readonly<Record<KindRule["via"], string>> = {
     event: "the task's ladder",
-    screening: "a leader turn of its own",
-    question: "a leader turn of its own",
+    screening: LEADER_TURN,
+    question: LEADER_TURN,
     own: "its rule itself",
   };
   return table(
     ["kind", "what", "first responder", "told by", "once"],
     ROW_KINDS.map((kind) => {
-      const { title, first, via, oneOff, once } = ROW_RULES[kind];
+      const { title, first, via } = ROW_RULES[kind];
       return [
         `\`${kind}\``,
         title,
         first ?? "nobody",
         told[via],
-        oneOff === true || once === true ? "once" : "",
+        isToldOnce(kind) ? "once" : "",
       ];
     }),
   );
@@ -377,11 +397,10 @@ export function nextRung(
   row: Pick<Row, "kind" | "rungs" | "quiet">,
 ): Rung | undefined {
   if (row.quiet === true) return undefined;
-  if (row.rungs?.at(-1)?.failed === true) return undefined;
+  if (lastRungFailed(row)) return undefined;
   const last = row.rungs?.at(-1)?.to;
   if (last === undefined) return ROW_RULES[row.kind].first;
-  const rule = ROW_RULES[row.kind];
-  if (rule.once === true || rule.oneOff === true) return undefined;
+  if (isToldOnce(row.kind)) return undefined;
   return last === "member" ? "leader" : "master";
 }
 
@@ -416,10 +435,13 @@ export function withRung(
 }
 
 /** Who took a rung, and what its turn said and did if that is known already (`RungTold`). */
-export interface RungTaker {
+export interface RungTaker extends Pick<RungTold, "said" | "did"> {
   readonly agentId: AgentId;
-  readonly said?: string;
-  readonly did?: string;
+}
+
+/** Whether the last rung `row` was told on is a leader turn that failed: told by nobody since. */
+export function lastRungFailed(row: Pick<Row, "rungs">): boolean {
+  return row.rungs?.at(-1)?.failed === true;
 }
 
 /** `row` without the rungs a failed leader turn recorded (`RungTold.failed`): told on that rung again. */
@@ -437,6 +459,13 @@ export function withRungs(row: Row, rungs: readonly RungTold[]): Row {
   return rungs.length === 0 ? rest : { ...rest, rungs };
 }
 
+/** What a one-off to the main leader about no task is of. */
+export type OneOffKind =
+  | "gate_removed"
+  | "links_changed"
+  | "workflow_reset"
+  | "emitted";
+
 /**
  * `rows` with a one-off to the main leader about no task (`gate_removed`,
  * `links_changed`, `workflow_reset`) for each of `texts`, kept until it is
@@ -444,14 +473,14 @@ export function withRungs(row: Row, rungs: readonly RungTold[]): Row {
  */
 export function withOneOffs(
   rows: readonly Row[],
-  kind: "gate_removed" | "links_changed" | "workflow_reset" | "emitted",
+  kind: OneOffKind,
   texts: readonly string[],
   at: number,
 ): readonly Row[] {
   const out = [...rows];
   for (const text of texts) {
     const row: Row = {
-      subject: "devhub",
+      subject: DEVHUB_SUBJECT,
       kind,
       // Identical texts fold into one row (an `emitted` text starts with
       // its type: the same type and text are one).
@@ -462,6 +491,26 @@ export function withOneOffs(
     if (!out.some((one) => sameCondition(one, row))) out.push(row);
   }
   return out;
+}
+
+/** An `emitted` row's marks: what was emitted, whole. */
+export function emittedMarks(line: {
+  readonly type: string;
+  readonly text: string;
+}): string {
+  return `${line.type} ${line.text}`;
+}
+
+/** The line `marks` keep (`emittedMarks`): a type holds no space. */
+export function emittedOf(marks: string): {
+  readonly type: `custom.${string}`;
+  readonly text: string;
+} {
+  const at = marks.indexOf(" ");
+  return {
+    type: marks.slice(0, at) as `custom.${string}`,
+    text: marks.slice(at + 1),
+  };
 }
 
 /** What a rule finds holding now: what a row says, before anyone is told. */
@@ -563,7 +612,7 @@ export function eventInFlight(
   rows: readonly Row[],
   member: boolean,
 ): Row | undefined {
-  const events = rows.filter((one) => ROW_RULES[one.kind].via === "event");
+  const events = rows.filter(isEvent);
   const rung = (one: Row) => nextRung(one);
   const reachable = (one: Row) =>
     rung(one) !== undefined && (member || rung(one) !== "member");
@@ -578,17 +627,46 @@ export function eventInFlight(
   return queue[0];
 }
 
+/** Whether `row` is an event: told up its ladder, one rung after another. */
+export function isEvent(row: Row): boolean {
+  return ROW_RULES[row.kind].via === "event";
+}
+
 /** Its place in a task's queue: the leader's first, `no_progress` last. */
 function rank(row: Row): number {
   if (row.kind === "no_progress") return 2;
   return ROW_RULES[row.kind].first === "leader" ? 0 : 1;
 }
 
-/** Who a rung was told to, as a report says it. */
-const RUNG_WORDS: Readonly<Record<Addressee, string>> = {
-  member: "メンバー",
-  leader: "リーダー",
-};
+/**
+ * Whether `row` waits for a member of its task to be told it: an event of
+ * the member's first, on no rung yet. One counted without telling (`quiet`)
+ * and a task standing still (`no_progress`) wait for nobody.
+ */
+export function waitsForMember(row: Row): boolean {
+  const rule = ROW_RULES[row.kind];
+  return (
+    rule.first === "member" &&
+    isEvent(row) &&
+    !told(row) &&
+    row.quiet !== true &&
+    row.kind !== "no_progress"
+  );
+}
+
+/**
+ * Whether `row`, as it now stands after `was` (absent: it is new), is not
+ * told though it moved: it was read so (`readQuiet`), or it is the first of
+ * a card's comments, whose earlier ones were there before it was read.
+ */
+export function movedQuietly(
+  row: Row,
+  was: Row | undefined,
+  readQuiet: boolean,
+): boolean {
+  const moved = was === undefined || (row.count ?? 0) > (was.count ?? 0);
+  return moved && (readQuiet || (row.kind === "comment" && was === undefined));
+}
 
 /** Of `rows`, the usage limit that ends last (`usage_limit`): what a task whose rows they are waits on. One with no reset known ends after any that has one. */
 export function lastLimit(rows: readonly Row[]): Row | undefined {
@@ -606,10 +684,31 @@ export function limitAhead(rows: readonly Row[], at: number): Row | undefined {
   return limit === undefined || limitOver(limit.until, at) ? undefined : limit;
 }
 
+/** `rows` without those about a task that is not one of `tasks`, the open ones: a task done or dropped takes its rows with it. */
+export function rowsStanding(
+  rows: readonly Row[],
+  tasks: readonly Task[],
+): readonly Row[] {
+  const open = new Set(tasks.map((one) => one.id));
+  return rows.filter((one) => {
+    const subject = parseSubject(one.subject);
+    return subject?.kind !== "task" || open.has(subject.id);
+  });
+}
+
 /** Task `id`'s rows of `rows`. */
 export function rowsOf(rows: readonly Row[], id: TaskId): readonly Row[] {
   const subject = taskSubject(id);
   return rows.filter((one) => one.subject === subject);
+}
+
+/** Whether an event of task `id` that `mute` mutes stands in `rows`. */
+export function mutedStands(
+  rows: readonly Row[],
+  id: TaskId,
+  mute: EventSuppression,
+): boolean {
+  return rowsOf(rows, id).some((row) => mutes(mute, row));
 }
 
 /**
@@ -646,13 +745,11 @@ export function unsettledEvent(
     markdown: [
       "## 問題",
       `「${joined(about, rule.title)}」が、${told.length === 0 ? "" : `${told.join("と")}に伝えたあとも`}続いています。DevHub の読み違いのこともあります。`,
-      ...(row.shown === undefined
-        ? []
-        : ["", ...row.shown.split("\n").map((line) => `> ${line}`)]),
+      ...(row.shown === undefined ? [] : ["", quoted(row.shown)]),
       "",
-      "## できること",
+      CAN_HEADING,
       ...(can ?? [
-        "- 下のバーで言葉を送れば、メンバー（いなければリーダー）に届く。",
+        `- ${BAR_REACHES}`,
         `- 「${TROUBLE_BUTTONS.retry}」: いま読み直し、まだ続いていれば${RUNG_WORDS[rule.first ?? "leader"]}からもう一度伝える。`,
         `- 「${TROUBLE_BUTTONS.close}」: この報告を閉じる。まだ続いていれば、DevHub がまた初めから伝える。`,
         "- 何もしなくても、続かなくなれば、この報告はひとりでに閉じる。",
@@ -669,7 +766,7 @@ export function unsettledEvent(
       "## 通知",
       ...(row.rungs ?? []).map(
         (one) =>
-          `- ${RUNG_WORDS[one.to]} (${when(one.at)}): ${row.shown === undefined ? (one.text.split("\n")[0] ?? "").replace(/^\[[a-z_.]+\] /u, "") : rule.title}`,
+          `- ${RUNG_WORDS[one.to]} (${when(one.at)}): ${row.shown === undefined ? firstSaid(one.text).replace(/^\[[a-z_.]+\] /u, "") : rule.title}`,
       ),
       ...(words === undefined
         ? []
@@ -720,15 +817,12 @@ export const ACCOUNT_CHARS = 6_000;
 /** An agent's account (`TurnWords.did`) as a report carries it: fenced, its end kept. */
 function accountBlock(did: string | undefined): readonly string[] {
   if (did === undefined) return [];
-  const kept =
-    did.length > ACCOUNT_CHARS ? `…${did.slice(-ACCOUNT_CHARS)}` : did;
+  const kept = endTo(did, ACCOUNT_CHARS);
   return [
     "",
     "伝えてからしたこと（伝えた後に受けた語・発言・実行した操作。この報告を上げた時点まで）:",
     "",
-    "```text",
-    kept.replace(/```/gu, "ʼʼʼ"),
-    "```",
+    fencedCode(kept, "text"),
   ];
 }
 
@@ -748,11 +842,6 @@ export function lastWordsSection(
 ): string {
   const when = (at: number) => clockTime(at, shown.now);
   const whole: string[] = [];
-  const quote = (text: string) =>
-    text
-      .split("\n")
-      .map((line) => (line === "" ? ">" : `> ${line}`))
-      .join("\n");
   const parts = rungs.flatMap((rung, index) => {
     const who = RUNG_WORDS[rung.to];
     // A member by its name, a link to it; one whose name is not known any
@@ -765,7 +854,7 @@ export function lastWordsSection(
     const agent =
       rung.agentId === undefined || name === undefined
         ? ""
-        : ` [${name.replace(/[[\]]/gu, "")}](${formatDevhubLink({ kind: "agent", agent: rung.agentId })})`;
+        : ` [${markdownLabel(name)}](${formatDevhubLink({ kind: "agent", agent: rung.agentId })})`;
     const head = `### ${who}${agent}（${when(rung.at)} に伝えた）`;
     const said = words[index];
     const body = ((): string => {
@@ -781,9 +870,9 @@ export function lastWordsSection(
             return said.cut === true ? cut : "（何も言わずにターンを終えた）";
           const tail = said.cut === true ? `\n\n${cut}` : "";
           if (said.text.length <= QUOTED_WORDS_CHARS)
-            return `${quote(said.text)}${tail}`;
-          whole.push(`### ${who}${agent}\n\n${quote(said.text)}`);
-          return `${quote(said.text.slice(0, QUOTED_WORDS_CHARS))}\n\n(ここまで ${String(QUOTED_WORDS_CHARS)} 字。全 ${String(said.text.length)} 字は末尾の「全文」に)${tail}`;
+            return `${quoted(said.text)}${tail}`;
+          whole.push(`### ${who}${agent}\n\n${quoted(said.text)}`);
+          return `${quoted(said.text.slice(0, QUOTED_WORDS_CHARS))}\n\n(ここまで ${String(QUOTED_WORDS_CHARS)} 字。全 ${String(said.text.length)} 字は末尾の「全文」に)${tail}`;
         }
         case "no_turn":
           return "（伝えた語を受けたターンが終わっていない: 取っていないか、まだ動いている）";
@@ -816,4 +905,10 @@ export function lastWordsSection(
 /** One key per condition (subject, kind, marks): what `sameCondition` compares. */
 export function conditionKey(row: Condition): string {
   return `${row.subject}\t${row.kind}\t${row.marks}`;
+}
+
+/** Whether a row of `kind` is told once, and goes to nobody after. */
+function isToldOnce(kind: Row["kind"]): boolean {
+  const { once, oneOff } = ROW_RULES[kind];
+  return once === true || oneOff === true;
 }

@@ -2,7 +2,7 @@
  * Who asks: read from what a request carries, and named in an answer.
  */
 
-import type { AgentId } from "../../../model/ids.js";
+import type { AgentId, WorkspaceId } from "../../../model/ids.js";
 import type { MachineId } from "../../../model/machineId.js";
 import type { PersonProof } from "../../../model/personGives.js";
 import { parsePaneOrigin } from "../../../model/paneOrigin.js";
@@ -17,7 +17,7 @@ type CallerPlace =
 			 * The id of the Workspace it runs in, Scratch's like any other's.
 			 * Undefined: an Agent DevHub no longer has, or DevHub's own ssh.
 			 */
-			readonly workspaceId: string | undefined;
+			readonly workspaceId: WorkspaceId | undefined;
 			readonly paneless?: never;
 	  }
 	| {
@@ -93,9 +93,16 @@ export function tellCaller(
 	};
 }
 
+/** Whether the caller is a pane of DevHub's or DevHub's own ssh, and not a process from outside. */
+export function isOfDevhub(
+	caller: TellCaller | undefined,
+): caller is Exclude<TellCaller, { readonly paneless: true }> {
+	return caller !== undefined && caller.paneless !== true;
+}
+
 /** Who `TellMemory` keeps a caller's reading under: its Agent, or its terminal. */
 export function callerKey(caller: TellCaller | undefined): string {
-	if (caller === undefined || caller.paneless === true)
+	if (!isOfDevhub(caller))
 		// One reader per label, wherever it runs: `--as reviewer-bot` twice is
 		// the same reader, and every unlabelled outside caller shares one.
 		return `outside:${caller?.label ?? OUTSIDE_LABEL}`;

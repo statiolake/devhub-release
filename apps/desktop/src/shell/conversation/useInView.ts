@@ -15,10 +15,13 @@
  * (`followGlide.ts`), and the end of a glide is no event to measure again on.
  */
 
+import { oncePerFrame } from "../oncePerFrame";
+import { onResize } from "../onResize";
+import { ownBox } from "../cssZoom";
 import { useEffect, useState, type RefObject } from "react";
-import { translatedY } from "./followGlide";
+import { translation } from "../glide";
 
-/** A part of a tall thing this high counts as seeing it, in CSS px. */
+/** A part of a tall thing this high counts as seeing it, in its own px. */
 const ENOUGH = 80;
 
 export interface InViewOf {
@@ -48,8 +51,8 @@ function restingSpan(card: HTMLElement, scroller: Element): Span {
     part !== null && part !== scroller;
     part = part.parentElement
   )
-    moved += translatedY(part);
-  const { top, bottom, height } = card.getBoundingClientRect();
+    moved += translation(part).y;
+  const { top, bottom, height } = ownBox(card);
   return { top: top - moved, bottom: bottom - moved, height };
 }
 
@@ -60,15 +63,15 @@ function restingSpan(card: HTMLElement, scroller: Element): Span {
  * draws nothing itself: the first thing drawn is looked for inside it.
  */
 function roomOf(line: HTMLElement): number {
-  const { top, height } = line.getBoundingClientRect();
+  const { top, height } = ownBox(line);
   for (
     let next = line.nextElementSibling;
     next !== null;
     next = next.nextElementSibling
   )
     for (const one of [next, ...next.querySelectorAll("*")])
-      if (one.getBoundingClientRect().height > 0)
-        return Math.max(height, one.getBoundingClientRect().top - top);
+      if (ownBox(one).height > 0)
+        return Math.max(height, ownBox(one).top - top);
   return height;
 }
 
@@ -92,22 +95,12 @@ export function useInView(
           const scroller = card.closest(clip);
           return (
             scroller !== null &&
-            cardInView(
-              restingSpan(card, scroller),
-              scroller.getBoundingClientRect(),
-              spared,
-            )
+            cardInView(restingSpan(card, scroller), ownBox(scroller), spared)
           );
         }),
       );
     };
-    let frame: number | undefined;
-    const soon = () => {
-      frame ??= requestAnimationFrame(() => {
-        frame = undefined;
-        measure();
-      });
-    };
+    const { ask: soon, stop } = oncePerFrame(measure);
     measure();
     // Scrolled (a scroll does not bubble: caught on its way down), drawn
     // later or taken away (a chunk of the transcript, a card answered),
@@ -115,16 +108,12 @@ export function useInView(
     root.addEventListener("scroll", soon, { capture: true, passive: true });
     const drawn = new MutationObserver(soon);
     drawn.observe(root, { childList: true, subtree: true });
-    const sized =
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver(soon);
-    sized?.observe(root);
+    const off = onResize([root], soon);
     return () => {
       root.removeEventListener("scroll", soon, { capture: true });
       drawn.disconnect();
-      sized?.disconnect();
-      if (frame !== undefined) cancelAnimationFrame(frame);
+      off();
+      stop();
     };
   }, [within, selector, clip, own, watching]);
   return inView;

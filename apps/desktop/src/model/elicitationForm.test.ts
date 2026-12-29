@@ -1,3 +1,4 @@
+import { aFormField } from "./elicitationForm.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   formContent,
@@ -10,7 +11,7 @@ function field(
   input: FormField["input"],
   required = false,
 ): FormField {
-  return { key, label: key, description: undefined, required, input };
+  return aFormField({ key, label: key, required, input });
 }
 
 const NAME = field(

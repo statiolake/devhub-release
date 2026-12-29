@@ -4,12 +4,13 @@
  * (`orchestrator events`). The rules are at the head of `events.ts`.
  */
 
+import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
 import { type AgentId } from "../../model/ids.js";
 import { EVENT_LOG_SIZE } from "../../model/verbCards.js";
 import type { OrchestratorMode } from "../../model/orchestratorModes.js";
 import { eventAllowed } from "../../model/orchestratorEvents.js";
 import { type OrchestratorEvent, isPersonInput } from "./events.js";
-import { eventLine, eventsMessage, personDeliveries } from "./eventWords.js";
+import { eventLine, eventsMessage, personMessages } from "./eventWords.js";
 
 /** What came of an event, as `orchestrator events` lists it. */
 export type EventFate =
@@ -30,40 +31,14 @@ export interface EventLogEntry {
 	reason?: string;
 }
 
-/**
- * Words taken into an agent (`deliver`): written into its conversation at
- * `written` (the receipt, `WriteReceipt`: its facts fold the words once
- * their `written` reaches it), or typed where nothing reads them back (a
- * terminal: no `written`).
- */
-export interface TakenWords {
-	readonly written?: number;
-}
-
-/**
- * A send to the router (`EventDelivery.deliver`): settled when its CLI took
- * the words (`TakenWords`) or never will: false, the agent ended first or they were
- * held back; `withdrawn`, somebody took them back while they waited — the
- * person, in the agent's conversation, is done with them: they are not said
- * again. Taken at once: no promise.
- */
-export type RouterSend = TakenWords | Promise<TakenWords | "withdrawn" | false>;
-
 export interface EventDelivery {
 	/** The agent to tell, while one is assigned. */
 	readonly orchestrator: () => AgentId | undefined;
 	/** `[orchestrator]` as DevHub runs on it now. */
-	readonly settings: () => {
-		readonly event_prompt: string;
-		readonly init_prompt?: string;
-		readonly events: readonly string[];
-		/** `[orchestrator] permissions`: the grant said in `devhub.init`. */
-		readonly permissions?: readonly string[];
-		/**
-		 * `30m`, or `off` (absent: `off`): how long an action-required
-		 * subject stands before its line is said again.
-		 */
-	};
+	readonly settings: () => Pick<
+		OrchestratorConfig,
+		"event_prompt" | "init_prompt" | "events" | "permissions"
+	>;
 	/**
 	 * Hand one delivery — the message(s) for the orchestrator `agentId`, and
 	 * the events they carry — to its turns (`forks.ts`): a fork of its
@@ -203,7 +178,7 @@ export class EventDispatcher {
 	#sendPerson(agentId: AgentId, entry: EventLogEntry): void {
 		const event = entry.event;
 		if (!isPersonInput(event)) return;
-		const texts = personDeliveries(event).map((one) => one.text);
+		const texts = personMessages(event);
 		entry.fate = "delivered";
 		entry.settledAt = this.#now();
 		this.delivery.forward(agentId, texts, [event]);

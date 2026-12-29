@@ -4,6 +4,7 @@
  * the failures' store and the phone's one stack of notices).
  */
 
+import { anAgentId } from "../model/ids.testKit";
 import { taskId } from "../model/orchestrationIds";
 import {
   act,
@@ -216,7 +217,7 @@ describe("words not sent", () => {
 
   it("are not those DevHub has as that very draft, whatever their field shows", () => {
     const [mine, others] = ["A1", "A2"].map((agentId) =>
-      draftKey({ kind: "agent", agentId }),
+      draftKey({ kind: "agent", agentId: anAgentId(agentId) }),
     ) as [string, string];
     document.body.innerHTML = "<textarea data-draft></textarea>";
     document.querySelector("textarea")!.value = "途中";

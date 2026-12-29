@@ -1,11 +1,6 @@
 /* GitHub's state in the status bar, and its card (`OrchestratorGitHub.tsx`). */
 
 .orchestrator-github-dot {
-  display: inline-block;
-  width: var(--space-2);
-  height: var(--space-2);
-  flex: none;
-  border-radius: var(--radius-pill);
   background: var(--tertiary);
 }
 
@@ -16,7 +11,7 @@
 
 [data-health="idle"] > .orchestrator-github-dot,
 .orchestrator-github-dot[data-health="idle"] {
-  border: 1px solid var(--tertiary);
+  border: var(--hairline) solid var(--tertiary);
   background: transparent;
 }
 

@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 
 /**
- * How GitHub stands (`GitHubStatusWire`), in the status bar: a `GitHub` pill
+ * How GitHub stands (`GitHubStanding`), in the status bar: a `GitHub` pill
  * with a dot, whose card holds the boards, the state and why, the polls and the
  * rate limit.
  */
 
+import { QUIET } from "./quietBridge.testKit";
+import { aGitHubRate } from "../../model/githubBudget.testKit";
+import type { GitHubStanding } from "../../model/githubHealth";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -18,7 +21,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire } from "../../ipc/appShell";
 import {
   EMPTY_BOARD,
-  type GitHubStatusWire,
   type OrchestratorBoardWire,
 } from "../../ipc/orchestratorBoard";
 import { AgentsValueProvider } from "./AgentsContext";
@@ -31,11 +33,8 @@ import { agentsValue } from "./agents.fixture";
 
 const openLink = vi.fn(() => Promise.resolve());
 window.devhub = {
-  // No projection comes: what reads it (a key's name) has none.
-  onSnapshot: () => () => undefined,
+  ...QUIET,
   saveDraft: () => Promise.resolve(true),
-  onDraftElsewhere: () => () => undefined,
-  onDraftPictures: () => () => undefined,
   getDraftPictures: () => Promise.resolve([]),
   addDraftPicture: () => Promise.resolve(null),
   dropDraftPicture: () => Promise.resolve(),
@@ -44,16 +43,6 @@ window.devhub = {
   conversation: { resolvePaths: () => Promise.resolve([]) },
 } as unknown as typeof window.devhub;
 
-// jsdom lays nothing out, so there is nothing for the board to watch its
-// controls' width by.
-vi.stubGlobal(
-  "ResizeObserver",
-  class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  },
-);
 // The status bar's card is drawn in the float layer over the bar
 // (`window/floats.ts`), placed only where its bar is seen.
 Element.prototype.checkVisibility = () => true;
@@ -70,7 +59,7 @@ afterEach(() => {
 function mount({
   github,
   ...board
-}: Partial<OrchestratorBoardWire> & { readonly github: GitHubStatusWire }) {
+}: Partial<OrchestratorBoardWire> & { readonly github: GitHubStanding }) {
   render(
     <StatusPage.Provider value="agents">
       <StatusBar
@@ -298,14 +287,13 @@ describe("the GitHub pill", () => {
           rest: {
             lastOkAt: now - 7_200_000,
             rates: [
-              {
+              aGitHubRate({
                 resource: "core",
                 limit: 5000,
-                remaining: 0,
                 used: 5000,
                 resetAt: now - 3_600_000,
                 readAt: now - 7_200_000,
-              },
+              }),
             ],
           },
           graphql: { rates: [] },

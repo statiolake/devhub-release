@@ -28,14 +28,13 @@
  * says what it tracks.
  */
 
+import type { TaskStore } from "../orchestrator/taskStore.js";
 import { escalationRef } from "../../model/raised.js";
-import type { EscalationId, TaskId } from "../../model/orchestrationIds.js";
+import type { EscalationId } from "../../model/orchestrationIds.js";
 import type { Clock } from "../../model/clock.js";
 import type { AppModel } from "../../model/appModel.js";
-import { type Escalation, escalationState } from "../../model/escalations.js";
+import { type Escalation, isOpen } from "../../model/escalations.js";
 import { forMaster } from "../../model/forMaster.js";
-import type { Task } from "../../model/tasks.js";
-import type { Trouble } from "../../model/troubles.js";
 import { NOTIFICATION_DEBOUNCE_MS, snippet } from "./agentNotifications.js";
 
 export interface EscalationNotification {
@@ -45,12 +44,10 @@ export interface EscalationNotification {
 }
 
 /** Of the tasks' store, what is read here. */
-export interface EscalationRecords {
-	task(id: TaskId): Task | undefined;
-	tasks(): readonly Task[];
-	escalations(): readonly Escalation[];
-	troubles(): readonly Trouble[];
-}
+export type EscalationRecords = Pick<
+	TaskStore,
+	"task" | "tasks" | "escalations" | "troubles"
+>;
 
 export interface EscalationNotifierHost {
 	model(): Pick<AppModel, "isTaskVisible">;
@@ -63,8 +60,8 @@ export interface EscalationNotifierHost {
 
 export class EscalationNotifier {
 	/** Every escalation seen open; undefined until the first look. */
-	private shown: Set<number> | undefined;
-	private readonly timers = new Map<number, () => void>();
+	private shown: Set<EscalationId> | undefined;
+	private readonly timers = new Map<EscalationId, () => void>();
 
 	constructor(private readonly host: EscalationNotifierHost) {}
 
@@ -97,7 +94,7 @@ export class EscalationNotifier {
 			.tasks()
 			.filter((task) => task.ephemeral !== true)
 			.flatMap((task) => forMaster(task.id, escalations, troubles).escalations)
-			.filter((one) => escalationState(one) === "open");
+			.filter(isOpen);
 	}
 
 	private fire(id: EscalationId): void {

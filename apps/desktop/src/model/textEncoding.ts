@@ -34,14 +34,18 @@ export function isTextEncoding(value: unknown): value is TextEncoding {
   return TEXT_ENCODING_IDS.includes(value as TextEncoding);
 }
 
+function factsOf(encoding: TextEncoding) {
+  return TEXT_ENCODINGS.find((one) => one.id === encoding)!;
+}
+
 /** What the person reads an encoding as (the status bar, a notice). */
 export function encodingLabel(encoding: TextEncoding): string {
-  return TEXT_ENCODINGS.find((one) => one.id === encoding)!.label;
+  return factsOf(encoding).label;
 }
 
 /** Whether a file in `encoding` may carry a byte order mark. */
 export function takesBom(encoding: TextEncoding): boolean {
-  return TEXT_ENCODINGS.find((one) => one.id === encoding)!.unicode;
+  return factsOf(encoding).unicode;
 }
 
 /**

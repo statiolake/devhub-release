@@ -3,6 +3,7 @@
  * which of them a thread's approval policy and sandbox are.
  */
 
+import { stringsIn } from "../../../../model/record.js";
 import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
 import type { SandboxPolicy } from "./protocol/v2/SandboxPolicy.js";
 import type { AskForApproval } from "./protocol/v2/AskForApproval.js";
@@ -127,9 +128,7 @@ export function workspaceOf(sandbox: JsonValue): WorkspaceWrite | undefined {
 		return undefined;
 	const roots = sandbox.writableRoots;
 	return {
-		roots: Array.isArray(roots)
-			? roots.filter((root) => typeof root === "string")
-			: [],
+		roots: stringsIn(roots),
 		network: sandbox.networkAccess === true,
 		withoutSlashTmp: sandbox.excludeSlashTmp === true,
 		withoutTmpdir: sandbox.excludeTmpdirEnvVar === true,

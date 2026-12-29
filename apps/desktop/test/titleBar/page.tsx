@@ -6,6 +6,8 @@
  * control the bar can hold is there.
  */
 
+import { readyWhen } from "./ready";
+import { standing } from "../../src/ipc/standing";
 import { createRoot } from "react-dom/client";
 import type { ShellPageBridge } from "../../src/ipc/contract";
 import type { ChordKeysWire } from "../../src/ipc/window";
@@ -25,19 +27,10 @@ const typed = query.get("keys");
 const keys: ChordKeysWire | undefined =
   typed === null ? undefined : { keys: typed, digits: [] };
 const snapshot = {
-  schemaVersion: 1,
   revision: 1,
   readiness: "ready",
   workspaces: [],
 };
-
-/** A state (`src/ipc/calls.ts`) that stays as it is. */
-const standing =
-  <T,>(value: T) =>
-  (listener: (value: T) => void) => {
-    queueMicrotask(() => listener(value));
-    return () => undefined;
-  };
 
 window.devhub = {
   dispatch: async () => ({ kind: "updated", snapshot }),
@@ -65,9 +58,8 @@ createRoot(document.getElementById("root")!).render(
   </div>,
 );
 // The title and the keys arrive asynchronously, over the bridge.
-const wait = () =>
-  document.querySelector(".title-bar-name")?.textContent === title &&
-  (keys === undefined || document.querySelector(".chord-keys") !== null)
-    ? (document.body.dataset["ready"] = "1")
-    : setTimeout(wait, 20);
-wait();
+readyWhen(
+  () =>
+    document.querySelector(".title-bar-name")?.textContent === title &&
+    (keys === undefined || document.querySelector(".chord-keys") !== null),
+);

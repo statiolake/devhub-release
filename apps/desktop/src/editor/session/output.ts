@@ -88,8 +88,8 @@ export function showOutput(
     if (entry.loaded) effects.push({ type: "listText", buffer });
   }
   if (isShown(s, buffer)) return ok(s, effects);
-  // Its lines, and the window's status line.
-  const lines = Math.min(output.text.split("\n").length, OUTPUT_HEIGHT) + 1;
+  // Its lines, and the row over them that names the window: less than two of them high.
+  const lines = Math.min(output.text.split("\n").length, OUTPUT_HEIGHT) + 2;
   return andThen(ok(s, effects), (next) =>
     splitWindow(next, { side: "below", buffer, size: lines, focus: false }),
   );

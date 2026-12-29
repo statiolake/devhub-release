@@ -4,6 +4,9 @@
  * once written, and every event is folded with the one fold.
  */
 
+import { textOrJson } from "../../../../model/jsonValue.js";
+import { recordedLines } from "../recorded.testKit.js";
+import { printedLines } from "../recorded.testKit.js";
 import { sessionId } from "../../../../model/ids.js";
 import { readFileSync } from "node:fs";
 import { CodexAdapter, type CodexAdapterOptions } from "./adapter.js";
@@ -23,9 +26,9 @@ export const CHILD = "00000000-0000-7000-8000-00000000000b";
 export const CWD = "/home/testuser/project";
 
 export function fixture(name: string): string[] {
-	return readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8")
-		.split("\n")
-		.filter((line) => line !== "");
+	return printedLines(
+		readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"),
+	);
 }
 
 export const OPTIONS: CodexAdapterOptions = {
@@ -68,7 +71,7 @@ export class Harness {
 	}
 
 	receive(line: string | object): AdapterStep {
-		const text = typeof line === "string" ? line : JSON.stringify(line);
+		const text = textOrJson(line);
 		this.received.push(text);
 		this.lines.push({ sent: false, line: text });
 		return this.fold(this.adapter.received(text));
@@ -197,12 +200,42 @@ export function played(
 	name: string,
 	adapter = new CodexAdapter(OPTIONS),
 ): CodexAdapter {
-	for (const line of readFileSync(
+	const text = readFileSync(
 		new URL(`./fixtures/${name}`, import.meta.url),
 		"utf8",
-	).split("\n")) {
-		if (line.startsWith("> ")) adapter.sent(line.slice(2));
-		else if (line.startsWith("< ")) adapter.received(line.slice(2));
-	}
+	);
+	for (const { side, line } of recordedLines(text))
+		if (side === "sent") adapter.sent(line);
+		else adapter.received(line);
 	return adapter;
+}
+
+/** A turn as `codex app-server` answers it. */
+export const wireTurn = (id: string, status: string) => ({
+	id,
+	items: [],
+	itemsView: "notLoaded",
+	status,
+	error: null,
+	startedAt: null,
+	completedAt: null,
+	durationMs: null,
+});
+
+/** A thread past one whole turn, "go", with both approvals accepted. */
+export function oneTurn(): Harness {
+	const harness = ready();
+	harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+	for (const line of fixture("turn.handwritten.ndjson")) {
+		for (const event of harness.receive(line).events) {
+			if (event.type === "request-opened") {
+				harness.command({
+					kind: "answer",
+					request: event.request.id,
+					answer: { kind: "choice", choiceId: "accept", text: undefined },
+				});
+			}
+		}
+	}
+	return harness;
 }

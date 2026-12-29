@@ -232,6 +232,12 @@ interface GraphQlBoards {
 		| null;
 }
 
+/** What is known of an item's Projects while GitHub has not answered them. */
+export const BOARDS_UNREAD: ItemBoards = {
+	boards: [],
+	boardsUnread: "partial",
+};
+
 /**
  * The Projects `item` is on, with its lane on each. `partial` where GitHub did
  * not answer them, cut the list short, or gave a card on a Project the token
@@ -240,7 +246,7 @@ interface GraphQlBoards {
 export function boardsOf(item: unknown): ItemBoards {
 	const items = (item as { projectItems?: GraphQlBoards | null } | null)
 		?.projectItems;
-	if (!items?.nodes) return { boards: [], boardsUnread: "partial" };
+	if (!items?.nodes) return BOARDS_UNREAD;
 	const boards = items.nodes.map((one): ItemBoard | undefined => {
 		const project = one?.project;
 		const owner = project?.owner?.login;

@@ -4,13 +4,13 @@
  * headers, `X-Poll-Interval`, and both kinds of secondary limit refusal.
  */
 
+import { listenOnLoopback } from "../loopback.js";
 import {
 	createServer,
 	type IncomingMessage,
 	type Server,
 	type ServerResponse,
 } from "node:http";
-import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	GitHubUnavailable,
@@ -66,10 +66,7 @@ beforeEach(async () => {
 			answerRequest(request, response, sent);
 		});
 	});
-	await new Promise<void>((resolve) => {
-		server.listen(0, "127.0.0.1", resolve);
-	});
-	base = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+	base = `http://127.0.0.1:${String(await listenOnLoopback(server))}`;
 });
 
 function answerRequest(
@@ -157,6 +154,32 @@ describe("conditional requests", () => {
 		expect(second.stamp).toBe(first.stamp);
 		expect(seen.map((one) => one.ifNoneMatch)).toEqual([undefined, '"v1"']);
 		expect(rest.state()).toMatchObject({ sent: 2, notModified: 1 });
+	});
+
+	it("stamps an answer GitHub gave no ETag by what it says: kept or read again the same, another another", async () => {
+		let title = "one";
+		let poll = "60";
+		let now = 1_000_000;
+		route = () => ({
+			status: 200,
+			body: { title },
+			headers: { "x-poll-interval": poll },
+		});
+		const rest = new GitHubRest({ base, now: () => now });
+		const read = () => rest.get("/x", "t");
+		const first = await read();
+		const kept = await read();
+		expect(seen).toHaveLength(1);
+		expect(kept.stamp).toBe(first.stamp);
+		now += 61_000;
+		poll = "0";
+		const again = await read();
+		expect(again).toMatchObject({ changed: false, stamp: first.stamp });
+		// As long as the last: only its text says it moved.
+		title = "two";
+		const moved = await read();
+		expect(moved.changed).toBe(true);
+		expect(moved.stamp).not.toBe(first.stamp);
 	});
 
 	it("says it changed when GitHub's ETag moves", async () => {

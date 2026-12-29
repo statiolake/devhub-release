@@ -6,6 +6,7 @@
  * (「終了」) (`docs/ui-glossary.md`).
  */
 
+import { GOES_ON_WITH } from "./noticeWords.js";
 import {
   obstacleSaid,
   obstacleYields,
@@ -27,8 +28,7 @@ export const ASLEEP_SENTENCE =
   "スリープ中: 待機中の CLI を停止しています。次のメッセージで再び動きます。";
 
 /** The same, with why and what goes on with it. */
-export const CUT_SENTENCE =
-  "ターンの途中でプログラムが終了したため停止中。会話の「続ける」か次のメッセージで、続きから始まります。";
+export const CUT_SENTENCE = `ターンの途中でプログラムが終了したため停止中。会話の${GOES_ON_WITH}`;
 
 /** Whether its conversation can be gone on with (`TaskAgentWire`). */
 export interface GoingOn {

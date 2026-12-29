@@ -16,6 +16,7 @@
  */
 
 import type { JsonValue } from "../model/jsonValue.js";
+import type { ModuleFormat } from "../extensionHost/parts/format.js";
 
 /**
  * The runner's policy, on every response it is served (the page and the
@@ -37,7 +38,7 @@ export interface UiPartStart {
   /** The bundle's text: a `ui` part is one file. */
   readonly source: string;
   /** How Node would read it (`extensionHost/parts/format.ts`). */
-  readonly format: "module" | "commonjs";
+  readonly format: ModuleFormat;
   /** A Worker that has not answered a ping for this long is ended. */
   readonly hangMs: number;
 }

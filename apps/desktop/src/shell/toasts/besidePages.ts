@@ -17,17 +17,7 @@
  * the rest are counted under them.
  */
 
-import type { LayoutRect } from "../../model/geometry";
-
-/** Whether two boxes share any area. */
-export function boxesOverlap(a: LayoutRect, b: LayoutRect): boolean {
-  return (
-    a.x < b.x + b.width &&
-    b.x < a.x + a.width &&
-    a.y < b.y + b.height &&
-    b.y < a.y + a.height
-  );
-}
+import { boxesOverlap, type LayoutRect, type Size } from "../../model/geometry";
 
 /**
  * Where the stack stands among `pages`: its distance from the window's
@@ -100,7 +90,7 @@ export function stackPlace(
   stack: StackParts,
   pages: readonly LayoutRect[],
   clear: readonly LayoutRect[],
-  window: { readonly width: number; readonly height: number },
+  window: Size,
   gutter: number,
 ): StackPlace {
   const at = (y: number, height: number) =>

@@ -5,8 +5,13 @@
  * over the pane) is on `ConversationActions` itself.
  */
 
+import type { AgentId } from "../../model/ids";
 import type { ConversationApi } from "../../ipc/conversation";
-import { NO_PICTURES, type ConversationActions } from "./ConversationContext";
+import {
+  NO_DRAFT,
+  NO_PICTURES,
+  type ConversationActions,
+} from "./ConversationContext";
 
 export const AGENT_ASKS = [
   "startEditingPending",
@@ -35,7 +40,7 @@ export const AGENT_ASKS = [
 ] as const satisfies readonly (keyof ConversationApi)[];
 
 /** A call about an Agent, with the Agent already said. */
-type ToIts<F> = F extends (agentId: string, ...rest: infer A) => infer R
+type ToIts<F> = F extends (agentId: AgentId, ...rest: infer A) => infer R
   ? (...rest: A) => R
   : never;
 
@@ -51,7 +56,7 @@ function each(ask: (name: (typeof AGENT_ASKS)[number]) => unknown): AgentAsks {
 }
 
 /** They are asked of `agentId`. */
-export function agentAsks(api: ConversationApi, agentId: string): AgentAsks {
+export function agentAsks(api: ConversationApi, agentId: AgentId): AgentAsks {
   return each(
     (name) =>
       (...rest: readonly unknown[]) =>
@@ -94,12 +99,8 @@ export function noAgentActions(
     openResume: () => undefined,
     openMcp: () => undefined,
     // Nothing is written to it.
-    draftKey: () => "",
-    saveDraft: () => Promise.resolve(),
-    beginDraft: () => Promise.resolve(""),
-    keptDraft: () => Promise.resolve(""),
+    draft: () => NO_DRAFT,
     draftPictures: NO_PICTURES,
-    onDraftElsewhere: () => () => undefined,
     resolvePaths: (_cwd, paths) => Promise.resolve(paths.map(() => null)),
     readEmbedFile: () => Promise.resolve(null),
     embedSignature: () => Promise.resolve(null),

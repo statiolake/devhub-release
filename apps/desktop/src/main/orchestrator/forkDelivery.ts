@@ -5,7 +5,8 @@
  * When a delivery starts, and who carries it, is the pool's (`forks.ts`).
  */
 
-import { cutTo } from "../../model/cutText.js";
+import { shortId } from "../../model/idNames.js";
+import { cutTo, linesJoined } from "../../model/cutText.js";
 import {
 	gateMark,
 	taskMark,
@@ -39,11 +40,6 @@ export interface ForkDelivery {
 	readonly words?: number;
 }
 
-/** Whether a delivery is the router's init (`devhub.init`). */
-export function isInit(events: readonly OrchestratorEvent[]): boolean {
-	return events.some((event) => event.type === "devhub.init");
-}
-
 /** What a fork is called in the Sidebar, and in its summary line. */
 export function forkSubject(events: readonly OrchestratorEvent[]): {
 	readonly key: string;
@@ -69,8 +65,8 @@ export function forkSubject(events: readonly OrchestratorEvent[]): {
 				};
 			case "person.manage_agent":
 				return {
-					key: `agent=${shortAgent(only.agent.id)}`,
-					label: `agent=${shortAgent(only.agent.id)} の引き取り`,
+					key: `agent=${shortId(only.agent.id)}`,
+					label: `agent=${shortId(only.agent.id)} の引き取り`,
 				};
 			case "timer.review_plan":
 				return { key: "timer.review_plan", label: "計画の見直し" };
@@ -92,10 +88,6 @@ export function forkSubject(events: readonly OrchestratorEvent[]): {
 	}
 	const key = `${String(events.length)} 件`;
 	return { key: `イベント ${key}`, label: `イベント ${key}の対応` };
-}
-
-function shortAgent(id: string): string {
-	return id.split("-")[0] ?? id;
 }
 
 /**
@@ -186,11 +178,7 @@ export function gateCheckMessage(delivery: ForkDelivery): string {
  * log and the forks' list only — the router is not told it.
  */
 export function summaryLine(key: string, text: string | undefined): string {
-	const flat = (text ?? "")
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0)
-		.join(" / ");
+	const flat = linesJoined(text ?? "");
 	const body =
 		flat.length === 0 ? "(要約なし)" : cutTo(flat, SUMMARY_MAX_CHARS);
 	return `[リーダー] ${key}: ${body}`;

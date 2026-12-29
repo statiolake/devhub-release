@@ -83,7 +83,8 @@ function setup() {
 			return waiter.promise;
 		},
 		rowOf: (operation) => coordinator.rowOf(operation),
-		snapshot,
+		repositoryOf: () => undefined,
+		directOf: () => false,
 		keyboard: { inSidebar: false },
 		dispatchOwn: (intent) => {
 			operations += 1;
@@ -156,7 +157,7 @@ describe("a Workspace asked for", () => {
 		const place = openings.launchPlace(WS_A);
 		answer("/srv/api");
 		expect(await asked.opened).toBe(WS_A);
-		expect(await place).toEqual({ workspaceId: WS_A, root: "/srv/api" });
+		expect(await place).toMatchObject({ id: WS_A, root: "/srv/api" });
 	});
 
 	it("asked for twice opens once, for both", async () => {
@@ -180,7 +181,7 @@ describe("a Workspace asked for", () => {
 		const place = openings.launchPlace(WS_B);
 		answer("/srv/api");
 		expect(await link.opened).toBe(WS_A);
-		expect(await place).toEqual({ workspaceId: WS_A, root: "/srv/api" });
+		expect(await place).toMatchObject({ id: WS_A, root: "/srv/api" });
 	});
 
 	it("that could not be opened refuses whoever waits, and an Agent's launch with the reason", async () => {

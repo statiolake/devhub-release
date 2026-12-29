@@ -1,6 +1,7 @@
+import type { AgentId } from "../../model/ids.js";
 import { type CardHeads } from "./cardHeads.js";
 import type { Agent } from "../../model/agent.js";
-import { type TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import type { TaskPlan } from "./taskPlan.js";
 import type { TaskEndings } from "./taskEndings.js";
 import type { Answers } from "./answers.js";
@@ -47,10 +48,14 @@ export interface OpenTasks extends Moment {
 	readonly tasks: ReadonlyMap<TaskId, TaskMoment>;
 }
 
-/** The state of task `id` at `moment`: one that is not open there is done. */
+/** The state of task `id`, open at `moment`. */
 export function stateIn(moment: OpenTasks, id: TaskId): TaskState {
 	const task = moment.tasks.get(id);
-	return task === undefined ? { kind: "done" } : taskStateOf(task);
+	if (task === undefined)
+		throw new Error(
+			`DevHub bug: the state of ${taskMark(id)}, which is not open, was asked for.`,
+		);
+	return taskStateOf(task);
 }
 
 export interface TaskStatesPorts {
@@ -77,7 +82,7 @@ export interface TaskStatesPorts {
 	readonly cardReads: CardReads;
 	readonly rereads: CardRereads;
 	readonly tasks: TaskPlan;
-	readonly orchestratorAgentId: () => string | undefined;
+	readonly orchestratorAgentId: () => AgentId | undefined;
 	readonly endings: () => TaskEndings;
 	readonly answers: () => Answers;
 	readonly screening: () => ScreeningRounds;
@@ -224,14 +229,13 @@ export class TaskStates {
 			tasks: new Map(
 				this.ports.store
 					.tasks()
-					.filter((task) => task.done === undefined)
 					.map((task) => [task.id, this.#read(task, now, atWork)]),
 			),
 		};
 	}
 
 	/**
-	 * Every task's state, a done one's too, by the one function
+	 * Every open task's state, by the one function
 	 * (`taskStateOf`): what the graph, `task plan` / `--json` and the header
 	 * say.
 	 */

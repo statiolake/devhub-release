@@ -24,6 +24,7 @@ from darwin_bundle import (
 	document_types,
 	url_types,
 )
+from product_metadata import DESKTOP_DIR
 
 
 class DocumentTypes(unittest.TestCase):
@@ -69,8 +70,10 @@ class UrlScheme(unittest.TestCase):
 	"""`devhub:agent/<id>` pasted into Slack or a browser opens DevHub."""
 
 	def test_claims_the_devhub_scheme_once(self) -> None:
-		self.assertEqual(URL_SCHEME, "devhub")
-		self.assertEqual([scheme for entry in url_types() for scheme in entry["CFBundleURLSchemes"]], ["devhub"])
+		"""The scheme the app reads and writes its links in."""
+		link = (DESKTOP_DIR / "src" / "model" / "devhubLink.ts").read_text()
+		self.assertIn(f'export const DEVHUB_SCHEME = "{URL_SCHEME}:";', link)
+		self.assertEqual([scheme for entry in url_types() for scheme in entry["CFBundleURLSchemes"]], [URL_SCHEME])
 
 	def test_is_named_under_devhubs_identifier(self) -> None:
 		for entry in url_types():

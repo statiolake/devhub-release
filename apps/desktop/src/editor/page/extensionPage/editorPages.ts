@@ -21,6 +21,7 @@ import { defineEx, type ExEntry } from "../../core/registry";
 import {
   extensionCommandEnglish,
   extensionCommandTitle,
+  lineWords,
 } from "../../../model/commandLineEntries";
 import { columns } from "../../core/columns";
 import type {
@@ -98,10 +99,7 @@ export function extensionCommandEntries(
       args: "raw",
       complete: "extension",
       run(ctx, command) {
-        const words = command.args
-          .trim()
-          .split(/\s+/u)
-          .filter((w) => w !== "");
+        const words = lineWords(command.args);
         if (words.length === 0) {
           // No subcommand: its page, if it has one; else the part says what it has.
           ctx.awaitResult(

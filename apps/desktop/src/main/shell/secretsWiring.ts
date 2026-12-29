@@ -18,14 +18,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { AppendedFile } from "../storage/appendedFile.js";
 import { electron } from "../electron.js";
-import { agentId as parseAgentId, type AgentId } from "../../model/ids.js";
 import type { AppModel } from "../../model/appModel.js";
 import { secretReferencesOf, secretUsesOf } from "../../model/configSecrets.js";
 import type { Config } from "../../model/config.js";
 import { LOGINS_NAMESPACE } from "../../model/configTables/credentials.js";
 import type { AgentGrant } from "../../model/grants.js";
 import type { SnapshotKeysKept } from "../../model/snapshotKeys.js";
-import { errorWireAt, withDetail, failureText } from "../../model/failure.js";
+import { failureText } from "../../model/failure.js";
 import type { Questions } from "../questions/questions.js";
 import { controlSocketPath } from "../cli/protocol.js";
 import {
@@ -50,20 +49,26 @@ import { secretRef } from "../../model/secretRef.js";
 import { SecretDesk } from "../secrets/secretDesk.js";
 import { SecretUsed } from "../secrets/secretUsed.js";
 import { PassphraseBook } from "../secrets/ssh/passphrases.js";
-import { chooseAgentDirectory, SshSecrets } from "../secrets/ssh/sshSecrets.js";
+import {
+	chooseAgentDirectory,
+	SshSecrets,
+	ASK_AGAIN_LABEL,
+} from "../secrets/ssh/sshSecrets.js";
 import { OWN_SSH } from "../terminal/ownSsh.js";
 import { readPeer } from "../secrets/ssh/sshPeer.js";
+import { socketRoots } from "../secrets/ssh/socketRoots.js";
 import type { PtyInfo } from "../pty/ptyServer.js";
 import { AuditLog } from "../browser/audit.js";
 import { sweepSnapshotSecrets, type SnapshotKeySink } from "./snapshotKeys.js";
 import type { RunningSettings } from "./runningSettings.js";
 import { grantToggleName } from "../../model/commands.js";
 import { openSettingsWindow, settingsWindow } from "./settingsWindow.js";
-import { noticeOf, openSettingsAction, type Notices } from "./notices.js";
+import { openSettingsAction, type Notices, noticeAbout } from "./notices.js";
 import type { ChordEffects } from "./keyboard.js";
 import { migrationWords } from "../secrets/migrate.js";
 import { because } from "../../model/notice.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
+import { type AgentId } from "../../model/ids.js";
 
 export interface SecretsWiringPorts {
 	/** Where DevHub's state is: `state.json`'s folder. */
@@ -87,7 +92,7 @@ export interface SecretsWiringPorts {
 	/** It changed: those about a secret may have (`SecretsWiring.questions`). */
 	readonly questionsChanged: () => void;
 	/** What Agent `agentId` may do now; nothing before the browsers are there. */
-	readonly grants: (agentId: string) => readonly AgentGrant[];
+	readonly grants: (agentId: AgentId) => readonly AgentGrant[];
 	/** The PTYs of this machine now. */
 	readonly localPtys: () => Promise<readonly PtyInfo[]>;
 	/** The person's press: `machine` is connected to again. */
@@ -216,21 +221,18 @@ export class SecretsWiring {
 				const refs = new Set(named.map((one) => one.ref.uri));
 				// An Agent keeps the profile it was opened with, whose secrets the
 				// settings may not name any more.
-				const agents = this.#ports
-					.model()
-					.workspaces.flatMap((workspace) => workspace.agents)
-					.flatMap((agent) =>
-						[...agent.profile.secretEnv]
-							.filter(([, ref]) => !refs.has(ref))
-							.map(([variable, ref]) => ({
-								ref: secretRef(ref),
-								use: {
-									kind: "agent",
-									name: agent.name,
-									variable,
-								} as const,
-							})),
-					);
+				const agents = this.#ports.model().agents.flatMap((agent) =>
+					[...agent.profile.secretEnv]
+						.filter(([, ref]) => !refs.has(ref))
+						.map(([variable, ref]) => ({
+							ref: secretRef(ref),
+							use: {
+								kind: "agent",
+								name: agent.name,
+								variable,
+							} as const,
+						})),
+				);
 				return [...named, ...agents];
 			},
 			sources: () => this.#ports.config().credentials.sources,
@@ -331,56 +333,28 @@ export class SecretsWiring {
 				grants: (agentId) => this.#ports.grants(agentId),
 				toggle: grantToggleName,
 				agent: (agentId) => {
-					let id: AgentId;
-					try {
-						id = parseAgentId(agentId);
-					} catch {
-						return undefined;
-					}
-					const agent = this.#ports.model().agent(id);
-					const workspace = this.#ports.model().workspaceForAgent(id);
-					return agent === undefined || workspace === undefined
-						? undefined
-						: {
-								name: agent.name,
-								workspaceId: workspace.id,
-							};
+					if (agentId === undefined) return undefined;
+					const place = this.#ports.model().agentPlace(agentId);
+					return (
+						place && {
+							name: place.agent.name,
+							workspaceId: place.workspace.id,
+						}
+					);
 				},
 				upstream: () => {
 					const socket = this.#ports.launchEnvironment()["SSH_AUTH_SOCK"];
 					return socket === undefined || socket === "" ? undefined : socket;
 				},
 				launchVariable: (name) => this.#ports.launchEnvironment()[name],
-				// Who may use a socket (record 11): DevHub's own ssh processes to
-				// that host (record 26); what started in an Agent's PTY.
-				root: async (owner) => {
-					if (owner.kind === "devhub") {
-						const pids = OWN_SSH.now()
-							.filter(({ host }) => host === owner.host)
-							.map(({ pid }) => pid);
-						return pids.length > 0
-							? { kind: "pids", pids }
-							: {
-									kind: "none",
-									reason: "DevHub が始めた、そのホストへの ssh が動いていない",
-								};
-					}
-					// One that cannot be read is `unknown`, in `readPeer`.
-					const pty = (await this.#ports.localPtys()).find(
-						(one) => one.id === owner.agentId,
-					);
-					if (pty === undefined)
-						return {
-							kind: "none",
-							reason: "そのエージェントの PTY が動いていない",
-						};
-					return pty.pid > 0 && pty.exited === undefined
-						? { kind: "pids", pids: [pty.pid] }
-						: {
-								kind: "none",
-								reason: "そのエージェントの PTY のプログラムが終わっている",
-							};
-				},
+				// PTYs that cannot be read are `unknown`, in `readPeer`.
+				root: async (owner) =>
+					socketRoots(
+						owner,
+						owner.kind === "devhub"
+							? { ssh: OWN_SSH.now() }
+							: { ptys: await this.#ports.localPtys() },
+					),
 				peer: (socket, root) => readPeer(cliBinaryPath(), socket, root),
 				directory: place.directory,
 				noSockets: place.refusal,
@@ -429,10 +403,10 @@ export class SecretsWiring {
 						key: `ssh-question-declined:${host}`,
 						level: "info" as const,
 						summary: `${host} への接続の問いを断りました`,
-						detail: `DevHub は ${host} への接続について、もう一度尋ねるまで何も尋ねません（接続は開けないままです）。「もう一度尋ねる」を押すと、DevHub が接続し直し、そのときにまた尋ねます。`,
+						detail: `DevHub は ${host} への接続について、もう一度尋ねるまで何も尋ねません（接続は開けないままです）。「${ASK_AGAIN_LABEL}」を押すと、DevHub が接続し直し、そのときにまた尋ねます。`,
 						actions: [
 							{
-								label: "もう一度尋ねる",
+								label: ASK_AGAIN_LABEL,
 								run: () => {
 									secrets.askAgain(host);
 									this.#ports.reachForPerson(machineOfHost(host));
@@ -498,9 +472,7 @@ export class SecretsWiring {
 	/** Where a start's words on snapshot keys go (`snapshotKeys.ts`). */
 	readonly snapshotKeySink: SnapshotKeySink = {
 		migrated: (text) =>
-			this.#ports.notices.report(
-				noticeOf(withDetail(errorWireAt("state_migrated"), text)),
-			),
+			this.#ports.notices.report(noticeAbout("state_migrated", text)),
 		condition: (source, text) => {
 			// A key held back or one nothing reads: the module's words name
 			// commands and ids, so they are the technical detail.

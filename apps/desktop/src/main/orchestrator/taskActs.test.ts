@@ -1,3 +1,4 @@
+import { nextMoment } from "../../model/waiting.testKit.js";
 import { agentMarks } from "../../model/condition.js";
 import type { AgentStop } from "../../model/agentReading.js";
 import { taskStateWords } from "../../model/taskState.js";
@@ -10,7 +11,6 @@ import {
 	ORCH,
 	WORKER,
 	ISSUE_URL,
-	tick,
 	causes,
 	failures,
 	world,
@@ -24,7 +24,7 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 	const sweeps = async (run: Run, minutes: number) => {
 		for (let at = 0; at < minutes * MIN; at += SWEEP_INTERVAL_MS) {
 			run.later(SWEEP_INTERVAL_MS);
-			await tick();
+			await nextMoment();
 		}
 	};
 	/** A world whose network the test turns off and on; its reads fail without one. */
@@ -99,22 +99,22 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 			issue: ISSUE_URL,
 		});
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(pendingReads).toHaveLength(1);
 		net.online = false;
 		run.later(1_000);
 		net.online = true;
 		run.later(1_000);
 		pendingReads[0]!(new Error("socket hang up"));
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect(failures(run, task.id)).toEqual([["read", 0]]);
 		await sweeps(run, 1);
 		expect(pendingReads.length).toBeGreaterThan(1);
 		run.later(MIN);
 		pendingReads.at(-1)!(new Error("502"));
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect(failures(run, task.id)).toEqual([["read", 1]]);
 	});
 
@@ -129,9 +129,9 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 				act: "read" as const,
 				reason: bothRead("502"),
 				tries: 2,
-				since: run.clock.now,
-				at: run.clock.now,
-				next: run.clock.now + 10 * H,
+				since: run.clock.now(),
+				at: run.clock.now(),
+				next: run.clock.now() + 10 * H,
 			},
 		]);
 		net.online = false;
@@ -144,8 +144,8 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 		net.online = true;
 		reads.length = 0;
 		run.later(1_000);
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect(reads).toEqual([ISSUE_URL]);
 		expect(failures(run, task.id)).toEqual([]);
 	});
@@ -177,17 +177,17 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 				act: "read" as const,
 				reason: bothRead("502"),
 				tries: 1,
-				since: run.clock.now,
-				at: run.clock.now,
-				next: run.clock.now + 10 * H,
+				since: run.clock.now(),
+				at: run.clock.now(),
+				next: run.clock.now() + 10 * H,
 			},
 		]);
-		run.clock.now += 9 * H;
+		run.clock.jump(9 * H);
 		reads.length = 0;
 		run.service.modes.wake();
 		run.later(1_000);
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect(reads).toEqual([ISSUE_URL]);
 		expect(run.service.troubles.all()).toEqual([]);
 	});
@@ -218,11 +218,11 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 		});
 		net.online = true;
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(restarted).toEqual([WORKER]);
 		// Its stop still reads: said now, as any.
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(restarted).toEqual([WORKER]);
 		expect(
 			run.service.troubles

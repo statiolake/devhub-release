@@ -6,7 +6,7 @@
  */
 
 import type { Agent } from "../../model/agent.js";
-import { agentAtTurn, type AgentStatus } from "../../model/agentStatus.js";
+import { mayBeAtTurn, type AgentStatus } from "../../model/agentStatus.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import { orchestratorsAgent } from "../../model/sidebarOrder.js";
 import type { Workspace } from "../../model/workspace.js";
@@ -25,7 +25,7 @@ export interface DoneWorkPorts {
 	readonly directTalk: Pick<DirectTalk, "isDirectTalk">;
 	readonly board: Pick<BoardWire, "adoptionFailure">;
 	/** The orchestrator, while it is there. */
-	readonly leader: () => string | undefined;
+	readonly leader: () => AgentId | undefined;
 }
 
 export class DoneWork {
@@ -80,8 +80,7 @@ export class DoneWork {
 		const status = statusOf(agent);
 		const task = this.ports.members.taskOf(agent.id);
 		return (
-			agentAtTurn(status) ||
-			status === "unknown" ||
+			mayBeAtTurn(status) ||
 			(task !== undefined && task.ephemeral !== true) ||
 			this.#needsAction(agent.id)
 		);

@@ -17,8 +17,11 @@
  * until it is handed to main, once; nothing main sends has a value.
  */
 
+import { SSH_PASSPHRASE } from "../model/secretUse";
+import { leavesBy } from "../shell/components/shell/leavesBy";
+import { KeyGlyph } from "./glyphs";
 import { meantForSsh, sshLoginHost, sshOrigin } from "../model/sshLogin";
-import { isImeComposing } from "../model/ime";
+import { entersBy } from "../shell/components/shell/entersBy";
 import {
   Fragment,
   useCallback,
@@ -35,20 +38,35 @@ import type {
   SecretsWire,
 } from "../ipc/secrets";
 import {
+  devhubSource,
   IMPORT_FROM_BROWSER,
   DEFAULT_NAMESPACE,
   REGISTER_SECRET,
 } from "../model/secretRef";
 import { Answers } from "../shell/components/shell/Answers";
 import { Dialog } from "../shell/components/shell/Dialog";
-import type { Readout } from "../ipc/failure";
+import type { Readout } from "../model/appError";
 import { failureLine } from "../model/failure";
 import { failureWords } from "../shell/failure";
 import { runCommandLine } from "../shell/window/runCommandLine";
 import { Collection, type CollectionEntry, useSelection } from "./Collection";
-import { FailureNote, Group, Popup, Row, useLeave, useTyped } from "./controls";
+import {
+  FailureNote,
+  Group,
+  Popup,
+  Row,
+  useAttempt,
+  useLeave,
+  useTyped,
+} from "./controls";
 import { UnreadSurface } from "../shell/components/shell/SurfaceState";
 import { recordedTime } from "../model/clockTime";
+
+const KEY_FILE = "鍵のファイル";
+
+const USER_ID = "ユーザー ID";
+
+const HOST_NAME = "ホスト名";
 
 /** Why the page has no "show": said where a value would be looked for. */
 function keptWords(store: string, issued: boolean): string {
@@ -58,7 +76,7 @@ function keptWords(store: string, issued: boolean): string {
 const KIND_NAMES: Readonly<Record<SecretRowWire["kind"], string>> = {
   key: "API キーなど",
   login: "ログイン",
-  passphrase: "SSH の鍵のパスフレーズ",
+  passphrase: SSH_PASSPHRASE,
   onepassword: "1Password",
 };
 
@@ -153,14 +171,10 @@ function removalWords(row: SecretRowWire): string {
 }
 
 function KindGlyph({ kind }: { readonly kind: SecretRowWire["kind"] }) {
+  if (kind === "key") return <KeyGlyph />;
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-      {kind === "key" ? (
-        <>
-          <circle cx="6.6" cy="10" r="3.2" />
-          <path d="M9.8 10h7.2M14.2 10v2.8M17 10v2" />
-        </>
-      ) : kind === "login" ? (
+      {kind === "login" ? (
         <>
           <circle cx="10" cy="7" r="3" />
           <path d="M4 16.6c.6-3 3-4.6 6-4.6s5.4 1.6 6 4.6" />
@@ -262,12 +276,9 @@ function SecretField({
             setHolds(event.target.value !== "");
           }}
           onKeyDown={(event) => {
-            if (isImeComposing(event.nativeEvent)) return;
-            if (event.key === "Enter") {
-              event.preventDefault();
+            if (entersBy(event)) {
               onEnter();
-            } else if (event.key === "Escape") {
-              event.preventDefault();
+            } else if (leavesBy(event)) {
               clear();
             }
           }}
@@ -386,6 +397,7 @@ function SecretInspector({
     handOver((value) => ({ kind: "row", ref: row.ref, value }));
   };
   const what = VALUE_NAMES[row.kind];
+  const act = row.stored ? "入れ替え" : "登録";
   const field = row.stored ? `新しい${what}` : what;
   const places = row.login === undefined ? undefined : placesOf(row.login);
   const when = whenWords(row);
@@ -409,11 +421,11 @@ function SecretInspector({
               </Row>
             )}
             {places === undefined || places.hosts.length === 0 ? null : (
-              <Row label="ホスト名">
+              <Row label={HOST_NAME}>
                 <Facts>{places.hosts}</Facts>
               </Row>
             )}
-            <Row label="ユーザー ID">
+            <Row label={USER_ID}>
               <span className="sf-fact">{row.login.user}</span>
             </Row>
             {row.login.hints.length === 0 ? null : (
@@ -428,7 +440,7 @@ function SecretInspector({
         )}
         {(row.keyFiles ?? []).map((one) => (
           <Fragment key={one.file}>
-            <Row label="鍵のファイル">
+            <Row label={KEY_FILE}>
               <span className="sf-fact">{one.file}</span>
             </Row>
             <Row label="鍵の指紋">
@@ -449,7 +461,7 @@ function SecretInspector({
       </Group>
       {row.fixed === undefined ? (
         <Group
-          heading={`${what}の${row.stored ? "入れ替え" : "登録"}`}
+          heading={`${what}の${act}`}
           note={keptWords(store, row.kind === "key")}
         >
           {asked ? (
@@ -511,7 +523,7 @@ function SecretInspector({
                 disabled={busy}
                 onClick={save}
               >
-                {row.stored ? "入れ替え" : "登録"}
+                {act}
               </button>
             ) : undefined,
         }}
@@ -526,7 +538,7 @@ const NEW_KINDS = [
   ["key", "API キーなど、設定ファイルで使う値"],
   ["site", "ウェブサイトのログイン"],
   ["ssh", "SSH のログイン"],
-  ["passphrase", "SSH の鍵のパスフレーズ"],
+  ["passphrase", SSH_PASSPHRASE],
 ] as const;
 
 type NewKind = (typeof NEW_KINDS)[number][0];
@@ -539,7 +551,7 @@ const NEW_NOTES: Readonly<Record<NewKind, string>> = {
 };
 
 /** What the name of a new key begins with. */
-const NEW_REF = `devhub://${DEFAULT_NAMESPACE}/`;
+const NEW_REF = `${devhubSource(DEFAULT_NAMESPACE)}/`;
 
 /** The form for one that is not listed yet. */
 function NewSecret({
@@ -570,8 +582,7 @@ function NewSecret({
           return { kind, ref, value };
         case "passphrase":
           return { kind, file, value };
-        case "site":
-        case "ssh":
+        default:
           return {
             kind: "login",
             site:
@@ -585,7 +596,8 @@ function NewSecret({
       }
     });
   };
-  const field = VALUE_NAMES[kind === "site" || kind === "ssh" ? "login" : kind];
+  const field =
+    VALUE_NAMES[kind === "key" || kind === "passphrase" ? kind : "login"];
   return (
     <>
       <Group
@@ -614,9 +626,9 @@ function NewSecret({
             />
           </Row>
         ) : kind === "passphrase" ? (
-          <Row label="鍵のファイル">
+          <Row label={KEY_FILE}>
             <FormField
-              label="鍵のファイル"
+              label={KEY_FILE}
               value={file}
               placeholder="~/.ssh/id_ed25519"
               onChange={setFile}
@@ -624,9 +636,9 @@ function NewSecret({
           </Row>
         ) : (
           <>
-            <Row label={kind === "ssh" ? "ホスト名" : "サイト"}>
+            <Row label={kind === "ssh" ? HOST_NAME : "サイト"}>
               <FormField
-                label={kind === "ssh" ? "ホスト名" : "サイト"}
+                label={kind === "ssh" ? HOST_NAME : "サイト"}
                 value={site}
                 placeholder={
                   kind === "ssh"
@@ -636,8 +648,8 @@ function NewSecret({
                 onChange={setSite}
               />
             </Row>
-            <Row label="ユーザー ID">
-              <FormField label="ユーザー ID" value={user} onChange={setUser} />
+            <Row label={USER_ID}>
+              <FormField label={USER_ID} value={user} onChange={setUser} />
             </Row>
             {kind === "ssh" ? null : (
               <Row
@@ -705,7 +717,7 @@ export function SecretsSection({
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<SecretRowWire>();
-  const [failure, setFailure] = useState<string>();
+  const { failure, attempt, clear } = useAttempt();
   /** Why the newest reading of the list did not come. */
   const [unread, setUnread] = useState<string>();
   const seen = useRef<number>(undefined);
@@ -715,12 +727,12 @@ export function SecretsSection({
   const all = list?.rows ?? [];
   const shown = SECRET_LISTS.flatMap((group) =>
     all.filter(
-      (row) =>
-        groupOf(row) === group &&
-        (needle === "" || searchable(row).includes(needle)),
+      (row) => groupOf(row) === group && searchable(row).includes(needle),
     ),
   );
-  const { selected, form, select } = useSelection(shown.map((one) => one.ref));
+  const { selected, form, select, selectFirst } = useSelection(
+    shown.map((one) => one.ref),
+  );
   const row = selected === undefined ? undefined : shown[selected];
 
   // What main sends is the whole page; what it sent the person here for is
@@ -774,9 +786,7 @@ export function SecretsSection({
   };
   const dismiss = () => {
     if (list?.asked === undefined) return;
-    secrets.dismiss().catch((error: unknown) => {
-      setFailure(failureWords(error));
-    });
+    attempt(secrets.dismiss());
   };
 
   let emptyBody: ReactNode;
@@ -807,13 +817,13 @@ export function SecretsSection({
         selected={adding ? undefined : selected}
         form={form}
         onSelect={(index) => {
-          setFailure(undefined);
+          clear();
           setAdding(false);
           select(shown[index]?.ref, index);
         }}
         addLabel={REGISTER_SECRET}
         onAdd={() => {
-          setFailure(undefined);
+          clear();
           setAdding(true);
         }}
         removeLabel="選択したシークレットを削除…"
@@ -838,8 +848,7 @@ export function SecretsSection({
           query,
           onQuery: (next) => {
             setQuery(next);
-            // What was selected may not be among them.
-            select(undefined, 0);
+            selectFirst();
           },
         }}
         empty={
@@ -870,9 +879,7 @@ export function SecretsSection({
               }}
               onDismiss={dismiss}
               onMakeAt={() => {
-                secrets.openMakeAt(row.ref).catch((error: unknown) => {
-                  setFailure(failureWords(error));
-                });
+                attempt(secrets.openMakeAt(row.ref));
               }}
             />
             <FailureNote reason={failure} />

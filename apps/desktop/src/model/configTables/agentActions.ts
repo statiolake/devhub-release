@@ -1,5 +1,7 @@
+import { isOneOf } from "../oneOf.js";
 import { firstTwice } from "../twice.js";
 import {
+  DEFAULT_ACTION_NAME,
   ACTION_TRIGGERS,
   BUILT_IN_ACTIONS,
   isSmartButtonTrigger,
@@ -14,11 +16,16 @@ import {
 import { idRefusal, profileNameRefusal } from "./names.js";
 import type { TomlPath } from "../tomlPath.js";
 
+/** An action asked for by an id no Issue action has. */
+export const noIssueAction = (id: string): string =>
+  `'${id}' という Issue のアクションはありません。`;
+
 const isTrigger = (name: string): name is AgentActionTrigger =>
-  (ACTION_TRIGGERS as readonly string[]).includes(name);
+  isOneOf(ACTION_TRIGGERS, name);
 
 /** The action DevHub ships as `id`. */
-const shippedAs = (id: string) => BUILT_IN_ACTIONS.find((one) => one.id === id);
+export const shippedAs = (id: string) =>
+  BUILT_IN_ACTIONS.find((one) => one.id === id);
 
 /**
  * `[agent_actions.<trigger>.<id>]`: what DevHub says to an Agent when it takes
@@ -68,7 +75,7 @@ export const AGENT_ACTIONS = {
             row: {
               label: "名前",
               name: "Agent Action の名前",
-              placeholder: "Issue に取り組む",
+              placeholder: DEFAULT_ACTION_NAME,
             },
           },
         ),

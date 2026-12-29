@@ -1,4 +1,12 @@
+import { sameJson } from "../../model/jsonValue.js";
 import { type AgentId } from "../../model/ids.js";
+import {
+	movedQuietly,
+	waitsForMember,
+	type OneOffKind,
+	lastRungFailed,
+	mutedStands,
+} from "../../model/row.js";
 import type { Reason } from "../../model/refusal.js";
 import { raisedRef } from "../../model/raised.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
@@ -8,8 +16,8 @@ import {
 	taskCondition,
 	type RowKind,
 	sameCondition,
+	isAmong,
 } from "../../model/condition.js";
-import { mutes, type EventSuppression } from "../../model/escalationKinds.js";
 import type { Task } from "../../model/tasks.js";
 import {
 	ROW_RULES,
@@ -102,21 +110,14 @@ export class Ledger {
 			(one) => notRead.has(one.kind),
 			this.ports.now(),
 		);
-		if (JSON.stringify(next) !== JSON.stringify(before))
+		if (!sameJson(next, before))
 			this.#setTaskRows(task.id, undefined, () => next);
 		return next;
 	}
 
 	/** Task `id`'s events for its member not told yet: they wait for a member. */
 	forMember(id: TaskId): readonly Row[] {
-		return rowsOf(this.ports.store.rows(), id).filter(
-			(one) =>
-				ROW_RULES[one.kind].first === "member" &&
-				ROW_RULES[one.kind].via === "event" &&
-				!told(one) &&
-				one.quiet !== true &&
-				one.kind !== "no_progress",
-		);
+		return rowsOf(this.ports.store.rows(), id).filter(waitsForMember);
 	}
 
 	/**
@@ -155,6 +156,16 @@ export class Ledger {
 		this.#setRow(taskSubject(id), "start_failed", (was) =>
 			was?.marks === BESIDE_MEMBER ? was : undefined,
 		);
+	}
+
+	/**
+	 * The work that held task `id`'s cleanup was read gone: its
+	 * `cleanup_leftovers` is over. The task is ended by that, and an ended
+	 * task's pass writes no notices, so it is taken off here: work left there
+	 * again before the cleanup has run is told from the first rung.
+	 */
+	leftoversGone(id: TaskId): void {
+		this.#setRow(taskSubject(id), "cleanup_leftovers", () => undefined);
 	}
 
 	/** The stops of task `id`'s members at a usage limit (`usage_limit`), one row each: since `at`, until `until`. */
@@ -254,10 +265,9 @@ export class Ledger {
 	 */
 	endMutes(task: Task): void {
 		const store = this.ports.store;
-		const rows = rowsOf(store.rows(), task.id);
-		const stands = (mute: EventSuppression) =>
-			rows.some((row) => mutes(mute, row));
-		const ended = (task.suppressed ?? []).filter((one) => !stands(one));
+		const ended = (task.suppressed ?? []).filter(
+			(one) => !mutedStands(store.rows(), task.id, one),
+		);
 		if (ended.length === 0) return;
 		store.unmute(task.id, (one) => ended.includes(one));
 		for (const one of ended)
@@ -364,10 +374,7 @@ export class Ledger {
 	}
 
 	/** A one-off for the main leader about no task (`withOneOffs`): a row, until it is said. */
-	addOneOff(
-		kind: "gate_removed" | "links_changed" | "workflow_reset" | "emitted",
-		words: readonly string[],
-	): void {
+	addOneOff(kind: OneOffKind, words: readonly string[]): void {
 		this.setRows(kind, (rows) =>
 			withOneOffs(rows, kind, words, this.ports.now()),
 		);
@@ -385,15 +392,13 @@ export class Ledger {
 
 	/** Task `id`'s rows whose last rung is a leader turn that failed: told by nobody since. */
 	failedRungs(id: TaskId): readonly Row[] {
-		return rowsOf(this.ports.store.rows(), id).filter(
-			(one) => one.rungs?.at(-1)?.failed === true,
-		);
+		return rowsOf(this.ports.store.rows(), id).filter(lastRungFailed);
 	}
 
 	/** The rungs a failed leader turn left on the rows of `conditions` taken off: told on that rung again. */
 	tellAgain(conditions: readonly Condition[]): void {
 		this.ports.store.setRows(
-			(one) => conditions.some((each) => sameCondition(each, one)),
+			(one) => isAmong(conditions, one),
 			(rows) => rows.map(withoutFailedRungs),
 		);
 	}
@@ -416,7 +421,6 @@ export class Ledger {
 		const observations = this.ports.invariant.reading.observations;
 		const now = this.ports.now();
 		for (const task of this.ports.store.tasks()) {
-			if (task.done !== undefined) continue;
 			// Not in the reading (made since it was read): nothing read of it.
 			const { seen, notRead } = observations.get(task.id) ?? {
 				seen: [],
@@ -430,13 +434,14 @@ export class Ledger {
 				now,
 			).map((row) => {
 				const was = before.find((old) => sameCondition(old, row));
-				const fresh = was === undefined || (row.count ?? 0) > (was.count ?? 0);
-				const quiet =
-					seen.some((one) => one.quiet === true && sameCondition(one, row)) ||
-					(row.kind === "comment" && was === undefined);
-				return fresh && quiet ? { ...row, quiet: true as const } : row;
+				const quiet = seen.some(
+					(one) => one.quiet === true && sameCondition(one, row),
+				);
+				return movedQuietly(row, was, quiet)
+					? { ...row, quiet: true as const }
+					: row;
 			});
-			if (JSON.stringify(next) === JSON.stringify(before)) continue;
+			if (sameJson(next, before)) continue;
 			this.#setTaskRows(task.id, "cards", () => next);
 		}
 	}

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { contrast, distance, oklchOf } from "./color.js";
 import { editorRoles, tokenColorFor, type EditorRoles } from "./editorRoles.js";
-import { builtinThemes, completeTheme, ThemeCatalog } from "./theme.js";
+import { builtinThemes, completeTheme } from "./theme.js";
+import { builtin } from "./catalog.testKit.js";
 
 /** The scopes whose colour is text: each reads on the ground. */
 const TEXT_SCOPES = [
@@ -14,12 +15,6 @@ const TEXT_SCOPES = [
   "entity.other.attribute-name",
   "variable.language",
 ] as const;
-
-function builtin(name: string) {
-  const theme = new ThemeCatalog().find(name);
-  if (!theme) throw new Error(`no ${name}`);
-  return theme;
-}
 
 const scope = (roles: EditorRoles, name: string): string => {
   const rule = tokenColorFor(roles.tokenColors, name);

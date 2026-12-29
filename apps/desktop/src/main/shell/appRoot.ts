@@ -11,9 +11,9 @@
  * too (`apps/desktop/scripts/targets.mjs`, `scripts/built_app.py`).
  */
 
-import { accessSync, constants } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isRunnable } from "../runtime/runnable.js";
 import layout from "./layout.json" with { type: "json" };
 
 export const APP_ROOT = join(
@@ -41,14 +41,32 @@ export function cliBinaryPath(
 export const HOST_TOOLS = join(APP_ROOT, layout.hostTools);
 
 /** A helper `apps/desktop/scripts/build-native.mjs` built. */
-export function nativeHelperPath(name: string): string {
-	return join(APP_ROOT, layout.native, name);
+export function nativeHelperPath(helper: keyof typeof layout.helpers): string {
+	return join(APP_ROOT, layout.native, layout.helpers[helper]);
+}
+
+/** What the build makes of DevHub's own sources, beside `out/main`: a directory, or a file. */
+export type BuiltPart = keyof typeof layout.built;
+
+export function builtPath(part: BuiltPart, ...inside: string[]): string {
+	return join(APP_ROOT, layout.built[part], ...inside);
+}
+
+/**
+ * A page's preload: one bundle each, named after the page. Which one a page is
+ * loaded with decides what that page can spell: `ipc/contract.ts` has the
+ * bridges, `scripts/build-preloads.mjs` why they are a bundle each.
+ */
+export function preloadPath(page: string): string {
+	return builtPath("preloads", `${page}.js`);
 }
 
 /**
  * A tool the build bundles (`scripts/fetch-binaries.mjs`): each a row of
  * `layout.json`, with `here` when it is unpacked for this machine and `hosts`
  * when its tarballs are carried for the hosts. A row has only what is so.
+ * `version`, of one this machine runs, is the flag that asks it and what its
+ * answer has before the number.
  */
 export type BuiltTool = keyof typeof layout.programs;
 
@@ -84,16 +102,17 @@ export function builtProgram(
 	appRoot = APP_ROOT,
 ): string | undefined {
 	const path = builtProgramPath(tool, appRoot);
-	try {
-		accessSync(path, constants.X_OK);
-		return path;
-	} catch {
-		return undefined;
-	}
+	return isRunnable(path) ? path : undefined;
 }
 
 /** The speech recogniser's two programs, in the folder that has them (`voice/whisper.ts`). */
 export const SPEECH_PROGRAMS = layout.speech;
+
+/** That folder: in the packaged app, then where a checkout's build leaves it. */
+export function speechDirectories(appRoot: string): readonly string[] {
+	const { packaged, checkout } = layout.speechIn;
+	return [join(appRoot, packaged), join(appRoot, checkout)];
+}
 
 /** The PKCS#11 helper beside the ssh at `sshPath` in the same build of OpenSSH. */
 export function sshPkcs11HelperPath(sshPath: string): string {

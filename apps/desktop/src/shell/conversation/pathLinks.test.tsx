@@ -5,20 +5,16 @@
  * main says the file is there, and opened with the range the text gave.
  */
 
+import { machineWith } from "./pathLinks.testKit";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   EMPTY_SESSION,
   type ConversationEvent,
 } from "../../model/conversation";
 import { PathLinks } from "./pathLinks";
-import {
-  draw,
-  entry,
-  fakeActions,
-  installResizeObserver,
-} from "./surface.testKit";
+import { draw, entry, fakeActions } from "./surface.testKit";
 import {
   assistant,
   entryEvent,
@@ -27,7 +23,6 @@ import {
   turnEnd,
 } from "./transcripts.fixture";
 
-beforeAll(installResizeObserver);
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -39,18 +34,6 @@ const IN_CWD: ConversationEvent = {
   type: "session",
   session: { ...EMPTY_SESSION, cwd: CWD },
 };
-
-/** Main, answering that exactly these files exist: relative ones under `CWD`. */
-function machineWith(files: readonly string[]) {
-  return vi.fn((cwd: string | undefined, paths: readonly string[]) =>
-    Promise.resolve(
-      paths.map((path) => {
-        const absolute = path.startsWith("/") ? path : `${cwd}/${path}`;
-        return files.includes(absolute) ? absolute : null;
-      }),
-    ),
-  );
-}
 
 /** Let the batch be asked, and its answer drawn. */
 async function answered(): Promise<void> {
@@ -119,15 +102,7 @@ describe("a path in the Agent's prose", () => {
     // One click on a file that had gone since its link was drawn used to
     // leave the link up, failing the same way every time it was followed.
     let files = [`${CWD}/src/a.ts`, `${CWD}/src/b.ts`];
-    const resolvePaths = vi.fn(
-      (cwd: string | undefined, paths: readonly string[]) =>
-        Promise.resolve(
-          paths.map((path) => {
-            const absolute = path.startsWith("/") ? path : `${cwd}/${path}`;
-            return files.includes(absolute) ? absolute : null;
-          }),
-        ),
-    );
+    const resolvePaths = machineWith(() => files);
     const gone = new Error("ファイルが見つかりません: /work/app/src/a.ts");
     const openFile = vi
       .fn()

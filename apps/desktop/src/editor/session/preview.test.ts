@@ -3,32 +3,21 @@
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { deleteBuffers, listBuffers } from "./buffers";
-import { oneWindow } from "../core/tree.testKit";
+import { shownIn, must, oneWindow } from "../core/tree.testKit";
 import {
   bufferName,
   bufferOf,
   currentWindow,
   paneOf,
   type Session,
-  type SessionStep,
 } from "./model";
 import { openPath } from "./open";
 import { parseSession, serializeSession } from "./persist";
 import { previewOf, previewWindow, togglePreview } from "./preview";
-import { closeWindows, openWindow } from "./windows";
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
+import { closeWindows } from "./windows";
 
 function withReadme(): Session {
   return must(openPath(oneWindow(), { file: machineFile("docs/README.md") }));
-}
-
-/** The tree made the preview's place: a window on `buffer`, not given the keyboard. */
-function shownIn(s: Session, buffer: number): Session {
-  return must(openWindow(s, { buffer, from: 1 }).step);
 }
 
 /** The buffer the current window of `withReadme` shows. */

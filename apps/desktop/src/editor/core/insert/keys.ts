@@ -26,26 +26,25 @@
  * the buffer) it fails, as Vim beeps.
  */
 
+import { lineEnd } from "../buffer";
+import { eachText, putAtCursors } from "../putText";
 import type { InsertContext, Key, Pos, Range } from "../context";
 import { mapPos } from "../cursors";
 import { acceptSelected } from "./completion";
 import { expandtab, shiftwidth, tabstop } from "../options/indent";
 import { defineHook, defineInsertAction, defineState } from "../registry";
-import { valueText } from "../registers";
 import {
   colOfVcol,
-  nextGrapheme,
+  graphemeAt,
   cellsOf,
   vcolOf,
   indentOf,
   wordStartBefore,
 } from "../text";
-import { isTyping, comparePos, range } from "../types";
+import { isTyping, comparePos, range, rangeStart } from "../types";
 import { indentOfCells } from "../textFormat";
 
 const empty = (at: Pos): Range => range(at, at);
-
-const between = (start: Pos, end: Pos): Range => range(start, end);
 
 // ---- where this insert's typing began ----------------------------------------------
 
@@ -66,12 +65,7 @@ export const enteredFromChange = defineHook({
   run(ctx, event) {
     if (!isTyping(ctx.mode)) return;
     const edits = event.changes.map((c) => ({ range: c.range, text: c.text }));
-    const known =
-      ctx.get(enteredFrom) ??
-      edits.map((e) => ({
-        lineNumber: e.range.startLineNumber,
-        column: e.range.startColumn,
-      }));
+    const known = ctx.get(enteredFrom) ?? edits.map((e) => rangeStart(e.range));
     ctx.set(
       enteredFrom,
       known.map((p) => mapPos(p, edits, "left").pos),
@@ -108,15 +102,12 @@ function deleteBefore(
   let any = false;
   ctx.breakUndo("edit");
   for (const { head, i } of order) {
-    const range = rangeFor(head, i);
-    if (range) {
-      let start = {
-        lineNumber: range.startLineNumber,
-        column: range.startColumn,
-      };
+    const taken = rangeFor(head, i);
+    if (taken) {
+      let start = rangeStart(taken);
       if (previous && comparePos(start, previous) < 0) start = previous;
       if (comparePos(start, head) < 0) {
-        ctx.edit(between(start, head), "");
+        ctx.edit(range(start, head), "");
         any = true;
       }
     }
@@ -131,13 +122,10 @@ function lineBreakBefore(
   lineNumber: number,
 ): Range | undefined {
   if (lineNumber === 1) return undefined;
-  return between(
-    {
-      lineNumber: lineNumber - 1,
-      column: ctx.buffer.getLineMaxColumn(lineNumber - 1),
-    },
-    { lineNumber, column: 1 },
-  );
+  return range(lineEnd(ctx.buffer, lineNumber - 1), {
+    lineNumber,
+    column: 1,
+  });
 }
 
 export const deleteWordBefore = defineInsertAction({
@@ -148,7 +136,7 @@ export const deleteWordBefore = defineInsertAction({
       if (head.column === 1) return lineBreakBefore(ctx, head.lineNumber);
       const text = ctx.buffer.getLineContent(head.lineNumber);
       const column = wordStartBefore(text, head.column - 1) + 1;
-      return between({ lineNumber: head.lineNumber, column }, head);
+      return range({ lineNumber: head.lineNumber, column }, head);
     });
   },
 });
@@ -166,11 +154,11 @@ export const deleteLineBefore = defineInsertAction({
           (p) => p.lineNumber === head.lineNumber && p.column < head.column,
         )
         .sort((a, b) => b.column - a.column)[0];
-      if (typed) return between(typed, head);
+      if (typed) return range(typed, head);
       const text = ctx.buffer.getLineContent(head.lineNumber);
       const indent = indentOf(text).length;
       const column = head.column - 1 > indent ? indent + 1 : 1;
-      return between({ lineNumber: head.lineNumber, column }, head);
+      return range({ lineNumber: head.lineNumber, column }, head);
     });
   },
 });
@@ -198,18 +186,10 @@ export const insertRegister = defineInsertAction({
     }
     const value = ctx.registers.get(name);
     if (!value) return;
-    const each = ctx.registers.forPut(value, ctx.cursors.cursors.length);
+    const textOf = eachText(ctx, value);
     // `<C-r>` is logged before it: the register's name is the key that types.
-    ctx.logAs([{ key: name, typed: valueText(each[ctx.cursors.primary]) }]);
-    ctx.cursors.cursors.forEach((c, i) => {
-      const text = valueText(each[i]);
-      if (text === "") return;
-      const edit = ctx.edit(empty(c.head), text);
-      ctx.placeCursor(i, (after) => {
-        const end = after.rangeOf(edit);
-        return { lineNumber: end.endLineNumber, column: end.endColumn };
-      });
-    });
+    ctx.logAs([{ key: name, typed: textOf(ctx.cursors.primary) }]);
+    putAtCursors(ctx, textOf);
   },
 });
 
@@ -262,7 +242,7 @@ function shiftIndent(ctx: InsertContext, direction: 1 | -1): void {
     done.set(lineNumber, { oldLength: old.length, newLength: indent.length });
     if (indent !== old) {
       ctx.edit(
-        between(
+        range(
           { lineNumber, column: 1 },
           { lineNumber, column: old.length + 1 },
         ),
@@ -316,7 +296,7 @@ function copyChar(ctx: InsertContext, key: Key, step: 1 | -1): void {
       ctx.fail();
       return;
     }
-    copies.push({ head, text: there.slice(col, nextGrapheme(there, col)) });
+    copies.push({ head, text: graphemeAt(there, col) });
   }
   ctx.logAs([{ key, typed: copies[ctx.cursors.primary].text }]);
   for (const { head, text } of copies) ctx.edit(empty(head), text);

@@ -3,10 +3,14 @@
  * answered.
  */
 
-import type { AgentId } from "../../model/ids.js";
+import type { PageId } from "../../model/pageId.js";
+import {
+	agentIdWritten,
+	type AgentId,
+	type WorkspaceId,
+} from "../../model/ids.js";
 import {
 	namesOfMachine,
-	machineId,
 	type MachineId,
 	THIS_MACHINE,
 	isThisMachine,
@@ -27,12 +31,15 @@ export type PaneActor =
 	| { readonly kind: "agent"; readonly agentId: AgentId }
 	| { readonly kind: "external"; readonly label: string };
 
+/** How an Agent came to run: new, or a past session gone on with. */
+export type StartHow = "started" | "resumed";
+
 export interface PaneCaller {
 	readonly actor: PaneActor;
 	/** The machine the asking command runs on, when it said. */
 	readonly machine?: MachineId;
 	/** The Workspace it runs in, when it runs in one. */
-	readonly workspaceId?: string;
+	readonly workspaceId?: WorkspaceId;
 	/**
 	 * The asking command's controlling terminal, on `machine`: the pane
 	 * whose PTY's terminal it is, is `self`.
@@ -53,7 +60,7 @@ export interface PaneCaller {
 	 * the refusal of one that may start none this way (`cli/tell/starts.ts`).
 	 * Absent: the window, whose Agents are the person's.
 	 */
-	readonly startRecord?: (how: "started" | "resumed") => AgentMeta;
+	readonly startRecord?: (how: StartHow) => AgentMeta;
 	/** Whether a command's process is known to be the person's (`personHand`). */
 	readonly proof?: PersonProof;
 	/**
@@ -110,12 +117,16 @@ export function onMachine(caller: PaneCaller, machine: MachineId): PaneCaller {
 		// No `--as` label has a space, so none is this one.
 		actor: {
 			kind: "external",
-			label: `${machineName(namesOfMachine(machineId(from)))} のプログラム`,
+			label: `${machineName(namesOfMachine(from))} のプログラム`,
 		},
 	};
 }
 
 /** What one actor is called in an owner record. */
+export function actorKey(
+	actor: Exclude<PaneActor, { readonly kind: "person" }>,
+): string;
+export function actorKey(actor: PaneActor): string | undefined;
 export function actorKey(actor: PaneActor): string | undefined {
 	switch (actor.kind) {
 		case "person":
@@ -125,6 +136,19 @@ export function actorKey(actor: PaneActor): string | undefined {
 		case "external":
 			return `external:${actor.label}`;
 	}
+}
+
+/** An owner record (`actorKey`) read again: an Agent by its id, or a program by its label. */
+export function actorOfKey(
+	owner: string,
+): Exclude<PaneActor, { readonly kind: "person" }> {
+	const at = owner.indexOf(":");
+	const name = owner.slice(at + 1);
+	const agentId =
+		owner.slice(0, at) === "agent" ? agentIdWritten(name) : undefined;
+	return agentId === undefined
+		? { kind: "external", label: name }
+		: { kind: "agent", agentId };
 }
 
 /**
@@ -137,7 +161,7 @@ export function personHand(caller: PaneCaller): boolean {
 	return caller.own === true || caller.proof?.kind === "terminal";
 }
 
-export function done(message: string, pane?: string): PaneAnswer {
+export function done(message: string, pane?: PageId): PaneAnswer {
 	return {
 		message,
 		data: pane === undefined ? { ok: true } : { ok: true, pane },

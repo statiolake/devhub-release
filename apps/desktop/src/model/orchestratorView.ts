@@ -18,6 +18,7 @@
  *
  * Pure: no DOM, no Node.
  */
+import { isRecord } from "./record.js";
 import { type TaskId, isNumbered, taskId } from "./orchestrationIds.js";
 import { isNodeRef } from "./plan.js";
 
@@ -31,6 +32,13 @@ export type OrchestratorView =
   | { readonly kind: "task"; readonly id: TaskId };
 
 export const GRAPH_VIEW: OrchestratorView = { kind: "graph" };
+
+/** The ref of the node whose popover is open over the diagram. */
+export function popoverOf(
+  view: OrchestratorView | undefined,
+): string | undefined {
+  return view?.kind === "graph" ? view.popover : undefined;
+}
 
 export function sameOrchestratorView(
   left: OrchestratorView,
@@ -93,7 +101,7 @@ export function popoverView(ref: string | undefined): OrchestratorView {
 export function orchestratorPlace(
   value: unknown,
 ): OrchestratorView | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
+  if (!isRecord(value)) return undefined;
   const view = value as Record<string, unknown>;
   switch (view["kind"]) {
     case "graph":
@@ -108,3 +116,9 @@ export function orchestratorPlace(
       return undefined;
   }
 }
+
+/** Where a link or an address goes back to `view`: a task's own page, else the screen. */
+export const placeOfView = (view: OrchestratorView) =>
+  view.kind === "task"
+    ? ({ kind: "task", id: view.id } as const)
+    : ({ kind: "orchestrator" } as const);

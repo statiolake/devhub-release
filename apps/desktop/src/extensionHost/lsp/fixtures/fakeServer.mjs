@@ -34,11 +34,16 @@
 // - with FAKE_FOLDERS=1 in its environment it takes
 //   `workspace/didChangeWorkspaceFolders`;
 // - with FAKE_INITIALIZE_WAITS_FOR=<file> it answers `initialize` once that
-//   file is there.
+//   file is there;
+// - with FAKE_IGNORES_SHUTDOWN=1 it neither answers `shutdown` nor ends at
+//   `exit` or the end of its input.
 import { Buffer } from "node:buffer";
 import { appendFileSync, existsSync } from "node:fs";
 import process from "node:process";
-import { setTimeout } from "node:timers";
+import { setInterval, setTimeout } from "node:timers";
+
+const IGNORES_SHUTDOWN = process.env.FAKE_IGNORES_SHUTDOWN === "1";
+if (IGNORES_SHUTDOWN) setInterval(() => undefined, 1000);
 
 const record = process.argv[2];
 let buffer = Buffer.alloc(0);
@@ -447,9 +452,11 @@ function handle(message) {
         send({ id: params.id, error: { code: -32800, message: "cancelled" } });
       return;
     case "shutdown":
+      if (IGNORES_SHUTDOWN) return;
       send({ id, result: null });
       return;
     case "exit":
+      if (IGNORES_SHUTDOWN) return;
       process.exit(0);
       return;
     default:

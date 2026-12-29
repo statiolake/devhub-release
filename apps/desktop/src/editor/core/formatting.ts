@@ -7,6 +7,7 @@
  * edits of all of them in its own undo step.
  */
 
+import { byStart } from "../../model/languageRequests";
 import { wholeLines } from "./lineSpans";
 import type { LineSpan } from "./lineSpans";
 import type { ChangeContext, CommandContext, ExContext } from "./context";
@@ -14,12 +15,10 @@ import type { TextEdit, Range } from "./types";
 import { allPending, DEADLINE_MS } from "./pending";
 import { fromDocument } from "./buffer";
 import { expandtab, shiftwidth } from "./options/indent";
+import type { Indentation } from "../../model/languageRequests";
 
 /** What a formatter is told of the indentation (Neovim's `make_formatting_params`). */
-export function formatOptions(ctx: CommandContext): {
-  readonly tabSize: number;
-  readonly insertSpaces: boolean;
-} {
+export function formatOptions(ctx: CommandContext): Indentation {
   return {
     tabSize: ctx.option(shiftwidth),
     insertSpaces: ctx.option(expandtab),
@@ -70,11 +69,7 @@ export function applyFormatting(
 ): boolean {
   const sorted = edits
     .map((edit) => fromDocument(ctx.buffer, edit))
-    .sort(
-      (a, b) =>
-        a.range.startLineNumber - b.range.startLineNumber ||
-        a.range.startColumn - b.range.startColumn,
-    );
+    .sort(byStart);
   for (let i = 1; i < sorted.length; i++) {
     if (!before(sorted[i - 1].range, sorted[i].range)) {
       ctx.error("E: フォーマッタの編集が重なっています");

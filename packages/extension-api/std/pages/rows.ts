@@ -1,4 +1,10 @@
-import type { ListRow } from "../../devhub.js";
+import type {
+  Action,
+  ActionItem,
+  EmptyNode,
+  ListNode,
+  ListRow,
+} from "../../devhub.js";
 
 /**
  * What both row models share: collapse state kept by row id, the order of
@@ -16,6 +22,9 @@ export interface Resolved {
   readonly folders: readonly string[];
 }
 
+export const duplicateRow = (id: string) =>
+  new Error(`duplicate row id "${id}"`);
+
 /**
  * Applies the collapse state: a row's is `state`'s, else its own
  * `collapsed`, else `byDefault`. A duplicate id is an error: ids are what
@@ -32,7 +41,7 @@ export function resolveRows(
   shown = true,
 ): Resolved {
   const out: ListRow[] = rows.map((row) => {
-    if (parents.has(row.id)) throw new Error(`duplicate row id "${row.id}"`);
+    if (parents.has(row.id)) throw duplicateRow(row.id);
     parents.set(row.id, parent);
     if (shown) visible.push(row.id);
     if (row.children === undefined || row.children.length === 0) return row;
@@ -102,5 +111,93 @@ export class FocusKeeper {
       .reverse()
       .find((id) => alive.has(id));
     this.#id = below ?? above ?? visible[0];
+  }
+}
+
+export interface RowModelOptions {
+  /** The `list` node's id (an `empty` node answering for it has the same). */
+  readonly id: string;
+  /** Actions every row takes. */
+  readonly actions?: readonly Action[];
+  /** What `render` says when there is no row (`Nothing to show.`). */
+  readonly emptyMessage?: string;
+}
+
+/** What every model of a `list` node does, whatever its rows are made from. */
+export interface RowModel {
+  /** The focused row's id. */
+  readonly focused: string | undefined;
+  /** Focuses a row on screen; any other id is an error. */
+  focus(id: string): void;
+  /** Takes an action's row as the focus (`onAction`'s item); an item with no row is left alone. */
+  apply(item: ActionItem): void;
+  /** The `list` node, or `empty` with no rows. */
+  render(): ListNode | EmptyNode;
+}
+
+/** A `RowModel`'s node and focus: `drawn` as its rows change, `with` its own members. */
+export class Rows {
+  readonly #focus = new FocusKeeper();
+  readonly #options: RowModelOptions;
+  #node: ListNode | EmptyNode;
+
+  constructor(options: RowModelOptions) {
+    this.#options = options;
+    this.#node = this.#empty();
+  }
+
+  /** The node as it is drawn now. */
+  get node(): ListNode | EmptyNode {
+    return this.#node;
+  }
+
+  #empty(): EmptyNode {
+    const { id, emptyMessage } = this.#options;
+    return { type: "empty", id, message: emptyMessage ?? "Nothing to show." };
+  }
+
+  /** The rows are now `body`'s; undefined: there is none. */
+  drawn(
+    on: Pick<Resolved, "visible" | "parents">,
+    body: Pick<ListNode, "rows" | "sections"> | undefined,
+  ): void {
+    this.#focus.reconcile(on.visible, on.parents);
+    if (body === undefined) {
+      this.#node = this.#empty();
+      return;
+    }
+    const { id, actions } = this.#options;
+    const focus = this.#focus.id;
+    this.#node = {
+      type: "list",
+      id,
+      ...body,
+      ...(focus === undefined ? {} : { focus }),
+      ...(actions === undefined ? {} : { actions }),
+    };
+  }
+
+  /**
+   * `own` with every `RowModel` member beside them. `Own` is `own`'s alone:
+   * read from the type the caller answers with, it would ask `own` for the
+   * members given here.
+   */
+  with<Own extends object>(own: Own): NoInfer<Own> & RowModel {
+    const focus = this.#focus;
+    const render = () => this.node;
+    const shared: RowModel = {
+      get focused() {
+        return focus.id;
+      },
+      focus: (id) => focus.focus(id),
+      apply(item) {
+        if (item.row !== undefined) focus.focus(item.row);
+      },
+      render,
+    };
+    return Object.defineProperties(
+      own,
+      Object.getOwnPropertyDescriptors(shared),
+    ) as NoInfer<Own> & RowModel;
   }
 }

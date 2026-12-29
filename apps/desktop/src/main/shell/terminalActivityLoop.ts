@@ -27,6 +27,7 @@
  * distinct reason rather than once a second.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
 import type { WorkspaceTerminalObservation } from "../../model/terminalActivity.js";
 import type { PaneVerdict } from "../terminal/paneActivity.js";
 import type { ReconcileHost } from "./agentReconciler.js";
@@ -63,13 +64,14 @@ export function terminalActivityHost(runtime: ReconcileHost): ReconcileHost {
  */
 export function terminalObservations(
 	panes: readonly PaneVerdict[],
-	workspacesOnMachine: readonly string[],
+	workspacesOnMachine: readonly WorkspaceId[],
 ): WorkspaceTerminalObservation[] {
 	const grouped = new Map<
-		string,
+		WorkspaceId,
 		WorkspaceTerminalObservation["panes"][number][]
 	>(workspacesOnMachine.map((id) => [id, []]));
 	for (const reading of panes) {
+		if (reading.workspaceId === undefined) continue;
 		grouped.get(reading.workspaceId)?.push({
 			id: reading.id,
 			running: reading.running,

@@ -21,7 +21,9 @@
  * Pure: the host is the only user.
  */
 
-import { isWebAddress } from "../../model/outsideLinks.js";
+import { isRecord } from "../../model/record.js";
+import { webAddress } from "../../model/outsideLinks.js";
+import type { ZoomStep } from "../../model/terminalZoom.js";
 
 /** Chrome's ladder: a step in or out is the next one; 1 is the site's own size. */
 export const BROWSER_ZOOM_STEPS: readonly number[] = [
@@ -29,13 +31,8 @@ export const BROWSER_ZOOM_STEPS: readonly number[] = [
 	5,
 ];
 
-export type BrowserZoomStep = "in" | "out" | "reset";
-
 /** The factor one step from `current`: in or out along the ladder (clamped at its ends), or 1. */
-export function nextBrowserZoom(
-	current: number,
-	step: BrowserZoomStep,
-): number {
+export function nextBrowserZoom(current: number, step: ZoomStep): number {
 	if (step === "reset") return 1;
 	if (step === "in") {
 		return (
@@ -55,13 +52,7 @@ export function nextBrowserZoom(
  * none, and is drawn at 100 %.
  */
 export function zoomSite(url: string): string | undefined {
-	try {
-		const parsed = new URL(url);
-		if (!isWebAddress(parsed)) return undefined;
-		return parsed.hostname.length === 0 ? undefined : parsed.hostname;
-	} catch {
-		return undefined;
-	}
+	return webAddress(url)?.hostname;
 }
 
 /** Each Workspace's zoomed sites, as kept in `browser.json`: factors on the ladder, never 1. */
@@ -70,9 +61,9 @@ export type KeptZoom = Record<string, Record<string, number>>;
 /** A `KeptZoom` read back from the file: anything not a site's factor on the ladder is dropped. */
 export function readKeptZoom(value: unknown): KeptZoom {
 	const kept: KeptZoom = {};
-	if (typeof value !== "object" || value === null) return kept;
+	if (!isRecord(value)) return kept;
 	for (const [workspaceId, sites] of Object.entries(value)) {
-		if (typeof sites !== "object" || sites === null) continue;
+		if (!isRecord(sites)) continue;
 		const one: Record<string, number> = {};
 		for (const [site, factor] of Object.entries(sites as object)) {
 			if (

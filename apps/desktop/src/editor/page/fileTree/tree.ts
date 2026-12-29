@@ -83,9 +83,13 @@
  *   the row, run with the row's path (`runEntry`).
  */
 
+import { INDEXED_ROW, rowsInSight } from "../../../shell/scrollRoom";
+import type { EditorController } from "../controller";
+import type { Point } from "../../../model/geometry";
+import type { SearchKind } from "../../core/cmdline";
 import type { SearchCount } from "../../core/search";
 import { ownWindow } from "../../session/ownBuffers";
-import { normalisePath } from "../../../model/pathNames";
+import { tidyPath } from "../../../model/pathNames";
 import { machineFile } from "../../../model/workspaceFile";
 import { Listeners } from "../../../model/listeners";
 import type { QuickPickRequestWire } from "../../../ipc/quickPick";
@@ -105,14 +109,11 @@ import {
 import { lookupPlace } from "../personKeymap";
 import { boundPageCommandId, pageCommandName } from "../../../model/pagePlaces";
 import type { Key } from "../../core/types";
-import type { CmdlineEnv } from "../../core/cmdline";
-import type { BoundCommands, SharedServices } from "../../core/services";
 import type { LineContext, LineNote } from "../CommandLine";
 import {
   bufferOf,
   machinePath,
   windowOf,
-  type Session,
   type SessionStep,
 } from "../../session/model";
 import { openOutside, type OutsideOpener } from "../openOutside";
@@ -136,7 +137,6 @@ import {
   type TreeState,
   type TreeStep,
 } from "./model";
-import type { Notice } from "../../../model/notice";
 import { droppedElsewhere } from "../../../model/droppedPaths";
 import type {
   DropLanding,
@@ -197,31 +197,24 @@ export interface TreePorts {
 }
 
 /** What the tree needs of the editor (`EditorController`). */
-export interface TreeEditor extends OutsideOpener {
-  readonly session: Session;
+export interface TreeEditor
+  extends OutsideOpener,
+    Pick<
+      EditorController,
+      | "moved"
+      | "unsavedAt"
+      | "focus"
+      | "hasKeys"
+      | "subscribe"
+      | "report"
+      | "waitsForKey"
+      | "lineServices"
+      | "lineCommands"
+      | "cmdlineEnv"
+    > {
   apply(step: SessionStep): void;
   /** A step carried out, or its error said. */
   runStep(step: SessionStep): void;
-  /** What was at or under the path `from` is at `to` now: its buffers follow. */
-  moved(from: string, to: string): void;
-  /** Why nothing may be moved to `path`, if so: an unsaved buffer has it. */
-  unsavedAt(path: string): string | undefined;
-  /** Give the keys to the current window. */
-  focus(): void;
-  /** Whether the page has the keys (the tree's window is current: it has them then). */
-  hasKeys(): boolean;
-  /** Hear the session change. */
-  subscribe(listener: () => void): () => void;
-  /** An error: DevHub's notice (`notices.ts`). */
-  report(notice: Notice): void;
-  /** A question (`:s///c`) or a shell command waits for the editor's key: the tree takes none. */
-  waitsForKey(): boolean;
-  /** What the search line is given: the Editor's registers and settings (its case options too). */
-  lineServices(): SharedServices;
-  /** DevHub's commands for the line's own bindings. */
-  readonly lineCommands: BoundCommands;
-  /** The Editor's histories: the search line's is its `/` lines. */
-  cmdlineEnv(): CmdlineEnv;
 }
 
 /** What the pane draws. */
@@ -234,7 +227,7 @@ export interface TreeView {
   /** Whether the tree has the keys. */
   readonly focused: boolean;
   /** The search line is open (`/` `?`). */
-  readonly line: "/" | "?" | undefined;
+  readonly line: SearchKind | undefined;
   /** What the line typed so far finds, at its end (`3/17`). */
   readonly lineNote: LineNote | undefined;
   /** The root has not been listed yet: no rows is not an empty folder. */
@@ -294,7 +287,7 @@ export class FileTree {
   ) {
     this.state =
       restored === undefined
-        ? initialTree(normalisePath("/", root))
+        ? initialTree(tidyPath(root))
         : {
             ...initialTree(restored.root),
             expanded: new Set(restored.expanded),
@@ -384,7 +377,7 @@ export class FileTree {
 
   /** Make `directory` the root (listed now when the tree is open, else when it opens). */
   changeRoot(directory: string): void {
-    const root = normalisePath("/", directory);
+    const root = tidyPath(directory);
     if (this.openNow) this.show(setRoot(this.state, root, undefined));
     else {
       this.state = { ...this.state, root, cursor: undefined };
@@ -473,14 +466,14 @@ export class FileTree {
 
   /** Half the rows the view shows (at least one). */
   private halfPage(): number {
-    const element = this.rowsElement;
-    const row = element?.querySelector<HTMLElement>("[data-index]");
-    if (!element || !row || row.offsetHeight === 0) return 1;
-    return Math.max(1, Math.floor(element.clientHeight / row.offsetHeight / 2));
+    return Math.max(
+      1,
+      Math.floor(rowsInSight(this.rowsElement, INDEXED_ROW) / 2),
+    );
   }
 
   /** What the one command line is opened with here (`TreeSearchLine.lineContext`). */
-  lineContext(kind: "/" | "?"): LineContext {
+  lineContext(kind: SearchKind): LineContext {
     return this.searchLine.lineContext(kind);
   }
 
@@ -562,10 +555,7 @@ export class FileTree {
    * file tree commands are listed with their keys, then the extensions'
    * entries for the row, and the one chosen runs.
    */
-  async openMenu(
-    path: string | undefined,
-    at: { readonly x: number; readonly y: number },
-  ): Promise<void> {
+  async openMenu(path: string | undefined, at: Point): Promise<void> {
     if (this.editor.waitsForKey() || this.files.asking) return;
     if (path !== undefined) {
       this.state = { ...this.state, cursor: path };
@@ -717,7 +707,7 @@ export class FileTree {
         // Scrolled before the cursor's row is brought into sight
         // (`FileTree.tsx`), so the cursor keeps its place in the view.
         const element = this.rowsElement;
-        const row = element?.querySelector<HTMLElement>("[data-index]");
+        const row = element?.querySelector<HTMLElement>(INDEXED_ROW);
         if (element && row) element.scrollTop += effect.rows * row.offsetHeight;
         break;
       }

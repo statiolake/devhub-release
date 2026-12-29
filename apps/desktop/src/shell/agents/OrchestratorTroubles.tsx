@@ -13,11 +13,17 @@ import { taskMark } from "../../model/orchestrationIds";
 import { OUTSIDE_ACTOR, OUTSIDE_RAISER } from "../../model/screening.js";
 import type { ReactNode } from "react";
 import type { TroubleWire } from "../../ipc/orchestratorBoard";
-import { TROUBLE_BUTTONS, troubleButtons } from "../../model/troubles";
+import {
+  TROUBLE_BUTTONS,
+  troubleButtons,
+  RAN_OUT,
+  heldTogether,
+} from "../../model/troubles";
 import { dateTime } from "../../model/clockTime";
 import { Fold } from "../components/Fold";
 import { shellBridge } from "../window/bridge";
 import { ReportCard, type SpecialAction } from "./OrchestratorReport";
+import type { ReportPlace } from "./OrchestratorReport";
 
 /** Who raised it, as an escalation's 起票者 says it. */
 const TROUBLE_RAISERS: Readonly<Record<TroubleWire["origin"], string>> = {
@@ -28,18 +34,19 @@ const TROUBLE_RAISERS: Readonly<Record<TroubleWire["origin"], string>> = {
 
 /** Where a report came from and what it holds: the card's small cause line. */
 function TroubleCause({ report }: { readonly report: TroubleWire }) {
+  const together = heldTogether(report);
   return (
     <p className="orchestrator-cause" data-cause={report.origin}>
       {report.blocking
-        ? report.tasks === undefined || report.tasks.length < 2
+        ? together === undefined
           ? "このタスクを止めています"
-          : `同じ原因で ${report.tasks.map(taskMark).join("、")} を止めています`
+          : `同じ原因で ${together.map(taskMark).join("、")} を止めています`
         : report.about === undefined
           ? "別タスク"
           : `別タスク（${taskMark(report.about)} から）`}
       {" · "}
       {report.ranOut === true
-        ? "ルール（メンバーとリーダーで片づかなかった通知）"
+        ? `ルール（${RAN_OUT}）`
         : TROUBLE_RAISERS[report.origin]}
       {report.seen === undefined
         ? null
@@ -61,7 +68,7 @@ export function Troubles({
 }: {
   readonly reports: readonly TroubleWire[];
   readonly now: number;
-  readonly place: "popover" | "page";
+  readonly place: ReportPlace;
   /** A report's body, drawn as an escalation's is. */
   readonly body: (markdown: string) => ReactNode;
   /** What follows each, as an escalation's composer follows it. */

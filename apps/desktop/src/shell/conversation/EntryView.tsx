@@ -12,13 +12,14 @@
  * and leaves the other two thousand where they are.
  */
 
+import { Notice } from "./Notice";
+import { useWithin } from "./ConversationContext";
 import { WorkflowCard } from "./WorkflowCard";
 import {
   createContext,
   memo,
   type SyntheticEvent,
   useCallback,
-  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -80,10 +81,7 @@ interface ToolPart {
 }
 
 function useToolPart(id: EntryId): ToolPart {
-  const store = useContext(EntryTreeContext);
-  if (!store) {
-    throw new Error("a tool call was drawn outside a ConversationSurface");
-  }
+  const store = useWithin(EntryTreeContext, "a tool call");
   const last = useRef<ToolPart | undefined>(undefined);
   const subscribe = useCallback(
     (listener: () => void) => store.subscribe(id, listener),
@@ -138,15 +136,9 @@ const ToolView = memo(function ToolView({
   depth,
   planShown,
   backgroundable,
-}: {
+}: ToolPart & {
   readonly entry: ToolEntry;
-  readonly childEntries: readonly TranscriptEntry[];
-  readonly requests: readonly PendingRequest[];
   readonly depth: number;
-  /** Its plan is the Agent's latest, drawn unfolded. */
-  readonly planShown: boolean;
-  /** The turn waits on its work, which the CLI can move to the background. */
-  readonly backgroundable: boolean;
 }) {
   const spawns = entry.spawns;
   const subagent = useDisclosure(spawns?.state === "running");
@@ -197,9 +189,7 @@ const ToolView = memo(function ToolView({
             <span className="mac-twisty" aria-hidden="true" />
             <span className="conversation-subagent-label">{spawns.label}</span>
             {spawns.model ? (
-              <span className="conversation-subagent-model">
-                {spawns.model}
-              </span>
+              <code className="mac-flag">{spawns.model}</code>
             ) : null}
             {/* Where its work can be drawn instead: at the head row's
                 trailing end, not on a row of their own under the card. */}
@@ -260,45 +250,24 @@ function ToolEntryView({
 
 function NoticeView({ entry }: { readonly entry: NoticeEntry }) {
   return (
-    <div
-      className="conversation-notice"
-      data-level={entry.level}
-      role={entry.level === "error" ? "alert" : undefined}
-    >
-      <NoticeMark level={entry.level} />
-      <div className="conversation-notice-body">
-        <div className="conversation-notice-text">{entry.text}</div>
-        {entry.quoted !== undefined ? (
-          <blockquote className="conversation-notice-quoted">
-            {entry.quoted}
-          </blockquote>
-        ) : null}
-        {entry.folded !== undefined && entry.folded.length > 0 ? (
-          <details className="conversation-notice-folded">
-            <Fold>拒否された途中の回答（非表示）</Fold>
-            <div className="conversation-notice-folded-entries">
-              {entry.folded.map((each) => (
-                <EntryView key={each.id} entry={each} depth={1} />
-              ))}
-            </div>
-          </details>
-        ) : null}
-        {entry.detail !== undefined ? (
-          <CopyDetail detail={entry.detail} />
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-/** A warning's or an error's mark; what is only said has none. */
-function NoticeMark({ level }: { readonly level: NoticeEntry["level"] }) {
-  if (level === "info") return null;
-  return (
-    <span
-      className={`conversation-notice-mark mac-severity mac-severity-${level}`}
-      aria-hidden="true"
-    />
+    <Notice level={entry.level} text={entry.text}>
+      {entry.quoted !== undefined ? (
+        <blockquote className="conversation-notice-quoted">
+          {entry.quoted}
+        </blockquote>
+      ) : null}
+      {entry.folded !== undefined && entry.folded.length > 0 ? (
+        <details className="conversation-notice-folded">
+          <Fold>拒否された途中の回答（非表示）</Fold>
+          <div className="conversation-notice-folded-entries">
+            {entry.folded.map((each) => (
+              <EntryView key={each.id} entry={each} depth={1} />
+            ))}
+          </div>
+        </details>
+      ) : null}
+      {entry.detail !== undefined ? <CopyDetail detail={entry.detail} /> : null}
+    </Notice>
   );
 }
 

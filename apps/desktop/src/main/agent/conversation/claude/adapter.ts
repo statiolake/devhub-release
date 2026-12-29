@@ -45,6 +45,8 @@
  * the person.
  */
 
+import { sameJson } from "../../../../model/jsonValue.js";
+import { timeLength } from "../../../../model/amounts.js";
 import { resumeArgs } from "../sessionArgs.js";
 import { cutArgs } from "./sessionArgs.js";
 import type { JsonObject } from "../../../../model/jsonValue.js";
@@ -98,13 +100,13 @@ import {
 	NO_TOOL_RESULT,
 	type ClaudeLine,
 	type InitializeFacts,
-	type PluginLoadError,
 	type ToolUseResult,
 	type UserBlock,
 	fallbackLine,
+	textsOf,
 } from "./decode.js";
 import { BackgroundTasks } from "./backgroundTasks.js";
-import { TranscriptWriter } from "../transcriptWriter.js";
+import { TranscriptWriter, type ReadWhen } from "../transcriptWriter.js";
 import type { TranscriptFold } from "../../../../model/transcriptFold.js";
 import { ASK_USER_QUESTION, claudeToolTitle } from "./tools.js";
 import { toolRequestSubject } from "./toolRequests.js";
@@ -157,6 +159,9 @@ import {
 	type TranscriptEntry,
 	turnOf,
 	userOrigin,
+	type PluginLoadError,
+	type SessionRuns,
+	isTold,
 } from "../../../../model/conversation.js";
 import {
 	sessionCommands,
@@ -164,17 +169,13 @@ import {
 } from "../../../../model/devhubCommands.js";
 import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
 import type { SessionId } from "../../../../model/ids.js";
-import { rewindTargets } from "../../../../model/conversationReadings.js";
 import { sameModel } from "../../../../model/tokenPrices.js";
 import { SYNTHETIC_MODEL } from "../../../../model/tokenTranscripts.js";
 import {
 	TranscriptInvariantError,
 	withWorkEnded,
 } from "../../../../model/transcriptFold.js";
-import {
-	CLAUDE_MODES,
-	type ClaudeStarted,
-} from "../../../../model/cliDefaults.js";
+import { CLAUDE_MODES } from "../../../../model/cliDefaults.js";
 
 /**
  * The commands DevHub answers whether or not the CLI lists them: `/resume`,
@@ -394,7 +395,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		/** Names this boot of DevHub in the ids of its control requests, so none repeats across restarts. */
 		private readonly bootId: string,
 		/** What the command line starts the CLI on (`claudeStarted`). */
-		private readonly started: ClaudeStarted = {},
+		private readonly started: SessionRuns = {},
 	) {}
 
 	get fold(): TranscriptFold {
@@ -512,11 +513,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				`${this.writer.program} cannot take back a turn: resuming at a message needs ${RESUMES_AT_A_MESSAGE.join(".")} or later`,
 			);
 		}
-		if (!rewindTargets(this.writer.current).has(message)) {
-			throw new Error(
-				`${message} is not a message the conversation can be rewound to now`,
-			);
-		}
+		this.writer.refuseUnlessRewindable(message);
 		const cut = this.cutBefore.get(message);
 		if (cut === undefined) {
 			throw new Error(
@@ -560,7 +557,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					return;
 				}
 				case "control_request":
-					this.cli.ours.set(sent.requestId, sent.request);
+					this.cli.ours.set(sent.controlId, sent.request);
 					// The mark only on a turn open: an interrupt written while
 					// none is open stops nothing, and the next turn is not it.
 					if (
@@ -574,9 +571,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						);
 					return;
 				case "control_response": {
-					this.cli.answered.add(sent.requestId);
+					this.cli.answered.add(sent.controlId);
 					// None: cancelled by the CLI before the answer reached it.
-					const about = this.cli.open.close(requestId(sent.requestId));
+					const about = this.cli.open.close(requestId(sent.controlId));
 					if (sent.answer === "deny" && about !== undefined)
 						this.writer.callRefused(about, personsDenial(sent.message));
 					return;
@@ -904,7 +901,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		// for a message no longer here rewinds nothing, and the rest of the
 		// restart — the greeting above all — still happens.
 		const target = this.writer.entry(message);
-		if (target?.kind !== "user" || target.parent !== null) {
+		if (target === undefined || !isTold(target)) {
 			this.odd.skipped(
 				"rewind to a message not in the conversation",
 				`${message}, which is not a message the person sent here`,
@@ -918,8 +915,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		for (const id of [...this.cutBefore.keys()]) {
 			if (!kept.has(id)) this.cutBefore.delete(id);
 		}
-		this.forgetEffort();
-		this.writer.write(this.controlRequest({ subtype: "initialize" }));
+		this.initializeAgain();
 	}
 
 	/** The CLI is gone, and another comes: what DevHub knew of it goes whole. */
@@ -968,10 +964,15 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	 * (`TranscriptWriter.programReplaced`). What DevHub kept about that CLI
 	 * goes with it, and the new one is greeted as a rewound one is.
 	 */
-	private takeRestart(): void {
-		this.writer.programReplaced("restart", () => this.newCli());
+	/** The program that took the old one's place, told what the old one had been. */
+	private initializeAgain(): void {
 		this.forgetEffort();
 		this.writer.write(this.controlRequest({ subtype: "initialize" }));
+	}
+
+	private takeRestart(): void {
+		this.writer.programReplaced("restart", () => this.newCli());
+		this.initializeAgain();
 	}
 
 	/** The CLI's program ended (`TranscriptWriter.programEnded`): the next one is greeted once it is started. */
@@ -1035,12 +1036,12 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			case "elicitation":
 				return this.cli.open.asked(
 					{
-						id: requestId(line.requestId),
+						id: requestId(line.controlId),
 						entry: undefined,
 						subject: elicitationSubject(line.elicitation),
 						choices: elicitationChoices(line.elicitation),
 					},
-					elicitationAnswer(line.elicitation, line.requestId),
+					elicitationAnswer(line.elicitation, line.controlId),
 					undefined,
 				);
 			case "control_request_unserved":
@@ -1049,25 +1050,22 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						type: "control_response",
 						response: {
 							subtype: "error",
-							request_id: line.requestId,
+							request_id: line.controlId,
 							error: unservedWords(line.subtype),
 						},
 					}),
 				);
 				return this.writer.unserved(line.subtype, line.raw);
 			case "control_cancel_request":
-				this.cli.open.close(requestId(line.requestId));
+				this.cli.open.close(requestId(line.controlId));
 				return;
 			case "init":
 				this.announced = line.slashCommands;
 				this.cli.onKey = line.onKey ?? false;
 				this.modelPicked = false;
 				// Another session's goal is not this one's.
-				if (
-					line.sessionId !== this.writer.current.session.sessionId &&
-					this.writer.current.goal !== undefined
-				)
-					this.writer.emit({ type: "goal", goal: undefined });
+				if (line.sessionId !== this.writer.current.session.sessionId)
+					this.writer.goalGone();
 				// Nor are the side questions of one left (`/clear`).
 				if (
 					this.writer.current.session.sessionId !== undefined &&
@@ -1216,9 +1214,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			case "rate_limit":
 				return this.takeRateLimit(line);
 			case "goal":
-				if (
-					JSON.stringify(line.goal) !== JSON.stringify(this.writer.current.goal)
-				)
+				if (!sameJson(line.goal, this.writer.current.goal))
 					this.writer.emit({ type: "goal", goal: line.goal });
 				return;
 			case "unused":
@@ -1233,18 +1229,18 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private takeControlResponse(
 		line: Extract<ClaudeLine, { type: "control_response" }>,
 	): void {
-		const request = this.cli.ours.get(line.requestId);
+		const request = this.cli.ours.get(line.controlId);
 		// DevHub's own answer to one of the CLI's requests, printed back.
-		if (request === undefined && this.cli.answered.has(line.requestId)) return;
+		if (request === undefined && this.cli.answered.has(line.controlId)) return;
 		// An answer to nothing DevHub asked (a second answer to one already
 		// answered, or one to a request of an earlier CLI): nothing waits on it.
 		if (request === undefined) {
 			return this.odd.skipped(
 				"control_response for an unknown request",
-				`request ${line.requestId} is not one DevHub made, or it was answered already`,
+				`request ${line.controlId} is not one DevHub made, or it was answered already`,
 			);
 		}
-		this.cli.ours.delete(line.requestId);
+		this.cli.ours.delete(line.controlId);
 		const { subtype } = request;
 		if (!line.outcome.ok && isMcpControl(request)) {
 			// Said in the panel, where the request was made.
@@ -1346,7 +1342,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				: undefined;
 		this.cli.open.asked(
 			{
-				id: requestId(line.requestId),
+				id: requestId(line.controlId),
 				entry,
 				subject:
 					line.questions !== undefined
@@ -1371,7 +1367,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 
 	private takeAssistant(
 		line: Extract<ClaudeLine, { type: "assistant" }>,
-		when: "live" | "history",
+		when: ReadWhen,
 	): void {
 		// Taken back or not, it was asked for. The past a session is handed was
 		// counted when it was asked.
@@ -1387,24 +1383,16 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		if (this.drawn.isMessageRetracted(line.messageId)) return;
 		const parent = this.parentOf(line.parent);
 		this.placed(line.uuid, parent);
+		// What the CLI writes itself is no model's.
+		const model = line.model === SYNTHETIC_MODEL ? undefined : line.model;
 		if (parent === null && when === "live") {
 			this.liveTurn();
 			// The CLI can move the turn to another model as it runs (a refusal,
 			// an overloaded model): what answered is the model now, even when
 			// no notice of the switch came first.
-			if (
-				line.model !== undefined &&
-				line.model !== SYNTHETIC_MODEL &&
-				!this.modelPicked
-			)
-				this.showModel(line.model);
+			if (model !== undefined && !this.modelPicked) this.showModel(model);
 		}
-		if (
-			parent === null &&
-			when === "history" &&
-			line.model !== undefined &&
-			line.model !== SYNTHETIC_MODEL
-		) {
+		if (parent === null && when === "history" && model !== undefined) {
 			// A resumed session keeps the model it was saved with (model-config,
 			// "Model on resume"): its last top-level message's, until the CLI
 			// names it on its first turn.
@@ -1438,9 +1426,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			// stands in the transcript above.
 			if (when === "live" && parent === null) this.cli.refusedFor = "sign-in";
 		} else if (line.error !== undefined) {
-			const said = line.content
-				.flatMap((block) => (block.kind === "text" ? [block.text] : []))
-				.join(" ");
+			const said = textsOf(line.content).join(" ");
 			const credit = creditRefusal(line.error, said);
 			if (when === "live") {
 				if (credit) this.cli.refusedFor = "credit";
@@ -1457,7 +1443,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 
 	private takeUser(
 		line: Extract<ClaudeLine, { type: "user" }>,
-		when: "live" | "history",
+		when: ReadWhen,
 	): void {
 		const parent = this.parentOf(line.parent);
 		// The same message printed again live (one uuid twice): it is in the
@@ -1594,7 +1580,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private takeCommand(
 		uuid: string | undefined,
 		line: string,
-		when: "live" | "history",
+		when: ReadWhen,
 		parent: EntryId | null,
 		ran: boolean,
 		identified: UnansweredMessage | undefined,
@@ -1678,7 +1664,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		block: Extract<UserBlock, { kind: "tool_result" }>,
 		result: ToolUseResult,
 		path: string,
-		when: "live" | "history",
+		when: ReadWhen,
 	): void {
 		const id = toolEntryId(block.toolUseId);
 		// The CLI took the call back: its result is not the conversation's.
@@ -1942,7 +1928,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				: NOTICE_WORDS.toolDenied(line.toolName, line.reason ?? ""),
 			`${denial.summary}${denial.detail === undefined ? "" : `: ${denial.detail}`}`,
 			line.raw,
-			{ parent: this.background.callOf(line.agentId) },
+			{ parent: this.background.callOf(line.subagentId) },
 		);
 	}
 }
@@ -1954,7 +1940,7 @@ function retrySentence(
 	const delay =
 		line.retryDelayMs === undefined
 			? ""
-			: ` in ${Math.round(line.retryDelayMs / 1000)}s`;
+			: ` in ${timeLength(line.retryDelayMs, { language: "en" })}`;
 	const attempt =
 		line.attempt === undefined
 			? ""

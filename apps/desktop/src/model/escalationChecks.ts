@@ -4,6 +4,9 @@
  * a value read back from disk.
  */
 
+import { isNumbered } from "./orchestrationIds.js";
+import { isStringList } from "./record.js";
+import { hasControlCharacter } from "./controlCharacters.js";
 import { isWebAddress } from "./outsideLinks.js";
 import {
   notALink,
@@ -33,22 +36,34 @@ export function refuse(message: string): never {
 
 // --- checking ---------------------------------------------------------------
 
-// eslint-disable-next-line no-control-regex -- control characters are the point
-const CONTROL = /[\u0000-\u001f\u007f]/u;
+function within(what: string, length: number, limit: number): void {
+  if (length > limit)
+    refuse(`${what}は ${String(limit)} 文字までにしてください。`);
+}
+
+function oneLineWithin(what: string, text: string, limit: number): void {
+  within(what, [...text].length, limit);
+  if (hasControlCharacter(text)) refuse(`${what}は 1 行にしてください。`);
+}
+
+/** The id of a stored record, called `where`. */
+export function checkNumbered(
+  id: unknown,
+  where: string,
+): asserts id is number {
+  if (!isNumbered(id)) refuse(`${where}'s id is not a positive whole number.`);
+}
 
 export function checkTitle(title: string, what = "エスカレーション"): string {
   const trimmed = title.trim();
   if (trimmed.length === 0) refuse(`${what}には題を付けてください。`);
-  if ([...trimmed].length > TITLE_LIMIT)
-    refuse(`題は ${String(TITLE_LIMIT)} 文字までにしてください。`);
-  if (CONTROL.test(trimmed)) refuse("題は 1 行にしてください。");
+  oneLineWithin("題", trimmed, TITLE_LIMIT);
   return trimmed;
 }
 
 export function checkMarkdown(markdown: string, what = "本文"): string {
   if (markdown.trim().length === 0) refuse(`${what}が空です。書いてください。`);
-  if (markdown.length > MARKDOWN_LIMIT)
-    refuse(`${what}は ${String(MARKDOWN_LIMIT)} 文字までにしてください。`);
+  within(what, markdown.length, MARKDOWN_LIMIT);
   return markdown.replace(/\s+$/u, "");
 }
 
@@ -62,9 +77,7 @@ export function checkOptions(
     const trimmed = option.trim();
     if (trimmed.length === 0)
       refuse("空の選択肢があります。書くか外してください。");
-    if ([...trimmed].length > OPTION_LIMIT)
-      refuse(`選択肢は ${String(OPTION_LIMIT)} 文字までにしてください。`);
-    if (CONTROL.test(trimmed)) refuse("選択肢は 1 行にしてください。");
+    oneLineWithin("選択肢", trimmed, OPTION_LIMIT);
     return trimmed;
   });
   if (new Set(checked).size !== checked.length)
@@ -100,20 +113,21 @@ function checkLink(link: string): string {
 function checkLinkLabel(label: string): string {
   const trimmed = label.trim();
   if (trimmed === "") refuse("リンクのラベルが空です。書くか外してください。");
-  if ([...trimmed].length > LINK_LABEL_LIMIT)
-    refuse(
-      `リンクのラベルは ${String(LINK_LABEL_LIMIT)} 文字までにしてください。`,
-    );
-  if (CONTROL.test(trimmed)) refuse("リンクのラベルは 1 行にしてください。");
+  oneLineWithin("リンクのラベル", trimmed, LINK_LABEL_LIMIT);
   return trimmed;
 }
 
 export function checkNote(note: string | undefined): string | undefined {
   const trimmed = (note ?? "").trim();
   if (trimmed === "") return undefined;
-  if (trimmed.length > NOTE_LIMIT)
-    refuse(`メモは ${String(NOTE_LIMIT)} 文字までにしてください。`);
+  within("メモ", trimmed.length, NOTE_LIMIT);
   return trimmed;
+}
+
+/** An escalation's links, and the labels of those that have one. */
+export interface LabelledLinks {
+  readonly links: readonly string[];
+  readonly linkLabels?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -123,14 +137,8 @@ export function checkNote(note: string | undefined): string | undefined {
 export function checkLinks(
   links: readonly string[],
   labels: Readonly<Record<string, string>> | undefined,
-  before: {
-    readonly links: readonly string[];
-    readonly linkLabels?: Readonly<Record<string, string>>;
-  } = { links: [] },
-): {
-  readonly links: readonly string[];
-  readonly linkLabels?: Readonly<Record<string, string>>;
-} {
+  before: LabelledLinks = { links: [] },
+): LabelledLinks {
   const all = [...before.links];
   for (const one of links.map(checkLink)) if (!all.includes(one)) all.push(one);
   if (all.length > LINKS_MAX)
@@ -151,10 +159,6 @@ export function checkLinks(
 
 // --- on disk ------------------------------------------------------------------
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 export function finiteTime(value: unknown, what: string): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
     refuse(`${what} is not a time.`);
@@ -163,7 +167,6 @@ export function finiteTime(value: unknown, what: string): number {
 
 export function strings(value: unknown, what: string): readonly string[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value) || value.some((one) => typeof one !== "string"))
-    refuse(`${what} is not a list of strings.`);
+  if (!isStringList(value)) refuse(`${what} is not a list of strings.`);
   return value as string[];
 }

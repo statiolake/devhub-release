@@ -9,17 +9,18 @@
  * read one way in one sheet and another way in the other.
  */
 
-import { RETRY_LABEL } from "../../../model/noticeWords";
-import { useEffect, useRef, useState } from "react";
 import type {
-  PastSessionWire,
-  SessionElsewhere,
-  SessionPreviewLineWire,
-  SessionWorktreeWire,
-} from "../../../ipc/sessions";
+  PastSession,
+  SessionWorktree,
+  PreviewLine,
+} from "../../../model/pastSession";
+import { RETRY_LABEL, GO_TO_OPEN_AGENT } from "../../../model/noticeWords";
+import { useEffect, useRef, useState, useCallback } from "react";
+import type { SessionElsewhere } from "../../../ipc/sessions";
 import { failureWords } from "../../failure";
 import { Failure, Waiting } from "./SurfaceState";
 import { searchText } from "../../../model/fuzzy";
+import { branchOfSession, sessionListed } from "../../../model/pastSession";
 import type { PickerItem } from "./Picker";
 import { SETTLED_MS } from "../../../model/hand";
 import { agoWords } from "../../../model/clockTime";
@@ -34,7 +35,7 @@ const PREVIEW_DELAY_MS = SETTLED_MS;
  * Agent's name, and by its folder where that is not the list's own.
  */
 export function sessionItem(
-  session: PastSessionWire,
+  session: PastSession,
   {
     id,
     now,
@@ -50,7 +51,7 @@ export function sessionItem(
   },
 ): PickerItem {
   const detail = sessionDetail(session, now, where);
-  const title = session.agentName ?? session.title;
+  const title = sessionListed(session);
   return {
     id,
     label: cli === undefined ? title : `${cli} セッション: ${title}`,
@@ -59,7 +60,7 @@ export function sessionItem(
       cli ?? "",
       session.agentName ?? "",
       session.title,
-      session.worktree?.branch ?? session.branch ?? "",
+      branchOfSession(session) ?? "",
       where || session.worktree !== undefined ? (session.cwd ?? "") : "",
     ]),
   };
@@ -70,7 +71,7 @@ export function elsewhereOf({
   id,
   worktree,
   cwd,
-}: PastSessionWire): SessionElsewhere | undefined {
+}: PastSession): SessionElsewhere | undefined {
   return worktree === undefined
     ? undefined
     : { id, worktree, ...(cwd === undefined ? {} : { cwd }) };
@@ -81,15 +82,13 @@ export function elsewhereOf({
  * the branch it was on — and where it ran, for a list that spans directories.
  */
 function sessionDetail(
-  session: PastSessionWire,
+  session: PastSession,
   now: number,
   where: boolean,
 ): string | undefined {
   const parts = [
     // Two Agents are never on one session: choosing it goes to that one.
-    session.liveAgentId === undefined
-      ? undefined
-      : "開いているエージェントに移動",
+    session.liveAgentId === undefined ? undefined : GO_TO_OPEN_AGENT,
     // A row titled by the name its Agent was given says what the CLI calls
     // it here, so the conversation can still be recognised by its words.
     session.agentName === undefined ? undefined : session.title,
@@ -109,7 +108,7 @@ function sessionDetail(
  * the folder — and, when the folder is gone, that choosing the row makes the
  * worktree again.
  */
-export function sessionWorktreeLabel(worktree: SessionWorktreeWire): string {
+export function sessionWorktreeLabel(worktree: SessionWorktree): string {
   const folder = baseName(worktree.root);
   const branch = worktree.branch ?? "別のブランチ";
   return worktree.present
@@ -120,7 +119,7 @@ export function sessionWorktreeLabel(worktree: SessionWorktreeWire): string {
 export type Preview =
   /** `of`: the session being read (`PreviewTarget.key`). */
   | { readonly kind: "reading"; readonly of: string }
-  | { readonly kind: "read"; readonly lines: readonly SessionPreviewLineWire[] }
+  | { readonly kind: "read"; readonly lines: readonly PreviewLine[] }
   /** `again` reads it again; none where that would fail alike. */
   | {
       readonly kind: "failed";
@@ -136,7 +135,17 @@ export interface PreviewTarget {
   readonly cli: string;
   /** The directory the listing said it ran in. */
   readonly cwd: string | undefined;
-  readonly read: (cwd: string) => Promise<readonly SessionPreviewLineWire[]>;
+  readonly read: (cwd: string) => Promise<readonly PreviewLine[]>;
+}
+
+/** The Picker's active row, and which of `targets` it is. */
+export function useActiveItem<T>(targets: ReadonlyMap<string, T>) {
+  const [activeId, setActiveId] = useState<string>();
+  const onActiveChange = useCallback((item: PickerItem | undefined) => {
+    setActiveId(item?.id);
+  }, []);
+  const active = activeId === undefined ? undefined : targets.get(activeId);
+  return { activeId, active, onActiveChange };
 }
 
 /**

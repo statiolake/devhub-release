@@ -4,7 +4,7 @@
  * here; the walk itself is checked through a real socket at the end.
  */
 
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, Socket, type Server } from "node:net";
@@ -127,10 +127,8 @@ describe("who a caller is taken for", () => {
 		connected: Connected,
 		label?: string,
 	) =>
-		settledCaller(
-			tellCaller(origin, THIS_MACHINE, label),
-			connected,
-			() => "w1",
+		settledCaller(tellCaller(origin, THIS_MACHINE, label), connected, () =>
+			aWorkspaceId("w1"),
 		);
 	const inAgent: Connected = { kind: "agent", agentId: AGENT };
 
@@ -152,7 +150,7 @@ describe("who a caller is taken for", () => {
 	);
 
 	it("is in the Workspace its own origin names, Scratch too, when it drops that", () => {
-		const scratch = "cccc3333-0000";
+		const scratch = aWorkspaceId("cccc3333-0000");
 		expect(
 			settledCaller(
 				tellCaller(undefined, THIS_MACHINE),

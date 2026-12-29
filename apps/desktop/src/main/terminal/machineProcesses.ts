@@ -3,7 +3,8 @@
  * the machine's own `ps` and `kill`: tmux knows only the pane's process.
  */
 
-import { exitOf, machineScript, whyFailed } from "../runtime/machineScript.js";
+import { endedAs } from "../../model/endedWords.js";
+import { machineScript, whyFailed } from "../runtime/machineScript.js";
 import { programSaid } from "../../model/programSaid.js";
 import { OperationDeadline } from "./command.js";
 import { type CancellationToken, portFailure } from "./ports.js";
@@ -54,7 +55,7 @@ export class MachineProcesses {
 		// tree of nothing: its roots' own processes are there.
 		if (answer.code !== 0 || tree.length === 0) {
 			throw portFailure("failed", {
-				technical: `DevHub could not read which processes ${what} started: ${programSaid(answer.stderr.toString("utf8")) || `ps listed none of them (${exitOf(answer)})`}`,
+				technical: `DevHub could not read which processes ${what} started: ${programSaid(answer.stderr.toString("utf8")) || `ps listed none of them (${endedAs(answer)})`}`,
 			});
 		}
 		return tree;

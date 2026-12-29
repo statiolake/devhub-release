@@ -1,14 +1,12 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { ConversationActionsProvider } from "./ConversationContext";
 import { pictureForCopy } from "./Diagram";
 import { COPY_THEME } from "./diagramTheme";
 import { HTML_CSP, HTML_SANDBOX, htmlDocument } from "./HtmlPreview";
-import { Markdown } from "./Markdown";
 import { previewKindOfFence, previewKindOfFile } from "./previewKinds";
-import { fakeActions } from "./surface.testKit";
+import { drawMarkdown } from "./surface.testKit";
 import { parseSpec, renderVegaLite, vegaConfig } from "./vegaLite";
 
 beforeAll(() => {
@@ -17,14 +15,6 @@ beforeAll(() => {
 });
 
 afterEach(cleanup);
-
-function draw(source: string) {
-  return render(
-    <ConversationActionsProvider value={fakeActions()}>
-      <Markdown source={source} streaming={false} />
-    </ConversationActionsProvider>,
-  );
-}
 
 const PAGE =
   '<h1>Report</h1><img src="https://example.com/t.png"><script>parent.pwned = 1</script>';
@@ -36,7 +26,7 @@ describe("an html block", () => {
   });
 
   it("is a frame with no permission, under a policy that loads nothing", () => {
-    const { container } = draw("```html\n" + PAGE + "\n```\n");
+    const { container } = drawMarkdown("```html\n" + PAGE + "\n```\n");
     const frame = container.querySelector("iframe")!;
     expect(frame).not.toBeNull();
     expect(frame.getAttribute("sandbox")).toBe("");
@@ -111,7 +101,7 @@ describe("a vega-lite block", () => {
   });
 
   it("is drawn as an image of an SVG, in the theme's colours", async () => {
-    draw("```vega-lite\n" + SPEC + "\n```\n");
+    drawMarkdown("```vega-lite\n" + SPEC + "\n```\n");
     const chart = await screen.findByRole("img", {
       name: "Vega-Lite のグラフ",
     });
@@ -141,7 +131,7 @@ describe("a vega-lite block", () => {
       ok: false,
       error: "spec が JSON オブジェクトではありません。",
     });
-    draw("```vega-lite\nnot json\n```\n");
+    drawMarkdown("```vega-lite\nnot json\n```\n");
     expect(
       await screen.findByText(
         /グラフ を描画できません: spec が JSON ではありません/,

@@ -8,6 +8,7 @@
  * the column drew it.
  */
 
+import { isNowhere, staysIn } from "../../window/focusAt";
 import {
   useCallback,
   useLayoutEffect,
@@ -21,6 +22,7 @@ import { placeCommandOf } from "../../../editor/page/personKeymap";
 import { isImeComposing } from "../../../model/ime";
 import { useSidebarDispatch } from "../../sidebar/SidebarContext";
 import { moveIntent, sourceOfTreeItem } from "./reorder";
+import { treeItemUnder } from "./treeItem";
 
 function treeContextButtons(tree: HTMLElement): HTMLButtonElement[] {
   return [
@@ -111,7 +113,7 @@ export function useTreeWalk(
     const lost =
       Boolean(previousId) &&
       treeHadFocus.current &&
-      (active === document.body || active === tree || active === null);
+      (isNowhere(active) || active === tree);
     // Only when the keyboard was in the tree: a row closed while
     // the person is elsewhere (the page blurred)
     // takes nothing anywhere.
@@ -119,16 +121,14 @@ export function useTreeWalk(
       Boolean(previousId) &&
       treeHadFocus.current &&
       !requested &&
-      (active === document.body || active === tree || tree.contains(active));
+      (isNowhere(active) || tree.contains(active));
     treeFocusId.current = target.dataset.treeItemId;
     if (activeWasRemoved || (lost && requested !== undefined)) target.focus();
   }, [context, snapshot.workspaces, groupShape, treeRef]);
 
   const treeProps: TreeProps = {
     onFocusCapture: (event) => {
-      const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
-        "[data-tree-item-id]",
-      );
+      const button = treeItemUnder(event.target);
       if (!button) return;
       const treeItemId = button.dataset.treeItemId;
       if (!treeItemId) return;
@@ -138,8 +138,7 @@ export function useTreeWalk(
     },
     onBlurCapture: (event) => {
       const tree = event.currentTarget;
-      const next = event.relatedTarget;
-      if (next instanceof Node && tree.contains(next)) return;
+      if (staysIn(tree, event)) return;
       const left = event.target;
       // Removed while focused: not a decision to leave.
       queueMicrotask(() => {
@@ -153,10 +152,8 @@ export function useTreeWalk(
       ) {
         return;
       }
-      const active = event.currentTarget.ownerDocument
-        .activeElement as HTMLElement | null;
-      const activeItem = active?.closest<HTMLButtonElement>(
-        "[data-tree-item-id]",
+      const activeItem = treeItemUnder(
+        event.currentTarget.ownerDocument.activeElement,
       );
       if (!activeItem || activeItem.parentElement?.closest("[role=dialog]")) {
         return;

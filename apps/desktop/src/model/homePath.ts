@@ -1,10 +1,14 @@
 /** Paths from the home folder, `~`: which are, and what one is. Pure. */
 
-import { joinPath, stripSlashes } from "./pathNames.js";
+import { joinPath, stripSlashes, isAbsolutePath } from "./pathNames.js";
+
+/** What `isHomeOrAbsolutePath` takes, in words. */
+export const HOME_OR_ABSOLUTE_WORDS =
+  "絶対パス、または ~/ で始まるパス（または ~ だけ）";
 
 /** An absolute path, `~`, or one starting with `~/`: what a folder's setting takes. */
 export function isHomeOrAbsolutePath(path: string): boolean {
-  return !path.includes("\0") && (path.startsWith("/") || isHomePath(path));
+  return isAbsolutePath(path) || (isHomePath(path) && !path.includes("\0"));
 }
 
 /** Whether `path` starts at the home folder: `~`, or `~/` and more. */

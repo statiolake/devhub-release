@@ -29,14 +29,19 @@
 // (worst 102) while its close listed the terminals first; it is 17 ms.
 //
 //   ../../scripts/with-xvfb.sh node test/app/pane-latency.mjs     (after the app's build; Linux: xdotool)
+import { SAMPLED_BOX, laidOut } from "../harness/onScreen.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { cpus, tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
+import { cpus } from "node:os";
 import { join } from "node:path";
-import { startApp, terminalOrigin, freePort } from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import { terminalOrigin } from "../harness/app.mjs";
+import { firstTerminal, newRun, xdotool } from "../harness/drive.mjs";
+import { median } from "../../src/model/median.ts";
 
+const run = await newRun("dh-panelat-");
+const { root, paths } = run;
 /** Rounds: each key is measured once a round, and its median bounded. */
 const ROUNDS = 8;
 /**
@@ -70,57 +75,8 @@ const PICTURE_OVER_TMUX_MS = 250;
 /** A fast typist's next key after the one that splits. */
 const TYPED_AFTER_MS = 80;
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// Short: the control socket's path has to fit a socket address.
-const root = mkdtempSync(join(tmpdir(), "dh-panelat-"));
-const paths = makeProfile(root);
-const port = await freePort();
-const app = await startApp(paths, {
-  port,
-  logPath: join(root, "app.log"),
-  size: [1400, 900],
-});
-const xdotool = (...args) =>
-  execFileSync("xdotool", args, { env: process.env });
+const app = await run.start();
 const now = () => performance.timeOrigin + performance.now();
-
-/** A CDP session on one target. */
-async function cdp(url) {
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  let id = 0;
-  const pending = new Map();
-  ws.onmessage = (event) => {
-    const m = JSON.parse(event.data);
-    const waiting = pending.get(m.id);
-    if (waiting === undefined) return;
-    pending.delete(m.id);
-    if (m.error) waiting.reject(new Error(JSON.stringify(m.error)));
-    else waiting.resolve(m.result);
-  };
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      id += 1;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return {
-    async evaluate(expression) {
-      const r = await send("Runtime.evaluate", {
-        expression,
-        awaitPromise: true,
-        returnByValue: true,
-      });
-      if (r.exceptionDetails)
-        throw new Error(JSON.stringify(r.exceptionDetails));
-      return r.result.value;
-    },
-    close: () => ws.close(),
-  };
-}
 
 // Installed in the page: each frame, what the layout looks like (every
 // pane's page with its place and clip, every card, the tabs, where the
@@ -129,10 +85,10 @@ async function cdp(url) {
 const SAMPLER = `(() => {
   const m = (window.__paneLatency = { frames: [], keys: [] });
   const regionOf = (el) => el?.closest?.(".region")?.dataset.regionKey ?? null;
-  const box = (el) => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round).join(","); };
+  ${SAMPLED_BOX}
   window.addEventListener("keydown", (e) => m.keys.push({ key: e.key, pane: regionOf(e.target), input: e.target?.classList?.contains("control-input") === true }), true);
   const loop = () => requestAnimationFrame((frame) => {
-    const pages = [...document.querySelectorAll(".region[data-region='page']")].filter((p) => p.getClientRects().length > 0);
+    const pages = ${laidOut(".region[data-region='page']")};
     m.frames.push({
       at: performance.timeOrigin + frame,
       look: JSON.stringify([
@@ -140,7 +96,7 @@ const SAMPLER = `(() => {
         [...document.querySelectorAll(".pane-edge")].map((e) => [e.dataset.pane, box(e), e.className]),
         document.querySelectorAll("[role='tab']").length,
         regionOf(document.activeElement),
-        [...document.querySelectorAll(".region:not([data-region='page'])")].filter((r) => r.getClientRects().length > 0).map((r) => [r.dataset.regionKey, box(r)]),
+        ${laidOut(".region:not([data-region='page'])")}.map((r) => [r.dataset.regionKey, box(r)]),
         document.querySelectorAll(".modal-slot:not([data-leaving])").length,
         document.querySelectorAll(".devhub-command-line-layer *").length > 0,
       ]),
@@ -157,8 +113,6 @@ const SAMPLER = `(() => {
   return true;
 })()`;
 
-const median = (values) =>
-  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 const said = (values) =>
   `median ${String(Math.round(median(values)))} ms, each ${JSON.stringify(values.map(Math.round))}`;
 /** The machine, for a failure's report: a bound is a quiet machine's. */
@@ -224,47 +178,13 @@ async function tmuxFloor(home) {
   return took.length === 0 ? undefined : median(took);
 }
 
-const failures = [];
 const check = (name, ok, detail) => {
-  if (ok) console.log(`ok - ${name}`);
-  else {
-    failures.push(name);
-    console.log(`not ok - ${name}\n  ${detail}\n  machine: ${machine()}`);
-  }
+  if (ok) run.held(name);
+  else run.failed(name, `${detail}\nmachine: ${machine()}`);
 };
 
 try {
-  /** The window's document, once the Workspace terminal's first picture is drawn. */
-  const findPage = async () => {
-    app.cli([paths.workspaceA], paths.workspaceA);
-    // It starts with nothing: its terminal, as the person starts one.
-    app.cli(
-      ["--tell", "pane", "tab", "new", "--workspace", paths.workspaceA],
-      paths.workspaceA,
-    );
-    for (let i = 0; i < 120; i += 1) {
-      await sleep(500);
-      // Asked again now and then: a start still settling can drop the first.
-      if (i % 30 === 29) app.cli([paths.workspaceA], paths.workspaceA);
-      const targets = await (
-        await fetch(`http://127.0.0.1:${String(port)}/json/list`)
-      ).json();
-      for (const target of targets.filter((t) => t.type === "page")) {
-        const session = await cdp(target.webSocketDebuggerUrl).catch(
-          () => undefined,
-        );
-        if (session === undefined) continue;
-        const has = await session
-          .evaluate("!!document.querySelector('.control-grids .grid-canvas')")
-          .catch(() => false);
-        if (has) return session;
-        session.close();
-      }
-    }
-    return undefined;
-  };
-  const page = await findPage();
-  assert.ok(page, "no Workspace terminal came up");
+  const page = await firstTerminal(app, paths.workspaceA);
   // The start's own work (the Sidebar, the first readings) is over.
   await sleep(3000);
   await page.evaluate(SAMPLER);
@@ -540,26 +460,7 @@ try {
   console.log(`# machine: ${machine()}`);
   page.close();
 } catch (error) {
-  failures.push(String(error));
-  throw error;
+  await run.threw(error);
 } finally {
-  app.stop();
-  // The app's last writes can still be landing as it goes.
-  if (failures.length === 0) {
-    try {
-      rmSync(root, {
-        recursive: true,
-        force: true,
-        maxRetries: 10,
-        retryDelay: 200,
-      });
-    } catch {
-      // What the app's last processes still write: the run's own, in tmp.
-    }
-  } else console.log(`the run's files: ${root}`);
+  run.end();
 }
-if (failures.length > 0) {
-  console.log(`${String(failures.length)} failed`);
-  process.exit(1);
-}
-console.log("# all passed");

@@ -20,7 +20,10 @@
  * What is here is shown to the person as well.
  */
 
+import { markdownLabel } from "./markdownLabel.js";
+import { namesFile } from "./outsideLinks.js";
 import { FIGURE_KINDS, figureOfFence, pictureFileKind } from "./figures.js";
+import { cutExtension } from "./pathNames.js";
 import { codeRanges, fencedBlocks } from "./markdownCode.js";
 
 /** The raiser's choice of no visual: words (a table, a quoted output) are enough for this escalation. */
@@ -42,7 +45,7 @@ export function visualRule(optedOut: boolean): VisualRule {
 }
 
 /** `![alt](target "title")`, `#` before it or not. Not across lines. */
-export const IMAGE =
+const IMAGE =
   /(#?)!\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^\s)]+)(\s+"[^"\n]*")?\s*\)/gu;
 
 /** An image reference's target, as the body spells it (`<…>` taken off, decoded). */
@@ -55,26 +58,38 @@ function targetOf(raw: string): string {
   }
 }
 
-/** Whether an image's target is a file of the machine, not an address or a place in the text. */
-export function isLocal(target: string): boolean {
-  return (
-    target !== "" &&
-    !/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(target) &&
-    !target.startsWith("//") &&
-    !target.startsWith("#")
-  );
+/** An image reference in a text, as it is written there. */
+export interface ImageReference {
+  readonly start: number;
+  readonly end: number;
+  /** The `#` before it, or nothing. */
+  readonly hash: string;
+  readonly alt: string;
+  readonly target: string;
+  /** Its `"title"`, with the blank before it, or nothing. */
+  readonly title: string;
+}
+
+/** The image references of `markdown` outside code, in order. */
+export function* imageReferences(markdown: string): Generator<ImageReference> {
+  const code = codeRanges(markdown);
+  for (const match of markdown.matchAll(IMAGE)) {
+    const start = match.index;
+    if (code.some(([from, to]) => start >= from && start < to)) continue;
+    yield {
+      start,
+      end: start + match[0].length,
+      hash: match[1]!,
+      alt: match[2]!,
+      target: targetOf(match[3]!),
+      title: match[4] ?? "",
+    };
+  }
 }
 
 /** The image references outside code: each target, as spelled. */
 export function imageTargets(markdown: string): readonly string[] {
-  const code = codeRanges(markdown);
-  const targets: string[] = [];
-  for (const match of markdown.matchAll(IMAGE)) {
-    const at = match.index;
-    if (code.some(([from, to]) => at >= from && at < to)) continue;
-    targets.push(targetOf(match[3]!));
-  }
-  return targets;
+  return [...imageReferences(markdown)].map((one) => one.target);
 }
 
 /**
@@ -86,7 +101,7 @@ export function imageTargets(markdown: string): readonly string[] {
 export function hasVisual(markdown: string): boolean {
   if (
     imageTargets(markdown).some(
-      (target) => isLocal(target) && pictureFileKind(target) !== undefined,
+      (target) => namesFile(target) && pictureFileKind(target) !== undefined,
     )
   )
     return true;
@@ -124,22 +139,17 @@ export function pointReferences(
     readonly alt?: string;
   }[],
 ): string {
-  const code = codeRanges(markdown);
   let out = "";
   let last = 0;
-  for (const match of markdown.matchAll(IMAGE)) {
-    const at = match.index;
-    if (code.some(([from, to]) => at >= from && at < to)) continue;
-    const one = placed.find((each) => each.name === targetOf(match[3]!));
+  for (const image of imageReferences(markdown)) {
+    const one = placed.find((each) => each.name === image.target);
     if (one === undefined) continue;
     const alt =
-      match[2]!.trim() === ""
-        ? (one.alt ?? "").replace(/[[\]]/gu, "")
-        : match[2]!;
+      image.alt.trim() === "" ? markdownLabel(one.alt ?? "") : image.alt;
     out +=
-      markdown.slice(last, at) +
-      `${match[1]!}![${alt}](<${one.path}>${match[4] ?? ""})`;
-    last = at + match[0].length;
+      markdown.slice(last, image.start) +
+      `${image.hash}![${alt}](<${one.path}>${image.title})`;
+    last = image.end;
   }
   return out + markdown.slice(last);
 }
@@ -152,7 +162,7 @@ export function sharedNames(names: readonly string[]): readonly string[] {
 /** How a picture is placed in words by its file name: `![name](name)`. */
 export function pictureReference(name: string): string {
   const target = /[\s()<>]/u.test(name) ? `<${name}>` : name;
-  const alt = name.replace(/\.[^.]*$/u, "").replace(/[[\]]/gu, "");
+  const alt = markdownLabel(name.replace(/\.[^.]*$/u, ""));
   return `![${alt}](${target})`;
 }
 
@@ -162,9 +172,7 @@ export function uniquePictureName(
   taken: ReadonlySet<string>,
 ): string {
   if (!taken.has(name)) return name;
-  const dot = name.lastIndexOf(".");
-  const stem = dot <= 0 ? name : name.slice(0, dot);
-  const extension = dot <= 0 ? "" : name.slice(dot);
+  const [stem, extension] = cutExtension(name);
   for (let n = 2; ; n += 1) {
     const next = `${stem}-${String(n)}${extension}`;
     if (!taken.has(next)) return next;
@@ -184,15 +192,12 @@ export function withPictureReferences(
 
 /** `text` without its references to the picture `name` (its line too, when that is all it held). */
 export function withoutPictureReference(text: string, name: string): string {
-  const code = codeRanges(text);
   let out = "";
   let last = 0;
-  for (const match of text.matchAll(IMAGE)) {
-    const at = match.index;
-    if (code.some(([from, to]) => at >= from && at < to)) continue;
-    if (targetOf(match[3]!) !== name) continue;
-    out += text.slice(last, at);
-    last = at + match[0].length;
+  for (const image of imageReferences(text)) {
+    if (image.target !== name) continue;
+    out += text.slice(last, image.start);
+    last = image.end;
   }
   out += text.slice(last);
   return out.replace(/\n[ \t]*\n(?:[ \t]*\n)+/gu, "\n\n").replace(/^\s+/u, "");

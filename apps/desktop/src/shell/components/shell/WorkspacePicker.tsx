@@ -28,6 +28,12 @@
  * the far side of whatever had to happen first.
  */
 
+import { goTo } from "../../../model/intents";
+import { grouped } from "../../../model/amounts";
+import { NO_WORKSPACE_SOURCES } from "../../../model/settingsSections";
+import { NEW_AGENT_LABEL } from "../../../model/agentProfile";
+import { snapshotIn, workspaceById } from "../../../ipc/snapshotReading";
+import { onThisMac } from "../../../model/location";
 import { useReading } from "../../useReading";
 import { useCallback, useMemo, useState } from "react";
 import { usePicker } from "../../picker/PickerContext";
@@ -112,19 +118,22 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
 
   // The Sidebar's entries, from the projection this page already has; none
   // before the first one arrives.
-  const snapshot = state?.status === "ready" ? state.snapshot : undefined;
+  const snapshot = snapshotIn(state);
   const sidebarItems = useMemo(
     () => (snapshot === undefined ? [] : sidebarEntryItems(snapshot)),
     [snapshot],
   );
+  const chosenWorkspace =
+    chosen?.kind === "select"
+      ? workspaceById(snapshot, chosen.workspaceId)
+      : undefined;
   /** The Agent asked about would run on this machine. */
   const runsHere =
     chosen !== undefined &&
     (chosen.kind === "branch"
       ? chosen.place.kind === "local"
       : chosen.kind === "select"
-        ? snapshot?.workspaces.find((one) => one.id === chosen.workspaceId)
-            ?.location.kind === "local"
+        ? chosenWorkspace !== undefined && onThisMac(chosenWorkspace)
         : chosen.kind !== "ssh" && chosen.kind !== "ssh-connect");
   const openRoots = useMemo(
     () =>
@@ -209,11 +218,9 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
           // Going there, and starting the Agent in it when one was asked for:
           // it is open already, so there is nothing to wait on first.
           finish(async () => {
-            await dispatch({
-              type: "select_context",
-              context: { kind: "workspace", workspaceId: row.workspaceId },
-              reason: "explicit",
-            });
+            await dispatch(
+              goTo({ kind: "workspace", workspaceId: row.workspaceId }),
+            );
             // Its start is its pane's to say, and nothing here waits for it.
             if (agent !== undefined)
               void dispatch({
@@ -328,7 +335,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
   if (asking === "agent")
     return (
       <AgentProfilePicker
-        title="新しいエージェント"
+        title={NEW_AGENT_LABEL}
         question={undefined}
         step={2}
         hint="エージェントはワークスペースを開いた後、そのルートで起動します。"
@@ -404,7 +411,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
       // for them, and the default configuration deliberately does not guess.
       emptyNoItems={
         pickerSourceCount === 0
-          ? "ワークスペースのソースがありません。設定で追加できます。"
+          ? `${NO_WORKSPACE_SOURCES}。設定で追加できます。`
           : "設定したソースにワークスペースが見つかりません。"
       }
       onQueryChange={search}
@@ -415,7 +422,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
         [
           pickerUnanswered,
           pickerLeftOut > 0
-            ? `ほかに ${pickerLeftOut.toLocaleString()} 件あります。名前を入力して絞り込むと表示されます。`
+            ? `ほかに ${grouped(pickerLeftOut)} 件あります。名前を入力して絞り込むと表示されます。`
             : undefined,
         ]
           .filter((one) => one !== undefined)

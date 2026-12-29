@@ -31,6 +31,11 @@
  * said (`LeftOut`), never the whole file. Pure: the files' JSON in, the new file out.
  */
 
+import { finiteNumber } from "../../jsonValue.js";
+import { firstSaid } from "../../cutText.js";
+import { isRecord, stringsIn, listIn } from "../../record.js";
+import type { ClosedTask } from "../../archive.js";
+import { withoutEnded } from "../archive.js";
 import { type SetAside } from "../unnumbered.js";
 import { setAsideAs } from "../unnumbered.js";
 import { badNumber } from "../unnumbered.js";
@@ -45,17 +50,20 @@ import { basename, join } from "node:path";
 import {
   checkLinks,
   checkOptions,
-  isRecord,
   TITLE_LIMIT,
 } from "../../escalationChecks.js";
 import type { Escalation } from "../../escalations.js";
 import { TASK_AGENTS_MAX, type TaskAgent } from "../../taskAgents.js";
 import { REQUEST_LIMIT } from "../../tasks.js";
 import { failureText } from "../../failure.js";
-import { EMPTY_TASKS, type TasksFile } from "../../tasksFile.js";
+import {
+  EMPTY_TASKS,
+  type TasksFile,
+  type ToldTasks,
+} from "../../tasksFile.js";
 import { nextNumber } from "../current/file.js";
-import { itemRef, list, num, str } from "./values.js";
-import { migrateTasksV1, type V1Task } from "./versions1to5.js";
+import { itemRef, str } from "./values.js";
+import { migrateTasksV1, type V1Task as WaitingTask } from "./versions1to5.js";
 
 export interface OldFiles {
   /** `escalations.json`, version 1. */
@@ -73,6 +81,11 @@ interface LeftOut extends SetAside {
 
 /** What a question nobody answered before the thread went on is withdrawn with. */
 const UNANSWERED = "移行: 回答なしで先に進んだ質問";
+
+/** A task as this makes it: one closed says when, and its note, until it is set apart (`withoutEnded`). */
+type V1Task = WaitingTask & {
+  readonly done?: { readonly at: number; readonly note?: string };
+};
 
 interface OldEntry {
   readonly role: string;
@@ -113,14 +126,12 @@ function safeLinks(
 }
 
 function oldEntries(value: unknown): OldEntry[] {
-  return list(value).flatMap((one) => {
+  return listIn(value).flatMap((one) => {
     if (!isRecord(one)) return [];
-    const at = num(one["at"]);
+    const at = finiteNumber(one["at"]);
     const role = str(one["role"]);
     if (at === undefined || role === undefined) return [];
-    const options = list(one["options"]).filter(
-      (option): option is string => typeof option === "string",
-    );
+    const options = stringsIn(one["options"]);
     return [
       {
         role,
@@ -128,9 +139,9 @@ function oldEntries(value: unknown): OldEntry[] {
         at,
         ...(options.length === 0 ? {} : { options }),
         ...(str(one["kind"]) === undefined ? {} : { kind: str(one["kind"])! }),
-        ...(num(one["dueAt"]) === undefined
+        ...(finiteNumber(one["dueAt"]) === undefined
           ? {}
-          : { dueAt: num(one["dueAt"])! }),
+          : { dueAt: finiteNumber(one["dueAt"])! }),
       },
     ];
   });
@@ -161,16 +172,17 @@ function workAgent(value: unknown): TaskAgent | undefined {
     ...text("machine"),
     ...text("folder"),
     ...text("branch"),
-    sessions: list(value["sessions"]).filter(
+    sessions: listIn(value["sessions"]).filter(
       (one): one is SessionId => typeof one === "string" && isSessionId(one),
     ),
-    boundAt: num(value["startedAt"]) ?? num(value["seenAt"]) ?? 0,
-    ...(num(value["seenAt"]) === undefined
+    boundAt:
+      finiteNumber(value["startedAt"]) ?? finiteNumber(value["seenAt"]) ?? 0,
+    ...(finiteNumber(value["seenAt"]) === undefined
       ? {}
-      : { seenAt: num(value["seenAt"])! }),
-    ...(num(value["stoppedAt"]) === undefined
+      : { seenAt: finiteNumber(value["seenAt"])! }),
+    ...(finiteNumber(value["stoppedAt"]) === undefined
       ? {}
-      : { stoppedAt: num(value["stoppedAt"])! }),
+      : { stoppedAt: finiteNumber(value["stoppedAt"])! }),
   } as TaskAgent;
 }
 
@@ -187,6 +199,8 @@ export function migrateOldFiles(
   now: number,
 ): {
   readonly file: TasksFile;
+  /** The tasks that were closed: the archive's (`withoutEnded`). */
+  readonly ended: readonly ClosedTask[];
   /** Each record that became nothing, set aside by itself. */
   readonly left: readonly LeftOut[];
   /** A line for the log per thing converted or dropped (`migrateTasksV1`). */
@@ -195,7 +209,7 @@ export function migrateOldFiles(
   const tasks = new Map<number, V1Task>();
   const escalations: V1Escalation[] = [];
   const oldEscalations = isRecord(old.escalations)
-    ? list(old.escalations["escalations"])
+    ? listIn(old.escalations["escalations"])
     : [];
   const orchestrator = isRecord(old.escalations)
     ? str(old.escalations["orchestratorAgentId"])
@@ -214,11 +228,11 @@ export function migrateOldFiles(
     left.push({ of, ...setAsideAs(value, noun, id, why) });
   };
   // What the work records say of each agent: its name, sessions, folder.
-  const recorded = new Map<string, TaskAgent>();
-  const records = isRecord(old.work) ? list(old.work["work"]) : [];
+  const recorded = new Map<AgentId, TaskAgent>();
+  const records = isRecord(old.work) ? listIn(old.work["work"]) : [];
   for (const record of records)
     if (isRecord(record))
-      for (const one of list(record["agents"])) {
+      for (const one of listIn(record["agents"])) {
         const agent = workAgent(one);
         if (agent !== undefined) recorded.set(agent.agentId, agent);
       }
@@ -253,8 +267,8 @@ export function migrateOldFiles(
       leaveIt(String(bad));
       continue;
     }
-    const createdAt = num(value["createdAt"]) ?? entries[0]!.at;
-    const updatedAt = num(value["updatedAt"]) ?? entries.at(-1)!.at;
+    const createdAt = finiteNumber(value["createdAt"]) ?? entries[0]!.at;
+    const updatedAt = finiteNumber(value["updatedAt"]) ?? entries.at(-1)!.at;
     const closed = isRecord(value["closed"]) ? value["closed"] : undefined;
     const last = entries.at(-1)!;
     const state =
@@ -265,8 +279,8 @@ export function migrateOldFiles(
           : last.kind === "wait"
             ? "waiting"
             : "in_progress";
-    const linked = safeLinks(list(value["links"]), value["linkLabels"]);
-    const agents = list(value["agents"])
+    const linked = safeLinks(listIn(value["links"]), value["linkLabels"]);
+    const agents = listIn(value["agents"])
       .map(agentIdWritten)
       .filter((one) => one !== undefined)
       .map((agentId) => agentEntry(agentId, createdAt));
@@ -288,7 +302,7 @@ export function migrateOldFiles(
         ? {}
         : {
             done: {
-              at: num(closed["at"]) ?? updatedAt,
+              at: finiteNumber(closed["at"]) ?? updatedAt,
               ...(str(closed["note"]) ? { note: str(closed["note"])! } : {}),
             },
           }),
@@ -373,7 +387,7 @@ export function migrateOldFiles(
                 at:
                   closed === undefined
                     ? (entries.slice(asked + 1)[0]?.at ?? updatedAt)
-                    : (num(closed["at"]) ?? updatedAt),
+                    : (finiteNumber(closed["at"]) ?? updatedAt),
                 note: UNANSWERED,
               },
             }),
@@ -392,19 +406,20 @@ export function migrateOldFiles(
   };
 
   // 2. The person's requests.
-  const requests = isRecord(old.requests) ? list(old.requests["requests"]) : [];
+  const requests = isRecord(old.requests)
+    ? listIn(old.requests["requests"])
+    : [];
   for (const value of requests) {
     const request = isRecord(value) ? value : {};
     const text = str(request["text"])?.trim();
-    const at = num(request["at"]);
+    const at = finiteNumber(request["at"]);
     if (!isRecord(value) || !text || at === undefined) {
       leave("requests", value, "依頼", "it has no words or no time");
       continue;
     }
     const filed = isRecord(value["filed"]) ? value["filed"] : undefined;
-    const sentAt = num(value["sentAt"]);
-    const firstLine =
-      text.split("\n")[0]!.trim().slice(0, TITLE_LIMIT) || "依頼";
+    const sentAt = finiteNumber(value["sentAt"]);
+    const firstLine = firstSaid(text).slice(0, TITLE_LIMIT) || "依頼";
     made({
       title: firstLine,
       status: "waiting",
@@ -417,11 +432,11 @@ export function migrateOldFiles(
         ...(value["state"] === "held" ? {} : { sentAt: sentAt ?? at }),
       },
       createdAt: at,
-      updatedAt: num(filed?.["at"]) ?? at,
+      updatedAt: finiteNumber(filed?.["at"]) ?? at,
       ...(value["state"] === "filed"
         ? {
             done: {
-              at: num(filed?.["at"]) ?? at,
+              at: finiteNumber(filed?.["at"]) ?? at,
               ...(str(filed?.["note"]) ? { note: str(filed?.["note"])! } : {}),
             },
           }
@@ -464,7 +479,7 @@ export function migrateOldFiles(
   for (const record of records) {
     const work = isRecord(record) ? record : {};
     const subject = str(work["subject"]) ?? "";
-    const agents = list(work["agents"]).flatMap((one) => {
+    const agents = listIn(work["agents"]).flatMap((one) => {
       const agent = workAgent(one);
       return agent === undefined ? [] : [agent];
     });
@@ -500,7 +515,7 @@ export function migrateOldFiles(
         (match === null
           ? undefined
           : `https://github.com/${match[1]!}/${record["itemKind"] === "pr" ? "pull" : "issues"}/${match[2]!}`);
-      const doneSince = num(record["doneSince"]);
+      const doneSince = finiteNumber(record["doneSince"]);
       made({
         title: subject.slice(5),
         status: live ? "in_progress" : "waiting",
@@ -530,7 +545,7 @@ export function migrateOldFiles(
   }
 
   // 4. One open task per agent: the newest it is on.
-  const claimed = new Set<string>();
+  const claimed = new Set<AgentId>();
   for (const task of [...tasks.values()].sort((a, b) => b.id - a.id)) {
     if (task.done !== undefined) continue;
     const agents = task.agents.filter((one) => !claimed.has(one.agentId));
@@ -538,7 +553,7 @@ export function migrateOldFiles(
     if (agents.length !== task.agents.length) put({ ...task, agents });
   }
 
-  const converted = migrateTasksV1(
+  const { value, ended, said } = withoutEnded(
     {
       version: 1,
       nextTask,
@@ -554,10 +569,12 @@ export function migrateOldFiles(
     },
     now,
   );
+  const converted = migrateTasksV1(value, now);
   return {
     file: converted.file,
+    ended,
     left,
-    said: converted.said,
+    said: [...said, ...converted.said],
   };
 }
 
@@ -591,57 +608,68 @@ export interface OldFilesIo {
  * converted once (`migrateOldFiles`) when there is no tasks file:
  * `write` has the converted file written, and only then is each old file
  * (and each retired one, `RETIRED_FILES`) moved aside as
- * `<name>.migrated`. Undefined: there is none of them.
+ * `<name>.migrated`. What of them does not read goes on with the file
+ * (`TasksFile.unread`; `whyUnread`: a whole one's words). Undefined: there is
+ * none of them.
  */
 export function convertOldFiles(
   folder: string,
   io: OldFilesIo,
   now: number,
-  write: (file: TasksFile) => void,
-):
-  | {
-      readonly file: TasksFile;
-      /** What could not be read, for the person. */
-      readonly unread?: readonly string[];
-      /** The files read but for these records, as the person is told them. */
-      readonly setAside: readonly {
-        readonly path: string;
-        /** Where it was moved. */
-        readonly copy: string;
-        readonly records: readonly string[];
-      }[];
-      /** A line for the log per thing converted or dropped. */
-      readonly said: readonly string[];
-    }
-  | undefined {
+  write: (file: TasksFile, ended: readonly ClosedTask[]) => void,
+  whyUnread: (path: string, error: unknown) => string,
+): ToldTasks | undefined {
   const old: Record<string, unknown> = {};
   const found: string[] = [];
-  const unread: string[] = [];
+  /** The files that do not read, whole, and why. */
+  const unread = new Map<string, string>();
   for (const [key, name] of Object.entries(OLD_FILES)) {
     const at = join(folder, name);
     if (!io.exists(at)) continue;
     found.push(at);
     try {
       old[key] = JSON.parse(io.read(at));
-    } catch {
-      unread.push(name);
+    } catch (error: unknown) {
+      unread.set(at, whyUnread(at, error));
     }
   }
   if (found.length === 0) return undefined;
-  const { file, left, said } = (() => {
+  const { file, ended, left, said } = (() => {
     try {
       return migrateOldFiles(old as OldFiles, now);
     } catch (error: unknown) {
       // Whatever it threw, together they do not read: none of them is taken.
-      unread.splice(0, unread.length, ...found.map((at) => basename(at)));
+      for (const at of found) unread.set(at, whyUnread(at, error));
       return {
         file: EMPTY_TASKS,
+        ended: [],
         left: [],
         said: [`they do not read: ${failureText(error)}`],
       };
     }
   })();
-  write(file);
+  const pathOf = (one: LeftOut) => join(folder, OLD_FILES[one.of]);
+  /** `file`, going on with what did not read, each in the copy `copyOf` names. */
+  const withUnread = (copyOf: (at: string) => string): TasksFile => ({
+    ...file,
+    unread: [
+      ...[...unread].map(([at, why]) => ({
+        shown: why,
+        file: basename(at),
+        copy: copyOf(at),
+      })),
+      ...left.map((one) => ({
+        shown: one.shown,
+        file: basename(pathOf(one)),
+        copy: copyOf(pathOf(one)),
+        record: one.record,
+      })),
+    ],
+  });
+  write(
+    withUnread((at) => `${at}.migrated`),
+    ended,
+  );
   const retired = RETIRED_FILES.map((name) => join(folder, name)).filter((at) =>
     io.exists(at),
   );
@@ -649,26 +677,17 @@ export function convertOldFiles(
     [...found, ...retired].map((at) => [at, io.setAside(at, "migrated")]),
   );
   const copyOf = (at: string) => copies.get(at) ?? at;
-  const pathOf = (one: LeftOut) => join(folder, OLD_FILES[one.of]);
-  const open = file.tasks.filter((one) => one.done === undefined).length;
+  const kept = withUnread(copyOf);
+  // Another name was free: the file says where each is.
+  if (
+    kept.unread.some((one) => one.copy !== `${join(folder, one.file)}.migrated`)
+  )
+    write(kept, []);
+  const open = file.tasks.length;
   return {
-    file,
-    ...(unread.length === 0
-      ? {}
-      : {
-          unread,
-        }),
-    setAside: found
-      .map((path) => ({
-        path,
-        copy: copyOf(path),
-        records: left
-          .filter((one) => pathOf(one) === path)
-          .map(({ shown }) => shown),
-      }))
-      .filter(({ records }) => records.length > 0),
+    file: kept,
     said: [
-      `the orchestrator's escalations, work records and requests were converted to ${String(file.tasks.length)} tasks (${String(open)} open) and ${String(file.escalations.length)} escalations; the old files were moved aside as .migrated.`,
+      `the orchestrator's escalations, work records and requests were converted to ${String(open + ended.length)} tasks (${String(open)} open) and ${String(file.escalations.length)} escalations; the old files were moved aside as .migrated.`,
       ...retired.map(
         (at) =>
           `${at} was not read (nothing reads it now) and was moved aside as ${copyOf(at)}.`,

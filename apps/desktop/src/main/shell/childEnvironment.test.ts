@@ -13,9 +13,7 @@
  * An entry no longer needed fails too, so the list stays the truth.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { loopTurn } from "../../model/waiting.testKit.js";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -26,12 +24,7 @@ import {
 	resetChildEnvironmentForTests,
 	withPathShortfall,
 } from "./loginEnvironment.js";
-import { isTestSupport } from "../../model/testSupport.testKit.js";
-
-const SRC = fileURLToPath(new URL("../..", import.meta.url));
-const ROOTS = ["main", "extensionHost"].map((directory) =>
-	join(SRC, directory),
-);
+import { shippedSources, treeOf } from "../../model/sourceImports.testKit.js";
 
 /** Each file that reads `process.env` itself: how many times, and why. */
 const ALLOWED: Readonly<
@@ -79,17 +72,6 @@ const ALLOWED: Readonly<
 	},
 };
 
-/** The files that ship: test support starts what a test needs, as the test needs it. */
-function sources(directory: string): string[] {
-	return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-		const path = join(directory, entry.name);
-		if (entry.isDirectory()) return sources(path);
-		return /\.tsx?$/u.test(entry.name) && !isTestSupport(entry.name)
-			? [path]
-			: [];
-	});
-}
-
 /** Whether `node` is `process.env` read for one of DevHub's own variables. */
 function ownVariable(node: ts.PropertyAccessExpression): boolean {
 	const parent = node.parent;
@@ -109,13 +91,8 @@ function ownVariable(node: ts.PropertyAccessExpression): boolean {
 /** How many times each file reads `process.env` other than for DevHub's own variables. */
 function processEnvironmentReads(): Record<string, number> {
 	const reads: Record<string, number> = {};
-	for (const file of ROOTS.flatMap(sources)) {
-		const source = ts.createSourceFile(
-			file,
-			readFileSync(file, "utf8"),
-			ts.ScriptTarget.Latest,
-			true,
-		);
+	for (const source of shippedSources()) {
+		if (!/^(?:main|extensionHost)\//u.test(source.path)) continue;
 		const visit = (node: ts.Node): void => {
 			if (
 				ts.isPropertyAccessExpression(node) &&
@@ -124,12 +101,11 @@ function processEnvironmentReads(): Record<string, number> {
 				node.name.text === "env" &&
 				!ownVariable(node)
 			) {
-				const name = relative(SRC, file);
-				reads[name] = (reads[name] ?? 0) + 1;
+				reads[source.path] = (reads[source.path] ?? 0) + 1;
 			}
 			ts.forEachChild(node, visit);
 		};
-		visit(source);
+		visit(treeOf(source));
 	}
 	return reads;
 }
@@ -188,7 +164,7 @@ describe("childEnvironment", () => {
 		try {
 			const given: unknown[] = [];
 			const waiting = childEnvironmentMade().then((one) => given.push(one));
-			await new Promise((resolve) => setImmediate(resolve));
+			await loopTurn();
 			expect(given).toEqual([]);
 			const environment = establishChildEnvironment(
 				{
@@ -223,7 +199,7 @@ describe("childEnvironment", () => {
 				kind: "failed",
 				shell: "/bin/zsh",
 				reason: {
-					message: "it exited with code 1.",
+					message: "it ended with exit code 1.",
 					shown: "終了コード 1 で終了した。",
 				},
 			},
@@ -231,7 +207,7 @@ describe("childEnvironment", () => {
 		);
 		const { message, shown } = withPathShortfall(missing);
 		expect(message).toMatch(
-			/^there is no `gh` on DevHub's PATH\. DevHub could not read the environment from \/bin\/zsh: it exited with code 1\. .*falls back to the environment DevHub was started with/u,
+			/^there is no `gh` on DevHub's PATH\. DevHub could not read the environment from \/bin\/zsh: it ended with exit code 1\. .*falls back to the environment DevHub was started with/u,
 		);
 		expect(shown).toMatch(
 			/^DevHub の PATH に `gh` がありません。\/bin\/zsh から環境を読み取れなかった/u,

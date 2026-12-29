@@ -4,30 +4,10 @@
  * `out/test-title-bar/`, with the pages' own stylesheets.
  */
 
-import { copyFileSync, mkdirSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { bundledPages } from "../harness/pages.mjs";
 
-const here = (path) => fileURLToPath(new URL(path, import.meta.url));
-const out = here("../../out/test-title-bar/");
-mkdirSync(out, { recursive: true });
-await build({
-  entryPoints: {
-    page: here("page.tsx"),
-    "drag-page": here("drag-page.tsx"),
-  },
-  bundle: true,
-  outdir: out,
-  jsx: "automatic",
-  loader: {
-    ".svg": "dataurl",
-    ".woff2": "dataurl",
-    ".webp": "dataurl",
-    ".woff": "dataurl",
-    ".ttf": "dataurl",
-  },
-  define: { "process.env.NODE_ENV": '"production"' },
-  logLevel: "warning",
+await bundledPages({
+  scripts: ["test/titleBar/page.tsx", "test/titleBar/drag-page.tsx"],
+  documents: ["test/titleBar/page.html", "test/titleBar/drag-page.html"],
+  to: "out/test-title-bar",
 });
-copyFileSync(here("page.html"), `${out}page.html`);
-copyFileSync(here("drag-page.html"), `${out}drag-page.html`);

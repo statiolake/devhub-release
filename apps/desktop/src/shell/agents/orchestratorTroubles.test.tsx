@@ -5,6 +5,7 @@
  * format, with the master's buttons as its quick replies.
  */
 
+import { lessMotion } from "../motion.testKit";
 import {
   taskId,
   troubleId,
@@ -25,7 +26,6 @@ import {
   BOARD,
   NOW,
   barItem,
-  motion,
   mount,
   moveTo,
   toGraph,
@@ -33,7 +33,7 @@ import {
 
 describe("the Orchestrator board", () => {
   it("shows a task's open troubles in its graph popover, with the master's buttons — alone, never beside an escalation on its task", () => {
-    motion(true);
+    lessMotion();
     const report = {
       blocking: true,
       origin: "devhub" as const,
@@ -107,7 +107,7 @@ describe("the Orchestrator board", () => {
   });
 
   it("gives a trouble no words of its own: the master's words go by the task's bar, which carries its two buttons as quick replies — 「再試行」 and 「閉じる」, every report alike — the popover and the task page alike", async () => {
-    motion(true);
+    lessMotion();
     const handleTrouble = vi.fn(() => Promise.resolve());
     (window.devhub as { handleTrouble?: unknown }).handleTrouble =
       handleTrouble;
@@ -212,7 +212,7 @@ describe("the Orchestrator board", () => {
   });
 
   it("still draws a trouble the person knows of (「知らせを止める」) on the task it stops, with 「再試行」 alone; an escalation of the task comes before it", () => {
-    motion(true);
+    lessMotion();
     const seen = {
       id: troubleId(2),
       blocking: true,
@@ -271,7 +271,7 @@ describe("the Orchestrator board", () => {
   });
 
   it("draws a trouble in an escalation's own format (one component, its kind an attribute), in the popover and on the task page, and closes it quietly by its special action; never beside an escalation on its task", async () => {
-    motion(true);
+    lessMotion();
     const handleTrouble = vi.fn(() => Promise.resolve());
     (window.devhub as { handleTrouble?: unknown }).handleTrouble =
       handleTrouble;
@@ -400,7 +400,7 @@ describe("the Orchestrator board", () => {
   // and on the task page the composer under its card — differing only in
   // the words (kind label, number, which buttons).
   it("lays a trouble out exactly as a 完了 or 直してほしい escalation: head, facts, card, quick replies over the composer — the popover and the task page alike", () => {
-    motion(true);
+    lessMotion();
     (window.devhub as { handleTrouble?: unknown }).handleTrouble = vi.fn(() =>
       Promise.resolve(),
     );

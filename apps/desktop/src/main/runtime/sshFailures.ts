@@ -8,6 +8,9 @@
  * changed one each have something else for the person to do.
  */
 
+import { RETRY_CHANGES_NOTHING } from "../../model/refusal.js";
+import { failureSaying, isCancellation } from "../../model/failure.js";
+import { CONNECT_LABEL } from "../../model/noticeWords.js";
 import { errorWireAt, NamedFailure, withSummary } from "../../model/failure.js";
 import { SECRETS_PAGE } from "../../model/secretRef.js";
 import { programSaid, programWhy } from "../../model/programSaid.js";
@@ -46,15 +49,13 @@ export function unauthenticatedFailure(
 				"/usr/bin/ssh-add --apple-load-keychain）で鍵をエージェントに読み込み、" +
 				"ワークスペースを開き直してください。そうでなければ、"
 			: "";
-	return new NamedFailure(
-		withSummary(
-			errorWireAt("workspace_unavailable"),
-			`パスワードなしでは ${host} でコマンドを実行できません。${keychain}` +
-				`${host} 用の鍵を登録し（ssh-copy-id ${host}）、ワークスペースを開き直してください。` +
-				"パスワードや鍵のパスフレーズで入るホストなら、DevHub に預けることもできます: " +
-				`${SECRETS_PAGE}で、パスワードはサイト ssh://<HostName> のログインとして、鍵のパスフレーズはその鍵のファイルのものとして登録します。` +
-				"鍵そのものを預けるなら設定の [[ssh.keys]]、1Password など SSH_AUTH_SOCK と別の ssh-agent にある鍵は ~/.ssh/config のそのホストの IdentityAgent にそのソケットのパスです（docs/secrets.md の「SSH」）。預けたものが使われなかった理由（IdentityAgent のエージェントに届かなかったなど）は devhub --tell secrets log に出ます。",
-		),
+	return failureSaying(
+		"workspace_unavailable",
+		`パスワードなしでは ${host} でコマンドを実行できません。${keychain}` +
+			`${host} 用の鍵を登録し（ssh-copy-id ${host}）、ワークスペースを開き直してください。` +
+			"パスワードや鍵のパスフレーズで入るホストなら、DevHub に預けることもできます: " +
+			`${SECRETS_PAGE}で、パスワードはサイト ssh://<HostName> のログインとして、鍵のパスフレーズはその鍵のファイルのものとして登録します。` +
+			"鍵そのものを預けるなら設定の [[ssh.keys]]、1Password など SSH_AUTH_SOCK と別の ssh-agent にある鍵は ~/.ssh/config のそのホストの IdentityAgent にそのソケットのパスです（docs/secrets.md の「SSH」）。預けたものが使われなかった理由（IdentityAgent のエージェントに届かなかったなど）は devhub --tell secrets log に出ます。",
 	);
 }
 
@@ -110,9 +111,7 @@ export function configRejectedFailure(
 			: `DevHub の ssh があなたの ssh の設定を受け付けなかったため、` +
 				`${host} に接続しませんでした: ${rejected.length > 0 ? rejected.join("; ") : programWhy(stderr)}。` +
 				"SSH のワークスペースは PATH の ssh ではなく、DevHub 自身の OpenSSH で動きます。";
-	return new NamedFailure(
-		withSummary(errorWireAt("workspace_unavailable"), said),
-	);
+	return failureSaying("workspace_unavailable", said);
 }
 
 /**
@@ -120,35 +119,42 @@ export function configRejectedFailure(
  * declined DevHub's question, or nobody was waiting to be asked.
  */
 export function hostKeyFailure(host: string): NamedFailure {
-	return new NamedFailure(
-		withSummary(
-			errorWireAt("workspace_unavailable"),
-			`${host} のホスト鍵はまだ受け入れられていないため、接続しませんでした。` +
-				"ワークスペースを開き直すと、DevHub が鍵の指紋を見せて受け入れるか尋ねます" +
-				`（ターミナルで ssh ${host} を実行して受け入れることもできます）。`,
-		),
+	return failureSaying(
+		"workspace_unavailable",
+		`${host} のホスト鍵はまだ受け入れられていないため、接続しませんでした。` +
+			"ワークスペースを開き直すと、DevHub が鍵の指紋を見せて受け入れるか尋ねます" +
+			`（ターミナルで ssh ${host} を実行して受け入れることもできます）。`,
 	);
 }
+
+/** What a changed host key may mean, wherever the person is told of one. */
+export const HOST_KEY_CHANGED_MEANS =
+	"初めてのホストではありません: 前に接続したときとは別の鍵を、同じ名前のマシンが出しています。" +
+	"ホストを作り直した、OS を入れ直した、管理者が鍵を替えたときに起きますが、" +
+	"別のマシンが間に入って成りすましているとき（中間者攻撃）にも同じことが起きます。";
+
+/** How the person finds out, and takes the new key of `host`. */
+export const hostKeyChangedSteps = (host: string): string =>
+	"ホストの管理者に鍵を替えたか確かめ、替えたと分かったら、" +
+	`ターミナルで ssh-keygen -R ${host} を実行して古い鍵を消し、ssh ${host} を実行して、` +
+	"出てきた指紋が管理者の言うものと同じなら受け入れてください。" +
+	"確かめられないうちは接続せず、パスワードも入力しないでください。";
 
 /**
  * A host whose key is not the one known_hosts has: never a new host, and
  * never accepted by a button. What it may mean, and what to do.
  */
 export function hostKeyChangedFailure(host: string): NamedFailure {
-	return new NamedFailure(
-		withSummary(
-			errorWireAt("workspace_unavailable"),
-			`${host} が出したホスト鍵が、known_hosts に記録されている鍵と違うため、接続しませんでした。` +
-				"初めてのホストではありません: 前に接続したときとは別の鍵を、同じ名前のマシンが出しています。" +
-				"ホストを作り直した、OS を入れ直した、管理者が鍵を替えたときに起きますが、" +
-				"別のマシンが間に入って成りすましているとき（中間者攻撃）にも同じことが起きます。" +
-				"DevHub はこれを受け入れません。ホストの管理者に鍵を替えたか確かめ、替えたと分かったら、" +
-				`ターミナルで ssh-keygen -R ${host} を実行して古い鍵を消し、ssh ${host} を実行して、` +
-				"出てきた指紋が管理者の言うものと同じなら受け入れてください。" +
-				"確かめられないうちは接続せず、パスワードも入力しないでください。",
-		),
+	return failureSaying(
+		"workspace_unavailable",
+		`${host} が出したホスト鍵が、known_hosts に記録されている鍵と違うため、接続しませんでした。` +
+			`${HOST_KEY_CHANGED_MEANS}DevHub はこれを受け入れません。${hostKeyChangedSteps(host)}`,
 	);
 }
+
+/** A connection given up: its Tailscale sign-in did not finish. */
+export const signInUnfinished = (host: string): string =>
+	`${host} への接続を中止しました: Tailscale のサインインが完了しませんでした。`;
 
 /**
  * A Tailscale sign-in that did not finish, and what DevHub does next: nothing,
@@ -158,8 +164,7 @@ export function signInFailure(host: string, reason: string): NamedFailure {
 	return new NamedFailure({
 		...withSummary(
 			errorWireAt("machine_sign_in_failed"),
-			`${host} への接続を中止しました: Tailscale のサインインが完了しませんでした。` +
-				`お知らせから再サインインしてください。`,
+			signInUnfinished(host) + `お知らせから再サインインしてください。`,
 		),
 		technical: reason,
 	});
@@ -171,22 +176,17 @@ export function signInFailure(host: string, reason: string): NamedFailure {
  * refused the question. Nothing is opened until they say to.
  */
 export function needsPersonFailure(host: string): NamedFailure {
-	return new NamedFailure(
-		withSummary(
+	return new NamedFailure({
+		...withSummary(
 			errorWireAt("machine_sign_in_failed"),
 			`${host} への接続には、パスワード、鍵のパスフレーズ、初めてのホスト鍵の確認、` +
-				"設定の鍵の読み取り（1Password や Keychain）のどれかにマスターの答えが必要ですが、得られていません" +
-				"（マスターが待っている接続ではないので尋ねていないか、鍵を読めませんでした。" +
-				"理由は devhub --tell secrets log にあります）。" +
-				"マスターが、このホストのワークスペースに出ている「接続する」を押すと" +
-				"（コマンドは retry_workspace）、DevHub がもう一度尋ねて接続します。それまで再試行しても結果は変わりません。",
+				"設定の鍵の読み取り（1Password や Keychain）のどれかへの答えが必要です。" +
+				`このホストのワークスペースに出ている「${CONNECT_LABEL}」を押すと、もう一度尋ねて接続します。`,
 		),
-	);
-}
-
-/** A command that had no answer in the time it was given. */
-export function isTimedOut(failure: unknown): boolean {
-	return failure instanceof PortFailure && failure.code === "timed_out";
+		technical:
+			"マスターが待っている接続ではないので尋ねていないか、鍵を読めませんでした (理由は devhub --tell secrets log にあります)。" +
+			`「${CONNECT_LABEL}」(コマンドは retry_workspace) を押すのはマスターです。それまで${RETRY_CHANGES_NOTHING}。`,
+	});
 }
 
 /** A host ssh could not reach: the network's, not a sign-in's. */
@@ -195,18 +195,13 @@ class UnreachableFailure extends NamedFailure {}
 /**
  * Whether a failure is the way to the host — refused, timed out, unable to
  * answer — and not the sign-in's. An opening let go of is neither: nobody
- * is waiting on what it would say (`isLetGo`).
+ * is waiting on what it would say (`isCancelled`).
  */
 export function isTransportFailure(failure: unknown): boolean {
 	return (
 		failure instanceof UnreachableFailure ||
-		(failure instanceof PortFailure && !isLetGo(failure))
+		(failure instanceof PortFailure && !isCancellation(failure))
 	);
-}
-
-/** Ended by DevHub: the machine let go of (`letGo`), an opening started over. */
-export function isLetGo(failure: unknown): boolean {
-	return failure instanceof PortFailure && failure.code === "cancelled";
 }
 
 export function unreachableFailure(host: string, stderr: string): NamedFailure {

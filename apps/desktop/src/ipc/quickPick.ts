@@ -3,23 +3,17 @@
  * (`docs/native-picker.md`): one a page asks for, and one of main's own.
  */
 
+import type { WorkspaceId } from "../model/ids.js";
+import type { PickRow } from "../model/pickRow.js";
 import type { PageLook } from "../model/pageKinds.js";
-import type { FactWire, ReachWire } from "./facts.js";
+import type { QuestionFact, UsedOfMachine } from "../model/facts.js";
 import type { SessionRowWire } from "./sessions.js";
 import { listOf, oneOf, optional, record, type Take, text } from "./takes.js";
 
 /** One row of a quick pick a page asked for (the Editor's file tree). */
-export interface QuickPickRowWire {
+export interface QuickPickRowWire extends PickRow {
 	/** What the row is about, when it is a page or a pane: its glyph leads the row. */
 	readonly of?: PageLook;
-	readonly label: string;
-	/**
-	 * Why the row cannot be chosen, when it cannot: it is listed, with the
-	 * reason under its name, and choosing it does nothing.
-	 */
-	readonly unavailable?: string;
-	/** The second line, dimmer: what the asker said about the row. */
-	readonly detail?: string;
 	/**
 	 * The label in English, when the label is DevHub's own words: shown
 	 * under it and matched as it is (`Candidate.english`). A row whose
@@ -69,8 +63,8 @@ export interface QuickPickRequestWire {
 	 * under the sentence, what it uses of the machine first.
 	 */
 	readonly facts?: {
-		readonly reach?: ReachWire;
-		readonly more: readonly FactWire[];
+		readonly reach?: UsedOfMachine;
+		readonly more: readonly QuestionFact[];
 	};
 	readonly rows: readonly QuickPickRowWire[];
 	/**
@@ -87,7 +81,7 @@ export interface QuickPickRequestWire {
 	 * `main/editorHost/search.ts`). One taken answers with its path in the Workspace's folder,
 	 * as a typed line does.
 	 */
-	readonly files?: { readonly workspaceId: string };
+	readonly files?: { readonly workspaceId: WorkspaceId };
 	/**
 	 * A line to type, starting with `default`. `problem`: what was wrong with
 	 * what was typed the last time it was asked, said on the field.

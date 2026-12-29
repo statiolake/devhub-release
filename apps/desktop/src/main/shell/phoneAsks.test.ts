@@ -3,6 +3,8 @@
  * (`phoneAsks.ts`); any other, and one that comes after, is the window's.
  */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { expect, it, vi } from "vitest";
 import type { ModalRequest } from "../../ipc/modals.js";
 import { Modals } from "./modals.js";
@@ -10,7 +12,7 @@ import { withPhoneAsks } from "./phoneAsks.js";
 
 const CLOSE: ModalRequest = {
 	kind: "worktree-close",
-	workspaceId: "W",
+	workspaceId: aWorkspaceId("W"),
 	label: "app",
 	root: "~/src/app",
 };
@@ -47,7 +49,7 @@ it("is the window's where no phone asked, once the phone was answered, and where
 	const late = window().modals;
 	let after: Promise<void> | undefined;
 	const { asks } = await withPhoneAsks(async () => {
-		after = new Promise((resolve) => setTimeout(resolve)).then(() => {
+		after = nextMoment().then(() => {
 			late.openModal(CLOSE, late.act());
 		});
 	});

@@ -21,12 +21,17 @@
  * failed request has not consumed main's one-shot operation.
  */
 
+import { RESTART_SESSION_LABEL } from "../../model/noticeWords";
 import { useEffect, useState } from "react";
 import { usePicker } from "./PickerContext";
 import { Dialog } from "../components/shell/Dialog";
 import { Facts } from "../components/shell/Facts";
-import type { AgentWire } from "../../ipc/appShell";
-import { agentById } from "../../model/snapshotReading";
+import { type AgentWire } from "../../ipc/appShell";
+import {
+  snapshotIn,
+  agentById,
+  workspaceById,
+} from "../../ipc/snapshotReading";
 import { interruptsNothing } from "../../model/agent";
 import {
   agentStops,
@@ -103,15 +108,9 @@ export function CloseConfirmation({
   const purpose = pendingConfirmation?.purpose ?? request.purpose;
   const agentId =
     purpose.kind === "workspace_close" ? undefined : purpose.agentId;
-  /**
-   * Every Agent there is, or nothing when this page does not know yet.
-   *
-   * The picker's projection can still be in flight while the sheet mounts
-   * (a window's document drawn again after a crash, say). "I have not been told" is not "the
-   * Agent is gone", and only the second of those may settle a question.
-   */
-  const snapshot = state.status === "ready" ? state.snapshot : undefined;
-  const agent = snapshot && agentById(snapshot, agentId);
+  /** Undefined: not told yet (`snapshotIn`). */
+  const snapshot = snapshotIn(state);
+  const agent = agentById(snapshot, agentId);
   const agentGone = agentId !== undefined && snapshot !== undefined && !agent;
 
   // An Agent that exits on its own takes its confirmation with it in main.
@@ -127,11 +126,7 @@ export function CloseConfirmation({
       ? closesOfInspection(
           purpose.inspection,
           purpose.worktree,
-          (state.status === "ready"
-            ? state.snapshot.workspaces.find(
-                ({ id }) => id === purpose.inspection.workspaceId,
-              )?.agents
-            : undefined) ?? [],
+          workspaceById(snapshot, purpose.inspection.workspaceId)?.agents ?? [],
         )
       : purpose.kind === "agent_close"
         ? agentCloses(agent)
@@ -140,7 +135,7 @@ export function CloseConfirmation({
   const facts = closes === undefined ? [] : closeFacts(closes);
   const { saves, close } =
     closes === undefined
-      ? { saves: false as const, close: "セッションを再起動" }
+      ? { saves: false as const, close: RESTART_SESSION_LABEL }
       : closeAnswers(closes);
   const destructive = { id: CONFIRM, label: close };
   const save = { id: SAVE, label: CLOSE_ANSWERS.save };

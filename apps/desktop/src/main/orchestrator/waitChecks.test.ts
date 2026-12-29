@@ -1,3 +1,4 @@
+import { loopTurn } from "../../model/waiting.testKit.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
 import { describe, expect, it } from "vitest";
 import type { RunningWork } from "../../model/runningWork.js";
@@ -16,8 +17,6 @@ import {
 	world,
 	BODY,
 } from "./orchestratorWorld.testKit.js";
-
-const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 describe("the router running something long", () => {
 	const shell = {
@@ -43,7 +42,7 @@ describe("the router running something long", () => {
 		const pass = async (ms: number) => {
 			for (let at = 0; at < ms; at += 10_000) {
 				run.pass(10_000);
-				await settled();
+				await loopTurn();
 			}
 		};
 		return {
@@ -101,7 +100,6 @@ describe("the router running something long", () => {
 });
 
 describe("the watch on working members: waiting where it should not", () => {
-	const settle = () => new Promise((resolve) => setImmediate(resolve));
 	function watched(
 		reply: string | (() => Promise<string>),
 		options: { mode?: "off"; status?: AgentStatus } = {},
@@ -134,7 +132,7 @@ describe("the watch on working members: waiting where it should not", () => {
 		const look = async () => {
 			run.later(WAIT_CHECK_MS);
 			run.service.observe();
-			await settle();
+			await loopTurn();
 		};
 		/** DevHub's own 困りごと about this member waiting again. */
 		const again = () =>
@@ -160,7 +158,7 @@ describe("the watch on working members: waiting where it should not", () => {
 		const w = watched("BACKGROUND");
 		w.run.service.observe();
 		await w.look();
-		await settle();
+		await loopTurn();
 		expect(w.asked).toHaveLength(1);
 		// Acts first: its turn interrupted; nothing of its background work stopped.
 		expect(w.stops).toEqual([WORKER]);
@@ -190,7 +188,7 @@ describe("the watch on working members: waiting where it should not", () => {
 		// wrong, and the evidence, for the leader and the master to check.
 		w.change("[assistant] まだ待つ");
 		await w.look();
-		await settle();
+		await loopTurn();
 		expect(w.told()).toHaveLength(1);
 		expect(w.stops).toEqual([WORKER]);
 		const [report] = w.again();
@@ -200,7 +198,7 @@ describe("the watch on working members: waiting where it should not", () => {
 		// Once: still waiting, nothing more is filed.
 		w.change("[assistant] さらに待つ");
 		await w.look();
-		await settle();
+		await loopTurn();
 		expect(w.again()).toHaveLength(1);
 	});
 
@@ -209,16 +207,16 @@ describe("the watch on working members: waiting where it should not", () => {
 		const w = watched(() => Promise.resolve(verdict));
 		w.run.service.observe();
 		await w.look();
-		await settle();
+		await loopTurn();
 		expect(w.told()).toHaveLength(1);
 		verdict = "PROGRESS";
 		w.change("[tool Edit] src/a.ts");
 		await w.look();
-		await settle();
+		await loopTurn();
 		verdict = "BACKGROUND";
 		w.change("[assistant] 待つ (2)");
 		await w.look();
-		await settle();
+		await loopTurn();
 		expect(w.told()).toHaveLength(2);
 		expect(w.again()).toEqual([]);
 	});
@@ -227,12 +225,12 @@ describe("the watch on working members: waiting where it should not", () => {
 		const w = watched("BACKGROUND");
 		w.run.service.observe();
 		await w.look();
-		await settle();
+		await loopTurn();
 		expect(w.told()).toHaveLength(1);
 		let activity = "[assistant] 待つ";
 		const run = world({
 			store: readBack(w.run),
-			start: w.run.clock.now,
+			start: w.run.clock.now(),
 			summarize: () => Promise.resolve("BACKGROUND"),
 			activity: () => activity,
 			ports: { interruptTurn: () => Promise.resolve() },
@@ -245,8 +243,8 @@ describe("the watch on working members: waiting where it should not", () => {
 		const look = async () => {
 			run.later(WAIT_CHECK_MS);
 			run.service.observe();
-			await settle();
-			await settle();
+			await loopTurn();
+			await loopTurn();
 		};
 		run.service.observe();
 		await look();
@@ -272,7 +270,7 @@ describe("the watch on working members: waiting where it should not", () => {
 		w.run.service.observe();
 		for (let look = 1; look <= 6; look += 1) {
 			await w.look();
-			await settle();
+			await loopTurn();
 			expect(w.asked).toHaveLength(look);
 		}
 		expect(w.stops).toEqual([]);
@@ -280,7 +278,7 @@ describe("the watch on working members: waiting where it should not", () => {
 		expect(stalls(w.run)).toEqual([]);
 		verdict = "BACKGROUND";
 		await w.look();
-		await settle();
+		await loopTurn();
 		expect(w.told()).toHaveLength(1);
 	});
 
@@ -288,7 +286,7 @@ describe("the watch on working members: waiting where it should not", () => {
 		const w = watched("FOREGROUND");
 		w.run.service.observe();
 		await w.look();
-		await settle();
+		await loopTurn();
 		expect(w.stops).toEqual([WORKER]);
 		expect(w.told()).toHaveLength(1);
 		expect(w.told()[0]!.text).toContain("sleep やポーリング");
@@ -320,19 +318,19 @@ describe("the watch on working members: waiting where it should not", () => {
 				(one) => one.agent === WORKER && one.text.includes("止まっています"),
 			);
 		w.run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(nagged()).toEqual([]);
 		expect(w.asked).toEqual([]);
 		// Short of the interval: still nothing asked, nothing said.
 		w.run.later(WAIT_CHECK_MS - 60_000);
 		w.run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(nagged()).toEqual([]);
 		expect(w.asked).toEqual([]);
 		w.run.later(60_000);
 		w.run.service.observe();
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		expect(w.asked).toHaveLength(1);
 		expect(w.stops).toEqual([]);
 		expect(w.told()).toHaveLength(1);
@@ -344,7 +342,7 @@ describe("the watch on working members: waiting where it should not", () => {
 		const w = watched("PROGRESS", { status: "background" });
 		w.run.service.observe();
 		await w.look();
-		await settle();
+		await loopTurn();
 		expect(w.asked).toHaveLength(1);
 		expect(w.stops).toEqual([]);
 		expect(
@@ -354,7 +352,7 @@ describe("the watch on working members: waiting where it should not", () => {
 		).toEqual([]);
 		// Its background work over, it is idle with nothing running: the nag's.
 		w.run.status(WORKER, "idle");
-		await settle();
+		await loopTurn();
 		expect(
 			w.run.to.filter(
 				(one) => one.agent === WORKER && one.text.includes("止まっています"),
@@ -373,7 +371,7 @@ describe("the watch on working members: waiting where it should not", () => {
 				w.change(`[assistant] ${String(look)}`);
 				for (let at = 0; at < WAIT_CHECK_MS; at += SWEEP_INTERVAL_MS) {
 					w.run.later(SWEEP_INTERVAL_MS);
-					await settle();
+					await loopTurn();
 				}
 			}
 			expect(w.asked.length).toBeGreaterThanOrEqual(5);
@@ -391,20 +389,20 @@ describe("the watch on working members: waiting where it should not", () => {
 				(one) => one.agent === WORKER && one.text.includes("止まっています"),
 			);
 		await w.look();
-		await settle();
+		await loopTurn();
 		w.run.later(1_000);
 		expect(w.asked).toHaveLength(1);
 		expect(nagged()).toEqual([]);
 		// Something new each look: judged again, still the watch's.
 		w.change("[assistant] 9 割終わった");
 		await w.look();
-		await settle();
+		await loopTurn();
 		w.run.later(1_000);
 		expect(w.asked).toHaveLength(2);
 		expect(nagged()).toEqual([]);
 		// Nothing new: not judged again, and no wait of its own any more.
 		await w.look();
-		await settle();
+		await loopTurn();
 		w.run.later(1_000);
 		expect(w.asked).toHaveLength(2);
 		expect(nagged()).toHaveLength(1);
@@ -419,16 +417,16 @@ describe("the watch on working members: waiting where it should not", () => {
 		const member = w.run.agents.find((one) => one.id === WORKER) as {
 			loopAt?: number;
 		};
-		member.loopAt = w.run.clock.now + 600_000;
+		member.loopAt = w.run.clock.now() + 600_000;
 		w.run.status(WORKER, "idle");
-		await settle();
+		await loopTurn();
 		w.run.later(300_000);
 		w.run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(nagged()).toEqual([]);
 		delete member.loopAt;
 		w.run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(nagged()).toHaveLength(1);
 	});
 
@@ -437,7 +435,7 @@ describe("the watch on working members: waiting where it should not", () => {
 		w.run.service.observe();
 		await w.look();
 		await w.look();
-		await settle();
+		await loopTurn();
 		expect(w.asked).toEqual([]);
 		expect(w.stops).toEqual([]);
 		expect(w.told()).toEqual([]);
@@ -451,10 +449,10 @@ describe("the watch on working members: waiting where it should not", () => {
 		w.run.status(WORKER, "idle");
 		w.run.status(WORKER, "working");
 		w.run.later(120_000);
-		await settle();
+		await loopTurn();
 		expect(w.asked).toEqual([]);
 		await w.look();
-		await settle();
+		await loopTurn();
 		expect(w.asked).toHaveLength(1);
 	});
 
@@ -470,7 +468,7 @@ describe("the watch on working members: waiting where it should not", () => {
 		});
 		w.run.service.observe();
 		await w.look();
-		await settle();
+		await loopTurn();
 		expect(w.asked).toHaveLength(1);
 		expect(w.stops).toEqual([WORKER]);
 		expect(w.told()).toHaveLength(1);
@@ -513,7 +511,7 @@ describe("the watch on working members: waiting where it should not", () => {
 			w.run.service.observe();
 			await w.look();
 			await w.look();
-			await settle();
+			await loopTurn();
 			expect({ field, asked: w.asked }).toEqual({ field, asked: [] });
 			expect(w.stops).toEqual([]);
 		}
@@ -532,8 +530,8 @@ describe("the watch on working members: waiting where it should not", () => {
 		expect(w.asked).toHaveLength(1);
 		w.run.status(WORKER, "idle");
 		answer("FOREGROUND");
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		expect(w.stops).toEqual([]);
 		expect(w.told()).toEqual([]);
 		expect(
@@ -552,7 +550,7 @@ describe("the watch on working members: waiting where it should not", () => {
 		);
 		w.run.service.observe();
 		await w.look();
-		await settle();
+		await loopTurn();
 		expect(failures(w.run, w.task.id)).toEqual([["wait_check", 1]]);
 		expect(w.run.service.troubles.all()).toEqual([]);
 		await retries(w.run, 1, 2);
@@ -586,14 +584,14 @@ describe("the watch on working members: waiting where it should not", () => {
 		);
 		w.run.service.observe();
 		await w.look();
-		await settle();
+		await loopTurn();
 		await retries(w.run, 1, 2);
 		expect(w.asked).toHaveLength(3);
 		const [trouble] = w.run.service.troubles.all().filter(troubleOpen);
 		fail = false;
 		w.run.service.troubles.handleTrouble(trouble!.id, "retry");
-		await settle();
-		await settle();
+		await loopTurn();
+		await loopTurn();
 		expect(w.asked).toHaveLength(4);
 		expect(w.stops).toEqual([WORKER]);
 		expect(failures(w.run, w.task.id)).toEqual([]);
@@ -603,7 +601,7 @@ describe("the watch on working members: waiting where it should not", () => {
 		);
 		over.run.service.observe();
 		await over.look();
-		await settle();
+		await loopTurn();
 		await retries(over.run, 1, 2);
 		const [failed] = over.run.service.troubles.all().filter(troubleOpen);
 		over.run.status(WORKER, "idle");
@@ -612,7 +610,7 @@ describe("the watch on working members: waiting where it should not", () => {
 			"over",
 		);
 		over.run.later(60 * 60_000);
-		await settle();
+		await loopTurn();
 		expect(over.asked).toHaveLength(3);
 	});
 

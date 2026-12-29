@@ -33,6 +33,7 @@ function pointer(
     bubbles: true,
     cancelable: true,
     button: init.button,
+    buttons: type === "pointermove" ? 1 : 0,
     clientX: init.clientX,
   });
   Object.defineProperty(event, "pointerId", { value: init.pointerId });
@@ -72,14 +73,10 @@ function drawn() {
   });
   const strip = view.getByRole("tablist");
   // jsdom has no pointer capture.
-  let captured: number | undefined;
-  strip.setPointerCapture = (id) => {
-    captured = id;
-  };
-  strip.hasPointerCapture = (id) => captured === id;
-  strip.releasePointerCapture = () => {
-    captured = undefined;
-  };
+  for (const tab of tabs) {
+    tab.setPointerCapture = () => undefined;
+    tab.hasPointerCapture = () => false;
+  }
   const at = (x: number) => ({ pointerId: 1, button: 0, clientX: x });
   return { tabs, strip, moves, selected, at };
 }

@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { addRunningAgent } from "./agents.testKit.js";
+import { codex, addRunningAgent } from "./agents.testKit.js";
 import { AGENT_NAME_MAX } from "./agentName.js";
 import { AgentProfile } from "./agentProfile.js";
 import { hydrateModel } from "./stateProjection.js";
@@ -23,7 +23,6 @@ import {
   AG_B,
   WS_A,
   WS_B,
-  codex,
   emptied,
   populatedModel,
   stateFromSnapshot,

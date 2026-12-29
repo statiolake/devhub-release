@@ -92,7 +92,7 @@ function aHost() {
     rpc,
     told,
     render: (regions: readonly PageNode[]) =>
-      heard.get("page/render")?.({ pageId: "p", regions } as never),
+      heard.get("page/render")?.({ surfacePage: "p", regions } as never),
     end: () => {
       state.closed = true;
     },

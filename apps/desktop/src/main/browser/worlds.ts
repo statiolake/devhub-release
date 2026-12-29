@@ -44,6 +44,7 @@
  * Pure: the mux asks it (`debuggerMux.ts`), and a test holds it.
  */
 
+import { isWebUrl } from "../../model/outsideLinks.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import { DEVHUB_WORLDS } from "./devhubWorlds.js";
 
@@ -493,7 +494,7 @@ export class PageWorlds {
 				params["condition"] !== undefined &&
 				!(
 					typeof url === "string" &&
-					/^https?:\/\//iu.test(url) &&
+					isWebUrl(url) &&
 					worlds.urls.get(url) === true
 				)
 			)

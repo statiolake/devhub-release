@@ -1,7 +1,8 @@
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
 import { gitHubUrlKey } from "../../model/github.js";
 import { knownItem, pullState } from "../../model/github.testKit.js";
-import { agentTask } from "../../model/boardReading.js";
+import { agentTask } from "../../ipc/boardReading.js";
 import { taskStateWords } from "../../model/taskState.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -22,7 +23,6 @@ import {
 	BODY,
 	H,
 	MIN,
-	tick,
 } from "./orchestratorWorld.testKit.js";
 
 describe("the invariant", () => {
@@ -30,9 +30,9 @@ describe("the invariant", () => {
 		const run = world({ items: [] });
 		run.invariant.items = [issue(), issue()];
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(run.store.tasks()).toHaveLength(0);
 		const notices = () =>
 			run.service.events
@@ -43,7 +43,7 @@ describe("the invariant", () => {
 		expect(notices()).toEqual([expect.stringContaining(ISSUE_URL)]);
 		run.service.tasks.newTask({ title: "API整理", issue: ISSUE_URL });
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(notices()).toHaveLength(1);
 	});
 
@@ -57,29 +57,29 @@ describe("the invariant", () => {
 		const first = world({ items: [] });
 		first.invariant.items = [issue()];
 		first.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(untracked(first)).toEqual([expect.stringContaining(ISSUE_URL)]);
 		// Said: counted once the router's turn on it is over.
 		first.routerDone();
-		await tick();
+		await nextMoment();
 		const run = world({
 			items: [],
 			store: readBack(first),
-			start: first.clock.now,
+			start: first.clock.now(),
 		});
 		run.invariant.items = [issue()];
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(untracked(run)).toEqual([]);
 		// No longer assigned, then assigned again: a new condition, said.
 		run.invariant.items = [];
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		run.invariant.items = [issue()];
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(untracked(run)).toEqual([expect.stringContaining(ISSUE_URL)]);
 	});
 
@@ -226,7 +226,7 @@ describe("the invariant", () => {
 			const PR = "https://github.com/acme/app/pull/42";
 			const run = world();
 			run.service.modes.setMode(mode);
-			await tick();
+			await nextMoment();
 			withPulls(
 				run,
 				run.service.tasks.newTask({ title: "API整理", issue: ISSUE1 }),
@@ -246,7 +246,7 @@ describe("the invariant", () => {
 				}),
 			];
 			run.later(61_000);
-			await tick();
+			await nextMoment();
 			const task = run.store.tasks()[0]!;
 			expect(memberKeys(run, task.id)).toEqual([
 				expect.stringMatching(/^ci_failing /u),
@@ -269,7 +269,7 @@ describe("the invariant", () => {
 		// Bound and idle: the loop nagged it (a member's run on its way).
 		expect(run.service.board.wire().agentStates[WORKER]).toEqual({
 			taskId: task.id,
-			orchestrated: true,
+			canDirectTalk: true,
 		});
 		expect(agentTask(run.service.board.wire(), WORKER)?.state).toEqual({
 			kind: "processing",
@@ -295,7 +295,7 @@ describe("the invariant", () => {
 				managed: true,
 				mode: "off",
 				store: readBack(run),
-				start: run.clock.now,
+				start: run.clock.now(),
 			});
 			again.later(61_000);
 			again.service.modes.setMode("full");
@@ -346,7 +346,7 @@ describe("the invariant", () => {
 			const again = world({
 				managed: true,
 				store: readBack(run),
-				start: run.clock.now,
+				start: run.clock.now(),
 			});
 			for (let pass = 0; pass < 3; pass++) again.later(61_000);
 			expect(said(again, "agent.untasked")).toBe(0);
@@ -366,7 +366,7 @@ describe("the invariant", () => {
 			const due = run.service.board
 				.wire()
 				.plan.gates.find((one) => one.id === first.id)!.check!.nextAt!;
-			run.later(due - run.clock.now);
+			run.later(due - run.clock.now());
 			run.later(61_000);
 			expect(said(run, "gate.check")).toBe(1);
 			const told = run.service.events
@@ -385,7 +385,7 @@ describe("the invariant", () => {
 			const again = world({
 				items: [ISSUE_9_ELSEWHERE],
 				store: readBack(run),
-				start: run.clock.now,
+				start: run.clock.now(),
 			});
 			for (let pass = 0; pass < 3; pass++) again.later(61_000);
 			expect(said(again, "gate.check")).toBe(0);
@@ -411,7 +411,7 @@ describe("the invariant", () => {
 			const due = run.service.board
 				.wire()
 				.plan.gates.find((one) => one.id === gate.id)!.check!.nextAt!;
-			run.later(due - run.clock.now);
+			run.later(due - run.clock.now());
 			run.later(61_000);
 			expect(said(run, "gate.check")).toBe(1);
 			run.routerDone();
@@ -424,7 +424,7 @@ describe("the invariant", () => {
 			const again = world({
 				items: [ISSUE_9_ELSEWHERE],
 				store: readBack(run),
-				start: run.clock.now,
+				start: run.clock.now(),
 				mode: "off",
 			});
 			for (let pass = 0; pass < 3; pass++) again.later(61_000);
@@ -455,7 +455,6 @@ describe("the invariant", () => {
 });
 
 describe("quiescence: nothing is told while anyone works on the task (docs/orchestrator.md, 「Active and quiescent」)", () => {
-	const settle = () => new Promise((resolve) => setImmediate(resolve));
 	const PR = "https://github.com/acme/app/pull/42";
 	/** Task %1 on ISSUE1 with pull request #42, its member WORKER idle. */
 	const setup = (options: Parameters<typeof world>[0] = {}) => {
@@ -493,18 +492,18 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 
 	it("a leader turn handling the task while its member is idle: a CI failure is not delivered until that turn is over", async () => {
 		const { run, task, failing, ci } = setup();
-		await tick();
+		await nextMoment();
 		// The person's direct talk ends: the member's turn on the words it is
 		// left with, then a leader turn about %1 — the event in flight first:
 		// the member's no_progress, told it when it stopped, gone on up to the
 		// leader's audit.
 		run.service.directTalk.setDirectTalk(WORKER, true);
 		run.service.directTalk.setDirectTalk(WORKER, false);
-		await settle();
+		await loopTurn();
 		run.status(WORKER, "working");
-		await tick();
+		await nextMoment();
 		run.status(WORKER, "idle");
-		await settle();
+		await loopTurn();
 		expect(
 			run.sent.filter(
 				(one) =>
@@ -516,7 +515,7 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 		failing();
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.later(61_000);
-			await settle();
+			await loopTurn();
 		}
 		expect(ci()).toEqual([]);
 		expect(memberKeys(run, task.id)).toEqual([
@@ -525,9 +524,9 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 		// The leader's turn ends: the next leader turn about the task is the
 		// direct talk's catch-up (a one-off), and the CI waits for it too.
 		run.routerDone();
-		await settle();
+		await loopTurn();
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		expect(
 			run.sent.filter(
 				(one) =>
@@ -538,15 +537,15 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 		expect(ci()).toEqual([]);
 		// That turn ends: nobody works on the task, and it goes.
 		run.routerDone();
-		await settle();
+		await loopTurn();
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		expect(ci()).toHaveLength(1);
 	});
 
 	it("from the person's answer until the member's turn on it ends, nothing else is delivered and nothing raised again — no timer in it", async () => {
 		const { run, task, failing, ci } = setup();
-		await settle();
+		await loopTurn();
 		const asked = await run.raiseInTurn({
 			origin: "member",
 			kind: "question",
@@ -555,13 +554,13 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 			markdown: BODY,
 			agentId: WORKER,
 		});
-		await tick();
+		await nextMoment();
 		failing();
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		expect(ci()).toEqual([]);
 		await run.service.answers.give(asked.id, "トークンを置いた");
-		await tick();
+		await nextMoment();
 		// What is raised about the task (DevHub's own about its leader's
 		// turns goes to a tracking task: not this).
 		const raised = () =>
@@ -573,30 +572,30 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 		// The answer on its way to the leader, and the leader's turn on it,
 		// however many hours it runs: nothing goes.
 		run.later(9 * 60_000);
-		await settle();
+		await loopTurn();
 		expect(ci()).toEqual([]);
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		run.later(3 * 60 * 60_000);
-		await settle();
+		await loopTurn();
 		expect(ci()).toEqual([]);
 		// Its words to the member, and the member's turn on them: still
 		// nothing else.
 		run.service.memberWords.instructMember(task.id, "トークンを使って続けて");
-		await tick();
+		await nextMoment();
 		run.status(WORKER, "working");
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "idle");
-		await settle();
+		await loopTurn();
 		run.later(2 * 60 * 60_000);
-		await settle();
+		await loopTurn();
 		expect(ci()).toEqual([]);
 		expect(raised()).toEqual(next);
 		// Over, nobody at work: the event goes, once.
 		run.status(WORKER, "idle");
-		await tick();
+		await nextMoment();
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		expect(ci()).toHaveLength(1);
 		expect(raised()).toEqual(next);
 	});
@@ -624,7 +623,7 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 			);
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.later(11 * 60_000);
-			await settle();
+			await loopTurn();
 		}
 		expect(prompts()).toEqual([]);
 		expect(ci()).toEqual([]);
@@ -635,11 +634,11 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 				.map((one) => one.slice(0, 200)),
 		).toEqual([]);
 		run.service.directTalk.setDirectTalk(WORKER, false);
-		await settle();
+		await loopTurn();
 		// The leader's catch-up turn about the task (direct_talk) over.
 		run.routerDone();
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		expect(prompts()).toHaveLength(1);
 	});
 
@@ -648,7 +647,7 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 		failing();
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.later(61_000);
-			await settle();
+			await loopTurn();
 		}
 		expect(memberKeys(run, task.id)).toEqual([
 			expect.stringMatching(/^ci_failing /u),
@@ -657,10 +656,10 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 		run.service.modes.setMode("full");
 		run.routerDone();
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		run.routerDone();
 		run.later(61_000);
-		await settle();
+		await loopTurn();
 		expect(ci()).toHaveLength(1);
 	});
 });

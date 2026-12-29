@@ -12,9 +12,11 @@ import type {
   EditorTreeDoneWire,
   EditorTreeOpWire,
 } from "../../../ipc/editorFiles";
-import type {
-  FileTreeCommandId,
-  TransferWay,
+import {
+  type FileTreeCommandId,
+  type TransferWay,
+  TRANSFER_WORDS,
+  TRASH,
 } from "../../../model/fileTreeCommands";
 import {
   baseName,
@@ -32,7 +34,12 @@ import {
   type TreeStep,
 } from "./model";
 import { failureWords } from "../../../shell/failure";
-import { isWithin, pathBelow } from "../../../model/pathWithin";
+import {
+  isWithin,
+  pathBelow,
+  isBelow,
+  pathFrom,
+} from "../../../model/pathWithin";
 import type { TreePorts, TreeEditor } from "./tree";
 
 /** What the file commands need of the tree (`FileTree`). */
@@ -179,6 +186,12 @@ export class TreeFiles {
     }
   }
 
+  /** `from` is `to` now: the open buffers' paths and the tree's rows follow. */
+  private movedTo(from: string, to: string): void {
+    this.tree.editor.moved(from, to);
+    this.tree.state = renamed(this.tree.state, from, to);
+  }
+
   /**
    * `paths` moved or copied into `folder` by main (`transfer`), each under a
    * free name, but one that would move onto an unsaved buffer's path; the
@@ -219,8 +232,7 @@ export class TreeFiles {
     let last: string | undefined;
     for (const { from, path } of result.done) {
       if (way === "move" && from !== undefined) {
-        this.tree.editor.moved(from, path);
-        this.tree.state = renamed(this.tree.state, from, path);
+        this.movedTo(from, path);
         const left = parentPath(from);
         if (this.tree.state.listings.has(left)) this.tree.list(left);
       }
@@ -230,10 +242,7 @@ export class TreeFiles {
       if (this.tree.state.listings.has(folder)) this.tree.list(folder);
       this.tree.show(reveal(this.tree.state, last));
     }
-    this.said(
-      `${way === "move" ? "移動" : "コピー"}できなかったものがあります`,
-      result,
-    );
+    this.said(`${TRANSFER_WORDS[way]}できなかったものがあります`, result);
     return result.done.length > 0;
   }
 
@@ -270,7 +279,7 @@ export class TreeFiles {
   private shown(path: string): string {
     const root = this.tree.state.root;
     if (path === root) return baseName(root);
-    return pathBelow(path, root) ?? path;
+    return pathFrom(path, root);
   }
 
   /** Ask in the quick pick, for the person's key or row; the keys wait meanwhile. */
@@ -332,7 +341,7 @@ export class TreeFiles {
       "",
       (typed) => {
         const at = normalisePath(directory, typed);
-        return !isWithin(at, directory) || at === directory
+        return !isBelow(at, directory)
           ? `${typed} は ${baseName(directory)} の外になります。この中の名前を入力してください。`
           : undefined;
       },
@@ -358,7 +367,7 @@ export class TreeFiles {
       baseName(path),
       (typed) => {
         const at = normalisePath(parent, typed);
-        return at !== path && isWithin(at, path)
+        return isBelow(at, path)
           ? `${typed} は ${baseName(path)} 自身の中になります。別の名前を入力してください。`
           : at === path
             ? undefined
@@ -376,8 +385,7 @@ export class TreeFiles {
     });
     this.said("名前を変更できませんでした。", result);
     if (result.done.length === 0) return;
-    this.tree.editor.moved(path, to);
-    this.tree.state = renamed(this.tree.state, path, to);
+    this.movedTo(path, to);
     this.tree.list(parent);
     this.relistUpTo(this.tree.state.root, to);
     this.tree.show(reveal(this.tree.state, to));
@@ -390,12 +398,10 @@ export class TreeFiles {
       // What is drawn is the question, its first line the heading. Out of
       // the trash it comes back: nothing is destroyed.
       question: `${title}\n${
-        this.isFolder(path)
-          ? "フォルダとその中身をゴミ箱に入れます。ゴミ箱から戻せます。"
-          : "ファイルをゴミ箱に入れます。ゴミ箱から戻せます。"
-      }`,
+        this.isFolder(path) ? "フォルダとその中身" : "ファイル"
+      }をゴミ箱に入れます。ゴミ箱から戻せます。`,
       rows: [
-        { label: "ゴミ箱に入れる", english: "Move to Trash" },
+        { label: TRASH.title, english: TRASH.english },
         { label: "キャンセル", english: "Cancel", refuses: true },
       ],
     });

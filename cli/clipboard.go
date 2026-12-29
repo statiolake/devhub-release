@@ -127,6 +127,7 @@ func textTarget(target string) bool {
 	return strings.HasPrefix(strings.ToLower(target), "text/")
 }
 
+// textTargets is what the clipboard is offered as, asked by xclip or wl-paste.
 const textTargets = "UTF8_STRING\nTEXT\nSTRING\ntext/plain;charset=utf-8\ntext/plain\n"
 
 // xclip takes any unambiguous prefix of an option, with one dash.
@@ -291,7 +292,7 @@ func parseWlCopy(args []string) (ClipboardOp, error) {
 		case arg == "-p" || arg == "--primary" || arg == "-o" || arg == "--paste-once" ||
 			arg == "-f" || arg == "--foreground" || arg == "--regular" || arg == "--sensitive":
 		case arg == "-v" || arg == "--version":
-			return ClipboardOp{Print: "wl-clipboard 2.2.1 (DevHub: this Mac's clipboard)\n"}, nil
+			return ClipboardOp{Print: wlVersion}, nil
 		case arg == "-h" || arg == "--help":
 			return ClipboardOp{Print: "DevHub の wl-copy: 標準入力か引数の語をコピーします。どの selection も DevHub のあるマシンのクリップボードです。\n"}, nil
 		case strings.HasPrefix(arg, "-") && arg != "-":
@@ -314,7 +315,7 @@ func parseWlPaste(args []string) (ClipboardOp, error) {
 		case arg == "-n" || arg == "--no-newline":
 			op.AddNewline = false
 		case arg == "-l" || arg == "--list-types":
-			return ClipboardOp{Print: "text/plain;charset=utf-8\ntext/plain\nUTF8_STRING\nTEXT\nSTRING\n"}, nil
+			return ClipboardOp{Print: textTargets}, nil
 		case arg == "-t" || arg == "--type" || arg == "-s" || arg == "--seat":
 			index++
 			if index >= len(args) {
@@ -327,7 +328,7 @@ func parseWlPaste(args []string) (ClipboardOp, error) {
 		case arg == "-w" || arg == "--watch":
 			return op, errors.New("wl-paste: DevHub の wl-paste に --watch はありません")
 		case arg == "-v" || arg == "--version":
-			return ClipboardOp{Print: "wl-clipboard 2.2.1 (DevHub: this Mac's clipboard)\n"}, nil
+			return ClipboardOp{Print: wlVersion}, nil
 		case arg == "-h" || arg == "--help":
 			return ClipboardOp{Print: "DevHub の wl-paste: DevHub のあるマシンのクリップボードを出力します。-n で末尾の改行なし。\n"}, nil
 		default:
@@ -336,6 +337,9 @@ func parseWlPaste(args []string) (ClipboardOp, error) {
 	}
 	return op, nil
 }
+
+// wlVersion is what the wl-clipboard stand-ins answer --version with.
+const wlVersion = "wl-clipboard 2.2.1 (DevHub: this Mac's clipboard)\n"
 
 // ClipboardData is the data of the app's answer to a paste.
 type ClipboardData struct {
@@ -355,7 +359,7 @@ func RunClipboard(args []string, env map[string]string, io_ IO) int {
 	}
 	socketPath := env[ControlSocketVariable]
 	if socketPath == "" {
-		fmt.Fprintf(io_.Stderr, "devhub: clipboard: %s が設定されていないので、ここから届く DevHub がありません。%s を実行して、これを設定するランチャーを書いてください。\n", ControlSocketVariable, InstallCommandHint)
+		fmt.Fprintf(io_.Stderr, "devhub: clipboard: %s\n", noSocketNamed())
 		return 1
 	}
 	request := Request{Kind: RequestClipboardPaste}
@@ -368,7 +372,7 @@ func RunClipboard(args []string, env map[string]string, io_ IO) int {
 				return 1
 			}
 			if len(read) > MaxClipboardBytes {
-				fmt.Fprintf(io_.Stderr, "devhub: clipboard: テキストが %d MiB を超えているので、何もコピーしませんでした\n", MaxClipboardBytes>>20)
+				fmt.Fprintf(io_.Stderr, "devhub: clipboard: テキストが %s を超えているので、何もコピーしませんでした\n", megabytes(MaxClipboardBytes))
 				return 1
 			}
 			text = string(read)

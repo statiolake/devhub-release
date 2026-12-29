@@ -19,6 +19,7 @@
  * taking it away from another — a `read` that reset the counters would make
  * the answer depend on who asked last.
  */
+import { byName } from "../../model/nameOrder.js";
 
 /** One counter, as of a reading. */
 export interface CounterReading {
@@ -105,7 +106,7 @@ export class ActivityCounters {
 				total,
 				perMinuteSinceStart: minutes === 0 ? 0 : total / minutes,
 			}))
-			.sort((left, right) => left.name.localeCompare(right.name));
+			.sort((left, right) => byName(left.name, right.name));
 		return { elapsedMs, counters };
 	}
 }

@@ -6,6 +6,7 @@ import {
   covered,
   paneHolding,
   allPanes,
+  paneShown,
   paneIdsOf,
   panesIn,
   type WorkspaceLayout,
@@ -418,7 +419,7 @@ describe("a pane holds a stack and shows its top", () => {
 
   it("drops what ended under a pane, which then closes as any other", () => {
     const over = pushPage(single(t("a")), aPageId("a"), editor("e", "3"));
-    const alone = uncover(over, "a");
+    const alone = uncover(over, aPageId("a"));
     expect(covered(alone)).toEqual([]);
     expect(pop(alone, aPageId("e"))).toBeUndefined();
   });
@@ -775,9 +776,9 @@ describe("broadcast: a tab's terminals take what is typed in any one of them", (
   it("only terminals receive: an Editor beside them does not", () => {
     const on = setBroadcast(two(), 1, "on");
     expect(broadcastReceivers(on)).toEqual([["c"]]);
-    expect(receivesBroadcast(on, "c")).toBe(true);
-    expect(receivesBroadcast(on, "e")).toBe(false);
-    expect(receivesBroadcast(on, "a")).toBe(false);
+    expect(receivesBroadcast(on, aPageId("c"))).toBe(true);
+    expect(receivesBroadcast(on, aPageId("e"))).toBe(false);
+    expect(receivesBroadcast(on, aPageId("a"))).toBe(false);
   });
 
   it("a terminal under another page does not receive, and does again when it is on top", () => {
@@ -1199,7 +1200,7 @@ describe("a fixed pane keeps its size whatever becomes of the others", () => {
 
   it("a fixed pane: panes made, closed, evened and the window resized leave its width", () => {
     let layout = three();
-    expect(allPanes(layout).find((one) => one.id === tree.id)?.fixed).toEqual({
+    expect(paneShown(layout, tree.id)?.fixed).toEqual({
       width: 300,
     });
     expect(widths(layout)).toEqual({ [tree.id]: 30, a: 45, b: 45 });
@@ -1221,7 +1222,7 @@ describe("a fixed pane keeps its size whatever becomes of the others", () => {
     expect(widths(other)).toEqual({ [tree.id]: 30, a: 50, b: 40 });
     const own = resize(layout, tree.id, { width: 20 }, area);
     expect(widths(own)[tree.id]).toBe(20);
-    expect(allPanes(own).find((one) => one.id === tree.id)?.fixed).toEqual({
+    expect(paneShown(own, tree.id)?.fixed).toEqual({
       width: 200,
     });
     // With no pane but fixed ones to trade with, a resize is refused.
@@ -1233,7 +1234,7 @@ describe("a fixed pane keeps its size whatever becomes of the others", () => {
 
   it("a border of it dragged sets its size, in pixels", () => {
     const layout = divide(three(), 0, [], [250, 400, 500]);
-    expect(allPanes(layout).find((one) => one.id === tree.id)?.fixed).toEqual({
+    expect(paneShown(layout, tree.id)?.fixed).toEqual({
       width: 250,
     });
     expect(widths(layout)[tree.id]).toBe(25);
@@ -1316,9 +1317,9 @@ describe("a fixed pane keeps its size whatever becomes of the others", () => {
       1,
     );
     expect(panes.get(tree.id)?.width).toBe(300);
-    expect(panes.get("a")?.width).toBe(450);
+    expect(panes.get(aPageId("a"))?.width).toBe(450);
     const back = readLayout(JSON.parse(JSON.stringify(layout)))!;
-    expect(allPanes(back).find((one) => one.id === tree.id)?.fixed).toEqual({
+    expect(paneShown(back, tree.id)?.fixed).toEqual({
       width: 300,
     });
   });

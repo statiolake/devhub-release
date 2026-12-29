@@ -1,81 +1,13 @@
 /**
  * One command is one change, undo and redo, insert sessions and `.`
  * (`docs/editor.md` "Undo, change grouping and `.`"), with N cursors too.
- * `w`, `c` and `f` are the stand-ins below, under their ids.
  */
 
 import { describe, expect, it } from "vitest";
-import type { MotionResult } from "./context";
-import type { Pos } from "./types";
-import {
-  defineAction,
-  defineInsertAction,
-  defineMotion,
-  defineOperator,
-  defineState,
-} from "./registry";
+import { defineAction, defineInsertAction, defineState } from "./registry";
 import { vim as harness } from "./vim.testKit";
 
-const wordForward = defineMotion({
-  id: "wordForward",
-  keys: ["w"],
-  type: "exclusive",
-  run(ctx, cursor, count): Pos | MotionResult | undefined {
-    const { lineNumber } = cursor.head;
-    const text = ctx.buffer.getLineContent(lineNumber);
-    let at = cursor.head.column - 1;
-    if (ctx.operator === "change" && /\S/u.test(text[at] ?? "")) {
-      // `cw` is `ce`
-      const end = at + (/^\S*/u.exec(text.slice(at))?.[0].length ?? 1) - 1;
-      return { pos: { lineNumber, column: end + 1 }, type: "inclusive" };
-    }
-    for (let i = 0; i < count; i++) {
-      const next = text.slice(at).search(/\s\S/u);
-      if (next < 0) {
-        return ctx.operator
-          ? { lineNumber, column: text.length + 1 }
-          : undefined;
-      }
-      at += next + 1;
-    }
-    return { lineNumber, column: at + 1 };
-  },
-});
-
-const change = defineOperator({
-  id: "change",
-  keys: ["c"],
-  run(ctx, targets) {
-    for (const t of targets) {
-      if (t.type !== "char") continue;
-      ctx.edit(t.range, "");
-      ctx.placeCursor(t.cursor, {
-        lineNumber: t.range.startLineNumber,
-        column: t.range.startColumn,
-      });
-    }
-    ctx.startInsert();
-  },
-});
-
-const findForward = defineMotion({
-  id: "findForward",
-  keys: ["f"],
-  type: "inclusive",
-  chars: 1,
-  run(ctx, cursor, count): Pos | undefined {
-    const text = ctx.buffer.getLineContent(cursor.head.lineNumber);
-    let at = cursor.head.column - 1;
-    for (let i = 0; i < count; i++) {
-      at = text.indexOf(ctx.chars[0], at + 1);
-      if (at < 0) return undefined;
-    }
-    return { lineNumber: cursor.head.lineNumber, column: at + 1 };
-  },
-});
-
-const vim = (text: string) =>
-  harness(text, { entries: [wordForward, change, findForward] });
+const vim = (text: string) => harness(text);
 
 describe("u and CTRL-R, a count repeats them", () => {
   it("undo and redo by steps, counts", () => {
@@ -196,16 +128,12 @@ describe("c and insert, dot repeat, undo", () => {
   it(". from one cursor applies at three", () => {
     const v = vim("|ab\ncd\nef").keys("x");
     v.is("|b\ncd\nef");
-    const three = harness("|b\n|cd\n‖ef", {
-      entries: [wordForward, change, findForward],
-    });
+    const three = harness("|b\n|cd\n‖ef", {});
     three.keys("x.").is("|\n|\n‖");
     // a change with an insert, made at one cursor, repeated at three
     const w = vim("|foo bar").keys("cwX<Esc>");
     w.is("|X bar");
-    const many = harness("|a b\n|c d\n‖e f", {
-      entries: [wordForward, change, findForward],
-    });
+    const many = harness("|a b\n|c d\n‖e f", {});
     many.keys("cwX<Esc>").keys("w.").is("X |X\nX |X\nX ‖X");
   });
 
@@ -337,7 +265,7 @@ describe("keys as if typed, and macros", () => {
       if (!ctx.feedKeys(ctx.get(saved))) ctx.fail();
     },
   });
-  const entries = [wordForward, change, findForward, record, play];
+  const entries = [record, play];
 
   it("records the keys typed, without the keys that stop it, and feeds them back", () => {
     const v = harness("|a b c d e f", { entries });

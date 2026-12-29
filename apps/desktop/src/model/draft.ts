@@ -2,11 +2,19 @@
  * Words the person typed and has not sent: a draft (`docs/drafts.md`).
  */
 
+import { agentIdWritten, workspaceIdWritten } from "./ids.js";
+import { isRecord } from "./record.js";
 import { everyOf } from "./everyOf.js";
 import { randomHex } from "./randomHex.js";
-import type { SessionId } from "./ids.js";
+import type { SessionId, AgentId, WorkspaceId } from "./ids.js";
 import type { TaskId, EscalationId } from "./orchestrationIds.js";
-import type { SentImage } from "./conversation.js";
+import type { SentImage, EntryId, RequestId } from "./conversation.js";
+
+/** A conversation as its CLI keeps it: what another Agent can go on with. */
+export interface CliSession {
+  readonly cli: string;
+  readonly session: SessionId;
+}
 
 /**
  * What a draft's words are for. Each is one draft: the words of its one
@@ -16,43 +24,38 @@ import type { SentImage } from "./conversation.js";
  */
 export type DraftFor =
   /** The Agent's composer. */
-  | { readonly kind: "agent"; readonly agentId: string }
+  | { readonly kind: "agent"; readonly agentId: AgentId }
   /** The field of an Agent's `/btw` pane. */
-  | { readonly kind: "aside"; readonly agentId: string }
+  | { readonly kind: "aside"; readonly agentId: AgentId }
   /** A subagent of the Agent's, by the call that spawned it. */
   | {
       readonly kind: "subagent";
-      readonly agentId: string;
-      readonly call: string;
+      readonly agentId: AgentId;
+      readonly call: EntryId;
     }
   /** The person's own words for a question of the Agent's request (`Question.id`). */
   | {
       readonly kind: "answer";
-      readonly agentId: string;
-      readonly request: string;
+      readonly agentId: AgentId;
+      readonly request: RequestId;
       readonly question: string;
     }
   /** The words that go with the choice of a request that takes some (`RequestChoice.takesText`). */
   | {
       readonly kind: "reason";
-      readonly agentId: string;
-      readonly request: string;
+      readonly agentId: AgentId;
+      readonly request: RequestId;
     }
   /**
    * What was written in a conversation whose Agent was closed: the CLI's
    * session, which another Agent can go on with, and the field (`DraftPart`, as
    * JSON). It is that Agent's then.
    */
-  | {
-      readonly kind: "closed";
-      readonly cli: string;
-      readonly session: SessionId;
-      readonly part: string;
-    }
+  | (CliSession & { readonly kind: "closed"; readonly part: string })
   /** What was written in the group chat of a Workspace that was closed: its folder's (`locationKey`). */
   | { readonly kind: "closedGroup"; readonly place: string }
   /** The Workspace's group chat. */
-  | { readonly kind: "group"; readonly workspaceId: string }
+  | { readonly kind: "group"; readonly workspaceId: WorkspaceId }
   | BoardDraftFor;
 
 /** What is written on the Orchestrator's board. */
@@ -104,7 +107,7 @@ export interface BoardDraft extends Unsent {
 
 /** What an Agent's conversation has a field for, the Agent left out. */
 export type DraftPart =
-  Extract<DraftFor, { agentId: string }> extends infer Of
+  Extract<DraftFor, { agentId: AgentId }> extends infer Of
     ? Of extends DraftFor
       ? Omit<Of, "agentId">
       : never
@@ -119,45 +122,49 @@ export function draftPartOf(of: DraftFor): DraftPart | undefined {
 
 /** The draft of `part` of the Agent's conversation. */
 export function draftIn(
-  agentId: string,
+  agentId: AgentId,
   part: DraftPart = { kind: "agent" },
 ): DraftFor {
   return { ...part, agentId } as DraftFor;
 }
 
-/** What each kind names what it is for by. */
+const isText = (value: unknown) => typeof value === "string";
+const isNumber = (value: unknown) => typeof value === "number";
+const isAgent = (value: unknown) => agentIdWritten(value) !== undefined;
+const isWorkspace = (value: unknown) => workspaceIdWritten(value) !== undefined;
+
+/** What each kind names what it is for by, and what that is. */
 const NAMED_BY: {
   readonly [K in DraftFor["kind"]]: Readonly<
     Record<
       Exclude<keyof Extract<DraftFor, { kind: K }>, "kind">,
-      "string" | "number"
+      (value: unknown) => boolean
     >
   >;
 } = {
-  agent: { agentId: "string" },
-  aside: { agentId: "string" },
-  subagent: { agentId: "string", call: "string" },
-  answer: { agentId: "string", request: "string", question: "string" },
-  reason: { agentId: "string", request: "string" },
-  closed: { cli: "string", session: "string", part: "string" },
-  closedGroup: { place: "string" },
-  group: { workspaceId: "string" },
-  escalation: { escalation: "number", task: "number" },
-  instruction: { task: "number" },
+  agent: { agentId: isAgent },
+  aside: { agentId: isAgent },
+  subagent: { agentId: isAgent, call: isText },
+  answer: { agentId: isAgent, request: isText, question: isText },
+  reason: { agentId: isAgent, request: isText },
+  closed: { cli: isText, session: isText, part: isText },
+  closedGroup: { place: isText },
+  group: { workspaceId: isWorkspace },
+  escalation: { escalation: isNumber, task: isNumber },
+  instruction: { task: isNumber },
   newRequest: {},
-  leaderMemory: { digest: "string" },
+  leaderMemory: { digest: isText },
 };
 
 /** `value` as what a draft is for; undefined: it is none. What else it holds is dropped. */
 export function draftFor(value: unknown): DraftFor | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
+  if (!isRecord(value)) return undefined;
   const given = value as Readonly<Record<string, unknown>>;
   const { kind } = given;
   if (typeof kind !== "string" || !Object.hasOwn(NAMED_BY, kind))
     return undefined;
   const names = Object.entries(NAMED_BY[kind as DraftFor["kind"]]);
-  if (names.some(([name, type]) => typeof given[name] !== type))
-    return undefined;
+  if (names.some(([name, is]) => !is(given[name]))) return undefined;
   return Object.fromEntries([
     ["kind", kind],
     ...names.map(([name]) => [name, given[name]]),
@@ -199,6 +206,12 @@ export function draftOf(parts: readonly string[]): string {
   return parts.filter((words) => words.trim() !== "").join("\n\n");
 }
 
+/** A draft's text, and where the caret is in it. */
+export interface CaretText {
+  readonly text: string;
+  readonly caret: number;
+}
+
 /**
  * A field once `words` have come back to it: a message that could not be sent,
  * a rewound one's, a draft kept. They go ahead of what was typed since, and
@@ -208,7 +221,25 @@ export function cameBack(
   words: string,
   typed: string,
   caret: number,
-): { readonly text: string; readonly caret: number } {
+): CaretText {
   const text = draftOf([words, typed]);
   return { text, caret: text.length - typed.length + caret };
 }
+
+/** The words of a field what was `kept` of it is brought to: ahead of what it holds, or `instead` of it. */
+export const brought =
+  (kept: string, instead: boolean) =>
+  (now: string): string =>
+    draftOf([kept, instead ? "" : now]);
+
+/** The words of a field `sent` from it has got through: none, unless others were written since. */
+export const unlessSent =
+  (sent: string) =>
+  (now: string): string =>
+    now === sent ? "" : now;
+
+/** Whether a message of `words` and `pictures` says nothing: there is none to send, nor to keep. */
+export const saysNothing = (
+  words: string,
+  pictures: readonly unknown[],
+): boolean => words.trim() === "" && pictures.length === 0;

@@ -6,11 +6,7 @@
  */
 
 import type { AppModel } from "../../model/appModel.js";
-import {
-	agentId as parseAgentId,
-	type AgentId,
-	type WorkspaceId,
-} from "../../model/ids.js";
+import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import { namedFailure } from "../../model/failure.js";
 import type { IntentOutcome, UserIntent } from "../../model/intents.js";
 import { Refusal } from "../../model/refusal.js";
@@ -44,7 +40,7 @@ export class HandOver {
 	 */
 	manageAgent(agentId: AgentId): void {
 		const { agentCalled, notices } = this.#ports;
-		void this.agent(parseAgentId(agentId)).catch(
+		void this.agent(agentId).catch(
 			notices.sayFailure(
 				`${agentCalled(agentId)} を Orchestrator の管理下に置く処理`,
 			),

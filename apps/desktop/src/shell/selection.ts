@@ -39,3 +39,15 @@ export function installSelectionGuard(target: Document): () => void {
   target.addEventListener("selectstart", onSelectStart);
   return () => target.removeEventListener("selectstart", onSelectStart);
 }
+
+/** Whether words are selected: anywhere, or with an end of them in `element`. */
+export function wordsSelected(element?: Element): boolean {
+  const selection = document.getSelection();
+  return (
+    selection !== null &&
+    !selection.isCollapsed &&
+    (element === undefined ||
+      element.contains(selection.anchorNode) ||
+      element.contains(selection.focusNode))
+  );
+}

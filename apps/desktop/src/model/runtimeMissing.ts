@@ -3,14 +3,12 @@
  * Agent profile's, the same wherever it is said.
  */
 
+import type { MissingProgram } from "./configuredProgram.js";
 import { programOf } from "./agentProfile.js";
 import { machinePrefix, machineWhere } from "./machineName.js";
+import { programMissing, searchedDirectories } from "./missingProgram.js";
 import type { Reason } from "./refusal.js";
 import { SETTINGS_SECTION_NAMES } from "./settingsSections.js";
-import type { SettingsUnavailableRuntimeWire } from "../ipc/settings.js";
-
-/** How many search directories one message may name before it summarises. */
-export const MAX_SEARCHED_DIRECTORIES = 12;
 
 /** An Agent profile whose command is not on this machine, in Settings' list of the profiles. */
 export const PROFILE_COMMAND_MISSING = "コマンドが見つからない";
@@ -44,9 +42,7 @@ export function agentCliMissing(command: string): string {
  * who reads one and then another is not left wondering whether they are two
  * different problems.
  */
-export function runtimeUnavailable(
-  resolved: SettingsUnavailableRuntimeWire,
-): Reason & {
+export function runtimeUnavailable(resolved: MissingProgram): Reason & {
   /**
    * The places searched, for a surface that folds them under the sentence
    * (a row of the Settings window). `message` names them, so they are in
@@ -55,34 +51,26 @@ export function runtimeUnavailable(
   readonly searched?: readonly string[];
 } {
   const machine = resolved.machine ?? {};
-  const where = machineWhere(machine);
   const on = machinePrefix(machine);
-  if (resolved.lookup.kind === "explicit") {
-    // The path once: it is usually exactly what was configured, and only a
-    // `~` expanded is worth saying twice.
-    const path = resolved.lookup.path;
-    const named =
-      path === resolved.configured
-        ? path
-        : `'${resolved.configured}' (${path})`;
+  const { configured, lookup } = resolved;
+  const message = programMissing(resolved, machineWhere(machine));
+  if (lookup.kind === "explicit") {
+    const { path } = lookup;
     return {
-      message: `DevHub could not find ${named}${where}.`,
-      shown: `${on}${path === resolved.configured ? path : `${resolved.configured}（${path}）`} が見つかりません。`,
+      message,
+      shown: `${on}${path === configured ? path : `${configured}（${path}）`} が見つかりません。`,
     };
   }
-  const name = `'${resolved.configured}'`;
-  const directories = resolved.lookup.directories;
-  if (directories.length === 0) {
+  if (lookup.directories.length === 0) {
     return {
-      message: `DevHub could not find ${name} on PATH${where} (PATH is empty).`,
-      shown: `${on}PATH に ${resolved.configured} が見つかりません（PATH が空です）。`,
+      message,
+      shown: `${on}PATH に ${configured} が見つかりません（PATH が空です）。`,
     };
   }
-  const shown = directories.slice(0, MAX_SEARCHED_DIRECTORIES);
-  const more = directories.length - shown.length;
+  const { shown, more } = searchedDirectories(lookup.directories);
   return {
-    message: `DevHub could not find ${name} on PATH${where} (looked in: ${shown.join(", ")}${more > 0 ? `, and ${String(more)} more` : ""}).`,
-    shown: `${on}PATH に ${resolved.configured} が見つかりません。`,
+    message,
+    shown: `${on}PATH に ${configured} が見つかりません。`,
     searched: [...shown, ...(more > 0 ? [`ほか ${String(more)} か所`] : [])],
   };
 }
@@ -91,9 +79,7 @@ export function runtimeUnavailable(
  * The same, for a sentence that is Japanese to both its readers (`reasonIn`):
  * whoever asked is told the places searched too, in that language.
  */
-export function runtimeUnavailableInJapanese(
-  resolved: SettingsUnavailableRuntimeWire,
-): Reason {
+export function runtimeUnavailableInJapanese(resolved: MissingProgram): Reason {
   const { shown, searched } = runtimeUnavailable(resolved);
   return {
     message:
@@ -120,7 +106,7 @@ export function runtimeUnavailableInJapanese(
  * the import is not why, which is a claim worth making on purpose.
  */
 export function executableMissing(
-  resolved: SettingsUnavailableRuntimeWire,
+  resolved: MissingProgram,
   loginFailure: Reason | undefined,
 ): Reason {
   const lookup = runtimeUnavailable(resolved);

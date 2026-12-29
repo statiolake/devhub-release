@@ -9,9 +9,11 @@
  * table).
  */
 
+import { fencedCode } from "../../../model/markdownCode";
 import type { SignatureHelp } from "../../../model/languageRequests";
 import { onMac } from "../entryKeys";
 import { defineHook, defineInsertAction } from "../registry";
+import { leavesInsert } from "../types";
 
 export const signatureHelp = defineInsertAction({
   id: "signatureHelp",
@@ -41,25 +43,30 @@ export const signatureCloseOnLeaving = defineHook({
   id: "signature.closeOnLeaving",
   on: "mode",
   run(ctx, event) {
-    if (event.from === "insert" && event.to !== "insert") ctx.signature.close();
+    if (leavesInsert(event)) ctx.signature.close();
   },
 });
 
-/** The active parameter's text, when the server names one. */
-function activeParameter(help: SignatureHelp): string | undefined {
-  const signature = help.signatures[help.active] as
-    | SignatureHelp["signatures"][number]
-    | undefined;
+/** The active signature, the parameter the server names in it, and that parameter's text. */
+function activeOf(help: SignatureHelp) {
+  type Signature = SignatureHelp["signatures"][number];
+  const signature = help.signatures[help.active] as Signature | undefined;
+  if (signature === undefined) return undefined;
   const parameter =
     help.activeParameter === undefined
       ? undefined
-      : (signature?.parameters[help.activeParameter] as
-          | SignatureHelp["signatures"][number]["parameters"][number]
+      : (signature.parameters[help.activeParameter] as
+          | Signature["parameters"][number]
           | undefined);
-  if (signature === undefined || parameter === undefined) return undefined;
-  return typeof parameter.label === "string"
-    ? parameter.label
-    : signature.label.slice(parameter.label[0], parameter.label[1]);
+  const label = parameter?.label;
+  return {
+    signature,
+    parameter,
+    name:
+      label === undefined || typeof label === "string"
+        ? label
+        : signature.label.slice(label[0], label[1]),
+  };
 }
 
 /**
@@ -71,23 +78,15 @@ export function signatureMarkdown(
   help: SignatureHelp,
   language: string,
 ): string | undefined {
-  const signature = help.signatures[help.active] as
-    | SignatureHelp["signatures"][number]
-    | undefined;
-  if (signature === undefined) return undefined;
+  const active = activeOf(help);
+  if (active === undefined) return undefined;
+  const { signature, parameter, name } = active;
   const parts: string[] = [];
   if (help.signatures.length > 1)
     parts.push(
       `*${String(help.active + 1)}/${String(help.signatures.length)}*`,
     );
-  parts.push("```" + language + "\n" + signature.label + "\n```");
-  const name = activeParameter(help);
-  const parameter =
-    help.activeParameter === undefined
-      ? undefined
-      : (signature.parameters[help.activeParameter] as
-          | SignatureHelp["signatures"][number]["parameters"][number]
-          | undefined);
+  parts.push(fencedCode(signature.label, language));
   if (name !== undefined) {
     parts.push(
       `**${name}**${parameter?.documentation ? `: ${parameter.documentation}` : ""}`,

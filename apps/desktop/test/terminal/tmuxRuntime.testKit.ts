@@ -7,7 +7,11 @@
  * case), so nothing here can touch the developer's own tmux.
  */
 
-import { anAgentId } from "../../src/model/ids.testKit";
+import { overriding } from "../../src/model/overriding.testKit";
+import { aTmuxRuntime } from "../../src/main/terminal/tmux.testKit";
+import { until, untilIs } from "../../src/model/waiting.testKit";
+import type { AgentId, WorkspaceId } from "../../src/model/ids";
+import { anAgentId, aWorkspaceId } from "../../src/model/ids.testKit";
 import { execFileSync } from "node:child_process";
 import {
   realpathSync,
@@ -36,7 +40,10 @@ import type {
   PtyWindowSpec,
   PtyWindow,
 } from "../../src/main/terminal/ptyWindows";
-import { TmuxTerminalRuntime } from "../../src/main/terminal/tmux";
+import type {
+  TmuxTerminalRuntime,
+  TmuxTerminalRuntimeOptions,
+} from "../../src/main/terminal/tmux";
 import { scratchDirectory } from "./scratch";
 import {
   TMUX,
@@ -44,7 +51,7 @@ import {
   tmuxSocketFiles,
   tmuxSocketDirectory,
 } from "../tmuxSockets";
-import { THIS_MACHINE } from "../../src/model/machineId";
+import { type MachineId, THIS_MACHINE } from "../../src/model/machineId";
 
 /**
  * An Agent's PTY on the runtime, as `AgentSessions` starts one
@@ -52,8 +59,8 @@ import { THIS_MACHINE } from "../../src/model/machineId";
  */
 export function agentWindow(
   target: {
-    readonly agentId: string;
-    readonly workspaceId: string;
+    readonly agentId: AgentId;
+    readonly workspaceId: WorkspaceId;
     readonly root: string;
     readonly machine?: string;
   },
@@ -89,14 +96,14 @@ export function respawnAgent(
 
 export async function agentPid(
   runtime: TmuxTerminalRuntime,
-  agent: { readonly agentId: string; readonly [field: string]: unknown },
+  agent: { readonly agentId: AgentId; readonly [field: string]: unknown },
 ): Promise<number> {
   return (await runtime.ptyWindow(agent.agentId)).pid;
 }
 
 export function closeAgent(
   runtime: TmuxTerminalRuntime,
-  agent: { readonly agentId: string; readonly [field: string]: unknown },
+  agent: { readonly agentId: AgentId; readonly [field: string]: unknown },
 ): Promise<void> {
   return runtime.ptyKill(agent.agentId);
 }
@@ -109,8 +116,8 @@ export async function listAgents(
 
 /** The PTY `serverUp` starts. */
 export const FIRST_PTY = {
-  agentId: "00000000-0000-4000-8000-0000000000f1",
-  workspaceId: "00000000-0000-4000-8000-0000000000f2",
+  agentId: anAgentId("00000000-0000-4000-8000-0000000000f1"),
+  workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000f2"),
 };
 
 /**
@@ -129,11 +136,6 @@ export async function serverUp(test: {
 }
 
 let sequence = 0;
-
-/** The owner id a test's DevHub writes, and a second Mac's on the same host. */
-export const OWNER = "0123456789abcdef0123456789abcdef";
-
-export const OTHER_OWNER = "fedcba9876543210fedcba9876543210";
 
 export interface Fixture {
   readonly home: string;
@@ -190,91 +192,46 @@ function countingTmux(home: string): {
  * branches on. That is exactly the seam under test: what DevHub does
  * *differently* on a machine that is not the one it runs on.
  */
-export function machineNamed(id: string): Runtime {
-  const here = localRuntime();
-  return new Proxy(here, {
-    get(target, property) {
-      if (property === "id") return id;
-      if (property === "where") return " on build.example.com";
-      const value = Reflect.get(target, property, target) as unknown;
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  }) as Runtime;
-}
+export const machineNamed = (id: MachineId): Runtime =>
+  overriding(localRuntime(), { id });
 
 export function fixture(
   label: string,
   environment?: Record<string, string>,
-  options?: {
+  {
+    counting: counts = false,
+    home: homeOf = (canonical) => canonical,
+    socket: given,
+    tmux = () => TMUX as string,
+    ...runtimeOptions
+  }: {
     readonly counting?: boolean;
-    readonly host?: Runtime;
-    readonly paneBinDirectory?: string;
-    readonly themeEnvironment?: () => Readonly<Record<string, string>>;
-    readonly paneTools?: { readonly directory: string };
-    readonly controlSocketPath?: string;
     /** The home as given to the runtime, in place of its canonical path. */
     readonly home?: (canonical: string) => string;
     /** Another fixture's socket: a second DevHub on the same server. */
     readonly socket?: SocketName;
-    /** The owner id this DevHub writes (`OWNER_OPTION`); one fixed id else. */
-    readonly owner?: string;
-    /** What the state names (`TmuxTerminalRuntimeOptions.named`); nothing else. */
-    readonly named?: { workspaces: Set<string>; agents: Set<string> };
     /** A tmux of the test's own, written in the fixture's home. */
     readonly tmux?: (home: string) => string;
-    readonly timeoutMs?: number;
-    /** Where the runtime's anomalies go; absent, the log. */
-    readonly reportAnomaly?: (failure: unknown, what: string) => void;
-  },
+  } & Omit<Partial<TmuxTerminalRuntimeOptions>, "tmux" | "context"> = {},
 ): Fixture {
   sequence += 1;
   const canonical = realpathSync(scratchDirectory(`tmux-${label}`));
-  const home = options?.home?.(canonical) ?? canonical;
-  const socket =
-    options?.socket ?? socketName(`dh${label}${process.pid}${sequence}`);
-  const counting = options?.counting
+  const home = homeOf(canonical);
+  const socket = given ?? socketName(`dh${label}${process.pid}${sequence}`);
+  const counting = counts
     ? countingTmux(home)
     : {
-        path: options?.tmux?.(home) ?? (TMUX as string),
+        path: tmux(home),
         runs: () => 0,
         argvs: () => [],
       };
-  const runtime = new TmuxTerminalRuntime({
-    owner: options?.owner ?? OWNER,
-    historyLines: () => 2000,
-    named: () => options?.named ?? { workspaces: new Set(), agents: new Set() },
-    context: {
-      home,
-      environment: { ...process.env, ...environment },
+  const runtime = aTmuxRuntime(
+    { home, socket, tmux: counting.path },
+    {
+      context: { home, environment: { ...process.env, ...environment } },
+      ...runtimeOptions,
     },
-    tmux: {
-      kind: "resolved",
-      path: counting.path,
-      environment: {},
-    },
-    shell: () => "",
-    tmuxArgs: [],
-    effectiveSocketName: socket,
-    timeoutMs: options?.timeoutMs ?? 10_000,
-    ...(options?.reportAnomaly === undefined
-      ? {}
-      : { reportAnomaly: options.reportAnomaly }),
-    // Scratch stays inside the repository, never in the OS temp directory.
-    scratchDirectory: home,
-    ...(options?.host === undefined ? {} : { host: options.host }),
-    ...(options?.paneBinDirectory === undefined
-      ? {}
-      : { paneBinDirectory: options.paneBinDirectory }),
-    ...(options?.themeEnvironment === undefined
-      ? {}
-      : { themeEnvironment: options.themeEnvironment }),
-    ...(options?.paneTools === undefined
-      ? {}
-      : { paneTools: options.paneTools }),
-    ...(options?.controlSocketPath === undefined
-      ? {}
-      : { controlSocketPath: options.controlSocketPath }),
-  });
+  );
   const created = {
     home,
     runtime,
@@ -325,34 +282,23 @@ export function launchFiles(home: string): readonly string[] {
 }
 
 /** One variable of a session's environment, as tmux will hand it to a pane. */
-export function sessionEnvironment(
+export const sessionEnvironment = (
   socket: string,
   session: string,
+  name: string,
+) => variable(socket, ["-t", session], name);
+
+function variable(
+  socket: string,
+  where: readonly string[],
   name: string,
 ): string | undefined {
   let output: string;
   try {
-    output = execFileSync(
-      TMUX as string,
-      [
-        "-f",
-        "/dev/null",
-        "-L",
-        socket,
-        "show-environment",
-        "-t",
-        session,
-        name,
-      ],
-      {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        env: { ...process.env, TMUX: undefined } as never,
-      },
-    ).trim();
+    output = tmuxRead(socket, ["show-environment", ...where, name]).trim();
   } catch {
-    // Not a swallow: `unknown variable` is tmux's answer to "this session sets
-    // no such variable", and that is the answer being asked for.
+    // Not a swallow: `unknown variable` is tmux's answer to "there is no such
+    // variable", and that is the answer being asked for.
     return undefined;
   }
   return output.startsWith(`${name}=`)
@@ -372,11 +318,8 @@ export function sessionEnvironment(
  * anything is written to it; a file that merely exists could still be empty.
  */
 export async function paneWrote(path: string): Promise<string> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (existsSync(path)) return readFileSync(path, "utf8");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error(`the pane never wrote ${path}`);
+  await until(`the pane wrote ${path}`, () => existsSync(path));
+  return readFileSync(path, "utf8");
 }
 
 /** A pane's shell writing `value` to `path` whole, for `paneWrote` to read. */
@@ -385,32 +328,12 @@ export function published(value: string, path: string): string {
 }
 
 /** The id of a session's pane, as tmux names it (`%3`). */
-export function paneId(socket: string, session: string): string {
-  return execFileSync(
-    TMUX as string,
-    [
-      "-f",
-      "/dev/null",
-      "-L",
-      socket,
-      "display-message",
-      "-p",
-      "-t",
-      session,
-      "#{pane_id}",
-    ],
-    {
-      encoding: "utf8",
-      env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined } as never,
-    },
-  ).trim();
-}
+export const paneId = (socket: string, session: string): string =>
+  paneSays(socket, session, "#{pane_id}");
 
+/** tmux acts, asked from outside DevHub. */
 export function tmuxOutside(socket: string, args: readonly string[]): void {
-  execFileSync(TMUX as string, ["-f", "/dev/null", "-L", socket, ...args], {
-    stdio: "ignore",
-    env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined } as never,
-  });
+  tmuxRead(socket, args);
 }
 
 /** What tmux answers, from outside DevHub. */
@@ -420,10 +343,19 @@ export function tmuxRead(socket: string, args: readonly string[]): string {
     ["-f", "/dev/null", "-L", socket, ...args],
     {
       encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
       env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined } as never,
     },
   );
 }
+
+/** What one pane says to a tmux format. */
+export const paneSays = (
+  socket: string,
+  target: string,
+  format: string,
+): string =>
+  tmuxRead(socket, ["display-message", "-p", "-t", target, format]).trim();
 
 /**
  * These suites run against one real tmux on this machine, so the per-machine
@@ -442,105 +374,33 @@ export const deadline = (runtime: TmuxTerminalRuntime) =>
   OperationDeadline.in(runtime.timeoutMs);
 
 /** Until the pane's foreground process is one of `names` (`pane_current_command`). */
-export async function untilRunning(
+export const untilRunning = (
   socket: string,
   target: string,
   names: readonly string[],
-): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    const running = execFileSync(
-      TMUX as string,
-      [
-        "-f",
-        "/dev/null",
-        "-L",
-        socket,
-        "display-message",
-        "-p",
-        "-t",
-        target,
-        "#{pane_current_command}",
-      ],
-      {
-        encoding: "utf8",
-        env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined } as never,
-      },
-    ).trim();
-    if (names.includes(running)) return;
-    if (Date.now() > deadline)
-      throw new Error(`the pane runs ${running}, not ${names.join(" or ")}`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
+): Promise<string> =>
+  untilIs(
+    `the pane runs ${names.join(" or ")}`,
+    () => paneSays(socket, target, "#{pane_current_command}"),
+    (running) => names.includes(running),
+  );
 
-/** Whether `pid` is a running process: not gone, and not a zombie. */
-export function living(pid: number): boolean {
-  try {
-    const stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
-      encoding: "utf8",
-    }).trim();
-    return stat.length > 0 && !stat.startsWith("Z");
-  } catch {
-    return false;
-  }
-}
+export const untilGone = (sessions: AgentSessions, agentId: AgentId) =>
+  until("the Agent's session goes with its command", async () =>
+    (await sessions.list(THIS_MACHINE)).every((one) => one.agentId !== agentId),
+  );
 
-export async function untilGone(
-  sessions: AgentSessions,
-  agentId: string,
-): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const live = await sessions.list(THIS_MACHINE);
-    if (!live.some((one) => one.agentId === agentId)) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error("the Agent session outlived its command");
-}
-
-export async function untilTitle(
-  sessions: AgentSessions,
-  agentId: string,
-): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const live = await sessions.list(THIS_MACHINE);
-    if (live.some((one) => one.agentId === agentId && one.title !== "")) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error("the Agent never set a title");
-}
+export const untilTitle = (sessions: AgentSessions, agentId: AgentId) =>
+  until("the Agent sets a title", async () =>
+    (await sessions.list(THIS_MACHINE)).some(
+      (one) => one.agentId === agentId && one.title !== "",
+    ),
+  );
 
 /** One pane's title, read from outside the runtime under test. */
-export function paneTitle(socket: string, session: string): string {
-  return execFileSync(
-    TMUX as string,
-    ["-L", socket, "display-message", "-p", "-t", session, "#{pane_title}"],
-    {
-      encoding: "utf8",
-      env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined } as never,
-    },
-  ).trim();
-}
+export const paneTitle = (socket: string, session: string): string =>
+  paneSays(socket, session, "#{pane_title}");
 
 /** One variable of the server's global environment. */
-export function globalEnvironment(
-  socket: string,
-  name: string,
-): string | undefined {
-  try {
-    const output = execFileSync(
-      TMUX as string,
-      ["-f", "/dev/null", "-L", socket, "show-environment", "-g", name],
-      {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        env: { ...process.env, TMUX: undefined } as never,
-      },
-    ).trim();
-    return output.startsWith(`${name}=`)
-      ? output.slice(name.length + 1)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
+export const globalEnvironment = (socket: string, name: string) =>
+  variable(socket, ["-g"], name);

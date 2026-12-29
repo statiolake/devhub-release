@@ -15,10 +15,15 @@
  * which are left with nothing to answer them is read here (`dropUnanswered`).
  */
 
+import { cutTo } from "../../../model/cutText.js";
 import type { LiveRequest } from "../../../model/tokenRequest.js";
 import type { SessionId } from "../../../model/ids.js";
 import { standingOf, clearOf } from "../../../model/conversationStanding.js";
-import { isJsonObject, type JsonValue } from "../../../model/jsonValue.js";
+import {
+	isJsonObject,
+	type JsonValue,
+	sameJson,
+} from "../../../model/jsonValue.js";
 import {
 	TranscriptFold,
 	TranscriptInvariantError,
@@ -43,6 +48,8 @@ import {
 	type TurnStopped,
 	turnOf,
 	isUp,
+	type EntryLevel,
+	type StartedWorkState,
 } from "../../../model/conversation.js";
 import {
 	inWords,
@@ -56,9 +63,10 @@ import {
 	type UsageWindow,
 } from "../../../model/usage.js";
 import {
-	lastEnd,
 	sameRunningTasks,
 	turnRuns,
+	rewindTargets,
+	standingEnd,
 } from "../../../model/conversationReadings.js";
 import {
 	NOTICE_WORDS,
@@ -104,10 +112,16 @@ export interface TranscriptWriterOptions {
 /** A turn's end, as an adapter tells of it. */
 export interface TurnEnded extends Omit<TurnEndEntry, "kind"> {
 	/** `history`: read back from a session's past, which stops nothing now. */
-	readonly when: "live" | "history";
+	readonly when: ReadWhen;
 	/** The protocol's own signal that the provider refused the turn for want of a sign-in. */
 	readonly signedOut?: boolean;
 }
+
+/** Whether a line is heard as the CLI writes it, or read back. */
+export type ReadWhen = "live" | "history";
+
+/** What is kept of a line that is no JSON, for the notice's detail. */
+export const rawStart = (line: string): string => cutTo(line, 4_000);
 
 export class TranscriptWriter {
 	/** The conversation's transcript (`ProtocolAdapter.fold`): what the adapter reads its next steps from. */
@@ -165,6 +179,21 @@ export class TranscriptWriter {
 		return this.fold.entry(id);
 	}
 
+	/** What `entry` started is in `state` now. */
+	spawnState(entry: ToolEntry, state: StartedWorkState): void {
+		if (entry.spawns === undefined || entry.spawns.state === state) return;
+		this.emit({
+			type: "entry",
+			entry: { ...entry, spawns: { ...entry.spawns, state } },
+		});
+	}
+
+	/** The conversation has no goal any more. */
+	goalGone(): void {
+		if (this.current.goal !== undefined)
+			this.emit({ type: "goal", goal: undefined });
+	}
+
 	/** The call with `id`, if that entry is one. */
 	tool(id: EntryId): ToolEntry | undefined {
 		const found = this.entry(id);
@@ -189,6 +218,15 @@ export class TranscriptWriter {
 		if (this.spent) {
 			throw new Error(
 				`this ${this.options.adapter()} adapter is spent: an earlier line broke it, and it takes nothing further`,
+			);
+		}
+	}
+
+	/** What takes back the turn `message` began: refused where it stands no longer. */
+	refuseUnlessRewindable(message: EntryId): void {
+		if (!rewindTargets(this.current).has(message)) {
+			throw new Error(
+				`${message} is not a message the conversation can be rewound to now`,
 			);
 		}
 	}
@@ -374,8 +412,7 @@ export class TranscriptWriter {
 	}
 
 	session(session: SessionFacts): void {
-		if (JSON.stringify(session) === JSON.stringify(this.current.session))
-			return;
+		if (sameJson(session, this.current.session)) return;
 		this.emit({ type: "session", session });
 	}
 
@@ -383,8 +420,7 @@ export class TranscriptWriter {
 	usage(news: Partial<Usage>): void {
 		const told = this.current.usage;
 		const usage = { ...(told ?? NO_USAGE), ...news };
-		if (JSON.stringify(usage) !== JSON.stringify(told))
-			this.emit({ type: "usage", usage });
+		if (!sameJson(usage, told)) this.emit({ type: "usage", usage });
 	}
 
 	/**
@@ -401,7 +437,7 @@ export class TranscriptWriter {
 			rateLimits: withRateLimits(this.current.usage?.rateLimits, windows),
 		});
 		if (refused === undefined) return false;
-		const end = turnRuns(this.current) ? undefined : lastEnd(this.current);
+		const end = standingEnd(this.current);
 		if (end?.stopped?.kind !== "limit" || end.stopped.resetsAt !== undefined)
 			return false;
 		const { resetsAt } = refused;
@@ -615,11 +651,7 @@ export class TranscriptWriter {
 
 	private publishMcp(): void {
 		const mcp = this.options.mcp?.();
-		if (
-			mcp === undefined ||
-			JSON.stringify(mcp) === JSON.stringify(this.current.mcp)
-		)
-			return;
+		if (mcp === undefined || sameJson(mcp, this.current.mcp)) return;
 		this.emit({ type: "mcp", mcp });
 	}
 
@@ -627,7 +659,7 @@ export class TranscriptWriter {
 		// Nothing is on its way to a CLI that is not there.
 		const asked =
 			this.current.state.phase === "ready" ? this.options.asked() : [];
-		if (JSON.stringify(asked) === JSON.stringify(this.current.asked)) return;
+		if (sameJson(asked, this.current.asked)) return;
 		this.emit({ type: "asked", asked });
 	}
 
@@ -640,7 +672,7 @@ export class TranscriptWriter {
 	 * detail, never drawn; `said` is logged unless it is only information.
 	 */
 	notice(
-		level: "info" | "warning" | "error",
+		level: EntryLevel,
 		words: NoticeLine,
 		said: string | undefined,
 		raw?: JsonValue,
@@ -680,7 +712,7 @@ export class TranscriptWriter {
 	 */
 	noticeOnce(
 		key: string,
-		level: "info" | "warning" | "error",
+		level: EntryLevel,
 		words: NoticeLine,
 		said: string | undefined,
 		raw: JsonValue | undefined,
@@ -749,7 +781,7 @@ export class TranscriptWriter {
 			"line",
 			NOTICE_WORDS.unread(this.agent),
 			`${this.program} printed a line DevHub cannot read (${why}); DevHub read past it`,
-			line.slice(0, 2000),
+			rawStart(line),
 		);
 	}
 
@@ -766,7 +798,7 @@ export class TranscriptWriter {
 	 */
 	private unfolded(line: string, error: TranscriptInvariantError): void {
 		let kind = "line";
-		let raw: JsonValue | undefined = line.slice(0, 2000);
+		let raw: JsonValue | undefined = rawStart(line);
 		try {
 			const parsed = JSON.parse(line) as unknown;
 			if (isJsonObject(parsed)) {

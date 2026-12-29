@@ -5,7 +5,7 @@
  * one of them counts: the count is exact. So the search never holds up the
  * page for them:
  *
- * - It runs in slices of a few milliseconds (`SLICE_MS`), one task each, so
+ * - It runs in slices of a few milliseconds (`SEARCH_SLICE_MS`), one task each, so
  *   typing, scrolling and the conversation's own drawing go on between them.
  *   The count grows as it goes (`status().complete` says when it is exact),
  *   and a new query drops what is left of the old one.
@@ -36,13 +36,16 @@
  * growing.
  */
 
-import { nextMatch, type FindOptions, type FindStatus } from "../../model/find";
+import { firstHolding } from "../../model/firstHolding";
+import {
+  nextMatch,
+  SEARCH_SLICE_MS,
+  type FindOptions,
+  type FindStatus,
+} from "../../model/find";
 import { isChunk, isFilling, isTopLevel, UNFILLED } from "./chunkElements";
 import { SectionText } from "./findInTranscript";
 import { nextTask, type Schedule } from "./nextTask";
-
-/** The longest a slice of searching runs before it lets the page go on. */
-export const SLICE_MS = 4;
 
 /** Where something is drawn, top to bottom, in the viewport's coordinates. */
 export interface Box {
@@ -134,16 +137,15 @@ function lowerBound(
   high: number,
   value: number,
 ): number {
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (values[middle]! < value) low = middle + 1;
-    else high = middle;
-  }
-  return low;
+  return firstHolding(low, high, (at) => values[at]! >= value);
 }
 
 /** What `at` says of one of a run of things: where it is drawn, or past which index it draws nothing. */
 type Placed = { readonly box: Box } | { readonly skipTo: number };
+
+/** The thing at `index`, drawn as `box`; none, and the next one is asked. */
+const drawnAt = (index: number, box: Box | undefined): Placed =>
+  box === undefined ? { skipTo: index + 1 } : { box };
 
 /**
  * The first index in `[low, high)` whose box reaches down to `top`, things
@@ -302,7 +304,7 @@ export class TranscriptSearch {
         top instanceof Element && !layout.drawn(top)
           ? undefined
           : layout.box(top);
-      return box === undefined ? { skipTo: index + 1 } : { box };
+      return drawnAt(index, box);
     };
     for (
       let index = firstReaching(0, sections.length, top, sectionAt);
@@ -343,16 +345,15 @@ export class TranscriptSearch {
       }
       if (outer === undefined) {
         const box = layout.box(node);
-        return box === undefined ? { skipTo: index + 1 } : { box };
+        return drawnAt(index, box);
       }
-      let low = index + 1;
-      let high = nodes.length;
-      while (low < high) {
-        const middle = (low + high) >> 1;
-        if (outer.contains(nodes[middle]!)) low = middle + 1;
-        else high = middle;
-      }
-      return { skipTo: low };
+      return {
+        skipTo: firstHolding(
+          index + 1,
+          nodes.length,
+          (at) => !outer.contains(nodes[at]!),
+        ),
+      };
     };
     const matchAt = (index: number): Range =>
       section.text.range(section.matches[index]!, length);
@@ -389,7 +390,7 @@ export class TranscriptSearch {
       // from its first match on view to its last.
       const boxOf = (index: number): Placed => {
         const box = layout.box(matchAt(index));
-        return box === undefined ? { skipTo: index + 1 } : { box };
+        return drawnAt(index, box);
       };
       for (
         match = firstReaching(match, end, top, boxOf);
@@ -507,7 +508,7 @@ export class TranscriptSearch {
   #run = (): void => {
     this.#cancel?.();
     this.#cancel = undefined;
-    const deadline = this.now() + SLICE_MS;
+    const deadline = this.now() + SEARCH_SLICE_MS;
     const over = () => this.now() >= deadline;
     while (this.#next >= 0) {
       const section = this.#sections[this.#next]!;

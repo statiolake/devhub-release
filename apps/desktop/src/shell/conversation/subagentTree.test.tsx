@@ -11,6 +11,11 @@
  * them, stand inside it where they happened.
  */
 
+import {
+  claudeLines,
+  printedLines,
+  type RecordedLine,
+} from "../../main/agent/conversation/recorded.testKit";
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import {
@@ -21,23 +26,10 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import {
-  claudeLines,
-  claudeTranscript,
-  codexLines,
-  codexTranscript,
-  type ClaudeLine,
-} from "./adapters.fixture";
-import {
-  draw,
-  entry,
-  installResizeObserver,
-  keysOn,
-  topLevel,
-} from "./surface.testKit";
+import { claudeTranscript, codexTranscript } from "./adapters.fixture";
+import { draw, entry, keysOn, topLevel } from "./surface.testKit";
 
 beforeAll(() => {
-  installResizeObserver();
   Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(cleanup);
@@ -50,19 +42,19 @@ function text(path: string): string {
 }
 
 const CLAUDE = claudeLines(text("fixtures/claude-subagent-turn.ndjson"));
-const HANDSHAKE = codexLines(
+const HANDSHAKE = printedLines(
   text("codex/fixtures/handshake.handwritten.ndjson"),
 );
-const CODEX = codexLines(text("codex/fixtures/subagent.handwritten.ndjson"));
+const CODEX = printedLines(text("codex/fixtures/subagent.handwritten.ndjson"));
 const MAIN = "00000000-0000-7000-8000-00000000000a";
 const CHILD = "00000000-0000-7000-8000-00000000000b";
 
-function received(value: unknown): ClaudeLine {
+function received(value: unknown): RecordedLine {
   return { side: "received", line: JSON.stringify(value) };
 }
 
 /** The Claude fixture up to and including the first line containing `marker`. */
-function claudeUntil(marker: string): readonly ClaudeLine[] {
+function claudeUntil(marker: string): readonly RecordedLine[] {
   const at = CLAUDE.findIndex((each) => each.line.includes(marker));
   if (at < 0) throw new Error(`the Claude fixture has no line with ${marker}`);
   return CLAUDE.slice(0, at + 1);

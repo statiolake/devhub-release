@@ -28,7 +28,7 @@ import {
   showTab,
 } from "../../../session/treeTabs";
 import type { ExCommand, ExContext } from "../../context";
-import { defineEx } from "../../registry";
+import { defineEx, defineExAs } from "../../registry";
 import { fileArgument } from "./files";
 
 /** `:tabnew [file]` `:tabe [file]`: a new tab with a window on it. */
@@ -121,16 +121,7 @@ export const tabprevious = defineEx({
   run: (ctx, command) => previous(ctx, command.args),
 });
 
-export const tabNext = defineEx({
-  name: "tabNext",
-  title: "前のタブページ（:tabprevious と同じ）",
-  english: "Previous tab page (same as :tabprevious)",
-  abbreviation: "tabN",
-  apart: true,
-  bar: true,
-  args: "raw",
-  run: (ctx, command) => previous(ctx, command.args),
-});
+export const tabNext = defineExAs(tabprevious, "tabNext", "tabN");
 
 function first(ctx: ExContext): void {
   ctx.session.apply(showTab(ctx.session.state, ctx.session.tabs(), 0));
@@ -147,16 +138,7 @@ export const tabfirst = defineEx({
   run: first,
 });
 
-export const tabrewind = defineEx({
-  name: "tabrewind",
-  title: "最初のタブページ（:tabfirst と同じ）",
-  english: "First tab page (same as :tabfirst)",
-  abbreviation: "tabr",
-  apart: true,
-  bar: true,
-  args: "none",
-  run: first,
-});
+export const tabrewind = defineExAs(tabfirst, "tabrewind", "tabr");
 
 export const tablast = defineEx({
   name: "tablast",

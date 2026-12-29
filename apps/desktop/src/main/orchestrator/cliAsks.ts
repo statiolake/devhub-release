@@ -4,6 +4,10 @@
  * question about a secret.
  */
 
+import { optionLine } from "../../model/optionLine.js";
+import { seeItsRequests } from "../../model/ruleCards.js";
+import { quoted } from "../../model/markdownQuote.js";
+import { denialWithWords } from "../../model/requestChoices.js";
 import { choiceAnswered } from "../../model/escalationRules.js";
 import { shortId } from "../../model/idNames.js";
 import { type TaskStates } from "./taskStates.js";
@@ -11,7 +15,7 @@ import { requestsDue } from "../../model/taskMoment.js";
 import {
 	taskMark,
 	type EscalationId,
-	type TaskId,
+	type TitledTask,
 } from "../../model/orchestrationIds.js";
 import type { AgentId } from "../../model/ids.js";
 import { troubleRef, escalationRef } from "../../model/raised.js";
@@ -25,13 +29,14 @@ import {
 	permissionMarks,
 	questionMarks,
 	readBrowserHandoverMarks,
-	readCredentialQuestionMarks,
 	type Condition,
 	agentCondition,
 	taskCondition,
+	questionCondition,
+	credentialQuestionOf,
 } from "../../model/condition.js";
 import { failureText, reasonOf } from "../../model/failure.js";
-import type { RequestChoice } from "../../model/conversation.js";
+import type { RequestChoice, RequestId } from "../../model/conversation.js";
 import {
 	EscalationError,
 	TITLE_LIMIT,
@@ -48,18 +53,26 @@ import { conditionOf } from "../../model/row.js";
 import { parseSubject } from "../../model/subject.js";
 import { overridingTrouble } from "../../model/forMaster.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
-import { fenced, type QuestionAsk } from "../../model/conversationReadings.js";
+import {
+	fenced,
+	type QuestionAsk,
+	askHeading,
+} from "../../model/conversationReadings.js";
 import type { TaskStore } from "./taskStore.js";
 import { EventDispatcher } from "./eventDispatcher.js";
 import { QUESTION_EVENT } from "./events.js";
 import { injected } from "../../model/injectedTexts.js";
-import { bothRead, type Reason } from "../../model/refusal.js";
+import { bothRead } from "../../model/refusal.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { DirectTalk } from "./directTalk.js";
 import type { Members } from "./members.js";
 import type { TaskActs } from "./taskActs.js";
 import type { Ledger } from "./ledger.js";
 import type { TaskTelling } from "./taskTelling.js";
+
+const OPEN_CARD_LABEL = "カードを開く";
+
+const OPEN_BROWSER_LABEL = "ブラウザを開く";
 
 export interface CliAsksPorts {
 	readonly states: TaskStates;
@@ -98,7 +111,7 @@ export interface CliAsksPorts {
 /** The person's button on a permission prompt's escalation, as its CLI takes it (`CliAsks.pressedChoice`). */
 export interface PressedChoice {
 	readonly agentId: AgentId;
-	readonly request: string;
+	readonly request: RequestId;
 	readonly choice: RequestChoice;
 }
 
@@ -236,7 +249,7 @@ export class CliAsks {
 			if (this.#passed.has(marks)) continue;
 			const unpassed = this.#unpassed.get(marks);
 			const deny =
-				ask.choices.find((one) => one.tone === "deny" && one.takesText) ??
+				denialWithWords(ask.choices) ??
 				ask.choices.find((one) => one.tone === "deny");
 			this.ports.telling.raiseDevhub(
 				{
@@ -362,8 +375,8 @@ export class CliAsks {
 	 */
 	declineQuestions(agents: readonly Agent[]): void {
 		for (const agent of agents) {
-			const ask = agent.question;
-			if (ask === undefined || agent.declining) continue;
+			const ask = agent.openQuestion;
+			if (ask === undefined) continue;
 			const key = questionMarks(agent.id, ask.request);
 			if (
 				this.#undeclinable.has(key) ||
@@ -416,10 +429,9 @@ export class CliAsks {
 	#raiseUntasked(agents: readonly Agent[]): void {
 		const store = this.ports.store;
 		for (const agent of agents) {
-			const ask = agent.question;
+			const ask = agent.openQuestion;
 			if (
 				ask === undefined ||
-				agent.declining ||
 				store.taskOfAgent(agent.id, agents) !== undefined ||
 				!this.ports.members.managed(agent.id)
 			)
@@ -433,7 +445,7 @@ export class CliAsks {
 						TITLE_LIMIT,
 					),
 					markdown: [
-						`- 質問: ${ask.questions[0]?.header ?? "質問"}`,
+						`- 質問: ${askHeading(ask)}`,
 						"",
 						questionWords(ask),
 						"",
@@ -445,8 +457,39 @@ export class CliAsks {
 		}
 	}
 
+	/** The question the notice of `marks` names; none, which it was read off this same pass, is said. */
+	#noticed(
+		task: Task,
+		marks: string,
+	): { readonly agent: Agent; readonly ask: QuestionAsk } | undefined {
+		const found = this.#questionOf(task, marks);
+		if (found === undefined)
+			this.ports.acts.actFailed(task.id, "question", {
+				message: `メンバーの質問の通知 (${marks}) が、待っている質問を指していない`,
+				shown: "取り次ぐはずの質問が、メンバーの会話に見つからない",
+			});
+		return found;
+	}
+
+	/**
+	 * Task `task`'s member's question that `marks` name goes to the person,
+	 * by DevHub, for the leader does not take it: `why`, and as the log says it.
+	 */
+	toBoard(task: Task, marks: string, why: string, logged: string): void {
+		const found = this.#noticed(task, marks);
+		if (found === undefined) return;
+		this.raiseQuestion(
+			found.agent,
+			task,
+			found.ask,
+			`${why}: DevHub がマスターに回した`,
+		);
+		this.ports.acts.actWorked(task.id, "question");
+		this.ports.host.log(`[devhub] ${marks}: ${logged}: forwarded to the board`);
+	}
+
 	/** The live question a `question` notice's marks name (its rule), on task `task`. */
-	questionOf(
+	#questionOf(
 		task: Task,
 		marks: string,
 	): { readonly agent: Agent; readonly ask: QuestionAsk } | undefined {
@@ -473,28 +516,20 @@ export class CliAsks {
 			(one) => one.kind === "question",
 		);
 		if (due === undefined) return;
-		const found = this.questionOf(task, due.marks);
-		// The notice is read off the live questions this same pass.
-		if (found === undefined) {
-			this.ports.acts.actFailed(task.id, "question", questionGone(due.marks));
-			return;
-		}
+		const found = this.#noticed(task, due.marks);
+		if (found === undefined) return;
 		// No leader to take it — none assigned, or the one listed is gone:
 		// the member would wait on nobody.
 		const reach = this.ports.telling.leaderReach();
 		if (reach === "starting") return;
 		if (reach === "gone") {
-			this.raiseQuestion(
-				found.agent,
+			this.toBoard(
 				task,
-				found.ask,
+				due.marks,
 				this.ports.store.orchestratorAgentId === undefined
-					? "リーダーが割り当てられていない: DevHub がマスターに回した"
-					: "リーダーが動いていない (止まった): DevHub がマスターに回した",
-			);
-			this.ports.acts.actWorked(task.id, "question");
-			this.ports.host.log(
-				`[devhub] ${due.marks}: no leader running: forwarded to the board`,
+					? "リーダーが割り当てられていない"
+					: "リーダーが動いていない (止まった)",
+				"no leader running",
 			);
 			return;
 		}
@@ -541,17 +576,10 @@ export class CliAsks {
 			.slice(0, OPTIONS_MAX);
 		const raised = this.ports.telling.raiseDevhub({
 			taskId: task.id,
-			condition: taskCondition(
-				"question",
-				task.id,
-				questionMarks(agent.id, ask.request),
-			),
+			condition: questionCondition(task.id, agent.id, ask.request),
 			agentId: agent.id,
 			...(leader ? { origin: "leader" as const } : {}),
-			title: cutTo(
-				`${agent.name} の質問: ${ask.questions[0]?.header ?? "質問"}`,
-				TITLE_LIMIT,
-			),
+			title: cutTo(`${agent.name} の質問: ${askHeading(ask)}`, TITLE_LIMIT),
 			markdown: [
 				`**${agent.name}** (${taskMark(task.id)}) の質問です${leader ? ` (リーダーから: ${why})` : ""}。`,
 				questionWords(ask),
@@ -591,7 +619,7 @@ export class CliAsks {
 		const ask = agent?.question;
 		if (agent === undefined || ask?.request !== request)
 			throw new EscalationError(
-				`${agentId} は問い ${request} を待っていません (答え済みか、聞かれていません)。devhub --tell agent requests ${agentId} で確かめてください。`,
+				`${agentId} は問い ${request} を待っていません (答え済みか、聞かれていません)。${seeItsRequests(agentId)}`,
 			);
 		const task = this.ports.members.taskOf(agentId);
 		if (task === undefined)
@@ -658,13 +686,13 @@ export class CliAsks {
 					TITLE_LIMIT,
 				),
 				markdown: [
-					`**${agent.name}** (${taskMark(task.id)}) がブラウザの操作を頼んでいます。「ブラウザを開く」で操作し、**Hand back** (\`Cmd+Q Cmd+T\`) で返してください。`,
+					`**${agent.name}** (${taskMark(task.id)}) がブラウザの操作を頼んでいます。「${OPEN_BROWSER_LABEL}」で操作し、**Hand back** (\`Cmd+Q Cmd+T\`) で返してください。`,
 					`- ページ: ${page}`,
-					...ask.text.split("\n").map((line) => `> ${line}`),
+					quoted(ask.text),
 				].join("\n"),
 				options: [BROWSER_DECLINE],
 				links: [link],
-				linkLabels: { [link]: "ブラウザを開く" },
+				linkLabels: { [link]: OPEN_BROWSER_LABEL },
 			});
 		}
 	}
@@ -723,14 +751,14 @@ export class CliAsks {
 						TITLE_LIMIT,
 					),
 					markdown: [
-						`**${agent.name}** (${taskMark(task.id)}) がシークレットを使おうとして、あなたの答えを待っています。下のフォームか、エージェントの会話のカードで答えてください (「カードを開く」)。入力した値はリーダーにもエージェントにも渡りません。`,
+						`**${agent.name}** (${taskMark(task.id)}) がシークレットを使おうとして、あなたの答えを待っています。下のフォームか、エージェントの会話のカードで答えてください (「${OPEN_CARD_LABEL}」)。入力した値はリーダーにもエージェントにも渡りません。`,
 						`- 用件: ${asked.title}`,
 						// The Agent's own words may be in it (a command line).
 						fenced(asked.what),
 					].join("\n"),
 					options: [CREDENTIAL_DECLINE],
 					links: [link],
-					linkLabels: { [link]: "カードを開く" },
+					linkLabels: { [link]: OPEN_CARD_LABEL },
 				});
 			}
 	}
@@ -741,26 +769,13 @@ export class CliAsks {
 	 * question already over is left as it is.
 	 */
 	declineCredential(escalation: Escalation): void {
-		if (
-			escalation.kind !== "credential_question" ||
-			escalation.condition === undefined
-		)
-			return;
-		const marks = readCredentialQuestionMarks(escalation.condition.marks);
+		const marks = credentialQuestionOf(escalation);
 		if (marks === undefined) return;
 		const declined = this.ports.host.declineCredentialQuestion(marks);
 		this.ports.host.log(
 			`[secrets] ${escalationRef(escalation.id)}: ${declined ? `${marks.question} of ${shortId(marks.agentId)} refused` : `${marks.question} was over already`}`,
 		);
 	}
-}
-
-/** A member's question was to be given on, and none waits: the notice's `marks` name none. */
-export function questionGone(marks: string): Reason {
-	return {
-		message: `メンバーの質問の通知 (${marks}) が、待っている質問を指していない`,
-		shown: "取り次ぐはずの質問が、メンバーの会話に見つからない",
-	};
 }
 
 /** The marks of what `agent`'s CLI asks a permission for; undefined: it asks for none. */
@@ -773,7 +788,7 @@ function promptMarks(agent: Agent): string | undefined {
 function promptCondition(
 	task: Task,
 	agent: Agent,
-	ask: { readonly request: string },
+	ask: { readonly request: RequestId },
 ): Condition {
 	return taskCondition(
 		"permission",
@@ -809,7 +824,7 @@ function questionWords(ask: QuestionAsk): string {
 				`**${one.header}** ${one.text}${one.multiSelect ? " (複数選べる)" : ""}${one.allowsOther ? " (自由記述も可)" : ""}`,
 				...one.options.map((option) => {
 					n += 1;
-					return `${String(n)}. ${option.label}${option.description === "" ? "" : ` — ${option.description}`}`;
+					return optionLine(n, option);
 				}),
 			].join("\n"),
 		)
@@ -818,8 +833,8 @@ function questionWords(ask: QuestionAsk): string {
 
 /** The line to the leader: the question, and how to answer or forward it. */
 export function memberQuestionMessage(
-	agent: { readonly id: string; readonly name: string },
-	task: { readonly id: TaskId; readonly title: string },
+	agent: { readonly id: AgentId; readonly name: string },
+	task: TitledTask,
 	ask: QuestionAsk,
 ): string {
 	return [

@@ -5,6 +5,7 @@
  * one read, even at the same pid.
  */
 
+import { until } from "../../model/waiting.testKit.js";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -13,6 +14,7 @@ import {
 	treeLines,
 	treeProcesses,
 } from "./processTree.js";
+import { pidRunning } from "../ownedProcess.testKit.js";
 
 const started: ChildProcess[] = [];
 
@@ -52,30 +54,10 @@ function treeOf(pid: number) {
 	);
 }
 
-/** Running, and not a zombie its parent (this test) has yet to reap. */
-function running(pid: number): boolean {
-	try {
-		const state = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
-			encoding: "utf8",
-		}).trim();
-		return state !== "" && !state.startsWith("Z");
-	} catch {
-		return false;
-	}
-}
-
-async function until(check: () => boolean, what: string): Promise<void> {
-	for (let tries = 0; tries < 100; tries += 1) {
-		if (check()) return;
-		await new Promise((resolve) => setTimeout(resolve, 50));
-	}
-	throw new Error(`timed out waiting for ${what}`);
-}
-
 describe("a process tree, by pid and start", () => {
 	it("reads every process of a tree with when it started", async () => {
 		const root = sleeper();
-		await until(() => treeOf(root.pid!).length === 2, "the sleep under it");
+		await until("the sleep under it", () => treeOf(root.pid!).length === 2);
 		const tree = treeOf(root.pid!);
 		expect(tree.map((one) => one.pid)).toContain(root.pid);
 		for (const one of tree) expect(one.start).toMatch(/\S/u);
@@ -95,7 +77,7 @@ describe("a process tree, by pid and start", () => {
 			"reap",
 			treeLines([other, ...stoppedTree]),
 		]);
-		expect(running(kept.pid!)).toBe(true);
-		for (const one of stoppedTree) expect(running(one.pid)).toBe(false);
+		expect(pidRunning(kept.pid!)).toBe(true);
+		for (const one of stoppedTree) expect(pidRunning(one.pid)).toBe(false);
 	});
 });

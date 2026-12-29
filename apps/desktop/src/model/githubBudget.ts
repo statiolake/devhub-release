@@ -21,6 +21,7 @@
  * - **live** otherwise.
  */
 
+import { grouped } from "./amounts.js";
 import type { Reason } from "./refusal.js";
 
 /** Which of GitHub's APIs a request went to: each has its own budget. */
@@ -118,6 +119,10 @@ export function rateShare(rate: GitHubRate): number {
   return rate.limit > 0 ? rate.remaining / rate.limit : 1;
 }
 
+/** The same as a whole percent, as it is read. */
+export const ratePercent = (rate: GitHubRate): string =>
+  `${String(Math.round(rateShare(rate) * 100))}%`;
+
 /** How many times slower to poll as a rate runs down: 1 while at least half is left. */
 export function slowdown(rate: GitHubRate): number {
   const share = rateShare(rate);
@@ -198,7 +203,7 @@ export function rateWords(
   verdict: RateVerdict,
   time: (at: number) => string,
 ): string {
-  const reading = `${rate.remaining.toLocaleString()} / ${rate.limit.toLocaleString()} left, ${rate.used.toLocaleString()} used, resets ${time(rate.resetAt)}`;
+  const reading = `${grouped(rate.remaining)} / ${grouped(rate.limit)} left, ${grouped(rate.used)} used, resets ${time(rate.resetAt)}`;
   switch (verdict.kind) {
     case "live":
       return reading;
@@ -236,7 +241,7 @@ export function rateScreenWords(
   verdict: RateVerdict,
   time: (at: number) => string,
 ): string {
-  const reading = `残り ${rate.remaining.toLocaleString()} / ${rate.limit.toLocaleString()}、使用 ${rate.used.toLocaleString()}、${time(rate.resetAt)} にリセット`;
+  const reading = `残り ${grouped(rate.remaining)} / ${grouped(rate.limit)}、使用 ${grouped(rate.used)}、${time(rate.resetAt)} にリセット`;
   switch (verdict.kind) {
     case "live":
       return reading;

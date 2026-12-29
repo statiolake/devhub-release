@@ -19,6 +19,7 @@
  */
 
 import { whenIdle } from "../whenIdle";
+import { PERSON_ACTS } from "../personActs";
 
 /** How long nothing has happened before anything is made ready. */
 export const PREPARE_QUIET_MS = 500;
@@ -49,7 +50,6 @@ interface Job {
   left: string[] | undefined;
 }
 
-const ACTS = ["keydown", "pointerdown", "wheel", "touchstart"] as const;
 const LISTENING = { capture: true, passive: true } as const;
 
 export class PrepareAhead {
@@ -91,14 +91,14 @@ export class PrepareAhead {
     if (this.#working) return;
     this.#working = true;
     this.disturb();
-    for (const act of ACTS)
+    for (const act of PERSON_ACTS)
       window.addEventListener(act, this.disturb, LISTENING);
     this.#wait();
   }
 
   #rest(): void {
     this.#working = false;
-    for (const act of ACTS)
+    for (const act of PERSON_ACTS)
       window.removeEventListener(act, this.disturb, LISTENING);
   }
 

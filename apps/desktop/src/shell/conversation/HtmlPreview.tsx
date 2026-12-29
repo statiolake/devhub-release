@@ -17,12 +17,16 @@
  * height that the person can drag taller (`resize`), and scrolls inside.
  */
 
-import { memo, useMemo, useState } from "react";
-import { Lightbox } from "./Lightbox";
+import { kilobytes } from "../../model/amounts";
+import { underPolicy } from "../../model/htmlPolicy";
+import { memo, useMemo } from "react";
+import { useEnlarged, Lightbox } from "./Lightbox";
 import { useConversationActions } from "./ConversationContext";
 import { CopyButton } from "./CopyButton";
 import type { PreviewProps } from "./Preview";
 import { COPY_SOURCE, headerLanguage, PreviewFigure } from "./PreviewFigure";
+
+const HTML_PREVIEW = "HTML プレビュー";
 
 /** What a previewed page may load: only what it carries. */
 export const HTML_CSP = [
@@ -50,14 +54,15 @@ export const MAX_HTML_SOURCE = 2 * 1024 * 1024;
  * document around it, in the light scheme a page has by default.
  */
 export function htmlDocument(html: string): string {
-  const policy = `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}">`;
-  const head = `${policy}<meta charset="utf-8"><base target="_blank">`;
-  const doctype = /^\s*<!doctype[^>]*>/iu.exec(html);
-  if (doctype !== null) {
-    return `${doctype[0]}${head}${html.slice(doctype[0].length)}`;
-  }
-  if (/^\s*<html[\s>]/iu.test(html)) return `<!doctype html>${head}${html}`;
-  return `<!doctype html>${head}<style>:root{color-scheme:light;font-family:system-ui,sans-serif}</style>${html}`;
+  const head = `<meta charset="utf-8"><base target="_blank">`;
+  const whole = /^\s*<(?:!doctype|html[\s>])/iu.test(html);
+  return underPolicy(
+    html,
+    HTML_CSP,
+    whole
+      ? head
+      : `${head}<style>:root{color-scheme:light;font-family:system-ui,sans-serif}</style>`,
+  );
 }
 
 /** The frame itself, at whatever size its box gives it. */
@@ -93,7 +98,7 @@ export const HtmlPreview = memo(function HtmlPreview({
 }: PreviewProps) {
   const { writeClipboard } = useConversationActions();
   const tooLarge = code.length > MAX_HTML_SOURCE;
-  const [enlarged, setEnlarged] = useState(false);
+  const { enlarged, enlarge, close } = useEnlarged(!tooLarge);
   return (
     <PreviewFigure
       kind="html"
@@ -102,23 +107,22 @@ export const HtmlPreview = memo(function HtmlPreview({
       copy={<CopyButton text={code} label="HTML をコピー" />}
       menu={[{ ...COPY_SOURCE, run: () => writeClipboard(code) }]}
       className="conversation-html-preview"
-      enlarge={tooLarge ? undefined : () => setEnlarged(true)}
+      enlarge={tooLarge ? undefined : enlarge}
     >
       {tooLarge ? (
         <p className="conversation-diagram-error" role="note">
-          ページを表示しません: 大きすぎます（{Math.round(code.length / 1024)}{" "}
-          KB）。
+          ページを表示しません: 大きすぎます（{kilobytes(code.length)}）。
         </p>
       ) : (
         <div className="conversation-html-stage">
-          <HtmlFrame code={code} title="HTML プレビュー" />
+          <HtmlFrame code={code} title={HTML_PREVIEW} />
         </div>
       )}
       {enlarged ? (
-        <Lightbox label="HTML プレビュー" onClose={() => setEnlarged(false)}>
+        <Lightbox label={HTML_PREVIEW} onClose={close}>
           <HtmlFrame
             code={code}
-            title="HTML プレビュー（拡大）"
+            title={`${HTML_PREVIEW}（拡大）`}
             className="conversation-html-frame conversation-lightbox-page"
           />
         </Lightbox>

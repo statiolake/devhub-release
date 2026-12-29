@@ -21,7 +21,11 @@
  * (`unansweredSources`), for the list to say that it may not be all.
  */
 
-import { meansAbsent } from "../runtime/meansAbsent.js";
+import { isHiddenFrom } from "../../model/hiddenName.js";
+import { meansAbsent } from "../../model/meansAbsent.js";
+import { byName } from "../../model/nameOrder.js";
+import { SETTINGS_HEADINGS } from "../../model/settingsSections.js";
+import { endedAs, programEnded } from "../../model/endedWords.js";
 import { privacyRefusals } from "./privacyRefusals.js";
 import { withPathShortfall } from "./loginEnvironment.js";
 import type { Dirent } from "node:fs";
@@ -56,6 +60,7 @@ import { expandHome, isHomeOrAbsolutePath } from "../../model/homePath.js";
 import { localRuntime } from "../runtime/registry.js";
 import { readWorktreeFolder } from "./worktreeFolder.js";
 import { baseName, stripSlashes } from "../../model/pathNames.js";
+import { limitLength } from "../../model/amounts.js";
 
 /**
  * How many rows a list on screen is given for one query. The rest are counted
@@ -73,7 +78,7 @@ export type PickerQuery =
 	| { readonly takes: (path: string) => boolean };
 
 interface RunState {
-	readonly operationId: string;
+	readonly searchId: string;
 	sequence: number;
 	/**
 	 * Cancelled when nobody waits for the run. The walk looks at it between
@@ -108,7 +113,7 @@ function unansweredSources(
 	const each = unanswered.toSorted((left, right) => left.rank - right.rank);
 	return {
 		message: `Not every workspace source answered, so something may be missing: ${each.map((one) => `"${one.id}": ${one.reason.message}`).join("; ")}. Check them in Settings (workspace_sources in config.toml).`,
-		shown: `答えなかったソースがあるため、足りないものがあるかもしれません。${each.map((one) => `「${one.id}」: ${one.reason.shown}`).join("、")}。設定の「ワークスペースのソース」を確かめてください。`,
+		shown: `答えなかったソースがあるため、足りないものがあるかもしれません。${each.map((one) => `「${one.id}」: ${one.reason.shown}`).join("、")}。設定の「${SETTINGS_HEADINGS.sources}」を確かめてください。`,
 	};
 }
 
@@ -118,7 +123,7 @@ export type PickerEmit = (event: WorkspacePickerEvent) => void;
 export function startWorkspacePicker(
 	config: Config,
 	query: PickerQuery,
-	operationId: string,
+	searchId: string,
 	emit: PickerEmit,
 	/**
 	 * What day it is, for the sources that name one.
@@ -130,7 +135,7 @@ export function startWorkspacePicker(
 	now: () => Date = () => new Date(),
 ): () => void {
 	const state: RunState = {
-		operationId,
+		searchId,
 		sequence: 0,
 		cancel: new CancellationToken(),
 		candidateCount: 0,
@@ -142,7 +147,7 @@ export function startWorkspacePicker(
 
 	emit({
 		kind: "started",
-		operationId,
+		searchId,
 		sequence: next(),
 		sourceCount: config.workspace_sources.length,
 	});
@@ -190,12 +195,11 @@ export function startWorkspacePicker(
 			seen.add(path);
 			offered.add(path);
 			state.candidateCount += 1;
-			// A folder that is not there yet is no checkout of anything.
-			const worktree = !missing && (await gitCheckout(path)) === "git_worktree";
+			const worktree = await isWorktree(path, missing);
 			if (state.cancel.isCancelled) return;
 			emit({
 				kind: "candidate",
-				operationId,
+				searchId,
 				sequence: next(),
 				label,
 				searchText: namesOf(path),
@@ -233,7 +237,7 @@ export function startWorkspacePicker(
 		}
 		emit({
 			kind: "source-completed",
-			operationId,
+			searchId,
 			sequence: next(),
 			sourceId: source.id,
 			candidateCount: state.candidateCount,
@@ -247,14 +251,13 @@ export function startWorkspacePicker(
 			? folders
 			: [...folders, missing]) {
 			const isMissing = path === missing;
-			const worktree =
-				!isMissing && (await gitCheckout(path)) === "git_worktree";
+			const worktree = await isWorktree(path, isMissing);
 			if (state.cancel.isCancelled) return;
 			offered.add(path);
 			const written = abbreviateHome(path, home);
 			emit({
 				kind: "candidate",
-				operationId,
+				searchId,
 				sequence: next(),
 				label: baseName(path),
 				// With its slash too: typed so, it is still this folder.
@@ -288,12 +291,12 @@ export function startWorkspacePicker(
 		...config.workspace_sources.map((source, rank) => runSource(source, rank)),
 	]).then(() => {
 		if (state.cancel.isCancelled) {
-			emit({ kind: "cancelled", operationId, sequence: next() });
+			emit({ kind: "cancelled", searchId, sequence: next() });
 			return;
 		}
 		emit({
 			kind: "completed",
-			operationId,
+			searchId,
 			sequence: next(),
 			candidateCount: state.candidateCount,
 			cancelled: false,
@@ -361,9 +364,9 @@ async function typedFolders(
 	}
 	for (const entry of entries
 		.filter((one) => one.name.toLowerCase().startsWith(like))
-		.sort((a, b) => a.name.localeCompare(b.name))) {
+		.sort((a, b) => byName(a.name, b.name))) {
 		if (folders.length >= MAX_TYPED) break;
-		if (entry.name.startsWith(".") && !begins.startsWith(".")) continue;
+		if (isHiddenFrom(entry.name, begins)) continue;
 		const path = join(directory, entry.name);
 		if (path === named) continue;
 		if (
@@ -401,6 +404,11 @@ async function gitCheckout(
 	} catch {
 		return undefined;
 	}
+}
+
+/** Whether the folder a row is of is a worktree; one that is not there yet (`missing`) is no checkout of anything. */
+async function isWorktree(path: string, missing: boolean): Promise<boolean> {
+	return !missing && (await gitCheckout(path)) === "git_worktree";
 }
 
 async function matchesKind(
@@ -507,10 +515,10 @@ async function runCommandSource(
 		throw commandNotRun(command, source.timeout_ms, failure);
 	});
 	if (ended.code !== 0) {
-		const said = programWhy(ended.stderr.toString("utf8"));
+		const said = programWhy(ended.stderr);
 		throw new Refusal(
-			`${command} ${ended.code === null ? `was ended by ${String(ended.signal)}` : `exited with ${String(ended.code)}`}${said === "" ? "" : ` (${said})`}`,
-			`${command} が${ended.code === null ? ` ${String(ended.signal)} で止められました` : `終了コード ${String(ended.code)} で終わりました`}${said === "" ? "" : `（${said}）`}`,
+			`${command} ended (${endedAs(ended)})${said === "" ? "" : ` (${said})`}`,
+			`${programEnded(command, ended)}${said === "" ? "" : `（${said}）`}`,
 		);
 	}
 	for (const line of ended.stdout.toString("utf8").split("\n")) {
@@ -528,10 +536,9 @@ function commandNotRun(
 ): unknown {
 	if (!(failure instanceof ProgramFailure)) return failure;
 	if (failure.end === "timed-out") {
-		const seconds = String(timeoutMs / 1000);
 		return new Refusal(
-			`${command} did not finish in ${seconds} s (its timeout_ms)`,
-			`${command} が ${seconds} 秒以内に終わりませんでした`,
+			`${command} did not finish in ${limitLength(timeoutMs, "en")} (its timeout_ms)`,
+			`${command} が ${limitLength(timeoutMs)}以内に終わりませんでした`,
 		);
 	}
 	const cause = failure.cause;

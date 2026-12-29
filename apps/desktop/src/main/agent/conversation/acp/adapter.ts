@@ -41,6 +41,7 @@
  * describes it, and is said so in `docs/agent-gui.md`.
  */
 
+import { listIn } from "../../../../model/record.js";
 import { isSessionId, type SessionId } from "../../../../model/ids.js";
 import { AGENT_KIND_NAMES, programOf } from "../../../../model/agentProfile.js";
 import { callTarget } from "../toolTitle.js";
@@ -67,6 +68,7 @@ import {
 	sessionUpdate,
 	stopReason,
 	stringField,
+	objectsField,
 } from "./wire.js";
 import {
 	toolChange,
@@ -127,6 +129,8 @@ import {
 	type SessionAsk,
 	type SessionFacts,
 	type SettingName,
+	SETTING_NAMES,
+	choiceLabel,
 	type SlashCommand,
 	type Transcript,
 } from "../../../../model/conversation.js";
@@ -382,14 +386,19 @@ export class AcpAdapter implements ProtocolAdapter {
 		});
 	}
 
+	/** The session, once the CLI has opened one. */
+	#opened() {
+		if (this.session === undefined)
+			throw new Error(`${this.name} has no session open yet`);
+		return this.session;
+	}
+
 	private send(
 		words: string,
 		images: readonly SentImage[],
 		origin: SentOrigin,
 	): void {
-		if (this.session === undefined) {
-			throw new Error(`${this.name} has no session open yet`);
-		}
+		const session = this.#opened();
 		if (this.prompt !== undefined) {
 			// ACP takes one prompt at a time: DevHub holds the message until
 			// the turn ends.
@@ -398,7 +407,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			);
 		}
 		this.call("session/prompt", {
-			sessionId: this.session,
+			sessionId: session,
 			prompt: [
 				...(words.length === 0 ? [] : [{ type: "text", text: words }]),
 				...images.map((image) => ({
@@ -421,10 +430,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		if (!this.settings.all[which].choices.some((choice) => choice.id === id)) {
 			throw new Error(`${id} is not a ${which} this ${this.name} offers`);
 		}
-		if (this.session === undefined) {
-			throw new Error(`${this.name} has no session open yet`);
-		}
-		const session = this.session;
+		const session = this.#opened();
 		return this.writer.step(undefined, () => {
 			if (which === "mode") {
 				this.call("session/set_mode", { sessionId: session, modeId: id });
@@ -639,7 +645,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			this.turnStarted = this.writer.lineAt;
 			this.endStreaming();
 			const prompt = field(params, "prompt");
-			const blocks = Array.isArray(prompt) ? prompt : [];
+			const blocks = listIn(prompt);
 			const meta = field(params, "_meta");
 			const origin = isJsonObject(meta)
 				? stringField(meta, ORIGIN_META)
@@ -698,7 +704,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			...(stopping !== undefined && stopping === this.prompt
 				? [{ control: "stop" } as const]
 				: []),
-			...(["model", "effort", "mode"] as const).flatMap((control) =>
+			...SETTING_NAMES.flatMap((control) =>
 				settings.has(control) ? [{ control }] : [],
 			),
 		];
@@ -868,10 +874,8 @@ export class AcpAdapter implements ProtocolAdapter {
 						: undefined;
 				if (this.options.kind === "acp")
 					this.agentName = info.title ?? info.name;
-				const methods = field(body, "authMethods");
-				this.authMethods = (Array.isArray(methods) ? methods : []).flatMap(
+				this.authMethods = objectsField(body, "authMethods").flatMap(
 					(method) => {
-						if (!isJsonObject(method)) return [];
 						const id = stringField(method, "id");
 						return id === undefined
 							? []
@@ -988,7 +992,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			NOTICE_WORDS.startModeNotOffered(
 				this.agent,
 				wanted.label,
-				choices.find((choice) => choice.id === current)?.label ?? current,
+				current === undefined ? undefined : choiceLabel(choices, current),
 			),
 			`${this.name} does not offer the mode \`${wanted.id}\` DevHub starts its sessions in; it offers ${choices.map((choice) => `\`${choice.id}\``).join(", ") || "none"}, and stays in \`${current ?? "its own"}\`.`,
 			undefined,
@@ -1227,10 +1231,8 @@ export class AcpAdapter implements ProtocolAdapter {
 			case "plan":
 				return this.plan(update);
 			case "available_commands_update": {
-				const commands = field(update, "availableCommands");
-				this.commands = (Array.isArray(commands) ? commands : []).flatMap(
+				this.commands = objectsField(update, "availableCommands").flatMap(
 					(command): SlashCommand[] => {
-						if (!isJsonObject(command)) return [];
 						const name = stringField(command, "name");
 						if (name === undefined) return [];
 						const input = field(command, "input");
@@ -1426,22 +1428,16 @@ export class AcpAdapter implements ProtocolAdapter {
 	}
 
 	private plan(update: JsonObject): void {
-		const entries = field(update, "entries");
-		const steps: PlanStep[] = (Array.isArray(entries) ? entries : []).flatMap(
-			(step) => {
-				if (!isJsonObject(step)) return [];
-				const status = stringField(step, "status");
-				return [
-					{
-						text: stringField(step, "content") ?? "",
-						status:
-							status === "completed" || status === "in_progress"
-								? status
-								: "pending",
-					},
-				];
-			},
-		);
+		const steps = objectsField(update, "entries").map((step): PlanStep => {
+			const status = stringField(step, "status");
+			return {
+				text: stringField(step, "content") ?? "",
+				status:
+					status === "completed" || status === "in_progress"
+						? status
+						: "pending",
+			};
+		});
 		this.endStreaming();
 		this.writer.emit({
 			type: "entry",

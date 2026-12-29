@@ -21,39 +21,34 @@
  * only.
  */
 
+import { sha256Hex } from "../../model/sha256.js";
+import type { Login } from "../../model/login.js";
 import { isWebAddress } from "../../model/outsideLinks.js";
 import { siteOf } from "../../model/site.js";
 import { meantForSsh, sshLoginHost, sshOrigin } from "../../model/sshLogin.js";
 import type { FileSaid } from "../storage/fileSaid.js";
-import { createHash } from "node:crypto";
 
 import {
 	devhubRef,
-	parseDevhubRef,
-	reservedRefProblem,
+	namedStoredRef,
 	SECRETS_PAGE,
 	type DevhubRef,
 	namespaceOf,
+	withRefUri,
 } from "../../model/secretRef.js";
 import { storeSecret, type SecretStore } from "./secretStore.js";
-import { SecretRecords } from "./secretRecords.js";
+import { SecretRecords, FILE_LEFT_ALONE } from "./secretRecords.js";
 import type { SecretValue } from "./secretValue.js";
 import { Refusal } from "../../model/refusal.js";
 
 /** One entry of DevHub's own: nothing in it is secret. */
-export interface LoginRecord {
+export interface LoginRecord extends Login {
 	/** Where its password is: `devhub://<namespace>/<name>`. */
 	readonly ref: DevhubRef;
-	/** The origins it is for: `https://console.example.test`. */
-	readonly origins: readonly string[];
-	/** The user id the form takes: `alice@example.test`. */
-	readonly user: string;
-	/** What the Agent chooses it by: `"admin test user"`. */
-	readonly hints: readonly string[];
 }
 
 /** An entry as it is given to be kept, its reference still text (`checkRecord`). */
-export type LoginEntry = Omit<LoginRecord, "ref"> & { readonly ref: string };
+export type LoginEntry = Login & { readonly ref: string };
 
 /** An origin as written, or why it is not one. */
 export function parseLoginOrigin(
@@ -165,11 +160,7 @@ export function matchLogins<T extends { readonly origins: readonly string[] }>(
 }
 
 /** A change of one entry (`secrets logins edit`): what is given replaces what was. */
-export interface LoginChange {
-	readonly origins?: readonly string[];
-	readonly user?: string;
-	readonly hints?: readonly string[];
-}
+export type LoginChange = Partial<Login>;
 
 /** `<state>/logins.json`: DevHub's login records (`secretRecords.ts`). */
 export class LoginBook extends SecretRecords<LoginRecord> {
@@ -184,9 +175,9 @@ export class LoginBook extends SecretRecords<LoginRecord> {
 					user: fields.text("user"),
 					hints: fields.texts("hints"),
 				}),
-				unread: `これは、DevHub に登録したログイン情報がどのサイトのどのユーザーのものかの記録です。ファイルには手を付けていません。読めるようになるまで、登録したログイン情報は使えず、追加も変更も削除もできません。パスワードは保存先に残っています。`,
+				unread: `これは、DevHub に登録したログイン情報がどのサイトのどのユーザーのものかの記録です。${FILE_LEFT_ALONE}読めるようになるまで、登録したログイン情報は使えず、追加も変更も削除もできません。パスワードは保存先に残っています。`,
 				anew: `${SECRETS_PAGE}でログインを登録し直してください。`,
-				encode: (record) => ({ ...record, ref: record.ref.uri }),
+				encode: withRefUri,
 			},
 			onUnread,
 		);
@@ -234,10 +225,7 @@ export class LoginBook extends SecretRecords<LoginRecord> {
 
 /** A record's reference, origins and user id checked; its origins normalized. */
 export function checkRecord(record: LoginEntry): LoginRecord {
-	const ref = parseDevhubRef(record.ref);
-	if ("problem" in ref) throw new Refusal(ref.problem);
-	const reserved = reservedRefProblem(ref);
-	if (reserved !== undefined) throw new Refusal(reserved);
+	const ref = namedStoredRef(record.ref);
 	if (record.origins.length === 0)
 		throw new Refusal(
 			`${record.ref} にオリジンがありません。--origin https://console.example.test のように 1 つ以上付けてください。`,
@@ -381,10 +369,7 @@ export function nameWords(text: string, most: number): string {
  */
 export function typedLoginName(origin: string, user: string): string {
 	const said = nameWords(`${origin.replace(/^[a-z]+:\/\//u, "")}-${user}`, 40);
-	const digest = createHash("sha256")
-		.update(`${origin}\n${user}`)
-		.digest("hex")
-		.slice(0, 8);
+	const digest = sha256Hex(`${origin}\n${user}`, 8);
 	return `typed-${said}-${digest}`;
 }
 
@@ -399,5 +384,10 @@ export function unlistedSourceWords(
 ): string {
 	return sources.includes(source)
 		? ""
-		: `ただし ${source} は [credentials] sources (${sources.length === 0 ? "なし" : sources.join(", ")}) にないため、エージェントの fill-login の候補にはなりません。使うなら settings.toml の [credentials] sources に "${source}" を加えてください。`;
+		: `ただし ${source} は [credentials] sources (${sourcesWords(sources)}) にないため、エージェントの fill-login の候補にはなりません。使うなら settings.toml の [credentials] sources に "${source}" を加えてください。`;
+}
+
+/** `[credentials] sources` as a sentence lists them. */
+export function sourcesWords(sources: readonly string[]): string {
+	return sources.length === 0 ? "なし" : sources.join(", ");
 }

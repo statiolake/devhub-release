@@ -8,6 +8,12 @@
  * is; none is highlighted until an arrow, so Return goes to what was typed.
  */
 
+import { entersBy } from "../components/shell/entersBy";
+import { whileAsked } from "../useReading";
+import { leavesBy } from "../components/shell/leavesBy";
+import type { BrowserTabId } from "../../model/browserTabId";
+import { FieldError } from "../components/FieldError";
+import type { ShownTab } from "../../model/browserStates";
 import { isImeComposing } from "../../model/ime";
 import { isBlankTab } from "../../model/browserAddress";
 import {
@@ -21,11 +27,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import type {
-  BrowserTabWire,
-  KnownAddressWire,
-  PageHostAction,
-} from "../../ipc/pageHost";
+import type { KnownAddressWire, PageHostAction } from "../../ipc/pageHost";
 import { notAnAddress, personUrl } from "../../model/browserAddress";
 import { searchText } from "../../model/fuzzy";
 import { nameWithKeys } from "../../model/keybindings";
@@ -36,6 +38,7 @@ import { useKeysByLine } from "../model/keysByLine";
 import { useFloatSlot } from "../window/floats";
 import { usePageHost } from "./pageHostBridge";
 import { commandLabel } from "../../model/commands";
+import { pageName } from "./pageName";
 
 /** What is typed in one tab's address and not gone to. */
 interface Typed {
@@ -65,7 +68,7 @@ function matching(known: readonly KnownAddressWire[], text: string) {
   const items = known.map((page) => ({
     ...page,
     id: page.url,
-    label: page.title === "" ? page.url : page.title,
+    label: pageName(page),
     searchText: searchText([page.title, page.url]),
   }));
   return openPicker(items, { query: text.trim() })
@@ -82,7 +85,7 @@ export function Address({
   disabled,
   lead,
 }: {
-  readonly tab: BrowserTabWire;
+  readonly tab: ShownTab;
   readonly act: (action: PageHostAction) => void;
   readonly toPage: () => void;
   /** Its tab is the browser's in front: `Cmd+L` is its. */
@@ -145,7 +148,7 @@ export function Address({
   // A blank tab's keys are its address's, until an address is given: the
   // page is on its way, and the keys are its.
   const [askedFor, setAskedFor] = useState<
-    { readonly tab: number | undefined; readonly url: string } | undefined
+    { readonly tab: BrowserTabId | undefined; readonly url: string } | undefined
   >(undefined);
   const asked = askedFor !== undefined && askedFor.tab === tab;
   useEffect(() => {
@@ -171,19 +174,15 @@ export function Address({
   );
   // Asked for as typing starts: what is known then is what is offered.
   const [known, setKnown] = useState<{
-    readonly tab: number | undefined;
+    readonly tab: BrowserTabId | undefined;
     readonly pages: readonly KnownAddressWire[];
   }>();
   const typing = typed !== undefined && typed.dismissed !== true;
   useEffect(() => {
     if (!typing) return;
-    let current = true;
-    void bridge.getKnownAddresses(tab).then((pages) => {
-      if (current) setKnown({ tab, pages });
+    return whileAsked(bridge.getKnownAddresses(tab), (pages) => {
+      setKnown({ tab, pages });
     });
-    return () => {
-      current = false;
-    };
   }, [bridge, tab, typing]);
   const refused = typed?.refused;
   const text = typed?.text;
@@ -258,18 +257,17 @@ export function Address({
             else setTyped({ ...typed, chosen: offered[key.to]!.url });
             return;
           }
-          if (event.key === "Escape" && offered.length > 0 && typed) {
+          if (typed !== undefined && entersBy(event)) {
+            if (typed.text.trim() !== "") go(typed.text);
+          }
+          if (!leavesBy(event)) return;
+          if (offered.length > 0 && typed) {
             // The list closes; what was typed stays.
             setTyped({ text: typed.text, dismissed: true });
             return;
           }
-          if (event.key === "Enter" && typed !== undefined) {
-            if (typed.text.trim() !== "") go(typed.text);
-          }
-          if (event.key === "Escape") {
-            setTyped(undefined);
-            toPage();
-          }
+          setTyped(undefined);
+          toPage();
         }}
       />
       {floats === null
@@ -291,14 +289,7 @@ export function Address({
                   }}
                 />
               ) : (
-                <p
-                  id={noteId}
-                  className="mac-field-note"
-                  data-tone="error"
-                  role="alert"
-                >
-                  {refused}
-                </p>
+                <FieldError id={noteId}>{refused}</FieldError>
               )}
             </div>,
             floats,

@@ -5,11 +5,14 @@
  * run by, whose every change they are told.
  */
 
+import { extensionOf } from "../../ipc/extensionBroker.js";
 import { join } from "node:path";
 import { reasonOf } from "../../model/failure.js";
 import { type Reason, Refusal } from "../../model/refusal.js";
 import type { FolderTrust } from "../trust/folderTrust.js";
 import { electron } from "../electron.js";
+import { changed } from "../pageStates.js";
+import { EXTENSION_CALLS } from "../../ipc/extensions.js";
 import {
 	electronChannel,
 	electronUiHost,
@@ -138,9 +141,7 @@ export function wireExtensionHosts(parts: ExtensionHostParts): ExtensionHosts {
 			deliver: (repository, place) =>
 				extensions.running.deliver(repository, place),
 			runUi: async (repository, port) => {
-				const extension = extensions.running
-					.config()
-					.extensions.find((one) => one.repository === repository);
+				const extension = extensionOf(extensions.running.config(), repository);
 				if (extension === undefined) {
 					throw new Refusal(`${repository} は動かせる拡張ではありません`);
 				}
@@ -163,6 +164,7 @@ export function wireExtensionHosts(parts: ExtensionHostParts): ExtensionHosts {
 		setRunSetting: (key, value, language) => {
 			editorSettings.setForRun(key, value, language);
 		},
+		partsChanged: () => changed(EXTENSION_CALLS.onExtensions),
 		programsCovered: (workspaceId, targets, where, delivered) =>
 			workspaceSettings.programsCovered(workspaceId, targets, where, delivered),
 		whyUntrusted: (workspaceId, asked) =>

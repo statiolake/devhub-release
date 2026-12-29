@@ -13,13 +13,23 @@
  * -p` brackets exactly when it did).
  */
 
+import { hexPairs } from "../../../model/hexText.js";
+import { PASTE_BUFFER_PREFIX } from "./names.js";
 import { randomBytes } from "node:crypto";
 import { Refusal } from "../../../model/refusal.js";
 import type { PtyInput } from "../ptyServer.js";
 import { keyParts, type Key } from "../../../model/vimKeys.js";
+import { hasControlCharacter } from "../../../model/controlCharacters.js";
 
 /** What a command names its window by until it is filled in. */
 export const PTY_TARGET = "\u0000pty-target";
+
+/** A command's `words` with its window filled in: `target`, a pane's id. */
+export const filledIn = (
+	words: readonly string[],
+	target: string,
+): readonly string[] =>
+	words.map((word) => (word === PTY_TARGET ? target : word));
 
 /**
  * How a word reaches tmux: `argv`, as a client's argument, where a
@@ -41,15 +51,6 @@ function nulRefused(): Refusal {
 export function tmuxWord(text: string): string {
 	if (text.includes("\0")) throw nulRefused();
 	return text.endsWith(";") ? `${text.slice(0, -1)}\\;` : text;
-}
-
-/** Whether `text` holds a C0 control character, or DEL. */
-function hasControl(text: string): boolean {
-	for (let i = 0; i < text.length; i++) {
-		const code = text.charCodeAt(i);
-		if (code < 0x20 || code === 0x7f) return true;
-	}
-	return false;
 }
 
 function wordIn(form: WordForm, text: string): string {
@@ -118,7 +119,7 @@ export function sendsFor(
 		case "text":
 			// A control client's command line holds no line break: text with
 			// a control character in it goes as its bytes.
-			if (form === "line" && hasControl(input.text))
+			if (form === "line" && hasControlCharacter(input.text))
 				return [hexSend(new TextEncoder().encode(input.text))];
 			return input.text.length === 0
 				? []
@@ -161,10 +162,14 @@ export function sendsFor(
 function pasteSends(text: string, form: WordForm): string[][] {
 	if (text.length === 0) return [];
 	if (text.includes("\0")) throw nulRefused();
-	const name = `devhub-paste-${randomBytes(6).toString("hex")}`;
+	const name = `${PASTE_BUFFER_PREFIX}${randomBytes(6).toString("hex")}`;
 	const sends: string[][] = [];
-	for (let at = 0; at < text.length; at += PASTE_CHUNK) {
-		const chunk = text.slice(at, at + PASTE_CHUNK);
+	for (let at = 0, end = 0; at < text.length; at = end) {
+		end = at + PASTE_CHUNK;
+		// Each word is encoded by itself: a character is never cut in two.
+		if (/[\uD800-\uDBFF]/u.test(text.charAt(end - 1)) && end < text.length)
+			end -= 1;
+		const chunk = text.slice(at, end);
 		sends.push([
 			"set-buffer",
 			...(at === 0 ? [] : ["-a"]),
@@ -179,11 +184,5 @@ function pasteSends(text: string, form: WordForm): string[][] {
 }
 
 function hexSend(bytes: Uint8Array): string[] {
-	return [
-		"send-keys",
-		"-t",
-		PTY_TARGET,
-		"-H",
-		...Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")),
-	];
+	return ["send-keys", "-t", PTY_TARGET, "-H", ...hexPairs(bytes)];
 }

@@ -18,7 +18,8 @@
  */
 
 import type { ProgramEnded } from "../../model/endedWords.js";
-import { ownSshRuns } from "./ownSsh.js";
+import type { ExecOverflow } from "../runtime/runtime.js";
+import { ownSshChild } from "./ownSsh.js";
 import type { ChildProcess } from "node:child_process";
 
 import { endGroup, spawnWithOwner } from "./endsWithOwner.js";
@@ -50,11 +51,11 @@ export interface CommandSpec {
 /** A command run to its close, and what is kept of it. */
 export interface ChildRequest extends CommandSpec {
 	readonly stdin: Uint8Array | undefined;
-	/** Kept of each stream; what is past it is dropped, or fails the run. */
+	/** Kept of each stream; what is past it is as `overflow` says. */
 	readonly stdoutBytes: number;
 	readonly stderrBytes: number;
-	/** `fail`: the first byte past a cap ends the run with `overflow`. */
-	readonly overflow: "truncate" | "fail";
+	/** `ExecOverflow`'s: the first byte of stdout past its cap ends the run with `overflow`, or is dropped. */
+	readonly overflow: ExecOverflow["kind"];
 	/** Whether the caller wants each chunk as it arrives (`onOutput`). */
 	readonly streamOutput: boolean;
 }
@@ -70,7 +71,7 @@ export type ChildOutcome =
 	| { readonly kind: "spawn-error"; readonly error: ChildError }
 	/** It stopped reading its input before all of it was written, and closed as a success. */
 	| { readonly kind: "stdin-error"; readonly error: ChildError }
-	/** A stream went past its cap under `overflow: "fail"`. */
+	/** Its stdout went past its cap under `overflow: "fail"`. */
 	| { readonly kind: "overflow" };
 
 /** An `ErrnoException`, as data. */
@@ -95,7 +96,8 @@ export interface ChildRunner {
 	run(request: ChildRequest, onOutput?: OnOutput): ChildRun;
 }
 
-function childError(error: NodeJS.ErrnoException): ChildError {
+/** A child's error, as plain data: what crosses to the asker. */
+export function childError(error: NodeJS.ErrnoException): ChildError {
 	return { message: error.message, code: error.code };
 }
 
@@ -105,7 +107,7 @@ function spawnHere(request: ChildRequest): ChildProcess {
 		{ ...request, what: "group" },
 		request.stdin === undefined ? "ignore" : "pipe",
 	);
-	ownSshRuns(request.ownSsh, child.pid, (ended) => child.once("exit", ended));
+	ownSshChild(request.ownSsh, child);
 	return child;
 }
 
@@ -179,8 +181,6 @@ export function runChildHere(
 	const stderr: Buffer[] = [];
 	let stdoutBytes = 0;
 	let stderrBytes = 0;
-	// One rule for both streams, so a cap that is right for one of them cannot
-	// be quietly wrong for the other.
 	const capped = (
 		chunks: Buffer[],
 		seen: number,
@@ -210,7 +210,15 @@ export function runChildHere(
 	});
 	errPipe.on("data", (chunk: Buffer) => {
 		onOutput?.(chunk, "stderr");
-		stderrBytes = capped(stderr, stderrBytes, chunk, request.stderrBytes);
+		if (request.overflow === "truncate") {
+			stderrBytes = capped(stderr, stderrBytes, chunk, request.stderrBytes);
+			return;
+		}
+		// It says why the run failed, and that is said last: its end is kept.
+		stderr.push(chunk);
+		stderrBytes += chunk.byteLength;
+		while (stderrBytes - stderr[0]!.byteLength >= request.stderrBytes)
+			stderrBytes -= stderr.shift()!.byteLength;
 	});
 	// `close` rather than `exit`: the drain is part of the same budget, so a
 	// descendant holding a pipe open cannot be mistaken for completion.
@@ -224,7 +232,7 @@ export function runChildHere(
 			code,
 			signal,
 			stdout: Buffer.concat(stdout),
-			stderr: Buffer.concat(stderr),
+			stderr: Buffer.concat(stderr).subarray(-request.stderrBytes),
 		});
 	});
 	return {

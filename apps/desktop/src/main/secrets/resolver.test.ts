@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { bothRead } from "../../model/refusal.js";
 import { maskOf } from "../../model/redactions.js";
 import { handedOut } from "./handedOut.js";
 import {
@@ -83,7 +84,7 @@ describe("the resolver", () => {
 				whyAbsent: (ref: DevhubRef) =>
 					Promise.resolve(
 						ref.uri === "devhub://local/cursor-api-key"
-							? `${ref.uri} はまだ移されていません。`
+							? bothRead(`${ref.uri} はまだ移されていません。`)
 							: undefined,
 					),
 			},

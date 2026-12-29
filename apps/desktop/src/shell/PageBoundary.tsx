@@ -24,7 +24,7 @@
  */
 
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import type { AppErrorWire } from "../ipc/failure";
+import type { AppError } from "../model/appError";
 import type { Bridge } from "../ipc/calls";
 import type { PAGE_CALLS } from "../ipc/page";
 import { pageBridge } from "./bridge";
@@ -38,7 +38,7 @@ interface PageBoundaryProps {
 }
 
 interface PageBoundaryState {
-  readonly error: AppErrorWire | undefined;
+  readonly error: AppError | undefined;
 }
 
 export class PageBoundary extends Component<

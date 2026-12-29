@@ -5,6 +5,7 @@
  * back is answered by its turn's end all the same.
  */
 
+import type { SessionId } from "../../../../model/ids.js";
 import { turnEndEntry } from "./entryIds.js";
 import type { TurnSteerParams } from "./protocol/v2/TurnSteerParams.js";
 import type { TurnStartParams } from "./protocol/v2/TurnStartParams.js";
@@ -59,7 +60,7 @@ export class CodexSentMessages {
 	constructor(
 		private readonly writer: TranscriptWriter,
 		/** The conversation's own thread; a message to another is not the conversation's. */
-		private readonly main: () => string | undefined,
+		private readonly main: () => SessionId | undefined,
 	) {}
 
 	/** The id of a message about to be written, which says whom DevHub wrote it for. */
@@ -80,9 +81,7 @@ export class CodexSentMessages {
 			turn: undefined,
 			message: {
 				id: match[0],
-				text: params.input
-					.flatMap((input) => (input.type === "text" ? [input.text] : []))
-					.join("\n"),
+				text: inputText(params.input),
 				images: params.input.flatMap((input) =>
 					input.type === "image" && "url" in input ? [ownImage(input.url)] : [],
 				),
@@ -228,4 +227,16 @@ export class CodexSentMessages {
 		const drawn = this.writer.entry(id);
 		return drawn === undefined ? undefined : sendOf(drawn);
 	}
+}
+
+/** The text of what is sent to Codex, or read back: its text parts, a line each. */
+export function inputText(
+	parts: readonly (
+		| { readonly type: "text"; readonly text: string }
+		| { readonly type: string }
+	)[],
+): string {
+	return parts
+		.flatMap((one) => ("text" in one && one.type === "text" ? [one.text] : []))
+		.join("\n");
 }

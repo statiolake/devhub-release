@@ -26,6 +26,15 @@ export function isThisMachine(id: MachineId): boolean {
   return id === THIS_MACHINE;
 }
 
+/** The folder of a Workspace on this machine; undefined for a host's, and for none. */
+export function rootHere(
+  workspace: { readonly machine: MachineId; readonly root: string } | undefined,
+): string | undefined {
+  return workspace !== undefined && isThisMachine(workspace.machine)
+    ? workspace.root
+    : undefined;
+}
+
 /** The machine `ssh` reaches as `host`. */
 export function machineOfHost(host: string): MachineId {
   return `${SSH}${host}` as MachineId;

@@ -31,15 +31,16 @@
  * VS Code's session handlers would refuse: see `microphonePermission.ts`.
  */
 
+import { onDocumentGone } from "../pageDocument.js";
+import { pcmSeconds } from "./whisper.js";
 import type { Pushed } from "../../ipc/calls.js";
-import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import type { WebContents } from "electron";
 
 import {
 	VOICE_CALLS,
 	VOICE_SETUP_CALLS,
 	VOICE_MAX_SECONDS,
-	VOICE_SAMPLE_RATE,
 } from "../../ipc/voice.js";
 import { NO_RECOGNISER } from "../../model/voiceInput.js";
 import { DictationStream, type Transcriber } from "./dictationStream.js";
@@ -96,7 +97,7 @@ function tell<T>(
 }
 
 export function registerVoiceIpc(options: {
-	readonly pageIpc: Pick<PageIpc, "handle" | "on">;
+	readonly pageIpc: PageAnswers;
 	/**
 	 * The page that dictates: the window's document (a GUI Agent's composer,
 	 * the Orchestrator's).
@@ -144,7 +145,13 @@ export function registerVoiceIpc(options: {
 		return new Refusal(status.available ? NO_RECOGNISER : status.reason);
 	};
 	const sessions = new Map<number, DictationStream>();
+	/** The pages whose document's end drops them: the window's alone begins one. */
+	const watched = new WeakSet<WebContents>();
 	let nextSession = 1;
+	const drop = (id: number): void => {
+		sessions.get(id)?.cancel();
+		sessions.delete(id);
+	};
 
 	// Told as it changes: the pages' microphones, and Settings' section.
 	setup.subscribe(() => {
@@ -184,23 +191,24 @@ export function registerVoiceIpc(options: {
 						tell(page, VOICE_CALLS.onUpdate, { session: id, update });
 				});
 				sessions.set(id, stream);
-				page?.once("destroyed", () => {
-					sessions.get(id)?.cancel();
-					sessions.delete(id);
-				});
+				if (page !== undefined && !watched.has(page)) {
+					watched.add(page);
+					onDocumentGone(page, () => {
+						for (const each of [...sessions.keys()]) drop(each);
+					});
+				}
 				return id;
 			},
 			audio: (id, pcm) => {
 				const stream = sessions.get(id);
 				if (stream === undefined) return;
 				// Nothing past the limit is kept; the page stops itself there too.
-				const seconds = pcm.byteLength / 2 / VOICE_SAMPLE_RATE;
+				const seconds = pcmSeconds(pcm);
 				if (stream.seconds + seconds > VOICE_MAX_SECONDS) return;
 				stream.push(pcm);
 			},
 			cancel: (id) => {
-				sessions.get(id)?.cancel();
-				sessions.delete(id);
+				drop(id);
 			},
 			end: async (id) => {
 				const stream = sessions.get(id);

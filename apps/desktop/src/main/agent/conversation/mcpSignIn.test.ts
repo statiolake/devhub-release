@@ -7,6 +7,7 @@
  * machine and what it shows, for an Agent on this Mac and on a host alike.
  */
 
+import { until } from "../../../model/waiting.testKit.js";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -164,13 +165,10 @@ function run(
 }
 
 /** Until the command has asked for the redirect URL. */
-async function prompted(shown: readonly McpSignIn[]): Promise<void> {
-	const deadline = Date.now() + 10_000;
-	while (!(shown.at(-1)?.output.includes("Paste the redirect URL") ?? false)) {
-		if (Date.now() > deadline) throw new Error("the command never prompted");
-		await new Promise((resolve) => setTimeout(resolve, 10));
-	}
-}
+const prompted = (shown: readonly McpSignIn[]) =>
+	until("the command prompts", () =>
+		shown.at(-1)?.output.includes("Paste the redirect URL"),
+	);
 
 describe("an MCP sign-in", () => {
 	it("runs the profile's program as `mcp login <server>` in the Workspace, with the profile's environment over the machine's, and shows what it prints without the terminal's escapes", async () => {

@@ -1,3 +1,8 @@
+import {
+	anAgentId,
+	aWorkspaceId,
+	aBrowserTabId,
+} from "../../model/ids.testKit.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -158,10 +163,10 @@ async function request(
 	over: Partial<FillRequest> = {},
 ): Promise<FillRequest> {
 	return {
-		agentId: "agent-1",
+		agentId: anAgentId("agent-1"),
 		agentName: "Alice's Agent",
-		workspaceId: "w1",
-		tab: 1,
+		workspaceId: aWorkspaceId("w1"),
+		tab: aBrowserTabId(1),
 		origin: ORIGIN,
 		kind: "login",
 		candidates: (await credentials.logins(`${ORIGIN}/login`)).candidates,
@@ -326,10 +331,10 @@ describe("the logins of a 1Password vault", () => {
 		});
 		const list = await credentials.logins(`${ORIGIN}/login`);
 		await credentials.approve({
-			agentId: "agent-1",
+			agentId: anAgentId("agent-1"),
 			agentName: "Alice's Agent",
-			workspaceId: "w1",
-			tab: 1,
+			workspaceId: aWorkspaceId("w1"),
+			tab: aBrowserTabId(1),
 			origin: ORIGIN,
 			kind: "login",
 			candidates: list.candidates,
@@ -448,10 +453,10 @@ describe("the person's approval of a fill", () => {
 		);
 		await vi.waitFor(() => expect(questions).toHaveLength(1));
 		const [{ id: question, since }] = questions as [CredentialQuestion];
-		const agentId = "agent-1";
-		expect(credentials.refuse({ agentId: "agent-2", question, since })).toBe(
-			false,
-		);
+		const agentId = anAgentId("agent-1");
+		expect(
+			credentials.refuse({ agentId: anAgentId("agent-2"), question, since }),
+		).toBe(false);
 		expect(credentials.refuse({ agentId, question, since: since - 1 })).toBe(
 			false,
 		);
@@ -548,7 +553,7 @@ describe("the person's approval of a fill", () => {
 		await fill();
 		await expect(fill()).resolves.toMatchObject({ via: "remembered" });
 		expect(questions).toHaveLength(1);
-		credentials.forget("agent-1");
+		credentials.forget(anAgentId("agent-1"));
 		await fill();
 		expect(questions).toHaveLength(2);
 	});
@@ -644,30 +649,44 @@ describe("a one-time code", () => {
 		const [candidate] = (await credentials.logins(`${ORIGIN}/login`))
 			.candidates;
 		// DevHub's entries hold no code: nothing is opened.
-		credentials.openOtp("agent-1", 1, ORIGIN, candidate!, false);
-		expect(() => credentials.otpFor("agent-1", 1, ORIGIN)).toThrow(
-			/ワンタイムパスワードつきのログインがない/u,
+		credentials.openOtp(
+			anAgentId("agent-1"),
+			aBrowserTabId(1),
+			ORIGIN,
+			candidate!,
+			false,
 		);
+		expect(() =>
+			credentials.otpFor(anAgentId("agent-1"), aBrowserTabId(1), ORIGIN),
+		).toThrow(/ワンタイムパスワードつきのログインがない/u);
 		// A source with codes (a 1Password item), faked.
 		const withCode = {
 			...candidate!,
 			otp: () => Promise.reject(new Error("not read in this test")),
 		};
-		credentials.openOtp("agent-1", 1, ORIGIN, withCode, true);
-		expect(credentials.otpFor("agent-1", 1, ORIGIN)).toMatchObject({
+		credentials.openOtp(
+			anAgentId("agent-1"),
+			aBrowserTabId(1),
+			ORIGIN,
+			withCode,
+			true,
+		);
+		expect(
+			credentials.otpFor(anAgentId("agent-1"), aBrowserTabId(1), ORIGIN),
+		).toMatchObject({
 			chosen: withCode,
 			warned: true,
 		});
-		expect(() => credentials.otpFor("agent-1", 2, ORIGIN)).toThrow(
-			CredentialRefused,
-		);
-		expect(() => credentials.otpFor("agent-2", 1, ORIGIN)).toThrow(
-			CredentialRefused,
-		);
-		credentials.forget("agent-1");
-		expect(() => credentials.otpFor("agent-1", 1, ORIGIN)).toThrow(
-			CredentialRefused,
-		);
+		expect(() =>
+			credentials.otpFor(anAgentId("agent-1"), aBrowserTabId(2), ORIGIN),
+		).toThrow(CredentialRefused);
+		expect(() =>
+			credentials.otpFor(anAgentId("agent-2"), aBrowserTabId(1), ORIGIN),
+		).toThrow(CredentialRefused);
+		credentials.forget(anAgentId("agent-1"));
+		expect(() =>
+			credentials.otpFor(anAgentId("agent-1"), aBrowserTabId(1), ORIGIN),
+		).toThrow(CredentialRefused);
 	});
 });
 
@@ -676,9 +695,9 @@ describe("the person's approval of a program run with secrets", () => {
 		credentials: Credentials,
 		over: Partial<ProgramRequest> = {},
 	): ProgramRequest => ({
-		agentId: "agent-1",
+		agentId: anAgentId("agent-1"),
 		agentName: "Alice's Agent",
-		workspaceId: "w1",
+		workspaceId: aWorkspaceId("w1"),
 		env: [
 			{
 				name: "STAGING_PIN",
@@ -787,7 +806,7 @@ describe("the person's approval of a program run with secrets", () => {
 		);
 		await credentials.approveProgram(program(credentials, { cwd: "/tmp" }));
 		expect(questions).toHaveLength(3);
-		credentials.forget("agent-1");
+		credentials.forget(anAgentId("agent-1"));
 		await credentials.approveProgram(program(credentials));
 		expect(questions).toHaveLength(4);
 

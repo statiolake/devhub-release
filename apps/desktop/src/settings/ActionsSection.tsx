@@ -2,6 +2,9 @@
  * What an agent is told when work starts: a collection of actions.
  */
 
+import { shippedAs } from "../model/configTables/agentActions";
+import { moved } from "../model/moved";
+import { firstSaid } from "../model/cutText";
 import {
   ACTION_TRIGGERS,
   ACTION_VARIABLES,
@@ -13,11 +16,10 @@ import {
   unfilledIn,
   variablesSaid,
 } from "../model/agentActions";
-import type { Config } from "../model/config";
 import { listEdits } from "../model/settingsChange";
 import { actionOf, AGENT_ACTIONS } from "../model/configTables/agentActions";
 import { Collection, useEntries } from "./Collection";
-import { entryRows, textProblem, type ApplyEdits } from "./SettingRow";
+import { entryRows, textProblem, type SettingsPartProps } from "./SettingRow";
 import {
   Group,
   Popup,
@@ -71,13 +73,7 @@ function ActionGlyph() {
  * asks which action to start with, so an action somebody adds here has
  * somewhere to be chosen from.
  */
-export function ActionsSection({
-  config,
-  change,
-}: {
-  readonly config: Config;
-  readonly change: ApplyEdits;
-}) {
+export function ActionsSection({ config, change }: SettingsPartProps) {
   useSettingShown("agent_actions");
   /**
    * The actions in tree order: by trigger, then in each trigger's own order.
@@ -125,7 +121,7 @@ export function ActionsSection({
           : `${item.display_name}（オフ）`,
         // The first line of the wording, which tells two actions apart at a
         // glance far better than their names do.
-        note: item.template.split("\n")[0],
+        note: firstSaid(item.template),
         glyph: <ActionGlyph />,
         group: TRIGGER_NAMES[item.trigger],
       }))}
@@ -162,9 +158,7 @@ export function ActionsSection({
         // would have silently rewritten what fires it.
         if (actions[target]?.trigger !== trigger) return undefined;
         return () => {
-          const next = [...actions];
-          const [moved] = next.splice(selected, 1);
-          if (moved) next.splice(target, 0, moved);
+          const next = moved(actions, selected, target);
           change(listEdits(["agent_actions"], actions, next));
         };
       }}
@@ -241,8 +235,7 @@ export function ActionsSection({
                 // message shows what it would go back to rather than what the
                 // Issue flow's would.
                 placeholder={
-                  BUILT_IN_ACTIONS.find((built) => built.id === action.id)
-                    ?.template ?? DEFAULT_ACTION_TEMPLATE
+                  shippedAs(action.id)?.template ?? DEFAULT_ACTION_TEMPLATE
                 }
                 onCommit={(template) => {
                   replace({ ...action, template });

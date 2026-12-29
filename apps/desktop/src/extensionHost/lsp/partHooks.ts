@@ -5,8 +5,11 @@
  * message or not, and the parts that hear and answer it.
  */
 
-import type { ServerLaunch } from "../../../../../packages/extension-api/devhub.js";
-import { LSP_UNHOOKED } from "../../ipc/extensionBroker.js";
+import type {
+  ServerLaunch,
+  ServerLaunchOverride,
+} from "../../../../../packages/extension-api/devhub.js";
+import { LSP_UNHOOKED, type HookWay } from "../../ipc/extensionBroker.js";
 import { failureText } from "../../model/failure.js";
 import type { CancellationToken, LspConnection } from "./connection.js";
 
@@ -26,16 +29,9 @@ export interface PartLink {
   hooks(): PartHookSet | undefined;
   notification(method: string, params: unknown): void;
   request(method: string, params: unknown): Promise<unknown>;
-  hook(
-    hook: "send" | "receive",
-    method: string,
-    value: unknown,
-  ): Promise<unknown>;
+  hook(hook: HookWay, method: string, value: unknown): Promise<unknown>;
   /** Its launch, asked of its part before each start (`resolveLaunch`): what to start instead, or `null`. */
-  launch(launch: ServerLaunch): Promise<{
-    readonly command?: readonly string[];
-    readonly env?: { readonly [name: string]: string };
-  } | null>;
+  launch(launch: ServerLaunch): Promise<ServerLaunchOverride | null>;
 }
 
 export class PartHooks {
@@ -58,7 +54,7 @@ export class PartHooks {
   }
 
   /** Whether a part hooks `method` going `way`. */
-  #hooked(way: "send" | "receive", method: string): boolean {
+  #hooked(way: HookWay, method: string): boolean {
     return (
       !LSP_UNHOOKED.has(method) &&
       (this.#link?.hooks()?.[way].has(method) ?? false)

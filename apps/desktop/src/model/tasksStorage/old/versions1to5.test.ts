@@ -3,6 +3,7 @@ import { taskId, escalationId, type TaskId } from "../../orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { createEscalation, escalationState } from "../../escalations.js";
 import { bindAgent } from "../../taskAgents.js";
+import { taskJson } from "../current/task.js";
 import { createTask, editTask } from "../../tasks.js";
 import { made } from "../../tasks.testKit.js";
 import { EMPTY_TASKS, type TasksFile } from "../../tasksFile.js";
@@ -394,12 +395,15 @@ describe("a task and its question of a version-5 file", () => {
     expect(v5({ escalations: [older] }).escalations[0]?.agentId).toBe("a1");
     const later = bindAgent(task, { agentId: anAgentId("a2"), name: "y" }, 9);
     expect(
-      v5({ tasks: [later], escalations: [older] }).escalations[0]?.agentId,
+      v5({ tasks: [taskJson(later)], escalations: [older] }).escalations[0]
+        ?.agentId,
     ).toBe("a2");
   });
 
   it("makes a word priority a number; this version reads none from a word", () => {
-    const tasks = [{ ...task, priority: "high", priorityNote: "本番" }];
+    const tasks = [
+      { ...taskJson(task), priority: "high", priorityNote: "本番" },
+    ];
     const { priority: _priority, ...rest } = v5({ tasks }).tasks[0]!;
     expect(v5({ tasks }).tasks[0]!.priority).toBe(1);
     expect(rest).toEqual(task);

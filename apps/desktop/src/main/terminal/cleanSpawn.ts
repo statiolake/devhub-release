@@ -23,9 +23,10 @@
  * `ENOENT` error event) rather than as an exit status of 127.
  */
 
-import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 
+import { isRunnable } from "../runtime/runnable.js";
 import { nativeHelperPath } from "../shell/appRoot.js";
 
 let helper: string | undefined | null = null;
@@ -37,19 +38,10 @@ export function setExecCleanHelper(path: string | undefined): void {
 
 function helperPath(): string | undefined {
 	if (helper === null) {
-		const built = nativeHelperPath("devhub-exec-clean");
+		const built = nativeHelperPath("execClean");
 		helper = existsSync(built) ? built : undefined;
 	}
 	return helper;
-}
-
-function executable(path: string): boolean {
-	try {
-		accessSync(path, constants.X_OK);
-		return statSync(path).isFile();
-	} catch {
-		return false;
-	}
 }
 
 /** What `execvp` would run for `file`, or `undefined` when it would find nothing. */
@@ -60,7 +52,7 @@ export function executedFile(
 ): string | undefined {
 	if (file.includes("/")) {
 		const path = isAbsolute(file) ? file : resolve(cwd ?? process.cwd(), file);
-		return executable(path) ? path : undefined;
+		return isRunnable(path) ? path : undefined;
 	}
 	for (const directory of (env["PATH"] ?? "").split(delimiter)) {
 		if (directory === "") continue;
@@ -70,9 +62,15 @@ export function executedFile(
 				: resolve(cwd ?? process.cwd(), directory),
 			file,
 		);
-		if (executable(path)) return path;
+		if (isRunnable(path)) return path;
 	}
 	return undefined;
+}
+
+/** A program to start, and its arguments. */
+export interface SpawnArgs {
+	readonly file: string;
+	readonly args: readonly string[];
 }
 
 /**
@@ -85,13 +83,9 @@ export function cleanSpawnArgs(
 	cwd: string | undefined,
 	env: Readonly<Record<string, string | undefined>>,
 	platform: NodeJS.Platform = process.platform,
-): { readonly file: string; readonly args: readonly string[] } {
+): SpawnArgs {
 	if (platform !== "linux") return { file, args };
-	const wrapper = helperPath();
-	if (wrapper === undefined) return { file, args };
-	const program = executedFile(file, cwd, env);
-	if (program === undefined) return { file, args };
-	return { file: wrapper, args: [program, file, ...args] };
+	return throughHelper(file, args, cwd, env, []);
 }
 
 /**
@@ -118,16 +112,9 @@ export function ownedSpawnArgs(
 	env: Readonly<Record<string, string | undefined>>,
 	owner: number = process.pid,
 	platform: NodeJS.Platform = process.platform,
-): { readonly file: string; readonly args: readonly string[] } {
+): SpawnArgs {
 	if (platform !== "linux" && platform !== "darwin") return { file, args };
-	const wrapper = helperPath();
-	if (wrapper === undefined) return { file, args };
-	const program = executedFile(file, cwd, env);
-	if (program === undefined) return { file, args };
-	return {
-		file: wrapper,
-		args: ["--die-with", String(owner), program, file, ...args],
-	};
+	return throughHelper(file, args, cwd, env, ["--die-with", String(owner)]);
 }
 
 /**
@@ -143,7 +130,7 @@ export function heldSpawnArgs(
 	cwd: string | undefined,
 	env: Readonly<Record<string, string | undefined>>,
 	held: { readonly fd: number; readonly what: "group" | "alone" },
-): { readonly file: string; readonly args: readonly string[] } | undefined {
+): SpawnArgs | undefined {
 	const wrapper = helperPath();
 	const program =
 		wrapper === undefined ? undefined : executedFile(file, cwd, env);
@@ -152,4 +139,19 @@ export function heldSpawnArgs(
 		file: wrapper,
 		args: ["--held", String(held.fd), held.what, program, file, ...args],
 	};
+}
+
+/** Started by the helper, told `flags`; as it is where there is no helper, or no program the helper could run. */
+function throughHelper(
+	file: string,
+	args: readonly string[],
+	cwd: string | undefined,
+	env: Readonly<Record<string, string | undefined>>,
+	flags: readonly string[],
+): SpawnArgs {
+	const wrapper = helperPath();
+	if (wrapper === undefined) return { file, args };
+	const program = executedFile(file, cwd, env);
+	if (program === undefined) return { file, args };
+	return { file: wrapper, args: [...flags, program, file, ...args] };
 }

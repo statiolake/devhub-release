@@ -500,8 +500,10 @@ class Workflow(unittest.TestCase):
 				caller = (REPO_ROOT / ".github" / "workflows" / name).read_text()
 				self.assertIn("uses: ./.github/workflows/tools.yml", caller)
 				# The jobs that build the app take the tools this run built.
-				self.assertIn("pattern: tools-*", caller)
-				self.assertIn("path: ~/.cache/devhub/tools", caller)
+				self.assertIn("uses: ./.github/actions/collect-tools", caller)
+		collect = (REPO_ROOT / ".github" / "actions" / "collect-tools" / "action.yml").read_text()
+		self.assertIn("pattern: tools-*", collect)
+		self.assertIn("path: ~/.cache/devhub/tools", collect)
 
 	def test_publishes_nothing(self) -> None:
 		self.assertNotIn("gh release", self.workflow)

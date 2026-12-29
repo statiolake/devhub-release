@@ -2,22 +2,11 @@
 
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import { oneWindow } from "../core/tree.testKit";
-import {
-  bufferName,
-  bufferOf,
-  currentWindow,
-  type Session,
-  type SessionStep,
-} from "./model";
+import { shownIn, must, oneWindow } from "../core/tree.testKit";
+import { bufferName, bufferOf, currentWindow, type Session } from "./model";
 import { openPath } from "./open";
 import { outputBuffer, refreshOutput, showOutput } from "./output";
-import { closeWindows, openWindow } from "./windows";
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
+import { closeWindows } from "./windows";
 
 function withFile(): Session {
   return must(openPath(oneWindow(), { file: machineFile("main.go") }));
@@ -36,14 +25,9 @@ const below = (buffer: number, lines: number) => ({
     "--buffer",
     String(buffer),
     "--size",
-    String(lines + 1),
+    String(lines + 2),
   ],
 });
-
-/** The tree made the output's window (not given the keyboard). */
-function shownIn(s: Session, buffer: number): Session {
-  return must(openWindow(s, { buffer, from: 1 }).step);
-}
 
 describe("a command's output buffer", () => {
   it("opens in a place below the current window's, read-only and named by its command, the keyboard where it was", () => {

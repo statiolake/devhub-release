@@ -30,7 +30,7 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 			tasksIn(run.service.board.wire(), "waiting").map((one) => one.id),
 		).toEqual([ui.id]);
 		expect(run.service.board.taskWire(ui).plan).toMatchObject({
-			after: [{ ref: "t1", kind: "task", satisfied: false, short: "#1 の後" }],
+			after: [{ ref: "t1", kind: "task", satisfied: false, short: "%1 の後" }],
 		});
 		closeInStore(run, api.id, "済み");
 		expect(filed(run.service, ui.id)).toBe("in_progress");
@@ -47,7 +47,7 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		run.service.tasks.newTask({ title: "A" });
 		run.service.tasks.newTask({ title: "B", after: ["t1"] });
 		expect(() => {
-			run.store.addEdges([{ from: "t2", to: "t1" }], run.clock.now);
+			run.store.addEdges([{ from: "t2", to: "t1" }], run.clock.now());
 		}).toThrow(/%2 の後に %1 を置くと循環になります: %1 → %2 → %1/u);
 	});
 
@@ -74,7 +74,7 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		).toThrow(/--before <task> を付けてください/u);
 		// A time alone is the clock's.
 		const timed = run.service.gates.newGate({
-			conditions: [{ kind: "time", at: run.clock.now + H }],
+			conditions: [{ kind: "time", at: run.clock.now() + H }],
 			by: undefined,
 			before: ["t1"],
 		});
@@ -143,12 +143,12 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "11/20 のリリース後" });
 		run.service.gates.newGate({
-			conditions: [{ kind: "time", at: run.clock.now + 5 * H }],
+			conditions: [{ kind: "time", at: run.clock.now() + 5 * H }],
 			by: undefined,
 			before: [taskRef(task.id)],
 		});
-		expect(run.service.reviews.planNextAt(run.clock.now)).toBe(
-			run.clock.now + 5 * H,
+		expect(run.service.reviews.planNextAt(run.clock.now())).toBe(
+			run.clock.now() + 5 * H,
 		);
 		run.pass(5 * H + 100);
 		expect(filed(run.service, task.id)).toBe("in_progress");
@@ -158,7 +158,7 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		const run = world();
 		const task = run.service.tasks.newTask({
 			title: "Bob の返事の後",
-			deadline: run.clock.now + 60 * 24 * H,
+			deadline: run.clock.now() + 60 * 24 * H,
 		});
 		const gate = run.service.gates.newGate({
 			conditions: [{ kind: "external", what: "Bob の返事" }],

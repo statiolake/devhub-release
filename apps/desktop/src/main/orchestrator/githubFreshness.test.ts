@@ -1,3 +1,5 @@
+import { loopTurn } from "../../model/waiting.testKit.js";
+import { HandClock } from "../../model/clock.testKit.js";
 import type { KnownItem } from "../../model/github.js";
 import { knownItem } from "../../model/github.testKit.js";
 import { sourceWith, freshnessWith } from "./githubSource.testKit.js";
@@ -78,45 +80,20 @@ function fakeRest(world: {
 	};
 }
 
-/** Timers the test runs: several at once (the source's and the watch's). */
-function clock() {
-	const state = { now: START };
-	let timers: { at: number; run: () => void }[] = [];
-	const flush = async () => {
-		for (let index = 0; index < 20; index += 1)
-			await new Promise((resolve) => {
-				setImmediate(resolve);
-			});
-	};
-	return {
-		state,
-		setTimer(ms: number, run: () => void) {
-			const timer = { at: state.now + ms, run };
-			timers.push(timer);
-			return {
-				cancel: () => {
-					timers = timers.filter((one) => one !== timer);
-				},
-			};
-		},
-		/** Run every timer due by `now + ms`, in order, letting each settle. */
-		async advance(ms: number) {
-			const until = state.now + ms;
-			for (;;) {
-				const due = timers
-					.filter((one) => one.at <= until)
-					.sort((a, b) => a.at - b.at)[0];
-				if (due === undefined) break;
-				timers = timers.filter((one) => one !== due);
-				state.now = Math.max(state.now, due.at);
-				due.run();
-				await flush();
-			}
-			state.now = until;
-			await flush();
-		},
-		flush,
-	};
+/** A clock whose timers read: `advanced` lets what each one due began settle. */
+class SettledClock extends HandClock {
+	async advanced(ms: number): Promise<void> {
+		let left = ms;
+		for (;;) {
+			const [next] = this.waits;
+			if (next === undefined || next > left) break;
+			this.advance(next);
+			left -= next;
+			await loopTurn(20);
+		}
+		this.advance(left);
+		await loopTurn(20);
+	}
 }
 
 const ISSUE_URL = "https://github.com/acme/app/issues/5";
@@ -152,7 +129,7 @@ function baseWorld() {
 }
 
 function watch(world = baseWorld()) {
-	const time = clock();
+	const time = new SettledClock(START);
 	const rest = fakeRest(world);
 	const refreshed: string[][] = [];
 	let wakes = 0;
@@ -171,8 +148,8 @@ function watch(world = baseWorld()) {
 		wake: () => {
 			wakes += 1;
 		},
-		setTimer: (ms, run) => time.setTimer(ms, run),
-		now: () => time.state.now,
+		after: time.after,
+		now: time.now,
 		log: (line) => logged.push(line),
 	});
 	return {
@@ -201,7 +178,7 @@ describe("REST's change detection", () => {
 		};
 		const one = watch(world);
 		one.freshness.start();
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		// The Issue's answer has neither a title nor a state.
 		expect(one.stood).toEqual([
 			[PULL, { nodeId: "PR_9", title: "Tidy", state: "merged" }, START],
@@ -211,7 +188,7 @@ describe("REST's change detection", () => {
 	it("takes its first round as the baseline: nothing is news, and it is quiet", async () => {
 		const one = watch();
 		one.freshness.start();
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		expect(one.wakes).toBe(0);
 		expect(one.refreshed).toEqual([]);
 		expect(one.freshness.quiet(START)).toBe(true);
@@ -236,7 +213,7 @@ describe("REST's change detection", () => {
 			mergeable_state: "dirty",
 		};
 		one.freshness.start();
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		// Read: in conflict; the notifications read (the baseline), none asks.
 		expect(one.freshness.signals(PULL)).toEqual({
 			conflict: true,
@@ -262,7 +239,7 @@ describe("REST's change detection", () => {
 			head: { sha: "abc" },
 			mergeable_state: "clean",
 		};
-		await one.time.advance(FRESH_MS);
+		await one.time.advanced(FRESH_MS);
 		expect(one.freshness.signals(ISSUE)).toEqual({
 			asked: { reason: "mention", at: "2026-11-05T00:01:00Z" },
 		});
@@ -275,9 +252,9 @@ describe("REST's change detection", () => {
 	it("reads an item again when its own REST answer moves, without a pass", async () => {
 		const one = watch();
 		one.freshness.start();
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		one.world.bodies["/repos/acme/app/commits/abc/check-runs"]!.v = 2;
-		await one.time.advance(FRESH_MS);
+		await one.time.advanced(FRESH_MS);
 		expect(one.refreshed).toEqual([[PULL_URL]]);
 		expect(one.wakes).toBe(0);
 		expect(one.freshness.quiet(START)).toBe(true);
@@ -286,16 +263,16 @@ describe("REST's change detection", () => {
 	it("wakes a pass when which items are assigned changes, not when one's content does", async () => {
 		const one = watch();
 		one.freshness.start();
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		const assigned = one.world.bodies["/issues?filter=assigned"]!;
 		assigned.v = 2;
 		assigned.body = [{ html_url: ISSUE_URL }, { html_url: PULL_URL }];
-		await one.time.advance(FRESH_MS);
+		await one.time.advanced(FRESH_MS);
 		expect(one.wakes).toBe(0);
 		assigned.v = 3;
 		assigned.body = [{ html_url: ISSUE_URL }];
-		const before = one.time.state.now;
-		await one.time.advance(FRESH_MS);
+		const before = one.time.now();
+		await one.time.advanced(FRESH_MS);
 		expect(one.wakes).toBe(1);
 		// A pass begun before the change is not the latest word.
 		expect(one.freshness.quiet(before)).toBe(false);
@@ -304,12 +281,12 @@ describe("REST's change detection", () => {
 	it("wakes a pass when a card moves on a registered Project", async () => {
 		const one = watch();
 		one.freshness.start();
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		one.world.bodies["/orgs/acme/projectsV2/7/items"] = {
 			v: 2,
 			body: [{ id: 1, updated_at: "b" }],
 		};
-		await one.time.advance(FRESH_MS);
+		await one.time.advanced(FRESH_MS);
 		expect(one.wakes).toBe(1);
 	});
 
@@ -320,8 +297,8 @@ describe("REST's change detection", () => {
 		delete world.bodies["/orgs/acme/projectsV2/7/items"];
 		const one = watch(world);
 		one.freshness.start();
-		await one.time.advance(0);
-		await one.time.advance(FRESH_MS);
+		await one.time.advanced(0);
+		await one.time.advanced(FRESH_MS);
 		const boards = one.rest.asked.filter((path) => path.includes("projectsV2"));
 		expect(boards.map((path) => path.split("/")[1])).toEqual([
 			"orgs",
@@ -336,7 +313,7 @@ describe("REST's change detection", () => {
 		world.refuse["/issues?filter=assigned"] = 502;
 		const one = watch(world);
 		one.freshness.start();
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		expect(one.freshness.quiet(START)).toBe(false);
 		expect(one.freshness.lastRound()?.problem).toMatch(/GitHub answered 502/u);
 		expect(one.logged).toHaveLength(1);
@@ -347,7 +324,7 @@ describe("REST's change detection", () => {
 		delete world.bodies["/orgs/acme/projectsV2/7/items"];
 		const one = watch(world);
 		one.freshness.start();
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		expect(one.freshness.lastRound()?.problem).toMatch(
 			/Project acme\/7: REST answered no such Project/u,
 		);
@@ -357,7 +334,7 @@ describe("REST's change detection", () => {
 	it("takes notifications as a wake-up: a tracked item's is read, another asking something wakes a pass", async () => {
 		const one = watch();
 		one.freshness.start();
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		one.world.bodies["/notifications"] = {
 			v: 2,
 			body: [
@@ -373,7 +350,7 @@ describe("REST's change detection", () => {
 				},
 			],
 		};
-		await one.time.advance(FRESH_MS);
+		await one.time.advanced(FRESH_MS);
 		expect(one.refreshed).toEqual([[ISSUE_URL]]);
 		expect(one.wakes).toBe(1);
 	});
@@ -383,8 +360,8 @@ describe("REST's change detection", () => {
 		world.refuse["/notifications"] = 403;
 		const one = watch(world);
 		one.freshness.start();
-		await one.time.advance(0);
-		await one.time.advance(FRESH_MS);
+		await one.time.advanced(0);
+		await one.time.advanced(FRESH_MS);
 		expect(one.freshness.notificationsProblem()).toMatch(
 			/notifications are not read/u,
 		);
@@ -405,12 +382,13 @@ describe("REST's change detection", () => {
 			boards: () => [],
 			refresh: () => Promise.resolve(),
 			wake: () => undefined,
-			setTimer: (ms, run) => one.time.setTimer(ms, run),
-			now: () => one.time.state.now,
+			after: one.time.after,
+			now: one.time.now,
 		});
 		freshness.start();
-		await one.time.advance(0);
-		for (let round = 0; round < 6; round += 1) await one.time.advance(FRESH_MS);
+		await one.time.advanced(0);
+		for (let round = 0; round < 6; round += 1)
+			await one.time.advanced(FRESH_MS);
 		expect(
 			one.rest.asked.filter((path) => path === "/repos/acme/app/issues/5"),
 		).toHaveLength(2);
@@ -434,14 +412,14 @@ describe("REST's change detection", () => {
 			boards: () => ["acme/7"],
 			refresh: () => Promise.resolve(),
 			wake: () => undefined,
-			setTimer: (ms, run) => {
+			after: (ms, run) => {
 				delays.push(ms);
-				return one.time.setTimer(ms, run);
+				return one.time.after(ms, run);
 			},
-			now: () => one.time.state.now,
+			now: one.time.now,
 		});
 		freshness.start();
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		// The 3 pages of the assigned items there are, the 2 of the Project's
 		// cards, notifications, 100 Issues.
 		expect(delays.at(-1)).toBe(
@@ -473,15 +451,15 @@ describe("REST's change detection", () => {
 				wake: () => {
 					wakes += 1;
 				},
-				setTimer: (ms, run) => one.time.setTimer(ms, run),
-				now: () => one.time.state.now,
+				after: one.time.after,
+				now: one.time.now,
 			});
 			freshness.start();
-			await one.time.advance(0);
-			await one.time.advance(FRESH_MS);
+			await one.time.advanced(0);
+			await one.time.advanced(FRESH_MS);
 			expect(wakes).toBe(0);
 			one.world.bodies[list]!.after = behind("1");
-			await one.time.advance(FRESH_MS);
+			await one.time.advanced(FRESH_MS);
 			expect(wakes).toBe(1);
 		},
 	);
@@ -510,11 +488,11 @@ describe("REST's change detection", () => {
 				return Promise.resolve();
 			},
 			wake: () => undefined,
-			setTimer: (ms, run) => one.time.setTimer(ms, run),
-			now: () => one.time.state.now,
+			after: one.time.after,
+			now: one.time.now,
 		});
 		freshness.start();
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		// A page of news about other items, and behind it one about this Issue.
 		news.v = 2;
 		news.body = [thread(2, "2026-11-05T00:00:09Z")];
@@ -522,7 +500,7 @@ describe("REST's change detection", () => {
 			[thread(5, "2026-11-05T00:00:08Z"), thread(1, "2026-11-05T00:00:01Z")],
 			[thread(5, "2026-11-04T00:00:00Z")],
 		];
-		await one.time.advance(FRESH_MS);
+		await one.time.advanced(FRESH_MS);
 		expect(refreshed).toEqual([ISSUE_URL]);
 	});
 
@@ -539,16 +517,16 @@ describe("REST's change detection", () => {
 			wake: () => {
 				wakes += 1;
 			},
-			setTimer: (ms, run) => one.time.setTimer(ms, run),
-			now: () => one.time.state.now,
+			after: one.time.after,
+			now: one.time.now,
 		});
 		freshness.start();
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		one.world.bodies["/issues?filter=assigned"] = {
 			v: 2,
 			body: [{ html_url: ISSUE_URL }],
 		};
-		await one.time.advance(FRESH_MS);
+		await one.time.advanced(FRESH_MS);
 		expect(
 			one.rest.asked.filter((path) => path.startsWith("/issues?")),
 		).toEqual([]);
@@ -596,7 +574,7 @@ function itemNode(number: number, state = "OPEN") {
 
 function sourceWorld(world = baseWorld()) {
 	const linked = { urls: [] as string[] };
-	const time = clock();
+	const time = new SettledClock(START);
 	const rest = fakeRest(world);
 	const posted: { query: string; variables: Record<string, unknown> }[] = [];
 	const github = { state: "OPEN" };
@@ -626,8 +604,8 @@ function sourceWorld(world = baseWorld()) {
 			return Promise.resolve({ data });
 		},
 		rest,
-		setTimer: (ms, run) => time.setTimer(ms, run),
-		now: () => time.state.now,
+		after: time.after,
+		now: time.now,
 		random: () => 0,
 	});
 	return { time, rest, posted, github, source, world, linked };
@@ -640,11 +618,11 @@ describe("the GitHub source with REST's change detection", () => {
 	it("skips a pass while REST says nothing moved, and reads one at the floor", async () => {
 		const one = sourceWorld();
 		one.source.follow(true);
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		expect(passes(one.posted)).toBe(1);
-		await one.time.advance(5 * 60_000);
+		await one.time.advanced(5 * 60_000);
 		expect(passes(one.posted)).toBe(1);
-		await one.time.advance(PASS_FLOOR_MS);
+		await one.time.advanced(PASS_FLOOR_MS);
 		expect(passes(one.posted)).toBe(2);
 		expect(one.source.state().problem).toBeUndefined();
 	});
@@ -652,13 +630,13 @@ describe("the GitHub source with REST's change detection", () => {
 	it("reads an item REST saw move at once, by URL, and gives its new state", async () => {
 		const one = sourceWorld();
 		one.source.follow(true);
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		expect(one.source.items()?.[0]?.state).toBe("open");
 		// The round after the pass takes the item's baseline.
-		await one.time.advance(FRESH_MS);
+		await one.time.advanced(FRESH_MS);
 		one.github.state = "CLOSED";
 		one.world.bodies["/repos/acme/app/issues/5"]!.v = 2;
-		await one.time.advance(FRESH_MS);
+		await one.time.advanced(FRESH_MS);
 		const byUrl = one.posted.filter((ask) => "u0" in ask.variables);
 		expect(byUrl).toHaveLength(1);
 		expect(byUrl[0]?.variables["u0"]).toBe(
@@ -671,12 +649,12 @@ describe("the GitHub source with REST's change detection", () => {
 	it("reads a pass soon when REST sees the population move", async () => {
 		const one = sourceWorld();
 		one.source.follow(true);
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		one.world.bodies["/issues?filter=assigned"] = {
 			v: 2,
 			body: [{ html_url: "https://github.com/acme/app/issues/6" }],
 		};
-		await one.time.advance(FRESH_MS + MIN_PASS_GAP_MS);
+		await one.time.advanced(FRESH_MS + MIN_PASS_GAP_MS);
 		expect(passes(one.posted)).toBe(2);
 	});
 
@@ -685,8 +663,8 @@ describe("the GitHub source with REST's change detection", () => {
 		world.refuse["/issues?filter=assigned"] = 502;
 		const one = sourceWorld(world);
 		one.source.follow(true);
-		await one.time.advance(0);
-		await one.time.advance(90_000);
+		await one.time.advanced(0);
+		await one.time.advanced(90_000);
 		expect(passes(one.posted)).toBe(2);
 		expect(one.source.state().problem).toBeUndefined();
 		expect(one.source.state().restPoll?.problem).toMatch(/502/u);
@@ -695,9 +673,9 @@ describe("the GitHub source with REST's change detection", () => {
 	it("does not skip a pass while a task links an item no pass has read", async () => {
 		const one = sourceWorld();
 		one.source.follow(true);
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		one.linked.urls = ["https://github.com/acme/app/issues/40"];
-		await one.time.advance(90_000);
+		await one.time.advanced(90_000);
 		expect(passes(one.posted)).toBe(2);
 		expect(
 			one.posted.some(
@@ -710,7 +688,7 @@ describe("the GitHub source with REST's change detection", () => {
 	it("reads a pass soon after DevHub's own write", async () => {
 		const one = sourceWorld();
 		one.source.follow(true);
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		one.world.bodies["/repos/acme/lib/issues/6"] = {
 			v: 1,
 			body: { id: 606 },
@@ -757,7 +735,7 @@ describe("the GitHub source with REST's change detection", () => {
 		expect(one.posted.some((ask) => ask.query.includes("mutation"))).toBe(
 			false,
 		);
-		await one.time.advance(MIN_PASS_GAP_MS);
+		await one.time.advanced(MIN_PASS_GAP_MS);
 		expect(passes(one.posted)).toBe(2);
 	});
 
@@ -765,11 +743,11 @@ describe("the GitHub source with REST's change detection", () => {
 		const world = baseWorld();
 		const one = sourceWorld(world);
 		one.source.follow(true);
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		expect(one.source.state().restPoll).toMatchObject({ outcome: "ok" });
 		world.refuse = { "/issues?filter=assigned": 403 };
-		const at = one.time.state.now + FRESH_MS;
-		await one.time.advance(FRESH_MS);
+		const at = one.time.now() + FRESH_MS;
+		await one.time.advanced(FRESH_MS);
 		expect(one.source.state().restPoll).toEqual({
 			at,
 			outcome: "failed",
@@ -780,10 +758,10 @@ describe("the GitHub source with REST's change detection", () => {
 	it("stops watching when it stops", async () => {
 		const one = sourceWorld();
 		one.source.follow(true);
-		await one.time.advance(0);
+		await one.time.advanced(0);
 		const asked = one.rest.asked.length;
 		one.source.follow(false);
-		await one.time.advance(5 * FRESH_MS);
+		await one.time.advanced(5 * FRESH_MS);
 		expect(one.rest.asked.length).toBe(asked);
 	});
 });

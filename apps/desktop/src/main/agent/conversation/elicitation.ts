@@ -18,12 +18,14 @@
  * so a mismatch names the CLI's version.
  */
 
+import { FieldReader, type UnreadFields } from "./fieldReader.js";
 import { CANCEL, DENY } from "../../../model/requestChoices.js";
-import { isJsonObject, type JsonValue } from "../../../model/jsonValue.js";
+import { type JsonValue } from "../../../model/jsonValue.js";
 import type {
 	RequestAnswer,
 	RequestChoice,
 	RequestSubject,
+	ElicitationAsked,
 } from "../../../model/conversation.js";
 import {
 	formContent,
@@ -35,12 +37,7 @@ import {
 /** How long an acceptance may be remembered, as MCP tool approvals name it. */
 export type Remember = "session" | "always";
 
-export interface Elicitation {
-	readonly server: string;
-	readonly message: string;
-	/** The page to visit, for a URL elicitation; its form then has no fields. */
-	readonly url: string | undefined;
-	readonly fields: readonly FormField[];
+export interface Elicitation extends ElicitationAsked {
 	/**
 	 * How long the CLI offers to remember an acceptance, in the order offered.
 	 * Only a plain confirmation (a form of no fields) is offered any.
@@ -52,13 +49,12 @@ export interface Elicitation {
  * An elicitation as its CLI asked it: a page to visit has no form to read, and
  * only a form of no fields may be remembered.
  */
-export function elicited(asked: {
-	readonly server: string;
-	readonly message: string;
-	readonly url: string | undefined;
-	readonly fields: () => readonly FormField[];
-	readonly remember: () => readonly Remember[];
-}): Elicitation {
+export function elicited(
+	asked: Omit<ElicitationAsked, "fields"> & {
+		readonly fields: () => readonly FormField[];
+		readonly remember: () => readonly Remember[];
+	},
+): Elicitation {
 	const { server, message, url } = asked;
 	const fields = url === undefined ? asked.fields() : [];
 	return {
@@ -184,8 +180,6 @@ export interface SchemaReader {
 	fail(path: string, expected: string): never;
 }
 
-type Fields = Readonly<Record<string, unknown>>;
-
 /**
  * A form's fields from its schema (MCP's `requestedSchema`, a flat object of
  * primitive properties), in the schema's order.
@@ -198,15 +192,17 @@ export function formFields(
 	const r = new Read(reader);
 	const schema = r.fields(value, path);
 	r.oneOf(schema, "type", path, ["object"]);
-	const required = new Set(r.strings(schema, "required", path) ?? []);
+	const required = new Set(
+		r.nullableArray(schema, "required", path, r.stringItem) ?? [],
+	);
 	const properties = r.fields(schema.properties, `${path}.properties`);
 	return Object.entries(properties).map(([key, property]) => {
 		const at = `${path}.properties.${key}`;
 		const p = r.fields(property, at);
 		return {
 			key,
-			label: r.string(p, "title", at) ?? key,
-			description: r.string(p, "description", at),
+			label: r.nullableString(p, "title", at) ?? key,
+			description: r.nullableString(p, "description", at) ?? undefined,
 			required: required.has(key),
 			input: formInput(r, p, at),
 		};
@@ -214,7 +210,7 @@ export function formFields(
 }
 
 /** One property of a form as the control that fills it in. */
-function formInput(r: Read, p: Fields, at: string): FormInput {
+function formInput(r: Read, p: UnreadFields, at: string): FormInput {
 	const type = r.oneOf(p, "type", at, [
 		"string",
 		"number",
@@ -224,7 +220,7 @@ function formInput(r: Read, p: Fields, at: string): FormInput {
 	]);
 	switch (type) {
 		case "string": {
-			const byDefault = r.string(p, "default", at);
+			const byDefault = r.nullableString(p, "default", at) ?? undefined;
 			const chosen = byDefault === undefined ? [] : [byDefault];
 			if (p.oneOf !== undefined)
 				return choice(
@@ -235,10 +231,9 @@ function formInput(r: Read, p: Fields, at: string): FormInput {
 					undefined,
 				);
 			if (p.enum !== undefined) {
-				const names = r.strings(p, "enumNames", at);
+				const names = r.nullableArray(p, "enumNames", at, r.stringItem);
 				const options = r
-					.list(p, "enum", at)
-					.map((each, index) => r.item(each, `${at}.enum[${index}]`))
+					.array(p, "enum", at, r.stringItem)
 					.map((value, index) => ({ value, label: names?.[index] ?? value }));
 				return choice(false, options, chosen, undefined, undefined);
 			}
@@ -248,8 +243,8 @@ function formInput(r: Read, p: Fields, at: string): FormInput {
 					p.format === undefined || p.format === null
 						? undefined
 						: r.oneOf(p, "format", at, ["email", "uri", "date", "date-time"]),
-				minLength: r.number(p, "minLength", at),
-				maxLength: r.number(p, "maxLength", at),
+				minLength: r.nullableNumber(p, "minLength", at) ?? undefined,
+				maxLength: r.nullableNumber(p, "maxLength", at) ?? undefined,
 				default: byDefault,
 			};
 		}
@@ -258,27 +253,29 @@ function formInput(r: Read, p: Fields, at: string): FormInput {
 			return {
 				kind: "number",
 				integer: type === "integer",
-				minimum: r.number(p, "minimum", at),
-				maximum: r.number(p, "maximum", at),
-				default: r.number(p, "default", at),
+				minimum: r.nullableNumber(p, "minimum", at) ?? undefined,
+				maximum: r.nullableNumber(p, "maximum", at) ?? undefined,
+				default: r.nullableNumber(p, "default", at) ?? undefined,
 			};
 		case "boolean":
-			return { kind: "boolean", default: r.boolean(p, "default", at) };
+			return {
+				kind: "boolean",
+				default: r.nullableBoolean(p, "default", at) ?? undefined,
+			};
 		case "array": {
 			const items = r.fields(p.items, `${at}.items`);
 			const options =
 				items.anyOf !== undefined
 					? constOptions(r, items, "anyOf", `${at}.items`)
 					: r
-							.list(items, "enum", `${at}.items`)
-							.map((each, index) => r.item(each, `${at}.items.enum[${index}]`))
+							.array(items, "enum", `${at}.items`, r.stringItem)
 							.map((value) => ({ value, label: value }));
 			return choice(
 				true,
 				options,
-				r.strings(p, "default", at) ?? [],
-				r.number(p, "minItems", at),
-				r.number(p, "maxItems", at),
+				r.nullableArray(p, "default", at, r.stringItem) ?? [],
+				r.nullableNumber(p, "minItems", at) ?? undefined,
+				r.nullableNumber(p, "maxItems", at) ?? undefined,
 			);
 		}
 	}
@@ -304,101 +301,26 @@ function choice(
 /** Options given as `{ const, title }`. */
 function constOptions(
 	r: Read,
-	o: Fields,
+	o: UnreadFields,
 	key: string,
 	path: string,
 ): FormOption[] {
-	return r.list(o, key, path).map((option, index) => {
-		const at = `${path}.${key}[${index}]`;
+	return r.array(o, key, path, (option, at) => {
 		const c = r.fields(option, at);
 		return {
-			value: r.item(c.const, `${at}.const`),
-			label: r.item(c.title, `${at}.title`),
+			value: r.stringItem(c.const, `${at}.const`),
+			label: r.stringItem(c.title, `${at}.title`),
 		};
 	});
 }
 
-/**
- * The few readings a schema takes. A key that is absent and one that is
- * `null` read the same, as undefined; a key of the wrong type fails.
- */
-class Read {
-	constructor(private readonly reader: SchemaReader) {}
-
-	private mismatch(path: string, expected: string, value: unknown): never {
-		const got =
-			value === null
-				? "null"
-				: Array.isArray(value)
-					? "an array"
-					: `a ${typeof value}`;
-		return this.reader.fail(path, `${expected}, got ${got}`);
+/** A schema's fields, failing through the adapter's own reader. */
+class Read extends FieldReader {
+	constructor(private readonly reader: SchemaReader) {
+		super();
 	}
 
-	fields(value: unknown, path: string): Fields {
-		if (!isJsonObject(value)) return this.mismatch(path, "an object", value);
-		return value as Fields;
-	}
-
-	oneOf<const T extends string>(
-		o: Fields,
-		key: string,
-		path: string,
-		values: readonly T[],
-	): T {
-		const value = o[key];
-		if (
-			typeof value === "string" &&
-			(values as readonly string[]).includes(value)
-		)
-			return value as T;
-		return this.mismatch(
-			`${path}.${key}`,
-			`one of ${values.join(" | ")}`,
-			value,
-		);
-	}
-
-	item(value: unknown, path: string): string {
-		return typeof value === "string"
-			? value
-			: this.mismatch(path, "a string", value);
-	}
-
-	string(o: Fields, key: string, path: string): string | undefined {
-		const value = o[key];
-		if (value === undefined || value === null) return undefined;
-		return this.item(value, `${path}.${key}`);
-	}
-
-	number(o: Fields, key: string, path: string): number | undefined {
-		const value = o[key];
-		if (value === undefined || value === null) return undefined;
-		return typeof value === "number"
-			? value
-			: this.mismatch(`${path}.${key}`, "a number", value);
-	}
-
-	boolean(o: Fields, key: string, path: string): boolean | undefined {
-		const value = o[key];
-		if (value === undefined || value === null) return undefined;
-		return typeof value === "boolean"
-			? value
-			: this.mismatch(`${path}.${key}`, "a boolean", value);
-	}
-
-	list(o: Fields, key: string, path: string): readonly unknown[] {
-		const value = o[key];
-		return Array.isArray(value)
-			? value
-			: this.mismatch(`${path}.${key}`, "an array", value);
-	}
-
-	strings(o: Fields, key: string, path: string): string[] | undefined {
-		const value = o[key];
-		if (value === undefined || value === null) return undefined;
-		return this.list(o, key, path).map((each, index) =>
-			this.item(each, `${path}.${key}[${index}]`),
-		);
+	fail(path: string, expected: string): never {
+		return this.reader.fail(path, expected);
 	}
 }

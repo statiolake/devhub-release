@@ -8,6 +8,7 @@
  *
  * Pure geometry, tested without a canvas; `painter.ts` strokes it.
  */
+import { onPixel } from "../cssZoom";
 
 /**
  * The underlines. A cell has one; where two are asked for (a link's own under
@@ -64,7 +65,7 @@ export function strokesFor(
   size: number,
   dpr: number,
 ): Stroke[] {
-  const snap = (v: number) => Math.round(v * dpr) / dpr;
+  const snap = (v: number) => onPixel(v, dpr);
   const px = 1 / dpr;
   const width = Math.max(px, snap(size / 14));
   const bottom = y + ch - width / 2;

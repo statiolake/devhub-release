@@ -21,10 +21,10 @@ describe("the settings tree's standing notice", () => {
       { file: "editor-settings.toml", kind: "key", message: "x は使えません" },
     ])!;
     expect(words.summary).toBe(
-      "app の言語サーバーの設定のうち、[editor.language_servers.fake]、editor-settings.toml を使っていません。",
+      "app のエディタの設定のうち、[editor.language_servers.fake]、editor-settings.toml の一部を使っていません。",
     );
     expect(words.detail).toBe(
-      `信頼していないフォルダのプログラムは実行しません。使うなら ${settingsPath("Trust")} でそのフォルダを信頼してください。読めなかった設定は、そのファイルを直すと使われます。どれのことかは「詳細をコピー」で確認できます。`,
+      `信頼していないフォルダのプログラムは実行しません。使うなら ${settingsPath("Trust")} でそのフォルダを信頼してください。editor-settings.toml: x は使えません。読めなかった設定は、そのファイルを直すと使われます。どれのことかは「詳細をコピー」で確認できます。`,
     );
     expect(`${words.summary}${words.detail}`).not.toMatch(/\/home|\n/u);
   });
@@ -45,7 +45,7 @@ describe("the settings tree's standing notice", () => {
       program,
     ])!;
     expect(words.summary).toBe(
-      "app の言語サーバー gopls、pyright が動いていません。言語サーバーの設定のうち、[editor.language_servers.fake] を使っていません。",
+      "app の言語サーバー gopls、pyright が動いていません。エディタの設定のうち、[editor.language_servers.fake] を使っていません。",
     );
     expect(words.detail).toMatch(
       /^gopls: プログラム gopls が PATH にありません。gopls: 終了しました。pyright: .*:lsp restart.*信頼/u,
@@ -65,7 +65,7 @@ describe("the settings tree's standing notice", () => {
   it("says the person's own file without a folder", () => {
     const words = settingsCondition(undefined, [program])!;
     expect(words.summary).toBe(
-      "言語サーバーの設定のうち、[editor.language_servers.fake] を使っていません。",
+      "エディタの設定のうち、[editor.language_servers.fake] を使っていません。",
     );
     expect(words.technical).toBe(
       `[editor.language_servers.fake]: ${program.message}`,
@@ -77,7 +77,7 @@ describe("the settings tree's standing notice", () => {
         { file: "editor-settings.toml", kind: "key", message: "x" },
       ])!.detail,
     ).toBe(
-      "読めなかった設定は、そのファイルを直すと使われます。どれのことかは「詳細をコピー」で確認できます。",
+      "editor-settings.toml: x。読めなかった設定は、そのファイルを直すと使われます。",
     );
   });
 });

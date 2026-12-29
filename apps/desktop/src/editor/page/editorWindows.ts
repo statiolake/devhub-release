@@ -18,6 +18,9 @@
  * How an engine is wired to the page is the controller's (`engine`).
  */
 
+import { isSeen } from "../../shell/window/focusAt";
+import type { Size } from "../../model/geometry";
+import type { MonospaceFont } from "../../model/fontFamily";
 import { invisibleMode } from "../monaco/invisibles";
 import type { EditorSettingKey } from "../../model/editorSettings";
 import type { EditorThemeWire } from "../../ipc/editor";
@@ -27,7 +30,7 @@ import type { Engine } from "../core/engine";
 import type { ExecutorServices } from "../core/services";
 import type { OptionStore } from "../core/optionStore";
 import { EngineBuffer } from "../monaco/buffer";
-import { monaco } from "../monaco/load";
+import { editorFloats, monaco } from "../monaco/load";
 import { editorOptions, fontOptions, windowOptions } from "../monaco/options";
 import { THEME_NAME } from "../monaco/theme";
 import { MonacoView } from "../monaco/view";
@@ -50,6 +53,8 @@ export interface Mounted {
   /** The window as drawn: its editor's host, moved into its place's slot. */
   readonly frame: HTMLDivElement;
   readonly host: HTMLDivElement;
+  /** Where its menus are drawn (`editorFloats`). */
+  readonly floats: HTMLElement;
   readonly editor: monaco.editor.IStandaloneCodeEditor;
   readonly view: MonacoView;
   readonly engine: Engine;
@@ -60,7 +65,7 @@ export interface Mounted {
 }
 
 /** What a window's engine is made with, and what goes with it. */
-type EngineParts = Pick<Mounted, "engine" | "services" | "disposables">;
+export type EngineParts = Pick<Mounted, "engine" | "services" | "disposables">;
 
 /** A window's editor, for the engine made on it. */
 export type WindowEditor = Omit<Mounted, keyof EngineParts>;
@@ -152,22 +157,14 @@ export class EditorWindows {
   }
 
   /** The editor font the windows are drawn in. */
-  get font(): {
-    readonly fontFamily: string;
-    readonly fontSize: number;
-    readonly lineHeight: number;
-  } {
-    return {
-      fontFamily: this.theme.fontFamily,
-      fontSize: this.theme.fontSize,
-      lineHeight: this.theme.lineHeight,
-    };
+  get font(): MonospaceFont {
+    return this.theme.font;
   }
 
   setTheme(theme: EditorThemeWire): void {
     this.theme = theme;
     for (const m of this.there.values())
-      m.editor.updateOptions(fontOptions(theme));
+      m.editor.updateOptions(fontOptions(theme.font));
   }
 
   get containerName(): string | undefined {
@@ -190,8 +187,7 @@ export class EditorWindows {
   /** Whether its place is drawn where it can be seen: a Workspace behind keeps its places, unseen. */
   visible(window: WindowId): boolean {
     const slot = this.slots.get(window);
-    // (jsdom draws nothing, and has no such question.)
-    return slot?.checkVisibility?.({ visibilityProperty: true }) ?? true;
+    return slot === undefined || isSeen(slot);
   }
 
   /** Window `window`'s place was drawn (its slot) or went (undefined); false when that is so already. */
@@ -268,12 +264,16 @@ export class EditorWindows {
     // reveals the primary as it starts, and an editor of 0x0 renders none
     // of it until something else changes (a new window had no caret).
     const size = this.placeFrame(window, frame);
+    const floats = editorFloats();
+    floats.dataset.window = String(window);
     const editor = monaco.editor.create(host, {
       ...editorOptions(loaded.model),
+      fixedOverflowWidgets: true,
+      overflowWidgetsDomNode: floats,
       dimension: size,
       model: loaded.model,
       theme: THEME_NAME,
-      ...fontOptions(this.theme),
+      ...fontOptions(this.theme.font),
     });
     const restored = this.views.take(window, loaded, editor);
     const on: WindowEditor = {
@@ -282,6 +282,7 @@ export class EditorWindows {
       gen: loaded.gen,
       frame,
       host,
+      floats,
       editor,
       view: new MonacoView(editor),
       lines: new EngineBuffer(win.buffer, loaded.model),
@@ -306,6 +307,7 @@ export class EditorWindows {
     for (const one of m.disposables) one.dispose();
     m.lines.dispose();
     m.editor.dispose();
+    m.floats.remove();
     m.frame.remove();
   }
 
@@ -352,10 +354,7 @@ export class EditorWindows {
    * holder: a current window off screen still runs its engine), and the
    * size its editor takes there: the slot's, less the status line.
    */
-  private placeFrame(
-    window: WindowId,
-    frame: HTMLElement,
-  ): { readonly width: number; readonly height: number } {
+  private placeFrame(window: WindowId, frame: HTMLElement): Size {
     const slot = this.slots.get(window);
     const parent = slot ?? this.holder;
     if (frame.parentElement !== parent) parent.append(frame);

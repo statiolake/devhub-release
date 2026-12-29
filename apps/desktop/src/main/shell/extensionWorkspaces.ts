@@ -5,27 +5,27 @@
  * terminal.
  */
 
-import type { WorkspaceInfo } from "../../../../../packages/extension-api/devhub.js";
-import {
-	agentId as parseAgentId,
-	workspaceId as parseWorkspaceId,
-} from "../../model/ids.js";
+import { type WorkspaceId } from "../../model/ids.js";
 import type { Workspace } from "../../model/workspace.js";
 import { isClosing } from "../../model/close.js";
 import { containerRunWindow } from "./containers.js";
 import { dockerFor, runtimeFor, toolchainFor } from "../runtime/registry.js";
 import type { AppModel } from "../../model/appModel.js";
-import type { TerminalRunArgs } from "../../ipc/extensionBroker.js";
+import type {
+	TerminalRunArgs,
+	OpenWorkspace,
+} from "../../ipc/extensionBroker.js";
 import type { PagesShown } from "./pagesShown.js";
 import type { MemberWords } from "../orchestrator/memberWords.js";
 import type { WorkspacePlaces } from "../extensionHosts/hosts.js";
-import { WorkspaceNotOpen } from "../../model/notOpen.js";
+import type { AgentBeside } from "../extensions/services.js";
+import { openWorkspace } from "./openNamed.js";
 
 export interface ExtensionWorkspacesPorts {
 	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	/** The Workspaces by the names the window gives them. */
-	readonly labels: () => ReadonlyMap<string, string>;
+	readonly labels: () => ReadonlyMap<WorkspaceId, string>;
 	readonly memberWords: () => Pick<MemberWords, "extensionRecipient">;
 	readonly pagesShown: Pick<PagesShown, "openTerminalTab">;
 }
@@ -45,7 +45,7 @@ export class ExtensionWorkspaces {
 	 * since an extension's page opens in their trees and its `onOpen` is
 	 * told their Workspace: one it is told of is one it can ask about.
 	 */
-	open(): readonly WorkspaceInfo[] {
+	open(): readonly OpenWorkspace[] {
 		return this.#ports
 			.model()
 			.workspaces.filter((one) => !isClosing(one))
@@ -53,7 +53,7 @@ export class ExtensionWorkspaces {
 	}
 
 	/** A Workspace's facts as an extension has them: the folder the machine's. */
-	info(workspace: Workspace): WorkspaceInfo {
+	info(workspace: Workspace): OpenWorkspace {
 		const location = workspace.location;
 		return {
 			id: workspace.id,
@@ -70,13 +70,12 @@ export class ExtensionWorkspaces {
 	}
 
 	/** Every Agent of `workspaceId`, in the Sidebar's order: `agents.list`. */
-	agentsOf(
-		workspaceId: string,
-	): readonly { readonly id: string; readonly name: string }[] {
+	agentsOf(workspaceId: WorkspaceId): readonly AgentBeside[] {
 		const model = this.#ports.model();
-		return (model.workspace(parseWorkspaceId(workspaceId))?.agents ?? []).map(
-			(agent) => ({ id: agent.id, name: agent.name }),
-		);
+		return (model.workspace(workspaceId)?.agents ?? []).map((agent) => ({
+			id: agent.id,
+			name: agent.name,
+		}));
 	}
 
 	/**
@@ -84,19 +83,17 @@ export class ExtensionWorkspaces {
 	 * every change of the model, those of DevHub's start included, so the
 	 * model's alone.
 	 */
-	agentsReading(workspaceId: string): string {
+	agentsReading(workspaceId: WorkspaceId): string {
 		return JSON.stringify([
 			this.agentsOf(workspaceId),
-			this.#ports.model().agentBeside(parseWorkspaceId(workspaceId)),
+			this.#ports.model().agentBeside(workspaceId),
 		]);
 	}
 
 	/** The Agent beside `workspaceId`'s pages (`AppModel.agentBeside`): what `agents.beside` and the review's send go to. */
-	agentBeside(
-		workspaceId: string,
-	): { readonly id: string; readonly name: string } | undefined {
+	agentBeside(workspaceId: WorkspaceId): AgentBeside | undefined {
 		const model = this.#ports.model();
-		const id = model.agentBeside(parseWorkspaceId(workspaceId));
+		const id = model.agentBeside(workspaceId);
 		const agent = id === undefined ? undefined : model.agent(id);
 		if (agent === undefined) return undefined;
 		// A task's agent: what is sent to it goes to the task's member
@@ -105,12 +102,10 @@ export class ExtensionWorkspaces {
 		const recipient = this.#ports.memberWords().extensionRecipient(agent.id);
 		if (recipient === undefined) return { id: agent.id, name: agent.name };
 		const member =
-			recipient.id === undefined
-				? undefined
-				: model.agent(parseAgentId(recipient.id));
+			recipient.id === undefined ? undefined : model.agent(recipient.id);
 		if (
 			member !== undefined &&
-			model.workspaceForAgent(member.id)?.id === parseWorkspaceId(workspaceId)
+			model.workspaceForAgent(member.id)?.id === workspaceId
 		)
 			return { id: member.id, name: member.name };
 		return {
@@ -126,14 +121,11 @@ export class ExtensionWorkspaces {
 	 * attached any more it is refused, never run on the machine.
 	 */
 	async runTerminal(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		argv: readonly string[],
 		options: TerminalRunArgs[2],
 	): Promise<void> {
-		const workspace = this.#ports
-			.model()
-			.workspace(parseWorkspaceId(workspaceId));
-		if (workspace === undefined) throw new WorkspaceNotOpen(workspaceId);
+		const workspace = openWorkspace(this.#ports.model(), workspaceId);
 		if (options.in === "container" && workspace.container === undefined)
 			throw new Error(
 				`${workspace.id} has no container any more, so ${argv[0] ?? "the program"} was not run`,
@@ -158,11 +150,8 @@ export class ExtensionWorkspaces {
 	}
 
 	/** What a Workspace's hosts and the services of its parts run on: refused when it is not open. */
-	async places(workspaceId: string): Promise<WorkspacePlaces> {
-		const workspace = this.#ports
-			.model()
-			.workspace(parseWorkspaceId(workspaceId));
-		if (workspace === undefined) throw new WorkspaceNotOpen(workspaceId);
+	async places(workspaceId: WorkspaceId): Promise<WorkspacePlaces> {
+		const workspace = openWorkspace(this.#ports.model(), workspaceId);
 		return {
 			info: this.info(workspace),
 			machine: runtimeFor(workspace.location),

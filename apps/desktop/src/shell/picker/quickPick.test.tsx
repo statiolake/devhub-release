@@ -6,6 +6,7 @@
  * the keyboard already does.
  */
 
+import { aWorkspaceId, anAgentProfileId } from "../../model/ids.testKit";
 import { sessionId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -279,7 +280,7 @@ describe("a confirmation", () => {
 describe("its preview column", () => {
   const session = {
     place: { kind: "local" as const, path: "/w/api" },
-    profileId: "claude",
+    profileId: anAgentProfileId("claude"),
     cli: "Claude",
     session: sessionId("s-1"),
     cwd: "/w/api",
@@ -398,7 +399,7 @@ describe("a question that offers a Workspace's files", () => {
           title: "t",
           question: "q",
           rows: [{ label: "新しいターミナル", english: "New Terminal" }],
-          files: { workspaceId: "w1" },
+          files: { workspaceId: aWorkspaceId("w1") },
         }}
         onDismiss={onDismiss}
       />,

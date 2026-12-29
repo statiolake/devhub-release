@@ -4,13 +4,15 @@
  * launch.
  */
 
+import { openAgentIds } from "./openIds.js";
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { aClaudeRound } from "../agent/claudeBilling.testKit.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { billingIn, claudeProfile } from "./agentBilling.testKit.js";
 import { AGENT, launching } from "./agentLaunching.testKit.js";
-import { openAgentIds } from "./keptRecords.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 
 describe("a launch and Claude accounts", () => {
@@ -30,7 +32,7 @@ describe("a launch and Claude accounts", () => {
 			{
 				claude: { accounts: ["claude", "claude-b"] },
 				profiles: ["claude", "claude-b"].map((id) =>
-					claudeProfile(id, join(dir, id)),
+					claudeProfile(anAgentProfileId(id), join(dir, id)),
 				),
 			},
 			{
@@ -48,18 +50,15 @@ describe("a launch and Claude accounts", () => {
 		]);
 		expect(billing.claudeAccounts.isOut("claude")).toBe(true);
 
-		billing.claudeLaunchEnv(AGENT, "claude", undefined);
+		billing.claudeLaunchEnv(AGENT, anAgentProfileId("claude"), undefined);
 		finish();
 
-		expect(billing.claudeAccount(AGENT, "claude")).toBe("claude-b");
-		billing.observeBilling({
-			agent: model.agent(AGENT)!,
-			status: "idle",
-			machine: THIS_MACHINE,
-			session: undefined,
-			stopped: undefined,
-			unasked: false,
-		});
+		expect(billing.claudeAccount(AGENT, anAgentProfileId("claude"))).toBe(
+			"claude-b",
+		);
+		billing.observeBilling(
+			aClaudeRound({ agent: model.agent(AGENT)!, machine: THIS_MACHINE }),
+		);
 		expect(did).toEqual([]);
 		expect(said).toHaveLength(1);
 	});

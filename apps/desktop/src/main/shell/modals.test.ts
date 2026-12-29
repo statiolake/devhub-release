@@ -3,7 +3,11 @@
  * nobody's place, and a sheet main takes down is nobody's answer.
  */
 
-import { anAgentId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	aWorkspaceId,
+	aConfirmationId,
+} from "../../model/ids.testKit.js";
 import type { AgentId } from "../../model/ids.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModalRequest, OpenModal } from "../../ipc/modals.js";
@@ -119,9 +123,9 @@ describe("the window's questions", () => {
 });
 
 describe("a question asked again", () => {
-	const stop = (agentId: AgentId, confirmationId: string): ModalRequest => ({
+	const stop = (agentId: AgentId, asked: string): ModalRequest => ({
 		kind: "close-confirmation",
-		confirmationId,
+		confirmationId: aConfirmationId(asked),
 		purpose: { kind: "agent_close", agentId },
 	});
 
@@ -197,7 +201,7 @@ describe("the window, as something is put up in it", () => {
 		made.openModal(
 			{
 				kind: "worktree-close",
-				workspaceId: "w1",
+				workspaceId: aWorkspaceId("w1"),
 				label: "alpha",
 				root: "~/src/alpha",
 			},
@@ -206,7 +210,7 @@ describe("the window, as something is put up in it", () => {
 		made.openModal(
 			{
 				kind: "close-confirmation",
-				confirmationId: "c1",
+				confirmationId: aConfirmationId("c1"),
 				purpose: { kind: "agent_close", agentId: anAgentId("a1") },
 			},
 			anAct(),
@@ -400,7 +404,7 @@ describe("what comes of the person's act", () => {
 		made.openModal(
 			{
 				kind: "close-confirmation",
-				confirmationId: "c1",
+				confirmationId: aConfirmationId("c1"),
 				purpose: { kind: "agent_close", agentId: anAgentId("a1") },
 			},
 			act,

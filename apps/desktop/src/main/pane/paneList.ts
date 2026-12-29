@@ -1,5 +1,7 @@
 /** `pane list`: every pane of every tab, as a line each and as data. */
 
+import type { PageId } from "../../model/pageId.js";
+import { isFocused, panesOfTab } from "./ports.js";
 import {
 	grantsWord,
 	type HeldGrants,
@@ -19,7 +21,7 @@ export function paneList(
 		readonly owners: Pick<PaneOwners, "owner">;
 		readonly rights: Pick<PaneRights, "mayAct" | "ownerText">;
 		readonly terminalAccess: {
-			held(pane: string): HeldGrants<TerminalGrant>;
+			held(pane: PageId): HeldGrants<TerminalGrant>;
 			defaults(): readonly TerminalGrant[];
 		};
 	},
@@ -32,7 +34,7 @@ export function paneList(
 		(a, b) => a - b,
 	);
 	const described = panes.map((pane) => {
-		const tabPanes = panes.filter((one) => one.tab === pane.tab);
+		const tabPanes = panesOfTab(panes, pane.tab);
 		const owner = ports.owners.owner(pane.id);
 		const program = pane.program;
 		const terminal =
@@ -46,7 +48,7 @@ export function paneList(
 			tab: pane.tab,
 			where: paneWhere(pane, tabPanes),
 			onScreen: pane.tabActive,
-			focused: pane.tabActive && pane.active,
+			focused: isFocused(pane),
 			zoomed: pane.zoomed,
 			bound: pane.bound ?? null,
 			locked: pane.locked === true,

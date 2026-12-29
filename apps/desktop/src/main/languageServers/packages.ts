@@ -29,8 +29,10 @@
  * host shows the server `failed` with it.
  */
 
+import { listed } from "../../model/cutText.js";
+import { sha256Hex } from "../../model/sha256.js";
+import type { HostedServer } from "../../model/hostedServer.js";
 import { deliveredDirectory } from "../runtime/machineHome.js";
-import { createHash } from "node:crypto";
 import { Listeners } from "../../model/listeners.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import {
@@ -42,7 +44,6 @@ import {
 } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
-import type { LspServerConfigWire } from "../../ipc/extensionHost.js";
 import type { LanguageServerConfig } from "../../model/configTables/editor.js";
 import { deliverArchive, type ArchiveKind } from "../extensions/deliver.js";
 import { type NodeProgram, type ToolchainRuntime } from "../runtime/runtime.js";
@@ -82,6 +83,9 @@ import {
 	planPackage,
 	type MasonRegistry,
 	type PackagePlan,
+	sourceName,
+	readBin,
+	type PlannedPackage,
 } from "./registry.js";
 import { RegistryFeed } from "./registryFeed.js";
 import { probeTarget, type PlaceTarget } from "./target.js";
@@ -89,6 +93,7 @@ import { Refusal } from "../../model/refusal.js";
 import { failureText, reasonOf } from "../../model/failure.js";
 import { replaceDirectory, replaceFile } from "../../model/atomicFile.js";
 import { isWithin } from "../../model/pathWithin.js";
+import { keptUnlessFailed } from "../../model/keptUnlessFailed.js";
 
 /** The file at the top of an installed package: its bins. */
 export const PACKAGE_MANIFEST = "devhub-package.json";
@@ -109,10 +114,8 @@ export interface PackageBin {
 	readonly python?: boolean;
 }
 
-export interface InstalledPackage {
-	readonly package: string;
-	readonly version: string;
-	readonly target: string;
+export interface InstalledPackage
+	extends Pick<PlannedPackage, "package" | "version" | "target"> {
 	/** The mason-registry release whose recipe installed it. */
 	readonly registry: string;
 	readonly bins: Readonly<Record<string, PackageBin>>;
@@ -230,13 +233,7 @@ export class LanguageServerPackages {
 	}
 
 	target(place: PackagePlace): Promise<PlaceTarget> {
-		let known = this.#targets.get(place);
-		if (known === undefined) {
-			known = probeTarget(place);
-			this.#targets.set(place, known);
-			known.catch(() => this.#targets.delete(place));
-		}
-		return known;
+		return keptUnlessFailed(this.#targets, place, () => probeTarget(place));
 	}
 
 	/**
@@ -244,10 +241,10 @@ export class LanguageServerPackages {
 	 * the delivered bin, or `unavailable` saying why not.
 	 */
 	async installed(
-		server: LspServerConfigWire,
+		server: HostedServer,
 		asked: PackageAsked,
 		place: PackagePlace,
-	): Promise<LspServerConfigWire> {
+	): Promise<HostedServer> {
 		const { said, logged } = failedWords(asked.package, place);
 		let had: PackageOnPlace;
 		try {
@@ -390,13 +387,13 @@ export class LanguageServerPackages {
 		command: readonly string[],
 		place: PackagePlace,
 		{ installed, directory, target }: PackageOnPlace,
-	): Promise<Pick<LspServerConfigWire, "command" | "env" | "delivered">> {
+	): Promise<Pick<HostedServer, "command" | "env" | "delivered">> {
 		const words = command.length > 0 ? command : onlyBin(installed);
 		const [program = "", ...rest] = words;
 		const bin = installed.bins[program];
 		if (bin === undefined) {
 			throw new PackageRefused(
-				`${installed.package} ${installed.version} に ${program} という実行ファイルはありません。あるのは ${Object.keys(installed.bins).join(", ") || "なし"} です`,
+				`${installed.package} ${installed.version} に ${program} という実行ファイルはありません。あるのは ${listed(Object.keys(installed.bins))} です`,
 			);
 		}
 		const file = posix.join(directory, bin.path);
@@ -431,14 +428,9 @@ export class LanguageServerPackages {
 		registry: string,
 	): Promise<InstalledPackage> {
 		if (plan.kind === "golang") return this.build(plan, this.#local, registry);
-		const key = `${plan.package}@${plan.version}/${plan.target}`;
-		let known = this.#installs.get(key);
-		if (known === undefined) {
-			known = this.#install(plan, place, registry);
-			this.#installs.set(key, known);
-			known.catch(() => this.#installs.delete(key));
-		}
-		return known;
+		return keptUnlessFailed(this.#installs, buildKey(plan), () =>
+			this.#install(plan, place, registry),
+		);
 	}
 
 	#directory(plan: PackagePlan): string {
@@ -477,7 +469,7 @@ export class LanguageServerPackages {
 						const bytes = await download(this.#options.fetcher, one.url);
 						artifacts.push({
 							url: one.url,
-							digest: createHash("sha256").update(bytes).digest("hex"),
+							digest: sha256Hex(bytes),
 						});
 						let entries;
 						try {
@@ -528,7 +520,7 @@ export class LanguageServerPackages {
 				this.#lock.verifyAndRecord(
 					plan.package,
 					plan.version,
-					plan.source.replace(/@[^@]*$/u, ""),
+					sourceName(plan),
 					plan.target,
 					artifacts,
 					registry,
@@ -573,15 +565,9 @@ export class LanguageServerPackages {
 			byPlace = new Map();
 			this.#builds.set(place, byPlace);
 		}
-		const key = `${plan.package}@${plan.version}/${plan.target}`;
-		let known = byPlace.get(key);
-		if (known === undefined) {
-			known = this.#build(plan, place, registry);
-			const builds = byPlace;
-			builds.set(key, known);
-			known.catch(() => builds.delete(key));
-		}
-		return known;
+		return keptUnlessFailed(byPlace, buildKey(plan), () =>
+			this.#build(plan, place, registry),
+		);
 	}
 
 	async #build(
@@ -626,7 +612,7 @@ export class LanguageServerPackages {
 				this.#lock.verifyAndRecord(
 					plan.package,
 					plan.version,
-					plan.source.replace(/@[^@]*$/u, ""),
+					sourceName(plan),
 					plan.target,
 					built.artifacts,
 					registry,
@@ -657,29 +643,23 @@ export class LanguageServerPackages {
 	archive(
 		installed: InstalledPackage,
 	): Promise<{ sha256: string; tgz: Uint8Array }> {
-		let known = this.#archives.get(installed.directory);
-		if (known === undefined) {
-			known = (async () => {
-				const path = `${installed.directory}.tgz`;
-				if (
-					existsSync(path) &&
-					statSync(path).mtimeMs >=
-						statSync(join(installed.directory, PACKAGE_MANIFEST)).mtimeMs
-				) {
-					const tgz = new Uint8Array(await readFile(path));
-					return {
-						sha256: createHash("sha256").update(tgz).digest("hex"),
-						tgz,
-					};
-				}
-				const tgz = gzip(treeTar(installed.directory));
-				await replaceFile(path, (staged) => writeFile(staged, tgz));
-				return { sha256: createHash("sha256").update(tgz).digest("hex"), tgz };
-			})();
-			this.#archives.set(installed.directory, known);
-			known.catch(() => this.#archives.delete(installed.directory));
-		}
-		return known;
+		return keptUnlessFailed(this.#archives, installed.directory, async () => {
+			const path = `${installed.directory}.tgz`;
+			if (
+				existsSync(path) &&
+				statSync(path).mtimeMs >=
+					statSync(join(installed.directory, PACKAGE_MANIFEST)).mtimeMs
+			) {
+				const tgz = new Uint8Array(await readFile(path));
+				return {
+					sha256: sha256Hex(tgz),
+					tgz,
+				};
+			}
+			const tgz = gzip(treeTar(installed.directory));
+			await replaceFile(path, (staged) => writeFile(staged, tgz));
+			return { sha256: sha256Hex(tgz), tgz };
+		});
 	}
 
 	/** The package on `place`, delivered by its archive's digest. */
@@ -743,9 +723,7 @@ export function resolveBins(
 ): Record<string, PackageBin> {
 	const bins: Record<string, PackageBin> = {};
 	for (const [name, expression] of Object.entries(plan.bins)) {
-		const delegated = /^([a-z-]+):(.+)$/u.exec(expression);
-		const kind = delegated?.[1];
-		const target = delegated?.[2] ?? expression;
+		const { kind, target } = readBin(expression);
 		let bin: PackageBin;
 		if (kind === "pypi" || kind === "pyvenv") {
 			if (plan.kind !== "pypi")
@@ -756,7 +734,7 @@ export function resolveBins(
 			bin = made.python
 				? { path: made.path, node: false, python: true }
 				: { path: made.path, node: false };
-		} else if (delegated === null || kind === "exec") {
+		} else if (kind === "exec") {
 			bin = { path: posix.normalize(target), node: false };
 		} else if (kind === "node") {
 			bin = { path: posix.normalize(target), node: true };
@@ -764,7 +742,7 @@ export function resolveBins(
 			bin = { path: npmBin(directory, target), node: true };
 		} else {
 			throw new PackageRefused(
-				`${plan.package} の実行ファイル ${name} は ${kind ?? ""} のプログラム (${expression}) で、DevHub は実行しません`,
+				`${plan.package} の実行ファイル ${name} は ${kind} のプログラム (${expression}) で、DevHub は実行しません`,
 			);
 		}
 		const file = join(directory, withinPackage(plan.package, name, bin.path));
@@ -782,4 +760,11 @@ export function resolveBins(
 		bins[name] = bin;
 	}
 	return bins;
+}
+
+/** One build of a package: its version for one target. */
+function buildKey(
+	plan: Pick<PackagePlan, "package" | "version" | "target">,
+): string {
+	return `${plan.package}@${plan.version}/${plan.target}`;
 }

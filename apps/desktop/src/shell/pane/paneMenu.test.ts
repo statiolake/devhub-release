@@ -1,5 +1,6 @@
 /** The context menus of the tree: the keys' lines, under the keys' names. */
 
+import { aPageId } from "../../model/ids.testKit";
 import { commandLabel } from "../../model/commands";
 import { describe, expect, it } from "vitest";
 import { paneMenu, tabMenu } from "./paneMenu";
@@ -21,7 +22,7 @@ function ports() {
 describe("a tab's menu", () => {
   it("runs what the keys run, on that tab's pane", async () => {
     const to = ports();
-    const items = tabMenu(to, "r2", {
+    const items = tabMenu(to, aPageId("r2"), {
       locked: false,
       first: true,
       last: false,
@@ -48,9 +49,11 @@ describe("a tab's menu", () => {
 
   it("offers a locked tab nothing the lock refuses", () => {
     expect(
-      tabMenu(ports(), "r2", { locked: true, first: false, last: true }).map(
-        (one) => one.id,
-      ),
+      tabMenu(ports(), aPageId("r2"), {
+        locked: true,
+        first: false,
+        last: true,
+      }).map((one) => one.id),
     ).toEqual(["tab-rename", "tab-reopen"]);
   });
 });
@@ -58,7 +61,9 @@ describe("a tab's menu", () => {
 describe("a pane's menu", () => {
   it("splits and closes a pane alone, and zooms and moves one of several", () => {
     const ids = (alone: boolean) =>
-      paneMenu(ports(), "r1", { locked: false, alone }).map((one) => one.id);
+      paneMenu(ports(), aPageId("r1"), { locked: false, alone }).map(
+        (one) => one.id,
+      );
     expect(ids(true)).toEqual(["pane-v", "pane-s", "pane-close"]);
     expect(ids(false)).toEqual([
       "pane-v",
@@ -74,9 +79,12 @@ describe("a pane's menu", () => {
       items: readonly { id: string; label: string }[],
       id: string,
     ) => items.find((one) => one.id === id)?.label;
-    const pane = paneMenu(ports(), "r1", { locked: false, alone: true });
+    const pane = paneMenu(ports(), aPageId("r1"), {
+      locked: false,
+      alone: true,
+    });
     expect(label(pane, "pane-close")).toBe(commandLabel("close_selection"));
-    const tab = tabMenu(ports(), "r1", {
+    const tab = tabMenu(ports(), aPageId("r1"), {
       locked: true,
       first: true,
       last: true,

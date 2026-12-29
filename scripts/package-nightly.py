@@ -67,9 +67,6 @@ import sys
 from datetime import date
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-DESKTOP_DIR = REPO_ROOT / "apps" / "desktop"
-
 import app_zip  # noqa: E402
 import third_party  # noqa: E402
 from build_whisper import (  # noqa: E402
@@ -81,16 +78,23 @@ from build_whisper import (  # noqa: E402
 )
 from built_app import (  # noqa: E402
 	OWN_TOOLS,
+	bundled_app,
+	built_outputs,
+	built_part,
 	cli_directory,
 	host_tools_directory,
+	speech_directory,
 	tool_directory,
-	tool_program,
 	tool_programs,
+	version_problem,
 )
 from product_metadata import (  # noqa: E402
+	DESKTOP_DIR,
+	REPO_ROOT,
 	devhub_commit,
 	devhub_version,
 	packaged_product,
+	host_target,
 )
 
 
@@ -131,34 +135,19 @@ def check_inputs() -> None:
 	otherwise read, and fail on, as if it were live code.
 	"""
 	for required in (
-		DESKTOP_DIR / "out" / "bundle" / "main.js",
-		DESKTOP_DIR / "out" / "bundle" / "main" / "main.js",
-		DESKTOP_DIR / "out" / "preload" / "shell.js",
-		DESKTOP_DIR / "out" / "vt" / "ghostty-vt.wasm",
+		*built_outputs(DESKTOP_DIR),
 		*(program for tool in OWN_TOOLS for program in tool_programs(DESKTOP_DIR, tool)),
 		cli_directory(DESKTOP_DIR) / "SHA256SUMS",
-		DESKTOP_DIR / "out" / "extension-host" / "host.js",
-		DESKTOP_DIR / "out" / "ui-runner" / "worker.js",
-		DESKTOP_DIR / "out" / "browser-script" / "worker.js",
-		DESKTOP_DIR / "out" / "frame-parts" / "parts.css",
 		host_tools_directory(DESKTOP_DIR) / "manifest.json",
-		DESKTOP_DIR / "dist" / "shell" / "index.html",
 	):
 		if not required.exists():
 			fail(f"missing {required}\n       produce it with: pnpm run build:packages")
-	# This machine's tmux and the pinned one: a tree fetched for another
+	# This machine's tools and the pinned ones: a tree fetched for another
 	# platform does not run, and one from before a bump says another version.
-	pinned = json.loads((DESKTOP_DIR / "product.json").read_text())["tmuxVersion"]
-	tmux = tool_program(DESKTOP_DIR, "tmux")
-	try:
-		reported = subprocess.run([str(tmux), "-V"], capture_output=True, text=True, timeout=30).stdout.strip()
-	except OSError as error:
-		reported = str(error)
-	if reported != f"tmux {pinned}":
-		fail(
-			f"{tmux} answers {reported!r}, not tmux {pinned}\n"
-			"       fetch this machine's with: pnpm --filter @devhub/desktop build:binaries"
-		)
+	for tool in OWN_TOOLS:
+		problem = version_problem(DESKTOP_DIR, tool)
+		if problem is not None:
+			fail(f"{problem}\n       fetch this machine's with: pnpm --filter @devhub/desktop build:binaries")
 	if _newest_mtime(REPO_ROOT / "cli") > _newest_mtime(cli_directory(DESKTOP_DIR)):
 		fail(
 			f"{cli_directory(DESKTOP_DIR)} is older than {REPO_ROOT / 'cli'}\n"
@@ -205,48 +194,6 @@ const specifiers = new Set();
 console.log(JSON.stringify([...specifiers].sort()));
 """
 
-# Node's own resolver, the only thing that understands pnpm's store layout,
-# walking each package's `dependencies` so the closure is whole. A package that
-# hides its `package.json` is found by walking up from its entry point.
-RESOLVE_HELPER = """
-const fs = require('node:fs');
-const path = require('node:path');
-const { createRequire } = require('node:module');
-
-function packageDirectory(specifier, base) {
-	const require_ = createRequire(path.join(base, 'resolve.js'));
-	try {
-		return path.dirname(require_.resolve(`${specifier}/package.json`));
-	} catch {}
-	let directory = path.dirname(require_.resolve(specifier));
-	while (!fs.existsSync(path.join(directory, 'package.json'))) {
-		directory = path.dirname(directory);
-	}
-	return directory;
-}
-
-const [base, ...specifiers] = process.argv.slice(1);
-const found = new Map();
-const queue = specifiers.map((specifier) => [specifier, base]);
-while (queue.length) {
-	const [specifier, from] = queue.shift();
-	const directory = packageDirectory(specifier, from);
-	const seen = found.get(specifier);
-	if (seen) {
-		if (seen !== directory) {
-			throw new Error(`two versions of ${specifier}: ${seen} and ${directory}`);
-		}
-		continue;
-	}
-	found.set(specifier, directory);
-	const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
-	for (const dependency of Object.keys(manifest.dependencies ?? {})) {
-		queue.push([dependency, directory]);
-	}
-}
-console.log(JSON.stringify(Object.fromEntries(found)));
-"""
-
 
 def package_name(specifier: str) -> str | None:
 	"""The package a bare specifier names, or None for a relative or builtin one."""
@@ -270,13 +217,18 @@ def main_process_dependencies(out_dir: Path) -> dict[str, Path]:
 		- set(sys.builtin_module_names)
 		- NODE_BUILTINS
 	)
-	result = subprocess.run(
-		["node", "-e", RESOLVE_HELPER, str(DESKTOP_DIR), *names],
-		cwd=DESKTOP_DIR, capture_output=True, text=True,
-	)
-	if result.returncode != 0:
-		fail(f"could not resolve the main process's dependencies:\n{result.stderr}")
-	return {name: Path(directory) for name, directory in json.loads(result.stdout).items()}
+	return one_directory_each(third_party.npm_closure(names))
+
+
+def one_directory_each(closure: list[dict]) -> dict[str, Path]:
+	"""Where each package of `closure` is, or a refusal: the bundle's `node_modules` is flat, with room for one version of a name."""
+	found: dict[str, Path] = {}
+	for package in closure:
+		name, directory = package["name"], Path(package["directory"])
+		if name in found:
+			fail(f"two versions of {name}: {found[name]} and {directory}")
+		found[name] = directory
+	return found
 
 
 # Node's builtin modules imported without `node:` (`fs`, `path`, …).
@@ -303,7 +255,7 @@ def ignore_tests(directory: str, names: list[str]) -> set[str]:
 	drop = {n for n in names if TEST_SUPPORT.search(n) or n.endswith(".map")}
 	# The bundles' source maps are what keeps a packaged app's stacks readable
 	# (apps/desktop/scripts/build-main-bundles.mjs).
-	if Path(directory).parent.name == "bundle" and Path(directory).parent.parent.name == "out":
+	if Path(directory).parent == built_part(DESKTOP_DIR, "bundles"):
 		drop = {n for n in drop if not n.endswith(".js.map")}
 	drop |= {n for n in names if n in ("test", "tests", "node_modules", ".git")}
 	# What the Electron suites compile for themselves (out/test-terminal,
@@ -395,7 +347,7 @@ def bundle_whisper(app: Path, whisper_dir: Path) -> None:
 			+ "\nBuild it with scripts/build_whisper.py, or pass --without-whisper "
 			"for a bundle whose composer has no voice input."
 		)
-	target = app / "Contents" / "Resources" / "whisper"
+	target = speech_directory(app)
 	shutil.rmtree(target, ignore_errors=True)
 	target.mkdir(parents=True)
 	for source in whisper_bundled_files(whisper_dir):
@@ -416,16 +368,10 @@ def sign_tool(app: Path, tool: str) -> None:
 	of its own when it is spawned. Signed here, each runs; a file changed
 	after signing is killed at its first run, which DevHub reports as the tool
 	not starting (for its ssh, `main/runtime/sshClient.ts`)."""
-	app_dir = app / "Contents" / "Resources" / "app"
+	app_dir = bundled_app(app)
 	for program in tool_programs(app_dir, tool):
 		run(["codesign", "--force", "--sign", "-", str(program)])
 	print(f"    {directory_size(tool_directory(app_dir, tool)) / 1e6:.1f} MB")
-
-
-def node_platform() -> str:
-	machine = os.uname().machine
-	arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
-	return f"{sys.platform if sys.platform != 'darwin' else 'darwin'}-{arch}"
 
 
 def nightly_plist(version: str, day: str, commit: str) -> dict[str, object]:
@@ -472,7 +418,7 @@ def main() -> int:
 
 	if args.layout_only:
 		check_inputs()
-		assemble_app_directory(Path(args.layout_only).resolve(), node_platform())
+		assemble_app_directory(Path(args.layout_only).resolve(), host_target())
 		print("\nlaid out.")
 		return 0
 
@@ -507,7 +453,7 @@ def main() -> int:
 
 	step("bundle identity")
 	rebrand(app, nightly_plist(version, f"{date.today():%Y%m%d}", devhub_commit()))
-	assemble_app_directory(app / "Contents" / "Resources" / "app", node_platform())
+	assemble_app_directory(bundled_app(app), host_target())
 	write_licenses(app, base.parent)
 
 	step("speech recogniser")

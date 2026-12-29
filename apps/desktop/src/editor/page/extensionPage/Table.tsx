@@ -8,9 +8,10 @@
 import { useRef } from "react";
 import type { TableNode } from "../../../../../../packages/extension-api/devhub";
 import { Chevron } from "../icons";
-import { sortedRows, type TableState } from "./tableModel";
+import { focusedRowAt, sortedRows, type TableState } from "./tableModel";
+import { toneStyle } from "./tone";
 import { useRows } from "./useRows";
-import type { ExtensionPage } from "./surface";
+import type { NodeViewProps } from "./surface";
 
 export function TableView({
   page,
@@ -18,17 +19,12 @@ export function TableView({
   node,
   table,
   focused,
-}: {
-  readonly page: ExtensionPage;
-  readonly region: string;
-  readonly node: TableNode;
+}: NodeViewProps<TableNode> & {
   readonly table: TableState;
-  /** The page has the keys and this table is the region. */
-  readonly focused: boolean;
 }) {
   const rows = sortedRows(node, table);
   const scroller = useRef<HTMLDivElement | null>(null);
-  const at = rows.findIndex((row) => row.id === table.focus);
+  const at = focusedRowAt(rows, table);
   useRows(page, scroller, { at, count: rows.length, keyed: focused });
   return (
     <div ref={scroller} className="devhub-extension-page-tablewrap">
@@ -71,14 +67,14 @@ export function TableView({
               key={row.id}
               className="mac-hit"
               data-index={index}
-              data-tone={row.tone}
+              style={toneStyle(row.tone)}
               aria-selected={row.id === table.focus}
               data-current={focused && row.id === table.focus ? "" : undefined}
               onClick={() => {
                 page.clickTableRow(region, row.id);
               }}
               onDoubleClick={() => {
-                page.act("activate", { node: node.id, row: row.id });
+                page.activate(region, row.id);
               }}
             >
               {node.columns.map((column) => (

@@ -17,15 +17,11 @@
 import { type ReadingMachine, readText } from "./wholeText.js";
 import { isAbsolute, join, resolve } from "node:path";
 import { goneFailure } from "./followedFolder.js";
+import { gitdirLink } from "../../model/gitdirLink.js";
 import type { Runtime } from "./runtime.js";
 
 /** A `.git` file naming a gitdir is a line, not a document. */
 export const MAX_MARKER_BYTES = 4096;
-
-/** The path a worktree's `.git` file links to, as written. */
-export function gitdirLink(dotGit: string): string | undefined {
-	return /^gitdir:[ \t]*(\S.*?)\s*$/mu.exec(dotGit)?.[1];
-}
 
 export async function gitDirectoryOf(
 	runtime: Pick<Runtime, "stat"> & ReadingMachine,

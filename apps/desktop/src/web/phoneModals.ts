@@ -5,7 +5,7 @@
  * neither shows in the other.
  */
 
-import type { ModalRequest, OpenModal } from "../ipc/modals";
+import { modalPlace, type ModalRequest, type OpenModal } from "../ipc/modals";
 import { Listeners } from "../model/listeners";
 
 export class PhoneModals {
@@ -13,14 +13,12 @@ export class PhoneModals {
   #next = 1;
   readonly #listeners = new Listeners<(open: readonly OpenModal[]) => void>();
 
-  /** One of a kind at a time: a later one takes the earlier's place. */
+  /** A later one takes the place of the same one (`modalPlace`). */
   readonly open = (request: ModalRequest): string => {
-    const id = `phone:${String(this.#next++)}`;
-    this.#set([
-      ...this.#open.filter((one) => one.request.kind !== request.kind),
-      { id, request },
-    ]);
-    return id;
+    const made = { id: `phone:${String(this.#next++)}`, request };
+    const place = modalPlace(made);
+    this.#set([...this.#open.filter((one) => modalPlace(one) !== place), made]);
+    return made.id;
   };
 
   readonly close = (id: string): void => {

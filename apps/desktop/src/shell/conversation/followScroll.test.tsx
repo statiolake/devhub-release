@@ -10,6 +10,9 @@
  * ResizeObserver is a fake whose callbacks the test runs.
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { fakeResizeObserver } from "../resizing.testKit";
+import { drawnAt } from "../cssZoom.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -22,7 +25,7 @@ import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { markScrollIntent, useFollowScroll } from "./followScroll";
 import { keepView, takeView } from "../window/keptViews";
-import { draw, fakeResizeObserver } from "./surface.testKit";
+import { draw } from "./surface.testKit";
 import {
   assistant,
   entryEvent,
@@ -30,10 +33,8 @@ import {
   foldedTranscript,
   user,
 } from "./transcripts.fixture";
-import { hostPlatform } from "../../model/keyNotation";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
-const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 let observers: ReturnType<typeof fakeResizeObserver>;
 beforeEach(() => {
@@ -133,6 +134,12 @@ const third = [...second, entryEvent(assistant("a2", "reply again"))];
 function wayDown(): HTMLElement | null {
   return screen.queryByRole("button", { name: /^(新しい出力|最新)$/ });
 }
+
+let undo: (() => void) | undefined;
+afterEach(() => {
+  undo?.();
+  undo = undefined;
+});
 
 describe("following the end", () => {
   it("follows new output while at the bottom, offering no way down", () => {
@@ -375,27 +382,33 @@ describe("following the end", () => {
       ).toBe("");
     });
 
-    it("keeps a button under what it closes where it was pressed", () => {
-      const long = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
-      draw(foldedTranscript([entryEvent(user("u1", long, "other"))]));
-      const box = geometry(scroller());
-      box.wheelTo(700);
-      later();
-      fireEvent.click(screen.getByRole("button", { name: "すべて表示" }));
-      const button = screen.getByRole("button", { name: "折りたたむ" });
-      let top = 100;
-      button.getBoundingClientRect = () => ({ top }) as DOMRect;
-      fireEvent.click(button);
-      // What went from above it took the view to the end, which the browser
-      // says first.
-      box.shrink(300);
-      box.moved();
-      top = 0;
-      laidOut();
-      box.moved();
-      expect(box.top).toBe(400);
-      expect(scroller()).not.toHaveAttribute("data-following");
-    });
+    it.each([1, 2])(
+      "keeps a button under what it closes where it was pressed, at zoom %i",
+      (zoom) => {
+        undo = drawnAt(zoom);
+        const long = Array.from({ length: 40 }, (_, i) => `line ${i}`).join(
+          "\n",
+        );
+        draw(foldedTranscript([entryEvent(user("u1", long, "other"))]));
+        const box = geometry(scroller());
+        box.wheelTo(700);
+        later();
+        fireEvent.click(screen.getByRole("button", { name: "すべて表示" }));
+        const button = screen.getByRole("button", { name: "折りたたむ" });
+        let top = 100 * zoom;
+        button.getBoundingClientRect = () => ({ top }) as DOMRect;
+        fireEvent.click(button);
+        // What went from above it took the view to the end, which the browser
+        // says first.
+        box.shrink(300);
+        box.moved();
+        top = 0;
+        laidOut();
+        box.moved();
+        expect(box.top).toBe(400);
+        expect(scroller()).not.toHaveAttribute("data-following");
+      },
+    );
   });
 
   it("goes back to the end and follows when the person sends a message", () => {
@@ -408,7 +421,7 @@ describe("following the end", () => {
       name: "エージェントへのメッセージ",
     });
     fireEvent.change(field, { target: { value: "and now?" } });
-    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     expect(actions.send).toHaveBeenCalled();
     expect(box.top).toBe(box.bottom());
     expect(wayDown()).toBeNull();

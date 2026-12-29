@@ -15,6 +15,7 @@
  * all of it (`letPersonCopy`): what they copy is theirs.
  */
 
+import { later } from "../../model/later.js";
 import { failureText } from "../../model/failure.js";
 import { electron } from "../electron.js";
 import { handedOut } from "../secrets/handedOut.js";
@@ -115,7 +116,7 @@ export async function keepClipboard(page: DevHubHand): Promise<void> {
 	void (async () => {
 		try {
 			while (Date.now() < mine.until) {
-				await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
+				await later(LOOK_MS);
 				const now = await held();
 				if (mine.ended) return;
 				if (!(await secretIn(now))) {

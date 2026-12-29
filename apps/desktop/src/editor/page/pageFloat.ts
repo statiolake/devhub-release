@@ -9,26 +9,19 @@
  * command is done, where its cursor ended (`]d`'s). How it is drawn is `Float.tsx`.
  */
 
+import type { FloatSide, FloatAsk } from "../core/languageFeatures";
 import type { LayoutRect } from "../../model/geometry";
 import { plainMarkdown } from "../core/actions/diagnostic";
 import type { FloatAbout } from "../core/languageFeatures";
-import { comparePos, type Key, type Pos } from "../core/types";
+import { primaryOf, comparePos, type Key, type Pos } from "../core/types";
 import { monaco } from "../monaco/load";
 import type { Session, WindowId } from "../session/model";
 import type { Mounted } from "./editorWindows";
 import type { FloatPart } from "./floatParts";
 
 /** What opens a float (`PageFloat.open`). */
-export interface FloatRequest {
-  /** The text it is about: it sits at this position of the current window. */
-  readonly at: Pos;
+export interface FloatRequest extends Omit<FloatAsk, "markdown"> {
   readonly parts: readonly FloatPart[];
-  /** Above the position (a hover, the default) or below it. */
-  readonly prefer?: "above" | "below";
-  /** It stays while the text and the cursor change (signature help while typing). */
-  readonly follows?: boolean;
-  /** What it tells: the command of that asked again gives it the keys. */
-  readonly about?: FloatAbout;
 }
 
 /** An open float as the page draws it. */
@@ -38,7 +31,7 @@ export interface FloatShown {
   readonly anchor: LayoutRect;
   /** Where its window's text begins, in the page's pixels: under the window's path. */
   readonly top: number;
-  readonly prefer: "above" | "below";
+  readonly prefer: FloatSide;
   readonly focused: boolean;
 }
 
@@ -131,7 +124,7 @@ export class PageFloat {
       request,
       m,
       version: m.model.getVersionId(),
-      head: m.engine.cursors.cursors[m.engine.cursors.primary].head,
+      head: primaryOf(m.engine.cursors).head,
       scrollTo,
       focused: false,
       scroll,
@@ -176,7 +169,7 @@ export class PageFloat {
   sayAtCursor(m: Mounted, text: string): void {
     if (this.editor.session.current !== m.window) return;
     const set = m.engine.cursors;
-    const at = set.cursors[set.primary].head;
+    const at = primaryOf(set).head;
     if (m.editor.getScrolledVisiblePosition(at) === null) return;
     this.open({
       at,
@@ -231,7 +224,7 @@ export class PageFloat {
     const open = this.now;
     if (open === undefined) return;
     const set = open.m.engine.cursors;
-    const head = set.cursors[set.primary].head;
+    const head = primaryOf(set).head;
     if (
       this.editor.mounted.get(open.m.window) !== open.m ||
       this.editor.session.current !== open.m.window ||

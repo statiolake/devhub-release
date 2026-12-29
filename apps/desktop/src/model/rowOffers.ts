@@ -7,6 +7,8 @@
  * why not.
  */
 
+import type { AgentId, WorkspaceId } from "./ids.js";
+import type { OwnPlaces } from "./sidebarOrder.js";
 import { isFollowedKind, type AgentPresentation } from "./agentProfile.js";
 import type { Agent } from "./agent.js";
 import { turnReadable } from "./turns.js";
@@ -14,18 +16,12 @@ import { turnReadable } from "./turns.js";
 /** What putting something under the Orchestrator's management is called on a menu. */
 export const HAND_OVER_LABEL = "Orchestrator で管理";
 
-/** The rows that are DevHub's own. */
-export interface OwnPlaces {
-  readonly scratchWorkspaceId: string;
-  readonly orchestratorWorkspaceId?: string | undefined;
-}
-
 /**
  * Whether the Workspace is one the person or the Orchestrator opened: Scratch
  * (today's folder) and the Orchestrator's own are DevHub's, and are neither
  * closed, moved, managed nor given a container.
  */
-export function ordinaryWorkspace(id: string, places: OwnPlaces): boolean {
+export function ordinaryWorkspace(id: WorkspaceId, places: OwnPlaces): boolean {
   return (
     id !== places.scratchWorkspaceId && id !== places.orchestratorWorkspaceId
   );
@@ -42,7 +38,7 @@ export type WorkspaceRowCommand =
 export function workspaceOffers(
   command: WorkspaceRowCommand,
   workspace: {
-    readonly id: string;
+    readonly id: WorkspaceId;
     readonly managed?: boolean | undefined;
     readonly container?: unknown;
   },
@@ -65,8 +61,8 @@ export function workspaceOffers(
 
 /** Why the Agent is never the Orchestrator's to manage; undefined: it can be. */
 export function agentUnmanageable(
-  agent: { readonly id: string; readonly presentation: AgentPresentation },
-  orchestratorAgentId: string | undefined,
+  agent: { readonly id: AgentId; readonly presentation: AgentPresentation },
+  orchestratorAgentId: AgentId | undefined,
 ): "orchestrator" | "terminal" | undefined {
   if (agent.id === orchestratorAgentId) return "orchestrator";
   return turnReadable(agent) ? undefined : "terminal";
@@ -75,12 +71,12 @@ export function agentUnmanageable(
 export function agentOffers(
   command: "toggle_workspace_managed" | "open_cli_in_terminal",
   agent: {
-    readonly id: string;
+    readonly id: AgentId;
     readonly presentation: AgentPresentation;
     readonly managed?: boolean | undefined;
     readonly profile: Pick<Agent["profile"], "kind">;
   },
-  orchestratorAgentId: string | undefined,
+  orchestratorAgentId: AgentId | undefined,
 ): boolean {
   switch (command) {
     case "toggle_workspace_managed":

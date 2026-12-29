@@ -1,17 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { forkTurnOf } from "./forkTurn.js";
+import { said } from "./forks.testKit.js";
 
 describe("a fork's turn, from its conversation", () => {
 	const user = (text: string) =>
 		({ kind: "user", id: text, parent: null, text, images: [] }) as never;
-	const said = (markdown: string) =>
-		({
-			kind: "assistant",
-			id: markdown,
-			parent: null,
-			blocks: [{ kind: "text", markdown }],
-			streaming: false,
-		}) as never;
 	const ended = { kind: "turn-end", id: "end" } as never;
 
 	it("is over only once a turn ended after its last message, and says only what came after it", () => {

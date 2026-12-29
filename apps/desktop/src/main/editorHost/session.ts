@@ -12,12 +12,15 @@
  * that is not this file is moved aside and said once, never written over.
  */
 
+import { jsonIn } from "../../model/jsonValue.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { join } from "node:path";
 import { KeptFile } from "../storage/keptFile.js";
 import {
+	eachRead,
 	JsonShapeRefused,
+	type LeaveOut,
 	recordForm,
 	refuseNewer,
 } from "../storage/jsonFile.js";
@@ -79,21 +82,23 @@ export class EditorSessions {
 }
 
 /** Only the sessions: a file tree's place an older DevHub kept (`trees`) is the layout tree's now, and is not read. */
-function decodeStored(value: unknown): Record<string, string> {
+function decodeStored(
+	value: unknown,
+	leaveOut: LeaveOut,
+): Record<string, string> {
 	const sessions = SESSIONS.body(value) as Record<string, unknown>;
-	for (const one of Object.values(sessions)) {
-		if (typeof one !== "string")
-			throw new JsonShapeRefused("one of the Editor's sessions is not a text");
-		refuseNewer(parsed(one), EDITOR_SESSION_VERSION);
-	}
-	return sessions as Record<string, string>;
-}
-
-/** What a session's text says; nothing, for one that is not JSON: its Workspace opens empty (`readStored`). */
-function parsed(session: string): unknown {
-	try {
-		return JSON.parse(session);
-	} catch {
-		return undefined;
-	}
+	return Object.fromEntries(
+		eachRead(
+			Object.entries(sessions),
+			leaveOut,
+			([key]) =>
+				`${key.slice(key.indexOf("\n") + 1)} で Editor に開いていたファイル`,
+			([key, one]) => {
+				if (typeof one !== "string")
+					throw new JsonShapeRefused("the Editor's session is not a text");
+				refuseNewer(jsonIn(one), EDITOR_SESSION_VERSION);
+				return [key, one];
+			},
+		),
+	);
 }

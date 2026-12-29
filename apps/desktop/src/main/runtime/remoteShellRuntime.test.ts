@@ -1,5 +1,6 @@
 /** What every machine DevHub shells into is asked: its environment and its scratch directory. */
 
+import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { writeNewText } from "./wholeText.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { join } from "node:path";
@@ -17,14 +18,11 @@ import {
 } from "node:fs/promises";
 import { SshRuntime } from "./ssh.js";
 import {
-	bin,
-	control,
+	fakeRuntime,
 	FAKE_ENVIRONMENT,
-	FAKE_TMUX,
 	run,
 	withFakeSsh,
 } from "./sshRuntime.testKit.js";
-import { FAKE_SSH_VERSION } from "./fakeSsh.fixture.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { errorWire } from "../../model/failure.js";
@@ -69,13 +67,8 @@ describe("the login environment on the host", () => {
 		shell: string,
 		extra: Readonly<Record<string, string>> = {},
 	): SshRuntime {
-		return new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
+		return fakeRuntime({
 			localEnvironment: { ...FAKE_ENVIRONMENT, SHELL: shell, ...extra },
-			tmux: FAKE_TMUX,
 		});
 	}
 
@@ -283,17 +276,12 @@ describe("the scratch directory on a host", () => {
 	function runtimeHere(
 		environment: Readonly<Record<string, string>> = {},
 	): SshRuntime {
-		const runtime = new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
+		const runtime = fakeRuntime({
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
 				HOME: remoteHome,
 				...environment,
 			},
-			tmux: FAKE_TMUX,
 		});
 		runtimes.push(runtime);
 		return runtime;
@@ -421,7 +409,7 @@ describe("the scratch directory on a host", () => {
 			const asked: string[] = [];
 			const started = await profileProcess(
 				{
-					id: "codex",
+					id: anAgentProfileId("codex"),
 					displayName: "Codex",
 					env: new Map([["OPENAI_BASE_URL", "https://example.test"]]),
 					args: [],

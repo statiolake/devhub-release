@@ -15,7 +15,7 @@ import { PathLabel } from "../components/shell/PathLabel";
 import { DiffFile } from "./DiffFile";
 import { parsePatch, type PatchFile } from "./patch";
 import type { PreviewProps } from "./Preview";
-import { headerLanguage, PreviewFigure } from "./PreviewFigure";
+import { headerLanguage, PreviewFigure, PreviewToggle } from "./PreviewFigure";
 import { ColumnIcon, RowsIcon } from "./icons";
 
 export const DIFF_MENU = [
@@ -55,7 +55,10 @@ function PatchedFile({
       )}
       {file.path ? <PathLabel path={file.path} /> : "（ファイル名なし）"}
       {status === undefined ? null : (
-        <span className="conversation-diff-status" data-status={file.status}>
+        <span
+          className="mac-flag conversation-diff-status"
+          data-status={file.status}
+        >
           {status}
         </span>
       )}
@@ -79,20 +82,16 @@ export const DiffPreview = memo(function DiffPreview({
       actions={
         <>
           {toggle}
-          <button
-            type="button"
-            className="mac-icon-button conversation-copy conversation-preview-toggle"
-            data-size="small"
-            aria-label={layout}
-            title={layout}
-            aria-pressed={split}
-            onClick={() => setSplit((shown) => !shown)}
+          <PreviewToggle
+            label={layout}
+            pressed={split}
+            onToggle={() => setSplit((shown) => !shown)}
           >
             {split ? <RowsIcon /> : <ColumnIcon />}
-          </button>
+          </PreviewToggle>
         </>
       }
-      copy={<CopyButton text={code} label="パッチをコピー" />}
+      copy={<CopyButton text={code} label={DIFF_MENU[0].label} />}
       menu={[{ ...DIFF_MENU[0], run: () => writeClipboard(code) }]}
       className="conversation-diff-preview"
     >

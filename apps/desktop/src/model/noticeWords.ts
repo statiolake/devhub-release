@@ -22,6 +22,15 @@ import type { JsonValue } from "./jsonValue.js";
 import { SAID_MS } from "./hand.js";
 import { failureSaid } from "./providerWords.js";
 
+/** What goes on from where a turn was cut. */
+export const GO_ON_LABEL = "続ける";
+
+export const GOES_ON_WITH = `「${GO_ON_LABEL}」か次のメッセージで、続きから始まります。`;
+
+export const ASSIGN_AN_ISSUE = "Issue をアサイン";
+
+export const GO_TO_OPEN_AGENT = "開いているエージェントに移動";
+
 declare const words: unique symbol;
 
 /**
@@ -53,11 +62,25 @@ function quote(sentence: string, said: string): NoticeLine {
   } as NoticeLine;
 }
 
+const RESTART_IF_ODD =
+  "表示がおかしい場合は、エージェントを再起動してください。";
+
 const GOES_ON = "会話はこのまま続けられます。";
+/** Opens a machine's connection now, the person there to answer it. */
+export const CONNECT_LABEL = "接続する";
+/** Starts an Agent's CLI again in the same conversation. */
+export const RESTART_SESSION_LABEL = "セッションを再起動";
+/** Goes on with an earlier conversation. */
+export const RESUME_SESSION_LABEL = "セッションを再開";
 /** The one label of the action that copies a notice's detail, on the board and in a transcript. */
 export const COPY_DETAIL_LABEL = "詳細をコピー";
+/** The headline of a copy that failed, wherever it was asked for. */
+export const COPY_FAILED = "コピーできませんでした";
 
 const COPY = `内容は「${COPY_DETAIL_LABEL}」で確認できます。`;
+
+const notGoneOn = (agent: string) =>
+  `${agent} はこの会話の続きを開けませんでした。`;
 
 export const NOTICE_WORDS = {
   // ------------------------------------------------ what DevHub could not read
@@ -88,7 +111,7 @@ export const NOTICE_WORDS = {
   // ------------------------------------------------------- messages DevHub sent
   ledgerBroke: (agent: string) =>
     say(
-      `${agent} に送ったメッセージの DevHub 側の記録が壊れたため、会話の内容から作り直しました。送信中の表示がおかしい場合は、エージェントを再起動してください。`,
+      `${agent} に送ったメッセージの DevHub 側の記録が壊れたため、会話の内容から作り直しました。送信中の${RESTART_IF_ODD}`,
     ),
   unsentEcho: (agent: string) =>
     say(
@@ -108,11 +131,11 @@ export const NOTICE_WORDS = {
     ),
   turnEndUnclear: (agent: string) =>
     say(
-      `${agent} がターンの終わり方を伝えてこなかったため、コマンドの完了を取り違えることがあります。表示がおかしい場合は、エージェントを再起動してください。`,
+      `${agent} がターンの終わり方を伝えてこなかったため、コマンドの完了を取り違えることがあります。${RESTART_IF_ODD}`,
     ),
   turnEndOdd: (agent: string) =>
     say(
-      `${agent} のターンの終わり方が DevHub の記録と合いませんでした。送信中の表示がおかしい場合は、エージェントを再起動してください。`,
+      `${agent} のターンの終わり方が DevHub の記録と合いませんでした。送信中の${RESTART_IF_ODD}`,
     ),
   /** Raised where the refusal is read, which cannot say whether DevHub holds the message again. */
   messageRefused: (agent: string, said: string) =>
@@ -126,7 +149,7 @@ export const NOTICE_WORDS = {
   /** The program went in the middle of a turn: it exited, or the machine went down. */
   turnCut: (agent: string) =>
     say(
-      `ターンの途中で ${agent} のプログラムが終了したため、ターンはここで切れています。「続ける」か次のメッセージで、続きから始まります。`,
+      `ターンの途中で ${agent} のプログラムが終了したため、ターンはここで切れています。${GOES_ON_WITH}`,
     ),
   /** The program ended in an error with no turn running. */
   programCrashed: (agent: string) =>
@@ -153,10 +176,10 @@ export const NOTICE_WORDS = {
       said,
     ),
   threadNotContinued: (agent: string, said: string) =>
-    quote(`${agent} はこの会話の続きを開けませんでした。`, said),
+    quote(notGoneOn(agent), said),
   threadOpenElsewhere: (agent: string) =>
     say(
-      `${agent} はこの会話の続きを開けませんでした。ほかの場所で同じ会話を開いている場合は、そちらを閉じてからやり直してください。`,
+      `${notGoneOn(agent)}ほかの場所で同じ会話を開いている場合は、そちらを閉じてからやり直してください。`,
     ),
   threadClosed: (agent: string) => say(`${agent} がこの会話を閉じました。`),
   sessionNotCarried: (agent: string) =>
@@ -305,10 +328,26 @@ export const NOTICE_WORDS = {
   reviewDone: (review: string) => say(`レビュー完了: ${review}`),
 } as const;
 
+/** The Agent's CLI in a terminal of its own: a row's menu and the notice of a failed Agent. */
+export const OPEN_CLI_LABEL = "CLI をターミナルで開く";
+
+export const CLOSE_AGENT_LABEL = "エージェントを閉じる";
+
 /** The one label of an action that runs the failed operation again. */
 export const RETRY_LABEL = "再試行";
+/** Goes on with a turn that was cut or failed. */
 /** The one label of an action that takes back what the notice says was done. */
 export const UNDO_LABEL = "取り消す";
+/** Leaves what a notice offers for another day. */
+export const NOT_NOW_LABEL = "今はしない";
+/** Puts the question of trust of a folder. */
+export const ASK_TRUST_LABEL = "信頼を確認…";
+/** Takes the browser an Agent drives. */
+export const TAKE_OVER_LABEL = "引き継ぐ";
+/** Gives the browser back to the Agents. */
+export const HAND_BACK_LABEL = "返す";
+/** Turns down what an Agent asked to be done in the browser, with why. */
+export const CANNOT_DO_LABEL = "できない…";
 /** What that button says for a moment once it has copied. */
 export const COPIED_LABEL = "コピーしました";
 /**
@@ -317,6 +356,10 @@ export const COPIED_LABEL = "コピーしました";
  * (`docs/design-language.md`, "Motion").
  */
 export const COPIED_SHOWN_MS = SAID_MS;
+
+/** A value to be read: a string as itself, without the quotes and escapes JSON gives it. */
+export const valueWords = (value: JsonValue): string =>
+  typeof value === "string" ? value : JSON.stringify(value, null, 2);
 
 /**
  * A notice's detail: what the program said (`said`: DevHub's own technical
@@ -329,9 +372,7 @@ export function noticeDetail(
 ): string | undefined {
   const parts = [
     ...(said === undefined || said === "" ? [] : [said]),
-    ...(raw === undefined
-      ? []
-      : [typeof raw === "string" ? raw : JSON.stringify(raw, null, 2)]),
+    ...(raw === undefined ? [] : [valueWords(raw)]),
   ];
   return parts.length === 0 ? undefined : parts.join("\n\n");
 }

@@ -16,6 +16,7 @@
    pointer; what it holds does. */
 #floats > .float-slot {
   position: absolute;
+  zoom: var(--pane-zoom);
   pointer-events: none;
 }
 

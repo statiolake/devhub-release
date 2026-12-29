@@ -1,4 +1,4 @@
-import { anAgentId } from "./ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { machineOfHost, THIS_MACHINE } from "./machineId.js";
 import { originValue, parsePaneOrigin } from "./paneOrigin.js";
@@ -6,14 +6,22 @@ import { originValue, parsePaneOrigin } from "./paneOrigin.js";
 describe("a pane's origin", () => {
   it("is read as it was written, an Agent's and a terminal's", () => {
     for (const origin of [
-      { machine: THIS_MACHINE, workspaceId: "w1", agentId: anAgentId("a1") },
-      { machine: machineOfHost("box"), workspaceId: "w1", agentId: undefined },
+      {
+        machine: THIS_MACHINE,
+        workspaceId: aWorkspaceId("w1"),
+        agentId: anAgentId("a1"),
+      },
+      {
+        machine: machineOfHost("box"),
+        workspaceId: aWorkspaceId("w1"),
+        agentId: undefined,
+      },
     ])
       expect(parsePaneOrigin(originValue(origin))).toEqual(origin);
     expect(
       originValue({
         machine: THIS_MACHINE,
-        workspaceId: "w1",
+        workspaceId: aWorkspaceId("w1"),
         agentId: undefined,
       }),
     ).toBe("local\tw1\tnone");

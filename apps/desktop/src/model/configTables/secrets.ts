@@ -1,9 +1,11 @@
-import { secretRefName } from "../secretRef.js";
-import { PROGRAM_GRANTS } from "../grants.js";
+import { secretRefName, DEVHUB_FORM, OP_FORM } from "../secretRef.js";
+import { PROGRAM_GRANTS, grantLabel, EACH_FILL } from "../grants.js";
 import { agentAccess } from "./agentAccess.js";
 import { setting, type ConfigTable } from "./declare.js";
 import { SOURCES, sourcesRule } from "./secretReferences.js";
 import { SETTINGS_SECTION_NAMES } from "../settingsSections.js";
+
+export const SECRET_REFERENCE = "（シークレットの参照）";
 
 /**
  * `[secrets]` (`docs/secrets.md`): settings of DevHub's secrets as a whole.
@@ -13,7 +15,7 @@ import { SETTINGS_SECTION_NAMES } from "../settingsSections.js";
 export const SECRETS = {
   name: "secrets",
   docs: "docs/secrets.md",
-  note: `シークレットの値はどの設定にも書かない。設定に書くのは参照だけ: devhub://<名前空間>/<名前>（DevHub の保存先。macOS ではキーチェーン、ほかでは 0600 のファイル）か op://<保管庫>/<項目>/<フィールド>（1Password。DevHub が [runtimes] op の 1Password CLI で読む。読むたびに 1Password が承認を求めることがあり、[secrets] remember_until_quit に保管庫を書けば DevHub を終えるまで値を覚える）。DevHub の保存先の値は、マスターが DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録し、入れ直し、削除する（エージェントは参照を伝えて頼む。値は受け取らない）。\`devhub --tell secrets refs\` は設定が名指す参照とその場所を、\`devhub --tell secrets migrate\` は参照より前の形（名前だけのシークレット、api_key_secret、プロファイルの secrets）を参照に移す。`,
+  note: `シークレットの値はどの設定にも書かない。設定に書くのは参照だけ: ${DEVHUB_FORM}（DevHub の保存先。macOS ではキーチェーン、ほかでは 0600 のファイル）か ${OP_FORM}（1Password。DevHub が [runtimes] op の 1Password CLI で読む。読むたびに 1Password が承認を求めることがあり、[secrets] remember_until_quit に保管庫を書けば DevHub を終えるまで値を覚える）。DevHub の保存先の値は、マスターが DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録し、入れ直し、削除する（エージェントは参照を伝えて頼む。値は受け取らない）。\`devhub --tell secrets refs\` は設定が名指す参照とその場所を、\`devhub --tell secrets migrate\` は参照より前の形（名前だけのシークレット、api_key_secret、プロファイルの secrets）を参照に移す。`,
   keys: {
     /**
      * The references an Agent may ask DevHub to use at run time, by name (a
@@ -29,9 +31,8 @@ export const SECRETS = {
           kind: "for-agents",
           name: secretRefName(ref),
         }),
-        means:
-          "エージェントが自分の求めで DevHub に使ってもらえる参照（コマンドに渡す値など）。ここにないものはエージェントの求めでは使わない。マスターが設定に書いたもの（API キー、プロファイルの secret_env、拡張機能のスロット）にはいらない。エージェントがブラウザの欄に入れるよう頼める（browser fill-secret。ブラウザの許可「ログイン情報を入力する」が要り、入力のたびにマスターが承認する）。",
-        typeNote: "（シークレットの参照）",
+        means: `エージェントが自分の求めで DevHub に使ってもらえる参照（コマンドに渡す値など）。ここにないものはエージェントの求めでは使わない。マスターが設定に書いたもの（API キー、プロファイルの secret_env、拡張機能のスロット）にはいらない。エージェントがブラウザの欄に入れるよう頼める（browser fill-secret。ブラウザの許可「${grantLabel("fill_logins")}」が要り、${EACH_FILL}）。`,
+        typeNote: SECRET_REFERENCE,
         example: ["devhub://local/github-token"],
       },
     ),
@@ -57,8 +58,11 @@ export const SECRETS = {
      */
     agent_access: agentAccess(PROGRAM_GRANTS, {
       default: [],
-      means:
-        'エージェントのブラウザの外の許可の既定（[browser] agent_access のブラウザの許可と同じ仕組み）。エージェントごとに、マスターがそのエージェントのステータスバーの許可の項目（またはコマンド agent_access_secrets_for_programs）でチェックを付け外しした許可はそのエージェントだけのもので（DevHub を終えるまで続き、保存されない）、ほかの許可はいつもこの値に従う（この値の変更は、動いているエージェントにもすぐ届く）: "secrets_for_programs"（コマンドにシークレットを渡す: [secrets] for_agents のシークレットをコマンドに環境変数か標準入力で渡すよう頼める。渡すたびにマスターが承認する）。ssh の許可は [ssh] agent_access。決めるのはマスター: エージェントは頼まれずにこのキーを書かない。',
+      of: "エージェントのブラウザの外の許可の既定（[browser] agent_access のブラウザの許可と同じ仕組み）",
+      whose: "エージェント",
+      item: "許可",
+      commands: "コマンド agent_access_secrets_for_programs",
+      lets: '"secrets_for_programs"（コマンドにシークレットを渡す: [secrets] for_agents のシークレットをコマンドに環境変数か標準入力で渡すよう頼める。渡すたびにマスターが承認する）。ssh の許可は [ssh] agent_access。',
       example: ["secrets_for_programs"],
     }),
   },

@@ -1,3 +1,5 @@
+export const NO_WORKSPACE_SOURCES = "ワークスペースのソースがありません";
+
 /**
  * The sections of the Settings window, by the name main opens one by, in the
  * order they are shown, which is a Mac's: what applies to the whole app
@@ -5,6 +7,7 @@
  * surfaces after them, and Advanced last. Each is what its tab says, and what
  * a sentence that sends the person there calls it.
  */
+
 export const SETTINGS_SECTION_NAMES = {
   General: "一般",
   Workspaces: "ワークスペース",
@@ -18,6 +21,28 @@ export const SETTINGS_SECTION_NAMES = {
   Trust: "信頼",
   Advanced: "詳細",
 } as const;
+
+/** Groups of a section that a sentence elsewhere sends the person to. */
+export const SETTINGS_HEADINGS = {
+  apiKeys: "API キー",
+  grants: "エージェントの許可の既定",
+  sources: "ワークスペースのソース",
+  environment: "環境",
+  phone: "スマートフォン",
+  voice: "音声入力",
+} as const;
+
+/** The switch of the phone's page, which what is said of it being off names. */
+export const PHONE_PAGE = "スマートフォン用ページ";
+
+/** The row of the terminals' tmux socket, which the refusal of one names. */
+export const TMUX_SOCKET = "ソケット";
+
+/** The row of tmux's own arguments, which the refusal of one names. */
+export const TMUX_OPTIONS = "オプション";
+
+/** The button that signs a phone in, which the phone's page names. */
+export const SHOW_QR_LABEL = "QR コードを表示";
 
 export type SettingsSection = keyof typeof SETTINGS_SECTION_NAMES;
 

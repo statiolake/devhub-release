@@ -17,7 +17,12 @@
 import { withKeys } from "../../model/keyNotation";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ToolEntry } from "../../model/conversation";
-import { draftOf, type DraftLeft, type DraftPart } from "../../model/draft";
+import {
+  brought,
+  unlessSent,
+  type DraftLeft,
+  type DraftPart,
+} from "../../model/draft";
 import { useConversationActions } from "./ConversationContext";
 import { SendIcon } from "./icons";
 import { useMessageKeys } from "./messageKeys";
@@ -91,13 +96,13 @@ export function MessageField({
     latest.current = text;
   });
   const { over, left } = usePartDraft(part, text, (kept, instead) => {
-    setText((now) => draftOf([kept, instead ? "" : now]));
+    setText(brought(kept, instead));
   });
   const submit = () => {
     const line = text;
     if (line.trim() === "") return;
     void send(line, left("")).then(() => {
-      setText((current) => (current === line ? "" : current));
+      setText(unlessSent(line));
       if (latest.current === line) over();
     }, reportFailure);
   };
@@ -107,7 +112,7 @@ export function MessageField({
     <div className="conversation-subagent-message">
       <textarea
         data-draft=""
-        className="mac-field conversation-subagent-message-input"
+        className="mac-field mac-field-grows conversation-subagent-message-input"
         data-size="panel"
         aria-label={label}
         placeholder={placeholder}

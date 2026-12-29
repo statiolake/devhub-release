@@ -6,8 +6,8 @@
 
 import type { ChangeContext, OperatorTarget } from "../context";
 import { defineOperator } from "../registry";
-import { startOfLine } from "../options/startofline";
-import { editLines, targetText } from "../targets";
+import { onLine } from "../options/startofline";
+import { editLines, targetsValue } from "../targets";
 import { indentOf } from "../text";
 import { isEmptyRange } from "../types";
 
@@ -54,14 +54,9 @@ export function storeDeleted(
   targets: readonly OperatorTarget[],
 ): void {
   if (targets.every((t) => t.type === "char" && isEmptyRange(t.range))) return;
-  ctx.registers.delete(
-    ctx.register,
-    {
-      type: targets[0].type,
-      values: targets.map((t) => targetText(ctx.buffer, t)),
-    },
-    { numbered: targets.some((t) => t.numbered === true) },
-  );
+  ctx.registers.delete(ctx.register, targetsValue(ctx.buffer, targets), {
+    numbered: targets.some((t) => t.numbered === true),
+  });
 }
 
 /**
@@ -120,11 +115,7 @@ export function deleteTarget(
     );
   } else editLines(ctx, startLine, endLine, []);
   // On the line that is now there.
-  const cursor = ctx.cursors.cursors[target.cursor];
-  ctx.placeCursor(target.cursor, {
-    lineNumber: startLine,
-    x: startOfLine(ctx, cursor),
-  });
+  ctx.placeCursor(target.cursor, onLine(ctx, target.cursor, startLine));
 }
 
 export const deleteOperator = defineOperator({

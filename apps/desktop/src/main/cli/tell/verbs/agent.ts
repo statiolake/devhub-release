@@ -5,11 +5,14 @@
  * in `agentResume.ts`.
  */
 
+import { metaShown } from "../words/meta.js";
+import { NO_AGENTS_RUN } from "../../../orchestrator/taskDeletion.js";
+import { carriesMeta, pairsWords, nowManaged } from "../words/agent.js";
 import { isPermission } from "../../../../model/conversationReadings.js";
 import { contextPercent } from "../../../../model/usage.js";
 import { openAgent } from "../agents.js";
+import { claudeModel } from "../../../../model/agentModel.js";
 import { shortId } from "../../../../model/idNames.js";
-import { timeLength } from "../../../../model/amounts.js";
 import type { Agent } from "../../../../model/agent.js";
 import type {
 	TellPorts,
@@ -22,27 +25,25 @@ import type { TellMemory } from "../memory.js";
 import type { VerbTable, TellCall } from "../call.js";
 import { iso } from "../words/time.js";
 import {
+	controlOf,
 	metaWords,
 	type TellAgentStatus,
 	invariantOf,
 	statusLines,
 	checkGivenMeta,
 	switchedConversation,
-	agentRow,
-	type TellAgentRow,
+	failureKey,
+	statusFor,
 } from "../words/agent.js";
 import { requestView } from "../words/request.js";
 import { callerKey } from "../caller.js";
 import { agentResume, type AgentResumePorts } from "./agentResume.js";
 import { permitOver } from "../othersAgents.js";
 import { agentClosing } from "../../../pane/paneRights.js";
-import {
-	failureKey,
-	entriesAfter,
-	isAgentOutput,
-} from "../words/conversation.js";
+import { unreadOutput } from "../words/conversation.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { turnReadable, terminalAgentRefusal } from "../../../../model/turns.js";
+import type { AgentMetaPair } from "../../../../model/agentMeta.js";
 
 type Ports = Pick<
 	TellPorts,
@@ -109,57 +110,40 @@ async function listAgents(
 	memory: TellMemory,
 	call: TellCall,
 	workspace: string | undefined,
-	meta: readonly { readonly key: string; readonly value: string }[] = [],
+	meta: readonly AgentMetaPair[] = [],
 ): Promise<TellAnswer> {
 	const workspaces =
 		workspace === undefined ? ports.workspaces() : [call.workspace(workspace)];
 	const rows = await Promise.all(
 		workspaces.flatMap((each) =>
 			each.agents
-				.filter((agent) =>
-					meta.every((pair) => agent.meta[pair.key] === pair.value),
-				)
-				.map(async (agent) => {
-					const row = agentRow(ports, agent);
-					const state = await statusOf(
-						ports,
-						clock,
-						memory,
-						call,
-						agent,
-						row,
-						each,
-					);
-					return {
-						...row,
-						workspace: each.name,
-						requests: state.requests?.open.length,
-						state,
-					};
-				}),
+				.filter((agent) => carriesMeta(agent.meta, meta))
+				.map((agent) => statusOf(ports, clock, memory, call, agent, each)),
 		),
 	);
 	const now = clock.now();
-	const lines = rows.map(({ state, ...row }) =>
+	const lines = rows.map((row) =>
 		[
 			row.id,
 			row.name,
 			`${row.kind}/${row.presentation}`,
-			state.statusSince === null
+			row.statusSince === null
 				? row.status
-				: `${row.status} for ${timeLength(now - Date.parse(state.statusSince), { language: "en" })}`,
-			row.unread === undefined ? undefined : "unread",
-			row.requests ? `${String(row.requests)} request(s)` : undefined,
-			state.unread?.entries ? `${String(state.unread.entries)} new` : undefined,
-			state.context?.percent === null || state.context === null
+				: `${row.status} ${statusFor(row.statusSince, now)}`,
+			row.unreadReason === null ? undefined : "unread",
+			row.requests?.open.length
+				? `${String(row.requests.open.length)} request(s)`
+				: undefined,
+			row.unread?.entries ? `${String(row.unread.entries)} new` : undefined,
+			row.context?.percent === null || row.context === null
 				? undefined
-				: `ctx ${String(state.context.percent)}%`,
-			state.failure === null ? undefined : "failed",
-			`in ${row.workspace}`,
-			row.model === undefined ? undefined : `model ${row.model}`,
+				: `ctx ${String(row.context.percent)}%`,
+			row.failure === null ? undefined : "failed",
+			`in ${row.workspace.name}`,
+			row.model === null ? undefined : `model ${row.model}`,
 			row.managed ? "managed" : undefined,
 			metaWords(row.meta),
-			row.activity === undefined ? undefined : `— ${row.activity}`,
+			row.activity === null ? undefined : `— ${row.activity}`,
 		]
 			.filter((part) => part !== undefined)
 			.join("  "),
@@ -169,8 +153,8 @@ async function listAgents(
 			lines.length > 0
 				? lines.join("\n")
 				: meta.length > 0
-					? `${meta.map((pair) => `${pair.key}=${pair.value}`).join(" ")} を持つエージェントはいません。`
-					: "動いているエージェントはありません。",
+					? `${pairsWords(meta)} を持つエージェントはいません。`
+					: NO_AGENTS_RUN,
 		data: { agents: rows },
 	};
 }
@@ -197,12 +181,8 @@ async function rename(
 /** An agent's own key/value pairs, as they are now. */
 function metaOf(call: TellCall, name: string): TellAnswer {
 	const agent = call.agent(name);
-	const entries = Object.entries(agent.meta);
 	return {
-		message:
-			entries.length === 0
-				? `${agent.name} にはメタデータがありません。`
-				: entries.map(([key, value]) => `${key}=${value}`).join("\n"),
+		message: metaShown(agent.name, agent.meta),
 		data: { agentId: agent.id, meta: agent.meta },
 	};
 }
@@ -231,7 +211,7 @@ async function manage(
 	);
 	await ports.manageAgent(agent.id);
 	return {
-		message: `${agent.name} (${agent.id}) を Orchestrator の管理下に置きました。`,
+		message: nowManaged(agent),
 		data: { agentId: agent.id, managed: true },
 	};
 }
@@ -243,45 +223,47 @@ async function statusOf(
 	memory: TellMemory,
 	call: TellCall,
 	agent: Agent,
-	row: TellAgentRow,
 	workspace: TellWorkspace,
 ): Promise<TellAgentStatus> {
 	const conversation = await readableConversation(ports, agent);
+	const { profile, reading } = agent;
+	const { status, unread } = ports.drawn(agent);
 	const now = clock.now();
 	const times = memory.times(agent.id);
 	const requests = conversation?.requests().map(requestView);
 	const entries = conversation?.entries();
 	const seen = memory.seen(callerKey(call.caller), agent.id);
 	const usage = conversation?.usage();
-	const cache = row.promptCache ?? usage?.promptCache;
+	const cache = reading.promptCache ?? usage?.promptCache;
 	const tokens = usage?.contextTokens;
 	const window = usage?.contextWindow;
 	const bound = ports.orchestrator.members.taskOf(agent.id);
 	const task = bound && ports.orchestrator.board.taskRef(bound);
 	return {
 		task: task ?? null,
-		agentId: agent.id,
+		id: agent.id,
 		name: agent.name,
-		kind: row.kind,
-		profile: row.profileId,
-		presentation: row.presentation,
-		meta: row.meta,
-		managed: row.managed,
-		model: row.model ?? null,
-		chosenModel: row.chosenModel ?? null,
-		profileModel: row.profileModel ?? null,
+		kind: profile.kind,
+		profile: profile.id,
+		presentation: agent.presentation,
+		meta: agent.meta,
+		managed: agent.managed,
+		model: claudeModel(profile) ?? null,
+		chosenModel: profile.chosenModel ?? null,
+		profileModel: ports.profileModel(profile.id) ?? null,
 		workspace: {
 			id: workspace.id,
 			name: workspace.name,
 			root: workspace.root,
 		},
-		status: row.status,
+		status,
+		unreadReason: unread ?? null,
 		statusSince: iso(times?.since),
 		lastActivityAt: iso(times?.activityAt),
-		activity: row.activity ?? null,
-		asleep: row.asleep === true,
+		activity: reading.activity ?? null,
+		asleep: reading.asleep === true,
 		turn: conversation?.turn() ?? null,
-		control: row.controlState,
+		control: controlOf(agent),
 		failure: failureKey(agent, conversation) ?? null,
 		requests:
 			requests === undefined
@@ -300,8 +282,7 @@ async function statusOf(
 			entries === undefined
 				? null
 				: {
-						entries: entriesAfter(entries, seen?.cursor).filter(isAgentOutput)
-							.length,
+						entries: unreadOutput(entries, seen?.cursor).length,
 						since: seen?.cursor ?? null,
 						cursor: entries.at(-1)?.id ?? null,
 					},
@@ -342,7 +323,6 @@ async function status(
 		memory,
 		call,
 		agent,
-		agentRow(ports, agent),
 		call.workspaceOf(agent),
 	);
 	return {
@@ -382,10 +362,7 @@ async function restartAgent(
 	call: TellCall,
 	name: string,
 ): Promise<TellAnswer> {
-	const agent = call.agent(name);
-	call.notSelf(agent, notItself("restart"));
-	await permitOver(ports, call, [agent], restarting, "ends");
-	const { status } = ports.drawn(agent);
+	const { agent, status } = await toRestart(ports, call, name);
 	const { busy } = await ports.restartAgent(agent.id);
 	return {
 		message: `${agent.name} のセッション (${agent.id}) を再起動しました${busy ? `。${status} だったので、その番も止まりました` : ""}。`,
@@ -416,11 +393,8 @@ async function switchProfile(
 			session: name,
 			profile,
 		});
-	const agent = call.agent(name);
-	call.notSelf(agent, notItself("restart"));
-	await permitOver(ports, call, [agent], restarting, "ends");
-	const { status } = ports.drawn(agent);
-	const switched = await ports.switchProfile(agent.id, profile);
+	const { agent, status } = await toRestart(ports, call, name);
+	const switched = await ports.switchProfile(agent.id, call.profile(profile));
 	const handle = shortId(agent.id);
 	return {
 		message: [
@@ -445,4 +419,12 @@ async function switchProfile(
 			...(switched.dropped === undefined ? {} : { dropped: switched.dropped }),
 		},
 	};
+}
+
+/** The Agent `name` names, which `call` may restart, and its status before that. */
+async function toRestart(ports: Ports, call: TellCall, name: string) {
+	const agent = call.agent(name);
+	call.notSelf(agent, notItself("restart"));
+	await permitOver(ports, call, [agent], restarting, "ends");
+	return { agent, status: ports.drawn(agent).status };
 }

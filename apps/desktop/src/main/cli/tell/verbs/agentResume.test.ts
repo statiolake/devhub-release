@@ -2,8 +2,10 @@
  * `devhub --tell agent resume`: a session gone on with, by its id or by its task.
  */
 
+import { aTaskAgent } from "../../../../model/taskAgents.testKit.js";
+import type { PastSession } from "../../../../model/pastSession.js";
 import { agentProfileId, sessionId } from "../../../../model/ids.js";
-import { anAgentId } from "../../../../model/ids.testKit.js";
+import { anAgentId, anAgentProfileId } from "../../../../model/ids.testKit.js";
 import { observeAll } from "../../../orchestrator/orchestratorWorld.testKit.js";
 import { agentAs } from "../../../../model/agents.testKit.js";
 import type { TaskAgent } from "../../../../model/taskAgents.js";
@@ -13,7 +15,6 @@ import {
 	obstacleSaid,
 } from "../../../../model/resumeObstacle.js";
 import { describe, expect, it } from "vitest";
-import { type PastSession } from "../../../agent/conversation/sessionReading.js";
 import {
 	agent,
 	workspace,
@@ -22,6 +23,7 @@ import {
 	coordinator,
 	readBlocked,
 	setup,
+	withWorkProfile,
 	viaSocket,
 	withAgent,
 	self,
@@ -61,16 +63,15 @@ describe("agent resume of a session of two profiles", () => {
 });
 
 /** A task's record of its stopped Agent. */
-const LEFT_AGENT: TaskAgent = {
+const LEFT_AGENT: TaskAgent = aTaskAgent({
 	agentId: anAgentId("cccc3333-0000"),
 	name: "Claude 1",
 	kind: "claude",
 	sessions: [sessionId("c1aa-0001")],
 	folder: "/src/app_128",
 	machine: THIS_MACHINE,
-	profileId: "claude",
-	boundAt: 0,
-};
+	profileId: anAgentProfileId("claude"),
+});
 
 /** Where the Agent resumed here ran (`TaskAgentPlace`). */
 const BRANCHED = {
@@ -210,17 +211,17 @@ describe("resuming the agent that did a task's work", () => {
 		ports.store.bind(
 			task.id,
 			{ agentId: anAgentId("cccc3333-0000"), name: "b" },
-			ports.clock.now,
+			ports.clock.now(),
 		);
 		ports.store.bind(
 			task.id,
 			{ agentId: anAgentId("aaaa1111-0000"), name: "a" },
-			ports.clock.now,
+			ports.clock.now(),
 		);
 		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
 		ports.conversations.set("cccc3333-0000", new FakeConversation());
 		expect(
-			ports.service.board.taskWire(ports.store.task(task.id)!).primaryAgentId,
+			ports.service.board.taskWire(ports.store.task(task.id)!).memberAgentId,
 		).toBe("aaaa1111-0000");
 		const sent = await viaSocket(
 			service,
@@ -346,7 +347,7 @@ describe("resuming the agent that did a task's work", () => {
 		// Its agent is open, but not managed (`followOf`): the member the
 		// task names all the same.
 		const wire = ports.service.board.taskWire(ports.store.task(task.id)!);
-		expect(wire.primaryAgentId).toBe("aaaa1111-0000");
+		expect(wire.memberAgentId).toBe("aaaa1111-0000");
 		const kept = await viaSocket(
 			service,
 			["agent", "send", "aaaa", "--text", "続きをやって"],
@@ -491,12 +492,12 @@ describe("resuming the agent that did a task's work", () => {
 		ports.store.bind(
 			task.id,
 			{ agentId: anAgentId("bbbb2222-0000"), name: "b" },
-			ports.clock.now,
+			ports.clock.now(),
 		);
 		ports.store.bind(
 			task.id,
 			{ agentId: anAgentId("aaaa1111-0000"), name: "a" },
-			ports.clock.now,
+			ports.clock.now(),
 		);
 		// The member, whoever the latest escalation's contact is.
 		ports.service.escalations.raise({
@@ -623,16 +624,7 @@ describe("resuming the agent that did a task's work", () => {
 		ports.pastIn.set("here /src/app_128 claude", [
 			{ ...PAST.claude![0]!, cwd: "/src/app_128", model: "haiku" },
 		]);
-		const profiles = ports.profiles.bind(ports);
-		ports.profiles = () => [
-			...profiles(),
-			{
-				id: agentProfileId("claude-work"),
-				displayName: "Claude (work)",
-				kind: "claude",
-				presentation: "gui",
-			},
-		];
+		withWorkProfile(ports);
 		ports.switchedModels.set("claude-work", "sonnet");
 		// agent stop, then agent restart --profile: the task's agent is
 		// resumed under the profile, on its model, not the session's haiku.
@@ -822,7 +814,10 @@ describe("agent resume %T", () => {
 		expect(ports.folders.taskAgentObstacle(noClone)).toBeUndefined();
 		ports.removed.delete("/elsewhere/proj_128");
 		expect(
-			ports.folders.taskAgentObstacle({ ...agent, profileId: "retired" }),
+			ports.folders.taskAgentObstacle({
+				...agent,
+				profileId: anAgentProfileId("retired"),
+			}),
 		).toEqual({ kind: "profile_gone", profile: "retired" });
 		// Whether the CLI keeps the session is the record's too.
 		ports.present.set("c1aa-0001", false);
@@ -1148,7 +1143,7 @@ describe("agent resume %T", () => {
 				},
 				folder: "/elsewhere/named",
 				machine: THIS_MACHINE,
-				profileId: "claude",
+				profileId: anAgentProfileId("claude"),
 			}),
 		).toBeUndefined();
 		await resumeTask(built);

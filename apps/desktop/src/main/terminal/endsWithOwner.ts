@@ -24,12 +24,16 @@ import type { Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
 
 import { failureText } from "../../model/failure.js";
+import { AGAIN_MS, killGroup, TIMES } from "./groupEnd.js";
 import { cleanSpawnArgs, heldSpawnArgs } from "./cleanSpawn.js";
+import type { CommandSpec } from "./childRun.js";
 
 /**
  * `+ <target>` and `- <target>`, a line each: `kill`'s own, a group's negative.
  * The held are a set: a target is told by its program and again to a watcher
  * started anew, and one that never came to run is let go without being held.
+ * A group is killed as `killGroup` does it, which nothing is left to run:
+ * again until it is gone, for one signal can miss a process being started.
  */
 export const WATCH = `held=" "
 while read -r op id; do
@@ -39,7 +43,15 @@ while read -r op id; do
     -*" $id "*) held="\${held%%" $id "*} \${held#*" $id "}" ;;
   esac
 done
-for id in $held; do kill -s KILL -- "$id"; done 2>/dev/null`;
+for time in ${Array.from({ length: TIMES }, (_, time) => String(time + 1)).join(" ")}; do
+  again=
+  for id in $held; do
+    kill -s KILL -- "$id" && case $id in -*) again="$again $id" ;; esac
+  done 2>/dev/null
+  held=$again
+  [ -n "$held" ] || break
+  sleep ${String(AGAIN_MS / 1000)}
+done`;
 
 /** What the watcher is to end. */
 const held = new Set<string>();
@@ -82,11 +94,9 @@ function startWatcher(): Socket {
 }
 
 /** A program to run for its answer. */
-export interface HeldProgram {
-	readonly file: string;
-	readonly args: readonly string[];
+export interface HeldProgram
+	extends Pick<CommandSpec, "file" | "args" | "env"> {
 	readonly cwd?: string | undefined;
-	readonly env: Readonly<Record<string, string | undefined>>;
 	/**
 	 * What ends with this process: `group`, the program with all it started, in
 	 * a group of its own; `alone`, one that has to stay in this process's
@@ -149,12 +159,13 @@ export function spawnWithOwner(
 	return child;
 }
 
-/** End `child`, which leads its own group (`detached`), and all of that, now. */
-export function endGroup(child: { readonly pid?: number | undefined }): void {
-	try {
-		if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-	} catch {
-		// Not a swallow: the group is already gone, which is the state this
-		// call exists to reach.
-	}
+/** End `child`, which leads its own group (`detached`), and all of that, now (`killGroup`). */
+export function endGroup(child: Pick<ChildProcess, "pid" | "kill">): void {
+	if (child.pid === undefined) return;
+	killGroup(child.pid, {
+		kill: (pid, signal) => process.kill(pid, signal),
+		// It does not keep this process running.
+		later: (act, ms) => setTimeout(act, ms).unref(),
+		refused: () => child.kill("SIGKILL"),
+	});
 }

@@ -7,6 +7,13 @@
  * this machine and over the fake ssh, are `hosts.real.test.ts`'s.
  */
 
+import { loopTurn } from "../../model/waiting.testKit.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { aHostedServer } from "../../model/hostedServer.testKit.js";
+import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
+import { aHostIdentity } from "../../ipc/extensionHost.testKit.js";
+import type { HostedServer } from "../../model/hostedServer.js";
 import { Buffer } from "node:buffer";
 import { MessageChannel, type MessagePort } from "node:worker_threads";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -25,7 +32,7 @@ import type {
 	StreamRequest,
 	ToolchainRuntime,
 } from "../runtime/runtime.js";
-import { electronShaped } from "../runtime/ports.testKit.js";
+import { electronShaped } from "../../ipc/eventPort.testKit.js";
 import { IDENTITY_PATH_MAP, pathMapFromMounts } from "../runtime/pathMap.js";
 import { portFailure } from "../terminal/ports.js";
 import {
@@ -44,7 +51,6 @@ import {
 	channelOfPort,
 	HOST_LINK_PORTS,
 	RpcPeer,
-	type LspServerConfigWire,
 } from "../../ipc/extensionHost.js";
 import { bothRead, Refusal } from "../../model/refusal.js";
 import type { MachineNames } from "../../model/machineName.js";
@@ -203,7 +209,7 @@ const NO_EXTENSIONS: HostsExtensions = {
 };
 
 const TEST_INFO: WorkspacePlaces["info"] = {
-	id: "w1",
+	id: aWorkspaceId("w1"),
 	label: "w1",
 	folder: "/work",
 	machine: { kind: "local" },
@@ -214,12 +220,10 @@ const HOST_DIGEST = "ab".repeat(32);
 
 /** The UI host's hello, of DevHub's own build: what it says before it asks. */
 function hello(main: RpcPeer): void {
-	main.notify("host/hello", {
-		roles: ["ui"],
-		pid: 1,
-		node: "v24",
-		digest: HOST_DIGEST,
-	});
+	main.notify(
+		"host/hello",
+		aHostIdentity({ roles: ["ui"], pid: 1, digest: HOST_DIGEST }),
+	);
 }
 
 function setup(
@@ -320,7 +324,7 @@ describe("a Workspace's hosts", () => {
 			Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
 		);
 		const page = new FakePage();
-		hosts.attachPage("w1", page);
+		hosts.attachPage(aWorkspaceId("w1"), page);
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		const { request } = machine.spawned[0]!;
 		expect(request.argv).toEqual([
@@ -375,7 +379,7 @@ describe("a Workspace's hosts", () => {
 			}),
 		);
 		const page = new FakePage();
-		hosts.attachPage("w1", page);
+		hosts.attachPage(aWorkspaceId("w1"), page);
 		await expect.poll(() => container.spawned.length).toBe(1);
 		expect(machine.spawned[0]!.request.argv.slice(2)).toEqual([
 			"--machine",
@@ -415,7 +419,7 @@ describe("a Workspace's hosts", () => {
 					}),
 		);
 		const page = new FakePage();
-		hosts.attachPage("w1", page);
+		hosts.attachPage(aWorkspaceId("w1"), page);
 		await expect
 			.poll(() => page.last("machine+toolchain"))
 			.toEqual({
@@ -424,7 +428,7 @@ describe("a Workspace's hosts", () => {
 				message: "このワークスペースはもう開いていません。",
 			});
 		refuse = false;
-		hosts.reconnect("w1");
+		hosts.reconnect(aWorkspaceId("w1"));
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		hosts.dispose();
 	});
@@ -442,7 +446,7 @@ describe("a Workspace's hosts", () => {
 			Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
 		);
 		const page = new FakePage();
-		hosts.attachPage("w1", page);
+		hosts.attachPage(aWorkspaceId("w1"), page);
 		await expect
 			.poll(() => page.last("machine+toolchain")?.state)
 			.toBe("disconnected");
@@ -451,7 +455,7 @@ describe("a Workspace's hosts", () => {
 		);
 		expect(machine.spawned).toHaveLength(0);
 		machine.node = { kind: "resolved", path: "/n", environment: {} };
-		hosts.reconnect("w1");
+		hosts.reconnect(aWorkspaceId("w1"));
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		hosts.dispose();
 	});
@@ -466,24 +470,24 @@ describe("a Workspace's hosts", () => {
 				}),
 			{ speak: () => undefined },
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => uis[0]?.main !== undefined).toBe(true);
 		const answers: unknown[] = [];
-		const ask = (workspace: string) =>
+		const ask = (workspace: WorkspaceId) =>
 			void uis[0]!
 				.main!.request("ext/host", { workspace, role: "machine" })
 				.then(({ down }) => answers.push(down));
-		ask("w1");
+		ask(aWorkspaceId("w1"));
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		// Answered at once, so the one before it was heard, and waits.
-		ask("elsewhere");
+		ask(aWorkspaceId("elsewhere"));
 		await expect.poll(() => answers.length).toBe(1);
 		expect(answers[0]).toContain("ワークスペースが閉じている");
 		machine.spawned[0]!.drop("the network went");
 		await expect.poll(() => answers.length).toBe(2);
 		expect(answers[1]).toContain("the network went");
 		// Asked again: the host starts again, and is answered for once it is up.
-		ask("w1");
+		ask(aWorkspaceId("w1"));
 		await expect.poll(() => machine.spawned.length).toBe(2);
 		expect(answers).toHaveLength(2);
 		const host = new RpcPeer(
@@ -492,12 +496,14 @@ describe("a Workspace's hosts", () => {
 			),
 			{ name: "main", anomaly: () => undefined },
 		);
-		host.notify("host/hello", {
-			roles: ["machine", "toolchain"],
-			pid: 1,
-			node: "v24",
-			digest: HOST_DIGEST,
-		});
+		host.notify(
+			"host/hello",
+			aHostIdentity({
+				roles: ["machine", "toolchain"],
+				pid: 1,
+				digest: HOST_DIGEST,
+			}),
+		);
 		await expect.poll(() => answers.slice(2)).toEqual([null]);
 		hosts.dispose();
 	});
@@ -510,7 +516,7 @@ describe("the lifecycle", () => {
 			Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
 		);
 		const page = new FakePage();
-		fixture.hosts.attachPage("w1", page);
+		fixture.hosts.attachPage(aWorkspaceId("w1"), page);
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		return { ...fixture, machine, page };
 	}
@@ -528,7 +534,7 @@ describe("the lifecycle", () => {
 		});
 		await expect.poll(() => page.last("machine+toolchain")?.state).toBe("down");
 		expect(page.last("machine+toolchain")?.message).toBe(
-			"box の w1 の machine+toolchain ホストがコード 7 で終了しました: first\nTypeError: no\n    at host.js:1（再起動の上限に達しました: 3 分間に 5 回）",
+			"box の w1 の machine+toolchain ホストが終了コード 7 で終了しました: first\nTypeError: no\n    at host.js:1（再起動の上限に達しました: 3 分間に 5 回）",
 		);
 		expect(machine.spawned).toHaveLength(EXTENSION_RESTARTS.restarts + 1);
 		// Each restart handed the page a new end, newer than the last.
@@ -570,7 +576,7 @@ describe("the lifecycle", () => {
 		const { hosts, machine, log } = await started();
 		hosts.dispose();
 		machine.spawned[0]!.drop("could not be started: DevHub is quitting");
-		await new Promise((done) => setImmediate(done));
+		await loopTurn();
 		expect(warned).not.toHaveBeenCalled();
 		expect(log).toEqual([]);
 		warned.mockRestore();
@@ -578,13 +584,13 @@ describe("the lifecycle", () => {
 
 	it("keeps the hosts when the page goes, starts new ones for a page that starts again, and ends them with the Workspace, none as a restart", async () => {
 		const { hosts, machine, page, log } = await started();
-		hosts.sync(["w1"], new Set(["w1"]));
-		hosts.detachPage("w1", page);
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
+		hosts.detachPage(aWorkspaceId("w1"), page);
 		expect(machine.spawned[0]!.cancelled()).toBe(false);
-		hosts.attachPage("w1", page);
+		hosts.attachPage(aWorkspaceId("w1"), page);
 		await expect.poll(() => machine.spawned.length).toBe(2);
 		expect(machine.spawned[0]!.cancelled()).toBe(true);
-		hosts.sync(["w1"], new Set());
+		hosts.sync([aWorkspaceId("w1")], new Set());
 		expect(machine.spawned[1]!.cancelled()).toBe(false);
 		hosts.sync([], new Set());
 		expect(machine.spawned[1]!.cancelled()).toBe(true);
@@ -613,16 +619,28 @@ describe("the lifecycle", () => {
 				},
 			},
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => uis[0]?.main).toBeDefined();
 		// Opened: nobody was told what its Agents were before.
-		hosts.sync(["w1", "w2"], new Set(["w1"]));
+		hosts.sync(
+			[aWorkspaceId("w1"), aWorkspaceId("w2")],
+			new Set([aWorkspaceId("w1")]),
+		);
 		agents["w2"] = "two, three";
-		hosts.sync(["w1", "w2"], new Set(["w1"]));
-		hosts.sync(["w1", "w2"], new Set(["w1"]));
+		hosts.sync(
+			[aWorkspaceId("w1"), aWorkspaceId("w2")],
+			new Set([aWorkspaceId("w1")]),
+		);
+		hosts.sync(
+			[aWorkspaceId("w1"), aWorkspaceId("w2")],
+			new Set([aWorkspaceId("w1")]),
+		);
 		await expect.poll(() => told).toEqual(["w2"]);
 		agents["w1"] = "";
-		hosts.sync(["w1", "w2"], new Set(["w1"]));
+		hosts.sync(
+			[aWorkspaceId("w1"), aWorkspaceId("w2")],
+			new Set([aWorkspaceId("w1")]),
+		);
 		await expect.poll(() => told).toEqual(["w2", "w1"]);
 		hosts.dispose();
 	});
@@ -632,11 +650,11 @@ describe("the lifecycle", () => {
 		const { hosts, uis } = setup(() =>
 			Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		expect(uis).toHaveLength(1);
 		const page = new FakePage();
-		hosts.attachPage("w1", page);
+		hosts.attachPage(aWorkspaceId("w1"), page);
 		expect(page.ends).toEqual([
 			{ generation: 2, peer: { kind: "ui" } },
 			{
@@ -678,7 +696,7 @@ describe("the lifecycle", () => {
 			roles: ["ui"],
 			state: "down",
 			message:
-				"UI ホストがコード 1 で終了しました（再起動の上限に達しました: 3 分間に 5 回）",
+				"UI ホストが終了コード 1 で終了しました（再起動の上限に達しました: 3 分間に 5 回）",
 		});
 		hosts.dispose();
 	});
@@ -686,13 +704,13 @@ describe("the lifecycle", () => {
 	it("starts a UI host that is down once more when a page host asks for its port, and tells it if that one dies too", async () => {
 		const { hosts, uis } = await started();
 		const side = new FakePage();
-		hosts.attachSide("w1", side);
+		hosts.attachSide(aWorkspaceId("w1"), side);
 		for (let death = 0; death <= EXTENSION_RESTARTS.restarts; death += 1)
 			uis.at(-1)!.exit(1);
 		const down = uis.length;
 		expect(side.last("ui")?.state).toBe("down");
 		const ports = side.ends.length;
-		hosts.attachSide("w1", side);
+		hosts.attachSide(aWorkspaceId("w1"), side);
 		expect(uis).toHaveLength(down + 1);
 		expect(side.last("ui")?.state).toBe("starting");
 		expect(side.ends).toHaveLength(ports + 1);
@@ -723,10 +741,13 @@ describe("a host that says nothing", () => {
 				{ speak: hello, helloMs: 300, stopMs: 50 },
 			);
 			const page = new FakePage();
-			hosts.attachPage("w1", page);
+			hosts.attachPage(aWorkspaceId("w1"), page);
 			await expect.poll(() => machine.spawned.length).toBe(1);
 			const ask = () =>
-				uis[0]!.main!.request("ext/host", { workspace: "w1", role: "machine" });
+				uis[0]!.main!.request("ext/host", {
+					workspace: aWorkspaceId("w1"),
+					role: "machine",
+				});
 			const said = `box の w1 の machine+toolchain ホストが起動から 0.3 秒たっても応答しないため、停止しました${why}`;
 			await expect(Promise.all([ask(), ask()])).resolves.toEqual([
 				{ down: said },
@@ -766,7 +787,7 @@ describe("a host that says nothing", () => {
 			{ helloMs: 50 },
 		);
 		const side = new FakePage();
-		hosts.attachSide("w1", side);
+		hosts.attachSide(aWorkspaceId("w1"), side);
 		uis[0]!.stderr = "waiting for a lock\n";
 		await expect
 			.poll(() => side.last("ui"))
@@ -774,10 +795,10 @@ describe("a host that says nothing", () => {
 				roles: ["ui"],
 				state: "down",
 				message:
-					"UI ホストが起動から 0.05 秒たっても応答しないため、停止しました: waiting for a lock",
+					"UI ホストが起動から 0.1 秒たっても応答しないため、停止しました: waiting for a lock",
 			});
 		expect(uis[0]!.killed).toBe(true);
-		hosts.attachSide("w1", side);
+		hosts.attachSide(aWorkspaceId("w1"), side);
 		expect(uis).toHaveLength(2);
 		expect(side.last("ui")?.state).toBe("starting");
 		hosts.dispose();
@@ -793,7 +814,7 @@ describe("a host of another build", () => {
 			Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
 		);
 		const page = new FakePage();
-		hosts.attachPage("w1", page);
+		hosts.attachPage(aWorkspaceId("w1"), page);
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
 		if (port === undefined) throw new Error("no control port");
@@ -801,12 +822,10 @@ describe("a host of another build", () => {
 			name: "host",
 			anomaly: () => undefined,
 		});
-		rpc.notify("host/hello", {
-			roles: ["machine", "toolchain"],
-			pid: 1,
-			node: "v24",
-			digest: OTHER,
-		});
+		rpc.notify(
+			"host/hello",
+			aHostIdentity({ roles: ["machine", "toolchain"], pid: 1, digest: OTHER }),
+		);
 		const configuration = rpc.request("host/configuration", null);
 		// Not answered: refused, or its port closed first.
 		await expect(configuration).rejects.toThrow();
@@ -826,12 +845,10 @@ describe("a host of another build", () => {
 		let configuration: Promise<unknown> | undefined;
 		const { hosts, uis, failures } = setup(() => new Promise(() => undefined), {
 			speak: (main) => {
-				main.notify("host/hello", {
-					roles: ["ui"],
-					pid: 1,
-					node: "v24",
-					digest: OTHER,
-				});
+				main.notify(
+					"host/hello",
+					aHostIdentity({ roles: ["ui"], pid: 1, digest: OTHER }),
+				);
 				// Heard at once: it fails before the test looks.
 				configuration = main.request("host/configuration", null).then(
 					() => "answered",
@@ -840,7 +857,7 @@ describe("a host of another build", () => {
 			},
 		});
 		const page = new FakePage();
-		hosts.attachPage("w1", page);
+		hosts.attachPage(aWorkspaceId("w1"), page);
 		await expect.poll(() => page.last("ui")?.state).toBe("down");
 		// Not answered: refused, or its port closed first.
 		await expect(configuration).resolves.toBe("not answered");
@@ -868,12 +885,14 @@ describe("activity (decision 16)", () => {
 		});
 		rpc.on("host/suspend", () => heard.push("suspend"));
 		rpc.on("host/resume", () => heard.push("resume"));
-		rpc.notify("host/hello", {
-			roles: ["machine", "toolchain"],
-			pid: 1,
-			node: "v24",
-			digest: HOST_DIGEST,
-		});
+		rpc.notify(
+			"host/hello",
+			aHostIdentity({
+				roles: ["machine", "toolchain"],
+				pid: 1,
+				digest: HOST_DIGEST,
+			}),
+		);
 		return heard;
 	}
 
@@ -902,23 +921,23 @@ describe("activity (decision 16)", () => {
 			},
 		);
 		const page = new FakePage();
-		hosts.sync(["w1"], new Set(["w1"]));
-		hosts.attachPage("w1", page);
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
+		hosts.attachPage(aWorkspaceId("w1"), page);
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		const heard = speakAsHost(machine.spawned[0]!);
 		await expect
 			.poll(() => page.last("machine+toolchain")?.state)
 			.toBe("running");
-		hosts.sync(["w1"], new Set());
+		hosts.sync([aWorkspaceId("w1")], new Set());
 		// Active again before the time: nothing stops.
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await new Promise((resolve) => setTimeout(resolve, 40));
 		expect(heard).toEqual([]);
-		hosts.sync(["w1"], new Set());
+		hosts.sync([aWorkspaceId("w1")], new Set());
 		await expect.poll(() => heard).toEqual(["suspend"]);
 		expect(broker).toEqual(["suspend w1"]);
 		expect(machine.spawned[0]!.cancelled()).toBe(false);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => heard).toEqual(["suspend", "resume"]);
 		expect(broker).toEqual(["suspend w1", "resume w1"]);
 		await expect
@@ -932,7 +951,7 @@ describe("activity (decision 16)", () => {
 		const { hosts, failures } = setup(() =>
 			Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		for (let death = 0; death <= EXTENSION_RESTARTS.restarts; death++) {
 			await expect.poll(() => machine.spawned.length).toBe(death + 1);
 			machine.spawned[death]!.exit({ code: 1 });
@@ -971,15 +990,14 @@ describe("the UI host's servers", () => {
 		if (!manifest.ok) throw new Error(JSON.stringify(manifest));
 		// Not allowed for `ui` yet (Settings ▸ Extensions' Allow is main's).
 		let approved: BrokerExtension["approved"] = {};
-		const ghost = (): BrokerExtension => ({
-			repository: "o/ghost",
-			manifest: manifest.manifest,
-			tag: "v1",
-			approved,
-			grants: [],
-			directory: "/mac/extensions/ghost",
-			secrets: {},
-		});
+		const ghost = (): BrokerExtension =>
+			aBrokerExtension({
+				repository: "o/ghost",
+				manifest: manifest.manifest,
+				tag: "v1",
+				approved,
+				directory: "/mac/extensions/ghost",
+			});
 		const told: unknown[] = [];
 		let configuration: Promise<HostConfiguration> | undefined;
 		let folder: Promise<{ folder: string | null }> | undefined;
@@ -998,11 +1016,13 @@ describe("the UI host's servers", () => {
 					main.on("host/servers", ({ servers }) => told.push(servers));
 					hello(main);
 					configuration = main.request("host/configuration", null);
-					folder = main.request("host/folder", { workspace: "w1" });
+					folder = main.request("host/folder", {
+						workspace: aWorkspaceId("w1"),
+					});
 				},
 			},
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => configuration).toBeDefined();
 		// Not approved yet: not run.
 		expect((await configuration!).servers).toEqual([]);
@@ -1052,7 +1072,7 @@ describe("the UI host's servers", () => {
 				configuration = main.request("host/configuration", null);
 			},
 		});
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => configuration).toBeDefined();
 		expect((await configuration!).workspaceSettings).toEqual({
 			gopls: { staticcheck: true },
@@ -1086,7 +1106,7 @@ describe("the UI host's servers", () => {
 				},
 			},
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => configurations.length).toBe(3);
 		const [first, second, third] = await Promise.all(configurations);
 		expect(first!.workspaceSettings).toEqual({ gopls: { staticcheck: true } });
@@ -1126,9 +1146,11 @@ describe("the UI host's servers", () => {
 				},
 			},
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => uis[0]?.main).toBeDefined();
-		hosts.workspaceSettingsChanged("w1", { ruff: { path: ["/x"] } });
+		hosts.workspaceSettingsChanged(aWorkspaceId("w1"), {
+			ruff: { path: ["/x"] },
+		});
 		await expect
 			.poll(() => told)
 			.toEqual([{ workspace: "w1", settings: { ruff: { path: ["/x"] } } }]);
@@ -1152,10 +1174,10 @@ describe("the UI host's servers", () => {
 				main = peer;
 			},
 		});
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => main).toBeDefined();
 		await expect(
-			main!.request("broker/settingsTree", { workspace: "w1" }),
+			main!.request("broker/settingsTree", { workspace: aWorkspaceId("w1") }),
 		).resolves.toEqual({ docker: { log_tail: 50 } });
 		await expect(
 			main!.request("broker/settingsTree", { workspace: null }),
@@ -1178,18 +1200,9 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 			name: string,
 			command: readonly string[],
 			settings: SettingsTree = {},
-			source: LspServerConfigWire["source"] = { kind: "settings" },
-		): LspServerConfigWire => ({
-			name,
-			source,
-			command,
-			languages: ["python"],
-			rootMarkers: [],
-			rootRequired: false,
-			disable: [],
-			settings,
-			initOptions: {},
-		});
+			source: HostedServer["source"] = { kind: "settings" },
+		): HostedServer =>
+			aHostedServer({ name, source, command, languages: ["python"], settings });
 		const { hosts, serverProblems } = setup(
 			() => Promise.resolve({ machine: place, toolchain: place }),
 			{
@@ -1227,7 +1240,7 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 				},
 			},
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
 		if (port === undefined) throw new Error("no control port");
@@ -1235,19 +1248,21 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 			name: "host",
 			anomaly: () => undefined,
 		});
-		const resent: (readonly LspServerConfigWire[])[] = [];
+		const resent: (readonly HostedServer[])[] = [];
 		const order: string[] = [];
 		rpc.on("host/servers", ({ servers }) => {
 			resent.push(servers);
 			order.push("servers");
 		});
 		rpc.on("host/recheck", () => order.push("recheck"));
-		rpc.notify("host/hello", {
-			roles: ["machine", "toolchain"],
-			pid: 1,
-			node: "v24",
-			digest: HOST_DIGEST,
-		});
+		rpc.notify(
+			"host/hello",
+			aHostIdentity({
+				roles: ["machine", "toolchain"],
+				pid: 1,
+				digest: HOST_DIGEST,
+			}),
+		);
 		const { servers } = await rpc.request("host/configuration", null);
 		// A bare name is looked for on PATH by the host, and judged as what
 		// it found there at its spawn (`host/program`), not here.
@@ -1352,19 +1367,15 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 		const wire = (
 			name: string,
 			command: readonly string[],
-			extra: Partial<LspServerConfigWire> = {},
-		): LspServerConfigWire => ({
-			name,
-			source: { kind: "part", extension: "o/x" },
-			command,
-			languages: ["python"],
-			rootMarkers: [],
-			rootRequired: false,
-			disable: [],
-			settings: {},
-			initOptions: {},
-			...extra,
-		});
+			extra: Partial<HostedServer> = {},
+		): HostedServer =>
+			aHostedServer({
+				name,
+				source: { kind: "part", extension: "o/x" },
+				command,
+				languages: ["python"],
+				...extra,
+			});
 		const { hosts, serverProblems } = setup(
 			() => Promise.resolve({ machine: place, toolchain: place }),
 			{
@@ -1419,7 +1430,7 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 				},
 			},
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
 		if (port === undefined) throw new Error("no control port");
@@ -1444,12 +1455,14 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 		await expect(program("bare", ["/usr/bin/gopls"])).rejects.toThrow(
 			/has not said it is this DevHub's build/u,
 		);
-		rpc.notify("host/hello", {
-			roles: ["machine", "toolchain"],
-			pid: 1,
-			node: "v24",
-			digest: HOST_DIGEST,
-		});
+		rpc.notify(
+			"host/hello",
+			aHostIdentity({
+				roles: ["machine", "toolchain"],
+				pid: 1,
+				digest: HOST_DIGEST,
+			}),
+		);
 		await rpc.request("host/configuration", null);
 		asked.length = 0;
 		// The name as the host found it on PATH.
@@ -1635,7 +1648,7 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 				},
 			},
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => container.spawned.length).toBe(1);
 		const port = container.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
 		if (port === undefined) throw new Error("no control port");
@@ -1643,12 +1656,10 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 			name: "host",
 			anomaly: () => undefined,
 		});
-		rpc.notify("host/hello", {
-			roles: ["toolchain"],
-			pid: 1,
-			node: "v24",
-			digest: HOST_DIGEST,
-		});
+		rpc.notify(
+			"host/hello",
+			aHostIdentity({ roles: ["toolchain"], pid: 1, digest: HOST_DIGEST }),
+		);
 		const { servers } = await rpc.request("host/configuration", null);
 		// Judged, and run, as the container's path: the machine's would not
 		// be there.
@@ -1721,7 +1732,7 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 				},
 			},
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => container.spawned.length).toBe(1);
 		const port = container.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
 		if (port === undefined) throw new Error("no control port");
@@ -1729,12 +1740,10 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 			name: "host",
 			anomaly: () => undefined,
 		});
-		rpc.notify("host/hello", {
-			roles: ["toolchain"],
-			pid: 1,
-			node: "v24",
-			digest: HOST_DIGEST,
-		});
+		rpc.notify(
+			"host/hello",
+			aHostIdentity({ roles: ["toolchain"], pid: 1, digest: HOST_DIGEST }),
+		);
 		await rpc.request("host/configuration", null);
 		const program = async () =>
 			(
@@ -1746,7 +1755,7 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 				})
 			).refused?.reason ?? null;
 		expect(await program()).toBe(
-			`プログラム "/usr/bin/gopls": ワークスペースのフォルダ /work が コンテナ abc にマウントされていないため、そこのプログラムはフォルダの中にあるものとして扱います: フォルダ /work は信頼されていません`,
+			`プログラム "/usr/bin/gopls": ワークスペースのフォルダ /work がコンテナ abc にマウントされていないため、そこのプログラムはフォルダの中にあるものとして扱います: フォルダ /work は信頼されていません`,
 		);
 		expect(asked.at(-1)).toEqual(["w1", ["/work"], "machine"]);
 		trusted = true;
@@ -1786,15 +1795,13 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 			}),
 		);
 		if (!manifest.ok) throw new Error(JSON.stringify(manifest));
-		const ghost: BrokerExtension = {
+		const ghost: BrokerExtension = aBrokerExtension({
 			repository: "o/ghost",
 			manifest: manifest.manifest,
 			tag: "v1",
 			approved: { ui: ["languages", "host.exec"] },
-			grants: [],
 			directory: "/mac/extensions/ghost",
-			secrets: {},
-		};
+		});
 		const machine = new FakePlace("local", {});
 		const place = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...machine.runtime,
@@ -1825,7 +1832,7 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 				},
 			},
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => configuration).toBeDefined();
 		const { servers } = await configuration!;
 		// A relative path names no folder's program here;
@@ -1911,7 +1918,7 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 						: Promise.resolve([]),
 			},
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => container.spawned.length).toBe(1);
 		const heard: string[] = [];
 		const speak = async (spawned: FakePlace, name: string) => {
@@ -1923,12 +1930,14 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 			});
 			rpc.on("host/servers", () => heard.push(`${name} servers`));
 			rpc.on("host/recheck", () => heard.push(`${name} recheck`));
-			rpc.notify("host/hello", {
-				roles: [name as "machine" | "toolchain"],
-				pid: 1,
-				node: "v24",
-				digest: HOST_DIGEST,
-			});
+			rpc.notify(
+				"host/hello",
+				aHostIdentity({
+					roles: [name as "machine" | "toolchain"],
+					pid: 1,
+					digest: HOST_DIGEST,
+				}),
+			);
 			await rpc.request("host/configuration", null);
 		};
 		await speak(machine, "machine");
@@ -1970,7 +1979,7 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 				},
 			},
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
 		if (port === undefined) throw new Error("no control port");
@@ -1981,16 +1990,18 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 		const told: unknown[] = [];
 		rpc.on("host/workspaceSettings", (params) => told.push(params));
 		rpc.on("host/servers", () => told.push("servers"));
-		rpc.notify("host/hello", {
-			roles: ["machine", "toolchain"],
-			pid: 1,
-			node: "v24",
-			digest: HOST_DIGEST,
-		});
+		rpc.notify(
+			"host/hello",
+			aHostIdentity({
+				roles: ["machine", "toolchain"],
+				pid: 1,
+				digest: HOST_DIGEST,
+			}),
+		);
 		await rpc.request("host/configuration", null);
-		hosts.workspaceSettingsChanged("w1", { a: 1 });
-		hosts.workspaceSettingsChanged("w1", {}, true);
-		hosts.workspaceSettingsChanged("w1", { b: 2 });
+		hosts.workspaceSettingsChanged(aWorkspaceId("w1"), { a: 1 });
+		hosts.workspaceSettingsChanged(aWorkspaceId("w1"), {}, true);
+		hosts.workspaceSettingsChanged(aWorkspaceId("w1"), { b: 2 });
 		await expect.poll(() => release).toBeDefined();
 		// The change behind the restart waits for it.
 		expect(told).toEqual([{ settings: { a: 1 } }]);
@@ -2048,7 +2059,7 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 				},
 			},
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
 		if (port === undefined) throw new Error("no control port");
@@ -2060,12 +2071,14 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 		rpc.on("host/servers", ({ servers, problems }) =>
 			told.push([servers.map((one) => one.name), problems ?? []]),
 		);
-		rpc.notify("host/hello", {
-			roles: ["machine", "toolchain"],
-			pid: 1,
-			node: "v24",
-			digest: HOST_DIGEST,
-		});
+		rpc.notify(
+			"host/hello",
+			aHostIdentity({
+				roles: ["machine", "toolchain"],
+				pid: 1,
+				digest: HOST_DIGEST,
+			}),
+		);
 		expect((await rpc.request("host/configuration", null)).servers).toEqual([]);
 		// A Workspace opened: a package that failed before is looked for anew.
 		expect(tryAgain).toHaveBeenCalledOnce();
@@ -2143,11 +2156,13 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 					whyUntrusted: (_workspace, asked) =>
 						Promise.resolve(
 							untrusted !== undefined
-								? { reason: untrusted }
+								? { reason: bothRead(untrusted) }
 								: asked === undefined
 									? undefined
 									: {
-											reason: "リポジトリ /other/clone を信頼していないため",
+											reason: bothRead(
+												"リポジトリ /other/clone を信頼していないため",
+											),
 											other: {
 												folder: asked.root,
 												trust: { unknown: "" },
@@ -2158,7 +2173,7 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 					waitsForTrust: (...given) => waits.push(given),
 				},
 			);
-			hosts.sync(["w1"], new Set(["w1"]));
+			hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 			const runs = on === "the machine" ? machine : box;
 			await expect.poll(() => runs.spawned.length).toBe(1);
 			const port = runs.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
@@ -2171,12 +2186,15 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 			rpc.on("host/servers", ({ servers }) =>
 				resent.push(...servers.map((one) => one.untrusted)),
 			);
-			rpc.notify("host/hello", {
-				roles: on === "the machine" ? ["machine", "toolchain"] : ["toolchain"],
-				pid: 1,
-				node: "v24",
-				digest: HOST_DIGEST,
-			});
+			rpc.notify(
+				"host/hello",
+				aHostIdentity({
+					roles:
+						on === "the machine" ? ["machine", "toolchain"] : ["toolchain"],
+					pid: 1,
+					digest: HOST_DIGEST,
+				}),
+			);
 			const { servers } = await rpc.request("host/configuration", null);
 			expect(servers.map((one) => one.untrusted)).toEqual([untrusted]);
 			rpc.notify("host/serversWanted", { servers: ["gopls"] });
@@ -2281,13 +2299,15 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 				},
 				whyUntrusted: () =>
 					Promise.resolve(
-						untrusted === undefined ? undefined : { reason: untrusted },
+						untrusted === undefined
+							? undefined
+							: { reason: { message: "For an Agent", shown: untrusted } },
 					),
 				waitsForTrust: (...given) => waits.push(given),
 				speak: () => undefined,
 			},
 		);
-		hosts.sync(["w1"], new Set(["w1"]));
+		hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		const broker = uis[0]!.main!;
 		let changed = 0;
@@ -2295,7 +2315,7 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 		const deliver = (repository: string) =>
 			broker.request("ext/deliver", {
 				repository,
-				workspace: "w1",
+				workspace: aWorkspaceId("w1"),
 				role: "machine",
 			});
 		expect(await deliver("me/draws")).toMatchObject({
@@ -2355,7 +2375,7 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 					programsCovered,
 				},
 			);
-			hosts.sync(["w1"], new Set(["w1"]));
+			hosts.sync([aWorkspaceId("w1")], new Set([aWorkspaceId("w1")]));
 			await expect.poll(() => machine.spawned.length).toBe(1);
 			const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
 			if (port === undefined) throw new Error("no control port");
@@ -2363,12 +2383,14 @@ describe("programs in an untrusted folder (A program in a folder)", () => {
 				name: "host",
 				anomaly: () => undefined,
 			});
-			rpc.notify("host/hello", {
-				roles: ["machine", "toolchain"],
-				pid: 1,
-				node: "v24",
-				digest: HOST_DIGEST,
-			});
+			rpc.notify(
+				"host/hello",
+				aHostIdentity({
+					roles: ["machine", "toolchain"],
+					pid: 1,
+					digest: HOST_DIGEST,
+				}),
+			);
 			const { servers } = await rpc.request("host/configuration", null);
 			expect(servers[0]!.unavailable).toMatch(said);
 			hosts.dispose();

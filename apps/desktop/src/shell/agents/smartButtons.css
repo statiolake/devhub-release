@@ -48,7 +48,7 @@
 /* Snapped to the input box mid-drag: the edges say so before the drop. */
 .smart-buttons[data-dragging][data-anchored]
   :is(.smart-button, .smart-buttons-auto) {
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: var(--drop-edge);
 }
 
 /* Position glides only just after a snap, dock or undock (set by the
@@ -182,7 +182,7 @@
    cannot be pressed — its words in the tertiary ink, the ink of what is not
    to hand — and fires by itself when the condition arises. */
 .smart-button-line[data-automatic] .smart-button {
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: inset 0 0 0 var(--hairline) var(--accent);
 }
 
 .smart-button[data-waiting] {
@@ -204,16 +204,6 @@
    the things to say. Armed, it takes the accent edge the automatic chips
    wear. */
 .smart-buttons-auto[data-armed] {
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: inset 0 0 0 var(--hairline) var(--accent);
   color: var(--accent);
-}
-
-.smart-buttons-menu {
-  position: absolute;
-  z-index: var(--z-pane-menu);
-  bottom: calc(100% + var(--space-1));
-  left: 0;
-  width: 260px;
-  transform-origin: 0 100%;
-  animation: picker-popover-in var(--motion-base) var(--ease-enter);
 }

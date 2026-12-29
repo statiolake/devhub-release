@@ -30,7 +30,7 @@ import { commandById } from "../model/commands";
 import { SecretsSection } from "./SecretsSection";
 import { SettingsApp } from "./SettingsApp";
 import { testClient, testConfig } from "./settings.testKit";
-import type { Readout } from "../ipc/failure";
+import type { Readout } from "../model/appError";
 import { errorWire } from "../model/failure";
 import { Refusal } from "../model/refusal";
 

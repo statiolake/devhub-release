@@ -4,11 +4,14 @@
  * (`window.devhub`), and draws `WebApp`.
  */
 
+import { SETTINGS_HEADINGS } from "../model/settingsSections";
+import { RETRY_LABEL } from "../model/noticeWords";
+import { pageRoot } from "../shell/pageRoot";
 import { StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { installMonoFont, installPalette } from "../shell/appearance";
+import { installMonoFont, installPalette, DARK } from "../shell/appearance";
 import { PageBoundary } from "../shell/PageBoundary";
-import type { AppErrorWire } from "../ipc/failure";
+import type { AppError } from "../model/appError";
 import {
   failureWords,
   installRootFailureHandler,
@@ -17,7 +20,12 @@ import {
   subscribeToUnhandled,
 } from "../shell/failure";
 import { reloadPage } from "../shell/pageReload";
-import { STREAM_FAILED, STREAM_SIGNED_OUT } from "../ipc/webWire";
+import {
+  STREAM_FAILED,
+  STREAM_SIGNED_OUT,
+  PAGE_OF_ANOTHER_BUILD,
+  SCAN_ANOTHER_CODE,
+} from "../ipc/webWire";
 import { createWebBridge } from "./bridge";
 import { loadedAgain } from "./build";
 import { Calls } from "./calls";
@@ -47,14 +55,14 @@ import { listenPageDrops } from "../shell/pageDrops/router";
 import "../shell/styles/tokens.css";
 import "../shell/styles/shell.css";
 import "../shell/styles/macos.css";
+import "../shell/styles/overControl.css";
 import "../shell/sidebar/sidebarPage.css";
 import "../shell/agents/agentsPage.css";
 import "../shell/picker/picker.css";
 import "./web.css";
 import { settingsPath } from "../model/menuPath";
 
-const container = document.getElementById("root");
-if (!container) throw new Error("the phone's page has no #root element");
+const container = pageRoot();
 const root: Root = createRoot(container);
 // A drag of files is the page's to say, as the window's document's is
 // (`docs/page-drops.md`), never the browser's own navigation to the file. A
@@ -70,7 +78,7 @@ installRoleKeys(document);
  * it was served in: it is served again when light or dark changes, which in
  * DevHub's own browser is DevHub changing it.
  */
-const appearance = window.matchMedia("(prefers-color-scheme: dark)");
+const appearance = window.matchMedia(DARK);
 
 function showSignIn(message: string): void {
   appearance.addEventListener("change", reloadPage);
@@ -95,8 +103,8 @@ function showCannotStart(message: string): void {
  * failure area's — with what was raised before it, which a page that went on
  * to start would otherwise drop.
  */
-const early: AppErrorWire[] = [];
-let raise = (failure: AppErrorWire): void => {
+const early: AppError[] = [];
+let raise = (failure: AppError): void => {
   early.push(failure);
   showCannotStart(failureWords(failure));
 };
@@ -125,7 +133,7 @@ function standing(answer: StartStanding): boolean {
   else if (!loadedAgain()) reloadPage();
   else
     showCannotStart(
-      "このページは、今動いている DevHub と版が違います。「再試行」で読み込み直しても変わらないときは、DevHub の新しい版が置かれたあと、まだ再起動していません。デスクトップで DevHub を終了して開き直してから、もう一度「再試行」を押してください。",
+      `${PAGE_OF_ANOTHER_BUILD}「${RETRY_LABEL}」で読み込み直しても変わらないときは、DevHub の新しい版が置かれたあと、まだ再起動していません。デスクトップで DevHub を終了して開き直してから、もう一度「${RETRY_LABEL}」を押してください。`,
     );
   return false;
 }
@@ -160,11 +168,11 @@ async function start(): Promise<void> {
   });
   link.on(STREAM_SIGNED_OUT, () =>
     signedOut(
-      "このスマートフォンはサインアウトされました。DevHub で新しい QR コードを読み取ってください。",
+      `このスマートフォンはサインアウトされました。${SCAN_ANOTHER_CODE}`,
     ),
   );
   link.on(STREAM_FAILED, (said) =>
-    failures.raise((said as { readonly error: AppErrorWire }).error),
+    failures.raise((said as { readonly error: AppError }).error),
   );
   const calls = new Calls({
     link,
@@ -220,7 +228,7 @@ async function start(): Promise<void> {
         failures.raise(
           operationFailed(
             "サインアウトできたかどうかを確認できませんでした。",
-            `${answer.message}接続が戻ってからもう一度サインアウトするか、デスクトップの DevHub の ${settingsPath("General", "スマートフォン")} で、このスマートフォンをサインアウトさせてください。`,
+            `${answer.message}接続が戻ってからもう一度サインアウトするか、デスクトップの DevHub の ${settingsPath("General", SETTINGS_HEADINGS.phone)} で、このスマートフォンをサインアウトさせてください。`,
           ),
         );
       } else if (answer.kind === "another-build") {

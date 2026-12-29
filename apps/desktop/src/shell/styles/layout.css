@@ -80,7 +80,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--terminal-background, var(--surface));
+  background: var(--surface);
 }
 
 /* The machine a page is drawn from does not answer
@@ -91,8 +91,6 @@
    sentence breaks where its words do. It comes as a wait does
    (`wait.css`). */
 .machine-silent {
-  --ground: var(--raised);
-
   position: absolute;
   z-index: var(--z-sticky);
   top: var(--inset);
@@ -105,9 +103,6 @@
   flex-wrap: wrap;
   align-items: center;
   padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-small);
-  background: var(--raised);
-  box-shadow: var(--elevation-float);
   color: var(--secondary);
   font-size: var(--text-small);
   text-wrap: pretty;
@@ -168,6 +163,5 @@
   display: flex;
   height: var(--titlebar-height);
   align-items: center;
-  padding-left: calc(var(--traffic-light-span) + var(--space-2));
   -webkit-app-region: drag;
 }

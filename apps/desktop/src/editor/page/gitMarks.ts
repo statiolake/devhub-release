@@ -11,6 +11,7 @@
  * from it: one git lists, or one changed here.
  */
 
+import { isLargeModel } from "../monaco/options";
 import { ownBuffer } from "../session/ownBuffers";
 import type { GitBaseWire } from "../../ipc/editorGit";
 import {
@@ -25,7 +26,7 @@ import { monaco } from "../monaco/load";
 import { machinePath, type BufferNumber, type Session } from "../session/model";
 import type { BufferTexts } from "./bufferTexts";
 import type { EditorWindows } from "./editorWindows";
-import { isLargeModel, type Loaded } from "./loaded";
+import type { Loaded } from "./loaded";
 
 /** What this needs of the controller (`EditorController.gitTarget`). */
 export interface GitMarksTarget {

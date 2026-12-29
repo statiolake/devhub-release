@@ -3,6 +3,7 @@
  * from, so many at most, the one unused the longest out first.
  */
 
+import { whileAsked } from "../useReading";
 import { useEffect, useState } from "react";
 
 export class KeptByKey<T> {
@@ -103,13 +104,9 @@ export function useDrawn<T, Theme>(
   });
   useEffect(() => {
     if (renderer === undefined) return;
-    let current = true;
-    void renderer.render(source, theme).then((drawing) => {
-      if (current) setHeld({ source, drawing });
+    return whileAsked(renderer.render(source, theme), (drawing) => {
+      setHeld({ source, drawing });
     });
-    return () => {
-      current = false;
-    };
   }, [renderer, source, theme]);
   return held?.source === source ? held.drawing : undefined;
 }

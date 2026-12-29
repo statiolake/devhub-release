@@ -1,3 +1,4 @@
+import { expect } from "vitest";
 import { NoticeJournal } from "../diagnostics/notices.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { Notices, type NoticesPorts } from "./notices.js";
@@ -24,4 +25,13 @@ export function noticesInto(
 	return Object.assign(quietNotices(comeForward), {
 		report: (notice: BoardNotice) => said.push(notice),
 	});
+}
+
+/** The one 「再試行」 on `notice`, run. */
+export function retried(notice: BoardNotice | undefined): unknown {
+	const actions = (notice?.actions ?? []).filter(
+		(action) => action.label === "再試行",
+	);
+	expect(actions).toHaveLength(1);
+	return actions[0]?.run();
 }

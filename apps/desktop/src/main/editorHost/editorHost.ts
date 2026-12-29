@@ -21,16 +21,18 @@
  * (`workspaceClosed`).
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
+import type { EditorKeybindings } from "../../model/keybindings.js";
+import type { MonospaceFont } from "../../model/fontFamily.js";
 import { failureStack } from "../../model/failure.js";
 import { containerRefName } from "../runtime/container.js";
 import type { Workspace } from "../../model/workspace.js";
 import { outsideTree } from "./treeActs.js";
 import type { ShellOutcome, ShellRequest } from "../../model/shellRequest.js";
 import type { FileTreeCommandContext } from "../../../../../packages/extension-api/devhub.js";
-import type { LocalValues, SettingValue } from "../../model/settingLayers.js";
+import type { SettingValue } from "../../model/settingLayers.js";
 import { Listeners } from "../../model/listeners.js";
-import { EDITOR_GIT_CALLS, type GitBaseWire } from "../../ipc/editorGit.js";
-import type { GitReading } from "../../model/gitChanges.js";
+import { EDITOR_GIT_CALLS } from "../../ipc/editorGit.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { fileManager } from "../../model/machineName.js";
 import type { QuickPickRequestWire } from "../../ipc/quickPick.js";
@@ -47,8 +49,6 @@ import type { FileTreeCommandsWire } from "../../ipc/extensionCommands.js";
 import { isWithin } from "../../model/pathWithin.js";
 import {
 	EDITOR_CALLS,
-	type EditorFileTreeViewWire,
-	type EditorKeybindingsWire,
 	type EditorNoticeWire,
 	type EditorOpenWire,
 	EDITORS_CALLS,
@@ -56,11 +56,9 @@ import {
 	type EditorShowExtensionWire,
 	type EditorStartWire,
 	type EditorThemeWire,
-	type EditorViewWire,
-	type EditorWindowWire,
+	type NewEditorWindow,
 } from "../../ipc/editor.js";
-import type { EditorFileAt } from "../../model/editorFileAt.js";
-import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
 import {
 	type PublishedTheme,
@@ -77,7 +75,11 @@ import {
 import { EditorOpens } from "./opens.js";
 import { endWait, type PaneWait } from "../pane/paneWaits.js";
 import { EditorPanes } from "./panes.js";
-import { bufferTitle, keptWindows } from "../../model/editorSession.js";
+import {
+	bufferTitle,
+	keptWindows,
+	type EditorWindow,
+} from "../../model/editorSession.js";
 import { EditorSearch } from "./search.js";
 import { EditorHotExit } from "./hotExit.js";
 import { EditorSessions, sessionKey } from "./session.js";
@@ -98,18 +100,19 @@ import { failureReason } from "../failureReason.js";
 import { WorkspaceNotOpen } from "../../model/notOpen.js";
 import { changed } from "../pageStates.js";
 import { sshHostOf, isThisMachine } from "../../model/machineId.js";
+import type { CheckoutChanges } from "../shell/checkoutChanges.js";
 
 export interface EditorHostPorts {
 	readonly userData: string;
-	workspace(workspaceId: string): Workspace | undefined;
+	workspace(workspaceId: WorkspaceId): Workspace | undefined;
 	/** The Workspace's machine, where `:machine` commands run. */
-	runtime(workspaceId: string): Runtime | undefined;
+	runtime(workspaceId: WorkspaceId): Runtime | undefined;
 	/**
 	 * The Workspace's toolchain, where `:!` and its kin run: its container,
 	 * else its machine (`toolchainFor`); refused when the container is not
 	 * there.
 	 */
-	toolchain(workspaceId: string): Promise<ToolchainRuntime> | undefined;
+	toolchain(workspaceId: WorkspaceId): Promise<ToolchainRuntime> | undefined;
 	/** What a Workspace's Editor holds unsaved changed (`unsaved`). */
 	unsavedChanged(): void;
 	/** The Editor a request named (`regionInstances.ts`); an ended one is refused. */
@@ -118,20 +121,16 @@ export interface EditorHostPorts {
 	editorPages(): readonly RegionInstance[];
 	theme(): PublishedTheme | undefined;
 	/** DevHub's monospace font (`[appearance] terminal_font_*`). */
-	font(): {
-		readonly family: string;
-		readonly size: number;
-		readonly lineHeight: number;
-	};
+	font(): MonospaceFont;
 	/** The key-binding table's part the Editor resolves, as the settings have it now. */
-	keybindings(): EditorKeybindingsWire;
+	keybindings(): EditorKeybindings;
 	/**
 	 * Run a command a key bound in an Editor names (`keyboard.ts`'
 	 * `runCommand`, an extension's through the broker), for the Workspace
 	 * whose Editor it is; rejects in its own words.
 	 */
 	runBoundCommand(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		command: string,
 		args: readonly string[],
 	): Promise<void>;
@@ -140,24 +139,20 @@ export interface EditorHostPorts {
 	 * settles once the tree has answered.
 	 */
 	runPane(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		words: readonly string[],
 		byKey: boolean,
 	): Promise<void>;
 	/** Put to the person whether `workspaceId`'s folder, or another its servers wait for, is trusted (`EditorBridge.askFolderTrust`). */
-	askFolderTrust(workspaceId: string, folder: string | null): Promise<void>;
+	askFolderTrust(
+		workspaceId: WorkspaceId,
+		folder: string | null,
+	): Promise<void>;
 	/** What is changed in `workspaceId`'s checkout (`checkoutChanges.ts`). */
-	readonly git: {
-		follow(
-			workspaceId: string,
-			listener: (reading: GitReading) => void,
-		): () => void;
-		/** Something of it is known to have changed on disk. */
-		touched(workspaceId: string): void;
-		/** The person came to it. */
-		arrived(workspaceId: string): void;
-		base(workspaceId: string, path: string): Promise<GitBaseWire>;
-	};
+	readonly git: Pick<
+		CheckoutChanges,
+		"follow" | "touched" | "arrived" | "base"
+	>;
 	/** Show the person Settings, at the language server to add for `language` (`EditorBridge.addLanguageServer`). */
 	addLanguageServer(language: string): void;
 	/** The settings' layers main keeps: the extensions' declarations, the files' values and the run-time ones. */
@@ -182,9 +177,9 @@ export interface EditorHostPorts {
 	 * The tree asks `workspaceId`'s page about its windows: its page is to
 	 * live until it has answered (`asking`).
 	 */
-	pageWanted(workspaceId: string): void;
+	pageWanted(workspaceId: WorkspaceId): void;
 	/** `workspaceId`'s page said its windows anew: the tree agrees with them. */
-	windowsChanged(workspaceId: string): void;
+	windowsChanged(workspaceId: WorkspaceId): void;
 	/** Say it in DevHub's notices (`NoticeBoard.report`). */
 	report(notice: BoardNotice): number;
 	/** The fact `key` no longer holds (`NoticeBoard.resolve`). */
@@ -193,14 +188,14 @@ export interface EditorHostPorts {
 	 * A web page a server asked the Editor of `workspaceId` to show: the one
 	 * link opener's (`PagesShown.openLink`), as a link clicked there.
 	 */
-	openLink(url: string, workspaceId: string): Promise<void>;
+	openLink(url: string, workspaceId: WorkspaceId): Promise<void>;
 	/**
 	 * The Editor's HTML file `path` in `workspaceId`'s built-in browser or
 	 * the system browser (`PagesShown.openFileInBrowser`), refused for a
 	 * Workspace on another machine.
 	 */
 	openFileInBrowser(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		path: string,
 		where: BrowserOpener,
 	): Promise<void>;
@@ -217,7 +212,7 @@ export interface EditorHostPorts {
 	 * has is refused.
 	 */
 	runFileTreeEntry(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		repository: string,
 		id: string,
 		context: FileTreeCommandContext,
@@ -236,7 +231,7 @@ export class EditorHost {
 	/** Each Editor's search (`search.ts`), by its instance. */
 	private readonly searches = new Map<number, EditorSearch>();
 	/** Each Workspace's modified buffers, as its page last told them; none: no page has. */
-	private readonly modified = new Map<string, readonly string[]>();
+	private readonly modified = new Map<WorkspaceId, readonly string[]>();
 	/** The pages whose going is followed (`followPage`). */
 	private readonly followed = new Set<number>();
 	/** The Editors that show what git says of their Workspace, each with what ends it. */
@@ -250,7 +245,7 @@ export class EditorHost {
 	});
 	private readonly hotExit: EditorHotExit;
 	/** Each Workspace's session key, as it was last read: a closed Workspace is no longer in the model. */
-	private readonly keys = new Map<string, string>();
+	private readonly keys = new Map<WorkspaceId, string>();
 	/** The pages asked to flush (`flushPages`, `retire`), by their instance: who waits. */
 	private readonly flushing = new Map<number, (() => void)[]>();
 	/** Pages flushed to be discarded (`retire`): their going is not their Workspace's. */
@@ -269,15 +264,17 @@ export class EditorHost {
 
 	/** Who hears that a file of a Workspace's machine was saved or seen changed (`onFileChanged`). */
 	private readonly fileListeners = new Listeners<
-		(workspaceId: string, path: string) => void
+		(workspaceId: WorkspaceId, path: string) => void
 	>();
 
 	/** Hear each file on its Workspace's machine an Editor saves, or sees changed while it has it open. */
-	onFileChanged(listener: (workspaceId: string, path: string) => void): void {
+	onFileChanged(
+		listener: (workspaceId: WorkspaceId, path: string) => void,
+	): void {
 		this.fileListeners.add(listener);
 	}
 
-	private fileChanged(workspaceId: string, path: string): void {
+	private fileChanged(workspaceId: WorkspaceId, path: string): void {
 		this.ports.git.touched(workspaceId);
 		this.fileListeners.tell(workspaceId, path);
 	}
@@ -298,7 +295,7 @@ export class EditorHost {
 
 	/** Answer the Editors, and `document`, the window's, for what they all draw with. */
 	install(
-		ipc: Pick<PageIpc, "handle" | "on">,
+		ipc: PageAnswers,
 		document: () => Electron.WebContents | undefined,
 	): void {
 		answerCalls(
@@ -603,7 +600,7 @@ export class EditorHost {
 	}
 
 	/** `workspaceId`'s Editor pages that are there. */
-	private pagesOf(workspaceId: string): readonly RegionInstance[] {
+	private pagesOf(workspaceId: WorkspaceId): readonly RegionInstance[] {
 		return this.ports
 			.editorPages()
 			.filter((one) => !one.isDestroyed() && one.workspaceId === workspaceId);
@@ -611,7 +608,7 @@ export class EditorHost {
 
 	/** `pagesOf`, to show `what` in: refused while there is none. */
 	private readyPages(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		what: string,
 	): readonly RegionInstance[] {
 		const pages = this.pagesOf(workspaceId);
@@ -628,7 +625,7 @@ export class EditorHost {
 	 * tab; this only hands the file over. `wait`: who
 	 * waits, told once the page says the file is closed.
 	 */
-	open(workspaceId: string, open: EditorOpenWire, wait?: PaneWait): void {
+	open(workspaceId: WorkspaceId, open: EditorOpenWire, wait?: PaneWait): void {
 		if (wait !== undefined && this.ports.workspace(workspaceId) === undefined)
 			throw new WorkspaceNotOpen(workspaceId);
 		if (!this.opens.open(workspaceId, open, wait)) return;
@@ -641,7 +638,7 @@ export class EditorHost {
 	 * its page last said them, else as its kept session has them, before
 	 * any page of this run has started.
 	 */
-	windows(workspaceId: string): readonly EditorWindowWire[] {
+	windows(workspaceId: WorkspaceId): readonly EditorWindow[] {
 		const said = this.panes.windows(workspaceId);
 		if (said !== undefined) return said;
 		const workspace = this.ports.workspace(workspaceId);
@@ -664,7 +661,7 @@ export class EditorHost {
 	 * this Mac's files: each is refused, with why.
 	 */
 	async copyDropped(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		paths: readonly string[],
 	): Promise<EditorTreeDoneWire> {
 		const workspace = this.ports.workspace(workspaceId);
@@ -705,8 +702,25 @@ export class EditorHost {
 	}
 
 	/** Whether the tree waits on `workspaceId`'s page about its windows: its page lives. */
-	asking(workspaceId: string): boolean {
+	asking(workspaceId: WorkspaceId): boolean {
 		return this.panes.asking(workspaceId);
+	}
+
+	/** What the Workspace's page answers, made for it if it has none; refused in its words. */
+	private async asked(
+		workspaceId: WorkspaceId,
+		request: Parameters<typeof this.panes.ask>[1],
+	): Promise<
+		Exclude<
+			Awaited<ReturnType<typeof this.panes.ask>>,
+			{ readonly error: string }
+		>
+	> {
+		const answered = this.panes.ask(workspaceId, request);
+		this.ports.pageWanted(workspaceId);
+		const answer = await answered;
+		if ("error" in answer) throw new Refusal(answer.error);
+		return answer;
 	}
 
 	/**
@@ -714,59 +728,42 @@ export class EditorHost {
 	 * the Workspace's page, made for it if it has none. Its subject id.
 	 */
 	async openWindow(
-		workspaceId: string,
-		request: {
-			readonly buffer?: number | "new" | "files";
-			readonly from?: string;
-			readonly file?: EditorFileAt;
-		},
+		workspaceId: WorkspaceId,
+		request: NewEditorWindow,
 	): Promise<string> {
-		const answered = this.panes.ask(workspaceId, {
-			kind: "open",
-			...request,
-		});
-		this.ports.pageWanted(workspaceId);
-		const answer = await answered;
-		if ("error" in answer) throw new Refusal(answer.error);
+		const answer = await this.asked(workspaceId, { kind: "open", ...request });
 		if (!("window" in answer))
 			throw new Error("the Editor answered an open with no window");
 		return answer.window;
 	}
 
 	/** Write the files of these windows (`:w`); rejects, with which, when one was not. */
-	saveWindows(workspaceId: string, windows: readonly string[]): Promise<void> {
+	saveWindows(
+		workspaceId: WorkspaceId,
+		windows: readonly string[],
+	): Promise<void> {
 		return this.save(workspaceId, { windows });
 	}
 
 	/** The same of every modified buffer (`unsaved`), shown in a window or not. */
-	saveUnsaved(workspaceId: string): Promise<void> {
+	saveUnsaved(workspaceId: WorkspaceId): Promise<void> {
 		return this.save(workspaceId, {});
 	}
 
 	private async save(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		what: { readonly windows?: readonly string[] },
 	): Promise<void> {
-		const answered = this.panes.ask(workspaceId, { kind: "save", ...what });
-		this.ports.pageWanted(workspaceId);
-		const answer = await answered;
-		if ("error" in answer) throw new Refusal(answer.error);
+		await this.asked(workspaceId, { kind: "save", ...what });
 	}
 
 	/** Windows whose places the tree closed: the page lets them go. */
 	async closeWindows(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		windows: readonly string[],
 		force: boolean,
 	): Promise<void> {
-		const answered = this.panes.ask(workspaceId, {
-			kind: "close",
-			windows,
-			force,
-		});
-		this.ports.pageWanted(workspaceId);
-		const answer = await answered;
-		if ("error" in answer) throw new Refusal(answer.error);
+		await this.asked(workspaceId, { kind: "close", windows, force });
 	}
 
 	/**
@@ -774,7 +771,7 @@ export class EditorHost {
 	 * Editor pages, once ready.
 	 */
 	showExtension(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		extension: string,
 		what: EditorShowExtensionWire["what"],
 	): void {
@@ -786,7 +783,7 @@ export class EditorHost {
 	 * `toggle_markdown_preview` in `workspaceId`'s Editor pages, once
 	 * ready: the page opens or closes its preview window.
 	 */
-	toggleMarkdownPreview(workspaceId: string): void {
+	toggleMarkdownPreview(workspaceId: WorkspaceId): void {
 		for (const page of this.readyPages(workspaceId, "the Markdown preview"))
 			page.tell(EDITOR_CALLS.onEditorToggleMarkdownPreview, undefined);
 	}
@@ -796,7 +793,7 @@ export class EditorHost {
 	 * `workspaceId`'s Editor pages: each opens its current file, an HTML
 	 * one, through `openEditorFileInBrowser`, or says why not.
 	 */
-	openInBrowser(workspaceId: string, where: BrowserOpener): void {
+	openInBrowser(workspaceId: WorkspaceId, where: BrowserOpener): void {
 		const pages = this.pagesOf(workspaceId);
 		if (pages.length === 0)
 			throw new Refusal(
@@ -840,7 +837,7 @@ export class EditorHost {
 	 * them, else as hot exit keeps them, before any page of this run has
 	 * started.
 	 */
-	unsaved(workspaceId: string): readonly string[] {
+	unsaved(workspaceId: WorkspaceId): readonly string[] {
 		const said = this.modified.get(workspaceId);
 		if (said !== undefined) return said;
 		const workspace = this.ports.workspace(workspaceId);
@@ -893,7 +890,10 @@ export class EditorHost {
 	 * runs a command (`:!`) or did not answer within `ms` (said in the log):
 	 * it is kept, and nothing is lost.
 	 */
-	async retire(workspaceId: string, ms = RETIRE_FLUSH_MS): Promise<boolean> {
+	async retire(
+		workspaceId: WorkspaceId,
+		ms = RETIRE_FLUSH_MS,
+	): Promise<boolean> {
 		const [contents] = this.pagesOf(workspaceId);
 		if (contents === undefined) return true;
 		if (this.shells.busy(contents.id)) return false;
@@ -910,7 +910,7 @@ export class EditorHost {
 	 * `workspaceId`'s page, flushed (`retire`), is being discarded now: its
 	 * going keeps what the page made again needs.
 	 */
-	discarding(workspaceId: string): void {
+	discarding(workspaceId: WorkspaceId): void {
 		for (const one of this.pagesOf(workspaceId)) {
 			this.retired.add(one.id);
 			const views = this.flushedViews.get(one.id);
@@ -927,7 +927,7 @@ export class EditorHost {
 	 * close's question (`docs/editor.md` "Closing with unsaved buffers"):
 	 * hot exit keeps nothing of them.
 	 */
-	workspaceClosed(workspaceId: string): void {
+	workspaceClosed(workspaceId: WorkspaceId): void {
 		// DevHub going (`shell/lifecycle.ts`) is not the Workspace's close:
 		// what hot exit keeps is kept.
 		if (isQuitting()) return;
@@ -950,7 +950,7 @@ export class EditorHost {
 	}
 
 	/** `workspaceId`'s session key, kept for `workspaceClosed`. */
-	private keyIn(workspaceId: string, workspace: Workspace): string {
+	private keyIn(workspaceId: WorkspaceId, workspace: Workspace): string {
 		const key = sessionKey(workspace.machine, workspace.root);
 		this.keys.set(workspaceId, key);
 		return key;
@@ -959,12 +959,9 @@ export class EditorHost {
 	private themeWire(): EditorThemeWire | undefined {
 		const published = this.ports.theme();
 		if (published === undefined) return undefined;
-		const font = this.ports.font();
 		return {
 			theme: editorTheme(themeOfPublished(published)),
-			fontFamily: font.family,
-			fontSize: font.size,
-			lineHeight: font.lineHeight,
+			font: this.ports.font(),
 		};
 	}
 
@@ -1044,7 +1041,7 @@ export class EditorHost {
 	 * to a region of it. Files that are polled are looked at then, no sooner
 	 * than the machine's cadence has it for the repositories' look.
 	 */
-	arrived(workspaceId: string): void {
+	arrived(workspaceId: WorkspaceId): void {
 		this.ports.git.arrived(workspaceId);
 		const runtime = this.ports.runtime(workspaceId);
 		// One that is not answering is looked at once it is back.
@@ -1153,12 +1150,12 @@ export const NO_CONTAINER = "this Workspace has no container";
  */
 export async function containerFiles(
 	ports: Pick<EditorHostPorts, "workspace" | "toolchain">,
-	workspaceId: string | undefined,
+	workspaceId: WorkspaceId | undefined,
 ): Promise<FilesRuntime> {
 	const workspace =
 		workspaceId === undefined ? undefined : ports.workspace(workspaceId);
 	if (workspaceId === undefined || workspace === undefined)
-		throw new WorkspaceNotOpen(workspaceId ?? "?");
+		throw new WorkspaceNotOpen(workspaceId);
 	if (workspace.container === undefined) throw new Refusal(NO_CONTAINER);
 	const toolchain = ports.toolchain(workspaceId);
 	if (toolchain === undefined) throw new WorkspaceNotOpen(workspaceId);
@@ -1181,8 +1178,4 @@ function noticeKey(key: string): string {
 }
 
 /** What a discarded page keeps for the page made again: each window's view, the buffers' and windows' settings. */
-interface Kept {
-	readonly views: readonly EditorViewWire[];
-	readonly settings: LocalValues;
-	readonly fileTree: EditorFileTreeViewWire;
-}
+type Kept = Required<Pick<EditorStartWire, "views" | "settings" | "fileTree">>;

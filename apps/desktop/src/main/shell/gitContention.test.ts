@@ -6,6 +6,7 @@
  * when there is something to update.
  */
 
+import { anExecResult } from "../runtime/runtime.testKit.js";
 import { spawn } from "node:child_process";
 import {
 	mkdir,
@@ -18,6 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { command } from "./gitRepository.testKit.js";
 import { NamedFailure } from "../../model/failure.js";
 import { localRuntime } from "../runtime/registry.js";
 import type { ExecRequest, ExecResult, Runtime } from "../runtime/runtime.js";
@@ -33,19 +35,6 @@ import {
 	pastOutsiders,
 	readHolders,
 } from "./gitContention.js";
-
-const command: GitCommand = {
-	runtime: localRuntime(),
-	git: "git",
-	addedEnvironment: {
-		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_CONFIG_SYSTEM: "/dev/null",
-		GIT_AUTHOR_NAME: "DevHub Test",
-		GIT_AUTHOR_EMAIL: "test@example.com",
-		GIT_COMMITTER_NAME: "DevHub Test",
-		GIT_COMMITTER_EMAIL: "test@example.com",
-	},
-};
 
 const NEW_BRANCH = { kind: "branch", create: true } as const;
 
@@ -108,12 +97,12 @@ function watched(
 const count = (ran: readonly string[], start: string) =>
 	ran.filter((line) => line.startsWith(start)).length;
 
-const refusal = (stderr: string): ExecResult => ({
-	code: 1,
-	signal: null,
-	stdout: Buffer.from(""),
-	stderr: Buffer.from(stderr),
-});
+const refusal = (stderr: string): ExecResult =>
+	anExecResult({
+		code: 1,
+		stdout: "",
+		stderr: Buffer.from(stderr),
+	});
 
 beforeEach(async () => {
 	parent = await realpath(await mkdtemp(join(tmpdir(), "devhub-contention-")));

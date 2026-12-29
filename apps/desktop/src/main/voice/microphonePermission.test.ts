@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-	DOCUMENT_URL,
 	allowsAgentsMicrophoneCheck,
 	allowsAgentsMicrophoneRequest,
 	letAgentsPageDictate,
 } from "./microphonePermission.js";
+import { SHELL_DOCUMENT } from "../../model/origins.js";
 
 const SHELL = "devhub-app://shell";
 
@@ -13,13 +13,13 @@ describe("allowsAgentsMicrophoneRequest", () => {
 	it("allows audio for the window's document, which draws every composer", () => {
 		expect(
 			allowsAgentsMicrophoneRequest("media", {
-				requestingUrl: DOCUMENT_URL,
+				requestingUrl: SHELL_DOCUMENT,
 				mediaTypes: ["audio"],
 			}),
 		).toBe(true);
 		expect(
 			allowsAgentsMicrophoneRequest("media", {
-				requestingUrl: `${DOCUMENT_URL}?x=1#y`,
+				requestingUrl: `${SHELL_DOCUMENT}?x=1#y`,
 				mediaTypes: ["audio"],
 			}),
 		).toBe(true);
@@ -27,10 +27,10 @@ describe("allowsAgentsMicrophoneRequest", () => {
 
 	it("refuses video, unnamed media, other permissions and other pages", () => {
 		const cases: [string, string, string[]][] = [
-			["media", DOCUMENT_URL, ["audio", "video"]],
-			["media", DOCUMENT_URL, ["video"]],
-			["media", DOCUMENT_URL, []],
-			["geolocation", DOCUMENT_URL, ["audio"]],
+			["media", SHELL_DOCUMENT, ["audio", "video"]],
+			["media", SHELL_DOCUMENT, ["video"]],
+			["media", SHELL_DOCUMENT, []],
+			["geolocation", SHELL_DOCUMENT, ["audio"]],
 			["media", `${SHELL}/settings.html`, ["audio"]],
 			["media", "https://example.com/", ["audio"]],
 			["media", "https://evil.example/agents.html", ["audio"]],
@@ -48,7 +48,7 @@ describe("allowsAgentsMicrophoneRequest", () => {
 describe("allowsAgentsMicrophoneCheck", () => {
 	it("allows an audio check from the window's document", () => {
 		expect(
-			allowsAgentsMicrophoneCheck("media", DOCUMENT_URL, SHELL, {
+			allowsAgentsMicrophoneCheck("media", SHELL_DOCUMENT, SHELL, {
 				mediaType: "audio",
 			}),
 		).toBe(true);
@@ -56,7 +56,7 @@ describe("allowsAgentsMicrophoneCheck", () => {
 
 	it("refuses anything else", () => {
 		expect(
-			allowsAgentsMicrophoneCheck("media", DOCUMENT_URL, SHELL, {
+			allowsAgentsMicrophoneCheck("media", SHELL_DOCUMENT, SHELL, {
 				mediaType: "video",
 			}),
 		).toBe(false);
@@ -66,12 +66,12 @@ describe("allowsAgentsMicrophoneCheck", () => {
 			}),
 		).toBe(false);
 		expect(
-			allowsAgentsMicrophoneCheck("media", DOCUMENT_URL, "https://x", {
+			allowsAgentsMicrophoneCheck("media", SHELL_DOCUMENT, "https://x", {
 				mediaType: "audio",
 			}),
 		).toBe(false);
 		expect(
-			allowsAgentsMicrophoneCheck("clipboard-read", DOCUMENT_URL, SHELL, {
+			allowsAgentsMicrophoneCheck("clipboard-read", SHELL_DOCUMENT, SHELL, {
 				mediaType: "audio",
 			}),
 		).toBe(false);
@@ -118,17 +118,17 @@ describe("letAgentsPageDictate", () => {
 
 		const answers: boolean[] = [];
 		request(null, "media", (ok) => answers.push(ok), {
-			requestingUrl: DOCUMENT_URL,
+			requestingUrl: SHELL_DOCUMENT,
 			mediaTypes: ["audio"],
 		});
 		request(null, "media", (ok) => answers.push(ok), {
-			requestingUrl: DOCUMENT_URL,
+			requestingUrl: SHELL_DOCUMENT,
 			mediaTypes: ["video"],
 		});
 		expect(answers).toEqual([true, false]);
 		expect(otherRequest).toHaveBeenCalledTimes(1);
 
-		const contents = { getURL: () => DOCUMENT_URL };
+		const contents = { getURL: () => SHELL_DOCUMENT };
 		expect(check(contents, "media", SHELL, { mediaType: "audio" })).toBe(true);
 		expect(check(contents, "media", SHELL, { mediaType: "video" })).toBe(false);
 		expect(otherCheck).toHaveBeenCalledTimes(1);
@@ -148,7 +148,7 @@ describe("letAgentsPageDictate", () => {
 				d: object,
 			) => void
 		)(null, "geolocation", (ok) => answers.push(ok), {
-			requestingUrl: DOCUMENT_URL,
+			requestingUrl: SHELL_DOCUMENT,
 		});
 		expect(answers).toEqual([false]);
 		expect(

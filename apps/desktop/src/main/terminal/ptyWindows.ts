@@ -3,6 +3,7 @@
  * one of them is in, and what a listing of them says.
  */
 
+import { isPtyId, type PtyId } from "../../model/ptyId.js";
 import type { PtyInfo, PtySpec } from "../pty/ptyServer.js";
 import {
 	type ContainerTerminal,
@@ -20,7 +21,12 @@ import {
 	PTY_WRITTEN,
 	PTY_BELL_MESSAGE,
 } from "../pty/tmux/names.js";
-import { FIELD_SEPARATOR, RECORD_SEPARATOR, shapeFailure } from "./command.js";
+import {
+	FIELD_SEPARATOR,
+	RECORD_SEPARATOR,
+	shapeFailure,
+	NOT_ASKED_FOR,
+} from "./command.js";
 import {
 	CONTEXT_OPTION,
 	PTY_CONTEXT,
@@ -31,8 +37,7 @@ import {
 	NO_AGENT,
 } from "./tmuxSessions.js";
 import { STARTING_SECONDS } from "../../model/paneCommands.js";
-import { isCanonicalUuid } from "../../model/ids.js";
-import { isPageId } from "../../model/pageId.js";
+import { type WorkspaceId, workspaceIdWritten } from "../../model/ids.js";
 
 /**
  * A PTY window's marks, window options: DevHub's id for it, the DevHub that
@@ -78,16 +83,8 @@ export const PTY_CONTEXT_OPTION = "@devhub-pty-context";
  */
 export type PtyWindowKind = "agent" | "agent-host" | "terminal";
 
-/**
- * DevHub's ids: an Agent's uuid, or a terminal's page id (`r…`, what
- * `pane list` shows); either is a window name and a target word as it is.
- */
-export function isPtyWindowId(id: string): boolean {
-	return isCanonicalUuid(id) || isPageId(id);
-}
-
-/** A PTY window as a target: exactly that name, in exactly that session. */
-export function ptyWindowTarget(id: string): string {
+/** A PTY window as a target, by the id that is its name: exactly that name, in exactly that session. */
+export function ptyWindowTarget(id: PtyId): string {
 	return `${PTY_SESSION_TARGET}=${id}`;
 }
 
@@ -167,16 +164,17 @@ export function setWindowOption(
 export function ptyWindowMarks(
 	target: string,
 	marks: {
-		readonly id: string;
+		readonly id: PtyId;
 		readonly owner: string | undefined;
-		readonly workspaceId: string;
+		/** None: the mark names none. */
+		readonly workspaceId: WorkspaceId | undefined;
 		readonly kind: PtyWindowKind;
 	},
 ): string[] {
 	return [
 		[PTY_OPTION, marks.id],
 		...(marks.owner === undefined ? [] : [[PTY_OWNER_OPTION, marks.owner]]),
-		[PTY_WORKSPACE_OPTION, marks.workspaceId],
+		[PTY_WORKSPACE_OPTION, marks.workspaceId ?? ""],
 		[PTY_KIND_OPTION, marks.kind],
 		["allow-rename", "off"],
 		["automatic-rename", "off"],
@@ -280,7 +278,7 @@ export function ptyWindowsFrom(records: readonly string[]): PtyWindow[] {
 	for (const record of records) {
 		const fields = record.split(FIELD_SEPARATOR);
 		if (fields[0] !== PTY_WINDOW_RECORD) {
-			throw shapeFailure("a record from a listing DevHub did not ask for");
+			throw shapeFailure(NOT_ASKED_FOR);
 		}
 		if (fields.length < PTY_WINDOW_FIELDS.length) {
 			throw shapeFailure("a record of the wrong width");
@@ -288,7 +286,7 @@ export function ptyWindowsFrom(records: readonly string[]): PtyWindow[] {
 		const id = fields[1] ?? "";
 		// A window with no id of DevHub's is not one DevHub made: nothing
 		// here acts on it (the sweep says it).
-		if (!isPtyWindowId(id)) continue;
+		if (!isPtyId(id)) continue;
 		const kind =
 			fields[5] === "agent-host" || fields[5] === "terminal"
 				? fields[5]
@@ -300,7 +298,7 @@ export function ptyWindowsFrom(records: readonly string[]): PtyWindow[] {
 			pane: fields[2] ?? "",
 			owner:
 				fields[3] === undefined || fields[3] === "" ? undefined : fields[3],
-			workspaceId: fields[4] ?? "",
+			workspaceId: workspaceIdWritten(fields[4]),
 			kind,
 			pid: Number(fields[6]) || 0,
 			cols: Number(fields[7]) || 0,
@@ -323,7 +321,7 @@ export function ptyWindowsFrom(records: readonly string[]): PtyWindow[] {
 			title: fields.slice(20).join(FIELD_SEPARATOR),
 		});
 	}
-	const ids = new Set<string>();
+	const ids = new Set<PtyId>();
 	for (const window of windows) {
 		if (ids.has(window.id))
 			throw shapeFailure(`two PTY windows carrying one id (${window.id})`);

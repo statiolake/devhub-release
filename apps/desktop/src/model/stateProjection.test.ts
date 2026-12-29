@@ -2,14 +2,14 @@ import { OPENING_CUT_SHORT } from "./workspaceOpeningWords.js";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { addRunningAgent } from "./agents.testKit.js";
+import { codex, addRunningAgent } from "./agents.testKit.js";
 import { AppModel } from "./appModel.js";
 import { bothRead } from "./refusal.js";
 import { AGENT_STATUSES } from "./agentStatus.js";
 import type { AgentAsk } from "./agentLaunch.js";
 import { type WorkspaceAsk, Workspace } from "./workspace.js";
 import { AgentProfile } from "./agentProfile.js";
-import { agentProfileId, workspaceId, sessionId } from "./ids.js";
+import { agentProfileId, workspaceId, sessionId, type AgentId } from "./ids.js";
 import { containerAttachment } from "./container.js";
 import { workspaceLocation } from "./location.js";
 import { applySnapshot, hydrateModel } from "./stateProjection.js";
@@ -29,7 +29,6 @@ import {
   WS_B,
   AG_A,
   AG_B,
-  codex,
   populatedModel,
   stateFromSnapshot,
 } from "./state.testKit.js";
@@ -730,7 +729,7 @@ describe("navigation restore", () => {
     const model = populatedModel();
     addRunningAgent(model, WS_A, AG_B, codex);
     const agents = [AG_A, AG_B] as const;
-    const opensOn = (selected: string, held: readonly string[]) => {
+    const opensOn = (selected: AgentId, held: readonly string[]) => {
       const state = stateFromSnapshot(model.snapshot());
       state.navigation.context = { kind: "agent", agent_id: selected };
       // Held: its record has a key in it (`heldSnapshot`).
@@ -1012,7 +1011,7 @@ describe("a Workspace's place across a restart", () => {
     const again = await new JsonStateStore(path).loadState();
     expect(again.state.session_machines).toEqual(["ssh:build.example.com"]);
 
-    // A name that spells no machine is left out, and the rest are kept.
+    // A name that spells no machine is left out and said, and the rest are kept.
     const garbled = {
       ...again.state,
       session_machines: ["not a machine", "local"],
@@ -1020,6 +1019,14 @@ describe("a Workspace's place across a restart", () => {
     await writeFile(path, JSON.stringify(garbled), { mode: 0o600 });
     const rest = await new JsonStateStore(path).loadState();
     expect(rest.state.session_machines).toEqual(["local"]);
+    // Which one, and why, goes to the person's notice of it.
+    expect(rest.metadata.mended?.mends).toEqual([
+      expect.objectContaining({
+        how: "out",
+        what: "セッションのあるマシンの 1 件",
+        reason: expect.stringContaining("not a machine") as unknown,
+      }),
+    ]);
     removeScratchDir(directory);
   });
 

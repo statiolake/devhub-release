@@ -26,6 +26,8 @@
  * frame.
  */
 
+import type { ConfirmationId } from "../../model/intents";
+import { GITHUB_IDLE } from "../../model/githubHealth";
 import { Listeners } from "../../model/listeners";
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import type {
@@ -37,15 +39,13 @@ import type {
   OrchestratorPlaceWire,
   OrchestratorViewStateWire,
 } from "../../ipc/appShell";
-import type { AppErrorWire } from "../../ipc/failure";
 import { type ShellBridge } from "../../ipc/contract";
-import { EMPTY_BOARD, GITHUB_IDLE } from "../../ipc/orchestratorBoard";
+import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import type { KeyboardPlacedWire } from "../../ipc/window";
 import type { Size } from "../../model/geometry";
-import { taskId } from "../../model/orchestrationIds";
 import { GRAPH_VIEW } from "../../model/orchestratorView";
 import type { TreeDividing } from "../../model/windowLayout";
-import { toAppError } from "../failure";
+import { raise } from "../failure";
 import { shellBridge } from "../window/bridge";
 import { shareStructure } from "./sharedStructure";
 
@@ -152,24 +152,12 @@ export type DocumentPart = keyof Model;
 
 /** What a dispatch came back asking to have confirmed. */
 export interface PendingConfirmation {
-  readonly confirmationId: string;
+  readonly confirmationId: ConfirmationId;
   readonly purpose: ConfirmationPurposeWire;
 }
 
 function windowSize(): Size {
   return { width: window.innerWidth, height: window.innerHeight };
-}
-
-/**
- * Raise a failure to main, unless main already drew it: a refused request,
- * handed back marked `reported`, did not begin here.
- */
-export function raiseUnlessReported(
-  bridge: Pick<ShellBridge, "raiseFailure">,
-  error: AppErrorWire,
-): void {
-  if (error.reported === true) return;
-  bridge.raiseFailure(error);
 }
 
 interface Listener {
@@ -219,7 +207,7 @@ export class DocumentModel {
 
   /** Hand a failure to main. What arrived is never raised again. */
   readonly raise = (error: unknown): void => {
-    raiseUnlessReported(this.#bridge, toAppError(error));
+    raise(this.#bridge, error);
   };
 
   /**
@@ -255,8 +243,8 @@ export class DocumentModel {
    * before main has it: going to a Workspace whose tree the window holds
    * (every one, `WindowArrangementWire.trees`) shows that tree and selects
    * its row in this frame, from what the document already knows. It is drawn
-   * until main has answered: what main shows then was told before the answer
-   * (`main/shell/documentOutbox.ts`), wherever it went. So is what the
+   * until main has answered: what main shows then has been heard before the
+   * answer (`Call.afterSaid`, `ipc/calls.ts`), wherever it went. So is what the
    * Orchestrator's pane is told to show.
    */
   foresee(intent: AppIntentWire, asked: Promise<unknown>): void {
@@ -291,7 +279,7 @@ export class DocumentModel {
     if (intent.type === "show_orchestrator_view") {
       view =
         intent.view.kind === "task"
-          ? { kind: "task", id: taskId(intent.view.id) }
+          ? { kind: "task", id: intent.view.id }
           : intent.view;
       if (view.kind === "graph") this.#under = view;
     } else if (intent.type === "leave_orchestrator_view") {
@@ -456,19 +444,24 @@ export class DocumentModel {
   }
 }
 
-/** One Model per document, which is one per bridge. */
-const models = new WeakMap<object, DocumentModel>();
-
-export function documentModel(
-  bridge: ShellBridge = shellBridge(),
-): DocumentModel {
-  let model = models.get(bridge);
-  if (model === undefined) {
-    model = new DocumentModel(bridge);
-    models.set(bridge, model);
-  }
-  return model;
+/** What the document has one of: made by `make` when first asked for, one per bridge. */
+export function onePerDocument<T extends object>(
+  make: (bridge: ShellBridge) => T,
+): (bridge?: ShellBridge) => T {
+  const made = new WeakMap<ShellBridge, T>();
+  return (bridge = shellBridge()) => {
+    let one = made.get(bridge);
+    if (one === undefined) {
+      one = make(bridge);
+      made.set(bridge, one);
+    }
+    return one;
+  };
 }
+
+export const documentModel = onePerDocument(
+  (bridge) => new DocumentModel(bridge),
+);
 
 /** Some parts of the Model, as they stand. */
 export function partsOf<P extends DocumentPart>(

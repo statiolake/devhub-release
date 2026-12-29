@@ -21,27 +21,26 @@
  * an Agent that asks meanwhile moves no row under the pointer.
  */
 
+import { snapshotIn } from "../../ipc/snapshotReading";
+import { goTo } from "../../model/intents";
+import { agentIdWritten, workspaceIdWritten } from "../../model/ids";
 import { useMemo, useRef } from "react";
-import type { AppSnapshotWire, ContextWire } from "../../ipc/appShell";
-import { primaryAgent } from "../../model/boardReading";
+import { type AppSnapshotWire, type ContextWire } from "../../ipc/appShell";
+import { memberAgent } from "../../ipc/boardReading";
 import {
   NOTHING_LISTED,
   Picker,
   type PickerItem,
 } from "../components/shell/Picker";
 import { usePicker } from "./PickerContext";
-import { tabTitle } from "../../model/tabNames";
-import {
-  listedAgents,
-  sidebarOrder,
-  sidebarWorkspaces,
-} from "../../model/sidebarOrder";
+import { tabTitle, tabPlace } from "../../model/tabNames";
+import { listedAgents, workspacesAsListed } from "../../model/sidebarOrder";
 import { searchText } from "../../model/fuzzy";
 import { Glyph } from "../components/sidebar/icons";
 import { StatusMark } from "../components/StatusMark";
 import { ownMark } from "../components/sidebar/status";
 import { rowIdentity } from "../components/sidebar/rowDescription";
-import { allPanes } from "../../model/layoutShape";
+import { panesOfTab, focusedInTab } from "../../model/layoutShape";
 import { treeOf } from "../../ipc/window";
 import { useWindowLayout } from "../window/arrangement";
 import { PageKindGlyph } from "../pane/PaneHandle";
@@ -49,6 +48,7 @@ import { useModel } from "../model/documentModel";
 import { taskId } from "../../model/orchestrationIds";
 import { taskView } from "../agents/orchestratorHistory";
 import { shellBridge } from "../window/bridge";
+import { ORCHESTRATOR_NAME } from "../../model/windowTitles";
 
 const EMPTY: readonly never[] = [];
 
@@ -105,13 +105,12 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
   // counts entries in (`sidebarWorkspaces`). Scratch is named "Scratch" by main.
   const workspaces = useMemo(() => {
     if (state.status !== "ready") return EMPTY;
-    return sidebarOrder(sidebarWorkspaces(state.snapshot));
+    return workspacesAsListed(state.snapshot);
   }, [state]);
   const order = useRef<((id: string) => number) | undefined>(undefined);
   if (order.current === undefined && state.status === "ready")
     order.current = goToOrder(state.snapshot);
-  const scratchWorkspaceId =
-    state.status === "ready" ? state.snapshot.scratchWorkspaceId : "";
+  const scratchWorkspaceId = snapshotIn(state)?.scratchWorkspaceId;
 
   // Each row leads with the mark its Sidebar row leads with — Scratch's
   // terminal, a Workspace's folder or host, an Agent's status — so the
@@ -134,7 +133,7 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
       const tabs = (tree?.tabs ?? []).map((tab, index) => ({
         name: tabTitle(tab, labels, index),
         current: index === tree?.active,
-        pages: allPanes({ tabs: [tab], active: 0 }).map((pane) => ({
+        pages: panesOfTab(tab).map((pane) => ({
           glyph: <PageKindGlyph of={looks[pane.id] ?? pane.of} />,
           label: labels[pane.id] ?? "",
         })),
@@ -193,8 +192,8 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
         });
       }
       for (const [index, tab] of (tree?.tabs ?? []).entries()) {
-        const panes = allPanes({ tabs: [tab], active: 0 });
-        const focused = panes.find((pane) => pane.id === tab.focused);
+        const panes = panesOfTab(tab);
+        const focused = focusedInTab(tab);
         const [only] = panes;
         // An Agent alone in its tab is found by its own row.
         if (
@@ -214,7 +213,7 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
               of={looks[tab.focused] ?? (focused ?? only)?.of ?? "terminal"}
             />
           ),
-          detail: `タブ ${String(index + 1)}`,
+          detail: tabPlace(index),
           // Its name and those of the panes in it; not its Workspace's,
           // which is typed to go to the Workspace.
           searchText: searchText([
@@ -232,7 +231,8 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
     for (const task of board.tasks) {
       rows.push({
         within:
-          headings.get(primaryAgent(task)?.workspaceId ?? "") ?? "Orchestrator",
+          headings.get(memberAgent(task)?.workspaceId ?? "") ??
+          ORCHESTRATOR_NAME,
         needsQuery: true,
         id: rowId("task", String(task.id)),
         label: task.title,
@@ -259,26 +259,18 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
         const at = id.indexOf(":");
         const kind = id.slice(0, at);
         const value = id.slice(at + 1);
-        if (kind === "agent") {
-          void dispatch({
-            type: "select_context",
-            context: { kind: "agent", agentId: value },
-            // Chosen by name: a place in Back and Forward at once.
-            reason: "explicit",
-          });
-        } else if (kind === "workspace") {
-          void dispatch({
-            type: "select_context",
-            context: { kind: "workspace", workspaceId: value },
-            reason: "explicit",
-          });
-        } else if (kind === "tab") {
-          const [workspaceId, pane] = value.split("/") as [string, string];
-          void dispatch({
-            type: "select_context",
-            context: { kind: "workspace", workspaceId },
-            reason: "explicit",
-          })
+        const agentId = kind === "agent" ? agentIdWritten(value) : undefined;
+        const [place, pane] = value.split("/") as [string, string?];
+        const workspaceId =
+          kind === "workspace" || kind === "tab"
+            ? workspaceIdWritten(place)
+            : undefined;
+        if (agentId !== undefined) {
+          void dispatch(goTo({ kind: "agent", agentId }));
+        } else if (workspaceId !== undefined && pane === undefined) {
+          void dispatch(goTo({ kind: "workspace", workspaceId }));
+        } else if (workspaceId !== undefined && pane !== undefined) {
+          void dispatch(goTo({ kind: "workspace", workspaceId }))
             .then(() => shellBridge().paneAct(workspaceId, ["focus", pane]))
             .catch(reportFailure);
         } else if (kind === "task") {

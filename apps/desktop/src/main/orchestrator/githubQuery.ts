@@ -7,7 +7,9 @@
  */
 
 import { STATUS_FIELD } from "../../model/projectStatus.js";
+import { RATE_LIMIT, type GraphQlBody } from "../shell/githubGraphQl.js";
 import { BOARDS, HEAD_COMMIT } from "../shell/githubItemParts.js";
+import type { ProjectReference } from "../../model/projectRef.js";
 
 /** The viewer's open cards, as the search and a Project's list both say it. */
 export const MINE_OPEN = "is:open assignee:@me";
@@ -21,31 +23,37 @@ export const MAX_ITEM_LINKS = 10;
 /** An Issue's blockers read with it; one past it leaves the list unjudged. */
 export const MAX_BLOCKED_BY = 20;
 
+/** Which item an event of the Development box is about. */
+const SUBJECT = "subject{ ... on Issue{ url } ... on PullRequest{ url } }";
+
 /**
  * The Issues and pull requests GitHub's Development box connects to an item,
  * and disconnects again: the events in order, so a relation whose last
  * event is a DisconnectedEvent is dropped (`linksOf`).
  */
 const CONNECTED = `timelineItems(itemTypes:[CONNECTED_EVENT, DISCONNECTED_EVENT], last:${String(MAX_ITEM_LINKS)}){ pageInfo{ hasPreviousPage }
-        nodes{ __typename ... on ConnectedEvent{ subject{ ... on Issue{ url } ... on PullRequest{ url } } }
-          ... on DisconnectedEvent{ subject{ ... on Issue{ url } ... on PullRequest{ url } } } } }`;
+        nodes{ __typename ... on ConnectedEvent{ ${SUBJECT} } ... on DisconnectedEvent{ ${SUBJECT} } } }`;
 
 const BLOCKED_BY = `blockedBy(first:${String(MAX_BLOCKED_BY)}){ pageInfo{ hasNextPage } nodes{ id url title state } }`;
 
 /** An item's last conversation comment and how many it has (comment events). */
 const COMMENTS = `comments(last:1){ totalCount nodes{ url body author{ login } } }`;
 
-const ITEM_FIELDS = `__typename
-    ... on Issue{ id number title url state stateReason updatedAt repository{ nameWithOwner } ${COMMENTS}
+/** What an Issue and a pull request are both read with. */
+const EITHER_FIELDS = `id number title url state updatedAt repository{ nameWithOwner } ${COMMENTS}
       assignees(first:10){ nodes{ login } }
+      ${CONNECTED} ${BOARDS}`;
+
+const ITEM_FIELDS = `__typename
+    ... on Issue{ ${EITHER_FIELDS} stateReason
       closedByPullRequestsReferences(first:5, includeClosedPrs:true){ pageInfo{ hasNextPage }
         nodes{ id number title url state isDraft repository{ nameWithOwner } } }
-      ${BLOCKED_BY}
-      ${CONNECTED} ${BOARDS} }
-    ... on PullRequest{ id number title url state isDraft updatedAt repository{ nameWithOwner } ${COMMENTS}
-      assignees(first:10){ nodes{ login } }
-      closingIssuesReferences(first:10){ pageInfo{ hasNextPage } nodes{ url } }
-      ${CONNECTED} ${BOARDS} }`;
+      ${BLOCKED_BY} }
+    ... on PullRequest{ ${EITHER_FIELDS} isDraft
+      closingIssuesReferences(first:10){ pageInfo{ hasNextPage } nodes{ url } } }`;
+
+/** What every request asks besides: who the token is, and what is left of its budget. */
+const ALWAYS = `viewer{ login } ${RATE_LIMIT}`;
 
 /** A page of a pull request's review threads: what each one tells. */
 const REVIEW_THREADS = `totalCount pageInfo{ hasNextPage endCursor } nodes{ isResolved comments(first:1){ nodes{ body } } latest: comments(last:1){ nodes{ author{ login } } } }`;
@@ -63,14 +71,10 @@ const PULL_DETAILS = `id url state isDraft reviewDecision additions deletions
     ${HEAD_COMMIT}`;
 
 /** The next page of pull request `id`'s review threads, after `after`. */
-export function reviewThreadsQuery(
-	id: string,
-	after: string,
-): { readonly query: string; readonly variables: Record<string, unknown> } {
+export function reviewThreadsQuery(id: string, after: string): GraphQlBody {
 	return {
 		query: `query($pulls:[ID!]!,$after:String){
-  viewer{ login }
-  rateLimit{ cost remaining limit resetAt }
+  ${ALWAYS}
   pulls: nodes(ids:$pulls){ ... on PullRequest{ id reviewThreads(first:${String(ITEMS_PER_PAGE)}, after:$after){ ${REVIEW_THREADS} } } }
 }`,
 		variables: { pulls: [id], after },
@@ -82,10 +86,7 @@ export interface GitHubAsk {
 	/** The search's page: where it starts (null: the first). */
 	readonly search?: { readonly after: string | null };
 	/** The registered Projects to look at (title, or that there is none). */
-	readonly boards?: readonly {
-		readonly owner: string;
-		readonly number: number;
-	}[];
+	readonly boards?: readonly ProjectReference[];
 	/** Linked items' URLs, read by URL. */
 	readonly linked?: readonly string[];
 	/** Pull request node ids, for their details. */
@@ -105,10 +106,7 @@ export function linkedAlias(index: number): string {
 }
 
 /** The one request of a tick. */
-export function githubQuery(ask: GitHubAsk): {
-	readonly query: string;
-	readonly variables: Record<string, unknown>;
-} {
+export function githubQuery(ask: GitHubAsk): GraphQlBody {
 	const declarations: string[] = [];
 	const selections: string[] = [];
 	const variables: Record<string, unknown> = {};
@@ -148,8 +146,7 @@ export function githubQuery(ask: GitHubAsk): {
 		);
 	}
 	const query = `query${declarations.length === 0 ? "" : `(${declarations.join(",")})`}{
-  viewer{ login }
-  rateLimit{ cost remaining limit resetAt }
+  ${ALWAYS}
   ${selections.join("\n  ")}
 }`;
 	return { query, variables };

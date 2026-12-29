@@ -5,33 +5,33 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { AppSnapshotWire } from "../../../ipc/appShell.js";
 import { browserWith } from "../../../model/browserChrome.testKit.js";
-import { scratchModel, wireOf } from "../../../model/workspaces.testKit.js";
-import type { BrokerExtension } from "../../../ipc/extensionBroker.js";
+import { scratchModel } from "../../../model/workspaces.testKit.js";
 import type { EnabledExtensions } from "../enabledExtensions.js";
 import type { BrowserHost } from "../../browser/browserHost.js";
 import { fakeOf } from "../../../model/fake.testKit.js";
+import type { CommandGround } from "../chords.js";
+import { groundOf } from "../chords.testKit.js";
 import type { ChordHost } from "../keyboard.js";
 import { tellPorts, type TellParts } from "./tellPorts.js";
 
 /** Whether each of `ids` is said to be available, with Scratch in view and `now` true of it. */
 function available(
-	now: Pick<AppSnapshotWire, "browser" | "recentlyClosed">,
+	now: Partial<Pick<CommandGround, "browser" | "recentlyClosed">>,
 	...ids: readonly string[]
 ) {
-	const keys: Pick<ChordHost, "snapshot"> = {
-		snapshot: () => ({ ...wireOf(scratchModel()), ...now }),
+	const keys: Pick<ChordHost, "ground"> = {
+		ground: () => groundOf(scratchModel(), now),
 	};
 	const commands = tellPorts(partsWith(keys, [])).commands();
 	return ids.map((id) => commands.find((one) => one.id === id)?.available);
 }
 
 function partsWith(
-	keys: Pick<ChordHost, "snapshot">,
-	withPage: readonly BrokerExtension[],
+	keys: Pick<ChordHost, "ground">,
+	pages: EnabledExtensions["pages"],
 ): TellParts {
-	const extensions: Pick<EnabledExtensions, "withPage"> = { withPage };
+	const extensions: Pick<EnabledExtensions, "pages"> = { pages };
 	const parts: Partial<TellParts> = {
 		keys: () => keys as ChordHost,
 		extensions: extensions as EnabledExtensions,
@@ -54,12 +54,9 @@ describe("which commands can be run now", () => {
 	});
 
 	it("are the extensions' pages too, by the name the command line gives them", () => {
-		const page = {
-			repository: "me/pager",
-			manifest: { page: { title: "Pager" } },
-		} as unknown as BrokerExtension;
+		const page = { repository: "me/pager", title: "Pager" };
 		const commands = tellPorts(
-			partsWith({ snapshot: () => wireOf(scratchModel()) }, [page]),
+			partsWith({ ground: () => groundOf(scratchModel()) }, [page]),
 		).commands();
 		expect(commands).toContainEqual({
 			id: "show_page:me/pager",

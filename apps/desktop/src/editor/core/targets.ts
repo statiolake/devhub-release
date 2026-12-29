@@ -15,6 +15,8 @@
  * (`actions/visualBlock.ts`) builds its own from the view where it needs pixels.
  */
 
+import { rangeInLine } from "../../model/rangeInLine";
+import { linesOf as textLines, lineEnd } from "./buffer";
 import type { Lines } from "./buffer";
 import type {
   ChangeContext,
@@ -28,6 +30,7 @@ import type { Forced } from "./parser";
 import {
   cellsAt,
   colOfVcol,
+  graphemeAt,
   nextGrapheme,
   previousGrapheme,
   vcolOf,
@@ -35,14 +38,17 @@ import {
   firstNonBlankIndex,
 } from "./text";
 import {
+  primaryOf,
   comparePos,
   rangeEnd,
+  rangesOverlap,
   rangeStart,
   type Pos,
   type Range,
   type TextEdit,
   type Cursor,
   type VisualMode,
+  type RegisterValue,
   range,
   order,
   isVisual,
@@ -70,6 +76,18 @@ export function afterGrapheme(lines: Lines, p: Pos): Pos {
   return p;
 }
 
+/** The position of the grapheme before `p`: at column 1 it is the end of the line before. */
+export function beforeGrapheme(lines: Lines, p: Pos): Pos {
+  if (p.column > 1) {
+    const text = lines.getLineContent(p.lineNumber);
+    return {
+      lineNumber: p.lineNumber,
+      column: previousGrapheme(text, p.column - 1) + 1,
+    };
+  }
+  return p.lineNumber === 1 ? p : lineEnd(lines, p.lineNumber - 1);
+}
+
 /** The last line a range covers: one that ends at a line's start leaves that line out. */
 export function lastLineOf(start: Pos, end: Pos): number {
   return end.column === 1 && end.lineNumber > start.lineNumber
@@ -91,7 +109,8 @@ export function lastCovered(lines: Lines, start: Pos, end: Pos): Pos {
   };
 }
 
-function char(start: Pos, end: Pos): TypedRange {
+/** The text from `start` to `end`, exclusive. */
+export function charRange(start: Pos, end: Pos): TypedRange {
   return {
     type: "char",
     range: range(start, end),
@@ -106,11 +125,8 @@ export function cellSpan(
 ): { start: number; end: number } {
   const text = lines.getLineContent(p.lineNumber);
   const start = vcolOf(text, p.column - 1, tabSize);
-  const g =
-    p.column - 1 < text.length
-      ? text.slice(p.column - 1, nextGrapheme(text, p.column - 1))
-      : undefined;
-  const width = g === undefined ? 1 : cellsAt(g, start, tabSize);
+  const g = graphemeAt(text, p.column - 1);
+  const width = g === "" ? 1 : cellsAt(g, start, tabSize);
   return { start, end: start + width };
 }
 
@@ -156,12 +172,7 @@ export function blockOfCells(
       to = last.past > 0 ? text.length : nextGrapheme(text, last.col);
     }
     const start = from.past > 0 ? text.length : from.col;
-    ranges.push({
-      startLineNumber: line,
-      startColumn: start + 1,
-      endLineNumber: line,
-      endColumn: Math.max(start, to) + 1,
-    });
+    ranges.push(rangeInLine(line, start + 1, Math.max(start, to) + 1));
   }
   return { type: "block", startLine, endLine, ranges, toEol };
 }
@@ -177,12 +188,7 @@ export function motionTarget(
   noExclusiveAdjust = false,
 ): TypedRange {
   const [start, end] = order(from, to);
-  if (forced === "V")
-    return {
-      type: "line",
-      startLine: start.lineNumber,
-      endLine: end.lineNumber,
-    };
+  if (forced === "V") return wholeLinesOf(start, end);
   if (forced === "<C-v>") return blockBetween(lines, from, to, tabSize);
   let kind = type;
   if (forced === "v") {
@@ -194,34 +200,26 @@ export function motionTarget(
           : "exclusive";
   }
   if (kind === "linewise") {
-    return {
-      type: "line",
-      startLine: start.lineNumber,
-      endLine: end.lineNumber,
-    };
+    return wholeLinesOf(start, end);
   }
   if (kind === "inclusive") {
     // An empty line has no character to take, and its end is not one.
     const empty = lines.getLineContent(end.lineNumber) === "";
-    return char(start, empty ? end : afterGrapheme(lines, end));
+    return charRange(start, empty ? end : afterGrapheme(lines, end));
   }
   if (
     forced === undefined &&
     !noExclusiveAdjust &&
-    end.column === 1 &&
-    end.lineNumber > start.lineNumber
+    lastLineOf(start, end) < end.lineNumber
   ) {
-    const previous = end.lineNumber - 1;
+    const previous = lastLineOf(start, end);
     const startText = lines.getLineContent(start.lineNumber);
     if (start.column <= indentOf(startText).length + 1) {
       return { type: "line", startLine: start.lineNumber, endLine: previous };
     }
-    return char(start, {
-      lineNumber: previous,
-      column: lines.getLineContent(previous).length + 1,
-    });
+    return charRange(start, lineEnd(lines, previous));
   }
-  return char(start, end);
+  return charRange(start, end);
 }
 
 /** `cursor`'s visual selection as a target, by the visual mode (inclusive ends; a block to every line's end after `$`). */
@@ -233,15 +231,11 @@ export function selectionTarget(
 ): TypedRange {
   const [start, end] = order(anchor, head);
   if (mode === "visualLine") {
-    return {
-      type: "line",
-      startLine: start.lineNumber,
-      endLine: end.lineNumber,
-    };
+    return wholeLinesOf(start, end);
   }
   if (mode === "visualBlock")
     return blockBetween(lines, anchor, head, tabSize, wantX === "eol");
-  return char(start, afterGrapheme(lines, end));
+  return charRange(start, afterGrapheme(lines, end));
 }
 
 /** What the primary's visual selection covers; `undefined` outside visual mode. */
@@ -249,24 +243,18 @@ export function primarySelection(
   ctx: Pick<ChangeContext, "buffer" | "cursors" | "mode" | "option">,
 ): TypedRange | undefined {
   if (!isVisual(ctx.mode)) return undefined;
-  const cursor = ctx.cursors.cursors[ctx.cursors.primary];
+  const cursor = primaryOf(ctx.cursors);
   return selectionTarget(ctx.buffer, cursor, ctx.mode, ctx.option(tabstop));
 }
 
 function overlap(a: OperatorTarget, b: OperatorTarget): boolean {
-  const lineA =
-    a.type === "char"
-      ? [a.range.startLineNumber, a.range.endLineNumber]
-      : [a.startLine, a.endLine];
-  const lineB =
-    b.type === "char"
-      ? [b.range.startLineNumber, b.range.endLineNumber]
-      : [b.startLine, b.endLine];
+  const [lineA, lineB] = [a, b].map((one) =>
+    one.type === "char"
+      ? [one.range.startLineNumber, one.range.endLineNumber]
+      : [one.startLine, one.endLine],
+  );
   if (a.type === "char" && b.type === "char") {
-    return (
-      comparePos(rangeStart(b.range), rangeEnd(a.range)) < 0 &&
-      comparePos(rangeStart(a.range), rangeEnd(b.range)) < 0
-    );
+    return rangesOverlap(a.range, b.range);
   }
   if (a.type === "block" && b.type === "block") {
     // Blocks overlap where, on a line of both, their columns do: two side
@@ -281,6 +269,17 @@ function overlap(a: OperatorTarget, b: OperatorTarget): boolean {
     );
   }
   return lineB[0] <= lineA[1] && lineA[0] <= lineB[1];
+}
+
+/** The text of the lines `first`..`last`. */
+export function linesBetween(
+  lines: Lines,
+  first: number,
+  last: number,
+): string[] {
+  const out: string[] = [];
+  for (let l = first; l <= last; l++) out.push(lines.getLineContent(l));
+  return out;
 }
 
 /** The first and last line a target covers (a characterwise one ending at a line's start leaves that line out). */
@@ -307,7 +306,7 @@ export function linesEdit(
   put: readonly string[],
 ): TextEdit {
   const count = lines.getLineCount();
-  const endOf = (line: number) => lines.getLineContent(line).length + 1;
+  const endOf = (line: number) => lineEnd(lines, line).column;
   if (last < count)
     return {
       range: {
@@ -352,10 +351,22 @@ export function startOf(t: TypedRange): Pos {
 export function endOf(lines: Lines, t: TypedRange): Pos {
   if (t.type === "char") return rangeEnd(t.range);
   if (t.type === "block") return rangeEnd(t.ranges[t.ranges.length - 1]);
-  return {
-    lineNumber: t.endLine,
-    column: lines.getLineContent(t.endLine).length + 1,
-  };
+  return lineEnd(lines, t.endLine);
+}
+
+/** A target as one range: a block's from its first line's part to its last one's. */
+export function asOneRange(lines: Lines, t: TypedRange): Range {
+  return range(startOf(t), endOf(lines, t));
+}
+
+/** Whether the character at `at` is in the target. */
+export function targetHolds(t: TypedRange, at: Pos): boolean {
+  if (t.type === "line")
+    return t.startLine <= at.lineNumber && at.lineNumber <= t.endLine;
+  return (t.type === "char" ? [t.range] : t.ranges).some(
+    (r) =>
+      comparePos(rangeStart(r), at) <= 0 && comparePos(at, rangeEnd(r)) < 0,
+  );
 }
 
 /** Two overlapping blocks as one: every line of either, on a line of both the columns of both. */
@@ -373,12 +384,13 @@ function mergeBlocks(
     if (here.length === 0) {
       throw new Error(`targets: merged blocks leave line ${String(line)} out`);
     }
-    ranges.push({
-      startLineNumber: line,
-      startColumn: Math.min(...here.map((r) => r.startColumn)),
-      endLineNumber: line,
-      endColumn: Math.max(...here.map((r) => r.endColumn)),
-    });
+    ranges.push(
+      rangeInLine(
+        line,
+        Math.min(...here.map((r) => r.startColumn)),
+        Math.max(...here.map((r) => r.endColumn)),
+      ),
+    );
   }
   return {
     ...a,
@@ -453,11 +465,68 @@ export function targetText(
   target: TypedRange,
 ): string[] {
   if (target.type === "char")
-    return lines.getValueInRange(target.range).split(/\r\n|\n/u);
+    return textLines(lines.getValueInRange(target.range));
   if (target.type === "block")
     return target.ranges.map((r) => lines.getValueInRange(r));
-  const out: string[] = [];
-  for (let l = target.startLine; l <= target.endLine; l++)
-    out.push(lines.getLineContent(l));
+  return linesBetween(lines, target.startLine, target.endLine);
+}
+
+/** What a register keeps of the targets: one value each. */
+export function targetsValue(
+  lines: Parameters<typeof targetText>[0],
+  targets: readonly TypedRange[],
+): RegisterValue {
+  return {
+    type: targets[0].type,
+    values: targets.map((target) => targetText(lines, target)),
+  };
+}
+
+/** Every line from `start`'s to `end`'s. */
+function wholeLinesOf(start: Pos, end: Pos): TypedRange {
+  return {
+    type: "line",
+    startLine: start.lineNumber,
+    endLine: end.lineNumber,
+  };
+}
+
+/** The text a target has on one line: columns are 1-based, the end exclusive. */
+interface LineSpan {
+  readonly line: number;
+  readonly startColumn: number;
+  readonly endColumn: number;
+}
+
+/** What a target selects on each of its lines. */
+export function targetSpans(
+  ctx: Pick<ChangeContext, "buffer">,
+  target: OperatorTarget,
+): LineSpan[] {
+  if (target.type === "block") {
+    return target.ranges.map((r) => ({
+      line: r.startLineNumber,
+      startColumn: r.startColumn,
+      endColumn: r.endColumn,
+    }));
+  }
+  const [first, last] = linesOf(target);
+  const out: LineSpan[] = [];
+  for (let line = first; line <= last; line++) {
+    const max = ctx.buffer.getLineMaxColumn(line);
+    if (target.type === "line") {
+      out.push({ line, startColumn: 1, endColumn: max });
+      continue;
+    }
+    const { range } = target;
+    out.push({
+      line,
+      startColumn: line === range.startLineNumber ? range.startColumn : 1,
+      endColumn:
+        line === range.endLineNumber && range.endColumn !== 1
+          ? Math.min(range.endColumn, max)
+          : max,
+    });
+  }
   return out;
 }

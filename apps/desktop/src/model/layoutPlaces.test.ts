@@ -21,9 +21,24 @@ describe("a tab in pixels", () => {
     });
     const rect = { x: 10, y: 20, width: 301, height: 100 };
     const { panes, seams } = layOutPixels(layout.tabs[0]!, rect, 1);
-    expect(panes.get("a")).toEqual({ x: 10, y: 20, width: 150, height: 100 });
-    expect(panes.get("b")).toEqual({ x: 161, y: 20, width: 150, height: 50 });
-    expect(panes.get("c")).toEqual({ x: 161, y: 71, width: 150, height: 49 });
+    expect(panes.get(aPageId("a"))).toEqual({
+      x: 10,
+      y: 20,
+      width: 150,
+      height: 100,
+    });
+    expect(panes.get(aPageId("b"))).toEqual({
+      x: 161,
+      y: 20,
+      width: 150,
+      height: 50,
+    });
+    expect(panes.get(aPageId("c"))).toEqual({
+      x: 161,
+      y: 71,
+      width: 150,
+      height: 49,
+    });
     expect(seams.map((one) => [one.path, one.index, one.line])).toEqual([
       [[], 0, { x: 160, y: 20, width: 1, height: 100 }],
       [[1], 0, { x: 161, y: 70, width: 150, height: 1 }],
@@ -32,7 +47,7 @@ describe("a tab in pixels", () => {
       path: "",
       sizes: [75, 225],
     });
-    expect(dragged.panes.get("a")?.width).toBe(75);
+    expect(dragged.panes.get(aPageId("a"))?.width).toBe(75);
     expect(dragged.seams[0]).toMatchObject({
       sizes: [75, 225],
       line: { x: 85, y: 20, width: 1, height: 100 },

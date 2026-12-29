@@ -7,8 +7,8 @@
  */
 
 import {
+  windowShowing,
   addEntry,
-  windowsShowing,
   type BufferNumber,
   type Session,
   type WindowId,
@@ -37,14 +37,10 @@ export function withOwnBuffer(
   return addEntry(session, { kind, readOnly: true });
 }
 
-/**
- * The window of it the keys go to: the current one when it shows it
- * (`windowsShowing` puts it first), else the first that does.
- */
+/** The window of it the keys go to (`windowShowing`). */
 export function ownWindow(
   session: Session,
   kind: OwnKind,
 ): WindowId | undefined {
-  const buffer = ownBuffer(session, kind);
-  return buffer === undefined ? undefined : windowsShowing(session, buffer)[0];
+  return windowShowing(session, ownBuffer(session, kind));
 }

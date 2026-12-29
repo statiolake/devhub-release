@@ -35,7 +35,7 @@ export function openScriptPage(directory?: string): ScriptPage {
 	runs += 1;
 	const page = openSandboxedPage(
 		{
-			name: "browser-script",
+			name: "browserScript",
 			csp: scriptPageCsp,
 			label: "browser script",
 		},

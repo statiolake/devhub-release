@@ -34,9 +34,11 @@ import {
 } from "../../../model/usage";
 import { usageLevel, type UsageLevel } from "../../usageLevel";
 
-export interface UsageRow {
-  /** The shown window's label. */
+interface Reading {
+  /** Its label. */
   readonly window: string;
+  /** Its length; a window of no known length is longer than any. */
+  readonly minutes: number;
   /** How much of it is used now: 0 once it has reset. */
   readonly usedPercent: number | undefined;
   /** When it resets, while that is known and still ahead. */
@@ -44,6 +46,10 @@ export interface UsageRow {
   /** Its last reading's reset has passed: it has started again since. */
   readonly stale: boolean;
   readonly level: UsageLevel;
+}
+
+/** The shown window's reading, at the strictest window's level. */
+export interface UsageRow extends Omit<Reading, "minutes"> {
   /** Why the row is coloured, when another window than the shown one is the reason. */
   readonly caption: string | undefined;
 }
@@ -75,16 +81,6 @@ export function usageRow(
         ? caption(strictest)
         : undefined,
   };
-}
-
-interface Reading {
-  readonly window: string;
-  /** The window's length; a window of no known length is longer than any. */
-  readonly minutes: number;
-  readonly usedPercent: number | undefined;
-  readonly resetsAt: number | undefined;
-  readonly stale: boolean;
-  readonly level: UsageLevel;
 }
 
 /** What a window's last reading says of it now. */

@@ -1,3 +1,4 @@
+import { until } from "../../model/waiting.testKit.js";
 import type { MachineId } from "../../model/machineId.js";
 import { describe, expect, it } from "vitest";
 import { AgentReconciler, AgentReconcilers } from "./agentReconciler.js";
@@ -18,31 +19,6 @@ function host(id: MachineId, reconcileIntervalMs = 0): ReconcileHost {
 
 const instant = host(THIS_MACHINE);
 
-/** A round that resolves when the test says so. */
-function deferred(): {
-	promise: Promise<void>;
-	resolve: () => void;
-	reject: (error: unknown) => void;
-} {
-	let resolve: () => void = () => undefined;
-	let reject: (error: unknown) => void = () => undefined;
-	const promise = new Promise<void>((settle, fail) => {
-		resolve = settle;
-		reject = fail;
-	});
-	return { promise, resolve, reject };
-}
-
-async function until(condition: () => boolean): Promise<void> {
-	const deadline = Date.now() + 2_000;
-	while (!condition()) {
-		if (Date.now() > deadline) {
-			throw new Error("the reconciler never reached the expected state");
-		}
-		await new Promise((resolve) => setTimeout(resolve, 1));
-	}
-}
-
 describe("the agent reconciler", () => {
 	it("keeps asking while there are agents, and stops when told to", async () => {
 		let rounds = 0;
@@ -58,7 +34,7 @@ describe("the agent reconciler", () => {
 			},
 		});
 		reconciler.start();
-		await until(() => rounds >= 3);
+		await until("rounds >= 3", () => rounds >= 3);
 		reconciler.stop();
 		const seen = rounds;
 		await new Promise((resolve) => setTimeout(resolve, 10));
@@ -84,7 +60,7 @@ describe("the agent reconciler", () => {
 
 	it("never runs a round while the previous one is still in flight", async () => {
 		let started = 0;
-		const first = deferred();
+		const first = Promise.withResolvers<void>();
 		const reconciler = new AgentReconciler({
 			host: instant,
 			hasAgents: () => true,
@@ -95,11 +71,11 @@ describe("the agent reconciler", () => {
 			onFailure: () => undefined,
 		});
 		reconciler.start();
-		await until(() => started === 1);
+		await until("started === 1", () => started === 1);
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(started).toBe(1);
 		first.resolve();
-		await until(() => started >= 2);
+		await until("started >= 2", () => started >= 2);
 		reconciler.stop();
 	});
 
@@ -118,7 +94,7 @@ describe("the agent reconciler", () => {
 			onFailure: (error) => failures.push(error),
 		});
 		reconciler.start();
-		await until(() => rounds >= 2);
+		await until("rounds >= 2", () => rounds >= 2);
 		reconciler.stop();
 		expect(failures).toHaveLength(1);
 		expect((failures[0] as Error).message).toBe("the provider is unreachable");
@@ -126,7 +102,7 @@ describe("the agent reconciler", () => {
 
 	it("follows a round it was woken in with another at once", async () => {
 		let started = 0;
-		const first = deferred();
+		const first = Promise.withResolvers<void>();
 		const reconciler = new AgentReconciler({
 			host: host(THIS_MACHINE, 60_000),
 			hasAgents: () => true,
@@ -137,11 +113,11 @@ describe("the agent reconciler", () => {
 			onFailure: () => undefined,
 		});
 		reconciler.start();
-		await until(() => started === 1);
+		await until("started === 1", () => started === 1);
 		// What the first round read already may have changed since.
 		reconciler.wake();
 		first.resolve();
-		await until(() => started === 2);
+		await until("started === 2", () => started === 2);
 		// Once: the second round answered it.
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(started).toBe(2);
@@ -162,9 +138,9 @@ describe("the agent reconciler", () => {
 			onFailure: () => undefined,
 		});
 		reconciler.start();
-		await until(() => rounds === 1);
+		await until("rounds === 1", () => rounds === 1);
 		reconciler.wake();
-		await until(() => rounds === 2);
+		await until("rounds === 2", () => rounds === 2);
 		reconciler.stop();
 	});
 });
@@ -185,7 +161,10 @@ describe("one reconciler loop per machine", () => {
 		// not. A single loop would have had to pick one of the two numbers, and
 		// whichever it picked would have been wrong for the other machine.
 		loops.follow([host(THIS_MACHINE), host(machineOfHost("far"), 60_000)]);
-		await until(() => (rounds.get("local") ?? 0) >= 5);
+		await until(
+			"(rounds.get('local') ?? 0) >= 5",
+			() => (rounds.get("local") ?? 0) >= 5,
+		);
 		expect(rounds.get("ssh:far")).toBe(1);
 		loops.stop();
 	});
@@ -202,13 +181,19 @@ describe("one reconciler loop per machine", () => {
 			},
 		});
 		loops.follow([host(THIS_MACHINE), host(machineOfHost("far"))]);
-		await until(() => (rounds.get("ssh:far") ?? 0) >= 2);
+		await until(
+			"(rounds.get('ssh:far') ?? 0) >= 2",
+			() => (rounds.get("ssh:far") ?? 0) >= 2,
+		);
 		// The far machine's last Agent has gone. Its loop stops; the local one
 		// carries on, which is the whole point of there being two.
 		loops.follow([host(THIS_MACHINE)]);
 		const stoppedAt = rounds.get("ssh:far") ?? 0;
 		const localAt = rounds.get("local") ?? 0;
-		await until(() => (rounds.get("local") ?? 0) > localAt + 3);
+		await until(
+			"(rounds.get('local') ?? 0) > localAt + 3",
+			() => (rounds.get("local") ?? 0) > localAt + 3,
+		);
 		expect(rounds.get("ssh:far")).toBe(stoppedAt);
 		loops.stop();
 	});
@@ -225,7 +210,7 @@ describe("one reconciler loop per machine", () => {
 			},
 		});
 		loops.follow([host(THIS_MACHINE)]);
-		await until(() => rounds >= 2);
+		await until("rounds >= 2", () => rounds >= 2);
 		for (let again = 0; again < 5; again += 1)
 			loops.follow([host(THIS_MACHINE)]);
 		const seen = rounds;
@@ -256,7 +241,7 @@ describe("one reconciler loop per machine", () => {
 			},
 		});
 		loops.follow([host(machineOfHost("far"))]);
-		await until(() => failures.length >= 2);
+		await until("failures.length >= 2", () => failures.length >= 2);
 		loops.follow([]);
 		const stoppedAt = rounds;
 		const said = failures.length;

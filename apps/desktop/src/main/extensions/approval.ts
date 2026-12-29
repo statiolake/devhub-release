@@ -9,11 +9,11 @@
  * server counts as `host.exec`), the set the broker checks.
  */
 
+import type { ExtensionAsk } from "../../model/extensions/status.js";
 import type {
 	Capability,
 	PartRole,
 } from "../../../../../packages/extension-api/devhub.js";
-import type { ExtensionAskWire } from "../../ipc/extensions.js";
 import {
 	effectiveCapabilities,
 	HOST_SENSITIVE,
@@ -143,7 +143,7 @@ function execWords(programs: readonly string[]): string[] {
  * host-sensitive ones of parts that may run remotely marked as needing a
  * per-host grant there), its `node` flags and the servers it starts.
  */
-export function asks(manifest: ExtensionManifest): ExtensionAskWire[] {
+export function asks(manifest: ExtensionManifest): ExtensionAsk[] {
 	return PART_ROLES.flatMap((role) => {
 		const part = manifest.parts[role];
 		if (part === undefined) return [];

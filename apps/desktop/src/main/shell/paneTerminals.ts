@@ -4,12 +4,14 @@
  * terminal, let go of with it.
  */
 
+import { workspacesOn } from "./workspaceMachines.js";
+import type { PageId } from "../../model/pageId.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import type { TerminalGrant } from "../../model/grants.js";
 import type { GrantStore } from "../../model/grantStore.js";
-import { held } from "../../model/layoutShape.js";
+import { paneIds } from "../../model/layoutShape.js";
 import type { TerminalNames } from "../pane/terminalNames.js";
 import type { TerminalPlaces } from "../pane/terminalPlaces.js";
 import type { TreeLayout } from "../pane/treeLayout.js";
@@ -28,7 +30,7 @@ export interface PaneTerminalsPorts {
 	/** What each terminal is called. */
 	readonly names: () => Pick<TerminalNames, "ended" | "label">;
 	/** What each terminal lets Agents do with it. */
-	readonly access: Pick<GrantStore<TerminalGrant>, "keepOnly">;
+	readonly access: Pick<GrantStore<TerminalGrant, PageId>, "keepOnly">;
 	readonly notices: Pick<Notices, "sayFailure">;
 }
 
@@ -89,19 +91,15 @@ export class PaneTerminals {
 	forgetEnded(): void {
 		const model = this.#ports.model();
 		const there = new Set(
-			model.workspaces.flatMap((workspace) => {
-				const layout = model.terminalLayout(workspace.id);
-				return layout === undefined ? [] : held(layout).map((one) => one.id);
-			}),
+			model.workspaces.flatMap((workspace) =>
+				paneIds(model.terminalLayout(workspace.id)),
+			),
 		);
 		this.#ports.access.keepOnly(there);
 		this.#ports.places().keepOnly(there);
 	}
 
 	#on(machine: MachineId): readonly WorkspaceId[] {
-		return this.#ports
-			.model()
-			.workspaces.filter((workspace) => workspace.machine === machine)
-			.map((workspace) => workspace.id);
+		return workspacesOn(this.#ports.model(), machine);
 	}
 }

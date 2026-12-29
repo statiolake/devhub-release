@@ -4,6 +4,7 @@
  * `subagentLayout.tsx`'s.
  */
 
+import { ownBox } from "../cssZoom";
 import { type CSSProperties, Fragment, useRef } from "react";
 import { type TranscriptEntry, workState } from "../../model/conversation";
 import { ChunkedEntries } from "./entryChunks";
@@ -15,7 +16,6 @@ import {
   type MeasuredPane,
   MIN_COLUMN_PX,
   MIN_CONVERSATION_PX,
-  SASH_STEP_PX,
   sashesOf,
   weightOf,
   withDefaultWidth,
@@ -128,9 +128,7 @@ export function SubagentPane({
         )}
         {mark === undefined ? null : <StatusMark {...mark} />}
         <span className="conversation-subagent-label">{spawns.label}</span>
-        {model ? (
-          <span className="conversation-subagent-model">{model}</span>
-        ) : null}
+        {model ? <code className="mac-flag">{model}</code> : null}
         {note === undefined ? null : (
           <span
             className="conversation-subagent-state"
@@ -241,40 +239,24 @@ function SubagentEntries({
  */
 function Sash({
   label,
-  orientation,
+  axis,
   onTake,
   onReset,
 }: {
   readonly label: string;
-  /** Vertical: it moves left and right. Horizontal: up and down. */
-  readonly orientation: "vertical" | "horizontal";
+  readonly axis: "row" | "column";
   readonly onTake: () => (delta: number) => void;
   readonly onReset: () => void;
 }) {
-  const [back, forth] =
-    orientation === "vertical"
-      ? ["ArrowLeft", "ArrowRight"]
-      : ["ArrowUp", "ArrowDown"];
   return (
     <Divider
       className="conversation-sash"
-      axis={orientation === "vertical" ? "row" : "column"}
-      role="separator"
+      axis={axis}
       aria-label={label}
-      aria-orientation={orientation}
-      tabIndex={0}
       take={() => ({ to: onTake() })}
       onDoubleClick={onReset}
-      onKeyDown={(event) => {
-        const step =
-          event.key === back
-            ? -SASH_STEP_PX
-            : event.key === forth
-              ? SASH_STEP_PX
-              : undefined;
-        if (step === undefined) return;
-        event.preventDefault();
-        onTake()(step);
+      onStep={(by) => {
+        onTake()(by);
       }}
     />
   );
@@ -301,13 +283,12 @@ export function SubagentColumn({
   const sashes = sashesOf(open);
 
   const heightsNow = (): readonly MeasuredPane[] =>
-    openPanes.map((entry) => ({
-      id: entry.id,
-      height:
-        aside.current
-          ?.querySelector(`[data-view="${CSS.escape(entry.id)}"]`)
-          ?.getBoundingClientRect().height ?? 0,
-    }));
+    openPanes.map((entry) => {
+      const pane = aside.current?.querySelector(
+        `[data-view="${CSS.escape(entry.id)}"]`,
+      );
+      return { id: entry.id, height: pane ? ownBox(pane).height : 0 };
+    });
 
   return (
     <aside
@@ -326,12 +307,12 @@ export function SubagentColumn({
     >
       <Sash
         label="サブエージェント列の幅を変更"
-        orientation="vertical"
+        axis="row"
         onTake={() => {
-          const width = aside.current?.getBoundingClientRect().width ?? 0;
+          const width = aside.current ? ownBox(aside.current).width : 0;
           return (delta) => {
-            const across =
-              aside.current?.parentElement?.getBoundingClientRect().width ?? 0;
+            const row = aside.current?.parentElement;
+            const across = row ? ownBox(row).width : 0;
             // The sash is on the column's left: moving left widens it.
             changeColumn((state) => withWidth(state, width - delta, across));
           };
@@ -345,7 +326,7 @@ export function SubagentColumn({
             {sash ? (
               <Sash
                 label={`${paneLabel(openPanes, sash.above)} と ${paneLabel(openPanes, sash.below)} の大きさを変更`}
-                orientation="horizontal"
+                axis="column"
                 onTake={() => {
                   const heights = heightsNow();
                   return (delta) => {

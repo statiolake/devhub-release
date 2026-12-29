@@ -30,46 +30,29 @@
 // run.
 //
 //   scripts/with-xvfb.sh node test/app/restored-agents-start.mjs   (after the build)
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import {
-  isShellDocument,
-  startApp,
-  freePort,
-  trustUnder,
-} from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import { freePort } from "../../src/main/loopback.ts";
+import { trustUnder } from "../harness/app.mjs";
+import { newRun, until, windowOf } from "../harness/drive.mjs";
+import { COMPOSER_FIELD, laidOut } from "../harness/onScreen.mjs";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const root = mkdtempSync(join(tmpdir(), "dh-restore-"));
-const paths = makeProfile(root);
-const port = await freePort();
+const run = await newRun("dh-restore-");
+const { root, paths } = run;
 const secondPort = await freePort();
-
-async function until(what, check, timeout = 60_000) {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    const value = await Promise.resolve()
-      .then(check)
-      .catch(() => undefined);
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
-    await sleep(250);
-  }
-}
+const { inDocument: inFirst } = windowOf(run.port);
+const { inDocument: inSecond } = windowOf(secondPort);
 
 // Everything under the run's root trusted, so the Agent starts without asking.
 const seed = (userData) => {
@@ -117,43 +100,6 @@ const startsOf = (id) =>
     .split("\n")
     .filter((line) => line.startsWith(`${id} `));
 
-/** An expression in the window's document (CDP). */
-async function inDocument(on, expression) {
-  const targets = await (
-    await fetch(`http://127.0.0.1:${String(on)}/json/list`)
-  ).json();
-  const target = targets.find(isShellDocument);
-  if (target === undefined) return undefined;
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  try {
-    return await new Promise((resolve, reject) => {
-      ws.onclose = () => {
-        reject(new Error("the page closed"));
-      };
-      ws.onmessage = (event) => {
-        const m = JSON.parse(event.data);
-        if (m.id !== 1) return;
-        if (m.error || m.result.exceptionDetails)
-          reject(new Error(JSON.stringify(m.error ?? m.result)));
-        else resolve(m.result.result.value);
-      };
-      ws.send(
-        JSON.stringify({
-          id: 1,
-          method: "Runtime.evaluate",
-          params: { expression, awaitPromise: true, returnByValue: true },
-        }),
-      );
-    });
-  } finally {
-    ws.close();
-  }
-}
-
 /** `devhub --tell --json <words>` of `app`, read. */
 async function tell(app, ...words) {
   const { stdout } = await promisify(execFile)(
@@ -180,7 +126,7 @@ const FIRST = "the first words of all";
 const FOLDER = join(paths.workspaceA, "src");
 /** The composer on screen of the Agent, and of no other: another's is there until the window has gone to this one. */
 const composerOf = (agent) =>
-  `[...document.querySelectorAll('[data-region-key$=":agent:${agent}"] textarea.conversation-composer-input')].find((one) => one.getClientRects().length > 0)`;
+  `${laidOut(`[data-region-key$=":agent:${agent}"] ${COMPOSER_FIELD}`)}[0]`;
 
 /** Type `words` in the composer of `agent`, on screen. */
 const typed = (agent, words) =>
@@ -192,9 +138,8 @@ const typed = (agent, words) =>
 /** Press the button on screen that `selector` or, with it, `label` finds. */
 const pressed = (selector, label) =>
   `(() => {
-    const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(
+    const button = ${laidOut(selector)}.find(
       (one) =>
-        one.getClientRects().length > 0 &&
         !one.disabled &&
         (${JSON.stringify(label)} === undefined || one.textContent === ${JSON.stringify(label)}),
     );
@@ -224,14 +169,11 @@ function hostFile(id, name) {
   return join(under, folder, id, name);
 }
 
-let failed = false;
-let second;
 let terminal;
 let drafts;
 try {
   // The first run: a Workspace, and a GUI Agent in it, written down.
-  const first = await startApp(paths, {
-    port,
+  const first = await run.start({
     logPath: join(root, "first.log"),
     size: [1200, 800],
     seed,
@@ -249,7 +191,7 @@ try {
     await start("restored-cut", "stuck", "a long piece of work");
     await until("the first Agent's turn is over", async () => {
       const idle = await agentCalled(first, "restored-idle");
-      return idle.status === "idle" && idle.state.turn !== "connecting";
+      return idle.status === "idle" && idle.turn !== "connecting";
     });
     await until(
       "the second Agent is at work",
@@ -273,25 +215,23 @@ try {
 
     // One whose CLI is not there, started from the window as the person does:
     // it stays, and is written to.
-    const { workspaceId } = await agentCalled(first, "restored-idle");
-    const asked = { type: "create_agent", workspaceId };
-    void inDocument(
-      port,
+    const { workspace } = await agentCalled(first, "restored-idle");
+    const asked = { type: "create_agent", workspaceId: workspace.id };
+    void inFirst(
       `void window.devhub.dispatch(${JSON.stringify({ ...asked, profileId: "absent" })})`,
     );
     const absentId = await until("the third Agent did not start", async () => {
       const absent = await agentCalled(first, "absent");
-      return absent.controlState === "launch-failed" && absent.id;
+      return absent.control === "launch-failed" && absent.id;
     });
     await until("its composer", () =>
-      inDocument(
-        port,
+      inFirst(
         `${composerOf(absentId)}?.placeholder.startsWith("起動していません")`,
       ),
     );
-    await inDocument(port, typed(absentId, FIRST));
+    await inFirst(typed(absentId, FIRST));
     await until("its message is sent", () =>
-      inDocument(port, pressed("button.conversation-send")),
+      inFirst(pressed("button.conversation-send")),
     );
     await until("its message waits", () =>
       readFileSync(
@@ -304,9 +244,9 @@ try {
     await tell(first, "focus", "restored-idle");
     const { id: idleId } = await agentCalled(first, "restored-idle");
     await until("the composer", () =>
-      inDocument(port, `${composerOf(idleId)} !== undefined`),
+      inFirst(`${composerOf(idleId)} !== undefined`),
     );
-    await inDocument(port, typed(idleId, DRAFT));
+    await inFirst(typed(idleId, DRAFT));
     await until("the draft is kept", () => draftsIn(first).includes(DRAFT));
     assert.deepEqual(
       JSON.parse(draftsIn(first)).words,
@@ -333,7 +273,7 @@ try {
   assert.notEqual(broken, settings, "the settings name a theme to replace");
   writeFileSync(paths.settings, broken);
 
-  second = await startApp(paths, {
+  const second = await run.start({
     port: secondPort,
     logPath: join(root, "second.log"),
     size: [1200, 800],
@@ -359,13 +299,13 @@ try {
     /InvariantViolation|before the Agent adapter was wired/u,
     "no round was asked before its adapter",
   );
-  console.log("ok - a launch with restored Agents and an early notice");
+  run.held("a launch with restored Agents and an early notice");
 
   // Both are there, asleep, and nothing was started or lost.
   const asleep = async (name, status) => {
     const agent = await agentCalled(second, name);
     assert.equal(agent.status, status, name);
-    assert.equal(agent.state.asleep, true, `${name} is asleep`);
+    assert.equal(agent.asleep, true, `${name} is asleep`);
   };
   await asleep("restored-idle", "idle");
   // On the person, whose message waits.
@@ -376,14 +316,10 @@ try {
   await tell(second, "focus", "restored-idle");
   const { id: idleAgain } = await agentCalled(second, "restored-idle");
   await until("the draft is in the composer", () =>
-    inDocument(
-      secondPort,
-      `${composerOf(idleAgain)}?.value === ${JSON.stringify(DRAFT)}`,
-    ),
+    inSecond(`${composerOf(idleAgain)}?.value === ${JSON.stringify(DRAFT)}`),
   );
   const said = JSON.parse(
-    await inDocument(
-      secondPort,
+    await inSecond(
       `JSON.stringify([...document.querySelectorAll(".toast")].map((one) => one.textContent))`,
     ),
   );
@@ -398,7 +334,7 @@ try {
     [],
     "a restart is no failure of theirs",
   );
-  console.log("ok - the Agents are asleep where they were, the draft kept");
+  run.held("the Agents are asleep where they were, the draft kept");
 
   // The terminal: a new shell in the same pane, where the old one was.
   const panes = await tell(
@@ -408,7 +344,7 @@ try {
   const shell = panes.panes.find((one) => one.id === terminal);
   assert.equal(shell?.cwd, FOLDER, "the terminal's shell is in its folder");
   assert.equal(shell.command, "bash");
-  console.log("ok - the terminal has a new shell in its folder");
+  run.held("the terminal has a new shell in its folder");
 
   // The idle one: a message wakes it, once, on its session.
   await tell(second, "agent", "send", "restored-idle", "--text", "go on");
@@ -427,7 +363,7 @@ try {
     drafts,
     "a message of another's sends no draft",
   );
-  console.log("ok - a message wakes the idle one on its session");
+  run.held("a message wakes the idle one on its session");
 
   // The cut one: nothing went by itself; the next word brings what waited.
   assert.equal(startsOf("stuck").length, 1, "nothing woke the cut one");
@@ -452,23 +388,19 @@ try {
       1,
       `"${words}" was written once`,
     );
-  console.log("ok - the cut one goes on when it is told to, nothing twice");
+  run.held("the cut one goes on when it is told to, nothing twice");
 
   // The one that never started: there, saying so, until it is tried again.
   const absent = await agentCalled(second, "absent");
-  assert.equal(absent.controlState, "launch-failed");
-  assert.equal(absent.failure.code, "not_started");
+  assert.equal(absent.control, "launch-failed");
+  assert.match(absent.failure, /^not_started: /u);
   await tell(second, "focus", absent.id);
   await until("it says it has not started", () =>
-    inDocument(secondPort, onScreen("起動していませんでした")),
+    inSecond(onScreen("起動していませんでした")),
   );
-  await until("its message is still there", () =>
-    inDocument(secondPort, onScreen(FIRST)),
-  );
+  await until("its message is still there", () => inSecond(onScreen(FIRST)));
   install("absent", 5);
-  await until("it is tried again", () =>
-    inDocument(secondPort, pressed("button", "再試行")),
-  );
+  await until("it is tried again", () => inSecond(pressed("button", "再試行")));
   await until("its message is written", () =>
     readFileSync(hostFile(absent.id, "in.log"), "utf8").includes(FIRST),
   );
@@ -478,13 +410,9 @@ try {
     "its message was written once",
   );
   assert.equal(startsOf("absent").length, 1, "one CLI, once");
-  console.log("ok - one that never started stays, and starts when tried again");
+  run.held("one that never started stays, and starts when tried again");
 } catch (error) {
-  failed = true;
-  console.log(`not ok - ${String(error.stack ?? error)}`);
+  await run.threw(error);
 } finally {
-  second?.stop();
-  if (!failed) rmSync(root, { recursive: true, force: true, maxRetries: 10 });
-  else console.log(`the run's files: ${root}`);
+  run.end();
 }
-if (failed) process.exit(1);

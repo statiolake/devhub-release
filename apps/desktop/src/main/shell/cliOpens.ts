@@ -9,12 +9,15 @@
  * and an extension's `editor.open` end in them too.
  */
 
-import type { OpenSplit } from "../../ipc/editor.js";
-import { type MachineId, machineId } from "../../model/machineId.js";
+import { paneOfAgent } from "../pane/ports.js";
+import type { PageId } from "../../model/pageId.js";
+import type { PagesShown } from "./pagesShown.js";
+import type { WorkspaceRepositories } from "../../model/workspaceRepository.js";
+import type { OpenSplit, NewEditorWindow } from "../../ipc/editor.js";
+import { type MachineId } from "../../model/machineId.js";
 import { requestedOnMachine } from "../../model/location.js";
 import { openWorkspaceAt } from "./openNamed.js";
 import type { Notices } from "./notices.js";
-import type { RepositoryStatusWire } from "../../ipc/repositoryStatus.js";
 import {
 	TERMINAL_SURFACE_CALLS,
 	type TerminalLinkWire,
@@ -40,12 +43,7 @@ import {
 	type OpenDestination,
 	type OpenReason,
 } from "../cli/route.js";
-import {
-	agentId as parseAgentId,
-	workspaceId as parseWorkspaceId,
-	type AgentId,
-	type WorkspaceId,
-} from "../../model/ids.js";
+import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import type { Workspace } from "../../model/workspace.js";
 import {
 	requestedLocation,
@@ -55,7 +53,7 @@ import {
 import type { NavigationSelection, AppModel } from "../../model/appModel.js";
 import { fileNotFound } from "../../model/failure.js";
 import { printedLink } from "../../model/outsideLinks.js";
-import type { NewEditorWindow, PaneProgram } from "../pane/ports.js";
+import type { PaneProgram } from "../pane/ports.js";
 import type { WorkspaceLayout } from "../../model/layoutShape.js";
 import { linkTargetOfSurface, pageOfSurface } from "../../ipc/terminal.js";
 import { endWait, type PaneWait, PaneWaits } from "../pane/paneWaits.js";
@@ -64,7 +62,13 @@ import type { EditorHost } from "../editorHost/editorHost.js";
 import type { TreeLayout } from "../pane/treeLayout.js";
 import { knownRepositories } from "../../model/issueReferences.js";
 import { Refusal } from "../../model/refusal.js";
-import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
+import { repositoryOf } from "../../model/workspaceRepository.js";
+
+const WAIT_OVER = "待ちが終わりました。";
+
+const CLOSING_GOES_BACK =
+	"をこのターミナルの上に開きました。閉じるとターミナルに戻ります。";
 
 export interface CliOpensPorts {
 	/** The model as it is when asked. */
@@ -104,15 +108,7 @@ export interface CliOpensPorts {
 	readonly agentMachine: (agentId: AgentId) => MachineId;
 	readonly isOrchestratorAgent: (agentId: AgentId) => boolean;
 	/** Show a Workspace's Editor, at its pane, for the person. */
-	readonly showWorkspacePage: (
-		workspaceId: WorkspaceId,
-		page: "editor",
-		options: {
-			readonly focus: boolean;
-			readonly asker?: AgentId;
-			readonly reason?: "explicit";
-		},
-	) => Promise<void>;
+	readonly showWorkspacePage: PagesShown["showWorkspacePage"];
 }
 
 /** What `devhub` opens, and the one way a file is put in an Editor. */
@@ -158,8 +154,7 @@ export class CliOpens {
 		);
 		if (over !== undefined)
 			return {
-				message:
-					"空のエディタをこのターミナルの上に開きました。閉じるとターミナルに戻ります。",
+				message: `空のエディタ${CLOSING_GOES_BACK}`,
 				...over,
 			};
 		this.#ports.bringToFront();
@@ -262,7 +257,7 @@ export class CliOpens {
 		);
 		if (over !== undefined)
 			return {
-				message: `${target.path}${at(position)} をこのターミナルの上に開きました。閉じるとターミナルに戻ります。`,
+				message: `${target.path}${at(position)} ${CLOSING_GOES_BACK}`,
 				...over,
 			};
 
@@ -306,7 +301,7 @@ export class CliOpens {
 		| {
 				readonly workspace: Workspace;
 				readonly machine: MachineId;
-				readonly pane: string | undefined;
+				readonly pane: PageId | undefined;
 				readonly cwd: string | undefined;
 				readonly agentId?: AgentId;
 		  }
@@ -316,24 +311,20 @@ export class CliOpens {
 		const target = linkTargetOfSurface(surfaceKey);
 		if (target === undefined) return undefined;
 		if ("agentId" in target) {
-			const agentId = parseAgentId(target.agentId);
+			const agentId = target.agentId;
 			const workspace = model.workspaceForAgent(agentId);
 			if (workspace === undefined) return undefined;
 			return {
 				workspace,
 				machine: this.#ports.agentMachine(agentId),
-				pane: await this.#ports
-					.layout()
-					.holder(workspace.id, "agent", (page) => page.id === agentId),
+				pane: await paneOfAgent(this.#ports.layout(), workspace.id, agentId),
 				cwd: this.#ports.conversationFolders(agentId)[0],
 				agentId,
 			};
 		}
 		const page = pageOfSurface(surfaceKey);
 		const workspace =
-			page === undefined
-				? undefined
-				: model.workspace(parseWorkspaceId(page.workspaceId));
+			page === undefined ? undefined : model.workspace(page.workspaceId);
 		if (page === undefined || workspace === undefined) return undefined;
 		let program: PaneProgram | undefined;
 		const pane = await this.#ports
@@ -462,7 +453,7 @@ export class CliOpens {
 		machine: MachineId,
 		tty: string | undefined,
 	): Promise<
-		{ readonly workspaceId: string; readonly pane: string } | undefined
+		{ readonly workspaceId: WorkspaceId; readonly pane: PageId } | undefined
 	> {
 		if (tty === undefined || tty === "") return undefined;
 		for (const workspace of this.#ports.model().workspaces) {
@@ -476,7 +467,10 @@ export class CliOpens {
 	}
 
 	/** The commands whose pane is gone wait no longer: their markers are removed. */
-	endPaneWaits(workspaceId: string, layout: WorkspaceLayout | undefined): void {
+	endPaneWaits(
+		workspaceId: WorkspaceId,
+		layout: WorkspaceLayout | undefined,
+	): void {
 		for (const wait of this.#paneWaits.changed(workspaceId, layout))
 			endWait(wait).catch(
 				this.#ports.notices.sayFailure("エディタを待つコマンドの終了"),
@@ -520,7 +514,7 @@ export class CliOpens {
 		const workspace = openWorkspaceAt(
 			this.#ports.model(),
 			root,
-			machineId(destination.workspace.machine),
+			destination.workspace.machine,
 		);
 		// It lands in the Workspace's Editor, at its pane, with the keys in it
 		// (`showWorkspacePage`); an Agent of the Orchestrator row's Workspace
@@ -640,33 +634,16 @@ export class CliOpens {
 	async waitEnded(wait: PaneWait): Promise<string> {
 		const back = this.#waitReturns.take(wait, this.#ports.model().selection);
 		if (back === undefined) {
-			return "待ちが終わりました。DevHub はそのままです。";
+			return `${WAIT_OVER}DevHub はそのままです。`;
 		}
-		if (!this.#contextStillExists(back)) {
-			return "待ちが終わりました。前に選んでいたものはもうありません。";
+		if (!this.#ports.model().contextExists(back.context)) {
+			return `${WAIT_OVER}前に選んでいたものはもうありません。`;
 		}
 		await this.#ports.dispatch({
 			type: "select_context",
 			context: back.context,
 		});
-		return "待ちが終わりました。DevHub は元の場所に戻りました。";
-	}
-
-	#contextStillExists(selection: NavigationSelection): boolean {
-		const context = selection.context;
-		if (context.kind === "workspace") {
-			return (
-				this.#ports
-					.model()
-					.workspaces.some(
-						(workspace) => workspace.id === context.workspaceId,
-					) === true
-			);
-		}
-		if (context.kind === "agent") {
-			return this.#ports.model().agent(context.agentId) !== undefined;
-		}
-		return true;
+		return `${WAIT_OVER}DevHub は元の場所に戻りました。`;
 	}
 
 	/** Scratch: today's daily-folder Workspace. See `AppModel.scratchWorkspaceId`. */
@@ -687,8 +664,8 @@ export class CliOpens {
 	 * lists — and going on from there would be splitting somebody's window for
 	 * an Agent that is not there.
 	 */
-	#runningAgent(id: string) {
-		const agent = this.#ports.model().agent(parseAgentId(id));
+	#runningAgent(id: AgentId) {
+		const agent = this.#ports.model().agent(id);
 		if (!agent) {
 			throw new Error(`no Agent ${id} is running`);
 		}
@@ -702,23 +679,22 @@ export class CliOpens {
  * last read it.
  */
 export function answerTerminalLinks(
-	ipc: Pick<PageIpc, "handle" | "on">,
+	ipc: PageAnswers,
 	opens: Pick<
 		CliOpens,
 		"openTerminalLink" | "terminalFile" | "terminalSurface"
 	>,
-	repositories: () => Pick<RepositoryStatusWire, "workspaces">,
+	repositories: () => Pick<WorkspaceRepositories, "workspaces">,
 ): void {
 	answerCalls(ipc, TERMINAL_SURFACE_CALLS, {
 		terminalFileThere: async (surfaceKey, path) =>
 			(await opens.terminalFile(surfaceKey, path)) !== undefined,
 		terminalIssueContext: async (surfaceKey) => {
-			const rows = repositories().workspaces;
+			const { workspaces } = repositories();
 			const workspace = (await opens.terminalSurface(surfaceKey))?.workspace.id;
 			return {
-				current: rows.find((row) => row.workspaceId === workspace)
-					?.issueRepository,
-				known: knownRepositories(rows),
+				current: repositoryOf({ workspaces }, workspace)?.issueRepository,
+				known: knownRepositories(workspaces),
 			};
 		},
 		openTerminalLink: (surfaceKey, link, over) =>

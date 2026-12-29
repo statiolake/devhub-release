@@ -1,17 +1,12 @@
+import { codeOf } from "./domainError.testKit.js";
 import { writeFile } from "node:fs/promises";
-import { addRunningAgent } from "./agents.testKit.js";
+import { codex, addRunningAgent } from "./agents.testKit.js";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppModel } from "./appModel.js";
 import { coordinatorFor, drawn } from "./workspaces.testKit.js";
-import { AgentProfile } from "./agentProfile.js";
-import {
-  agentId,
-  agentProfileId,
-  workspaceId,
-  type WorkspaceId,
-} from "./ids.js";
-import { DomainError, DomainErrorCode } from "./domainError.js";
+import { agentId, workspaceId, type WorkspaceId } from "./ids.js";
+import { DomainErrorCode } from "./domainError.js";
 import { Workspace } from "./workspace.js";
 import { workspaceLocation } from "./location.js";
 import { operationId } from "./intents.js";
@@ -26,28 +21,12 @@ const TODAY = workspaceId("550e8400-e29b-41d4-a716-446655440002");
 const PROJECT = workspaceId("550e8400-e29b-41d4-a716-446655440003");
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 
-const codex = AgentProfile.create(
-  agentProfileId("codex"),
-  "Codex",
-  "codex",
-  "codex",
-);
-
 function folder(id: WorkspaceId, path: string): Workspace {
   return new Workspace(id, workspaceLocation({ kind: "local", path }));
 }
 
 const yesterday = (): Workspace => folder(YESTERDAY, "/data/junk/20260922");
 const today = (): Workspace => folder(TODAY, "/data/junk/20260923");
-
-function codeOf(run: () => unknown): DomainErrorCode | undefined {
-  try {
-    run();
-  } catch (error) {
-    return error instanceof DomainError ? error.code : undefined;
-  }
-  return undefined;
-}
 
 /** Yesterday's Scratch, with an Agent created in it and selected. */
 function yesterdayWithAgent(): AppModel {

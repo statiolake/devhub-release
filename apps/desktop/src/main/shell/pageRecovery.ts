@@ -27,6 +27,7 @@
  * what is left below them is listening and timers.
  */
 
+import { limitLength } from "../../model/amounts.js";
 import { electron } from "../electron.js";
 
 /** How long an `unresponsive` page is waited for before it is reloaded. */
@@ -237,7 +238,7 @@ export function supervisePage(
 			case "wait":
 				if (signal.kind === "unresponsive") {
 					console.warn(
-						`[devhub] page '${name}' unresponsive: reloading if it stays so for ${String(action.delayMs / 1000)}s`,
+						`[devhub] page '${name}' unresponsive: reloading if it stays so for ${limitLength(action.delayMs, "en")}`,
 					);
 				}
 				wait(action.delayMs);
@@ -252,11 +253,11 @@ export function supervisePage(
 				stopWaiting();
 				sayRecovered(
 					name,
-					`it did not respond for ${String(UNRESPONSIVE_RELOAD_MS / 1000)}s; reloaded`,
+					`it did not respond for ${limitLength(UNRESPONSIVE_RELOAD_MS, "en")}; reloaded`,
 				);
 				forcedCrash = true;
 				console.error(
-					`[devhub] page '${name}' unresponsive for ${String(UNRESPONSIVE_RELOAD_MS / 1000)}s: ending its renderer to reload it`,
+					`[devhub] page '${name}' unresponsive for ${limitLength(UNRESPONSIVE_RELOAD_MS, "en")}: ending its renderer to reload it`,
 				);
 				// The renderer's going is what reloads it, through the one path
 				// every ending takes. Should that never be said, it is reloaded
@@ -279,16 +280,18 @@ export function supervisePage(
 	contents.on("render-process-gone", (_event, details) => {
 		stopWaiting();
 		const before = situation();
-		const action = pageRecoveryAction(
-			{ kind: "gone", reason: details.reason, exitCode: details.exitCode },
-			before,
-		);
+		const gone = {
+			kind: "gone",
+			reason: details.reason,
+			exitCode: details.exitCode,
+		} as const;
+		const action = pageRecoveryAction(gone, before);
 		if (!before.quitting && !before.destroyed) {
 			const what =
 				action.kind === "reload"
 					? action.delayMs === 0
 						? "reloading"
-						: `reloading in ${String(action.delayMs / 1000)}s`
+						: `reloading in ${limitLength(action.delayMs, "en")}`
 					: "not loaded yet, nothing to reload";
 			console.error(
 				`[devhub] page '${name}' renderer gone (${describe(details.reason, details.exitCode)}): ${what}`,
@@ -300,7 +303,7 @@ export function supervisePage(
 				);
 		}
 		forcedCrash = false;
-		act({ kind: "gone", reason: details.reason, exitCode: details.exitCode });
+		act(gone);
 	});
 	contents.on("unresponsive", () => {
 		act({ kind: "unresponsive" });

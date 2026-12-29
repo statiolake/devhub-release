@@ -14,11 +14,11 @@ import type { AgentId } from "../../model/ids.js";
 import {
 	workspaceLocation,
 	type RequestedLocation,
+	requestedAtPath,
 } from "../../model/location.js";
 import type { WorktreeStep } from "../../model/workspace.js";
 import type { EffectOf } from "../../model/coordinator.js";
 import {
-	requestedAtPath,
 	requestedLocation,
 	whereRequested,
 	type OperationId,

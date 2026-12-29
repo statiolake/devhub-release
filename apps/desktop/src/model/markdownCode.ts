@@ -6,6 +6,7 @@
  *
  * Pure: no DOM, no Node.
  */
+import { blankText } from "./blankText.js";
 
 export interface Fence {
   readonly marker: "`" | "~";
@@ -48,6 +49,15 @@ export function fenceName(info: string | undefined): string {
 /** The same as it is looked up by, in lower case: ```Mermaid title → `mermaid`. */
 export function fenceWord(info: string | undefined): string {
   return fenceName(info).toLowerCase();
+}
+
+/** `text` as a fenced block, its fence longer than any run in it: nothing in it ends the block. */
+export function fencedCode(text: string, language = ""): string {
+  const runs = [...text.matchAll(/`{3,}/gu)].map(([run]) => run.length);
+  const fence = "`".repeat(
+    runs.reduce((most, one) => Math.max(most, one), 2) + 1,
+  );
+  return `${fence}${language}\n${text}\n${fence}`;
 }
 
 export interface FencedBlock {
@@ -117,9 +127,6 @@ function blanked(
 ): string {
   let out = text;
   for (const [from, to] of ranges)
-    out =
-      out.slice(0, from) +
-      out.slice(from, to).replace(/[^\n]/gu, (one) => " ".repeat(one.length)) +
-      out.slice(to);
+    out = out.slice(0, from) + blankText(out.slice(from, to)) + out.slice(to);
   return out;
 }

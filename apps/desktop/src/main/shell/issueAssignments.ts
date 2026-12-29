@@ -8,6 +8,9 @@
  * `github.ts`'s, which clone is meant is `issues.ts`'s.
  */
 
+import type { TellCommand } from "../cli/tell/command.js";
+import { noIssueAction } from "../../model/configTables/agentActions.js";
+import { domainRefusal } from "../../model/requestRefusals.js";
 import { settingsProfile } from "../../model/configuredProfiles.js";
 import { noSuchProfile } from "./agentProfiles.js";
 import type {
@@ -25,9 +28,9 @@ import type { AppModel } from "../../model/appModel.js";
 import type { Config } from "../../model/config.js";
 import type { ConfiguredAgentAction } from "../../model/configTables/agentActions.js";
 import {
-	agentProfileId,
 	type AgentId,
 	type WorkspaceId,
+	type AgentProfileId,
 } from "../../model/ids.js";
 import { DomainErrorCode } from "../../model/domainError.js";
 import {
@@ -54,7 +57,6 @@ import {
 	type UserIntent,
 } from "../../model/intents.js";
 import { turnReadable, unfollowedRefusal } from "../../model/turns.js";
-import { domainRefusal } from "../../model/wire.js";
 import type {
 	OriginFetch,
 	WorktreeTerms,
@@ -75,7 +77,7 @@ import {
 } from "./gitReadings.js";
 import { workspaceFailure } from "../../model/failure.js";
 import { type GitCommand } from "./git.js";
-import { credentialsMissing, readGitHubToken } from "./ghCli.js";
+import { heldToken, readGitHubToken } from "./ghCli.js";
 import { readIssueLinkedBranch, readPullRequestHead } from "./github.js";
 import { cloneForAssignment, findClones } from "./issues.js";
 import { deadlinedLookup } from "./pickerLookups.js";
@@ -86,6 +88,7 @@ import {
 	BY_PERSON,
 	openerOf,
 } from "./workspaceOpenings.js";
+import { settingsPath } from "../../model/menuPath.js";
 import { Refusal } from "../../model/refusal.js";
 import type { RepositoryReference } from "../../model/github.js";
 
@@ -97,8 +100,18 @@ export interface PreparedIssue {
 	readonly workspaceId?: WorkspaceId;
 }
 
-export interface IssueAssignRequest {
-	readonly url: string;
+/** `issue assign`, as its line was read. */
+type IssueAssignCommand = Extract<
+	TellCommand,
+	{ readonly verb: "issue-assign" }
+>;
+
+/** The same with what its words name found: the repository, the Workspace, the terms. */
+export interface IssueAssignRequest
+	extends Pick<
+		IssueAssignCommand,
+		"url" | "worktreeName" | "place" | "editorOnly" | "name" | "model"
+	> {
 	/**
 	 * The code repository: `--repo`, else the task's Workspace's, else the
 	 * Issue's own. Which clone of it is the app's one rule
@@ -106,16 +119,10 @@ export interface IssueAssignRequest {
 	 */
 	readonly repository: RepositoryReference;
 	/** `--workspace`, resolved: the open Workspace whose clone to use. */
-	readonly workspace: string | undefined;
+	readonly workspace: WorkspaceId | undefined;
 	readonly branch: string | undefined;
-	/** `--worktree-name`: the worktree's folder beside the clone, exactly. */
-	readonly worktreeName?: string;
-	readonly place: "worktree" | "root";
-	readonly profile: string | undefined;
+	readonly profile: AgentProfileId | undefined;
 	readonly action: string | undefined;
-	readonly editorOnly: boolean;
-	/** The agent's name from the start, as `agent new --name`; absent: DevHub's label. */
-	readonly name?: string;
 	/**
 	 * `--offline`: when the fetch `origin` gets first fails, go on from the
 	 * copy on disk rather than stop. Without it a failed fetch is the answer.
@@ -126,8 +133,6 @@ export interface IssueAssignRequest {
 	 * a folder this opens is managed (`Workspace.managed`).
 	 */
 	readonly managed?: true;
-	/** `--model`: the model over the profile's own (`model/agentModel.ts`). */
-	readonly model?: string;
 }
 
 /**
@@ -260,8 +265,10 @@ export class IssueAssignments {
 		if (action === undefined) return;
 		const unfilled = unfilledIn(action.template, action.trigger);
 		if (unfilled.length === 0) return;
+		const why = `Issue のアクション「${action.display_name}」（${action.id}）の文面にある ${variablesSaid(unfilled)} には、Issue をアサインするときに入る値がありません。何も始めていません。`;
 		throw new Refusal(
-			`Issue のアクション「${action.display_name}」（${action.id}）の文面にある ${variablesSaid(unfilled)} には、Issue をアサインするときに入る値がありません。何も始めていません。settings.toml の agent_actions.${action.trigger}.${action.id}.template からそれを除くようマスターに頼むか、--action で別のアクションを選んで、もう一度実行してください。`,
+			`${why}settings.toml の agent_actions.${action.trigger}.${action.id}.template からそれを除くようマスターに頼むか、--action で別のアクションを選んで、もう一度実行してください。`,
+			`${why}${settingsPath("Actions")} でこのアクションの文面からそれを除くか、別のアクションを選んで、もう一度実行してください。`,
 		);
 	}
 
@@ -330,7 +337,7 @@ export class IssueAssignments {
 		prepared: PreparedIssue,
 		context: SessionContext | undefined,
 	): Promise<{
-		readonly workspaceId: string;
+		readonly workspaceId: WorkspaceId;
 		readonly agentId: AgentId | undefined;
 		readonly origin?: OriginFetch | undefined;
 	}> {
@@ -353,9 +360,7 @@ export class IssueAssignments {
 		if (profile === undefined) throw noSuchProfile(String(request.profile));
 		const action = this.#action(request.action);
 		if (request.action !== undefined && action === undefined)
-			throw new Refusal(
-				`'${request.action}' という Issue のアクションはありません。`,
-			);
+			throw new Refusal(noIssueAction(request.action));
 		const assigned = await this.assign(
 			{
 				issueUrl: request.url,
@@ -532,7 +537,7 @@ export class IssueAssignments {
 		const agent = await this.#ports.askForAgent(
 			{
 				workspaceId,
-				profileId: agentProfileId(request.profileId),
+				profileId: request.profileId,
 				...(request.resume === undefined ? {} : { resume: request.resume }),
 				...(quiet ? { focus: "none" as const } : {}),
 				// `issue assign --model`: chosen.
@@ -593,15 +598,14 @@ export class IssueAssignments {
 		// asked from here, because the token and the network are here.
 		const directory = place.path;
 		const item = assignableItem(url);
-		const credentials = await readGitHubToken(this.#ports.launchEnvironment());
-		if (credentials.kind !== "token") {
-			throw credentialsMissing(credentials);
-		}
+		const token = heldToken(
+			await readGitHubToken(this.#ports.launchEnvironment()),
+		);
 		const git = await this.#ports.gitCommand(
 			runtimeFor(workspaceLocation(place)),
 		);
 		if (item.kind === "pull") {
-			const head = await readPullRequestHead(item, credentials.token);
+			const head = await readPullRequestHead(item, token);
 			// A branch in somebody else's copy is reachable only through a remote
 			// that is already there. DevHub does not add one: a flow that assigns
 			// work is not the place to change the person's remotes, and the row it
@@ -631,7 +635,7 @@ export class IssueAssignments {
 		// GitHub's own record first — the branch its Create a branch button made
 		// — and only then the convention, which is a guess about a name and is
 		// consulted exactly because most Issues have no record to read.
-		const linked = await readIssueLinkedBranch(item, credentials.token);
+		const linked = await readIssueLinkedBranch(item, token);
 		// Both answers are looked for in refs the flow's first fetch brought up
 		// to date, the linked one included: a branch GitHub's button made a
 		// minute ago is on `origin`, and now in this clone's refs too.

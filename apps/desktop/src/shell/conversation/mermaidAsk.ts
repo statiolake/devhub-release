@@ -5,7 +5,7 @@
  */
 
 import type { MermaidAsk } from "./mermaid";
-import { SHELL_ORIGIN } from "../../ipc/origins";
+import { SHELL_ORIGIN } from "../../model/origins";
 
 /** The ask `event` carries, or a fault when it is not the holding window's, from DevHub's origin. */
 export function askOf(

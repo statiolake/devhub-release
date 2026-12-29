@@ -8,6 +8,7 @@
  * quits the real app at many moments.
  */
 
+import { loopTurn } from "../../model/waiting.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	answerQuits,
@@ -315,7 +316,7 @@ describe("a quit while DevHub starts", () => {
 		// And what the start would have done first is not done.
 		const first = vi.fn();
 		void startStep("read the settings", first);
-		await new Promise((later) => setImmediate(later));
+		await loopTurn();
 		expect(first).not.toHaveBeenCalled();
 	});
 
@@ -339,7 +340,7 @@ describe("a quit while DevHub starts", () => {
 			});
 		}).then(after);
 		app.quit();
-		await new Promise((later) => setImmediate(later));
+		await loopTurn();
 		// Nothing is stopped beside a step of the start.
 		expect(ran).toEqual([]);
 		controller.release();

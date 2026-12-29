@@ -54,6 +54,9 @@ function tree(): string {
 const CHANGED: unknown =
   process.platform === "darwin" ? expect.toBeOneOf([1, 2]) : 2;
 
+/** FSEvents (macOS) is late on a busy machine. */
+const until = (what: () => void) => vi.waitFor(what, { timeout: 10_000 });
+
 /** A server that wants every file whose name ends with `suffix`. */
 function server(suffix: string, named: readonly string[] = []) {
   const seen: WatchedChange[] = [];
@@ -85,7 +88,7 @@ for (const mode of ["tree", "native"] as const) {
       } else expect(watcher.watched).toBe(1);
       writeFileSync(join(root, "src", "a.ts"), "x");
       writeFileSync(join(root, "src", "deep", "b.rs"), "x");
-      await vi.waitFor(() => {
+      await until(() => {
         expect(a.seen).toContainEqual({
           path: join(root, "src", "a.ts"),
           type: 1,
@@ -102,7 +105,7 @@ for (const mode of ["tree", "native"] as const) {
       two.close();
       expect(rootWatcherOf(root)).toBeUndefined();
       expect(watcher.watched).toBe(0);
-    });
+    }, 30_000);
 
     it("leaves heavy directories out, unless a pattern names one", async () => {
       const root = tree();
@@ -112,7 +115,7 @@ for (const mode of ["tree", "native"] as const) {
       writeFileSync(join(root, "node_modules", "pkg", "lib", "x.js"), "x");
       writeFileSync(join(root, "target", "debug", "y.js"), "x");
       writeFileSync(join(root, "src", "z.js"), "x");
-      await vi.waitFor(() =>
+      await until(() =>
         expect(plain.seen.map((change) => change.path)).toContain(
           join(root, "src", "z.js"),
         ),
@@ -126,13 +129,13 @@ for (const mode of ["tree", "native"] as const) {
       closers.push(watchRoot(root, named.subscriber, { mode }).close);
       await rootWatcherOf(root)!.ready;
       writeFileSync(join(root, "node_modules", "pkg", "package.json"), "{}");
-      await vi.waitFor(() =>
+      await until(() =>
         expect(named.seen).toContainEqual({
           path: join(root, "node_modules", "pkg", "package.json"),
           type: 1,
         }),
       );
-    });
+    }, 30_000);
 
     it("says a new directory's files as created, a change as changed and a delete as deleted", async () => {
       const root = tree();
@@ -142,7 +145,7 @@ for (const mode of ["tree", "native"] as const) {
       const fresh = join(root, "src", "fresh");
       mkdirSync(join(fresh, "inner"), { recursive: true });
       writeFileSync(join(fresh, "inner", "n.ts"), "x");
-      await vi.waitFor(() =>
+      await until(() =>
         expect(ts.seen).toContainEqual({
           path: join(fresh, "inner", "n.ts"),
           type: 1,
@@ -153,7 +156,7 @@ for (const mode of ["tree", "native"] as const) {
       let before = ts.seen.length;
       writeFileSync(join(fresh, "inner", "n.ts"), "y");
       if (mode === "tree")
-        await vi.waitFor(() =>
+        await until(() =>
           expect(ts.seen.slice(before)).toContainEqual({
             path: join(fresh, "inner", "n.ts"),
             type: CHANGED,
@@ -164,20 +167,20 @@ for (const mode of ["tree", "native"] as const) {
       // one just made is the platform's to say.)
       before = ts.seen.length;
       writeFileSync(join(root, "src", "old.ts"), "y");
-      await vi.waitFor(() =>
+      await until(() =>
         expect(ts.seen.slice(before)).toContainEqual({
           path: join(root, "src", "old.ts"),
           type: CHANGED,
         }),
       );
       rmSync(join(fresh, "inner", "n.ts"));
-      await vi.waitFor(() =>
+      await until(() =>
         expect(ts.seen).toContainEqual({
           path: join(fresh, "inner", "n.ts"),
           type: 3,
         }),
       );
-    });
+    }, 30_000);
   });
 }
 

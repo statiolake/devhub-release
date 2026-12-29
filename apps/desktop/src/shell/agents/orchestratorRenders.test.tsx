@@ -8,6 +8,9 @@
  * while the orchestrator was on screen.
  */
 
+import { QUIET } from "./quietBridge.testKit";
+import { lessMotion } from "../motion.testKit";
+import { anAgentId } from "../../model/ids.testKit";
 import { taskId, escalationId } from "../../model/orchestrationIds";
 import { regrouped } from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
@@ -30,17 +33,6 @@ import { forgetEntryStates } from "./orchestratorHistory";
 import { askingTask, questionWire } from "./task.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { agentsValue } from "./agents.fixture";
-
-// jsdom lays nothing out, so there is nothing for a node's popover to watch
-// its pane's size by.
-vi.stubGlobal(
-  "ResizeObserver",
-  class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  },
-);
 
 const drawn = vi.hoisted(() => ({ markdown: 0, layout: 0 }));
 
@@ -80,10 +72,8 @@ vi.mock("./NodeState", async (original) => {
 });
 
 window.devhub = {
-  onSnapshot: () => () => undefined,
+  ...QUIET,
   saveDraft: () => Promise.resolve(true),
-  onDraftElsewhere: () => () => undefined,
-  onDraftPictures: () => () => undefined,
   getDraftPictures: () => Promise.resolve([]),
   addDraftPicture: () => Promise.resolve(null),
   dropDraftPicture: () => Promise.resolve(),
@@ -117,7 +107,7 @@ const TASKS = Array.from({ length: 12 }, (_, index) => {
 const BOARD: OrchestratorBoardWire = {
   ...EMPTY_BOARD,
   revision: 1,
-  orchestratorAgentId: "orch",
+  orchestratorAgentId: anAgentId("orch"),
   tasks: [...TASKS],
 };
 
@@ -157,12 +147,7 @@ function type(field: HTMLElement, count: number) {
 }
 
 beforeEach(() => {
-  window.matchMedia = ((query: string) => ({
-    matches: query.includes("prefers-reduced-motion: reduce"),
-    media: query,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-  })) as unknown as typeof window.matchMedia;
+  lessMotion();
 });
 
 forgetOrchestratorMemory();

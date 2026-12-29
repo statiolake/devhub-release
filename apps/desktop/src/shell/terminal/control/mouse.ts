@@ -11,7 +11,8 @@ import { isNotch } from "../../grid/wheelPixels";
 import type { TerminalDisplay } from "./display";
 import type { TerminalElements } from "./elements";
 import type { TerminalMarks } from "./marks";
-import { linkModifier, type PointedLinks } from "./pointedLinks";
+import { commandHeld } from "../../../model/keyPress";
+import type { PointedLinks } from "./pointedLinks";
 import {
   extendTo,
   routeMouse,
@@ -74,12 +75,7 @@ export class TerminalMouse {
 
   /** A right button pressed with these keys is the program's, not the menu's. */
   rightIsPrograms(event: MouseEvent): boolean {
-    return (
-      routeMouse({
-        forced: event.shiftKey || event.altKey,
-        reports: this.#taken(),
-      }) === "program"
-    );
+    return this.#routeOf(event) === "program";
   }
 
   /** Whether the left button held is making DevHub's selection. */
@@ -90,6 +86,14 @@ export class TerminalMouse {
   /** The program asked for the mouse. */
   #taken(): boolean {
     return this.#display.view.modes?.mouse === true;
+  }
+
+  /** Whose a press is: with these keys held, DevHub's though the program asked. */
+  #routeOf(event: MouseEvent) {
+    return routeMouse({
+      forced: event.shiftKey || event.altKey,
+      reports: this.#taken(),
+    });
   }
 
   /** What the person did at `at`, to the program. */
@@ -160,14 +164,11 @@ export class TerminalMouse {
   };
 
   #onLeftDown(event: MouseEvent, at: Cell): void {
-    if (linkModifier(event) && this.#links.click(event, at)) return;
+    if (commandHeld(event) && this.#links.click(event, at)) return;
     const marks = this.#marks;
     const gesture: MouseGesture =
       event.detail >= 3 ? "triple" : event.detail === 2 ? "double" : "down";
-    const route = routeMouse({
-      forced: event.shiftKey || event.altKey,
-      reports: this.#taken(),
-    });
+    const route = this.#routeOf(event);
     if (route === "program") {
       this.#tell(event, at, { action: "press", button: 0 });
     } else if (event.shiftKey && gesture === "down" && marks.selection) {
@@ -229,7 +230,7 @@ export class TerminalMouse {
       this.#links.setHover(undefined);
       return;
     }
-    this.#links.setHover({ ...at, plain: linkModifier(event) });
+    this.#links.setHover({ ...at, plain: commandHeld(event) });
     if (!this.#taken()) return;
     const key = `${String(at.x)}:${String(at.y)}`;
     if (key === this.#motionCell) return;
@@ -263,7 +264,7 @@ export class TerminalMouse {
     const steps = this.#wheelLines.lines(
       event.deltaY,
       event.deltaMode,
-      this.#display.cell().height * unit,
+      this.#display.windowCell().height * unit,
       page,
       event.timeStamp,
     );

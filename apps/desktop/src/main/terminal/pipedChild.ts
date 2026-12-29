@@ -9,7 +9,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import type { CommandSpec } from "./childRun.js";
 import { cleanSpawnArgs } from "./cleanSpawn.js";
-import { ownSshRuns } from "./ownSsh.js";
+import { ownSshChild } from "./ownSsh.js";
 
 export function spawnPiped(
 	spec: Pick<CommandSpec, "file" | "args" | "cwd" | "env" | "ownSsh">,
@@ -21,6 +21,6 @@ export function spawnPiped(
 		stdio: ["pipe", "pipe", "pipe"],
 		detached: true,
 	});
-	ownSshRuns(spec.ownSsh, child.pid, (ended) => child.once("exit", ended));
+	ownSshChild(spec.ownSsh, child);
 	return child;
 }

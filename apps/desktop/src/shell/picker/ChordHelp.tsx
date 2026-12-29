@@ -12,15 +12,15 @@
  * picker's keys. Return runs the row, as its key would.
  */
 
+import type { ChordHelpRow } from "../../model/chordHelp";
 import { commandTitle } from "../../model/commands";
 import { useMemo } from "react";
-import type { ChordHelpRowWire } from "../../ipc/modals";
 import { searchText } from "../../model/fuzzy";
 import { displayKeys } from "../../model/keyNotation";
 import { Picker, type PickerItem } from "../components/shell/Picker";
 
 export interface ChordHelpProps {
-  readonly rows: readonly ChordHelpRowWire[];
+  readonly rows: readonly ChordHelpRow[];
   /** The index of the row to run, or nothing when the help was closed. */
   readonly onDismiss: (chosen?: number) => void;
 }

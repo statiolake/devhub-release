@@ -27,11 +27,8 @@
  * somebody else runs in the same clone takes no turn: `gitContention.ts`.
  */
 
-import {
-	portFailure,
-	PortFailure,
-	type CancellationToken,
-} from "../terminal/ports.js";
+import { type CancellationToken, untilCancelled } from "../terminal/ports.js";
+import { isCancellation } from "../../model/failure.js";
 
 /** An answer of the network's, and the moment it began to be asked for. */
 interface Answer {
@@ -94,8 +91,7 @@ export class RepositoryTurn {
 			return await answer.text;
 		} catch (failure: unknown) {
 			// Its caller stopped it: nobody else's answer.
-			if (failure instanceof PortFailure && failure.code === "cancelled")
-				this.answers.delete(question);
+			if (isCancellation(failure)) this.answers.delete(question);
 			throw failure;
 		}
 	}
@@ -130,11 +126,5 @@ export function inRepositoryTurn<T>(
 		known.turns -= 1;
 	};
 	known.last = turn.then(over, over);
-	if (cancel === undefined) return turn;
-	return new Promise<T>((resolve, reject) => {
-		cancel.onCancelled(() => {
-			reject(portFailure("cancelled"));
-		});
-		turn.then(resolve, reject);
-	});
+	return cancel === undefined ? turn : untilCancelled(turn, cancel);
 }

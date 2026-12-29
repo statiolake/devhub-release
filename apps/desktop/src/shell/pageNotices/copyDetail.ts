@@ -12,7 +12,7 @@ import {
   type Notice,
   type NoticeAction,
 } from "../../model/notice";
-import { COPY_DETAIL_LABEL } from "../../model/noticeWords";
+import { COPY_DETAIL_LABEL, RETRY_LABEL } from "../../model/noticeWords";
 import { pageBridge } from "../bridge";
 
 /** What every document that says its failures itself has for it. */
@@ -30,4 +30,18 @@ export function copyDetail(said: Notice): NoticeAction | undefined {
           void pageBridge<CopyBridge>("current").writeClipboard(detail);
         },
       };
+}
+
+/** The buttons of what was not read: `again` reads it again, and `said` is copied. */
+export function retryActions(
+  said: Notice,
+  again: () => void,
+): {
+  readonly primary: NoticeAction;
+  readonly quiet: NoticeAction | undefined;
+} {
+  return {
+    primary: { label: RETRY_LABEL, run: again },
+    quiet: copyDetail(said),
+  };
 }

@@ -14,14 +14,11 @@ import type {
   Transcript,
   TranscriptEntry,
   TurnOutcome,
+  TurnEndEntry,
 } from "./conversation.js";
 
 /** A turn's end that answered messages DevHub wrote. */
-export interface SettledEnd {
-  readonly id: EntryId;
-  readonly answers: readonly string[];
-  readonly outcome: TurnOutcome;
-}
+export type SettledEnd = Pick<TurnEndEntry, "id" | "answers" | "outcome">;
 
 export interface SendAccount {
   /** The last turn's end of the entries, answering or not. */
@@ -210,10 +207,7 @@ export class SendLedger {
     for (const [id, end] of this.#ends) {
       if (kept.has(id)) continue;
       this.#ends.delete(id);
-      for (const send of end.answers) {
-        this.#answeredBy.delete(send);
-        if (!this.#dropped.has(send)) this.#open.add(send);
-      }
+      this.#unanswer(end.answers);
     }
     // A message open that was an entry and is not is the fold's to drop
     // next (`TranscriptFold`, `#dropTaken`); one sending stays open.
@@ -254,6 +248,14 @@ export class SendLedger {
     this.#reanswer(entry.id, entry.answers, entry.outcome);
   }
 
+  /** `sends` have no answer any more: open again, but for the dropped. */
+  #unanswer(sends: readonly string[]): void {
+    for (const send of sends) {
+      this.#answeredBy.delete(send);
+      if (!this.#dropped.has(send)) this.#open.add(send);
+    }
+  }
+
   /** The turn's end `id` answers `answers` now (none: it answers nothing). */
   #reanswer(
     id: EntryId,
@@ -261,10 +263,7 @@ export class SendLedger {
     outcome: TurnOutcome,
   ): void {
     const before = this.#ends.get(id);
-    for (const send of before?.answers ?? []) {
-      this.#answeredBy.delete(send);
-      if (!this.#dropped.has(send)) this.#open.add(send);
-    }
+    this.#unanswer(before?.answers ?? []);
     if (answers.length === 0) {
       this.#ends.delete(id);
       return;

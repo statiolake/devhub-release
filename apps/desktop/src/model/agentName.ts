@@ -1,3 +1,5 @@
+import { DomainErrorCode, invalid } from "./domainError.js";
+
 /** How many characters a name may have: an Agent's, or its profile's. */
 export const AGENT_NAME_MAX = 256;
 
@@ -33,4 +35,10 @@ export function devhubLabel(
   return ordinal === 1
     ? profile.displayName
     : `${profile.displayName} ${String(ordinal)}`;
+}
+
+/** `name`, refused where an Agent may not be called it. */
+export function checkedAgentName(name: string): string {
+  if (!isAgentName(name)) throw invalid(DomainErrorCode.InvalidDisplayName);
+  return name;
 }

@@ -7,7 +7,6 @@ import { needs } from "../../model/needs.testKit.js";
 import { lacksHostTools } from "./hostTools.testKit.js";
 import { deliveredDirectory } from "./machineHome.js";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,9 +21,7 @@ import {
 	type HostTool,
 	type HostToolsManifest,
 } from "./toolDelivery.js";
-
-const sha = (bytes: Uint8Array | string) =>
-	createHash("sha256").update(bytes).digest("hex");
+import { sha256Hex } from "../../model/sha256.js";
 
 describe("a tool from the app's out/host-tools", () => {
 	let root: string;
@@ -49,7 +46,7 @@ describe("a tool from the app's out/host-tools", () => {
 			await writeFile(join(root, file), text);
 			platforms[platform] = {
 				file,
-				sha256: pins[platform] ?? sha(text),
+				sha256: pins[platform] ?? sha256Hex(text),
 				topLevelDirectory: `devhub-tmux-${platform}`,
 			};
 		}
@@ -67,12 +64,15 @@ describe("a tool from the app's out/host-tools", () => {
 		const tarball = await delivery.tarball("linux-arm64");
 		expect(Buffer.from(tarball.bytes).toString()).toBe("arm bytes");
 		expect(tarball.topLevelDirectory).toBe("devhub-tmux-linux-arm64");
-		expect(tarball.verifiedSha256).toBe(sha("arm bytes"));
+		expect(tarball.verifiedSha256).toBe(sha256Hex("arm bytes"));
 		expect(tarball.format).toBeUndefined();
 	});
 
 	it("refuses a copy that is not what the build pinned", async () => {
-		await bundle({ "linux-x64": "damaged" }, { "linux-x64": sha("whole") });
+		await bundle(
+			{ "linux-x64": "damaged" },
+			{ "linux-x64": sha256Hex("whole") },
+		);
 		const delivery = new BundledArchiveDelivery("tmux", "d", root);
 		await expect(delivery.tarball("linux-x64")).rejects.toThrow(/damaged/u);
 	});
@@ -151,7 +151,7 @@ describe("this build's out/host-tools", () => {
 				);
 				for (const bundled of Object.values(entry?.platforms ?? {})) {
 					expect(
-						sha(readFileSync(join(directory, bundled.file))),
+						sha256Hex(readFileSync(join(directory, bundled.file))),
 						bundled.file,
 					).toBe(bundled.sha256);
 				}

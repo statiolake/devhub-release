@@ -1,3 +1,6 @@
+import { anAgentProfileId } from "./ids.testKit.js";
+import { aConfiguredAgentProfile } from "./configTables/agentProfiles.testKit.js";
+import { aFilesystemSource } from "./configTables/workspaceSources.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   defaultConfig,
@@ -1784,16 +1787,13 @@ describe("round trip", () => {
     const full = fullFileOf({
       ...defaultConfig(),
       workspace_sources: [
-        {
-          type: "filesystem",
+        aFilesystemSource({
           id: "dev",
           path: "~/dev",
           min_depth: 1,
           max_depth: 2,
           kinds: ["git_repository"],
-          include_hidden: false,
-          exclude_names: [],
-        },
+        }),
         {
           type: "date",
           id: "daily",
@@ -2055,21 +2055,20 @@ describe("round trip", () => {
     const config = parseConfig(source);
     const edited: ConfiguredAgentProfile[] = [
       {
-        id: "codex",
+        id: anAgentProfileId("codex"),
         display_name: "Codex, edited",
         kind: "claude" as const,
         command: "/opt/example/claude",
         args: ["--verbose", "--model", "example"],
         env: { EXAMPLE_VALUE: "dummy", OTHER: "2" },
       },
-      {
-        id: "claude",
+      aConfiguredAgentProfile({
+        id: anAgentProfileId("claude"),
         display_name: "Claude",
         kind: "custom" as const,
         command: "my-agent",
-        args: [],
         env: { ONLY_THE_SECOND: "yes" },
-      },
+      }),
     ];
     const saved = configOntoDocument(source, {
       ...config,

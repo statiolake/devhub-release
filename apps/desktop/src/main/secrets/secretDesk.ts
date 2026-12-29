@@ -30,17 +30,18 @@ import { Refusal } from "../../model/refusal.js";
 import { abbreviateHome } from "../../model/location.js";
 import {
 	DEFAULT_API_KEY,
-	PASSPHRASE_NAMESPACE,
 	REGISTER_SECRET,
 	parseDevhubRef,
 	secretRef,
 	type SecretRef,
+	namedStoredRef,
 	reservedRefProblem,
 	secretRefName,
 	sourceOf,
 	type DevhubRef,
 	vaultOf,
 	devhubRef,
+	isPassphrase,
 } from "../../model/secretRef.js";
 import {
 	purposeWords,
@@ -49,7 +50,7 @@ import {
 	type SecretUse,
 } from "../../model/secretUse.js";
 import { CONSOLE_KEYS_URL } from "../agent/apiKeySource.js";
-import type { BoardNotice } from "../shell/noticeBoard.js";
+import type { NoticeBoard } from "../shell/noticeBoard.js";
 import {
 	keepTypedLogin,
 	parseLoginOrigin,
@@ -74,6 +75,14 @@ import {
 } from "./ssh/passphrases.js";
 import { SshKeyRefused, type HeldKey } from "./ssh/sshKeys.js";
 import { expandHome } from "../../model/homePath.js";
+
+const CHANGED_IN_1PASSWORD = "入れ替えも削除も 1Password で行う。";
+
+const SAVED_NOTHING = "何も保存していません。";
+
+/** What a new value refused beside one that is there says of it. */
+const TO_REPLACE =
+	"何も変えていません。入れ替えるなら、一覧でそれを選んで入力してください。";
 
 /** One place that names a secret. */
 export interface NamedSecret {
@@ -102,11 +111,7 @@ export interface SecretDeskPorts {
 	/** Throws, saying why, while the settings file cannot be written. */
 	checkSettingsWritable(): void;
 	readonly home: string;
-	readonly notices: {
-		report(notice: BoardNotice): unknown;
-		again(key: string): void;
-		resolve(key: string): void;
-	};
+	readonly notices: Pick<NoticeBoard, "report" | "again" | "resolve">;
 	/** The Settings window. */
 	readonly page: {
 		isOpen(): boolean;
@@ -130,11 +135,6 @@ interface Asked {
 }
 
 const noticeKey = (uri: string): string => `secret-missing:${uri}`;
-
-/** The passphrase namespace's own: no setting names one, and no notice is about one. */
-function isPassphrase(ref: DevhubRef): boolean {
-	return ref.namespace === PASSPHRASE_NAMESPACE;
-}
 
 export class SecretDesk {
 	readonly #ports: SecretDeskPorts;
@@ -196,12 +196,8 @@ export class SecretDesk {
 	 * waited on it) goes on, and a window opened for it closes.
 	 */
 	register(ref: string, then?: () => unknown): void {
-		const parsed = parseDevhubRef(ref);
-		if ("problem" in parsed) throw new Refusal(parsed.problem);
-		const reserved = reservedRefProblem(parsed);
-		if (reserved !== undefined) throw new Refusal(reserved);
 		this.#ask({
-			ref: parsed,
+			ref: namedStoredRef(ref),
 			then: then ?? this.#waiting.get(ref),
 			opened: !this.#ports.page.isOpen(),
 		});
@@ -316,7 +312,7 @@ export class SecretDesk {
 	/** Keep what the person typed, at the reference answered; refused in words when it cannot be. */
 	async save(request: SecretSaveWire): Promise<string> {
 		if (request.value.trim() === "")
-			throw new Refusal("値が空です。何も保存していません。");
+			throw new Refusal(`値が空です。${SAVED_NOTHING}`);
 		const ref = await this.#keep(request, new SecretValue(request.value));
 		const asked = this.#asked;
 		const answered =
@@ -379,10 +375,10 @@ export class SecretDesk {
 				const ref = this.#devhub(request.ref.trim());
 				const reserved = reservedRefProblem(ref);
 				if (reserved !== undefined)
-					throw new Refusal(`${reserved}何も保存していません。`);
+					throw new Refusal(`${reserved}${SAVED_NOTHING}`);
 				if (await this.#ports.store.has(ref))
 					throw new Refusal(
-						`${ref.uri} にはもう値が登録されています。何も変えていません。入れ替えるなら、一覧でそれを選んで入力してください。`,
+						`${ref.uri} にはもう値が登録されています。${TO_REPLACE}`,
 					);
 				return this.#keepValue(ref, value);
 			}
@@ -421,11 +417,11 @@ export class SecretDesk {
 		if ("problem" in parsed)
 			throw new Refusal(
 				parsed.problem,
-				"サイトは https://console.example.com のように、SSH のホストは build.example.com のようにホスト名だけで書いてください。何も保存していません。",
+				`サイトは https://console.example.com のように、SSH のホストは build.example.com のようにホスト名だけで書いてください。${SAVED_NOTHING}`,
 			);
 		const user = request.user.trim();
 		if (user === "")
-			throw new Refusal("ユーザー ID が空です。何も保存していません。");
+			throw new Refusal(`ユーザー ID が空です。${SAVED_NOTHING}`);
 		const twin = this.#ports.logins
 			.list()
 			.find((one) => one.user === user && one.origins.includes(parsed.origin));
@@ -436,7 +432,7 @@ export class SecretDesk {
 				devhubRef(namespace, typedLoginName(parsed.origin, user)).uri
 		)
 			throw new Refusal(
-				`${parsed.origin} に ${user} でログインする情報はもうあります。何も変えていません。入れ替えるなら、一覧でそれを選んで入力してください。`,
+				`${parsed.origin} に ${user} でログインする情報はもうあります。${TO_REPLACE}`,
 			);
 		const ref = await keepTypedLogin(
 			this.#ports.logins,
@@ -458,7 +454,7 @@ export class SecretDesk {
 	): Promise<string> {
 		if (!file.startsWith("/"))
 			throw new Refusal(
-				"鍵のファイルは / か ~/ から始まるパスで書いてください。何も保存していません。",
+				`鍵のファイルは / か ~/ から始まるパスで書いてください。${SAVED_NOTHING}`,
 			);
 		let key: HeldKey;
 		try {
@@ -470,11 +466,11 @@ export class SecretDesk {
 		} catch (failure: unknown) {
 			if (failure instanceof SshKeyRefused)
 				throw new Refusal(
-					`入力したパスフレーズでは、この鍵を開けませんでした。何も保存していません。理由: ${failure.message}`,
+					`入力したパスフレーズでは、この鍵を開けませんでした。${SAVED_NOTHING}理由: ${failure.message}`,
 				);
 			if (failure instanceof Refusal) throw failure;
 			throw new Refusal(
-				"鍵のファイルを読めませんでした。何も保存していません。パスと、そのファイルを読めるかを確かめてください。",
+				`鍵のファイルを読めませんでした。${SAVED_NOTHING}パスと、そのファイルを読めるかを確かめてください。`,
 			);
 		}
 		await this.#ports.passphrases.keep(file, key, passphrase);
@@ -632,8 +628,7 @@ export class SecretDesk {
 			without: withoutWords(here),
 			stored: true,
 			...this.#lastUsed(ref),
-			fixed:
-				"1Password にある項目。入れ替えも削除も 1Password で行う。どの項目を使うかは、設定ファイルに書いた名前で決まる。",
+			fixed: `1Password にある項目。${CHANGED_IN_1PASSWORD}どの項目を使うかは、設定ファイルに書いた名前で決まる。`,
 			removable: false,
 		};
 	}
@@ -647,8 +642,7 @@ export class SecretDesk {
 			uses: ["ブラウザと SSH のログイン"],
 			without: [],
 			stored: true,
-			fixed:
-				"この保管庫のログイン情報は、要るときに 1Password から探す。中身を並べるには 1Password のロックを解除する必要があるので、ここには並べない。入れ替えも削除も 1Password で行う。",
+			fixed: `この保管庫のログイン情報は、要るときに 1Password から探す。中身を並べるには 1Password のロックを解除する必要があるので、ここには並べない。${CHANGED_IN_1PASSWORD}`,
 			removable: false,
 		};
 	}

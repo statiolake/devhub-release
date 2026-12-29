@@ -1,3 +1,4 @@
+import { requestId, entryId } from "./conversation.js";
 import type { AgentStop } from "./agentReading.js";
 import { anAgentId } from "./ids.testKit.js";
 import type { PermissionAsk, QuestionAsk } from "./conversationReadings.js";
@@ -15,8 +16,12 @@ type Said = Omit<AgentSaid, "id">;
 const idle: Said = {};
 const working: Said = { status: "working" };
 /** What stands of an Agent beside `status`, whose words the rules do not read. */
-const permission: PermissionAsk = { request: "p", what: "Bash", choices: [] };
-const question: QuestionAsk = { request: "q", questions: [] };
+const permission: PermissionAsk = {
+  request: requestId("p"),
+  what: "Bash",
+  choices: [],
+};
+const question: QuestionAsk = { request: requestId("q"), questions: [] };
 const stop: AgentStop = { kind: "failed", reason: bothRead("failed") };
 const agent = (said: Said) => agentAs({ ...said, id: anAgentId("a") });
 type World = Partial<Parameters<typeof memberStateOf>[1]> & {
@@ -44,7 +49,12 @@ const readOf = (more: World) => {
 /** Its last turn, stopped at a usage limit it stands at. */
 const LIMITED = {
   outcome: "failed",
-  stopped: { kind: "limit", entry: "t1", resetsAt: undefined, over: false },
+  stopped: {
+    kind: "limit",
+    entry: entryId("t1"),
+    resetsAt: undefined,
+    over: false,
+  },
 } as const;
 
 describe("one agent at work (agentWorks)", () => {

@@ -19,6 +19,8 @@
  *   through main.
  */
 
+import type { PtyId } from "../../model/ptyId.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import type { PageId } from "../../model/pageId.js";
 import type { PageFacts } from "../../model/pageLabel.js";
 import type { LayoutNode } from "../../model/layoutShape.js";
@@ -28,13 +30,14 @@ import type {
 } from "../terminal/ports.js";
 import type { ContainerTerminal } from "../terminal/containerTerminal.js";
 import type { Key } from "../../model/vimKeys.js";
+import type { TextRange } from "../../model/paneCommands.js";
 
 /** Whose a PTY is: what DevHub's model accounts for it by. */
 export type PtyOwner =
 	/** A terminal Agent's CLI, viewed as the Agent. */
-	| { readonly kind: "agent"; readonly agentId: string }
+	| { readonly kind: "agent"; readonly agentId: AgentId }
 	/** A GUI Agent's host: its protocol runs over pipes, nothing views it. */
-	| { readonly kind: "agent-host"; readonly agentId: string }
+	| { readonly kind: "agent-host"; readonly agentId: AgentId }
 	/**
 	 * A terminal pane of a Workspace's layout (`model/layoutTree.ts`), a
 	 * page of the same id: `pane` / `term`'s (`pane/`).
@@ -44,9 +47,9 @@ export type PtyOwner =
 /** A PTY to start. */
 export interface PtySpec {
 	/** DevHub's id for it (an Agent's PTY has its Agent's id). */
-	readonly id: string;
+	readonly id: PtyId;
 	readonly owner: PtyOwner;
-	readonly workspaceId: string;
+	readonly workspaceId: WorkspaceId;
 	/** The Workspace's folder on the PTY's machine: its first directory. */
 	readonly root: string;
 	/** Absent: the login shell. */
@@ -80,6 +83,12 @@ export interface PtySpec {
 export interface PtySize {
 	readonly cols: number;
 	readonly rows: number;
+}
+
+/** A PTY watched: its picture now, and the end of the watching. */
+export interface PtyWatch {
+	readonly snapshot: PtySnapshot;
+	dispose(): void;
 }
 
 /** How a PTY's program ended. */
@@ -122,12 +131,30 @@ export interface PtyFront {
 	readonly stopped?: string;
 }
 
+/** A terminal's PTY, whose page has its id. */
+export type TerminalPty = PtyInfo & { readonly id: PageId };
+
+/** Whether a PTY is a terminal's, whose page has its id: not an Agent's. */
+export function isTerminal<T extends Pick<PtyInfo, "kind" | "id">>(
+	pty: T,
+): pty is T & { readonly id: PageId } {
+	return pty.kind === "terminal";
+}
+
+/** Whether a PTY is a terminal of Workspace `workspaceId`: not an Agent's in it. */
+export function isTerminalOf<
+	T extends Pick<PtyInfo, "kind" | "id" | "workspaceId">,
+>(pty: T, workspaceId: WorkspaceId): pty is T & { readonly id: PageId } {
+	return isTerminal(pty) && pty.workspaceId === workspaceId;
+}
+
 /** A PTY as the server has it. */
-export interface PtyInfo {
-	readonly id: string;
+export interface PtyInfo extends PageFacts {
+	readonly id: PtyId;
 	/** Whose it is, by kind (`PtyOwner`). */
 	readonly kind: PtyOwner["kind"];
-	readonly workspaceId: string;
+	/** Undefined: what the server wrote of it names none. */
+	readonly workspaceId: WorkspaceId | undefined;
 	readonly pid: number;
 	readonly cols: number;
 	readonly rows: number;
@@ -136,16 +163,12 @@ export interface PtyInfo {
 	 * did not say, which a reader must take as "it may have".
 	 */
 	readonly activity: string | undefined;
-	/** What runs in front, by name (`vim`, `zsh`). */
-	readonly command: string;
 	/**
 	 * A mark of its screen that moves when its program writes (where its
 	 * cursor and its history are): with `activity`, what says it is working
 	 * (`terminal/paneActivity.ts`). Opaque; only compared.
 	 */
 	readonly written: string;
-	/** The directory of what runs in front. */
-	readonly cwd: string;
 	/**
 	 * Its terminal, as its machine names it (`/dev/pts/3`): what a program
 	 * in it has as its controlling terminal, which is how a `devhub` run in
@@ -157,8 +180,6 @@ export interface PtyInfo {
 	 * (`PtyServer.list`'s `front`).
 	 */
 	readonly front?: PtyFront;
-	/** The title its program set; "" none. */
-	readonly title: string;
 	/** Present once its program has ended (one kept after it, or a terminal's that ended at once). */
 	readonly exited?: PtyExit;
 	/**
@@ -216,9 +237,7 @@ export type PtyInput =
  * A PTY's whole state as bytes a fresh engine is fed to show it exactly: its
  * history, its screen, the cursor and the modes its program set.
  */
-export interface PtySnapshot {
-	readonly cols: number;
-	readonly rows: number;
+export interface PtySnapshot extends PtySize {
 	readonly vt: Uint8Array;
 	readonly alternate: boolean;
 	/** Lines of history in `vt`, above the screen: all the PTY has. */
@@ -256,11 +275,11 @@ export interface PtyServer {
 	): Promise<readonly PtyInfo[]>;
 	/** The server's processes and every PTY of this DevHub's, in one look. */
 	processes(cancel?: CancellationToken): Promise<PtyProcesses>;
-	resize(id: string, size: PtySize, cancel?: CancellationToken): Promise<void>;
-	input(id: string, input: PtyInput, cancel?: CancellationToken): Promise<void>;
+	resize(id: PtyId, size: PtySize, cancel?: CancellationToken): Promise<void>;
+	input(id: PtyId, input: PtyInput, cancel?: CancellationToken): Promise<void>;
 	/** To its foreground process group. */
 	signal(
-		id: string,
+		id: PtyId,
 		signal: PtySignal,
 		cancel?: CancellationToken,
 	): Promise<void>;
@@ -268,43 +287,54 @@ export interface PtyServer {
 	 * End it, and what its program started. One already gone is not a
 	 * failure; one by that id that is not this DevHub's throws.
 	 */
-	kill(id: string, cancel?: CancellationToken): Promise<void>;
-	snapshot(id: string, cancel?: CancellationToken): Promise<PtySnapshot>;
+	kill(id: PtyId, cancel?: CancellationToken): Promise<void>;
+	snapshot(id: PtyId, cancel?: CancellationToken): Promise<PtySnapshot>;
 	/**
 	 * Its text, wrapped lines joined: the screen, the last `lines`, or all
 	 * it has; `styled` keeps the escape sequences that draw its colours.
 	 */
 	text(
-		id: string,
-		range: "screen" | "all" | { readonly lines: number },
+		id: PtyId,
+		range: TextRange,
 		styled?: boolean,
 		cancel?: CancellationToken,
 	): Promise<PtyText>;
 }
 
+/** The process `pty`'s program runs as; undefined once it has ended (one kept after it), or where the server names none. */
+export function programPid({
+	pid,
+	exited,
+}: {
+	readonly pid: number;
+	readonly exited?: unknown;
+}): number | undefined {
+	return pid > 0 && exited === undefined ? pid : undefined;
+}
+
 export type PtyEvent =
-	| { readonly kind: "output"; readonly id: string; readonly bytes: Uint8Array }
-	| { readonly kind: "exited"; readonly id: string; readonly exit: PtyExit }
+	| { readonly kind: "output"; readonly id: PtyId; readonly bytes: Uint8Array }
+	| { readonly kind: "exited"; readonly id: PtyId; readonly exit: PtyExit }
 	/** Its title, the program in front or its folder changed: all three, now. */
 	| {
 			readonly kind: "changed";
-			readonly id: string;
+			readonly id: PtyId;
 			readonly facts: PageFacts;
 	  }
-	| { readonly kind: "bell"; readonly id: string }
+	| { readonly kind: "bell"; readonly id: PtyId }
 	/**
 	 * It wrote: its window's activity or its screen's place moved. Said at
 	 * most once a second (tmux reads a subscription once a second).
 	 */
-	| { readonly kind: "wrote"; readonly id: string }
+	| { readonly kind: "wrote"; readonly id: PtyId }
 	/** A PTY the stream had not seen is there (a window was added). */
-	| { readonly kind: "placed"; readonly id: string }
+	| { readonly kind: "placed"; readonly id: PtyId }
 	| { readonly kind: "clipboard"; readonly text: string }
 	/**
 	 * Output for it was dropped (it wrote faster than it was read): take a
 	 * snapshot, nothing after this event joins what came before it.
 	 */
-	| { readonly kind: "resync"; readonly id: string };
+	| { readonly kind: "resync"; readonly id: PtyId };
 
 /**
  * The stream half: one machine's PTYs as they run, in the pty host. A
@@ -312,10 +342,7 @@ export type PtyEvent =
  * events, with nothing lost or doubled between the two.
  */
 export interface PtyStream {
-	watch(
-		id: string,
-		on: (event: PtyEvent) => void,
-	): Promise<{ readonly snapshot: PtySnapshot; dispose(): void }>;
+	watch(id: PtyId, on: (event: PtyEvent) => void): Promise<PtyWatch>;
 	/** Every PTY's exits, titles, bells and clipboard (no output). */
 	subscribe(on: (event: PtyEvent) => void): { dispose(): void };
 	/**
@@ -323,7 +350,7 @@ export interface PtyStream {
 	 * and rejects with why it did not; what is typed to a PTY that ended has
 	 * nobody to reach, and settles.
 	 */
-	input(id: string, input: PtyInput): Promise<void>;
+	input(id: PtyId, input: PtyInput): Promise<void>;
 	/** Settles once the PTY has its new size (and its program was told). */
-	resize(id: string, size: PtySize): Promise<void>;
+	resize(id: PtyId, size: PtySize): Promise<void>;
 }

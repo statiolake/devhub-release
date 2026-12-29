@@ -75,7 +75,12 @@
  * newest first: every notice raised, an info as an error.
  */
 
-import type { NoticeTypedWire, ToastWire } from "../../ipc/notices.js";
+import { sameList } from "../../model/sameList.js";
+import type {
+	NoticeTypedWire,
+	ToastWire,
+	NoticeHidden,
+} from "../../ipc/notices.js";
 import { failureText } from "../../model/failure.js";
 import {
 	copiedDetail,
@@ -240,8 +245,7 @@ function sameSaid(a: Said, b: Said): boolean {
 		b.input === undefined &&
 		// What a button does is a closure: the same one, or another act (a retry
 		// is of the one operation that failed).
-		a.actions.length === b.actions.length &&
-		a.actions.every((action, index) => action.run === b.actions[index]?.run)
+		sameList(a.actions, b.actions, (one, other) => one.run === other.run)
 	);
 }
 
@@ -254,6 +258,15 @@ function passing(entry: Entry): boolean {
 function codeOf(key: string | undefined): string {
 	return key === undefined ? "event" : (key.split(":")[0] ?? key);
 }
+
+/** What an entry is in the journal, as it is raised and as it is retracted. */
+const journalled = ({ key, id }: Pick<Entry, "key" | "id">) =>
+	({
+		code: codeOf(key),
+		subject: "app",
+		source: "main",
+		identity: key ?? `#${String(id)}`,
+	}) as const;
 
 /** How many entries the history keeps; the oldest closed ones go first. */
 export const NOTICE_HISTORY_LIMIT = 100;
@@ -340,26 +353,38 @@ export class NoticeBoard {
 			this.#o.changed();
 			return up.id;
 		}
-		const entry: Entry = {
-			id: this.#nextId++,
-			key,
-			at: (this.#o.clock ?? Date.now)(),
-			said,
+		const entry = this.#added(key, said, {
 			putAway: key === undefined ? undefined : putAway,
 			bound: false,
-			away: false,
-			open: true,
-			shown: false,
 			unread: !quiet,
-			again: 0,
-		};
-		this.#entries.unshift(entry);
+		});
 		if (key !== undefined) this.#open.set(key, entry);
 		this.#raised(entry);
 		if (!quiet) this.#show(entry);
 		this.#trim();
 		this.#o.changed();
 		return entry.id;
+	}
+
+	/** A new entry of the history, the newest, open and not shown yet. */
+	#added(
+		key: string | undefined,
+		said: Entry["said"],
+		of: Pick<Entry, "putAway" | "bound" | "unread">,
+	): Entry {
+		const entry: Entry = {
+			id: this.#nextId++,
+			key,
+			at: (this.#o.clock ?? Date.now)(),
+			said,
+			...of,
+			away: false,
+			open: true,
+			shown: false,
+			again: 0,
+		};
+		this.#entries.unshift(entry);
+		return entry;
 	}
 
 	/**
@@ -420,20 +445,11 @@ export class NoticeBoard {
 				now.set(notice.key, had);
 				continue;
 			}
-			const entry: Entry = {
-				id: this.#nextId++,
-				key: notice.key,
-				at: (this.#o.clock ?? Date.now)(),
-				said,
+			const entry = this.#added(notice.key, said, {
 				putAway: undefined,
 				bound: true,
-				away: false,
-				open: true,
-				shown: false,
 				unread: false,
-				again: 0,
-			};
-			this.#entries.unshift(entry);
+			});
 			if (notice.inView !== true) this.#show(entry);
 			now.set(notice.key, entry);
 			changed = true;
@@ -490,11 +506,8 @@ export class NoticeBoard {
 			}
 			return;
 		}
-		const entry =
-			typeof of === "string"
-				? this.#open.get(of)
-				: this.#entries.find((each) => each.id === of && each.open);
-		if (entry === undefined || entry.shown) return;
+		const entry = typeof of === "string" ? this.#open.get(of) : this.#entry(of);
+		if (entry?.open !== true || entry.shown) return;
 		entry.unread = false;
 		this.#show(entry);
 		this.#o.changed();
@@ -518,6 +531,10 @@ export class NoticeBoard {
 		for (const run of putAway) this.#putAway(run);
 	}
 
+	#entry(id: number): Entry | undefined {
+		return this.#entries.find((each) => each.id === id);
+	}
+
 	/** Whether a fact is standing under `key`. */
 	holds(key: string): boolean {
 		return this.#open.has(key);
@@ -528,7 +545,7 @@ export class NoticeBoard {
 	 * for a caller that learns what to offer only after the failure was said.
 	 */
 	offer(id: number, action: BoardAction): void {
-		const entry = this.#entries.find((each) => each.id === id);
+		const entry = this.#entry(id);
 		if (entry === undefined || !entry.open) return;
 		entry.said = { ...entry.said, actions: [...entry.said.actions, action] };
 		this.#o.changed();
@@ -540,7 +557,7 @@ export class NoticeBoard {
 	 * nobody caught is said here, as an event.
 	 */
 	act(id: number, index: number, typed?: NoticeTypedWire): "kept" | undefined {
-		const entry = this.#entries.find((each) => each.id === id);
+		const entry = this.#entry(id);
 		const action =
 			entry?.open === true ? this.#actions(entry)[index] : undefined;
 		if (entry === undefined || action === undefined) return undefined;
@@ -574,8 +591,8 @@ export class NoticeBoard {
 	 * bound to a condition is not the clock's, and the person's stays away
 	 * while its condition holds (rule 9).
 	 */
-	hide(id: number, reason: "timeout" | "person"): void {
-		const entry = this.#entries.find((each) => each.id === id);
+	hide(id: number, reason: NoticeHidden): void {
+		const entry = this.#entry(id);
 		if (entry === undefined || !entry.shown) return;
 		if (entry.bound && reason === "timeout") return;
 		if (entry.bound) entry.away = true;
@@ -610,7 +627,7 @@ export class NoticeBoard {
 
 	/** The pointer or the keyboard reached a toast. */
 	seen(id: number): void {
-		const entry = this.#entries.find((each) => each.id === id);
+		const entry = this.#entry(id);
 		if (entry === undefined || !entry.unread) return;
 		entry.unread = false;
 		this.#o.changed();
@@ -729,10 +746,7 @@ export class NoticeBoard {
 	#raised(entry: Entry): void {
 		const { summary, detail, technical, level } = entry.said;
 		this.#o.journal.raised({
-			code: codeOf(entry.key),
-			subject: "app",
-			source: "main",
-			identity: entry.key ?? `#${String(entry.id)}`,
+			...journalled(entry),
 			// An info's detail may quote the person's own words (a message
 			// removed): those are not the log's.
 			reason: technical ?? (level === "info" ? undefined : detail) ?? summary,
@@ -745,10 +759,7 @@ export class NoticeBoard {
 		entry.said = { ...entry.said, actions: [] };
 		if (entry.key !== undefined) this.#open.delete(entry.key);
 		this.#o.journal.retracted({
-			code: codeOf(entry.key),
-			subject: "app",
-			source: "main",
-			identity: entry.key ?? `#${String(entry.id)}`,
+			...journalled(entry),
 			reason,
 		});
 	}

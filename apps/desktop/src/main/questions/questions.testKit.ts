@@ -1,5 +1,6 @@
 /** A register of questions for a test, and the window the test answers in. */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
 import type { Clock } from "../../model/clock.js";
 import type { QuickPickRequestWire } from "../../ipc/quickPick.js";
 import type { PersonsAct } from "./personsAct.js";
@@ -10,9 +11,6 @@ export const anAct = (theirs = true): PersonsAct => ({
 	theirs: () => theirs,
 	answered: () => undefined,
 });
-
-/** Let queued promise callbacks run. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /**
  * `answer`: what the person does with each question they see, as the quick
@@ -41,7 +39,7 @@ export function questionsFor(
 				answer:
 					answer === undefined
 						? new Promise(() => undefined)
-						: settle().then(() => answer(one)),
+						: nextMoment().then(() => answer(one)),
 			};
 		},
 		withdraw: () => {

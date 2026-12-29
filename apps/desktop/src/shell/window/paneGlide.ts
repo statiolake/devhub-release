@@ -29,9 +29,16 @@
  * what travels; nothing is laid out by it.
  */
 
+import { screenDensity } from "../cssZoom";
+import { keyOfRegion } from "./focusAt";
+import type { PageId } from "../../model/pageId";
 import type { WorkspaceId } from "../../model/ids";
 import { useLayoutEffect, useRef } from "react";
-import { allPanes, type WorkspaceLayout } from "../../model/layoutShape";
+import {
+  paneShown,
+  type WorkspaceLayout,
+  panesOfTab,
+} from "../../model/layoutShape";
 import { renderings } from "../../model/layoutRenderings";
 import {
   pageOfPane,
@@ -41,7 +48,7 @@ import {
   type PlacedChild,
   type LayoutInput,
 } from "../../model/windowLayout";
-import type { Edges } from "../../model/geometry";
+import { type Edges, liesWithin } from "../../model/geometry";
 import { POINT_TO_POINT, type DrawnPlace, type Transition } from "./paneMotion";
 import { reducedMotion } from "../reducedMotion";
 import {
@@ -50,7 +57,6 @@ import {
   restingPlace,
   sceneTransition,
   uncoveredBy,
-  liesWithin,
   glanceLeft,
   glancesArrived,
   type PaneScene,
@@ -60,7 +66,7 @@ import { arrive } from "../motion";
 import { takeDropOrigin } from "./paneDropOrigin";
 
 interface Running {
-  readonly transition: Transition<string>;
+  readonly transition: Transition<PageId>;
   /** How far into it the last frame drawn is, in milliseconds. */
   readonly elapsed: () => number;
   /** Everything at rest, now. */
@@ -80,7 +86,7 @@ export function topsOf(layout: WorkspaceLayout): PaneTops {
   return new Map(
     tab === undefined
       ? []
-      : allPanes({ tabs: [tab], active: 0 }).map((one) => [
+      : panesOfTab(tab).map((one) => [
           one.id,
           (one.under ?? []).map((ref) => ref.id),
         ]),
@@ -109,17 +115,27 @@ function sceneOf(
   };
 }
 
+/** The box a region is mounted in; none yet for one just arrived. */
+function regionElement(
+  kind: "page" | "tree",
+  key: string,
+): HTMLElement | undefined {
+  return [
+    ...document.querySelectorAll<HTMLElement>(`.region[data-region='${kind}']`),
+  ].find((one) => keyOfRegion(one) === key);
+}
+
 function elementsOf(
   workspaceId: WorkspaceId,
   layout: WorkspaceLayout,
   treeElement: HTMLElement,
-  pane: string,
+  pane: PageId,
 ): PaneElements {
   const find = (selector: string) =>
     [...treeElement.querySelectorAll<HTMLElement>(selector)].find(
       (one) => one.dataset["pane"] === pane,
     );
-  const node = allPanes(layout).find((one) => one.id === pane);
+  const node = paneShown(layout, pane);
   let page: HTMLElement | undefined = find(".pane-placeholder");
   if (
     node !== undefined &&
@@ -127,10 +143,7 @@ function elementsOf(
     // A guest's place is measured off its slot: never moved by a transform.
     node.of !== "browser"
   ) {
-    const key = regionKey(pageOfPane(workspaceId, node));
-    page = [
-      ...document.querySelectorAll<HTMLElement>(".region[data-region='page']"),
-    ].find((one) => one.dataset["regionKey"] === key);
+    page = regionElement("page", regionKey(pageOfPane(workspaceId, node)));
   }
   return { page, edge: find(".pane-edge"), handle: find(".pane-handle") };
 }
@@ -181,7 +194,7 @@ interface Clip {
  * The clip moves nothing that is laid out.
  */
 export function runTogether(
-  transition: Transition<string>,
+  transition: Transition<PageId>,
   animations: readonly Animation[],
   clips: readonly Clip[],
   over: () => void,
@@ -229,8 +242,8 @@ export function runTogether(
  * handles are laid in its own coordinates.
  */
 function draw(
-  transition: Transition<string>,
-  elements: (pane: string) => PaneElements,
+  transition: Transition<PageId>,
+  elements: (pane: PageId) => PaneElements,
   ghosts: HTMLElement,
 ): Running {
   const animations: Animation[] = [];
@@ -460,11 +473,7 @@ export function usePaneMotion(
         trees.current.set(key, { scene: after, tops });
         continue;
       }
-      const treeElement = [
-        ...document.querySelectorAll<HTMLElement>(
-          ".region[data-region='tree']",
-        ),
-      ].find((one) => one.dataset["regionKey"] === key);
+      const treeElement = regionElement("tree", key);
       // A glance: a page that arrives over a pane's page arrives inside
       // the card, which does not move.
       if (change !== "at once" && treeElement !== undefined)
@@ -481,12 +490,12 @@ export function usePaneMotion(
       state.scene = after;
       if (change === "same") continue;
       const now = performance.now();
+      const steps = change !== "at once" && change.kind === "step";
       const repeated =
-        change !== "at once" &&
-        change.kind === "step" &&
+        steps &&
         state.steppedAt !== undefined &&
         now - state.steppedAt < STEP_REPEAT_MS;
-      if (change !== "at once" && change.kind === "step") state.steppedAt = now;
+      if (steps) state.steppedAt = now;
       const running = state.running;
       if (
         change === "at once" ||
@@ -503,7 +512,7 @@ export function usePaneMotion(
       }
       // What is seen: where the last frame of a motion still running drew
       // each pane.
-      const shown = new Map<string, DrawnPlace>();
+      const shown = new Map<PageId, DrawnPlace>();
       for (const [id, box] of before.panes) shown.set(id, restingPlace(box));
       const drawn = running?.elapsed();
       if (
@@ -511,10 +520,7 @@ export function usePaneMotion(
         drawn !== undefined &&
         drawn < running.transition.ms
       )
-        for (const [id, place] of running.transition.at(
-          drawn,
-          window.devicePixelRatio,
-        ))
+        for (const [id, place] of running.transition.at(drawn, screenDensity()))
           if (running.transition.tracks.get(id)?.role !== "gone")
             shown.set(id, place);
       // A pane just dropped is seen where its drag was: it travels from
@@ -565,7 +571,10 @@ export function useGlanceLeft(input: LayoutInput | undefined): boolean {
   });
   if (held.current.input === input) return held.current.left;
   let left = false;
-  const next = new Map<string, { tab: number; tabs: number; tops: PaneTops }>();
+  const next = new Map<
+    WorkspaceId,
+    { tab: number; tabs: number; tops: PaneTops }
+  >();
   for (const tree of input?.trees ?? []) {
     const layout = tree.layout;
     if (layout === undefined) continue;

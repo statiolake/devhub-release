@@ -33,7 +33,8 @@ export interface DevHubHand {
 
 /** That hand by itself, for what finds and measures things in the page. */
 export function handOf(page: DevHubHand): PageSender<DevHubMethod> {
-	return (method, params, sessionId) => page.devhub(method, params, sessionId);
+	return (method, params, cdpSession) =>
+		page.devhub(method, params, cdpSession);
 }
 
 /** DevHub's world in the document a frame shows now: the one already there, else made. */

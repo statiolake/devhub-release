@@ -20,17 +20,16 @@
  * profile, which serves files inside the folder only.
  */
 
+import { namedFailureAt } from "../../model/failure.js";
 import type { FileKind } from "../runtime/runtime.js";
-import { realpath, stat } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { privacyRefusals } from "./privacyRefusals.js";
 import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
 	folderNotFile,
-	errorWireAt,
 	fileNotFound,
 	NamedFailure,
-	withDetail,
 } from "../../model/failure.js";
 import { isWithin } from "../../model/pathWithin.js";
 import { settingsPath } from "../../model/menuPath.js";
@@ -39,6 +38,10 @@ import {
 	isHtmlFile,
 	type BrowserOpener,
 } from "../../model/fileOpeners.js";
+import { unreadable } from "./worktreeFolder.js";
+import { localRuntime } from "../runtime/registry.js";
+
+const ONLY_HTML = "のは .html / .htm のファイルだけです。";
 
 export interface FileInBrowserPorts {
 	/** Whether `path` on this Mac is a file, a folder, or nothing. */
@@ -63,7 +66,7 @@ export interface FileInBrowserPorts {
 
 /** A file not opened in a browser, named, with why (`detail`). */
 function notOpened(detail: string): NamedFailure {
-	return new NamedFailure(withDetail(errorWireAt("file_not_opened"), detail));
+	return namedFailureAt("file_not_opened", detail);
 }
 
 /** Why a file outside the Workspace's folder is not opened in a browser. */
@@ -99,7 +102,7 @@ export async function openFileInBrowser(
 		throw new Error(`${path} is not an absolute path to open in a browser`);
 	if (!isHtmlFile(path))
 		throw notOpened(
-			`${path} は HTML ファイルではありません。${BROWSER_OPENER_LABELS[where]}のは .html / .htm のファイルだけです。`,
+			`${path} は HTML ファイルではありません。${BROWSER_OPENER_LABELS[where]}${ONLY_HTML}`,
 		);
 	const kind = await ports.kindOf(path);
 	if (kind !== "file")
@@ -113,7 +116,7 @@ export async function openFileInBrowser(
 	// (a `.command`, an app) is not an HTML file.
 	if (!isHtmlFile(real))
 		throw notOpened(
-			`${path} は HTML ファイルではないもの（${real}）を指しています。${BROWSER_OPENER_LABELS[where]}のは .html / .htm のファイルだけです。`,
+			`${path} は HTML ファイルではないもの（${real}）を指しています。${BROWSER_OPENER_LABELS[where]}${ONLY_HTML}`,
 		);
 	const root = await resolve(ports.folder);
 	if (!isWithin(real, root)) throw notOpened(outsideFolder(path, ports.folder));
@@ -124,14 +127,16 @@ export async function openFileInBrowser(
 	else await ports.openExternal(url);
 }
 
-/** `kindOf` on this Mac's file system. */
+/**
+ * `kindOf` on this Mac's file system. A file that cannot be looked at is said
+ * as that, never as not there.
+ */
 export async function localKindOf(path: string): Promise<FileKind> {
 	try {
-		const found = await stat(path);
-		return found.isDirectory() ? "directory" : "file";
+		return await localRuntime().stat(path);
 	} catch (error: unknown) {
 		// One macOS refuses is said besides (`privacyRefusals.ts`).
 		privacyRefusals.saw("browser_file", error, path);
-		return "absent";
+		throw unreadable(path, error);
 	}
 }

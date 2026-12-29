@@ -9,6 +9,12 @@
  */
 
 import { printedLink } from "../../../model/outsideLinks";
+import {
+  before,
+  lineBottom,
+  lineTop,
+  lastCell,
+} from "../../../model/terminalSelection";
 import { findUrls } from "../../../model/urlText";
 import type { FileRange } from "../../../ipc/conversation";
 import {
@@ -141,7 +147,7 @@ export function plainIssueAt(
     const line = y === top ? here : lineAround(rows, { x: 0, y });
     if (y === top) first = mentions.length;
     mentions.push(...issueMentions(line.text));
-    y = lineEnd(rows, y) + 1;
+    y = lineBottom(rows, y) + 1;
   }
   const mention = mentions[first + index];
   const repository = readIssueMentions(mentions, context).resolutions[
@@ -161,21 +167,13 @@ export function plainIssueAt(
   };
 }
 
-/** The last row of the line row `y` is in: the soft-wrapped rows it goes on in. */
-function lineEnd(rows: Rows, y: number): number {
-  let bottom = y;
-  while (bottom + 1 < rows.height && rows.wrapped(bottom)) bottom++;
-  return bottom;
-}
-
 /** The text of the row at `at` with the soft-wrapped rows it goes on in, and the cell of each UTF-16 unit. */
 function lineAround(
   rows: Rows,
   at: Cell,
 ): { readonly text: string; readonly from: readonly Cell[] } {
-  let top = at.y;
-  while (top > 0 && rows.wrapped(top - 1)) top--;
-  const bottom = lineEnd(rows, at.y);
+  const top = lineTop(rows, at.y);
+  const bottom = lineBottom(rows, at.y);
   let text = "";
   const from: Cell[] = [];
   for (let y = top; y <= bottom; y++)
@@ -200,30 +198,12 @@ function cellsOf(
   const lastAt = line.from[endAt - 1];
   if (first === undefined || lastAt === undefined) return undefined;
   const inside =
-    (at.y > first.y || (at.y === first.y && at.x >= first.x)) &&
-    (at.y < lastAt.y ||
+    !before(at, first) &&
+    (!before(lastAt, at) ||
       (at.y === lastAt.y &&
-        (at.x <= lastAt.x ||
-          (at.x === lastAt.x + 1 && rows.cell(at.x, at.y) === ""))));
+        at.x === lastAt.x + 1 &&
+        rows.cell(at.x, at.y) === ""));
   if (!inside) return undefined;
-  const end =
-    lastAt.x + 1 < rows.width && rows.cell(lastAt.x + 1, lastAt.y) === ""
-      ? { x: lastAt.x + 1, y: lastAt.y }
-      : lastAt;
+  const end = lastCell(rows, lastAt);
   return { start: first, end };
-}
-
-/** The cells of a span, per row, to underline. */
-export function spanRows(
-  span: { readonly start: Cell; readonly end: Cell },
-  width: number,
-): { y: number; x0: number; x1: number }[] {
-  const out: { y: number; x0: number; x1: number }[] = [];
-  for (let y = span.start.y; y <= span.end.y; y++)
-    out.push({
-      y,
-      x0: y === span.start.y ? span.start.x : 0,
-      x1: y === span.end.y ? span.end.x : width - 1,
-    });
-  return out;
 }

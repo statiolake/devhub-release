@@ -1,7 +1,7 @@
 /**
  * What DevHub looks like, told to whatever wears it (`windowLook.ts`): each
  * wearer hears a change.
- * What the look is made of is `model/wire.ts`'s and `shellTheme.ts`'s.
+ * What the look is made of is `main/shell/snapshotWire.ts`'s and `shellTheme.ts`'s.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";

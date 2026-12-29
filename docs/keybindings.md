@@ -105,7 +105,7 @@ a page.
 layer has taken `global`'s and its region's (so a key bound there is said
 as a conflict). Each holds its own commands, `<place>:<id>`, and only
 them; such a command is bound nowhere else. One mechanism reads, checks,
-sends (`EditorKeybindingsWire.places`) and looks them up (`lookupPlace`);
+sends (`EditorKeybindings.places`) and looks them up (`lookupPlace`);
 what differs is only which page reads which.
 
 - `files` holds the file tree's file operations (`files:copy`,
@@ -377,7 +377,10 @@ the field. There `Return` and
 `Shift+Return` go to the next and the previous match, around the ends; from
 anywhere in the page `find_in_page_next` and `find_in_page_previous`
 (`<F3>`, `<S-F3>`) do. The key that opens it, pressed again, puts the
-keyboard back in the field with its words selected. `Esc` closes the bar and
+keyboard back in the field with its words selected. A bar opens with the
+words last searched for, on whichever page, selected; they are searched once
+the person asks (a step, a switch, the field changed), so opening it moves
+nothing. `Esc` closes the bar and
 gives the keyboard back to where it was, and the page stays at the match.
 The match it goes to is never under the bar: where it would be, the bar is
 just beneath it, until the next match is somewhere else. It searches:
@@ -547,7 +550,8 @@ URL, a Workspace's terminal (`ctx.workspaces`), its panes with
 `ctx.layout.pane([...])`, a new pane's command or Agent included, read
 settings): never this Mac's files or network by themselves, its secrets or
 the clipboard's contents. A file that does not load, and a command that throws, is
-said.
+said: a file as the person's own commands, with its path and why, until it
+is mended and reloaded.
 
 ## The command line
 

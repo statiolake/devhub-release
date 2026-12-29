@@ -4,12 +4,22 @@
  * itself is given, which holds no other.
  */
 
-import { accessSync, constants } from "node:fs";
+import { isRunnable } from "../../main/runtime/runnable.js";
 import { delimiter, join } from "node:path";
 
 export type ResolvedProgram =
   | { readonly kind: "found"; readonly path: string }
   | { readonly kind: "missing"; readonly searched: readonly string[] };
+
+/**
+ * `PATH`'s absolute folders alone: `.` or `node_modules/.bin` would be
+ * wherever the server starts, a repository's folder.
+ */
+function absoluteFolders(env: NodeJS.ProcessEnv): string[] {
+  return (env["PATH"] ?? "")
+    .split(delimiter)
+    .filter((dir) => dir.startsWith("/"));
+}
 
 /** A program by name on `PATH`, or a path as it is. */
 export function resolveProgram(
@@ -17,19 +27,10 @@ export function resolveProgram(
   env: NodeJS.ProcessEnv,
 ): ResolvedProgram {
   if (name.includes("/")) return { kind: "found", path: name };
-  // Only PATH's absolute folders: `.` or `node_modules/.bin` would be
-  // wherever the server starts, a repository's folder.
-  const searched = (env["PATH"] ?? "")
-    .split(delimiter)
-    .filter((dir) => dir.startsWith("/"));
+  const searched = absoluteFolders(env);
   for (const dir of searched) {
     const path = join(dir, name);
-    try {
-      accessSync(path, constants.X_OK);
-      return { kind: "found", path };
-    } catch {
-      // Not here: the next.
-    }
+    if (isRunnable(path)) return { kind: "found", path };
   }
   return { kind: "missing", searched };
 }
@@ -46,9 +47,6 @@ export const FALLBACK_PATH = "/usr/bin:/bin";
  * environment as spawned, after the wire's and a `resolveLaunch`'s.
  */
 export function absolutePath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const kept = (env["PATH"] ?? "")
-    .split(delimiter)
-    .filter((dir) => dir.startsWith("/"))
-    .join(delimiter);
+  const kept = absoluteFolders(env).join(delimiter);
   return { ...env, PATH: kept === "" ? FALLBACK_PATH : kept };
 }

@@ -21,6 +21,8 @@
  * back sorted by head with the primary's index.
  */
 
+import type { Eol } from "../../model/eol";
+import { compareRangesUsingEnds, overlapIn } from "../core/cursors";
 import type {
   ContentChange,
   Disposable,
@@ -32,10 +34,11 @@ import type {
   BufferId,
   CursorPlace,
   CursorPlaces,
+  Pos,
   Range,
   TextEdit,
 } from "../core/types";
-import { comparePos, isEmptyRange, rangeEnd, rangeStart } from "../core/types";
+import { primaryOf, comparePos, isEmptyRange } from "../core/types";
 import { monaco } from "./load";
 
 /** The one internal of `ITextModel` the buffer reads: the raw content event. */
@@ -51,21 +54,22 @@ interface ModelInternals {
   };
 }
 
+export function selectionOf(anchor: Pos, head: Pos): monaco.Selection {
+  return new monaco.Selection(
+    anchor.lineNumber,
+    anchor.column,
+    head.lineNumber,
+    head.column,
+  );
+}
+
 /** Engine places as Monaco selections: the primary first. */
 export function placesToSelections(places: CursorPlaces): monaco.Selection[] {
-  const primary = places.cursors[places.primary];
+  const primary = primaryOf(places);
   return [
     primary,
     ...places.cursors.filter((_, i) => i !== places.primary),
-  ].map(
-    (c) =>
-      new monaco.Selection(
-        c.anchor.lineNumber,
-        c.anchor.column,
-        c.head.lineNumber,
-        c.head.column,
-      ),
-  );
+  ].map((c) => selectionOf(c.anchor, c.head));
 }
 
 /** Monaco selections (the primary first) as places: sorted by head, equal heads merged. */
@@ -101,7 +105,8 @@ export function selectionsToPlaces(
   return { cursors, primary: primaryIndex };
 }
 
-function plainRange(r: monaco.IRange): Range {
+/** A range as one of ours: its four numbers, and nothing of Monaco's. */
+export function plainRange(r: monaco.IRange): Range {
   return {
     startLineNumber: r.startLineNumber,
     startColumn: r.startColumn,
@@ -170,7 +175,7 @@ export class MonacoBuffer implements TextBuffer {
     return this.model.getValue();
   }
 
-  getEOL(): "\n" | "\r\n" {
+  getEOL(): Eol {
     const eol = this.model.getEOL();
     if (eol !== "\n" && eol !== "\r\n") {
       throw new Error(`MonacoBuffer: a line end ${JSON.stringify(eol)}`);
@@ -198,19 +203,11 @@ export class MonacoBuffer implements TextBuffer {
   ): void {
     checkPlaces(this, before);
     for (const e of edits) checkRange(this, e.range);
-    const sorted = [...edits].sort(
-      (a, b) =>
-        comparePos(rangeEnd(a.range), rangeEnd(b.range)) ||
-        comparePos(rangeStart(a.range), rangeStart(b.range)),
+    const sorted = [...edits].sort((a, b) =>
+      compareRangesUsingEnds(a.range, b.range),
     );
-    for (let i = 0; i + 1 < sorted.length; i++) {
-      if (
-        comparePos(rangeStart(sorted[i + 1].range), rangeEnd(sorted[i].range)) <
-        0
-      ) {
-        throw new Error("MonacoBuffer: edits overlap");
-      }
-    }
+    if (overlapIn(sorted.map((e) => e.range)) !== undefined)
+      throw new Error("MonacoBuffer: edits overlap");
     if (edits.every((e) => e.text === "" && isEmptyRange(e.range))) {
       // Nothing changes: no version, no event, no undo group.
       checkPlaces(
@@ -331,7 +328,7 @@ export class EngineBuffer extends MonacoBuffer {
 export function createModel(
   text: string,
   init: {
-    readonly defaultEOL?: "\n" | "\r\n";
+    readonly defaultEOL?: Eol;
     readonly language?: string;
   } = {},
 ): monaco.editor.ITextModel {

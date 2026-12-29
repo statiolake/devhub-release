@@ -12,6 +12,17 @@
  * `conversation/dictation.test.tsx`.
  */
 
+import { QUIET } from "./quietBridge.testKit";
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { lessMotion } from "../motion.testKit";
+import { anAgentId } from "../../model/ids.testKit";
+import {
+  mic,
+  installAudio,
+  hear,
+  update,
+  fakeVoice,
+} from "../conversation/voice.testKit";
 import { taskId, escalationId } from "../../model/orchestrationIds";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -35,116 +46,15 @@ import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { askingTask, questionWire } from "./task.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { agentsValue } from "./agents.fixture";
-import { hostPlatform } from "../../model/keyNotation";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
-const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
-
-interface FakeProcessor {
-  onaudioprocess: ((event: unknown) => void) | null;
-}
-
-let processor: FakeProcessor | undefined;
-let tracksStopped = 0;
-const stream = { getTracks: () => [{ stop: () => void tracksStopped++ }] };
-
-function installAudio() {
-  processor = undefined;
-  tracksStopped = 0;
-  Object.defineProperty(navigator, "mediaDevices", {
-    configurable: true,
-    value: {
-      getUserMedia: vi.fn(() => Promise.resolve(stream)),
-      enumerateDevices: vi.fn(() => Promise.resolve([])),
-    },
-  });
-  class FakeAudioContext {
-    readonly sampleRate = 48_000;
-    readonly destination = {};
-    createMediaStreamSource() {
-      return { connect() {}, disconnect() {} };
-    }
-    createScriptProcessor() {
-      const made = { onaudioprocess: null, connect() {}, disconnect() {} };
-      processor = made;
-      return made;
-    }
-    createAnalyser() {
-      return {
-        fftSize: 2048,
-        smoothingTimeConstant: 0.8,
-        getFloatTimeDomainData(into: Float32Array) {
-          into.fill(0.1);
-        },
-      };
-    }
-    close() {
-      return Promise.resolve();
-    }
-  }
-  vi.stubGlobal("AudioContext", FakeAudioContext);
-  // jsdom lays nothing out, so there is nothing for a node's popover to
-  // watch its pane's size by.
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-}
-
-function hear(samples: number) {
-  act(() =>
-    processor!.onaudioprocess!({
-      inputBuffer: {
-        getChannelData: () => new Float32Array(samples).fill(0.2),
-      },
-    }),
-  );
-}
-
-type UpdateListener = Parameters<VoiceApi["onUpdate"]>[0];
-type StatusListener = Parameters<VoiceApi["onStatus"]>[0];
-let updateListener: UpdateListener | undefined;
-
-function update(committed: string, tentative = "") {
-  act(() => updateListener?.({ session: 7, update: { committed, tentative } }));
-}
-
-function fakeVoice(): VoiceApi {
-  updateListener = undefined;
-  return {
-    onStatus: vi.fn((listener: StatusListener) => {
-      listener({ available: true });
-      return () => undefined;
-    }),
-    setUp: vi.fn(() => Promise.resolve(true)),
-    requestMicrophone: vi.fn(() => Promise.resolve(true)),
-    warm: vi.fn(() => Promise.resolve()),
-    begin: vi.fn(() => Promise.resolve(7)),
-    audio: vi.fn(),
-    end: vi.fn(() => Promise.resolve("直して")),
-    cancel: vi.fn(),
-    onUpdate: vi.fn((listener: UpdateListener) => {
-      updateListener = listener;
-      return () => {
-        updateListener = undefined;
-      };
-    }),
-  };
-}
 
 const answerEscalation = vi.fn(() => Promise.resolve());
 
 function bridge(voice: VoiceApi | undefined) {
   window.devhub = {
-    onSnapshot: () => () => undefined,
+    ...QUIET,
     saveDraft: () => Promise.resolve(true),
-    onDraftElsewhere: () => () => undefined,
-    onDraftPictures: () => () => undefined,
     getDraftPictures: () => Promise.resolve([]),
     addDraftPicture: () => Promise.resolve(null),
     dropDraftPicture: () => Promise.resolve(),
@@ -164,7 +74,7 @@ const NOW = Date.now();
 const BOARD: OrchestratorBoardWire = {
   ...EMPTY_BOARD,
   revision: 1,
-  orchestratorAgentId: "orch",
+  orchestratorAgentId: anAgentId("orch"),
   tasks: [
     askingTask(taskId(1), {
       title: "本番マイグレーションの実行承認",
@@ -185,12 +95,7 @@ const BOARD: OrchestratorBoardWire = {
 /** The board, with escalation #1 open over it. */
 function open(voice: VoiceApi | undefined): HTMLTextAreaElement {
   bridge(voice);
-  window.matchMedia = ((query: string) => ({
-    matches: query.includes("prefers-reduced-motion: reduce"),
-    media: query,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-  })) as unknown as typeof window.matchMedia;
+  lessMotion();
   const view = (orchestratorView?: object) => (
     <AgentsValueProvider
       value={agentsValue({
@@ -269,9 +174,9 @@ describe("dictating an answer to an escalation", () => {
       }).words,
     ).toBe("これを直して今");
     expect(answerEscalation).not.toHaveBeenCalled();
-    expect(tracksStopped).toBe(1);
+    expect(mic.tracksStopped).toBe(1);
     // Sent as anything typed: ⌘Return, and back to the board.
-    fireEvent.keyDown(answer(), { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(answer(), { key: "Enter", ...COMMAND_HELD });
     expect(answerEscalation).toHaveBeenCalledWith(
       1,
       "これを直して今",
@@ -315,7 +220,12 @@ describe("dictating an answer to an escalation", () => {
 
   it("starts and stops on ⌘⇧M in the field", async () => {
     open(fakeVoice());
-    const shortcut = { code: "KeyM", key: "M", ...SUBMIT, shiftKey: true };
+    const shortcut = {
+      code: "KeyM",
+      key: "M",
+      ...COMMAND_HELD,
+      shiftKey: true,
+    };
     fireEvent.keyDown(answer(), shortcut);
     await screen.findByRole("button", { name: "音声入力を停止" });
     hear(4800);
@@ -332,7 +242,7 @@ describe("dictating an answer to an escalation", () => {
     fireEvent.keyDown(answer(), { key: "Escape" });
     expect(voice.cancel).toHaveBeenCalledWith(7);
     expect(voice.end).not.toHaveBeenCalled();
-    expect(tracksStopped).toBe(1);
+    expect(mic.tracksStopped).toBe(1);
     expect(document.querySelector(".orchestrator-reading")).not.toBeNull();
     expect(answer().value).toBe("");
     fireEvent.keyDown(answer(), { key: "Escape" });

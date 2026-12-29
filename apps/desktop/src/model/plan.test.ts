@@ -1,3 +1,4 @@
+import { aGate } from "./plan.testKit.js";
 import {
   taskId,
   type TaskId,
@@ -32,15 +33,14 @@ function task(id: TaskId, patch: Partial<PlanTask> = {}): PlanTask {
 }
 
 function gate(id: GateId, patch: Partial<Gate> = {}): Gate {
-  return {
+  return aGate({
     id,
     conditions: [
       { kind: "changed", item: "https://github.com/acme/web/issues/1" },
     ],
     by: { kind: "party", name: "upstream maintainer" },
-    createdAt: 0,
     ...patch,
-  };
+  });
 }
 
 function edge(from: string, to: string): PlanEdge {
@@ -123,19 +123,12 @@ describe("waiting is derived", () => {
     const tasks = [task(taskId(1)), task(taskId(2)), task(taskId(3))];
     const edges = [edge("t1", "t3"), edge("t2", "t3")];
     expect(plan(tasks, edges).taskState(taskId(3))).toBe("waiting");
-    const oneDone = [
-      task(taskId(1), { done: { at: 5 } }),
-      task(taskId(2)),
-      task(taskId(3)),
-    ];
-    expect(plan(oneDone, edges).taskState(taskId(3))).toBe("waiting");
-    const bothDone = [
-      task(taskId(1), { done: { at: 5 } }),
-      task(taskId(2), { done: { at: 6 } }),
-      task(taskId(3)),
-    ];
-    expect(plan(bothDone, edges).taskState(taskId(3))).toBe("runnable");
-    expect(plan(bothDone, edges).taskState(taskId(1))).toBe("done");
+    // A task closed leaves the plan, with its edges.
+    const oneDone = [task(taskId(2)), task(taskId(3))];
+    expect(plan(oneDone, [edge("t2", "t3")]).taskState(taskId(3))).toBe(
+      "waiting",
+    );
+    expect(plan([task(taskId(3))], []).taskState(taskId(3))).toBe("runnable");
   });
 
   it("arms a gate once what is before it is satisfied, and it holds what is after it until met", () => {
@@ -145,19 +138,22 @@ describe("waiting is derived", () => {
     expect(p.gateState(gateId(1))).toBe("waiting");
     expect(p.armedAt(gateId(1))).toBeUndefined();
     const armed = plan(
-      [task(taskId(1), { done: { at: 50 } }), task(taskId(2))],
-      edges,
-      [gate(gateId(1))],
+      [task(taskId(2))],
+      [edge("g1", "t2")],
+      [gate(gateId(1), { createdAt: 50 })],
     );
     expect(armed.gateState(gateId(1))).toBe("open");
     expect(armed.armedAt(gateId(1))).toBe(50);
     expect(armed.taskState(taskId(2))).toBe("waiting");
-    const met = plan(
-      [task(taskId(1), { done: { at: 50 } }), task(taskId(2))],
-      edges,
-      [gate(gateId(1), { satisfied: { at: 60, how: "changed" } })],
+    // What was before it closed later: armed from then.
+    const freed = plan(
+      [task(taskId(2))],
+      [edge("g1", "t2")],
+      [gate(gateId(1), { createdAt: 50, freedAt: 60 })],
     );
-    expect(met.gateState(gateId(1))).toBe("met");
+    expect(freed.armedAt(gateId(1))).toBe(60);
+    // Met, it leaves the plan with its edges.
+    const met = plan([task(taskId(2))], []);
     expect(met.taskState(taskId(2))).toBe("runnable");
   });
 });
@@ -248,14 +244,13 @@ describe("deadlines: weights, the backward pass, optional deadlines", () => {
     // (2, then 4), but the window stays shared over 4.
     const done = plan(
       [
-        task(taskId(1), { estimate: "L", done: { at: 1 } }),
         task(taskId(2), { estimate: "M" }),
         task(taskId(4), {
           estimate: "L",
           deadline: { ...deadline, weight0: 4 * UNIT_MS },
         }),
       ],
-      [edge("t1", "t4"), edge("t2", "t4")],
+      [edge("t2", "t4")],
     );
     expect(done.latestFinish().get("t2")!.at).toBeCloseTo(D / 2);
   });
@@ -351,7 +346,10 @@ describe("urgency: remaining weight / W0 against remaining time / R0", () => {
   });
 
   it("moves the moment as work is done (the numerator is current)", () => {
-    const one = chain([{ done: { at: 1 } }, {}, {}]);
+    const one = plan(
+      [task(taskId(2)), task(taskId(3), { deadline })],
+      [edge("t2", "t3")],
+    );
     // W = 2 units: (2 − 0.5)/3 = 0.5 > (30 − t)/30 ⇔ t > 15h.
     expect(one.urgency(taskId(3), 2 * H)!.at).toBe(15 * H + 1);
   });
@@ -442,9 +440,6 @@ describe("root causes: the deepest stalled node, never the waiters", () => {
     // Armed at its creation (0): first due an interval on.
     expect(p.checkDueAt(gateId(1))).toBe(every);
     expect(p.nextCheckAt(0)).toBe(every);
-    // Saving asks less often: its own interval, its own slots.
-    expect(p.checkEvery(gateId(1), 4 * every)).toBe(4 * every);
-    expect(p.checkDueAt(gateId(1), 4 * every)).toBe(4 * every);
     // Unanswered, it is asked again (gate.check), never stalled for it:
     // a stall is the expected time's alone.
     expect(p.stalledRoots(10 * every)).toEqual([]);
@@ -556,13 +551,7 @@ describe("scopes and conflicts", () => {
         [edge("t1", "t4"), edge("t4", "t2")],
       ).scopeConflicts(),
     ).toEqual([]);
-    expect(
-      plan([
-        a,
-        scoped(taskId(2), b.scope as string[], { done: { at: 1 } }),
-        c,
-      ]).scopeConflicts(),
-    ).toEqual([]);
+    expect(plan([a, c]).scopeConflicts()).toEqual([]);
   });
 });
 

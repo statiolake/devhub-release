@@ -14,6 +14,7 @@
  * `command = ""` rather than an absence.
  */
 
+import { aKeybindingSpec } from "../model/keybindings.testKit";
 import { displayKeys } from "../model/keyNotation";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -36,7 +37,7 @@ afterEach(cleanup);
 
 /** One of the person's entries in `global`. */
 function bind(keys: string, command: string): KeybindingSpec {
-  return { keys, in: ["global"], command, args: [] };
+  return aKeybindingSpec({ keys, in: ["global"], command });
 }
 
 async function open(keybindings: readonly KeybindingSpec[] = []) {

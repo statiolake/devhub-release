@@ -28,7 +28,7 @@ const saidOf = (what: string): string =>
 export function convertedToCurrent(
   value: Record<string, unknown>,
   now: number,
-): TasksFileRead {
+): Omit<TasksFileRead, "setAside" | "ended"> {
   const version = value["version"];
   if (version === 1) {
     const converted = migrateTasksV1(value, now);

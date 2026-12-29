@@ -14,6 +14,9 @@
  * leader; what is refused says who may run it and what to do instead.
  */
 
+import { AGENT_CALLERS } from "../../../model/agentCallers.js";
+import { PROXY_ANSWER } from "../../../model/ruleCards.js";
+import { RUNG_WORDS } from "../../../model/row.js";
 import { openAgent } from "./agents.js";
 import type { AgentId } from "../../../model/ids.js";
 import { escalationRef } from "../../../model/raised.js";
@@ -25,6 +28,7 @@ import {
 	onlyReads,
 	type VerbCaller,
 	type VerbCard,
+	readsConversation,
 } from "../../../model/verbCards.js";
 import { Refusal } from "../../../model/refusal.js";
 import { isQuitting } from "../../shell/lifecycle.js";
@@ -35,6 +39,8 @@ import type { TellCommand } from "./command.js";
 import type { TellPorts } from "./ports.js";
 import { commandSubjects } from "./subjects.js";
 import { isDeliverySession } from "../../../model/ownSessions.js";
+
+const IN_DIRECT_TALK = "マスターと直接会話中です。";
 
 export type RunVerdict =
 	/** Not run: the words say why and what to do instead. */
@@ -104,21 +110,17 @@ export function callerDecides(command: TellCommand): boolean {
 }
 
 const NAMES: Readonly<Record<VerbCaller, string>> = {
-	person: "マスター",
-	leader: "リーダー",
-	member: "タスクのメンバー",
+	person: RUNG_WORDS.master,
+	leader: RUNG_WORDS.leader,
+	member: `タスクの${RUNG_WORDS.member}`,
 	agent: "タスクに付いていないエージェント",
 };
 
-const AGENTS: readonly VerbCaller[] = ["leader", "member", "agent"];
-
 /** Who may, as a refusal names them. */
 function namesOf(by: readonly VerbCaller[]): string {
-	const every = AGENTS.every((one) => by.includes(one));
+	const every = AGENT_CALLERS.every((one) => by.includes(one));
 	return [
-		...by
-			.filter((one) => !every || !AGENTS.includes(one))
-			.map((one) => NAMES[one]),
+		...by.filter((one) => !every || one === "person").map((one) => NAMES[one]),
 		...(every ? ["エージェント"] : []),
 	].join("と");
 }
@@ -213,9 +215,8 @@ function screeningReads(
 	command: TellCommand,
 ): string | undefined {
 	const own = context?.screening ?? [];
-	if (own.length === 0 || cardOf(command.verb)?.class !== "transcript")
-		return undefined;
-	return `代理判断中のリーダーの番 (${own.map(escalationRef).join(", ")}) は会話を読みません (${command.verb})。報告の本文・添付・リンク、タスクの Issue と PR、会話にある「■ リーダーの記憶」だけで代理回答してください (escalation screen ${own.join(",")} answer --text "<メンバーへの言葉>" --reason "<理由>")。確かめてほしいことは、その言葉でメンバーに頼めます。${troubleLine(context?.task)}`;
+	if (own.length === 0 || !readsConversation(command.verb)) return undefined;
+	return `代理判断中のリーダーの番 (${own.map(escalationRef).join(", ")}) は会話を読みません (${command.verb})。報告の本文・添付・リンク、タスクの Issue と PR、会話にある「■ リーダーの記憶」だけで代理回答してください (escalation screen ${own.join(",")} ${PROXY_ANSWER})。確かめてほしいことは、その言葉でメンバーに頼めます。${troubleLine(context?.task)}`;
 }
 
 /**
@@ -240,19 +241,19 @@ function inDirectTalk(
 	};
 	if (inDirect(self)) {
 		if (card?.inDirectTalk === "person")
-			return "マスターと直接会話中です。エスカレーションせず、返答の中でここで聞いてください。直接会話が終わるとエスカレーションが使えるようになります。";
+			return `${IN_DIRECT_TALK}エスカレーションせず、返答の中でここで聞いてください。直接会話が終わるとエスカレーションが使えるようになります。`;
 		if (
 			card?.inDirectTalk === "leader" &&
 			fields.agent !== undefined &&
 			call.agentIdOf(fields.agent) === ports.orchestrator.orchestratorAgentId
 		)
-			return "マスターと直接会話中です。リーダーではなく、返答の中でマスターに伝えてください。";
+			return `${IN_DIRECT_TALK}リーダーではなく、返答の中でマスターに伝えてください。`;
 	}
 	if (card?.cutsIn !== true || !call.callerIsOrchestratorSide())
 		return undefined;
 	const named = fields.agent ?? fields.session;
 	if (named === undefined || !inDirect(call.agentIdOf(named))) return undefined;
-	return `エージェント ${named} はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。`;
+	return `エージェント ${named} は${IN_DIRECT_TALK}割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。`;
 }
 
 /**

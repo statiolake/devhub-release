@@ -9,6 +9,7 @@
  * it is made (`lifecycle.ts`): a start that is quit ends at the step it is in.
  */
 
+import { START_STEPS } from "./startSteps.js";
 import { homedir } from "node:os";
 import {
 	childEnvironmentMade,
@@ -16,7 +17,7 @@ import {
 	type LoginEnvironment,
 } from "./loginEnvironment.js";
 import { join } from "node:path";
-import { APP_ROOT } from "./appRoot.js";
+import { APP_ROOT, preloadPath } from "./appRoot.js";
 import { createAppController, type AppController } from "./appController.js";
 import { installMainFailureRoot } from "./mainFailureRoot.js";
 import { appearanceMode } from "./appearanceMode.js";
@@ -27,17 +28,14 @@ import {
 } from "./themePublication.js";
 import { themeFilePath } from "../../model/publishedTheme.js";
 import { themeSettings } from "./themeSettings.js";
-import {
-	registerShellPageProtocol,
-	SHELL_ORIGIN,
-} from "./shellPageProtocol.js";
+import { registerShellPageProtocol } from "./shellPageProtocol.js";
 import { electron } from "../electron.js";
 import { installWebFrames } from "./framesProtocol.js";
 import { pageIpc } from "../pageIpc.js";
 import { changed, onPhoneState, stateNow } from "../pageStates.js";
 import { createShellWindow, shellWindow } from "./shellWindow.js";
 import { isQuitting, quitSignal, runs } from "./lifecycle.js";
-import { noticeOf } from "./notices.js";
+import { noticeAbout } from "./notices.js";
 import { installRendererRecovery } from "./pageRecovery.js";
 import {
 	installSettingsWindow,
@@ -67,7 +65,7 @@ import { RunningSettings } from "./runningSettings.js";
 import { checkExtensionsAtStart } from "../extensions/service.js";
 import { ExtensionPresses } from "../extensions/presses.js";
 import { EXTENSION_CALLS } from "../../ipc/extensions.js";
-import { errorWireAt, failureText, withDetail } from "../../model/failure.js";
+import { failureText } from "../../model/failure.js";
 import { finderOpen, finderOpens } from "./openFromFinder.js";
 import { mainWindowPlace } from "./mainWindowPlace.js";
 import { pageWindows } from "./pageWindow.js";
@@ -102,13 +100,7 @@ import { callsOf, type Opened } from "../startGate.js";
 import { StartPlan } from "./startPlan.js";
 import { sayUnwrittenFiles } from "./startNotices.js";
 import { extensionLog } from "./installedExtensions.js";
-
-/** The pages' preloads, one per page, in one directory, named after the page. */
-const preload = (page: string): string =>
-	// Which preload a page is loaded with is what decides what that page can
-	// spell: see `ipc/contract.ts` for the bridges and
-	// `scripts/build-preloads.mjs` for why they are six bundles rather than one.
-	join(APP_ROOT, "out", "preload", `${page}.js`);
+import { SHELL_DOCUMENT } from "../../model/origins.js";
 
 export async function bootstrapShell(userDataPath: string): Promise<void> {
 	const start = new DevhubStart<ControlHandlers>();
@@ -181,7 +173,7 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 			// that silently does nothing is worse than one that says DevHub is not
 			// running.
 			.step({
-				name: "devhubコマンドの受付",
+				name: START_STEPS.commands,
 				run: async () => {
 					await doors.open(userDataPath, start);
 					runs({
@@ -197,7 +189,7 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 			// (`runningSettings.ts`). A file DevHub cannot use is the defaults here
 			// and one notice once there is a page to show it on.
 			.step({
-				name: "設定の読み込み",
+				name: START_STEPS.settings,
 				run: async () => ({
 					settings: await RunningSettings.open(activeProfile(), homedir()),
 				}),
@@ -222,7 +214,7 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 			})
 			// The window is created first: the controller is built around it.
 			.step({
-				name: "ウインドウの作成",
+				name: START_STEPS.window,
 				run: ({ settings }) => {
 					registerShellPageProtocol(join(APP_ROOT, "dist", "shell"), () =>
 						shellTheme().palette(),
@@ -231,8 +223,8 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 					installWebFrames();
 					const { place, refused } = mainWindowPlace(userDataPath);
 					createShellWindow(
-						preload("shell"),
-						`${SHELL_ORIGIN}/index.html`,
+						preloadPath("shell"),
+						SHELL_DOCUMENT,
 						shellTheme().palette(),
 						settings.config.appearance.title_bar,
 						place,
@@ -244,7 +236,7 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 			// writes it as DevHub quits: a quit never finds a state that was read,
 			// or marked as this run's, and has nobody to write it.
 			.step({
-				name: "前回の状態の読み込み",
+				name: START_STEPS.lastState,
 				run: async ({ settings }) => {
 					const controller = await createAppController(
 						userDataPath,
@@ -257,14 +249,15 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 			})
 			// The window's document is read while the rest is made: the window
 			// appears in the theme's ground, and the page is there once what it
-			// draws is. It asks for nothing until it is told that what answers it is
-			// there (`openWindow`).
+			// draws is. It says that it is read, and asks for nothing until it is told
+			// that what answers it is there (`openWindow`).
 			.step({
 				name: "画面の読み込みの開始",
 				run: ({ controller }) => {
 					sayOnThePages(controller);
 					shellWindow().openPage();
 				},
+				opens: () => OPENS_PAGE_READ,
 			})
 			.step({
 				name: "ほかのウインドウとメニューの用意",
@@ -287,7 +280,7 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 			// so does one nobody has thought of. A state is never among those that
 			// wait: it says what stands, or nothing yet.
 			.step({
-				name: "画面の表示",
+				name: START_STEPS.screen,
 				run: ({ controller }) => {
 					// Registering this listener publishes the current answer, so it is
 					// made before the first thing the document is told.
@@ -300,7 +293,7 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 					opensWithoutPrograms((editor) => controller.filesHere(editor)),
 			})
 			.step({
-				name: "ログインシェルの環境の読み取り",
+				name: START_STEPS.loginEnvironment,
 				run: async ({ controller, login }) => {
 					const answered = await login;
 					// One that a quit ended was given up on, and did not fail.
@@ -308,7 +301,7 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 				},
 			})
 			.step({
-				name: "ターミナルの起動",
+				name: START_STEPS.terminals,
 				run: ({ controller }) => {
 					controller.startTerminals();
 				},
@@ -320,7 +313,7 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 				},
 			})
 			.step({
-				name: "起動の記録",
+				name: START_STEPS.record,
 				run: ({ controller }) => controller.recordRun(),
 			})
 			.step({
@@ -366,6 +359,15 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 			})
 	);
 }
+
+/**
+ * The document's word that it is read, which the start waits for
+ * (`ShellWindow.pageRead`): held at the gate, it would come only after the wait
+ * for it had run out. Exported for its test.
+ */
+export const OPENS_PAGE_READ: readonly Opened[] = [
+	callsOf(WINDOW_CALLS, ["started"]),
+];
 
 /**
  * What the window drawn before the login shell has answered may ask and do:
@@ -508,9 +510,7 @@ function sayOnThePages(controller: AppController): void {
 		controller.windowLook.publishAppearance();
 	});
 	for (const problem of shellTheme().takeProblems()) {
-		controller.notices.report(
-			noticeOf(withDetail(errorWireAt("color_theme_unavailable"), problem)),
-		);
+		controller.notices.report(noticeAbout("color_theme_unavailable", problem));
 	}
 }
 
@@ -524,7 +524,7 @@ function installWindows(
 	installSettingsWindow({
 		settings,
 		logDirectory: logDirectoryFor(userDataPath),
-		preloadPath: preload("settings"),
+		preloadPath: preloadPath("settings"),
 		previousExit: () => controller.previousExit(),
 		launchEnvironment: childEnvironmentMade,
 		loginEnvironment: () => login,
@@ -543,7 +543,7 @@ function installWindows(
 	});
 
 	installTaskManagerWindow({
-		preloadPath: preload("taskManager"),
+		preloadPath: preloadPath("taskManager"),
 		read: () => controller.taskManager.read(),
 		processAt,
 		stopAgent: (agentId) => {
@@ -558,7 +558,7 @@ function installWindows(
 	});
 
 	installTokenManagerWindow({
-		preloadPath: preload("tokenManager"),
+		preloadPath: preloadPath("tokenManager"),
 		tokens: (query) => controller.tokenReports.report(query),
 	});
 }

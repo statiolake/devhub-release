@@ -4,14 +4,13 @@
  * a reference shown, a command naming it —, never by the loop.
  */
 
-import { type Numbered } from "../../model/archive.js";
-import { type TaskId } from "../../model/orchestrationIds.js";
 import { gitHubUrlKey } from "../../model/github.js";
 import {
 	closedTrouble,
 	closedEscalation,
-	closedTask,
 	type Closed,
+	type ClosedTask,
+	type Numbered,
 	closedKey,
 } from "../../model/archive.js";
 import { archiveLine, readArchive } from "../../model/tasksStorage/archive.js";
@@ -37,6 +36,11 @@ export class TaskArchive {
 	/** What left the tasks file by a write over `before` (`leaving`), to be appended with it. */
 	left(before: TasksFile, file: TasksFile, after: TasksFile): void {
 		this.#due.push(...leaving(before, file, after, Date.now()));
+	}
+
+	/** Tasks closed, to be appended with the write they left by. */
+	closing(tasks: readonly ClosedTask[]): void {
+		this.#due.push(...tasks);
 	}
 
 	/** How many wait to be appended: what `takeBack` goes back to. */
@@ -117,10 +121,10 @@ export class TaskArchive {
 }
 
 /**
- * What leaves the tasks file by a write (`TaskStore`'s commit): each task, escalation
- * and trouble `before` holds and `after` does not, as it stood last —
- * in `file`, the write as made, when it is there (a task done), else in
- * `before` (one dropped) — with how it closed.
+ * What leaves the tasks file by a write (`TaskStore`'s commit) but for its
+ * tasks (`TaskArchive.closing`): each escalation and trouble `before` holds
+ * and `after` does not, as it stood last — in `file`, the write as made — with
+ * how it closed.
  */
 function leaving(
 	before: TasksFile,
@@ -138,13 +142,7 @@ function leaving(
 			.filter((one) => !held.has(one.id))
 			.map((one) => made.find((each) => each.id === one.id) ?? one);
 	};
-	// Its close as decided, as it stood before the close took it off.
-	const decided = (id: TaskId) =>
-		before.tasks.find((one) => one.id === id)?.cleanupHold;
 	return [
-		...gone(before.tasks, file.tasks, after.tasks).map((one) =>
-			closedTask(one, now, one.cleanupHold ?? decided(one.id)),
-		),
 		...gone(before.escalations, file.escalations, after.escalations).map(
 			(one) => closedEscalation(one, now),
 		),

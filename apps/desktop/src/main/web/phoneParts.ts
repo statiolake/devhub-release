@@ -5,19 +5,19 @@
  * the parts of DevHub that do it.
  */
 
+import { endsPicker } from "../../ipc/workspaceOpening.js";
 import { randomUUID } from "node:crypto";
 import type { WorkspacePickerEvent } from "../../ipc/workspaceOpening.js";
 import type { Config } from "../../model/config.js";
 import { startWorkspacePicker } from "../shell/workspacePicker.js";
 import { PHONE_PAGE_CALLS, PHONE_STREAM_CALLS } from "../../ipc/webWire.js";
 import { PHONE_EDIT_CALLS } from "../../ipc/conversation.js";
-import type { AgentId } from "../../model/ids.js";
 import {
 	NOT_A_PHONE_COMMAND,
 	phoneCommandOf,
 } from "../../model/phoneCommands.js";
 import { electron } from "../electron.js";
-import { answerCalls, type PageIpc, pageIpcHandler } from "../pageIpc.js";
+import { answerCalls, pageIpcHandler, type PageAnswers } from "../pageIpc.js";
 import { InvariantViolation } from "../../model/invariant.js";
 import { runNamedCommand, type ChordHost } from "../shell/keyboard.js";
 import type { DevhubLinks } from "../shell/devhubLinks.js";
@@ -50,7 +50,7 @@ export interface PhoneParts {
  * conversations its pages follow.
  */
 export function answerPhone(
-	ipc: Pick<PageIpc, "handle" | "on">,
+	ipc: PageAnswers,
 	parts: PhoneParts,
 ): Pick<WebServerOptions, "handler" | "conversations"> {
 	const conversations = followed(parts);
@@ -70,8 +70,7 @@ export function answerPhone(
 					randomUUID(),
 					(event) => {
 						found.push(event);
-						if (event.kind === "completed" || event.kind === "cancelled")
-							resolve(found);
+						if (endsPicker(event)) resolve(found);
 					},
 				);
 			});
@@ -86,9 +85,9 @@ export function answerPhone(
 	});
 	answerCalls(ipc, PHONE_STREAM_CALLS, {
 		attach: (stream, agentId, lacks) =>
-			conversations.attach(stream, agentId as AgentId, lacks),
+			conversations.attach(stream, agentId, lacks),
 		detach: (stream, agentId) => {
-			conversations.detach(stream, agentId as AgentId);
+			conversations.detach(stream, agentId);
 		},
 		streamAlive: (stream, question) => {
 			stream.alive(question);
@@ -96,14 +95,14 @@ export function answerPhone(
 	});
 	answerCalls(ipc, PHONE_EDIT_CALLS, {
 		startEditingPending: async (session, agentId, pending) => {
-			const its = await parts.conversations.of(agentId as AgentId);
+			const its = await parts.conversations.of(agentId);
 			await its.startEditingPending(
 				pending,
-				conversations.editor(session, agentId as AgentId),
+				conversations.editor(session, agentId),
 			);
 		},
 		stopEditingPending: async (session, agentId, pending) => {
-			const its = await parts.conversations.of(agentId as AgentId);
+			const its = await parts.conversations.of(agentId);
 			await its.stopEditingPending(pending, heldEditor(session));
 		},
 	});

@@ -1,11 +1,11 @@
 /** The machine and the profiles the tests of the CLIs' sessions read with. */
 
+import { anExecResult } from "../../runtime/runtime.testKit.js";
 import { readsTexts } from "../../runtime/textFile.testKit.js";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SessionProfile } from "./sessionReading.js";
 import { agentProfileId, sessionId } from "../../../model/ids.js";
-import { errorWire } from "../../../model/failure.js";
 import { type Runtime, RuntimeFileError } from "../../runtime/runtime.js";
 import { readFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
@@ -42,17 +42,6 @@ export async function touch(path: string, seconds: number): Promise<void> {
 }
 
 /** What a failure is drawn as: its code, and the sentence its raiser wrote. */
-export async function drawnAs(settled: Promise<unknown>) {
-	return errorWire(
-		await settled.then(
-			() => {
-				throw new Error("it did not fail");
-			},
-			(failure: unknown) => failure,
-		),
-	);
-}
-
 /** `runtime`, on which a program writes `stdout` and `stderr` and ends. */
 export const programSaying = (
 	runtime: Runtime,
@@ -60,13 +49,7 @@ export const programSaying = (
 	stderr = "",
 ): Runtime => ({
 	...runtime,
-	exec: () =>
-		Promise.resolve({
-			code: 0,
-			signal: null,
-			stdout: Buffer.from(stdout),
-			stderr: Buffer.from(stderr),
-		}),
+	exec: () => Promise.resolve(anExecResult({ stdout, stderr })),
 });
 
 /**
@@ -116,12 +99,13 @@ export function fakeRuntime(home: string): Runtime {
 							reject(unread);
 							return;
 						}
-						resolve({
-							code: error ? ((error as { code?: number }).code ?? 1) : 0,
-							signal: null,
-							stdout,
-							stderr,
-						});
+						resolve(
+							anExecResult({
+								code: error ? ((error as { code?: number }).code ?? 1) : 0,
+								stdout,
+								stderr,
+							}),
+						);
 					},
 				);
 				if (request.stdin === undefined) return;

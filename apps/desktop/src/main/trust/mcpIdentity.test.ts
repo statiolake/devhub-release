@@ -1,3 +1,4 @@
+import { aMcpServerConfig } from "./mcpServers.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	launcherPackage,
@@ -10,53 +11,49 @@ import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 
 describe("the package a launcher runs", () => {
-	it("is read past each launcher's own flags", () => {
-		expect(
-			launcherPackage("npx", ["-y", "@acme/docs@1.2.3", "--port", "1"]),
-		).toEqual({
-			launcher: "npx",
-			ecosystem: "npm",
-			spec: "@acme/docs@1.2.3",
-		});
-		expect(
-			launcherPackage("/usr/local/bin/npx", ["--package", "a@2", "a-bin"]),
-		).toMatchObject({ spec: "a@2" });
-		expect(launcherPackage("pnpm", ["dlx", "srv"])).toMatchObject({
-			launcher: "pnpm dlx",
-			spec: "srv",
-		});
-		expect(launcherPackage("bunx", ["--bun", "srv@1.0.0"])).toMatchObject({
-			launcher: "bunx",
-			spec: "srv@1.0.0",
-		});
-		expect(
-			launcherPackage("uvx", ["--python", "3.12", "mcp-server-git"]),
-		).toMatchObject({ ecosystem: "pypi", spec: "mcp-server-git" });
-		expect(
-			launcherPackage("uvx", ["--from", "pkg==1.0", "tool"]),
-		).toMatchObject({ spec: "pkg==1.0" });
-		expect(
-			launcherPackage("pipx", ["run", "--spec", "x==2", "x"]),
-		).toMatchObject({ launcher: "pipx run", spec: "x==2" });
-		expect(
-			launcherPackage("docker", [
-				"run",
-				"-i",
-				"--rm",
-				"-e",
-				"TOKEN",
-				"-v",
-				"/a:/b",
-				"ghcr.io/acme/mcp:1",
-				"serve",
-			]),
-		).toEqual({
-			launcher: "docker run",
-			ecosystem: "docker",
-			spec: "ghcr.io/acme/mcp:1",
-		});
-		expect(launcherPackage("node", ["server.js"])).toBeUndefined();
-		expect(launcherPackage("pnpm", ["install"])).toBeUndefined();
+	it.each([
+		["npx -y @acme/docs@1.2.3 --port 1", "npx", "npm", "@acme/docs@1.2.3"],
+		["/usr/local/bin/npx --package a@2 a-bin", "npx", "npm", "a@2"],
+		["npm exec srv@1.0.0", "npm exec", "npm", "srv@1.0.0"],
+		["npm exec --yes -- srv --port 1", "npm exec", "npm", "srv"],
+		["npm x --package=a@2 -- a-bin", "npm exec", "npm", "a@2"],
+		["npm --package=a@2 exec a-bin", "npm exec", "npm", "a@2"],
+		["pnpm dlx srv", "pnpm dlx", "npm", "srv"],
+		["pnpm --silent dlx srv", "pnpm dlx", "npm", "srv"],
+		["pnpx srv@1.0.0", "pnpm dlx", "npm", "srv@1.0.0"],
+		["bunx --bun srv@1.0.0", "bunx", "npm", "srv@1.0.0"],
+		["bun x srv", "bunx", "npm", "srv"],
+		["uvx --python 3.12 mcp-server-git", "uvx", "pypi", "mcp-server-git"],
+		["uvx --from pkg==1.0 tool", "uvx", "pypi", "pkg==1.0"],
+		["uv tool run srv", "uvx", "pypi", "srv"],
+		["pipx run --spec x==2 x", "pipx run", "pypi", "x==2"],
+		[
+			"docker run -i --rm -e TOKEN -v /a:/b ghcr.io/acme/mcp:1 serve",
+			"docker run",
+			"docker",
+			"ghcr.io/acme/mcp:1",
+		],
+	])("is read past the launcher's own flags: %s", (line, name, eco, spec) => {
+		const [command, ...args] = line.split(" ");
+		const found = launcherPackage(command!, args);
+		expect([found?.runner.name, found?.runner.ecosystem, found?.spec]).toEqual([
+			name,
+			eco,
+			spec,
+		]);
+	});
+
+	it.each([
+		"node server.js",
+		"pnpm install",
+		"pnpm exec srv",
+		"npm run srv",
+		"yarn srv",
+		"uv run srv",
+		"npm --prefix /w exec srv",
+	])("is none where the project's own is run: %s", (line) => {
+		const [command, ...args] = line.split(" ");
+		expect(launcherPackage(command!, args)).toBeUndefined();
 	});
 
 	it("tells a pinned release from an unpinned one", () => {
@@ -86,16 +83,11 @@ describe("secrets", () => {
 		});
 		const { identity } = await mcpIdentity(
 			THIS_MACHINE,
-			{
+			aMcpServerConfig({
 				name: "s",
-				file: "/w/.mcp.json",
-				transport: "stdio",
 				command: "srv",
 				args: ["--api-key", "hunter2", "--token=abc", "--port", "80"],
-				env: [],
-				headers: [],
-				also: [],
-			},
+			}),
 			"/w",
 			probe,
 			"salt".repeat(8),
@@ -104,10 +96,8 @@ describe("secrets", () => {
 		expect(identity.args?.slice(3)).toEqual(["--port", "80"]);
 		const docker = await mcpIdentity(
 			THIS_MACHINE,
-			{
+			aMcpServerConfig({
 				name: "d",
-				file: "/w/.mcp.json",
-				transport: "stdio",
 				command: "docker",
 				args: [
 					"run",
@@ -119,10 +109,7 @@ describe("secrets", () => {
 					"--header",
 					"Authorization: Bearer abc",
 				],
-				env: [],
-				headers: [],
-				also: [],
-			},
+			}),
 			"/w",
 			probe,
 			"salt".repeat(8),
@@ -149,16 +136,7 @@ describe("a package installed in the project", () => {
 		});
 		return mcpIdentity(
 			THIS_MACHINE,
-			{
-				name: "s",
-				file: "/w/.mcp.json",
-				transport: "stdio",
-				command: "npx",
-				args: ["srv"],
-				env: [],
-				headers: [],
-				also: [],
-			},
+			aMcpServerConfig({ name: "s", command: "npx", args: ["srv"] }),
 			"/w",
 			probe,
 			"salt".repeat(8),

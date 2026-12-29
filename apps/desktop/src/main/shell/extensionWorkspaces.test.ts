@@ -3,10 +3,10 @@
  * it is told of, and which Agent stands beside its pages.
  */
 
+import { aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
-import { addRunningAgent } from "../../model/agents.testKit.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId } from "../../model/ids.js";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
+import { agentId } from "../../model/ids.js";
 import type { AppModel } from "../../model/appModel.js";
 import {
 	localWorkspace,
@@ -19,15 +19,6 @@ import {
 import { fakeOf } from "../../model/fake.testKit.js";
 
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400b1");
-const claude = AgentProfile.create(
-	agentProfileId("claude"),
-	"Claude",
-	"claude",
-	"claude",
-	[],
-	new Map(),
-);
-
 const workspacesOf = (
 	model: AppModel,
 	given: Partial<ExtensionWorkspacesPorts> = {},
@@ -36,11 +27,11 @@ const workspacesOf = (
 		model: () => model,
 		labels: () => new Map(),
 		memberWords: () => ({ extensionRecipient: () => undefined }),
-		pagesShown: { openTerminalTab: () => Promise.resolve("%1") },
+		pagesShown: { openTerminalTab: () => Promise.resolve(aPageId("%1")) },
 		...given,
 	});
 
-const SCRATCH = "0f6b1c52-7a3d-4e18-9c40-5d2e8f7a6b31";
+const SCRATCH = aWorkspaceId("0f6b1c52-7a3d-4e18-9c40-5d2e8f7a6b31");
 const ORCHESTRATOR = "6e2d9a04-1b5c-4f73-8a26-c3f0e4d7b985";
 
 describe("the Workspaces an extension is told of", () => {
@@ -98,7 +89,7 @@ describe("the Workspaces an extension is told of", () => {
 	it("are refused their machine once closed", async () => {
 		await expect(
 			workspacesOf(scratchModel()).places(
-				"550e8400-e29b-41d4-a716-446655440099",
+				aWorkspaceId("550e8400-e29b-41d4-a716-446655440099"),
 			),
 		).rejects.toThrow("もう開いていません");
 	});
@@ -121,7 +112,7 @@ describe("the Agent beside a Workspace's pages", () => {
 		});
 	});
 
-	it("is a task's by its primary's name when that one is not open here", () => {
+	it("is a task's by its member's name when that one is not open here", () => {
 		const { model, workspace } = world();
 		const told = workspacesOf(model, {
 			memberWords: () =>
@@ -154,7 +145,7 @@ describe("a program an extension runs in the terminal", () => {
 				pagesShown: {
 					openTerminalTab: (...args: unknown[]) => {
 						opened.push(args);
-						return Promise.resolve("%1");
+						return Promise.resolve(aPageId("%1"));
 					},
 				},
 			},

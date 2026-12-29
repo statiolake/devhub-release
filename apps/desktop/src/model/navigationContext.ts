@@ -33,3 +33,20 @@ export function sameContext(
   }
   return left.kind === "orchestrator" && right.kind === "orchestrator";
 }
+
+/**
+ * Whether the Orchestrator's row is on screen with no Workspace of its own to
+ * show: the board and Start are drawn alone.
+ */
+export function boardAlone({
+  selection,
+  showing,
+}: {
+  readonly selection: {
+    readonly context: Pick<NavigationContext, "kind">;
+  };
+  /** The Workspace the content area holds. */
+  readonly showing?: WorkspaceId | undefined;
+}): boolean {
+  return selection.context.kind === "orchestrator" && showing === undefined;
+}

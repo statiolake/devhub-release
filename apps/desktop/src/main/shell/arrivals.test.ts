@@ -6,9 +6,8 @@
 
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { addRunningAgent } from "../../model/agents.testKit.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
+import { agentId, workspaceId } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
 import type { NavigationContext } from "../../model/navigationContext.js";
@@ -18,12 +17,6 @@ import {
 } from "../../model/workspaces.testKit.js";
 import { Arrivals } from "./arrivals.js";
 
-const CLAUDE = AgentProfile.create(
-	agentProfileId("claude"),
-	"Claude",
-	"claude",
-	"claude",
-);
 const SSH = new Workspace(
 	workspaceId(randomUUID()),
 	workspaceLocation({ kind: "ssh", host: "devbox", path: "/srv/api" }),
@@ -41,7 +34,7 @@ function selected() {
 	] as const) {
 		const one = new Workspace(workspace.id, workspace.location);
 		model.addWorkspace(one);
-		addRunningAgent(model, one.id, agent, CLAUDE);
+		addRunningAgent(model, one.id, agent, claude);
 	}
 	model.selectContext({ kind: "orchestrator" });
 	const wentTo = vi.fn();

@@ -18,7 +18,12 @@
 import type { AgentId } from "./ids.js";
 
 /** Who raised it: a task's member, the leader (or an outside caller), or DevHub. */
-export type RaisedBy = "member" | "leader" | "devhub";
+const RAISED_BY = ["member", "leader", "devhub"] as const;
+export type RaisedBy = (typeof RAISED_BY)[number];
+
+export function isRaisedBy(value: unknown): value is RaisedBy {
+  return RAISED_BY.some((one) => one === value);
+}
 
 /** The verdicts of the leader's check. */
 export const SCREEN_VERDICTS = ["answer", "release"] as const;

@@ -12,8 +12,8 @@ import {
   cellsOf,
   colOfVcol,
   graphemeStart,
-  isBlank,
   lastGraphemeStart,
+  withoutTrailingBlanks,
 } from "../text";
 import { isVisual, type Cursor, type Pos } from "../types";
 import { lineDelta } from "./char";
@@ -101,12 +101,11 @@ export const lastNonBlank = defineMotion({
     const lineNumber = lineOfCount(ctx, cursor, count);
     if (lineNumber === undefined) return undefined;
     const text = ctx.buffer.getLineContent(lineNumber);
-    let at = text.length;
-    while (at > 0 && isBlank(text[at - 1])) at--;
+    const end = withoutTrailingBlanks(text).length;
     // A line of blanks: its first character.
     return inclusiveEnd(ctx, cursor, {
       lineNumber,
-      column: graphemeStart(text, Math.max(at - 1, 0)) + 1,
+      column: graphemeStart(text, Math.max(end - 1, 0)) + 1,
     });
   },
 });

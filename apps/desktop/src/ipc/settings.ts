@@ -13,14 +13,18 @@
  * rather than being an ordinary change.
  */
 
+import type { KeyState } from "../model/apiKey.js";
+import type {
+	ResolvedPrograms,
+	ConfiguredProgram,
+} from "../model/configuredProgram.js";
 import type { AvailableTheme } from "../model/themes/theme.js";
 import type { ChangedEntry } from "../model/configPermissions.js";
 import type { SocketPreflight } from "../model/socketPreflight.js";
 import type { SettingsChange, SettingsEdit } from "../model/settingsChange.js";
 import type { Config } from "../model/config.js";
 import type { ConfigDiagnostic } from "../model/configError.js";
-import { type MachineNames } from "../model/machineName.js";
-import type { AppErrorWire, Readout } from "./failure.js";
+import type { AppError, Readout } from "../model/appError.js";
 import { type Bridge, call, family, nothing, push, state } from "./calls.js";
 import {
 	anything,
@@ -39,43 +43,8 @@ import type { ExtensionsSettingsApi } from "./extensions.js";
 import type { SecretsSettingsApi } from "./secrets.js";
 import type { TrustSettingsApi } from "./trust.js";
 import type { WebSignInApi } from "./web.js";
-import type { KeyStateWire } from "./appShell.js";
 import type { VoiceSetupApi } from "./voice.js";
 import type { TomlPath } from "../model/tomlPath.js";
-
-/**
- * How a configured runtime was looked for. It travels with the failure because
- * "unavailable" on its own is the least useful thing DevHub can say about a
- * missing executable: it names neither the tool nor the search that failed, so
- * a person cannot tell a typo from a PATH that never reached their Homebrew.
- */
-export type SettingsRuntimeLookupWire =
-	/** A command name, searched for in these absolute PATH directories, in order. */
-	| { readonly kind: "path"; readonly directories: readonly string[] }
-	/** An absolute or `~` path, which names its own single location. */
-	| { readonly kind: "explicit"; readonly path: string };
-
-export interface SettingsUnavailableRuntimeWire {
-	readonly kind: "unavailable";
-	/** The configured value, verbatim: a command name or a path. */
-	readonly configured: string;
-	readonly lookup: SettingsRuntimeLookupWire;
-	/** The machine the search ran on (`Runtime.names`). Absent for this Mac. */
-	readonly machine?: MachineNames;
-}
-
-export type SettingsResolvedRuntimeWire =
-	| { readonly kind: "absolute_path"; readonly value: string }
-	| { readonly kind: "command_name"; readonly value: string }
-	| SettingsUnavailableRuntimeWire;
-
-export interface SettingsResolvedRuntimeConfigWire {
-	readonly shell: SettingsResolvedRuntimeWire;
-	readonly git: SettingsResolvedRuntimeWire;
-	/** The 1Password CLI: optional, so not in `SettingsRuntimeHealthWire`. */
-	readonly op: SettingsResolvedRuntimeWire;
-	readonly tmux: SettingsResolvedRuntimeWire;
-}
 
 export type SettingsRuntimeHealthValueWire =
 	| "starting"
@@ -92,9 +61,9 @@ export interface SettingsRuntimeHealthWire {
 }
 
 export interface SettingsRuntimeWire {
-	readonly resolved: SettingsResolvedRuntimeConfigWire;
+	readonly resolved: ResolvedPrograms;
 	/** The command of each `[[agent_profiles]]`, looked up on this machine as `resolved` is; by the profile's id. */
-	readonly agentPrograms: Readonly<Record<string, SettingsResolvedRuntimeWire>>;
+	readonly agentPrograms: Readonly<Record<string, ConfiguredProgram>>;
 	readonly health: SettingsRuntimeHealthWire;
 	/**
 	 * What became of the login-shell environment import, in a sentence.
@@ -107,14 +76,15 @@ export interface SettingsRuntimeWire {
 	 */
 	readonly loginEnvironment: string;
 	/** `[claude]`'s first API key, never the key; absent: none is named, or it is not known yet. */
-	readonly claudeApiKey?: KeyStateWire;
+	readonly claudeApiKey?: KeyState;
 }
 
 /** How the run before this one ended. */
 export type PreviousExit = "clean" | "unclean" | "unknown";
 
 export interface SettingsDiagnosticsWire {
-	readonly sessionId: string;
+	/** This run of DevHub, not a conversation (`SessionId`). */
+	readonly runId: string;
 	readonly logDirectory: string;
 	readonly previousExit: PreviousExit;
 }
@@ -193,7 +163,7 @@ export type SettingsRead = Readout<SettingsSnapshot> & {
 
 /** What became of what the page asked: how the settings stand after it, and why it was not done, if it was not. */
 export type SettingsAnswer = SettingsRead & {
-	readonly refused?: AppErrorWire;
+	readonly refused?: AppError;
 };
 
 export interface SettingsThemesWire {

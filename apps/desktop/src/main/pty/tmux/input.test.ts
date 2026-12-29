@@ -1,7 +1,7 @@
 /** What a key, in DevHub's notation, is to tmux's `send-keys`. */
 
 import { describe, expect, it } from "vitest";
-import { tmuxKey } from "./input.js";
+import { PASTE_CHUNK, sendsFor, tmuxKey } from "./input.js";
 
 describe("a key for a terminal, as tmux takes it", () => {
 	it("is its character, or tmux's name with its modifiers", () => {
@@ -32,5 +32,17 @@ describe("a key for a terminal, as tmux takes it", () => {
 			/^<Help>: ターミナルにこのキーはありません/u,
 		);
 		expect(() => tmuxKey("<D-s>")).toThrow(/^<D-s>:/u);
+	});
+});
+
+describe("a paste longer than one word", () => {
+	it("is cut between characters, never within one", () => {
+		const text = `${"a".repeat(PASTE_CHUNK - 1)}😀${"b".repeat(PASTE_CHUNK)}`;
+		const words = sendsFor({ kind: "paste", text }, "line")
+			.filter(([command]) => command === "set-buffer")
+			.map((send) => send.at(-1)!);
+		expect(words.every((word) => word.length <= PASTE_CHUNK)).toBe(true);
+		const bytes = words.map((word) => Buffer.from(word, "utf8"));
+		expect(Buffer.concat(bytes).toString("utf8")).toBe(text);
 	});
 });

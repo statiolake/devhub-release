@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  clamp,
+  clampSet,
   clampPos,
   forEachCursor,
   mapPos,
@@ -9,17 +9,14 @@ import {
   normalise,
 } from "./cursors";
 import { StringBuffer } from "./stringBuffer";
-import type { Cursor, CursorSet, Mode, Pos, Range, TextEdit } from "./types";
-import { parse, print } from "./notation.testKit";
-
-const p = (lineNumber: number, column: number): Pos => ({ lineNumber, column });
+import type { Cursor, CursorSet, Mode, Range } from "./types";
+import { edit, p, parse, print } from "./notation.testKit";
 const r = (sl: number, sc: number, el: number, ec: number): Range => ({
   startLineNumber: sl,
   startColumn: sc,
   endLineNumber: el,
   endColumn: ec,
 });
-const edit = (range: Range, text: string): TextEdit => ({ range, text });
 
 /** A cursor set from notation, each cursor's wantX its index (to see whose survives). */
 function set(notation: string): { text: string; set: CursorSet } {
@@ -135,7 +132,7 @@ describe("normalise", () => {
   });
 });
 
-describe("clamp: the caret rule", () => {
+describe("clampSet: the caret rule", () => {
   const b = new StringBuffer("abc\n\n😀éx\nab👨‍👩‍👧");
 
   it("an empty line: column 1 in every mode", () => {
@@ -178,13 +175,13 @@ describe("clamp: the caret rule", () => {
       ],
       primary: 1,
     };
-    const normal = clamp(b, s, "normal");
+    const normal = clampSet(b, s, "normal");
     expect(normal.cursors).toEqual([
       { head: p(1, 3), anchor: p(1, 3), wantX: 1 },
     ]);
     expect(normal.primary).toBe(0);
     // in visual mode the line end is a place of its own, next to [abc]
-    const visual = clamp(b, s, "visual");
+    const visual = clampSet(b, s, "visual");
     expect(visual).toEqual({
       cursors: [
         { head: p(1, 3), anchor: p(1, 1), wantX: 0 },

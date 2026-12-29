@@ -24,11 +24,14 @@
  * that got past the lists is refused all the same.
  */
 
+import type { Action } from "../../../../../../packages/extension-api/devhub";
+import { overlaps } from "../../../model/keybindings";
+import { vimError } from "../../../model/vimErrors";
 import { sequenceId } from "../../../model/keySequence";
-import { MODIFIABLE_OFF, type ChangeContext } from "../context";
+import { type ChangeContext } from "../context";
 import { parseKeys, printKeys } from "../keys";
 import { RESERVED } from "../parser";
-import { keyNotation } from "../entryKeys";
+import { keyNotation, isKeyless } from "../entryKeys";
 import {
   type ActionMode,
   defineAction,
@@ -37,9 +40,10 @@ import {
   Registry,
   type ActionEntry,
   type Entry,
+  ACTION_MODES,
 } from "../registry";
 import { endOf, lastCovered, primarySelection, startOf } from "../targets";
-import { isVisual, type Key, type Pos } from "../types";
+import { primaryOf, isVisual, type Key, type Pos } from "../types";
 
 const KEEP_ACTIONS = new Set([
   "clearHighlights",
@@ -224,11 +228,8 @@ const PAGE_KEYS: readonly Key[] = ["<Tab>"];
 // ---- what the page gives ----------------------------------------------------------
 
 /** A page action on a view: its name, its key (Vim notation), the view keys it takes over. */
-export interface ViewAction {
-  readonly name: string;
-  readonly key: string;
-  readonly overrides?: readonly string[];
-}
+export type ViewAction = Required<Pick<Action, "name" | "key">> &
+  Pick<Action, "overrides">;
 
 /** An action as bound: its key canonical, and the modes it binds in. */
 export interface BoundViewAction extends ViewAction {
@@ -279,13 +280,6 @@ export interface ViewActionCheck {
   }[];
 }
 
-/** `a` is `b`, or one starts the other: the keymap could not tell them apart. */
-function clash(a: readonly Key[], b: readonly Key[]): boolean {
-  const n = Math.min(a.length, b.length);
-  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
-
 /** A key in the Editor's notation, in its canonical form (`<Space>` is `" "`). */
 function canonical(notation: string): Key[] | undefined {
   try {
@@ -301,8 +295,6 @@ interface Base {
   readonly entries: readonly Entry[];
   readonly keys: Readonly<Record<ActionMode, readonly (readonly Key[])[]>>;
 }
-
-const ACTION_MODES: readonly ActionMode[] = ["normal", "visual"];
 
 const bases = new WeakMap<Registry, Base>();
 
@@ -347,7 +339,9 @@ export function checkViewActions(
     const why = ((): string | undefined => {
       if (keys === undefined)
         return `${action.key} はエディタの記法のキーではありません`;
-      if ([VIEW_HELP_KEY, ...PAGE_KEYS].some((k) => clash(parseKeys(k), keys)))
+      if (
+        [VIEW_HELP_KEY, ...PAGE_KEYS].some((k) => overlaps(parseKeys(k), keys))
+      )
         return `${action.key} はページのキーです`;
       modes = ACTION_MODES.filter((m) => !RESERVED[m].includes(keys[0]));
       if (modes.length === 0)
@@ -365,12 +359,12 @@ export function checkViewActions(
       }
       const view = viewKeys.find(
         (k) =>
-          clash(k, keys) &&
+          overlaps(k, keys) &&
           !overrides.some((o) => sequenceId(o) === sequenceId(k)),
       );
       if (view !== undefined)
         return `${action.key} はビューの ${printKeys(view)} です。使うには overrides に指定してください`;
-      if (taken.some((k) => clash(k, keys)))
+      if (taken.some((k) => overlaps(k, keys)))
         return `${action.key} は別のアクションのキーです`;
       return undefined;
     })();
@@ -394,7 +388,7 @@ function isStub(entry: Entry): boolean {
 
 function refuse(ctx: ChangeContext): void {
   if (isVisual(ctx.mode)) ctx.enterMode("normal");
-  ctx.error(MODIFIABLE_OFF);
+  ctx.error(vimError.notModifiable());
 }
 
 /**
@@ -521,25 +515,21 @@ export function viewRegistry(
   );
   const entries: Entry[] = [];
   for (const entry of baseOf(builtins).entries) {
-    if (
-      entry.kind === "ex" ||
-      entry.kind === "option" ||
-      entry.kind === "hook"
-    ) {
+    if (isKeyless(entry)) {
       entries.push(entry);
       continue;
     }
     const stub = isStub(entry);
     const keys = entry.keys.filter((one) => {
       const k = parseKeys(keyNotation(one));
-      if (stub) return !taken.some((t) => clash(t, k));
+      if (stub) return !taken.some((t) => overlaps(t, k));
       return !overridden.has(sequenceId(k));
     });
     if (keys.length === 0) continue;
     // A kept alias that would type a key an action now takes goes too.
     if (entry.kind === "alias") {
       const to = parseKeys(entry.to);
-      if (taken.some((t) => clash(t, to.slice(0, t.length)))) continue;
+      if (taken.some((t) => overlaps(t, to.slice(0, t.length)))) continue;
     }
     entries.push(
       keys.length === entry.keys.length ? entry : { ...entry, keys },
@@ -579,7 +569,7 @@ export function viewRegistry(
 
 /** The primary cursor, and the visual range as the mode selects it. */
 export function selectionOf(ctx: ChangeContext): BufferSelection {
-  const c = ctx.cursors.cursors[ctx.cursors.primary];
+  const c = primaryOf(ctx.cursors);
   const selection = primarySelection(ctx);
   if (selection === undefined) return { cursor: c.head };
   const start = startOf(selection);

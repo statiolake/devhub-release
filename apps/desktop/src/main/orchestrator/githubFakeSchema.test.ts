@@ -1,12 +1,13 @@
 /*
  * The fake GitHub the simulated runs read (`test/fakeGitHub`) answers by a
  * GraphQL schema of its own. Every query DevHub's GitHub source builds
- * (`githubQuery`) must be valid against it: a field the app starts to ask
+ * (`githubQuery`, `LINKED_BRANCHES_QUERY`) must be valid against it: a field the app starts to ask
  * for and the fake does not know fails every reading there (it did, for
  * `PullRequest.headRepository`), and nothing else would say so.
  */
 import { parse, validate } from "graphql";
 import { describe, expect, it } from "vitest";
+import { LINKED_BRANCHES_QUERY } from "../shell/github.js";
 import { schema } from "./githubFake.testKit.js";
 import {
 	githubQuery,
@@ -39,6 +40,11 @@ describe("the fake GitHub's schema", () => {
 			schema,
 			parse(reviewThreadsQuery("PR_1", "cursor").query),
 		);
+		expect(errors.map((one) => one.message)).toEqual([]);
+	});
+
+	it("answers every field of an Issue's linked branches", () => {
+		const errors = validate(schema, parse(LINKED_BRANCHES_QUERY));
 		expect(errors.map((one) => one.message)).toEqual([]);
 	});
 

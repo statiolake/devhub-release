@@ -43,7 +43,7 @@
  * paths in, a destination out.
  */
 
-import { type AgentId } from "../../model/ids.js";
+import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import { type MachineId } from "../../model/machineId.js";
 import type { Workspace } from "../../model/workspace.js";
 import { workspaceRootFor, type CanonicalPath } from "./resolve.js";
@@ -105,7 +105,7 @@ export type OpenDestination =
  * any: the command was the Agent's own act, not the person's, and takes
  * nothing of the person's keyboard.
  */
-export function askingAgent(origin: string | undefined): string | undefined {
+export function askingAgent(origin: string | undefined): AgentId | undefined {
 	return parsePaneOrigin(origin)?.agentId;
 }
 
@@ -114,7 +114,7 @@ export function routeOpen(
 	machine: MachineId,
 	workspaces: readonly Workspace[],
 	origin?: string,
-	activeWorkspaceId?: string,
+	activeWorkspaceId?: WorkspaceId,
 ): OpenDestination {
 	const asked = parsePaneOrigin(origin);
 	if (asked) {
@@ -199,7 +199,7 @@ export function routeAgentOpen(
 	path: CanonicalPath,
 	machine: MachineId,
 	workspaces: readonly Workspace[],
-	agent: { readonly workspaceId: string; readonly agentId: AgentId },
+	agent: { readonly workspaceId: WorkspaceId; readonly agentId: AgentId },
 ): OpenDestination {
 	const containing = containingWorkspace(path, machine, workspaces);
 	const workspace =

@@ -6,20 +6,22 @@
  * launch is told to go on with one is `sessionArgs.ts`.
  */
 
-import type { AgentId, SessionId } from "../../../model/ids.js";
+import { keptOf } from "../../../model/pastSession.js";
+import type {
+	PastSession,
+	SessionScope,
+	PreviewLine,
+	KnownSession,
+} from "../../../model/pastSession.js";
+import { type SessionNameKind } from "../../../model/agentProfile.js";
+import type { SessionId } from "../../../model/ids.js";
 import { SESSIONS_READ } from "../../../model/verbCards.js";
 import { machineScript, whyFailed } from "../../runtime/machineScript.js";
 import { claudeSessionFile } from "./claude/sessionFiles.js";
 import {
 	type RepositoryWorktrees,
 	type SessionProfile,
-	type SessionScope,
-	type PastSession,
 	resumableKind,
-	type ResumableKind,
-	type PreviewLine,
-	PREVIEWED,
-	shortened,
 	askMachine,
 } from "./sessionReading.js";
 import type { Runtime } from "../../runtime/runtime.js";
@@ -54,17 +56,8 @@ import { worktreeNamedBy } from "../../../model/worktrees.js";
  */
 export interface ListingContext {
 	readonly repository?: RepositoryWorktrees;
-	/** What the Agent on this CLI's `session` is called, or was named by a person. */
-	readonly nameOf?: (session: SessionId) => string | undefined;
-	/** Its metadata and the Agent running it now, if either is known. */
-	readonly metaOf?: (session: SessionId) =>
-		| {
-				readonly meta?: Readonly<Record<string, string>>;
-				readonly managed?: boolean;
-				readonly model?: string;
-				readonly liveAgentId?: AgentId;
-		  }
-		| undefined;
+	/** What DevHub knows of this CLI's `session` beside its store. */
+	readonly known?: (session: SessionId) => KnownSession | undefined;
 }
 
 /**
@@ -102,18 +95,13 @@ export async function listPastSessions(
 		repository === undefined
 			? listed
 			: placeSessions(kind, listed, cwd, repository, scope);
-	const { nameOf, metaOf } = context;
-	if (nameOf === undefined && metaOf === undefined) return placed;
+	if (context.known === undefined) return placed;
 	return placed.map((session) => {
-		const agentName = nameOf?.(session.id);
-		const known = metaOf?.(session.id);
+		const known = context.known?.(session.id);
 		return {
 			...session,
-			...(agentName === undefined ? {} : { agentName }),
-			...(known?.meta === undefined || Object.keys(known.meta).length === 0
-				? {}
-				: { meta: known.meta }),
-			...(known?.managed === true ? { managed: true as const } : {}),
+			...(known?.name === undefined ? {} : { agentName: known.name }),
+			...keptOf(known),
 			...(known?.model === undefined ? {} : { model: known.model }),
 			...(known?.liveAgentId === undefined
 				? {}
@@ -136,7 +124,7 @@ export async function listPastSessions(
  * offered; listing `everywhere`, it is, as it was.
  */
 export function placeSessions(
-	kind: ResumableKind,
+	kind: SessionNameKind,
 	sessions: readonly PastSession[],
 	root: string,
 	repository: RepositoryWorktrees,
@@ -164,16 +152,7 @@ export function placeSessions(
 			continue;
 		}
 		if (owner !== undefined) {
-			const branch = owner.branch ?? session.branch;
-			placed.push({
-				...session,
-				resumableHere: false,
-				worktree: {
-					root: owner.path,
-					...(branch === undefined ? {} : { branch }),
-					present: true,
-				},
-			});
+			placed.push(ofWorktree(session, owner, true));
 			continue;
 		}
 		// A worktree DevHub removed: the folder and the branch it was on are
@@ -185,16 +164,7 @@ export function placeSessions(
 						isWithin(cwd, stripSlashes(one.path)),
 					);
 		if (gone !== undefined) {
-			const branch = gone.branch ?? session.branch;
-			placed.push({
-				...session,
-				resumableHere: false,
-				worktree: {
-					root: gone.path,
-					...(branch === undefined ? {} : { branch }),
-					present: false,
-				},
-			});
+			placed.push(ofWorktree(session, gone, false));
 			continue;
 		}
 		const named =
@@ -202,15 +172,7 @@ export function placeSessions(
 				? undefined
 				: worktreeNamedBy(repository.siblingPrefix, cwd);
 		if (named !== undefined) {
-			placed.push({
-				...session,
-				resumableHere: false,
-				worktree: {
-					root: named,
-					...(session.branch === undefined ? {} : { branch: session.branch }),
-					present: false,
-				},
-			});
+			placed.push(ofWorktree(session, { path: named }, false));
 			continue;
 		}
 		if (scope === "everywhere") placed.push(session);
@@ -240,8 +202,7 @@ export async function previewPastSession(
 				["export", id],
 				`DevHub は OpenCode のセッション ${id} を書き出せませんでした`,
 			),
-			PREVIEWED,
-		).map(shortened);
+		);
 	}
 	const file =
 		kind === "claude"
@@ -250,10 +211,12 @@ export async function previewPastSession(
 					id,
 				)
 			: await codexRollout(runtime, profile, id);
-	if (file === undefined)
-		throw new SessionsUnreadable(
-			`${joined("DevHub は", machinePrefix(runtime.names), "セッション")} ${id} の末尾を読めませんでした: Codex のスレッド ${id} のファイルがありません。`,
+	const unread = (why: string) =>
+		new SessionsUnreadable(
+			`${joined("DevHub は", machinePrefix(runtime.names), "セッション")} ${id} の末尾を読めませんでした: ${why}`,
 		);
+	if (file === undefined)
+		throw unread(`Codex のスレッド ${id} のファイルがありません。`);
 	const answer = await askMachine(
 		runtime,
 		`DevHub はセッション ${id} の末尾を読めませんでした`,
@@ -271,11 +234,7 @@ export async function previewPastSession(
 			},
 		},
 	});
-	if (answer.code !== 0) {
-		throw new SessionsUnreadable(
-			`${joined("DevHub は", machinePrefix(runtime.names), "セッション")} ${id} の末尾を読めませんでした: ${whyFailed(answer)}`,
-		);
-	}
+	if (answer.code !== 0) throw unread(whyFailed(answer));
 	const text = answer.stdout.toString("utf8");
 	return kind === "claude" ? claudePreview(text) : codexPreview(text);
 }
@@ -336,4 +295,22 @@ export async function sessionPresent(
 		);
 	}
 	return (await codexRollout(runtime, profile, session)) !== undefined;
+}
+
+/** `session` as one of the worktree `of`: on the branch that is known to have, else the one the CLI last wrote. */
+export function ofWorktree(
+	session: PastSession,
+	of: { readonly path: string; readonly branch?: string | undefined },
+	present: boolean,
+): PastSession {
+	const branch = of.branch ?? session.branch;
+	return {
+		...session,
+		resumableHere: false,
+		worktree: {
+			root: of.path,
+			...(branch === undefined ? {} : { branch }),
+			present,
+		},
+	};
 }

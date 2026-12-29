@@ -13,6 +13,7 @@
  * has got on its own, which decides whether the person steps in.
  */
 
+import { RESUME_LABEL } from "../../model/ongoingWork";
 import { useMemo } from "react";
 import {
   loopActions,
@@ -40,7 +41,7 @@ import {
 
 const ACTION_WORDS = {
   pause: "一時停止",
-  resume: "再開",
+  resume: RESUME_LABEL,
   retry: RETRY_LABEL,
   clear: "外す",
   stop: "止める",
@@ -80,7 +81,10 @@ function StandingRow({
       data-mark={mark}
     >
       <div className="conversation-standing-head">
-        <span className="conversation-standing-mark" aria-hidden="true" />
+        <span
+          className="mac-dot conversation-standing-mark"
+          aria-hidden="true"
+        />
         <span className="conversation-standing-status">
           {name} · {status}
         </span>

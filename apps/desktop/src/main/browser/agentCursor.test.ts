@@ -1,5 +1,6 @@
 /** The Agent's cursor: where it is, how long it glides, and when it is seen. */
 
+import type { BrowserTab } from "./types.js";
 import { describe, expect, it, vi } from "vitest";
 import type { CursorState } from "../../ipc/pageOverlay.js";
 import {
@@ -10,7 +11,6 @@ import {
 	gestureOf,
 	glideMs,
 	toPane,
-	type CursorTab,
 	type Glide,
 } from "./agentCursor.js";
 
@@ -81,7 +81,7 @@ describe("the Agent's cursor", () => {
 				},
 				internal: () => Promise.resolve({}),
 			},
-		} as unknown as CursorTab;
+		} as unknown as BrowserTab;
 		const said: { state: CursorState; glide: Glide }[] = [];
 		const cursor = new AgentCursor({
 			driving: () => true,

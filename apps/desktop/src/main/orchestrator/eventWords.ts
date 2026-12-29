@@ -5,12 +5,13 @@
  * (`eventsMessage`).
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
+import { pickedAnswer } from "../../model/leaderMemory.js";
 import { lineTo } from "../../model/cutText.js";
 import { shortId } from "../../model/idNames.js";
 import {
 	taskMark,
 	gateMark,
-	type GateId,
 	type EscalationId,
 } from "../../model/orchestrationIds.js";
 import type { OtherEscalation, PersonWords } from "../../model/escalations.js";
@@ -33,8 +34,10 @@ import {
 	type PersonInputEvent,
 	type ScriptLine,
 	isHandover,
+	type GateToReview,
+	isInit,
 } from "./events.js";
-import { timeOfDay } from "../../model/clockTime.js";
+import { twoDigits, timeOfDay, saidByClock } from "../../model/clockTime.js";
 
 function priorityChangeWords(event: PriorityChange): string {
 	const changes = event.pairs
@@ -49,7 +52,7 @@ function priorityChangeWords(event: PriorityChange): string {
  * A Workspace as `ws=` names it: its name, which `--tell` takes, unless the
  * name has a space in it (then its id, which it takes too).
  */
-export function workspaceToken(label: string, id: string): string {
+export function workspaceToken(label: string, id: WorkspaceId): string {
 	return /^\S+$/u.test(label) ? label : id;
 }
 
@@ -75,16 +78,15 @@ function title(text: string | undefined): string {
 }
 
 /**
- * A time as a line says it, in this Mac's time zone: `19:20` within the next
- * day, `11-08 10:00` beyond (`joiner` between the two: `T` where a space would
- * split a `key=value`).
+ * A time as a line says it, in this Mac's time zone: `19:20` where the time
+ * alone says which it is (`saidByClock`), else `11-08 10:00` (`joiner` between
+ * the two: `T` where a space would split a `key=value`).
  */
 export function clockAt(ms: number, now: number, joiner = " "): string {
 	const at = new Date(ms);
-	const two = (n: number) => String(n).padStart(2, "0");
 	const clock = timeOfDay(ms);
-	if (Math.abs(ms - now) < 20 * 3_600_000) return clock;
-	return `${two(at.getMonth() + 1)}-${two(at.getDate())}${joiner}${clock}`;
+	if (saidByClock(ms, now)) return clock;
+	return `${twoDigits(at.getMonth() + 1)}-${twoDigits(at.getDate())}${joiner}${clock}`;
 }
 
 /**
@@ -154,6 +156,10 @@ function scriptParts({ type, text }: ScriptLine): LineParts {
 	};
 }
 
+/** DevHub's notices to the leader end with the one line on 困りごと. */
+const withTroubleLine = (notice: string) =>
+	`${notice}\n${injected("trouble_line", { WHAT: "通知" })}`;
+
 function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 	switch (event.type) {
 		case "devhub.init":
@@ -189,16 +195,15 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 				head: [taskToken(event.task)],
 				summary: excerpt(event.text, 200),
 			};
-		// DevHub's notices to the leader end with the one line on 困りごと.
 		case "task.notice":
 			return {
 				head: [taskToken(event.task)],
-				summary: `${event.text}\n${injected("trouble_line", { WHAT: "通知" })}`,
+				summary: withTroubleLine(event.text),
 			};
 		case "devhub.gate_overdue":
 			return {
 				head: [gateMark(event.gate)],
-				summary: `${event.text}\n${injected("trouble_line", { WHAT: "通知" })}`,
+				summary: withTroubleLine(event.text),
 			};
 		case "person.changed_priority":
 			return { head: [], summary: priorityChangeWords(event) };
@@ -268,11 +273,7 @@ export function answerAbout(
  * and to the main leader alike.
  */
 export function answerQuote(id: EscalationId, piece: PersonWords): string {
-	const words =
-		piece.option === undefined || piece.option === piece.text.trim()
-			? `「${piece.text}」`
-			: `選択肢「${piece.option}」 補足「${piece.text}」`;
-	return `${escalationRef(id)} ${words}`;
+	return `${escalationRef(id)} ${pickedAnswer(piece.option, piece.text)}`;
 }
 
 /**
@@ -430,8 +431,7 @@ function templateFor(
 	events: readonly OrchestratorEvent[],
 	prompts: EventPrompts,
 ): string {
-	return prompts.init_prompt !== undefined &&
-		events.some((event) => event.type === "devhub.init")
+	return prompts.init_prompt !== undefined && isInit(events)
 		? prompts.init_prompt
 		: prompts.event_prompt;
 }
@@ -479,13 +479,7 @@ function reviewOrderWords(inversions: readonly string[]): string {
  * The plan review's open gates, and the question it asks of each: not
  * whether it is met, but whether it is still the right wait.
  */
-export function reviewGatesWords(
-	gates: readonly {
-		readonly id: GateId;
-		readonly age: string;
-		readonly words: string;
-	}[],
-): string {
+export function reviewGatesWords(gates: readonly GateToReview[]): string {
 	if (gates.length === 0) return "";
 	return ` / ゲート: ${gates.map((one) => `${gateMark(one.id)} (${one.age}前から; ${one.words})`).join(" / ")}`;
 }

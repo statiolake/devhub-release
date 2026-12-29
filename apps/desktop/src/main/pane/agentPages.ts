@@ -19,9 +19,17 @@
  * anyway. The person's own close of it alone is its row's question.
  */
 
+import { GO_TO_OPEN_AGENT } from "../../model/noticeWords.js";
+import { agentIdWritten } from "../../model/ids.js";
+import { newAgentRow } from "../../model/agentProfile.js";
 import { closingAgent } from "../../model/ongoingWork.js";
 import { type Agent, interruptsNothing } from "../../model/agent.js";
-import type { SessionId } from "../../model/ids.js";
+import type {
+	SessionId,
+	AgentId,
+	WorkspaceId,
+	AgentProfileId,
+} from "../../model/ids.js";
 import { agentStops } from "../../model/closing.js";
 import type { PanePlace } from "../../model/layoutTree.js";
 import type { AgentStart } from "../../model/paneCommands.js";
@@ -31,7 +39,7 @@ import { Refusal } from "../../model/refusal.js";
 
 /** An earlier session of a profile's CLI, as the picker's row says it. */
 export interface AgentSession {
-	readonly profile: string;
+	readonly profile: AgentProfileId;
 	readonly title: string;
 	/** What the CLI calls it where `title` is an Agent's name, the profile's name and the branch it was last on. */
 	readonly detail: string;
@@ -42,10 +50,23 @@ export interface AgentSession {
 
 /** A profile whose earlier sessions could not be read, and why. */
 export interface UnreadSessions {
-	readonly profile: string;
+	readonly profile: AgentProfileId;
 	/** The profile's name. */
 	readonly cli: string;
 	readonly reason: string;
+}
+
+/** A profile a new Agent may start on, with what is wrong with it. */
+export interface OfferedProfile {
+	readonly id: AgentProfileId;
+	readonly label: string;
+	readonly problem?: string;
+}
+
+/** A Workspace's past sessions, and those that could not be read. */
+export interface WorkspaceSessions {
+	readonly sessions: readonly AgentSession[];
+	readonly unread: readonly UnreadSessions[];
 }
 
 /** What the Agent kind needs of the app. */
@@ -54,44 +75,35 @@ export interface AgentPagesHost {
 	 * The Workspace's Agents, but the orchestrator agent and those shown in
 	 * their parent's conversation.
 	 */
-	agents(workspaceId: string): readonly Agent[];
+	agents(workspaceId: WorkspaceId): readonly Agent[];
 	/** Close the Agent without asking: its pane's close asked. */
-	stop(agentId: string): void;
+	stop(agentId: AgentId): void;
 	/** Close it as its row does, asking first (`CloseQuestions.closeAgent`). */
-	askStop(agentId: string): void;
+	askStop(agentId: AgentId): void;
 	/**
 	 * The profiles a new Agent may start from in the Workspace, as the
 	 * new-Agent question lists them, and what keeps one from starting there.
 	 */
-	profiles(workspaceId: string): Promise<
-		readonly {
-			readonly id: string;
-			readonly label: string;
-			readonly problem?: string;
-		}[]
-	>;
+	profiles(workspaceId: WorkspaceId): Promise<readonly OfferedProfile[]>;
 	/**
 	 * The earlier sessions of the profiles' CLIs that ran in the Workspace's
 	 * folder and can be gone on with there, newest first; and the profiles
 	 * whose sessions could not be read, each with why (one profile's
 	 * failure hides no other's sessions).
 	 */
-	sessions(workspaceId: string): Promise<{
-		readonly sessions: readonly AgentSession[];
-		readonly unread: readonly UnreadSessions[];
-	}>;
+	sessions(workspaceId: WorkspaceId): Promise<WorkspaceSessions>;
 	/** The open Agent on this session, gone to; false: no open Agent is on it. */
 	goTo(session: SessionId): boolean;
 	/** Start a new Agent in the Workspace, its pane at `place`: its id. */
 	start(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		start: AgentStart & { readonly profile: string },
 		place: PanePlace,
-	): Promise<string>;
+	): Promise<AgentId>;
 }
 
 export function agentPages(host: AgentPagesHost): PageKindPort {
-	const find = (workspaceId: string, page: string) =>
+	const find = (workspaceId: WorkspaceId, page: string) =>
 		host.agents(workspaceId).find((one) => one.id === page);
 	return {
 		of: "agent",
@@ -131,8 +143,7 @@ export function agentPages(host: AgentPagesHost): PageKindPort {
 			return (await host.profiles(workspaceId)).map((profile) => ({
 				of: "agent" as const,
 				id: profile.id,
-				label: `新しいエージェント: ${profile.label}`,
-				english: `New Agent: ${profile.label}`,
+				...newAgentRow(profile.label),
 				...(profile.problem === undefined
 					? {}
 					: { unavailable: profile.problem }),
@@ -166,7 +177,7 @@ export function agentPages(host: AgentPagesHost): PageKindPort {
 						? `Go to Open Agent: ${one.title}`
 						: `Resume Agent: ${one.title}`,
 					detail: [
-						one.open ? "開いているエージェントに移動" : "エージェントを再開",
+						one.open ? GO_TO_OPEN_AGENT : "エージェントを再開",
 						one.detail,
 					].join(" · "),
 					session: one.row,
@@ -211,10 +222,12 @@ export function agentPages(host: AgentPagesHost): PageKindPort {
 			);
 		},
 		askEnd: (page) => {
-			host.askStop(page);
+			const agentId = agentIdWritten(page);
+			if (agentId !== undefined) host.askStop(agentId);
 		},
 		end(workspaceId, page) {
-			if (find(workspaceId, page) !== undefined) host.stop(page);
+			const agent = find(workspaceId, page);
+			if (agent !== undefined) host.stop(agent.id);
 			return Promise.resolve();
 		},
 	};

@@ -20,6 +20,7 @@
  *   the `declarationJump` action (`actions/definition.ts`).
  */
 
+import { primaryOf } from "../types";
 import { vimError } from "../../../model/vimErrors";
 import type { CommandContext, MotionContext, MotionResult } from "../context";
 import { wrapscan } from "../options/search";
@@ -97,10 +98,7 @@ function defineWordSearch(
     jump: true,
     numbered: true,
     run(ctx, cursor, count): MotionResult | undefined {
-      const word = wordUnder(
-        ctx,
-        ctx.cursors.cursors[ctx.cursors.primary].head,
-      );
+      const word = wordUnder(ctx, primaryOf(ctx.cursors).head);
       if (word === undefined) {
         ctx.error(vimError.noStringUnderCursor);
         return undefined;
@@ -171,12 +169,9 @@ function defineDeclaration(
     type: "exclusive",
     jump: true,
     run(ctx, cursor): MotionResult | undefined {
-      const word = wordUnder(
-        ctx,
-        ctx.cursors.cursors[ctx.cursors.primary].head,
-      );
+      const word = wordUnder(ctx, primaryOf(ctx.cursors).head);
       if (word === undefined || !word.keyword) {
-        ctx.error("E349: カーソルの位置には識別子がありません");
+        ctx.error(vimError.noIdentifierUnderCursor);
         return undefined;
       }
       const pattern = wordPattern(word.text, true);

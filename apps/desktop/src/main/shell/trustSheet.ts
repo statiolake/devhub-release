@@ -27,17 +27,19 @@
  * question's word without rows trusts nothing.
  */
 
+import type { AgentId } from "../../model/ids.js";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { isDeepStrictEqual } from "node:util";
-import type {
-	TrustAnswerWire,
-	TrustItemWire,
-	TrustAsker,
-	TrustReviewEntryWire,
-	TrustReviewWire,
-} from "../../ipc/trust.js";
-import { TRUST_HEADING } from "../../model/trustUnits.js";
+import {
+	type CheckedTrust,
+	TRUST_HEADING,
+	type TrustAsker,
+	type TrustEntry,
+	type TrustItem,
+	TRUST_CHOSEN,
+} from "../../model/trust.js";
+import type { TrustReviewWire } from "../../ipc/trust.js";
 import {
 	describeUnit,
 	type TrustReply,
@@ -65,7 +67,7 @@ export async function askTrust(
 		what,
 		title: TRUST_HEADING,
 		question: what,
-		rows: [{ word: "trust", label: "選択したものを信頼" }],
+		rows: [{ word: "trust", label: TRUST_CHOSEN }],
 		cliRefusal: ONLY_ON_THE_SHEET,
 		act: undefined,
 		trust: { asker, items },
@@ -87,7 +89,7 @@ export async function askTrust(
 	};
 }
 
-function itemName(item: TrustItemWire): string {
+function itemName(item: TrustItem): string {
 	return item.kind === "unit"
 		? describeUnit(item.unit)
 		: `MCP サーバー ${item.server.name}`;
@@ -96,7 +98,7 @@ function itemName(item: TrustItemWire): string {
 /** Whether Agent `agentId`'s start waits for the person's trust now. */
 export function waitsForTrust(
 	questions: Pick<Questions, "standing">,
-	agentId: string,
+	agentId: AgentId,
 ): boolean {
 	return questions
 		.standing()
@@ -214,7 +216,7 @@ export class TrustSheet {
 	answer(
 		sheetId: string,
 		shown: readonly string[],
-		checked: readonly TrustAnswerWire[],
+		checked: readonly CheckedTrust[],
 	): void {
 		if (this.#up?.id !== sheetId) {
 			throw new Error(
@@ -249,12 +251,10 @@ export class TrustSheet {
 }
 
 /** The rows of the questions that stand: one for each thing asked, with who waits on it. */
-function entriesOf(
-	asked: readonly TrustQuestion[],
-): readonly TrustReviewEntryWire[] {
+function entriesOf(asked: readonly TrustQuestion[]): readonly TrustEntry[] {
 	const entries = new Map<
 		string,
-		{ item: TrustItemWire; readonly requesters: TrustAsker[] }
+		{ item: TrustItem; readonly requesters: TrustAsker[] }
 	>();
 	for (const { trust } of asked) {
 		const { asker, items } = trust;

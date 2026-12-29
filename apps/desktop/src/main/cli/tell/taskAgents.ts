@@ -2,6 +2,8 @@
  * The Agents a task holds, by the name a command gives one.
  */
 
+import { listed } from "../../../model/cutText.js";
+import { severalNamed } from "../../../model/severalNamed.js";
 import { named } from "../../../model/idNames.js";
 import type { AgentId } from "../../../model/ids.js";
 import type { TellPorts } from "./ports.js";
@@ -54,12 +56,13 @@ export function boundAgentOf(
 	if (bound.length === 1) return bound[0]!.id;
 	throw new Refusal(
 		bound.length === 0
-			? `${JSON.stringify(name)} は ${taskMark(taskId)} のエージェントではありません (エージェント: ${
-					ports.orchestrator.members
-						.agentsOf(task)
-						.map((one) => one.id)
-						.join(", ") || "なし"
-				})。`
-			: `${JSON.stringify(name)} は ${taskMark(taskId)} のエージェント ${String(bound.length)} 体に当たります。id で指定してください: ${bound.map((one) => one.id).join(", ")}。`,
+			? `${JSON.stringify(name)} は ${taskMark(taskId)} のエージェントではありません (エージェント: ${listed(
+					ports.orchestrator.members.agentsOf(task).map((one) => one.id),
+				)})。`
+			: severalNamed(
+					JSON.stringify(name),
+					`${taskMark(taskId)} のエージェント ${String(bound.length)} 体`,
+					bound.map((one) => one.id).join(", "),
+				),
 	);
 }

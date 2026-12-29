@@ -3,6 +3,8 @@
  * lines after what the row leads with, and nothing for an Agent with none.
  */
 
+import { aWorkspaceId } from "../../../model/ids.testKit";
+import { agentRow } from "../../../ipc/appShell.testKit";
 import { taskId } from "../../../model/orchestrationIds";
 import { taskWire } from "../../agents/task.fixture";
 import { describe, expect, it } from "vitest";
@@ -10,19 +12,12 @@ import type { AgentWire } from "../../../ipc/appShell";
 import { agentTooltipFacts } from "./rowDescription";
 
 function agent(overrides: Partial<AgentWire> = {}): AgentWire {
-  return {
-    id: "a-1",
-    workspaceId: "w-1",
+  return agentRow("a-1", aWorkspaceId("w-1"), {
     ordinal: 1,
     name: "Reviewer",
     named: true,
-    profile: { id: "claude", kind: "claude", chosenModel: undefined },
-    presentation: "gui",
-    drawn: { status: "idle", unread: undefined },
-    close: { kind: "idle" },
-    activity: undefined,
     ...overrides,
-  } as unknown as AgentWire;
+  });
 }
 
 describe("an Agent's metadata in its tooltip", () => {

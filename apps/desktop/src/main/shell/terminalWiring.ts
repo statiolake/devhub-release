@@ -14,6 +14,7 @@
  * the runtime's targets.
  */
 
+import { isTerminalOf } from "../pty/ptyServer.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import { type Reason, reasonIn, Refusal } from "../../model/refusal.js";
@@ -21,31 +22,27 @@ import {
 	agentTarget,
 	pageTarget,
 	socketName,
-	type StateNames,
 	type TerminalTarget,
 } from "../terminal/ports.js";
 import {
 	registerTerminalService,
 	type TerminalService,
 } from "../terminal/service.js";
-import type { SettingsReader } from "./runningSettings.js";
 import type { AppModel } from "../../model/appModel.js";
-import {
-	agentId as parseAgentId,
-	workspaceId as parseWorkspaceId,
-} from "../../model/ids.js";
 import type { Workspace } from "../../model/workspace.js";
 import { isClosing } from "../../model/close.js";
 import { busyEnds, unknownResource } from "../../model/closeInspection.js";
 import { pageLabel } from "../../model/pageLabel.js";
 import {
-	AGENT_SURFACE_PREFIX,
+	agentOfSurface,
 	TerminalFailure,
 	pageOfSurface,
 } from "../../ipc/terminal.js";
 import { localRuntime, runtimeById } from "../runtime/registry.js";
-import type { Runtime } from "../runtime/runtime.js";
-import { TerminalRuntimes } from "../terminal/terminalRuntimes.js";
+import {
+	TerminalRuntimes,
+	type TerminalRuntimesOptions,
+} from "../terminal/terminalRuntimes.js";
 import type { PtyInfo, PtyProcesses } from "../pty/ptyServer.js";
 import { TmuxPtyServer } from "../pty/tmux/tmuxPtyServer.js";
 import {
@@ -83,18 +80,6 @@ function refuseIfClosing(workspace: Workspace): void {
 }
 
 /**
- * The machine a Workspace's terminals and Agents run on.
- *
- * The same one its folder is on, and the same one `git` runs on: a terminal
- * whose shell started somewhere the folder is not is a shell in the wrong
- * directory on the wrong computer. There is no second rule for it, which is
- * why this is `runtimeFor` and not a predicate.
- */
-function machineOf(workspace: Workspace): MachineId {
-	return workspace.machine;
-}
-
-/**
  * The whole surface-key grammar, in one function.
  *
  * Both keys name a PTY of the machine's PTY server: an Agent's, or a pane
@@ -110,21 +95,15 @@ export function createSurfaceResolver(
 	model: () => AppModel,
 ): (surfaceKey: string) => TerminalTarget | undefined {
 	return (surfaceKey) => {
-		if (surfaceKey.startsWith(AGENT_SURFACE_PREFIX)) {
-			const raw = surfaceKey.slice(AGENT_SURFACE_PREFIX.length);
-			let agent;
-			try {
-				agent = parseAgentId(raw);
-			} catch {
-				return undefined;
-			}
+		const agent = agentOfSurface(surfaceKey);
+		if (agent !== undefined) {
 			const workspace = model().workspaceForAgent(agent);
 			if (!workspace) return undefined;
 			// An Agent closes with its Workspace, so it is refused for the same
 			// reason and in the same words.
 			refuseIfClosing(workspace);
 			return agentTarget(
-				machineOf(workspace),
+				workspace.machine,
 				agent,
 				workspace.id,
 				workspace.root,
@@ -134,7 +113,7 @@ export function createSurfaceResolver(
 		if (page === undefined) return undefined;
 		let workspace;
 		try {
-			workspace = model().workspace(parseWorkspaceId(page.workspaceId));
+			workspace = model().workspace(page.workspaceId);
 		} catch {
 			// A key that is not a canonical identity names no workspace, which is
 			// the same answer as one that names a workspace that is gone.
@@ -142,32 +121,11 @@ export function createSurfaceResolver(
 		}
 		if (!workspace) return undefined;
 		refuseIfClosing(workspace);
-		return pageTarget(
-			machineOf(workspace),
-			workspace.id,
-			page.id,
-			workspace.root,
-		);
+		return pageTarget(workspace.machine, workspace.id, page.id, workspace.root);
 	};
 }
 
-export interface TerminalWiringOptions {
-	/**
-	 * The settings DevHub runs on, asked when a machine's adapter is built
-	 * (`TerminalRuntimes`): which tmux, which shell and its arguments.
-	 */
-	readonly settings: SettingsReader;
-	readonly effectiveSocketName: string;
-	/** This DevHub's control socket, which tags what it owns on other machines. */
-	readonly controlSocketPath: string;
-	/** `TerminalRuntimesOptions.owner`. */
-	readonly owner: string;
-	/** `TerminalRuntimesOptions.named`. */
-	readonly named: () => StateNames;
-	/** `TerminalRuntimesOptions.installDevhubCommand`. */
-	readonly installDevhubCommand: (host: Runtime) => Promise<void>;
-	/** Where an anomaly nobody is waiting for goes: the app's notices. */
-	readonly reportAnomaly?: (failure: unknown, what: string) => void;
+export interface TerminalWiringOptions extends TerminalRuntimesOptions {
 	/** The live model, for turning a workspace id into its canonical root. */
 	readonly model: () => AppModel;
 	/**
@@ -214,17 +172,7 @@ export interface TerminalWiring {
  * same path from being one terminal.
  */
 export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
-	const runtimes = new TerminalRuntimes({
-		settings: options.settings,
-		effectiveSocketName: options.effectiveSocketName,
-		controlSocketPath: options.controlSocketPath,
-		owner: options.owner,
-		named: options.named,
-		installDevhubCommand: options.installDevhubCommand,
-		...(options.reportAnomaly === undefined
-			? {}
-			: { reportAnomaly: options.reportAnomaly }),
-	});
+	const runtimes = new TerminalRuntimes(options);
 	const runtimeFromId = async (
 		machine: MachineId,
 	): Promise<TmuxTerminalRuntime> => runtimes.for(runtimeById(machine));
@@ -243,13 +191,13 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 	// closing it actually does, both come from the machine the workspace is
 	// on: its terminal panes are PTYs of that machine's PTY server.
 	const terminalPtys = async (workspace: Workspace) => {
-		const runtime = await runtimeFromId(machineOf(workspace));
+		const runtime = await runtimeFromId(workspace.machine);
 		const server = new TmuxPtyServer(runtime);
 		return {
 			runtime,
 			server,
-			ptys: (await server.list(undefined, true)).filter(
-				(pty) => pty.kind === "terminal" && pty.workspaceId === workspace.id,
+			ptys: (await server.list(undefined, true)).filter((pty) =>
+				isTerminalOf(pty, workspace.id),
 			),
 		};
 	};
@@ -257,7 +205,7 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 		async closeWorkspaceTerminals(id) {
 			const workspace = options.model().workspace(id);
 			if (!workspace) return;
-			const runtime = await runtimeFromId(machineOf(workspace));
+			const runtime = await runtimeFromId(workspace.machine);
 			if (!runtime.adapterAvailable) return;
 			await endWorkspaceTerminals(new TmuxPtyServer(runtime), workspace.id);
 		},
@@ -265,7 +213,7 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 			const workspace = options.model().workspace(id);
 			const clean = { kind: "clean" } as const;
 			if (!workspace) return { processes: clean, idle: 0 };
-			const machine = machineOf(workspace);
+			const machine = workspace.machine;
 			// A machine DevHub cannot reach is no answer from that machine,
 			// which is not the same as there being nothing there: said, with
 			// the host in it, and the close is not waved through.

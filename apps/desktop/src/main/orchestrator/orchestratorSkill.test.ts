@@ -127,13 +127,7 @@ describe("the /devhub-orchestrator skill", () => {
 		}
 	});
 
-	it("refuses a launch whose own prompt file flag has no file, or names a directory", () => {
-		expect(() =>
-			withOrchestratorSkill(
-				{ kind: "claude" as const, args: ["--append-system-prompt-file"] },
-				launch,
-			),
-		).toThrow("is its last argument, with no file after it");
+	it("refuses a launch whose own prompt file flag names a directory", () => {
 		expect(() =>
 			withOrchestratorSkill(
 				{

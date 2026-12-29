@@ -51,5 +51,12 @@ it("leaves everything typed in a field of its own to the field", () => {
   type(text);
   expect(target.handleKey).toHaveBeenCalledWith("w");
   expect(target.handleCommit).toHaveBeenCalledWith("語");
+  // Its words are let go of as the focus leaves: nothing of them is typed.
+  target.handleCommit.mockClear();
+  text.dispatchEvent(
+    new CompositionEvent("compositionstart", { bubbles: true }),
+  );
+  text.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  expect(target.handleCommit).not.toHaveBeenCalled();
   heard.dispose();
 });

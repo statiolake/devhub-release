@@ -29,6 +29,7 @@ import {
 	type LoopRequest,
 	type LoopSetter,
 	type ShownLoop,
+	liveLoop,
 } from "../../../model/agentLoop.js";
 import type { ConversationEvent } from "../../../model/conversation.js";
 import { failureReason } from "../../failureReason.js";
@@ -78,8 +79,8 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 
 	/** It for the Agent opened again on its session: paused, till somebody resumes it. */
 	get reopened(): LoopRecord | undefined {
-		const loop = this.value;
-		return loop === undefined || loop.ended !== undefined
+		const loop = liveLoop(this.value);
+		return loop === undefined
 			? undefined
 			: { n: 1, loop: { ...loop, paused: loop.paused ?? "closed" } };
 	}
@@ -153,8 +154,8 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 		const gone = this.#programGone;
 		this.#programGone = false;
 		const now = this.ports.clock.now();
-		const loop = this.value;
-		if (loop !== undefined && loop.ended === undefined) {
+		const loop = liveLoop(this.value);
+		if (loop !== undefined) {
 			const { sessionId } = this.ports.transcript().session;
 			if (sessionId !== undefined && sessionId !== loop.session) {
 				if (loop.session !== undefined && !this.#cut)
@@ -182,12 +183,16 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 		this.#rest();
 	}
 
+	/** Whether its time has come, held or not. */
+	get #come(): boolean {
+		const loop = this.value;
+		return loopGoesOn(loop) && this.ports.clock.now() >= loop.next;
+	}
+
 	/** Whether it goes now. */
 	get isDue(): boolean {
-		const loop = this.value;
 		return (
-			loopGoesOn(loop) &&
-			this.ports.clock.now() >= loop.next &&
+			this.#come &&
 			loopHeldBy(this.ports.transcript()) === undefined &&
 			this.ports.free()
 		);
@@ -289,7 +294,7 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 
 	protected draw(): void {
 		const loop = this.value;
-		const due = loopGoesOn(loop) && this.ports.clock.now() >= loop.next;
+		const due = this.#come;
 		if (
 			this.#shown === undefined
 				? loop === undefined

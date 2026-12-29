@@ -27,6 +27,8 @@
  * record of what could not be watched read the same either way.
  */
 
+import { clamp } from "../../model/clamp.js";
+import type { WorkspaceId } from "../../model/ids.js";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import type { Runtime, Watcher } from "../runtime/runtime.js";
 import { failureText } from "../../model/failure.js";
@@ -53,7 +55,7 @@ export const HEAD_DEBOUNCE_CEILING_MS = 1000;
 /** One checkout to watch: what to call it, and where its git directory is. */
 export interface WatchedRepository {
 	/** The caller's own name for it, so a re-arm can tell what is unchanged. */
-	readonly key: string;
+	readonly key: WorkspaceId;
 	/** The root of the checkout — the directory whose `.git` is resolved. */
 	readonly worktree: string;
 	/**
@@ -73,7 +75,7 @@ export interface WatchedRepository {
  * the text that goes with the notice (`repositoryStatus.ts`'s diagnostic).
  */
 export interface WatchFailure {
-	readonly key: string;
+	readonly key: WorkspaceId;
 	readonly worktree: string;
 	readonly reason: string;
 }
@@ -94,8 +96,8 @@ interface Armed {
  * question the set already answers.
  */
 export class HeadWatcher {
-	readonly #armed = new Map<string, Armed>();
-	readonly #failures = new Map<string, WatchFailure>();
+	readonly #armed = new Map<WorkspaceId, Armed>();
+	readonly #failures = new Map<WorkspaceId, WatchFailure>();
 	readonly #onChange: () => void;
 	readonly #onFailures: () => void;
 	#timer: ReturnType<typeof setTimeout> | undefined;
@@ -180,7 +182,7 @@ export class HeadWatcher {
 		this.#burstStartedAt = undefined;
 	}
 
-	#close(key: string): void {
+	#close(key: WorkspaceId): void {
 		const armed = this.#armed.get(key);
 		if (!armed) return;
 		armed.watcher.close();
@@ -197,12 +199,10 @@ export class HeadWatcher {
 		if (this.#stopped) return;
 		const now = Date.now();
 		this.#burstStartedAt ??= now;
-		const wait = Math.max(
+		const wait = clamp(
+			this.#burstStartedAt + HEAD_DEBOUNCE_CEILING_MS - now,
 			0,
-			Math.min(
-				HEAD_DEBOUNCE_MS,
-				this.#burstStartedAt + HEAD_DEBOUNCE_CEILING_MS - now,
-			),
+			HEAD_DEBOUNCE_MS,
 		);
 		if (this.#timer) clearTimeout(this.#timer);
 		this.#timer = setTimeout(() => {

@@ -5,31 +5,26 @@
  * raised.
  */
 
-import { wordsDue } from "../../model/taskMoment.js";
-import { judge } from "../../model/loop.js";
+import { draftMayShow } from "../../model/drafts.js";
 import { conditionSaid } from "../../model/condition.js";
 import { taskMark, type TroubleId } from "../../model/orchestrationIds.js";
 import { escalationRef } from "../../model/raised.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
-import { agentStopped } from "../../model/memberState.js";
 import type { Agent } from "../../model/agent.js";
 import {
-	escalationState,
-	isPending,
 	isDraft,
 	isHeld,
-	standsForCondition,
 	type Escalation,
+	isUnsettled,
+	isAsked,
+	isScreened,
 } from "../../model/escalations.js";
-import { mutes } from "../../model/escalationKinds.js";
-import { rowsOf } from "../../model/row.js";
+import { mutedStands } from "../../model/row.js";
 import { troubleOpen } from "../../model/troubles.js";
 import {
 	CONDITION_GONE_NOTE,
-	forMaster,
 	overrideOf,
 	precedes,
-	standsAny,
 } from "../../model/forMaster.js";
 import type { TaskStore } from "./taskStore.js";
 import type { CliAsks } from "./cliAsks.js";
@@ -107,10 +102,7 @@ export class ShownEscalations {
 		for (const line of store.takePrecedenceSaid())
 			this.ports.host.log(`[escalation] ${line}`);
 		for (const task of store.tasks()) {
-			if (task.done !== undefined) continue;
-			const shown = store
-				.escalationsOf(task.id)
-				.filter((one) => isPending(one) || isHeld(one));
+			const shown = store.escalationsOf(task.id).filter(isAsked);
 			const running = this.ports.members.memberRunning(task, agents);
 			if (shown.length === 0) continue;
 			const on = {
@@ -147,7 +139,7 @@ export class ShownEscalations {
 		const store = this.ports.store;
 		let closed = false;
 		for (const one of store.escalations()) {
-			if (!isPending(one) && !isDraft(one)) continue;
+			if (!isUnsettled(one)) continue;
 			if (this.#stillStands(one, agents) !== false) continue;
 			store.withdraw(one.id, CONDITION_GONE_NOTE, now);
 			closed = true;
@@ -177,59 +169,35 @@ export class ShownEscalations {
 		const mute = one.suppress;
 		// Raised while its event did not stand: it stands for no condition.
 		if (mute === undefined || one.notStanding === true) return undefined;
-		return rowsOf(this.ports.store.rows(), one.taskId).some((row) =>
-			mutes(mute, row),
-		);
+		return mutedStands(this.ports.store.rows(), one.taskId, mute);
 	}
 
 	/**
-	 * Each draft shown (`promoteDraft`) once, level,
-	 * before the pass: its task is open and shows no other escalation, its
-	 * member is not busy (`Members.memberBusy`) nor about to be (`wordsDue`: the
-	 * pass would send it words, which would withdraw it at once), the task
-	 * is not otherwise active (`judge` with its member set aside: the
-	 * person's answer on its way, a leader turn about it), no CLI's
-	 * prompt of its member waits to be raised (`CliAsks.promptUnraised`: that
-	 * takes the slot first), and its raiser stopped (`agentStopped`: idle or gone — a
-	 * CLI's prompt waiting on the person is not stopping; a leader's turn
-	 * ended). A member's goes to the leader's screening, any other to the
-	 * board. Of a task's drafts, the strongest first (`precedes`: a held
-	 * live request before an ask, then the older): once one is shown, the
-	 * rest wait on it.
+	 * Each draft shown (`promoteDraft`) once, level, before the pass, when it
+	 * may be (`draftMayShow`). A member's goes to the leader's screening, any
+	 * other to the board. Of a task's drafts, the strongest first
+	 * (`precedes`: a held live request before an ask, then the older): once
+	 * one is shown, the rest wait on it.
 	 */
 	promoteDrafts(agents: readonly Agent[], now: number): void {
 		const store = this.ports.store;
 		for (const one of store.escalations().filter(isDraft).sort(precedes)) {
 			const task = store.task(one.taskId);
-			if (task === undefined || task.done !== undefined) continue;
-			// Anything standing on the task — another escalation, a trouble
-			// (stronger than any) — keeps it waiting.
-			if (standsAny(forMaster(task.id, store.escalations(), store.troubles())))
-				continue;
-			// A held one that stands for a condition (`standsForCondition`: a
-			// `browser_handover`, whose turn is the wait) does not wait for its
-			// member's run: the condition rules it, read true just now.
+			if (task === undefined) continue;
 			if (
-				this.ports.members.memberBusy(task, agents) &&
-				!(isHeld(one) && standsForCondition(one))
+				!draftMayShow(one, this.ports.states.momentOf(task, agents), {
+					memberBusy: this.ports.members.memberBusy(task, agents),
+					promptWaits: this.ports.asks.promptUnraised(task, agents),
+				})
 			)
 				continue;
-			const moment = this.ports.states.momentOf(task, agents);
-			if (judge(moment, "member") === "active") continue;
-			if (wordsDue(moment).length > 0) continue;
-			if (this.ports.asks.promptUnraised(task, agents)) continue;
-			// A held one was shown before: its raiser's turn has ended since.
-			const by = isHeld(one) ? undefined : one.raisedBy;
-			const raiser =
-				by === undefined ? undefined : agents.find((each) => each.id === by);
-			if (raiser !== undefined && !agentStopped(raiser)) continue;
 			const shown = store.promote(
 				one.id,
 				now,
 				this.ports.heads.shownHeads(task),
 			);
 			this.ports.host.log(
-				`[escalation] ${isHeld(one) ? "held" : "draft"} ${escalationRef(one.id)} (${taskMark(task.id)}, ${one.kind}) shown: ${escalationState(shown) === "screening" ? "to the leader's screening" : "on the board"}`,
+				`[escalation] ${isHeld(one) ? "held" : "draft"} ${escalationRef(one.id)} (${taskMark(task.id)}, ${one.kind}) shown: ${isScreened(shown) ? "to the leader's screening" : "on the board"}`,
 			);
 		}
 	}

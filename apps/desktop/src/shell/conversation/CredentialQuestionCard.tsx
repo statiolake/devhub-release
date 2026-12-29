@@ -23,7 +23,13 @@
 import type { CredentialAnswer } from "../../ipc/secretQuestions";
 import { createContext, useContext, useId, useRef, useState } from "react";
 import type { CredentialQuestionWire } from "../../ipc/appShell";
-import { Answers, answerRole } from "../components/shell/Answers";
+import {
+  answerDigit,
+  answerKind,
+  Answers,
+  answerRole,
+  answersByRole,
+} from "../components/shell/Answers";
 import { answerKey } from "../components/shell/answerKey";
 import { useRequestHandover } from "./ConversationContext";
 import { RequestEyebrow } from "./RequestEyebrow";
@@ -67,15 +73,17 @@ export function CredentialQuestionList() {
   );
 }
 
+interface CredentialQuestionProps {
+  readonly question: CredentialQuestionWire;
+  readonly answer: CredentialQuestionCards["answer"];
+  readonly reportFailure: (failure: unknown) => void;
+}
+
 export function CredentialQuestionCard({
   question,
   answer,
   reportFailure,
-}: {
-  readonly question: CredentialQuestionWire;
-  readonly answer: CredentialQuestionCards["answer"];
-  readonly reportFailure: (failure: unknown) => void;
-}) {
+}: CredentialQuestionProps) {
   const keys = useRequestKeys();
   const handover = useRequestHandover();
   const card = useRef<HTMLDivElement>(null);
@@ -115,11 +123,7 @@ export function CredentialQuestionForm({
   question,
   answer,
   reportFailure,
-}: {
-  readonly question: CredentialQuestionWire;
-  readonly answer: CredentialQuestionCards["answer"];
-  readonly reportFailure: (failure: unknown) => void;
-}) {
+}: CredentialQuestionProps) {
   const [busy, setBusy] = useState(false);
   // What is typed stays in the card until an answer takes it.
   const [text, setText] = useState("");
@@ -138,21 +142,24 @@ export function CredentialQuestionForm({
   };
   /** The answer that takes what is typed cannot be given with nothing typed. */
   const empty = (word: string) => input?.row === word && text === "";
-  const roles = question.rows.map((row, index) => answerRole(row, index));
-  const buttons = question.rows.map((row, index) => (
+  const drawn = (
+    row: CredentialQuestionWire["rows"][number],
+    role: ReturnType<typeof answerRole>,
+    index: number,
+  ) => (
     <button
       key={row.word}
       type="button"
       className="mac-button conversation-request-choice"
-      data-kind={roles[index] === "default" ? "primary" : undefined}
-      data-digit={index < 9 ? index + 1 : undefined}
-      data-key={index < 9 ? index + 1 : undefined}
+      data-kind={answerKind(role)}
+      data-digit={answerDigit(index)}
+      data-key={answerDigit(index)}
       disabled={busy || empty(row.word)}
       onClick={() => send(row.word)}
     >
       <span className="conversation-request-label">{row.label}</span>
     </button>
-  ));
+  );
   return (
     <>
       <div className="conversation-request-heading">{question.title}</div>
@@ -196,13 +203,7 @@ export function CredentialQuestionForm({
       )}
       <Answers
         className="conversation-request-choices"
-        by={{
-          default: buttons.filter((_, index) => roles[index] === "default"),
-          alternative: buttons.filter(
-            (_, index) => roles[index] === "alternative",
-          ),
-          cancel: buttons.filter((_, index) => roles[index] === "cancel"),
-        }}
+        by={answersByRole(question.rows, (row) => row.refuses === true, drawn)}
       />
     </>
   );

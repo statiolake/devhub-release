@@ -6,6 +6,7 @@
 // the run's directory, and the profile names the tmux socket
 // (`devhub-harness`) and the data directories. The environment is an
 // allowlist (`isolated.mjs`): host secrets never reach the app.
+import { setTimeout as sleep } from "node:timers/promises";
 import { execFileSync, spawn } from "node:child_process";
 import {
   existsSync,
@@ -82,9 +83,10 @@ export function installDevhub(bin, userData) {
  * without asking. What a DevHub has remembered since is left as it is.
  */
 export function trustUnder(userData, ...folders) {
-  const { readFolderTrust, unitKey, writeFolderTrust } = built(
+  const { readFolderTrust, writeFolderTrust } = built(
     "main/storage/folderTrustFile",
   );
+  const { unitKey } = built("model/trust");
   const path = folderTrustPath(userData);
   if (existsSync(path)) return;
   mkdirSync(dirname(path), { recursive: true });
@@ -124,17 +126,9 @@ export const portInUse = (port) =>
     socket.once("error", () => resolve(false));
   });
 
-/** A port nobody listens on, for `startApp`'s `port`. */
-export async function freePort() {
-  const server = net.createServer();
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
+/** Whether a CDP target is the Settings window. */
+export const isSettingsWindow = (target) =>
+  target.type === "page" && target.url.includes("settings");
 
 /**
  * Whether a debugging target is the window's own document. The runner of the
@@ -142,7 +136,7 @@ export async function freePort() {
  */
 export const isShellDocument = (target) =>
   target.type === "page" &&
-  target.url.startsWith(`${built("ipc/origins").SHELL_ORIGIN}/index.html`);
+  target.url.startsWith(`${built("model/origins").SHELL_ORIGIN}/index.html`);
 
 /** An isolated run's environment (`isolated.mjs`), the same on every machine. */
 export function environment(paths, source = process.env) {
@@ -235,6 +229,12 @@ export async function startApp(
   const group = ownGroup(child);
   const main = identify(child.pid);
   const socket = built("main/cli/protocol").controlSocketPath(userData);
+  /** What the app's own tmux answers, on the profile's server. */
+  const ownTmux = (...args) =>
+    execFileSync(tmux(), ["-L", tmuxSocketName, ...args], {
+      env,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).toString();
   const stop = () => {
     signalGroup(group, "SIGKILL");
     // DevHub leaves its tmux server running when it quits (its sessions
@@ -244,11 +244,7 @@ export async function startApp(
     // directory the caller is removing.
     const ask = (...args) => {
       try {
-        return execFileSync(tmux(), ["-L", tmuxSocketName, ...args], {
-          env,
-          stdio: ["ignore", "pipe", "ignore"],
-        })
-          .toString()
+        return ownTmux(...args)
           .split("\n")
           .filter((line) => line !== "")
           .map(Number);
@@ -321,7 +317,7 @@ export async function startApp(
       }
       if (Date.now() > deadline)
         throw new Error(`the app never answered on ${socket}; see ${logPath}`);
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await sleep(250);
     }
   }
   const cliEnv = {
@@ -350,13 +346,15 @@ export async function startApp(
         timeout: 30_000,
       }).toString();
     },
-    /** The app's own tmux, on the profile's server. */
-    tmux(...args) {
-      return execFileSync(tmux(), ["-L", tmuxSocketName, ...args], {
-        env,
-        stdio: ["ignore", "pipe", "ignore"],
-      }).toString();
+    /** A Workspace starts with nothing: a tab of it with a terminal, as the person makes one. */
+    newTab(folder) {
+      return this.cli(
+        ["--tell", "pane", "tab", "new", "--workspace", folder],
+        folder,
+      );
     },
+    /** The app's own tmux, on the profile's server. */
+    tmux: ownTmux,
     stop,
   };
 }

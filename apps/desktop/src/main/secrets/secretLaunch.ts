@@ -23,6 +23,8 @@
  * the Agent's id); any other program gets a slot of its own, at random.
  */
 
+import { PROBE_LIMITS } from "../runtime/remoteScript.js";
+import type { AgentProfileId } from "../../model/ids.js";
 import { machineScript } from "../runtime/machineScript.js";
 import { programSaid } from "../../model/programSaid.js";
 import { LIVE_DIRECTORY } from "../runtime/machineHome.js";
@@ -34,6 +36,7 @@ import { plaintextSecretsProblem } from "../../model/profileSecrets.js";
 import {
 	type AgentProfile,
 	isEnvironmentName,
+	mustBeEnvironmentName,
 } from "../../model/agentProfile.js";
 import { secretRef } from "../../model/secretRef.js";
 import { shellQuote } from "../../model/shellQuote.js";
@@ -49,7 +52,7 @@ import {
 } from "./resolver.js";
 import type { SecretValue } from "./secretValue.js";
 import { Refusal } from "../../model/refusal.js";
-import { failureReason } from "../failureReason.js";
+import { unreadReason } from "../failureReason.js";
 
 /**
  * Each variable, by the file its value is delivered in on the machine the
@@ -71,11 +74,7 @@ export const SWEEP_MINUTES = 10;
  */
 export function secretReaderLines(secrets: SecretLocations): string[] {
 	return Object.entries(secrets).flatMap(([name, file]) => {
-		if (!isEnvironmentName(name)) {
-			throw new Error(
-				`${JSON.stringify(name)} is not a name a shell can export`,
-			);
-		}
+		mustBeEnvironmentName(name);
 		const path = shellQuote(file);
 		const refuse = (why: string) =>
 			`{ rm -f -- ${path}; echo ${shellQuote(`DevHub が ${name} を渡すファイル ${file} を読めなかったため${why}、コマンドを始めませんでした。DevHub からもう一度起動してください (DevHub は起動のたびにこのファイルを置き直します)。`)} >&2; exit 1; }`;
@@ -89,14 +88,23 @@ export function secretReaderLines(secrets: SecretLocations): string[] {
 	});
 }
 
-/** `argv` behind the reader: `sh` reads the secrets, then becomes the program. */
+/**
+ * `argv` behind the reader: `sh` reads the secrets, then becomes the program.
+ * `without` names variables the program must not find in the environment it
+ * inherits, wherever they come from.
+ */
 export function withSecretReader(
 	argv: readonly string[],
 	secrets: SecretLocations,
+	without: readonly string[] = [],
 ): readonly string[] {
 	if (Object.keys(secrets).length === 0) return argv;
 	return machineScript(
-		[...secretReaderLines(secrets), 'exec "$@"'].join("\n"),
+		[
+			...(without.length === 0 ? [] : [`unset ${without.join(" ")}`]),
+			...secretReaderLines(secrets),
+			'exec "$@"',
+		].join("\n"),
 		argv,
 		"devhub-secrets",
 	);
@@ -107,11 +115,7 @@ const briefly = () =>
 	({
 		deadline: OperationDeadline.in(30_000),
 		cancel: new CancellationToken(),
-		limits: {
-			stdoutBytes: 4096,
-			stderrBytes: 4096,
-			overflow: { kind: "truncate" },
-		},
+		limits: PROBE_LIMITS,
 	}) as const;
 
 /** Take delivery files no start read away now, rather than at the next sweep. */
@@ -189,11 +193,7 @@ export async function placeSecret(
 	].join("\n");
 	const bytes = Buffer.from(value.reveal("program"), "utf8");
 	const result = await host.exec({
-		argv: machineScript(
-			script,
-			[file, randomBytes(12).toString("hex")],
-			"devhub-secret",
-		),
+		argv: machineScript(script, [file, freshSlot()], "devhub-secret"),
 		stdin: Buffer.concat([Buffer.from(`${String(bytes.length)}\n`), bytes]),
 		...briefly(),
 	});
@@ -242,7 +242,7 @@ export interface ProfileProcess {
 export type ProcessProfile = Pick<
 	AgentProfile,
 	"displayName" | "env" | "args" | "secretEnv"
-> & { readonly id: string };
+> & { readonly id: AgentProfileId };
 
 /** A profile as settings have it, as `profileProcess` reads it. */
 export function processProfileOf(
@@ -320,7 +320,7 @@ export async function profileProcess(
 		} catch (failure: unknown) {
 			const refused = `DevHub は ${machinePrefix(host.names)}${profile.displayName} を始めませんでした。`;
 			const message = `${refused}${failureText(failure)}`;
-			const shown = `${refused}${failureReason(failure, `secret_env.${variable} of ${profile.displayName} was not read`)}`;
+			const shown = `${refused}${unreadReason(failure, `secret_env.${variable} of ${profile.displayName}`)}`;
 			throw failure instanceof SecretMissing
 				? new SecretMissing(failure.ref, message, shown)
 				: new SecretRefused(message, shown);

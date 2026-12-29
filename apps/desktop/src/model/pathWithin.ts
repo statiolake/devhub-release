@@ -10,6 +10,8 @@
  * and so is `""`. `/` holds every absolute path.
  */
 
+import { stripSlashes } from "./pathNames.js";
+
 /** What of `path` is below `folder`: `""` for the folder itself, `undefined` when it is not in it. */
 export function pathBelow(path: string, folder: string): string | undefined {
   if (folder === "") return undefined;
@@ -18,9 +20,30 @@ export function pathBelow(path: string, folder: string): string | undefined {
   return path.startsWith(start) ? path.slice(start.length) : undefined;
 }
 
+/** `path` as it is written from `folder`: what is below it; `folder` itself, or a path elsewhere, whole. */
+export function pathFrom(path: string, folder: string): string {
+  return pathBelow(path, folder) || path;
+}
+
 /** Whether `path` is `folder` or in it. */
 export function isWithin(path: string, folder: string): boolean {
   return pathBelow(path, folder) !== undefined;
+}
+
+/** Whether `path` is in `folder` and not `folder` itself. */
+export function isBelow(path: string, folder: string): boolean {
+  return path !== folder && isWithin(path, folder);
+}
+
+/** The `paths` none of the others holds, each once, in order. */
+export function outermost(paths: readonly string[]): string[] {
+  const unique = [...new Set(paths)];
+  return unique.filter(
+    (path) =>
+      !unique.some(
+        (other) => other !== path && isBelow(path, stripSlashes(other)),
+      ),
+  );
 }
 
 /** Where `path` is once `from` was moved to `to`: `undefined` when it was neither `from` nor in it. */

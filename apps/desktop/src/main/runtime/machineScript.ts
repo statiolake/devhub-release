@@ -7,6 +7,7 @@
  * environment is the request's (`ExecRequest.env`).
  */
 
+import { endedAs } from "../../model/endedWords.js";
 import type { ExecResult } from "./runtime.js";
 import { programWhy } from "../../model/programSaid.js";
 
@@ -45,13 +46,9 @@ export function statOf(
 	return `stat -c "${gnu}" -- ${files} 2>/dev/null || stat -f "${bsd}" -- ${files}`;
 }
 
-/** How a command that failed ended, in numbers: its exit, or its signal. */
-export function exitOf(
-	result: Pick<ExecResult, "code"> & Partial<Pick<ExecResult, "signal">>,
-): string {
-	return result.code === null
-		? `signal ${result.signal ?? "?"}`
-		: `exit ${String(result.code)}`;
+/** A script's answer about `path` that is none of the words it has. */
+export function unknownAnswer(word: string, path: string): Error {
+	return new Error(`the machine answered "${word}" about ${path}`);
 }
 
 /** Why a command failed: the line of its stderr that says it, else how it ended. */
@@ -59,5 +56,30 @@ export function whyFailed(
 	result: Pick<ExecResult, "code" | "stderr"> &
 		Partial<Pick<ExecResult, "signal">>,
 ): string {
-	return programWhy(result.stderr.toString("utf8")) || exitOf(result);
+	return programWhy(result.stderr) || endedAs(result);
 }
+
+/**
+ * What a script of DevHub's own runs in, where it calls nothing but the
+ * system's programs (`sh`, `ps`, `tail`, `awk`): where macOS and Linux keep
+ * them, and NixOS, which has them in its current system. It needs neither the
+ * login shell's answer nor anything of the environment DevHub was started in.
+ */
+export const SYSTEM_ENVIRONMENT: Readonly<Record<string, string>> =
+	Object.freeze({
+		PATH: "/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin",
+	});
+
+/**
+ * `every_process -o …`: `ps` of every process on the machine, its columns as
+ * asked. BusyBox's lists every process and refuses `-A`; any other without it
+ * lists only this terminal's, so which it is is asked, not tried: a `ps -A`
+ * that failed for another reason would be taken for a machine with next to
+ * nothing running.
+ */
+export const EVERY_PROCESS_FUNCTION = `every_process() {
+  case $(ps --help 2>&1) in
+    *BusyBox*) ps "$@" ;;
+    *) ps -A "$@" ;;
+  esac
+}`;

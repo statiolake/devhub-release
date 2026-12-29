@@ -2,7 +2,7 @@
  * The questions a call asked, once they are answered.
  */
 
-import type { AskedQuestion } from "../../model/conversation";
+import { answerSaid, type AskedQuestion } from "../../model/conversation";
 import { OptionRow, QuestionLayout } from "./QuestionOptions";
 
 /**
@@ -19,7 +19,9 @@ export function QuestionRecord({
   return (
     <div className="conversation-question-record">
       {asked.map(({ question, answer }) => {
-        const chosen = answer.secret ? [] : answer.chosen;
+        const { chosen, written } = answer;
+        const { none, note } = answerSaid(answer);
+        const said = [none, note].filter((one) => one !== undefined);
         return (
           <QuestionLayout
             key={question.id}
@@ -38,11 +40,11 @@ export function QuestionRecord({
                   point={(on) => point(option.label, on)}
                 />
               )),
-              answer.written === undefined || answer.secret ? null : (
+              written === undefined ? null : (
                 <OptionRow
                   key="written"
                   multiple={question.multiSelect}
-                  label={answer.written}
+                  label={written}
                   description="代わりに入力"
                   picked
                   shown={false}
@@ -51,13 +53,13 @@ export function QuestionRecord({
               ),
             ]}
             after={
-              answer.secret ? (
-                <p className="conversation-question-note">回答は非表示</p>
-              ) : answer.notes === undefined ? null : (
-                <p className="conversation-question-note">
-                  メモ: {answer.notes}
-                </p>
-              )
+              said.length === 0
+                ? null
+                : said.map((one) => (
+                    <p key={one} className="conversation-question-note">
+                      {one}
+                    </p>
+                  ))
             }
           />
         );

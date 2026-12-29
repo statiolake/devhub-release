@@ -3,12 +3,15 @@
  * over its field.
  */
 
+import { dataUrl } from "../../model/bytes";
 import type { SentImage } from "../../model/conversation";
 import { notAPicture, pictureKindOf, sentAsIs } from "../../model/pictures";
+import { cutExtension } from "../../model/pathNames";
 import { Refusal } from "../../model/refusal";
 import { pngOf } from "./diagramCopy";
-import { base64Of } from "./FileEmbed";
+
 import { ImageView } from "./EntryParts";
+import { toBase64, fromBase64 } from "../../model/base64";
 
 /**
  * The images among `files`, each read into its own bytes, as every CLI takes
@@ -28,9 +31,7 @@ async function readImage(file: File): Promise<SentImage> {
     throw new Refusal(`${name} は添付できません: 中身が空です。`);
   const url = await dataUrlOf(file, name);
   const base64 = url.slice(url.indexOf(",") + 1);
-  const kind = pictureKindOf(
-    Uint8Array.from(atob(base64), (char) => char.charCodeAt(0)),
-  );
+  const kind = pictureKindOf(fromBase64(base64));
   if (kind === undefined) throw new Refusal(notAPicture(name));
   const label = file.name || "image";
   if (sentAsIs(kind))
@@ -41,7 +42,7 @@ async function readImage(file: File): Promise<SentImage> {
     };
   let png: Uint8Array;
   try {
-    png = await pngOf(`data:${kind.mediaType};base64,${base64}`);
+    png = await pngOf(dataUrl(kind.mediaType, base64));
   } catch (error) {
     throw new Refusal(
       `${name} は添付できません: エージェントに送るための PNG にできませんでした（${kind.name} の画像です）。`,
@@ -51,8 +52,8 @@ async function readImage(file: File): Promise<SentImage> {
   }
   return {
     mediaType: "image/png",
-    source: { kind: "data", base64: base64Of(png) },
-    label: `${label.replace(/\.[^.]+$/u, "")}.png`,
+    source: { kind: "data", base64: toBase64(png) },
+    label: `${cutExtension(label)[0]}.png`,
   };
 }
 

@@ -1,3 +1,4 @@
+import { aKeybindingSpec } from "./keybindings.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   checkKeybindings,
@@ -5,7 +6,7 @@ import {
   conflicts,
   defaultBindings,
   defaultRows,
-  editorKeybindingsWire,
+  editorKeybindings,
   extensionCommandId,
   extensionCommandOf,
   keysForCommand,
@@ -288,12 +289,11 @@ describe("reading the person's table", () => {
     expect(
       readKeybindings(
         [
-          {
+          aKeybindingSpec({
             keys: "<D-y>",
             in: ["agents", "conversations"],
             command: "toggle_sidebar",
-            args: [],
-          },
+          }),
         ],
         "mac",
       ).problems.map((p) => [p.code, p.detail]),
@@ -529,7 +529,7 @@ describe("what the Editor resolves", () => {
       spec("<D-k>", "editor", "show_browser"),
       spec("<D-l>", "terminal", "show_browser"),
     ];
-    const wire = editorKeybindingsWire(specs, new MainKeymap(specs, "mac"));
+    const wire = editorKeybindings(specs, new MainKeymap(specs, "mac"));
     expect(wire.bindings).toEqual([
       {
         keys: [">"],
@@ -552,7 +552,7 @@ describe("the file tree's place (files)", () => {
       spec("<D-c>", "files", ""),
       spec("y", "files", "files:copy"),
     ];
-    const wire = editorKeybindingsWire(specs, new MainKeymap(specs, "mac"));
+    const wire = editorKeybindings(specs, new MainKeymap(specs, "mac"));
     const copy = wire.places.files
       .filter((b) => b.command === "files:copy")
       .map((b) => printKeys(b.keys));
@@ -562,7 +562,7 @@ describe("the file tree's place (files)", () => {
   });
 
   it("has the platform's keys: Command's on the Mac, Delete off it", () => {
-    const linux = editorKeybindingsWire([], new MainKeymap([], "linux"));
+    const linux = editorKeybindings([], new MainKeymap([], "linux"));
     const keys = linux.places.files.map(
       (b) => `${printKeys(b.keys)} ${b.command}`,
     );
@@ -574,8 +574,8 @@ describe("the file tree's place (files)", () => {
 
 describe("the picker's and a field's places", () => {
   it("are the page places' tables, by platform", () => {
-    const mac = editorKeybindingsWire([], new MainKeymap([], "mac"));
-    const pc = editorKeybindingsWire([], new MainKeymap([], "windows"));
+    const mac = editorKeybindings([], new MainKeymap([], "mac"));
+    const pc = editorKeybindings([], new MainKeymap([], "windows"));
     const of = (wire: typeof mac, place: "picker" | "field", command: string) =>
       wire.places[place]
         .filter((b) => b.command === command)

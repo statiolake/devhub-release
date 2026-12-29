@@ -37,9 +37,11 @@
  * silhouette does, and their whole job is recognition rather than description.
  * The block below carries the argument and the licence.
  *
- * To change how the Sidebar looks, change this file. Nothing else draws.
+ * To change how the Sidebar looks, change this file. Nothing else draws, but
+ * the plus sign, which is DevHub's one (`plusSign.tsx`).
  */
 
+import { CLOSE_SIGN, PLUS_SIGN } from "../signs";
 import type { ReactNode } from "react";
 
 export type GlyphName =
@@ -154,7 +156,7 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
      further in than the rows under it. */
   terminal: <path d="M2.5 4.5 6.5 8l-4 3.5M8.75 11.5h4.75" />,
 
-  plus: <path d="M8 3.25v9.5M3.25 8h9.5" />,
+  plus: PLUS_SIGN,
 
   /* The Orchestrator row: one node with three spokes to the agents it
      coordinates. A hub, not a person: it is a role an agent has. */
@@ -182,7 +184,7 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
     </>
   ),
 
-  close: <path d="M4.75 4.75l6.5 6.5M11.25 4.75l-6.5 6.5" />,
+  close: CLOSE_SIGN,
 
   /* --------------------------------------------- what GitHub says, in
    * GitHub's own marks

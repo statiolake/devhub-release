@@ -6,6 +6,7 @@
  * its part declares it again as it withdrew it.
  */
 
+import { aPageNoticeSaidWire } from "../../ipc/pageNotices.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type {
 	PageNoticePressWire,
@@ -53,14 +54,12 @@ function setUp() {
 	return { board, relay, document, pressed, revealed, copied, inView };
 }
 
-const billing: PageNoticeSaidWire = {
+const billing: PageNoticeSaidWire = aPageNoticeSaidWire({
 	page: "page:w:agent:a",
 	key: "api-billing",
 	level: "info",
 	summary: "API キーで実行中",
-	actions: [],
-	closable: false,
-};
+});
 
 describe("a page's notices on DevHub's board", () => {
 	it("offers the way to its page only while the page is not in view", () => {

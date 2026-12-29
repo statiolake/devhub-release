@@ -4,14 +4,23 @@
  * or shown, and what was said of one while it ran.
  */
 
+import type {
+	PastSession,
+	KnownSession,
+	SessionScope,
+} from "../../../model/pastSession.js";
 import type { MachineId } from "../../../model/machineId.js";
 import { requestedOnMachine } from "../../../model/location.js";
 import { type FolderOpens } from "../folderOpens.js";
 import { openWorkspace } from "../openNamed.js";
 import { requestedLocation } from "../../../model/intents.js";
 import { isFollowedKind } from "../../../model/agentProfile.js";
-import type { SessionId, AgentId } from "../../../model/ids.js";
-import type { PastSession } from "../../agent/conversation/sessionReading.js";
+import type {
+	SessionId,
+	AgentId,
+	WorkspaceId,
+	AgentProfileId,
+} from "../../../model/ids.js";
 import type { StartModel } from "../../../model/agentModel.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
 import type { AppModel } from "../../../model/appModel.js";
@@ -34,16 +43,16 @@ export interface TellSessionsParts {
 export interface TellSessions {
 	/** The agent picker's earlier sessions of a profile, for a Workspace. */
 	pastSessions(
-		workspaceId: string,
-		profileId: string,
+		workspaceId: WorkspaceId,
+		profileId: AgentProfileId,
 	): Promise<readonly PastSession[]>;
 	/**
 	 * Go on with one in a new GUI Agent, as the picker does: here, or in its
 	 * own worktree (opened, or checked out again). Answers the new Agent's id.
 	 */
 	resumeSession(
-		workspaceId: string,
-		profileId: string,
+		workspaceId: WorkspaceId,
+		profileId: AgentProfileId,
 		session: PastSession,
 		/** Absent: the model the session ran on, else the profile's. */
 		model?: StartModel,
@@ -58,8 +67,8 @@ export interface TellSessions {
 	pastSessionsIn(
 		folder: string,
 		machine: MachineId,
-		profileId: string,
-		scope: "here" | "everywhere",
+		profileId: AgentProfileId,
+		scope: SessionScope,
 	): Promise<readonly PastSession[]>;
 	/**
 	 * Whether `profileId`'s CLI still keeps `session`, which ran in `folder`
@@ -69,22 +78,14 @@ export interface TellSessions {
 	sessionPresent(
 		folder: string,
 		machine: MachineId,
-		profileId: string,
+		profileId: AgentProfileId,
 		session: SessionId,
 	): Promise<boolean>;
 	/**
 	 * What DevHub keeps of `session` of `profileId`'s CLI
 	 * (`session-meta.json`, and the open Agent running it now, if one is).
 	 */
-	knownSession(
-		profileId: string,
-		session: SessionId,
-	): {
-		readonly meta?: Readonly<Record<string, string>>;
-		readonly managed?: boolean;
-		readonly model?: string;
-		readonly liveAgentId?: AgentId;
-	};
+	knownSession(profileId: AgentProfileId, session: SessionId): KnownSession;
 	/**
 	 * Go on with one in `folder`, opened as a Workspace if it is not open —
 	 * in the Sidebar, unselected, nothing focused — or, for a session of
@@ -94,7 +95,7 @@ export interface TellSessions {
 	resumeSessionIn(
 		folder: string,
 		machine: MachineId,
-		profileId: string,
+		profileId: AgentProfileId,
 		session: PastSession,
 		/** As `resumeSession`'s. */
 		model?: StartModel,
@@ -107,7 +108,7 @@ export interface TellSessions {
 	 * pairs. Refused for a session an agent runs: that is `agent meta`'s.
 	 */
 	setSessionMeta(
-		profileId: string,
+		profileId: AgentProfileId,
 		session: SessionId,
 		key: string,
 		value: string | undefined,

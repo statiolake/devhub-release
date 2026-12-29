@@ -44,15 +44,20 @@
  * it pumps the level in pauses, which Whisper hears as words.
  */
 
+import { afterPaint } from "./nextTask";
+import { limitLength } from "../../model/amounts";
+import { isComing } from "../../model/voiceInput";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   VOICE_MAX_SECONDS,
   VOICE_SAMPLE_RATE,
   type VoiceApi,
-  type VoiceSetupStep,
-  type VoiceStatus,
 } from "../../ipc/voice";
-import type { VoiceLanguage } from "../../model/voiceInput";
+import type {
+  VoiceLanguage,
+  VoiceSetupStep,
+  VoiceStatus,
+} from "../../model/voiceInput";
 import {
   concatenate,
   dictationFailure,
@@ -64,6 +69,8 @@ import {
 } from "./dictation";
 import { failureWords } from "../failure";
 import { whenIdle } from "../whenIdle";
+
+const NO_VOICE_HERE = "ここでは音声入力は使えません。";
 
 export type DictationPhase =
   /** No recogniser in this build, or no bridge: a press says why. */
@@ -143,17 +150,6 @@ export function storage(): Storage | undefined {
   }
 }
 
-/** After the next frame is painted. */
-function painted(): Promise<void> {
-  return new Promise((resolve) => {
-    if (typeof requestAnimationFrame !== "function") {
-      setTimeout(resolve, 0);
-      return;
-    }
-    requestAnimationFrame(() => setTimeout(resolve, 0));
-  });
-}
-
 let audioPrimed = false;
 
 /**
@@ -177,10 +173,14 @@ function primeAudio(): void {
 class MicrophoneTimeout extends Error {
   constructor() {
     super(
-      `the microphone did not open within ${String(MICROPHONE_OPEN_MS / 1000)} seconds`,
+      `the microphone did not open within ${limitLength(MICROPHONE_OPEN_MS, "en")}`,
     );
     this.name = "MicrophoneTimeout";
   }
+}
+
+function closeMicrophone(stream: MediaStream): void {
+  for (const track of stream.getTracks()) track.stop();
 }
 
 function openMicrophone(): Promise<MediaStream> {
@@ -202,7 +202,7 @@ function openMicrophone(): Promise<MediaStream> {
       (stream) => {
         clearTimeout(timer);
         // Opened after it was given up on: closed again at once.
-        if (late) for (const track of stream.getTracks()) track.stop();
+        if (late) closeMicrophone(stream);
         else resolve(stream);
       },
       (error: unknown) => {
@@ -218,6 +218,10 @@ function openMicrophone(): Promise<MediaStream> {
  * another starts from it, and does not show for a moment what it cannot do.
  */
 const lastStatus = new WeakMap<VoiceApi, VoiceStatus>();
+
+/** Whether there is no recogniser to speak to: not set up, or not to be had. */
+export const isWithoutVoice = (phase: DictationPhase): boolean =>
+  phase === "setup" || phase === "unavailable";
 
 const restingPhase = (status: VoiceStatus): DictationPhase =>
   status.available
@@ -238,7 +242,7 @@ export function useDictation(options: {
   const { voice, language } = options;
   const [known] = useState<VoiceStatus>(() =>
     voice === undefined
-      ? { available: false, reason: "ここでは音声入力は使えません。" }
+      ? { available: false, reason: NO_VOICE_HERE }
       : (lastStatus.get(voice) ?? { available: true }),
   );
   const [phase, setPhase] = useState<DictationPhase>(restingPhase(known));
@@ -291,7 +295,7 @@ export function useDictation(options: {
   /** A press while voice input is not ready: main asks, enables, downloads. */
   const setUp = useCallback(() => {
     if (voice === undefined) return;
-    if (step?.kind === "downloading" || step?.kind === "verifying") {
+    if (isComing(step)) {
       setSettingUp(true);
       return;
     }
@@ -331,7 +335,7 @@ export function useDictation(options: {
     if (current === undefined) return undefined;
     current.flush();
     current.stop();
-    for (const track of current.stream.getTracks()) track.stop();
+    closeMicrophone(current.stream);
     void current.context.close().catch(() => undefined);
     setAnalyser(undefined);
     return current;
@@ -360,7 +364,7 @@ export function useDictation(options: {
   );
 
   const fail = useCallback(
-    (stage: "permission" | "open" | "transcribe", error: unknown) => {
+    (stage: Parameters<typeof dictationFailure>[0], error: unknown) => {
       setPhase("idle");
       setTentative("");
       latest.current.reportFailure(dictationFailure(stage, error));
@@ -400,8 +404,7 @@ export function useDictation(options: {
   }, [deliver, fail, release, voice]);
 
   const warm = useCallback(() => {
-    if (voice === undefined || phase === "setup" || phase === "unavailable")
-      return;
+    if (voice === undefined || isWithoutVoice(phase)) return;
     primeAudio();
     if (Date.now() - warmed.current < 60_000) return;
     warmed.current = Date.now();
@@ -475,12 +478,9 @@ export function useDictation(options: {
     const opening = openMicrophone();
     // The press is drawn before the audio service is asked for a context: a
     // first one blocks the page while the service starts.
-    await painted();
+    await new Promise<void>(afterPaint);
     if (given.cancelled) {
-      void opening.then(
-        (stream) => stream.getTracks().forEach((track) => track.stop()),
-        () => undefined,
-      );
+      void opening.then(closeMicrophone, () => undefined);
       return;
     }
     const context = new AudioContext();
@@ -495,7 +495,7 @@ export function useDictation(options: {
       return;
     }
     if (given.cancelled) {
-      for (const track of stream.getTracks()) track.stop();
+      closeMicrophone(stream);
       void context.close().catch(() => undefined);
       return;
     }
@@ -560,7 +560,7 @@ export function useDictation(options: {
     if (phase === "setup") setUp();
     else if (phase === "unavailable") {
       latest.current.reportFailure(
-        dictationUnavailable(reason ?? "ここでは音声入力は使えません。"),
+        dictationUnavailable(reason ?? NO_VOICE_HERE),
       );
     } else if (phase === "idle") {
       void start().catch((error: unknown) => {

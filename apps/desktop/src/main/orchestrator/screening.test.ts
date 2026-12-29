@@ -1,10 +1,11 @@
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
 import { type AgentId } from "../../model/ids.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import type { EscalationId } from "../../model/orchestrationIds.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import { FAILED_HOLD_MS, FORK_TURN_WAIT_MS } from "./forks.js";
-import { boardEscalations } from "../../model/boardReading.js";
+import { boardEscalations } from "../../ipc/boardReading.js";
 import { describe, expect, it } from "vitest";
 import { cardFactsLine } from "../../model/escalationBrief.js";
 import { escalationState, isOpen, isPending } from "../../model/escalations.js";
@@ -17,7 +18,6 @@ import {
 	ORCH,
 	WORKER,
 	ISSUE_URL,
-	tick,
 	stalls,
 	failures,
 	world,
@@ -44,9 +44,9 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 	it("a member's escalation is held for a leader turn that screens it: the screening event, never the board", async () => {
 		const run = world();
 		const one = report(run);
-		await tick();
+		await nextMoment();
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(one.recommendation).toBeUndefined();
 		expect(escalationWire(one)).toMatchObject({ state: "screening" });
 		expect(run.sent.join("\n")).toContain("[devhub.screening]");
@@ -58,7 +58,7 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 		const plain = report(run, BODY);
 		expect(
 			run.service.escalations.screen(plain.id, {
-				by: "s",
+				by: anAgentId("s"),
 				reason: "ログインはマスターだけ",
 			}),
 		).toMatchObject({
@@ -75,9 +75,9 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 	it("never refuses a release by rule: the pre-checks are said in the screening turn's message, and the turn decides", async () => {
 		const run = world();
 		const one = report(run, "前回の件、どうしますか");
-		await tick();
+		await nextMoment();
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		const message = run.sent.find((text) =>
 			text.includes(`!${String(one.id)}`),
 		);
@@ -89,7 +89,7 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 		);
 		expect(
 			run.service.escalations.screen(one.id, {
-				by: "s",
+				by: anAgentId("s"),
 				reason: "r",
 			}),
 		).toMatchObject({ question: { markdown: "前回の件、どうしますか" } });
@@ -110,11 +110,11 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 			options: ["進める", "待つ"],
 			links: [LINK],
 		});
-		await tick();
+		await nextMoment();
 		run.service.escalations.withdraw(one.id, "取り下げ", { who: "leader" });
 		const again = run.service.escalations.reraiseEscalation(one.id);
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		const shown = escalationsShown(run.service).find(
 			(each) => each.id === again.id,
 		);
@@ -209,44 +209,44 @@ describe("a worker's escalation: the router judges it before the person sees it"
 	it("is a line in the one event queue: its task is 確認中 while the router is at work, and never read as stuck", async () => {
 		const run = world();
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		const one = raised(run);
-		await tick();
+		await nextMoment();
 		// The loop screens it on its pass: a leader turn about the task.
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(run.service.states.all().get(one.taskId!)).toEqual({
 			kind: "checking",
 		});
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		expect(run.sent.join("\n")).toContain("[devhub.screening]");
 	});
 
 	it("is 確認中 while the router has it; a turn with no verdict is the master's (a blocking trouble, 回答待ち); released, 回答待ち for the report itself", async () => {
 		const run = world();
 		const one = raised(run);
-		await tick();
+		await nextMoment();
 		const kind = () => run.service.states.all().get(one.taskId!)?.kind;
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		expect(kind()).toBe("checking");
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		expect(kind()).toBe("answer");
 		const [trouble] = run.service.troubles.all();
 		expect(trouble).toMatchObject({ origin: "devhub", blocking: true });
 		// Handled: the screening is the leader's again; its turn releases it.
 		run.service.troubles.handleTrouble(trouble!.id, "retry");
-		await tick();
+		await nextMoment();
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		expect(kind()).toBe("checking");
 		releaseQuestion(run, one.id);
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		expect(kind()).toBe("answer");
 		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe("open");
 	});
@@ -266,19 +266,19 @@ describe("a worker's escalation: the router judges it before the person sees it"
 	it("is screened once; a leader turn with no verdict climbs to the master: a rule-raised blocking trouble, never a second screening line; 「再試行」 starts the ladder again", async () => {
 		const run = world();
 		const one = raised(run);
-		await tick();
+		await nextMoment();
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(screenings(run)).toBe(1);
 		// While the leader's turn on it runs: not again.
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(screenings(run)).toBe(1);
 		noVerdict(run);
-		await tick();
+		await nextMoment();
 		for (let pass = 0; pass < 5; pass += 1) {
 			noVerdict(run);
-			await tick();
+			await nextMoment();
 		}
 		expect(screenings(run)).toBe(1);
 		// The screening row, gone up to the master: DevHub's bug report on
@@ -306,14 +306,14 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		// about has no row while held.
 		for (let pass = 0; pass < 5; pass += 1) {
 			run.later(61_000);
-			await tick();
+			await nextMoment();
 		}
 		expect(run.service.troubles.all()).toHaveLength(1);
 		expect(run.service.troubles.all()[0]!.handled).toBeUndefined();
 		run.service.troubles.handleTrouble(troubles[0]!.id, "retry");
-		await tick();
+		await nextMoment();
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(screenings(run)).toBe(2);
 		expect(
 			run.to.filter((each) => each.text.includes("[devhub.screening]")).at(-1)!
@@ -324,9 +324,9 @@ describe("a worker's escalation: the router judges it before the person sees it"
 	it("a verdict clears it: a report released is never screened again (it is on the board)", async () => {
 		const run = world();
 		const one = raised(run);
-		await tick();
+		await nextMoment();
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(screenings(run)).toBe(1);
 		run.service.escalations.screen(one.id, {
 			by: ORCH,
@@ -343,7 +343,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		).toThrow(/open で、代理判断待ちではありません/u);
 		for (let pass = 0; pass < 5; pass += 1) {
 			noVerdict(run);
-			await tick();
+			await nextMoment();
 		}
 		expect(screenings(run)).toBe(1);
 		expect(run.service.troubles.all()).toEqual([]);
@@ -352,9 +352,9 @@ describe("a worker's escalation: the router judges it before the person sees it"
 	it("a report withdrawn is never screened again", async () => {
 		const run = world();
 		const one = raised(run);
-		await tick();
+		await nextMoment();
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(screenings(run)).toBe(1);
 		run.service.escalations.withdraw(one.id, "前提が動いた", { who: "leader" });
 		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
@@ -362,15 +362,15 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		);
 		for (let pass = 0; pass < 5; pass += 1) {
 			// Its member is told and works; the leader's turns end.
-			await tick();
+			await nextMoment();
 			run.status(WORKER, "working");
-			await tick();
+			await nextMoment();
 			run.status(WORKER, "idle");
-			await tick();
+			await nextMoment();
 			run.later(61_000);
-			await tick();
+			await nextMoment();
 			noVerdict(run);
-			await tick();
+			await nextMoment();
 		}
 		expect(screenings(run)).toBe(1);
 	});
@@ -384,10 +384,10 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		const router = run.agents.findIndex((agent) => agent.id === ORCH);
 		const [orch] = run.agents.splice(router, 1);
 		const one = raised(run);
-		await tick();
+		await nextMoment();
 		for (let pass = 0; pass < 20; pass += 1) {
 			run.later(1_000);
-			await tick();
+			await nextMoment();
 		}
 		expect(screenings(run)).toBe(0);
 		expect(
@@ -396,24 +396,23 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		run.agents.push(orch!);
 		for (let pass = 0; pass < 20; pass += 1) {
 			run.later(1_000);
-			await tick();
+			await nextMoment();
 		}
 		expect(screenings(run)).toBe(1);
 		expect(run.to.at(-1)!.text).toContain(`!${String(one.id)}`);
 		expect(run.service.states.all().get(one.taskId!)?.kind).toBe("checking");
 		// One line per rung: no verdict climbs to the master, never a resend.
 		noVerdict(run);
-		await tick();
+		await nextMoment();
 		for (let pass = 0; pass < 20; pass += 1) {
 			run.later(1_000);
-			await tick();
+			await nextMoment();
 		}
 		expect(screenings(run)).toBe(1);
 		expect(run.service.troubles.all()).toHaveLength(1);
 	});
 
 	it("a screening fork that never runs its turn fails loudly, and the member's report survives it", async () => {
-		const settle = () => new Promise((resolve) => setImmediate(resolve));
 		const started: AgentId[] = [];
 		const run: ReturnType<typeof world> = world({
 			forks: {
@@ -424,13 +423,13 @@ describe("a worker's escalation: the router judges it before the person sees it"
 					run.agents.push({
 						id,
 						name: "fork",
-						workspaceId: "w",
+						workspaceId: aWorkspaceId("w"),
 						status: "idle",
 						close: "idle",
 						presentation: "gui",
 						// Its first response is in at once: the forks after it
 						// need not wait for it (`ForkPool`, one first).
-						cacheWrittenAt: run.clock.now,
+						cacheWrittenAt: run.clock.now(),
 					});
 					return Promise.resolve(id);
 				},
@@ -441,19 +440,19 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		});
 		const one = raised(run);
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(started).toHaveLength(1);
 		for (let look = 0; look < 10; look += 1) {
 			run.later(1_000);
-			await settle();
+			await loopTurn();
 		}
 		// Not closed as done: no second fork, nothing to the router.
 		expect(started).toHaveLength(1);
 		expect(run.sent.join("\n")).not.toContain("(要約なし)");
 		run.later(FORK_TURN_WAIT_MS);
-		await settle();
+		await loopTurn();
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(
 			run.logs.some((line) => line.includes("no turn on its delivery ended")),
 		).toBe(true);
@@ -468,7 +467,6 @@ describe("a worker's escalation: the router judges it before the person sees it"
 	});
 
 	it("a screening whose report was withdrawn meanwhile never reaches the leader (a failed fork's hold routed later)", async () => {
-		const settle = () => new Promise((resolve) => setImmediate(resolve));
 		const started: AgentId[] = [];
 		const run: ReturnType<typeof world> = world({
 			forks: {
@@ -479,7 +477,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 					run.agents.push({
 						id,
 						name: "fork",
-						workspaceId: "w",
+						workspaceId: aWorkspaceId("w"),
 						status: "idle",
 						close: "idle",
 						presentation: "gui",
@@ -491,15 +489,15 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			},
 		});
 		const one = raised(run);
-		await tick();
+		await nextMoment();
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(started).toHaveLength(1);
 		const failed = () =>
 			run.logs.some((line) => line.includes("did not finish"));
 		for (let look = 0; look < 3 && !failed(); look += 1) {
 			run.later(FORK_TURN_WAIT_MS);
-			await settle();
+			await loopTurn();
 		}
 		expect(failed()).toBe(true);
 		// The report is withdrawn meanwhile (the leader's escalation
@@ -507,17 +505,17 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		run.service.escalations.withdraw(one.id, "要らなくなった", {
 			who: "leader",
 		});
-		await tick();
+		await nextMoment();
 		expect(escalationState(run.service.escalations.byId(one.id)!)).toBe(
 			"withdrawn",
 		);
 		const before = screenings(run);
 		for (let look = 0; look < 4; look += 1) {
 			run.later(FAILED_HOLD_MS);
-			await settle();
+			await loopTurn();
 		}
 		run.service.observe();
-		await settle();
+		await loopTurn();
 		expect(
 			run.to.filter(
 				(each) =>
@@ -533,18 +531,18 @@ describe("a worker's escalation: the router judges it before the person sees it"
 	it("its rung survives a restart: told once, its turn over, the new DevHub sends it no more; the trouble it climbed to stays", async () => {
 		const first = world();
 		const one = raised(first);
-		await tick();
+		await nextMoment();
 		first.service.observe();
-		await tick();
+		await nextMoment();
 		expect(screenings(first)).toBe(1);
 		noVerdict(first);
-		await tick();
+		await nextMoment();
 		expect(screenings(first)).toBe(1);
 		expect(first.service.troubles.all()).toHaveLength(1);
 		const run = world({ store: readBack(first) });
 		for (let pass = 0; pass < 5; pass += 1) {
 			noVerdict(run);
-			await tick();
+			await nextMoment();
 		}
 		expect(screenings(run)).toBe(0);
 		expect(run.service.troubles.all()).toMatchObject([
@@ -559,17 +557,17 @@ describe("a worker's escalation: the router judges it before the person sees it"
 	it("is sent to the leader again after a restart: the queues are not kept, the escalation is", async () => {
 		const first = world();
 		const one = raised(first);
-		await tick();
+		await nextMoment();
 		// The new DevHub's first look sends it again.
 		const run = world({ store: first.store });
-		await tick();
+		await nextMoment();
 		const screening = () =>
 			run.to.filter((sent) => sent.text.includes("[devhub.screening]"));
 		expect(screening()).toHaveLength(1);
 		expect(screening()[0]!.text).toContain(`!${String(one.id)}`);
 		// Once: a leader turn on it is outstanding now.
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(screening()).toHaveLength(1);
 	});
 
@@ -577,17 +575,17 @@ describe("a worker's escalation: the router judges it before the person sees it"
 	it("goes to the leader while off when its task is pinned, and is held while off when it is not", async () => {
 		const run = world();
 		run.service.modes.setMode("off");
-		await tick();
+		await nextMoment();
 		const lines = () =>
 			run.to.filter((one) => one.text.includes("[devhub.screening]")).length;
 		const held = raised(run);
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		expect(lines()).toBe(0);
 		run.service.tasks.setPinned(held.taskId!, true);
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(lines()).toBe(1);
 		expect(
 			run.to.find((one) => one.text.includes("[devhub.screening]"))!.text,
@@ -611,13 +609,13 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			markdown: REVIEW_BODY,
 			agentId: WORKER,
 		});
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		expect(lines()).toBe(0);
 		run.service.tasks.setPinned(task.id, true);
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(lines()).toBe(1);
 		expect(
 			run.to.find((one) => one.text.includes("[devhub.screening]"))!.text,
@@ -665,10 +663,10 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		releaseQuestion(run, one.id);
 		// The screening turn that released it over.
 		run.routerDone();
-		await tick();
+		await nextMoment();
 		const before = run.to.length;
 		await run.service.answers.give(one.id, "夜間にやってください");
-		await tick();
+		await nextMoment();
 		const sent = run.to.slice(before);
 		// Nothing to the member: the answer is the leader's to act on.
 		expect(sent.filter((one) => one.agent === WORKER)).toEqual([]);
@@ -685,7 +683,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		run.status(ORCH, "working");
 		run.status(ORCH, "idle");
 		expect(run.store.task(one.taskId!)?.escalationAnswers).toBeUndefined();
-		await tick();
+		await nextMoment();
 		// The leader tells the member (`agent send`): the task's instruction,
 		// sent by the loop, even while the member works.
 		run.status(WORKER, "working");
@@ -697,7 +695,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			),
 		).toHaveLength(1);
 		// Cleared once its CLI took it.
-		await tick();
+		await nextMoment();
 		expect(run.store.task(one.taskId!)?.instruction).toBeUndefined();
 	});
 
@@ -715,7 +713,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			releaseQuestion(run, one.id);
 			// The screening turn that released it over.
 			run.routerDone();
-			await tick();
+			await nextMoment();
 			lose = true;
 			// The delivery the router acts on; the copy beside it (origin
 			// event, `leaderCopyText`) is the record, sent once.
@@ -727,12 +725,12 @@ describe("a worker's escalation: the router judges it before the person sees it"
 						each.text.includes("夜間にやってください"),
 				);
 			await run.service.answers.give(one.id, "夜間にやってください");
-			await tick();
+			await nextMoment();
 			expect(answered()).toHaveLength(1);
 			// The router never takes it (lost), or sits silent on it (unseen).
 			if (how === "unseen")
 				for (let minute = 0; minute < 11; minute += 1) run.later(61_000);
-			else await tick();
+			else await nextMoment();
 			// Kept on the task, to be tried again: no report, nothing apart.
 			expect(failures(run, one.taskId!)).toEqual([["leader_turn", 1]]);
 			expect(stalls(run)).toEqual([]);
@@ -748,11 +746,11 @@ describe("a worker's escalation: the router judges it before the person sees it"
 				for (const wait of RETRY_AFTER_MS.slice(0, 3)) {
 					const before = answered().length;
 					run.later(wait - 1_000);
-					await tick();
+					await nextMoment();
 					expect(answered()).toHaveLength(before);
 					run.later(1_000);
-					await tick();
-					await tick();
+					await nextMoment();
+					await nextMoment();
 					expect(answered()).toHaveLength(before + 1);
 					expect(run.store.task(one.taskId!)?.escalationAnswers).toMatchObject([
 						{ escalation: one.id },
@@ -762,7 +760,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			// that ran consumes it.
 			lose = false;
 			run.later(how === "lost" ? RETRY_AFTER_MS[3]! : 61_000);
-			await tick();
+			await nextMoment();
 			expect(answered().length).toBeGreaterThan(1);
 			run.status(ORCH, "working");
 			run.status(ORCH, "idle");
@@ -785,9 +783,9 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			markdown: BODY,
 			agentId: WORKER,
 		});
-		await tick();
+		await nextMoment();
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(run.sent.join("\n")).toContain("[devhub.screening]");
 		const done = await run.service.answers.answerFor(one.id, "はい", {
 			agentId: ORCH,
@@ -796,7 +794,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		});
 		expect(done.escalation.answer?.by?.agentId).toBe(ORCH);
 		// Its words: the task's instruction, sent to the member by the loop.
-		await tick();
+		await nextMoment();
 		expect(
 			run.to.some(
 				(one) =>
@@ -805,7 +803,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		).toBe(true);
 		// Released, it is the person's: the leader no longer answers it.
 		const other = raised(run);
-		await tick();
+		await nextMoment();
 		releaseQuestion(run, other.id);
 		await expect(
 			run.service.answers.answerFor(other.id, "はい", {
@@ -864,7 +862,7 @@ describe("the screener's reason, with every routed escalation", () => {
 		});
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.service.observe();
-			await tick();
+			await nextMoment();
 		}
 		return { run, id: one.id };
 	};
@@ -905,7 +903,7 @@ describe("the screener's reason, with every routed escalation", () => {
 			"スクリーナーが差し戻し: 実行結果がない",
 		);
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		const told = run.to
 			.filter((sent) => sent.agent === WORKER)
 			.map((sent) => sent.text)
@@ -941,7 +939,7 @@ describe("the screener's reason, with every routed escalation", () => {
 			agentId: WORKER,
 		});
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(asked).toHaveLength(1);
 		run.status(WORKER, "idle");
 		const again = run.service.escalations.reraiseEscalation(
@@ -951,7 +949,7 @@ describe("the screener's reason, with every routed escalation", () => {
 		);
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.later(1_000);
-			await tick();
+			await nextMoment();
 		}
 		expect(asked).toHaveLength(2);
 		expect(asked[1]).toContain("- スクリーナー: 自分で決められる");
@@ -987,7 +985,7 @@ describe("the screener's reason, with every routed escalation", () => {
 		});
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.service.observe();
-			await tick();
+			await nextMoment();
 		}
 		expect(asked[0]).toContain(
 			"事前確認で以下の点がきになりました。他と合わせてこちらも確認してください。\n- 題に「PR 123」と番号があります",
@@ -1019,7 +1017,7 @@ describe("the screener's reason, with every routed escalation", () => {
 		});
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.service.observe();
-			await tick();
+			await nextMoment();
 		}
 		const facts = cardFactsLine(task.id, { issue: undefined, pulls: [] });
 		expect(asked[0]).toContain(facts);

@@ -7,8 +7,18 @@
  * account.
  */
 import type { AgentPresentation } from "./agentProfile.js";
-import type { TranscriptEntry, TurnOutcome } from "./conversation.js";
+import {
+  type Transcript,
+  type TranscriptEntry,
+  brokenWords,
+  type TurnOutcome,
+  isTold,
+  ownWords,
+  type UserEntry,
+} from "./conversation.js";
 import { accountAfter } from "./devhubEscalation.js";
+import { firstSaid } from "./cutText.js";
+import type { Reason } from "./refusal.js";
 
 /**
  * Whether DevHub can read an agent's turns: a GUI agent's conversation says
@@ -65,37 +75,50 @@ export interface TurnWords {
   readonly did?: string;
 }
 
+/** Whether it is a message of the conversation itself: words, or a command line; not a subagent's. */
+export function isTopMessage(entry: TranscriptEntry): boolean {
+  return (
+    (entry.kind === "user" || entry.kind === "command") && entry.parent === null
+  );
+}
+
 export function turnWordsAfter(
   entries: readonly TranscriptEntry[],
   asked: number,
 ): TurnWords {
   const rest = entries.slice(asked + 1);
-  const next = rest.findIndex(
-    (entry) =>
-      (entry.kind === "user" || entry.kind === "command") &&
-      entry.parent === null,
-  );
+  const next = rest.findIndex(isTopMessage);
   const after = next < 0 ? rest : rest.slice(0, next);
-  let last: TranscriptEntry | undefined;
+  let text: string | undefined;
   let end: TranscriptEntry | undefined;
   for (const entry of after) {
     if (entry.kind === "turn-end") end = entry;
-    if (
-      entry.kind === "assistant" &&
-      entry.parent === null &&
-      entry.blocks.some((block) => block.kind === "text")
-    )
-      last = entry;
+    text = ownWords(entry) ?? text;
   }
   return {
     over: end !== undefined,
-    text:
-      last?.kind === "assistant"
-        ? last.blocks
-            .flatMap((block) => (block.kind === "text" ? [block.markdown] : []))
-            .join("\n")
-        : undefined,
+    text,
     ...(end?.kind === "turn-end" ? { outcome: end.outcome } : {}),
+  };
+}
+
+/** Whether `entry` is something told the Agent that carries `line`. */
+export function isToldLine(
+  entry: TranscriptEntry,
+  line: string,
+): entry is UserEntry {
+  return isTold(entry) && entry.text.includes(line);
+}
+
+/** `turnWordsAfter`, with the account the turn gave of itself if it gave one. */
+export function turnAfter(
+  entries: readonly TranscriptEntry[],
+  asked: number,
+): TurnWords {
+  const did = accountAfter(entries, asked);
+  return {
+    ...turnWordsAfter(entries, asked),
+    ...(did === undefined ? {} : { did }),
   };
 }
 
@@ -114,27 +137,48 @@ export function wordsAfterTold(
   if (line === "") return undefined;
   for (let asked = entries.length - 1; asked >= 0; asked -= 1) {
     const entry = entries[asked]!;
-    if (
-      entry.kind === "user" &&
-      entry.parent === null &&
-      entry.text.includes(line)
-    ) {
-      const did = accountAfter(entries, asked);
-      return {
-        ...turnWordsAfter(entries, asked),
-        ...(did === undefined ? {} : { did }),
-      };
-    }
+    if (isToldLine(entry, line)) return turnAfter(entries, asked);
   }
   return undefined;
 }
 
 /** What words told an agent are found by (`wordsAfterTold`): their first line. */
 export function toldLine(told: string): string {
-  return (
-    told
-      .split("\n")
-      .map((one) => one.trim())
-      .find((one) => one !== "") ?? ""
+  return firstSaid(told);
+}
+
+/**
+ * Why words a conversation was told will have no answer, for everything of
+ * DevHub's that waits for one (a quick question, a child, a group's member):
+ * it broke, its CLI dropped them, or the turn that took them, `turn`, did
+ * not complete. `told` is the message; absent, whatever was dropped was it.
+ * Undefined: answered (a break after that takes nothing back), or yet to be.
+ */
+export function noAnswer(
+  { state, dropped }: Pick<Transcript, "state" | "dropped">,
+  told: Pick<UserEntry, "send"> | undefined,
+  turn: TurnWords | undefined,
+): Reason | undefined {
+  if (turn?.outcome === "completed") return undefined;
+  if (state.phase === "broken") {
+    const why = brokenWords(state.failure);
+    return {
+      message: `its session broke (${why})`,
+      shown: `CLI の会話が止まりました（${why}）`,
+    };
+  }
+  const lost = dropped.find(
+    (one) => told === undefined || one.send === told.send,
   );
+  if (lost !== undefined)
+    return {
+      message: `its CLI dropped the message (${lost.reason})`,
+      shown: `CLI がメッセージに答えませんでした（${lost.reason}）`,
+    };
+  return turn?.over === true
+    ? {
+        message: `its turn ended ${turn.outcome ?? "without an outcome"}`,
+        shown: `ターンが最後まで進みませんでした（${turn.outcome ?? "理由は不明"}）`,
+      }
+    : undefined;
 }

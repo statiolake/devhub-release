@@ -13,28 +13,16 @@
 // published with the layout, never learnt from a view.
 //
 //   scripts/with-xvfb.sh node test/app/pane-cli.mjs   (after the build)
+import { laidOut } from "../harness/onScreen.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  isShellDocument,
-  startApp,
-  terminalOrigin,
-  freePort,
-  trustUnder,
-} from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import { terminalOrigin, trustUnder } from "../harness/app.mjs";
+import { newRun, until, windowOf } from "../harness/drive.mjs";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// Short: the control socket's path has to fit a socket address.
-const root = mkdtempSync(join(tmpdir(), "dh-pane-"));
-const paths = makeProfile(root);
-const port = await freePort();
-const app = await startApp(paths, {
-  port,
-  logPath: join(root, "app.log"),
+const run = await newRun("dh-pane-");
+const { root, paths, port } = run;
+const { inDocument } = windowOf(port);
+const app = await run.start({
   size: [1200, 800],
   seed: (userData) => {
     trustUnder(userData, root);
@@ -77,83 +65,50 @@ const ok = (result, what) => {
 /** The question waiting for the person, by its id, once there is one. */
 async function question(what) {
   let asked;
-  for (let i = 0; i < 80; i++) {
-    asked = ok(await claimed("pane", "asks"), "pane asks");
-    if (!asked.startsWith("待っている質問はありません")) break;
-    await sleep(250);
-  }
-  const ask = asked.match(/^(\S+)\s/)?.[1];
-  assert.ok(ask !== undefined, `${what}: a question waiting: ${asked}`);
-  return ask;
+  await until(
+    `${what}: a question waiting`,
+    async () => {
+      asked = ok(await claimed("pane", "asks"), "pane asks");
+      return !asked.startsWith("待っている質問はありません");
+    },
+    20_000,
+    async () => asked,
+  );
+  return asked.match(/^(\S+)\s/)[1];
 }
 
 /** What each answer that allows is called on its row. */
 const ALLOW = {
-  once: "許可（今回だけ）",
-  pane: "許可（このペーンはこの相手に任せる）",
+  once: "今回だけ許可",
+  pane: "この相手にはこのペーンをいつも許可",
 };
 
 /** `pending`, an act that asks the person, once they picked `word`'s row in the window. */
 async function allowed(pending, word, what) {
   const ask = await question(what);
-  for (let i = 0; i < 80; i++) {
-    await inDocument(
-      `[...document.querySelectorAll("section.picker [role=option]")].find((row) => row.getClientRects().length > 0 && row.querySelector(".picker-label")?.textContent === ${JSON.stringify(ALLOW[word])})?.click()`,
-    );
-    const asks = ok(await claimed("pane", "asks"), "pane asks");
-    if (!asks.startsWith(`${ask} `)) return ok(await pending, what);
-    await sleep(250);
-  }
-  assert.fail(`${what}: the row ${ALLOW[word]} was not picked`);
-}
-
-/** An expression in the window's document (CDP); undefined if it threw. */
-async function inDocument(expression) {
-  const targets = await (
-    await fetch(`http://127.0.0.1:${String(port)}/json/list`)
-  ).json();
-  const target = targets.find(isShellDocument);
-  if (target === undefined) return undefined;
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  try {
-    const answer = await new Promise((resolve, reject) => {
-      setTimeout(() => reject(new Error("no answer in 10 s")), 10_000).unref();
-      ws.onmessage = (event) => {
-        const m = JSON.parse(event.data);
-        if (m.id === 1) resolve(m.result);
-      };
-      ws.send(
-        JSON.stringify({
-          id: 1,
-          method: "Runtime.evaluate",
-          params: { expression, returnByValue: true },
-        }),
+  await until(
+    `${what}: the row ${ALLOW[word]} picked`,
+    async () => {
+      await inDocument(
+        `${laidOut("section.picker [role=option]")}.find((row) => row.querySelector(".picker-label")?.textContent === ${JSON.stringify(ALLOW[word])})?.click()`,
       );
-    });
-    return answer.exceptionDetails ? undefined : answer.result.value;
-  } finally {
-    ws.close();
-  }
+      const asks = ok(await claimed("pane", "asks"), "pane asks");
+      return !asks.startsWith(`${ask} `);
+    },
+    20_000,
+  );
+  return ok(await pending, what);
 }
 
-let failed = false;
 try {
   // The Workspace, and its terminal on screen.
   ok(await devhub([paths.workspaceA]), "open the Workspace");
   // It starts with nothing: its terminal, as the person starts one.
   ok(await outside("pane", "tab", "new"), "pane tab new");
   ok(await outside("pane", "show", "terminal"), "pane show terminal");
-  let listed;
-  for (let i = 0; i < 80; i++) {
-    listed = await outside("pane", "list");
-    if (listed.code === 0) break;
-    await sleep(250);
-  }
-  ok(listed, "pane list");
+  await until("the panes are listed", async () =>
+    ok(await outside("pane", "list"), "pane list"),
+  );
   const before = JSON.parse(
     ok(
       await devhub([
@@ -261,16 +216,16 @@ try {
     ),
   ).pane;
   let labels;
-  for (let i = 0; i < 80; i++) {
-    labels = await inDocument(
-      `[...document.querySelectorAll(".devhub-tab-label")].map((one) => one.textContent)`,
-    );
-    if (labels?.includes("never-shown-tab")) break;
-    await sleep(250);
-  }
-  assert.ok(
-    labels?.includes("never-shown-tab"),
-    `the tab never shown is called by its title: ${JSON.stringify(labels)}`,
+  await until(
+    "the tab never shown, called by its title",
+    async () => {
+      labels = await inDocument(
+        `[...document.querySelectorAll(".devhub-tab-label")].map((one) => one.textContent)`,
+      );
+      return labels.includes("never-shown-tab");
+    },
+    20_000,
+    async () => JSON.stringify(labels),
   );
   console.log("tab labels:", JSON.stringify(labels));
 
@@ -332,15 +287,11 @@ try {
     `the Agent's pane is listed: ${JSON.stringify(withAgent)}`,
   );
   assert.equal(agentPane.label, "placed-one", "called by the Agent's name");
-  let drawn;
-  for (let i = 0; i < 80; i++) {
-    drawn = await inDocument(
+  await until("the Agent drawn at its place", () =>
+    inDocument(
       `document.querySelector('.pane-page[data-pane="${placed}"]') !== null`,
-    );
-    if (drawn) break;
-    await sleep(250);
-  }
-  assert.ok(drawn, "the Agent is drawn at its place");
+    ),
+  );
   const closing = await outside("pane", "close", placed);
   if (closing.code !== 0) {
     assert.match(
@@ -354,19 +305,18 @@ try {
     );
   }
   let agents;
-  for (let i = 0; i < 80; i++) {
-    agents = ok(await claimed("agent", "list"), "agent list");
-    if (!agents.includes("placed-one")) break;
-    await sleep(250);
-  }
-  assert.doesNotMatch(agents, /placed-one/u, `its Agent ended:\n${agents}`);
-  console.log("pane-cli: ok");
+  await until(
+    "the pane's Agent ended",
+    async () => {
+      agents = ok(await claimed("agent", "list"), "agent list");
+      return !agents.includes("placed-one");
+    },
+    20_000,
+    async () => agents,
+  );
+  run.held("panes from the command line");
 } catch (error) {
-  failed = true;
-  console.error(error);
-  console.error(`(the app's log: ${join(root, "app.log")})`);
+  await run.threw(error);
 } finally {
-  await app.stop();
-  if (!failed) rmSync(root, { recursive: true, force: true });
+  run.end();
 }
-process.exit(failed ? 1 : 0);

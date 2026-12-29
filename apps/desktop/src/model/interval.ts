@@ -3,7 +3,8 @@
 import { DAY_MS, HOUR_MS, MINUTE_MS } from "./clock.js";
 import { InvariantViolation } from "./invariant.js";
 
-const UNIT_MS = {
+/** How long each unit is, by the letters it is written with. */
+export const UNIT_MS = {
   ms: 1,
   s: 1000,
   m: MINUTE_MS,
@@ -34,9 +35,12 @@ export function settledInterval(text: string): number {
   return ms;
 }
 
+/** The longest an interval of the settings may be. */
+export const LONGEST_INTERVAL_MS = 7 * DAY_MS;
+
 export function intervalProblem(text: string, minimumMs: number): boolean {
   const ms = parseInterval(text);
-  return ms === undefined || ms < minimumMs || ms > 7 * DAY_MS;
+  return ms === undefined || ms < minimumMs || ms > LONGEST_INTERVAL_MS;
 }
 
 /** `90s`, `5m`, `1h30m`: an interval as a person writes one. */

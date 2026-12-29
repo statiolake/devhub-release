@@ -4,8 +4,9 @@
  * the person; what nobody worded is one sentence, its own words kept apart.
  */
 
+import { anAppError } from "../model/appError.testKit";
 import { describe, expect, it } from "vitest";
-import type { AppErrorWire } from "../ipc/failure";
+import type { AppError } from "../model/appError";
 import { APP_ERROR_SUMMARY } from "../model/failureCatalogue";
 import { failureText, drawnFailure, NamedFailure } from "../model/failure";
 import { Refusal } from "../model/refusal";
@@ -18,18 +19,17 @@ import {
   worded,
 } from "./failure";
 
-const REFUSAL: AppErrorWire = {
+const REFUSAL: AppError = anAppError({
   code: "conversation_not_resumable",
   summary: "このセッションを続けられません。",
   detail: "どのセッションを動かしているか分かりません。",
   module: "agent",
   timestampMs: 1,
   runtimeVersion: "0.1.0",
-  actions: [],
-};
+});
 
 /** `wire` as Electron carries a handler's rejection. */
-const carried = (wire: AppErrorWire) =>
+const carried = (wire: AppError) =>
   new Error(
     `Error invoking remote method 'conversation:continue-in-gui': NamedFailure: ${JSON.stringify(wire)}`,
   );

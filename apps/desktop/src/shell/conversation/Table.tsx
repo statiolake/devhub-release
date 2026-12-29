@@ -37,7 +37,7 @@ export function Table({ children }: { readonly children?: ReactNode }) {
         <table ref={table}>{children}</table>
       </div>
       <span className="conversation-table-actions">
-        <CopyButton copy={copy(toCsv)} label="CSV としてコピー" />
+        <CopyButton copy={copy(toCsv)} label={TABLE_MENU[0].label} />
       </span>
     </div>
   );

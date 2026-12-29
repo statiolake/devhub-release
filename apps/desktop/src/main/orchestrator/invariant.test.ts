@@ -2,7 +2,7 @@ import { type Task } from "../../model/tasks.js";
 import { Plan, taskRef } from "../../model/plan.js";
 import { aTask } from "../../model/taskMoment.testKit.js";
 import { cardsRead, inWorkflow, NOTHING } from "./invariant.testKit.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { knownItem, pullState } from "../../model/github.testKit.js";
 import { gitHubUrlKey, type KnownItem } from "../../model/github.js";
 import { subjectOf } from "./events.js";
@@ -38,7 +38,7 @@ function agent(overrides: Partial<AgentSaid> = {}): Agent {
 	return agentAs({
 		id: AGENT,
 		name: "API fix",
-		workspaceId: "w1",
+		workspaceId: aWorkspaceId("w1"),
 		status: "working",
 		...overrides,
 	});
@@ -50,7 +50,7 @@ function task(overrides: Partial<Task> = {}): Task {
 		title: "API整理",
 		issue: URL,
 		agents: [{ ...aTask().agents[0]!, agentId: AGENT }],
-		primary: AGENT,
+		member: AGENT,
 		...overrides,
 	});
 }

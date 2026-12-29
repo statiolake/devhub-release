@@ -20,6 +20,10 @@
  * motion tokens), and without motion when the person asks for less.
  */
 
+import { keysBack } from "../window/focusAt";
+import { useBackdropPress } from "../components/shell/backdropPress";
+import { wordsSelected } from "../selection";
+import type { Size } from "../../model/geometry";
 import {
   useEffect,
   useRef,
@@ -33,6 +37,8 @@ import { floatLayer } from "../window/floats";
 import { motionMs } from "../motion";
 import { CloseIcon } from "./icons";
 import { lightboxOpened } from "./lightboxLayer";
+import { naturalSizeOf } from "./Picture";
+import { named } from "../components/named";
 
 export function Lightbox({
   label,
@@ -48,8 +54,6 @@ export function Lightbox({
   readonly children: ReactNode;
 }) {
   const dialog = useRef<HTMLDivElement>(null);
-  /** Where the press of the click now ending began. */
-  const pressed = useRef<EventTarget | null>(null);
   // Closed by a Back or a Forward while open, too (`closeTopLightbox`).
   const close = useRef(onClose);
   close.current = onClose;
@@ -69,10 +73,14 @@ export function Lightbox({
     setLeaving(true);
     gone.current = setTimeout(() => close.current(), ms);
   };
+  const backdrop = useBackdropPress(
+    leave,
+    (target) => target === dialog.current,
+  );
   const leaves = useRef(leave);
   leaves.current = leave;
   useEffect(() => {
-    const before = document.activeElement;
+    const back = keysBack();
     const closed = lightboxOpened(() => leaves.current());
     dialog.current?.focus();
     let given = false;
@@ -80,7 +88,7 @@ export function Lightbox({
       if (given) return;
       given = true;
       closed();
-      if (before instanceof HTMLElement && before.isConnected) before.focus();
+      back();
     };
     givesBack.current = give;
     return () => {
@@ -91,31 +99,21 @@ export function Lightbox({
   return createPortal(
     <div
       className="conversation-lightbox"
-      data-lightbox=""
       data-leaving={leaving ? "" : undefined}
       inert={leaving}
       // Its presses and clicks are its own: through the portal they would
       // bubble to the React tree it opened from (a graph popover, the
-      // escalation page), and an outside-click check there must not see
-      // them (`withinLightbox`). It closes on the click, not the press, so
-      // the press's click cannot land on whatever is under it once gone.
+      // escalation page).
       onPointerDown={(event) => {
         event.stopPropagation();
       }}
       onMouseDown={(event) => {
         event.stopPropagation();
-        pressed.current = event.target;
+        backdrop.onMouseDown(event);
       }}
       onClick={(event) => {
         event.stopPropagation();
-        const from = pressed.current;
-        pressed.current = null;
-        if (from !== event.target) return;
-        if (
-          event.target === event.currentTarget ||
-          event.target === dialog.current
-        )
-          leave();
+        backdrop.onClick(event);
       }}
     >
       <div
@@ -138,8 +136,7 @@ export function Lightbox({
           type="button"
           className="mac-icon-button conversation-copy conversation-lightbox-close"
           data-size="small"
-          aria-label="閉じる"
-          title="閉じる"
+          {...named("閉じる")}
           onClick={leave}
         >
           <CloseIcon />
@@ -168,9 +165,7 @@ export function LightboxPicture({
   readonly height?: number;
 }) {
   const [actual, setActual] = useState(false);
-  const [natural, setNatural] = useState<
-    { readonly width: number; readonly height: number } | undefined
-  >(undefined);
+  const [natural, setNatural] = useState<Size | undefined>(undefined);
   const size =
     width !== undefined && height !== undefined ? { width, height } : natural;
   return (
@@ -193,12 +188,7 @@ export function LightboxPicture({
             : undefined
         }
         onLoad={(event) => {
-          const image = event.currentTarget;
-          if (image.naturalWidth > 0 && image.naturalHeight > 0)
-            setNatural({
-              width: image.naturalWidth,
-              height: image.naturalHeight,
-            });
+          setNatural(naturalSizeOf(event.currentTarget));
         }}
         draggable={false}
         title={actual ? "ウインドウに合わせる" : "実際のサイズ"}
@@ -209,29 +199,36 @@ export function LightboxPicture({
 }
 
 /**
- * Whether an event's target is inside an open lightbox: a document-level
- * outside-click check (a popover's, a menu's) ignores those, since the
- * lightbox, portalled to the body, is outside every layer under it.
+ * A drawing that opens large: `enlarge` opens it, as a plain click on it does
+ * (`onClick`), and it is `enlarged` until `close`. `can`: there is something
+ * to open.
  */
-export function withinLightbox(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element && target.closest("[data-lightbox]") !== null
-  );
+export function useEnlarged(can = true) {
+  const [enlarged, setEnlarged] = useState(false);
+  const enlarge = () => {
+    if (can) setEnlarged(true);
+  };
+  return {
+    enlarged: enlarged && can,
+    enlarge,
+    onClick: (event: Parameters<typeof opensLightbox>[0]) => {
+      if (opensLightbox(event)) enlarge();
+    },
+    close: () => {
+      setEnlarged(false);
+    },
+  };
 }
 
 /** Whether a click on a drawing should open it: a plain click, not a selection. */
-export function opensLightbox(event: {
-  readonly button: number;
-  readonly metaKey: boolean;
-  readonly ctrlKey: boolean;
-  readonly shiftKey: boolean;
-}): boolean {
-  const selection = window.getSelection();
+function opensLightbox(
+  event: Pick<MouseEvent, "button" | "metaKey" | "ctrlKey" | "shiftKey">,
+): boolean {
   return (
     event.button === 0 &&
     !event.metaKey &&
     !event.ctrlKey &&
     !event.shiftKey &&
-    (selection === null || selection.isCollapsed)
+    !wordsSelected()
   );
 }

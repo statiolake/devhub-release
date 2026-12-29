@@ -16,6 +16,7 @@
  * the ones made from its Settings window.
  */
 
+import { PRIVATE_FOLDER } from "../model/atomicFile.js";
 import { SETTINGS_FILE_NAME } from "../model/workspaceSettings.js";
 import { copyFileSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -77,7 +78,10 @@ export function seedProfileSettings(
 		return { kind: "nothing-to-copy" };
 	}
 	const to = join(locations.configDirectory, SETTINGS_FILE_NAME);
-	mkdirSync(locations.configDirectory, { recursive: true, mode: 0o700 });
+	mkdirSync(locations.configDirectory, {
+		recursive: true,
+		mode: PRIVATE_FOLDER,
+	});
 	const notRead = retiredConfigFiles(locations.configDirectory);
 	copyFileSync(from, to);
 	const editorSettings = join(defaultLocations.configDirectory, USER_SETTINGS);

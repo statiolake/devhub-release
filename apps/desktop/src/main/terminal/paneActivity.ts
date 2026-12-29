@@ -46,9 +46,12 @@
  * and so never leave an unread mark — which is what a person wants from `ls`.
  */
 
-import type { PtyInfo } from "../pty/ptyServer.js";
+import type { PageId } from "../../model/pageId.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import type { PtyInfo, TerminalPty } from "../pty/ptyServer.js";
 import type { TerminalJobs } from "./machineProcesses.js";
 import { baseName } from "../../model/pathNames.js";
+import type { TerminalPaneObservation } from "../../model/terminalActivity.js";
 
 /** Shells whose prompt is "nothing running", besides the terminal's own. */
 export const KNOWN_SHELLS: ReadonlySet<string> = new Set([
@@ -136,12 +139,8 @@ export function programRunning(
 }
 
 /** One terminal's verdict for the model (`model/terminalActivity.ts`). */
-export interface PaneVerdict {
-	readonly workspaceId: string;
-	readonly id: string;
-	readonly running: boolean;
-	/** `PtyFront.running`. */
-	readonly program?: string;
+export interface PaneVerdict extends TerminalPaneObservation {
+	readonly workspaceId: WorkspaceId | undefined;
 }
 
 interface Remembered {
@@ -158,16 +157,16 @@ interface Remembered {
  * terminal the round it stops being listed.
  */
 export class PaneActivityTracker {
-	#panes = new Map<string, Remembered>();
+	#panes = new Map<PageId, Remembered>();
 
 	/** `ptys`: the machine's terminals, listed with what runs in front. */
 	observe(
-		ptys: readonly PtyInfo[],
+		ptys: readonly TerminalPty[],
 		nowMs: number,
 		idleSeconds: number,
 	): PaneVerdict[] {
 		const idleMs = Math.max(0, idleSeconds) * 1000;
-		const panes = new Map<string, Remembered>();
+		const panes = new Map<PageId, Remembered>();
 		const verdicts: PaneVerdict[] = [];
 		for (const sample of ptys) {
 			const activity = secondsOf(sample.activity);

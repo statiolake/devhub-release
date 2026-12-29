@@ -8,6 +8,12 @@
  * (`#replaceHost`).
  */
 
+import { HoldCounts } from "../holdCounts.js";
+import type {
+	PastSession,
+	SessionScope,
+	PreviewLine,
+} from "../../model/pastSession.js";
 import { isThisMachine } from "../../model/machineId.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { SessionId, AgentId } from "../../model/ids.js";
@@ -47,11 +53,6 @@ import {
 	previewPastSession,
 	sessionHistory,
 } from "../agent/conversation/resume.js";
-import type {
-	PastSession,
-	PreviewLine,
-	SessionScope,
-} from "../agent/conversation/sessionReading.js";
 import type { GoalSettings } from "../agent/conversation/goalKeeper.js";
 import type { LoopCaps } from "../../model/agentLoop.js";
 import type { SleepSettings } from "../agent/conversation/sleepPlan.js";
@@ -60,7 +61,7 @@ import {
 	ENGINE_GIVEN_UP,
 	type EngineConversation,
 } from "../agentEngine/client.js";
-import { withoutLinks } from "../../model/withoutLinks.js";
+import { withoutLinks, failureWithoutLinks } from "../../model/withoutLinks.js";
 import type { AgentSessionCommand } from "../terminal/ports.js";
 import { type AsidePorts } from "../agent/conversation/aside.js";
 import type { AgentHosts, AgentPlace } from "./agentHosts.js";
@@ -70,6 +71,7 @@ import type { TerminalMoves } from "./terminalMoves.js";
 import { Refusal } from "../../model/refusal.js";
 import { machineWhere } from "../../model/machineName.js";
 import { AgentNotOpen } from "../../model/notOpen.js";
+import { openAgent } from "./openNamed.js";
 
 /** What the rest of main asks of the GUI Agents' conversations. */
 export interface GuiConversations {
@@ -134,6 +136,14 @@ export interface GuiConversations {
 	readonly registry: ConversationRegistry;
 }
 
+/** An Agent's transcript as its conversation has it now. */
+export async function transcriptOf(
+	conversations: Pick<GuiConversations, "of">,
+	agentId: AgentId,
+): Promise<Transcript> {
+	return (await (await conversations.of(agentId)).snapshot()).transcript;
+}
+
 export type AgentConversationsOptions = Pick<
 	AgentWiringOptions,
 	| "clientVersion"
@@ -157,6 +167,9 @@ export interface AgentConversationsParts {
 
 /** How long a close waits for the CLI to have paused its goal. */
 const GOAL_PAUSE_TIMEOUT_MS = 3_000;
+
+const signInGoesOn = (server: string) =>
+	`${server} へのサインインがまだ続いています。先に取り消してください。`;
 
 /**
  * What `GuiConversations` asks is each instance's own function, never its
@@ -182,7 +195,7 @@ export class AgentConversations implements GuiConversations {
 	 * news). Their sessions vanish on purpose, and a round that sees one gone
 	 * before the stop has returned must not report the ending as news.
 	 */
-	readonly #stopping = new Map<AgentId, number>();
+	readonly #stopping = new HoldCounts<AgentId>();
 	/**
 	 * Each GUI Agent's ending under way, whoever saw it first: a stop, or a
 	 * round that found its session gone. There is one ending per Agent, and
@@ -389,9 +402,7 @@ export class AgentConversations implements GuiConversations {
 		const { agent, workspace, machine, runtime } = this.#hosts.placeOf(agentId);
 		const running = this.#signIns.get(agentId);
 		if (running?.state.phase === "running") {
-			throw new ConversationRefused(
-				`${running.server} へのサインインがまだ続いています。先に取り消してください。`,
-			);
+			throw new ConversationRefused(signInGoesOn(running.server));
 		}
 		const listed = conversation
 			.facts()
@@ -452,9 +463,7 @@ export class AgentConversations implements GuiConversations {
 		const run = this.#signIns.get(agentId);
 		if (run === undefined) return;
 		if (run.state.phase === "running") {
-			throw new ConversationRefused(
-				`${run.server} へのサインインがまだ続いています。先に取り消してください。`,
-			);
+			throw new ConversationRefused(signInGoesOn(run.server));
 		}
 		this.#signIns.delete(agentId);
 		await (await this.of(agentId)).showSignIn(undefined);
@@ -486,8 +495,7 @@ export class AgentConversations implements GuiConversations {
 	};
 
 	readonly of: GuiConversations["of"] = async (agentId) => {
-		const agent = this.#options.model().agent(agentId);
-		if (agent === undefined) throw new AgentNotOpen(agentId);
+		const agent = openAgent(this.#options.model(), agentId);
 		const { name } = agent;
 		if (agent.presentation !== "gui") {
 			throw new Refusal(
@@ -661,7 +669,7 @@ export class AgentConversations implements GuiConversations {
 		} catch (failure: unknown) {
 			await link.abandonReplacement().catch((left: unknown) => {
 				console.warn(
-					`[devhub] agent ${agentId}: the replacement of its host could not be taken back: ${withoutLinks(failureText(left))}`,
+					`[devhub] agent ${agentId}: the replacement of its host could not be taken back: ${failureWithoutLinks(left)}`,
 				);
 			});
 			throw notReplaced(failure);
@@ -707,18 +715,13 @@ export class AgentConversations implements GuiConversations {
 		// and whoever waited for its conversation finds the Agent gone.
 		this.#moves.end(agentId);
 		const gui = this.#options.model().agent(agentId)?.presentation === "gui";
-		if (gui)
-			this.#stopping.set(agentId, (this.#stopping.get(agentId) ?? 0) + 1);
+		if (gui) this.#stopping.hold(agentId);
 		try {
 			if (gui) await this.#pauseGoal(agentId);
 			await this.#sessions.terminate(machine, agentId);
 			if (gui) await this.end(machine, agentId);
 		} finally {
-			if (gui) {
-				const left = (this.#stopping.get(agentId) ?? 1) - 1;
-				if (left > 0) this.#stopping.set(agentId, left);
-				else this.#stopping.delete(agentId);
-			}
+			if (gui) this.#stopping.letGo(agentId);
 		}
 	}
 }

@@ -11,6 +11,7 @@
  * `[browser] sleep_minutes`.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
 import type { BrowserTab } from "./types.js";
 import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 
@@ -19,7 +20,7 @@ const LOOK_MS = 60_000;
 
 export interface TabSleepPorts {
 	readonly browsers: ReadonlyMap<
-		string,
+		WorkspaceId,
 		Pick<WorkspaceBrowserImpl, "tabs" | "mayRest" | "rest">
 	>;
 	/** Whether a pane on screen shows it. */

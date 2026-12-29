@@ -8,6 +8,8 @@
  * adapter is the real Claude adapter.
  */
 
+import { loopTurn } from "../../../model/waiting.testKit.js";
+import { settle } from "./conversation.testKit.js";
 import { beingWritten } from "./heldMessages.js";
 import { conversationWith } from "./ports.testKit.js";
 import { afterEach, describe, expect, it } from "vitest";
@@ -24,7 +26,7 @@ import {
 	type PendingMessage,
 } from "../../../model/conversation.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import { FakeClaudeHost, settle } from "./claudeHost.testKit.js";
+import { FakeClaudeHost } from "./claudeHost.testKit.js";
 import type { AgentConversation } from "./conversation.js";
 import { SLEEP_MARK } from "./conversationHost.js";
 import type { HeldKeeping } from "./heldMessages.js";
@@ -37,7 +39,7 @@ class Kept implements HeldKeeping {
 	/** Each list there was: what a DevHub ending at that moment leaves. */
 	readonly each: (readonly PendingMessage[])[] = [];
 	async keep(records: readonly PendingMessage[]): Promise<void> {
-		await new Promise((resolve) => setImmediate(resolve));
+		await loopTurn();
 		this.now = records;
 		this.each.push(records);
 	}

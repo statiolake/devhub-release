@@ -41,6 +41,7 @@ import {
   usageShareWords,
   usageWindowWords,
   type UsageWindow,
+  hasReset,
 } from "./usage.js";
 
 export interface UsabilityFacts {
@@ -96,9 +97,25 @@ export function paidRouteFrom(facts: UsabilityFacts): PaidRoute | undefined {
   const extra =
     facts.extraUsageRemains === true &&
     unusableFrom({ ...facts, windows: [] }, "subscription") === undefined;
-  if (api && facts.apiBeforeExtraUsage !== false) return "api";
-  if (extra) return "extra-usage";
-  return api ? "api" : undefined;
+  return paidRouteOf({
+    api,
+    extra,
+    apiFirst: facts.apiBeforeExtraUsage !== false,
+  });
+}
+
+/**
+ * The paid route taken of those open: the API or the plan's extra usage,
+ * the API first where the person has it so.
+ */
+export function paidRouteOf(open: {
+  readonly api: boolean;
+  readonly extra: boolean;
+  readonly apiFirst: boolean;
+}): PaidRoute | undefined {
+  if (open.api && open.apiFirst) return "api";
+  if (open.extra) return "extra-usage";
+  return open.api ? "api" : undefined;
 }
 
 /**
@@ -135,7 +152,7 @@ export function unusableFrom(
     if (
       window.usedPercent !== undefined &&
       window.usedPercent >= facts.threshold &&
-      (window.resetsAt === undefined || window.resetsAt > now)
+      !hasReset(window, now)
     )
       return {
         provider,

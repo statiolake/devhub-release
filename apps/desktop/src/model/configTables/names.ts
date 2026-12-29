@@ -8,7 +8,7 @@ import { DEFAULT_NAMESPACE, MIGRATE_SECRETS } from "../secretRef.js";
 import { isModelName } from "../agentModel.js";
 import type { ValidationCode } from "../configError.js";
 import { AGENT_NAME_PROBLEMS, agentNameProblem } from "../agentName.js";
-import { isEnvironmentName } from "../agentProfile.js";
+import { isEnvironmentName, isArgument } from "../agentProfile.js";
 import { isSlug, SLUG_WORDS } from "../ids.js";
 import { setting, type SettingFields, type ValueRefusal } from "./declare.js";
 import { spelled, type TomlPath } from "../tomlPath.js";
@@ -77,7 +77,7 @@ export function variables<
         example: "",
         mayHoldKey: true,
         rule: (value) =>
-          value.includes("\0") ? { code: "invalid_string" } : undefined,
+          isArgument(value) ? undefined : { code: "invalid_string" },
       },
     ),
     named: variableRefusal,
@@ -98,9 +98,13 @@ export function secretVariables<
   };
 }
 
+/** What the command that moves the store does to a line, `from`, that is now the key `to`. */
+export const migrates = (from: string, to: string): string =>
+  `コマンドラインの「${MIGRATE_SECRETS}」を実行すると、保存先の項目を \`devhub://${DEFAULT_NAMESPACE}/<名前>\` に移し、${from} を \`${to}\` に書き換えます。`;
+
 /** `secrets`, where `secret_env` is: names of DevHub's store, not references. */
 export const SECRETS_MOVED = {
-  moved: `変数とシークレットの参照の組 \`secret_env = { VAR = "devhub://${DEFAULT_NAMESPACE}/<名前>" }\` で書きます。コマンドラインの「${MIGRATE_SECRETS}」を実行すると、保存先の項目を \`devhub://${DEFAULT_NAMESPACE}/<名前>\` に移し、\`secrets\` を \`secret_env\` に書き換えます。`,
+  moved: `変数とシークレットの参照の組 \`secret_env = { VAR = "devhub://${DEFAULT_NAMESPACE}/<名前>" }\` で書きます。${migrates("`secrets`", "secret_env")}`,
 };
 
 /** What the secret a key names is for. */

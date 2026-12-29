@@ -6,11 +6,11 @@
  * that scrolls gets the same one without asking.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { readSheet } from "../../../test/sheet";
+import { readSheet, stylesheets } from "../../../test/sheet";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -23,14 +23,6 @@ const PAGES = [
   "taskManager/TaskManagerApp.tsx",
   "tokenManager/TokenManagerApp.tsx",
 ] as const;
-
-function stylesheets(directory: string): readonly string[] {
-  return readdirSync(directory).flatMap((name) => {
-    const path = join(directory, name);
-    if (statSync(path).isDirectory()) return stylesheets(path);
-    return name.endsWith(".css") ? [path] : [];
-  });
-}
 
 describe("scrollbars", () => {
   it("are drawn by the one stylesheet every page imports", () => {

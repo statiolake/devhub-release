@@ -6,13 +6,13 @@
  * they are drawn (`GROUPING_CALLS`).
  */
 
+import type { AgentId, WorkspaceId } from "../model/ids.js";
 import type { AgentStatus } from "../model/agentStatus.js";
-import type { GroupEntry } from "../model/group.js";
+import type { GroupMember, GroupState } from "../model/group.js";
 import type { GroupRoster } from "../model/grouping.js";
 import { call, family, state } from "./calls.js";
 import {
 	agent,
-	type PageGiven,
 	kinds,
 	optional,
 	type Taken,
@@ -27,20 +27,14 @@ import {
  * (`docs/group-chat.md`): the members, the log, who holds the floor and who
  * is due, what is held for the person, and the control's budget.
  */
-export interface GroupWire {
-	readonly workspaceId: string;
+export interface GroupWire extends Pick<GroupState, "log" | "budget"> {
+	readonly workspaceId: WorkspaceId;
 	readonly members: readonly GroupMemberWire[];
 	/** The Workspace's agents not in the group: each joins, or says why not. */
-	readonly others: readonly {
-		readonly agentId: string;
-		readonly name: string;
-		/** Why it cannot join (a terminal, the orchestrator's); absent: it can. */
-		readonly refusal?: string;
-	}[];
-	readonly log: readonly GroupEntry[];
+	readonly others: GroupRoster["others"];
 	/** The turn handed out, by handle. */
 	readonly floor?: {
-		readonly agentId: string;
+		readonly agentId: AgentId;
 		readonly handle: string;
 		/**
 		 * `waiting`: its message waits for it to be at its prompt — `busy`
@@ -57,17 +51,13 @@ export interface GroupWire {
 	readonly held: readonly string[];
 	/** Turns 指名 may still start this round. */
 	readonly left: number;
-	/** The control's value: the budget a round starts with. */
-	readonly budget: number;
 	/** A 発言 came while the tab was not on screen. */
 	readonly unread: boolean;
 }
 
-export interface GroupMemberWire {
-	readonly agentId: string;
-	readonly handle: string;
+export interface GroupMemberWire
+	extends Pick<GroupMember, "agentId" | "handle" | "kind"> {
 	readonly name: string;
-	readonly kind: string;
 	readonly status: AgentStatus;
 }
 
@@ -86,14 +76,16 @@ const groupAction = kinds("kind", {
 	/** The tab is on screen: what came is read. */
 	read: {},
 });
-export type GroupAction = PageGiven<Taken<typeof groupAction>>;
+export type GroupAction = Taken<typeof groupAction>;
+/** It as main hears it. */
+export type GroupActionHeard = Taken<typeof groupAction>;
 
 export const GROUP_CALLS = family(
 	"group",
 	{
 		onGroup: state<GroupWire>(),
 		/** A `send` main refuses was not sent, and its answer says why. */
-		groupAct: call<(action: GroupAction) => void, [Taken<typeof groupAction>]>({
+		groupAct: call<(action: GroupAction) => void>({
 			heard: takes(["action", groupAction]),
 		}),
 	},
@@ -105,7 +97,7 @@ export const GROUPING_CALLS = family(
 	"grouping",
 	{
 		/** The Workspace's Agents as its group has them: what a drag's words are made of. */
-		groupRoster: call<(workspaceId: string) => GroupRoster>({
+		groupRoster: call<(workspaceId: WorkspaceId) => GroupRoster>({
 			heard: takes(["workspaceId", workspace]),
 		}),
 		/**
@@ -114,7 +106,12 @@ export const GROUPING_CALLS = family(
 		 * is on the notice that says so. Refused, with why, as `groupingOf` is.
 		 */
 		groupAgents: call<
-			(workspaceId: string, agentId: string, onto: string | undefined) => void
+			(
+				workspaceId: WorkspaceId,
+				agentId: AgentId,
+				onto: string | undefined,
+			) => void,
+			[WorkspaceId, AgentId, AgentId | undefined]
 		>({
 			heard: takes(
 				["workspaceId", workspace],
@@ -123,7 +120,7 @@ export const GROUPING_CALLS = family(
 			),
 		}),
 		/** The person picks which Agent `agentId` is put together with. */
-		chooseGrouping: call<(agentId: string) => void>({
+		chooseGrouping: call<(agentId: AgentId) => void>({
 			heard: takes(["agentId", agent]),
 		}),
 	},

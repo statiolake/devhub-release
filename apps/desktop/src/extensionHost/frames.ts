@@ -8,9 +8,10 @@
  * link out of it.
  */
 
+import { bufferOf } from "../model/bytes.js";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { isWithin } from "../model/pathWithin.js";
+import { isBelow } from "../model/pathWithin.js";
 
 /** Why `path` is not a file of the frame's directory, or `undefined`. */
 export function framePathProblem(path: string): string | undefined {
@@ -35,7 +36,7 @@ export async function readConfined(
   if (problem !== undefined) throw new Error(problem);
   const base = await realpath(root);
   const target = await realpath(join(base, path));
-  if (target === base || !isWithin(target, base)) {
+  if (!isBelow(target, base)) {
     throw new Error(`"${path}" leads outside the frame's directory`);
   }
   return new Uint8Array(await readFile(target));
@@ -43,7 +44,5 @@ export async function readConfined(
 
 /** Bytes as the wire carries them. */
 export function frameBase64(bytes: Uint8Array): string {
-  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(
-    "base64",
-  );
+  return bufferOf(bytes).toString("base64");
 }

@@ -10,13 +10,16 @@
  * (`model/terminalSelection.ts`), the history the screen scrolled past too.
  */
 
-import type { CopySpan } from "../../../ipc/terminalControl";
 import {
   selectionRange,
   type Cell,
   type Rows,
+  before,
   type Selection,
+  rowsOfRange,
+  type CopySpan,
 } from "../../../model/terminalSelection";
+import type { Grid } from "../../grid/state";
 
 export {
   lineAt,
@@ -28,8 +31,6 @@ export {
   type Selection,
   type Unit,
 } from "../../../model/terminalSelection";
-
-const before = (a: Cell, b: Cell) => a.y < b.y || (a.y === b.y && a.x < b.x);
 
 /**
  * A selection of the engine's rows as the screen's: its rows less the
@@ -48,14 +49,7 @@ export function onScreen(selection: Selection, top: number): Selection {
 export function selectionSpans(selection: Selection, rows: Rows): CopySpan[] {
   const range = selectionRange(selection, rows);
   if (range === undefined) return [];
-  const { start, end } = range;
-  const spans: CopySpan[] = [];
-  for (let y = start.y; y <= end.y; y++) {
-    const x0 = y === start.y ? start.x : 0;
-    const x1 = y === end.y ? end.x : rows.width - 1;
-    if (x1 >= x0) spans.push({ y, x0, x1 });
-  }
-  return spans;
+  return [...rowsOfRange(range, rows.width)].filter(({ x0, x1 }) => x1 >= x0);
 }
 
 /** A shift-click: the selection's far end from the click stays, the click is its new end. */
@@ -70,11 +64,7 @@ export function extendTo(selection: Selection, at: Cell): Selection {
 
 /** The rows of the terminal's grid as `Rows`: row-major cells, and the wrapped rows. */
 export function gridRows(
-  grid: {
-    readonly width: number;
-    readonly height: number;
-    readonly chars: readonly string[];
-  },
+  grid: Pick<Grid, "width" | "height" | "chars">,
   wrapped: ReadonlySet<number> | undefined,
 ): Rows {
   return {

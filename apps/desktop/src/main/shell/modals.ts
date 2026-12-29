@@ -14,9 +14,16 @@
  * places the keyboard as that changes (`ModalsHost.modalsChanged`).
  */
 
+import { sameJson } from "../../model/jsonValue.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import type { QuestionWindow } from "../questions/questions.js";
 import { closeHeading } from "../../model/closing.js";
 import { randomUUID } from "node:crypto";
-import type { ModalRequest, OpenModal } from "../../ipc/modals.js";
+import {
+	modalPlace,
+	type ModalRequest,
+	type OpenModal,
+} from "../../ipc/modals.js";
 import { confirmationHeading } from "../../model/closeInspection.js";
 import {
 	type QuickPickRequestWire,
@@ -59,7 +66,9 @@ type SheetRequest = Exclude<ModalRequest, { readonly kind: "quick-pick" }>;
 type SheetKind = SheetRequest["kind"];
 
 /** The Agent or the Workspace a sheet is about: gone, the sheet goes too. */
-type Subject = { readonly agent: string } | { readonly workspace: string };
+type Subject =
+	| { readonly agent: AgentId }
+	| { readonly workspace: WorkspaceId };
 
 /** What main knows of a kind of sheet: every kind says all of it. */
 interface SheetRule<Request> {
@@ -77,11 +86,6 @@ interface SheetRule<Request> {
 	 * told so.
 	 */
 	readonly comesUp: "itself" | "opens" | ((request: Request) => string);
-	/**
-	 * What makes two of the kind two places on screen: one opened later takes
-	 * the place of the same one opened before. `one`: there is one of the kind.
-	 */
-	readonly apart: "one" | ((request: Request) => string);
 	/** What it is about; `window`: neither an Agent nor a Workspace. */
 	readonly about: "window" | ((request: Request) => Subject);
 	/** It is waited on for the row chosen on it (`choose`), or answers by calls of its own. */
@@ -91,73 +95,61 @@ interface SheetRule<Request> {
 const SHEETS = {
 	"workspace-picker": {
 		comesUp: "opens",
-		apart: "one",
 		about: "window",
 		answers: "calls",
 	},
 	"agent-picker": {
 		comesUp: "opens",
-		apart: ({ workspaceId }) => workspaceId,
 		about: ({ workspaceId }) => ({ workspace: workspaceId }),
 		answers: "calls",
 	},
 	"issue-assignment": {
 		comesUp: "opens",
-		apart: "one",
 		about: "window",
 		answers: "calls",
 	},
 	"agent-rename": {
 		comesUp: "opens",
-		apart: ({ agentId }) => agentId,
 		about: ({ agentId }) => ({ agent: agentId }),
 		answers: "calls",
 	},
 	"agent-actions": {
 		comesUp: "opens",
-		apart: "one",
 		about: ({ agentId }) => ({ agent: agentId }),
 		answers: "calls",
 	},
 	"tab-picker": {
 		comesUp: "opens",
-		apart: "one",
 		about: "window",
 		answers: "calls",
 	},
 	"chord-help": {
 		comesUp: "opens",
-		apart: "one",
 		about: "window",
 		answers: "choice",
 	},
 	"recently-closed": {
 		comesUp: "opens",
-		apart: "one",
 		about: "window",
 		answers: "choice",
 	},
 	"notification-history": {
 		comesUp: "opens",
-		apart: "one",
 		about: "window",
 		answers: "choice",
 	},
 	"theme-preview": {
 		comesUp: "opens",
-		apart: "one",
 		about: "window",
 		answers: "choice",
 	},
 	"worktree-close": {
 		comesUp: ({ label }) => closeHeading(label),
-		apart: "one",
 		about: ({ workspaceId }) => ({ workspace: workspaceId }),
 		answers: "calls",
 	},
 	"close-confirmation": {
 		comesUp: ({ purpose }) => confirmationHeading(purpose),
-		apart: "one",
 		about: ({ purpose }) =>
 			purpose.kind === "workspace_close"
 				? { workspace: purpose.inspection.workspaceId }
@@ -166,31 +158,23 @@ const SHEETS = {
 	},
 	"voice-consent": {
 		comesUp: () => VOICE_CONSENT_HEADING,
-		apart: "one",
 		about: "window",
 		answers: "choice",
 	},
 	"cookie-import": {
 		comesUp: () => IMPORT_HEADING,
-		apart: "one",
 		about: "window",
 		answers: "calls",
 	},
 	"injection-review": {
 		// An automatic action's message too, which no press asked for.
 		comesUp: "itself",
-		// One sheet per intent, not per agent. Two messages queued for one agent
-		// are two different sentences to agree to, and answering the second by
-		// throwing the first away would send whichever survived without anybody
-		// having read it.
-		apart: ({ injectionId }) => injectionId,
 		about: ({ agentId }) => ({ agent: agentId }),
 		answers: "calls",
 	},
 	"trust-review": {
 		// Any Agent waiting to start in a folder not trusted yet.
 		comesUp: "itself",
-		apart: "one",
 		about: "window",
 		answers: "calls",
 	},
@@ -233,21 +217,6 @@ function asks(request: ModalRequest): string | undefined {
  */
 type Settle = (response: number | string | undefined) => void;
 
-/**
- * What makes two modals one place on screen: the later takes the earlier's.
- * About the same subject it is the same sheet, which stays as it stands
- * (`asksTheSame`, `again`).
- *
- * A question (`quick-pick`) is never the same as another: each has its own
- * asker waiting, and one that took another's place would answer it for the
- * person, who never saw it go. They queue instead (`shown`).
- */
-function identity(request: ModalRequest, id: string): string {
-	if (request.kind === "quick-pick") return `${request.kind}:${id}`;
-	const { apart } = ruleOf(request);
-	return apart === "one" ? request.kind : `${request.kind}:${apart(request)}`;
-}
-
 function subjectOf(request: ModalRequest): Subject | undefined {
 	if (request.kind === "quick-pick") return undefined;
 	const { about } = ruleOf(request);
@@ -262,7 +231,7 @@ function asksTheSame(one: ModalRequest, other: ModalRequest): boolean {
 	return (
 		subject !== undefined &&
 		act(one) === act(other) &&
-		JSON.stringify(subject) === JSON.stringify(subjectOf(other))
+		sameJson(subject, subjectOf(other))
 	);
 }
 
@@ -347,7 +316,7 @@ export class Modals {
 		own = act?.theirs() ?? false,
 	): string {
 		const id = randomUUID();
-		const same = identity(request, id);
+		const place = modalPlace({ id, request });
 		const stands = this.open.find((one) => asksTheSame(one.request, request));
 		if (stands !== undefined) {
 			stands.request = request;
@@ -356,7 +325,7 @@ export class Modals {
 		}
 		// Replaced by the same sheet opened again: not the person's answer.
 		for (const modal of [...this.open])
-			if (identity(modal.request, modal.id) === same) this.withdraw(modal.id);
+			if (modalPlace(modal) === place) this.withdraw(modal.id);
 		this.open.push({ id, request, act, again: 0, drawn: undefined });
 		this.changed(own ? id : undefined);
 		if (own) this.comeForward(request);
@@ -418,8 +387,8 @@ export class Modals {
 
 	/** Sheets about an Agent or a Workspace that is not there any more go with it. */
 	subjectsAre(there: {
-		readonly agent: (id: string) => boolean;
-		readonly workspace: (id: string) => boolean;
+		readonly agent: (id: AgentId) => boolean;
+		readonly workspace: (id: WorkspaceId) => boolean;
 	}): void {
 		for (const { id, request } of [...this.open]) {
 			const subject = subjectOf(request);
@@ -501,10 +470,7 @@ export class Modals {
 	ask(
 		request: QuickPickRequestWire,
 		act: PersonsAct | undefined,
-	): {
-		readonly id: string;
-		readonly answer: Promise<number | string | undefined>;
-	} {
+	): ReturnType<QuestionWindow["ask"]> {
 		const id = this.put({ kind: "quick-pick", ...request }, act);
 		const answer = new Promise<number | string | undefined>((resolve) => {
 			this.pending.set(id, resolve);

@@ -15,23 +15,24 @@
  * keys in its address.
  */
 
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import type { WorkspaceId } from "../../model/ids.js";
 import type { ClosedWebPage } from "../../model/recentlyClosed.js";
-import type { PageKindPort } from "./ports.js";
+import type { PageKindPort, PageEntry } from "./ports.js";
+
+/** A browser tab, as a pane offers it. */
+export type BrowserTabPage = Pick<PageEntry, "id" | "label" | "detail">;
 
 /** What the browser kind needs of the app (`BrowserHost`). */
 export interface BrowserPagesHost {
 	/** The Workspace's tabs: each id, what its pane is called, and its address where that is not it. */
-	tabPages(workspaceId: string): readonly {
-		readonly id: string;
-		readonly label: string;
-		readonly detail?: string;
-	}[];
+	tabPages(workspaceId: WorkspaceId): readonly BrowserTabPage[];
 	/** A new tab at `url` (absent: blank): its id. */
-	newTab(workspaceId: string, url?: string): Promise<number>;
+	newTab(workspaceId: WorkspaceId, url?: string): Promise<BrowserTabId>;
 	/** Where a tab is now; undefined: it has no address yet. */
-	tabUrl(workspaceId: string, tab: string): string | undefined;
+	tabUrl(workspaceId: WorkspaceId, tab: string): string | undefined;
 	/** What opening a tab again needs; undefined for one that may not be written down, a secret one's. */
-	closedPage(workspaceId: string, tab: string): ClosedWebPage | undefined;
+	closedPage(workspaceId: WorkspaceId, tab: string): ClosedWebPage | undefined;
 }
 
 export function browserPages(host: BrowserPagesHost): PageKindPort {

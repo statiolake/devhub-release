@@ -3,9 +3,9 @@
  * and its one-shot mode.
  */
 
+import { asSessionId } from "../../../../model/ids.js";
 import {
 	BARE_INSTRUCTIONS,
-	sessionOf,
 	type OneShotCli,
 	type OneShotRead,
 	type OneShotReply,
@@ -61,5 +61,5 @@ function reply(read: OneShotRead): OneShotReply {
 		return read.fail(
 			`answered with an error (${[result.subtype, ...(result.words.length === 0 ? [] : [result.words.join("; ")])].join(": ")})`,
 		);
-	return { text: result.text, session: sessionOf(result.raw["session_id"]) };
+	return { text: result.text, session: asSessionId(result.raw["session_id"]) };
 }

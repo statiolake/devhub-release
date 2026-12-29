@@ -1,10 +1,11 @@
 /** What answers an Agent's questions: one rule, for the card and the command line. */
 
+import { aQuestion } from "./conversation.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { Question } from "./conversation.js";
 import { givenTo, questionsAnswer } from "./questionAnswer.js";
 
-const one: Question = {
+const one: Question = aQuestion({
   id: "db",
   header: "Database",
   text: "Which database?",
@@ -13,9 +14,8 @@ const one: Question = {
     description: "",
     preview: undefined,
   })),
-  multiSelect: false,
   allowsOther: true,
-};
+});
 const many: Question = { ...one, id: "features", multiSelect: true };
 const closed: Question = { ...one, id: "ci", allowsOther: false };
 

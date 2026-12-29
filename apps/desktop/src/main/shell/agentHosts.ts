@@ -9,6 +9,7 @@
  * (`HostedStart`).
  */
 
+import { machineOfAgent } from "./workspaceMachines.js";
 import type { Runs } from "../agent/conversation/conversation.js";
 import { failureReason } from "../failureReason.js";
 import { Refusal } from "../../model/refusal.js";
@@ -75,6 +76,9 @@ import {
 } from "./agentEnvironment.js";
 import type { AgentWiringOptions } from "./agentWiring.js";
 import { AgentNotOpen } from "../../model/notOpen.js";
+import type { ComposedFork } from "../agent/conversation/aside.js";
+
+const ASKED_ON_REOPEN = "開き直すと、もう一度確認します。";
 
 export type AgentHostsOptions = Pick<
 	AgentWiringOptions,
@@ -87,7 +91,6 @@ export type AgentHostsOptions = Pick<
 	| "claudeMayWrite"
 	| "devhubSkill"
 	| "folderTrust"
-	| "machineOf"
 	| "machineRuntime"
 	| "model"
 	| "orchestratorSkill"
@@ -207,8 +210,7 @@ export class AgentHosts {
 	 * way to tell which of the two had gone stale.
 	 */
 	machineOfAgent(agentId: AgentId): MachineId | undefined {
-		const workspace = this.#options.model().workspaceForAgent(agentId);
-		return workspace ? this.#options.machineOf(workspace.id) : undefined;
+		return machineOfAgent(this.#options.model(), agentId);
 	}
 
 	/** The sign-in `machine` is held for, if any (`AgentWiringOptions.signInOf`). */
@@ -217,16 +219,10 @@ export class AgentHosts {
 
 	/** Where an Agent runs and what it runs: what its sessions are read with. */
 	placeOf(agentId: AgentId) {
-		const agent = this.#options.model().agent(agentId);
-		const workspace = this.#options.model().workspaceForAgent(agentId);
-		const machine = this.machineOfAgent(agentId);
-		if (
-			agent === undefined ||
-			workspace === undefined ||
-			machine === undefined
-		) {
-			throw new AgentNotOpen(agentId);
-		}
+		const place = this.#options.model().agentPlace(agentId);
+		if (place === undefined) throw new AgentNotOpen(agentId);
+		const { agent, workspace } = place;
+		const { machine } = workspace;
 		return {
 			agent,
 			workspace,
@@ -292,14 +288,14 @@ export class AgentHosts {
 					this.#options.report({
 						level: "info",
 						summary: `「${name}」は、信頼されていない MCP サーバーを使わずに起動します。`,
-						detail: `${outcome.leftOut.map(describeServer).join("、")}\n開き直すと、もう一度確認します。`,
+						detail: `${outcome.leftOut.map(describeServer).join("、")}\n${ASKED_ON_REOPEN}`,
 					});
 				}
 				if (outcome.programsOff.length > 0) {
 					this.#options.report({
 						level: "info",
 						summary: `「${name}」は、信頼されていない上のフォルダのフォーマッターと言語サーバーを使わずに起動します。`,
-						detail: `${outcome.programsOff.map((program) => program.name).join("、")}\n開き直すと、もう一度確認します。`,
+						detail: `${outcome.programsOff.map((program) => program.name).join("、")}\n${ASKED_ON_REOPEN}`,
 					});
 				}
 				if (outcome.keepOut.length === 0) return outcome;
@@ -520,10 +516,7 @@ export class AgentHosts {
 		profile: AgentProfile,
 		session: SessionId,
 		args: (args: readonly string[]) => readonly string[],
-	): Promise<{
-		readonly cli: AgentSessionCommand;
-		readonly ended: BesideAgent["ended"];
-	}> {
+	): Promise<ComposedFork> {
 		let beside: BesideAgent | undefined;
 		const cli = await this.#composed(at, profile, {
 			session: forkArgs(session),

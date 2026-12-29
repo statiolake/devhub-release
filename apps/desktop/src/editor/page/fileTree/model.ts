@@ -34,18 +34,21 @@
  *   (`session/ownBuffers.ts`).
  */
 
+import type { EditorListingWire } from "../../../ipc/editorFiles";
+import { byName, byCodeUnit } from "../../../model/nameOrder";
 import { beginsRowKey, countOf, countTyped, rowStep } from "../rowKeys";
 import type { Key } from "../../core/types";
-import { matchingLines, regexError, type TypedCount } from "../../core/search";
+import {
+  matchingLines,
+  regexError,
+  type TypedCount,
+  isSearchable,
+} from "../../core/search";
 
 import type { OpenWay } from "../../session/open";
-import { isWithin, pathMoved } from "../../../model/pathWithin";
+import { isBelow, pathMoved } from "../../../model/pathWithin";
 import { joinPath, parentPath } from "../../../model/pathNames";
-
-export interface FileTreeEntry {
-  readonly name: string;
-  readonly directory: boolean;
-}
+import type { DirectoryEntry } from "../../../model/directoryEntry";
 
 /** What was typed toward a longer key: a count, and the keys after it. */
 interface TypedKeys {
@@ -56,10 +59,7 @@ interface TypedKeys {
 const NOTHING_TYPED: TypedKeys = { count: "", pending: [] };
 
 /** A directory as the tree has it: being listed, its entries in order, or why not. */
-export type TreeListing =
-  | { readonly kind: "loading" }
-  | { readonly kind: "entries"; readonly entries: readonly FileTreeEntry[] }
-  | { readonly kind: "failed"; readonly reason: string };
+export type TreeListing = { readonly kind: "loading" } | EditorListingWire;
 
 export interface TreeState {
   /** The directory whose entries are the top rows. */
@@ -127,20 +127,15 @@ export interface TreeStep {
   readonly beep?: boolean;
 }
 
-const collator = new Intl.Collator(undefined, {
-  numeric: true,
-  sensitivity: "base",
-});
-
 /** Directories first, then files, each by name (numbers by value, case aside). */
 export function sortEntries(
-  entries: readonly FileTreeEntry[],
-): FileTreeEntry[] {
+  entries: readonly DirectoryEntry[],
+): DirectoryEntry[] {
   return [...entries].sort(
     (a, b) =>
       Number(b.directory) - Number(a.directory) ||
-      collator.compare(a.name, b.name) ||
-      (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+      byName(a.name, b.name) ||
+      byCodeUnit(a.name, b.name),
   );
 }
 
@@ -278,8 +273,7 @@ export function findRow(
   backwards: boolean,
   here: boolean,
 ): number | undefined {
-  if (search.pattern === "" || regexError(search.pattern) !== undefined)
-    return undefined;
+  if (!isSearchable(search.pattern)) return undefined;
   const found = rowsFound(rows, search);
   const next = backwards
     ? found.filter((at) => at < from || (here && at === from)).at(-1)
@@ -315,9 +309,13 @@ export function rowSearchCount(
  * file row's folder, and the root below the rows (`path` undefined).
  */
 export function dropFolder(state: TreeState, path: string | undefined): string {
-  if (path === undefined) return state.root;
+  return (path === undefined ? undefined : folderAt(state, path)) ?? state.root;
+}
+
+/** The folder of the row at `path`: a folder row itself, a file row's folder; undefined when no row shows it. */
+function folderAt(state: TreeState, path: string): string | undefined {
   const row = treeRows(state).find((one) => one.path === path);
-  if (row === undefined) return state.root;
+  if (row === undefined) return undefined;
   return row.directory ? row.path : parentPath(row.path);
 }
 
@@ -382,10 +380,9 @@ export function setRoot(
  * file its folder; a path no row shows beeps.
  */
 export function rootAt(state: TreeState, path: string): TreeStep {
-  const s: TreeState = { ...state, typed: NOTHING_TYPED };
-  const row = treeRows(s).find((one) => one.path === path);
-  if (row === undefined) return beep(s);
-  return setRoot(s, row.directory ? row.path : parentPath(row.path));
+  const s = untyped(state);
+  const folder = folderAt(s, path);
+  return folder === undefined ? beep(s) : setRoot(s, folder);
 }
 
 /** What was typed toward a longer key is given up: another's key was typed. */
@@ -401,12 +398,11 @@ export function untyped(state: TreeState): TreeState {
 export function treeKey(state: TreeState, key: Key, halfPage = 1): TreeStep {
   const { typed } = state;
   const s = untyped(state);
-  const digits =
-    typed.pending.length === 0 ? countTyped(typed.count, key) : undefined;
+  const digits = countTyped(typed, key);
   if (digits !== undefined)
     return step({ ...s, typed: { count: digits, pending: [] } });
   const pending = [...typed.pending, key];
-  if (pending.length === 1 && beginsRowKey(key))
+  if (beginsRowKey(pending))
     return step({ ...s, typed: { count: typed.count, pending } });
   const count = countOf(typed.count);
   const rows = treeRows(s);
@@ -511,7 +507,7 @@ export function renamed(state: TreeState, from: string, to: string): TreeState {
 
 /** Show `path`: every directory between the root and it expanded (and listed when it never was). */
 export function reveal(state: TreeState, path: string): TreeStep {
-  if (!isWithin(path, state.root) || path === state.root) return step(state);
+  if (!isBelow(path, state.root)) return step(state);
   const expanded = new Set(state.expanded);
   const list: string[] = [];
   let next: TreeState = state;

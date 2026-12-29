@@ -15,25 +15,11 @@ export function usePartDraft(
   words: string,
   bring: (kept: string, instead: boolean) => void,
 ): ReturnType<typeof useKeptDraft> {
-  const {
-    draftKey,
-    saveDraft,
-    beginDraft,
-    keptDraft,
-    onDraftElsewhere,
-    reportFailure,
-  } = useConversationActions();
+  const { draft, reportFailure } = useConversationActions();
   const key = JSON.stringify(part);
-  const place = useMemo(() => {
-    const its = JSON.parse(key) as DraftPart;
-    return {
-      key: draftKey(its),
-      get: () => keptDraft(its),
-      begin: (field: string, text: string) => beginDraft(field, text, its),
-      save: (text: string) => saveDraft(text, its),
-      heard: (listener: (words: string) => void) =>
-        onDraftElsewhere(listener, its),
-    };
-  }, [key, draftKey, keptDraft, beginDraft, saveDraft, onDraftElsewhere]);
+  const place = useMemo(
+    () => draft(JSON.parse(key) as DraftPart),
+    [key, draft],
+  );
   return useKeptDraft(place, words, bring, reportFailure);
 }

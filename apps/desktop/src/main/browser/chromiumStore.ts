@@ -11,12 +11,15 @@
  * decrypts them is `cookieCrypto.ts`, for the sites the person chose.
  */
 
-import { isMissing } from "../../model/atomicFile.js";
-import { copyFile, mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { byCodeUnit } from "../../model/nameOrder.js";
+import { isRecord } from "../../model/record.js";
+import { isMissing } from "../../model/isMissing.js";
+import { copyFile, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
+import { inTemporaryFolder } from "../temporaryFolder.js";
+import { xdgFolder } from "../../model/profile.js";
 
 export type ChromiumBrowserId = "chrome" | "edge";
 
@@ -100,11 +103,8 @@ export function browserDirectory(
 	environment: Readonly<Record<string, string | undefined>>,
 ): string {
 	if (platform === "darwin") return join(home, browser.macDirectory);
-	const config = environment.XDG_CONFIG_HOME;
 	return join(
-		config !== undefined && config.startsWith("/")
-			? config
-			: join(home, ".config"),
+		xdgFolder(environment, "XDG_CONFIG_HOME", home, ".config"),
 		browser.linuxDirectory,
 	);
 }
@@ -150,11 +150,7 @@ export async function chromiumProfiles(
 export function profilesOfLocalState(
 	text: string,
 	path: string,
-): readonly {
-	readonly directory: string;
-	readonly name: string;
-	readonly account?: string;
-}[] {
+): readonly Pick<ChromiumProfile, "directory" | "name" | "account">[] {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
@@ -166,7 +162,7 @@ export function profilesOfLocalState(
 	}
 	const cache = (parsed as { profile?: { info_cache?: unknown } } | null)
 		?.profile?.info_cache;
-	if (typeof cache !== "object" || cache === null) {
+	if (!isRecord(cache)) {
 		throw new Refusal(`${path} に profile.info_cache がありません`);
 	}
 	return Object.entries(cache as Record<string, unknown>)
@@ -181,7 +177,7 @@ export function profilesOfLocalState(
 				...(typeof account === "string" && account !== "" ? { account } : {}),
 			};
 		})
-		.sort((a, b) => (a.directory < b.directory ? -1 : 1));
+		.sort((a, b) => byCodeUnit(a.directory, b.directory));
 }
 
 /**
@@ -267,13 +263,12 @@ export const openSqlite: OpenDatabase = (path) => {
  * journal files beside it are copied too, so what the browser wrote last
  * is read.
  */
-async function readCopy<T>(
+function readCopy<T>(
 	file: string,
 	open: OpenDatabase,
 	read: (database: ReturnType<OpenDatabase>) => T,
 ): Promise<T> {
-	const directory = await mkdtemp(join(tmpdir(), "devhub-browser-store-"));
-	try {
+	return inTemporaryFolder("browser-store", async (directory) => {
 		const copy = join(directory, basename(file));
 		await copyFile(file, copy);
 		for (const suffix of ["-wal", "-journal"]) {
@@ -289,9 +284,7 @@ async function readCopy<T>(
 		} finally {
 			database.close();
 		}
-	} finally {
-		await rm(directory, { recursive: true, force: true });
-	}
+	});
 }
 
 /** Read a cookie store through a copy deleted at once. */
@@ -311,6 +304,20 @@ function queryOf(database: ReturnType<OpenDatabase>) {
 	};
 }
 
+/** The columns `table` has. */
+const columnsOf = (
+	query: ReturnType<typeof queryOf>,
+	table: string,
+): ReadonlySet<string> =>
+	new Set(
+		query(`PRAGMA table_info(${table})`).map((column) => String(column.name)),
+	);
+
+const wrongShape = (what: string, missing: readonly string[]): Refusal =>
+	new Refusal(
+		`${what}の形式が想定と違います（列 ${missing.join(", ")} がありません）`,
+	);
+
 function readOpened(database: ReturnType<OpenDatabase>): CookieStore {
 	const query = queryOf(database);
 	const meta = query("SELECT value FROM meta WHERE key = 'version'")[0];
@@ -318,9 +325,7 @@ function readOpened(database: ReturnType<OpenDatabase>): CookieStore {
 	if (!Number.isInteger(metaVersion)) {
 		throw new Refusal("Cookie データベースの meta.version を読めません");
 	}
-	const columns = new Set(
-		query("PRAGMA table_info(cookies)").map((column) => String(column.name)),
-	);
+	const columns = columnsOf(query, "cookies");
 	const pick = (...names: string[]) => names.find((name) => columns.has(name));
 	const required = [
 		"host_key",
@@ -334,9 +339,11 @@ function readOpened(database: ReturnType<OpenDatabase>): CookieStore {
 	const httpOnly = pick("is_httponly", "httponly");
 	const missing = required.filter((name) => !columns.has(name));
 	if (missing.length > 0 || secure === undefined || httpOnly === undefined) {
-		throw new Refusal(
-			`Cookie データベースの形式が想定と違います（列 ${[...missing, ...(secure === undefined ? ["is_secure"] : []), ...(httpOnly === undefined ? ["is_httponly"] : [])].join(", ")} がありません）`,
-		);
+		throw wrongShape("Cookie データベース", [
+			...missing,
+			...(secure === undefined ? ["is_secure"] : []),
+			...(httpOnly === undefined ? ["is_httponly"] : []),
+		]);
 	}
 	const persistent = pick("is_persistent", "persistent", "has_expires");
 	const sameSite = pick("samesite");
@@ -389,9 +396,7 @@ export function readLoginStore(
 
 function readLogins(database: ReturnType<OpenDatabase>): StoredLogin[] {
 	const query = queryOf(database);
-	const columns = new Set(
-		query("PRAGMA table_info(logins)").map((column) => String(column.name)),
-	);
+	const columns = columnsOf(query, "logins");
 	const missing = [
 		"origin_url",
 		"signon_realm",
@@ -399,9 +404,7 @@ function readLogins(database: ReturnType<OpenDatabase>): StoredLogin[] {
 		"password_value",
 	].filter((name) => !columns.has(name));
 	if (missing.length > 0) {
-		throw new Refusal(
-			`パスワードのデータベースの形式が想定と違います（列 ${missing.join(", ")} がありません）`,
-		);
+		throw wrongShape("パスワードのデータベース", missing);
 	}
 	const never = columns.has("blacklisted_by_user")
 		? " WHERE blacklisted_by_user = 0"

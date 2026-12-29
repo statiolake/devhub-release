@@ -6,7 +6,8 @@
  * arrives on the port main handed it.
  */
 
-import { aPageId } from "../../model/ids.testKit.js";
+import type { PageId } from "../../model/pageId.js";
+import { aPageId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -17,6 +18,7 @@ import {
 	TERMINAL_PROTOCOL_VERSION,
 	TerminalFailure,
 	type TerminalResult,
+	type AttachmentId,
 } from "../../ipc/terminal.js";
 import type { ControlToPage } from "../../ipc/terminalControl.js";
 import { AttachmentManager } from "../terminal/attachments.js";
@@ -99,12 +101,12 @@ class FakeStream implements HostStream {
 		this.stopped = true;
 	}
 	/** A PTY's program wrote `text`. */
-	wrote(id: string, text: string): void {
+	wrote(id: PageId, text: string): void {
 		for (const on of this.#watches.get(id) ?? [])
 			on({ kind: "output", id, bytes: new TextEncoder().encode(text) });
 	}
 	/** A PTY's program ended. */
-	exited(id: string): void {
+	exited(id: PageId): void {
 		for (const on of this.#watches.get(id) ?? [])
 			on({ kind: "exited", id, exit: {} });
 	}
@@ -193,7 +195,7 @@ class FakePage implements HostedPage {
 const SURFACE = "page:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:r0000000a";
 const TARGET = pageTarget(
 	THIS_MACHINE,
-	"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+	aWorkspaceId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
 	aPageId("r0000000a"),
 	"/ws",
 );
@@ -265,7 +267,7 @@ function world() {
 		page: FakePage,
 		channelId = "c1",
 		file = "/tmux",
-		pty = "r0000000a",
+		pty = aPageId("r0000000a"),
 	) => {
 		const permit = manager.beginAttach(
 			TARGET,
@@ -311,7 +313,7 @@ function world() {
 }
 
 const identity = (receipt: {
-	attachmentId: string;
+	attachmentId: AttachmentId;
 	targetGeneration: number;
 }) => ({
 	surfaceKey: SURFACE,
@@ -351,8 +353,8 @@ describe("a view of a PTY in the pty host", () => {
 
 	it("shares its machine's stream with every other view on it", async () => {
 		const w = world();
-		await w.attach(new FakePage(3), "c1", "/tmux", "r0000000a");
-		await w.attach(new FakePage(4), "c2", "/tmux", "r0000000b");
+		await w.attach(new FakePage(3), "c1", "/tmux", aPageId("r0000000a"));
+		await w.attach(new FakePage(4), "c2", "/tmux", aPageId("r0000000b"));
 		await settle();
 		expect(w.streams).toHaveLength(1);
 		expect(w.streams[0]!.watched).toEqual(["r0000000a", "r0000000b"]);
@@ -373,7 +375,7 @@ describe("a view of a PTY in the pty host", () => {
 			error: { code: "wrong_attachment" },
 		});
 		const other = new FakePage(4);
-		await w.attach(other, "c9", "/tmux", "r0000000b");
+		await w.attach(other, "c9", "/tmux", aPageId("r0000000b"));
 		await settle();
 		// The other page's port, with the first page's handle.
 		const stolen = await other.control({
@@ -424,7 +426,7 @@ describe("a view of a PTY in the pty host", () => {
 		const page = new FakePage(3);
 		await w.attach(page);
 		await settle();
-		w.streams[0]!.exited("r0000000a");
+		w.streams[0]!.exited(aPageId("r0000000a"));
 		await settle();
 		expect(w.manager.count).toBe(0);
 		expect(w.endedByItself).toEqual([SURFACE]);
@@ -572,9 +574,9 @@ describe("the pool: one view per PTY, whatever is on screen", () => {
 });
 
 describe("broadcast: what the person types in one terminal goes to its set", () => {
-	const A = "r0000000a";
-	const B = "r0000000b";
-	const set = (...ids: string[]) => ({ stream: "local", ids });
+	const A = aPageId("r0000000a");
+	const B = aPageId("r0000000b");
+	const set = (...ids: PageId[]) => ({ stream: "local", ids });
 	const key = (name: string) => ({ kind: "keys" as const, keys: [name] });
 
 	it("writes keys, text and pastes to every PTY of the set, and a mouse report to its own alone", async () => {
@@ -630,7 +632,7 @@ describe("broadcast: what the person types in one terminal goes to its set", () 
 		const page = new FakePage(3);
 		const receipt = await w.attach(page);
 		// Another tab's set: this view's PTY is not in it.
-		w.client.setBroadcast([set(B, "r0000000c")]);
+		w.client.setBroadcast([set(B, aPageId("r0000000c"))]);
 		await page.control({ ...identity(receipt), message: key("a") });
 		w.client.setBroadcast([set(A, B)]);
 		await page.control({ ...identity(receipt), message: key("b") });

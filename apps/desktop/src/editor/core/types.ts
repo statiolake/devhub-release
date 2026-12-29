@@ -7,6 +7,7 @@
  * `getLineMaxColumn(line)` (the length plus one) after the last.
  */
 
+import { rangeEnd, rangeStart } from "../../model/rangeInLine";
 import type { Key } from "../../model/vimKeys";
 import type {
   Pos,
@@ -60,6 +61,19 @@ export interface CursorSet extends CursorPlaces {
   readonly cursors: readonly Cursor[];
 }
 
+/** The primary cursor of a set. */
+export function primaryOf<C extends CursorPlace>(set: {
+  readonly cursors: readonly C[];
+  readonly primary: number;
+}): C {
+  return set.cursors[set.primary];
+}
+
+/** The cursors, the primary's first. */
+export function primaryFirst(set: CursorSet): readonly Cursor[] {
+  return [primaryOf(set), ...set.cursors.filter((_, i) => i !== set.primary)];
+}
+
 export const VISUAL_MODES = ["visual", "visualLine", "visualBlock"] as const;
 export type VisualMode = (typeof VISUAL_MODES)[number];
 
@@ -68,7 +82,7 @@ export function isVisual(mode: Mode): mode is VisualMode {
 }
 
 /** The modes text is typed in. */
-export function isTyping(mode: Mode): mode is "insert" | "replace" {
+export function isTyping(mode: string): mode is "insert" | "replace" {
   return mode === "insert" || mode === "replace";
 }
 
@@ -89,12 +103,42 @@ export function pos(lineNumber: number, column: number): Pos {
   return { lineNumber, column };
 }
 
+/** A position as a key of a set or a map. */
+export function posKey(p: Pos): string {
+  return `${String(p.lineNumber)}:${String(p.column)}`;
+}
+
 /** Negative when `a` is before `b`, zero when equal, positive after. */
 export function comparePos(a: Pos, b: Pos): number {
   return a.lineNumber === b.lineNumber
     ? a.column - b.column
     : a.lineNumber - b.lineNumber;
 }
+
+/** Whether `at` is between the two, neither of them itself. */
+export function strictlyBetween(at: Pos, start: Pos, end: Pos): boolean {
+  return comparePos(start, at) < 0 && comparePos(at, end) < 0;
+}
+
+/** Whether `index` is one of `count`. */
+export const isIndexOf = (index: number, count: number): boolean =>
+  Number.isInteger(index) && index >= 0 && index < count;
+
+/** The type of a motion that stops on a character: takes it, or not. */
+export const charwise = (inclusive: boolean): "inclusive" | "exclusive" =>
+  inclusive ? "inclusive" : "exclusive";
+
+/** Whether a motion takes the text it goes over: an operator waits, or a selection is held. */
+export const takesText = (ctx: {
+  readonly operator?: unknown;
+  readonly mode: Mode;
+}): boolean => ctx.operator !== undefined || isVisual(ctx.mode);
+
+/** Whether a change of mode leaves insert mode. */
+export const leavesInsert = (change: {
+  readonly from: Mode;
+  readonly to: Mode;
+}): boolean => change.from === "insert" && change.to !== "insert";
 
 /** The two places, the earlier first. */
 export function order(a: Pos, b: Pos): [Pos, Pos] {
@@ -114,13 +158,7 @@ export function range(start: Pos, end: Pos): Range {
   };
 }
 
-export function rangeStart(r: Range): Pos {
-  return { lineNumber: r.startLineNumber, column: r.startColumn };
-}
-
-export function rangeEnd(r: Range): Pos {
-  return { lineNumber: r.endLineNumber, column: r.endColumn };
-}
+export { rangeEnd, rangeStart };
 
 export function isEmptyRange(r: Range): boolean {
   return r.startLineNumber === r.endLineNumber && r.startColumn === r.endColumn;
@@ -142,4 +180,12 @@ export function placesOf(set: CursorPlaces): CursorPlaces {
     cursors: set.cursors.map((c) => ({ head: c.head, anchor: c.anchor })),
     primary: set.primary,
   };
+}
+
+/** Whether the two share text: one that ends where the other starts shares none. */
+export function rangesOverlap(a: Range, b: Range): boolean {
+  return (
+    comparePos(rangeStart(b), rangeEnd(a)) < 0 &&
+    comparePos(rangeStart(a), rangeEnd(b)) < 0
+  );
 }

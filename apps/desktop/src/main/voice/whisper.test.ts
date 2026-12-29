@@ -23,14 +23,14 @@ import {
 	isNonSpeech,
 	locateWhisper,
 	overrideModel,
-	recordingRefusal,
 	wavFile,
 	whisperArgs,
 	whisperCandidates,
 } from "./whisper.js";
 import { reasonOf } from "../../model/failure.js";
-import { fakeOf } from "../../model/fake.testKit.js";
 import { NO_RECOGNISER } from "../../model/voiceInput.js";
+import { tone } from "./tone.testKit.js";
+import { heardIpc } from "../pageIpc.testKit.js";
 
 describe("where the recogniser is", () => {
 	it("looks where the environment says, then the bundle, then the source run's dist", () => {
@@ -116,16 +116,6 @@ describe("the recording it is handed", () => {
 		expect(view.getUint32(40, true)).toBe(4);
 		expect([...file.subarray(44)]).toEqual([1, 2, 3, 4]);
 	});
-
-	it("refuses what is not a sane recording", () => {
-		expect(recordingRefusal("audio")).toMatch(/did not arrive/);
-		expect(recordingRefusal(new Uint8Array(3))).toMatch(/16-bit/);
-		expect(recordingRefusal(new Uint8Array(0))).toMatch(/Nothing/);
-		expect(recordingRefusal(new Uint8Array(301 * 16_000 * 2))).toMatch(
-			/at most 5 minutes/,
-		);
-		expect(recordingRefusal(new Uint8Array(32_000))).toBeUndefined();
-	});
 });
 
 describe("the command line", () => {
@@ -199,16 +189,6 @@ describe("the transcript", () => {
 	});
 });
 
-/** `seconds` of a 220 Hz tone at `amplitude`, as 16-bit PCM bytes: "speech" to the stream's level test. */
-function tone(seconds: number, amplitude = 0.3): Uint8Array {
-	const samples = new Int16Array(Math.round(seconds * 16_000));
-	for (let i = 0; i < samples.length; i++)
-		samples[i] = Math.round(
-			Math.sin((i / 16_000) * 2 * Math.PI * 220) * amplitude * 32767,
-		);
-	return new Uint8Array(samples.buffer);
-}
-
 /** A voice input setup with one model, on or off, downloaded or not. */
 function setupFor(options: {
 	recogniser: boolean;
@@ -247,8 +227,6 @@ const SMALL: VoiceModelPin = {
 };
 
 describe("the Agents page's requests", () => {
-	type Handler = (event: { sender: unknown }, ...args: unknown[]) => unknown;
-
 	function register(
 		options: {
 			installed?: boolean;
@@ -261,8 +239,7 @@ describe("the Agents page's requests", () => {
 			transcriber?: Transcriber & { warm?(): Promise<void> };
 		} = {},
 	) {
-		const handlers = new Map<string, Handler>();
-		const listeners = new Map<string, Handler>();
+		const heard = heardIpc();
 		const sent: unknown[][] = [];
 		const page = {
 			send: (...args: unknown[]) => void sent.push(args),
@@ -278,12 +255,7 @@ describe("the Agents page's requests", () => {
 			once: () => undefined,
 		};
 		registerVoiceIpc({
-			pageIpc: fakeOf("PageIpc", {
-				handle: (channel: string, handler: Handler) =>
-					void handlers.set(channel, handler),
-				on: (channel: string, handler: Handler) =>
-					void listeners.set(channel, handler),
-			}),
+			pageIpc: heard.ipc,
 			page: () => page as never,
 			programs:
 				options.installed === false
@@ -304,12 +276,12 @@ describe("the Agents page's requests", () => {
 			},
 			transcriber: options.transcriber,
 		});
-		const ask = async (sender: unknown, channel: string, ...args: unknown[]) =>
-			handlers.get(channel)!({ sender }, ...args);
+		const ask = (sender: unknown, channel: string, ...args: unknown[]) =>
+			heard.ask(sender, { channel }, ...args);
 		const call = (channel: string, ...args: unknown[]) =>
 			ask(page, channel, ...args);
 		const emit = (channel: string, ...args: unknown[]) =>
-			listeners.get(channel)!({ sender: page }, ...args);
+			heard.tell(page, { channel }, ...args);
 		/** What the page is told as it begins to listen to the status. */
 		const status = () => {
 			emit(VOICE_CALLS.onStatus.channel);
@@ -320,25 +292,21 @@ describe("the Agents page's requests", () => {
 			ask(settings, channel, ...args);
 		/** What the Settings window is told as `sender` begins to listen to the setup. */
 		const setup = (sender: unknown = settings) => {
-			void listeners.get(VOICE_SETUP_CALLS.onSetup.channel)!({ sender });
+			void heard.tell(sender, VOICE_SETUP_CALLS.onSetup);
 			return toldSettings.at(-1);
 		};
-		return { listeners, ask, call, emit, manage, sent, setup, status };
+		return { heard, ask, call, emit, manage, sent, setup, status };
 	}
 
 	it("answers no other page", async () => {
-		const { ask, listeners } = register();
+		const { ask, heard } = register();
 		const warned = vi.spyOn(console, "warn").mockReturnValue();
 		await expect(ask({}, VOICE_CALLS.warm.channel)).rejects.toThrow(
 			"DevHub のウインドウからだけ",
 		);
 		// One-way messages from another page are dropped and logged, not thrown.
 		expect(
-			listeners.get(VOICE_CALLS.audio.channel)!(
-				{ sender: {} },
-				1,
-				new Uint8Array(2),
-			),
+			heard.tell({}, VOICE_CALLS.audio, 1, new Uint8Array(2)),
 		).toBeUndefined();
 		expect(warned).toHaveBeenCalledTimes(1);
 		warned.mockRestore();

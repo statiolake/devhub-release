@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 
+import { HandFrames } from "../frames.testKit";
+import type { PageId } from "../../model/pageId";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PANE_MS, POINT_TO_POINT, Transition } from "./paneMotion";
 import { runTogether } from "./paneGlide";
 
-let frames: FrameRequestCallback[] = [];
+let frames: HandFrames;
 const frame = (now: number) => {
-  for (const one of frames.splice(0)) one(now);
+  frames.run(now);
 };
 
 function animation() {
@@ -18,10 +20,7 @@ function animation() {
 }
 
 beforeEach(() => {
-  frames = [];
-  vi.stubGlobal("requestAnimationFrame", (one: FrameRequestCallback) =>
-    frames.push(one),
-  );
+  frames = new HandFrames();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -34,7 +33,7 @@ describe("a transition's one clock", () => {
     const element = document.createElement("div");
     const over = vi.fn();
     const run = runTogether(
-      new Transition<string>(ms, []),
+      new Transition<PageId>(ms, []),
       [upper, lower],
       [
         {
@@ -78,7 +77,7 @@ describe("a transition's one clock", () => {
     expect(lower.cancel).toHaveBeenCalledTimes(1);
     expect(element.style.clipPath).toBe("");
     expect(over).toHaveBeenCalledTimes(1);
-    expect(frames).toEqual([]);
+    expect(frames.asked).toBe(0);
   });
 
   it("stopped on its way, a frame still asked for moves nothing", () => {

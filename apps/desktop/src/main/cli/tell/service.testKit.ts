@@ -5,27 +5,51 @@
  * of the service and of each verb (`verbs/`).
  */
 
+import { anExecResult } from "../../runtime/runtime.testKit.js";
+import { HandClock } from "../../../model/clock.testKit.js";
+import { aGroupWire } from "../../../ipc/group.testKit.js";
+import {
+	aPendingRequest,
+	aQuestion,
+	aRequestChoice,
+	aUserEntry,
+	anAssistantEntry,
+	aTurnEndEntry,
+} from "../../../model/conversation.testKit.js";
+import { isTestSupport } from "../../../model/testSupport.testKit.js";
+import type { TokenQuery, TokenReport } from "../../../model/tokenUsage.js";
+import type { WorkspaceRepository } from "../../../model/workspaceRepository.js";
+import type { PastSession } from "../../../model/pastSession.js";
+import {
+	type GitHubStanding,
+	GITHUB_IDLE,
+} from "../../../model/githubHealth.js";
 import type { ChildAnswer, ChildRequest } from "../../shell/childAgents.js";
-import { agentProfileId, sessionId, type AgentId } from "../../../model/ids.js";
+import {
+	agentProfileId,
+	sessionId,
+	type AgentId,
+	type WorkspaceId,
+} from "../../../model/ids.js";
 import { workspaceRoot } from "../../../model/location.js";
 import type { Agent } from "../../../model/agent.js";
 import type { AgentProfileKind } from "../../../model/agentProfile.js";
 import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit.js";
-import type { WorkspaceRepositoryWire } from "../../../ipc/repositoryStatus.js";
 import {
 	type CloseAnswers,
 	type ClosedWorkspace,
 	type StoppedAgent,
 } from "../../shell/answeredCloses.js";
 import { knownItem } from "../../../model/github.testKit.js";
-import { type KnownItem, gitHubItemUrl } from "../../../model/github.js";
+import {
+	type KnownItem,
+	gitHubItemUrl,
+	parseGitHubItemUrl,
+} from "../../../model/github.js";
 import { type AgentSaid, SaidAgents } from "../../../model/agents.testKit.js";
 import type { TaskId } from "../../../model/orchestrationIds.js";
 import type { AgentMovesPort } from "../../agent/agentMoves.js";
-import {
-	FakeClock,
-	serviceWith,
-} from "../../orchestrator/servicePorts.testKit.js";
+import { serviceWith } from "../../orchestrator/servicePorts.testKit.js";
 import type { AsideOutcome } from "../../../model/aside.js";
 import {
 	newLoop,
@@ -34,17 +58,13 @@ import {
 	type ShownLoop,
 } from "../../../model/agentLoop.js";
 import type { CheckoutAnswer } from "../../shell/gitReadings.js";
-import { ResumeFolders } from "../../shell/resumeFolders.js";
+import { ResumeFolders } from "../../orchestrator/resumeFolders.js";
 import type { SettingsProblem } from "../../../model/settingsProblems.js";
 import type { DeclaredRules } from "../../extensionHosts/workspaceSettings.js";
 import { readdirSync, readFileSync } from "node:fs";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
 import { parseControlRequest } from "../protocol.js";
 import { tellFromWords } from "./request.js";
-import {
-	GITHUB_IDLE,
-	type GitHubStatusWire,
-} from "../../../ipc/orchestratorBoard.js";
 import type {
 	EntryId,
 	PendingRequest,
@@ -63,7 +83,6 @@ import {
 } from "./ports.js";
 import { type IssueAssignRequest } from "../../shell/issueAssignments.js";
 import { type TellConversation } from "./conversation.js";
-import { type PastSession } from "../../agent/conversation/sessionReading.js";
 import {
 	type TellSwitchedProfile,
 	type TellProfile,
@@ -77,10 +96,6 @@ import type { PaneCaller } from "../../pane/paneCall.js";
 import { TaskStore } from "../../orchestrator/taskStore.js";
 import type { StartModel } from "../../../model/agentModel.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
-import type {
-	TokenQueryWire,
-	TokenReportWire,
-} from "../../../ipc/tokenUsage.js";
 import { fixtureReport } from "./tokens.testKit.js";
 import type { OrchestratorService } from "../../orchestrator/orchestratorService.js";
 import type { OwnFailure } from "../../orchestrator/ownFailures.js";
@@ -123,7 +138,7 @@ export function agent(said: Partial<AgentSaid> = {}): AgentSaid {
 	return {
 		id: anAgentId("aaaa1111-0000"),
 		name: "Claude 1",
-		workspaceId: "w1",
+		workspaceId: aWorkspaceId("w1"),
 		profileId: "claude",
 		kind,
 		status: "working",
@@ -148,12 +163,7 @@ function gitOf(space: SaidWorkspace): GitCommand {
 	const { root, worktreeOf, repositoryUrl, branch } = space;
 	const common = `${worktreeOf ?? root}/.git`;
 	const said = (code: number, stdout: string, stderr = "") =>
-		Promise.resolve({
-			code,
-			signal: null,
-			stdout: Buffer.from(stdout),
-			stderr: Buffer.from(stderr),
-		});
+		Promise.resolve(anExecResult({ code, stdout, stderr }));
 	return {
 		git: "git",
 		trust: { trusted: () => Promise.resolve(true), held: () => undefined },
@@ -193,11 +203,11 @@ export type SaidWorkspace = Omit<
 		readonly worktreeOf?: string | undefined;
 		readonly repositoryUrl?: string | undefined;
 		/** What is known of it past those. */
-		readonly github?: Partial<WorkspaceRepositoryWire>;
+		readonly github?: Partial<WorkspaceRepository>;
 	};
 
 /** What the Sidebar has of the checkout `space` is said to be. */
-function repositoryOf(space: SaidWorkspace): WorkspaceRepositoryWire {
+function repositoryOf(space: SaidWorkspace): WorkspaceRepository {
 	const { id, root, branch, worktreeOf, repositoryUrl, github } = space;
 	return {
 		workspaceId: id,
@@ -226,13 +236,12 @@ export function workspace(
 	};
 }
 
-export const question: PendingRequest = {
+export const question: PendingRequest = aPendingRequest({
 	id: "req-1" as RequestId,
-	entry: undefined,
 	subject: {
 		kind: "question",
 		questions: [
-			{
+			aQuestion({
 				id: "Which database?",
 				header: "Database",
 				text: "Which database?",
@@ -240,17 +249,14 @@ export const question: PendingRequest = {
 					{ label: "Postgres", description: "", preview: undefined },
 					{ label: "SQLite", description: "small", preview: undefined },
 				],
-				multiSelect: false,
 				allowsOther: true,
-			},
+			}),
 		],
 	},
-	choices: [],
-};
+});
 
-export const permission: PendingRequest = {
+export const permission: PendingRequest = aPendingRequest({
 	id: "req-2" as RequestId,
-	entry: undefined,
 	subject: {
 		kind: "tool",
 		tool: "Bash",
@@ -258,8 +264,8 @@ export const permission: PendingRequest = {
 		input: {},
 		reason: undefined,
 	},
-	choices: [{ id: "allow", label: "Allow", tone: "allow", takesText: false }],
-};
+	choices: [aRequestChoice({ id: "allow", label: "Allow", tone: "allow" })],
+});
 
 export class FakeConversation implements TellConversation {
 	submitted: string[] = [];
@@ -268,32 +274,17 @@ export class FakeConversation implements TellConversation {
 	pending: PendingRequest[] = [question, permission];
 	state = "running";
 	log: TranscriptEntry[] = [
-		{
-			kind: "user",
+		aUserEntry({
 			id: "e1" as EntryId,
-			parent: null,
 			text: "do it",
-			images: [],
 			origin: "person",
 			rewindable: true,
-		},
-		{
-			kind: "assistant",
+		}),
+		anAssistantEntry({
 			id: "e2" as EntryId,
-			parent: null,
 			blocks: [{ kind: "text", markdown: "On it." }],
-			streaming: false,
-		},
-		{
-			kind: "turn-end",
-			id: "e3" as EntryId,
-			outcome: "completed",
-			detail: undefined,
-			usage: undefined,
-			durationMs: undefined,
-			stopped: undefined,
-			answers: [],
-		},
+		}),
+		aTurnEndEntry({ id: "e3" as EntryId, outcome: "completed" }),
 	];
 	entries() {
 		return this.log;
@@ -374,7 +365,7 @@ export function tellSources(): ReadonlyMap<string, string> {
 	const here = new URL("./", import.meta.url);
 	return new Map(
 		readdirSync(here, { recursive: true, encoding: "utf8" })
-			.filter((name) => /(?<!\.test|\.testKit)\.ts$/u.test(name))
+			.filter((name) => name.endsWith(".ts") && !isTestSupport(name))
 			.map((name) => [name, readFileSync(new URL(name, here), "utf8")]),
 	);
 }
@@ -388,17 +379,8 @@ export class FakePorts implements TellPorts {
 			throw new Error("you are not a member of a group");
 		},
 		sendRefusal: () => undefined,
-		wire: (workspaceId) => ({
-			workspaceId,
-			members: [],
-			others: [],
-			log: [],
-			queue: [],
-			held: [],
-			left: 2,
-			budget: 2,
-			unread: false,
-		}),
+		wire: (workspaceId) =>
+			aGroupWire({ workspaceId, left: 2, budget: 2, unread: false }),
 	};
 	/** The children asked for (`agent child`), and what each answers. */
 	childrenAsked: ChildRequest[] = [];
@@ -439,12 +421,12 @@ export class FakePorts implements TellPorts {
 				agent({
 					id: anAgentId("bbbb2222-0000"),
 					name: "Coordinator",
-					workspaceId: "scratch-id",
+					workspaceId: aWorkspaceId("scratch-id"),
 				}),
 				agent({
 					id: anAgentId("cccc3333-0000"),
 					name: "Shell",
-					workspaceId: "scratch-id",
+					workspaceId: aWorkspaceId("scratch-id"),
 					presentation: "tui",
 					status: "idle",
 				}),
@@ -461,11 +443,11 @@ export class FakePorts implements TellPorts {
 	/** Every change of the open Workspaces and their Agents, as it is made. */
 	protected changed(): void {}
 	/** The clock the board reads; tests move it with `advance`. */
-	clock = new FakeClock(0);
+	clock = new HandClock(0);
 	/** What the orchestrator was sent, as `[agentId, text]`. */
 	delivered: [string, string][] = [];
 	/** How GitHub stands. */
-	github: GitHubStatusWire = GITHUB_IDLE;
+	github: GitHubStanding = GITHUB_IDLE;
 	/** What the invariant reads: the items GitHub gave, undefined until read. */
 	items: KnownItem[] | undefined = undefined;
 	/** The cards read on demand (`onDemandItems`). */
@@ -476,12 +458,11 @@ export class FakePorts implements TellPorts {
 	readsOpen = true;
 	/** What a read of `url` leaves when the test's own read left nothing: an open card. */
 	private readOpen(url: string): void {
-		const found =
-			/^https:\/\/github\.com\/([^/]+\/[^/]+)\/(issues|pull)\/(\d+)/u.exec(url);
-		if (found !== null)
+		const found = parseGitHubItemUrl(url);
+		if (found !== undefined)
 			this.cards.push(
 				knownItem(url, {
-					title: `#${found[3]!}`,
+					title: `#${String(found.number)}`,
 					assignedToMe: false,
 					assignees: [],
 				}),
@@ -536,7 +517,7 @@ export class FakePorts implements TellPorts {
 		}),
 		deliver: (agentId, text) => {
 			this.delivered.push([agentId, text]);
-			return {};
+			return { kind: "written", written: 0 };
 		},
 		publish: () => undefined,
 		// Tests start on; a launch starts off (`mode.ts`).
@@ -610,7 +591,7 @@ export class FakePorts implements TellPorts {
 		return this.profiles().find((one) => one.id === profileId)?.model;
 	}
 	/** Which agent runs which session. */
-	running = new Map<string, string>([["sess-1234", "aaaa1111-0000"]]);
+	running = new Map([["sess-1234", anAgentId("aaaa1111-0000")]]);
 	sessionAgent(session: string) {
 		return Promise.resolve(this.running.get(session));
 	}
@@ -640,7 +621,7 @@ export class FakePorts implements TellPorts {
 	missing = new Map<string, string>([
 		["cursor", "DevHub could not find cursor-agent on this Mac."],
 	]);
-	profileProblem(profileId: string, workspaceId: string | undefined) {
+	profileProblem(profileId: string, workspaceId: WorkspaceId | undefined) {
 		this.calls.push(`profile-problem ${profileId} ${workspaceId ?? "-"}`);
 		return Promise.resolve(this.missing.get(profileId));
 	}
@@ -699,11 +680,11 @@ export class FakePorts implements TellPorts {
 	workspaceSettingsProblems(workspace: string) {
 		return Promise.resolve(this.treeProblems.get(workspace) ?? []);
 	}
-	resetAgentName(agentId: string) {
+	resetAgentName(agentId: AgentId) {
 		this.calls.push(`reset-name ${agentId}`);
 		return Promise.resolve();
 	}
-	manageAgent(agentId: string) {
+	manageAgent(agentId: AgentId) {
 		this.calls.push(`managed ${agentId} true`);
 		this.spaces = this.spaces.map((space) => ({
 			...space,
@@ -714,7 +695,7 @@ export class FakePorts implements TellPorts {
 		return Promise.resolve();
 	}
 
-	setAgentMeta(agentId: string, key: string, value: string | undefined) {
+	setAgentMeta(agentId: AgentId, key: string, value: string | undefined) {
 		this.calls.push(`meta ${agentId} ${key} ${value ?? "<unset>"}`);
 		this.spaces = this.spaces.map((space) => ({
 			...space,
@@ -755,7 +736,7 @@ export class FakePorts implements TellPorts {
 			this.folderCheckouts.get(root) ?? { kind: "not", why: "no-repository" },
 		);
 	}
-	checkoutOf(workspaceId: string): Promise<CheckoutAnswer> {
+	checkoutOf(workspaceId: WorkspaceId): Promise<CheckoutAnswer> {
 		this.checkoutAsked.push(workspaceId);
 		const set = this.checkouts.get(workspaceId);
 		if (set !== undefined) return Promise.resolve(set);
@@ -769,7 +750,7 @@ export class FakePorts implements TellPorts {
 	}
 	/** What a look at a Workspace finds, by its id. */
 	found: Record<string, Partial<SaidWorkspace>> = {};
-	lookAtWorkspace(workspaceId: string) {
+	lookAtWorkspace(workspaceId: WorkspaceId) {
 		this.spaces = this.spaces.map((space) =>
 			space.id === workspaceId
 				? { ...space, ...this.found[workspaceId] }
@@ -777,7 +758,7 @@ export class FakePorts implements TellPorts {
 		);
 		return Promise.resolve();
 	}
-	manageWorkspace(workspaceId: string) {
+	manageWorkspace(workspaceId: WorkspaceId) {
 		this.calls.push(`workspace-managed ${workspaceId} true`);
 		this.spaces = this.spaces.map((space) =>
 			space.id === workspaceId ? { ...space, managed: true } : space,
@@ -785,7 +766,7 @@ export class FakePorts implements TellPorts {
 		return Promise.resolve();
 	}
 	createAgent(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		profileId: string,
 		model?: string,
 		name?: string,
@@ -805,11 +786,11 @@ export class FakePorts implements TellPorts {
 	startsAwaitingTrust() {
 		return this.awaitingTrust;
 	}
-	renameAgent(agentId: string, name: string) {
+	renameAgent(agentId: AgentId, name: string) {
 		this.calls.push(`rename ${agentId} ${name}`);
 		return Promise.resolve();
 	}
-	queueText(agentId: string, text: string) {
+	queueText(agentId: AgentId, text: string) {
 		this.queued.push([agentId, text]);
 	}
 	prepares: string[] = [];
@@ -828,11 +809,11 @@ export class FakePorts implements TellPorts {
 		if (!request.editorOnly) this.contexts.push(context);
 		this.calls.push(`assign ${JSON.stringify(request)}`);
 		return Promise.resolve({
-			workspaceId: "w1",
+			workspaceId: aWorkspaceId("w1"),
 			agentId: request.editorOnly ? undefined : anAgentId("issue-agent"),
 		});
 	}
-	conversation(agentId: string) {
+	conversation(agentId: AgentId) {
 		return Promise.resolve(this.conversations.get(agentId));
 	}
 	commands() {
@@ -873,9 +854,9 @@ export class FakePorts implements TellPorts {
 		return this.usageReport;
 	}
 	/** What `usage --by` asked for, and answers with. */
-	tokenQueries: TokenQueryWire[] = [];
-	tokenReport: TokenReportWire = fixtureReport();
-	tokens(query: TokenQueryWire): Promise<TokenReportWire> {
+	tokenQueries: TokenQuery[] = [];
+	tokenReport: TokenReport = fixtureReport();
+	tokens(query: TokenQuery): Promise<TokenReport> {
 		this.tokenQueries.push(query);
 		return Promise.resolve(this.tokenReport);
 	}
@@ -945,7 +926,7 @@ export class FakePorts implements TellPorts {
 	);
 	/** What Stop answers, or the refusal it throws (the window's own words). */
 	stopped: StoppedAgent | Error = { busy: false, retried: false };
-	closeAgent(agentId: string) {
+	closeAgent(agentId: AgentId) {
 		this.calls.push(`stop ${agentId}`);
 		return this.stopped instanceof Error
 			? Promise.reject(this.stopped)
@@ -959,7 +940,7 @@ export class FakePorts implements TellPorts {
 		discarded: [],
 	};
 	closedBy: CloseAnswers["by"] | undefined;
-	async closeWorkspace(workspaceId: string, answers: CloseAnswers) {
+	async closeWorkspace(workspaceId: WorkspaceId, answers: CloseAnswers) {
 		if (!(this.closed instanceof Error) && this.closed.kind === "closed")
 			await leaveToClose(answers.by);
 		const { folder, ends } = answers;
@@ -986,7 +967,7 @@ export class FakePorts implements TellPorts {
 		return Promise.resolve(this.closed);
 	}
 	restarted: { busy: boolean } | Error = { busy: false };
-	restartAgent(agentId: string) {
+	restartAgent(agentId: AgentId) {
 		this.calls.push(`restart ${agentId}`);
 		return this.restarted instanceof Error
 			? Promise.reject(this.restarted)
@@ -994,7 +975,7 @@ export class FakePorts implements TellPorts {
 	}
 	/** What the switch of profile did besides the restart. */
 	switched: TellSwitchedProfile = { conversation: "carried" };
-	switchProfile(agentId: string, profileId: string) {
+	switchProfile(agentId: AgentId, profileId: string) {
 		this.calls.push(`switch ${agentId} ${profileId}`);
 		return this.restarted instanceof Error
 			? Promise.reject(this.restarted)
@@ -1004,7 +985,7 @@ export class FakePorts implements TellPorts {
 	resumed: PastSession[] = [];
 	/** Each profile's earlier sessions, or why they could not be read. */
 	past = new Map<string, readonly PastSession[] | Error>();
-	pastSessions(workspaceId: string, profileId: string) {
+	pastSessions(workspaceId: WorkspaceId, profileId: string) {
 		this.calls.push(`sessions ${workspaceId} ${profileId}`);
 		const listed = this.past.get(profileId) ?? [];
 		return listed instanceof Error
@@ -1012,7 +993,7 @@ export class FakePorts implements TellPorts {
 			: Promise.resolve(listed);
 	}
 	resumeSession(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		profileId: string,
 		session: PastSession,
 		model?: StartModel,
@@ -1292,25 +1273,33 @@ export async function carriedOut(
 }
 
 export function said(text: string): TranscriptEntry {
-	return {
-		kind: "assistant",
+	return anAssistantEntry({
 		id: text as EntryId,
-		parent: null,
 		blocks: [{ kind: "text", markdown: text }],
-		streaming: false,
-	};
+	});
 }
 
 export function told(text: string): TranscriptEntry {
-	return {
-		kind: "user",
+	return aUserEntry({
 		id: text as EntryId,
-		parent: null,
 		text,
-		images: [],
 		origin: "person",
 		rewindable: true,
-	};
+	});
+}
+
+/** A second Claude profile of the person's, "claude-work", beside the usual ones. */
+export function withWorkProfile(ports: FakePorts): void {
+	const usual = ports.profiles.bind(ports);
+	ports.profiles = () => [
+		...usual(),
+		{
+			id: agentProfileId("claude-work"),
+			displayName: "Claude (work)",
+			kind: "claude",
+			presentation: "gui",
+		},
+	];
 }
 
 /** The Agent `id`'s row, changed. */
@@ -1460,7 +1449,7 @@ export class LivePorts extends FakePorts {
 		);
 	}
 	override async createAgent(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		profileId: string,
 		model?: string,
 		name?: string,
@@ -1521,3 +1510,13 @@ export function liveWorld() {
 
 export const bound = (ports: LivePorts, task: TaskId) =>
 	ports.store.task(task)!.agents.map((one) => one.agentId);
+
+/** `tasks` by their titles, a leader with nothing asked of it, and a session of the leader's own. */
+export function ledWorld(...tasks: readonly string[]) {
+	const { service, ports } = setup();
+	ports.conversations.get("aaaa1111-0000")!.pending = [];
+	ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
+	ports.forks = { isFork: (id: string) => id === "handler-0000" };
+	for (const title of tasks) ports.service.tasks.newTask({ title });
+	return { service, ports };
+}

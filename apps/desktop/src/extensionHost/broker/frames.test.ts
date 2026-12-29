@@ -1,3 +1,5 @@
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import type { WorkspaceId } from "../../model/ids.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import { describe, expect, it } from "vitest";
 import type { Caller } from "../../ipc/extensionAccess.js";
@@ -5,7 +7,7 @@ import type { Service } from "./access.js";
 import type { SubscriptionView } from "./subscriptions.js";
 import { BrokerFrames } from "./frames.js";
 
-function caller(role: Caller["role"], workspace: string | null): Caller {
+function caller(role: Caller["role"], workspace: WorkspaceId | null): Caller {
   return {
     extension: {
       repository: "me/vis",
@@ -53,12 +55,14 @@ function frames() {
 describe("served directories", () => {
   it("answers one source per directory, the same id when served again, read through the latest subscription", async () => {
     const t = frames();
-    const machine = caller("machine", "w1");
+    const machine = caller("machine", aWorkspaceId("w1"));
     expect(await t.callServe(machine, ".vis", "s1")).toEqual({
       served: "f1",
       path: "index.html",
     });
-    expect(await t.callServe(caller("toolchain", "w1"), ".vis", "s1")).toEqual({
+    expect(
+      await t.callServe(caller("toolchain", aWorkspaceId("w1")), ".vis", "s1"),
+    ).toEqual({
       served: "f2",
       path: "index.html",
     });
@@ -68,21 +72,21 @@ describe("served directories", () => {
       path: "index.html",
     });
     await expect(
-      t.brokerFrames.read("me/vis", "w1", "f1", "a.js"),
+      t.brokerFrames.read("me/vis", aWorkspaceId("w1"), "f1", "a.js"),
     ).resolves.toBe("Ynl0ZXM=");
     expect(t.asked).toEqual([{ args: ["a.js"], subscription: "s7" }]);
   });
 
   it("refuses another Workspace, another extension and a ui part", async () => {
     const t = frames();
-    await t.callServe(caller("machine", "w1"), ".vis", "s1");
+    await t.callServe(caller("machine", aWorkspaceId("w1")), ".vis", "s1");
     await expect(
-      t.brokerFrames.read("me/vis", "w2", "f1", "index.html"),
+      t.brokerFrames.read("me/vis", aWorkspaceId("w2"), "f1", "index.html"),
     ).rejects.toThrow(
       "f1 is not a directory served to this Workspace's pages of me/vis",
     );
     await expect(
-      t.brokerFrames.read("me/other", "w1", "f1", "index.html"),
+      t.brokerFrames.read("me/other", aWorkspaceId("w1"), "f1", "index.html"),
     ).rejects.toThrow("is not a directory served");
     expect(() => t.callServe(caller("ui", null), ".vis", "s2")).toThrow(
       "a ui part has no files",
@@ -91,17 +95,17 @@ describe("served directories", () => {
 
   it("says a part stopped with its Workspace, and one not running, never waits", async () => {
     const t = frames();
-    await t.callServe(caller("machine", "w1"), ".vis", "s1");
+    await t.callServe(caller("machine", aWorkspaceId("w1")), ".vis", "s1");
     t.suspended.add("w1");
     await expect(
-      t.brokerFrames.read("me/vis", "w1", "f1", "index.html"),
+      t.brokerFrames.read("me/vis", aWorkspaceId("w1"), "f1", "index.html"),
     ).rejects.toThrow(
       "the machine part of vis that serves this frame is stopped while its Workspace is inactive",
     );
     t.suspended.clear();
     t.subscriptions.length = 0;
     await expect(
-      t.brokerFrames.read("me/vis", "w1", "f1", "index.html"),
+      t.brokerFrames.read("me/vis", aWorkspaceId("w1"), "f1", "index.html"),
     ).rejects.toThrow(
       ".vis/index.html could not be read: the machine part of vis serving .vis is not registered",
     );

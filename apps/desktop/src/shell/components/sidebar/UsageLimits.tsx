@@ -46,8 +46,8 @@
  * that only ever says "unknown" is noise in a column that is about Workspaces.
  */
 
+import { UsageBar } from "../UsageBar";
 import { cutTo } from "../../../model/cutText";
-import type { CSSProperties } from "react";
 import type { TooltipLine } from "../../tooltip/lines";
 import type { UsageLimitsWire } from "../../../ipc/usageLimits";
 import { agoWords, clockTime } from "../../../model/clockTime";
@@ -149,15 +149,8 @@ export function UsageLimits({
           <span className="sidebar-usage-name">
             {LIMITED_CLI_NAMES[row.cli]}
           </span>
-          <span className="sidebar-usage-track" aria-hidden="true">
-            <span
-              className="sidebar-usage-fill"
-              style={
-                {
-                  "--usage-fill": `${Math.min(Math.max(row.usedPercent ?? 0, 0), 100)}%`,
-                } as CSSProperties
-              }
-            />
+          <span className="mac-progress sidebar-usage-track" aria-hidden="true">
+            <UsageBar percent={row.usedPercent} />
           </span>
           <span className="sidebar-usage-value">
             {usageShareWords(row.usedPercent)}

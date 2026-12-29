@@ -11,6 +11,8 @@
  * (a short one when absent).
  */
 
+import { readyWhen } from "./ready";
+import { standing } from "../../src/ipc/standing";
 import { createRoot } from "react-dom/client";
 import type { ShellPageBridge } from "../../src/ipc/contract";
 import {
@@ -36,19 +38,10 @@ for (const [name, value] of chromeVariables())
   document.documentElement.style.setProperty(name, value);
 
 const snapshot = {
-  schemaVersion: 1,
   revision: 1,
   readiness: "ready",
   workspaces: [],
 };
-/** A state (`src/ipc/calls.ts`) that stays as it is. */
-const standing =
-  <T,>(value: T) =>
-  (listener: (value: T) => void) => {
-    queueMicrotask(() => listener(value));
-    return () => undefined;
-  };
-
 window.devhub = {
   dispatch: async () => ({ kind: "updated", snapshot }),
   onSnapshot: standing(snapshot),
@@ -133,9 +126,8 @@ const render = () => {
 render();
 // The layout follows the window, as the document's does.
 window.addEventListener("resize", render);
-const wait = () =>
-  document.querySelectorAll(".drag-list").length === 2 &&
-  document.querySelector(".title-bar-name")?.textContent !== ""
-    ? (document.body.dataset["ready"] = "1")
-    : setTimeout(wait, 20);
-wait();
+readyWhen(
+  () =>
+    document.querySelectorAll(".drag-list").length === 2 &&
+    document.querySelector(".title-bar-name")?.textContent !== "",
+);

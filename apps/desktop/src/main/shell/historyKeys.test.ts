@@ -5,6 +5,7 @@
  * the page's. The surface decides whose history the pointer's gestures walk.
  */
 
+import { region, aKeyStroke } from "./chords.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	historyOwner,
@@ -13,11 +14,7 @@ import {
 } from "./historyKeys.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
 import type { KeyStroke } from "./chords.js";
-import {
-	keyPlaceOf,
-	type DocumentRegion,
-	type KeySurface,
-} from "./keySurface.js";
+import { keyPlaceOf, type KeySurface } from "./keySurface.js";
 import { MainKeymap } from "../../model/keybindings.js";
 import { readKey } from "../../model/vimKeys.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
@@ -57,19 +54,13 @@ function historyDirectionFor(
 /** A page of somebody else's: a browser tab's. */
 const PAGE: KeySurface = { url: "https://example.com/docs" };
 
-const region = (name: DocumentRegion): KeySurface => ({ region: name });
-
 function stroke(key: string, overrides: Partial<KeyStroke> = {}): KeyStroke {
-	return {
+	return aKeyStroke({
 		key,
 		code: key === "[" ? "BracketLeft" : "BracketRight",
 		command: true,
-		shift: false,
-		option: false,
-		control: false,
-		isAutoRepeat: false,
 		...overrides,
-	};
+	});
 }
 
 describe("Back and Forward's keys", () => {
@@ -111,15 +102,8 @@ describe("Back and Forward's keys", () => {
 	});
 
 	it("take no Alt+Left or Alt+Right either: they are a shell's and a text field's word motion", () => {
-		const alt = (code: string): KeyStroke => ({
-			key: code,
-			code,
-			command: false,
-			shift: false,
-			option: true,
-			control: false,
-			isAutoRepeat: false,
-		});
+		const alt = (code: string): KeyStroke =>
+			aKeyStroke({ key: code, code, command: false, option: true });
 		for (const platform of ["darwin", "linux"] as const)
 			for (const surface of [...ALL_REGIONS.map(region), PAGE]) {
 				expect(

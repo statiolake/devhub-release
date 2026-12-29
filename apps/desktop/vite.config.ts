@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+import { TEST_FILE } from "./test/testFiles";
 
 // What `import 'electron'` means to a test: there is no Electron under vitest.
 // See the stub for why it is not DevHub's own `electron` package.
@@ -77,7 +78,7 @@ function testFiles(): {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) {
         if (entry.name !== "node_modules") walk(path);
-      } else if (/\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(entry.name)) {
+      } else if (TEST_FILE.test(entry.name)) {
         const text = readFileSync(path, "utf8");
         const group = text.includes("@vitest-environment jsdom")
           ? page

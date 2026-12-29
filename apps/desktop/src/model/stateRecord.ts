@@ -11,6 +11,8 @@
  * created — and, if a socket change was interrupted, which phase it stopped in.
  */
 
+import { isOrdinal } from "./agent.js";
+import type { WorkspaceLayout } from "./layoutShape.js";
 import { modelOf, isModelName } from "./agentModel.js";
 import { cliSession, readMeta } from "./sessionMeta.js";
 import { isValidSocketName } from "./configTables/runtimes.js";
@@ -20,11 +22,13 @@ import { containerAttachment, type ContainerAttachment } from "./container.js";
 import { devhubLabel } from "./agentName.js";
 import { DIAGNOSTIC_CODES } from "./close.js";
 import {
-  agentId,
-  isCanonicalUuid,
-  isSlug,
   type AgentId,
   type WorkspaceId,
+  isAgentId,
+  isWorkspaceId,
+  workspaceIdWritten,
+  agentIdWritten,
+  isAgentProfileId,
 } from "./ids.js";
 import { locationKey, sshHost, workspaceRoot } from "./location.js";
 import { readLayout } from "./layoutRead.js";
@@ -42,7 +46,6 @@ import {
   defaulted,
   entriesOf,
   fail,
-  lenient,
   listOf,
   mapOf,
   memberOf,
@@ -50,19 +53,26 @@ import {
   optional,
   or,
   record,
-  recordsOf,
   refuseState,
   tagged,
   storedMachineId,
   text,
   yesOrNo,
   type Mend,
+  type OptionalRead,
   readAs,
   type ReadBy,
 } from "./stateReading.js";
 import { landedIn } from "./sidebarOrder.js";
 import { isOwnSession } from "./ownSessions.js";
 import { isTerminalZoomPercent, TERMINAL_ZOOM_NONE } from "./terminalZoom.js";
+import { recordsIn } from "./record.js";
+
+const BUTTONS_PLACE = "Smart Buttons の位置";
+
+const AGENT_ZOOM = "エージェントの表示倍率";
+
+const WHAT_WAS_SELECTED = "選んでいたもの";
 
 /**
  * The version this build writes.
@@ -105,7 +115,8 @@ export const LAST_STATE_SCHEMA_VERSION = 16;
 
 // ------------------------------------------------------------ what a field is
 
-const uuid = checked(text, isCanonicalUuid, "an identity");
+const agentUuid = checked(text, isAgentId, "an identity");
+const workspaceUuid = checked(text, isWorkspaceId, "an identity");
 
 const modelName = checked(text, isModelName, "a model's name");
 
@@ -121,9 +132,9 @@ const agentAsk = record({
 export type AgentAskRecord = ReadBy<typeof agentAsk>;
 
 const agentFields = record({
-  agent_id: uuid,
-  workspace_id: uuid,
-  profile_id: checked(text, isSlug, "a profile id"),
+  agent_id: agentUuid,
+  workspace_id: workspaceUuid,
+  profile_id: checked(text, isAgentProfileId, "a profile id"),
   /** The profile it was launched with, as it was at launch (`profile_*`). */
   profile_kind: memberOf(AGENT_PROFILE_KINDS),
   profile_display_name: storedAgentName,
@@ -141,11 +152,7 @@ const agentFields = record({
   profile_chosen_model: optional(modelName),
   /** Its profile was bare (`AgentProfile.bare`). Written only when so. */
   profile_bare: optional(yesOrNo),
-  ordinal: checked(
-    number,
-    (ordinal) => Number.isInteger(ordinal) && ordinal !== 0,
-    "a non-zero whole number",
-  ),
+  ordinal: checked(number, isOrdinal, "a non-zero whole number"),
   /** The name a person gave it (`Agent.givenName`). */
   temporary_name: optional(storedAgentName),
   /** Its own key/value pairs (`agentMeta.ts`). */
@@ -279,8 +286,20 @@ export function agentCalled(entry: unknown): string {
 }
 const workspaceCalled = called("ワークスペース", "canonical_path");
 
+const readArrangement = defaulted(
+  optional(readAs(readLayout, "an arrangement of panes")),
+  undefined,
+  "ワークスペースのペーンの並び（開いていたものをそれぞれ 1 つのタブに並べ直しました）",
+);
+/** A Workspace's layout. Left out in this process too: where its panes were must not keep the work beside it from being saved. */
+const arrangement: OptionalRead<WorkspaceLayout> = Object.assign(
+  (where: string, value: unknown, mends: Mend[] = []) =>
+    readArrangement(where, value, mends),
+  { optional: true as const },
+);
+
 const workspace = record({
-  workspace_id: uuid,
+  workspace_id: workspaceUuid,
   canonical_path: accepted(absolutePath, workspaceRoot),
   location,
   // No Issue: a Workspace's Issue is its checked-out branch's, read each time.
@@ -290,7 +309,7 @@ const workspace = record({
    * read (`AppModel.lastAgentIn`).
    */
   last_agent_id: optional(
-    defaulted(uuid, undefined, "最後に選んでいたエージェント"),
+    defaulted(agentUuid, undefined, "最後に選んでいたエージェント"),
   ),
   /** Under the orchestrator's management (`Workspace.managed`); absent is not. */
   managed: optional(yesOrNo),
@@ -311,12 +330,10 @@ const workspace = record({
   agents: entriesOf(agent, agentCalled),
   /**
    * Its terminal's layout (`layoutTree.ts`), as it writes it; absent: none.
-   * One that does not read is left out: the panes still running come back
-   * as tabs of their own (`main/pane/treeLayout.ts`), and `moveForward` says so.
+   * One that does not read is left out, and said: the panes still running
+   * come back as tabs of their own (`main/pane/treeLayout.ts`).
    */
-  terminal_layout: lenient((value) =>
-    value === undefined ? undefined : readLayout(value),
-  ),
+  terminal_layout: arrangement,
 });
 export type WorkspaceStateRecord = ReadBy<typeof workspace>;
 
@@ -327,12 +344,12 @@ const navigation = record({
   context: optional(
     defaulted(
       tagged("kind", {
-        workspace: { workspace_id: uuid },
-        agent: { agent_id: uuid },
+        workspace: { workspace_id: workspaceUuid },
+        agent: { agent_id: agentUuid },
         orchestrator: {},
       }),
       undefined,
-      "選んでいたもの",
+      WHAT_WAS_SELECTED,
     ),
   ),
 });
@@ -361,7 +378,7 @@ const sidebar = record({
    * closing one Workspace a way of forgetting where its neighbours went.
    */
   order: or(
-    entriesOf(uuid, () => "ワークスペースの並び順の 1 件"),
+    entriesOf(workspaceUuid, () => "ワークスペースの並び順の 1 件"),
     [],
     "ワークスペースの並び順",
   ),
@@ -372,7 +389,7 @@ const terminal = record({
   zoom_percent: defaulted(
     checked(number, isTerminalZoomPercent, "a step of the zoom"),
     TERMINAL_ZOOM_NONE,
-    "エージェントの表示倍率",
+    AGENT_ZOOM,
   ),
 });
 
@@ -387,7 +404,7 @@ const smartButtons = record({
     defaulted(
       readAs(smartButtonsSpot, "a spot in whole pixels"),
       undefined,
-      "Smart Buttons の位置",
+      BUTTONS_PLACE,
     ),
   ),
 });
@@ -423,14 +440,10 @@ const document = record({
   agent_aliases: agentAliases,
   /** The worktrees DevHub removed and the clone each was of (`model/removedWorktrees.ts`). */
   removed_worktrees: removedWorktrees,
-  navigation: or(navigation, {}, "選んでいたもの"),
+  navigation: or(navigation, {}, WHAT_WAS_SELECTED),
   sidebar: or(sidebar, { width: SIDEBAR_DEFAULT_WIDTH }, "サイドバーの表示"),
-  terminal: or(
-    terminal,
-    { zoom_percent: TERMINAL_ZOOM_NONE },
-    "エージェントの表示倍率",
-  ),
-  smart_buttons: or(smartButtons, {}, "Smart Buttons の位置"),
+  terminal: or(terminal, { zoom_percent: TERMINAL_ZOOM_NONE }, AGENT_ZOOM),
+  smart_buttons: or(smartButtons, {}, BUTTONS_PLACE),
   tmux: or(tmux, { effective_socket_name: "devhub" }),
   shutdown: or(record({ clean: yesOrNo, launch_generation: number }), {
     clean: true,
@@ -469,11 +482,11 @@ function onlyOnce(
     mends.push({ what, reason, how: "out" });
     return false;
   };
-  const ids = new Set<string>();
+  const ids = new Set<WorkspaceId>();
   // The place, machine included, as in the model: two hosts' `/src/api` are
   // two Workspaces and must both survive a reload.
   const places = new Set<string>();
-  const agents = new Set<string>();
+  const agents = new Set<AgentId>();
   return workspaces.flatMap((one) => {
     const what = workspaceCalled(one);
     const id = one.workspace_id;
@@ -507,8 +520,7 @@ function onlyOnce(
 /**
  * What was selected, with an Agent that was left out as the file was read
  * landed where closing it would have (`landedIn`), by the rows of the file:
- * with the ids as they are written, one that is none only standing for a row
- * that did not come back.
+ * with the ids as they are written: a row whose id is none did not come back.
  */
 function landed(
   state: PersistedAppState,
@@ -517,13 +529,15 @@ function landed(
   const { context, ...navigation } = state.navigation;
   if (context?.kind !== "agent") return state.navigation;
   const row = landedIn(
-    { kind: "agent", agentId: agentId(context.agent_id) },
-    recordsOf(from["workspaces"]).map((workspace) => ({
-      id: String(workspace["workspace_id"]) as WorkspaceId,
-      agents: recordsOf(workspace["agents"]).map((one) => ({
-        id: String(one["agent_id"]) as AgentId,
-      })),
-    })),
+    { kind: "agent", agentId: context.agent_id },
+    recordsIn(from["workspaces"]).flatMap((workspace) => {
+      const id = workspaceIdWritten(workspace["workspace_id"]);
+      const agents = recordsIn(workspace["agents"]).flatMap((one) => {
+        const agentId = agentIdWritten(one["agent_id"]);
+        return agentId === undefined ? [] : [{ id: agentId }];
+      });
+      return id === undefined ? [] : [{ id, agents }];
+    }),
     (tab) =>
       state.workspaces.some((workspace) =>
         tab.kind === "workspace"

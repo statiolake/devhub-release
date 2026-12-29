@@ -5,13 +5,16 @@
  * `<S-F10>` opens the focused row's menu in the quick pick (`model.ts`).
  */
 
-import { isImeComposing } from "../../../model/ime";
+import { entersBy } from "../../../shell/components/shell/entersBy";
+import { leavesBy } from "../../../shell/components/shell/leavesBy";
 import { useEffect, useRef } from "react";
 import type { ListNode } from "../../../../../../packages/extension-api/devhub";
-import { visibleRows, type ListState } from "./model";
+import { focusedAt, visibleRows, type ListState } from "./model";
+import { toneStyle } from "./tone";
 import { useRows } from "./useRows";
 import { PageIcon } from "./PageIcon";
-import type { ExtensionPage } from "./surface";
+import type { NodeViewProps } from "./surface";
+import { LINE_EDITOR } from "../lineEditor";
 
 /** The class of a page's text input (the filter, a form field), whose keys the surface's listener leaves to it. */
 export const PAGE_INPUT = "devhub-extension-page-input";
@@ -24,20 +27,15 @@ export function ListRegion({
   filtering,
   focused: keyed,
   label,
-}: {
-  readonly page: ExtensionPage;
-  readonly region: string;
-  readonly node: ListNode;
+}: NodeViewProps<ListNode> & {
   readonly list: ListState | undefined;
   readonly filtering: boolean;
-  /** The page has the keys and this list is the region. */
-  readonly focused: boolean;
   readonly label: string;
 }) {
   const rowsRef = useRef<HTMLDivElement | null>(null);
   const filterRef = useRef<HTMLInputElement | null>(null);
   const rows = list === undefined ? [] : visibleRows(node, list);
-  const focused = rows.findIndex((one) => one.row.id === list?.focus);
+  const focused = focusedAt(rows, list);
   const filter = list?.filter ?? "";
 
   useRows(page, rowsRef, { at: focused, count: rows.length, keyed });
@@ -66,11 +64,8 @@ export function ListRegion({
               page.filter(event.target.value);
             }}
             onKeyDown={(event) => {
-              if (isImeComposing(event.nativeEvent)) return;
-              if (event.key === "Enter" || event.key === "Escape") {
-                event.preventDefault();
-                page.endFilter(event.key === "Enter");
-              }
+              if (entersBy(event)) page.endFilter(true);
+              else if (leavesBy(event)) page.endFilter(false);
             }}
           />
         </div>
@@ -95,15 +90,12 @@ export function ListRegion({
             aria-expanded={one.parent ? one.open : undefined}
             aria-selected={index === focused}
             data-current={keyed && index === focused ? "" : undefined}
-            data-tone={one.row.tone}
             title={one.row.description ?? one.row.label}
             onClick={() => {
               page.click(region, one.row.id);
             }}
             onDoubleClick={() => {
-              if (!one.parent && !one.heading) {
-                page.act("activate", { node: node.id, row: one.row.id });
-              }
+              page.activate(region, one.row.id);
             }}
           >
             <div
@@ -126,7 +118,10 @@ export function ListRegion({
                   <PageIcon icon={one.row.icon} />
                 </span>
               )}
-              <span className="devhub-extension-page-label">
+              <span
+                className="devhub-extension-page-label"
+                style={toneStyle(one.row.tone)}
+              >
                 {one.row.label}
               </span>
               {one.row.description === undefined ? null : (
@@ -147,3 +142,9 @@ export function ListRegion({
     </>
   );
 }
+
+/** Whether the keys at `target` are its own: a page's field, or a `:` `/` `?` line in one. */
+export const keysAreItsOwn = (target: EventTarget | null): boolean =>
+  target instanceof Element &&
+  (target.classList.contains(PAGE_INPUT) ||
+    target.closest(`.${LINE_EDITOR}`) !== null);

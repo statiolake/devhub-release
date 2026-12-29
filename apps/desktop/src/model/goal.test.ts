@@ -1,3 +1,4 @@
+import { anAgentGoal } from "./goal.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   goalActions,
@@ -15,15 +16,11 @@ const CLAUDE: GoalControls = { by: "cli", pause: false, budget: false };
 
 const DEVHUB: GoalControls = { by: "devhub", pause: true, budget: false };
 
-const GOAL: AgentGoal = {
+const GOAL: AgentGoal = anAgentGoal({
   objective: "ship it",
-  status: "active",
   tokensUsed: 1200,
-  tokenBudget: undefined,
   timeUsedSeconds: 75,
-  checks: undefined,
-  lastReason: undefined,
-};
+});
 
 describe("a /goal line", () => {
   it("is read only as the message's first word", () => {

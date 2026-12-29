@@ -19,8 +19,10 @@
  *   a JavaScript regular expression is `E383`.
  */
 
+import { clamp } from "../../../model/clamp";
+import type { SearchKind } from "../cmdline";
 import { vimError } from "../../../model/vimErrors";
-import type { MotionContext, MotionResult } from "../context";
+import type { MotionContext, MotionResult, MotionType } from "../context";
 import { switchedOff } from "../actions/highlight";
 import { wrapscan } from "../options/search";
 import { defineMotion } from "../registry";
@@ -34,11 +36,10 @@ import {
   type Match,
   parseOffset,
   matchCaseFor,
-  searchHistory,
+  noteSearch,
   splitSearchOffset,
   takePattern,
 } from "../search";
-import { pushHistory } from "../../../model/lineHistory";
 import { comparePos } from "../types";
 import type { Cursor, Pos } from "../types";
 import { firstNonBlankOf } from "../targets";
@@ -48,7 +49,7 @@ function landing(
   ctx: MotionContext,
   match: Match,
   offset: string | undefined,
-): { pos: Pos; type: "exclusive" | "inclusive" | "linewise" } | string {
+): { pos: Pos; type: MotionType } | string {
   if (offset === undefined || offset === "") {
     return { pos: match.start, type: "exclusive" };
   }
@@ -56,7 +57,7 @@ function landing(
   if (parsed === undefined) return vimError.argument(offset);
   if (parsed.kind === "line") {
     const last = ctx.buffer.getLineCount();
-    const line = Math.min(Math.max(match.start.lineNumber + parsed.n, 1), last);
+    const line = clamp(match.start.lineNumber + parsed.n, 1, last);
     return { pos: firstNonBlankOf(ctx.buffer, line), type: "linewise" };
   }
   if (parsed.kind === "start") {
@@ -152,7 +153,7 @@ function searchFrom(
   return result;
 }
 
-function defineSearch(id: string, key: "/" | "?") {
+function defineSearch(id: string, key: SearchKind) {
   const backwards = key === "?";
   return defineMotion({
     id,
@@ -168,7 +169,7 @@ function defineSearch(id: string, key: "/" | "?") {
       }
       const previous = ctx.get(lastSearch);
       const typed = splitSearchOffset(text, key);
-      ctx.set(searchHistory, pushHistory(ctx.get(searchHistory), text));
+      noteSearch(ctx, text);
       // a line with nothing on it repeats the last offset too, `//` does not
       const offset = text === "" ? previous?.offset : typed.offset;
       const wanted = takePattern(ctx, typed.pattern, { backwards, offset });

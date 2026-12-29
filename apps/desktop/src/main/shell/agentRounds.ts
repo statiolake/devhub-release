@@ -12,6 +12,7 @@
  *   (`ConversationHandle.reattach`).
  */
 
+import { RETRY_LABEL } from "../../model/noticeWords.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import type { AgentFailure } from "../../model/agentFailure.js";
@@ -43,7 +44,6 @@ import { type Reason, reasonIn } from "../../model/refusal.js";
 export type AgentRoundsOptions = Pick<
 	AgentWiringOptions,
 	| "engine"
-	| "machineOf"
 	| "model"
 	| "observeBilling"
 	| "observed"
@@ -196,7 +196,7 @@ export class AgentRounds {
 			// Agent against one machine's session list would report every
 			// Agent on the other machine as ended — the list is complete for
 			// the server it came from and says nothing about any other.
-			if (this.#options.machineOf(workspace.id) !== machine) continue;
+			if (workspace.machine !== machine) continue;
 			for (const agent of workspace.agents) {
 				if (agentId !== undefined && agent.id !== agentId) continue;
 				asked.set(agent.id, {
@@ -435,7 +435,8 @@ function machineSignInFailure(
 				reason: reasonIn(
 					signInReason(signIn),
 					(why) => `${why} Retry signs in again. ${then.message}`,
-					(why) => `${why}「再試行」でもう一度サインインします。${then.shown}`,
+					(why) =>
+						`${why}「${RETRY_LABEL}」でもう一度サインインします。${then.shown}`,
 				),
 				signIn: { state: "failed", host },
 			};

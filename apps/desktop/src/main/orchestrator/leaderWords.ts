@@ -23,19 +23,32 @@
  * unread, so the master reads them there; the turn closes as it would have.
  */
 
-import { cutTo } from "../../model/cutText.js";
+import { noPurposeProfile } from "../../model/orchestratorPurposes.js";
+import { openingOf } from "../../model/replyWord.js";
+import { quotedStart } from "../../model/programSaid.js";
+import { NO_WORDS } from "../questions/questions.js";
+import { quoted } from "../../model/markdownQuote.js";
+import { cutTo, linesJoined } from "../../model/cutText.js";
 import { type AgentId } from "../../model/ids.js";
 import type { TroubleRequest } from "./troubles.js";
 import { dateTime } from "../../model/clockTime.js";
 import { failureText } from "../../model/failure.js";
 import { injected } from "../../model/injectedTexts.js";
-import { turnWordsAfter } from "../../model/turns.js";
-import type { TranscriptEntry, UserOrigin } from "../../model/conversation.js";
-import type { RouterSend } from "./eventDispatcher.js";
+import { isTopMessage, turnWordsAfter } from "../../model/turns.js";
+import type {
+	TranscriptEntry,
+	UserOrigin,
+	EntryId,
+} from "../../model/conversation.js";
+import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import { Refusal } from "../../model/refusal.js";
-import { agentAtTurn } from "../../model/agentStatus.js";
+import { DEVHUB_SUBJECT } from "../../model/subject.js";
+import { agentAtTurn, betweenTurns } from "../../model/agentStatus.js";
 import type { Agent } from "../../model/agent.js";
-import { QUICK_TEXT_TITLES } from "../../model/troubleSame.js";
+import {
+	QUICK_TEXT_TITLES,
+	oneStandsPerCause,
+} from "../../model/troubleSame.js";
 
 /** The most of a leader's last words quoted to the step and back to it. */
 export const WORDS_QUOTE_CHARS = 2000;
@@ -55,14 +68,9 @@ export function wordsPrompt(text: string): string {
 	return injected("unseen_words_question", { WORDS: clipped(text) });
 }
 
-/** The step's reply read: its first line, YES or NO; undefined: neither. */
+/** The step's reply read: it opens with YES or NO; undefined: neither. */
 export function wordsVerdict(reply: string): WordsVerdict | undefined {
-	const first = reply
-		.split("\n")
-		.map((line) => line.trim())
-		.find((line) => line !== "");
-	if (first === undefined) return undefined;
-	const word = /^[*`「"']*([A-Za-z]+)/u.exec(first)?.[1]?.toUpperCase();
+	const word = openingOf(reply)?.word.toUpperCase();
 	return word === "YES" ? "master" : word === "NO" ? "record" : undefined;
 }
 
@@ -113,12 +121,12 @@ export async function readWords(
 		throw wordsUnreadOf(failure);
 	}
 	if (reply === undefined)
-		throw new WordsUnread("no_profile", "短い問いに使えるプロファイルがない");
+		throw new WordsUnread("no_profile", noPurposeProfile("quick_text"));
 	const verdict = wordsVerdict(reply);
 	if (verdict === undefined)
 		throw new WordsUnread(
 			"unclear",
-			`短い問いの答えが YES でも NO でもない: ${JSON.stringify(reply.slice(0, 200))}`,
+			`短い問いの答えが YES でも NO でもない: ${JSON.stringify(quotedStart(reply))}`,
 		);
 	return verdict;
 }
@@ -159,32 +167,42 @@ export function unreadWordsReport(
 ): Pick<TroubleRequest, "condition" | "title" | "markdown"> {
 	const { failure } = unread;
 	return {
-		condition: { subject: "devhub", kind: "unseen_words", marks: failure.kind },
+		condition: {
+			subject: DEVHUB_SUBJECT,
+			kind: "unseen_words",
+			marks: failure.kind,
+		},
 		title: `リーダーの言葉を確かめられない (${UNREAD_TITLES[failure.kind]})`,
 		markdown: [
 			`DevHub は、${unread.who} の番の最後の言葉にマスターあての内容があるかを確かめられませんでした。理由: ${failure.message}`,
 			"マスターに向けた言葉が、読まれないまま見過ごされたかもしれません。下の言葉を読み、マスターあての質問や依頼があれば対応してください。",
-			quoted(unread.text),
+			quoted(clipped(unread.text)),
 			[
 				...(unread.on === undefined ? [] : [`- 番のきっかけ: ${unread.on}`]),
 				`- 時刻: ${dateTime(now)}`,
 			].join("\n"),
-			"この困りごとが開いている間は、同じ理由で確かめられなかった番は DevHub のログに残すだけで、困りごとを新しく立てません。理由を取り除いたら閉じてください。",
+			oneStandsPerCause("番"),
 		].join("\n\n"),
 	};
 }
 
-/** `text`, clipped and quoted line by line. */
-function quoted(text: string): string {
-	return clipped(text)
-		.split("\n")
-		.map((line) => `> ${line}`)
-		.join("\n");
+/** The log's line for last words of `who` that nothing could read (`WordsUnread`). */
+export function wordsUncheckedLine(
+	who: string,
+	failure: WordsUnread,
+	text: string,
+): string {
+	return `[devhub] the last words of ${who} could not be checked for the master (${failure.message}): raised as a trouble (${oneLine(text)})`;
+}
+
+/** The log's line for `who` told to raise its last words. */
+export function wordsToldLine(who: string, text: string): string {
+	return `[devhub] ${who} ended a turn with words for the master, which the master does not read: told to raise them as an escalation (${oneLine(text)})`;
 }
 
 /** The note to the leader whose last words `text` hold something for the master. */
 export function wordsNote(text: string): string {
-	return injected("unseen_words", { WORDS: quoted(text) });
+	return injected("unseen_words", { WORDS: quoted(clipped(text)) });
 }
 
 /**
@@ -202,7 +220,7 @@ const UNREAD_ORIGINS: ReadonlySet<UserOrigin> = new Set([
 /** A main leader's last turn, as its conversation says it (`leaderTurnOf`). */
 export interface LeaderTurn {
 	/** The message it is a turn on: its entry's id. */
-	readonly asked: string;
+	readonly asked: EntryId;
 	readonly origin: UserOrigin;
 	/** That message's text. */
 	readonly askedText: string;
@@ -219,11 +237,7 @@ export interface LeaderTurn {
 export function leaderTurnOf(
 	entries: readonly TranscriptEntry[],
 ): LeaderTurn | undefined {
-	const asked = entries.findLastIndex(
-		(entry) =>
-			(entry.kind === "user" || entry.kind === "command") &&
-			entry.parent === null,
-	);
+	const asked = entries.findLastIndex(isTopMessage);
 	const message = entries[asked];
 	if (message?.kind !== "user") return undefined;
 	const { over, text } = turnWordsAfter(entries, asked);
@@ -242,7 +256,10 @@ export interface RouterWordsPorts {
 	/** The step (`readWords`). */
 	readonly read: (text: string) => Promise<WordsVerdict>;
 	/** Write `text` to it as DevHub's own message. */
-	readonly tell: (agentId: AgentId, text: string) => RouterSend;
+	readonly tell: (
+		agentId: AgentId,
+		text: string,
+	) => WordsOutcome | Promise<WordsOutcome>;
 	readonly now: () => number;
 	readonly log: (line: string) => void;
 	/** Its last words could not be checked: raised as a trouble (`unreadWordsReport`). */
@@ -258,13 +275,13 @@ export interface RouterWordsPorts {
 export class RouterWords {
 	readonly #ports: RouterWordsPorts;
 	/** The main leader read: another one starts afresh. */
-	#router: string | undefined;
+	#router: AgentId | undefined;
 	/** Seen at a turn since its last turn was read. */
 	#worked = false;
 	#reading = false;
 	#readAt = 0;
 	/** The message whose turn was read last. */
-	#read: string | undefined;
+	#read: EntryId | undefined;
 	/** The notes sent it, not yet seen answered. */
 	readonly #notes = new Set<string>();
 
@@ -286,8 +303,7 @@ export class RouterWords {
 		}
 		const now = this.#ports.now();
 		if (
-			router.workStatus !== "idle" ||
-			router.sending ||
+			!betweenTurns(router) ||
 			!this.#worked ||
 			this.#reading ||
 			now - this.#readAt < WORDS_READ_EVERY_MS
@@ -326,9 +342,7 @@ export class RouterWords {
 		const text = turn.text?.trim() ?? "";
 		if (!UNREAD_ORIGINS.has(turn.origin) || text === "") return;
 		const unread = (failure: WordsUnread): void => {
-			this.#ports.log(
-				`[devhub] the main leader's last words could not be checked for the master (${failure.message}): raised as a trouble (${oneLine(text)})`,
-			);
+			this.#ports.log(wordsUncheckedLine("the main leader", failure, text));
 			this.#ports.unread({
 				failure,
 				who: "メインのリーダー",
@@ -347,23 +361,17 @@ export class RouterWords {
 		if (verdict === "record") return;
 		const note = wordsNote(text);
 		this.#notes.add(note);
-		this.#ports.log(
-			`[devhub] the main leader ended a turn with words for the master, which the master does not read: told to raise them as an escalation (${oneLine(text)})`,
-		);
-		void Promise.resolve(this.#ports.tell(id, note)).then((taken) => {
-			if (taken !== false && taken !== "withdrawn") return;
+		this.#ports.log(wordsToldLine("the main leader", text));
+		void Promise.resolve(this.#ports.tell(id, note)).then(({ kind }) => {
+			if (kind === "written") return;
 			this.#notes.delete(note);
-			if (taken === false) unread(NOTE_NOT_TAKEN);
+			if (kind === "failed") unread(NOTE_NOT_TAKEN);
 		});
 	}
 }
 
 /** `text` on one line, clipped, for the log. */
 export function oneLine(text: string | undefined): string {
-	const flat = (text ?? "")
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line !== "")
-		.join(" / ");
-	return flat === "" ? "(言葉なし)" : cutTo(flat, 300);
+	const flat = linesJoined(text ?? "");
+	return flat === "" ? NO_WORDS : cutTo(flat, 300);
 }

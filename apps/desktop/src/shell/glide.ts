@@ -27,21 +27,20 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { arrive, motionEase, motionMs, STILL_PX } from "./motion";
 import { reducedMotion } from "./reducedMotion";
+import type { Point } from "../model/geometry";
 
 /** How long a glide takes: 0 where the tokens are not there, and nothing glides. */
 const glideMs = () => motionMs("--motion-slow");
 
-interface Place {
-  readonly x: number;
-  readonly y: number;
-}
-
-/** How far the element's transform has it translated now. */
-function translation(element: HTMLElement): Place {
-  const transform = getComputedStyle(element).transform;
-  if (transform === "" || transform === "none") return { x: 0, y: 0 };
-  const matrix = new DOMMatrixReadOnly(transform);
-  return { x: matrix.m41, y: matrix.m42 };
+/** How far the element's transform has it translated now, in px. */
+export function translation(element: HTMLElement): Point {
+  const of = /^matrix(3d)?\(([^)]*)\)$/u.exec(
+    getComputedStyle(element).transform,
+  );
+  if (of === null) return { x: 0, y: 0 };
+  const values = of[2]!.split(",").map(Number);
+  const at = of[1] === undefined ? 4 : 12;
+  return { x: values[at] ?? 0, y: values[at + 1] ?? 0 };
 }
 
 /** Where the layout put `element` in `container`'s content. */
@@ -49,7 +48,7 @@ function placeOf(
   element: HTMLElement,
   container: HTMLElement,
   box: DOMRect,
-): Place {
+): Point {
   const rect = element.getBoundingClientRect();
   const moved = translation(element);
   // A container drawn scaled (the plan fitted to its pane) measures in the
@@ -126,17 +125,17 @@ export function useGlide(
     const duration = glideMs();
     const still = reducedMotion();
     const arrivals: HTMLElement[] = [];
+    const track = (item: HTMLElement, animation: Animation) => {
+      glides.current.set(item, animation);
+      animation.onfinish = () => {
+        if (glides.current.get(item) === animation) glides.current.delete(item);
+      };
+    };
     for (const item of element.querySelectorAll<HTMLElement>(selector)) {
       const key = keyOf(item);
       if (key === undefined) continue;
       const place = placeOf(item, element, box);
-      const track = (animation: Animation) => {
-        glides.current.set(item, animation);
-        animation.onfinish = () => {
-          if (glides.current.get(item) === animation)
-            glides.current.delete(item);
-        };
-      };
+
       const was = before.get(key);
       if (was === undefined) {
         arrivals.push(item);
@@ -167,7 +166,7 @@ export function useGlide(
           : [{ transform: from }, { transform: "none" }],
         { duration, easing: motionEase("--ease-standard") },
       );
-      track(glide);
+      track(item, glide);
       moving.current.add(glide);
       const settled = () => {
         moving.current.delete(glide);
@@ -191,10 +190,7 @@ export function useGlide(
         delay: wait,
       });
       if (arrival === undefined) continue;
-      glides.current.set(item, arrival);
-      arrival.onfinish = () => {
-        if (glides.current.get(item) === arrival) glides.current.delete(item);
-      };
+      track(item, arrival);
     }
   }, [container, selector, keyOf, cause, before, dimBeyond, arrives]);
 }
@@ -203,9 +199,9 @@ function measure(
   element: HTMLElement,
   selector: string,
   keyOf: (element: HTMLElement) => string | undefined,
-): Map<string, Place> {
+): Map<string, Point> {
   const box = element.getBoundingClientRect();
-  const now = new Map<string, Place>();
+  const now = new Map<string, Point>();
   for (const item of element.querySelectorAll<HTMLElement>(selector)) {
     const key = keyOf(item);
     if (key !== undefined) now.set(key, placeOf(item, element, box));

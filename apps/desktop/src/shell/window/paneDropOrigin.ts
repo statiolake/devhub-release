@@ -11,6 +11,7 @@
  * takes it, once, as where that pane is seen.
  */
 
+import type { PageId } from "../../model/pageId";
 import type { Edges } from "../../model/geometry";
 
 /**
@@ -21,7 +22,7 @@ import type { Edges } from "../../model/geometry";
 export const DROP_SETTLE_MS = 1000;
 
 interface DropOrigin {
-  readonly pane: string;
+  readonly pane: PageId;
   readonly rect: Edges;
   readonly at: number;
 }
@@ -29,7 +30,7 @@ interface DropOrigin {
 let noted: DropOrigin | undefined;
 
 /** The drag of `pane` ended in a drop, its name last at `rect` (the window's). */
-export function noteDropOrigin(pane: string, rect: Edges, now: number): void {
+export function noteDropOrigin(pane: PageId, rect: Edges, now: number): void {
   noted = { pane, rect, at: now };
 }
 
@@ -44,7 +45,7 @@ export function forgetDropOrigin(): void {
  */
 export function takeDropOrigin(
   now: number,
-): { readonly pane: string; readonly rect: Edges } | undefined {
+): { readonly pane: PageId; readonly rect: Edges } | undefined {
   const one = noted;
   noted = undefined;
   if (one === undefined || now - one.at > DROP_SETTLE_MS) return undefined;

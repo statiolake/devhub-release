@@ -60,3 +60,12 @@ export const CONTEXT_MENU_CALLS = family("contextMenu", {
 		heard: takes(["menu", menu]),
 	}),
 });
+
+/** `items`, a separator above the first: a group apart from what a menu has before them. */
+export function setApart<T extends object>(
+	items: readonly T[],
+): readonly (T & Pick<ContextMenuItem, "separatorBefore">)[] {
+	return items.map((item, at) =>
+		at === 0 ? { ...item, separatorBefore: true as const } : item,
+	);
+}

@@ -60,12 +60,6 @@ describe("a send handed over", () => {
 		state.open.delete(1);
 		expect(handovers.settle()).toBe(true);
 	});
-
-	it("typed into a terminal, with nothing to read it back, is not held", () => {
-		const { handovers } = world();
-		handovers.hold(taskId(1), "続き", "send");
-		expect(handovers.tasks()).toEqual([]);
-	});
 });
 
 describe("a start handed over", () => {

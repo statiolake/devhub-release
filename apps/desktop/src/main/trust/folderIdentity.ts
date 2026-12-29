@@ -39,19 +39,28 @@ import {
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 
+/** A repository's checkout: what git answers of its place. */
+interface RepositoryTree {
+	readonly kind: "repository";
+	readonly commonDir: string;
+	readonly toplevel: string;
+}
+
+/** The folder is in no repository, or git could not be asked. */
+type NoRepository = {
+	readonly kind: "none";
+	readonly reason: "not-a-repository" | "git-unavailable";
+};
+
 export type FolderIdentity =
-	| {
-			readonly kind: "repository";
-			readonly commonDir: string;
+	| (RepositoryTree & {
 			readonly gitDir: string;
-			readonly toplevel: string;
 			/** The folder is a worktree's top (`--show-prefix` is empty). */
 			readonly top: boolean;
 			/** `HEAD` has the folder: always true at the top. */
 			readonly tracked: boolean;
-	  }
-	| { readonly kind: "none"; readonly reason: "not-a-repository" }
-	| { readonly kind: "none"; readonly reason: "git-unavailable" };
+	  })
+	| NoRepository;
 
 /**
  * Git as trust asks it: messages in `C` (matched by `searchedToRoot`), and a search that
@@ -149,7 +158,7 @@ async function locate(
 		if (searchedToRoot(error)) return undefined;
 		throw error;
 	}
-	const place = placeFrom(output, folder);
+	const place = placeFrom(output, git.runtime, folder);
 	await pointsBack(git, place.gitDir, place.commonDir, place.toplevel, folder);
 	return place;
 }
@@ -157,9 +166,13 @@ async function locate(
 type WorkTreePlace = NonNullable<ReturnType<typeof readWorkTreeAnswer>>;
 
 /** git's answer, or the refusal to read another shape. Exported for its tests. */
-export function placeFrom(output: string, folder: string): WorkTreePlace {
+export function placeFrom(
+	output: string,
+	machine: GitCommand["runtime"],
+	folder: string,
+): WorkTreePlace {
 	const place = readWorkTreeAnswer(output);
-	if (place === undefined) throw notAsAsked(output, `in ${folder}`);
+	if (place === undefined) throw notAsAsked(output, machine, folder);
 	return place;
 }
 
@@ -212,14 +225,7 @@ async function trackedInHead(
 }
 
 /** The work tree a directory is in, for a program's place (`FolderTrust.programsCovered`). */
-export type WorkTree =
-	| {
-			readonly kind: "repository";
-			readonly commonDir: string;
-			readonly toplevel: string;
-	  }
-	| { readonly kind: "none"; readonly reason: "not-a-repository" }
-	| { readonly kind: "none"; readonly reason: "git-unavailable" };
+export type WorkTree = RepositoryTree | NoRepository;
 
 /**
  * The work tree `directory` is in: no `HEAD` asked, since a program's place

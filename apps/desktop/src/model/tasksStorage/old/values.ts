@@ -1,6 +1,6 @@
 /** Loose JSON looked into: what the conversions of older forms read by. */
 
-import { isRecord } from "../../escalationChecks.js";
+import { isRecord } from "../../record.js";
 
 /** A record of a stored file, in whatever form it was written. */
 export type Stored = Record<string, unknown>;
@@ -26,14 +26,8 @@ export function eachOf(
     : value;
 }
 
-export const num = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) ? value : undefined;
-
 export const str = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
-
-export const list = (value: unknown): readonly unknown[] =>
-  Array.isArray(value) ? value : [];
 
 /** `acme/app#12` of an Issue's or pull request's URL, lower-cased. */
 export function itemRef(url: string): string | undefined {

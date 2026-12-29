@@ -15,6 +15,14 @@
  *   pipe rather than in the host's memory.
  */
 
+import { stderrEnd } from "../../model/programSaid.js";
+import { limitLength } from "../../model/amounts.js";
+import { isMissing } from "../../model/isMissing.js";
+import { later } from "../../model/later.js";
+import type { HostedServer } from "../../model/hostedServer.js";
+import { endedWords } from "../../model/endedWords.js";
+import { stillRuns } from "../../model/stillRuns.js";
+import { isRecord, listIn, asRecord } from "../../model/record.js";
 import {
   programSettingsOf,
   type ProgramSetting,
@@ -34,7 +42,7 @@ import {
   type LspMessageSeverity,
   type LspTriggers,
   type LspInstanceInfo,
-  type LspServerConfigWire,
+  type LspProgress,
   type LspServerFailure,
   type ProgramRefused,
 } from "../../ipc/extensionHost.js";
@@ -75,6 +83,7 @@ import {
   ShowMessageRequest,
   ShutdownRequest,
   TelemetryEventNotification,
+  TextDocumentSyncKind,
   UnregistrationRequest,
   WorkDoneProgressCreateRequest,
   WorkspaceFoldersRequest,
@@ -87,10 +96,10 @@ import {
 } from "vscode-languageserver-protocol/node";
 
 import {
-  isObject,
   LspConnection,
   ResponseError,
   type CancellationToken,
+  PROGRESS,
 } from "./connection.js";
 import {
   AnswerError,
@@ -143,16 +152,7 @@ export interface ServerEvents {
     severity: LspMessageSeverity,
     text: string,
   ): void;
-  progress(
-    server: LanguageServer,
-    progress: {
-      token: string;
-      title: string;
-      message?: string;
-      percentage?: number;
-      done: boolean;
-    },
-  ): void;
+  progress(server: LanguageServer, progress: Omit<LspProgress, "server">): void;
   ask(
     server: LanguageServer,
     severity: LspMessageSeverity,
@@ -163,8 +163,11 @@ export interface ServerEvents {
   applyEdit(server: LanguageServer, params: unknown): Promise<unknown>;
 }
 
+/** Said, with why, where main did not answer whether its program may run. */
+const CANNOT_ASK = "プログラムを実行してよいか DevHub に確かめられませんでした";
+
 export interface LanguageServerOptions {
-  readonly config: LspServerConfigWire;
+  readonly config: HostedServer;
   /** Its root, as the server names it. */
   readonly root: string;
   readonly paths: Paths;
@@ -218,7 +221,7 @@ export const INITIALIZE_LATE_MS = 3 * 60_000;
 export type ServerState = LspInstanceInfo["state"];
 
 export class LanguageServer {
-  readonly config: LspServerConfigWire;
+  readonly config: HostedServer;
   readonly root: string;
   readonly #options: LanguageServerOptions;
   readonly #budget: RestartBudget;
@@ -252,7 +255,7 @@ export class LanguageServer {
   /** It takes `workspace/didChangeWorkspaceFolders` (said in `initialize` or registered). */
   #folderChanges = false;
   /** `TextDocumentSyncKind`: 0 none, 1 the whole text, 2 incremental. */
-  #syncKind = 2;
+  #syncKind: TextDocumentSyncKind = TextDocumentSyncKind.Incremental;
   /** Set once DevHub stops it: its exit is nobody's news. */
   #stopping: Promise<void> | undefined;
   readonly #parts: PartHooks;
@@ -377,6 +380,11 @@ export class LanguageServer {
    * is started first, so a `resolveLaunch` it registers in `activate` is
    * asked), then run.
    */
+  /** Whether what start `generation` asked for is of no use now: started again since, or stopping. */
+  #stale(generation: number): boolean {
+    return generation !== this.#generation || this.#stopping !== undefined;
+  }
+
   #begin(): void {
     this.#stopping = undefined;
     this.#setState("starting", undefined);
@@ -406,8 +414,7 @@ export class LanguageServer {
       .launch({ command, env, root: this.root, settings: this.#settings() })
       .then(
         (answer) => {
-          if (generation !== this.#generation || this.#stopping !== undefined)
-            return;
+          if (this.#stale(generation)) return;
           if (answer !== null && answer.command !== undefined)
             this.#log(
               `${answer.command.join(" ")} is run, as its extension's part resolved`,
@@ -422,8 +429,7 @@ export class LanguageServer {
           );
         },
         (failure: unknown) => {
-          if (generation !== this.#generation || this.#stopping !== undefined)
-            return;
+          if (this.#stale(generation)) return;
           this.#fail(
             "拡張機能のパートが起動のしかたを決められませんでした",
             `: ${failureText(failure)}`,
@@ -485,8 +491,7 @@ export class LanguageServer {
       return;
     }
     const argv = [resolved.path, ...command.slice(1)];
-    const stale = (): boolean =>
-      generation !== this.#generation || this.#stopping !== undefined;
+    const stale = (): boolean => this.#stale(generation);
     this.#asking = generation;
     this.#askAgain = false;
     this.#options.checkProgram(argv, programSettingsOf(this.#settings())).then(
@@ -510,10 +515,7 @@ export class LanguageServer {
       (failure: unknown) => {
         if (stale()) return;
         this.#asking = undefined;
-        this.#fail(
-          "プログラムを実行してよいか DevHub に確かめられませんでした",
-          `: ${failureText(failure)}${AGAIN}`,
-        );
+        this.#fail(CANNOT_ASK, `: ${failureText(failure)}${AGAIN}`);
       },
     );
   }
@@ -546,7 +548,7 @@ export class LanguageServer {
     } catch (failure: unknown) {
       refused = {
         kind: "refused",
-        reason: `プログラムを実行してよいか DevHub に確かめられませんでした: ${failureText(failure)}`,
+        reason: `${CANNOT_ASK}: ${failureText(failure)}`,
       };
     }
     if (refused === undefined || generation !== this.#generation) return;
@@ -604,7 +606,7 @@ export class LanguageServer {
     });
     child.stderr.on("data", (chunk: Buffer) => {
       const textOf = chunk.toString("utf8");
-      this.#stderrTail = (this.#stderrTail + textOf).slice(-8192);
+      this.#stderrTail = stderrEnd(this.#stderrTail, textOf);
       this.#options.trace.system("stderr", textOf);
     });
     let ended = false;
@@ -616,18 +618,14 @@ export class LanguageServer {
     child.on("error", (error) => {
       const program = baseName(argv[0] ?? "");
       end(
-        "code" in error && error.code === "ENOENT"
+        isMissing(error)
           ? `プログラム ${program} がありません`
           : `プログラム ${program} を実行できません`,
         `: ${failureText(error)}`,
       );
     });
     child.on("exit", (code, signal) => {
-      end(
-        signal === null
-          ? `プログラムがコード ${String(code)} で終了しました`
-          : `プログラムが ${signal} で強制終了されました`,
-      );
+      end(`プログラムが${endedWords({ code, signal })} で終了しました`);
     });
     this.#options.trace.started(
       `started: ${this.#command.join(" ")} (pid ${String(child.pid)}) in ${this.root}`,
@@ -675,11 +673,13 @@ export class LanguageServer {
   /** `changes` are LSP's, incremental; a server that syncs whole texts is sent the text. */
   change(doc: ServedDoc, changes: readonly unknown[]): void {
     if (!this.#live || !this.docs.has(doc)) return;
-    if (this.#syncKind === 0) return;
+    if (this.#syncKind === TextDocumentSyncKind.None) return;
     this.#notify(DidChangeTextDocumentNotification.method, {
       textDocument: { uri: doc.uri, version: doc.version },
       contentChanges:
-        this.#syncKind === 1 ? [{ text: doc.text.text }] : changes,
+        this.#syncKind === TextDocumentSyncKind.Full
+          ? [{ text: doc.text.text }]
+          : changes,
     });
   }
 
@@ -711,7 +711,7 @@ export class LanguageServer {
     token: CancellationToken,
   ): Promise<FeatureAnswer<F>> {
     const connection = this.#connection;
-    if (!this.#live || connection === undefined) throw this.#notRunning();
+    if (!this.#live || connection === undefined) throw this.notRunning();
     if (this.#provided.disabled.has(feature))
       throw new ResponseError(
         LSPErrorCodes.RequestFailed,
@@ -751,7 +751,7 @@ export class LanguageServer {
    */
   versions(): VersionOf {
     const had = new Map<string, number>();
-    if (this.#syncKind !== 0)
+    if (this.#syncKind !== TextDocumentSyncKind.None)
       for (const doc of this.docs) had.set(fileKey(doc.file), doc.version);
     return (file) => had.get(fileKey(file));
   }
@@ -777,18 +777,18 @@ export class LanguageServer {
     this.#setState("stopping", undefined);
     this.#stopping = (async () => {
       const exited = new Promise<void>((resolve) => {
-        if (child.exitCode !== null || child.signalCode !== null) resolve();
+        if (!stillRuns(child)) resolve();
         else child.once("exit", () => resolve());
       });
       await Promise.race([
         connection.request(ShutdownRequest.method, null).catch(() => undefined),
-        delay(SHUTDOWN_MS),
+        later(SHUTDOWN_MS),
       ]);
       // Written before stdin ends: the library writes a turn later.
       await connection.notify(ExitNotification.method, null);
       child.stdin.end();
-      await Promise.race([exited, delay(EXIT_MS)]);
-      if (child.exitCode === null && child.signalCode === null) {
+      await Promise.race([exited, later(EXIT_MS)]);
+      if (stillRuns(child)) {
         child.kill("SIGKILL");
         await exited;
       }
@@ -808,19 +808,20 @@ export class LanguageServer {
   partRequest(method: string, params: unknown): Promise<unknown> {
     const connection = this.#connection;
     if (!this.#live || connection === undefined)
-      return Promise.reject(this.#notRunning());
+      return Promise.reject(this.notRunning());
     return this.#parts.ask(connection, method, params, undefined, false);
   }
 
   /** A part's own notification to it (`languages.sendNotification`). */
   partNotify(method: string, params: unknown): void {
-    if (!this.#live) throw this.#notRunning();
+    if (!this.#live) throw this.notRunning();
     this.#notify(method, params, false);
   }
 
   // ---- inside --------------------------------------------------------------
 
-  #notRunning(): ResponseError {
+  /** Why it cannot be asked anything now. */
+  notRunning(): ResponseError {
     return new ResponseError(
       LSPErrorCodes.RequestFailed,
       `${this.name} is ${this.#state}${this.#message === undefined ? "" : `: ${this.#message}`}`,
@@ -860,7 +861,7 @@ export class LanguageServer {
     const from = settingsSection(this.#settings(), name);
     return mergeSettings(
       this.config.initOptions,
-      isObject(from) ? (from as SettingsTree) : {},
+      isRecord(from) ? (from as SettingsTree) : {},
     );
   }
 
@@ -932,8 +933,8 @@ export class LanguageServer {
       clearTimeout(late);
     }
     if (connection !== this.#connection || this.#stopping !== undefined) return;
-    const capabilities = isObject(result) ? result["capabilities"] : undefined;
-    const encoding = isObject(capabilities)
+    const capabilities = isRecord(result) ? result["capabilities"] : undefined;
+    const encoding = isRecord(capabilities)
       ? capabilities["positionEncoding"]
       : undefined;
     if (encoding !== undefined && encoding !== "utf-16") {
@@ -944,28 +945,31 @@ export class LanguageServer {
       return;
     }
     this.#provided.initialized(capabilities);
-    const sync = isObject(capabilities)
+    const sync = isRecord(capabilities)
       ? capabilities["textDocumentSync"]
       : undefined;
-    const save = isObject(sync) ? sync["save"] : undefined;
+    const save = isRecord(sync) ? sync["save"] : undefined;
     const kind =
       typeof sync === "number"
         ? sync
-        : isObject(sync)
+        : isRecord(sync)
           ? sync["change"]
           : undefined;
-    this.#syncKind = kind === 0 || kind === 1 ? kind : 2;
-    const workspace = isObject(capabilities)
+    this.#syncKind =
+      kind === TextDocumentSyncKind.None || kind === TextDocumentSyncKind.Full
+        ? kind
+        : TextDocumentSyncKind.Incremental;
+    const workspace = isRecord(capabilities)
       ? capabilities["workspace"]
       : undefined;
-    const folders = isObject(workspace)
+    const folders = isRecord(workspace)
       ? workspace["workspaceFolders"]
       : undefined;
-    const changes = isObject(folders)
+    const changes = isRecord(folders)
       ? folders["changeNotifications"]
       : undefined;
     this.#folderChanges = changes === true || typeof changes === "string";
-    this.#saveText = isObject(save) && save["includeText"] === true;
+    this.#saveText = isRecord(save) && save["includeText"] === true;
     void connection.notify(InitializedNotification.method, {});
     const settings = this.#settings();
     if (Object.keys(settings).length > 0)
@@ -977,13 +981,12 @@ export class LanguageServer {
   /** It has not answered `initialize` for `INITIALIZE_LATE_MS`: still starting, and said. */
   #late(connection: LspConnection): void {
     if (connection !== this.#connection || this.#stopping !== undefined) return;
-    const minutes = String(INITIALIZE_LATE_MS / 60_000);
     this.#anomaly(
-      `it has not answered initialize for ${minutes} minutes; DevHub waits on (:lsp restart ${this.name} starts it again)`,
+      `it has not answered initialize for ${limitLength(INITIALIZE_LATE_MS, "en")}; DevHub waits on (:lsp restart ${this.name} starts it again)`,
     );
     this.#setState(
       "starting",
-      `${minutes} 分たっても起動が終わっていません。大きなプロジェクトではさらにかかることがあるため、そのまま待っています。変わらなければ :lsp restart ${this.name} で起動し直してください（記録は :lsp trace ${this.name}）`,
+      `${limitLength(INITIALIZE_LATE_MS)}たっても起動が終わっていません。大きなプロジェクトではさらにかかることがあるため、そのまま待っています。変わらなければ :lsp restart ${this.name} で起動し直してください（記録は :lsp trace ${this.name}）`,
     );
   }
 
@@ -1050,7 +1053,7 @@ export class LanguageServer {
     // Kept in its trace as it came, whatever the level (`trace.ts`).
     hear(LogMessageNotification.method, () => undefined);
     hear(ShowMessageNotification.method, (params) => {
-      if (!isObject(params) || typeof params["message"] !== "string") return;
+      if (!isRecord(params) || typeof params["message"] !== "string") return;
       events.message(
         this,
         severityOfMessage(params["type"]),
@@ -1058,19 +1061,17 @@ export class LanguageServer {
       );
     });
     hear(PublishDiagnosticsNotification.method, (params) => {
-      if (!isObject(params) || typeof params["uri"] !== "string") return;
+      if (!isRecord(params) || typeof params["uri"] !== "string") return;
       const path = uriToPath(params["uri"]);
       if (path === undefined) return;
-      const list = Array.isArray(params["diagnostics"])
-        ? params["diagnostics"]
-        : [];
+      const list = listIn(params["diagnostics"]);
       if (list.length === 0) this.diagnostics.delete(path);
       else this.diagnostics.set(path, list);
       events.diagnostics(this, path);
     });
     const progress = new Map<string, string>();
-    hear("$/progress", (params) => {
-      if (!isObject(params) || !isObject(params["value"])) return;
+    hear(PROGRESS, (params) => {
+      if (!isRecord(params) || !isRecord(params["value"])) return;
       const token = String(params["token"] as string | number);
       const value = params["value"];
       const kind = value["kind"];
@@ -1098,10 +1099,10 @@ export class LanguageServer {
     hear(TelemetryEventNotification.method, () => undefined);
     connection.onRequest(WorkDoneProgressCreateRequest.method, () => null);
     connection.onRequest(ShowMessageRequest.method, async (params) => {
-      if (!isObject(params)) return null;
-      const actions = Array.isArray(params["actions"]) ? params["actions"] : [];
+      if (!isRecord(params)) return null;
+      const actions = listIn(params["actions"]);
       const titles = actions.map((one) =>
-        isObject(one) && typeof one["title"] === "string"
+        isRecord(one) && typeof one["title"] === "string"
           ? one["title"]
           : String(one),
       );
@@ -1120,15 +1121,12 @@ export class LanguageServer {
       events.applyEdit(this, params),
     );
     connection.onRequest(ConfigurationRequest.method, (params) => {
-      const items =
-        isObject(params) && Array.isArray(params["items"])
-          ? params["items"]
-          : [];
+      const items = listIn(asRecord(params)?.["items"]);
       const settings = this.#settings();
       return items.map((item) =>
         settingsSection(
           settings,
-          isObject(item) && typeof item["section"] === "string"
+          isRecord(item) && typeof item["section"] === "string"
             ? item["section"]
             : undefined,
         ),
@@ -1138,13 +1136,10 @@ export class LanguageServer {
       this.#folders.map(folderOf),
     );
     connection.onRequest(RegistrationRequest.method, (params) => {
-      const registrations =
-        isObject(params) && Array.isArray(params["registrations"])
-          ? params["registrations"]
-          : [];
+      const registrations = listIn(asRecord(params)?.["registrations"]);
       for (const one of registrations) {
         if (
-          !isObject(one) ||
+          !isRecord(one) ||
           typeof one["id"] !== "string" ||
           typeof one["method"] !== "string"
         )
@@ -1167,12 +1162,9 @@ export class LanguageServer {
       return null;
     });
     connection.onRequest(UnregistrationRequest.method, (params) => {
-      const list =
-        isObject(params) && Array.isArray(params["unregisterations"])
-          ? params["unregisterations"]
-          : [];
+      const list = listIn(asRecord(params)?.["unregisterations"]);
       for (const one of list) {
-        if (!isObject(one) || typeof one["id"] !== "string") continue;
+        if (!isRecord(one) || typeof one["id"] !== "string") continue;
         this.#provided.unregister(one["id"]);
         this.#watched.unregister(one["id"]);
       }
@@ -1195,8 +1187,4 @@ const AGAIN = " (:lsp restart で起動し直すと、もう一度確かめま�
 
 function folderOf(path: string): { uri: string; name: string } {
   return { uri: pathToUri(path), name: baseName(path) };
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }

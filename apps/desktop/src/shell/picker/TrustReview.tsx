@@ -33,20 +33,27 @@
  * the keyboard does.
  */
 
+import { toggled } from "../../model/toggled";
 import { stepTo } from "../accessibility/roleKeys";
 import { useCallback, useRef, useState, type KeyboardEvent } from "react";
-import type { ReachWire } from "../../ipc/facts";
+import type { UsedOfMachine } from "../../model/facts";
 import { Dialog } from "../components/shell/Dialog";
 import { type Fact, Facts, Reach } from "../components/shell/Facts";
-import type {
-  TrustAnswerWire,
-  TrustItemWire,
-  TrustReviewEntryWire,
-  TrustReviewWire,
-  TrustWaits,
-} from "../../ipc/trust";
-import { TRUST_HEADING, unitPath } from "../../model/trustUnits";
-import { changedFacts, identityFacts, unitFacts, unitKind } from "./trustWords";
+import {
+  MCP_SERVER_KIND,
+  type CheckedTrust,
+  TRUST_HEADING,
+  type TrustEntry,
+  type TrustItem,
+  type TrustWaits,
+  unitKind,
+  unitPath,
+  trustMachine,
+  TRUST_CHOSEN,
+  trustsUnit,
+} from "../../model/trust";
+import type { TrustReviewWire } from "../../ipc/trust";
+import { changedFacts, identityFacts, unitFacts } from "./trustWords";
 import { useInitialFocus } from "./initialFocus";
 import { isWithin } from "../../model/pathWithin";
 import { machineLabel } from "../../model/machineName";
@@ -60,7 +67,7 @@ export interface TrustReviewProps {
    */
   readonly onAnswer: (
     shown: readonly string[],
-    checked: readonly TrustAnswerWire[],
+    checked: readonly CheckedTrust[],
   ) => Promise<void>;
 }
 
@@ -70,18 +77,15 @@ interface Said {
   readonly path: string;
   /** What it is called (`machineLabel`). */
   readonly machine: string;
-  readonly reaches: readonly ReachWire[];
+  readonly reaches: readonly UsedOfMachine[];
   readonly facts: readonly Fact[];
 }
 
 function saidOf(
-  { item, requesters }: TrustReviewEntryWire,
+  { item, requesters }: TrustEntry,
   hostname: string | undefined,
 ): Said {
-  const machine = machineLabel(
-    item.kind === "unit" ? item.unit.machine : item.machine,
-    hostname,
-  );
+  const machine = machineLabel(trustMachine(item), hostname);
   const asked = [
     { label: "依頼元", values: requesters.map(({ name }) => name) },
     { label: "マシン", values: [machine] },
@@ -114,7 +118,7 @@ function saidOf(
   }
   const { server } = item;
   return {
-    kind: "MCP サーバー",
+    kind: MCP_SERVER_KIND,
     path: server.name,
     machine,
     reaches: [
@@ -171,7 +175,7 @@ const GOES_ON: Readonly<
 };
 
 /** What waits now, and what becomes of a server that is not trusted. */
-function whatWaits(entries: readonly TrustReviewEntryWire[]): string {
+function whatWaits(entries: readonly TrustEntry[]): string {
   const waits = (Object.keys(GOES_ON) as TrustWaits[]).filter((one) =>
     entries.some(({ requesters }) =>
       requesters.some((each) => each.waits === one),
@@ -187,10 +191,10 @@ function whatWaits(entries: readonly TrustReviewEntryWire[]): string {
 }
 
 /** The button for `item` alone, trusted as itself or as everything under a folder above. */
-function trustsOne(item: TrustItemWire, parent: string | undefined): string {
+function trustsOne(item: TrustItem, parent: string | undefined): string {
   if (parent !== undefined) return "選んだフォルダ以下をすべて信頼";
   return item.kind === "unit"
-    ? `この${unitKind(item.unit)}を信頼`
+    ? trustsUnit(item.unit)
     : "この MCP サーバーを信頼";
 }
 
@@ -200,7 +204,7 @@ function trustsOne(item: TrustItemWire, parent: string | undefined): string {
  * the same machine.
  */
 function coveredBy(
-  entries: readonly TrustReviewEntryWire[],
+  entries: readonly TrustEntry[],
   checked: ReadonlySet<string>,
   scopes: ReadonlyMap<string, string>,
 ): Map<string, { readonly parent: string; readonly by: string }> {
@@ -239,12 +243,12 @@ export function TrustReview({ review, onAnswer }: TrustReviewProps) {
   const [several, setSeveral] = useState(entries.length > 1);
   if (entries.length > 1 && !several) setSeveral(true);
   const one = several ? undefined : entries[0]?.item;
-  const itself = (key: string): TrustAnswerWire => {
+  const itself = (key: string): CheckedTrust => {
     const parent = scopes.get(key);
     return parent === undefined ? { key } : { key, parent };
   };
   // Only what is still asked: a key from a row that is gone is never sent.
-  const chosen: TrustAnswerWire[] = entries.flatMap(({ item }) => {
+  const chosen: CheckedTrust[] = entries.flatMap(({ item }) => {
     const cover = covered.get(item.key);
     if (cover !== undefined && item.kind === "unit") {
       return [
@@ -257,7 +261,7 @@ export function TrustReview({ review, onAnswer }: TrustReviewProps) {
   });
   // Once: Escape pressed again before the sheet is off is no second answer.
   const answered = useRef(false);
-  const answer = async (rows: readonly TrustAnswerWire[]) => {
+  const answer = async (rows: readonly CheckedTrust[]) => {
     if (answered.current) return;
     answered.current = true;
     try {
@@ -273,12 +277,7 @@ export function TrustReview({ review, onAnswer }: TrustReviewProps) {
   };
   const current = Math.min(active, entries.length - 1);
   const toggle = useCallback((key: string) => {
-    setChecked((before) => {
-      const next = new Set(before);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+    setChecked((before) => toggled(before, key));
   }, []);
 
   /** Where a key moves to from row `at`, or from the list itself (`undefined`). */
@@ -305,7 +304,7 @@ export function TrustReview({ review, onAnswer }: TrustReviewProps) {
           ? {
               default: {
                 id: "trust",
-                label: "選択したものを信頼",
+                label: TRUST_CHOSEN,
                 ...(chosen.length === 0
                   ? { unavailable: "信頼するものを選んでください。" }
                   : {}),

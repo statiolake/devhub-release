@@ -1,3 +1,4 @@
+import { aSlashCommand } from "../../model/conversation.testKit";
 import { describe, expect, it } from "vitest";
 import type { SlashCommand } from "../../model/conversation";
 import { completed, completionQuery, completions } from "./commandCompletion";
@@ -7,7 +8,7 @@ function command(
   route: SlashCommand["route"] = "message",
   trigger: "/" | "$" = "/",
 ): SlashCommand {
-  return { trigger, name, description: "", argumentHint: undefined, route };
+  return aSlashCommand({ trigger, name, route });
 }
 
 describe("completionQuery", () => {

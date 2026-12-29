@@ -2,9 +2,12 @@
  * A stored escalation read back: its JSON checked into an `Escalation`.
  */
 
+import { refuse, checkNumbered } from "../../escalationChecks.js";
+import { isRecord, stringsIn, listIn } from "../../record.js";
 import type { RaisedBy } from "../../screening.js";
 import { agentIdWritten } from "../../ids.js";
-import { originFrom, reportedFrom } from "./screening.js";
+import { isRaisedBy } from "../../screening.js";
+import { reportedFrom } from "./screening.js";
 import { isRowKind } from "../../condition.js";
 import { conditionFrom } from "./condition.js";
 import { raisedFrom } from "./raised.js";
@@ -15,8 +18,6 @@ import {
   checkOptions,
   checkTitle,
   finiteTime,
-  isRecord,
-  refuse,
   strings,
 } from "../../escalationChecks.js";
 import {
@@ -44,7 +45,7 @@ import { reasonFrom } from "./failure.js";
 export function escalationFrom(value: unknown, where: string): Escalation {
   if (!isRecord(value)) refuse(`${where} is not an escalation.`);
   const id = value["id"];
-  if (!isNumbered(id)) refuse(`${where}'s id is not a positive whole number.`);
+  checkNumbered(id, where);
   const task = value["taskId"];
   if (!isNumbered(task))
     refuse(`${where}'s task is not a positive whole number.`);
@@ -156,12 +157,6 @@ function conditionFieldsFrom(
   return { condition };
 }
 
-function textList(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((one): one is string => typeof one === "string")
-    : [];
-}
-
 /** What a stored escalation is (`escalationFrom`). */
 interface ReadKind {
   readonly origin: RaisedBy;
@@ -173,8 +168,8 @@ interface ReadKind {
  * refused otherwise.
  */
 function kindOf(value: Record<string, unknown>, where: string): ReadKind {
-  const origin = originFrom(value["origin"]);
-  if (origin === undefined)
+  const origin = value["origin"];
+  if (!isRaisedBy(origin))
     refuse(
       `${where}'s origin ${JSON.stringify(value["origin"])} is not one (member, leader, devhub).`,
     );
@@ -253,9 +248,9 @@ function ruleFieldsFrom(
     ...(typeof value["summary"] === "string" && value["summary"] !== ""
       ? { summary: value["summary"] }
       : {}),
-    ...(textList(value["checks"]).length === 0
+    ...(stringsIn(value["checks"]).length === 0
       ? {}
-      : { checks: textList(value["checks"]) }),
+      : { checks: stringsIn(value["checks"]) }),
     ...(isRecord(value["draft"]) ? { draft: draftFrom(value["draft"]) } : {}),
     ...suppressFrom(value["suppress"]),
     ...(value["notStanding"] === true ? { notStanding: true as const } : {}),
@@ -275,7 +270,7 @@ function ruleFieldsFrom(
  */
 function leaderCopyFrom(value: unknown): { leaderCopy?: LeaderCopy } {
   if (!isRecord(value)) return {};
-  const words = Array.isArray(value["words"]) ? value["words"] : [];
+  const words = listIn(value["words"]);
   return {
     leaderCopy: {
       who: typeof value["who"] === "string" ? value["who"] : "",
@@ -289,7 +284,7 @@ function leaderCopyFrom(value: unknown): { leaderCopy?: LeaderCopy } {
                   ? { option: one["option"] }
                   : {}),
                 ...(Array.isArray(one["pictures"])
-                  ? { pictures: textList(one["pictures"]) }
+                  ? { pictures: stringsIn(one["pictures"]) }
                   : {}),
               },
             ],
@@ -343,7 +338,7 @@ function suppressFrom(value: unknown): { suppress?: EventSuppression } {
  */
 function causeFrom(value: unknown): { cause?: EscalationCause } {
   if (!isRecord(value) || typeof value["words"] !== "string") return {};
-  const kinds = textList(value["kinds"]);
+  const kinds = stringsIn(value["kinds"]);
   if (
     kinds.length === 0 ||
     kinds.includes("unknown") ||

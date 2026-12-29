@@ -3,6 +3,7 @@
  * newest twenty: what the toolbar draws and `browser downloads` lists.
  */
 
+import type { AgentId } from "../../model/ids.js";
 import type { BrowserDownload } from "./types.js";
 
 const KEPT = 20;
@@ -26,7 +27,7 @@ export class DownloadList {
 	track(
 		item: Electron.DownloadItem,
 		path: string,
-		agentId: string | undefined,
+		agentId: AgentId | undefined,
 		refused?: string,
 		asking?: boolean,
 	): (failure?: string) => void {

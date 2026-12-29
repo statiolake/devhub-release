@@ -11,8 +11,9 @@
  * (`ssh`) and in a container (`docker exec`): no `kind` is asked.
  */
 
+import { PROBE_LIMITS } from "../runtime/remoteScript.js";
+import { sha256Hex } from "../../model/sha256.js";
 import { machineScript, whyFailed } from "../runtime/machineScript.js";
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { OperationDeadline } from "../terminal/command.js";
@@ -32,9 +33,12 @@ export interface HostScript {
 	readonly packageJson: string;
 	/** Its sha256 (hex): the build a host says it is (`HostIdentity.digest`). */
 	readonly sha256: string;
-	/** The first 16 hex digits of `sha256`: its directory on a place. */
+	/** Its directory on a place (`hostScriptDigest`). */
 	readonly digest: string;
 }
+
+/** A host's script as its directory on a place names it, and as it is called where its hash is said. */
+export const hostScriptDigest = (sha256: string): string => sha256.slice(0, 16);
 
 /** The app's host program, from its build directory (`out/extension-host`). */
 export async function readHostScript(directory: string): Promise<HostScript> {
@@ -52,8 +56,8 @@ export async function readHostScript(directory: string): Promise<HostScript> {
 			{ cause: failure },
 		);
 	}
-	const sha256 = createHash("sha256").update(bytes).digest("hex");
-	return { path, bytes, packageJson, sha256, digest: sha256.slice(0, 16) };
+	const sha256 = sha256Hex(bytes);
+	return { path, bytes, packageJson, sha256, digest: hostScriptDigest(sha256) };
 }
 
 /** The bundle is ~20 KB; the deadline is a slow link's, not the bytes'. */
@@ -93,11 +97,7 @@ export async function deliverHostScript(
 		stdin: script.bytes,
 		deadline: OperationDeadline.in(DELIVERY_TIMEOUT_MS),
 		cancel: new CancellationToken(),
-		limits: {
-			stdoutBytes: 4096,
-			stderrBytes: 4096,
-			overflow: { kind: "truncate" },
-		},
+		limits: PROBE_LIMITS,
 	});
 	if (written.code !== 0) {
 		throw new Error(

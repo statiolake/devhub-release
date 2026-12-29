@@ -17,8 +17,12 @@
  * are URLs and files already in an escalation's folder.
  */
 
+import {
+	imageReferences,
+	type ImageReference,
+} from "../../model/escalationVisuals.js";
+import { markdownLabel } from "../../model/markdownLabel.js";
 import { megabytes } from "../../model/amounts.js";
-import type { EscalationId } from "../../model/orchestrationIds.js";
 import {
 	notAPicture,
 	pictureFileName,
@@ -30,12 +34,14 @@ import {
 	mkdirSync,
 	readFileSync,
 	realpathSync,
+	existsSync,
 	statSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { IMAGE, isLocal } from "../../model/escalationVisuals.js";
-import { codeRanges } from "../../model/markdownCode.js";
+
+import { namesFile } from "../../model/outsideLinks.js";
+
 import { Refusal } from "../../model/refusal.js";
 import { isWithin } from "../../model/pathWithin.js";
 import { expandHome } from "../../model/homePath.js";
@@ -49,7 +55,8 @@ export class EscalationFileError extends Refusal {
 export interface ImportPlace {
 	/** `<userData>/devhub/escalations`: each escalation's folder is under it. */
 	readonly storeRoot: string;
-	readonly id: EscalationId;
+	/** The escalation's own, where its files go (`pictureFolder`). */
+	readonly folder: string;
 	/** What a relative path is relative to; absent, a relative path is refused. */
 	readonly baseDir: string | undefined;
 	/** The folders a file may be taken from. */
@@ -91,28 +98,13 @@ export function importEscalationFiles(
 	const roots = place.allowedRoots
 		.map(realOrUndefined)
 		.filter((root): root is string => root !== undefined);
-	const code = codeRanges(markdown);
-	const plan: {
-		readonly start: number;
-		readonly end: number;
-		readonly hash: string;
-		readonly alt: string;
-		readonly title: string;
+	const plan: (Omit<ImageReference, "target"> & {
 		readonly shown: string;
 		readonly real: string;
-	}[] = [];
-	for (const match of markdown.matchAll(IMAGE)) {
-		const at = match.index;
-		if (code.some(([from, to]) => at >= from && at < to)) continue;
-		const raw = match[3]!;
-		const target = raw.startsWith("<") ? raw.slice(1, -1) : raw;
-		if (!isLocal(target)) continue;
-		let path: string;
-		try {
-			path = decodeURI(target);
-		} catch {
-			path = target;
-		}
+	})[] = [];
+	for (const image of imageReferences(markdown)) {
+		const path = image.target;
+		if (!namesFile(path)) continue;
 		// A deck, a diagram's source: embedded in place, and no picture.
 		if (embedType(path)?.startsWith("image/") === false) continue;
 		const full = expandHome(path, home);
@@ -137,11 +129,11 @@ export function importEscalationFiles(
 				`${path} is outside the open workspaces and the orchestrator's folder: it is not taken into the escalation.`,
 			);
 		plan.push({
-			start: at,
-			end: at + match[0].length,
-			hash: match[1]!,
-			alt: match[2]!,
-			title: match[4] ?? "",
+			start: image.start,
+			end: image.end,
+			hash: image.hash,
+			alt: image.alt,
+			title: image.title,
 			shown: path,
 			real,
 		});
@@ -172,7 +164,7 @@ export function importEscalationFiles(
 		kinds.set(source, kind);
 	}
 
-	const folder = join(place.storeRoot, String(place.id));
+	const folder = place.folder;
 	mkdirSync(folder, { recursive: true });
 	const taken = new Map<string, string>();
 	const existing = new Set<string>();
@@ -180,7 +172,7 @@ export function importEscalationFiles(
 		const name = pictureFileName(basename(source), kinds.get(source)!);
 		let index = 1;
 		let to = join(folder, `${String(index)}-${name}`);
-		while (existing.has(to) || exists(to)) {
+		while (existing.has(to) || existsSync(to)) {
 			index += 1;
 			to = join(folder, `${String(index)}-${name}`);
 		}
@@ -196,7 +188,7 @@ export function importEscalationFiles(
 		const alt = one.alt.trim() === "" ? one.shown : `${one.alt} (${one.shown})`;
 		out +=
 			markdown.slice(last, one.start) +
-			`${one.hash}![${alt.replace(/[[\]]/gu, "")}](<${to}>${one.title})`;
+			`${one.hash}![${markdownLabel(alt)}](<${to}>${one.title})`;
 		last = one.end;
 	}
 	out += markdown.slice(last);
@@ -204,13 +196,4 @@ export function importEscalationFiles(
 		markdown: out,
 		files: sources.map((from) => ({ from, to: taken.get(from)! })),
 	};
-}
-
-function exists(path: string): boolean {
-	try {
-		statSync(path);
-		return true;
-	} catch {
-		return false;
-	}
 }

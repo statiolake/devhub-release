@@ -8,7 +8,11 @@
  * take nothing.
  */
 
+import { limitLength } from "./amounts.js";
 import { programSaid } from "./programSaid.js";
+
+/** Said of a process whose budget is spent. */
+export const GIVEN_UP_WORDS = "続けて何度か終了したため、再起動していません。";
 
 /** So many restarts within so long; the death that would take one more is the last. */
 export interface RestartRule {
@@ -37,12 +41,12 @@ export const EXTENSION_RESTARTS: RestartRule = {
 
 /** Why a process stays down, after how it ended, in the words of an extension's log. */
 export function spentInLog({ restarts, windowMs }: RestartRule): string {
-  return ` (it has been restarted as often as the rule allows: ${String(restarts)} times in ${String(windowMs / 60_000)} minutes)`;
+  return ` (it has been restarted as often as the rule allows: ${String(restarts)} times in ${limitLength(windowMs, "en")})`;
 }
 
 /** The same in the person's. */
 function spent({ restarts, windowMs }: RestartRule): string {
-  return `（再起動の上限に達しました: ${String(windowMs / 60_000)} 分間に ${String(restarts)} 回）`;
+  return `（再起動の上限に達しました: ${limitLength(windowMs)}間に ${String(restarts)} 回）`;
 }
 
 /** The last lines a process wrote that are said with its end. */

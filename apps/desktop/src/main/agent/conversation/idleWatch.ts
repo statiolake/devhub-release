@@ -14,6 +14,7 @@
  * changed, and keeps nothing of it but the times.
  */
 
+import { clamp } from "../../../model/clamp.js";
 import {
 	atRest,
 	clearOf,
@@ -27,7 +28,7 @@ import type { CliRun } from "./cliRun.js";
 import type { LastActivity } from "./hostLink.js";
 import { Keeper, type KeeperPorts } from "./keeper.js";
 import {
-	AUTO_COMPACT_COMMAND,
+	COMPACT_COMMAND,
 	compactsNow,
 	sleepPlan,
 	type SleepPlan,
@@ -233,7 +234,7 @@ export class IdleWatch extends Keeper {
 			return;
 		this.disarm();
 		const { clock } = this.ports;
-		const wait = Math.min(Math.max(0, plan.at - clock.now()), IDLE_RECHECK_MS);
+		const wait = clamp(plan.at - clock.now(), 0, IDLE_RECHECK_MS);
 		this.#armed = {
 			plan,
 			disarm: clock.after(wait, () => {
@@ -285,7 +286,7 @@ export class IdleWatch extends Keeper {
 		};
 		this.say({
 			due: still,
-			take: () => (still() ? { text: AUTO_COMPACT_COMMAND } : undefined),
+			take: () => (still() ? { text: COMPACT_COMMAND } : undefined),
 		}).then(
 			(done) => {
 				if (done) this.#compacted = "written";

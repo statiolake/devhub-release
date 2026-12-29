@@ -8,6 +8,7 @@
  * reopen the newest.
  */
 
+import { RECENTLY_CLOSED_LABEL } from "../../model/recentlyClosed";
 import { useMemo } from "react";
 import { Picker, type PickerItem } from "../components/shell/Picker";
 import type { RecentlyClosedRowWire } from "../../ipc/modals";
@@ -33,7 +34,7 @@ export function RecentlyClosed({ rows, onDismiss }: RecentlyClosedProps) {
   return (
     <Picker
       preview="none"
-      title="最近閉じた項目"
+      title={RECENTLY_CLOSED_LABEL}
       question={undefined}
       items={items}
       emptyNoMatch="一致する閉じた項目はありません。"

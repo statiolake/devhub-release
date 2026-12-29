@@ -22,10 +22,11 @@
  * id. `options` sets options by name before the first key.
  *
  * Waiting commands (`ChangeContext.awaitResult`): the engine's clock is
- * `vim.clock`, a `FakeClock` the test moves; a `FakePending`
+ * `vim.clock`, a `HandClock`; a `FakePending`
  * (`pending.testKit.ts`) is the answer the test settles.
  */
 
+import { HandClock } from "../../model/clock.testKit";
 import { Refusal } from "../../model/refusal";
 import type { SettingsOwner } from "./optionStore";
 import type { GitLinesNow } from "./gitLines";
@@ -42,7 +43,7 @@ import type {
   LanguagePorts,
   ExecutorServices,
 } from "./services";
-import type { Entry, Registry } from "./registry";
+import { type Entry, Registry } from "./registry";
 import type { EditorMode } from "../../model/keybindings";
 import { parseKeys } from "./keys";
 import {
@@ -59,10 +60,10 @@ import {
   type Key,
   type Mode,
   type RegisterValue,
+  isTyping,
 } from "./types";
 import type { SessionHost } from "../session/host";
 import { FakeView, type FakeViewOptions } from "./fakeView.testKit";
-import { FakeClock } from "./pending.testKit";
 import { parse, print } from "./notation.testKit";
 
 export interface VimOptions {
@@ -108,7 +109,7 @@ export interface VimOptions {
     readonly command: string;
     readonly args?: readonly string[];
   }[];
-  /** Keys main's layer takes first (`EditorKeybindingsWire.taken`). */
+  /** Keys main's layer takes first (`EditorKeybindings.taken`). */
   readonly taken?: readonly {
     readonly keys: string;
     readonly command: string;
@@ -138,7 +139,7 @@ export class Vim {
   /** The system clipboard's text: set it to stand for another app's copy. */
   clipboard = "";
   /** The engine's clock: the deadlines and the busy status of a wait. */
-  readonly clock = new FakeClock();
+  readonly clock = Object.assign(new HandClock(), { waitAfterMs: 320 });
   /** The command line being typed, while the engine waits for one. */
   private line: CmdlineState | undefined;
   /** What `Registry.withBindings` refused of `VimOptions.bindings`. */
@@ -267,8 +268,7 @@ export class Vim {
     // In insert and replace mode Monaco types the commit itself, before the
     // engine hears of it (`monaco/input.ts`).
     const mode = this.engine.mode;
-    if ((mode === "insert" || mode === "replace") && !this.engine.awaitsChar)
-      this.view.insert.type(text);
+    if (isTyping(mode) && !this.engine.awaitsChar) this.view.insert.type(text);
     this.engine.handleCommit(text);
     return this;
   }
@@ -348,3 +348,7 @@ export class Vim {
 export function vim(notation: string, options?: VimOptions): Vim {
   return new Vim(notation, options);
 }
+
+/** A registry of `entries` alone, its keymap the Mac's. */
+export const registryOf = (entries: readonly Entry[]) =>
+  new Registry(entries, "mac");

@@ -4,7 +4,7 @@
  * `opencode/launch.ts`), and what is done with any CLI's.
  */
 
-import { isSessionId, type SessionId } from "../../../model/ids.js";
+import { type SessionId, asSessionId } from "../../../model/ids.js";
 
 /** One CLI's. */
 export interface SessionWords {
@@ -48,6 +48,5 @@ export function sessionNamed(
 	args: readonly string[],
 ): SessionId | undefined {
 	const at = args.lastIndexOf(words.resume);
-	const session = at === -1 ? undefined : args[at + 1];
-	return session !== undefined && isSessionId(session) ? session : undefined;
+	return asSessionId(at === -1 ? undefined : args[at + 1]);
 }

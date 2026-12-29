@@ -9,8 +9,9 @@
  * unfolds to what it was asked and what it returned.
  */
 
+import { firstSaid } from "../../model/cutText";
 import { useState } from "react";
-import { timeLength, tokenCount } from "../../model/amounts";
+import { timeLength, tokenWords } from "../../model/amounts";
 import { useSourceNow } from "./sourceClock";
 import {
   WORKFLOW_AGENT_WORDS,
@@ -60,10 +61,8 @@ export function WorkflowCard({ run }: { readonly run: WorkflowRun }) {
           {[
             run.state === "running" ? undefined : WORK_STATE_WORDS[run.state],
             total === 0 ? undefined : `エージェント ${finished}/${total}`,
-            elapsed(run.durationMs, run.startedAt, run.state, now),
-            run.tokens === undefined
-              ? undefined
-              : `${tokenCount(run.tokens)} トークン`,
+            elapsed(run, now),
+            run.tokens === undefined ? undefined : tokenWords(run.tokens),
           ]
             .filter((each) => each !== undefined)
             .join(" · ")}
@@ -74,7 +73,7 @@ export function WorkflowCard({ run }: { readonly run: WorkflowRun }) {
       ) : null}
       {total > 0 ? (
         <div
-          className="conversation-workflow-meter"
+          className="mac-progress conversation-workflow-meter"
           role="progressbar"
           aria-valuemin={0}
           aria-valuemax={total}
@@ -162,12 +161,7 @@ function AgentRow({
   readonly agent: WorkflowAgent;
   readonly now: number;
 }) {
-  const time =
-    agent.durationMs !== undefined
-      ? timeLength(agent.durationMs, { running: true })
-      : agent.state === "running" && agent.startedAt !== undefined
-        ? timeLength(now - agent.startedAt, { running: true })
-        : undefined;
+  const time = elapsed(agent, now);
   const detail = agent.error ?? agent.result;
   return (
     <details className="conversation-workflow-agent" data-state={agent.state}>
@@ -187,7 +181,8 @@ function AgentRow({
         ) : null}
         {detail ? (
           <pre
-            className="conversation-workflow-agent-result"
+            className="conversation-well conversation-workflow-agent-result"
+            data-wraps=""
             data-error={agent.error === undefined ? undefined : ""}
           >
             {detail}
@@ -196,12 +191,10 @@ function AgentRow({
         <p className="conversation-workflow-facts">
           {[
             agent.model,
-            agent.tokens === undefined
-              ? undefined
-              : `${tokenCount(agent.tokens)} トークン`,
+            agent.tokens === undefined ? undefined : tokenWords(agent.tokens),
             agent.toolCalls === undefined || agent.toolCalls === 0
               ? undefined
-              : `${agent.toolCalls} ツール ${agent.toolCalls === 1 ? "call" : "calls"}`,
+              : `ツール ${agent.toolCalls} 回`,
           ]
             .filter((each) => each !== undefined)
             .join(" · ")}
@@ -218,7 +211,7 @@ function agentSays(agent: WorkflowAgent): string | undefined {
     case "skipped":
       return WORKFLOW_AGENT_WORDS[agent.state];
     case "failed":
-      return agent.error?.split("\n")[0] ?? WORKFLOW_AGENT_WORDS.failed;
+      return firstSaid(agent.error ?? "") || WORKFLOW_AGENT_WORDS.failed;
     case "running":
       return agent.activity;
     case "done":
@@ -275,10 +268,13 @@ function countWords(counts: Counts): string {
   return words.length === 0 ? "未開始" : words.join(" · ");
 }
 
+/** How long a run, or one agent of it, took, or has taken so far. */
 function elapsed(
-  durationMs: number | undefined,
-  startedAt: number | undefined,
-  state: WorkflowRun["state"],
+  {
+    durationMs,
+    startedAt,
+    state,
+  }: Pick<WorkflowRun | WorkflowAgent, "durationMs" | "startedAt" | "state">,
   now: number,
 ): string | undefined {
   if (state === "running" && startedAt !== undefined)

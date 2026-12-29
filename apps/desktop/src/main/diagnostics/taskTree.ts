@@ -45,6 +45,8 @@
  * `ps`, the server's client, `vm_stat`).
  */
 
+import { isTerminalOf } from "../pty/ptyServer.js";
+import { HELPERS } from "../process/helpers.js";
 import type { WorkspaceWire, AgentWire } from "../../ipc/appShell.js";
 import type {
 	MemoryMetricWire,
@@ -58,6 +60,7 @@ import { formatBytes } from "../../model/amounts.js";
 import type { PtyInfo, PtyProcesses } from "../pty/ptyServer.js";
 import { HOST_NAME, STREAM_NAME } from "../agent/conversation/hostScript.js";
 import {
+	childrenByParent,
 	processName,
 	type ProcessMemory,
 	type ProcessRow,
@@ -84,12 +87,18 @@ export interface WorkspaceView
 	readonly agents: readonly AgentView[];
 }
 
+/** One of DevHub's own pages, by its renderer: the Sidebar, Settings, … */
+export interface DevHubPage {
+	readonly pid: number;
+	readonly name: string;
+}
+
 export interface TaskTreeInput {
 	readonly takenAt: number;
 	readonly processes: readonly ProcessRow[];
 	readonly electron: readonly ElectronProcess[];
 	/** DevHub's own pages, by renderer pid: the Sidebar, Settings, … */
-	readonly pages: readonly { readonly pid: number; readonly name: string }[];
+	readonly pages: readonly DevHubPage[];
 	/** In the Sidebar's order. */
 	readonly workspaces: readonly WorkspaceView[];
 	/** This Mac's PTY server (`PtyServer.processes`). */
@@ -111,15 +120,8 @@ export interface TaskReading<T = TaskSnapshotWire> {
 	readonly endable: ReadonlyMap<number, RunningProcess>;
 }
 
-interface Totals {
-	memoryBytes: number;
-	residentBytes: number;
-	cpuPercent: number;
-	processCount: number;
-}
-
-function totalsOf(rows: readonly TaskRowWire[]): Totals {
-	return rows.reduce<Totals>(
+function totalsOf(rows: readonly TaskRowWire[]): TaskSnapshotWire["total"] {
+	return rows.reduce<TaskSnapshotWire["total"]>(
 		(sum, row) => ({
 			memoryBytes: sum.memoryBytes + row.memoryBytes,
 			residentBytes: sum.residentBytes + row.residentBytes,
@@ -148,23 +150,12 @@ function group(
 	};
 }
 
-/** Names for the utilities DevHub starts, as a row says them. */
-const UTILITY_LABELS: Readonly<Record<string, string>> = {
-	"pty-host": "ターミナルホスト（pty）",
-};
-
-/**
- * A utility process's name as a row says it: `agent-host` is `Agent host`,
- * and a trailing ` [<id>]` is the row's place in the tree rather than its
- * name.
- */
+/** A utility process's name as a row says it: DevHub's own by its label, Electron's own as it is. */
 export function utilityLabel(name: string): string {
-	const bare = name.replace(/ \[\d+\]$/u, "");
-	const known = UTILITY_LABELS[bare];
-	if (known !== undefined) return known;
-	if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)+$/u.test(bare)) return bare;
-	const words = bare.replace(/[-_]/gu, " ");
-	return words.charAt(0).toUpperCase() + words.slice(1);
+	return (
+		Object.values(HELPERS).find(({ serviceName }) => serviceName === name)
+			?.label ?? name
+	);
 }
 
 /** What Electron's process is called in the table. */
@@ -191,13 +182,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 		(row) => !row.exited && !(input.ignore?.has(row.pid) ?? false),
 	);
 	const byPid = new Map(processes.map((row) => [row.pid, row]));
-	const childrenOf = new Map<number, ProcessRow[]>();
-	for (const row of processes) {
-		if (row.ppid === row.pid) continue;
-		const siblings = childrenOf.get(row.ppid) ?? [];
-		siblings.push(row);
-		childrenOf.set(row.ppid, siblings);
-	}
+	const childrenOf = childrenByParent(processes);
 	const pages = new Map(input.pages.map((page) => [page.pid, page.name]));
 	const electron = new Map(input.electron.map((one) => [one.pid, one]));
 	const { pty } = input;
@@ -304,9 +289,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 	const workspaceRows = input.workspaces.map((workspace) => {
 		const children: TaskRowWire[] = [];
 		const terminal = ptyRows(
-			pty.ptys.filter(
-				(one) => one.kind === "terminal" && one.workspaceId === workspace.id,
-			),
+			pty.ptys.filter((one) => isTerminalOf(one, workspace.id)),
 		);
 		if (terminal.length > 0) {
 			children.push(

@@ -7,6 +7,7 @@
  * Each refusal names the file and says what to do next.
  */
 
+import { withoutStop } from "../../model/cutText.js";
 import { Buffer } from "node:buffer";
 import { Refusal } from "../../model/refusal.js";
 import { machinePrefix } from "../../model/machineName.js";
@@ -180,7 +181,7 @@ export function notUtf8(file: string): Refusal {
 
 /** That a save's answer never came (`FileSaved`'s `unanswered`), and what became of the file. */
 export function saveUnanswered(reason: string): string {
-	return `書き込んだ結果を受け取れませんでした（${reason.replace(/。$/u, "")}）。ファイルは元のままか、全体が書き込まれたかのどちらかです`;
+	return `書き込んだ結果を受け取れませんでした（${withoutStop(reason)}）。ファイルは元のままか、全体が書き込まれたかのどちらかです`;
 }
 
 function unsaved(

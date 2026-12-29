@@ -5,6 +5,7 @@
  * said to be. The tests that need a real server are the `*.real.test.ts` here.
  */
 
+import { OWNER } from "../../src/main/terminal/tmux.testKit";
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
@@ -63,7 +64,7 @@ function runtime(overrides: {
 }) {
   const root = overrides.home ?? SCRATCH_ROOT;
   return new TmuxTerminalRuntime({
-    owner: "0123456789abcdef0123456789abcdef",
+    owner: OWNER,
     historyLines: () => 2000,
     named: () => ({ workspaces: new Set(), agents: new Set() }),
     context: {
@@ -377,7 +378,7 @@ describe("what a tmux command says when it goes wrong", () => {
             "3.4",
             "3.7c",
             {},
-            "/a b/tmux",
+            "'/a b/tmux' -L devhub kill-server",
           ),
         }),
       ).summary,

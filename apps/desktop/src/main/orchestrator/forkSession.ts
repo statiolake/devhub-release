@@ -3,6 +3,7 @@
  * it, for each CLI, and how a launch's are told to be such.
  */
 
+import { CLAUDE_FLAGS } from "../../model/cliDefaults.js";
 import type { SessionId } from "../../model/ids.js";
 import {
 	forkArgs,
@@ -27,7 +28,7 @@ export function deliveryArgs(
 ): readonly string[] {
 	if (kind === "codex") return codexForkArgs(session);
 	return [
-		...(effort === undefined ? [] : ["--effort", effort]),
+		...(effort === undefined ? [] : [CLAUDE_FLAGS.effort, effort]),
 		...forkArgs(session),
 	];
 }

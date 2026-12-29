@@ -4,6 +4,7 @@
  * said before DevHub knew where to draw it.
  */
 
+import type { SessionId } from "../../../../model/ids.js";
 import type { JsonValue } from "../../../../model/jsonValue.js";
 import type { Item } from "./items.js";
 import type { TurnFacts } from "./decode.js";
@@ -15,6 +16,7 @@ import {
 	type StartedWorkState,
 	type ToolEntry,
 	type TranscriptEntry,
+	isSpawn,
 } from "../../../../model/conversation.js";
 
 /** The entry of an item: by its thread too, since a child thread numbers its items afresh. */
@@ -62,7 +64,7 @@ export class ChildThreads {
 	constructor(
 		private readonly writer: TranscriptWriter,
 		/** The conversation's own thread. */
-		private readonly main: () => string | undefined,
+		private readonly main: () => SessionId | undefined,
 	) {}
 
 	/** app-server was replaced: what its threads were running, and said unplaced, went with it. */
@@ -146,6 +148,13 @@ export class ChildThreads {
 	parentOf(threadId: string): EntryId | null | undefined {
 		if (threadId === this.main()) return null;
 		return this.parents.get(threadId);
+	}
+
+	/** Where an entry of `threadId` is written: under its Agent's, or the thread's own (none named: the thread's). */
+	under(threadId: string | null): { readonly parent: EntryId | null } {
+		return {
+			parent: threadId === null ? null : (this.parentOf(threadId) ?? null),
+		};
 	}
 
 	/**
@@ -238,9 +247,7 @@ export class ChildThreads {
 	private spawnEntry(threadId: string): ToolEntry | undefined {
 		const id = this.parents.get(threadId);
 		const entry = id === undefined ? undefined : this.writer.entry(id);
-		return entry?.kind === "tool" && entry.spawns !== undefined
-			? entry
-			: undefined;
+		return isSpawn(entry) ? entry : undefined;
 	}
 
 	setState(
@@ -259,16 +266,7 @@ export class ChildThreads {
 				about as unknown as JsonValue,
 			);
 		}
-		this.spawnState(entry, state);
-	}
-
-	/** Where every change of a drawn subagent's state is made. */
-	private spawnState(entry: ToolEntry, state: StartedWorkState): void {
-		if (entry.spawns!.state === state) return;
-		this.writer.emit({
-			type: "entry",
-			entry: { ...entry, spawns: { ...entry.spawns!, state } },
-		});
+		this.writer.spawnState(entry, state);
 	}
 
 	/** A child thread takes the person's messages: its spawn entry says so, once DevHub knows it. */

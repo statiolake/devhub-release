@@ -7,7 +7,7 @@
  *   flight and the budget the control is at — written whole on every
  *   change (`AgentRecords`, keyed by Workspace), a file that does not read
  *   moved to `.corrupt` and said, with every log beside it, a Workspace gone
- *   pruned.
+ *   pruned. A group that does not read costs itself and its log.
  * - `groups/<workspace>.jsonl`: its log, one entry a line, appended to; put
  *   back whole only when Agents put together are taken apart again before
  *   anything was said (`GroupService.joinTogether`).
@@ -21,6 +21,16 @@
  * line of the other.
  */
 
+import { isWhole } from "../../model/jsonValue.js";
+import { failureText } from "../../model/failure.js";
+import { isRecord } from "../../model/record.js";
+import {
+	workspaceIdWritten,
+	agentIdWritten,
+	isWorkspaceId,
+	type AgentId,
+	type WorkspaceId,
+} from "../../model/ids.js";
 import { type FileSaid, unreadFile } from "../storage/fileSaid.js";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -31,7 +41,12 @@ import {
 	type KeptIds,
 } from "../agent/conversation/agentRecords.js";
 import type { Drafts } from "../drafts/drafts.js";
-import { whyUnread, appendPrivate, setAside } from "../storage/jsonFile.js";
+import {
+	whyUnread,
+	appendPrivate,
+	goneOnWithoutSome,
+	setAside,
+} from "../storage/jsonFile.js";
 import {
 	isLeftAsItIs,
 	leaveAsItIs,
@@ -56,21 +71,21 @@ export type GroupRecord = Omit<GroupState, "log">;
 export interface GroupStore {
 	/** Every group kept, with its log; `refused`: what could not be read, for the person. */
 	load(): {
-		readonly groups: ReadonlyMap<string, GroupState>;
+		readonly groups: ReadonlyMap<WorkspaceId, GroupState>;
 		readonly refused: readonly FileSaid[];
 	};
 	/** The group of `workspaceId` is now `state` (its log apart); undefined: none, and its draft goes too. */
-	save(workspaceId: string, state: GroupState | undefined): void;
+	save(workspaceId: WorkspaceId, state: GroupState | undefined): void;
 	/** These entries were added to its log. */
-	append(workspaceId: string, entries: readonly GroupEntry[]): void;
+	append(workspaceId: WorkspaceId, entries: readonly GroupEntry[]): void;
 	/** The group of `workspaceId` is again as it was: `state`, its log whole. */
-	putBack(workspaceId: string, state: GroupState): void;
+	putBack(workspaceId: WorkspaceId, state: GroupState): void;
 }
 
 /** A store that keeps nothing across a restart: a test's. */
 export function groupsInMemory(
-	kept: Map<string, GroupState> = new Map(),
-): GroupStore & { readonly kept: Map<string, GroupState> } {
+	kept: Map<WorkspaceId, GroupState> = new Map(),
+): GroupStore & { readonly kept: Map<WorkspaceId, GroupState> } {
 	return {
 		kept,
 		load: () => ({ groups: new Map(kept), refused: [] }),
@@ -92,14 +107,14 @@ export function groupsInMemory(
  */
 export function groupsOnDisk(
 	folder: string,
-	open: () => ReadonlySet<string>,
+	open: () => ReadonlySet<WorkspaceId>,
 	drafts: Pick<Drafts, "set">,
-	kept: () => KeptIds = open,
+	kept: () => KeptIds<WorkspaceId> = open,
 ): GroupStore {
 	const logs = join(folder, STATE_FOLDERS.groupLogs);
-	const logOf = (workspaceId: string) =>
+	const logOf = (workspaceId: WorkspaceId) =>
 		join(logs, `${encodeURIComponent(workspaceId)}.jsonl`);
-	let records: AgentRecords<GroupRecord> | undefined;
+	let records: AgentRecords<GroupRecord, WorkspaceId> | undefined;
 	const linesOf = (entries: readonly GroupEntry[]) =>
 		entries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
 	const save: GroupStore["save"] = (workspaceId, state) => {
@@ -123,24 +138,23 @@ export function groupsOnDisk(
 			const loaded = AgentRecords.load(at, GROUP_RECORDS, kept);
 			records = loaded.records;
 			if (loaded.refused !== undefined) refused.push(loaded.refused);
-			const groups = new Map<string, GroupState>();
+			const groups = new Map<WorkspaceId, GroupState>();
 			const there = open();
-			for (const workspaceId of records.agents()) {
+			for (const workspaceId of records.ids()) {
 				if (!there.has(workspaceId)) continue;
 				const record = records.get(workspaceId)!;
 				const path = logOf(workspaceId);
 				let log: GroupEntry[] = [];
 				if (existsSync(path)) {
 					try {
-						log = readFileSync(path, "utf8")
-							.split("\n")
-							.filter((line) => line !== "")
-							.map((line, index) => decodeEntry(JSON.parse(line), index + 1));
+						const read = readLog(readFileSync(path, "utf8"));
+						log = read.log;
+						if (read.left.length > 0) {
+							refused.push(goneOnWithoutSome(path, read.left));
+							writeFileAtomic(path, linesOf(log));
+						}
 					} catch (error: unknown) {
-						if (
-							!(error instanceof SyntaxError || error instanceof RecordRefused)
-						)
-							throw error;
+						if (!(error instanceof RecordRefused)) throw error;
 						const aside = setAside(path);
 						refused.push(
 							unreadFile(
@@ -157,17 +171,23 @@ export function groupsOnDisk(
 				groups.set(workspaceId, { ...record, log });
 			}
 			// A log whose group is gone (its Workspace closed) goes with it. With
-			// the groups unread, no log's is known to be: each is set aside too,
-			// out of the way of the group its Workspace starts next.
+			// a group unread, no log's is known to be: each that no group read is
+			// of is set aside too, out of the way of the group its Workspace starts
+			// next. A file by any other name is not DevHub's to touch.
 			if (existsSync(logs))
 				for (const file of readdirSync(logs)) {
 					if (!file.endsWith(".jsonl")) continue;
 					const path = join(logs, file);
-					const workspaceId = decodeURIComponent(file.slice(0, -6));
+					const workspaceId = file.slice(0, -".jsonl".length);
 					// A newer DevHub's groups stay as they are, and so do their logs.
 					if (isLeftAsItIs(at)) leaveAsItIs(path);
+					else if (
+						!isWorkspaceId(workspaceId) ||
+						records.get(workspaceId) !== undefined
+					)
+						continue;
 					else if (loaded.refused !== undefined) setAside(path);
-					else if (records.get(workspaceId) === undefined) rmSync(path);
+					else rmSync(path);
 				}
 			return { groups, refused };
 		},
@@ -183,8 +203,10 @@ export function groupsOnDisk(
 	};
 }
 
-const GROUP_RECORDS: AgentRecordsKind<GroupRecord> = {
+const GROUP_RECORDS: AgentRecordsKind<GroupRecord, WorkspaceId> = {
+	id: workspaceIdWritten,
 	key: "groups",
+	called: "ワークスペースのグループ",
 	lost: "ワークスペースのグループは空から始めます（ログは groups フォルダに .corrupt を付けて残しています）",
 	decode: (value, workspaceId) => decodeRecord(value, workspaceId),
 };
@@ -194,8 +216,7 @@ function refuse(what: string): never {
 }
 
 function object(value: unknown, what: string): Record<string, unknown> {
-	if (typeof value !== "object" || value === null || Array.isArray(value))
-		refuse(`${what} is not an object`);
+	if (!isRecord(value)) refuse(`${what} is not an object`);
 	return value as Record<string, unknown>;
 }
 
@@ -204,9 +225,13 @@ function string(value: unknown, what: string): string {
 	return value;
 }
 
+/** An Agent's id, as DevHub wrote it. */
+function agent(value: unknown, what: string): AgentId {
+	return agentIdWritten(value) ?? refuse(`${what} is not an id`);
+}
+
 function count(value: unknown, what: string): number {
-	if (typeof value !== "number" || !Number.isInteger(value) || value < 0)
-		refuse(`${what} is not a whole number`);
+	if (!isWhole(value, 0)) refuse(`${what} is not a whole number`);
 	return value;
 }
 
@@ -224,14 +249,14 @@ function decodeWhy(value: unknown, what: string): GroupWhy {
 	return refuse(`${what} is neither the person's nor a 指名`);
 }
 
-function decodeRecord(value: unknown, workspaceId: string): GroupRecord {
+function decodeRecord(value: unknown, workspaceId: WorkspaceId): GroupRecord {
 	const at = `the group of ${workspaceId}`;
 	const record = object(value, at);
 	const members = list(record["members"], `${at}'s members`).map(
 		(each, index): GroupMember => {
 			const one = object(each, `${at}'s member ${String(index)}`);
 			return {
-				agentId: string(one["agentId"], "a member's agent"),
+				agentId: agent(one["agentId"], "a member's agent"),
 				handle: string(one["handle"], "a member's handle"),
 				kind: string(one["kind"], "a member's kind"),
 				cursor: count(one["cursor"], "a member's cursor"),
@@ -245,7 +270,7 @@ function decodeRecord(value: unknown, workspaceId: string): GroupRecord {
 	const queue = list(record["queue"], `${at}'s queue`).map((each): GroupDue => {
 		const one = object(each, `${at}'s queue`);
 		return {
-			agentId: string(one["agentId"], "a due turn's agent"),
+			agentId: agent(one["agentId"], "a due turn's agent"),
 			why: decodeWhy(one["why"], "a due turn's reason"),
 		};
 	});
@@ -253,7 +278,7 @@ function decodeRecord(value: unknown, workspaceId: string): GroupRecord {
 		(each): GroupHeld => {
 			const one = object(each, `${at}'s held 指名`);
 			return {
-				agentId: string(one["agentId"], "a held 指名's agent"),
+				agentId: agent(one["agentId"], "a held 指名's agent"),
 				by: string(one["by"], "a held 指名's asker"),
 			};
 		},
@@ -265,7 +290,7 @@ function decodeRecord(value: unknown, workspaceId: string): GroupRecord {
 		if (stage !== "queued" && stage !== "written")
 			refuse(`${at}'s floor is neither queued nor written`);
 		floor = {
-			agentId: string(one["agentId"], "the floor's agent"),
+			agentId: agent(one["agentId"], "the floor's agent"),
 			why: decodeWhy(one["why"], "the floor's reason"),
 			round: count(one["round"], "the floor's round"),
 			upTo: count(one["upTo"], "the floor's range"),
@@ -277,7 +302,7 @@ function decodeRecord(value: unknown, workspaceId: string): GroupRecord {
 				if (typeof ask["held"] !== "boolean")
 					refuse("a 指名 is not held or not");
 				return {
-					agentId: string(ask["agentId"], "a 指名's agent"),
+					agentId: agent(ask["agentId"], "a 指名's agent"),
 					held: ask["held"],
 				};
 			}),
@@ -297,10 +322,57 @@ function decodeRecord(value: unknown, workspaceId: string): GroupRecord {
 	};
 }
 
+/**
+ * A log's entries, and the lines that do not read. Entries are found by their
+ * place, so a note stands in the place of each of those; a line that is not in
+ * its own place refuses the log.
+ */
+function readLog(text: string): {
+	readonly log: GroupEntry[];
+	readonly left: { readonly record: string; readonly why: string }[];
+} {
+	const left: { readonly record: string; readonly why: string }[] = [];
+	const log: GroupEntry[] = [];
+	for (const [index, line] of text
+		.split("\n")
+		.filter((one) => one !== "")
+		.entries()) {
+		const n = index + 1;
+		let value: unknown;
+		try {
+			value = JSON.parse(line);
+			if (isRecord(value) && value["n"] !== undefined && value["n"] !== n)
+				throw new LogOutOfOrder(
+					`log entry ${String(n)} is numbered ${String(value["n"])}`,
+				);
+			log.push(decodeEntry(value, n));
+		} catch (error: unknown) {
+			if (
+				error instanceof LogOutOfOrder ||
+				!(error instanceof SyntaxError || error instanceof RecordRefused)
+			)
+				throw error;
+			left.push({
+				record: `${String(n)} 番目の発言`,
+				why:
+					error instanceof SyntaxError ? "it is not JSON" : failureText(error),
+			});
+			log.push({
+				n,
+				at: log.at(-1)?.at ?? 0,
+				kind: "note",
+				text: "ここにあった発言は、記録を読めなかったため残っていません。",
+			});
+		}
+	}
+	return { log, left };
+}
+
+/** An entry that is not where its number says: what refers to entries by number cannot go on. */
+class LogOutOfOrder extends RecordRefused {}
+
 function decodeEntry(value: unknown, n: number): GroupEntry {
 	const entry = object(value, `log entry ${String(n)}`);
-	if (entry["n"] !== n)
-		refuse(`log entry ${String(n)} is numbered ${String(entry["n"])}`);
 	const at = count(entry["at"], "an entry's time");
 	switch (entry["kind"]) {
 		case "person":
@@ -321,7 +393,7 @@ function decodeEntry(value: unknown, n: number): GroupEntry {
 				n,
 				at,
 				kind: "said",
-				agentId: string(entry["agentId"], "a 発言's agent"),
+				agentId: agent(entry["agentId"], "a 発言's agent"),
 				handle: string(entry["handle"], "a 発言's handle"),
 				text: string(entry["text"], "a 発言's words"),
 				asked: list(entry["asked"], "a 発言's 指名").map((one) =>

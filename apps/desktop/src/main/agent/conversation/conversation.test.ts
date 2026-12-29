@@ -8,6 +8,8 @@
  * fixture recorded. The adapter is the real Claude adapter.
  */
 
+import { HandClock } from "../../../model/clock.testKit.js";
+import { aPendingMessage } from "../../../model/conversation.testKit.js";
 import type { Clock } from "../../../model/clock.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
 import { conversationWith } from "./ports.testKit.js";
@@ -33,7 +35,6 @@ import {
 import { applyEvent } from "../../../model/transcriptFold.js";
 import type { AgentConversation } from "./conversation.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import { HandClock } from "./limitResume.testKit.js";
 import { observeConversation } from "./reading.js";
 import { HostLinkFailure } from "./hostFailure.js";
 import { SendLedger } from "../../../model/sendLedger.js";
@@ -47,13 +48,12 @@ import { join } from "node:path";
 import { CONFIG_SCHEMA_VERSION } from "../../../model/configTables/index.js";
 import { RunningSettings } from "../../shell/runningSettings.js";
 import { writeFileSync } from "node:fs";
-import { ConfigStore } from "../../../model/configStore.js";
-import { profileLocations, DEFAULT_PROFILE } from "../../../model/profile.js";
 import {
 	limitResumeSettingsOf,
 	sleepSettingsOf,
 } from "../../shell/agentConversations.js";
 import { spelled } from "../../../model/tomlPath.js";
+import { settingsIn } from "../../shell/runningSettings.testKit.js";
 
 describe("a conversation followed live", () => {
 	it("says another request and what was said last at rest in its facts, whatever its status", async () => {
@@ -339,13 +339,14 @@ describe("a message DevHub injects", () => {
 		await settle();
 		// The CLI takes it in silence: what matters is the line and the facts.
 		host.onWrite = () => undefined;
-		await conversation.given({
-			id: newPendingId(),
-			text: "Run pwd with Bash",
-			images: [],
-			state: { kind: "waiting" },
-			devhub: { origin: "injection" },
-		});
+		await conversation.given(
+			aPendingMessage({
+				id: newPendingId(),
+				text: "Run pwd with Bash",
+				state: { kind: "waiting" },
+				devhub: { origin: "injection" },
+			}),
+		);
 		await settle();
 		expect(JSON.parse(host.inLog.at(-1)!.line)).toMatchObject({
 			devhub_origin: "injection",
@@ -637,10 +638,7 @@ describe("a settings file DevHub cannot use", () => {
 
 	async function settingsFrom(text: string): Promise<RunningSettings> {
 		writeFileSync(file, text, "utf8");
-		return RunningSettings.load(
-			new ConfigStore({ file }),
-			profileLocations(DEFAULT_PROFILE, directory),
-		);
+		return settingsIn(directory);
 	}
 
 	function following(settings: RunningSettings): {

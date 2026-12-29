@@ -35,11 +35,14 @@
  * them, under the policy it has anyway.
  */
 
-import { contentTypeOf } from "../contentTypes.js";
+import { limitLength } from "../../model/amounts.js";
+import { doctypeApart } from "../../model/htmlPolicy.js";
+import { servedTypeOf } from "../contentTypes.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
 	FRAME_SCHEME,
+	frameOrigin,
 	FRAME_GONE,
 	WEB_FRAME_CALLS,
 	type FrameTheme,
@@ -49,7 +52,7 @@ import {
 import { failureText } from "../../model/failure.js";
 import { electron } from "../electron.js";
 import { answerCalls, pageIpc } from "../pageIpc.js";
-import { APP_ROOT } from "./appRoot.js";
+import { builtPath } from "./appRoot.js";
 import { PAGE_REQUEST_TIMEOUT_MS } from "../../ipc/extensionHost.js";
 
 /** The scheme's privileges, registered before `ready` (`main.ts`). */
@@ -74,11 +77,11 @@ const READ_TIMEOUT_MS = PAGE_REQUEST_TIMEOUT_MS + 5_000;
  * URL, not a folder: no Workspace's `.devhub` is under it.
  */
 const PARTS_PATH = ".devhub/";
-const PARTS_DIRECTORY = join(APP_ROOT, "out", "frame-parts");
+const PARTS_DIRECTORY = builtPath("frameParts");
 
 /** A frame's policy: its own token's files and nothing else. */
 export function frameCsp(token: string): string {
-	const own = `${FRAME_SCHEME}://${token}`;
+	const own = frameOrigin(token);
 	return [
 		"default-src 'none'",
 		`script-src ${own} 'unsafe-inline' 'wasm-unsafe-eval'`,
@@ -206,9 +209,8 @@ export function withFrameScript(html: string, properties: FrameTheme): string {
 					.map(([name, value]) => `${name}:${value};`)
 					.join("")}}</style>`;
 	const prelude = `${theme}<script>${FRAME_SCRIPT}</script>`;
-	const doctype = /^\uFEFF?\s*<!doctype[^>]*>/iu.exec(html);
-	if (doctype === null) return prelude + html;
-	return doctype[0] + prelude + html.slice(doctype[0].length);
+	const [doctype, rest] = doctypeApart(html);
+	return doctype + prelude + rest;
 }
 
 /** Each registered token's page, and the appearance its document starts in. */
@@ -264,7 +266,7 @@ function ask(
 			waiting.delete(id);
 			resolve({
 				id,
-				error: `the page did not answer in ${String(READ_TIMEOUT_MS / 1000)} s`,
+				error: `the page did not answer in ${limitLength(READ_TIMEOUT_MS, "en")}`,
 			});
 		}, READ_TIMEOUT_MS);
 		waiting.set(id, {
@@ -279,6 +281,15 @@ function ask(
 	});
 }
 
+/** `page` lets go of its frame `token`; nothing where the token is another page's. */
+function unregister(
+	page: Electron.WebContents,
+	token: string,
+	session: Electron.Session,
+): void {
+	if (registered.get(token)?.page === page) forget(token, session);
+}
+
 /**
  * A frame gone: its token serves no more, and what its origin stored (its
  * origin is its token's alone, so nothing will read it again) is cleared.
@@ -286,7 +297,7 @@ function ask(
 function forget(token: string, session: Electron.Session): void {
 	registered.delete(token);
 	session
-		.clearStorageData({ origin: `${FRAME_SCHEME}://${token}` })
+		.clearStorageData({ origin: frameOrigin(token) })
 		.catch((error: unknown) => {
 			console.error(
 				`the storage of frame ${token} could not be cleared: ${failureText(error)}`,
@@ -303,10 +314,7 @@ async function part(token: string, name: string): Promise<Response> {
 		return new Response(
 			new Uint8Array(await readFile(join(PARTS_DIRECTORY, name))),
 			{
-				headers: frameHeaders(
-					token,
-					contentTypeOf(name) ?? "application/octet-stream",
-				),
+				headers: frameHeaders(token, servedTypeOf(name)),
 			},
 		);
 	} catch (error) {
@@ -335,11 +343,11 @@ export function installWebFrames(): void {
 			const { session } = page;
 			registered.set(token, { page, theme });
 			page.once("destroyed", () => {
-				if (registered.get(token)?.page === page) forget(token, session);
+				unregister(page, token, session);
 			});
 		},
 		unregister: (page, token) => {
-			if (registered.get(token)?.page === page) forget(token, page.session);
+			unregister(page, token, page.session);
 		},
 		answer: (page, answer) => {
 			const one = waiting.get(answer.id);
@@ -365,7 +373,7 @@ export function installWebFrames(): void {
 			return part(token, path.slice(PARTS_PATH.length));
 		const answer = await ask(frame.page, { token, path });
 		if ("error" in answer) return refusal(token, 404, answer.error);
-		const type = contentTypeOf(path) ?? "application/octet-stream";
+		const type = servedTypeOf(path);
 		if (type.startsWith("text/html")) {
 			const html = withFrameScript(
 				new TextDecoder().decode(answer.bytes),

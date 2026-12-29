@@ -32,7 +32,7 @@ import { PassThrough, Writable } from "node:stream";
 
 import { failureText } from "../../model/failure.js";
 import type { CommandSpec } from "./childRun.js";
-import { programWhy } from "../../model/programSaid.js";
+import { programWhy, stderrEnd } from "../../model/programSaid.js";
 
 /*
  * What the hub knows too (`cli/hub.go`) is held to these by
@@ -132,6 +132,9 @@ class HubError extends Error {
 	}
 }
 
+/** Whether what is started is given a stdin. */
+export type StdinMode = "pipe" | "none";
+
 /**
  * One child on the far side, as `spawn`'s `ChildProcess` would have been.
  *
@@ -150,7 +153,7 @@ export class HubChild extends EventEmitter {
 	constructor(
 		private readonly connection: HubConnection,
 		private readonly id: number,
-		stdinMode: "pipe" | "none",
+		stdinMode: StdinMode,
 	) {
 		super();
 		let ended = false;
@@ -196,8 +199,7 @@ export class HubChild extends EventEmitter {
 
 	kill(signal: NodeJS.Signals | number = "SIGTERM"): boolean {
 		if (this.#over) return false;
-		const name =
-			typeof signal === "number" ? "TERM" : signal.replace(/^SIG/u, "");
+		const name = typeof signal === "number" ? "SIGTERM" : signal;
 		this.connection.send(HUB_FRAME.kill, this.id, Buffer.from(name, "utf8"));
 		return true;
 	}
@@ -229,6 +231,13 @@ export class HubChild extends EventEmitter {
 	}
 }
 
+/** What the hub is asked to start (`hubStart` in `cli/hub.go`). */
+export interface HubStart {
+	/** For `/bin/sh -c`. */
+	readonly script: string;
+	readonly stdin: StdinMode;
+}
+
 /** One running hub, and the children it carries. */
 class HubConnection {
 	readonly #process: ChildProcess;
@@ -247,8 +256,8 @@ class HubConnection {
 		this.#process.stdout?.on("data", (chunk: Buffer) => {
 			for (const frame of this.#reader.push(chunk)) this.#frame(frame);
 		});
-		this.#process.stderr?.on("data", (chunk: Buffer) => {
-			this.#stderr = (this.#stderr + chunk.toString("utf8")).slice(-4096);
+		this.#process.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+			this.#stderr = stderrEnd(this.#stderr, chunk);
 		});
 		// A write to a hub that is going is answered by its `close`, which
 		// fails every child; the EPIPE says nothing more.
@@ -268,7 +277,7 @@ class HubConnection {
 		return this.#gone;
 	}
 
-	start(script: string, stdinMode: "pipe" | "none"): HubChild {
+	start(script: string, stdinMode: StdinMode): HubChild {
 		const id = this.#nextId++;
 		const child = new HubChild(this, id, stdinMode);
 		this.#children.set(id, child);
@@ -276,10 +285,7 @@ class HubConnection {
 			HUB_FRAME.start,
 			id,
 			Buffer.from(
-				JSON.stringify({
-					script,
-					stdin: stdinMode === "pipe" ? "pipe" : "none",
-				}),
+				JSON.stringify({ script, stdin: stdinMode } satisfies HubStart),
 				"utf8",
 			),
 		);
@@ -361,7 +367,7 @@ const hubs = new Map<string, HubConnection>();
 /** A child through `route`'s hub, starting the hub if none is running. */
 export function spawnThroughHub(
 	route: HubRoute,
-	stdinMode: "pipe" | "none",
+	stdinMode: StdinMode,
 ): HubChild {
 	let hub = hubs.get(route.key);
 	if (hub === undefined || hub.gone) {

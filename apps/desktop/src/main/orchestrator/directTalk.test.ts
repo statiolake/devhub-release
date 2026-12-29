@@ -1,3 +1,4 @@
+import { nextMoment } from "../../model/waiting.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
 import { escalationId } from "../../model/orchestrationIds.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
@@ -13,7 +14,6 @@ import {
 	ORCH,
 	WORKER,
 	OTHER,
-	tick,
 	world,
 	REC,
 	BODY,
@@ -78,13 +78,13 @@ describe("the person's words", () => {
 			title: "q",
 			markdown: BODY,
 		});
-		await tick();
+		await nextMoment();
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		run.service.modes.setMode("off");
-		await tick();
+		await nextMoment();
 		await run.service.answers.give(one.id, YES_REPLY, YES_REPLY);
-		await tick();
+		await nextMoment();
 		expect(run.sent.map(withoutMemory)).toEqual([
 			`!1 「${YES_REPLY}」\n${answerAbout({ id: task.id, title: "移行" }, escalationId(1), "q")}\n推奨どおり: 推奨どおりに進める`,
 			answeredNext(one.id),
@@ -107,7 +107,7 @@ describe("the person's words", () => {
 		run.status(WORKER, "working", true);
 		run.status(WORKER, "idle");
 		run.status(WORKER, "working");
-		await tick();
+		await nextMoment();
 		expect(run.of("task.human_direct")).toEqual([]);
 		// Not the person's words: the question stays open.
 		expect(
@@ -131,9 +131,9 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 	it("writing to a task's agent starts direct talk: a fact on the agent, the notice before their words, no escalation", async () => {
 		const run = world({ personSaid: "テストも足して" });
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.store.bind(task.id, { agentId: OTHER, name: "b" }, run.clock.now);
-		run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now);
-		expect(run.service.board.wire().agentStates[WORKER]?.orchestrated).toBe(
+		run.store.bind(task.id, { agentId: OTHER, name: "b" }, run.clock.now());
+		run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now());
+		expect(run.service.board.wire().agentStates[WORKER]?.canDirectTalk).toBe(
 			true,
 		);
 		expect(run.service.directTalk.personSent(WORKER)).toBe(
@@ -144,9 +144,9 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 			if (i > 0)
 				expect(run.service.directTalk.personSent(WORKER)).toBeUndefined();
 			run.status(WORKER, "working");
-			await tick();
+			await nextMoment();
 			run.status(WORKER, "idle");
-			await tick();
+			await nextMoment();
 		}
 		// Returned for the composer, not sent on its own.
 		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
@@ -170,7 +170,7 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 		expect(ruled(run)).toEqual([]);
 		run.to.length = 0;
 		run.service.directTalk.setDirectTalk(WORKER, false);
-		await tick();
+		await nextMoment();
 		expect(run.service.directTalk.isDirectTalk(WORKER)).toBe(false);
 		expect(talkOf(run, task.id)).toBeUndefined();
 		// The member is told by the loop (the task's instruction, DevHub's).
@@ -193,13 +193,13 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 		expect(told()).toEqual([]);
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
-		await tick();
+		await nextMoment();
 		expect(told()).toHaveLength(1);
 		expect(told()[0]).toContain("マスターの直接会話が終わりました");
 		expect(run.of("person.answered")).toEqual([]);
 		// Off again: nothing more.
 		run.service.directTalk.setDirectTalk(WORKER, false);
-		await tick();
+		await nextMoment();
 		expect(told()).toHaveLength(1);
 	});
 
@@ -212,7 +212,7 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 		// The person's words are no event: never held,
 		// not even by their own talk with the member.
 		run.service.memberWords.instruct(task.id, "テストを足して");
-		await tick();
+		await nextMoment();
 		expect(
 			run.to
 				.filter((one) => one.agent === WORKER)
@@ -225,13 +225,13 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 		for (let pass = 0; pass < 4; pass++) {
 			run.later(60 * 60_000);
 			run.service.observe();
-			await tick();
+			await nextMoment();
 		}
 		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
 		expect(ruled(run)).toEqual([]);
 		// Off: messages reach it again, the loop's.
 		run.service.directTalk.setDirectTalk(WORKER, false);
-		await tick();
+		await nextMoment();
 		const sent = run.to.filter((one) => one.agent === WORKER);
 		expect(sent.map((one) => one.text).join("\n")).toContain(
 			directLeaveMessage(),
@@ -254,7 +254,7 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 		});
 		run.service.directTalk.personSent(WORKER);
 		run.status(WORKER, "working");
-		await tick();
+		await nextMoment();
 		expect(run.service.escalations.byId(one.id)).toBeDefined();
 		expect(run.service.directTalk.isDirectTalk(WORKER)).toBe(true);
 		// Managed on no task: nothing to hold, the words just go.
@@ -266,7 +266,7 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 		expect(quiet.service.directTalk.personSent(OTHER)).toBeUndefined();
 		quiet.status(OTHER, "working");
 		expect(quiet.service.directTalk.personSent(ORCH)).toBeUndefined();
-		await tick();
+		await nextMoment();
 		expect(ruled(quiet)).toEqual([]);
 		expect(quiet.service.board.wire().agentStates[OTHER]).toBeUndefined();
 	});

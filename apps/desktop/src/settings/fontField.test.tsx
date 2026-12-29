@@ -20,7 +20,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FONT_FAMILY_RULE } from "../model/fontFamily";
 import { terminalFontStack } from "../shell/terminal/theme";
 import { SettingsApp } from "./SettingsApp";
-import type { SettingsClient } from "./client";
+import type { SettingsApi } from "../ipc/settings";
 import { testClient, testConfig, TEST_SAVE_QUIET_MS } from "./settings.testKit";
 
 afterEach(() => {
@@ -43,7 +43,7 @@ function harness(terminalFontFamily = "SF Mono") {
   };
 }
 
-async function openFontField(client: SettingsClient) {
+async function openFontField(client: SettingsApi) {
   render(<SettingsApp client={client} />);
   // General, not Terminal: the field styles the Agent pane, which is the one
   // text surface DevHub still draws for itself.

@@ -38,10 +38,6 @@
 
 .conversation-workflow-meter {
   display: flex;
-  overflow: hidden;
-  height: var(--space-1);
-  border-radius: var(--radius-pill);
-  background: var(--wash);
 }
 
 .conversation-workflow-meter-done {
@@ -100,15 +96,7 @@
 }
 
 .conversation-workflow-agent-result {
-  overflow: auto;
   max-height: 12lh;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-medium);
-  margin: 0;
-  background: var(--sunken);
-  font-size: var(--text-small);
-  line-height: var(--leading-code);
-  white-space: pre-wrap;
 }
 
 .conversation-workflow-agent-result[data-error] {

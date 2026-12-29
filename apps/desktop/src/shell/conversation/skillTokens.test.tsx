@@ -1,15 +1,10 @@
+import { aSlashCommand } from "../../model/conversation.testKit";
 import { describe, expect, it } from "vitest";
 import type { SlashCommand } from "../../model/conversation";
 import { skillWords, tokenizeSkills } from "./skillTokens";
 
 function command(trigger: "/" | "$", name: string): SlashCommand {
-  return {
-    trigger,
-    name,
-    description: "",
-    argumentHint: undefined,
-    route: "message",
-  };
+  return aSlashCommand({ trigger, name, route: "message" });
 }
 
 const WORDS = skillWords([

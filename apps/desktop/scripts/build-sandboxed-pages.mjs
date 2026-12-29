@@ -21,6 +21,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import { COMMONJS_PACKAGE_JSON, layout, PAGE_TARGET } from "./targets.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const source = join(root, "src");
@@ -45,7 +46,7 @@ async function buildSandboxedPage(outDir, { title, page, worker }) {
       logLevel: "warning",
       legalComments: "none",
       // Within Electron 44's Chromium (152).
-      target: "chrome140",
+      target: PAGE_TARGET,
       entryPoints: [join(source, entry)],
       outfile: join(outDir, name),
       ...options,
@@ -60,7 +61,7 @@ async function buildSandboxedPage(outDir, { title, page, worker }) {
   });
   writeFileSync(join(outDir, "index.html"), indexHtml(title));
   // `preload.js` is CommonJS under this app's `"type": "module"`.
-  writeFileSync(join(outDir, "package.json"), '{ "type": "commonjs" }\n');
+  writeFileSync(join(outDir, "package.json"), COMMONJS_PACKAGE_JSON);
   return outDir;
 }
 
@@ -79,6 +80,6 @@ export const buildBrowserScript = (outDir) =>
   });
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  await buildUiRunner(join(root, "out", "ui-runner"));
-  await buildBrowserScript(join(root, "out", "browser-script"));
+  await buildUiRunner(join(root, layout.built.uiRunner));
+  await buildBrowserScript(join(root, layout.built.browserScript));
 }

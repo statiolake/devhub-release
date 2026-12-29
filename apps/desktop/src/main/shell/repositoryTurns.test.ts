@@ -1,5 +1,6 @@
 /** Turns of a repository, and the answers they share: no git in it. */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
 import { describe, expect, it } from "vitest";
 import { CancellationToken } from "../terminal/ports.js";
 import {
@@ -21,8 +22,6 @@ function gate(): { readonly opened: Promise<void>; readonly open: () => void } {
 	return { opened, open };
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
 describe("a repository's turns", () => {
 	it("are one at a time, in the order asked, a failed one included", async () => {
 		const name = repository();
@@ -38,7 +37,7 @@ describe("a repository's turns", () => {
 			seen.push("b");
 			return Promise.resolve("b");
 		});
-		await settle();
+		await nextMoment();
 		expect(seen).toEqual(["a begins"]);
 		first.open();
 		await expect(a).rejects.toThrow("a failed");
@@ -58,7 +57,7 @@ describe("a repository's turns", () => {
 		held.open();
 		await slow;
 		await expect(failed).rejects.toThrow("failed");
-		await settle();
+		await nextMoment();
 		expect(repositoryBusy(name)).toBe(false);
 	});
 
@@ -122,7 +121,7 @@ describe("an answer turns share", () => {
 		const together = [thisMoment(), thisMoment(), thisMoment()].map((moment) =>
 			inRepositoryTurn(name, moment, ask),
 		);
-		await settle();
+		await nextMoment();
 		// While it is on its way: it may miss what this caller knows is there.
 		const later = inRepositoryTurn(name, thisMoment(), ask);
 		first.open();
@@ -164,7 +163,7 @@ describe("an answer turns share", () => {
 			moments[0],
 			(turn) =>
 				turn.shared("fetch", async () => {
-					await settle();
+					await nextMoment();
 					cancel.check();
 					return "stopped";
 				}),

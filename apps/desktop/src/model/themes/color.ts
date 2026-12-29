@@ -12,6 +12,8 @@
  * No filesystem, no DOM: the main process, the pages, the tests and the
  * mock renderer all use the same functions.
  */
+import { clamp } from "../clamp.js";
+import { hexText } from "../hexText.js";
 
 export interface Rgb {
   /** 0–1 each, gamma-encoded sRGB. */
@@ -92,11 +94,7 @@ export function parseCssColor(value: string): Rgba | undefined {
 
 /** Lower-case `#rrggbb`, each channel clamped to the gamut. */
 export function hexOf({ r, g, b }: Rgb): string {
-  const part = (value: number): string =>
-    Math.round(Math.max(0, Math.min(1, value)) * 255)
-      .toString(16)
-      .padStart(2, "0");
-  return `#${part(r)}${part(g)}${part(b)}`;
+  return `#${hexText([r, g, b].map((part) => Math.round(clamp(part, 0, 1) * 255)))}`;
 }
 
 /** Any accepted spelling, normalised to `#rrggbb`. */
@@ -164,7 +162,7 @@ export function oklchOf(hex: string): Oklch {
  * lightness kept) until it fits — CSS Color 4's gamut mapping, by bisection.
  */
 export function hexOfOklch({ l, c, h }: Oklch): string {
-  const lightness = Math.max(0, Math.min(1, l));
+  const lightness = clamp(l, 0, 1);
   const at = (chroma: number): Rgb => {
     const radians = (h * Math.PI) / 180;
     return rgbOfOklab({
@@ -211,7 +209,7 @@ export function paintedOn(top: string, under: string, opacity: number): string {
 export function mix(from: string, to: string, amount: number): string {
   const a = oklabOf(parseHex(from));
   const b = oklabOf(parseHex(to));
-  const t = Math.max(0, Math.min(1, amount));
+  const t = clamp(amount, 0, 1);
   return hexOf(
     rgbOfOklab({
       l: a.l + (b.l - a.l) * t,
@@ -285,4 +283,9 @@ export function withContrast(
 export function shiftLightness(hex: string, delta: number): string {
   const lch = oklchOf(hex);
   return hexOfOklch({ ...lch, l: lch.l + delta });
+}
+
+/** Which of two colours reads better on `ground`: the first where they read as well. */
+export function clearer(one: string, other: string, ground: string): string {
+  return contrast(one, ground) >= contrast(other, ground) ? one : other;
 }

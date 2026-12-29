@@ -8,9 +8,8 @@
  *   environment, with `env` laid over it.
  * - **`resolveProgram`'s search.** A name is looked up on that environment's
  *   `PATH`, a name with a `/` is its own location, and a program that is not
- *   there is a `ProgramUnavailable` whose message is DevHub's sentence for a
- *   missing runtime (`runtimeUnavailable` in DevHub's
- *   `ipc/settings.ts`), word for word.
+ *   there is a `ProgramUnavailable` whose message is DevHub's own sentence
+ *   for a missing runtime (`missingProgram.ts`).
  * - **Argv only**, never a shell string.
  * - **Without the part's Node flags.** Node puts a part's `--permission` and
  *   its grants into the `NODE_OPTIONS` of whatever the part starts, so a
@@ -36,10 +35,12 @@
  */
 
 import type { ExtensionContext } from "../../devhub.js";
+import { killGroup } from "./groupEnd.js";
+import { programMissing, type ProgramLookup } from "./missingProgram.js";
 import { saidWhy } from "./saidWhy.js";
 
-/** How many searched directories the sentence names before it summarises (DevHub's `MAX_SEARCHED_DIRECTORIES`). */
-export const MAX_SEARCHED_DIRECTORIES = 12;
+export type { ProgramLookup };
+
 /** How much of a program's stderr an `ExecError` keeps: the end, where a reason is. */
 export const STDERR_KEPT = 64 * 1024;
 /** How many lines `lines` holds for a reader that is behind before it stops reading the program. */
@@ -68,11 +69,6 @@ export interface ExecOutput {
   readonly stdout: string;
   readonly stderr: string;
 }
-
-/** How a program was looked for (DevHub's `SettingsRuntimeLookupWire`). */
-export type ProgramLookup =
-  | { readonly kind: "path"; readonly directories: readonly string[] }
-  | { readonly kind: "explicit"; readonly path: string };
 
 /** Where a program was looked for, by name. */
 export type ProgramPlace =
@@ -106,7 +102,7 @@ export class ProgramUnavailable extends Error {
   readonly lookup: ProgramLookup;
   readonly place: ProgramPlace;
   constructor(resolved: Extract<ResolvedProgram, { kind: "unavailable" }>) {
-    super(unavailableSentence(resolved));
+    super(programMissing(resolved, placeSaid(resolved.place)));
     this.configured = resolved.configured;
     this.lookup = resolved.lookup;
     this.place = resolved.place;
@@ -293,33 +289,6 @@ export async function resolveProgram(
   return unavailable(ctx, program, options.cwd, env);
 }
 
-// ---- the sentence ----------------------------------------------------------------------
-
-/** The `message` of DevHub's `runtimeUnavailable`, for the same facts. */
-function unavailableSentence(
-  resolved: Extract<ResolvedProgram, { kind: "unavailable" }>,
-): string {
-  const where = placeSaid(resolved.place);
-  if (resolved.lookup.kind === "explicit") {
-    const path = resolved.lookup.path;
-    const named =
-      path === resolved.configured
-        ? path
-        : `'${resolved.configured}' (${path})`;
-    return `DevHub could not find ${named}${where}.`;
-  }
-  const name = `'${resolved.configured}'`;
-  const directories = resolved.lookup.directories;
-  if (directories.length === 0) {
-    return `DevHub could not find ${name} on PATH${where} (PATH is empty).`;
-  }
-  const shown = directories.slice(0, MAX_SEARCHED_DIRECTORIES);
-  const more = directories.length - shown.length;
-  const searched =
-    shown.join(", ") + (more > 0 ? `, and ${String(more)} more` : "");
-  return `DevHub could not find ${name} on PATH${where} (looked in: ${searched}).`;
-}
-
 // ---- Node, reached at run time ---------------------------------------------------------
 
 interface Readable {
@@ -371,6 +340,7 @@ interface Globals {
     readonly env: Readonly<Record<string, string | undefined>>;
     kill(pid: number, signal: string): void;
   };
+  setTimeout(fn: () => void, ms: number): unknown;
 }
 
 const globals = globalThis as unknown as Globals;
@@ -470,27 +440,28 @@ function start(
   let child: Child | undefined;
   let killed = false;
   let killFailure: unknown;
+  let over = false;
   let paused = false;
   const cancelled = () => killed;
-  const killGroup = () => {
+  const kill = () => {
+    if (killed) return;
     killed = true;
-    if (child?.pid === undefined) return;
-    try {
-      nodeProcess().kill(-child.pid, "SIGKILL");
-    } catch (error: unknown) {
-      // ESRCH: the group is already gone, which is what this asks for.
-      // Anything else (macOS says EPERM for a group of zombies only) is
-      // the cancellation's cause, and the program itself is killed.
-      if ((error as { readonly code?: unknown }).code !== "ESRCH") {
-        killFailure ??= error;
-        child.kill("SIGKILL");
-      }
-    }
+    const running = child;
+    if (over || running?.pid === undefined) return;
+    killGroup(running.pid, {
+      kill: (pid, signal) => nodeProcess().kill(pid, signal),
+      later: (act, ms) => globals.setTimeout(act, ms),
+      // The cancellation's cause, and the program itself is killed.
+      refused: (error) => {
+        killFailure = error;
+        running.kill("SIGKILL");
+      },
+    });
   };
   const ended = (async (): Promise<ExecOutput> => {
     const signal = options.signal;
     if (signal?.aborted === true) throw new ExecCancelled(argv);
-    const abort = () => killGroup();
+    const abort = () => kill();
     signal?.addEventListener("abort", abort);
     const env = environment(options.env);
     const { spawn } = await nodeChildProcess();
@@ -559,6 +530,7 @@ function start(
         resolve({ kind: "closed", code, signal: ended }),
       );
     });
+    over = true;
     signal?.removeEventListener("abort", abort);
     if (onLine !== undefined && partial !== "") {
       onLine(withoutCarriageReturn(partial));
@@ -589,7 +561,7 @@ function start(
   })();
   return {
     ended,
-    kill: killGroup,
+    kill,
     pause: () => {
       paused = true;
       child?.stdout.pause();

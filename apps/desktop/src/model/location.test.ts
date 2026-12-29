@@ -1,7 +1,7 @@
+import { codex } from "./agents.testKit.js";
 import { describe, expect, it } from "vitest";
 import { Agent } from "./agent.js";
-import { AgentProfile } from "./agentProfile.js";
-import { agentProfileId, agentId, workspaceId } from "./ids.js";
+import { agentId, workspaceId } from "./ids.js";
 import { DomainErrorCode } from "./domainError.js";
 import {
   abbreviateHome,
@@ -39,12 +39,7 @@ describe("paths", () => {
 });
 
 describe("where a Workspace's folder is", () => {
-  const profile = AgentProfile.create(
-    agentProfileId("codex"),
-    "Codex",
-    "codex",
-    "codex",
-  );
+  const profile = codex;
 
   it("names a machine, or says the folder is on this one", () => {
     expect(workspaceLocation({ kind: "local", path: "/dev/api" })).toEqual({

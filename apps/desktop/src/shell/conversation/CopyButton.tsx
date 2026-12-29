@@ -1,7 +1,11 @@
+import { COPIED_LABEL } from "../../model/noticeWords";
 import { memo } from "react";
-import { useCopied } from "../components/shell/copying";
+import { useCopy } from "../components/shell/copying";
 import { useConversationActions } from "./ConversationContext";
 import { CheckIcon, CopyIcon } from "./icons";
+
+/** What copies an Agent's answer, in the conversation and beside it. */
+export const COPY_ANSWER = "回答をコピー";
 
 /**
  * Put one piece of the transcript on the clipboard: an answer's Markdown
@@ -13,10 +17,7 @@ import { CheckIcon, CopyIcon } from "./icons";
  *
  * An icon and nothing else: what it does is its tooltip and its accessible
  * name. Once the write has resolved the icon becomes a check for a moment,
- * and "Copied" is said to assistive technology (and in the tooltip). A write
- * that failed is handed to the page's root and the button says nothing,
- * because saying "Copied" about a clipboard that was not written is the one
- * thing it must not do.
+ * and "Copied" is said to assistive technology (and in the tooltip).
  */
 export const CopyButton = memo(function CopyButton({
   text,
@@ -31,28 +32,23 @@ export const CopyButton = memo(function CopyButton({
   readonly label: string;
 }) {
   const { writeClipboard, reportFailure } = useConversationActions();
-  const [copiedAt, setCopiedAt] = useCopied<number>();
-
-  const copied = copiedAt !== undefined;
+  const [copied, say] = useCopy(reportFailure);
   return (
     <button
       type="button"
       className="mac-icon-button conversation-copy"
       data-size="small"
       aria-label={label}
-      title={copied ? "コピーしました" : label}
+      title={copied ? COPIED_LABEL : label}
       data-copied={copied || undefined}
       onClick={() => {
-        void (copy ?? (() => writeClipboard(text ?? "")))().then(
-          () => setCopiedAt(Date.now()),
-          reportFailure,
-        );
+        say(copy === undefined ? writeClipboard(text ?? "") : copy());
       }}
     >
       {/* Keyed, so the check springs in rather than swapping. */}
       {copied ? <CheckIcon key="copied" /> : <CopyIcon key="copy" />}
       <span className="mac-sr-only" aria-live="polite">
-        {copied ? "コピーしました" : ""}
+        {copied ? COPIED_LABEL : ""}
       </span>
     </button>
   );

@@ -3,10 +3,10 @@
  * and its one-shot mode.
  */
 
-import type { SessionId } from "../../../../model/ids.js";
+import { isRecord } from "../../../../model/record.js";
+import { type SessionId, asSessionId } from "../../../../model/ids.js";
 import {
 	BARE_INSTRUCTIONS,
-	sessionOf,
 	type OneShotCli,
 	type OneShotRead,
 	type OneShotReply,
@@ -117,20 +117,18 @@ function reply(read: OneShotRead): OneShotReply {
 	let lastError: string | undefined;
 	for (const event of read.messages) {
 		const message = (value: unknown) =>
-			typeof value === "object" &&
-			value !== null &&
+			isRecord(value) &&
 			typeof (value as Record<string, unknown>)["message"] === "string"
 				? ((value as Record<string, unknown>)["message"] as string)
 				: undefined;
 		switch (event["type"]) {
 			case "thread.started":
-				session = sessionOf(event["thread_id"]) ?? session;
+				session = asSessionId(event["thread_id"]) ?? session;
 				break;
 			case "item.completed": {
 				const item = event["item"];
 				if (
-					typeof item === "object" &&
-					item !== null &&
+					isRecord(item) &&
 					(item as Record<string, unknown>)["type"] === "agent_message" &&
 					typeof (item as Record<string, unknown>)["text"] === "string"
 				)

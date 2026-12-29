@@ -3,9 +3,9 @@
  * offered, their buttons and their keys.
  */
 
-import { workspaceOfTask } from "../../model/taskPlaces";
+import { isChord } from "../../model/keyPress";
+import { workspaceOfTask } from "../../ipc/taskPlaces";
 import { typesText } from "../typesText";
-import type { TaskCommandsWire } from "../../ipc/extensionCommands";
 import {
   createContext,
   type ReactElement,
@@ -18,15 +18,16 @@ import {
   taskCommandContext,
   type TaskCommandOffer,
   taskCommandOffers,
+  type ExtensionTaskEntries,
 } from "../../model/taskCommands";
 import { shellBridge } from "../window/bridge";
 import { displayKeys, withKeys } from "../../model/keyNotation";
 import { LinkWorkspaces } from "./taskPlaces";
 
-export const NO_TASK_COMMANDS: readonly TaskCommandsWire[] = [];
+export const NO_TASK_COMMANDS: readonly ExtensionTaskEntries[] = [];
 
 /** The enabled extensions' task entries (`AppSnapshotWire.taskCommands`). */
-export const TaskCommands = createContext<readonly TaskCommandsWire[]>([]);
+export const TaskCommands = createContext<readonly ExtensionTaskEntries[]>([]);
 
 /**
  * The extensions' entries offered on a task's popover, in the extensions'
@@ -72,8 +73,7 @@ export function takeTaskKey(
   offers: readonly TaskCommandOffer[],
   reportFailure: (error: unknown) => void,
 ): boolean {
-  if (event.metaKey || event.ctrlKey || event.altKey || typesText(event.target))
-    return false;
+  if (isChord(event) || typesText(event.target)) return false;
   const offer = offers.find((one) => one.entry.key === event.key);
   if (offer === undefined) return false;
   event.preventDefault();

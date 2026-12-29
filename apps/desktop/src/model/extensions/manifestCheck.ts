@@ -4,16 +4,16 @@
  * the rules between fields. Nothing of an extension is run for it.
  */
 
+import { keyUnder } from "../keyUnder.js";
 import type {
   Capability,
   PartRole,
 } from "../../../../../packages/extension-api/devhub.js";
 import { failureText } from "../failure.js";
-import { type ExtensionManifest, PART_ROLES } from "./manifest.js";
+import { type ExtensionManifest, PART_ROLES, rolesOf } from "./manifest.js";
 import { manifest, NO_SUCH_PART, otherApiSentence } from "./manifestShape.js";
 import {
   Findings,
-  join,
   type ManifestProblem,
   type Partly,
   type ShapeOf,
@@ -198,15 +198,15 @@ const secrets: Rule = (read, found) => {
     const at = `secrets[${String(index)}]`;
     const owner = part && read.parts?.[part];
     if (part !== undefined && owner === undefined)
-      found.refuse(join(at, "part"), NO_SUCH_PART);
+      found.refuse(keyUnder(at, "part"), NO_SUCH_PART);
     if (owner?.capabilities?.includes("secrets") === false)
       found.refuse(
-        join(at, "part"),
+        keyUnder(at, "part"),
         `${String(part)} パートは "secrets" を宣言していません`,
       );
     if (slot === undefined) return;
     if (slots.has(slot))
-      found.refuse(join(at, "slot"), `"${slot}" が重複しています`);
+      found.refuse(keyUnder(at, "slot"), `"${slot}" が重複しています`);
     slots.add(slot);
   });
   for (const { role, part, at } of partsOf(read))
@@ -232,12 +232,12 @@ const serverNames: Rule = (read, found) => {
         : undefined;
       if (gate === undefined)
         found.refuse(
-          join(at, "enabledBy"),
+          keyUnder(at, "enabledBy"),
           `${JSON.stringify(enabledBy)} を指定していますが、この拡張機能の設定ではありません`,
         );
       else if (gate.schema?.type !== "boolean")
         found.refuse(
-          join(at, "enabledBy"),
+          keyUnder(at, "enabledBy"),
           `${enabledBy} を指定していますが、boolean の設定ではありません`,
         );
     }
@@ -247,19 +247,19 @@ const serverNames: Rule = (read, found) => {
       read.command?.palette?.some(({ id }) => id === statusCommand) !== true
     )
       found.refuse(
-        join(at, "statusCommand"),
+        keyUnder(at, "statusCommand"),
         `${JSON.stringify(statusCommand)} を指定していますが、この拡張機能の command.palette の id ではありません`,
       );
     // Its word opens the extension's page, or runs a command: one.
     if (statusPage !== true) continue;
     if (statusCommand !== undefined)
       found.refuse(
-        join(at, "statusPage"),
+        keyUnder(at, "statusPage"),
         "statusCommand と同時には指定できません。ステータスバーの語を押したときの動作はどちらか 1 つです",
       );
     if (read.page === undefined)
       found.refuse(
-        join(at, "statusPage"),
+        keyUnder(at, "statusPage"),
         "この拡張機能には page がありません。ステータスバーの上に開くページを page で宣言してください",
       );
   }
@@ -279,7 +279,7 @@ export function validateManifest(value: unknown): ManifestResult {
     return { ok: false, problems: found.problems };
   const { command: declared, ...rest } = read;
   // Not in the manifest: the `ui` part's, else the first's, and there is one.
-  const first = PART_ROLES.find((role) => read.parts[role] !== undefined);
+  const first = rolesOf(read)[0];
   return {
     ok: true,
     manifest: {

@@ -22,7 +22,8 @@ import {
 	flushUnwrittenFiles,
 	onUnwrittenFiles,
 } from "../storage/unwrittenFiles.js";
-import { TASKS_FILE, TaskStore } from "./taskStore.js";
+import { TaskStore } from "./taskStore.js";
+import { TASKS_FILE } from "../../model/tasksFile.js";
 import type { TaskStoreIo } from "./tasksOnDisk.js";
 
 const dirs: string[] = [];

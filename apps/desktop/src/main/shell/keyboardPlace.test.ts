@@ -3,6 +3,7 @@
  * move or a click takes it out, and what Back does over an open lightbox.
  */
 
+import { aWorkspaceId, aBrowserTabId } from "../../model/ids.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserIntent } from "../../model/intents.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
@@ -200,7 +201,10 @@ describe("Back", () => {
 
 	it("asked over a browser pane walks that tab's own history, never the window's", () => {
 		const { keyboard, dispatched, walked, model } = world();
-		keyboard.history("forward", "pageHost", { workspaceId: "w9", tab: 4 });
+		keyboard.history("forward", "pageHost", {
+			workspaceId: aWorkspaceId("w9"),
+			tab: aBrowserTabId(4),
+		});
 		// From where the keyboard is, no tab named: the one in front.
 		const workspaceId = "w1" as ReturnType<typeof model.selectedWorkspaceId>;
 		vi.spyOn(model, "selectedWorkspaceId").mockReturnValue(workspaceId);

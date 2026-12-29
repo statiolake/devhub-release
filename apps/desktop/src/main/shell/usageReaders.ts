@@ -108,6 +108,7 @@
  * reader's reading of it.)
  */
 
+import { tookSeconds, limitLength } from "../../model/amounts.js";
 import {
 	PlaintextSecretRefused,
 	processProfileOf,
@@ -129,6 +130,7 @@ import {
 	NamedFailure,
 	reasonOf,
 	withReason,
+	saysItself,
 } from "../../model/failure.js";
 import { CLAUDE_USAGE_FLAGS } from "../agent/conversation/claude/argv.js";
 import { APP_SERVER } from "../agent/conversation/codex/argv.js";
@@ -338,12 +340,10 @@ function usageSource(
 	}
 }
 
-function seconds(ms: number): string {
-	return `${(ms / 1000).toFixed(1)} s`;
-}
-
 function delay(ms: number): string {
-	return ms >= 60_000 ? `${String(Math.round(ms / 60_000))} min` : seconds(ms);
+	return ms >= 60_000
+		? limitLength(Math.round(ms / 60_000) * 60_000, "en")
+		: tookSeconds(ms);
 }
 
 /** The readers, once started. */
@@ -354,6 +354,14 @@ export interface UsageReaders {
 	 * early.
 	 */
 	wake(): void;
+}
+
+/** The profile whose account Claude's or Codex's readout is of: the first of its kind. */
+export function readProfile(
+	cli: Exclude<LimitedCli, "antigravity">,
+	profiles: readonly ConfiguredAgentProfile[],
+): ConfiguredAgentProfile | undefined {
+	return profiles.find((one) => one.kind === cli);
 }
 
 /**
@@ -443,7 +451,7 @@ export function startUsageReaders(deps: UsageReadersDeps): UsageReaders {
 			} catch (failure) {
 				// What a CLI answers and DevHub does not read is said as such,
 				// with what was wrong with it for the log.
-				throw failure instanceof Refusal || failure instanceof NamedFailure
+				throw saysItself(failure)
 					? failure
 					: new Refusal(
 							"the answer is not one DevHub reads",
@@ -506,8 +514,8 @@ export function startUsageReaders(deps: UsageReadersDeps): UsageReaders {
 						READ_TIMEOUT_MS,
 						() =>
 							new Refusal(
-								`the usage read was not answered within ${String(READ_TIMEOUT_MS / 1000)} s`,
-								`${LIMITED_CLI_NAMES[cli]} が ${String(READ_TIMEOUT_MS / 1000)} 秒以内に答えませんでした。`,
+								`the usage read was not answered within ${limitLength(READ_TIMEOUT_MS, "en")}`,
+								`${LIMITED_CLI_NAMES[cli]} が ${limitLength(READ_TIMEOUT_MS)}以内に答えませんでした。`,
 							),
 					);
 				} catch (failure) {
@@ -533,7 +541,7 @@ export function startUsageReaders(deps: UsageReadersDeps): UsageReaders {
 					deps.deliver(cli, outcome.reading);
 					note(
 						"read",
-						`read in ${seconds(took)}: ${
+						`read in ${tookSeconds(took)}: ${
 							outcome.reading.kind === "no_plan_limits"
 								? "no plan limits"
 								: outcome.reading.windows.length === 0
@@ -566,10 +574,10 @@ export function startUsageReaders(deps: UsageReadersDeps): UsageReaders {
 						}
 						note(
 							`failed: ${text}`,
-							`failed after ${seconds(took)}: ${text}${tail}`,
+							`failed after ${tookSeconds(took)}: ${text}${tail}`,
 						);
 					} else {
-						note("none", `${text} (in ${seconds(took)})${tail}`);
+						note("none", `${text} (in ${tookSeconds(took)})${tail}`);
 					}
 				}
 				// Until the next reading is due: the wait stretched while
@@ -596,7 +604,7 @@ export function startUsageReaders(deps: UsageReadersDeps): UsageReaders {
 					) {
 						note(
 							"skipped",
-							`skipped: an Agent moved the readout ${seconds(now() - agentAt)} ago`,
+							`skipped: an Agent moved the readout ${tookSeconds(now() - agentAt)} ago`,
 						);
 						ms = next;
 						continue;
@@ -655,7 +663,7 @@ export function startUsageReaders(deps: UsageReadersDeps): UsageReaders {
 					READ_TIMEOUT_MS,
 					() =>
 						new Error(
-							`initialize of the ACP profile “${profile.display_name}” was not answered within ${String(READ_TIMEOUT_MS / 1000)} s`,
+							`initialize of the ACP profile “${profile.display_name}” was not answered within ${limitLength(READ_TIMEOUT_MS, "en")}`,
 						),
 				);
 			} catch (failure) {
@@ -704,7 +712,7 @@ export function startUsageReaders(deps: UsageReadersDeps): UsageReaders {
 				});
 			continue;
 		}
-		const profile = deps.profiles.find((one) => one.kind === cli);
+		const profile = readProfile(cli, deps.profiles);
 		if (profile !== undefined) start(cli, profile);
 	}
 	return {

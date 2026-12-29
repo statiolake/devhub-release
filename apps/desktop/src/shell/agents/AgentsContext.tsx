@@ -16,6 +16,7 @@
  * the same bridge directly from wherever a pane is mounted.
  */
 
+import type { AgentId } from "../../model/ids";
 import {
   createContext,
   useContext,
@@ -25,12 +26,12 @@ import {
 import type { AppIntentWire, AppOutcomeWire } from "../../ipc/appShell";
 import type { AgentFailureRemedy } from "../../model/agentFailureNotice";
 import { usePublishedStore } from "../model/publishedValue";
-import { shellBridge } from "../window/bridge";
 import {
   documentModel,
   partsOf,
   type Model,
   type DocumentPart,
+  onePerDocument,
 } from "../model/documentModel";
 import { ItemKinds, ItemKindsProvider } from "../conversation/itemKinds";
 
@@ -54,12 +55,12 @@ export interface AgentsValue extends Pick<Model, (typeof PARTS)[number]> {
   ) => Promise<AppOutcomeWire | undefined>;
   /** Say one of the configured actions to a running Agent. Queued, not sent. */
   readonly runAgentAction: (
-    agentId: string,
+    agentId: AgentId,
     actionId: string,
   ) => Promise<AppOutcomeWire>;
   /** A remedy pressed on an Agent's failure notice (`model/agentFailureNotice.ts`), carried out in main. */
   readonly answerAgentFailure: (
-    agentId: string,
+    agentId: AgentId,
     remedy: AgentFailureRemedy,
   ) => Promise<void>;
   /** Hand a failure to main. What arrived is never raised again. */
@@ -78,13 +79,8 @@ interface AgentsSource {
 
 const AgentsContext = createContext<AgentsSource | undefined>(undefined);
 
-const sources = new WeakMap<object, AgentsSource>();
-
 /** The value, from the document's Model: a new object only when a part moved. */
-function modelSource(): AgentsSource {
-  const bridge = shellBridge();
-  const known = sources.get(bridge);
-  if (known !== undefined) return known;
+const modelSource = onePerDocument((bridge): AgentsSource => {
   const model = documentModel(bridge);
   const calls = {
     dispatch: (intent: AppIntentWire) => model.dispatch(intent),
@@ -92,12 +88,12 @@ function modelSource(): AgentsSource {
      * The snapshot comes back with the outcome, so what the action changed
      * is drawn by the time it is answered.
      */
-    runAgentAction: async (agentId: string, actionId: string) => {
+    runAgentAction: async (agentId: AgentId, actionId: string) => {
       const outcome = await bridge.runAgentAction(agentId, actionId);
       model.applySnapshot(outcome.snapshot);
       return outcome;
     },
-    answerAgentFailure: (agentId: string, remedy: AgentFailureRemedy) =>
+    answerAgentFailure: (agentId: AgentId, remedy: AgentFailureRemedy) =>
       bridge.answerAgentFailure(agentId, remedy),
     reportFailure: model.raise,
   };
@@ -119,28 +115,21 @@ function modelSource(): AgentsSource {
     },
     subscribe: (heard) => model.subscribe(PARTS, heard),
   };
-  sources.set(bridge, source);
   return source;
-}
-
-const itemKinds = new WeakMap<object, ItemKinds>();
+});
 
 /**
  * The document's one reader of what GitHub references are
  * (`conversation/itemKinds.ts`): a number is a pull request or an Issue for
  * good, so every surface of the document shares what was read.
  */
-function documentItemKinds(): ItemKinds {
-  const bridge = shellBridge();
-  const known = itemKinds.get(bridge);
-  if (known !== undefined) return known;
-  const made = new ItemKinds(
-    (items) => bridge.resolveItemKinds(items),
-    documentModel(bridge).raise,
-  );
-  itemKinds.set(bridge, made);
-  return made;
-}
+const documentItemKinds = onePerDocument(
+  (bridge) =>
+    new ItemKinds(
+      (items) => bridge.resolveItemKinds(items),
+      documentModel(bridge).raise,
+    ),
+);
 
 /** The Agents' value for everything under it, read from the document's Model. */
 export function AgentsProvider({ children }: { children: ReactNode }) {
@@ -169,9 +158,14 @@ export function AgentsValueProvider({
 
 const noSubscribe = () => () => undefined;
 
-export function useAgents(): AgentsValue {
+function useSource() {
   const source = useContext(AgentsContext);
-  if (!source) throw new Error("useAgents must be used inside AgentsProvider");
+  if (!source) throw new Error("no AgentsProvider is above this");
+  return source;
+}
+
+export function useAgents(): AgentsValue {
+  const source = useSource();
   return useSyncExternalStore(source.subscribe, source.get);
 }
 
@@ -182,9 +176,7 @@ export function useAgents(): AgentsValue {
 export function useAgentsPart<K extends keyof AgentsValue>(
   key: K,
 ): AgentsValue[K] {
-  const source = useContext(AgentsContext);
-  if (!source)
-    throw new Error("useAgentsPart must be used inside AgentsProvider");
+  const source = useSource();
   return useSyncExternalStore(source.subscribe, () => source.get()[key]);
 }
 

@@ -20,6 +20,13 @@
  * conversations (the CLIs went on).
  */
 
+import type { AgentId } from "../../model/ids.js";
+import {
+	aSendingMessage,
+	anAssistantEntry,
+	aTurnEndEntry,
+	aUserEntry,
+} from "../../model/conversation.testKit.js";
 import { agentAtWork, type AgentStatus } from "../../model/agentStatus.js";
 import {
 	EMPTY_TRANSCRIPT,
@@ -42,7 +49,7 @@ export class ConversationFake {
 	/** A turn runs; `maintenance`: one that takes nothing. */
 	running: "none" | "work" | "maintenance" = "none";
 
-	constructor(readonly agentId: string) {}
+	constructor(readonly agentId: AgentId) {}
 
 	/** DevHub wrote `text` to the CLI: its send id. */
 	write(text: string): string {
@@ -52,7 +59,7 @@ export class ConversationFake {
 			...this.transcript,
 			sending: [
 				...this.transcript.sending,
-				{ id, text, images: [], origin: "event" },
+				aSendingMessage({ id, text, origin: "event" }),
 			],
 		};
 		if (this.running === "work") this.#takeAll();
@@ -76,13 +83,9 @@ export class ConversationFake {
 
 	/** The turn running says `text`: its last words, unless it says more. */
 	say(text: string): void {
-		this.#add((id) => ({
-			kind: "assistant",
-			id,
-			parent: null,
-			blocks: [{ kind: "text", markdown: text }],
-			streaming: false,
-		}));
+		this.#add((id) =>
+			anAssistantEntry({ id, blocks: [{ kind: "text", markdown: text }] }),
+		);
 	}
 
 	/** The turn running makes a call (`command`), which went through. */
@@ -103,16 +106,7 @@ export class ConversationFake {
 	/** The turn running ends: it answers what it took. */
 	end(outcome: TurnOutcome): void {
 		const { taken } = sendAccountOf(this.transcript);
-		this.#add((id) => ({
-			kind: "turn-end",
-			id,
-			outcome,
-			detail: undefined,
-			usage: undefined,
-			durationMs: undefined,
-			stopped: undefined,
-			answers: taken,
-		}));
+		this.#add((id) => aTurnEndEntry({ id, outcome, answers: taken }));
 		this.running = "none";
 	}
 
@@ -145,16 +139,9 @@ export class ConversationFake {
 		const { sending } = this.transcript;
 		this.transcript = { ...this.transcript, sending: [] };
 		for (const { id: send, text } of sending)
-			this.#add((id) => ({
-				kind: "user",
-				id,
-				parent: null,
-				text,
-				images: [],
-				origin: "event",
-				rewindable: false,
-				send,
-			}));
+			this.#add((id) =>
+				aUserEntry({ id, text, origin: "event", rewindable: false, send }),
+			);
 	}
 
 	#add(entry: (id: EntryId) => TranscriptEntry): void {

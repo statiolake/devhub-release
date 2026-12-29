@@ -19,7 +19,8 @@
  * usage by calendar month.
  */
 
-import type { ApiCreditWire } from "../../ipc/tokenUsage.js";
+import { CLAUDE } from "../../model/configTables/claude.js";
+import type { ApiCredit } from "../../model/tokenUsage.js";
 import { Refusal } from "../../model/refusal.js";
 import { formatCost } from "../../model/tokenFigures.js";
 import { CREDIT_RECHECK_MS } from "../../model/tokenPrices.js";
@@ -29,6 +30,7 @@ import {
 	type BilledCost,
 	type SpendUnread,
 } from "../../model/tokenReport.js";
+import { orLate } from "../orLate.js";
 
 /** How long a summed figure is kept before it is summed again. */
 export const SPEND_KEPT_MS = 30_000;
@@ -73,7 +75,7 @@ export class ApiSpend {
 		this.#options = options;
 	}
 
-	current(): ApiCreditWire {
+	current(): ApiCredit {
 		const now = (this.#options.now ?? Date.now)();
 		const from = startOfMonthUtc(now);
 		const kept = this.#kept;
@@ -156,13 +158,7 @@ export class ApiSpend {
 
 	/** The month's spend has been read whole, or cannot be, or `SPEND_READ_MS` have passed: `current()` says which. */
 	async read(): Promise<void> {
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		await Promise.race([
-			this.#options.read(),
-			new Promise<void>((resolve) => {
-				timer = setTimeout(resolve, SPEND_READ_MS);
-			}),
-		]).finally(() => clearTimeout(timer));
+		await orLate(this.#options.read(), SPEND_READ_MS, undefined);
 		if (this.#kept?.billed.unread !== undefined) this.#kept = undefined;
 	}
 
@@ -214,17 +210,14 @@ export type ApiAllowance =
 			readonly blocked: Refusal;
 	  };
 
-export function apiAllowance(
-	limit: number,
-	credit: ApiCreditWire,
-): ApiAllowance {
+export function apiAllowance(limit: number, credit: ApiCredit): ApiAllowance {
 	if (!(limit > 0))
 		return {
 			allowed: false,
 			why: "limit-zero",
 			blocked: new Refusal(
 				"月間の API 上限が $0 です（[claude] api_monthly_limit_usd）",
-				"月間の API 上限が $0 です（設定の「月間の API 上限」で変えられます）",
+				`月間の API 上限が $0 です（設定の「${CLAUDE.keys.api_monthly_limit_usd.row.label}」で変えられます）`,
 			),
 		};
 	if (credit.exhausted !== undefined)
@@ -252,9 +245,11 @@ export function apiAllowance(
 			allowed: false,
 			why: credit.unread.kind === "reading" ? "unread" : "unreadable",
 			blocked: new Refusal(
-				credit.unread.kind === "reading"
-					? "DevHub が今月の API の支出をまだ読み終えていないため、月間の上限を超えていないか分かりません。読み終わると、自動で API を使えるようになります"
-					: `DevHub が今月の API の支出を読めないため、月間の上限を超えていないか分かりません（${credit.unread.why}）。読めるようになると、自動で API を使えるようになります`,
+				`DevHub が今月の API の支出を${
+					credit.unread.kind === "reading"
+						? "まだ読み終えていない"
+						: `読めない（${credit.unread.why}）`
+				}ため、月間の上限を超えていないか分かりません。読めると、自動で API を使えるようになります`,
 			),
 		};
 	return { allowed: true };

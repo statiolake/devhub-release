@@ -10,12 +10,23 @@
  * left out. What it throws says what is wrong and never what was given.
  */
 
+import { isAbsolutePath } from "../model/pathNames.js";
+import { isWhole } from "../model/jsonValue.js";
+import { isOneOf } from "../model/oneOf.js";
+import { isBrowserTabId } from "../model/browserTabId.js";
+import { pendingId } from "../model/conversation.js";
+import { confirmationId } from "../model/intents.js";
 import { isRecord } from "../model/record.js";
+import { isSettingValue, type SettingValue } from "../model/settingLayers.js";
 import type { MachineId } from "../model/machineId.js";
-import { sessionId, agentId, workspaceId } from "../model/ids.js";
+import {
+	sessionId,
+	agentId,
+	workspaceId,
+	agentProfileId,
+} from "../model/ids.js";
 import type { RequestedLocation } from "../model/location.js";
 import { isMachineId } from "../model/machineId.js";
-import type { Unbranded } from "../model/brand.js";
 import {
 	escalationId,
 	taskId,
@@ -31,13 +42,6 @@ export type Take<T> = (given: unknown, what: string) => T;
 
 /** What a take answers. */
 export type Taken<X> = X extends Take<infer T> ? T : never;
-
-/** What a page gives where main takes a `T`: ids as plain strings. */
-export type PageGiven<T> = T extends string | number | boolean | undefined
-	? Unbranded<T>
-	: T extends Uint8Array
-		? T
-		: { readonly [K in keyof T]: PageGiven<T[K]> };
 
 /**
  * What was given is not what it is meant to be: DevHub's own fault, whichever
@@ -111,9 +115,9 @@ export const finite: Take<number> = (given, what) => {
 
 /** How many of something there are, one at least. */
 export const count: Take<number> = (given, what) => {
-	if (!Number.isSafeInteger(given) || (given as number) < 1)
+	if (!isWhole(given, 1))
 		throw new Malformed(what, "a whole number of 1 or more");
-	return given as number;
+	return given;
 };
 
 /** The number of something: a task, a list, a tab. */
@@ -134,12 +138,8 @@ export const between = (least: number, most: number): Take<number> =>
 export const anything: Take<unknown> = (given) => given;
 
 /** A single value, as a setting has one. */
-export const scalar: Take<boolean | number | string> = (given, what) => {
-	if (
-		typeof given !== "boolean" &&
-		typeof given !== "number" &&
-		typeof given !== "string"
-	)
+export const scalar: Take<SettingValue> = (given, what) => {
+	if (!isSettingValue(given))
 		throw new Malformed(what, "text, a number, true or false");
 	return given;
 };
@@ -154,7 +154,7 @@ export function oneOf<const T extends string | number | boolean>(
 	...values: readonly T[]
 ): Take<T> {
 	return (given, what) => {
-		if (!(values as readonly unknown[]).includes(given))
+		if (!isOneOf(values, given))
 			throw new Malformed(what, `one of ${values.map(String).join(", ")}`);
 		return given as T;
 	};
@@ -172,6 +172,16 @@ export function by<T>(
 }
 
 /** What `take` answers, where it is such as `is` says. `meant`: what that is, in a refusal. */
+export function such<T, U extends T>(
+	take: Take<T>,
+	is: (taken: T) => taken is U,
+	meant: string,
+): Take<U>;
+export function such<T>(
+	take: Take<T>,
+	is: (taken: T) => boolean,
+	meant: string,
+): Take<T>;
 export function such<T>(
 	take: Take<T>,
 	is: (taken: T) => boolean,
@@ -187,7 +197,7 @@ export function such<T>(
 /** A path from a machine's root. */
 export const absolutePath: Take<string> = such(
 	text,
-	(path) => path.startsWith("/") && !path.includes("\0"),
+	isAbsolutePath,
 	"an absolute path",
 );
 
@@ -397,6 +407,22 @@ export const noticeButton = recordOf<NoticeButton>({
 
 /** One of DevHub's Agents, by its id. */
 export const agent = made(agentId, "an Agent's id");
+
+/** An Agent profile, by its id. */
+export const agentProfile = made(agentProfileId, "an Agent profile's id");
+
+/** A question asked before something is ended. */
+export const confirmation = made(confirmationId, "a question's id");
+
+/** A message held for an Agent. */
+export const pending = made(pendingId, "a held message's id");
+
+/** A tab of a Workspace's browser, by its number. */
+export const browserTabId = such(
+	whole,
+	isBrowserTabId,
+	"a browser tab's number",
+);
 
 /** One of DevHub's Workspaces, by its id. */
 export const workspace = made(workspaceId, "a Workspace's id");

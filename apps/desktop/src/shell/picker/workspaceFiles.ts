@@ -4,10 +4,12 @@
  * asked for once something is typed and stopped when the question goes.
  */
 
+import type { WorkspaceId } from "../../model/ids";
+import { LISTING_FILES } from "../../model/picker";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { EditorSearchEventWire } from "../../ipc/editorFiles";
 import { fileRow, cutShortNote } from "../../editor/page/picker/fileRow";
-import type { PickerStatus } from "../../editor/page/picker/model";
+import { type PickerStatus, endedStatus } from "../../editor/page/picker/model";
 import type { PickerItem } from "../components/shell/Picker";
 import { failureWords } from "../failure";
 import { shellBridge } from "../window/bridge";
@@ -40,22 +42,13 @@ function heard(now: Listing, event: EditorSearchEventWire): Listing {
         ],
       };
     case "done":
-      return {
-        ...now,
-        status: {
-          loading: false,
-          capped: event.capped,
-          ...(event.warning === undefined ? {} : { warning: event.warning }),
-        },
-      };
     case "error":
       return {
         ...now,
-        status: {
-          loading: false,
-          capped: false,
-          error: `ファイルの一覧を読み込めませんでした: ${event.message}`,
-        },
+        status: endedStatus(
+          event,
+          (message) => `ファイルの一覧を読み込めませんでした: ${message}`,
+        ),
       };
     case "matches":
       return now;
@@ -76,7 +69,7 @@ export interface WorkspaceFileRows {
 
 /** `workspaceId`: undefined where the question offers no files. */
 export function useWorkspaceFiles(
-  workspaceId: string | undefined,
+  workspaceId: WorkspaceId | undefined,
 ): WorkspaceFileRows {
   const [asked, setAsked] = useState(false);
   const [listing, setListing] = useState(NONE);
@@ -102,7 +95,7 @@ export function useWorkspaceFiles(
   const { rows, status } = listing;
   return {
     rows,
-    waiting: status.loading ? "ファイルの一覧を読み込み中…" : undefined,
+    waiting: status.loading ? LISTING_FILES : undefined,
     note: cutShortNote(status, "ファイル", rows.length),
     pathOf: useCallback(
       (id: string) => rows.find((row) => row.id === id)?.searchText,

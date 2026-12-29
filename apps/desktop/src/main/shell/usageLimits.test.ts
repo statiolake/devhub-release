@@ -4,6 +4,8 @@
  * through the listener main registers on the conversation registry.
  */
 
+import { anAgentId } from "../../model/ids.testKit.js";
+import { aUsage } from "../../model/usage.testKit.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
@@ -51,8 +53,8 @@ function readout(kinds: Record<string, AgentProfileKind>) {
 		(agentId) => kinds[agentId],
 		(wire) => published.push(wire),
 	);
-	const feed = (agentId: string, events: readonly ConversationEvent[]) => {
-		for (const event of events) listen(agentId as AgentId, 1, event);
+	const feed = (agentId: AgentId, events: readonly ConversationEvent[]) => {
+		for (const event of events) listen(agentId, 1, event);
 	};
 	return { limits, published, feed };
 }
@@ -69,9 +71,9 @@ describe("the usage-limits readout", () => {
 			a: "claude",
 			b: "codex",
 		});
-		feed("a", eventsOf(new ClaudeAdapter("replay"), CLAUDE_CAPTURE));
+		feed(anAgentId("a"), eventsOf(new ClaudeAdapter("replay"), CLAUDE_CAPTURE));
 		feed(
-			"b",
+			anAgentId("b"),
 			eventsOf(
 				new CodexAdapter({
 					clientVersion: "0.1.0",
@@ -175,13 +177,7 @@ describe("the usage-limits readout", () => {
 		const report = (usedPercent: number) =>
 			listen("a" as AgentId, 1, {
 				type: "usage",
-				usage: {
-					inputTokens: undefined,
-					outputTokens: undefined,
-					cachedInputTokens: undefined,
-					contextTokens: undefined,
-					contextWindow: undefined,
-					costUsd: undefined,
+				usage: aUsage({
 					rateLimits: [
 						{
 							window: "5-hour",
@@ -190,7 +186,7 @@ describe("the usage-limits readout", () => {
 							resetsAt: 9_000_000,
 						},
 					],
-				},
+				}),
 			});
 		report(40);
 		expect(limits.wire().clis[0]!.read).toEqual({ at: 1_000, by: "agent" });
@@ -235,16 +231,10 @@ describe("the usage-limits readout", () => {
 	it("refuses a rate limit from an Agent that cannot have a GUI", () => {
 		const { feed } = readout({ c: "cursor" });
 		expect(() =>
-			feed("c", [
+			feed(anAgentId("c"), [
 				{
 					type: "usage",
-					usage: {
-						inputTokens: undefined,
-						outputTokens: undefined,
-						cachedInputTokens: undefined,
-						contextTokens: undefined,
-						contextWindow: undefined,
-						costUsd: undefined,
+					usage: aUsage({
 						rateLimits: [
 							{
 								window: "5-hour",
@@ -253,10 +243,10 @@ describe("the usage-limits readout", () => {
 								resetsAt: 1,
 							},
 						],
-					},
+					}),
 				},
 			]),
-		).toThrow(/only Claude and Codex have a GUI/u);
+		).toThrow(/DevHub keeps none for that kind/u);
 	});
 });
 

@@ -19,17 +19,19 @@
  * permission").
  */
 
+import {
+  aRequestChoice,
+  aPendingRequest,
+} from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { resolve } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { requestId, type RequestChoice } from "../../model/conversation";
 import { shownLabel } from "./RequestCard";
-import { aMomentLater, draw, installResizeObserver } from "./surface.testKit";
+import { aMomentLater, draw } from "./surface.testKit";
 import { opened, foldedTranscript } from "./transcripts.fixture";
 import { readSheet } from "../../../test/sheet";
-
-beforeAll(installResizeObserver);
 
 afterEach(cleanup);
 
@@ -53,31 +55,31 @@ const LONG_COMMANDS = {
 
 function choices(command: string): readonly RequestChoice[] {
   return [
-    { id: "allow-once", label: "Allow once", tone: "allow", takesText: false },
-    {
+    aRequestChoice({ id: "allow-once", label: "Allow once", tone: "allow" }),
+    aRequestChoice({
       id: "always",
       label: `Always allow Bash(${command})`,
       tone: "neutral",
-      takesText: false,
-    },
+    }),
     { id: "deny", label: "Deny", tone: "deny", takesText: true },
   ];
 }
 
 function asking(command: string) {
   return foldedTranscript([
-    opened({
-      id: requestId("p1"),
-      entry: undefined,
-      subject: {
-        kind: "command",
-        command,
-        cwd: undefined,
-        heading: "Run the generated script",
-        reason: undefined,
-      },
-      choices: choices(command),
-    }),
+    opened(
+      aPendingRequest({
+        id: requestId("p1"),
+        subject: {
+          kind: "command",
+          command,
+          cwd: undefined,
+          heading: "Run the generated script",
+          reason: undefined,
+        },
+        choices: choices(command),
+      }),
+    ),
   ]);
 }
 
@@ -222,7 +224,9 @@ describe("shownLabel", () => {
 describe("the stylesheet", () => {
   it("caps the band at 40% of the view, less in a short window, and scrolls it both ways", () => {
     const band = rule(".conversation-request-scroll");
-    expect(band).toContain("max-height: max(3lh, min(40vh, 100vh - 320px))");
+    expect(band.replaceAll(/\s+/gu, " ")).toContain(
+      "max-height: max( 3lh, min( var(--window-share) * var(--window-height), var(--window-height) - 320px ) )",
+    );
     expect(band).toContain("overflow: auto");
   });
 

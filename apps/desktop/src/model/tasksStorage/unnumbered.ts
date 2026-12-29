@@ -2,12 +2,14 @@
  * The records of a stored tasks file whose number is none of a record
  * (`isNumbered`), or is another's: each is set aside whole before anything
  * reads the file, so one damaged record is that one lost to the board and
- * never the rest. The file as it was is copied aside with all of them in it.
+ * never the rest. The tasks file goes on with what was set aside
+ * (`TasksFile.unread`), and is copied aside as it was.
  */
 
-import { isRecord } from "../escalationChecks.js";
+import { isRecord, listIn } from "../record.js";
+import { agentIdWritten } from "../ids.js";
 import { isNumbered } from "../orchestrationIds.js";
-import { list, type Stored } from "./old/values.js";
+import { type Stored } from "./old/values.js";
 
 /** One record set aside. */
 export interface SetAside {
@@ -15,6 +17,8 @@ export interface SetAside {
   readonly why: string;
   /** Which it is, as the person is told it. */
   readonly shown: string;
+  /** It, as it was stored. */
+  readonly record: unknown;
 }
 
 const named = (one: unknown, noun: string): string =>
@@ -40,6 +44,7 @@ export function setAsideAs(
   return {
     why: `${what} was set aside: ${why}`,
     shown: id === undefined ? what : `${what}（番号 ${String(id)}）`,
+    record: one,
   };
 }
 
@@ -122,6 +127,7 @@ export function withoutUnnumbered(value: Stored): {
       left.push({
         why: `the order of ${ends.join(" → ")} was set aside: there is no ${bad}`,
         shown: `前後関係（${drawnRef(ends[0]!)} のあとに ${drawnRef(ends[1]!)}）`,
+        record: edge,
       });
       return false;
     });
@@ -143,7 +149,9 @@ function withoutBadParts(
   const part = (key: string, keeps: (one: Stored) => boolean) =>
     Array.isArray(task[key])
       ? {
-          [key]: list(task[key]).filter((one) => !isRecord(one) || keeps(one)),
+          [key]: listIn(task[key]).filter(
+            (one) => !isRecord(one) || keeps(one),
+          ),
         }
       : {};
   const waits = part("until", (one) => {
@@ -152,6 +160,7 @@ function withoutBadParts(
     left.push({
       why: `${ref}'s wait on task ${String(one["task"])} was set aside: ${why}`,
       shown: `${ref} の待ち（タスク ${String(one["task"])} の完了）`,
+      record: one,
     });
     return false;
   });
@@ -160,10 +169,24 @@ function withoutBadParts(
     left.push({
       why: `${ref}'s answer for the leader was set aside: its escalation's number ${JSON.stringify(one["escalation"])} is not a positive whole number`,
       shown: `${ref} の、リーダーに届く前の${named(one, "回答")}`,
+      record: one,
     });
     return false;
   });
-  const naming = answers["escalationAnswers"]?.map((one) =>
+  /** `answer` without whom it is to be talked over with, where that is no Agent. */
+  const reachable = (answer: unknown): unknown => {
+    if (!isRecord(answer)) return answer;
+    const { contact, ...rest } = answer as Stored;
+    if (contact === undefined || agentIdWritten(contact) !== undefined)
+      return answer;
+    left.push({
+      why: `the contact of ${ref}'s answer for the leader was set aside: ${JSON.stringify(contact)} is no Agent's id`,
+      shown: `${ref} の${named(answer, "回答")}の連絡先のエージェント`,
+      record: contact,
+    });
+    return rest;
+  };
+  const naming = answers["escalationAnswers"]?.map(reachable).map((one) =>
     isRecord(one) && Array.isArray(one["others"])
       ? {
           ...one,

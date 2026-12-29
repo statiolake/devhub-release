@@ -3,6 +3,7 @@
  * first, and what each context may do.
  */
 
+import { nextMoment } from "../../../model/waiting.testKit.js";
 import { ownSessionMeta } from "../../../model/ownSessions.js";
 import { sessionId } from "../../../model/ids.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
@@ -13,10 +14,7 @@ import {
 	escalationId,
 } from "../../../model/orchestrationIds.js";
 import { agentAs } from "../../../model/agents.testKit.js";
-import {
-	observeAll,
-	tick,
-} from "../../orchestrator/orchestratorWorld.testKit.js";
+import { observeAll } from "../../orchestrator/orchestratorWorld.testKit.js";
 import { injected } from "../../../model/injectedTexts.js";
 import { describe, expect, it } from "vitest";
 import { parseTellArguments, TELL_USAGE } from "./command.js";
@@ -72,7 +70,7 @@ describe("the session context: live first, its rules and its records", () => {
 			role: "worker",
 			task: b.id,
 		});
-		ports.store.unbind(b.id, anAgentId("aaaa1111-0000"), ports.clock.now);
+		ports.store.unbind(b.id, anAgentId("aaaa1111-0000"), ports.clock.now());
 		expect(new TellCall(ports, caller).sessionContext()).toBeUndefined();
 	});
 
@@ -108,7 +106,7 @@ describe("the session context: live first, its rules and its records", () => {
 			{ id: next, session: sessionId("s1") },
 		);
 		expect(who(next)).toBe("agent");
-		ports.store.complete(a.id, undefined, ports.clock.now);
+		ports.store.close(a.id, { how: "完了" }, ports.clock.now());
 		expect(who(first)).toBe("agent");
 	});
 
@@ -149,7 +147,7 @@ describe("the session context: live first, its rules and its records", () => {
 							...one.agents,
 							agent({
 								id: anAgentId("eeee5555-0000"),
-								meta: ownSessionMeta("delivery", "bbbb2222-0000"),
+								meta: ownSessionMeta("delivery", anAgentId("bbbb2222-0000")),
 							}),
 						],
 					}
@@ -182,7 +180,7 @@ describe("the session context: live first, its rules and its records", () => {
 			forgotten,
 		);
 		expect(made.data).toMatchObject({ taskId: a.id, agentId: "eeee5555-0000" });
-		ports.store.unbind(a.id, anAgentId("eeee5555-0000"), ports.clock.now);
+		ports.store.unbind(a.id, anAgentId("eeee5555-0000"), ports.clock.now());
 		// The running handler's reaches the task: a fork is the leader, and
 		// a task with no card is its to drop.
 		expect(
@@ -485,7 +483,7 @@ describe("the session context: live first, its rules and its records", () => {
 
 	it("a report withdrawn, the member reraises it as it was", async () => {
 		const { service, ports, a } = world();
-		await tick();
+		await nextMoment();
 		ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
 		const router = parsePaneOrigin("local\tw1\tbbbb2222-0000");
 		await viaSocket(
@@ -507,7 +505,7 @@ describe("the session context: live first, its rules and its records", () => {
 		// Its member stopped: the draft is shown, to the leader's screening.
 		withAgent(ports, "aaaa1111-0000", { status: "idle" });
 		ports.service.observe();
-		await tick();
+		await nextMoment();
 		expect(
 			ports.service.escalations.byId(escalationId(1))?.draft,
 		).toBeUndefined();
@@ -534,13 +532,13 @@ describe("the session context: live first, its rules and its records", () => {
 		// Not shown while the leader's turn that withdrew it still runs
 		// (`#answerInFlight`); its turn over, and the member stopped: shown.
 		ports.service.observe();
-		await tick();
+		await nextMoment();
 		expect(
 			ports.service.escalations.byId(escalationId(2))?.draft,
 		).toBeDefined();
 		withAgent(ports, "bbbb2222-0000", { status: "idle" });
 		ports.service.observe();
-		await tick();
+		await nextMoment();
 		expect(
 			ports.service.escalations.byId(escalationId(2))?.screening,
 		).toBeDefined();
@@ -773,7 +771,7 @@ describe("the session context: live first, its rules and its records", () => {
 		ports.store.observe(
 			[agentAs({ id: anAgentId("aaaa1111-0000"), name: "a" })],
 			() => ({ machine: space!.machine, folder: space!.root }),
-			ports.clock.now,
+			ports.clock.now(),
 			new Set(),
 		);
 		ports.spaces = ports.spaces.map((one) => ({ ...one, agents: [] }));

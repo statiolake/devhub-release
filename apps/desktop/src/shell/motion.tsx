@@ -11,8 +11,10 @@
  * and nothing is animated.
  */
 
+import { rootProperty } from "./cssZoom";
 import {
   cloneElement,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useReducer,
@@ -35,15 +37,8 @@ type Duration =
 type Curve = "--ease-enter" | "--ease-exit" | "--ease-standard" | "--ease-pop";
 type Scale = "--motion-scale-in" | "--motion-scale-popover";
 
-function token(name: string): string {
-  if (typeof document === "undefined") return "";
-  return getComputedStyle(document.documentElement)
-    .getPropertyValue(name)
-    .trim();
-}
-
 function milliseconds(name: string): number {
-  const value = token(name);
+  const value = rootProperty(name);
   const n = Number.parseFloat(value);
   if (!Number.isFinite(n)) return 0;
   return /[0-9.]s$/u.test(value) && !value.endsWith("ms") ? n * 1000 : n;
@@ -86,17 +81,22 @@ export function useWaitSaid(waiting: boolean): boolean {
 
 /** A curve token, as CSS says it. */
 export function motionEase(name: Curve): string {
-  const value = token(name).replace(/\s+/gu, " ");
+  const value = rootProperty(name).replace(/\s+/gu, " ");
   return value === "" ? "linear" : value;
 }
 
 function number(name: string, fallback: number): number {
-  const n = Number.parseFloat(token(name));
+  const n = Number.parseFloat(rootProperty(name));
   return Number.isFinite(n) ? n : fallback;
 }
 
-function animates(element: HTMLElement): boolean {
-  return typeof element.animate === "function";
+/** How long `element` moves for, by the token `duration`; undefined: it does not move. */
+function runsFor(
+  element: HTMLElement,
+  duration: Parameters<typeof motionMs>[0],
+): number | undefined {
+  const ms = motionMs(duration);
+  return ms === 0 || typeof element.animate !== "function" ? undefined : ms;
 }
 
 /**
@@ -112,8 +112,8 @@ export function arrive(
     readonly delay?: number;
   } = {},
 ): Animation | undefined {
-  const ms = motionMs("--motion-base");
-  if (ms === 0 || !animates(element)) return undefined;
+  const ms = runsFor(element, "--motion-base");
+  if (ms === undefined) return undefined;
   const scale = options.scale ?? "--motion-scale-in";
   const rise =
     options.rises === false
@@ -142,8 +142,8 @@ export function arrive(
  * `--ease-exit`, and stays faded until it is taken away.
  */
 export function leave(element: HTMLElement): Animation | undefined {
-  const ms = motionMs("--motion-exit");
-  if (ms === 0 || !animates(element)) return undefined;
+  const ms = runsFor(element, "--motion-exit");
+  if (ms === undefined) return undefined;
   return element.animate(
     [
       { opacity: 1, transform: "none" },
@@ -161,8 +161,8 @@ export function leave(element: HTMLElement): Animation | undefined {
  * back, once, over `--motion-base`. Under Reduce Motion it only dims.
  */
 export function nudge(element: HTMLElement): Animation | undefined {
-  const ms = motionMs("--motion-base");
-  if (ms === 0 || !animates(element)) return undefined;
+  const ms = runsFor(element, "--motion-base");
+  if (ms === undefined) return undefined;
   const still = { opacity: 1, transform: "none" };
   return element.animate(
     [
@@ -200,8 +200,8 @@ export function fade(
   from: number,
   to: number,
 ): Animation | undefined {
-  const ms = motionMs("--motion-fast");
-  if (ms === 0 || !animates(element)) return undefined;
+  const ms = runsFor(element, "--motion-fast");
+  if (ms === undefined) return undefined;
   return element.animate([{ opacity: from }, { opacity: to }], {
     duration: ms,
     easing: motionEase("--ease-standard"),
@@ -225,8 +225,8 @@ export interface Lingering<T> {
 export function useLingering<T>(
   items: readonly T[],
   keyOf: (item: T) => string,
-  /** Whether one that goes now stays for its leaving; `false`: it is gone. */
-  lingers = true,
+  /** Whether one that goes now, as it was last seen, stays for its leaving; `false`: it is gone. */
+  lingers: (item: T) => boolean = () => true,
   /** How long its leaving takes. */
   over: Duration = "--motion-exit",
 ): readonly Lingering<T>[] {
@@ -240,7 +240,7 @@ export function useLingering<T>(
   const ms = motionMs(over);
   merged.current.forEach(({ key, item }, index) => {
     if (now.has(key) || leaving.current.has(key)) return;
-    if (ms === 0 || !lingers) return;
+    if (ms === 0 || !lingers(item)) return;
     leaving.current.set(key, { after: merged.current[index - 1]?.key });
     held.current.set(key, item);
   });
@@ -384,7 +384,12 @@ export function LingeringList({
   readonly children: readonly ReactElement[];
   readonly over?: Duration;
 }) {
-  const drawn = useLingering(children, (one) => String(one.key), true, over);
+  const drawn = useLingering(
+    children,
+    (one) => String(one.key),
+    undefined,
+    over,
+  );
   return (
     <>
       {drawn.map(({ item, leaving }) =>
@@ -417,13 +422,7 @@ export function Count({
   readonly text: string;
   readonly className?: string;
 }) {
-  const shown = useRef(text);
-  const [was, setWas] = useState<string>();
-  if (shown.current !== text) {
-    const old = shown.current;
-    shown.current = text;
-    if (motionMs("--motion-fast") > 0) setWas(old);
-  }
+  const [was, gone] = useTurned(text);
   return (
     <span
       className={
@@ -442,13 +441,30 @@ export function Count({
           key={`was:${was}`}
           className="mac-count-was"
           aria-hidden="true"
-          onAnimationEnd={() => {
-            setWas(undefined);
-          }}
+          onAnimationEnd={gone}
         >
           {was}
         </span>
       )}
     </span>
   );
+}
+
+/**
+ * What stood where `value` stands now, while it fades out as `value` fades
+ * in; undefined once it is gone (the second, called as its fade ends), and
+ * always when nothing moves.
+ */
+export function useTurned<T>(value: T): readonly [T | undefined, () => void] {
+  const shown = useRef(value);
+  const [was, setWas] = useState<{ readonly value: T }>();
+  if (shown.current !== value) {
+    const old = shown.current;
+    shown.current = value;
+    setWas(motionMs("--motion-fast") === 0 ? undefined : { value: old });
+  }
+  const gone = useCallback(() => {
+    setWas(undefined);
+  }, []);
+  return [was?.value, gone];
 }

@@ -12,6 +12,9 @@
  * pid alone, so what it had started stayed.
  */
 
+import { until } from "../../../model/waiting.testKit.js";
+import { HandClock } from "../../../model/clock.testKit.js";
+import { anAgentId } from "../../../model/ids.testKit.js";
 import { conversationWith } from "./ports.testKit.js";
 import type { ChildProcess } from "node:child_process";
 import {
@@ -26,7 +29,6 @@ import {
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Transcript } from "../../../model/conversation.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { SLEEP_OFF, type SleepSettings } from "./sleepPlan.js";
 import { CodexAdapter } from "./codex/adapter.js";
@@ -50,7 +52,7 @@ import {
 	hostSessionCommand,
 } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
-import { HandClock } from "./limitResume.testKit.js";
+import { idle } from "./conversation.testKit.js";
 
 const SCRATCH_ROOT = fileURLToPath(
 	new URL("../../../../../../.spike/", import.meta.url),
@@ -84,15 +86,6 @@ afterEach(async () => {
 	}
 });
 
-/** Whether `pid` is running: not gone, and not a zombie. */
-async function until(what: string, done: () => boolean): Promise<void> {
-	for (let tries = 0; tries < 400; tries += 1) {
-		if (done()) return;
-		await new Promise((resolve) => setTimeout(resolve, 25));
-	}
-	throw new Error(`never: ${what}`);
-}
-
 /** Wait until `file` has not grown for half a second. */
 async function quiet(file: string): Promise<void> {
 	let size = -1;
@@ -104,9 +97,6 @@ async function quiet(file: string): Promise<void> {
 	}
 	throw new Error(`${file} never stopped growing`);
 }
-
-const settled = (transcript: Transcript) =>
-	transcript.state.phase === "ready" && transcript.state.turn === "none";
 
 /**
  * The app-server, wrapped: before it starts, it sets going a child deaf to
@@ -139,7 +129,7 @@ function host(): {
 	const directory = agentStateDirectory(
 		home,
 		"0123456789ab",
-		"00000000-0000-4000-8000-0000000000f9",
+		anAgentId("00000000-0000-4000-8000-0000000000f9"),
 	);
 	mkdirSync(directory, { recursive: true });
 	const children = join(home, "children");
@@ -220,7 +210,7 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 		const clock = new HandClock(Date.now());
 		const conversation = follow(at, clock, IDLE);
 		await until("the handshake is done", () =>
-			settled(conversation.reading().transcript),
+			idle(conversation.reading().transcript),
 		);
 		const cli = identifyFromFile(join(at.directory, "cli"));
 		const [child] = childrenOf(at);
@@ -244,7 +234,7 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 		// same thread, and asleep again an hour after.
 		await conversation.restart();
 		await until("it is ready again", () =>
-			settled(conversation.reading().transcript),
+			idle(conversation.reading().transcript),
 		);
 		const [, second] = childrenOf(at);
 		expect(isRunning(second)).toBe(true);
@@ -260,7 +250,7 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 		const at = host();
 		const first = follow(at, new HandClock(Date.now()), SLEEP_OFF);
 		await until("the handshake is done", () =>
-			settled(first.reading().transcript),
+			idle(first.reading().transcript),
 		);
 		await first.stop();
 		// The app-server's last answers land in the journal: then nothing
@@ -274,7 +264,7 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 		await until(
 			"it is read again",
 			() =>
-				settled(again.reading().transcript) &&
+				idle(again.reading().transcript) &&
 				again.reading().restoring !== true &&
 				again.sleepDueAt() !== undefined,
 		);
@@ -290,7 +280,7 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 		const at = host();
 		const first = follow(at, new HandClock(Date.now()), IDLE);
 		await until("the handshake is done", () =>
-			settled(first.reading().transcript),
+			idle(first.reading().transcript),
 		);
 		await until("its idle time is recorded on the host", () => {
 			try {
@@ -311,7 +301,7 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 		await until(
 			"it is read again",
 			() =>
-				settled(again.reading().transcript) &&
+				idle(again.reading().transcript) &&
 				again.reading().restoring !== true &&
 				again.sleepDueAt() !== undefined,
 		);

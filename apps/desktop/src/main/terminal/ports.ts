@@ -12,11 +12,13 @@
  * in and reads inspections out.
  */
 
+import type { PtyId } from "../../model/ptyId.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import { existsSync } from "node:fs";
 import type { PageId } from "../../model/pageId.js";
 import type { MachineId } from "../../model/machineId.js";
 import { Listeners } from "../../model/listeners.js";
-import type { AppErrorCodeWire } from "../../ipc/failure.js";
+import type { AppErrorCode } from "../../model/appError.js";
 import { isValidSocketName } from "../../model/configTables/runtimes.js";
 import {
 	failureText,
@@ -27,6 +29,8 @@ import {
 import type { Reason } from "../../model/refusal.js";
 import type { SocketPreflight } from "../../model/socketPreflight.js";
 import type { SecretLocations } from "../secrets/secretLaunch.js";
+import type { MachineCommand } from "../runtime/runtime.js";
+import { causesOf } from "../../model/causesOf.js";
 
 /** Why a runtime operation could not complete. */
 export type PortErrorCode =
@@ -52,19 +56,18 @@ export type PortErrorCode =
 	| "failed";
 
 /** What each kind of runtime failure is drawn as, outside an Agent's pane. */
-const PORT_FAILURE_SHOWN_AS: Readonly<Record<PortErrorCode, AppErrorCodeWire>> =
-	{
-		unavailable: "machine_unavailable",
-		incompatible: "machine_unavailable",
-		timed_out: "machine_timed_out",
-		cancelled: "operation_cancelled",
-		conflict: "machine_command_failed",
-		failed: "machine_command_failed",
-		root_missing: "workspace_unavailable",
-		root_inaccessible: "workspace_unavailable",
-		socket_path_too_long: "terminal_socket_path_too_long",
-		socket_unusable: "terminal_socket_unusable",
-	};
+const PORT_FAILURE_SHOWN_AS: Readonly<Record<PortErrorCode, AppErrorCode>> = {
+	unavailable: "machine_unavailable",
+	incompatible: "machine_unavailable",
+	timed_out: "machine_timed_out",
+	cancelled: "operation_cancelled",
+	conflict: "machine_command_failed",
+	failed: "machine_command_failed",
+	root_missing: "workspace_unavailable",
+	root_inaccessible: "workspace_unavailable",
+	socket_path_too_long: "terminal_socket_path_too_long",
+	socket_unusable: "terminal_socket_unusable",
+};
 
 /**
  * A runtime failure: a code, and what it was in a sentence of each reader's
@@ -158,14 +161,9 @@ export interface PortFailureOptions extends ErrorOptions {
 
 /** The `settled` of a refusal, wherever it is in `failure`'s causes. */
 export function refusalSettled(failure: unknown): Promise<void> | undefined {
-	for (let at: unknown = failure, depth = 0; depth < 8; depth += 1) {
-		if (at instanceof PortFailure && at.settled !== undefined) {
-			return at.settled;
-		}
-		if (!(at instanceof Error)) return undefined;
-		at = at.cause;
-	}
-	return undefined;
+	return causesOf(failure)
+		.map((at) => (at instanceof PortFailure ? at.settled : undefined))
+		.find((settled) => settled !== undefined);
 }
 
 export function portFailure(
@@ -175,6 +173,19 @@ export function portFailure(
 	return new PortFailure(code, options);
 }
 
+/** `work`, or the caller giving up on it first. */
+export function untilCancelled<T>(
+	work: Promise<T>,
+	cancel: CancellationToken,
+): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		cancel.onCancelled(() => {
+			reject(portFailure("cancelled"));
+		});
+		work.then(resolve, reject);
+	});
+}
+
 /**
  * Whether a program that did not start is a name that is not on PATH, by the
  * system's `code`. Where a directory of PATH cannot be searched (another
@@ -182,7 +193,7 @@ export function portFailure(
  * ENOENT.
  */
 export function notOnPath(file: string, code: string | undefined): boolean {
-	return !file.includes("/") && (code === "ENOENT" || code === "EACCES");
+	return !file.includes("/") && noProgram(code);
 }
 
 /**
@@ -205,8 +216,7 @@ export function spawnFailure(
 			},
 			cause,
 		});
-	const missing = code === "ENOENT" || code === "EACCES";
-	return portFailure(missing ? "unavailable" : "failed", {
+	return portFailure(noProgram(code) ? "unavailable" : "failed", {
 		reason: {
 			message: `${file} could not be started: ${failureText(error)}`,
 			shown:
@@ -321,8 +331,8 @@ export interface TerminalMachine {
  * command and ends when that command ends.
  */
 export interface AgentTerminalTarget extends TerminalMachine {
-	readonly agentId: string;
-	readonly workspaceId: string;
+	readonly agentId: AgentId;
+	readonly workspaceId: WorkspaceId;
 	/** Absolute, canonical: the workspace root the Agent runs in. */
 	readonly root: string;
 }
@@ -337,7 +347,7 @@ export type TerminalTarget =
 
 /** A pane of a Workspace's layout (`model/layoutTree.ts`): its PTY, by its id. */
 export interface PageTerminalTarget extends TerminalMachine {
-	readonly workspaceId: string;
+	readonly workspaceId: WorkspaceId;
 	readonly pageId: PageId;
 	/** Absolute, canonical: the root of the Workspace it belongs to. */
 	readonly root: string;
@@ -345,7 +355,7 @@ export interface PageTerminalTarget extends TerminalMachine {
 
 export function pageTarget(
 	machine: MachineId,
-	workspaceId: string,
+	workspaceId: WorkspaceId,
 	pageId: PageId,
 	root: string,
 ): TerminalTarget {
@@ -354,8 +364,8 @@ export function pageTarget(
 
 export function agentTarget(
 	machine: MachineId,
-	agentId: string,
-	workspaceId: string,
+	agentId: AgentId,
+	workspaceId: WorkspaceId,
 	root: string,
 ): TerminalTarget {
 	return { kind: "agent", machine, agentId, workspaceId, root };
@@ -388,11 +398,7 @@ export function sameTarget(
  * command the Agent can run, and there is no second resolution to disagree
  * with the first.
  */
-export interface AgentSessionCommand {
-	readonly file: string;
-	readonly args: readonly string[];
-	/** Extra variables for this Agent only, on top of the server's. */
-	readonly env: Readonly<Record<string, string>>;
+export interface AgentSessionCommand extends MachineCommand {
 	/**
 	 * Variables whose values are secrets, by the file DevHub placed each in
 	 * on the machine the program runs on (`[[agent_profiles]] secret_env`,
@@ -417,19 +423,19 @@ export type OwnedSessionRecord =
 	| { readonly kind: "scratch"; readonly sessionName: string }
 	| {
 			readonly kind: "workspace";
-			readonly workspaceId: string;
+			readonly workspaceId: WorkspaceId;
 			readonly sessionName: string;
 	  }
 	| {
 			readonly kind: "agent";
-			readonly agentId: string;
-			readonly workspaceId: string;
+			readonly agentId: AgentId;
+			readonly workspaceId: WorkspaceId;
 			readonly sessionName: string;
 	  }
 	| {
 			readonly kind: "terminal";
 			readonly terminalId: string;
-			readonly workspaceId: string;
+			readonly workspaceId: WorkspaceId;
 			readonly sessionName: string;
 	  }
 	/**
@@ -442,8 +448,8 @@ export type OwnedSessionRecord =
 	/** One PTY: a window of that session, named by DevHub's id for it. */
 	| {
 			readonly kind: "pty";
-			readonly ptyId: string;
-			readonly workspaceId: string;
+			readonly ptyId: PtyId;
+			readonly workspaceId: WorkspaceId | undefined;
 			readonly sessionName: string;
 	  };
 
@@ -454,8 +460,8 @@ export type OwnedSessionRecord =
  * UUIDs this state minted, which no other DevHub's state holds.
  */
 export interface StateNames {
-	readonly workspaces: ReadonlySet<string>;
-	readonly agents: ReadonlySet<string>;
+	readonly workspaces: ReadonlySet<WorkspaceId>;
+	readonly agents: ReadonlySet<PtyId>;
 }
 
 /** A marked session as a listing finds it, with the DevHub that made it. */
@@ -503,6 +509,47 @@ export function terminalOwnedSessions(
 	return { sessions, unknownSessionCount };
 }
 
+/** One tmux client, attached to one session. */
+export interface ClientInfo {
+	/** The terminal it draws on; "" for a control client, which has none. */
+	readonly tty: string;
+	/** The session it is showing. */
+	readonly session: string;
+}
+
+/** The marked sessions of one machine, for whoever sweeps them or moves them to another socket. */
+export interface SessionKeeping {
+	/** Whether the machine has a tmux; without one it has no sessions. */
+	readonly adapterAvailable: boolean;
+	/** This DevHub's owner id (`terminal/owner.ts`). */
+	readonly owner: string;
+	/** A tmux command line for the person to type. */
+	personCommand(args: readonly string[]): string;
+	/** Every marked session on the machine's socket, with the DevHub that made it. */
+	markedSessions(cancel?: CancellationToken): Promise<readonly MarkedSession[]>;
+	/** Kill one, only while it carries `owner`. */
+	closeMarkedSession(
+		record: OwnedSessionRecord,
+		cancel?: CancellationToken,
+	): Promise<void>;
+	/** Make one from before owners this DevHub's. */
+	adoptMarkedSession(
+		record: OwnedSessionRecord,
+		cancel?: CancellationToken,
+	): Promise<void>;
+	/** Exclusive access for a socket change; the two below run inside it. */
+	beginTransition(cancel?: CancellationToken): Promise<() => void>;
+	transitionInspectOwnedSessions(
+		socket: SocketName,
+		cancel: CancellationToken,
+	): Promise<TerminalOwnedSessions>;
+	transitionCloseOwnedSession(
+		socket: SocketName,
+		session: OwnedSessionRecord,
+		cancel: CancellationToken,
+	): Promise<void>;
+}
+
 /**
  * The environment and home every DevHub child is launched with.
  *
@@ -513,4 +560,23 @@ export interface RuntimeLaunchContext {
 	/** Absolute. The client's working directory, and what a marked session's root is read against. */
 	readonly home: string;
 	readonly environment: Readonly<Record<string, string | undefined>>;
+}
+
+/** An operation that had no answer in the time it was given. */
+export function isTimedOut(failure: unknown): failure is PortFailure {
+	return failure instanceof PortFailure && failure.code === "timed_out";
+}
+
+/** Whether the system says, by its `code`, that there is no program there it can run. */
+export const noProgram = (code: unknown): boolean =>
+	code === "ENOENT" || code === "EACCES";
+
+/** No PTY `id` is running on the machine asked: it ended, or was never one. */
+export function ptyGone(id: PtyId): PortFailure {
+	return portFailure("conflict", {
+		reason: {
+			message: `No PTY ${id} is running`,
+			shown: "このターミナルはもう動いていません。",
+		},
+	});
 }

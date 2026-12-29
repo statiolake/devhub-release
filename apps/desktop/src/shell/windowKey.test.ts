@@ -38,6 +38,6 @@ it("stands while the window is not the key one, whatever the page's own focus", 
 it("is what takes the focus edge from the pane", () => {
   const css = readFileSync("src/shell/pane/panePage.css", "utf8");
   expect(css).toMatch(
-    /:root:is\([^)]*\[data-window-not-key\]\)\s+\.pane-edge\[data-focused\]\s*\{\s*box-shadow: 0 0 0 1px var\(--level-edge\);/u,
+    /:root:is\([^)]*\[data-window-not-key\]\)\s+\.pane-edge\[data-focused\]\s*\{\s*box-shadow: 0 0 0 var\(--hairline\) var\(--level-edge\);/u,
   );
 });

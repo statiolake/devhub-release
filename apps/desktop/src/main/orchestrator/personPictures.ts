@@ -26,10 +26,12 @@
  * anything else a PNG), told by the bytes, at most `MAX_FILE` each and `MAX_TOTAL` for one message.
  */
 
+import { uniquePictureName } from "../../model/escalationVisuals.js";
 import { megabytes } from "../../model/amounts.js";
 import { DAY_MS } from "../../model/clock.js";
 import { failureText } from "../../model/failure.js";
 import {
+	isNumbered,
 	escalationId,
 	taskId,
 	type TaskId,
@@ -82,7 +84,7 @@ export function picturesOf(
 /** What a subject's folder is named: its number. */
 export const SUBJECT_FOLDER = /^[1-9][0-9]*$/u;
 
-/** The subject's own folder. */
+/** The subject's own folder; an escalation's holds its attachments too (`shell/escalationFolders.ts`). */
 export function pictureFolder(
 	devhubRoot: string,
 	subject: PictureSubject,
@@ -91,8 +93,25 @@ export function pictureFolder(
 }
 
 /** Where the pictures of words that were never sent are. */
-export function unsentFolder(devhubRoot: string): string {
+function unsentFolder(devhubRoot: string): string {
 	return join(devhubRoot, "unsent");
+}
+
+/** How the name of each begins, its task's number after it: what `releaseUnsent` knows them by. */
+const UNSENT = "task-";
+const UNSENT_NAME = new RegExp(`^${UNSENT}[1-9][0-9]*-`, "u");
+
+/** The pictures of words to `task` that were never sent, kept (`keepPictures`) for `UNSENT_KEPT_DAYS`: their paths. */
+export function keepUnsent(
+	devhubRoot: string,
+	task: TaskId,
+	pictures: readonly PictureUpload[],
+): readonly string[] {
+	return keepPictures(
+		unsentFolder(devhubRoot),
+		`${UNSENT}${String(task)}`,
+		pictures,
+	);
 }
 
 /**
@@ -108,7 +127,7 @@ export function releaseUnsent(
 	if (!existsSync(folder)) return [];
 	const removed: string[] = [];
 	for (const name of readdirSync(folder)) {
-		if (!/^task-[1-9][0-9]*-/u.test(name)) continue;
+		if (!UNSENT_NAME.test(name)) continue;
 		const path = join(folder, name);
 		if (now - statSync(path).mtimeMs <= UNSENT_KEPT_DAYS * DAY_MS) continue;
 		rmSync(path);
@@ -140,6 +159,7 @@ export function releaseFolders(
 		for (const name of names) {
 			if (!SUBJECT_FOLDER.test(name)) continue;
 			const number = Number(name);
+			if (!isNumbered(number)) continue;
 			const subject: PictureSubject =
 				kind === "task"
 					? { kind, id: taskId(number) }
@@ -199,15 +219,18 @@ export function keepPictures(
 	const taken = new Set(readdirSync(folder));
 	return pictures.map((picture, index) => {
 		const extension = messagePicture(picture.bytes)!.endings[0];
-		let name = `${prefix}-${String(index + 1)}${extension}`;
-		for (let n = 2; taken.has(name); n += 1)
-			name = `${prefix}-${String(index + 1)}-${String(n)}${extension}`;
+		const name = uniquePictureName(
+			`${prefix}-${String(index + 1)}${extension}`,
+			taken,
+		);
 		taken.add(name);
 		const path = join(folder, name);
 		writeFileSync(path, picture.bytes, { flag: "wx" });
 		return path;
 	});
 }
+
+const WORDS_WAIT = "言葉も一緒に待ちます";
 
 /**
  * A kept picture, read for the message it goes with: its bytes as an image
@@ -220,13 +243,13 @@ export function readPersonPicture(path: string): SentImage {
 		bytes = readFileSync(path);
 	} catch (error: unknown) {
 		throw new PictureError(
-			`マスターの画像 ${path} を読めませんでした（${(error as NodeJS.ErrnoException).code ?? failureText(error)}）。言葉も一緒に待ちます`,
+			`マスターの画像 ${path} を読めませんでした（${(error as NodeJS.ErrnoException).code ?? failureText(error)}）。${WORDS_WAIT}`,
 		);
 	}
 	const kind = messagePicture(bytes);
 	if (kind === undefined)
 		throw new PictureError(
-			`${path} はもう ${pictureNames(MESSAGE_PICTURES)} の画像ではありません。言葉も一緒に待ちます`,
+			`${path} はもう ${pictureNames(MESSAGE_PICTURES)} の画像ではありません。${WORDS_WAIT}`,
 		);
 	return {
 		mediaType: kind.mediaType,

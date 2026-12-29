@@ -5,26 +5,22 @@
  * the controller. A terminal is never managed (`turnReadable`).
  */
 import type { Agent } from "./agent.js";
-import type { AgentId } from "./ids.js";
+import type { AgentId, SessionId } from "./ids.js";
+import { turnReadable } from "./turns.js";
 import { recordTakes } from "./taskPresence.js";
 
 /** An open task's agent record (`TaskAgent`): who, and the sessions it ran. */
 export interface WorkRecord {
   readonly agentId: AgentId;
   /** Oldest first. */
-  readonly sessions: readonly string[];
+  readonly sessions: readonly SessionId[];
 }
 
-/** The agent records of the open tasks of `tasks`. */
+/** The agent records of the open tasks `tasks`. */
 export function openWorkRecords(
-  tasks: readonly {
-    readonly done?: unknown;
-    readonly agents: readonly WorkRecord[];
-  }[],
+  tasks: readonly { readonly agents: readonly WorkRecord[] }[],
 ): WorkRecord[] {
-  return tasks
-    .filter((task) => task.done === undefined)
-    .flatMap((task) => task.agents);
+  return tasks.flatMap((task) => task.agents);
 }
 
 /**
@@ -35,7 +31,7 @@ export function openWorkRecords(
 export function workTie(
   agent: Agent,
   records: readonly WorkRecord[],
-  open: ReadonlySet<string>,
+  open: ReadonlySet<AgentId>,
 ): "bound" | "continues" | undefined {
   let tie: "bound" | "continues" | undefined;
   for (const record of records) {
@@ -49,7 +45,7 @@ export function workTie(
 export function isWorkAgent(
   agent: Agent,
   records: readonly WorkRecord[],
-  open: ReadonlySet<string>,
+  open: ReadonlySet<AgentId>,
 ): boolean {
   return workTie(agent, records, open) !== undefined;
 }
@@ -64,15 +60,15 @@ export function isWorkAgent(
 export function adoption(
   agents: readonly Agent[],
   records: readonly WorkRecord[],
-  orchestrator: string | undefined,
+  orchestrator: AgentId | undefined,
 ): Agent[] {
   const adopt: Agent[] = [];
-  const open = new Set<string>(agents.map((one) => one.id));
+  const open = new Set(agents.map((one) => one.id));
   for (const agent of agents) {
     if (agent.managed || agent.id === orchestrator) continue;
     const tie = workTie(agent, records, open);
     // A terminal never: its task waits (`turnReadable`).
-    if (tie !== undefined && agent.presentation === "gui") adopt.push(agent);
+    if (tie !== undefined && turnReadable(agent)) adopt.push(agent);
   }
   return adopt;
 }
@@ -88,9 +84,9 @@ export function terminalRelease(
 ): { readonly release: Agent[]; readonly held: Agent[] } {
   const release: Agent[] = [];
   const held: Agent[] = [];
-  const open = new Set<string>(agents.map((one) => one.id));
+  const open = new Set(agents.map((one) => one.id));
   for (const agent of agents) {
-    if (!agent.managed || agent.presentation === "gui") continue;
+    if (!agent.managed || turnReadable(agent)) continue;
     (isWorkAgent(agent, records, open) ? held : release).push(agent);
   }
   return { release, held };

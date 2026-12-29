@@ -29,8 +29,10 @@
  * (`ConversationHeldWire`), only what came since.
  */
 
+import { isRecord } from "../model/record.js";
 import type { PhoneAsk } from "./modals.js";
 import type { WorkspacePickerEvent } from "./workspaceOpening.js";
+import { fromBase64, toBase64 } from "../model/base64.js";
 import type { LineAnswer } from "../model/commandLine.js";
 import type { Transcript, TranscriptEntry } from "../model/conversation.js";
 import type { AgentId } from "../model/ids.js";
@@ -49,9 +51,14 @@ import {
 	whole,
 } from "./takes.js";
 
+export const SCAN_ANOTHER_CODE =
+	"DevHub で新しい QR コードを読み取ってください。";
+
 /** Where the page asks each thing of DevHub: everything under `API`, which a browser never keeps. */
 export const API = "/api";
 export const SIGN_IN_AT = `${API}/signin`;
+/** What the QR code's address says before its one-time code, in the fragment, which no request carries. */
+export const SIGN_IN_FRAGMENT = "#signin=";
 export const SIGN_OUT_AT = `${API}/signout`;
 export const SESSION_AT = `${API}/session`;
 /** The stream of pushes. */
@@ -166,7 +173,7 @@ export function readStreamFrames(text: string): {
 
 /**
  * The push that says something the stream had to say could not be made:
- * `{ error }`, an `AppErrorWire`, as of a call that failed.
+ * `{ error }`, an `AppError`, as of a call that failed.
  */
 export const STREAM_FAILED = "failed";
 
@@ -204,7 +211,7 @@ export interface CallAskWire {
 /**
  * What it answers: the call's value, or where the call stands; `asks`: what
  * the page is to ask the person first (`main/shell/phoneAsks.ts`). A refusal is
- * not one of these: it is `{ error }`, an `AppErrorWire`, with its status.
+ * not one of these: it is `{ error }`, an `AppError`, with its status.
  */
 export type CallAnswerWire =
 	| { readonly value: unknown; readonly asks?: readonly PhoneAsk[] }
@@ -272,14 +279,13 @@ export const PHONE_STREAM_CALLS = family(
 	{
 		/** Follow an Agent's conversation: what the page lacks of it, and every event after that on the stream. */
 		attach: call<
-			(agentId: string, lacks: ConversationAskWire) => WebAttachmentWire,
-			[AgentId, ConversationAskWire]
+			(agentId: AgentId, lacks: ConversationAskWire) => WebAttachmentWire
 		>({
 			heard: takes(["agentId", agent], ["lacks", conversationAsk]),
 			phone: "reads",
 		}),
 		/** Follow it no more. */
-		detach: call<(agentId: string) => void, [AgentId]>({
+		detach: call<(agentId: AgentId) => void>({
 			heard: takes(["agentId", agent]),
 			phone: "acts",
 		}),
@@ -343,22 +349,6 @@ export const PHONE_PAGE_CALLS = family("phonePage", {
 
 const TAG = "$bytes";
 
-function toBase64(bytes: Uint8Array): string {
-	let binary = "";
-	const step = 0x8000;
-	for (let at = 0; at < bytes.length; at += step)
-		binary += String.fromCharCode(...bytes.subarray(at, at + step));
-	return btoa(binary);
-}
-
-function fromBase64(text: string): Uint8Array {
-	const binary = atob(text);
-	const bytes = new Uint8Array(binary.length);
-	for (let at = 0; at < binary.length; at += 1)
-		bytes[at] = binary.charCodeAt(at);
-	return bytes;
-}
-
 /** `value` as the wire's JSON, its bytes as base64. */
 export function wireStringify(value: unknown): string {
 	return JSON.stringify(value, function (this: unknown, key: string, each) {
@@ -375,8 +365,7 @@ export function wireStringify(value: unknown): string {
 export function wireParse(text: string): unknown {
 	return JSON.parse(text, (_key, each: unknown) => {
 		if (
-			typeof each === "object" &&
-			each !== null &&
+			isRecord(each) &&
 			Object.keys(each).length === 1 &&
 			typeof (each as Record<string, unknown>)[TAG] === "string"
 		)
@@ -384,3 +373,7 @@ export function wireParse(text: string): unknown {
 		return each;
 	});
 }
+
+/** That the page open on the phone was served by another build of DevHub. */
+export const PAGE_OF_ANOTHER_BUILD =
+	"このページは、今動いている DevHub と版が違います。";

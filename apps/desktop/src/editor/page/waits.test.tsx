@@ -60,11 +60,6 @@ const said = () =>
 beforeAll(() => {
   monacoUnderJsdom();
   Element.prototype.scrollIntoView = () => undefined;
-  globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
 });
 
 beforeEach(() => {

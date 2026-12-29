@@ -78,6 +78,12 @@ export class FailedAttaches<Page> {
 	}
 }
 
+/** Whether a page is gone, and how its surface is attached again. */
+interface Revivable<Page> {
+	readonly gone: (page: Page) => boolean;
+	readonly revive: (page: Page, surfaceKey: string) => void;
+}
+
 /**
  * What a machine connecting does to the terminals waiting on it: each is
  * sent `revived` with its own surface key, on its own page — not every
@@ -85,10 +91,7 @@ export class FailedAttaches<Page> {
  */
 export function reviveOnConnect<Page>(
 	failed: FailedAttaches<Page>,
-	page: {
-		readonly gone: (page: Page) => boolean;
-		readonly revive: (page: Page, surfaceKey: string) => void;
-	},
+	page: Revivable<Page>,
 ): (machine: MachineId) => void {
 	return (machine) => {
 		for (const { surfaceKey, page: each } of failed.connected(machine)) {
@@ -118,10 +121,7 @@ export function reviveWhenSettled<Page>(
 	/** The failure `FailedAttaches.failed` recorded for this refusal. */
 	serial: number,
 	settled: Promise<void>,
-	page: {
-		readonly gone: (page: Page) => boolean;
-		readonly revive: (page: Page, surfaceKey: string) => void;
-	},
+	page: Revivable<Page>,
 ): void {
 	void settled
 		.then(() => {
@@ -148,10 +148,7 @@ export function attachFailed<Page>(
 	machine: MachineId,
 	sender: Page,
 	failure: unknown,
-	page: {
-		readonly gone: (page: Page) => boolean;
-		readonly revive: (page: Page, surfaceKey: string) => void;
-	},
+	page: Revivable<Page>,
 ): void {
 	const serial = failed.failed(surfaceKey, machine, sender);
 	const settled = refusalSettled(failure);

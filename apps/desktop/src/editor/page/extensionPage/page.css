@@ -125,21 +125,6 @@
   text-overflow: ellipsis;
 }
 
-.devhub-extension-page-item[data-tone="error"] .devhub-extension-page-label,
-.devhub-extension-page-item[data-tone="removed"] .devhub-extension-page-label {
-  color: var(--severity-error);
-}
-
-.devhub-extension-page-item[data-tone="warning"] .devhub-extension-page-label,
-.devhub-extension-page-item[data-tone="changed"] .devhub-extension-page-label {
-  color: var(--severity-warning);
-}
-
-.devhub-extension-page-item[data-tone="added"] .devhub-extension-page-label,
-.devhub-extension-page-item[data-tone="accent"] .devhub-extension-page-label {
-  color: var(--accent);
-}
-
 .devhub-extension-page-description {
   flex-shrink: 9999;
   min-width: 0;
@@ -224,7 +209,6 @@
 
 .devhub-extension-page-markdown code,
 .devhub-extension-page-markdown pre {
-  font-family: var(--font-mono);
   font-size: var(--text-small);
 }
 
@@ -263,29 +247,11 @@
   word-break: auto-phrase;
 }
 
-.devhub-extension-page-paragraph[data-tone="error"] {
-  color: var(--severity-error);
-}
-
-.devhub-extension-page-paragraph[data-tone="warning"],
-.devhub-extension-page-paragraph[data-tone="changed"] {
-  color: var(--severity-warning);
-}
-
-.devhub-extension-page-paragraph[data-tone="added"],
-.devhub-extension-page-paragraph[data-tone="accent"] {
-  color: var(--accent);
-}
-
 .devhub-extension-page-flow {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
   padding: var(--space-1) var(--space-4);
-}
-
-.devhub-extension-page-flow > .mac-flag[data-tone="accent"] {
-  color: var(--accent);
 }
 
 .devhub-extension-page-progress {
@@ -437,21 +403,6 @@
 
 .devhub-extension-page-table [data-align="end"] {
   text-align: end;
-}
-
-.devhub-extension-page-table tr[data-tone="error"],
-.devhub-extension-page-table tr[data-tone="removed"] {
-  color: var(--severity-error);
-}
-
-.devhub-extension-page-table tr[data-tone="warning"],
-.devhub-extension-page-table tr[data-tone="changed"] {
-  color: var(--severity-warning);
-}
-
-.devhub-extension-page-table tr[data-tone="added"],
-.devhub-extension-page-table tr[data-tone="accent"] {
-  color: var(--accent);
 }
 
 /*

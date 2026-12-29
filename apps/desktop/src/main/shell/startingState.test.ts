@@ -52,7 +52,10 @@ const start = () => {
 	const config = defaultConfig();
 	return startingState(userData, {
 		...config,
-		scratch: { ...config.scratch, daily: join(userData, "scratch") },
+		scratch: {
+			...config.scratch,
+			daily: `/[${userData.slice(1)}/scratch]/YYYYMMDD`,
+		},
 	});
 };
 

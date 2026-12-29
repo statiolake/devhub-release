@@ -22,6 +22,7 @@ import { ruleMessage } from "./diagnosticReason.js";
 import { documentToWrite } from "./documentToWrite.js";
 import { keptEntries, takeOut } from "./keptEntries.js";
 import {
+  holderIn,
   itemAt,
   samePath,
   spelled,
@@ -135,9 +136,7 @@ export function changedText(
     const value = itemAt(stated, place);
     if (!isSetting(value))
       throw new Error(`${spelled(place)} has no value in force to be written`);
-    (itemAt(document, place.slice(0, -1)) as Record<TomlStep, unknown>)[
-      place[place.length - 1] as TomlStep
-    ] = value;
+    holderIn(document, place)![place[place.length - 1] as TomlStep] = value;
   }
   const stays = kept.filter(
     (one) => !choices.some((place) => samePath(one, place)),

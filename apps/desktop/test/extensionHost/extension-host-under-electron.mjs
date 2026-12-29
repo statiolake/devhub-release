@@ -39,6 +39,11 @@
  *   parent document, no WebRTC.
  */
 
+import { pressing } from "../harness/onScreen.mjs";
+import { ownMain, runMain, suite } from "../harness/suite.mjs";
+import { sendKey, sendMouse, heldFor } from "../harness/input.mjs";
+import { until as untilTrue } from "../../src/model/waiting.testKit.ts";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -53,46 +58,18 @@ import { channelsOf } from "../harness/channels.mjs";
 
 const require = createRequire(import.meta.url);
 const {
-  app,
   BrowserWindow,
   ipcMain,
   MessageChannelMain,
-  protocol,
   utilityProcess,
   webContents,
 } = require("electron");
 
-// Else Electron says it in a dialog, which stops this process until someone
-// presses it.
-process.on("uncaughtException", (error) => {
-  console.log(`not ok - uncaught in main\n  ${String(error?.stack ?? error)}`);
-  app.exit(1);
-});
-
-// `main.ts` registers DevHub's page scheme; this test is its own main.
-protocol.registerSchemesAsPrivileged([
-  // the frames (`main.ts` registers both).
-  {
-    scheme: "devhub-frame",
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-    },
-  },
-  {
-    scheme: "devhub-app",
-    privileges: {
-      secure: true,
-      standard: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      codeCache: true,
-    },
-  },
-]);
-
+/** The fake language server the hosts here start. */
+const fake = new URL(
+  "../../src/extensionHost/lsp/fixtures/fakeServer.mjs",
+  import.meta.url,
+).pathname;
 const OUT = new URL("../../out/test-extension-host/app/out/", import.meta.url);
 const { ExtensionHosts } = await import(
   new URL("main/extensionHosts/hosts.js", OUT).href
@@ -158,7 +135,7 @@ function regionsIn(win) {
     return one;
   };
 }
-const { installWebFrames } = await import(
+const { FRAME_SCHEME_PRIVILEGES, installWebFrames } = await import(
   new URL("main/shell/framesProtocol.js", OUT).href
 );
 const { sendLinksToTheBrowser } = await import(
@@ -174,51 +151,13 @@ const { DEVHUB_THEMES } = await import(
   new URL("model/themes/devhubThemes.js", OUT).href
 );
 
-// Made, and removed once Electron has gone, by run-under-electron.sh: it
-// holds Electron's own profile, which Chromium still writes while it quits,
-// so removing it from in here raced those writes (ENOTEMPTY).
-const scratch = process.env.DEVHUB_TEST_SCRATCH;
-if (!scratch) {
-  throw new Error(
-    "DEVHUB_TEST_SCRATCH is unset: run this through run-under-electron.sh",
-  );
-}
-app.setPath("userData", join(scratch, "profile"));
-app.on("window-all-closed", () => undefined);
+// The frames' scheme too (`main.ts` registers both).
+const scratch = ownMain({ schemes: [FRAME_SCHEME_PRIVILEGES] });
 
-let failed = 0;
-async function test(name, run) {
-  let timer;
-  try {
-    await Promise.race([
-      run(),
-      new Promise((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("timed out after 60s")),
-          60_000,
-        );
-      }),
-    ]);
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    failed += 1;
-    console.log(
-      `not ok - ${name}\n  ${String(error?.stack ?? error).replaceAll("\n", "\n  ")}`,
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const { test, ended } = suite({ seconds: 60 });
 
-async function until(what, check, timeoutMs = 30_000) {
-  const end = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > end) throw new Error(`waited for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-}
+const until = (what, check, withinMs = 30_000) =>
+  untilTrue(what, check, withinMs);
 
 /** What the far end saw, in order: its messages, then "close". */
 function heard(port) {
@@ -265,7 +204,7 @@ async function main() {
     port1.postMessage("three");
     port1.close();
     // Started only now, after the close: the queue is still in order.
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await sleep(100);
     port2.start();
     await until("the close", () => seen.includes("close"));
     assert.deepEqual(seen, [1, { two: 2 }, "three", "close"]);
@@ -502,7 +441,7 @@ export function deactivate() {
       .on("console-message", (event) => said.push(event.message));
     runner.endAll("the UI host exited with code 1");
     await until("the port closed", () => part.seen.includes("close"));
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await sleep(200);
     // One Worker ended: those of the parts whose broker end the tests above
     // closed had ended already (Chromium's `close` on the page's port).
     assert.equal(
@@ -761,10 +700,6 @@ exports.activate = (ctx) => ctx.log.info(
     await buildExtensionHost(HOST_DIRECTORY);
     const local = new LocalRuntime();
     const record = join(scratch, "ghost.jsonl");
-    const fake = new URL(
-      "../../src/extensionHost/lsp/fixtures/fakeServer.mjs",
-      import.meta.url,
-    ).pathname;
     const folders = { w1: join(scratch, "one"), w2: "/home/someone/on-ssh" };
     const judged = [];
     mkdirSync(folders.w1, { recursive: true });
@@ -1019,10 +954,6 @@ exports.activate = (ctx) => ctx.log.info(
   await test("LSP info: the real Workspace host says how each server stands for a document, and why: no program on PATH, no root, a folder not trusted; and the refused settings beside them", async () => {
     await buildExtensionHost(HOST_DIRECTORY);
     const local = new LocalRuntime();
-    const fake = new URL(
-      "../../src/extensionHost/lsp/fixtures/fakeServer.mjs",
-      import.meta.url,
-    ).pathname;
     const folder = join(scratch, "standing");
     mkdirSync(folder, { recursive: true });
     const untrusted = join(scratch, "untrusted.jsonl");
@@ -1100,7 +1031,7 @@ exports.activate = (ctx) => ctx.log.info(
         Promise.resolve(
           folderUntrusted === undefined
             ? undefined
-            : { reason: folderUntrusted },
+            : { reason: { shown: folderUntrusted, message: folderUntrusted } },
         ),
       waitsForTrust: (_workspace, { servers }) => waits.push(...servers),
       serverProblems: () => undefined,
@@ -1329,8 +1260,7 @@ exports.activate = (ctx) => ctx.log.info(
     ipcMain.on(EDITORS_CALLS.onEditorTheme.channel, (event) => {
       event.sender.send(EDITORS_CALLS.onEditorTheme.channel, {
         theme,
-        fontFamily: "monospace",
-        fontSize: 13,
+        font: { family: "monospace", size: 13 },
       });
     });
     const win = new BrowserWindow({
@@ -1366,21 +1296,10 @@ exports.activate = (ctx) => ctx.log.info(
           `${String(error)}: ${await page("document.body.innerText")} ${failures.join(" ")}`,
         );
       });
-      const sameColor = (selector, hex) =>
-        page(`(() => {
-          const probe = document.createElement("div");
-          probe.style.background = ${JSON.stringify(hex)};
-          document.body.append(probe);
-          const want = getComputedStyle(probe).backgroundColor;
-          probe.remove();
-          const node = document.querySelector(${JSON.stringify(selector)});
-          if (node === null) return "none: " + ${JSON.stringify(selector)};
-          const got = getComputedStyle(node).backgroundColor;
-          return got === want ? true : got + " != " + want;
-        })()`);
       for (const view of ["[data-view='code']", "[data-layout='sideBySide']"]) {
         assert.equal(
           await sameColor(
+            page,
             `.page-host-page ${view} .monaco-editor-background`,
             theme.monaco.colors["editor.background"],
           ),
@@ -1405,6 +1324,7 @@ exports.activate = (ctx) => ctx.log.info(
       );
       assert.equal(
         await sameColor(
+          page,
           ".page-host-page .modified-in-monaco-diff-editor .line-insert",
           theme.monaco.colors["diffEditor.insertedLineBackground"],
         ),
@@ -1446,39 +1366,19 @@ exports.activate = (ctx) => ctx.log.info(
         return { x: lines.left + 1, y: lines.top + row / 2, right: lines.left + 300, row };
       })()`);
       const mouse = (type, x, y, modifiers = []) =>
-        win.webContents.sendInputEvent({
-          type,
-          x: Math.round(x),
-          y: Math.round(y),
-          button: "left",
-          clickCount: 1,
-          modifiers,
-        });
+        sendMouse(win.webContents, type, { x, y }, { modifiers });
       mouse("mouseDown", at.x, at.y);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
       mouse("mouseMove", at.x + 40, at.y, ["leftButtonDown"]);
       mouse("mouseMove", at.right, at.y + at.row, ["leftButtonDown"]);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
       mouse("mouseUp", at.right, at.y + at.row);
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await sleep(100);
       // The Mac's <D-c>; off it the copy has no chord (Control's `c` is
       // Vim's), and a yank is the view's copy (`viewKeys.ts`).
-      if (process.platform === "darwin") {
-        win.webContents.sendInputEvent({
-          type: "keyDown",
-          keyCode: "c",
-          modifiers: ["meta"],
-        });
-        win.webContents.sendInputEvent({
-          type: "keyUp",
-          keyCode: "c",
-          modifiers: ["meta"],
-        });
-      } else {
-        win.webContents.sendInputEvent({ type: "keyDown", keyCode: "y" });
-        win.webContents.sendInputEvent({ type: "char", keyCode: "y" });
-        win.webContents.sendInputEvent({ type: "keyUp", keyCode: "y" });
-      }
+      if (process.platform === "darwin")
+        sendKey(win.webContents, "c", ["meta"]);
+      else sendKey(win.webContents, "y");
       await until("copied", () => copied.length > 0, 5_000);
       assert.deepEqual(copied, ["two\nthree"]);
       assert.deepEqual(failures, []);
@@ -1746,9 +1646,7 @@ window.addEventListener("load", async () => {
         );
       });
       starts = true;
-      await page(
-        `[...document.querySelectorAll("button")].find((one) => one.textContent.trim() === "再試行").click()`,
-      );
+      await page(pressing("button", "再試行"));
       const hello = await until(
         "the frame's first message",
         async () => (await said()).find((m) => m.hello),
@@ -1812,7 +1710,7 @@ window.addEventListener("load", async () => {
         shown,
         /\n処理されない Promise の拒否: Error: rejected by the frame\n\s+at .*app\.js:\d+:\d+/u,
       );
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await sleep(300);
       assert.equal(await thrown(), shown);
       await page(
         `document.querySelector('${notice} button[aria-label="閉じる"]').click()`,
@@ -1821,7 +1719,7 @@ window.addEventListener("load", async () => {
         (await thrown()) === null ? true : undefined,
       );
       // The navigation (after 200 ms) was refused: the frame is still there.
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await sleep(500);
       assert.equal(
         await page(
           `document.querySelector(".page-host-page iframe")?.src.startsWith("devhub-frame://")`,
@@ -1855,7 +1753,7 @@ window.addEventListener("load", async () => {
         page(`document.activeElement?.classList.contains("page-host-page")`),
       );
       await key("c");
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await sleep(300);
       assert.deepEqual(await lastTyped(), ["a", "b", "Escape"]);
       // In again: `<C-w>` is the frame's, as every key but the second
       // `<Esc>` is. It does not give the keys back.
@@ -1865,7 +1763,7 @@ window.addEventListener("load", async () => {
       );
       await key("d");
       await key("w", ["control"]);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await sleep(300);
       assert.equal(
         await page(`document.activeElement?.tagName`),
         "IFRAME",
@@ -1919,8 +1817,7 @@ window.addEventListener("load", async () => {
     ipcMain.on(EDITORS_CALLS.onEditorTheme.channel, (event) => {
       event.sender.send(EDITORS_CALLS.onEditorTheme.channel, {
         theme,
-        fontFamily: "monospace",
-        fontSize: 13,
+        font: { family: "monospace", size: 13 },
       });
     });
     const opened = [];
@@ -1960,27 +1857,15 @@ window.addEventListener("load", async () => {
       if (event.level === "error") failures.push(event.message);
     });
     const page = (js) => win.webContents.executeJavaScript(js);
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const key = async (keyCode, modifiers = []) => {
-      win.webContents.sendInputEvent({ type: "keyDown", keyCode, modifiers });
-      if ([...keyCode].length === 1 && !modifiers.some((m) => m !== "shift"))
-        win.webContents.sendInputEvent({ type: "char", keyCode, modifiers });
-      win.webContents.sendInputEvent({ type: "keyUp", keyCode, modifiers });
+      sendKey(win.webContents, keyCode, modifiers);
       await sleep(40);
     };
     const type = async (text) => {
-      for (const ch of text)
-        await key(ch, /[A-Z:?"]/u.test(ch) ? ["shift"] : []);
+      for (const ch of text) await key(ch, heldFor(ch));
     };
     const mouse = (type, at, modifiers = []) =>
-      win.webContents.sendInputEvent({
-        type,
-        x: Math.round(at.x),
-        y: Math.round(at.y),
-        button: "left",
-        clickCount: 1,
-        modifiers,
-      });
+      sendMouse(win.webContents, type, at, { modifiers });
     /** The one command line's state, as the window's document draws it. */
     const line = () =>
       page(`(() => {
@@ -2002,14 +1887,14 @@ window.addEventListener("load", async () => {
           );
         },
       );
-      const { pageId } = opened[0];
-      assert.deepEqual(opened, [{ extension: "me/pager", pageId }]);
+      const { surfacePage } = opened[0];
+      assert.deepEqual(opened, [{ extension: "me/pager", surfacePage }]);
       await until("shown", () =>
-        events.some((e) => e.pageId === pageId && e.event === "show"),
+        events.some((e) => e.surfacePage === surfacePage && e.event === "show"),
       );
       const colors = theme.monaco.colors;
       broker.notify("page/render", {
-        pageId,
+        surfacePage,
         regions: [
           {
             type: "split",
@@ -2062,19 +1947,10 @@ window.addEventListener("load", async () => {
           ),
         40_000,
       );
-      const sameColor = (selector, hex) =>
-        page(`(() => {
-          const probe = document.createElement("div");
-          probe.style.background = ${JSON.stringify(hex)};
-          document.body.append(probe);
-          const want = getComputedStyle(probe).backgroundColor;
-          probe.remove();
-          const got = getComputedStyle(document.querySelector(${JSON.stringify(selector)})).backgroundColor;
-          return got === want ? true : got + " != " + want;
-        })()`);
       // The theme: the Editor's ground, and the diff's grounds its roles.
       assert.equal(
         await sameColor(
+          page,
           "[data-view='code'] .monaco-editor-background",
           colors["editor.background"],
         ),
@@ -2082,6 +1958,7 @@ window.addEventListener("load", async () => {
       );
       assert.equal(
         await sameColor(
+          page,
           "[data-layout='inline'] .view-overlays .devhub-view-removed",
           colors["diffEditor.removedLineBackground"],
         ),
@@ -2089,6 +1966,7 @@ window.addEventListener("load", async () => {
       );
       assert.equal(
         await sameColor(
+          page,
           "[data-layout='inline'] .view-overlays .devhub-view-added",
           colors["diffEditor.insertedLineBackground"],
         ),
@@ -2263,17 +2141,21 @@ window.addEventListener("load", async () => {
     }
   });
 
-  console.log(failed === 0 ? "# all passed" : `# ${failed} failed`);
-  app.exit(failed === 0 ? 0 : 1);
+  return ended();
 }
 
-// Not `await app.whenReady()` at the top: Electron emits `ready` only once
-// the main module has finished evaluating.
-// A throw outside a test ends the run, failed: never a process left waiting.
-app
-  .whenReady()
-  .then(main)
-  .catch((error) => {
-    console.error(error);
-    app.exit(1);
-  });
+/** Whether `selector`'s ground in `page` is `hex`, or what it is instead. */
+const sameColor = (page, selector, hex) =>
+  page(`(() => {
+          const probe = document.createElement("div");
+          probe.style.background = ${JSON.stringify(hex)};
+          document.body.append(probe);
+          const want = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          const node = document.querySelector(${JSON.stringify(selector)});
+          if (node === null) return "none: " + ${JSON.stringify(selector)};
+          const got = getComputedStyle(node).backgroundColor;
+          return got === want ? true : got + " != " + want;
+        })()`);
+
+runMain(main);

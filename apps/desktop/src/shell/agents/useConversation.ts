@@ -3,6 +3,8 @@
  * event after it folded, and drawn at most once a frame.
  */
 
+import { oncePerFrame } from "../oncePerFrame";
+import type { AgentId, WorkspaceId } from "../../model/ids";
 import { selectedWorkspace } from "../../model/sidebarOrder";
 import { eventPlace } from "../../ipc/conversation";
 import { type Drawn, Outbox } from "../conversation/outbox";
@@ -75,8 +77,8 @@ const UNREAD: Drawn & { readonly partial: boolean } = {
  * place it opens at.
  */
 export function useConversation(
-  agentId: string,
-  workspaceId: string,
+  agentId: AgentId,
+  workspaceId: WorkspaceId,
   reportFailure: (error: unknown) => void,
   hidden: boolean,
   kept: string,
@@ -166,7 +168,6 @@ export function useConversation(
       | undefined;
     outbox.attaching(attachments);
     let broken = false;
-    let frame: number | undefined;
     /** The transcript last handed to React, so coming on screen redraws only what changed. */
     let last: Transcript | undefined;
     const hand = (next: Transcript, revision: number, partial: boolean) => {
@@ -186,16 +187,15 @@ export function useConversation(
       // guard).
       hand(current.fold.snapshot(), current.revision, current.partial);
     };
+    const drawing = oncePerFrame(() => {
+      // Committed in this frame, before its style and layout: set and
+      // left to React's scheduler, the render ran in a task after the
+      // frame, and every delta cost a frame that drew nothing and a
+      // second that drew it, a frame late.
+      flushSync(draw);
+    });
     const publish = () => {
-      if (frame !== undefined || hiddenRef.current) return;
-      frame = requestAnimationFrame(() => {
-        frame = undefined;
-        // Committed in this frame, before its style and layout: set and
-        // left to React's scheduler, the render ran in a task after the
-        // frame, and every delta cost a frame that drew nothing and a
-        // second that drew it, a frame late.
-        flushSync(draw);
-      });
+      if (!hiddenRef.current) drawing.ask();
     };
     publishRef.current = draw;
     const ahead = prepareAhead.add({
@@ -272,7 +272,7 @@ export function useConversation(
     return () => {
       attached = false;
       broken = true;
-      if (frame !== undefined) cancelAnimationFrame(frame);
+      drawing.stop();
       publishRef.current = () => undefined;
       ahead.remove();
       aheadRef.current = () => undefined;

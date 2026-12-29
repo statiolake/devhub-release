@@ -24,7 +24,6 @@ import type { RecentlyClosed } from "./recentlyClosed.js";
 import { WorkspaceClosing } from "./workspaceClosing.js";
 import type { Containers } from "./workspaceContainers.js";
 import { fakeOf } from "../../model/fake.testKit.js";
-import { machineOfHost } from "../../model/machineId.js";
 
 /** The host as main knows it, its connection apart. */
 vi.mock("../runtime/registry.js", async (original) => ({
@@ -94,7 +93,6 @@ function setup({
 		containers: {} as Containers,
 		notices: noticesInto(noted),
 		repositories: () => ({ of: () => undefined }),
-		machineOf: () => machineOfHost("example.com"),
 		unsaved: () => [],
 		save: () => {
 			did.push("files");

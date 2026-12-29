@@ -14,6 +14,7 @@
  * person cancelled what it asked, it refused, or `security` did not run.
  */
 
+import { exitCodeWords } from "../../model/endedWords.js";
 import { programSaid } from "../../model/programSaid.js";
 
 /** The exit code a command that came to `status` ends with. */
@@ -87,7 +88,7 @@ export function whyRefused(end: SecurityEnd): string {
 	if (end.failure !== undefined) return end.failure;
 	const said = saidBy(end.stderr);
 	const why = said.length > 0 ? said.join(" / ") : UNSAID.get(end.code);
-	const code = `security の終了コード ${String(end.code)}`;
+	const code = `security の${exitCodeWords(end.code)}`;
 	return why === undefined ? code : `${why}、${code}`;
 }
 

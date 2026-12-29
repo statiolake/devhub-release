@@ -5,6 +5,11 @@
  * person writes (`90s`, `1h30m`) is not one of these: it is a setting's
  * notation, read back as it is written (`formatInterval`).
  */
+import { twoDigits } from "./clockTime.js";
+
+/** `tokenCount`, said as tokens. */
+export const tokenWords = (tokens: number): string =>
+  `${tokenCount(tokens)} トークン`;
 
 /**
  * A count of tokens: `850`, `12.3k`, `1.5M`, `2.1B`. One decimal, and none
@@ -57,12 +62,43 @@ export function timeLength(
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60)
     return running
-      ? `${String(minutes)}${unit.minute} ${String(seconds % 60).padStart(2, "0")}${unit.second}`
+      ? `${String(minutes)}${unit.minute} ${twoDigits(seconds % 60)}${unit.second}`
       : `${String(minutes)}${unit.minute}`;
   const hours = Math.floor(minutes / 60);
   return hours < 24
     ? two(hours, unit.hour, minutes % 60, unit.minute)
     : two(Math.floor(hours / 24), unit.day, hours % 24, unit.hour);
+}
+
+/** How long a run of a program took, to a tenth, for a log line: `3.2 s`. */
+export function tookSeconds(ms: number): string {
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
+/**
+ * A limit or a period DevHub keeps, exact where `timeLength` drops what is
+ * under its last unit: whole minutes as minutes, any other in seconds.
+ * `5 分`, `90 秒`; in English `5 min`, `90 s`.
+ */
+export function limitLength(
+  ms: number,
+  language: FigureLanguage = "ja",
+): string {
+  const seconds = Math.round(ms / 100) / 10;
+  const [minute, second] = language === "ja" ? [" 分", " 秒"] : [" min", " s"];
+  return seconds >= 60 && seconds % 60 === 0
+    ? `${String(seconds / 60)}${minute}`
+    : `${String(seconds)}${second}`;
+}
+
+/** A count in groups of three digits: `12,345`. */
+export function grouped(count: number): string {
+  return count.toLocaleString("en-US");
+}
+
+/** The size of a text in units of 1,024: `12 KB`. */
+export function kilobytes(length: number): string {
+  return `${String(Math.round(length / 1024))} KB`;
 }
 
 function two(large: number, of: string, small: number, unit: string): string {

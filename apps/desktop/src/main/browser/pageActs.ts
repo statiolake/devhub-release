@@ -11,7 +11,8 @@ import { agentCommand } from "./agentAct.js";
 import { NotTheAgentsTurn } from "./control.js";
 import type { MuxClient } from "./debuggerMux.js";
 import { screenshotRefusal } from "./loginFill.js";
-import { nodeOf, thrownWords, type EvaluateResult } from "./pageHands.js";
+import { nodeOf } from "./pageHands.js";
+import { thrownWords, type EvaluateResult } from "./pageThrown.js";
 import { documentBox, objectOf } from "./pagePoint.js";
 import type { BrowserTab } from "./types.js";
 

@@ -37,10 +37,14 @@
  * chosen.
  */
 
+import { joined } from "../../model/japaneseSpacing.js";
+import { grouped } from "../../model/amounts.js";
+import { siteAt } from "./documentGuard.js";
 import { saysMore } from "../../model/refusal.js";
 import { cookieUrl, SAME_SITE, type SameSite } from "./cookieShapes.js";
 import { LOGINS_NAMESPACE } from "../../model/configTables/credentials.js";
 import {
+	broughtWords,
 	type CookieSiteRow,
 	FULL_MODE_NOTE,
 	type ImportChoice,
@@ -48,8 +52,9 @@ import {
 	type PasswordsKeptOut,
 } from "../../model/cookieSites.js";
 import { cookieSiteRows } from "../../model/cookieSiteRows.js";
+import { isWebUrl } from "../../model/outsideLinks.js";
 import { siteOf } from "../../model/site.js";
-import { failureText } from "../../model/failure.js";
+import { failureText, technicalOf } from "../../model/failure.js";
 import { bothRead, type Reason, Refusal } from "../../model/refusal.js";
 import {
 	type ImportedLogin,
@@ -76,6 +81,9 @@ import {
 } from "./cookieCrypto.js";
 import type { ObtainedKeys } from "./cookieKeys.js";
 import { because, type Wording } from "../../model/notice.js";
+import { devhubSource } from "../../model/secretRef.js";
+
+const QUIT_THE_BROWSER = "ブラウザを終了してから、もう一度実行してください。";
 
 /** What the site sheet shows. */
 export interface ImportSheet {
@@ -181,7 +189,9 @@ export function loginCandidates(stores: readonly (readonly StoredLogin[])[]): {
 	let noUser = 0;
 	let noPassword = 0;
 	for (const login of stores.flat()) {
-		const parsed = /^https?:\/\//iu.test(login.signonRealm)
+		// A realm says what kind of sign-in it is (`android://` is an app's):
+		// only the web's are read, its origin by `parseLoginOrigin`.
+		const parsed = isWebUrl(login.signonRealm)
 			? parseLoginOrigin(login.signonRealm)
 			: undefined;
 		if (parsed === undefined || "problem" in parsed) {
@@ -201,7 +211,7 @@ export function loginCandidates(stores: readonly (readonly StoredLogin[])[]): {
 		seen.add(key);
 		candidates.push({
 			origin: parsed.origin,
-			site: siteOf(new URL(parsed.origin).hostname),
+			site: siteAt(parsed.origin),
 			user: login.username,
 			encrypted: login.encrypted,
 		});
@@ -238,14 +248,12 @@ export async function importFromBrowser(
 		const source = sourceLabel(from);
 		let obtained: Promise<ObtainedKeys> | undefined;
 		const keys = () => (obtained ??= ports.keys(from));
-		doing =
-			"Cookie データベースを読めませんでした。ブラウザを終了してから、もう一度実行してください。";
+		doing = `Cookie データベースを読めませんでした。${QUIT_THE_BROWSER}`;
 		const store: CookieStore =
 			profile.cookies === undefined
 				? { metaVersion: 0, cookies: [] }
 				: await ports.readStore(profile.cookies);
-		doing =
-			"パスワードのデータベース（Login Data）を読めませんでした。ブラウザを終了してから、もう一度実行してください。";
+		doing = `パスワードのデータベース（Login Data）を読めませんでした。${QUIT_THE_BROWSER}`;
 		const stores: (readonly StoredLogin[])[] = [];
 		for (const file of profile.logins)
 			stores.push(await ports.readLogins(file));
@@ -557,8 +565,6 @@ export function setDetails(
 	};
 }
 
-const count = (n: number) => n.toLocaleString("en-US");
-
 /** The logins by name, for a sentence: `alice（console.example.test）`. */
 const named = (logins: readonly LoginName[]) =>
 	logins
@@ -566,7 +572,7 @@ const named = (logins: readonly LoginName[]) =>
 		.join("、");
 
 const sameWords = (n: number) =>
-	`保存されたパスワードのうち ${count(n)} 件は、DevHub にあるものと同じです。`;
+	`保存されたパスワードのうち ${grouped(n)} 件は、DevHub にあるものと同じです。`;
 
 const failedOf = (undecrypted: Readonly<Record<DecryptFailure, number>>) =>
 	undecrypted["no-key"] +
@@ -581,9 +587,9 @@ function undecryptedWords(
 ): string | undefined {
 	const failed = failedOf(undecrypted);
 	if (failed === 0) return undefined;
-	return `${what} ${count(failed)} 件は復号できませんでした${
+	return `${what} ${grouped(failed)} 件は復号できませんでした${
 		undecrypted["unknown-format"] > 0
-			? `（うち ${count(undecrypted["unknown-format"])} 件は対応していない暗号化形式）`
+			? `（うち ${grouped(undecrypted["unknown-format"])} 件は対応していない暗号化形式）`
 			: ""
 	}。${keyringProblem === undefined ? "" : `鍵リングの鍵を取得できなかったためです: ${keyringProblem}`}`;
 }
@@ -607,23 +613,25 @@ export function resultNotice(
 	const brought = [
 		cookies === undefined
 			? undefined
-			: // Spaced from から as a Latin word is.
-				` Cookie ${count(cookies.imported)} 件（${count(cookies.sites.size)} サイト）`,
+			: broughtWords("cookies", cookies.imported, cookies.sites.size),
 		passwords === undefined
 			? undefined
-			: `パスワード ${count(savedPasswords)} 件（${count(passwords.sites.size)} サイト）`,
+			: broughtWords("passwords", savedPasswords, passwords.sites.size),
 	].filter((part) => part !== undefined);
-	const summary = `${source} から${brought.join("と")}を取り込みました。`;
-	const namespace = `devhub://${LOGINS_NAMESPACE}`;
+	const summary = joined(
+		`${source} から`,
+		`${brought.join("と")}を取り込みました。`,
+	);
+	const namespace = devhubSource(LOGINS_NAMESPACE);
 	const skippedCookies =
 		cookies === undefined
 			? []
 			: [
 					cookies.expired > 0
-						? `期限切れの ${count(cookies.expired)} 件`
+						? `期限切れの ${grouped(cookies.expired)} 件`
 						: undefined,
 					cookies.partitioned > 0
-						? `サイトごとに分けて保存された（Partitioned）${count(cookies.partitioned)} 件`
+						? `サイトごとに分けて保存された（Partitioned）${grouped(cookies.partitioned)} 件`
 						: undefined,
 				].filter((part) => part !== undefined);
 	const leftOut = passwords?.leftOut;
@@ -632,19 +640,19 @@ export function resultNotice(
 			? []
 			: [
 					leftOut.notWeb > 0
-						? `アプリ用やフェデレーションなど Web のオリジンのない ${count(leftOut.notWeb)} 件`
+						? `アプリ用やフェデレーションなど Web のオリジンのない ${grouped(leftOut.notWeb)} 件`
 						: undefined,
 					leftOut.noUser > 0
-						? `ユーザー ID のない ${count(leftOut.noUser)} 件`
+						? `ユーザー ID のない ${grouped(leftOut.noUser)} 件`
 						: undefined,
 					leftOut.noPassword > 0
-						? `パスワードの保存されていない ${count(leftOut.noPassword)} 件`
+						? `パスワードの保存されていない ${grouped(leftOut.noPassword)} 件`
 						: undefined,
 				].filter((part) => part !== undefined);
 	const unlisted = unlistedSourceWords(namespace, sources);
 	const notes = [
 		passwords !== undefined && savedPasswords > 0
-			? `パスワードは ${namespace} に保存しました（新しく ${count(passwords.added)} 件、置き換え ${count(passwords.replaced.length)} 件）。一覧は devhub --tell secrets logins list で見られます。`
+			? `パスワードは ${namespace} に保存しました（新しく ${grouped(passwords.added)} 件、置き換え ${grouped(passwords.replaced.length)} 件）。一覧は devhub --tell secrets logins list で見られます。`
 			: undefined,
 		passwords !== undefined && passwords.replaced.length > 0
 			? `DevHub にあったパスワードを置き換えたもの: ${named(passwords.replaced)}`
@@ -668,18 +676,18 @@ export function resultNotice(
 	const problems = [
 		notSaved === undefined
 			? undefined
-			: `保存されたパスワード ${count(notSaved.count)} 件は取り込んでいません。${notSaved.reason.shown}`,
+			: `保存されたパスワード ${grouped(notSaved.count)} 件は取り込んでいません。${notSaved.reason.shown}`,
 		cookies === undefined
 			? undefined
 			: undecryptedWords("Cookie", cookies.undecrypted, keyringProblem),
 		cookies !== undefined && cookies.refused > 0
-			? `Cookie ${count(cookies.refused)} 件は DevHub のブラウザが受け付けませんでした。`
+			? `Cookie ${grouped(cookies.refused)} 件は DevHub のブラウザが受け付けませんでした。`
 			: undefined,
 		passwords === undefined
 			? undefined
 			: undecryptedWords("パスワード", passwords.undecrypted, keyringProblem),
 		passwords !== undefined && passwords.failed > 0
-			? `パスワード ${count(passwords.failed)} 件は DevHub のログイン情報に保存できませんでした。`
+			? `パスワード ${grouped(passwords.failed)} 件は DevHub のログイン情報に保存できませんでした。`
 			: undefined,
 	].filter((problem) => problem !== undefined);
 	const technical = [
@@ -696,6 +704,6 @@ export function resultNotice(
 		level: "error",
 		summary: `${summary}一部は取り込めませんでした。`,
 		detail: join([...problems, ...notes]),
-		...(technical.length === 0 ? {} : { technical: technical.join("\n") }),
+		...technicalOf(technical),
 	};
 }

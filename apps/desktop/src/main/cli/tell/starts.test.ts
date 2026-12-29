@@ -2,6 +2,7 @@
  * A start for a task: the agent is the task's from the first reading of it.
  */
 
+import { anAgentId } from "../../../model/ids.testKit.js";
 import type { TaskId } from "../../../model/orchestrationIds.js";
 import { bothRead } from "../../../model/refusal.js";
 import { parsePaneOrigin } from "../../../model/paneOrigin.js";
@@ -21,7 +22,7 @@ import {
 describe("a start with a task is never untasked, not for an instant", () => {
 	it("(the detector sees a managed agent with no task)", async () => {
 		const { ports } = liveWorld();
-		await ports.manageAgent("aaaa1111-0000");
+		await ports.manageAgent(anAgentId("aaaa1111-0000"));
 		expect(ports.fired).toEqual(["agent aaaa1111-0000"]);
 	});
 

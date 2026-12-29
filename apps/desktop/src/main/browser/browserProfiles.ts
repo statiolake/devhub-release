@@ -5,6 +5,7 @@
  * the kept one remembers anything, and only a folder's opens a file.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
 import { electron } from "../electron.js";
 import { siteTouches, type TouchedSites } from "./documentGuard.js";
 import { localPartition, refuseFiles, serveFolder } from "./localFiles.js";
@@ -51,7 +52,7 @@ export class BrowserProfiles {
 	 * tab) must not meet its old storage's asynchronous clearing, which would
 	 * wipe a sign-in made in the new one.
 	 */
-	secret(workspaceId: string, container: number): BrowserProfile {
+	secret(workspaceId: WorkspaceId, container: number): BrowserProfile {
 		this.nextSecret += 1;
 		const partition = `devhub-secret-${String(this.nextSecret)}-${workspaceId}-${String(container)}`;
 		const session = electron.session.fromPartition(partition);

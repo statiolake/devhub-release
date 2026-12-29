@@ -1,12 +1,12 @@
 /**
- * What one MCP server is trusted as: its identity (`McpIdentityWire`).
+ * What one MCP server is trusted as: its identity (`McpIdentity`).
  *
  * A server is trusted by what decides what runs, never by its name or the
  * file it is in, so a server trusted once is trusted wherever it appears on
  * that machine, and anything that changes what runs asks again:
  *
- * - **A well-known package launcher** (`npx`, `bunx`, `pnpm dlx`, `yarn dlx`,
- *   `uvx`, `pipx run`, `docker run`): the package or image spec as written,
+ * - **A package launcher** (`npx`, `npm exec`, `bunx`, `pnpm dlx`, `docker run`:
+ *   all of `model/packageRunners.ts`): the package or image spec as written,
  *   whether it is pinned to one release, and what it resolves to now — npm's
  *   version and integrity (`npm view` on that machine, so its `.npmrc` and
  *   registry are the ones asked), PyPI's version and the sha256 of the
@@ -14,7 +14,7 @@
  *   the id of the image `docker run` would use on that machine. An unpinned
  *   spec (`@latest`, no version) is trusted as what it resolves to now, so a
  *   new release is asked about again. A package installed in the project's
- *   own `node_modules`, which `npx` runs in preference, is identified by
+ *   own `node_modules`, which `npx`, `npm exec` and `bunx` run in preference, is identified by
  *   that installed copy.
  * - **A local path** (`/…`, `./…`, `~/…`): its real path and the sha256 of
  *   the file.
@@ -33,12 +33,14 @@
  *
  * Secrets: what may be shown of a value is `secretShapes.ts`'s to say
  * (`shownOf`), and the rest is kept only as a salted hash
- * (`HiddenValueWire`), as every header value is: never in the identity's
+ * (`HiddenValue`), as every header value is: never in the identity's
  * words, the trust file, or a log (`masked`). The key is made of what each
  * value is, never of how much of it is shown (`identityKey`), so a change of
  * what counts as a secret asks nobody about a server again.
  */
 
+import { textOrJson, jsonIn } from "../../model/jsonValue.js";
+import { sha256Hex } from "../../model/sha256.js";
 import type { MachineId } from "../../model/machineId.js";
 import {
 	isReference,
@@ -47,16 +49,19 @@ import {
 	shownOf,
 	shownText,
 } from "../../model/secretShapes.js";
-import { createHash, createHmac } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { posix } from "node:path";
-import type {
-	HiddenValueWire,
-	McpFileWire,
-	McpIdentityWire,
-	McpResolutionWire,
-} from "../../ipc/trust.js";
+import {
+	type McpFile,
+	type McpIdentity,
+	type McpResolution,
+	wordsLine,
+	type NamedShownOrHidden,
+	type ShownOrHidden,
+	type McpPackage,
+} from "../../model/mcpIdentity.js";
 import { failureText } from "../../model/failure.js";
-import { wordsLine } from "../../model/mcpIdentityWords.js";
+import { type PackageRunner, runnerOf } from "../../model/packageRunners.js";
 import type { McpServerConfig } from "./mcpServers.js";
 import {
 	expandHome,
@@ -90,10 +95,8 @@ export interface McpProbe {
 	dockerImage(image: string): Promise<string | undefined>;
 }
 
-type Value = string | HiddenValueWire;
-
 /** What a value is known by where it is not shown: keyed by this file's salt, so nobody without it can try values. */
-function digestOf(salt: string, value: Value): string {
+function digestOf(salt: string, value: ShownOrHidden): string {
 	return typeof value === "string"
 		? createHmac("sha256", salt).update(value).digest("hex").slice(0, 32)
 		: value.hash;
@@ -104,7 +107,7 @@ function shownAs(
 	salt: string,
 	value: string,
 	shown: string | undefined,
-): Value {
+): ShownOrHidden {
 	return shown === value
 		? value
 		: {
@@ -115,21 +118,28 @@ function shownAs(
 }
 
 /** `value`, which `name` is given; one hidden already stays so. */
-function maskedValue(salt: string, name: string, value: Value): Value {
+function maskedValue(
+	salt: string,
+	name: string,
+	value: ShownOrHidden,
+): ShownOrHidden {
 	return typeof value === "string"
 		? shownAs(salt, value, shownOf(name, value))
 		: value;
 }
 
 /** Words that say what runs or where it connects: read whole, but for the secrets in them. */
-function maskedWords(salt: string, words: Value): Value {
+function maskedWords(salt: string, words: ShownOrHidden): ShownOrHidden {
 	return typeof words === "string"
 		? shownAs(salt, words, shownText(words))
 		: words;
 }
 
 /** What may be shown of one argument, by the one before it and by its own shape. */
-function shownArg(before: Value | undefined, arg: string): string | undefined {
+function shownArg(
+	before: ShownOrHidden | undefined,
+	arg: string,
+): string | undefined {
 	if (isReference(arg)) return arg;
 	// `--token abc`.
 	if (
@@ -150,7 +160,10 @@ function shownArg(before: Value | undefined, arg: string): string | undefined {
 	return shownText(arg);
 }
 
-function maskedArgs(salt: string, args: readonly Value[]): Value[] {
+function maskedArgs(
+	salt: string,
+	args: readonly ShownOrHidden[],
+): ShownOrHidden[] {
 	return args.map((arg, index) =>
 		typeof arg === "string"
 			? shownAs(salt, arg, shownArg(args[index - 1], arg))
@@ -159,7 +172,11 @@ function maskedArgs(salt: string, args: readonly Value[]): Value[] {
 }
 
 /** A field DevHub does not know, as it stands; hidden whole when a secret is in what it holds. */
-function maskedField(salt: string, field: string, value: Value): Value {
+function maskedField(
+	salt: string,
+	field: string,
+	value: ShownOrHidden,
+): ShownOrHidden {
 	if (typeof value !== "string") return value;
 	const secret = (name: string, each: unknown): boolean =>
 		typeof each === "string"
@@ -167,12 +184,7 @@ function maskedField(salt: string, field: string, value: Value): Value {
 			: typeof each === "object" &&
 				each !== null &&
 				Object.entries(each).some(([key, one]) => secret(key, one));
-	let held: unknown;
-	try {
-		held = JSON.parse(value);
-	} catch {
-		// Words, not a table.
-	}
+	const held = jsonIn(value);
 	return typeof held === "object" && held !== null
 		? shownAs(salt, value, secret(field, held) ? undefined : value)
 		: maskedValue(salt, field, value);
@@ -180,113 +192,8 @@ function maskedField(salt: string, field: string, value: Value): Value {
 
 /** A launcher's package, as the arguments name it. */
 export interface LauncherPackage {
-	readonly launcher: string;
-	readonly ecosystem: "npm" | "pypi" | "docker";
+	readonly runner: PackageRunner;
 	readonly spec: string;
-}
-
-/** Flags of each launcher that take a value, so the package is the first word that is not one. */
-const VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
-	npx: new Set(["-p", "--package", "-c", "--call", "-w", "--workspace"]),
-	bunx: new Set(["-p", "--package"]),
-	"pnpm dlx": new Set(["--package", "--allow-build"]),
-	"yarn dlx": new Set(["-p", "--package"]),
-	uvx: new Set([
-		"--from",
-		"--with",
-		"--with-editable",
-		"--with-requirements",
-		"--python",
-		"-p",
-		"--index",
-		"--index-url",
-		"--default-index",
-		"--extra-index-url",
-		"-i",
-		"--find-links",
-		"-f",
-		"--constraints",
-		"-c",
-		"--overrides",
-		"--cache-dir",
-		"--directory",
-	]),
-	"pipx run": new Set([
-		"--spec",
-		"--python",
-		"--pip-args",
-		"--index-url",
-		"-i",
-	]),
-	"docker run": new Set([
-		"-e",
-		"--env",
-		"--env-file",
-		"-v",
-		"--volume",
-		"--mount",
-		"--name",
-		"-p",
-		"--publish",
-		"--network",
-		"--net",
-		"-w",
-		"--workdir",
-		"-u",
-		"--user",
-		"--entrypoint",
-		"-l",
-		"--label",
-		"--platform",
-		"--pull",
-		"--cpus",
-		"-m",
-		"--memory",
-		"--add-host",
-		"--cap-add",
-		"--cap-drop",
-		"--device",
-		"--security-opt",
-		"--tmpfs",
-		"-h",
-		"--hostname",
-		"--ipc",
-		"--pid",
-		"--restart",
-		"--runtime",
-		"--shm-size",
-		"--ulimit",
-		"--log-driver",
-		"--log-opt",
-		"--gpus",
-		"--group-add",
-		"--stop-signal",
-		"--dns",
-		"--init-path",
-		"--cidfile",
-	]),
-};
-
-/** Which launcher `command args` is, and the rest of its words. */
-function launcherOf(
-	command: string,
-	args: readonly string[],
-):
-	| { readonly launcher: string; readonly words: readonly string[] }
-	| undefined {
-	const base = posix.basename(command);
-	if (base === "npx" || base === "bunx" || base === "uvx")
-		return { launcher: base, words: args };
-	const [first, ...rest] = args;
-	if (base === "pnpm" && first === "dlx")
-		return { launcher: "pnpm dlx", words: rest };
-	if (base === "yarn" && first === "dlx")
-		return { launcher: "yarn dlx", words: rest };
-	if (base === "pipx" && first === "run")
-		return { launcher: "pipx run", words: rest };
-	if ((base === "docker" || base === "podman") && first === "run")
-		return { launcher: "docker run", words: rest };
-	return undefined;
 }
 
 /** The package a launcher command runs, if it is one. */
@@ -294,10 +201,9 @@ export function launcherPackage(
 	command: string,
 	args: readonly string[],
 ): LauncherPackage | undefined {
-	const found = launcherOf(command, args);
-	if (found === undefined) return undefined;
-	const { launcher, words } = found;
-	const takesValue = VALUE_FLAGS[launcher] ?? new Set<string>();
+	const found = runnerOf([command, ...args]);
+	if (found === undefined || found.runs === "project") return undefined;
+	const { runs: runner, rest: words } = found;
 	const named: Record<string, string> = {};
 	let positional: string | undefined;
 	for (let at = 0; at < words.length; at += 1) {
@@ -310,7 +216,7 @@ export function launcherPackage(
 			const equals = word.indexOf("=");
 			const flag = equals === -1 ? word : word.slice(0, equals);
 			if (equals !== -1) named[flag] = word.slice(equals + 1);
-			else if (takesValue.has(flag)) {
+			else if (runner.valueFlags.has(flag)) {
 				named[flag] = words[at + 1] ?? "";
 				at += 1;
 			}
@@ -319,22 +225,12 @@ export function launcherPackage(
 		positional = word;
 		break;
 	}
-	const ecosystem =
-		launcher === "uvx" || launcher === "pipx run"
-			? "pypi"
-			: launcher === "docker run"
-				? "docker"
-				: "npm";
 	const spec =
-		launcher === "uvx"
-			? (named["--from"] ?? positional)
-			: launcher === "pipx run"
-				? (named["--spec"] ?? positional)
-				: ecosystem === "npm"
-					? (named["--package"] ?? named["-p"] ?? positional)
-					: positional;
+		runner.packageFlags
+			.map((flag) => named[flag])
+			.find((each) => each !== undefined) ?? positional;
 	if (spec === undefined || spec === "") return undefined;
-	return { launcher, ecosystem, spec };
+	return { runner, spec };
 }
 
 /** An npm spec's name and the version range or tag written, if any. */
@@ -400,16 +296,12 @@ async function resolvePackage(
 	pkg: LauncherPackage,
 	probe: McpProbe,
 	cwd: string,
-): Promise<{
-	readonly name: string;
-	readonly pinned: boolean;
-	readonly resolved: McpResolutionWire;
-}> {
-	const unresolved = (reason: string): McpResolutionWire => ({
+): Promise<Pick<McpPackage, "name" | "pinned" | "resolved">> {
+	const unresolved = (reason: string): McpResolution => ({
 		kind: "unresolved",
 		reason,
 	});
-	if (pkg.ecosystem === "npm") {
+	if (pkg.runner.ecosystem === "npm") {
 		const { name, requested, registry } = npmSpec(pkg.spec);
 		const pinned = requested !== undefined && EXACT_SEMVER.test(requested);
 		if (!registry)
@@ -418,8 +310,7 @@ async function resolvePackage(
 				pinned: false,
 				resolved: unresolved("not a registry package, so no release to pin"),
 			};
-		// `npx` runs a copy installed in the project before any from the registry.
-		if (pkg.launcher === "npx") {
+		if (pkg.runner.installedFirst === true) {
 			const manifest = posix.join(cwd, "node_modules", name, "package.json");
 			let installed: string | undefined;
 			try {
@@ -434,7 +325,7 @@ async function resolvePackage(
 					resolved: {
 						kind: "resolved",
 						version: installedVersion(installed),
-						digest: `sha256-${createHash("sha256").update(installed).digest("hex")}`,
+						digest: `sha256-${sha256Hex(installed)}`,
 						from: `the project's node_modules (${manifest})`,
 					},
 				};
@@ -451,7 +342,7 @@ async function resolvePackage(
 			return { name, pinned, resolved: unresolved(failureText(error)) };
 		}
 	}
-	if (pkg.ecosystem === "pypi") {
+	if (pkg.runner.ecosystem === "pypi") {
 		const { name, exact, registry } = pypiSpec(pkg.spec);
 		if (!registry)
 			return {
@@ -516,7 +407,7 @@ async function absolute(
 	);
 }
 
-async function hashed(path: string, probe: McpProbe): Promise<McpFileWire> {
+async function hashed(path: string, probe: McpProbe): Promise<McpFile> {
 	try {
 		const real = await probe.realFile(path);
 		if (real === undefined)
@@ -539,8 +430,8 @@ async function scriptsOf(
 	words: readonly string[],
 	cwd: string,
 	probe: McpProbe,
-): Promise<readonly McpFileWire[]> {
-	const files: McpFileWire[] = [];
+): Promise<readonly McpFile[]> {
+	const files: McpFile[] = [];
 	for (const script of words
 		.filter((word) => isLocalPath(word) || SCRIPT.test(word))
 		.filter((word) => !word.startsWith("-"))
@@ -563,8 +454,8 @@ export async function mcpIdentity(
 	folder: string,
 	probe: McpProbe,
 	salt: string,
-): Promise<{ readonly identity: McpIdentityWire; readonly key: string }> {
-	let identity: McpIdentityWire;
+): Promise<{ readonly identity: McpIdentity; readonly key: string }> {
+	let identity: McpIdentity;
 	if (server.transport === "http") {
 		identity = {
 			transport: "http",
@@ -580,7 +471,7 @@ export async function mcpIdentity(
 			server.cwd === undefined
 				? folder
 				: await absolute(server.cwd, folder, probe);
-		const base: McpIdentityWire = {
+		const base: McpIdentity = {
 			transport: "stdio",
 			command,
 			args: [...server.args],
@@ -593,8 +484,8 @@ export async function mcpIdentity(
 			identity = {
 				...base,
 				package: {
-					launcher: pkg.launcher,
-					ecosystem: pkg.ecosystem,
+					launcher: pkg.runner.name,
+					ecosystem: pkg.runner.ecosystem,
 					spec: pkg.spec,
 					...resolved,
 				},
@@ -603,7 +494,7 @@ export async function mcpIdentity(
 			const binary = isLocalPath(command)
 				? await hashed(await absolute(command, cwd, probe), probe)
 				: await probe.which(command).then(
-						(found): Promise<McpFileWire> | McpFileWire =>
+						(found): Promise<McpFile> | McpFile =>
 							found === undefined
 								? {
 										kind: "unresolved",
@@ -611,7 +502,7 @@ export async function mcpIdentity(
 										reason: "not found on this machine's PATH",
 									}
 								: hashed(found, probe),
-						(error: unknown): McpFileWire => ({
+						(error: unknown): McpFile => ({
 							kind: "unresolved",
 							path: command,
 							reason: failureText(error),
@@ -637,7 +528,7 @@ export async function mcpIdentity(
 			...identity,
 			also: server.also.map(([name, value]) => ({
 				name,
-				value: typeof value === "string" ? value : JSON.stringify(value),
+				value: textOrJson(value),
 			})),
 			...(files.length === 0
 				? {}
@@ -651,13 +542,10 @@ export async function mcpIdentity(
 }
 
 /** `identity` as far as it may be shown and stored; one that is so already stays as it is. */
-export function masked(
-	identity: McpIdentityWire,
-	salt: string,
-): McpIdentityWire {
+export function masked(identity: McpIdentity, salt: string): McpIdentity {
 	const { command, args, cwd, env, url, package: pkg, also } = identity;
 	const { binary, files } = identity;
-	const file = (each: McpFileWire): McpFileWire =>
+	const file = (each: McpFile): McpFile =>
 		each.kind === "hashed"
 			? { ...each, path: shownText(each.path) }
 			: {
@@ -715,51 +603,44 @@ export function masked(
  */
 export function identityKey(
 	machine: MachineId,
-	identity: McpIdentityWire,
+	identity: McpIdentity,
 	salt: string,
 ): string {
-	const value = (each: Value | undefined) =>
+	const value = (each: ShownOrHidden | undefined) =>
 		each === undefined ? null : digestOf(salt, each);
-	const named = (
-		each: readonly { readonly name: string; readonly value: Value }[] = [],
-	) => each.map((one) => [one.name, value(one.value)]);
-	const file = (each: McpFileWire) =>
+	const named = (each: readonly NamedShownOrHidden[] = []) =>
+		each.map((one) => [one.name, value(one.value)]);
+	const file = (each: McpFile) =>
 		each.kind === "hashed" ? [each.path, each.sha256] : [each.path];
 	const { package: pkg, binary } = identity;
-	return createHash("sha256")
-		.update(
-			JSON.stringify({
-				machine,
-				transport: identity.transport,
-				command: value(identity.command),
-				args: (identity.args ?? []).map(value),
-				cwd: value(identity.cwd),
-				env: named(identity.env),
-				url: value(identity.url),
-				headers: named(identity.headers),
-				package:
-					pkg === undefined
-						? null
-						: [
-								pkg.launcher,
-								pkg.ecosystem,
-								pkg.spec,
-								pkg.name,
-								pkg.pinned,
-								pkg.resolved.kind === "resolved"
-									? [
-											pkg.resolved.version,
-											pkg.resolved.digest,
-											pkg.resolved.from,
-										]
-									: null,
-							],
-				binary: binary === undefined ? null : file(binary),
-				files: (identity.files ?? []).map(file),
-				also: named(identity.also),
-			}),
-		)
-		.digest("hex");
+	return sha256Hex(
+		JSON.stringify({
+			machine,
+			transport: identity.transport,
+			command: value(identity.command),
+			args: (identity.args ?? []).map(value),
+			cwd: value(identity.cwd),
+			env: named(identity.env),
+			url: value(identity.url),
+			headers: named(identity.headers),
+			package:
+				pkg === undefined
+					? null
+					: [
+							pkg.launcher,
+							pkg.ecosystem,
+							pkg.spec,
+							pkg.name,
+							pkg.pinned,
+							pkg.resolved.kind === "resolved"
+								? [pkg.resolved.version, pkg.resolved.digest, pkg.resolved.from]
+								: null,
+						],
+			binary: binary === undefined ? null : file(binary),
+			files: (identity.files ?? []).map(file),
+			also: named(identity.also),
+		}),
+	);
 }
 
 /** A command in one line, for a sentence: never a secret in it. */

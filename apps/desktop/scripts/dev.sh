@@ -20,12 +20,10 @@ if [ "$(uname -s)" = Darwin ]; then
 	python3 "$REPO_ROOT/scripts/darwin_bundle.py" "$BRANDED" >/dev/null
 	ELECTRON="$BRANDED/DevHub.app/Contents/MacOS/DevHub"
 fi
-if [ ! -x "$ELECTRON" ]; then
-	echo "no Electron at $ELECTRON — run 'pnpm install'" >&2
-	exit 1
-fi
 
-if [ ! -f "$APP_DIR/out/bundle/main.js" ] || [ ! -f "$APP_DIR/dist/shell/index.html" ]; then
+# What Electron runs of the checkout: "main" in its package.json.
+MAIN="$(node -p 'require(process.argv[1]).main' "$APP_DIR/package.json")"
+if [ ! -f "$APP_DIR/$MAIN" ] || [ ! -f "$APP_DIR/dist/shell/index.html" ]; then
 	echo "apps/desktop is not built — run 'pnpm --filter @devhub/desktop build'" >&2
 	exit 1
 fi

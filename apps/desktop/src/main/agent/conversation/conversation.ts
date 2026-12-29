@@ -208,6 +208,8 @@
  * never let go: the CLI it meant to stop is still there.
  */
 
+import { earliest } from "../../../model/clockTime.js";
+import { hasItWork } from "../../../model/goal.js";
 import type { LiveRequest } from "../../../model/tokenRequest.js";
 import type { Clock } from "../../../model/clock.js";
 import type { SessionId } from "../../../model/ids.js";
@@ -220,7 +222,7 @@ import {
 	clearOf,
 	type Standing,
 } from "../../../model/conversationStanding.js";
-import { failureText } from "../../../model/failure.js";
+import { failureText, asError } from "../../../model/failure.js";
 import { AsideQueue } from "./asideQueue.js";
 import { CliRun } from "./cliRun.js";
 import { HeldQueue, type OwnWords } from "./heldQueue.js";
@@ -232,9 +234,9 @@ import {
 	type ProtocolAdapter,
 	type AskedCommand,
 	type RewindPlan,
-	ProtocolMismatch,
+	refusedLine,
 } from "./protocolAdapter.js";
-import { HostLinkFailure } from "./hostFailure.js";
+import { HostLinkFailure, hostHasGone } from "./hostFailure.js";
 import type { SentRecord } from "./hostLink.js";
 import { type Reason, reasonIn } from "../../../model/refusal.js";
 import {
@@ -260,13 +262,11 @@ import {
 	isUp,
 	WAITING,
 	heldFailure,
+	originOf,
 } from "../../../model/conversation.js";
 import { type ConversationHost, SLEEP_MARK } from "./conversationHost.js";
 import { OldJournal } from "./oldJournal.js";
-import {
-	TranscriptFold,
-	TranscriptInvariantError,
-} from "../../../model/transcriptFold.js";
+import { TranscriptFold } from "../../../model/transcriptFold.js";
 import { CancellationToken } from "../../terminal/ports.js";
 import { type HeldKeeping, ENDED_WRITE } from "./heldMessages.js";
 import type { RestartOptions } from "./handle.js";
@@ -307,9 +307,9 @@ import {
 	type TurnStop,
 	turnStop,
 	rewindTargets,
-	lastEnd,
 	canStop,
 	turnRuns,
+	endedFailed,
 } from "../../../model/conversationReadings.js";
 import { type HostOver, overOf } from "./hostOver.js";
 import {
@@ -320,6 +320,10 @@ import {
 } from "../../../model/aside.js";
 import { randomUUID } from "node:crypto";
 import { Silence } from "./silence.js";
+import type {
+	ConversationSnapshot,
+	ConversationEventListener,
+} from "../../../ipc/conversation.js";
 
 /**
  * What the sleep mark is to the transcript: the CLI that ran its calls has
@@ -338,12 +342,6 @@ function leftRunning(failure: HostLinkFailure): Reason {
 	};
 }
 
-/** An event as the page receives it: numbered, so a gap is visible. */
-export type ConversationPublish = (
-	revision: number,
-	event: ConversationEvent,
-) => void;
-
 /** The settings every conversation runs on, as they are when asked. */
 export interface ConversationSettings {
 	readonly limitResume: LimitResumeSettings;
@@ -356,7 +354,7 @@ export interface ConversationSettings {
 export interface ConversationPorts {
 	readonly host: ConversationHost;
 	readonly adapter: ProtocolAdapter;
-	readonly publish: ConversationPublish;
+	readonly publish: ConversationEventListener;
 	/** What it reads as (`facts`) may have changed by something no event says. */
 	readonly changed: () => void;
 	/** Its CLI was answered: what each request used (`AdapterStep.used`). */
@@ -405,7 +403,7 @@ const NOT_READY =
 export class AgentConversation {
 	readonly #host: ConversationHost;
 	readonly #adapter: ProtocolAdapter;
-	readonly #publish: ConversationPublish;
+	readonly #publish: ConversationEventListener;
 	readonly #used: ConversationPorts["used"];
 	readonly #changed: () => void;
 	readonly #mayWrite: MayWrite;
@@ -532,10 +530,8 @@ export class AgentConversation {
 			settings: () => settings().sleep,
 			state: () => this.#idleState(),
 			cli: this.#cli,
-			comesAt: () => {
-				const times = this.#keepers.flatMap(({ comesAt }) => comesAt ?? []);
-				return times.length === 0 ? undefined : Math.min(...times);
-			},
+			comesAt: () =>
+				earliest(this.#keepers.flatMap(({ comesAt }) => comesAt ?? [])),
 			record: (offset, agoSeconds) => host.markIdle(offset, agoSeconds),
 			unfollowed: () => this.#cancel.isCancelled,
 			inTurn: (work) => {
@@ -559,8 +555,8 @@ export class AgentConversation {
 			pending: () => this.#transcript.pending,
 			show: (pending) => this.#apply({ type: "pending", pending }),
 			clear: (message) => this.#clearForHeld(message),
-			write: ({ text, images, devhub }) =>
-				this.#writeWords(text, images, devhub?.origin ?? "person"),
+			write: (message) =>
+				this.#writeWords(message.text, message.images, originOf(message)),
 			count: () => this.#written,
 			look: () => this.#flushHeld(),
 			clock: this.#clock,
@@ -754,7 +750,7 @@ export class AgentConversation {
 	}
 
 	/** The page's starting point: everything up to `revision`; events after it follow. */
-	snapshot(): { readonly transcript: Transcript; readonly revision: number } {
+	snapshot(): ConversationSnapshot {
 		return {
 			transcript: { ...this.#fold.snapshot(), asOf: this.#clock.now() },
 			revision: this.#revision,
@@ -798,7 +794,7 @@ export class AgentConversation {
 		this.#refuseIfBroken();
 		this.#refuseIfUnread();
 		await this.#goals.request(request);
-		if (request.action === "set" || request.action === "resume") this.#asked();
+		if (hasItWork(request)) this.#asked();
 		return { written: this.#written };
 	}
 
@@ -808,7 +804,7 @@ export class AgentConversation {
 	 */
 	async loop(request: LoopRequest, by: LoopSetter): Promise<void> {
 		this.#refuseIfUnread();
-		const starts = request.action === "set" || request.action === "resume";
+		const starts = hasItWork(request);
 		if (starts) this.#refuseIfBroken();
 		await this.#loops.request(request, by);
 		if (starts) this.#asked();
@@ -1096,10 +1092,7 @@ export class AgentConversation {
 	async #wakeNow(): Promise<{ readonly over: Promise<void> }> {
 		this.#asked();
 		if (this.#cli.asleep) {
-			const { over } = await this.#carryOut(
-				this.#adapter.restart(),
-				"CLI が再び始まる",
-			);
+			const { over } = await this.#restart();
 			// Woken for something that started no turn: idle from now.
 			this.#cli.starting(over, () => {
 				this.#flushHeld();
@@ -1258,8 +1251,7 @@ export class AgentConversation {
 			!this.#current() ||
 			this.#transcript.unasked ||
 			this.#transcript.state.phase === "broken" ||
-			(message.devhub !== undefined &&
-				lastEnd(this.#transcript)?.outcome === "failed")
+			(message.devhub !== undefined && endedFailed(this.#transcript))
 		)
 			return false;
 		return !this.#cli.up || this.#idleNow();
@@ -1295,7 +1287,8 @@ export class AgentConversation {
 			this.#flushQueued = false;
 			const next = this.#heldToGo();
 			if (next === undefined) return;
-			const own = typeof next === "string" ? undefined : next;
+			const [held, own] =
+				typeof next === "string" ? [next, undefined] : [undefined, next];
 			// The CLI is not woken for what is not due any more.
 			if (own !== undefined && !own.due()) {
 				this.#held.letGo(own);
@@ -1309,7 +1302,7 @@ export class AgentConversation {
 					this.#askAgain.arm(this.#clock.now() + MAY_WRITE_AGAIN_MS);
 					return;
 				}
-				if (own === undefined) return this.#held.write(next as PendingId);
+				if (held !== undefined) return this.#held.write(held);
 				await this.#held.writeOwn(own);
 				// Not written after all: what is behind it goes.
 				this.#flushHeld();
@@ -1319,9 +1312,9 @@ export class AgentConversation {
 				await this.#wakeNow();
 			} catch (error: unknown) {
 				if (!(error instanceof HostLinkFailure)) throw error;
-				if (own !== undefined) return this.#held.letGo(own, error);
+				if (held === undefined) return this.#held.letGo(own, error);
 				await this.#held.fail(
-					next as PendingId,
+					held,
 					`眠っていた CLI を起こせなかったため送れませんでした。${error.shown}`,
 					error,
 					error.code !== "start_refused",
@@ -1411,16 +1404,14 @@ export class AgentConversation {
 			if (this.#cancel.isCancelled) {
 				const { state } = this.#transcript;
 				throw new ConversationStopped(
-					state.phase === "broken"
-						? `DevHub がこの会話を読むのをやめたため、再び始めた CLI を追えません: ${state.failure.detail}`
-						: "DevHub がこの会話を追うのをやめたため、再び始めた CLI を追えません。",
+					`DevHub がこの会話を追うのをやめたため、再び始めた CLI を追えません${state.phase === "broken" ? `: ${state.failure.detail}` : "。"}`,
 				);
 			}
 			if (this.#cli.stopped || this.#cli.start !== undefined)
 				return this.#wakeNow();
 			this.#refuseIfUnread();
 			this.#refuseIfRewinding();
-			return this.#carryOut(this.#adapter.restart(), "CLI が再び始まる");
+			return this.#restart();
 		});
 		await restarted.over;
 		goOn?.();
@@ -1428,6 +1419,10 @@ export class AgentConversation {
 			await this.#afterStop.goOn(stopped, () =>
 				this.#serial(() => Promise.resolve()),
 			);
+	}
+
+	#restart() {
+		return this.#carryOut(this.#adapter.restart(), "CLI が再び始まる");
 	}
 
 	/**
@@ -1822,10 +1817,7 @@ export class AgentConversation {
 				this.#lostWith(error);
 				return;
 			}
-			if (
-				error instanceof ProtocolMismatch ||
-				error instanceof TranscriptInvariantError
-			) {
+			if (refusedLine(error)) {
 				this.#cancel.cancel();
 				this.#apply({
 					type: "state",
@@ -1849,8 +1841,7 @@ export class AgentConversation {
 		try {
 			await this.#write(replies);
 		} catch (error: unknown) {
-			if (!(error instanceof HostLinkFailure && error.code === "host_gone"))
-				throw error;
+			if (!hostHasGone(error)) throw error;
 		}
 	}
 
@@ -1860,8 +1851,7 @@ export class AgentConversation {
 			await this.#write(this.#adapter.opening());
 			return undefined;
 		} catch (error: unknown) {
-			if (error instanceof HostLinkFailure && error.code === "host_gone")
-				return error;
+			if (hostHasGone(error)) return error;
 			throw error;
 		}
 	}
@@ -1872,7 +1862,7 @@ export class AgentConversation {
 		this.#cli.hostSettled();
 		this.#held.stop();
 		for (const keeper of this.#keepers) keeper.stop();
-		this.#crashed = error instanceof Error ? error : new Error(String(error));
+		this.#crashed = asError(error);
 		console.error(
 			"[devhub] a GUI Agent's conversation stopped on a failure DevHub did not expect:",
 			this.#crashed.stack ?? this.#crashed.message,

@@ -3,13 +3,16 @@
  * its agents, their conversations and GitHub's reading faked (`world`), and
  * what the tests of its parts ask of it.
  */
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
+import { HandClock } from "../../model/clock.testKit.js";
+import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import { type RaisedByDevhub } from "./troubles.js";
 import { escalationsShown } from "./boardWire.testKit.js";
 import type { SessionId, AgentId } from "../../model/ids.js";
 import type { AgentLastTurn } from "../../model/agentReading.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
 import type { Agent } from "../../model/agent.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { taskSubject } from "../../model/subject.js";
 import { knownItem } from "../../model/github.testKit.js";
 import type {
@@ -54,7 +57,7 @@ import {
 	OrchestratorService,
 	type OrchestratorServicePorts,
 } from "./orchestratorService.js";
-import { FakeClock, serviceWith } from "./servicePorts.testKit.js";
+import { serviceWith } from "./servicePorts.testKit.js";
 import type { OwnFailure } from "./ownFailures.js";
 import { RETRY_AFTER_MS } from "../../model/failedAct.js";
 import {
@@ -151,7 +154,7 @@ export const HERE = { machine: THIS_MACHINE, folder: "/w" } as const;
 export function observeAll(
 	run: {
 		readonly store: Pick<TaskStore, "observe">;
-		readonly clock: { readonly now: number };
+		readonly clock: HandClock;
 	},
 	live: readonly Agent[],
 	place: TaskAgentPlace = HERE,
@@ -159,23 +162,9 @@ export function observeAll(
 	run.store.observe(
 		live,
 		() => place,
-		run.clock.now,
+		run.clock.now(),
 		new Set(live.map((one) => one.id)),
 	);
-}
-
-/**
- * The walks' draws from `seed`: the C library's LCG (×1103515245 + 12345,
- * mod 2^31), stepped exactly in 32-bit integer arithmetic (`Math.imul`; the
- * product overflows a double's 53 bits), and read from its high bits — its
- * low bits repeat with short periods. `random(n)` is in `0 ≤ k < n`.
- */
-export function walkRandom(seed: number): (n: number) => number {
-	let state = seed;
-	return (n) => {
-		state = (Math.imul(state, 1_103_515_245) + 12_345) & 0x7f_ff_ff_ff;
-		return Math.floor((state / 2_147_483_648) * n);
-	};
 }
 
 /**
@@ -301,7 +290,7 @@ export function filed(service: OrchestratorService, id: TaskId): string {
 	const kind = service.states.all().get(id)?.kind;
 	return kind === "answer" || kind === "waiting"
 		? kind
-		: kind === undefined || kind === "done"
+		: kind === undefined
 			? "done"
 			: "in_progress";
 }
@@ -317,8 +306,6 @@ export const OTHER = anAgentId("e5f6a7b8-0000-4000-8000-000000000000");
 
 export const ISSUE_URL = "https://github.com/acme/app/issues/123";
 
-export const tick = () => new Promise((done) => setTimeout(done, 0));
-
 /**
  * Task `id` closed in the store itself: setup for a test about what follows
  * a completion (the plan, the loop), not about the evaluator.
@@ -328,7 +315,7 @@ export function closeInStore(
 	id: TaskId,
 	note = "済み",
 ): void {
-	run.store.complete(id, note, Date.now());
+	run.store.close(id, { how: "完了", note: note }, Date.now());
 	run.service.observe();
 }
 
@@ -428,8 +415,8 @@ export async function retries(
 ): Promise<void> {
 	for (let n = tried; n < tried + times; n += 1) {
 		run.later(RETRY_AFTER_MS[Math.min(n, RETRY_AFTER_MS.length) - 1]!);
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 	}
 }
 
@@ -523,7 +510,7 @@ export function world(
 		taskWorktrees?: ConstructorParameters<
 			typeof OrchestratorService
 		>[0]["taskWorktrees"];
-		/** Reads what is left in a task's worktrees (`readLeftovers`); absent: never read. */
+		/** Reads what is left in a task's worktrees (`readLeftovers`); absent: nothing. */
 		readLeftovers?: ConstructorParameters<
 			typeof OrchestratorService
 		>[0]["readLeftovers"];
@@ -536,7 +523,7 @@ export function world(
 		/** The screener's one-shot step (`screener`); absent: none. */
 		screener?: (prompt: string) => Promise<string | undefined>;
 		/** What a member is doing (`activity`); absent: not read. */
-		activity?: (agentId: string) => string | undefined;
+		activity?: (agentId: AgentId) => string | undefined;
 		workflows?: OrchestratorConfig["github"]["workflows"];
 		changeWorkflowPlacement?: ConstructorParameters<
 			typeof OrchestratorService
@@ -555,12 +542,12 @@ export function world(
 		ports?: Partial<Omit<OrchestratorServicePorts, "agent" | "agents">>;
 	} = {},
 ) {
-	const clock = new FakeClock(options.start);
+	const clock = new HandClock(options.start ?? 1_000_000);
 	const sent: string[] = [];
 	/** Each agent's conversation, as its CLI would have it (`conversationFake.testKit`). */
 	const conversations =
 		options.conversations ?? new Map<string, ConversationFake>();
-	const conversation = (id: string): ConversationFake => {
+	const conversation = (id: AgentId): ConversationFake => {
 		const known = conversations.get(id);
 		if (known !== undefined) return known;
 		const fresh = new ConversationFake(id);
@@ -587,7 +574,7 @@ export function world(
 	).map((id) => ({
 		id,
 		name: id === ORCH ? "orchestrator" : `agent ${id.slice(0, 2)}`,
-		workspaceId: "w",
+		workspaceId: aWorkspaceId("w"),
 		status: "idle",
 		close: "idle",
 		presentation: "gui",
@@ -619,15 +606,13 @@ export function world(
 		invariant.managed.has(one.id) ||
 		store
 			.tasks()
-			.some(
-				(task) =>
-					task.done === undefined &&
-					task.agents.some(
-						(record) =>
-							recordTakes(record, { id: one.id, session: one.session }, (id) =>
-								agents.some((other) => other.id === id),
-							) !== undefined,
-					),
+			.some((task) =>
+				task.agents.some(
+					(record) =>
+						recordTakes(record, { id: one.id, session: one.session }, (id) =>
+							agents.some((other) => other.id === id),
+						) !== undefined,
+				),
 			);
 	/** The escalations with an unsent answer now (`Drafts.answering`). */
 	const answering = new Set<EscalationId>();
@@ -659,7 +644,7 @@ export function world(
 		workspacePull: (id) => invariant.pulls.get(id),
 		browserAsk: (id) => {
 			const ask = agents.find((one) => one.id === id)?.browserAsk;
-			return ask && { ...ask, workspaceId: "w" };
+			return ask && { ...ask, workspaceId: aWorkspaceId("w") };
 		},
 		credentialQuestions: (id) =>
 			(agents.find((one) => one.id === id)?.credentialQuestions ??
@@ -692,7 +677,7 @@ export function world(
 		}),
 		readCard: async (url) => {
 			const read = await options.readCard?.(url);
-			invariant.readAt.set(linkKey(url), clock.now);
+			invariant.readAt.set(linkKey(url), clock.now());
 			return read;
 		},
 		deliver: (agent, text, pictures, origin, noLonger) => {
@@ -708,9 +693,12 @@ export function world(
 			// Written once the agent took it, at the receipt its facts reach
 			// on a later reading (`facts`); one it refused never reached the
 			// CLI.
-			const write = () => {
-				writtenAt.set(conversation(agent).write(text), clock.now);
-				return { written: conversation(agent).written.length };
+			const write = (): WordsOutcome => {
+				writtenAt.set(conversation(agent).write(text), clock.now());
+				return {
+					kind: "written",
+					written: conversation(agent).written.length,
+				};
 			};
 			const took = options.taken?.(agent);
 			if (took === undefined) {
@@ -723,7 +711,7 @@ export function world(
 				noLonger?.addEventListener("abort", () => settle("withdrawn"));
 			});
 			return Promise.race([took, takenBack]).then((ok) =>
-				ok === true ? write() : ok,
+				ok === true ? write() : { kind: ok === false ? "failed" : "withdrawn" },
 			);
 		},
 		keepPictures: (subject, prefix, pictures) =>
@@ -825,7 +813,7 @@ export function world(
 			if (sending.length > 0) {
 				agent.sending = true;
 				agent.silentSince = Math.min(
-					...sending.map(({ id }) => writtenAt.get(id) ?? clock.now),
+					...sending.map(({ id }) => writtenAt.get(id) ?? clock.now()),
 				);
 			} else {
 				delete agent.sending;
@@ -834,7 +822,7 @@ export function world(
 		}
 	};
 	/** What one round of the agents reads of `id`, and its conversation with it; nothing observed. */
-	const setStatus = (id: string, to: AgentStatus, maintenance = false) => {
+	const setStatus = (id: AgentId, to: AgentStatus, maintenance = false) => {
 		const agent = agents.find((one) => one.id === id) as {
 			status: AgentStatus;
 			turnFor?: "upkeep";
@@ -850,9 +838,9 @@ export function world(
 		conversation(id).status(to, maintenance);
 		facts();
 	};
-	const status = (id: string, to: AgentStatus, maintenance = false) => {
+	const status = (id: AgentId, to: AgentStatus, maintenance = false) => {
 		setStatus(id, to, maintenance);
-		clock.pass(1_000);
+		clock.advance(1_000);
 		service.observe();
 	};
 	/**
@@ -864,7 +852,7 @@ export function world(
 		status(ORCH, "idle");
 	};
 	/** `id`'s CLI started again: what was written to it and not answered is dropped. */
-	const restartCli = (id: string) => {
+	const restartCli = (id: AgentId) => {
 		conversation(id).drop("cli_gone");
 	};
 	/** Every word written is in exactly one place (`ConversationFake.conserved`). */
@@ -875,20 +863,20 @@ export function world(
 	/** Time passes, the agents' rounds with it (their facts read), and a pass. */
 	const later = (ms: number) => {
 		if (ms > 0) facts();
-		clock.pass(ms);
+		clock.advance(ms);
 		service.observe();
 		conserved();
 	};
-	/** The machine slept: `FakeClock.sleep`, and a pass. */
+	/** The machine slept: `HandClock.leap`, and a pass. */
 	const slept = (ms: number) => {
-		clock.sleep(ms);
+		clock.leap(ms);
 		facts();
 		service.observe();
 		conserved();
 	};
 	/** Time passes: the timers due run. */
 	const pass = (ms: number) => {
-		clock.pass(ms);
+		clock.advance(ms);
 	};
 	const of = (type: string) =>
 		service.events.recent(200).filter((entry) => entry.event.type === type);
@@ -900,7 +888,7 @@ export function world(
 	 * (`#memberBusy`).
 	 */
 	const inTurn = async <T>(act: () => T | Promise<T>, member = WORKER) => {
-		await new Promise((resolve) => setImmediate(resolve));
+		await loopTurn();
 		status(member, "working");
 		turn = true;
 		try {
@@ -940,7 +928,7 @@ export function world(
 		}
 		service.observe();
 		if (isDraft(service.escalations.byId(made.id) ?? made)) {
-			await new Promise((resolve) => setImmediate(resolve));
+			await loopTurn();
 			const member = lastActive(store.task(request.taskId!)?.agents ?? []);
 			if (member === undefined) throw new Error("raiseShown: no member");
 			status(member, "working");
@@ -1025,8 +1013,6 @@ export const troubles = (run: ReturnType<typeof world>) =>
 
 // The service waits on promises only, never on a timer: one turn of the
 // event loop lets them all through, without a 0 ms timer's millisecond.
-export const settle = () => new Promise((resolve) => setImmediate(resolve));
-
 /** A world whose fork handlers start at once and end when told. */
 export const forkWorld = (options: Parameters<typeof world>[0] = {}) => {
 	const started: AgentId[] = [];
@@ -1041,7 +1027,7 @@ export const forkWorld = (options: Parameters<typeof world>[0] = {}) => {
 	const fork = (id: AgentId, now: number): WorldAgent => ({
 		id,
 		name: "fork",
-		workspaceId: "w",
+		workspaceId: aWorkspaceId("w"),
 		status: "idle",
 		close: "idle",
 		presentation: "gui",
@@ -1059,7 +1045,7 @@ export const forkWorld = (options: Parameters<typeof world>[0] = {}) => {
 				started.push(id);
 				firsts.set(id, request.text);
 				if (made.run === undefined) early.push(fork(id, 0));
-				else made.run.agents.push(fork(id, made.run.clock.now));
+				else made.run.agents.push(fork(id, made.run.clock.now()));
 				return Promise.resolve(id);
 			},
 			finished: (id) =>
@@ -1073,7 +1059,7 @@ export const forkWorld = (options: Parameters<typeof world>[0] = {}) => {
 	});
 	made.run = run;
 	run.agents.push(
-		...early.map((one) => ({ ...one, cacheWrittenAt: run.clock.now })),
+		...early.map((one) => ({ ...one, cacheWrittenAt: run.clock.now() })),
 	);
 	return { run, started, ends, firsts };
 };

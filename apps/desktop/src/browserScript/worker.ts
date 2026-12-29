@@ -12,13 +12,29 @@
  * that is not in the API.
  */
 
+import type { BrowserTabId } from "../model/browserTabId.js";
+import { escapeRegExp } from "../model/regExp.js";
 import {
+  type Answer,
+  type LocatorAction,
+  type LocatorOperations,
+  type LocatorStep,
+  type LocatorTakes,
+  type OnPage,
+  type PageOperation,
+  type PageOperations,
+  type PageTakes,
+  type RunOperation,
+  type RunOperations,
+  type RunTakes,
   type TextMatch,
+  WAIT_MS,
   wrapped,
   type FromScript,
   type ScriptStart,
   type ScriptTab,
   type ToScript,
+  timedOut,
 } from "./protocol.js";
 import { Refusal } from "../model/refusal.js";
 import { LANGUAGE_GLOBALS } from "./language.js";
@@ -81,10 +97,18 @@ interface Waiting {
 const pending = new Map<number, Waiting>();
 let nextId = 0;
 const pages = new Map<number, Page>();
-let order: number[] = [];
+let order: BrowserTabId[] = [];
 /** Ask DevHub for `op`; its answer comes back as a `reply`. */
-function call<T = unknown>(op: string, args: object = {}): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
+function call<Op extends RunOperation>(
+  op: Op,
+  args: RunTakes<Op>,
+): Promise<Answer<RunOperations, Op>>;
+function call<Op extends PageOperation>(
+  op: Op,
+  args: PageTakes<Op> & OnPage,
+): Promise<Answer<PageOperations, Op>>;
+function call(op: string, args: unknown): Promise<never> {
+  return new Promise((resolve, reject) => {
     nextId += 1;
     pending.set(nextId, {
       resolve: resolve as (value: unknown) => void,
@@ -158,10 +182,20 @@ function optionsText(options: Options): string {
 
 /** Whatever a script passes as options: read a member at a time. */
 type Options = Readonly<Record<string, unknown>>;
-type Step = Record<string, unknown>;
+type Step = LocatorStep;
+
+/** What `getByRole` takes beside the role. */
+const ROLE_OPTIONS = [
+  "name",
+  "exact",
+  "level",
+  "checked",
+  "disabled",
+  "includeHidden",
+];
 
 const timeoutOf = (options: Options): number =>
-  options.timeout === undefined ? 30000 : Number(options.timeout);
+  options.timeout === undefined ? WAIT_MS : Number(options.timeout);
 
 class Locator {
   constructor(
@@ -186,22 +220,24 @@ class Locator {
     );
   }
   getByRole(role: unknown, options: Options = {}) {
+    for (const key of Object.keys(options))
+      if (options[key] !== undefined && !ROLE_OPTIONS.includes(key))
+        throw new Refusal(
+          `getByRole の ${key} は DevHub のブラウザでは使えない。使えるのは ${ROLE_OPTIONS.join("・")}。`,
+        );
+    const { name, level, checked, disabled, includeHidden } = options;
     const step: Step = {
       kind: "role",
       role: String(role),
       exact: options.exact === true,
+      ...(name === undefined ? {} : { name: matcher(name) }),
+      ...(level === undefined ? {} : { level: Number(level) }),
+      ...(checked === undefined ? {} : { checked: checked === true }),
+      ...(disabled === undefined ? {} : { disabled: disabled === true }),
+      ...(includeHidden === undefined
+        ? {}
+        : { includeHidden: includeHidden === true }),
     };
-    if (options.name !== undefined) step.name = matcher(options.name);
-    for (const key of [
-      "checked",
-      "disabled",
-      "expanded",
-      "level",
-      "pressed",
-      "selected",
-      "includeHidden",
-    ])
-      if (options[key] !== undefined) step[key] = options[key];
     return this._then(
       step,
       "getByRole(" + quote(role) + optionsText(options) + ")",
@@ -231,16 +267,19 @@ class Locator {
   last() {
     return this._then({ kind: "nth", index: -1 }, "last()");
   }
-  private _do<T = unknown>(action: string, args: object = {}): Promise<T> {
+  private _do<Action extends LocatorAction>(
+    action: Action,
+    args: LocatorTakes<Action>,
+  ): Promise<Answer<LocatorOperations, Action>> {
     return this._page._call("locator", {
       action,
       steps: this._steps,
       description: this._description,
-      args,
-    });
+      args: args as object,
+    }) as Promise<Answer<LocatorOperations, Action>>;
   }
   count() {
-    return this._do("count");
+    return this._do("count", {});
   }
   click(options: Options = {}) {
     return this._do("click", {
@@ -257,7 +296,7 @@ class Locator {
     }).then(() => undefined);
   }
   hover() {
-    return this._do("hover").then(() => undefined);
+    return this._do("hover", {}).then(() => undefined);
   }
   fill(value: unknown) {
     return this._do("fill", { value: String(value) }).then(() => undefined);
@@ -292,22 +331,22 @@ class Locator {
     return this._do("selectOption", { values: list });
   }
   textContent() {
-    return this._do("textContent");
+    return this._do("textContent", {});
   }
   innerText() {
-    return this._do("innerText");
+    return this._do("innerText", {});
   }
   inputValue() {
-    return this._do("inputValue");
+    return this._do("inputValue", {});
   }
   getAttribute(name: unknown) {
     return this._do("getAttribute", { name: String(name) });
   }
   isVisible() {
-    return this._do("isVisible");
+    return this._do("isVisible", {});
   }
   isChecked() {
-    return this._do("isChecked");
+    return this._do("isChecked", {});
   }
   waitFor(options: Options = {}) {
     return this._do("waitFor", {
@@ -325,6 +364,17 @@ class Locator {
 
 type Listener = (value: Page) => unknown;
 
+function refuseUnknownEvent(call: string, event: string): void {
+  if (event !== "popup" && event !== "close")
+    throw new Refusal(
+      "page." +
+        call +
+        "(" +
+        quote(event) +
+        ") は DevHub のブラウザでは使えない。使えるのは 'popup' と 'close'。",
+    );
+}
+
 class Page {
   _closed = false;
   private _listeners: {
@@ -336,12 +386,18 @@ class Page {
     readonly resolve: (value: Page) => void;
   }[] = [];
   constructor(
-    private readonly _id: number,
+    private readonly _id: BrowserTabId,
     public _url: string,
     readonly _incognito: boolean,
   ) {}
-  _call<T = unknown>(op: string, args: object = {}): Promise<T> {
-    return call<T>(op, { page: this._id, ...args });
+  _call<Op extends PageOperation>(
+    op: Op,
+    args: PageTakes<Op>,
+  ): Promise<Answer<PageOperations, Op>> {
+    return call<Op>(op, {
+      ...(args as PageTakes<Op> & object),
+      page: this._id,
+    });
   }
   private _root(step: Step, text: string) {
     return guard(new Locator(this, [step], text), "locator");
@@ -387,20 +443,20 @@ class Page {
     }).then(() => null);
   }
   title() {
-    return this._call("title");
+    return this._call("title", {});
   }
   content() {
-    return this._call("content");
+    return this._call("content", {});
   }
   ariaSnapshot() {
-    return this._call("ariaSnapshot");
+    return this._call("ariaSnapshot", {});
   }
   evaluate(fn: unknown, arg?: unknown) {
     const isFunction = typeof fn === "function";
     if (!isFunction && typeof fn !== "string")
       throw new Refusal("page.evaluate は関数か式のテキストを取る。");
     return this._call("evaluate", {
-      expression: isFunction ? (fn as () => unknown).toString() : fn,
+      expression: isFunction ? (fn as () => unknown).toString() : String(fn),
       isFunction,
       arg: arg === undefined ? null : arg,
       hasArg: arg !== undefined,
@@ -451,28 +507,21 @@ class Page {
     const timeout = timeoutOf(options);
     const deadline = Date.now() + timeout;
     for (;;) {
-      const now = await this._call<string>("url");
+      const now = await this._call("url", {});
       if (test(now)) return;
       if (Date.now() >= deadline)
         throw new Refusal(
-          "page.waitForURL: Timeout " +
-            String(timeout) +
-            "ms exceeded waiting for " +
-            String(url) +
-            " (the page is at " +
-            now +
-            ").",
+          timedOut(
+            "page.waitForURL",
+            timeout,
+            ` waiting for ${String(url)} (the page is at ${now})`,
+          ),
         );
       await call("sleep", { ms: 100 });
     }
   }
   on(event: string, listener: Listener): Page {
-    if (event !== "popup" && event !== "close")
-      throw new Refusal(
-        "page.on(" +
-          quote(event) +
-          ") は DevHub のブラウザでは使えない。使えるのは 'popup' と 'close'。",
-      );
+    refuseUnknownEvent("on", event);
     this._listeners.push({ event, listener });
     return this;
   }
@@ -490,13 +539,8 @@ class Page {
     return this;
   }
   waitForEvent(event: string, options: Options = {}): Promise<Page> {
-    if (event !== "popup" && event !== "close")
-      throw new Refusal(
-        "page.waitForEvent(" +
-          quote(event) +
-          ") は DevHub のブラウザでは使えない。使えるのは 'popup' と 'close'。",
-      );
-    const timeout = typeof options === "object" ? timeoutOf(options) : 30000;
+    refuseUnknownEvent("waitForEvent", event);
+    const timeout = typeof options === "object" ? timeoutOf(options) : WAIT_MS;
     return new Promise((resolve, reject) => {
       const waiter = { event, resolve };
       this._waiters.push(waiter);
@@ -505,11 +549,11 @@ class Page {
         this._waiters = this._waiters.filter((one) => one !== waiter);
         reject(
           new Refusal(
-            "page.waitForEvent: Timeout " +
-              String(timeout) +
-              "ms exceeded while waiting for event " +
-              quote(event) +
-              ".",
+            timedOut(
+              "page.waitForEvent",
+              timeout,
+              ` while waiting for event ${quote(event)}`,
+            ),
           ),
         );
       });
@@ -531,10 +575,10 @@ class Page {
       }
   }
   bringToFront() {
-    return this._call("bringToFront").then(() => undefined);
+    return this._call("bringToFront", {}).then(() => undefined);
   }
   close() {
-    return this._call("close").then(() => undefined);
+    return this._call("close", {}).then(() => undefined);
   }
 }
 
@@ -547,7 +591,7 @@ function globMatch(glob: string, url: string): boolean {
       i++;
     } else if (c === "*") pattern += "[^/]*";
     else if (c === "?") pattern += "\\?";
-    else pattern += /[.+^$(){}|[\]\\]/.test(c) ? "\\" + c : c;
+    else pattern += escapeRegExp(c);
   }
   return new RegExp("^" + pattern + "$").test(url);
 }
@@ -595,10 +639,10 @@ const scriptContext = guard(
 const scriptBrowser = guard(
   {
     tabs() {
-      return call("tabs").then(pagesInOrder);
+      return call("tabs", {}).then(pagesInOrder);
     },
     newTab(options: Options = {}) {
-      return call<ScriptTab>("newTab", {
+      return call("newTab", {
         url: options.url === undefined ? "about:blank" : String(options.url),
         incognito: options.incognito === true,
         container:

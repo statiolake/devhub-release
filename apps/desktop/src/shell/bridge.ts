@@ -5,17 +5,12 @@
  * preload main loaded, and main loads a different one per page
  * (`preload/<page>.ts`, and `ipc/contract.ts` for what each of them is), so
  * there is no one type it could be declared as without declaring that every
- * page can reach every member — which is the thing the split exists to end.
+ * page can reach every member, which none can.
  * A page names its own bridge once, in its own `client.ts`, and everything on
  * that page reads it from there.
  *
- * There used to be an `AppShellClient` in front of this: an interface over the
- * bridge that components were given so a test could hand them a different one.
- * It described nothing the bridge did not, and it described it *badly* — five
- * members reached `window.devhub` around it, so the one artefact that claimed
- * to be a page's contract silently omitted `onFocusSidebar`, `onTheme`,
- * `onModals` and `writeClipboard`. The contract is the
- * preload now, and a test stubs `window.devhub` the way the preload fills it.
+ * The contract is the preload: nothing stands between it and a component, and
+ * a test stubs `window.devhub` the way the preload fills it.
  */
 
 declare global {
@@ -29,6 +24,20 @@ declare global {
   }
 }
 
+/** `api`, which the preload of `page` puts at `window.<member>`. */
+export function preloaded<Api>(
+  api: Api | undefined,
+  page: string,
+  member: string,
+): Api {
+  if (!api) {
+    throw new Error(
+      `${page} was loaded without its preload: window.${member} is missing`,
+    );
+  }
+  return api;
+}
+
 /**
  * The bridge, as this page's own interface.
  *
@@ -37,11 +46,5 @@ declare global {
  * main knows and it has just been told it cannot ask.
  */
 export function pageBridge<Api>(page: string): Api {
-  const api = window.devhub;
-  if (!api) {
-    throw new Error(
-      `the ${page} page was loaded without its preload: window.devhub is missing`,
-    );
-  }
-  return api as Api;
+  return preloaded(window.devhub, `the ${page} page`, "devhub") as Api;
 }

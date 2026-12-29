@@ -1,5 +1,6 @@
 /** What an Agent may send a page: both of its roads, the CLI's and the CDP endpoint's, hold to it. */
 
+import { isTestSupport } from "../../model/testSupport.testKit.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -170,7 +171,8 @@ describe("what an Agent may send a page", () => {
 		const here = import.meta.dirname;
 		const asking = readdirSync(here).filter(
 			(name) =>
-				/(?<!\.test|\.testKit)\.ts$/u.test(name) &&
+				name.endsWith(".ts") &&
+				!isTestSupport(name) &&
 				/\bnavigationRefusal\(/u.test(readFileSync(join(here, name), "utf8")),
 		);
 		expect(asking.sort()).toEqual([

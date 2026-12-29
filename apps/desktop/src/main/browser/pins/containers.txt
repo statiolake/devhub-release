@@ -17,9 +17,9 @@ a comment on it is written to disk: yes
 an element of it is handed to an extension: yes
 it goes to a file: no
 it is wiped with its last tab: no
-listed as: - 0: (前面) [] (https://app.example.com/a)
-listed in JSON as: {"incognito":false,"container":0}
-opened, in JSON, as: {"said":"タブ (0) を開いた。https://app.example.com/a に移動した。","incognito":false,"container":"full"}
+listed as: - 0: (画面に表示中) [] (https://app.example.com/a)
+listed in JSON as: {"incognito":false,"container":0,"containerName":"full"}
+opened, in JSON, as: {"said":"タブ (0) を開いた。https://app.example.com/a に移動した。","incognito":false,"container":0,"containerName":"full"}
 
 # a secret one of the person's
 reached with none: no
@@ -40,9 +40,9 @@ a comment on it is written to disk: no
 an element of it is handed to an extension: no
 it goes to a file: no
 it is wiped with its last tab: yes
-listed as: - 0: (前面) (プライベートコンテナ 1) [] (https://app.example.com/a)
+listed as: - 0: (画面に表示中) (プライベートコンテナ 1) [] (https://app.example.com/a)
 listed in JSON as: {"incognito":true,"container":1}
-opened, in JSON, as: {"said":"プライベートコンテナ 1 のタブ (0) を開いた。https://app.example.com/a に移動した。","incognito":true,"container":""}
+opened, in JSON, as: {"said":"プライベートコンテナ 1 のタブ (0) を開いた。https://app.example.com/a に移動した。","incognito":true,"container":1}
 
 # a secret one of the Agent's own
 reached with none: no
@@ -63,9 +63,9 @@ a comment on it is written to disk: no
 an element of it is handed to an extension: no
 it goes to a file: no
 it is wiped with its last tab: yes
-listed as: - 0: (前面) (あなたのプライベートコンテナ x) [] (https://app.example.com/a)
+listed as: - 0: (画面に表示中) (あなたのプライベートコンテナ x) [] (https://app.example.com/a)
 listed in JSON as: {"incognito":true,"container":1,"containerName":"x"}
-opened, in JSON, as: {"said":"あなたのプライベートコンテナ x のタブ (0) を開いた。https://app.example.com/a に移動した。","incognito":true,"container":"x"}
+opened, in JSON, as: {"said":"あなたのプライベートコンテナ x のタブ (0) を開いた。https://app.example.com/a に移動した。","incognito":true,"container":1,"containerName":"x"}
 
 # a secret one of another Agent's
 reached with none: no
@@ -86,9 +86,9 @@ a comment on it is written to disk: no
 an element of it is handed to an extension: no
 it goes to a file: no
 it is wiped with its last tab: yes
-listed as: - 0: (前面) (あなたのプライベートコンテナ x) [] (https://app.example.com/a)
+listed as: - 0: (画面に表示中) (あなたのプライベートコンテナ x) [] (https://app.example.com/a)
 listed in JSON as: {"incognito":true,"container":1,"containerName":"x"}
-opened, in JSON, as: {"said":"あなたのプライベートコンテナ x のタブ (0) を開いた。https://app.example.com/a に移動した。","incognito":true,"container":"x"}
+opened, in JSON, as: {"said":"あなたのプライベートコンテナ x のタブ (0) を開いた。https://app.example.com/a に移動した。","incognito":true,"container":1,"containerName":"x"}
 
 # a folder's local files
 reached with none: no
@@ -109,6 +109,6 @@ a comment on it is written to disk: no
 an element of it is handed to an extension: no
 it goes to a file: yes
 it is wiped with its last tab: yes
-listed as: - 0: (前面) (コンテナ 1 (/src/site のローカルファイル。そのフォルダのファイルだけで、サインインなし)) [] (https://app.example.com/a)
+listed as: - 0: (画面に表示中) (コンテナ 1 (/src/site のローカルファイル。そのフォルダのファイルだけで、サインインなし)) [] (https://app.example.com/a)
 listed in JSON as: {"incognito":true,"container":1,"folder":"/src/site"}
-opened, in JSON, as: {"said":"コンテナ 1 (/src/site のローカルファイル。そのフォルダのファイルだけで、サインインなし) のタブ (0) を開いた。https://app.example.com/a に移動した。","incognito":true,"container":""}
+opened, in JSON, as: {"said":"コンテナ 1 (/src/site のローカルファイル。そのフォルダのファイルだけで、サインインなし) のタブ (0) を開いた。https://app.example.com/a に移動した。","incognito":true,"container":1,"folder":"/src/site"}

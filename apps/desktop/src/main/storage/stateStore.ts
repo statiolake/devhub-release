@@ -14,6 +14,7 @@
  *   shape the model does not have.
  */
 
+import { oneAtATime } from "../../model/inTurn.js";
 import { isRecord } from "../../model/record.js";
 import { namedSessions, type NamedSession } from "../../model/sessionMeta.js";
 import { isNewer, keepAside as keepFileAside, setAside } from "./jsonFile.js";
@@ -40,8 +41,9 @@ import {
 	fillDurably,
 	replaceFile,
 	sweepStaged,
-	isMissing,
+	isOpenToOthers,
 } from "../../model/atomicFile.js";
+import { isMissing } from "../../model/isMissing.js";
 
 export type RecoveryReason =
 	| "missing"
@@ -110,7 +112,7 @@ async function readCandidate(path: string): Promise<Candidate> {
 	if (!stats.isFile()) {
 		return { kind: "unsafe" };
 	}
-	if ((stats.mode & 0o077) !== 0) {
+	if (isOpenToOthers(stats.mode)) {
 		return { kind: "unsafe" };
 	}
 	try {
@@ -229,7 +231,8 @@ function decodeParsed(
 }
 
 export class JsonStateStore {
-	private writeChain: Promise<unknown> = Promise.resolve();
+	/** Every read and write in turn, so two saves cannot interleave their renames. */
+	private readonly serialize = oneAtATime();
 	/**
 	 * The text this store last put at `path`, already validated before it was
 	 * written: a primary that still reads back as exactly this needs no second
@@ -249,16 +252,6 @@ export class JsonStateStore {
 
 	get backupPath(): string {
 		return `${this.path}.bak`;
-	}
-
-	/** Serialise every write, so two saves cannot interleave their renames. */
-	private serialize<T>(work: () => Promise<T>): Promise<T> {
-		const next = this.writeChain.then(work, work);
-		this.writeChain = next.then(
-			() => undefined,
-			() => undefined,
-		);
-		return next;
 	}
 
 	/**

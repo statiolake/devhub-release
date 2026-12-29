@@ -10,6 +10,7 @@
  * spawn asks for one.
  */
 
+import type { PtyId } from "../../model/ptyId.js";
 import type { MachineId } from "../../model/machineId.js";
 import { PTY_SESSION } from "../pty/tmux/names.js";
 import type { MachinePtyEvent } from "../ptyHost/protocol.js";
@@ -94,7 +95,7 @@ export class MachineWatch {
 	 * the next listings can be learned of rather than asked for. A watch that
 	 * did not come up is asked again only once the machine's PTYs are others.
 	 */
-	listed(machine: MachineId, ids: readonly string[]): void {
+	listed(machine: MachineId, ids: readonly PtyId[]): void {
 		if (ids.length === 0 || this.#plans.has(machineStreamKey(machine))) return;
 		const these = [...ids].sort().join(" ");
 		if (this.#askedFor.get(machine) === these) return;

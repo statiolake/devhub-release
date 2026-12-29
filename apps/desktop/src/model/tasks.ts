@@ -6,7 +6,7 @@
  * is made and never changed, and the pull requests GitHub relates to that
  * Issue; or nothing), which agents work on it (bound, with
  * the CLI sessions they ran, so `agent resume <task>` brings the same
- * agent back), and whether it is done. The
+ * agent back). The
  * orchestrator creates, edits and completes tasks freely (`devhub --tell
  * task …`); the person makes one with the board's +. DevHub's nudges and
  * events are about tasks (`main/orchestrator/`), and the person's
@@ -38,6 +38,9 @@
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
+import { sameJson } from "./jsonValue.js";
+import { isOneOf } from "./oneOf.js";
+import { refuse } from "./escalationChecks.js";
 import { cutTo } from "./cutText.js";
 import { type AgentId } from "./ids.js";
 import type {
@@ -52,13 +55,7 @@ import {
 } from "./orchestrationIds.js";
 import type { FailedAct } from "./failedAct.js";
 import { gitHubItemUrl, parseGitHubItemUrl, gitHubUrlKey } from "./github.js";
-import {
-  EscalationError,
-  checkMarkdown,
-  checkNote,
-  checkTitle,
-  TITLE_LIMIT,
-} from "./escalationChecks.js";
+import { checkMarkdown, checkTitle, TITLE_LIMIT } from "./escalationChecks.js";
 import type { SuppressedEvent } from "./escalationKinds.js";
 import {
   ESTIMATES,
@@ -125,7 +122,7 @@ export interface Task {
    * the leader is told to start one or have an earlier one go on
    * (`start_member`), and what is for the member waits.
    */
-  readonly primary?: AgentId;
+  readonly member?: AgentId;
   /** Made from the person's request (the board's +): their words. */
   readonly request?: {
     readonly text: string;
@@ -135,7 +132,6 @@ export interface Task {
   };
   readonly createdAt: number;
   readonly updatedAt: number;
-  readonly done?: { readonly at: number; readonly note?: string };
   /**
    * The steps the person let it proceed to (docs/orchestrator.md,
    * "Workflows": `approval = "<step>"`), by step: recorded on 「すすめてよい」
@@ -265,7 +261,17 @@ export function approvalsAfterReading(
 }
 
 /** Who gave a task's member its words: DevHub's are its own notices. */
-export type WordsFrom = "person" | "leader" | "devhub";
+const WORDS_FROM = ["person", "leader", "devhub"] as const;
+export type WordsFrom = (typeof WORDS_FROM)[number];
+
+export function isWordsFrom(value: unknown): value is WordsFrom {
+  return WORDS_FROM.some((one) => one === value);
+}
+
+/** Whether any of `words` are the person's own. */
+export function hasPersonWords(words: readonly TaskWords[]): boolean {
+  return words.some((one) => one.from === "person");
+}
 
 /** Words for a task's member (`Task.instruction`). */
 export interface TaskWords {
@@ -299,7 +305,7 @@ export interface AnswerDelivery {
   /** The escalation's title (a row's first line), as it was answered. */
   readonly title: string;
   /** Its contact agent (`escalation new --agent`): the answer is for it. */
-  readonly contact?: string;
+  readonly contact?: AgentId;
   /** What they said: their words, the option they pressed, their pictures. */
   readonly answers: readonly PersonWords[];
   /** "Yes": the recommendation taken — what to carry out. */
@@ -318,7 +324,12 @@ export interface AnswerDelivery {
 }
 
 /** How a task ends: closed, or dropped. */
-export type TaskEnd = "完了" | "外す";
+const TASK_ENDS = ["完了", "外す"] as const;
+export type TaskEnd = (typeof TASK_ENDS)[number];
+
+export function isTaskEnd(value: unknown): value is TaskEnd {
+  return TASK_ENDS.some((one) => one === value);
+}
 
 /** A worktree a task's cleanup removes (`CleanupHold.worktrees`). */
 export interface TaskWorktree {
@@ -329,7 +340,7 @@ export interface TaskWorktree {
   readonly mainWorktree: string;
   /**
    * How many commits no branch has the person, deleting the task with it, was
-   * told go with it (`main/shell/taskDeletion.ts`). More than that in it, and
+   * told go with it (`main/orchestrator/taskDeletion.ts`). More than that in it, and
    * it stays. Absent: they were told of none.
    */
   readonly looseTold?: number;
@@ -344,7 +355,7 @@ export interface CleanupHold {
   readonly what: TaskEnd;
   /** Why it was decided, in words (`マスターの「完了」`, `ワークフローが完了`). */
   readonly why: string;
-  /** The close's note, kept for the close (`Task.done.note`). */
+  /** The note the close was decided with. */
   readonly note?: string;
   /**
    * What was left, one per worktree and per thing: `git status` lines,
@@ -358,7 +369,7 @@ export interface CleanupHold {
   readonly at: number;
   /**
    * The person deleted only the task (「タスクを削除」,
-   * `main/shell/taskDeletion.ts`): its agents are stopped and its
+   * `main/orchestrator/taskDeletion.ts`): its agents are stopped and its
    * worktrees kept, never read for leftovers nor removed — by this
    * cleanup and by every one run again for the decision (a retry, the
    * next pass).
@@ -414,6 +425,11 @@ export function leftoverLine({ root, reason }: Leftover): string {
   return `${root}: ${reason}`;
 }
 
+/** Leftovers in one line of words. */
+export function leftoversText(leftovers: readonly Leftover[]): string {
+  return leftovers.map(leftoverLine).join("; ");
+}
+
 /** `a` and what of `b` it lacks: one per folder on a machine. */
 export function withWorktrees(
   a: readonly TaskWorktree[],
@@ -448,10 +464,6 @@ export const REQUEST_LIMIT = 20_000;
 
 const SCOPES_MAX = 16;
 
-export function refuse(message: string): never {
-  throw new EscalationError(message);
-}
-
 /**
  * Escalations by their task, each list in the order given (oldest first):
  * made once by a pass that asks of every task (the book, the invariant's
@@ -474,11 +486,11 @@ export function escalationsByTask(
 
 export function checkEstimate(text: string): Estimate {
   const upper = text.trim().toUpperCase();
-  if (!(ESTIMATES as readonly string[]).includes(upper))
+  if (!isOneOf(ESTIMATES, upper))
     refuse(
       `--estimate には S、M、L を渡してください (${ESTIMATE_SIZES}。${UNIT_WORDS})。${JSON.stringify(text)} は使えません。`,
     );
-  return upper as Estimate;
+  return upper;
 }
 
 /** Each once, normalized, at most `SCOPES_MAX`. */
@@ -489,13 +501,6 @@ export function checkScopes(scopes: readonly string[]): readonly string[] {
   if (kept.length > SCOPES_MAX)
     refuse(`--scope はタスクに ${String(SCOPES_MAX)} 個までです。`);
   return kept;
-}
-
-export function openOnly(task: Task): void {
-  if (task.done !== undefined)
-    refuse(
-      `${taskMark(task.id)} は完了しています。新しい作業は新しいタスクにしてください。`,
-    );
 }
 
 /** What a decision rests on moved: counted (`rev`). */
@@ -510,17 +515,13 @@ function substantive(task: Task, now: number): Task {
 
 // --- what can happen to one ---------------------------------------------------
 
-export interface NewTask {
-  readonly title: string;
-  /** Its controlling Issue's URL (`Task.issue`): given here or never. */
-  readonly issue?: string;
+export type NewTask = Pick<
+  Task,
+  "title" | "issue" | "estimate" | "scope" | "ephemeral" | "tracking"
+> & {
+  /** What the person asked, as they wrote it. */
   readonly request?: string;
-  readonly estimate?: Estimate;
-  readonly scope?: readonly string[];
-  readonly ephemeral?: true;
-  /** A request's tracking task (`Task.tracking`). */
-  readonly tracking?: true;
-}
+};
 
 /**
  * A GitHub Issue's URL, as a task keeps it (`https://github.com/o/r/issues/n`);
@@ -596,12 +597,16 @@ export function createTask(id: TaskId, request: NewTask, now: number): Task {
   };
 }
 
-export interface TaskEdit {
-  readonly title?: string;
-  readonly estimate?: Estimate;
-  /** Replaces the scope; `[]` clears it. */
-  readonly scope?: readonly string[];
+/** `task` over `scope`; an empty one is none. */
+export function withScope<T extends { readonly scope?: readonly string[] }>(
+  task: T,
+  scope: readonly string[],
+): T {
+  const { scope: _old, ...rest } = task;
+  return (scope.length === 0 ? rest : { ...rest, scope }) as T;
 }
+
+export type TaskEdit = Partial<Pick<Task, "title" | "estimate" | "scope">>;
 
 export function editTask(task: Task, edit: TaskEdit, now: number): Task {
   if (
@@ -627,9 +632,8 @@ export function editTask(task: Task, edit: TaskEdit, now: number): Task {
   }
   if (edit.scope !== undefined) {
     const scope = checkScopes(edit.scope);
-    substance ||= JSON.stringify(scope) !== JSON.stringify(task.scope ?? []);
-    const { scope: _scope, ...rest } = next;
-    next = scope.length === 0 ? rest : { ...rest, scope };
+    substance ||= !sameJson(scope, task.scope ?? []);
+    next = withScope(next, scope);
   }
   return substance
     ? substantive(next, now)
@@ -644,7 +648,6 @@ export function setDeadline(
   deadline: Deadline | undefined,
   now: number,
 ): Task {
-  openOnly(task);
   const { deadline: _old, ...rest } = task;
   return bumped(deadline === undefined ? rest : { ...rest, deadline }, now);
 }
@@ -679,7 +682,6 @@ export function syncPulls(
  *
  */
 export function linkPull(task: Task, pull: string, now: number): Task {
-  openOnly(task);
   const url = checkPullUrl(pull);
   if (task.issue === undefined)
     refuse(
@@ -691,7 +693,6 @@ export function linkPull(task: Task, pull: string, now: number): Task {
 
 /** `task unlink T <pr>`: a pull request taken off T's record; refused for one not on it. */
 export function unlinkPull(task: Task, pull: string, now: number): Task {
-  openOnly(task);
   const url = checkPullUrl(pull);
   if (!task.pulls.some((one) => sameCard(one, url)))
     refuse(
@@ -704,33 +705,7 @@ export function unlinkPull(task: Task, pull: string, now: number): Task {
   );
 }
 
-export function completeTask(
-  task: Task,
-  note: string | undefined,
-  now: number,
-): Task {
-  openOnly(task);
-  const checked = checkNote(note);
-  // The loop's fields go with it: a done task is sent nothing.
-  // Nor is it pinned: there is nothing left to push through.
-  // Its priority goes too: only open tasks hold one.
-  const {
-    instruction: _instruction,
-    escalationAnswers: _answers,
-    failedActs: _failedActs,
-    cleanupHold: _hold,
-    pinned: _pinned,
-    priority: _priority,
-    approvals: _approvals,
-    placed: _placed,
-    suppressed: _suppressed,
-    ...rest
-  } = task;
-  return substantive(
-    {
-      ...rest,
-      done: { at: now, ...(checked === undefined ? {} : { note: checked }) },
-    },
-    now,
-  );
+/** The person's request of `task` the orchestrator has not been given yet; undefined: none waits. */
+export function unsentRequest(task: Pick<Task, "request">): Task["request"] {
+  return task.request?.sentAt === undefined ? task.request : undefined;
 }

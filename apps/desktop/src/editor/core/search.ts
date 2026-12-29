@@ -10,14 +10,17 @@
  * `editor.smart_case` decide the case (`patternMatchCase`).
  */
 
+import { firstHolding } from "../../model/firstHolding";
+import { columnAfter, columnBefore } from "./text";
+import type { SearchKind } from "./cmdline";
 import { failureText } from "../../model/failure";
 import { pushHistory } from "../../model/lineHistory";
 import { vimError } from "../../model/vimErrors";
-import type { Lines } from "./buffer";
+import { lineEnd, type Lines } from "./buffer";
 import type { CommandContext, StateRef } from "./context";
 import { ignorecase, smartcase, wrapscan } from "./options/search";
 import { defineState } from "./registry";
-import { graphemes } from "./text";
+
 import type { Pos } from "./types";
 
 /** The last search pattern, what `n` `N` `//` `:s//` `gn` search for. */
@@ -55,6 +58,11 @@ export function regexError(pattern: string): string | undefined {
   } catch (e) {
     return failureText(e);
   }
+}
+
+/** Whether `pattern` can be searched for: something is written, and it compiles. */
+export function isSearchable(pattern: string): boolean {
+  return pattern !== "" && regexError(pattern) === undefined;
 }
 
 /**
@@ -107,16 +115,21 @@ export function checkedPattern<P extends Pattern>(
     : { error: vimError.pattern(wanted.pattern, invalid) };
 }
 
+/** `typed`, or with nothing typed the last search. */
+function wantedPattern(
+  typed: string | Pattern | undefined,
+  last: LastSearch | undefined,
+): Pattern | undefined {
+  if (typed === undefined || typed === "") return last;
+  return typeof typed === "string" ? { pattern: typed } : typed;
+}
+
 /** What a command searches for: `typed`, or with nothing typed the last search, its case as it was. */
 export function patternOf(
   ctx: { get<T>(ref: StateRef<T>): T },
   typed?: string,
 ): Pattern | { readonly error: string } {
-  return checkedPattern(
-    typed === undefined || typed === ""
-      ? ctx.get(lastSearch)
-      : { pattern: typed },
-  );
+  return checkedPattern(wantedPattern(typed, ctx.get(lastSearch)));
 }
 
 /**
@@ -130,12 +143,7 @@ export function takePattern(
   how?: Pick<LastSearch, "backwards" | "offset">,
 ): Pattern | { readonly error: string } {
   const last = ctx.get(lastSearch);
-  const wanted: Pattern | undefined =
-    typed === undefined || typed === ""
-      ? last
-      : typeof typed === "string"
-        ? { pattern: typed }
-        : typed;
+  const wanted = wantedPattern(typed, last);
   if (wanted !== undefined)
     ctx.set(lastSearch, {
       pattern: wanted.pattern,
@@ -146,13 +154,21 @@ export function takePattern(
   return checkedPattern(wanted);
 }
 
+/** `text` is one of the search lines typed, the newest. */
+export function noteSearch(
+  ctx: Pick<CommandContext, "get" | "set">,
+  text: string,
+): void {
+  ctx.set(searchHistory, pushHistory(ctx.get(searchHistory), text));
+}
+
 /** A piece of the text (`*`, `gd`) becomes the last search, and one of the lines typed. */
 export function searchForText(
   ctx: Pick<CommandContext, "get" | "set">,
   pattern: string,
   backwards: boolean,
 ): void {
-  ctx.set(searchHistory, pushHistory(ctx.get(searchHistory), pattern));
+  noteSearch(ctx, pattern);
   ctx.set(lastSearch, {
     pattern,
     backwards,
@@ -169,7 +185,9 @@ export function missedText(
 ): string {
   return ctx.option(wrapscan)
     ? vimError.notFound(pattern)
-    : vimError.notFoundToTheEnd(pattern, backwards);
+    : backwards
+      ? vimError.notFoundToTheStart(pattern)
+      : vimError.notFoundToTheEnd(pattern);
 }
 
 /** A cursor's search found nothing. One that stopped at the end fails for that cursor alone: the others go on. */
@@ -218,7 +236,7 @@ export function matchCaseFor(
 /** A search line `pat/e+1` split into the pattern and the offset (`:help search-offset`). */
 export function splitSearchOffset(
   text: string,
-  delimiter: "/" | "?",
+  delimiter: SearchKind,
 ): { pattern: string; offset: string | undefined } {
   for (let i = 0; i < text.length; i++) {
     if (text[i] === "\\") {
@@ -323,14 +341,13 @@ export class JoinedLines {
 
   /** The line `offset` is on. */
   lineAt(offset: number): number {
-    let lo = 0;
-    let hi = this.starts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (this.starts[mid] <= offset) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo + this.first;
+    // The line before the first that starts past it.
+    const past = firstHolding(
+      1,
+      this.starts.length,
+      (at) => this.starts[at] > offset,
+    );
+    return past - 1 + this.first;
   }
 
   pos(offset: number): Pos {
@@ -359,8 +376,20 @@ export function joinedLines(lines: Lines): JoinedLines {
   return text;
 }
 
+/** A match of one line's text. */
+const onLine = (line: number, m: RegExpExecArray): Match => ({
+  start: { lineNumber: line, column: m.index + 1 },
+  end: { lineNumber: line, column: m.index + m[0].length + 1 },
+});
+
+/** A match of the joined text. */
+const inText = (text: JoinedLines, m: RegExpExecArray): Match => ({
+  start: text.pos(m.index),
+  end: text.pos(m.index + m[0].length),
+});
+
 /** Where the search looks next after index `i` of `s`: past one code point, so an empty match does not stall it. */
-function after(s: string, i: number): number {
+export function pastCharacter(s: string, i: number): number {
   const code = s.codePointAt(i);
   return i + (code !== undefined && code > 0xffff ? 2 : 1);
 }
@@ -398,15 +427,12 @@ export function findMatch(
   const text = joinedLines(lines);
   const here = text.offset(from);
   const found = (m: RegExpExecArray, wrapped: boolean): FoundMatch => ({
-    match: {
-      start: text.pos(m.index),
-      end: text.pos(m.index + m[0].length),
-    },
+    match: inText(text, m),
     wrapped,
   });
 
   if (!backwards) {
-    regex.lastIndex = after(text.value, here);
+    regex.lastIndex = pastCharacter(text.value, here);
     const next = regex.exec(text.value);
     if (next) return found(next, false);
     if (!wrap) return undefined;
@@ -422,7 +448,7 @@ export function findMatch(
     if (m.index < here) before = m;
     last = m;
     // matches may overlap, as Vim finds them
-    regex.lastIndex = after(text.value, m.index);
+    regex.lastIndex = pastCharacter(text.value, m.index);
   }
   if (before) return found(before, false);
   if (!wrap) return undefined;
@@ -446,10 +472,7 @@ function findInLines(
     m: RegExpExecArray,
     wrapped: boolean,
   ): FoundMatch => ({
-    match: {
-      start: { lineNumber: line, column: m.index + 1 },
-      end: { lineNumber: line, column: m.index + m[0].length + 1 },
-    },
+    match: onLine(line, m),
     wrapped,
   });
   /** The first match on `line` at `start` or later. */
@@ -467,14 +490,14 @@ function findInLines(
     for (let m = regex.exec(text); m && m.index < limit; m = regex.exec(text)) {
       found = m;
       if (m.index >= text.length) break;
-      regex.lastIndex = after(text, m.index);
+      regex.lastIndex = pastCharacter(text, m.index);
     }
     return found;
   };
 
   if (!backwards) {
     const text = lines.getLineContent(from.lineNumber);
-    let m = first(from.lineNumber, after(text, from.column - 1));
+    let m = first(from.lineNumber, pastCharacter(text, from.column - 1));
     if (m) return match(from.lineNumber, m, false);
     for (let line = from.lineNumber + 1; line <= count; line++) {
       m = first(line, 0);
@@ -523,14 +546,11 @@ export function matchesIn(
       regex.lastIndex = 0;
       for (let m = regex.exec(text); m; m = regex.exec(text)) {
         if (m[0] === "") {
-          regex.lastIndex = after(text, m.index);
+          regex.lastIndex = pastCharacter(text, m.index);
           if (m.index >= text.length) break;
           continue;
         }
-        out.push({
-          start: { lineNumber: line, column: m.index + 1 },
-          end: { lineNumber: line, column: m.index + m[0].length + 1 },
-        });
+        out.push(onLine(line, m));
       }
     }
     return out;
@@ -550,10 +570,7 @@ export function matchesIn(
       regex.lastIndex++;
       continue;
     }
-    out.push({
-      start: text.pos(m.index),
-      end: text.pos(m.index + m[0].length),
-    });
+    out.push(inText(text, m));
   }
   return out;
 }
@@ -579,11 +596,10 @@ export function moveChars(lines: Lines, pos: Pos, n: number): Pos {
   const lastLine = lines.getLineCount();
   for (let step = n; step !== 0; ) {
     const text = lines.getLineContent(lineNumber);
-    const units = graphemes(text);
     if (step > 0) {
-      const next = units.find((g) => g.index >= column);
-      if (next !== undefined && next.index > column - 1) {
-        column = next.index + 1;
+      const next = columnAfter(text, column);
+      if (next !== undefined) {
+        column = next;
         step--;
       } else if (lineNumber < lastLine) {
         lineNumber++;
@@ -593,13 +609,13 @@ export function moveChars(lines: Lines, pos: Pos, n: number): Pos {
         break;
       }
     } else {
-      const before = units.filter((g) => g.index < column - 1);
-      if (before.length > 0) {
-        column = before[before.length - 1].index + 1;
+      const before = columnBefore(text, column);
+      if (before !== undefined) {
+        column = before;
         step++;
       } else if (lineNumber > 1) {
         lineNumber--;
-        column = lines.getLineContent(lineNumber).length + 1;
+        column = lineEnd(lines, lineNumber).column;
         step++;
       } else {
         break;

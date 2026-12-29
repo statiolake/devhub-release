@@ -3,20 +3,13 @@
  * The virtual text of a line's diagnostics (`editor.diagnostics.virtual_text`).
  */
 
+import { aDiagnostic } from "../../model/languageRequests.testKit";
 import { describe, expect, it } from "vitest";
 import type { Diagnostic } from "../../model/languageRequests";
 import { virtualTextOf } from "./markers";
 
-const d = (severity: Diagnostic["severity"], message: string): Diagnostic => ({
-  range: {
-    startLineNumber: 1,
-    startColumn: 1,
-    endLineNumber: 1,
-    endColumn: 2,
-  },
-  severity,
-  message,
-});
+const d = (severity: Diagnostic["severity"], message: string): Diagnostic =>
+  aDiagnostic(1, 1, severity, message);
 
 describe("virtualTextOf", () => {
   it("is the first line of the worst one's message, in its severity, and +N for the others", () => {

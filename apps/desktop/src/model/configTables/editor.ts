@@ -1,8 +1,9 @@
-import { itemAt } from "../tomlPath.js";
+import { isArgument } from "../agentProfile.js";
 import {
-  isRootMarkerGlob,
   LSP_CLIENT_FEATURES,
-} from "../../ipc/extensionHost.js";
+  isRootMarkerGlob,
+} from "../languageServerTable.js";
+import { itemAt } from "../tomlPath.js";
 import {
   FILE_SETTINGS,
   LANGUAGE_FILE_SETTINGS,
@@ -27,6 +28,13 @@ import {
   type ValuesOf,
 } from "./declare.js";
 import { SETTINGS_SECTION_NAMES } from "../settingsSections.js";
+
+/** Where a language server's own options are written, and how: said here, in the config skill, and in the refusal of one written in its table. */
+export const SERVER_OPTIONS_WRITTEN = `設定ツリー、${settingsFilesWhere()} に、VS Code の設定 ID を TOML のキーとして書く（\`rust-analyzer.check.command = "clippy"\`、\`[gopls]\`。引用した \`"a.b"\` は 1 つのキーで、どの設定も指さない）`;
+
+/** What `init_options_section` names. */
+export const INIT_OPTIONS_SECTION_IS =
+  "設定ツリーのうち、サーバーが `initializationOptions` として受け取るセクション";
 
 const NOT_TAKEN = {
   code: "invalid_language_server",
@@ -95,9 +103,9 @@ const LANGUAGE_SERVERS = {
           rule: (command) =>
             command[0] === ""
               ? NOT_TAKEN
-              : command.some((word) => word.includes("\0"))
-                ? { code: "invalid_string" }
-                : undefined,
+              : command.every(isArgument)
+                ? undefined
+                : { code: "invalid_string" },
           typeNote: "（`package` がなければ必須）",
           means: `言語サーバーの argv。サーバーごとに \`[editor.language_servers.<name>]\` の表を 1 つ。プログラムはマスター自身のプログラムと同じくツールチェーンで解決する。組み込みのサーバーはない（よく使うものは設定の「${SETTINGS_SECTION_NAMES.Editor}」からボタンで追加できる）。変更は動いているすべてのホストにすぐ届き、定義が変わったサーバーは再起動する。各サーバーの状態は \`:lsp info\` で見る。`,
           example: ["rust-analyzer"],
@@ -121,8 +129,13 @@ const LANGUAGE_SERVERS = {
         {
           refused: NOT_TAKEN.code,
           takes: "空白を含まないパッケージのバージョン",
+          // It names a folder of the install's (some packages' versions hold a
+          // `/`), so no part of it leads out of the packages' own.
           rule: (version) =>
-            version === "" || /\s/u.test(version) ? NOT_TAKEN : undefined,
+            /\s/u.test(version) ||
+            version.split("/").some((part) => ["", ".", ".."].includes(part))
+              ? NOT_TAKEN
+              : undefined,
           means:
             "パッケージのバージョン。なし: 最初に入れたときに DevHub が固定したもの、なければ固定したレジストリのもの。書き換えるとパッケージを更新する。",
           example: "3.19.2",
@@ -209,7 +222,7 @@ const LANGUAGE_SERVERS = {
       init_options_section: setting(
         { type: "string" },
         {
-          means: `サーバーが \`initializationOptions\` として受け取る設定ツリーのセクション。空: すべて。なし: 渡さない。サーバーのオプションは設定ツリー（${settingsFilesWhere()}）に VS Code の設定 id を TOML のキーにして書き（\`rust-analyzer.check.command = "clippy"\`）、\`workspace/configuration\` の要求にもそこから答える。ここに \`init_options\` や \`settings\` のキーを書くと断る。`,
+          means: `${INIT_OPTIONS_SECTION_IS}。空: すべて。なし: 渡さない。サーバーのオプションは${SERVER_OPTIONS_WRITTEN}。\`workspace/configuration\` の要求にもそこから答える。`,
           example: "rust-analyzer",
         },
       ),
@@ -219,7 +232,7 @@ const LANGUAGE_SERVERS = {
       },
       // What a server is told is the settings tree's, one fact in one place.
       settings: {
-        moved: `サーバーの設定は、このファイルの隣の \`${USER_SETTINGS}\` に、VS Code の設定 ID を TOML のキーとして書きます（\`rust-analyzer.check.command = "clippy"\` や \`[rust-analyzer.check]\`）。`,
+        moved: `サーバーのオプションは${SERVER_OPTIONS_WRITTEN}。`,
       },
       init_options: {
         moved: (path: readonly string[]) =>

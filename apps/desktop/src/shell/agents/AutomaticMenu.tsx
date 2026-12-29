@@ -3,12 +3,14 @@
  * fires.
  */
 
+import { ownBox } from "../cssZoom";
 import type { AgentActionTrigger } from "../../model/agentActions";
 import type { AgentWire } from "../../ipc/appShell";
 import type { AgentActionWire } from "../../ipc/agentActions";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Lingers } from "../motion";
-import { withinLightbox } from "../conversation/Lightbox";
+import { leavesBy } from "../components/shell/leavesBy";
+import { useOutsidePress } from "../window/outsidePress";
 import { CheckMenuIntro, CheckRows } from "../components/CheckMenu";
 
 /** When an automatic action fires, in a line, by its trigger. */
@@ -43,7 +45,7 @@ export function AutomaticMenu({
   const menu = useRef<HTMLDivElement | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const id = useId();
-  // Where the panel was when it opened, in the window. Toggling an action
+  // Where the panel was when it opened, in the window, by its own pixels. Toggling an action
   // adds or removes buttons and so moves the box; the panel stays put until
   // it is closed.
   const [frozen, setFrozen] = useState<{ left: number; top: number }>();
@@ -52,32 +54,30 @@ export function AutomaticMenu({
       setFrozen(undefined);
       return;
     }
-    const rect = menu.current?.getBoundingClientRect();
-    if (rect) setFrozen({ left: rect.left, top: rect.top });
+    if (menu.current === null || own.current === null) return;
+    // As it is laid out over the button, not as it is drawn now: its entrance
+    // has begun, lower and smaller than where it comes to rest.
+    const { left, top } = ownBox(own.current);
+    setFrozen({
+      left: left + menu.current.offsetLeft,
+      top: top + menu.current.offsetTop,
+    });
   }, [open]);
   const count = choices.filter((choice) => ticked.includes(choice.id)).length;
-  useEffect(() => {
-    if (!open) return;
-    const away = (event: Event) => {
-      if (withinLightbox(event.target)) return;
-      if (!own.current?.contains(event.target as Node | null)) setOpen(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      // The keyboard goes back to what opened it, before its row goes.
-      if (menu.current?.contains(document.activeElement))
-        button.current?.focus();
-      setOpen(false);
-    };
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open, setOpen]);
+  useOutsidePress(open, () => {
+    setOpen(false);
+  }, [own]);
   return (
-    <span ref={own} className="smart-buttons-automatic">
+    <span
+      ref={own}
+      className="smart-buttons-automatic"
+      onKeyDown={(event) => {
+        if (!open || !leavesBy(event)) return;
+        // The keyboard goes back to what opened it, before its row goes.
+        button.current?.focus();
+        setOpen(false);
+      }}
+    >
       <button
         ref={button}
         type="button"
@@ -104,7 +104,10 @@ export function AutomaticMenu({
         {open ? (
           <div
             className="mac-float mac-menu smart-buttons-menu"
+            data-over="control"
             role="menu"
+            // Pressed between its rows, it has the keys: Escape closes it.
+            tabIndex={-1}
             id={id}
             aria-label={`${agent.name} の自動アクション`}
             ref={menu}

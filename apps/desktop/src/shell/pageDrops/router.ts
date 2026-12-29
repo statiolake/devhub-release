@@ -166,6 +166,13 @@ function pageAt(target: EventTarget | null): DragOver | undefined {
     : { page, element, target };
 }
 
+/** The page at `target` that takes another page dropped on it, and how; undefined: none there does. */
+function pageTakerAt(target: EventTarget | null) {
+  const at = pageAt(target);
+  const taking = at === undefined ? undefined : pageDropOf(at.page).page;
+  return at === undefined || taking === undefined ? undefined : { at, taking };
+}
+
 /**
  * What the page at `target` does with the page `dragged` over it; undefined:
  * it takes none. `again`: what it answered has changed, ask again.
@@ -175,13 +182,16 @@ export function pageOver(
   dragged: DraggedPage,
   again: () => void,
 ): Answer {
-  const at = pageAt(target);
-  const taking = at === undefined ? undefined : pageDropOf(at.page).page;
-  if (at === undefined || taking === undefined) {
+  const there = pageTakerAt(target);
+  if (there === undefined) {
     leavePage();
     return undefined;
   }
-  return ask<PageOver, PageOver>(taking, { ...at, dragged, again });
+  return ask<PageOver, PageOver>(there.taking, {
+    ...there.at,
+    dragged,
+    again,
+  });
 }
 
 /** The page `dragged` was let go on the page at `target`: carried out if it lands there now. */
@@ -189,9 +199,9 @@ export function letGoOnPage(
   target: EventTarget | null,
   dragged: DraggedPage,
 ): void {
-  const at = pageAt(target);
-  const taking = at === undefined ? undefined : pageDropOf(at.page).page;
-  if (at === undefined || taking === undefined) return;
+  const there = pageTakerAt(target);
+  if (there === undefined) return;
+  const { at, taking } = there;
   const drop: PageOver = { ...at, dragged, again: () => {} };
   const answer = ask(taking, drop);
   leavePage();

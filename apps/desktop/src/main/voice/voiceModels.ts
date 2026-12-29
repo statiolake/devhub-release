@@ -21,6 +21,8 @@
  * again — and a file that changed since is not.
  */
 
+import { isSha256Hex } from "../../model/sha256.js";
+import { isRecord } from "../../model/record.js";
 import { failureText } from "../../model/failure.js";
 import { ownDirectory } from "../../model/profile.js";
 import { drawnLine } from "../../model/notice.js";
@@ -63,7 +65,7 @@ const HEX = (length: number) => new RegExp(`^[0-9a-f]{${String(length)}}$`);
  * is left out rather than downloaded.
  */
 export function voiceModelPins(whisperModels: unknown): VoiceModelPin[] {
-	if (typeof whisperModels !== "object" || whisperModels === null) return [];
+	if (!isRecord(whisperModels)) return [];
 	const table = whisperModels as Record<string, unknown>;
 	const pins: VoiceModelPin[] = [];
 	for (const id of VOICE_MODEL_IDS) {
@@ -74,8 +76,7 @@ export function voiceModelPins(whisperModels: unknown): VoiceModelPin[] {
 }
 
 function pinOf(id: string, value: unknown): VoiceModelPin | undefined {
-	if (!isVoiceModelId(id) || typeof value !== "object" || value === null)
-		return undefined;
+	if (!isVoiceModelId(id) || !isRecord(value)) return undefined;
 	const raw = value as Record<string, unknown>;
 	const text = (key: string) =>
 		typeof raw[key] === "string" ? (raw[key] as string) : undefined;
@@ -96,7 +97,7 @@ function pinOf(id: string, value: unknown): VoiceModelPin | undefined {
 		!url.startsWith("https://") ||
 		(sha1 === undefined && sha256 === undefined) ||
 		(sha1 !== undefined && !HEX(40).test(sha1)) ||
-		(sha256 !== undefined && !HEX(64).test(sha256))
+		(sha256 !== undefined && !isSha256Hex(sha256))
 	)
 		return undefined;
 	return {

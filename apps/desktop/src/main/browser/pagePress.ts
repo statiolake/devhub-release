@@ -50,6 +50,7 @@ import {
 	UNSEEN_FRAME,
 	type PageSender,
 	type Point,
+	letGo,
 } from "./pagePoint.js";
 import { Refusal } from "../../model/refusal.js";
 
@@ -58,7 +59,7 @@ interface Held {
 	readonly button: string;
 	/** The node pressed, in the page's main world: the click goes to it and the release's common ancestor. */
 	readonly objectId: string | undefined;
-	readonly sessionId: string | undefined;
+	readonly cdpSession: string | undefined;
 }
 
 /** CDP's button names, as `MouseEvent.button`. */
@@ -142,7 +143,7 @@ const PRESS_IN_PAGE = `function (kind, x, y, button, buttons, detail, modifiers,
 /** The node at a point, and the session it is in. */
 interface Hit {
 	readonly objectId: string;
-	readonly sessionId: string | undefined;
+	readonly cdpSession: string | undefined;
 	/** The point in the node's own frame. */
 	readonly client: Point;
 }
@@ -186,7 +187,7 @@ export class PagePress {
 			for (const [frame, one] of this.frames)
 				if (one === session) this.frames.delete(frame);
 			for (const [key, one] of this.held)
-				if (one.sessionId === session) this.held.delete(key);
+				if (one.cdpSession === session) this.held.delete(key);
 		}
 	}
 
@@ -199,9 +200,9 @@ export class PagePress {
 	/** Do `Input.dispatchMouseEvent`'s press, release or held move in the page. */
 	async mouse(
 		params: Readonly<Record<string, unknown>>,
-		sessionId: string | undefined,
+		cdpSession: string | undefined,
 	): Promise<Record<string, never>> {
-		const key = sessionId ?? "";
+		const key = cdpSession ?? "";
 		const type = params["type"];
 		const x = Number(params["x"]);
 		const y = Number(params["y"]);
@@ -222,7 +223,7 @@ export class PagePress {
 		const detail = Number(
 			params["clickCount"] ?? (type === "mouseMoved" ? 0 : 1),
 		);
-		const hit = await this.hit({ x, y }, sessionId).catch((error: unknown) => {
+		const hit = await this.hit({ x, y }, cdpSession).catch((error: unknown) => {
 			// The page is going, and the press with it.
 			console.warn(
 				`[devhub] browser: an Agent's ${String(type)} did not reach the page:`,
@@ -247,7 +248,7 @@ export class PagePress {
 					? "up"
 					: "move";
 		const pressed =
-			kind === "up" && holding?.sessionId === hit.sessionId
+			kind === "up" && holding?.cdpSession === hit.cdpSession
 				? holding?.objectId
 				: undefined;
 		try {
@@ -269,7 +270,7 @@ export class PagePress {
 					userGesture: true,
 					silent: true,
 				},
-				hit.sessionId,
+				hit.cdpSession,
 			);
 		} finally {
 			if (kind === "down") {
@@ -278,13 +279,13 @@ export class PagePress {
 				this.held.set(key, {
 					button,
 					objectId: hit.objectId,
-					sessionId: hit.sessionId,
+					cdpSession: hit.cdpSession,
 				});
 			} else {
 				this.release({
 					button,
 					objectId: hit.objectId,
-					sessionId: hit.sessionId,
+					cdpSession: hit.cdpSession,
 				});
 				if (kind === "up") {
 					this.held.delete(key);
@@ -302,9 +303,9 @@ export class PagePress {
 	 */
 	private async hit(
 		at: Point,
-		sessionId: string | undefined,
+		cdpSession: string | undefined,
 	): Promise<Hit | NoHit> {
-		const found = await nodeAt(this.send, at, sessionId);
+		const found = await nodeAt(this.send, at, cdpSession);
 		const where = `(${String(Math.round(at.x))}, ${String(Math.round(at.y))})`;
 		if (found === undefined)
 			return {
@@ -317,28 +318,24 @@ export class PagePress {
 					nothing: `${where} にあるのは${UNSEEN_FRAME}。ここから押しても中には届かない。押していない。中の要素は、Playwright を CDP でつないで押す ('devhub --tell browser cdp-endpoint' がつなぎ先を言う)。`,
 				};
 			return this.hit(
-				await intoFrame(this.send, found.backendNodeId, at, sessionId),
+				await intoFrame(this.send, found.backendNodeId, at, cdpSession),
 				inner,
 			);
 		}
 		const { object } = (await this.send(
 			"DOM.resolveNode",
 			{ backendNodeId: found.backendNodeId },
-			sessionId,
+			cdpSession,
 		)) as { object: { objectId: string } };
 		return {
 			objectId: object.objectId,
-			sessionId,
-			client: await clientPoint(this.send, found, at, sessionId),
+			cdpSession: cdpSession,
+			client: await clientPoint(this.send, found, at, cdpSession),
 		};
 	}
 
 	private release(held: Held): void {
 		if (held.objectId === undefined) return;
-		void this.send(
-			"Runtime.releaseObject",
-			{ objectId: held.objectId },
-			held.sessionId,
-		).catch(() => undefined);
+		letGo(this.send, held.objectId, held.cdpSession);
 	}
 }

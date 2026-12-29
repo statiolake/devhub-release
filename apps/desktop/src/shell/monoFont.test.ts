@@ -193,7 +193,7 @@ describe("the monospace line height", () => {
     const blocks = new Set([
       ".conversation-code pre, .conversation-json, .conversation-output, .conversation-request-command",
       ".conversation-command-output",
-      ".conversation-workflow-agent-result",
+      ".conversation-well",
     ]);
     for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       const name = selector!.replace(/\s+/g, " ").trim();

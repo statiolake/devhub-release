@@ -10,16 +10,19 @@
  * `GroupService`'s to say (`refusal`), here as on the group's own page.
  */
 
+import type { AgentId } from "./ids.js";
+
 /** A Workspace's Agents as its group has them: who is in it, and who is not, with why one cannot be. */
 export interface GroupRoster {
   readonly members: readonly GroupRosterAgent[];
   readonly others: readonly (GroupRosterAgent & {
+    /** Why it cannot join (a terminal, the orchestrator\'s); absent: it can. */
     readonly refusal?: string;
   })[];
 }
 
 export interface GroupRosterAgent {
-  readonly agentId: string;
+  readonly agentId: AgentId;
   readonly name: string;
 }
 
@@ -43,8 +46,8 @@ const NOT_HERE =
 /** Put `agentId` together with `onto`: another Agent, or (undefined) the group itself. */
 export function groupingOf(
   roster: GroupRoster,
-  agentId: string,
-  onto: string | undefined,
+  agentId: AgentId,
+  onto: AgentId | undefined,
 ): Grouping {
   const ids = onto === undefined ? [agentId] : [onto, agentId];
   const joining: GroupRosterAgent[] = [];

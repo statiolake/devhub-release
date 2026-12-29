@@ -3,6 +3,7 @@
  * what it changes, and what a permission for it is about.
  */
 
+import { listIn } from "../../../../model/record.js";
 import {
 	isJsonObject,
 	type JsonObject,
@@ -61,25 +62,19 @@ export function wholeFileDiff(
 
 /** The changes among a call's content blocks. */
 function diffsOf(content: JsonValue | undefined): FileDiff[] {
-	return (Array.isArray(content) ? content : []).flatMap(
-		(block): FileDiff[] => {
-			if (!isJsonObject(block) || stringField(block, "type") !== "diff")
-				return [];
-			const path = stringField(block, "path");
-			const after = stringField(block, "newText");
-			if (path === undefined || after === undefined) return [];
-			return [
-				{
-					path,
-					unifiedDiff: wholeFileDiff(
-						path,
-						stringField(block, "oldText"),
-						after,
-					),
-				},
-			];
-		},
-	);
+	return listIn(content).flatMap((block): FileDiff[] => {
+		if (!isJsonObject(block) || stringField(block, "type") !== "diff")
+			return [];
+		const path = stringField(block, "path");
+		const after = stringField(block, "newText");
+		if (path === undefined || after === undefined) return [];
+		return [
+			{
+				path,
+				unifiedDiff: wholeFileDiff(path, stringField(block, "oldText"), after),
+			},
+		];
+	});
 }
 
 /** What a permission is about, as the page draws it. */

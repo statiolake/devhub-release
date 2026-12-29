@@ -7,11 +7,17 @@
  * stood in their place.
  */
 
+import type { EntryId } from "../../model/conversation";
+
 /** The class of the container the chunks are in. */
 export const CHUNKS_CLASS = "conversation-chunks";
 
 /** A conversation, as it is drawn (`ConversationSurface.tsx`). */
 export const CONVERSATION = ".conversation-surface";
+
+/** Whether `element` is of `conversation` itself, not of an Agent's shown inside it. */
+export const isOf = (conversation: Element | null, element: Element): boolean =>
+  element.closest(CONVERSATION) === conversation;
 
 /** The class that marks a chunk. */
 export const CHUNK_CLASS = "conversation-chunk";
@@ -48,7 +54,7 @@ export const DRAW_EVENT = "conversation-draw-entry";
 /** The `detail` of a `DRAW_EVENT`. */
 export interface DrawRequest {
   /** The entry, and every call it is under. */
-  readonly entries: readonly string[];
+  readonly entries: readonly EntryId[];
   /** The container's answer, when one of them is to be drawn in it and is not yet. */
   drawn: Promise<void> | undefined;
 }
@@ -70,11 +76,11 @@ export function isFilling(content: Element): boolean {
  */
 export function drawEntry(
   root: Element,
-  entries: readonly string[],
+  entries: readonly EntryId[],
 ): Promise<unknown> | undefined {
   const conversation = root.closest(CONVERSATION);
   const drawing = [...root.querySelectorAll(`.${CHUNKS_CLASS}`)]
-    .filter((chunks) => chunks.closest(CONVERSATION) === conversation)
+    .filter((chunks) => isOf(conversation, chunks))
     .flatMap((chunks) => {
       const detail: DrawRequest = { entries, drawn: undefined };
       chunks.dispatchEvent(new CustomEvent(DRAW_EVENT, { detail }));

@@ -4,16 +4,31 @@
  * (`EngineShared`: `.`, `".`, the macro, the command waiting for an answer).
  */
 
+import { vimErrorCode } from "../../model/vimErrors";
+import type { UnsavedLoss } from "../session/model";
 import type { ShellOutcome } from "../../model/shellRequest";
 import type { TextBuffer } from "./buffer";
 import type { ModeEvent } from "./modes";
 import { type BoundTo, type Command } from "./parser";
-import type { HookEvent, InsertOptions, CommandQuestion } from "./context";
+import type {
+  HookEvent,
+  InsertOptions,
+  CommandQuestion,
+  BreaksUndo,
+} from "./context";
 import type { ChangeRecord, InsertLogItem } from "./repeat";
 import type { PendingAnswer } from "./pending";
 import type { BufferId, CursorPlaces, CursorSet, Key, Mode } from "./types";
 import type { InsertPrimitives, WindowView } from "./view";
 import type { Engine } from "./engine";
+
+/** A refused command and what follows it on its line. */
+export interface CommandAgain {
+  /** As typed. */
+  readonly line: string;
+  /** With its `!`: it goes on, and drops the changes. */
+  readonly forced: string;
+}
 
 export interface EngineMessage {
   /** The plain text, as Vim prints it (a listing's or an output's too). */
@@ -21,9 +36,9 @@ export interface EngineMessage {
   /** An error (`E…`), drawn in the error colour. */
   readonly error: boolean;
   /** An error that is this buffer's unsaved changes (`Step.unsaved`): the page asks. */
-  readonly unsaved?: number;
-  /** With `unsaved`: the command that would lose them and what follows it on its line, as typed; none for a key's. */
-  readonly line?: string;
+  readonly unsaved?: UnsavedLoss;
+  /** With `unsaved`: how the command is given again; none for a key's. */
+  readonly again?: CommandAgain;
   /**
    * A command's output (`:ls`, `:reg`, `:!`, `:lsp info`, `--help`), named
    * by the command (`:ls`): more than one line is the page's output buffer
@@ -34,7 +49,7 @@ export interface EngineMessage {
 
 /** Whether `message` is an error: Vim says some failures as plain messages (`E385` with 'nowrapscan'), and a coded one is an error all the same. */
 export function saysError(message: EngineMessage): boolean {
-  return message.error || /^E\d+:/u.test(message.text);
+  return message.error || vimErrorCode(message.text) !== undefined;
 }
 
 /** How a command went: `failed` is Vim's beep (a macro stops, no `.` record). */
@@ -78,6 +93,8 @@ export interface EngineCore {
    * then), as Vim's `w_set_curswant`.
    */
   placesToSet(places: CursorPlaces): CursorSet;
+  /** Set the cursors where insert mode's primitives (Monaco's own cursors) left them. */
+  takeInsertCursors(): void;
   /**
    * Where the command leaves the cursor is a place it opened (a
    * definition): shown with lines around it (`WindowView.reveal`,
@@ -110,7 +127,7 @@ export interface EngineCore {
   /** Monaco's typing at every cursor, with its typing stops where the person types (`WindowView.insert`, `insertFed`). */
   readonly insert: InsertPrimitives;
   /** The insert's undo step ends here, or does not (`InsertContext.breakUndo`). */
-  breakUndo(by: "edit" | "cursor"): void;
+  breakUndo(by: BreaksUndo): void;
   /** Close the undo step (none while `feedKeys` keeps one step). */
   undoStop(): void;
   /** Everything `f` changes is one undo step (an ex line); nested, the outermost one. */
@@ -212,6 +229,12 @@ export interface EngineCore {
  * still being read); `undefined` while this engine's window is current.
  */
 export type KeyHandoff = EngineCore | { readonly error: string } | undefined;
+
+/** Whether the new current window takes no keys now: why. */
+export const takesNoKeys = (
+  there: object | undefined,
+): there is { readonly error: string } =>
+  there !== undefined && "error" in there;
 
 export type Executor = (command: Command, core: EngineCore) => Outcome;
 

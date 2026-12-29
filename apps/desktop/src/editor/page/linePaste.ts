@@ -15,6 +15,7 @@
  *   paste fails (a beep).
  */
 
+import { putAtCursors } from "../core/putText";
 import { isVisual, range } from "../core/types";
 import { guiPaste, guiPasteInsert } from "../core/actions/gui";
 import { builtinRegistry } from "../core/builtins";
@@ -60,13 +61,7 @@ export function lineRegistry(
         const line = text(ctx);
         if (line === "") return;
         ctx.breakUndo("edit");
-        ctx.cursors.cursors.forEach((c, i) => {
-          const edit = ctx.edit(range(c.head, c.head), line);
-          ctx.placeCursor(i, (after) => {
-            const end = after.rangeOf(edit);
-            return { lineNumber: end.endLineNumber, column: end.endColumn };
-          });
-        });
+        putAtCursors(ctx, () => line);
         ctx.breakUndo("edit");
       },
     }),

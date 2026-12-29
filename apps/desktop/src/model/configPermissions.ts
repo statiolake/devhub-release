@@ -181,6 +181,10 @@ export function closedConfig(): Config {
   });
 }
 
+/** The one exception to running on the defaults: what is a permission. */
+export const permissionsClose = (): string =>
+  `ただし、許可にあたる設定は、デフォルトではなく、いちばん厳しい値にします: ${closedPermissions()}`;
+
 /**
  * What the notice of a file that does not read at all says DevHub runs on
  * until one does (`closedConfig`), and what ends it: the file put right
@@ -189,5 +193,9 @@ export function closedConfig(): Config {
  * (a link whose target is not there is not read on a save).
  */
 export function closedConfigSaid(ends = true): string {
-  return `ファイルが直るまで、DevHub はデフォルトで動作します。ただし、許可にあたる設定は、デフォルトではなく、いちばん厳しい値にします: ${closedPermissions()}。${ends ? "ファイルを直して保存すると、すぐにそのファイルの設定で動作します。" : ""}`;
+  return `ファイルが直るまで、DevHub はデフォルトで動作します。${permissionsClose()}。${ends ? "ファイルを直して保存すると、すぐにそのファイルの設定で動作します。" : ""}`;
 }
+
+/** What DevHub runs on while the settings file does not read. */
+export const RUNS_ON_LAST_READ =
+  "ファイルは書き換えません。DevHub は最後に読み込めた設定で動き続けます（この起動でまだ読み込めていなければデフォルト）。";

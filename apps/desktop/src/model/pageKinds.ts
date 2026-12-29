@@ -5,9 +5,16 @@
  * of the keys it is (`KEY_PLACE`).
  */
 
+import { isOneOf } from "./oneOf.js";
+import { browserTabWritten, type BrowserTabId } from "./browserTabId.js";
 import type { Region } from "./keybindings.js";
-import type { WorkspaceId } from "./ids.js";
-import type { PageId } from "./pageId.js";
+import {
+  agentIdWritten,
+  type WorkspaceId,
+  type AgentId,
+  workspaceIdWritten,
+} from "./ids.js";
+import { pageIdWritten, type PageId } from "./pageId.js";
 
 /** What can be a page, by kind. */
 export const PAGE_KINDS = [
@@ -109,7 +116,8 @@ export const KEY_PLACE: Readonly<
 /**
  * A page in a pane: the id it is held by, its kind, and the page itself
  * when that is not this id (an Agent's id, a browser tab's, an extension's
- * page's).
+ * page's; absent for a terminal, whose PTY has its id, and an Editor window,
+ * which is its id).
  */
 export interface PageRef {
   readonly id: PageId;
@@ -117,9 +125,40 @@ export interface PageRef {
   readonly page?: string;
 }
 
+/** A page as its Workspace knows it: whose, of which kind, and the page's own id in that kind. */
+export interface PlacedPage {
+  readonly workspaceId: WorkspaceId;
+  readonly of: PageKind;
+  readonly page: string;
+}
+
 /** The page a pane's entry holds: the one it names, else its own id. */
 export function pageHeld(page: PageRef): string {
   return page.page ?? page.id;
+}
+
+/** The pane a page is held in that is its pane (a terminal, an Editor window): the page has the pane's id. */
+export function paneOfPage(page: string): PageId {
+  const pane = pageIdWritten(page);
+  if (pane === undefined)
+    throw new Error(`DevHub bug: ${JSON.stringify(page)} is no pane's id`);
+  return pane;
+}
+
+/** The browser tab a browser's page is: the page's id is its number. */
+export function browserTabOfPage(page: string): BrowserTabId {
+  const tab = browserTabWritten(page);
+  if (tab === undefined)
+    throw new Error(`DevHub bug: ${JSON.stringify(page)} is no browser tab`);
+  return tab;
+}
+
+/** The Agent whose page it is: such a page is held by its Agent's id. Undefined: another kind's. */
+export function agentOnPage(
+  ref: PageRef | Pick<PlacedPage, "of" | "page">,
+): AgentId | undefined {
+  if (ref.of !== "agent") return undefined;
+  return agentIdWritten("id" in ref ? pageHeld(ref) : ref.page);
 }
 
 /**
@@ -168,20 +207,16 @@ export function pageKey(
  * region's pane, any other page's id). Anything else (`agents`, a status
  * item's card, `status:`, a window's own page) is none.
  */
-export function pageOfKey(key: string):
-  | {
-      readonly workspaceId: WorkspaceId;
-      readonly of: PageKind;
-      readonly page: string;
-    }
-  | undefined {
+export function pageOfKey(key: string): PlacedPage | undefined {
   const match = /^page:([^:]+):([^:]+):(.+)$/u.exec(key);
+  const workspaceId = workspaceIdWritten(match?.[1]);
   const of = match?.[2];
-  if (match === null || of === undefined) return undefined;
-  if (!(PAGE_KINDS as readonly string[]).includes(of))
+  if (match === null || workspaceId === undefined || of === undefined)
+    return undefined;
+  if (!isOneOf(PAGE_KINDS, of))
     throw new Error(`${key} is a page of no kind DevHub has`);
   return {
-    workspaceId: (match[1] ?? "") as WorkspaceId,
+    workspaceId,
     of: of as PageKind,
     page: match[3] ?? "",
   };

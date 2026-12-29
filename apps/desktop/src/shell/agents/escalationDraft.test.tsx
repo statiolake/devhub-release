@@ -9,6 +9,9 @@
  * with an answer unsent says so, its words with it.
  */
 
+import { QUIET } from "./quietBridge.testKit";
+import { anAgentId } from "../../model/ids.testKit";
+import { aTroubleWire } from "../../ipc/orchestratorBoard.testKit";
 import { taskId, escalationId, troubleId } from "../../model/orchestrationIds";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -29,21 +32,10 @@ import { OrchestratorBoard } from "./OrchestratorScreen";
 import { agentsValue } from "./agents.fixture";
 import { seedModel } from "../model/model.fixture";
 
-vi.stubGlobal(
-  "ResizeObserver",
-  class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  },
-);
 const answerEscalation = vi.fn(() => Promise.resolve());
 window.devhub = {
-  // No projection comes: what reads it (a key's name) has none.
-  onSnapshot: () => () => undefined,
+  ...QUIET,
   saveDraft: () => Promise.resolve(true),
-  onDraftElsewhere: () => () => undefined,
-  onDraftPictures: () => () => undefined,
   getDraftPictures: () => Promise.resolve([]),
   addDraftPicture: () => Promise.resolve(null),
   dropDraftPicture: () => Promise.resolve(),
@@ -70,7 +62,7 @@ const board = (
 ): OrchestratorBoardWire => ({
   ...EMPTY_BOARD,
   revision,
-  orchestratorAgentId: "orch",
+  orchestratorAgentId: anAgentId("orch"),
   tasks: [...tasks],
 });
 
@@ -266,14 +258,12 @@ describe("an answer being written while the board updates", () => {
           askingTask(taskId(9), {
             escalations: [],
             troubles: [
-              {
+              aTroubleWire({
                 id: troubleId(3),
                 blocking: true,
                 origin: "member",
-                title: "不具合",
                 markdown: "本文",
-                at: 0,
-              },
+              }),
             ],
           }),
         ]),

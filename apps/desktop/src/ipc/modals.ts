@@ -4,9 +4,17 @@
  * with, is `picker.ts`'s.
  */
 
+import type { PendingId } from "../model/conversation.js";
+import type { ConfirmationId } from "../model/intents.js";
+import type { AgentId, WorkspaceId } from "../model/ids.js";
+import type { ClosingFolder } from "../model/worktrees.js";
+import type { ChordHelpRow } from "../model/chordHelp.js";
 import type { CookieSiteRow, PasswordsKeptOut } from "../model/cookieSites.js";
 import { DIAGNOSTIC_CODES } from "../model/close.js";
-import type { NotificationHistoryEntry } from "../model/notificationHistory.js";
+import type {
+	NotificationHistoryEntry,
+	HistoryPress,
+} from "../model/notificationHistory.js";
 import type {
 	CloseResourceWire,
 	ConfirmationPurposeWire,
@@ -27,24 +35,9 @@ import {
 	text,
 	whole,
 	workspace,
+	confirmation,
 } from "./takes.js";
 import type { VoiceConsentWire } from "./voice.js";
-
-/** One line of the key help: what the keys run, and what it does. */
-export interface ChordHelpRowWire {
-	/** What it runs: a command and its words. */
-	readonly command: string;
-	readonly args: readonly string[];
-	readonly label: string;
-	/** Its English name, or the line it runs as `:` takes it where the label is a name for one. */
-	readonly also?: string;
-	/** The heading it stands under; rows of one heading come together. */
-	readonly group: string;
-	/** Every chord that reaches it, written out in full: `Cmd+Q Shift+N`. */
-	readonly chords: readonly string[];
-	/** What it waits for, where what it needs is not selected now. */
-	readonly needs?: string;
-}
 
 /** One row of Theme: Preview…: a theme that can be worn. */
 export interface ThemePreviewRowWire {
@@ -74,9 +67,9 @@ export function isPopover(request: ModalRequest): boolean {
 
 export type ModalRequest =
 	| { readonly kind: "workspace-picker" }
-	| { readonly kind: "agent-picker"; readonly workspaceId: string }
+	| { readonly kind: "agent-picker"; readonly workspaceId: WorkspaceId }
 	| { readonly kind: "issue-assignment" }
-	| { readonly kind: "agent-rename"; readonly agentId: string }
+	| { readonly kind: "agent-rename"; readonly agentId: AgentId }
 	/**
 	 * Which of an Agent's configured actions to send it.
 	 *
@@ -85,7 +78,7 @@ export type ModalRequest =
 	 * `runAgentAction`, so the wording still goes through the review the action
 	 * asks for.
 	 */
-	| { readonly kind: "agent-actions"; readonly agentId: string }
+	| { readonly kind: "agent-actions"; readonly agentId: AgentId }
 	/**
 	 * Every workspace and Agent, as a list to choose from.
 	 *
@@ -108,24 +101,14 @@ export type ModalRequest =
 	 * question is only ever put in front of somebody when the answer is not
 	 * obvious.
 	 */
-	| {
+	| ({
 			readonly kind: "worktree-close";
-			readonly workspaceId: string;
+			readonly workspaceId: WorkspaceId;
 			/** What the row calls it, so the question names what it is about. */
 			readonly label: string;
-			/**
-			 * The folder that is about to be deleted.
-			 *
-			 * Two worktrees of one repository are two rows with different labels
-			 * and the same everything else, and a label is not enough to check you
-			 * are about to destroy the right one.
-			 */
-			readonly root: string;
-			readonly branch?: string;
-			/** Nothing when DevHub could not read the working tree at all. */
-			readonly dirty?: boolean;
-	  }
-	| { readonly kind: "chord-help"; readonly rows: readonly ChordHelpRowWire[] }
+	  } & Pick<ClosingFolder, "root"> &
+			Partial<ClosingFolder>)
+	| { readonly kind: "chord-help"; readonly rows: readonly ChordHelpRow[] }
 	/**
 	 * A page's question in the quick pick (`QuickPickRequestWire`). Closes
 	 * with the row's index (rows) or the text (an input) as its response;
@@ -170,7 +153,7 @@ export type ModalRequest =
 			 * A button that was just pressed and left its entry as it was
 			 * (詳細をコピー): the history is shown again with it saying so.
 			 */
-			readonly confirmed?: { readonly row: number; readonly action: number };
+			readonly confirmed?: HistoryPress;
 	  }
 	/**
 	 * Theme: Preview… — every theme that can be worn. The row under the
@@ -194,9 +177,9 @@ export type ModalRequest =
 			 * decides when the text goes.
 			 */
 			readonly kind: "injection-review";
-			readonly agentId: string;
+			readonly agentId: AgentId;
 			/** The words this sheet is reviewing, in `main/agent/conversation/heldRecord.ts`. */
-			readonly injectionId: string;
+			readonly injectionId: PendingId;
 			/** What the action's name is, so the sheet says what is being sent. */
 			readonly actionName: string;
 			/** The template, rendered. The starting contents of the field. */
@@ -228,7 +211,7 @@ export type ModalRequest =
 	  }
 	| {
 			readonly kind: "close-confirmation";
-			readonly confirmationId: string;
+			readonly confirmationId: ConfirmationId;
 			/**
 			 * What is being asked, subject included.
 			 *
@@ -267,6 +250,33 @@ export interface OpenModal {
 	 * once (`motion.tsx`, `nudge`), as a notice does (`NoticeWire.again`).
 	 */
 	readonly again?: number;
+}
+
+/**
+ * What makes two modals one place on screen: the later takes the earlier's
+ * place, in the window (`main/shell/modals.ts`) and on the phone's page
+ * (`web/phoneModals.ts`) alike. There is one of a kind, but for those named
+ * here.
+ */
+export function modalPlace({ id, request }: OpenModal): string {
+	switch (request.kind) {
+		case "agent-picker":
+			return `${request.kind}:${request.workspaceId}`;
+		case "agent-rename":
+			return `${request.kind}:${request.agentId}`;
+		// One per message, not per Agent: two messages queued for one Agent
+		// are two different sentences to agree to, and answering the second by
+		// throwing the first away would send whichever survived without anybody
+		// having read it.
+		case "injection-review":
+			return `${request.kind}:${request.injectionId}`;
+		// Each has its own asker waiting: one that took another's place would
+		// answer it for the person, who never saw it go.
+		case "quick-pick":
+			return `${request.kind}:${id}`;
+		default:
+			return request.kind;
+	}
 }
 
 /**
@@ -325,7 +335,7 @@ const pageModal = kindsOf<PageModal, "kind">("kind", {
 	"agent-actions": { agentId: agent },
 	"tab-picker": {},
 	"close-confirmation": {
-		confirmationId: text,
+		confirmationId: confirmation,
 		purpose: kindsOf<ConfirmationPurposeWire, "kind">("kind", {
 			workspace_close: {
 				inspection: record({

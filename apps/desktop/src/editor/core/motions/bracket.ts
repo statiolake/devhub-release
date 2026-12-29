@@ -11,6 +11,7 @@
  * an escaped one.
  */
 
+import { clamp } from "../../../model/clamp";
 import type { MotionContext, MotionResult } from "../context";
 import { defineMotion } from "../registry";
 import type { Pos } from "../types";
@@ -106,13 +107,7 @@ function scanFor(text: string, at: number): Scan {
   const o = OPEN.indexOf(c);
   const forward = o >= 0;
   const k = forward ? o : CLOSE.indexOf(c);
-  return {
-    open: OPEN[k],
-    close: CLOSE[k],
-    forward,
-    inQuote: quotedColumns(text)[at],
-    escaped: isEscaped(text, at),
-  };
+  return { ...scanAround(text, at, k, forward), escaped: isEscaped(text, at) };
 }
 
 /** The scan for the unmatched `open` (or `close`) around a cursor at 0-based `at`. */
@@ -143,9 +138,10 @@ export const matchPair = defineMotion({
     if (ctx.count !== undefined) {
       if (count > 100) return undefined;
       const lines = ctx.buffer.getLineCount();
-      const lineNumber = Math.min(
+      const lineNumber = clamp(
+        Math.floor((count * lines + 99) / 100),
+        1,
         lines,
-        Math.max(1, Math.floor((count * lines + 99) / 100)),
       );
       return {
         ...toLine(ctx, cursor, lineNumber),

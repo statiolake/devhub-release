@@ -5,6 +5,8 @@
  * closes it.
  */
 
+import { keysBack } from "../shell/window/focusAt";
+import { useBackdropPress } from "../shell/components/shell/backdropPress";
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { leavesBy } from "../shell/components/shell/leavesBy";
 
@@ -26,22 +28,15 @@ export function Sheet({
 }) {
   const sheet = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const before = document.activeElement;
+    const back = keysBack();
     (
       sheet.current?.querySelector<HTMLElement>("button:not(:disabled)") ??
       sheet.current
     )?.focus();
-    return () => {
-      if (before instanceof HTMLElement) before.focus();
-    };
+    return back;
   }, []);
   return (
-    <div
-      className="web-sheet-backdrop"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
+    <div className="web-sheet-backdrop" {...useBackdropPress(onClose)}>
       <div
         ref={sheet}
         className={`web-sheet ${className}`}

@@ -4,23 +4,21 @@
  * switch off (`disable`).
  */
 
-import {
-  type LspClientFeature,
-  type LspTriggers,
-} from "../../ipc/extensionHost.js";
+import type { LspClientFeature } from "../../model/languageServerTable.js";
+import { isRecord } from "../../model/record.js";
+import { type LspTriggers } from "../../ipc/extensionHost.js";
 import type {
   Feature,
   TriggeredFeature,
 } from "../../model/languageRequests.js";
 import { SemanticTokensRegistrationType } from "vscode-languageserver-protocol/node";
-import { isObject } from "./connection.js";
 import {
   disabledFeatures,
   featuresOf,
   featuresOfRegistration,
   triggersOf,
   triggersOfRegistration,
-} from "./convert.js";
+} from "./features.js";
 import { semanticProviderOf, type SemanticProvider } from "./semanticTokens.js";
 
 export class Provided {
@@ -75,7 +73,7 @@ export class Provided {
   initialized(capabilities: unknown): void {
     this.#static = featuresOf(capabilities);
     this.#staticTriggers = triggersOf(capabilities);
-    this.#staticSemantic = isObject(capabilities)
+    this.#staticSemantic = isRecord(capabilities)
       ? semanticProviderOf(capabilities["semanticTokensProvider"])
       : undefined;
   }

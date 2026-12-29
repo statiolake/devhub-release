@@ -25,6 +25,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { specifiersOf } from "../../model/sourceImports.testKit";
 import { isTestSupport } from "../../model/testSupport.testKit";
 
 const SRC = fileURLToPath(new URL("../..", import.meta.url));
@@ -72,44 +73,6 @@ export function badImport(file: string, specifier: string): string | undefined {
   }
   if (specifier === "vitest" && isTestSupport(file)) return undefined;
   return `imports ${specifier}, a package the pure core does not use`;
-}
-
-/** Every module specifier a source imports, exports from, or loads. */
-function specifiers(text: string): string[] {
-  const source = ts.createSourceFile(
-    "x.ts",
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-  );
-  const found: string[] = [];
-  const visit = (node: ts.Node) => {
-    if (
-      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-      node.moduleSpecifier &&
-      ts.isStringLiteral(node.moduleSpecifier)
-    ) {
-      found.push(node.moduleSpecifier.text);
-    } else if (
-      ts.isCallExpression(node) &&
-      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) &&
-          node.expression.text === "require")) &&
-      node.arguments[0] &&
-      ts.isStringLiteral(node.arguments[0])
-    ) {
-      found.push(node.arguments[0].text);
-    } else if (
-      ts.isImportTypeNode(node) &&
-      ts.isLiteralTypeNode(node.argument)
-    ) {
-      const literal = node.argument.literal;
-      if (ts.isStringLiteral(literal)) found.push(literal.text);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return found;
 }
 
 /** The browser and Node globals the files use: names a program with the ES library alone cannot find. */
@@ -162,7 +125,7 @@ describe("the editor's core and session are pure", () => {
 
   it("import nothing but each other, model and (in tests) vitest", () => {
     const offending = files.flatMap((file) =>
-      specifiers(readFileSync(file, "utf8"))
+      specifiersOf({ path: file, text: readFileSync(file, "utf8") })
         .map((s) => badImport(file, s))
         .filter((why): why is string => why !== undefined)
         .map((why) => `${relative(SRC, file)}: ${why}`),

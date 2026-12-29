@@ -14,20 +14,20 @@
  * (docs/process-model.md).
  */
 
+import type { EventPort } from "../../ipc/eventPort.js";
 import { parentPort } from "../process/parentPort.js";
 import { failureText } from "../../model/failure.js";
 import { runChildHere, type ChildRun } from "../terminal/childRun.js";
 import { tellOwnSshTo } from "../terminal/ownSsh.js";
 import {
 	runStreamHere,
-	type LinkPort,
 	type StreamEnds,
 	type StreamRun,
 } from "../terminal/streamRun.js";
 import { streamEndsOf, type FromHost, type ToHost } from "./protocol.js";
 
 /** What comes with a message: a sink, a source and a link port each. */
-const port = parentPort<LinkPort>("the process host");
+const port = parentPort<EventPort>("the process host");
 const runs = new Map<number, ChildRun>();
 const streams = new Map<number, StreamRun>();
 const say = (message: FromHost) => port.postMessage(message);

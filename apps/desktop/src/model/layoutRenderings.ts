@@ -3,6 +3,8 @@
  * dimmed placeholder.
  */
 
+import type { PageId } from "./pageId.js";
+import { withReplaced } from "./layoutShares.js";
 import {
   type LayoutNode,
   allPanes,
@@ -22,7 +24,7 @@ export function highestGiven(layout: WorkspaceLayout): number {
 /** Where a pane's page is rendered: here, or at another pane. */
 export type Rendering =
   | { readonly kind: "live" }
-  | { readonly kind: "dimmed"; readonly at: string };
+  | { readonly kind: "dimmed"; readonly at: PageId };
 
 /**
  * Every page's rendering. A page has one live rendering, and only
@@ -38,7 +40,7 @@ export type Rendering =
  */
 export function renderings(
   layout: WorkspaceLayout,
-): ReadonlyMap<string, Rendering> {
+): ReadonlyMap<PageId, Rendering> {
   const all = allPanes(layout);
   const shown = layout.tabs[layout.active];
   const onScreen = new Set(shown === undefined ? [] : paneIdsOf(shown.root));
@@ -68,21 +70,15 @@ export function renderings(
 /** A placeholder takes its page's rendering back: it is given it last. */
 export function takeRendering(
   layout: WorkspaceLayout,
-  id: string,
+  id: PageId,
 ): WorkspaceLayout {
   const last = highestGiven(layout);
-  const given = (node: LayoutNode): LayoutNode =>
-    node.kind === "pane"
-      ? node.id === id
+  const given = (root: LayoutNode): LayoutNode =>
+    withReplaced(root, (node) =>
+      node.kind === "pane" && node.id === id
         ? { ...node, given: last + 1 }
-        : node
-      : {
-          ...node,
-          children: node.children.map((child) => ({
-            ...child,
-            node: given(child.node),
-          })),
-        };
+        : undefined,
+    );
   return {
     ...layout,
     tabs: layout.tabs.map((tab) => ({ ...tab, root: given(tab.root) })),

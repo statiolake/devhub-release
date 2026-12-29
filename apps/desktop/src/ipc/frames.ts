@@ -25,6 +25,8 @@
  * purity rule.
  */
 
+import { isWhole } from "../model/jsonValue.js";
+import { joinBytes } from "../model/joinBytes.js";
 import { isRecord } from "../model/record.js";
 import { failureText } from "../model/failure.js";
 
@@ -38,6 +40,9 @@ export type LinkFrame =
 	| { readonly port: number; readonly message: unknown }
 	| { readonly port: number; readonly end: true };
 
+const tooLong = (bytes: number): string =>
+	`${String(bytes)} bytes, over the ${String(LINK_FRAME_MAX_BYTES)} a frame may be`;
+
 /** A frame that breaks the rules above: the link is over, as a fault. */
 export class LinkFrameError extends Error {
 	override readonly name = "LinkFrameError";
@@ -47,12 +52,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 function validPort(port: unknown): port is number {
-	return (
-		typeof port === "number" &&
-		Number.isSafeInteger(port) &&
-		port >= 0 &&
-		port <= 0xffff_ffff
-	);
+	return isWhole(port, 0) && port <= 0xffff_ffff;
 }
 
 /** One frame as bytes. Throws for a frame that cannot be one. */
@@ -76,7 +76,7 @@ export function encodeLinkFrame(frame: LinkFrame): Uint8Array {
 	);
 	if (body.byteLength > LINK_FRAME_MAX_BYTES) {
 		throw new LinkFrameError(
-			`a message on link port ${String(frame.port)} is ${String(body.byteLength)} bytes, over the ${String(LINK_FRAME_MAX_BYTES)} a frame may be`,
+			`a message on link port ${String(frame.port)} is ${tooLong(body.byteLength)}`,
 		);
 	}
 	const bytes = new Uint8Array(HEADER_BYTES + body.byteLength);
@@ -128,8 +128,7 @@ export class LinkFrameReader {
 		if (this.#broken) {
 			throw new LinkFrameError("the link's frames were already broken");
 		}
-		this.#pending =
-			this.#pending.byteLength === 0 ? chunk : concat(this.#pending, chunk);
+		this.#pending = joinBytes([this.#pending, chunk]);
 		const frames: LinkFrame[] = [];
 		try {
 			for (;;) {
@@ -140,9 +139,7 @@ export class LinkFrameReader {
 					HEADER_BYTES,
 				).getUint32(0, false);
 				if (size > LINK_FRAME_MAX_BYTES) {
-					throw new LinkFrameError(
-						`a link frame says it is ${String(size)} bytes, over the ${String(LINK_FRAME_MAX_BYTES)} a frame may be`,
-					);
+					throw new LinkFrameError(`a link frame says it is ${tooLong(size)}`);
 				}
 				if (this.#pending.byteLength < HEADER_BYTES + size) break;
 				frames.push(
@@ -161,11 +158,4 @@ export class LinkFrameReader {
 	get pendingBytes(): number {
 		return this.#pending.byteLength;
 	}
-}
-
-function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
-	const joined = new Uint8Array(a.byteLength + b.byteLength);
-	joined.set(a, 0);
-	joined.set(b, a.byteLength);
-	return joined;
 }

@@ -1,3 +1,4 @@
+import { aPageId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   AGENT_GRANTS,
@@ -130,7 +131,7 @@ describe("every refusal for want of a grant", () => {
     ["secrets", secretsForProgramsRefusal("alice", "A=devhub://a/b", toggle)],
     ["ssh", sshRefusal("alice", "鍵での署名", toggle)],
     ["another Agent", askAgentsRefusal("alice", "bob", toggle)],
-    ["a terminal", terminalGrantRefusal("r7", "zsh", "type")],
+    ["a terminal", terminalGrantRefusal(aPageId("r7"), "zsh", "type")],
     ["a new terminal", newTerminalRefusal()],
   ])(
     "%s: whose word it is, once and no way round, the words to pass on, and what to do without",

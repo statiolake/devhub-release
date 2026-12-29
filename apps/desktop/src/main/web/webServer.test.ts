@@ -1,3 +1,7 @@
+import { anAgentId } from "../../model/ids.testKit.js";
+import type { AgentId } from "../../model/ids.js";
+import { SETTINGS_HEADINGS } from "../../model/settingsSections.js";
+import { settingsPath } from "../../model/menuPath.js";
 import { CODE_MS, SESSION_MS } from "../../ipc/web.js";
 import {
 	mkdirSync,
@@ -60,9 +64,11 @@ import {
 	PHONE_INTENT_CALLS,
 	PROJECTION_CALLS,
 } from "../../ipc/appShell.js";
-import { type AppErrorWire } from "../../ipc/failure.js";
+import { type AppError } from "../../model/appError.js";
 import { errorWireAt } from "../../model/failure.js";
 import { CONTEXT_MENU_CALLS } from "../../ipc/contextMenu.js";
+import { groundOf } from "../shell/chords.testKit.js";
+import { scratchModel } from "../../model/workspaces.testKit.js";
 import { ORCHESTRATOR_CALLS } from "../../ipc/orchestrator.js";
 import { ROW_CALLS } from "../../ipc/rows.js";
 import { USAGE_LIMIT_CALLS } from "../../ipc/usageLimits.js";
@@ -128,13 +134,13 @@ let signed: { cookie: string; [PAGE_SECRET]: string };
 /** What each window handler was asked, by channel. */
 const asked: { channel: string; args: unknown[] }[] = [];
 /** Tell every phone of a failure, as main does. */
-let fail: (failure: AppErrorWire) => void;
+let fail: (failure: AppError) => void;
 let push: (channel: string, payload: unknown) => void = () => undefined;
 let palette: ShellPalette | undefined;
 /** What went wrong that the desktop says. */
 const wrong: unknown[] = [];
 const conversationEvent = (
-	agentId: string,
+	agentId: AgentId,
 	revision: number,
 	event: ConversationEvent,
 ): void => {
@@ -227,10 +233,7 @@ async function start(
 			keys: () =>
 				new Proxy(
 					fakeOf<ChordHost>("ChordHost", {
-						snapshot: () => ({
-							selection: { context: { kind: "orchestrator" } },
-							workspaces: [],
-						}),
+						ground: () => groundOf(scratchModel()),
 					}),
 					{
 						get: (host, act: string) =>
@@ -364,7 +367,7 @@ async function openStream(base: string, has: readonly string[] = []) {
 }
 
 /** One of the Agents a page names. */
-const A1 = "550e8400-e29b-41d4-a716-4466554400a1";
+const A1 = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 
 describe("the web server", () => {
 	it("serves the page at every pane's address, its files from the root", async () => {
@@ -389,7 +392,9 @@ describe("the web server", () => {
 		}
 		const file = await fetch(`${base}/assets/web-abc.js`);
 		expect(file.status).toBe(200);
-		expect(file.headers.get("content-type")).toBe("text/javascript");
+		expect(file.headers.get("content-type")).toBe(
+			"text/javascript; charset=utf-8",
+		);
 	});
 
 	it("answers a page of another build one thing, whatever it asks and whoever asks, and does nothing of it", async () => {
@@ -413,7 +418,7 @@ describe("the web server", () => {
 				const answer = await fetch(`${base}/api/${path}${says}`, init);
 				expect([path, answer.status]).toEqual([path, ANOTHER_BUILD]);
 				// Words an older page shows as it shows any refusal.
-				const { error } = (await answer.json()) as { error: AppErrorWire };
+				const { error } = (await answer.json()) as { error: AppError };
 				expect(error).toMatchObject({ code: "request_refused" });
 				expect(error.detail).toContain("ページを再読み込みして");
 			}
@@ -507,7 +512,7 @@ describe("the web server", () => {
 				init as RequestInit,
 			);
 			expect([path, answer.status]).toEqual([path, 401]);
-			const { error } = (await answer.json()) as { error: AppErrorWire };
+			const { error } = (await answer.json()) as { error: AppError };
 			// A phone from before the page kept one is told why it signs in again.
 			if (only === "cookie")
 				expect(error.detail).toMatch(
@@ -1135,7 +1140,7 @@ describe("the page's stream", () => {
 			revision: 7,
 			draft: "half a thought",
 		});
-		conversationEvent("A2", 1, { kind: "x" } as never);
+		conversationEvent(anAgentId("A2"), 1, { kind: "x" } as never);
 		conversationEvent(A1, 8, { kind: "y" } as never);
 		expect(await stream.next()).toEqual({
 			channel: "conversation.events",
@@ -1435,7 +1440,7 @@ describe("Settings → Phone", () => {
 		expect(() =>
 			showCode({ config: { ...config, enabled: false }, addresses, sessions }),
 		).toThrow(
-			"スマートフォン用ページはオフです。設定の「スマートフォン」でオンにしてください。",
+			`スマートフォン用ページはオフです。${settingsPath("General", SETTINGS_HEADINGS.phone)} でオンにしてください。`,
 		);
 		expect(() =>
 			showCode({

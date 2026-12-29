@@ -19,6 +19,7 @@
  * `TellCall.sessionContext`), since a session may write its own environment.
  */
 
+import { deliveryPurpose } from "../../model/orchestratorPurposes.js";
 import type { Task } from "../../model/tasks.js";
 import {
 	gateMark,
@@ -65,6 +66,13 @@ export interface SessionContext {
 	readonly timer?: true;
 }
 
+/** All its gates, where it is about several: `gate` names the first alone. */
+function gatesPart({ gates }: SessionContext): readonly string[] {
+	return gates === undefined || gates.length < 2
+		? []
+		: [`gates=${gates.join(",")}`];
+}
+
 /** The variable's value. */
 export function formatContext(context: SessionContext): string {
 	return [
@@ -74,9 +82,7 @@ export function formatContext(context: SessionContext): string {
 			? []
 			: [`esc=${String(context.escalation)}`]),
 		...(context.gate === undefined ? [] : [gateMark(context.gate)]),
-		...(context.gates === undefined || context.gates.length < 2
-			? []
-			: [`gates=${context.gates.join(",")}`]),
+		...gatesPart(context),
 		...(context.screening === undefined || context.screening.length === 0
 			? []
 			: [`screen=${context.screening.join(",")}`]),
@@ -139,9 +145,7 @@ export function contextWords(
 			? undefined
 			: escalationRef(context.escalation),
 		context.gate === undefined ? undefined : gateMark(context.gate),
-		context.gates === undefined || context.gates.length < 2
-			? undefined
-			: `gates=${context.gates.join(",")}`,
+		...gatesPart(context),
 		context.item,
 	].filter((one) => one !== undefined);
 	const head = [context.role, ...subject].join(" ");
@@ -201,13 +205,10 @@ export function deliveryContext(
 	const gate = only(gates);
 	const item = only(items);
 	const checking =
-		events.length > 0 && events.every((one) => one.type === "gate.check");
+		deliveryPurpose(events.map((one) => one.type)) === "gate_checker";
 	const screening = screened;
 	return {
-		role:
-			events.length > 0 && events.every((one) => one.type === "gate.check")
-				? "gate-check"
-				: "handler",
+		role: checking ? "gate-check" : "handler",
 		...(task === undefined ? {} : { task }),
 		...(escalation === undefined ? {} : { escalation }),
 		...(gate === undefined ? {} : { gate }),

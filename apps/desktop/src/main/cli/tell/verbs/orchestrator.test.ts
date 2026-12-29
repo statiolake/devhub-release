@@ -2,14 +2,14 @@
  * `devhub --tell orchestrator …`.
  */
 
-import { anAgentId } from "../../../../model/ids.testKit.js";
+import { nextMoment } from "../../../../model/waiting.testKit.js";
 import { pullState, knownItem } from "../../../../model/github.testKit.js";
 import {
 	taskId,
 	type TaskId,
 	escalationId,
 } from "../../../../model/orchestrationIds.js";
-import { tick } from "../../../orchestrator/orchestratorWorld.testKit.js";
+
 import { dateTime } from "../../../../model/clockTime.js";
 import { GRANT_HEAD } from "../../../../model/orchestratorPermissions.js";
 import { answerAbout, answeredNext } from "../../../orchestrator/eventWords.js";
@@ -18,6 +18,7 @@ import { parseTellArguments } from "../command.js";
 import type { TaskState } from "../../../../model/taskState.js";
 import { rowsOf } from "../../../../model/row.js";
 import {
+	ledWorld,
 	coordinator,
 	setup,
 	viaSocket,
@@ -201,9 +202,9 @@ describe("the Orchestrator row from the command line", () => {
 		const task = ports.store.syncPulls(made.id, [PR], made.updatedAt);
 		ports.service.tasks.bindTask(task.id, worker.id);
 		// Its agent idle past the grace a task gets once it can move.
-		ports.clock.now += 10 * 60_000;
+		ports.clock.jump(10 * 60_000);
 		ports.service.observe();
-		await tick();
+		await nextMoment();
 		const linked = await viaSocket(
 			service,
 			["--json", "status", PR],
@@ -570,18 +571,8 @@ describe("the Orchestrator row from the command line", () => {
 });
 
 describe("what the leader may not answer, and the person ends", () => {
-	function world() {
-		const { service, ports } = setup();
-		ports.conversations.get("aaaa1111-0000")!.pending = [];
-		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
-		ports.forks = { isFork: (id: string) => id === "handler-0000" };
-		ports.service.tasks.newTask({ title: "A" });
-		ports.service.tasks.newTask({ title: "B" });
-		return { service, ports };
-	}
-
 	it("refuses to answer the person's escalation, and stops only a running fork", async () => {
-		const { service } = world();
+		const { service } = ledWorld("A", "B");
 		expect(() =>
 			viaSocket(service, ["escalation", "answer", "1", "はい"], coordinator),
 		).toThrow(/ボードに出たものに答えるのはマスターだけです/u);

@@ -38,17 +38,38 @@
  * machine it is on, so paths it sends are read there (`docs/remote-ssh.md`).
  */
 
+import { CLOSE_WORKSPACE } from "../../model/closing.js";
+import { TROUBLE_BUTTONS } from "../../model/troubles.js";
+import { DEVHUB_FORM } from "../../model/secretRef.js";
+import { DONE_YES } from "../../model/escalationKinds.js";
+import { PRIVATE_FILE, PRIVATE_FOLDER } from "../../model/atomicFile.js";
+import { SURFACE_BY_KIND } from "../../model/agentProfile.js";
+import { TEXT_RULE } from "../../model/tellArguments.js";
+import { SERVE_LOCAL_FILE } from "../browser/policy.js";
+import {
+	OWN_BROWSERS,
+	grantLabel,
+	ALL_TYPING,
+	EACH_FILL,
+	OWN_SCREENS_READ,
+	NO_OWN_BROWSER,
+} from "../../model/grants.js";
 import { AGENT_DOWNLOADS } from "../../model/browserFiles.js";
 import { ownDirectory } from "../../model/profile.js";
-import { skillFileIn } from "../../model/skillFile.js";
+import { skillFileIn, skillsArgument } from "../../model/skillFile.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import { ID_PREFIX_MIN } from "../../model/idNames.js";
 import { PAGE_ID_LETTERS } from "../../model/pageId.js";
-import { timeLength } from "../../model/amounts.js";
+import { timeLength, limitLength } from "../../model/amounts.js";
 import { LOGIN_CODE_MS } from "../../model/browserVerbCards.js";
-import { EXEC_TIMEOUT_MS } from "../../model/verbCards.js";
+import {
+	EXEC_TIMEOUT_MS,
+	EXEC_RUNS,
+	WAIT_ALL_DOES,
+	WAIT_ANY_DOES,
+} from "../../model/verbCards.js";
 import { WAIT_CHECK_MS } from "../../model/waitVerdict.js";
 import {
 	DEFAULT_TERM_WAIT_SECONDS,
@@ -58,7 +79,11 @@ import { FIVE_HOUR_MINUTES, WEEK_MINUTES } from "../../model/usage.js";
 import { ASK_TIMEOUT_MS } from "../questions/questions.js";
 import { NUMBER_NOTATION } from "../../model/numberNotation.js";
 import { CONFIG_SKILL_NAME, configSkillText } from "./configSkill.js";
-import { guiAgentInstructions } from "./conversation/linkInstructions.js";
+import {
+	guiAgentInstructions,
+	SCREENSHOT_OF_WORK,
+	UNTOUCHED_BEFORE_FILL,
+} from "./conversation/linkInstructions.js";
 import { devhubCommandIs } from "./devhubCommand.js";
 import {
 	FIGURE_PURPOSE,
@@ -66,8 +91,14 @@ import {
 	TIME_AXIS,
 	VISUAL_RULE,
 } from "../../model/figureGuide.js";
-import { injected } from "../../model/injectedTexts.js";
 import {
+	injected,
+	WAITABLE,
+	NAME_WITHOUT_AT,
+} from "../../model/injectedTexts.js";
+import {
+	PRESS_GOES_TO_THE_CLI,
+	TEAM_NAMES_USED,
 	TROUBLE_CHECKED,
 	TROUBLE_IS,
 	ESCALATION_IS,
@@ -76,21 +107,25 @@ import {
 	askHow,
 	memberSkillKinds,
 	memberSkillScreener,
+	TROUBLE_WHEN,
 } from "../../model/ruleCards.js";
+import type { MachineSkill } from "../runtime/runtime.js";
 
-export interface DevhubSkill {
-	/** The directory handed to Claude's `--add-dir`. */
-	readonly root: string;
-	/** The SKILL.md itself, for Codex's instructions. */
-	readonly skillFile: string;
+/** How a way round what blocks a task is told. */
+const SEPARATED = "回避する道が見つかったら `trouble separate N --reason …`";
+
+/** What a command that asks the person does meanwhile. */
+const WAITS_FOR_PERSON =
+	"答えが来るまで待つ: 時間切れはなく、マスターが答えるまで続く。";
+const READ_THE_REFUSAL = "断られたら理由を読み、繰り返さない。";
+
+export interface DevhubSkill extends MachineSkill {
 	/**
 	 * `/devhub-config`'s SKILL.md (`configSkill.ts`), in the same root. This
 	 * Mac's only: an SSH host's skill root has `/devhub` alone, since the
 	 * settings are this Mac's (`devhub --tell skill --config` prints it there).
 	 */
 	readonly configSkillFile?: string;
-	/** The launcher the skill tells the Agent to run. */
-	readonly cli: string;
 }
 
 /** The skills an Agent has by name. */
@@ -125,7 +160,7 @@ export const DEVHUB_SKILLS: Readonly<
 	},
 	"devhub-browser": {
 		text: (cli) => browserSkillText(cli),
-		when: "成果物のスクリーンショットを撮りたいとき (見た目のある成果物 — UI や Web ページの変更 — が完成したら、報告にスクリーンショットを添える)、Web ページやローカルの開発サーバーを見る・試すとき (使うのは DevHub のブラウザだけ。Playwright・puppeteer・ヘッドレスブラウザを入れたり使ったり、自前のブラウザを起動するスクリプトを書いたりしない)",
+		when: `成果物のスクリーンショットを撮りたいとき (見た目のある成果物 — UI や Web ページの変更 — が完成したら、報告にスクリーンショットを添える)、Web ページやローカルの開発サーバーを見る・試すとき (使うのは DevHub のブラウザだけ。${NO_OWN_BROWSER})`,
 	},
 };
 
@@ -146,27 +181,33 @@ export function writeDevhubSkill(
 ): void {
 	mkdirSync(dirname(skill.skillFile), {
 		recursive: true,
-		mode: 0o700,
+		mode: PRIVATE_FOLDER,
 	});
-	mkdirSync(join(skill.root, "bin"), { recursive: true, mode: 0o700 });
+	mkdirSync(join(skill.root, "bin"), { recursive: true, mode: PRIVATE_FOLDER });
 	writeFileSync(skill.cli, launcher, { mode: 0o700 });
 	for (const [name, one] of Object.entries(DEVHUB_SKILLS)) {
 		const file = skillFileIn(skill.root, name);
-		mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-		writeFileSync(file, one.text(skill.cli), { mode: 0o600 });
+		mkdirSync(dirname(file), { recursive: true, mode: PRIVATE_FOLDER });
+		writeFileSync(file, one.text(skill.cli), { mode: PRIVATE_FILE });
 	}
-	mkdirSync(dirname(skill.configSkillFile), { recursive: true, mode: 0o700 });
+	mkdirSync(dirname(skill.configSkillFile), {
+		recursive: true,
+		mode: PRIVATE_FOLDER,
+	});
 	writeFileSync(skill.configSkillFile, configSkillText(skill.cli), {
-		mode: 0o600,
+		mode: PRIVATE_FILE,
 	});
 }
 
-/** `devhub --tell skill --config`: the `/devhub-config` SKILL.md, as written. */
-export function configSkillAnswer(userDataPath: string): {
+/** A skill's text, the command it is about and the file it is in. */
+export interface SkillAnswer {
 	readonly text: string;
 	readonly cli: string;
 	readonly skillFile: string;
-} {
+}
+
+/** `devhub --tell skill --config`: the `/devhub-config` SKILL.md, as written. */
+export function configSkillAnswer(userDataPath: string): SkillAnswer {
 	const skill = devhubSkillPaths(userDataPath);
 	return {
 		text: configSkillText(skill.cli),
@@ -201,7 +242,7 @@ export function withDevhubSkill<T extends Pick<AgentProfile, "kind" | "args">>(
 	skill: DevhubSkill | undefined,
 ): T {
 	if (skill === undefined || profile.kind !== "claude") return profile;
-	const flag = `--add-dir=${skill.root}`;
+	const flag = skillsArgument(skill.root);
 	if (profile.args.includes(flag)) return profile;
 	return { ...profile, args: [...profile.args, flag] };
 }
@@ -241,7 +282,7 @@ export function codexGuiInstructions(
 export function devhubSkillText(cli: string): string {
 	return `---
 name: devhub
-description: DevHub (このエージェントが動いているアプリ) を操作する - ワークスペースを開く、エージェントを始める、GitHub の Issue を良いブランチ名で新しいエージェントに渡す、ほかのエージェントを見守る・メッセージを送る・質問に答える・止める・再起動する・再開する (1 つのセッションから複数を指揮する)。リーダーのスキルで、マスターに DevHub の操作を頼まれたエージェントも使う。マスターが /devhub と言ったとき、または DevHub に別のエージェントやワークスペースをはっきり求めたときに使う。メンバー自身の作業は /devhub-member、ターミナルと隣のペーン (右のターミナル、下のターミナル) は /devhub-terminal、ブラウザは /devhub-browser (成果物のスクリーンショットを撮る、Web ページやローカルの開発サーバーを見る・試す。Playwright・puppeteer・ヘッドレスブラウザは使わない)。サブエージェントには使わない: 「サブエージェントで」「use a subagent」や並列の助っ人は自分の CLI のサブエージェントで、DevHub のエージェントではない。
+description: DevHub (このエージェントが動いているアプリ) を操作する - ワークスペースを開く、エージェントを始める、GitHub の Issue を良いブランチ名で新しいエージェントに渡す、ほかのエージェントを見守る・メッセージを送る・質問に答える・止める・再起動する・再開する (1 つのセッションから複数を指揮する)。リーダーのスキルで、マスターに DevHub の操作を頼まれたエージェントも使う。マスターが /devhub と言ったとき、または DevHub に別のエージェントやワークスペースをはっきり求めたときに使う。メンバー自身の作業は /devhub-member、ターミナルと隣のペーン (右のターミナル、下のターミナル) は /devhub-terminal、ブラウザは /devhub-browser (成果物のスクリーンショットを撮る、Web ページやローカルの開発サーバーを見る・試す。${OWN_BROWSERS}は使わない)。サブエージェントには使わない: 「サブエージェントで」「use a subagent」や並列の助っ人は自分の CLI のサブエージェントで、DevHub のエージェントではない。
 ---
 
 # /devhub - ここから DevHub を操作する
@@ -262,7 +303,7 @@ description: DevHub (このエージェントが動いているアプリ) を操
 
 **子エージェント: 自分の作業の一部を別のエージェントに頼む。** \`devhub --tell agent child --text "<頼むこと>"\` で、同じフォルダ・同じプロファイルの子が始まり、その最後の返答がコマンドの出力になる。子はあなたの会話の中にサブエージェントとして出て、終わると閉じる。別のモデルや別の CLI に頼むなら \`--profile <id>\`、待たずに進めるなら \`--background\` (答えはメッセージで届く)、続きを頼むなら答えの末尾にある \`--resume <session>\`。子はこの会話を知らないので、目的・範囲・読むべきファイル・答えてほしい形を \`--text\` に書く。
 
-**選択はすべて明示する。** 何かを始めるコマンドに既定はない: \`agent new\` には \`--workspace\`、\`--profile\`、\`--managed\` か \`--unmanaged\` が要る。\`issue assign\` には \`--branch\` か \`--root\`、\`--profile\`、\`--action\`、\`--managed\` か \`--unmanaged\` が要る (\`--managed\` はリーダーが管理するエージェント。マスターのためにほかの者が始めるなら \`--unmanaged\` で、\`--task\` も付けない: タスクのエージェントはリーダーのもの)。1 つのタスクのエージェントは 1 体で、\`--task\` は開いているエージェントのいるタスクでは断られる。値は先に \`profile list\` と \`issue actions\` で見る (W は \`workspaces\`)。プロファイルは自分で選ぶ: 毎回、それぞれの得手不得手 (説明) とプランの残りで。タスクやリーダーのエージェントには \`member: yes\` のものだけ (素のもの、GUI がないもの、上限に達したものは断られ、使えるものが示される)。どれかが欠けた呼び出しは何もせず、足りないフラグとその値を言う。GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (custom だけが TUI。どちらかを選ぶフラグはない)。画面でピッカーを開いたりマスターの画面を奪ったりする \`--tell\` コマンドはない: 始めたものはサイドバーに選ばれずに出て、そこへ移るのは \`focus\` (マスターが見せてと言ったとき) だけ。
+**選択はすべて明示する。** 何かを始めるコマンドに既定はない: \`agent new\` には \`--workspace\`、\`--profile\`、\`--managed\` か \`--unmanaged\` が要る。\`issue assign\` には \`--branch\` か \`--root\`、\`--profile\`、\`--action\`、\`--managed\` か \`--unmanaged\` が要る (\`--managed\` はリーダーが管理するエージェント。マスターのためにほかの者が始めるなら \`--unmanaged\` で、\`--task\` も付けない: タスクのエージェントはリーダーのもの)。1 つのタスクのエージェントは 1 体で、\`--task\` は開いているエージェントのいるタスクでは断られる。値は先に \`profile list\` と \`issue actions\` で見る (W は \`workspaces\`)。プロファイルは自分で選ぶ: 毎回、それぞれの得手不得手 (説明) とプランの残りで。タスクやリーダーのエージェントには \`member: yes\` のものだけ (素のもの、GUI がないもの、上限に達したものは断られ、使えるものが示される)。どれかが欠けた呼び出しは何もせず、足りないフラグとその値を言う。${SURFACE_BY_KIND}。画面でピッカーを開いたりマスターの画面を奪ったりする \`--tell\` コマンドはない: 始めたものはサイドバーに選ばれずに出て、そこへ移るのは \`focus\` (マスターが見せてと言ったとき) だけ。
 
 ## 見回す
 
@@ -309,7 +350,7 @@ W はワークスペースの id、フォルダのパス、名前、または \`
 
     devhub --tell agent wait A --until any --timeout 300   # A が idle か waiting になったら返る
     devhub --tell agent read A --last 20                   # トランスクリプトの末尾 (GUI エージェント)
-    devhub --tell agent ask A --text "…"                   # A の会話について横で聞く。A の番は止まらず、会話にも残らない (GUI エージェント。リーダーが自分のメンバーに聞くのでなければ、許可「ほかのエージェントに横で聞く」が要る)
+    devhub --tell agent ask A --text "…"                   # A の会話について横で聞く。A の番は止まらず、会話にも残らない (GUI エージェント。リーダーが自分のメンバーに聞くのでなければ、許可「${grantLabel("ask_agents")}」が要る)
     devhub --tell agent read A --since CURSOR              # 前回読んだあとの分だけ
     devhub --tell agent read A --entry ID                  # 切り詰めた 1 件を全文で (--full: すべて)
 
@@ -324,7 +365,7 @@ W はワークスペースの id、フォルダのパス、名前、または \`
     devhub --tell agent goal A clear                      # 目標を外す (Claude Code 以外は pause・resume も)
     devhub --tell agent loop A --every 30m --text "CI を見て、落ちていたら直す"   # 繰り返し: 同じ指示を 30 分ごとに送る (pause・resume・stop)
 
-**文はどのコマンドでもフラグの値で渡す。位置引数では渡さない**: 相手に伝える言葉は \`--text\`、題は \`--title\`、本文は \`--body\`、始めのメッセージは \`--prompt\`、理由は \`--reason\`、記録は \`--note\`。長い文は \`-\` で標準入力から読む (1 コマンドに 1 つ)。フラグのない文は断られる (\`agent send A --text "…"\` と書く)。
+**${TEXT_RULE}。** フラグのない文は断られる (\`agent send A --text "…"\` と書く)。
 
 ### 典型的な使い方 (リーダーやメンバーがよく使う形)
 
@@ -348,7 +389,7 @@ W はワークスペースの id、フォルダのパス、名前、または \`
 マスターはワークスペースの GUI エージェントを 1 つのグループチャット (グループ タブ) に入れられる。\`[グループ #N–#M]\` で始まるメッセージがあなたのグループの番: 前の番からグループで言われたことすべて (マスターのメッセージと各メンバーの最終テキスト。ツール呼び出しやその出力は入らない) を、古い順に全文で運ぶ。
 
 - **返答の最終テキストがあなたの発言**: グループの全員に、次のグループの番の先頭で全文が届く。番の中でしたほかのことは届かない。
-- **ほかのメンバーの返事が要るときだけ呼ぶ**: 発言に \`@handle \` と書く (後ろに空白。\`@全員\` は全員) と、その者に番が来る。名前を出すだけなら @ を付けない。番の中でコマンドでも呼べる: \`devhub --tell group ask <handle> [<handle>...]\`。本文は取らず (読まれるのはあなたの最終テキスト)、すぐに答える: 予約した (ラウンドの残り予算付き)、もう番が来る、保留 (予算切れ。マスターが決める)。誰も呼ばなければ発言権はマスターに戻る。足すことがなければ一行でそう言う。
+- **ほかのメンバーの返事が要るときだけ呼ぶ**: 発言に \`@handle \` と書く (後ろに空白。\`@全員\` は全員) と、その者に番が来る。${NAME_WITHOUT_AT}ない。番の中でコマンドでも呼べる: \`devhub --tell group ask <handle> [<handle>...]\`。本文は取らず (読まれるのはあなたの最終テキスト)、すぐに答える: 予約した (ラウンドの残り予算付き)、もう番が来る、保留 (予算切れ。マスターが決める)。誰も呼ばなければ発言権はマスターに戻る。足すことがなければ一行でそう言う。
 - **番は 1 人ずつ**: グループのせいで 2 人が同時に作業することはない。手を動かす作業を誰がするかはマスターが決める。
 - **ほかのメンバーへの \`agent send\` は断られる**: グループが通り道。\`agent read\` と \`agent wait\` は使える。
 - \`devhub --tell group show\` でグループ (メンバー、次の番、ログ) を出す。
@@ -378,18 +419,18 @@ W はワークスペースの id、フォルダのパス、名前、または \`
     devhub --tell agent send A --text "次の手順 ..."
     # ... そしてまた wait --any
 
-\`wait --any\` は、対象 (既定: 自分以外の GUI エージェントすべて) のどれかにあなたの未読ができたらすぐ返る: 新しい出力のある番の終わり、またはまだ見ていない依頼。どれが、なぜかと、読み始める \`--since\` を言う。未読は \`agent read\` するまで (依頼は読むか \`agent requests\` で並べるまで) 報告され続けるので、2 回の呼び出しの間に起きたことも漏れない: 待ち直す前に必ず読む。\`agent wait --all ...\` は全員が idle (か waiting) になるまで待つ。
+\`agent wait --any\`: ${WAIT_ANY_DOES}。だから待ち直す前に必ず読む。\`agent wait --all\`: ${WAIT_ALL_DOES}。
 
-- **権限の確認はマスターのもの。** wait が報告したら、DevHub がエスカレーションとしてマスターに上げる。ほかを進める。承認しようとしない。マスターがボタンで答えると DevHub がそのまま CLI に渡す。言葉で答えたときだけリーダーに届き、リーダーが \`agent answer\` で渡す。
+- **権限の確認はマスターのもの。** wait が報告したら、DevHub がエスカレーションとしてマスターに上げる。ほかを進める。承認しようとしない。${PRESS_GOES_TO_THE_CLI}。言葉で答えたときだけリーダーに届き、リーダーが \`agent answer\` で渡す。
 - \`agent stop A\` は終わった・おかしくなったエージェントを止める。\`agent restart A\` は同じセッションで CLI を始め直す (固まったとき、設定を変えたあと)。\`agent restart A --profile P\` は同じ CLI の別のプロファイル (\`profile list\`) で、会話とペーンを保って始め直す (P の環境変数・アカウントと P のモデルで動く。前に --model で選んだモデルは引き継がない。会話を引き継げない CLI では答えがそう言う。別の CLI のプロファイルなら新しいエージェントになる)。どちらも走っている番を止める。自分は止めることも再起動することもできない。番だけを止めるなら \`agent interrupt A\`。
-- ワークスペースを閉じる (画面の「ワークスペースを閉じる」と同じ。自分のものは閉じない):
+- ワークスペースを閉じる (画面の「${CLOSE_WORKSPACE}」と同じ。自分のものは閉じない):
 
       devhub --tell workspace close W --worktree keep --agents stop --terminals close --discard-unsaved
 
   各フラグは画面が聞く問い 1 つに答え、その問いがあるときは必須 (\`--worktree remove\` はワークツリーのフォルダを消す)。まずフラグなしで実行する: 何も閉じず、残っている問いを並べる。マスターのエージェントを止めたり保存していない作業を捨てたりする前にはマスターに聞く。
 - \`session list [--workspace W] [--meta K=V]...\` は過去のセッションを (止まったエージェントが持っていた meta 付きで) 並べる。\`agent resume ID [--name N]\` はその 1 つを新しい GUI エージェントで続ける (名前と meta も戻る)。\`session meta ID [set K V | unset K]\` は止まったものに印を付ける。\`session list --workspace PATH\` (開いていないフォルダをパスで) や \`--all\` で自分のワークスペースの外も見る。\`agent resume\` は閉じたフォルダをフォーカスせずに開く。
 - リーダーは作業をタスクとして持つ (\`task list\`、\`task show T\`)。どこで止めたかは自分の返答で言う。
-- **リーダーの片付け。** リーダー (メインのリーダー、その CLI のサブエージェント、fork) は、何も走っていないタスクを \`task drop\` で落とせる (DevHub がそのエージェントを止め、ワークツリーを消す)。先にリンクとエージェントを、作業を引き継ぐタスクへ移す。使うのは作業を変えない整理だけ: 重複するタスクや Issue をまとめる、タスクを分ける・合わせる、題を直す、並べ直す (\`task priority\`)、依存を直す (\`task deps set\`)。完了は、ワークフローが許すところ (\`done\` のある状態、またはワークフローなし) で \`task done T --body -\` で言う: マスターの「完了」で閉じる (\`done = "self"\` か \`"auto"\` の状態なら確かめずにすぐ閉じる)。
+- **リーダーの片付け。** リーダー (メインのリーダー、その CLI のサブエージェント、fork) は、何も走っていないタスクを \`task drop\` で落とせる (DevHub がそのエージェントを止め、ワークツリーを消す)。先にリンクとエージェントを、作業を引き継ぐタスクへ移す。使うのは作業を変えない整理だけ: 重複するタスクや Issue をまとめる、タスクを分ける・合わせる、題を直す、並べ直す (\`task priority\`)、依存を直す (\`task deps set\`)。完了は、ワークフローが許すところ (\`done\` のある状態、またはワークフローなし) で \`task done T --body -\` で言う: マスターの「${DONE_YES}」で閉じる (\`done = "self"\` か \`"auto"\` の状態なら確かめずにすぐ閉じる)。
 - **始めたエージェントに印を付ける**: \`--meta\` を付けられるのは \`agent new\` と \`issue assign\` (印を付ける) と \`agent list\`、\`session list\` (印で絞る) だけ (\`task new\` などには付けない)。\`agent new\` と \`issue assign\` に \`--meta role=reviewer\` のように付け、あとで \`agent list --meta role=reviewer\` で探す。始めたエージェントには、DevHub が始めたエージェントの id を \`parent\` として付ける (リーダーの側、つまりリーダーと fork が始めたものにはメインリーダーの id)。\`parent=\` は自分では付けられない (\`agent list --meta parent=<id>\` で探せる)。\`agent meta A [set KEY VALUE | unset KEY]\` はエージェントの組を読む・変える (行のツールチップに出る)。自分の id は \`DEVHUB_ORIGIN\` の最後の欄。
 
 ## 数
@@ -398,24 +439,24 @@ ${NUMBER_NOTATION}
 
 ## シークレットの要るコマンド (API トークンなど)
 
-API トークンやパスワードを自分で探したり、引数に書いたり、ファイルに書き出したりしない。マスターが \`[secrets] for_agents\` に書いた参照 (\`devhub://<名前空間>/<名前>\` など) だけを、DevHub にプログラムへ渡してもらう: 環境変数なら \`--env 変数=参照\`、標準入力なら \`--stdin 参照\`。値はあなたには渡らず、出力の中の値は \`●●●● (n 文字)\` に伏せられて返る。
+API トークンやパスワードを自分で探したり、引数に書いたり、ファイルに書き出したりしない。マスターが \`[secrets] for_agents\` に書いた参照 (\`${DEVHUB_FORM}\` など) だけを、DevHub にプログラムへ渡してもらう: 環境変数なら \`--env 変数=参照\`、標準入力なら \`--stdin 参照\`。値はあなたには渡らず、出力の中の値は \`●●●● (n 文字)\` に伏せられて返る。
 
     devhub --tell secrets exec --env GITHUB_TOKEN=devhub://local/github-token -- gh api user   # 変数から読むプログラムに
     devhub --tell secrets exec --stdin devhub://local/api-header -- curl -sS -H @- https://api.example.com/v1/items   # 参照にヘッダーの行全体 (Authorization: Bearer …) があり、curl は -H @- で標準入力から読む
 
 - **値は引数に入れない。** 引数はマシンのどのプロセスからも見える (ps)。引数の中の参照は展開されず、断られる。シェルが \`curl -H "Authorization: Bearer $TOKEN" …\` のように変数を引数に展開するのも、値を引数に入れるのと同じなのでしない: 変数か標準入力から自分で読むプログラムに渡す。
-- **実行のたびにマスターが承認する** (あなたの会話に出る DevHub のカードのボタン、Mac なら続けて Touch ID。カードはあなたのリクエストではなく、あなたには読めも答えられもしない)。答えが来るまで待つ: 時間切れはなく、マスターが答えるまで続く。承認の画面にはあなたの名前、参照、コマンド全体、ディレクトリが出る: 何のためのコマンドか分かる形で頼む。断られたら理由を読み、繰り返さない。
-- **「コマンドにシークレットを渡す」の許可が要る** (マスターがあなたのペーンのステータスバーの許可の項目で付ける。決めるのはマスターだけ)。ないと断られ、断りの言葉にマスターへの頼み方がある: そのとおり一度頼み (メンバーならエスカレーションで)、繰り返さず、値を別の方法で手に入れようとしない。
+- **実行のたびにマスターが承認する** (あなたの会話に出る DevHub のカードのボタン、Mac なら続けて Touch ID。カードはあなたのリクエストではなく、あなたには読めも答えられもしない)。${WAITS_FOR_PERSON}承認の画面にはあなたの名前、参照、コマンド全体、ディレクトリが出る: 何のためのコマンドか分かる形で頼む。${READ_THE_REFUSAL}
+- **「${grantLabel("secrets_for_programs")}」の許可が要る** (マスターがあなたのペーンのステータスバーの許可の項目で付ける。決めるのはマスターだけ)。ないと断られ、断りの言葉にマスターへの頼み方がある: そのとおり一度頼み (メンバーならエスカレーションで)、繰り返さず、値を別の方法で手に入れようとしない。
 - 参照が \`[secrets] for_agents\` にないと断られる: 断りの言葉のとおり、マスターに加えてもらうよう頼む。
 - \`op://…\` の参照は 1Password から読む。そのとき 1Password もマスターに承認 (Touch ID) を求めることがある。1Password の断り (op が見つからない、サインインしていない、承認されなかった、項目がない) も、その言葉のとおりマスターに一度頼み、繰り返さない。
-- TTY なしで、devhub を実行したディレクトリで動く (環境はそのマシンのログインの環境)。終了コードが 0 でなければ devhub も失敗し、出力はそのまま返る。${timeLength(EXEC_TIMEOUT_MS)}で止められる。マスクは値そのものとよくある符号化 (URL、JSON、base64、hex) だけを見つける: 値を加工して出力しない。
+- ${EXEC_RUNS} (環境はそのマシンのログインの環境)。終了コードが 0 でなければ devhub も失敗し、出力はそのまま返る。${timeLength(EXEC_TIMEOUT_MS)}で止められる。マスクは値そのものとよくある符号化 (URL、JSON、base64、hex) だけを見つける: 値を加工して出力しない。
 
 ## SSH (パスワード、鍵)
 
 このマシンで動くあなたの \`ssh\` (\`git\` の ssh も) には、DevHub が設定済み: \`SSH_AUTH_SOCK\` はあなた専用の DevHub の ssh-agent (マスターの \`[[ssh.keys]]\` の鍵と、マスター自身のエージェントの鍵)、\`SSH_ASKPASS\` は \`devhub --tell secrets askpass …\` (\`SSH_ASKPASS_REQUIRE=force\`)。ssh が何か聞くと、DevHub がマスターに尋ねる (あなたの会話に質問のカードが出る。答えられるのはマスターだけで、時間切れはない)。パスワード (\`<user>@<host>'s password:\`) は、マスターが登録したオリジン \`ssh://<ホスト>\` のログイン情報から選ぶか、その場で入力する。サーバーの問い (確認コードなど) はマスターが入力する。値は ssh が読むもので、あなたが読むものではない。鍵のパスフレーズは ssh には決して渡らない: マスターが入力すると DevHub のエージェントが鍵を開いて持ち、その ssh は終わるので、断りの言葉のとおり同じコマンドをもう一度実行する (今度は聞かれず、署名の承認だけになる)。パスフレーズのある \`[[ssh.keys]]\` の鍵は初めから DevHub のエージェントが持つ。
 
 - **これらの変数を変えたり消したりしない。** \`secrets askpass\` を自分で実行しない (ssh が実行する。自分で実行して値を読むのは、値を別の方法で手に入れることと同じ)。パスワードを引数や \`sshpass\` で渡さない。
-- **使うたびにマスターが承認する** (DevHub の鍵での署名も)。パスワードの承認は覚えられず、毎回尋ねられる (渡す先が ssh だと確かめられないため)。「SSH を使う」の許可が要る (マスターがあなたのページのステータスバーの許可の項目で付ける)。ないと、パスワードも署名もほかの問いも断られ、断りの言葉 (ssh の標準エラーに出る) にマスターへの頼み方がある: そのとおり一度頼み、繰り返さない。許可がないあいだ、鍵は一覧に出るが署名はされず、鍵のコメントが \`DevHub: no "SSH" grant …\` になる (\`ssh-add -l\` や、ssh の \`signing failed for … from agent: agent refused operation\` の行に出る)。それを見たら、許可をマスターに一度頼む。マスター自身の ssh-agent の鍵 (1Password など) での署名も、同じ許可とそのたびの承認が要る。
+- **使うたびにマスターが承認する** (DevHub の鍵での署名も)。パスワードの承認は覚えられず、毎回尋ねられる (渡す先が ssh だと確かめられないため)。「${grantLabel("ssh")}」の許可が要る (マスターがあなたのページのステータスバーの許可の項目で付ける)。ないと、パスワードも署名もほかの問いも断られ、断りの言葉 (ssh の標準エラーに出る) にマスターへの頼み方がある: そのとおり一度頼み、繰り返さない。許可がないあいだ、鍵は一覧に出るが署名はされず、鍵のコメントが \`DevHub: no "SSH" grant …\` になる (\`ssh-add -l\` や、ssh の \`signing failed for … from agent: agent refused operation\` の行に出る)。それを見たら、許可をマスターに一度頼む。マスター自身の ssh-agent の鍵 (1Password など) での署名も、同じ許可とそのたびの承認が要る。
 - **初めてのホストの鍵** (\`Are you sure you want to continue connecting\`) は、DevHub が指紋をマスターに見せ、マスターが受け入れたときだけ進む。**ホスト鍵が変わっていた** (\`REMOTE HOST IDENTIFICATION HAS CHANGED\`) ときは誰もボタンでは受け入れられない: 成りすましのおそれがあるので、\`StrictHostKeyChecking=no\` や \`ssh-keygen -R\` で自分で通そうとせず、ssh の言葉をそのままマスターに伝えて止まる。HTTPS の git が聞く \`Username\` や \`Password\`、PIN などには DevHub は答えない (断りの言葉に次にすることがある)。
 - **あなた専用のソケットにつなげるのは、あなたのペーンから始まったプロセスだけ。** DevHub はつないできたプロセスを確かめ、ほかのエージェントのプロセスや、\`nohup\`・二重の fork で切り離したプロセス (親が init になったもの) からの接続は丸ごと断る (ssh には「agent refused operation」と出て、DevHub の鍵もマスター自身のエージェントの鍵も渡らない)。ほかのソケットを使わず、ssh はあなたのコマンドから直接実行する。DevHub 自身の ssh 用のソケットでは、DevHub が始めた ssh 以外に DevHub の鍵は見えない。
 - 鍵に \`hosts\` があると、その鍵はそのホストにだけ使える (ほかのホストでは出てこない)。ssh のエージェント転送 (\`-A\`) の先では DevHub の鍵は使えない。
@@ -430,7 +471,7 @@ API トークンやパスワードを自分で探したり、引数に書いた�
     devhub --tell usage               # 各 CLI のプラン上限 (${timeLength(FIVE_HOUR_MINUTES * 60_000)}・${timeLength(WEEK_MINUTES * 60_000)}の %、リセット)。サイドバーと同じ
     devhub --tell usage --by agent    # 今の ${timeLength(FIVE_HOUR_MINUTES * 60_000)}枠で誰がどれだけトークンを使ったか (--since today|week|7d|12h、--cache weighted)
 
-コマンドが失敗したら、メッセージが理由を言う: 同じことを繰り返さず引数を直す。行き詰まった、うまくいかない、断られた、通知や断りが不適当で何もできない (例: CI がとても長く、待っていたら不当な待ちと判定された) ときは、誰でも困りごとを上げてよい: \`devhub --tell trouble new --title "<題>" --body - --task T\` (どのタスクの話でもなければ \`--no-task\`)。${TROUBLE_CHECKED}。DevHub を自分で変えない。困りごとは (あなたのタスクを名指しした) 別のタスクに置かれ、作業は続く。続けられないときだけ \`--blocking\`: あなたのタスクに置かれ、マスターが扱うまでタスクが止まる。困りごとはエスカレーションより強い: そのタスクに出ていたエスカレーションはタスクの下書きに戻り (誰にも知らされず、上げ直しも要らない)、困りごとが片付くとまた出る。その間に上げたものも下書きで待つ。止めている困りごとを回避する道が見つかったら \`trouble separate N --reason …\`。困りごとはマスターが扱う (どれにもある 2 つのボタン「再試行」か「閉じる」) まで残る。出ている困りごとの文言は誰でも \`trouble edit N --title … --body -\` で良いものに直せる (元の文言も残る)。
+コマンドが失敗したら、メッセージが理由を言う: 同じことを繰り返さず引数を直す。行き詰まった、うまくいかない、断られた、通知や断りが不適当で何もできない (例: CI がとても長く、待っていたら不当な待ちと判定された) ときは、誰でも困りごとを上げてよい: \`devhub --tell trouble new --title "<題>" --body - --task T\` (どのタスクの話でもなければ \`--no-task\`)。${TROUBLE_CHECKED}。DevHub を自分で変えない。困りごとは (あなたのタスクを名指しした) 別のタスクに置かれ、作業は続く。続けられないときだけ \`--blocking\`: あなたのタスクに置かれ、マスターが扱うまでタスクが止まる。困りごとはエスカレーションより強い: そのタスクに出ていたエスカレーションはタスクの下書きに戻り (誰にも知らされず、上げ直しも要らない)、困りごとが片付くとまた出る。その間に上げたものも下書きで待つ。止めている困りごとを${SEPARATED}。困りごとはマスターが扱う (どれにもある 2 つのボタン「${TROUBLE_BUTTONS.retry}」か「${TROUBLE_BUTTONS.close}」) まで残る。出ている困りごとの文言は誰でも \`trouble edit N --title … --body -\` で良いものに直せる (元の文言も残る)。
 
 取り違えない 2 つの名詞: ${ESCALATION_IS}。${TROUBLE_IS}。
 書き方は同じで、\`<noun> new\` で上げ、\`<noun> show N\` で 1 つ読む。開いている困りごとは \`trouble list\` (\`trouble show N\` で 1 つ読む)。その一覧にエスカレーションは出ず、エスカレーションの一覧に困りごとは出ない。
@@ -447,7 +488,7 @@ description: DevHub のメンバー (リーダーがタスクに付けたエー�
 
 ${devhubCommandIs(cli)}
 
-**チーム**: マスターは DevHub を使う本人。リーダーは Orchestrator 行のセッションとその fork で、タスクを計画し、エスカレーションにマスターの代わりに答える。メンバー (あなた) はタスクの作業をする。誰かの言葉は話し手から始まる (\`${injected("master_prefix")}\`、\`${injected("leader_prefix")}\`、DevHub が規則で出す通知は \`${injected("system_prefix")}\`)。マスターの言葉が優先する。誰のこともこの呼び名で書く。
+**チーム**: マスターは DevHub を使う本人。リーダーは Orchestrator 行のセッションとその fork で、タスクを計画し、エスカレーションにマスターの代わりに答える。メンバー (あなた) はタスクの作業をする。誰かの言葉は話し手から始まる (\`${injected("master_prefix")}\`、\`${injected("leader_prefix")}\`、DevHub が規則で出す通知は \`${injected("system_prefix")}\`)。マスターの言葉が優先する。${TEAM_NAMES_USED}。
 
 ## エスカレーション
 
@@ -480,7 +521,7 @@ ${memberSkillScreener()}
 
 ## 完了
 
-作業が終わり残りがなければ、ワークフローが許すところで (\`done\` のある状態。\`task show\` が示す。ワークフローがなければいつでも) \`task done 12 --body -\` で報告する: したこと、その証拠、残りがないこと。番が終わるまで下書きで、そのあとマスターのボードに出る。マスターの「完了」でタスクはすぐ閉じ、エージェントが止まりワークツリーが消える (コミット・push していないものを残さない。残っていると後片付けが止まり、リーダーが残すか捨てるかを決める)。\`done = "self"\` の状態ならマスターを通らずにその場で閉じる (先に push する)。残作業があれば完了ではない (\`--follow-up\` にはこう答える)。ほかの状態でも \`task done\` は上がる (いまの状態が報告の先頭に書かれる) が、ワークフローに工程が残っていればそちらを進める (\`done = "auto"\` の状態に入れば DevHub が閉じる)。
+作業が終わり残りがなければ、ワークフローが許すところで (\`done\` のある状態。\`task show\` が示す。ワークフローがなければいつでも) \`task done 12 --body -\` で報告する: したこと、その証拠、残りがないこと。番が終わるまで下書きで、そのあとマスターのボードに出る。マスターの「${DONE_YES}」でタスクはすぐ閉じ、エージェントが止まりワークツリーが消える (コミット・push していないものを残さない。残っていると後片付けが止まり、リーダーが残すか捨てるかを決める)。\`done = "self"\` の状態ならマスターを通らずにその場で閉じる (先に push する)。残作業があれば完了ではない (\`--follow-up\` にはこう答える)。ほかの状態でも \`task done\` は上がる (いまの状態が報告の先頭に書かれる) が、ワークフローに工程が残っていればそちらを進める (\`done = "auto"\` の状態に入れば DevHub が閉じる)。
 
 **ゲートは催促を止めるだけ。** タスクがほかのタスクを待っている (待機) 間も、起きたこと (CI、レビュー、コメント) は「待機中」と添えて届き、催促はされないだけで、進められることがあれば進めてよい。前のタスクを待つだけならエスカレーションは要らない。
 
@@ -488,7 +529,7 @@ ${memberSkillScreener()}
 
 **DevHub の通知は事実と次の一手を述べる。** その一手で事実を成り立たなくする (GitHub を自分で編集することも含む) か、マスターに上げる (エスカレーション) / 困りごととして上げる。事実が変わらないまま番を終えると、リーダーが確かめに来る。通知は一度だけ届く。
 
-**困ったとき・うまくいかないとき・断られたとき・通知や断りが不適当で何もできないと感じるとき (例: 正当な待ちなのに、不当な待ちと繰り返し判定された) は困りごとで上げる** (エスカレーションではない): \`devhub --tell trouble new --title "<題>" --body - --task 12\`。${TROUBLE_CHECKED}。既定では別タスクに置かれ、作業は止まらないので続ける。通知の事実が実際と違うときは、通知の内容と確かめた状態を添える。そのせいで進められないときだけ \`--blocking\` (タスクはマスターが扱うまで止まる。出ていたエスカレーションは下書きに戻る)。回避の道が見つかったら \`trouble separate N --reason …\`。開いている困りごとは \`trouble list\`、文言は誰でも \`trouble edit N …\` で直せる (元の文言は残る)。
+**${TROUBLE_WHEN} (例: 正当な待ちなのに、不当な待ちと繰り返し判定された) は困りごとで上げる** (エスカレーションではない): \`devhub --tell trouble new --title "<題>" --body - --task 12\`。${TROUBLE_CHECKED}。既定では別タスクに置かれ、作業は止まらないので続ける。通知の事実が実際と違うときは、通知の内容と確かめた状態を添える。そのせいで進められないときだけ \`--blocking\` (タスクはマスターが扱うまで止まる。出ていたエスカレーションは下書きに戻る)。${SEPARATED}。開いている困りごとは \`trouble list\`、文言は誰でも \`trouble edit N …\` で直せる (元の文言は残る)。
 エスカレーション (!N) はマスターにしか決められない問い、困りごと (trouble N) は困った・うまくいかないという報告で、別の名詞。互いの list には出ない。
 
 **GitHub での移動は承認ではない。** タスクの Issue が承認の要る状態に、マスターの「すすめてよい」なしで入った (出た) ら、GitHub で示された状態に戻す (閉じた Issue は先に開き直す) か、\`escalation new … --step S\` で承認を求める。承認されればその移動は通る。
@@ -497,7 +538,7 @@ ${memberSkillScreener()}
 
 **別の目や手が要るときは子エージェントに頼む** (調査、レビュー、並行の作業): \`devhub --tell agent child --text "<頼むこと>"\` (書き方は /devhub の「子エージェント」)。
 
-**終わりのない待ちをしない**: 待ってよいのは、タスクに必要で、いま動いていて、ひとりでに終わるもの (機械学習の学習、長いビルドやテスト、CI、ワークフロー)。何を待っていていつ終わる見込みかを書いて待つ。待ってはいけないのは、待っても進まないもの: 翌日やある時刻まで待つ、自分の PR のマージや自分のタスクの完了を待つ (自分で自分を止めている)、誰にも頼んでいない返事を待つ、終わらない開発サーバーや watch を残す・sleep やポーリングで居座る。タスクが停滞し、届いたイベントも処理できなくなる。DevHub は ${timeLength(WAIT_CHECK_MS)}続いた番と、番が終わって ${timeLength(WAIT_CHECK_MS)}たっても動いているバックグラウンドの作業を見て、正当な待ちならそのまま待たせ、そうでなければ番を中断し (作業は止めない) 代わりにすることを伝える。同じ待ち方を繰り返すと DevHub が困りごとにする。DevHub の見立てが誤りなら \`trouble new\` でそう伝える。前景でほかの作業を進めるか、何をなぜ待つかをエスカレーションで上げる。変化 (CI、レビュー、コメント、競合、メンション、PR が閉じた) は DevHub が伝える。誰もタスクを動かしておらず、あなたの作業もエスカレーションもゲートもなければ、DevHub が一度そう伝える (作業が止まっています)。
+**終わりのない待ちをしない**: 待ってよいのは、${WAITABLE}。何を待っていていつ終わる見込みかを書いて待つ。待ってはいけないのは、待っても進まないもの: 翌日やある時刻まで待つ、自分の PR のマージや自分のタスクの完了を待つ (自分で自分を止めている)、誰にも頼んでいない返事を待つ、終わらない開発サーバーや watch を残す・sleep やポーリングで居座る。タスクが停滞し、届いたイベントも処理できなくなる。DevHub は ${timeLength(WAIT_CHECK_MS)}続いた番と、番が終わって ${timeLength(WAIT_CHECK_MS)}たっても動いているバックグラウンドの作業を見て、正当な待ちならそのまま待たせ、そうでなければ番を中断し (作業は止めない) 代わりにすることを伝える。同じ待ち方を繰り返すと DevHub が困りごとにする。DevHub の見立てが誤りなら \`trouble new\` でそう伝える。前景でほかの作業を進めるか、何をなぜ待つかをエスカレーションで上げる。変化 (CI、レビュー、コメント、競合、メンション、PR が閉じた) は DevHub が伝える。誰もタスクを動かしておらず、あなたの作業もエスカレーションもゲートもなければ、DevHub が一度そう伝える (作業が止まっています)。
 
 ## コマンド
 
@@ -521,7 +562,7 @@ ${memberSkillScreener()}
 
 タスクのために始まったメンバーには \`DEVHUB_CONTEXT=role=worker task=T [item=<Issue URL>]\` がある。自動では何も埋まらない: \`escalation new\`、\`trouble new\`、\`agent new\` など \`--task\` を取るコマンドには自分のタスクを渡す。あなたの仕事は自分のタスク: ほかのタスクへの操作、\`task edit\` や \`task workflow enter\`、計画の順などリーダーの操作は実行され、DevHub がリーダーに伝える (戻されることがある)。タスクを外す・後片付けは実行されず、リーダーへの依頼になる。断られるのはマスター自身の操作 (秘密、拡張など) と、リーダーだけがすること (エスカレーションへの代理判断と、マスターの判断基準の記録) だけで、断りは代わりにすることを言う。断りが誤っていると思えば \`trouble new\`。管理下の \`issue assign\` には URL、\`--task\`、\`--name\` を明示する。Issue のないタスクは追跡されない: Issue を作ったら (\`gh issue create\`) リーダーに伝える。リーダーがそのタスクを作ってあなたを付ける (PR はそのあと)。チームがブランチを Issue で名付けるなら、push の前に \`git branch -m\` で直す。
 
-ターミナルは /devhub-terminal、ブラウザは /devhub-browser。**成果物のスクリーンショットを撮りたいとき:** 見た目のある成果物 (UI や Web ページの変更) が完成したら、報告にスクリーンショットを添える。撮るのは /devhub-browser で (\`devhub --tell browser navigate http://localhost:3000/\`、\`wait-for --load\`、\`take-screenshot\` のあと、示されたファイルを読んで確かめ、報告に埋め込む)。Web ページやローカルの開発サーバーを見る・試すのも同じくそこで。Playwright・puppeteer・ヘッドレスブラウザ、自分で書いたブラウザのスクリプトは使わない。ブラウザの許可がなくて断られたら、断りのとおりエスカレーションでマスターに頼む。
+ターミナルは /devhub-terminal、ブラウザは /devhub-browser。${SCREENSHOT_OF_WORK}Web ページやローカルの開発サーバーを見る・試すのも同じくそこで。${OWN_BROWSERS}、自分で書いたブラウザのスクリプトは使わない。ブラウザの許可がなくて断られたら、断りのとおりエスカレーションでマスターに頼む。
 `;
 }
 
@@ -547,9 +588,9 @@ ${devhubCommandIs(cli)}
     devhub --tell term keys bottom '<CR>'         # 4. Return を押す: これが実行で、マスターに確認が行く
     devhub --tell term wait bottom --idle 3 --timeout 120   # そのあともう一度 capture
 
-**マスターに確認が行くもの。** 見る (\`pane list\`、\`term capture\`、\`term wait\`)、文字の入力、編集や移動だけのキー (文字、矢印、Backspace、Delete、Tab、Esc、Home、End、PageUp、PageDown) は確認なし。ターミナルで何かを実行するときは先に DevHub の画面でマスターに確認が行く: Return やほかのキー (Ctrl・Alt の組み合わせ、ファンクションキー)、改行や制御文字を含む \`term type\` と \`term paste\`、コマンド付きの新しいターミナル (\`term run\`、\`-- CMD\` 付きの \`pane split\` や \`pane tab new\`)。自分で開いたペーンも含めて、どのペーンでも確認が行く。ただしマスターがそのペーンを任せた (確認に「このペーン」と答えた、または \`pane share\`。\`pane list\` に共有と出る) ときは行かない。自分のものでも任されたものでもないペーンでは、シグナル・閉じる・動かす・大きさを変えるも確認が行く (自分のペーンでは行かない)。コマンドは答えを最大 ${String(ASK_TIMEOUT_MS / 1000)} 秒待ち、答えがなければ不許可として、マスターが許さなかったと言って失敗する。そうなったら繰り返さず、会話でマスターに聞く。
+**マスターに確認が行くもの。** 見る (\`pane list\`、\`term capture\`、\`term wait\`)、文字の入力、編集や移動だけのキー (文字、矢印、Backspace、Delete、Tab、Esc、Home、End、PageUp、PageDown) は確認なし。ターミナルで何かを実行するときは先に DevHub の画面でマスターに確認が行く: Return やほかのキー (Ctrl・Alt の組み合わせ、ファンクションキー)、改行や制御文字を含む \`term type\` と \`term paste\`、コマンド付きの新しいターミナル (\`term run\`、\`-- CMD\` 付きの \`pane split\` や \`pane tab new\`)。自分で開いたペーンも含めて、どのペーンでも確認が行く。ただしマスターがそのペーンを任せた (確認に「このペーン」と答えた、または \`pane share\`。\`pane list\` に共有と出る) ときは行かない。自分のものでも任されたものでもないペーンでは、シグナル・閉じる・動かす・大きさを変えるも確認が行く (自分のペーンでは行かない)。コマンドは答えを最大 ${limitLength(ASK_TIMEOUT_MS)}待ち、答えがなければ不許可として、マスターが許さなかったと言って失敗する。そうなったら繰り返さず、会話でマスターに聞く。
 
-これは、そのターミナルがエージェントに「画面を読む」と「文字を打つ」を許可しているとき (マスターが変えない限りどのターミナルもこれで始まる)。許可はターミナルごとで、マスターがそのターミナルのステータスバーで決める (\`pane list\` の各行の「許可」と \`pane access <pane>\` で見える): 「確かめずに実行する」もあれば実行に確認は要らない。「文字を打つ」がなければそのターミナルには何も書けない (文字もキーもコマンドも。自分で開いたペーンや任されたペーンでも)。「画面を読む」がなければ画面を読めない (\`term capture\`、\`term wait\`。自分で開いたペーンと任されたペーンは読める)。許可がないものは誰にも聞かずにすぐ断られ、どの許可が要るかとマスターへの頼み方が添えられる: その言葉のとおりマスターに一度頼み、繰り返さず、別の方法でそのターミナルに届こうとしない。変えられるのはマスターだけ。
+これは、そのターミナルがエージェントに「${grantLabel("read")}」と「${grantLabel("type")}」を許可しているとき (マスターが変えない限りどのターミナルもこれで始まる)。許可はターミナルごとで、マスターがそのターミナルのステータスバーで決める (\`pane list\` の各行の「許可」と \`pane access <pane>\` で見える): 「${grantLabel("run")}」もあれば実行に確認は要らない。「${grantLabel("type")}」がなければそのターミナルには何も書けない (${ALL_TYPING}。自分で開いたペーンや任されたペーンでも)。「${grantLabel("read")}」がなければ画面を読めない (\`term capture\`、\`term wait\`。${OWN_SCREENS_READ})。許可がないものは誰にも聞かずにすぐ断られ、どの許可が要るかとマスターへの頼み方が添えられる: その言葉のとおりマスターに一度頼み、繰り返さず、別の方法でそのターミナルに届こうとしない。変えられるのはマスターだけ。
 
 ## ビルド・テスト・ツール: \`toolchain\`
 
@@ -603,7 +644,7 @@ ${devhubCommandIs(cli)}
 export function browserSkillText(cli: string): string {
 	return `---
 name: devhub-browser
-description: 成果物のスクリーンショットを撮りたいとき (見た目のある成果物 — UI や Web ページの変更 — が完成したら、これで撮って報告に添える)、Web ページやローカルの開発サーバー (http://localhost:…) を見る・試すときに使う。DevHub の内蔵ブラウザ (あなたのペーンの右のブラウザ タブ。マスターとしてサインイン済み) - 移動、スナップショット、クリック、入力、待機、スクリーンショット (読む PNG ファイル)、マスターへのコードの依頼、Playwright の API で書いた手順を DevHub のブラウザの中で実行 (DevHub が実行する。Playwright を入れるのではない)。Playwright・puppeteer・ヘッドレスブラウザを入れたり使ったり、自前のブラウザを起動するスクリプトを書いたりしない。
+description: 成果物のスクリーンショットを撮りたいとき (見た目のある成果物 — UI や Web ページの変更 — が完成したら、これで撮って報告に添える)、Web ページやローカルの開発サーバー (http://localhost:…) を見る・試すときに使う。DevHub の内蔵ブラウザ (あなたのペーンの右のブラウザ タブ。マスターとしてサインイン済み) - 移動、スナップショット、クリック、入力、待機、スクリーンショット (読む PNG ファイル)、マスターへのコードの依頼、Playwright の API で書いた手順を DevHub のブラウザの中で実行 (DevHub が実行する。Playwright を入れるのではない)。${NO_OWN_BROWSER}。
 ---
 
 # /devhub-browser - DevHub のブラウザ
@@ -618,7 +659,7 @@ ${devhubCommandIs(cli)}
 
 **成果物のスクリーンショットを撮りたいとき** (いちばんよく使う): 見た目のある成果物 (UI や Web ページの変更) が完成したら、上の 3 つで撮り、ファイルを読んで見た目を確かめ、報告にそのファイルを埋め込む (\`![画面](path)\`)。開発サーバーが動いていなければバックグラウンドで起動してから撮る。変えた画面ごと、状態ごと (空、エラー、狭い幅など) に 1 枚ずつ。
 
-スクリーンショットは \`--full-page\` がなければ見えている範囲、\`--ref e6\` なら 1 つの要素 (ref は \`snapshot\` から)。\`--filename F\` で保存先を決める。答えがファイルを示すので、それを読んでページを見る。ローカルの HTML ファイルは \`file:\` では開かない: フォルダを配信して (\`python3 -m http.server 8000 --directory <folder>\`、バックグラウンドで) \`http://localhost:8000/<file>\` を開く。
+スクリーンショットは \`--full-page\` がなければ見えている範囲、\`--ref e6\` なら 1 つの要素 (ref は \`snapshot\` から)。\`--filename F\` で保存先を決める。答えがファイルを示すので、それを読んでページを見る。ローカルの HTML ファイルは \`file:\` では開かない: ${SERVE_LOCAL_FILE}。
 
 **サイトの中は、人と同じようにたどる。** いまのページで \`snapshot\` を取り、そこにあるリンク・ボタン・メニューを \`click\` し、欄は \`type\` で埋め、ページ自身のボタンで送信し、戻るときは \`navigate-back\`。1 手ずつ進め、次の手の前に \`wait-for\` で待つ。こうすれば、サインインの途中、絞り込み、ウィザードの手順、フォームのトークンなど、ページが持つ状態が保たれる。
 
@@ -626,7 +667,7 @@ ${devhubCommandIs(cli)}
 - **開いた URL がエラー、サインイン画面、空のページだったら** (サイトがほかへ移すと、\`navigate\` の答えが「… を開いたら … に移った」と言う。いまいる場所はどの答えでも \`Page URL\`)、ほかの URL を試さない: サイトのトップページに戻り、そこからクリックでたどる。トップページでもサインインを求められたら、下の「ログイン画面では」のとおりに。
 - **操作は \`click\` や \`type\` で**: \`evaluate\` は読むためのもので、押す・入力する・送信する代わりには使わない。
 
-**使えるのは、マスターがあなた (このエージェント) に許可したときだけ。** 許可はエージェントごとで、マスターがあなたのペーンのステータスバーのブラウザの項目でチェックする: 「Full Session」(マスターのサインインのある既定のセッション)、「プライベート」(何も残さないシークレットタブと名前付きのコンテナ)、「ファイルを確かめずに送る」(アップロードを 1 つずつ承認しない)、「ファイルを確かめずに受け取る」(ダウンロードをサイトごとに許可しない)、「ログイン情報を入力する」(下の fill-login。入力のたびにマスターの承認は要る)。マスターの \`[browser] agent_access\` がなければ、どれも外れて始まる: ほかのエージェントに許可があっても、あなたにはない。許可がないコマンドは、どの許可が要るかとマスターへの頼み方を添えて断られる: その言葉のとおりマスターに一度頼み (メンバーならエスカレーションで)、繰り返さず、Playwright などの自前のブラウザに逃げない。頼めないなら、ブラウザなしで進めてできなかったこと (スクリーンショットなど) を報告に書く。\`browser status\` で今の許可が見える。ページに最初のコマンドを送ってから番が終わるまで、そのページはあなたのもの: マスターのクリック・スクロール・キーは効かない。マスターは引き取りボタン (かそのキー) でだけ引き取り、返すまであなたのコマンドは断られる。
+**使えるのは、マスターがあなた (このエージェント) に許可したときだけ。** 許可はエージェントごとで、マスターがあなたのペーンのステータスバーのブラウザの項目でチェックする: 「${grantLabel("full_session")}」(マスターのサインインのある既定のセッション)、「${grantLabel("private")}」(何も残さないシークレットタブと名前付きのコンテナ)、「${grantLabel("send_files")}」(アップロードを 1 つずつ承認しない)、「${grantLabel("receive_files")}」(ダウンロードをサイトごとに許可しない)、「${grantLabel("fill_logins")}」(下の fill-login。入力のたびにマスターの承認は要る)。マスターの \`[browser] agent_access\` がなければ、どれも外れて始まる: ほかのエージェントに許可があっても、あなたにはない。許可がないコマンドは、どの許可が要るかとマスターへの頼み方を添えて断られる: その言葉のとおりマスターに一度頼み (メンバーならエスカレーションで)、繰り返さず、Playwright などの自前のブラウザに逃げない。頼めないなら、ブラウザなしで進めてできなかったこと (スクリーンショットなど) を報告に書く。\`browser status\` で今の許可が見える。ページに最初のコマンドを送ってから番が終わるまで、そのページはあなたのもの: マスターのクリック・スクロール・キーは効かない。マスターは引き取りボタン (かそのキー) でだけ引き取り、返すまであなたのコマンドは断られる。
 
 コマンドは Playwright MCP のツールを \`devhub --tell browser <verb> …\` にしたもので、引数もスナップショット (各要素に \`[ref=eN]\`) も同じ:
 
@@ -649,18 +690,18 @@ ${devhubCommandIs(cli)}
 
 ブラウザでマスターに問いを見せ、マスターが返す (終了コード 0) か、できないと言う (終了コード 1、その言葉付き) まで待つ。captcha や「ロボットではありません」の確認に答えるのはマスター: 自分で解いたり避けたりしようとせず、出たらすぐ頼む。パスワードを自分で入力しない (type や fill で打たない): 下の fill-login で DevHub に入れさせる。
 
-**ログイン画面では** (「ログイン情報を入力する」の許可が要る) DevHub がマスターの登録したログイン情報を入れる。値はあなたに渡らない: DevHub が欄に直接入れ、答え・スナップショット・ログでは \`●●●● (n 文字)\` と伏せる。
+**ログイン画面では** (「${grantLabel("fill_logins")}」の許可が要る) DevHub がマスターの登録したログイン情報を入れる。値はあなたに渡らない: DevHub が欄に直接入れ、答え・スナップショット・ログでは \`●●●● (n 文字)\` と伏せる。
 
     devhub --tell browser logins                          # このページのオリジンに合う ID とヒント (秘密は出ない)
     devhub --tell browser fill-login --user alice@example.test   # ヒントで選んだ ID。1 つしかなければ --user は要らない
     devhub --tell browser click --ref e9 --element "Sign in"     # 送信は自分で
 
-- 入力のたびにマスターが承認する (あなたの会話に出る DevHub のカードのボタン、Mac なら続けて Touch ID)。答えが来るまで待つ: 時間切れはなく、マスターが答えるまで続く。断られたら理由を読み、繰り返さない。
+- ${EACH_FILL} (あなたの会話に出る DevHub のカードのボタン、Mac なら続けて Touch ID)。${WAITS_FOR_PERSON}${READ_THE_REFUSAL}
 - 欄は DevHub がページから見つける。見つからない・違うときは \`--username-ref eN --password-ref eN\` (ref は \`snapshot\` から) で指す。ユーザー名とパスワードが別のページなら、それぞれのページで fill-login する。
-- **入力する前のページで evaluate も CDP の直接の命令も使わない。** 使ったページ (スクリプトを入れた、DOM を書き換えた) には入力しない: \`browser navigate\` で読み込み直してから、使わずに頼む。入力したあとも、そのページが変わるまで evaluate と CDP の直接の命令は断られる (snapshot、click、type、take-screenshot は使える)。
+- **${UNTOUCHED_BEFORE_FILL}。** 使ったページ (スクリプトを入れた、DOM を書き換えた) には入力しない: \`browser navigate\` で読み込み直してから、使わずに頼む。入力したあとも、そのページが変わるまで evaluate と CDP の直接の命令は断られる (snapshot、click、type、take-screenshot は使える)。
 - http のページには https のログイン情報を入れない: https の URL で開き直す。合うものがなければ、断りの言葉にあるとおりマスターに登録を頼む (メンバーならエスカレーションで)。
 - ワンタイムパスワードは、1Password の項目なら fill-login がコードの欄にいっしょに入れる。欄が次の画面にあるなら、承認されたログインのあと ${timeLength(LOGIN_CODE_MS)}以内に同じタブで \`fill-login --otp\` (承認は要らない)。DevHub の項目はコードを持たない: そのときや項目にコードがないときは、コードは \`browser ask\` でマスターに頼む。
-- 断りの言葉に 1Password が出てきたら (op が見つからない、サインインしていない、承認されなかった)、その言葉のとおりマスターに一度頼み、繰り返さない。1Password の承認 (Touch ID) は DevHub の承認とは別にマスターに出ることがある。
+- 1Password が断ったとき、承認を求めるときは、/devhub の「シークレットの要るコマンド」と同じ。
 - PIN や API キーのように 1 つの欄に入れるものは \`browser fill-secret --ref eN <参照>\`。入れられるのはマスターが \`[secrets] for_agents\` に書いた参照だけ。
 - 入力した欄がパスワードとして伏せられていない (表示に切り替えた) 間は、スクリーンショットは断られる。
 
@@ -668,12 +709,12 @@ ${devhubCommandIs(cli)}
 
 **ファイル。** あなたのためにダイアログが出ることはなく、ダイアログで止まることもない:
 
-- **ダウンロード** (クリックでダウンロードが始まったもの) はワークスペースの \`${AGENT_DOWNLOADS}/\` に保存される (既存のファイルは上書きしない)。既定ではそのサイトからのダウンロードをマスターがブラウザのペーンで許可するまで止まって待つ (あなたは答えられない)。マスターがあなたに「ファイルを確かめずに受け取る」を許可していれば (\`browser status\` に出る)、聞かずにすぐ保存される (マスターがいつも拒否すると決めたサイトは除く)。次の答えの \`### Downloads\` に、保存先、許可待ち、ダウンロード中、失敗とその理由が出る。\`devhub --tell browser downloads\` で全部を並べる。
+- **ダウンロード** (クリックでダウンロードが始まったもの) はワークスペースの \`${AGENT_DOWNLOADS}/\` に保存される (既存のファイルは上書きしない)。既定ではそのサイトからのダウンロードをマスターがブラウザのペーンで許可するまで止まって待つ (あなたは答えられない)。マスターがあなたに「${grantLabel("receive_files")}」を許可していれば (\`browser status\` に出る)、聞かずにすぐ保存される (マスターがいつも拒否すると決めたサイトは除く)。次の答えの \`### Downloads\` に、保存先、許可待ち、ダウンロード中、失敗とその理由が出る。\`devhub --tell browser downloads\` で全部を並べる。
 - **アップロード**: ページのアップロードの操作を押してもダイアログは出ず、答えの \`### Modal state\` にファイル選択が待っていると出る。ファイルを指す:
 
       devhub --tell browser file-upload --path ./report.pdf     # ファイルごとに --path。input 要素なら --ref eN
 
-  既定ではマスターが DevHub でファイルごとに承認する (別のものを選ぶ、断るもある。断られたら終了コード 1 で理由が出る: 繰り返さずマスターに聞く)。マスターがあなたに「ファイルを確かめずに送る」を許可していれば (\`browser status\` に出る)、ワークスペースのフォルダの中のファイルはすぐ送られ、それ以外は断られる: 先にフォルダへコピーする。ファイルは DevHub のあるマシンのもの: ホストからならマスターに頼む。
+  既定ではマスターが DevHub でファイルごとに承認する (別のものを選ぶ、断るもある。断られたら終了コード 1 で理由が出る: 繰り返さずマスターに聞く)。マスターがあなたに「${grantLabel("send_files")}」を許可していれば (\`browser status\` に出る)、ワークスペースのフォルダの中のファイルはすぐ送られ、それ以外は断られる: 先にフォルダへコピーする。ファイルは DevHub のあるマシンのもの: ホストからならマスターに頼む。
 
 **ページのダイアログ** (\`alert\`・\`confirm\`・\`prompt\`、入力の途中で離れようとしたときの「離れますか」) もネイティブには出ない。あなたのコマンドでページがダイアログを開くと、そのコマンドはすぐ答えを返し、\`### Modal state\` に \`[ダイアログ]\` として種類・サイト・ページの言葉 (prompt なら既定の入力) が出る。ページは答えを待って止まっているので、内容を読んで自分で判断して答える:
 

@@ -21,6 +21,7 @@
  * A stream congested for `stuckMs` with no drain is closed the same way. Each
  * close says why (`onClose`), for main's log.
  */
+import { limitLength } from "../../model/amounts.js";
 
 /** The socket side of a stream: what `ServerResponse` gives. */
 export interface SseSink {
@@ -112,7 +113,7 @@ export class SseWriter {
 		this.#stuck ??= setTimeout(() => {
 			this.#stuck = undefined;
 			this.#close(
-				`congested for ${String(this.#options.stuckMs / 1000)} s with no drain (${String(this.#sink.writableLength)} bytes unsent)`,
+				`congested for ${limitLength(this.#options.stuckMs, "en")} with no drain (${String(this.#sink.writableLength)} bytes unsent)`,
 			);
 		}, this.#options.stuckMs);
 	}

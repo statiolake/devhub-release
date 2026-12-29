@@ -7,10 +7,11 @@
  * (`devhub --tell … --workspace`, `pane`, `term`).
  */
 
+import { severalNamed } from "./severalNamed.js";
 import { namesOfMachine } from "./machineId.js";
 import { machineCalled } from "./machineName.js";
 import type { MachineId } from "./machineId.js";
-import type { Sent } from "../ipc/sent.js";
+import type { Sent } from "./sent.js";
 import type { Workspace } from "./workspace.js";
 import { ID_PREFIX_MIN, named } from "./idNames.js";
 import { Refusal } from "./refusal.js";
@@ -57,7 +58,11 @@ export function findWorkspace<W extends NamedWorkspace>(
   if (found.length === 1) return found[0]!;
   if (found.length > 1)
     throw new Refusal(
-      `${JSON.stringify(name)} は ${String(found.length)} 個のワークスペースに当たります。id で指定してください: ${found.map((workspace) => workspace.id).join(", ")}。`,
+      severalNamed(
+        JSON.stringify(name),
+        `${String(found.length)} 個のワークスペース`,
+        found.map((workspace) => workspace.id).join(", "),
+      ),
     );
   // Spelled as a path: it names that folder, which no Workspace has open.
   // (`agent new`, `session list` and `agent resume` take such a folder as it

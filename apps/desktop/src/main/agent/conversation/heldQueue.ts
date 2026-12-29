@@ -19,6 +19,7 @@
  * when it is no longer due.
  */
 
+import { sameJson } from "../../../model/jsonValue.js";
 import type { Clock } from "../../../model/clock.js";
 import {
 	heldBack,
@@ -33,6 +34,7 @@ import {
 	type PendingMessage,
 	type RemovedPending,
 	type SentOrigin,
+	firstAgreed,
 } from "../../../model/conversation.js";
 import { failureText } from "../../../model/failure.js";
 import { failureReason } from "../../failureReason.js";
@@ -45,7 +47,7 @@ import {
 	withGiven,
 	type HeldKeeping,
 } from "./heldMessages.js";
-import { HostLinkFailure } from "./hostFailure.js";
+import { HostLinkFailure, sendFailureShown } from "./hostFailure.js";
 import type { OwnLine } from "./ownLines.js";
 import { Turnstile } from "./turnstile.js";
 
@@ -187,7 +189,7 @@ export class HeldQueue {
 	/** The ones the CLI refused since a turn last ended (`refused`). */
 	readonly #refused = new Set<PendingId>();
 	/** The ids of the messages this conversation has been given, held still or not: one is held once. */
-	readonly #taken: Set<string>;
+	readonly #taken: Set<PendingId>;
 	/** The changes, one after another. */
 	readonly #changes = new Turnstile();
 	/** What DevHub has to say by itself, in the order it came to be due. */
@@ -545,10 +547,7 @@ export class HeldQueue {
 			take: () =>
 				again() ? { text: said.text, refusal: said.refusal! } : undefined,
 			over: () => undefined,
-			failed: (failure) =>
-				stands(
-					failure instanceof HostLinkFailure ? failure.shown : failure.message,
-				),
+			failed: (failure) => stands(sendFailureShown(failure)),
 		};
 		this.#refusedOwn = back;
 		this.#own = [back, ...this.#own];
@@ -715,11 +714,7 @@ export class HeldQueue {
 	/** Keep `pending` as the held messages, unless that is what is kept already. */
 	async #keep(pending: readonly PendingMessage[]): Promise<void> {
 		const messages = toKeep(this.#withOnItsWay(pending));
-		if (
-			this.#letGo.size === 0 &&
-			JSON.stringify(messages) === JSON.stringify(this.#kept)
-		)
-			return;
+		if (this.#letGo.size === 0 && sameJson(messages, this.#kept)) return;
 		const written = [...this.#letGo].map(([id, count]) => ({
 			id,
 			written: count,
@@ -746,7 +741,7 @@ export class HeldQueue {
 	 */
 	#onItsWay(pending: readonly PendingMessage[]): PendingId | undefined {
 		if (this.#writing !== undefined) return this.#writing;
-		const next = pending.find((each) => !underReview(each));
+		const next = firstAgreed(pending);
 		if (next === undefined || standsHeld(next) || heldBack(next) !== undefined)
 			return undefined;
 		if (

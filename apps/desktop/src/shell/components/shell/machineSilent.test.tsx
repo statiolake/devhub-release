@@ -6,6 +6,7 @@
  * keys, and the press where only the person can go on.
  */
 
+import { aWorkspaceId } from "../../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,7 +44,7 @@ function mount(
       ],
     } as unknown as AppSnapshotWire,
   });
-  return render(<MachineSilent workspaceId="w-1" {...props} />);
+  return render(<MachineSilent workspaceId={aWorkspaceId("w-1")} {...props} />);
 }
 
 describe("a page whose machine does not answer", () => {

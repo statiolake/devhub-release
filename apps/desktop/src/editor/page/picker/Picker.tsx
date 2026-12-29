@@ -19,6 +19,7 @@
  *   a result list (`pickers.ts`).
  */
 
+import { LISTING_FILES, isGrown } from "../../../model/picker";
 import { machineFile } from "../../../model/workspaceFile";
 import {
   useCallback,
@@ -35,9 +36,10 @@ import {
   Picker,
   type PickerItem,
 } from "../../../shell/components/shell/Picker";
-import { Failure, Waiting } from "../../../shell/components/shell/SurfaceState";
+import { Waiting } from "../../../shell/components/shell/SurfaceState";
 import { bufferOfFile } from "../../session/buffers";
 import type { EditorController } from "../controller";
+import { Unopened } from "../Unopened";
 import { fileRow, cutShortNote } from "./fileRow";
 import { SymbolGlyph } from "../icons";
 import { rowExcerpt } from "./grep";
@@ -49,6 +51,8 @@ import {
   type Pickers,
 } from "./pickers";
 import { ItemPreview, type PreviewSaid } from "./preview";
+
+export const UNSAVED_LABEL = "変更あり";
 
 /** What each picker asks, as the one picker's title. */
 const TITLE: Record<PickerSource, string> = {
@@ -65,7 +69,7 @@ const PLACEHOLDER: Partial<Record<PickerSource, string>> = {
 
 /** What each picker's source is answering with, while it does. */
 const WAITING: Record<PickerSource, string> = {
-  files: "ファイルの一覧を読み込み中…",
+  files: LISTING_FILES,
   buffers: "バッファの一覧を読み込み中…",
   grep: "ファイル内のテキストを検索中…",
   symbols: "シンボルの一覧を読み込み中…",
@@ -101,7 +105,10 @@ function rowOf(item: FoundItem): PickerItem {
         ...(item.modified
           ? {
               accessory: () => (
-                <span className="devhub-picker-dirty" aria-label="変更あり">
+                <span
+                  className="devhub-picker-dirty"
+                  aria-label={UNSAVED_LABEL}
+                >
                   ●
                 </span>
               ),
@@ -131,7 +138,7 @@ function rowOf(item: FoundItem): PickerItem {
         ...fileRow(item.path, item),
         accessory: () => `:${String(item.line)}`,
         detail: (
-          <span className="devhub-picker-text">
+          <code className="devhub-picker-text">
             {excerpt.clipped ? "…" : ""}
             {marked(
               excerpt.text,
@@ -139,7 +146,7 @@ function rowOf(item: FoundItem): PickerItem {
               positions,
               "devhub-picker-match",
             )}
-          </span>
+          </code>
         ),
       };
     }
@@ -170,14 +177,9 @@ function useRows(items: readonly FoundItem[]): readonly PickerItem[] {
   });
   const was = kept.current;
   if (was.items !== items) {
-    const grew =
-      was.items.length > 0 &&
-      items.length >= was.items.length &&
-      items[0] === was.items[0] &&
-      items[was.items.length - 1] === was.items[was.items.length - 1];
     kept.current = {
       items,
-      rows: grew
+      rows: isGrown(was.items, items)
         ? [...was.rows, ...rowsOf(items.slice(was.items.length))]
         : rowsOf(items),
     };
@@ -185,15 +187,13 @@ function useRows(items: readonly FoundItem[]): readonly PickerItem[] {
   return kept.current.rows;
 }
 
-export function PickerLayer({
-  pickers,
-  controller,
-  ports,
-}: {
+interface PickerPartProps {
   readonly pickers: Pickers;
   readonly controller: EditorController;
   readonly ports: PickerPorts;
-}) {
+}
+
+export function PickerLayer({ pickers, controller, ports }: PickerPartProps) {
   const state = useSyncExternalStore(
     (listener) => pickers.subscribe(listener),
     () => pickers.state,
@@ -216,10 +216,7 @@ function PickerPanel({
   controller,
   ports,
   state,
-}: {
-  readonly pickers: Pickers;
-  readonly controller: EditorController;
-  readonly ports: PickerPorts;
+}: PickerPartProps & {
   readonly state: OpenPicker;
 }) {
   const items = useRows(state.items);
@@ -329,15 +326,7 @@ function PickerPanel({
   );
 }
 
-function PreviewPane({
-  pickers,
-  controller,
-  ports,
-}: {
-  readonly pickers: Pickers;
-  readonly controller: EditorController;
-  readonly ports: PickerPorts;
-}) {
+function PreviewPane({ pickers, controller, ports }: PickerPartProps) {
   const host = useRef<HTMLDivElement>(null);
   const [said, setSaid] = useState<PreviewSaid>();
 
@@ -390,26 +379,15 @@ function PreviewInstead({
       return <Waiting key={said.path} label={readingWords(said.path)} />;
     case "note":
       return <p className="devhub-picker-note">{said.text}</p>;
-    case "unopened": {
-      const { summary, detail, again } = said.file;
+    case "unopened":
       return (
-        <Failure
-          summary={summary}
-          detail={detail}
-          actions={
-            again && {
-              quiet: {
-                label: again.label,
-                run: () => {
-                  again.run();
-                  // The query keeps the keys.
-                  pickers.focusQuery();
-                },
-              },
-            }
-          }
+        <Unopened
+          file={said.file}
+          then={() => {
+            // The query keeps the keys.
+            pickers.focusQuery();
+          }}
         />
       );
-    }
   }
 }

@@ -41,6 +41,11 @@
  * a single question — what has the keyboard? — asked in one place.
  */
 
+import { entersBy } from "../shell/components/shell/entersBy";
+import { typesText } from "../shell/typesText";
+import { isLeaving, leavesBy } from "../shell/components/shell/leavesBy";
+import { FolderGlyph, KeyGlyph } from "./glyphs";
+import type { SettingsApi } from "../ipc/settings";
 import type { SocketPreflight } from "../model/socketPreflight";
 import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
 import {
@@ -57,9 +62,8 @@ import {
   type SettingsSnapshot,
 } from "../ipc/settings";
 import type { SettingsChange } from "../model/settingsChange";
-import { COPIED_LABEL, RETRY_LABEL } from "../model/noticeWords";
-import { hostKeyPlatform } from "../model/keyNotation";
-import { isImeComposing } from "../model/ime";
+import { COPIED_LABEL } from "../model/noticeWords";
+import { platformChord } from "../model/keyPress";
 import { applyMonoFont } from "../shell/appearance";
 import { useAlertLifetime } from "../shell/alertLifetime";
 import {
@@ -67,10 +71,10 @@ import {
   subscribeToUnhandled,
   toAppError,
 } from "../shell/failure";
-import type { AppErrorWire } from "../ipc/failure";
+import type { AppError } from "../model/appError";
 import { Dialog } from "../shell/components/shell/Dialog";
 import { Facts } from "../shell/components/shell/Facts";
-import { createSettingsClient, type SettingsClient } from "./client";
+import { settingsApi } from "./client";
 import { diagnosticTechnical, fileDiagnosticMessage } from "./fileDiagnostic";
 import { SECRET_LISTS, SecretsSection } from "./SecretsSection";
 import { TRUST_LISTS, TrustSection } from "./TrustSection";
@@ -82,7 +86,7 @@ import {
 } from "../model/pendingChange";
 import { StatusPage } from "../shell/statusBar/registry";
 import { PageNoticesHere } from "../shell/pageNotices/PageNoticesHere";
-import { copyDetail } from "../shell/pageNotices/copyDetail";
+import { retryActions } from "../shell/pageNotices/copyDetail";
 import { usePageNotices } from "../shell/pageNotices/registry";
 import {
   Empty,
@@ -163,13 +167,9 @@ const foundOrder = (needle: string): readonly SettingsSection[] => {
   ];
 };
 
-/** A control that is being typed into, and so answers Escape before the window does. */
-const A_FIELD =
-  "input:not([type=checkbox]), textarea, select, [contenteditable]";
-
 /** What did not come about here: the failure, and what it was where that is said before why. */
 interface Refused {
-  readonly failure: AppErrorWire;
+  readonly failure: AppError;
   readonly what?: string;
   /** It was about the file, which reading it again may help. */
   readonly ofFile?: boolean;
@@ -240,11 +240,7 @@ const SECTION_GLYPHS: Readonly<Record<SettingsSection, ReactNode>> = {
       <path d="M10 2.4v2.2M10 15.4v2.2M2.4 10h2.2M15.4 10h2.2M4.6 4.6l1.6 1.6M13.8 13.8l1.6 1.6M15.4 4.6l-1.6 1.6M6.2 13.8l-1.6 1.6" />
     </svg>
   ),
-  Workspaces: (
-    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-      <path d="M2.4 5.6a1.4 1.4 0 0 1 1.4-1.4h3.7l1.8 2h6.7a1.4 1.4 0 0 1 1.4 1.4v7a1.4 1.4 0 0 1-1.4 1.4H3.8a1.4 1.4 0 0 1-1.4-1.4z" />
-    </svg>
-  ),
+  Workspaces: <FolderGlyph />,
   Agents: (
     <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
       <rect x="3.4" y="5.6" width="13.2" height="10" rx="2.4" />
@@ -281,12 +277,7 @@ const SECTION_GLYPHS: Readonly<Record<SettingsSection, ReactNode>> = {
       <path d="M4 7.2h3.2a1.8 1.8 0 1 1 3.6 0H14v3.2a1.8 1.8 0 1 1 0 3.6v3.2H4z" />
     </svg>
   ),
-  Secrets: (
-    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-      <circle cx="6.6" cy="10" r="3.2" />
-      <path d="M9.8 10h7.2M14.2 10v2.8M17 10v2" />
-    </svg>
-  ),
+  Secrets: <KeyGlyph />,
   Trust: (
     <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
       <path d="M10 2.6 4 5v4.6c0 3.6 2.6 6.4 6 7.8 3.4-1.4 6-4.2 6-7.8V5z" />
@@ -354,22 +345,24 @@ function socketQuestion(preflight: SocketPreflight): {
   readonly consequence: string;
 } {
   const name = preflight.requestedSocketName;
+  const moves = {
+    title: `DevHub のターミナルを「${name}」に移しますか？`,
+    confirm: "ターミナルを移す",
+  };
   const restarted =
     "現在のセッションは閉じてそこに作り直すので、実行中のものは止まります。";
   switch (preflight.state) {
     case "target_absent":
       return {
-        title: `DevHub のターミナルを「${name}」に移しますか？`,
+        ...moves,
         message: "そこではまだ tmux サーバーが動いていません。",
-        confirm: "ターミナルを移す",
         consequence: restarted,
       };
     case "target_devhub_empty":
       return {
-        title: `DevHub のターミナルを「${name}」に移しますか？`,
+        ...moves,
         message:
           "そこにはセッションのない DevHub の tmux サーバーがすでにあります。",
-        confirm: "ターミナルを移す",
         consequence: restarted,
       };
     case "marked_sessions":
@@ -390,9 +383,8 @@ function socketQuestion(preflight: SocketPreflight): {
       };
     case "not_checked":
       return {
-        title: `DevHub のターミナルを「${name}」に移しますか？`,
+        ...moves,
         message: "そのソケットの状態を確認できませんでした。",
-        confirm: "ターミナルを移す",
         consequence: "現在のセッションは閉じ、そこに作り直しを試みます。",
       };
   }
@@ -417,7 +409,7 @@ function placeOf(named: string): Place {
 }
 
 interface SettingsAppProps {
-  readonly client?: SettingsClient;
+  readonly client?: SettingsApi;
 }
 
 /**
@@ -436,8 +428,8 @@ export function SettingsApp(props: SettingsAppProps) {
 }
 
 function SettingsWindow({ client }: SettingsAppProps) {
-  const transportRef = useRef<SettingsClient>(null);
-  transportRef.current ??= client ?? createSettingsClient();
+  const transportRef = useRef<SettingsApi>(null);
+  transportRef.current ??= client ?? settingsApi();
   const transport = transportRef.current;
 
   const [snapshot, setSnapshot] = useState<SettingsSnapshot>();
@@ -493,7 +485,7 @@ function SettingsWindow({ client }: SettingsAppProps) {
   );
   useEffect(
     () =>
-      transport.subscribeSection?.((next) => {
+      transport.onShowSection((next) => {
         show(placeOf(next));
       }),
     [transport, show],
@@ -558,8 +550,8 @@ function SettingsWindow({ client }: SettingsAppProps) {
     alert: appFailure,
     raise: drawAppFailure,
     dismiss: dismissAppFailure,
-  } = useAlertLifetime<AppErrorWire>(
-    useCallback((failure: AppErrorWire) => failure.code, []),
+  } = useAlertLifetime<AppError>(
+    useCallback((failure: AppError) => failure.code, []),
   );
   useEffect(() => subscribeToUnhandled(drawAppFailure), [drawAppFailure]);
 
@@ -756,7 +748,7 @@ function SettingsWindow({ client }: SettingsAppProps) {
 
   /** Whether `one`, sent, was done; one the file could not take waits on. */
   const sent = async (one: MadeHere): Promise<boolean> => {
-    let refused: AppErrorWire | undefined;
+    let refused: AppError | undefined;
     try {
       const answer = await transport.change(one.change);
       hear(answer);
@@ -881,11 +873,14 @@ function SettingsWindow({ client }: SettingsAppProps) {
    */
   useEffect(() => {
     const backOut = (event: KeyboardEvent) => {
-      if (isImeComposing(event)) return;
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (!isLeaving(event) || event.defaultPrevented) return;
       event.preventDefault();
       const active = document.activeElement;
-      if (active instanceof HTMLElement && active.closest(A_FIELD)) {
+      // What is being typed in, or chosen from, is left before the window is.
+      if (
+        active instanceof HTMLElement &&
+        (typesText(active) || active instanceof HTMLSelectElement)
+      ) {
         active.blur();
         return;
       }
@@ -927,10 +922,7 @@ function SettingsWindow({ client }: SettingsAppProps) {
   // The find key puts the keyboard in the search field, from anywhere here.
   useEffect(() => {
     const find = (event: KeyboardEvent) => {
-      const { metaKey, ctrlKey, altKey, shiftKey } = event;
-      const held = hostKeyPlatform() === "mac" ? metaKey : ctrlKey;
-      if (event.defaultPrevented || event.code !== "KeyF") return;
-      if (!held || altKey || shiftKey || metaKey === ctrlKey) return;
+      if (event.defaultPrevented || !platformChord(event, "f")) return;
       event.preventDefault();
       searchField.current?.select();
     };
@@ -1040,19 +1032,13 @@ function SettingsWindow({ client }: SettingsAppProps) {
         {notRead ? (
           <Failure
             {...notRead}
-            actions={{
-              primary: {
-                label: RETRY_LABEL,
-                run: () => {
-                  setUnread(undefined);
-                  void latest(transport.recheck().then(hear), {
-                    what: NOT_READ,
-                    refused: setUnread,
-                  });
-                },
-              },
-              quiet: copyDetail(notRead),
-            }}
+            actions={retryActions(notRead, () => {
+              setUnread(undefined);
+              void latest(transport.recheck().then(hear), {
+                what: NOT_READ,
+                refused: setUnread,
+              });
+            })}
           />
         ) : (
           <Waiting label="設定を読み込み中…" atOnce />
@@ -1093,18 +1079,14 @@ function SettingsWindow({ client }: SettingsAppProps) {
           config={draft}
           change={change}
           runtime={snapshot.runtime}
-          themes={transport.themes}
-          {...(transport.voice === undefined ? {} : { voice: transport.voice })}
-          {...(transport.web === undefined ? {} : { web: transport.web })}
+          client={transport}
           onRegister={(ref) => {
             clearError();
-            void latest(transport.secrets?.register(ref) ?? Promise.resolve());
+            void latest(transport.secrets.register(ref));
           }}
           onReadKeyAgain={() => {
             clearError();
-            void latest(
-              transport.secrets?.readApiKeyAgain() ?? Promise.resolve(),
-            );
+            void latest(transport.secrets.readApiKeyAgain());
           }}
         />
       ) : null}
@@ -1151,19 +1133,9 @@ function SettingsWindow({ client }: SettingsAppProps) {
         />
       ) : null}
       {item === "Secrets" ? (
-        transport.secrets === undefined ? (
-          <Empty glyph={null} title="ここではシークレットの設定を使えません" />
-        ) : (
-          <SecretsSection secrets={transport.secrets} />
-        )
+        <SecretsSection secrets={transport.secrets} />
       ) : null}
-      {item === "Trust" ? (
-        transport.trust === undefined ? (
-          <Empty glyph={null} title="ここでは信頼の設定を使えません" />
-        ) : (
-          <TrustSection trust={transport.trust} />
-        )
-      ) : null}
+      {item === "Trust" ? <TrustSection trust={transport.trust} /> : null}
       {item === "Advanced" ? (
         <AdvancedSection
           config={draft}
@@ -1224,12 +1196,10 @@ function SettingsWindow({ client }: SettingsAppProps) {
             });
           }}
           onKeyDown={(event) => {
-            if (isImeComposing(event.nativeEvent)) return;
-            if (event.key === "Escape" && query !== "") {
+            if (query !== "" && leavesBy(event)) {
               // Out of the search first; the next one leaves the field.
-              event.preventDefault();
               setQuery("");
-            } else if (event.key === "Enter") {
+            } else if (entersBy(event)) {
               document
                 .querySelector<HTMLElement>(".settings-found .sf-found-label")
                 ?.click();

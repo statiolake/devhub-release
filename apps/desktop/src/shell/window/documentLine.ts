@@ -10,6 +10,7 @@
  * document's life.
  */
 
+import { NOT_ALL_APPLIED } from "../../model/editorSettings";
 import { builtinRegistry } from "../../editor/core/builtins";
 import { hostPlatform } from "../../model/keyNotation";
 import { OptionStore } from "../../editor/core/optionStore";
@@ -66,8 +67,7 @@ export function documentLineServices(
       run: layers.run,
       runRevision: layers.runRevision,
     });
-    if (refused.length > 0)
-      say(`エディタの設定の一部を適用できませんでした: ${refused.join(", ")}`);
+    if (refused.length > 0) say(`${NOT_ALL_APPLIED}: ${refused.join(", ")}`);
   });
   const services = lineServicesOf({
     options,

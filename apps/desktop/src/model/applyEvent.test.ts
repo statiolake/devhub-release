@@ -16,6 +16,14 @@ import {
   permission,
   shell,
   turnEnd,
+  aPendingRequest,
+  aQuestion,
+  aSlashCommand,
+  aSubagentInfo,
+  aSendingMessage,
+  aNoticeEntry,
+  aPendingMessage,
+  aUserEntry,
 } from "./conversation.testKit.js";
 import {
   applyEvent,
@@ -441,13 +449,12 @@ describe("requests", () => {
   });
 
   it("need not be about a tool call", () => {
-    const question: PendingRequest = {
+    const question: PendingRequest = aPendingRequest({
       id: requestId("q1"),
-      entry: undefined,
       subject: {
         kind: "question",
         questions: [
-          {
+          aQuestion({
             id: "which",
             header: "Pick",
             text: "Which one?",
@@ -455,13 +462,11 @@ describe("requests", () => {
               { label: "A", description: "the first", preview: undefined },
               { label: "B", description: "the second", preview: undefined },
             ],
-            multiSelect: false,
             allowsOther: true,
-          },
+          }),
         ],
       },
-      choices: [],
-    };
+    });
     const opened = applyEvent(asked, {
       type: "request-opened",
       request: question,
@@ -539,13 +544,12 @@ describe("session facts and usage", () => {
         argumentHint: "<pr>",
         route: "message",
       },
-      {
+      aSlashCommand({
         trigger: "/",
         name: "model",
         description: "Switch model",
-        argumentHint: undefined,
         route: "model",
-      },
+      }),
     ],
     canRewind: false,
     goals: undefined,
@@ -691,13 +695,11 @@ describe("a CLI restarted on its session", () => {
       tool("t1"),
       tool("t2", {
         status: "succeeded",
-        spawns: {
+        spawns: aSubagentInfo({
           label: "Explore",
           prompt: "look around",
-          model: undefined,
           state: "running",
-          takesMessages: false,
-        },
+        }),
       }),
       tool("t3", {
         status: "succeeded",
@@ -708,7 +710,9 @@ describe("a CLI restarted on its session", () => {
       running(shell("b1", "t3")),
       {
         type: "sending",
-        sending: [{ id: "sent:2", text: "and", images: [], origin: "person" }],
+        sending: [
+          aSendingMessage({ id: "sent:2", text: "and", origin: "person" }),
+        ],
       },
     );
     // The adapter names what the stopped CLI never took before it says so.
@@ -754,14 +758,12 @@ describe("what the CLI says that DevHub does not know", () => {
     const raw = { type: "future_event", payload: { x: 1 } };
     const noticed = fold(READY, RUNNING, user("u1", "go"), {
       type: "entry",
-      entry: {
-        kind: "notice",
+      entry: aNoticeEntry({
         id: entryId("n1"),
-        parent: null,
         level: "warning",
         text: "DevHub does not know the event future_event",
         detail: JSON.stringify(raw),
-      },
+      }),
     });
     expect(entry(noticed, "n1")).toMatchObject({
       kind: "notice",
@@ -783,14 +785,12 @@ describe("what the CLI says that DevHub does not know", () => {
   it("can come from inside a subagent", () => {
     const noticed = fold(tool("task1", { tool: "Task" }), {
       type: "entry",
-      entry: {
-        kind: "notice",
+      entry: aNoticeEntry({
         id: entryId("n1"),
         parent: entryId("task1"),
         level: "warning",
         text: "unknown",
-        detail: undefined,
-      },
+      }),
     });
     expect(
       childrenOf(noticed, entryId("task1")).map((each) => each.id),
@@ -878,12 +878,11 @@ describe("a rewind", () => {
         applyEvent(twoTurns, {
           type: "pending",
           pending: [
-            {
+            aPendingMessage({
               id: pendingId("held:1"),
               text: "later",
-              images: [],
               state: { kind: "waiting" as const },
-            },
+            }),
           ],
         }),
       ).size,
@@ -894,27 +893,21 @@ describe("a rewind", () => {
     const more = applyEvents(twoTurns, [
       {
         type: "entry",
-        entry: {
-          kind: "user",
+        entry: aUserEntry({
           id: entryId("u3"),
-          parent: null,
           text: "from a template",
-          images: [],
           origin: "injection",
           rewindable: true,
-        },
+        }),
       },
       {
         type: "entry",
-        entry: {
-          kind: "user",
+        entry: aUserEntry({
           id: entryId("u4"),
-          parent: null,
           text: "steered into a turn",
-          images: [],
           origin: "person",
           rewindable: false,
-        },
+        }),
       },
     ]);
     expect([...rewindTargets(more)]).toEqual(["u1", "u2"]);

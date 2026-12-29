@@ -17,11 +17,14 @@
  * Pure.
  */
 
+import { UNLOCKED_BY } from "./documentGuard.js";
+import type {
+	LocatorAction,
+	PageOperation,
+} from "../../browserScript/protocol.js";
 import { MODIFIER_BITS } from "./keys.js";
 import type { BrowserCommand } from "./verbs.js";
 
-const UNTIL =
-	"別のページに移る (devhub --tell browser navigate <url>) か、フォームを送ってページが変わると、また使えます。";
 const WHY =
 	"DevHub がこのページにシークレットを入力したため、ページが変わるまで";
 
@@ -69,37 +72,51 @@ const VERBS: Readonly<Record<BrowserCommand["verb"], Held>> = {
 export function verbRefusal(verb: BrowserCommand["verb"]): string | undefined {
 	return VERBS[verb] === "goes on"
 		? undefined
-		: `${WHY} ${verb} は使えません (ページの内容を取り出せるため)。snapshot・click・type・press-key・take-screenshot は使えます。${UNTIL}`;
+		: `${WHY} ${verb} は使えません (ページの内容を取り出せるため)。snapshot・click・type・press-key・take-screenshot は使えます。${UNLOCKED_BY}`;
 }
 
-/** A script's calls on a page that go on: they act, or say where the page is. */
-const CALLS: ReadonlySet<string> = new Set([
-	"url",
-	"title",
-	"goto",
-	"reload",
-	"loadState",
-	"ariaSnapshot",
-	"screenshot",
-	"bringToFront",
-	"close",
-	"fillLogin",
-	"locator.click",
-	"locator.hover",
-	"locator.fill",
-	"locator.type",
-	"locator.press",
-	"locator.check",
-	"locator.selectOption",
+/** A script's call on a page: an operation of the page's, or of a locator's. */
+export type PageCall =
+	| Exclude<PageOperation, "locator">
+	| `locator.${LocatorAction}`;
+
+/** A script's calls on a page: those that go on act, or say where the page is. */
+const CALLS: Readonly<Record<PageCall, Held>> = {
+	url: "goes on",
+	title: "goes on",
+	goto: "goes on",
+	reload: "goes on",
+	loadState: "goes on",
+	ariaSnapshot: "goes on",
+	screenshot: "goes on",
+	bringToFront: "goes on",
+	close: "goes on",
+	fillLogin: "goes on",
+	"locator.click": "goes on",
+	"locator.hover": "goes on",
+	"locator.fill": "goes on",
+	"locator.type": "goes on",
+	"locator.press": "goes on",
+	"locator.check": "goes on",
+	"locator.selectOption": "goes on",
 	// Asks once the page has gone.
-	"locator.waitFor",
-]);
+	"locator.waitFor": "goes on",
+	content: "refused",
+	evaluate: "refused",
+	"locator.count": "refused",
+	"locator.isVisible": "refused",
+	"locator.textContent": "refused",
+	"locator.innerText": "refused",
+	"locator.inputValue": "refused",
+	"locator.getAttribute": "refused",
+	"locator.isChecked": "refused",
+};
 
 /** Why a script's call is refused on a filled page; none: it goes on. */
-export function callRefusal(call: string): string | undefined {
-	return CALLS.has(call)
+export function callRefusal(call: PageCall): string | undefined {
+	return CALLS[call] === "goes on"
 		? undefined
-		: `${WHY} ${call.startsWith("locator.") ? call : `page.${call}`}() は使えません (ページの内容を答えるため)。click・fill・press・waitFor と page.ariaSnapshot() は使えます。${UNTIL}`;
+		: `${WHY} ${call.startsWith("locator.") ? call : `page.${call}`}() は使えません (ページの内容を答えるため)。click・fill・press・waitFor と page.ariaSnapshot() は使えます。${UNLOCKED_BY}`;
 }
 
 /** What a locator's step matches a text by: a string, or a regular expression. */
@@ -133,7 +150,7 @@ export function wholeSteps<One extends Step>(
 					);
 		if (!found)
 			return {
-				refused: `${WHY}、locator は要素を名前の全体でだけ探します: ${JSON.stringify(step.selector ?? "正規表現")} は使えません (値を少しずつ確かめられるため)。getByRole・getByLabel・getByText に文字列の名前を渡すか、CSS なら要素名・id・class と、[name="…"] のような属性の完全一致を使ってください。${UNTIL}`,
+				refused: `${WHY}、locator は要素を名前の全体でだけ探します: ${JSON.stringify(step.selector ?? "正規表現")} は使えません (値を少しずつ確かめられるため)。getByRole・getByLabel・getByText に文字列の名前を渡すか、CSS なら要素名・id・class と、[name="…"] のような属性の完全一致を使ってください。${UNLOCKED_BY}`,
 			};
 	}
 	return steps.map((step) => ({ ...step, whole: true }));
@@ -141,7 +158,7 @@ export function wholeSteps<One extends Step>(
 
 /** Why a wait for an element ended with nothing asked. */
 export function waitedOut(description: string): string {
-	return `${WHY} ${description} があるかは確かめません。待つあいだにページは変わりませんでした。画面の様子は page.ariaSnapshot() で見られます (欄の値は伏せます)。${UNTIL}`;
+	return `${WHY} ${description} があるかは確かめません。待つあいだにページは変わりませんでした。画面の様子は page.ariaSnapshot() で見られます (欄の値は伏せます)。${UNLOCKED_BY}`;
 }
 
 /** Said after "there is none" on a filled page. */
@@ -172,7 +189,7 @@ export function inputRefusal(
 ): string | undefined {
 	return inputHeld(method, params)
 		? undefined
-		: `${WHY}、文字の入力と、修飾キーのない Enter・Tab・矢印などのキー、左ボタンの 1 回のクリックだけを送れます (ほかのキーの組み合わせ、ダブルクリック、ドラッグは、欄の値を選択してコピーできるため)。何も送っていません。${UNTIL}`;
+		: `${WHY}、文字の入力と、修飾キーのない Enter・Tab・矢印などのキー、左ボタンの 1 回のクリックだけを送れます (ほかのキーの組み合わせ、ダブルクリック、ドラッグは、欄の値を選択してコピーできるため)。何も送っていません。${UNLOCKED_BY}`;
 }
 
 function inputHeld(

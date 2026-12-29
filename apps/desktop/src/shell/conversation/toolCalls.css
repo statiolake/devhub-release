@@ -55,9 +55,6 @@
 
 .conversation-tool-target {
   color: var(--secondary);
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
   font-size: var(--text-small);
 }
 
@@ -96,6 +93,25 @@
   background: var(--sunken);
 }
 
+/* Text of its own in a well, small and at code's line: an option's preview, a
+   workflow agent's answer. It scrolls past the height its place gives it, and
+   keeps its lines; with `data-wraps` a line too long goes on under itself. */
+.conversation-well {
+  min-width: 0;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-medium);
+  margin: 0;
+  background: var(--sunken);
+  font-size: var(--text-small);
+  line-height: var(--leading-code);
+}
+
+.conversation-well[data-wraps] {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .conversation-tool-section {
   padding: var(--space-2) var(--space-3) 0;
   color: var(--secondary);
@@ -110,7 +126,7 @@
 }
 
 .conversation-tool-body > .conversation-tool-section:not(:first-child) {
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
 }
 
 .conversation-output-note {
@@ -142,8 +158,9 @@
 /* The file's name stays: the path's head gives way (`.mac-path`). */
 .conversation-diff-path {
   display: flex;
+  align-items: center;
   padding: var(--space-1) var(--space-3);
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: var(--hairline) solid var(--line-soft);
   color: var(--secondary);
   font-family: var(--font-mono);
   text-autospace: no-autospace;
@@ -222,12 +239,12 @@
 .conversation-diff-lines[data-unnumbered] > [data-line="hunk"] {
   height: 0;
   margin: var(--space-1) 0;
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
 }
 
 /* A ```diff block: its files in one frame, a rule between them. */
 .conversation-diff-preview .conversation-diff-file + .conversation-diff-file {
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
 }
 
 .conversation-diff-from {
@@ -238,13 +255,7 @@
 }
 
 .conversation-diff-status {
-  flex: none;
   margin-left: var(--space-2);
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--wash);
-  color: var(--secondary);
-  font-size: var(--text-caption);
 }
 
 .conversation-diff-status[data-status="added"] {
@@ -261,10 +272,6 @@
   font-size: var(--text-small);
 }
 
-.conversation-diff-text span[style] {
-  color: light-dark(var(--code-light), var(--code-dark));
-}
-
 .conversation-diff-pair {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -275,7 +282,7 @@
 }
 
 .conversation-diff-pair > .conversation-diff-line + .conversation-diff-line {
-  border-left: 1px solid var(--line-soft);
+  border-left: var(--hairline) solid var(--line-soft);
 }
 
 .conversation-diff-lines[data-split] > [data-line="hunk"] {
@@ -309,7 +316,8 @@
   max-height: none;
 }
 
-.conversation-clip[data-long]:not([data-open]) .conversation-clip-box {
+.conversation-clip[data-long]:not([data-open]) .conversation-clip-box,
+.conversation-other[data-folded] .conversation-other-text {
   mask-image: linear-gradient(to bottom, black 70%, transparent);
 }
 

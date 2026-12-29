@@ -2,31 +2,10 @@
  * `g.` through the fake ports.
  */
 
+import { nextMoment } from "../../../model/waiting.testKit";
 import { describe, expect, it } from "vitest";
-import type { CodeAction, Feature } from "../../../model/languageRequests";
-import {
-  FakeLanguageFeatures,
-  FakePrompts,
-  FakeWorkspaceEdits,
-  fakeLanguages,
-} from "../languageFeatures.testKit";
-import { vim } from "../vim.testKit";
-
-const flush = () => new Promise<void>((r) => setTimeout(r, 0));
-
-function setup(
-  notation: string,
-  provided: Feature[] = ["codeAction", "executeCommand"],
-) {
-  const features = new FakeLanguageFeatures(new Set(provided), "fake-ls");
-  const prompts = new FakePrompts();
-  const edits = new FakeWorkspaceEdits("/w/a.rs");
-  const v = vim(notation, {
-    language: { languages: fakeLanguages, features, prompts, edits },
-    options: { "editor.language": "rust" },
-  });
-  return { v, features, prompts, edits };
-}
+import type { CodeAction } from "../../../model/languageRequests";
+import { withEdits, FakePrompts } from "../languageFeatures.testKit";
 
 const edit = (text: string): CodeAction["edit"] => [
   {
@@ -53,7 +32,7 @@ function choose(prompts: FakePrompts, index: number | undefined) {
 
 describe("g.", () => {
   it("asks at the cursor, lists the actions (preferred first, kind, disabled) and applies the chosen edit in one undo step", async () => {
-    const { v, features, prompts, edits } = setup("fo|o bar");
+    const { v, features, prompts, edits } = withEdits("fo|o bar");
     v.keys("g.");
     expect(features.requests[0].at).toEqual({
       range: {
@@ -69,7 +48,7 @@ describe("g.", () => {
       { title: "Nope", disabled: "not here" },
     ];
     features.requests[0].resolve(actions);
-    await flush();
+    await nextMoment();
     const asked = prompts.asked[0];
     expect(asked.kind === "choose" && asked.rows).toEqual([
       { label: "Fix", detail: "quickfix" },
@@ -77,14 +56,14 @@ describe("g.", () => {
       { label: "Nope", unavailable: "not here" },
     ]);
     choose(prompts, 0);
-    await flush();
+    await nextMoment();
     expect(edits.applied).toHaveLength(1);
     v.is("|baz bar");
     v.keys("u").is("fo|o bar");
   });
 
   it("a command goes to the server that offered it, and its wait ignores the buffer changing", async () => {
-    const { v, features, prompts } = setup("fo|o");
+    const { v, features, prompts } = withEdits("fo|o");
     v.keys("g.");
     features.requests[0].resolve([
       {
@@ -93,9 +72,9 @@ describe("g.", () => {
         command: { title: "Run", command: "x.run", arguments: [1] },
       },
     ]);
-    await flush();
+    await nextMoment();
     choose(prompts, 0);
-    await flush();
+    await nextMoment();
     expect(features.requests[1]).toMatchObject({
       feature: "executeCommand",
       at: {
@@ -120,13 +99,13 @@ describe("g.", () => {
       () => v.cursors,
     );
     features.requests[1].resolve(null);
-    await flush();
+    await nextMoment();
     expect(v.engine.lastFailed).toBe(false);
     expect(v.engine.waiting).toBe(false);
   });
 
   it("an edit and a command: the edit first, then the command", async () => {
-    const { v, features, prompts, edits } = setup("fo|o");
+    const { v, features, prompts, edits } = withEdits("fo|o");
     v.keys("g.");
     features.requests[0].resolve([
       {
@@ -136,15 +115,15 @@ describe("g.", () => {
         command: { title: "c", command: "c" },
       },
     ]);
-    await flush();
+    await nextMoment();
     choose(prompts, 0);
-    await flush();
+    await nextMoment();
     expect(edits.applied).toHaveLength(1);
     expect(features.requests[1].feature).toBe("executeCommand");
   });
 
   it("visual mode asks at the selection and returns to normal mode", async () => {
-    const { v, features } = setup("a|bc de\nxyz", ["codeAction"]);
+    const { v, features } = withEdits("a|bc de\nxyz", ["codeAction"]);
     v.keys("vjl");
     v.keys("g.");
     expect(features.requests[0].at).toEqual({
@@ -159,12 +138,12 @@ describe("g.", () => {
   });
 
   it("asks about the whole of the last character, and of a block's columns", () => {
-    const one = setup("a|b😀c", ["codeAction"]);
+    const one = withEdits("a|b😀c", ["codeAction"]);
     one.v.keys("vlg.");
     expect(one.features.requests[0].at).toMatchObject({
       range: { startColumn: 2, endColumn: 5 },
     });
-    const block = setup("abc|d\nefgh", ["codeAction"]);
+    const block = withEdits("abc|d\nefgh", ["codeAction"]);
     block.v.keys("<C-v>jhhg.");
     expect(block.features.requests[0].at).toEqual({
       range: {
@@ -177,40 +156,40 @@ describe("g.", () => {
   });
 
   it("a cancel, a disabled choice and no actions do nothing", async () => {
-    const a = setup("fo|o");
+    const a = withEdits("fo|o");
     a.v.keys("g.");
     a.features.requests[0].resolve([{ title: "Fix", edit: edit("x") }]);
-    await flush();
+    await nextMoment();
     choose(a.prompts, undefined);
-    await flush();
+    await nextMoment();
     expect(a.edits.applied).toHaveLength(0);
     expect(a.v.engine.lastFailed).toBe(false);
-    const b = setup("fo|o");
+    const b = withEdits("fo|o");
     b.v.keys("g.");
     b.features.requests[0].resolve([]);
-    await flush();
+    await nextMoment();
     expect(b.v.engine.message?.text).toBe("コードアクションはありません");
     expect(b.prompts.asked).toHaveLength(0);
   });
 
   it("the applier's refusal and a server's error are the command's", async () => {
-    const a = setup("fo|o");
+    const a = withEdits("fo|o");
     a.v.keys("g.");
     a.features.requests[0].resolve([{ title: "Fix", edit: edit("x") }]);
-    await flush();
+    await nextMoment();
     a.edits.refuse = "E: version moved";
     choose(a.prompts, 0);
-    await flush();
+    await nextMoment();
     expect(a.v.engine.message?.text).toBe("E: version moved");
-    const b = setup("fo|o");
+    const b = withEdits("fo|o");
     b.v.keys("g.");
     b.features.requests[0].reject(new Error("boom"));
-    await flush();
+    await nextMoment();
     expect(b.v.engine.message?.text).toBe("E: fake-ls: boom");
   });
 
   it("without a provider says so", () => {
-    const { v } = setup("fo|o", []);
+    const { v } = withEdits("fo|o", []);
     v.keys("g.");
     expect(v.engine.message?.text).toBe(
       "E: rust の言語サーバーはどれもコードアクションを提供していません",

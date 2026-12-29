@@ -22,10 +22,11 @@
  */
 
 import { cutTo } from "./cutText.js";
-import { PAGE_SCHEME } from "../ipc/origins.js";
+import { PAGE_SCHEME } from "./origins.js";
 import type { BrowserContainer } from "./browserContainer.js";
-import { isHtmlFile } from "./fileOpeners.js";
+import { isHtmlFile, BROWSER_OPENER_LABELS } from "./fileOpeners.js";
 import { scrubSecrets } from "./secretShapes.js";
+import { DEVHUB_SCHEME } from "./devhubLink.js";
 
 export type OutsideLink =
   | { readonly kind: "web" }
@@ -34,12 +35,11 @@ export type OutsideLink =
   | { readonly kind: "refused"; readonly reason: string };
 
 const REFUSED: Record<string, string> = {
-  "file:":
-    "ローカルファイルはこの経路では開きません。信頼したフォルダの HTML ファイルを「内蔵ブラウザで開く」「システムブラウザで開く」で開いてください。",
+  "file:": `ローカルファイルはこの経路では開きません。信頼したフォルダの HTML ファイルを「${BROWSER_OPENER_LABELS.builtin}」「${BROWSER_OPENER_LABELS.system}」で開いてください。`,
   "data:": "data: の URL は開きません。",
   "blob:": "blob: の URL は開きません。",
   "javascript:": "javascript: の URL は開きません。",
-  "devhub:": "devhub: のリンクは DevHub の中の場所で、外では開きません。",
+  [DEVHUB_SCHEME]: "devhub: のリンクは DevHub の中の場所で、外では開きません。",
   [`${PAGE_SCHEME}:`]: "DevHub 自身のページは外では開きません。",
   "about:": "about: の URL は開きません。",
   "chrome:": "chrome: の URL は開きません。",
@@ -60,6 +60,35 @@ export function quotedUrl(url: string): string {
 /** Whether a URL is the web's (`http`, `https`). */
 export function isWebAddress(url: Pick<URL, "protocol">): boolean {
   return url.protocol === "http:" || url.protocol === "https:";
+}
+
+/** `text` read as an address of the web's (`isWebAddress`); undefined: it is none. */
+export function webAddress(text: string): URL | undefined {
+  const url = URL.canParse(text) ? new URL(text) : undefined;
+  return url && isWebAddress(url) ? url : undefined;
+}
+
+/**
+ * Whether a text is a whole address of the web, its `//` written out: what a
+ * browser would mend into one (`https:x`, a space before it) is none.
+ */
+export function isWebUrl(text: string): boolean {
+  return /^https?:\/\//iu.test(text) && URL.canParse(text);
+}
+
+/** An address as a page has it (`http://host` is `http://host/`, its host in ASCII), so that one page's two spellings are one; anything else as it is written. */
+export function spelledAddress(text: string): string {
+  return URL.canParse(text) ? new URL(text).href : text;
+}
+
+/** Whether a text is the address of a file on a machine (`file:`). */
+export function isFileUrl(text: string): boolean {
+  return /^file:/iu.test(text);
+}
+
+/** Whether a picture's target, as a text writes it, is a file, not an address (`https:`, `//host`) nor a place in the text (`#a`). */
+export function namesFile(target: string): boolean {
+  return target !== "" && !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/iu.test(target);
 }
 
 /** The system browser is given the web's pages only. */
@@ -99,7 +128,7 @@ export function pageOutside(
   | { readonly kind: "refused"; readonly reason: string } {
   const link = outsideLink(url);
   if (link.kind === "web") return { kind: "web" };
-  if (container.kind === "local" && /^file:/iu.test(url) && isHtmlFile(url))
+  if (container.kind === "local" && isFileUrl(url) && isHtmlFile(url))
     return { kind: "file", folder: container.folder };
   return {
     kind: "refused",

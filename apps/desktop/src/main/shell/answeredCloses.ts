@@ -7,6 +7,8 @@
  * refusals: the model's (`AppModel.closeRefusal`, `agentRestart`).
  */
 
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import { domainRefusal } from "../../model/requestRefusals.js";
 import type { AppModel } from "../../model/appModel.js";
 import { closeFailureLabel } from "../../model/closeFailureWords.js";
 import {
@@ -14,7 +16,7 @@ import {
 	inspectionLines,
 	LOOSE_COMMITS,
 	type CloseInspectionInputs,
-	type ResourceInspection,
+	busyCount,
 } from "../../model/closeInspection.js";
 import { interruptsNothing } from "../../model/agent.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
@@ -26,7 +28,6 @@ import {
 	ongoingLoss,
 	ongoingReturns,
 } from "../../model/ongoingWork.js";
-import { domainRefusal } from "../../model/wire.js";
 import {
 	closingFolder,
 	worktreeRemoval,
@@ -36,11 +37,8 @@ import type { TellCaller } from "../cli/tell/caller.js";
 import { openAgent, openWorkspace } from "./openNamed.js";
 import type { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import type { WorkspaceClosing } from "./workspaceClosing.js";
-import {
-	looseBeyondTold,
-	looseCommitsKeepIt,
-	type LooseTold,
-} from "./worktreeFolder.js";
+import { looseCommitsKeepIt } from "./worktreeFolder.js";
+import { looseBeyondTold, type LooseTold } from "../../model/looseCommits.js";
 
 export interface AnsweredClosesPorts {
 	readonly model: () => AppModel;
@@ -124,14 +122,14 @@ export interface ClosingTree {
 }
 
 export interface AnsweredCloses {
-	closeAgent(agentId: string): Promise<StoppedAgent>;
+	closeAgent(agentId: AgentId): Promise<StoppedAgent>;
 	/** With `profile`: the switch of profile, the same restart from that one. */
 	restartAgent(
-		agentId: string,
+		agentId: AgentId,
 		profile?: AgentProfile,
 	): Promise<{ readonly busy: boolean }>;
 	closeWorkspace(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		answers: CloseAnswers,
 		tree?: ClosingTree,
 	): Promise<ClosedWorkspace>;
@@ -326,7 +324,7 @@ export function answeredCloses(ports: AnsweredClosesPorts): AnsweredCloses {
 						: worktree === "keep"
 							? "kept"
 							: "removed",
-				busyTerminalProcesses: counted(read.terminalProcesses),
+				busyTerminalProcesses: busyCount(read.terminalProcesses),
 				discarded:
 					read.unsavedEditors.kind === "unsaved"
 						? read.unsavedEditors.tabs
@@ -334,8 +332,4 @@ export function answeredCloses(ports: AnsweredClosesPorts): AnsweredCloses {
 			};
 		},
 	};
-}
-
-function counted(resource: ResourceInspection): number {
-	return resource.kind === "busy" ? resource.count : 0;
 }

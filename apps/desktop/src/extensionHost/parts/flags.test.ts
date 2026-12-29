@@ -1,9 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { git } from "../../model/git.testKit.js";
+import { outermost } from "../../model/pathWithin.js";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { gitReadPaths, outermost, permissionArguments } from "./flags.js";
+import { gitReadPaths, permissionArguments } from "./flags.js";
 
 describe("a part's seat belt", () => {
   it("is Node's permission flags, one per path, never --allow-net", () => {
@@ -72,23 +73,10 @@ describe("gitReadPaths", () => {
   it("finds a checkout's .git, and a linked worktree's common directory", () => {
     const scratch = realpathSync(mkdtempSync(join(tmpdir(), "devhub-git-")));
     try {
-      const git = (cwd: string, ...args: string[]) =>
-        execFileSync("git", args, { cwd, stdio: "ignore" });
       const main = join(scratch, "main");
       mkdirSync(join(main, "src"), { recursive: true });
       git(main, "init", "-q", "-b", "main");
-      git(
-        main,
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit",
-        "-q",
-        "--allow-empty",
-        "-m",
-        "one",
-      );
+      git(main, "commit", "-q", "--allow-empty", "-m", "one");
       git(main, "worktree", "add", "-q", join(scratch, "linked"));
       expect(gitReadPaths(main)).toEqual([join(main, ".git")]);
       // A folder inside the checkout: the .git above it.

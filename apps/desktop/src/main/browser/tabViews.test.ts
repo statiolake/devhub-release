@@ -1,3 +1,4 @@
+import { loopTurn } from "../../model/waiting.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /*
@@ -15,6 +16,8 @@ interface FakeContents {
 	url?: string;
 	/** How many times it was loaded. */
 	loads: number;
+	/** The load fails now, if `loading.held` when it was asked. */
+	failLoad: (error: Error) => void;
 	readonly heard: Map<string, () => void>;
 	/** Its captures asked and not answered yet, in order: each answers with an image (`picture`). */
 	readonly captures: ((answer: Picture | Error) => void)[];
@@ -34,7 +37,9 @@ interface FakeView {
 	background?: string;
 }
 
-const { made, contents, events } = vi.hoisted(() => {
+const { made, contents, events, loading } = vi.hoisted(() => {
+	/** Loads asked now do not end by themselves. */
+	const loading = { held: false };
 	let nextId = 1;
 	const made: FakeView[] = [];
 	/** What was done to the pages, in order: a capture asked, a view shown or hidden. */
@@ -47,6 +52,7 @@ const { made, contents, events } = vi.hoisted(() => {
 			zoom: 1,
 			url: undefined as string | undefined,
 			loads: 0,
+			failLoad: (_error: Error) => undefined as void,
 			heard,
 			captures: [] as ((answer: { url: string } | Error) => void)[],
 			capturePage: (...args: unknown[]) => {
@@ -79,7 +85,10 @@ const { made, contents, events } = vi.hoisted(() => {
 			loadURL: (url: string) => {
 				one.url = url;
 				one.loads += 1;
-				return Promise.resolve();
+				if (!loading.held) return Promise.resolve();
+				return new Promise<void>((_, reject) => {
+					one.failLoad = reject;
+				});
 			},
 			close: () => {
 				one.destroyed = true;
@@ -88,7 +97,7 @@ const { made, contents, events } = vi.hoisted(() => {
 		};
 		return one;
 	}
-	return { made, contents, events };
+	return { made, contents, events, loading };
 });
 
 vi.mock("../electron.js", () => ({
@@ -328,7 +337,7 @@ describe("a page's overlay", () => {
 		overlay.heard.get("focus")?.();
 		// Once the press is done focusing it.
 		expect(focusHost).not.toHaveBeenCalled();
-		await new Promise((done) => setImmediate(done));
+		await loopTurn();
 		expect(focusHost).toHaveBeenCalledTimes(1);
 	});
 
@@ -339,6 +348,35 @@ describe("a page's overlay", () => {
 		const [overlay] = views.overlayOf(page);
 		views.end(page);
 		expect(overlay?.isDestroyed()).toBe(true);
+	});
+});
+
+describe("a page's overlay whose page does not load", () => {
+	const failed = "a page's overlay did not load";
+	const said = async (end: boolean): Promise<string> => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		loading.held = true;
+		try {
+			const { views } = setUp();
+			const page = views.make("persist:devhub-browser");
+			views.lay([place(page, WHOLE)], () => true);
+			const overlay = views.overlayOf(page)[0] as unknown as FakeContents;
+			if (end) views.lay([place(page, undefined)], () => false);
+			overlay.failLoad(new Error("ERR_FAILED"));
+			await loopTurn();
+			return error.mock.calls.flat().join("\n");
+		} finally {
+			loading.held = false;
+			error.mockRestore();
+		}
+	};
+
+	it("is said", async () => {
+		expect(await said(false)).toContain(failed);
+	});
+
+	it("is no fault once it is let go of, whose load that ends", async () => {
+		expect(await said(true)).toBe("");
 	});
 });
 

@@ -10,33 +10,42 @@
  * (`<CR>` on a line opens it), with one jump.
  */
 
+import { primaryOf } from "../types";
 import type { ChangeContext } from "../context";
-import type { Feature, RequestFeature } from "../../../model/languageRequests";
-import { FEATURE_WORDS, noLanguageServer } from "../languageFeatures";
+import type { RequestFeature } from "../../../model/languageRequests";
+import { FEATURE_WORDS, serves } from "../languageFeatures";
 import { jumpOf, showLocationList } from "../locations";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
 
 type Jumping = Extract<
   RequestFeature,
-  "definition" | "declaration" | "typeDefinition" | "implementation"
+  | "definition"
+  | "declaration"
+  | "typeDefinition"
+  | "implementation"
+  | "references"
 >;
 
 interface Options {
   /** Open the target in a split above (`CTRL-W ]`). */
   readonly split?: boolean;
-  /** Several answers are a result list rather than the first one's jump. */
-  readonly list?: boolean;
+  /** A result list rather than the first answer's jump: of several answers, or even of one. */
+  readonly list?: "several" | "always";
 }
 
-/** Ask for `feature` at the primary cursor and go where it answers. */
-function go(ctx: ChangeContext, feature: Jumping, options: Options): void {
-  if (!ctx.features.provides(feature as Feature)) {
-    ctx.error(noLanguageServer(ctx, feature));
-    return;
-  }
-  const head = ctx.cursors.cursors[ctx.cursors.primary].head;
-  const pending = ctx.features.request(feature, { pos: head });
+/** Ask for `feature` at the primary cursor and go where it answers, or list it (`actions/references.ts` too). */
+export function go(
+  ctx: ChangeContext,
+  feature: Jumping,
+  options: Options,
+): void {
+  if (!serves(ctx, feature)) return;
+  const head = primaryOf(ctx.cursors).head;
+  const pending =
+    feature === "references"
+      ? ctx.features.request(feature, { pos: head, includeDeclaration: true })
+      : ctx.features.request(feature, { pos: head });
   ctx.awaitResult(
     pending,
     (after, locations) => {
@@ -46,7 +55,10 @@ function go(ctx: ChangeContext, feature: Jumping, options: Options): void {
         );
         return;
       }
-      if (locations.length > 1 && options.list === true) {
+      if (
+        options.list === "always" ||
+        (options.list === "several" && locations.length > 1)
+      ) {
         showLocationList(
           after,
           `${FEATURE_WORDS[feature]}: ${String(locations.length)} 箇所`,
@@ -89,7 +101,7 @@ export const typeDefinition = defineAction({
   title: "型定義へ移動",
   english: "Go to Type Definition",
   keys: ["gy"],
-  run: (ctx) => go(ctx, "typeDefinition", { list: true }),
+  run: (ctx) => go(ctx, "typeDefinition", { list: "several" }),
 });
 
 export const implementation = defineAction({
@@ -97,5 +109,5 @@ export const implementation = defineAction({
   title: "実装へ移動",
   english: "Go to Implementation",
   keys: ["gI"],
-  run: (ctx) => go(ctx, "implementation", { list: true }),
+  run: (ctx) => go(ctx, "implementation", { list: "several" }),
 });

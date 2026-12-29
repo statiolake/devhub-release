@@ -26,16 +26,23 @@ import {
 import { dirname, join, posix } from "node:path";
 import { gunzipSync, gzipSync, inflateRawSync } from "node:zlib";
 import { type Reason, Refusal } from "../../model/refusal.js";
-import { BLOCK, safePath, tarRecords } from "../tar.js";
+import {
+	padded,
+	safePath,
+	TAR_END,
+	tarFile,
+	fitsHeader,
+	tarHeader,
+	tarRecords,
+	type TarFile,
+	fileMode,
+} from "../tar.js";
 
 /** One entry of an archive, its path relative and normalised. */
 export type ArchiveEntry =
-	| {
+	| (TarFile & {
 			readonly kind: "file";
-			readonly path: string;
-			readonly bytes: Uint8Array;
-			readonly executable: boolean;
-	  }
+	  })
 	| { readonly kind: "directory"; readonly path: string }
 	| {
 			readonly kind: "symlink";
@@ -272,7 +279,7 @@ export function writeEntries(
 			case "file":
 				mkdirSync(dirname(path), { recursive: true });
 				writeFileSync(path, entry.bytes, {
-					mode: entry.executable ? 0o755 : 0o644,
+					mode: fileMode(entry.executable),
 				});
 				break;
 			case "symlink":
@@ -284,41 +291,6 @@ export function writeEntries(
 }
 
 // --- the delivered tar ---------------------------------------------------------
-
-function header(
-	name: string,
-	type: string,
-	size: number,
-	mode: number,
-	link = "",
-): Uint8Array {
-	const block = new Uint8Array(BLOCK);
-	const put = (text: string, start: number, length: number): void => {
-		block.set(new TextEncoder().encode(text).subarray(0, length), start);
-	};
-	const number = (value: number, start: number, length: number): void => {
-		put(`${value.toString(8).padStart(length - 1, "0")}\0`, start, length);
-	};
-	put(name, 0, 100);
-	number(mode, 100, 8);
-	number(0, 108, 8);
-	number(0, 116, 8);
-	number(size, 124, 12);
-	number(0, 136, 12);
-	put("        ", 148, 8);
-	put(type, 156, 1);
-	put(link, 157, 100);
-	put("ustar\x0000", 257, 8);
-	let sum = 0;
-	for (const byte of block) sum += byte;
-	put(`${sum.toString(8).padStart(6, "0")}\0 `, 148, 8);
-	return block;
-}
-
-function padded(bytes: Uint8Array): Uint8Array[] {
-	const rest = bytes.length % BLOCK;
-	return rest === 0 ? [bytes] : [bytes, new Uint8Array(BLOCK - rest)];
-}
 
 function paxHeader(records: Record<string, string>): Uint8Array[] {
 	const body = Object.entries(records)
@@ -333,7 +305,10 @@ function paxHeader(records: Record<string, string>): Uint8Array[] {
 		})
 		.join("");
 	const bytes = new TextEncoder().encode(body);
-	return [header("././@PaxHeader", "x", bytes.length, 0o644), ...padded(bytes)];
+	return [
+		tarHeader("././@PaxHeader", "x", bytes.length, 0o644),
+		...padded(bytes),
+	];
 }
 
 /** `directory`'s tree as one tar, the same bytes for the same tree. */
@@ -346,45 +321,30 @@ export function treeTar(directory: string): Uint8Array {
 			const full = join(directory, path);
 			const stat = lstatSync(full);
 			const records: Record<string, string> = {};
-			const shortName =
-				Buffer.byteLength(path) < 100 ? path : "devhub-long-name";
+			const shortName = fitsHeader(path) ? path : "devhub-long-name";
 			if (shortName !== path) records["path"] = path;
 			if (stat.isSymbolicLink()) {
 				const target = readlinkSync(full);
-				if (Buffer.byteLength(target) >= 100) records["linkpath"] = target;
+				if (!fitsHeader(target)) records["linkpath"] = target;
 				if (Object.keys(records).length > 0) parts.push(...paxHeader(records));
 				parts.push(
-					header(
-						shortName,
-						"2",
-						0,
-						0o777,
-						Buffer.byteLength(target) < 100 ? target : "",
-					),
+					tarHeader(shortName, "2", 0, 0o777, fitsHeader(target) ? target : ""),
 				);
 			} else if (stat.isDirectory()) {
 				if (Object.keys(records).length > 0) parts.push(...paxHeader(records));
-				parts.push(header(shortName, "5", 0, 0o755));
+				parts.push(tarHeader(shortName, "5", 0, 0o755));
 				visit(path);
 			} else if (stat.isFile()) {
 				const bytes = new Uint8Array(readFileSync(full));
 				if (Object.keys(records).length > 0) parts.push(...paxHeader(records));
-				parts.push(
-					header(
-						shortName,
-						"0",
-						bytes.length,
-						(stat.mode & 0o111) !== 0 ? 0o755 : 0o644,
-					),
-					...padded(bytes),
-				);
+				parts.push(...tarFile(shortName, bytes, (stat.mode & 0o111) !== 0));
 			} else {
 				throw new Error(`${full} is not a file, a directory or a link`);
 			}
 		}
 	};
 	visit("");
-	parts.push(new Uint8Array(BLOCK * 2));
+	parts.push(TAR_END);
 	return new Uint8Array(Buffer.concat(parts));
 }
 

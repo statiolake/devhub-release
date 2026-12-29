@@ -2,18 +2,15 @@
  * How an extension stands against the settings, what mends it, and in what words.
  */
 
+import type { ExtensionState, ExtensionStatus } from "./extensions/status.js";
 import { languageOf } from "./extensions/manifest.js";
-import type {
-  ExtensionStateWire,
-  ExtensionStatusWire,
-} from "../ipc/extensions.js";
 
 /**
  * What an extension in this state needs before it can run as the settings
  * have it, which is a press of the person's; undefined: no press here helps.
  */
 export function extensionNeeds(
-  state: ExtensionStateWire,
+  state: ExtensionState,
 ): "install" | "allow" | undefined {
   switch (state) {
     case "not-installed":
@@ -35,6 +32,17 @@ const NOT_INSTALLED = "未インストール";
 
 const DAMAGED = "破損";
 
+/** What installing `version` over what `row` says is there does to it. */
+export function extensionInstallWords(
+  version: string,
+  row: Pick<ExtensionStatus, "state" | "installedTag"> | undefined,
+): string {
+  if (row?.state === "damaged") return `${version} を再インストール`;
+  return row?.installedTag === undefined
+    ? `${version} をインストール`
+    : `${version} に更新`;
+}
+
 /**
  * How a declared, enabled extension does not match what is installed, or
  * `undefined` when it matches: not installed, installed at another tag,
@@ -43,7 +51,7 @@ const DAMAGED = "破損";
  * (`ExtensionService.mismatched`), what Settings ▸ Extensions lists first,
  * and what its Install / update all mends, one press for them all.
  */
-export function extensionMismatch(row: ExtensionStatusWire):
+export function extensionMismatch(row: ExtensionStatus):
   | {
       readonly chip: string;
       readonly action: string;
@@ -55,23 +63,16 @@ export function extensionMismatch(row: ExtensionStatusWire):
   const { version, installedTag } = row;
   if (needs === "allow")
     return { needs, chip: "許可が必要", action: `${version} を許可` };
-  if (row.state === "damaged")
-    return {
-      needs,
-      chip: DAMAGED,
-      action: `${version} を再インストールして許可`,
-    };
-  return installedTag === undefined
-    ? {
-        needs,
-        chip: NOT_INSTALLED,
-        action: `${version} をインストールして許可`,
-      }
-    : {
-        needs,
-        chip: `版が異なる: ${installedTag} → ${version}`,
-        action: `${version} に更新して許可`,
-      };
+  return {
+    needs,
+    chip:
+      row.state === "damaged"
+        ? DAMAGED
+        : installedTag === undefined
+          ? NOT_INSTALLED
+          : `版が異なる: ${installedTag} → ${version}`,
+    action: `${extensionInstallWords(version, row)}して許可`,
+  };
 }
 
 /** When an installed, allowed extension starts: its manifest's `activation`. */
@@ -84,7 +85,7 @@ function startWords(activation: readonly string[] = []): string {
 }
 
 /** What a row's state says, in a few words: its line in Settings ▸ Extensions. */
-export function extensionStateWords(row: ExtensionStatusWire): string {
+export function extensionStateWords(row: ExtensionStatus): string {
   switch (row.state) {
     case "not-installed":
       return row.installedTag === undefined
@@ -123,7 +124,7 @@ export function extensionStateWords(row: ExtensionStatusWire): string {
  */
 export function extensionNotRunning(
   row: Pick<
-    ExtensionStatusWire,
+    ExtensionStatus,
     | "repository"
     | "title"
     | "state"

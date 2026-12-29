@@ -23,7 +23,7 @@
  *   program (ruff's binary in its wheel's scripts) runs as itself.
  */
 
-import { Refusal } from "../../model/refusal.js";
+import { numbersAtLeast } from "../../model/versions.js";
 import {
 	existsSync,
 	mkdirSync,
@@ -33,11 +33,9 @@ import {
 } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { LockedArtifact } from "./lock.js";
-import { runToEnd } from "../terminal/programRun.js";
-import { cannotInstall, SERVER_INSTALL_TIMEOUT_MS } from "./registry.js";
+import { byUrl, type LockedArtifact } from "./lock.js";
+import { cannotInstall, runInstaller, installFailed } from "./registry.js";
 import { placeTargetName, type PlaceTarget } from "./target.js";
-import { childEnvironmentMade } from "../shell/loginEnvironment.js";
 
 /** How pip is run here. */
 export interface PipProgram {
@@ -60,7 +58,9 @@ export function pipPlatform(
 		place.arch === here.arch &&
 		place.libc === here.libc &&
 		(place.libc !== "gnu" ||
-			compareVersions(place.libcVersion, here.libcVersion) >= 0)
+			(place.libcVersion === undefined || here.libcVersion === undefined
+				? place.libcVersion === here.libcVersion
+				: numbersAtLeast(place.libcVersion, here.libcVersion)))
 	)
 		return [];
 	const arch =
@@ -108,37 +108,15 @@ export function pipPlatform(
 	];
 }
 
-function compareVersions(
-	a: readonly number[] | undefined,
-	b: readonly number[] | undefined,
-): number {
-	if (a === undefined || b === undefined) return a === b ? 0 : -1;
-	for (let index = 0; index < Math.max(a.length, b.length); index++) {
-		const difference = (a[index] ?? 0) - (b[index] ?? 0);
-		if (difference !== 0) return difference;
-	}
-	return 0;
-}
-
-/** pip, run to its end: what it printed, its errors last. */
-async function run(
-	python: string,
-	args: readonly string[],
-	cwd: string,
-): Promise<{ code: number | null; output: string }> {
-	const { code, stdout, stderr } = await runToEnd({
+/** pip, run to its end. */
+const run = (python: string, args: readonly string[], cwd: string) =>
+	runInstaller({
 		file: python,
 		name: "pip",
 		args: ["-I", "-m", "pip", ...args],
 		cwd,
-		env: { ...(await childEnvironmentMade()), PIP_CONFIG_FILE: "/dev/null" },
-		timeoutMs: SERVER_INSTALL_TIMEOUT_MS,
+		env: { PIP_CONFIG_FILE: "/dev/null" },
 	});
-	return {
-		code,
-		output: `${stdout.toString("utf8")}${stderr.toString("utf8")}`,
-	};
-}
 
 /**
  * `pip install` of `specs` into `<directory>/site` for `place`, wheels only;
@@ -195,11 +173,7 @@ export async function pipInstall(
 				`${placeTargetName(place)} 向けの wheel が見つかりませんでした（pip: ${said}）。DevHub は wheel だけをインストールし、ソースからはビルドしません。`,
 			);
 		}
-		const last = lines.slice(-5).join(" / ");
-		throw new Refusal(
-			`pip install ${specs.join(" ")} failed (exit ${String(code)}): ${last}`,
-			`pip install ${specs.join(" ")} に失敗しました（pip: ${last}）。`,
-		);
+		throw installFailed("pip", specs, { code, output });
 	}
 	return pipArtifacts(report);
 }
@@ -220,7 +194,7 @@ export function pipArtifacts(report: string): LockedArtifact[] {
 			const digest = one.download_info?.archive_info?.hashes?.sha256;
 			return url === undefined || digest === undefined ? [] : [{ url, digest }];
 		})
-		.sort((a, b) => a.url.localeCompare(b.url));
+		.sort(byUrl);
 }
 
 /** `console_scripts` of every distribution in `site`: name → `module:attr`. */

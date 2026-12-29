@@ -1,20 +1,22 @@
 /**
  * A task's places as its page and its popover draw them: the rules are
- * `model/taskPlaces.ts`.
+ * `ipc/taskPlaces.ts`.
  */
 
+import type { AgentId } from "../../model/ids";
 import { createContext, useContext } from "react";
 import type { AppSnapshotWire, WorkspaceWire } from "../../ipc/appShell";
 import type { LinkTarget } from "../../ipc/links";
 import type { TaskWire } from "../../ipc/orchestratorBoard";
 import { repositoryName } from "../../model/github";
+import { onThisMac } from "../../model/location";
 import {
   shownAgents,
   taskFolders,
   taskLinkTarget,
   taskRepository,
   workspaceOfTaskAgent,
-} from "../../model/taskPlaces";
+} from "../../ipc/taskPlaces";
 import { useAgentsPart } from "./AgentsContext";
 import type { ThreadPlaces } from "./orchestratorRichText";
 
@@ -28,7 +30,7 @@ export function taskPlaces(
   return {
     bases: taskFolders(task, workspaces, orchestratorFolder),
     workspaces: workspaces
-      .filter((one) => one.location.kind === "local")
+      .filter(onThisMac)
       .map((one) => ({ id: one.id, root: one.root })),
     ...(repository === undefined
       ? {}
@@ -59,7 +61,7 @@ export const LinkWorkspaces = createContext<
 /** A task's `taskLinkTarget`, for the Agent preferred. */
 export function useTaskLinks(
   task: TaskWire,
-): (prefer?: string) => LinkTarget | undefined {
+): (prefer?: AgentId) => LinkTarget | undefined {
   const workspaces = useContext(LinkWorkspaces);
   if (workspaces === undefined)
     throw new Error("a task's links are drawn outside the board's pages");
@@ -71,7 +73,7 @@ export function useTaskLinks(
 /** A Workspace a task is worked in, as its chip names and selects it. */
 export interface TaskWorkspace extends Pick<WorkspaceWire, "id" | "label"> {
   /** The agent it is drawn beside: the first shown that is in it. */
-  readonly beside?: string;
+  readonly beside?: AgentId;
 }
 
 /**
@@ -82,7 +84,7 @@ export interface TaskWorkspace extends Pick<WorkspaceWire, "id" | "label"> {
  */
 export function useTaskWorkspaces(
   task: TaskWire,
-  contact: string | undefined,
+  contact: AgentId | undefined,
 ): readonly TaskWorkspace[] {
   const open = useContext(LinkWorkspaces) ?? [];
   const first = useTaskLinks(task)(contact)?.workspaceId;

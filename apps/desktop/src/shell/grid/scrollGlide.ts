@@ -26,6 +26,8 @@
  * ghost and draws.
  */
 
+import { clamp } from "../../model/clamp";
+import { onPixel } from "../cssZoom";
 import {
   FRAME_MS,
   glideOn,
@@ -87,23 +89,27 @@ export function isGliding(view: ScrollView): boolean {
   return view.glide !== undefined;
 }
 
+/** The first and the last scroll position there is something to draw at. */
+interface RowRange {
+  readonly lo: number;
+  readonly hi: number;
+}
+
 /**
  * Where the display may stand: wherever the grid (the screen's rows, and
  * `below` pixels of rows drawn under them) or the snapshot covers the whole
  * screen.
  */
-export function drawnRange(
-  view: ScrollView,
-  below: number,
-): { lo: number; hi: number } {
+export function drawnRange(view: ScrollView, below: number): RowRange {
   const g = view.ghost;
   return g === undefined
     ? { lo: 0, hi: Math.max(0, below) }
     : { lo: Math.min(0, g), hi: Math.max(0, below, g) };
 }
 
-function clampTo(v: number, range: { lo: number; hi: number }): number {
-  return Math.min(range.hi, Math.max(range.lo, v));
+/** `v`, or the end of `range` it is past. */
+export function clampTo(v: number, range: RowRange): number {
+  return clamp(v, range.lo, range.hi);
 }
 
 /** Where the display is at `now`, and how fast it goes. */
@@ -234,5 +240,5 @@ export function stepGlide(
     view.vel = 0.5 * view.vel + 0.5 * v;
   }
   view.seen = { off: view.off, at: now };
-  view.off = Math.round(view.off * dpr) / dpr;
+  view.off = onPixel(view.off, dpr);
 }

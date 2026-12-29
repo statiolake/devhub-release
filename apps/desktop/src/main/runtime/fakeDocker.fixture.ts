@@ -1,5 +1,8 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { containerAttachment } from "../../model/container.js";
+import { ContainerToolchains, type ContainerMachine } from "./container.js";
+import { noDelivery } from "./toolDelivery.testKit.js";
 
 /**
  * A `docker` that is a script, over a state directory (`container.test.ts`,
@@ -15,7 +18,7 @@ import { join } from "node:path";
  */
 
 /** `docker` on the machine, as a script over a state directory. */
-export function fakeDockerScript(state: string): string {
+function fakeDockerScript(state: string): string {
 	return `#!/bin/sh
 state='${state}'
 printf '%s\\n' "$*" >> "$state/log"
@@ -98,4 +101,25 @@ export async function fakeContainers(
 			await writeFile(join(state, `stopped-${each.id}`), "");
 		}
 	}
+}
+
+/** The fake `docker` in `state` (made when it is not there), and the toolchains DevHub makes with it. */
+export async function fakeDocker(state: string) {
+	await mkdir(state, { recursive: true });
+	const docker = join(state, "docker");
+	await writeFile(docker, fakeDockerScript(state), { mode: 0o755 });
+	const toolchains = new ContainerToolchains({ delivery: noDelivery, docker });
+	return {
+		docker,
+		toolchains,
+		/** The toolchain of the container named `name`, for a Workspace at `folder` of `machine`. */
+		named: (name: string, machine: ContainerMachine, folder = "/src/api") =>
+			toolchains.toolchainFor({
+				machine,
+				folder,
+				attachment: containerAttachment({ ref: { by: "name", name } }),
+			}),
+		/** Every argv it was run with, a line each. */
+		log: () => readFile(join(state, "log"), "utf8"),
+	};
 }

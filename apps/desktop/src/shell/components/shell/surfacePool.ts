@@ -2,12 +2,12 @@ import { agentSurfaceKey } from "../../../ipc/terminal";
 import type { AppSnapshotWire } from "../../../ipc/appShell";
 import type { AgentPresentation } from "../../../model/agentProfile";
 import { beingClosed } from "../../../model/close";
-import type { WorkspaceId } from "../../../model/ids";
+import type { WorkspaceId, AgentId } from "../../../model/ids";
 
 /** One mounted Agent pane: what the pool needs to keep it, and its label. */
 export interface PooledSurface {
   readonly key: string;
-  readonly agentId: string;
+  readonly agentId: AgentId;
   /** The Workspace the Agent is in. */
   readonly workspaceId: WorkspaceId;
   readonly label: string;

@@ -9,12 +9,20 @@
  * again from the start, each request the row it is already.
  */
 
-import { asRecord } from "../../model/record.js";
-import { THIS_MACHINE, type MachineId } from "../../model/machineId.js";
-import type { SessionId } from "../../model/ids.js";
+import { finiteNumber } from "../../model/jsonValue.js";
+import { usageOf } from "./usageStore.js";
+import type { LeaveOut } from "../storage/jsonFile.js";
+import { ASIDES_NAME } from "../../model/aside.js";
+import { asRecord, listIn } from "../../model/record.js";
+import {
+	THIS_MACHINE,
+	type MachineId,
+	isMachineId,
+} from "../../model/machineId.js";
+import { asSessionId, type SessionId, sessionId } from "../../model/ids.js";
 import type { SessionOwner } from "../../model/tokenReport.js";
 import type { UsageEvent } from "../../model/tokenRequest.js";
-import { isTokenCli } from "../../model/tokenTranscripts.js";
+import { isTokenCli, UNNAMED_MODEL } from "../../model/tokenTranscripts.js";
 import type { SessionKey, UsageStore } from "./usageStore.js";
 
 /** Whether a request of `session` on `machine` at `at` was paid for by the API key. */
@@ -29,10 +37,7 @@ type Heard = Parameters<UsageStore["heard"]>[0][number];
 /** How many requests are written at a time: main's own time, between turns. */
 const AT_ONCE = 2_000;
 
-const list = (value: unknown): readonly unknown[] =>
-	Array.isArray(value) ? value : [];
-const number = (value: unknown): number =>
-	typeof value === "number" && Number.isFinite(value) ? value : 0;
+const number = (value: unknown): number => finiteNumber(value) ?? 0;
 const text = (value: unknown): string | undefined =>
 	typeof value === "string" && value !== "" ? value : undefined;
 
@@ -51,42 +56,48 @@ export async function importIndex(
 	store: UsageStore,
 	value: unknown,
 	billed: Billed,
+	leaveOut: LeaveOut,
 ): Promise<void> {
 	const saved = asRecord(value);
 	const owners: (SessionKey & { owner: SessionOwner })[] = [];
-	for (const one of list(saved?.["owners"])) {
-		const [name, known] = list(one);
-		const [machine, cli, session] = String(name).split("\u0000");
+	for (const one of listIn(saved?.["owners"])) {
+		const [name, known] = listIn(one);
+		const [machine, cli, said] = String(name).split("\u0000");
+		const session = asSessionId(said);
 		const owner = asRecord(known);
-		if (session === undefined || cli === undefined || !isTokenCli(cli))
+		if (cli === undefined || !isTokenCli(cli)) continue;
+		if (!isMachineId(machine) || session === undefined) {
+			leaveOut(usageOf(said), "its owner's key is no session's");
 			continue;
+		}
 		if (text(owner?.["name"]) === undefined) continue;
 		owners.push({
-			machine: machine as MachineId,
+			machine,
 			cli,
-			session: session as SessionId,
+			session,
 			owner: owner as unknown as SessionOwner,
 		});
 	}
 	store.owned(owners);
 
-	const files = list(asRecord(saved?.["index"])?.["files"]).flatMap((one) => {
+	const files = listIn(asRecord(saved?.["index"])?.["files"]).flatMap((one) => {
 		const file = asRecord(one);
 		const cli = text(file?.["cli"]);
-		const machine = text(file?.["machine"]) as MachineId | undefined;
-		const session = text(file?.["session"]) as SessionId | undefined;
-		return file === undefined ||
-			cli === undefined ||
-			!isTokenCli(cli) ||
-			machine === undefined ||
-			session === undefined
-			? []
-			: [{ file, key: { machine, cli, session } }];
+		const machine = file?.["machine"];
+		const session = asSessionId(file?.["session"]);
+		if (file === undefined || cli === undefined || !isTokenCli(cli)) return [];
+		if (isMachineId(machine) && session !== undefined)
+			return [{ file, key: { machine, cli, session } }];
+		leaveOut(
+			usageOf(file["session"]),
+			"it is no session of a CLI on a machine",
+		);
+		return [];
 	});
 	/** The sessions besides its first that say a request. */
 	const others = new Map<string, SessionKey[]>();
 	for (const { file, key } of files)
-		for (const copied of list(file["copies"])) {
+		for (const copied of listIn(file["copies"])) {
 			const known = others.get(String(copied)) ?? [];
 			others.set(String(copied), [...known, key]);
 		}
@@ -101,19 +112,19 @@ export async function importIndex(
 				? {}
 				: { subagent, label }),
 		});
-		for (const one of list(file["records"])) {
+		for (const one of listIn(file["records"])) {
 			const record = asRecord(one);
 			const id = text(record?.["k"]);
 			if (record === undefined || id === undefined) continue;
 			const at = number(record["t"]);
-			const [input, output, cacheRead, cacheWrite5m, cacheWrite1h] = list(
+			const [input, output, cacheRead, cacheWrite5m, cacheWrite1h] = listIn(
 				record["c"],
 			).map(number);
 			const of = text(record["s"]);
 			const request: UsageEvent = {
 				key: id,
 				at,
-				model: text(record["m"]) ?? "unknown",
+				model: text(record["m"]) ?? UNNAMED_MODEL,
 				counts: {
 					input: input ?? 0,
 					output: output ?? 0,
@@ -142,30 +153,37 @@ export async function importIndex(
 export async function importAsides(
 	store: UsageStore,
 	value: unknown,
+	leaveOut: LeaveOut,
 ): Promise<void> {
 	const owner: SessionOwner = {
-		name: "横の質問",
+		name: ASIDES_NAME,
 		machine: THIS_MACHINE,
 		role: "unmanaged",
 	};
 	await putAll(
 		store,
-		list(value).flatMap((one, index) => {
+		listIn(value).flatMap((one, index) => {
 			const aside = asRecord(one);
 			const counts = asRecord(aside?.["counts"]);
-			if (aside === undefined || counts === undefined) return [];
+			if (aside === undefined || counts === undefined) {
+				leaveOut(
+					`${String(index + 1)} 件目のサイドの質問の使用量`,
+					"it has no counts",
+				);
+				return [];
+			}
 			const at = number(aside["at"]);
 			return [
 				{
 					machine: THIS_MACHINE,
 					cli: "claude" as const,
-					session: "side-questions" as SessionId,
+					session: sessionId("side-questions"),
 					owner,
 					api: true,
 					request: {
 						key: `aside:${String(at)}:${String(index)}`,
 						at,
-						model: text(aside["model"]) ?? "unknown",
+						model: text(aside["model"]) ?? UNNAMED_MODEL,
 						counts: {
 							input: number(counts["input"]),
 							output: number(counts["output"]),

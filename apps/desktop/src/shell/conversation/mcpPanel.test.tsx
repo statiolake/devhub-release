@@ -8,6 +8,7 @@
  * links to the default browser and a line typed under it sent to its prompt.
  */
 
+import { aMcpSignIn } from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -278,13 +279,12 @@ describe("the MCP panel", () => {
 describe("a sign-in in the MCP panel", () => {
   const URL =
     "https://auth.example.com/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A43117%2Fcallback";
-  const running: McpSignIn = {
+  const running: McpSignIn = aMcpSignIn({
     server: "linear",
     phase: "running",
     output: `Open this URL: ${URL}\nPaste the redirect URL: `,
     callback: { kind: "forwarded", port: 43117, to: "build-box" },
-    failure: undefined,
-  };
+  });
 
   it("opens on the server being signed in to, shows what the command printed with its URL a link to the default browser, and the forward", () => {
     const { calls } = draw({ ...NO_MCP, servers: SERVERS }, actions(), running);

@@ -39,10 +39,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from product_metadata import PRODUCT, PRODUCT_FILE, devhub_version
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
-DESKTOP_DIR = REPO_ROOT / "apps" / "desktop"
+from product_metadata import DESKTOP_DIR, PRODUCT, PRODUCT_FILE, REPO_ROOT, devhub_version, npm_electron
 
 APP_NAME = PRODUCT["nameShort"]
 BUNDLE_IDENTIFIER = PRODUCT["darwinBundleIdentifier"]
@@ -58,16 +55,9 @@ BASE_PRODUCT_NAME = "Electron"
 def base_app() -> Path:
 	"""npm's `Electron.app`, the version apps/desktop/package.json pins.
 
-	Asked of `apps/desktop/scripts/electron-path.sh`, which downloads the
-	binary the first time and prints `.../Electron.app/Contents/MacOS/Electron`.
+	The program there is `.../Electron.app/Contents/MacOS/Electron`.
 	"""
-	executable = subprocess.run(
-		[str(DESKTOP_DIR / "scripts" / "electron-path.sh")],
-		check=True,
-		capture_output=True,
-		text=True,
-	).stdout.strip()
-	return Path(executable).parents[2]
+	return npm_electron(DESKTOP_DIR).parents[2]
 
 
 # What "About DevHub" says about who made it. The macOS About panel reads this
@@ -83,7 +73,7 @@ def copyright_line(license_text: str) -> str:
 	raise SystemExit("LICENSE has no `Copyright` line for the bundle's About panel")
 
 
-COPYRIGHT = copyright_line((Path(__file__).resolve().parent.parent / "LICENSE").read_text())
+COPYRIGHT = copyright_line((REPO_ROOT / "LICENSE").read_text())
 
 
 # What macOS shows in the microphone prompt, the first time the GUI Agent

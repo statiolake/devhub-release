@@ -172,10 +172,23 @@ func TestHubKillEndsTheChildsWholeGroup(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	h.send(frameKill, 4, []byte("TERM"))
+	h.send(frameKill, 4, []byte("SIGTERM"))
 	_, _, exit := h.until(4)
 	if exit.Signal == nil && (exit.Code == nil || *exit.Code == 0) {
 		t.Fatalf("exit %+v after a kill", exit)
+	}
+}
+
+func TestHubSendsTheSignalItIsAskedFor(t *testing.T) {
+	h := startHub(t)
+	h.start(6, "trap 'exit 7' PIPE; echo ready; while :; do sleep 0.05; done", "none")
+	if frame := h.next(); frame.kind != frameStdout {
+		t.Fatalf("frame %d before the child was ready", frame.kind)
+	}
+	h.send(frameKill, 6, []byte("SIGPIPE"))
+	_, _, exit := h.until(6)
+	if exit.Code == nil || *exit.Code != 7 {
+		t.Fatalf("exit %+v, not the child's own answer to SIGPIPE", exit)
 	}
 }
 

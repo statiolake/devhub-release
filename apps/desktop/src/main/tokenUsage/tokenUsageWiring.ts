@@ -14,14 +14,15 @@
  *   (`importEarlier.ts`).
  */
 
+import { processProfileOf } from "../secrets/secretLaunch.js";
+import type { TokenQuery, TokenReport } from "../../model/tokenUsage.js";
 import { isThisMachine, type MachineId } from "../../model/machineId.js";
 import { failureText } from "../../model/failure.js";
-import { type SessionId, agentProfileId } from "../../model/ids.js";
+import { type SessionId, type AgentId } from "../../model/ids.js";
 import { join } from "node:path";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import type { SessionOwner } from "../../model/tokenReport.js";
 import { isTokenCli, type TokenCli } from "../../model/tokenTranscripts.js";
-import type { TokenQueryWire, TokenReportWire } from "../../ipc/tokenUsage.js";
 import { claudeConfigDirectory } from "../agent/conversation/claude/sessions.js";
 import { codexHome } from "../agent/conversation/codex/sessions.js";
 import type { SessionProfile } from "../agent/conversation/sessionReading.js";
@@ -36,9 +37,12 @@ import {
 	type TokenReportContext,
 	type LostSource,
 	type TokenSource,
+	type RemoteRead,
 } from "./tokenUsageService.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import {
+	type LeaveOut,
+	saidWithoutSome,
 	goneOnWithout,
 	readJsonFileAsync,
 	setAside,
@@ -46,6 +50,7 @@ import {
 import { USER_DATA_FILES } from "../storage/recordFiles.js";
 import { importAsides, importIndex, type Billed } from "./importEarlier.js";
 import { UsageStore } from "./usageStore.js";
+import { orLate } from "../orLate.js";
 
 /** What an earlier DevHub kept of the transcripts, and of the side questions answered on the API. */
 const EARLIER_INDEX = "token-usage.json";
@@ -67,23 +72,26 @@ export interface TokenUsagePorts {
 	machines(): readonly { readonly id: MachineId; readonly runtime: Runtime }[];
 	/** Every Claude and Codex Agent open now, and who it is. */
 	agents(): readonly {
-		readonly id: string;
+		readonly id: AgentId;
 		readonly cli: TokenCli;
 		readonly owner: SessionOwner;
 	}[];
 	/** The CLI session an Agent runs, as its CLI says; undefined: not yet. */
-	sessionOf(agentId: string): Promise<SessionId | undefined>;
+	sessionOf(agentId: AgentId): Promise<SessionId | undefined>;
 	context(): TokenReportContext;
 	/** A file of it did not read, for the person to be told. */
 	fileSaid(said: FileSaid): void;
 }
 
+/** Whether the hosts' transcripts are read first, and for how long. */
+export interface ReportOptions {
+	readonly remote?: RemoteRead;
+	readonly deadlineMs?: number;
+}
+
 export interface TokenUsage {
 	/** A report, after a reading (bounded by `deadlineMs`). */
-	report(
-		query: TokenQueryWire,
-		options?: { readonly remote?: "due" | "now"; readonly deadlineMs?: number },
-	): Promise<TokenReportWire>;
+	report(query: TokenQuery, options?: ReportOptions): Promise<TokenReport>;
 	/** An Agent's CLI was answered: kept at once (`TokenUsageService.heard`). */
 	heard: TokenUsageService["heard"];
 	/** DevHub's own API-billed cost from `from` to `to`, from what is kept so far (`TokenUsageService.apiBilledCost`). */
@@ -95,18 +103,14 @@ export interface TokenUsage {
 }
 
 const sessionProfile = (profile: ConfiguredAgentProfile): SessionProfile => ({
-	id: agentProfileId(profile.id),
+	...processProfileOf(profile),
 	kind: profile.kind,
 	command: profile.command,
-	args: profile.args,
-	env: new Map(Object.entries(profile.env)),
-	displayName: profile.display_name,
-	secretEnv: new Map(Object.entries(profile.secret_env ?? {})),
 });
 
 export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 	const machines = new Map<MachineId, TranscriptMachine>();
-	const sessions = new Map<string, { session?: SessionId; at: number }>();
+	const sessions = new Map<AgentId, { session?: SessionId; at: number }>();
 	const path = join(ports.userDataPath, USER_DATA_FILES.tokenUsage);
 	const { store, refused } = UsageStore.open(path);
 	if (refused !== undefined) ports.fileSaid(refused);
@@ -119,11 +123,13 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 			for (const [file, take] of [
 				[
 					join(ports.userDataPath, EARLIER_INDEX),
-					(value: unknown) => importIndex(into, value, ports.billed),
+					(value: unknown, leaveOut: LeaveOut) =>
+						importIndex(into, value, ports.billed, leaveOut),
 				],
 				[
 					join(ports.stateFolder, EARLIER_ASIDES),
-					(value: unknown) => importAsides(into, value),
+					(value: unknown, leaveOut: LeaveOut) =>
+						importAsides(into, value, leaveOut),
 				],
 			] as const) {
 				const read = await readJsonFileAsync(
@@ -136,8 +142,12 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 				}));
 				if (read.refused !== undefined) ports.fileSaid(read.refused);
 				if (read.value === undefined) continue;
-				await take(read.value);
-				setAside(file, "imported");
+				const left: { readonly record: string; readonly why: string }[] = [];
+				await take(read.value, (record, why) => {
+					left.push({ record, why });
+				});
+				const copy = setAside(file, "imported");
+				if (left.length > 0) ports.fileSaid(saidWithoutSome(file, left, copy));
 			}
 		},
 		sources: async () => {
@@ -222,13 +232,11 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 			})();
 			// A slow host never holds the answer up: it is given with what is
 			// read so far, and the reading goes on.
-			await Promise.race([
+			await orLate(
 				reading.catch(() => undefined),
-				new Promise((resolve) => {
-					const timer = setTimeout(resolve, options.deadlineMs ?? 10_000);
-					(timer as unknown as { unref?: () => void }).unref?.();
-				}),
-			]);
+				options.deadlineMs ?? 10_000,
+				undefined,
+			);
 			return service.report(query, ports.context());
 		},
 		heard: (uses) => service.heard(uses),

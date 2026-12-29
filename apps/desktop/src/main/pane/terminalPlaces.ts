@@ -6,17 +6,24 @@
  * file of its own beside the state, which follows (`storage/keptFile.ts`).
  */
 
+import { ptyIdWritten, type PtyId } from "../../model/ptyId.js";
+import type { PageId } from "../../model/pageId.js";
 import { isRecord } from "../../model/record.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { KeptFile } from "../storage/keptFile.js";
-import { JsonShapeRefused } from "../storage/jsonFile.js";
+import {
+	eachRead,
+	JsonShapeRefused,
+	type LeaveOut,
+} from "../storage/jsonFile.js";
+import { named } from "../../model/cutText.js";
 import type { PaneContext } from "./ports.js";
 
 /** How long a change waits for others: a `cd` is followed by more. */
 const FOLLOWS_MS = 1_000;
 
 export class TerminalPlaces {
-	readonly #places: KeptFile<Map<string, PaneContext>>;
+	readonly #places: KeptFile<Map<PtyId, PaneContext>>;
 
 	constructor(path: string) {
 		this.#places = new KeptFile(path, {
@@ -33,12 +40,12 @@ export class TerminalPlaces {
 		return this.#places.refused;
 	}
 
-	of(pane: string): PaneContext | undefined {
+	of(pane: PageId): PaneContext | undefined {
 		return this.#places.value.get(pane);
 	}
 
 	/** The PTY server read terminal `pane` there. */
-	seen(pane: string, place: PaneContext): void {
+	seen(pane: PtyId, place: PaneContext): void {
 		const before = this.#places.value.get(pane);
 		if (
 			before !== undefined &&
@@ -55,14 +62,14 @@ export class TerminalPlaces {
 	 * container's shell has none there: that it is the container's stays. A
 	 * PTY never `seen` is no terminal pane's (an Agent's).
 	 */
-	moved(pane: string, cwd: string): void {
-		const before = this.#places.value.get(pane);
+	moved(pty: PtyId, cwd: string): void {
+		const before = this.#places.value.get(pty);
 		if (cwd === "" || before === undefined || before.container === true) return;
-		this.seen(pane, { cwd });
+		this.seen(pty, { cwd });
 	}
 
 	/** The panes the trees hold now: the rest are forgotten. */
-	keepOnly(held: ReadonlySet<string>): void {
+	keepOnly(held: ReadonlySet<PtyId>): void {
 		let changed = false;
 		for (const pane of this.#places.value.keys())
 			if (!held.has(pane)) changed = this.#places.value.delete(pane) || changed;
@@ -70,18 +77,31 @@ export class TerminalPlaces {
 	}
 }
 
-function decodePlaces(value: unknown): Map<string, PaneContext> {
-	const wrong = () =>
-		new JsonShapeRefused("it is not DevHub's record of where terminals were");
-	if (!isRecord(value)) throw wrong();
-	for (const place of Object.values(value as Record<string, unknown>)) {
-		const { cwd, container } = (place ?? {}) as Record<string, unknown>;
-		if (
-			typeof place !== "object" ||
-			(cwd !== undefined && typeof cwd !== "string") ||
-			(container !== undefined && container !== true)
-		)
-			throw wrong();
-	}
-	return new Map(Object.entries(value as Record<string, PaneContext>));
+function decodePlaces(
+	value: unknown,
+	leaveOut: LeaveOut,
+): Map<PtyId, PaneContext> {
+	if (!isRecord(value))
+		throw new JsonShapeRefused(
+			"it is not DevHub's record of where terminals were",
+		);
+	return new Map(
+		eachRead(
+			Object.entries(value),
+			leaveOut,
+			([mark]) => `ターミナル ${named(mark)} の場所`,
+			([mark, place]) => {
+				const id = ptyIdWritten(mark);
+				const { cwd, container } = (place ?? {}) as Record<string, unknown>;
+				if (
+					id === undefined ||
+					!isRecord(place) ||
+					(cwd !== undefined && typeof cwd !== "string") ||
+					(container !== undefined && container !== true)
+				)
+					throw new JsonShapeRefused("it is not where a terminal was");
+				return [id, place as PaneContext];
+			},
+		),
+	);
 }

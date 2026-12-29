@@ -15,17 +15,18 @@
  * (`main/browser/pagePolicy.ts`), whose handlers are not these.
  */
 
-import type { CheckHandler, RequestHandler } from "../shell/systemHandoff.js";
+import { withoutQuery } from "../../model/urlText.js";
 import type { Session, WebContents } from "electron";
-
-import { SHELL_ORIGIN } from "../shell/shellPageProtocol.js";
-
-/** The page that dictates: the window's document. */
-export const DOCUMENT_URL = `${SHELL_ORIGIN}/index.html`;
+import { SHELL_DOCUMENT, SHELL_ORIGIN } from "../../model/origins.js";
+import {
+	wrapPermissions,
+	type CheckHandler,
+	type RequestHandler,
+} from "../permissionHandlers.js";
 
 function isAgentsPage(url: string | undefined): boolean {
 	if (url === undefined) return false;
-	return url.split(/[?#]/, 1)[0] === DOCUMENT_URL;
+	return withoutQuery(url) === SHELL_DOCUMENT;
 }
 
 /**
@@ -74,9 +75,6 @@ type PermissionSetters = Pick<
  * allowed: every other permission is refused, never opened up.
  */
 export function letAgentsPageDictate(session: PermissionSetters): void {
-	const setRequest = session.setPermissionRequestHandler.bind(session);
-	const setCheck = session.setPermissionCheckHandler.bind(session);
-
 	const wrapRequest = (handler: RequestHandler): RequestHandler => {
 		return (contents, permission, callback, details) => {
 			if (allowsAgentsMicrophoneRequest(permission, details)) {
@@ -106,12 +104,7 @@ export function letAgentsPageDictate(session: PermissionSetters): void {
 		};
 	};
 
-	session.setPermissionRequestHandler = (handler) => {
-		setRequest(wrapRequest(handler));
-	};
-	session.setPermissionCheckHandler = (handler) => {
-		setCheck(wrapCheck(handler));
-	};
+	wrapPermissions(session, wrapRequest, wrapCheck);
 }
 
 function pageUrlOf(contents: WebContents | null): string | undefined {

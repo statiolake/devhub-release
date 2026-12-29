@@ -39,6 +39,7 @@ import {
 	type GitHub,
 	type Node,
 } from "./githubFake.testKit.js";
+import { seeded } from "../../model/random.testKit.js";
 
 // --- fixtures: a GitHub that answers what is asked (`githubFake.testKit.ts`) ---
 
@@ -90,14 +91,12 @@ function world(
 			}
 			return Promise.resolve(answerFrom(github, one));
 		},
-		setTimer: (ms, run) => {
+		after: (ms, run) => {
 			delays.push(ms);
 			const timer = { ms, run };
 			pending = timer;
-			return {
-				cancel: () => {
-					if (pending === timer) pending = undefined;
-				},
+			return () => {
+				if (pending === timer) pending = undefined;
 			};
 		},
 		now: () => clock.now,
@@ -110,10 +109,8 @@ function world(
 							options.paced?.push(ms);
 							const timer = { ms, run };
 							pending = timer;
-							return {
-								cancel: () => {
-									if (pending === timer) pending = undefined;
-								},
+							return () => {
+								if (pending === timer) pending = undefined;
 							};
 						},
 					},
@@ -226,7 +223,7 @@ describe("the GitHub items", () => {
 		});
 		expect(run.source.state()).toMatchObject({
 			assigned: 2,
-			projects: [{ ref: "acme/7", title: "Board acme/7" }, { ref: "CORP/2" }],
+			boards: [{ ref: "acme/7", title: "Board acme/7" }, { ref: "CORP/2" }],
 		});
 	});
 
@@ -593,7 +590,7 @@ describe("the GitHub items", () => {
 			{ projects: [], linked: [pr] },
 		);
 		// Followed as with a Project: active, its first pass at once.
-		expect(run.source.state().mode).toBe("active");
+		expect(run.source.state().state).toBe("active");
 		expect(run.pending?.ms).toBe(0);
 		expect(run.source.items()).toBeUndefined();
 		expect(run.source.state().reading).toEqual({ of: "linked" });
@@ -606,7 +603,7 @@ describe("the GitHub items", () => {
 		expect(run.source.items()).toMatchObject([
 			{ kind: "pull", number: 9, boards: [] },
 		]);
-		expect(run.source.state()).toMatchObject({ assigned: 0, projects: [] });
+		expect(run.source.state()).toMatchObject({ assigned: 0, boards: [] });
 		expect(run.source.state().reading).toBeUndefined();
 		// Its pull request's details, never read yet, follow at once.
 		expect(run.delays.at(-1)).toBe(0);
@@ -637,7 +634,8 @@ describe("the GitHub items", () => {
 		expect(run.asked[2]?.variables).toMatchObject({ u0: pr, pulls: ["P9"] });
 		// No orchestrator: idle, forgotten.
 		run.source.follow(false);
-		expect(run.source.state().mode).toBe("idle");
+		expect(run.source.state().state).toBe("idle");
+		expect(run.source.state()).not.toHaveProperty("nextAt");
 		expect(run.source.items()).toBeUndefined();
 	});
 
@@ -736,7 +734,7 @@ describe("the GitHub items", () => {
 		expect(run.source.items()).toHaveLength(1);
 		run.source.follow(false);
 		expect(run.source.items()).toBeUndefined();
-		expect(run.source.state().mode).toBe("idle");
+		expect(run.source.state().state).toBe("idle");
 	});
 
 	it("waits for its next pass on the pace (stretched while nobody looks); its first is at once", async () => {
@@ -1024,8 +1022,8 @@ describe("an API without issue dependencies", () => {
 
 describe("the GitHub items, never silently unread", () => {
 	it("reads why a closed Issue closed in the same answer (stateReason)", () => {
-		expect(githubQuery({ search: { after: null } }).query).toContain(
-			"... on Issue{ id number title url state stateReason",
+		expect(githubQuery({ search: { after: null } }).query).toMatch(
+			/\.\.\. on Issue\{ id [^]*? stateReason/u,
 		);
 		const one = node({ kind: "Issue", id: "I1", number: 1, state: "CLOSED" });
 		expect(
@@ -1263,18 +1261,6 @@ describe("an Issue in a tracker repository and its pull request in a code reposi
 		expect(by.get(TRACKER)?.related).toEqual([]);
 	});
 });
-
-/** A seeded random (mulberry32): ties broken the same way each run. */
-function seeded(seed: number): () => number {
-	let a = seed >>> 0;
-	return () => {
-		a = (a + 0x6d2b79f5) >>> 0;
-		let t = a;
-		t = Math.imul(t ^ (t >>> 15), t | 1);
-		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-	};
-}
 
 const linkedAsked = (one: { variables: Record<string, unknown> }) =>
 	Object.entries(one.variables)

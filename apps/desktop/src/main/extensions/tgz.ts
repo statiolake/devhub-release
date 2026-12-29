@@ -9,17 +9,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { safePath, tarRecords } from "../tar.js";
+import { safePath, tarRecords, type TarFile, fileMode } from "../tar.js";
 
 /** An extension is bundled files; this is far past any real one. */
 const MAX_UNPACKED = 256 * 1024 * 1024;
-
-export interface TarFile {
-	/** Relative, `/`-separated, normalised. */
-	readonly path: string;
-	readonly bytes: Uint8Array;
-	readonly executable: boolean;
-}
 
 /** Every regular file of a gzipped tar, validated. */
 export function readTgz(tgz: Uint8Array): readonly TarFile[] {
@@ -71,7 +64,7 @@ export function writeFiles(directory: string, files: readonly TarFile[]): void {
 		const target = join(directory, ...file.path.split("/"));
 		mkdirSync(dirname(target), { recursive: true });
 		writeFileSync(target, file.bytes, {
-			mode: file.executable ? 0o755 : 0o644,
+			mode: fileMode(file.executable),
 		});
 	}
 }

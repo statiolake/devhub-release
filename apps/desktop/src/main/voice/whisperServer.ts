@@ -25,18 +25,21 @@
  * Requests are one at a time: one GPU.
  */
 
+import { clamp } from "../../model/clamp.js";
+import { freePort } from "../loopback.js";
+import { stderrEnd } from "../../model/programSaid.js";
+import { oneAtATime } from "../../model/inTurn.js";
+import { pcmSeconds } from "./whisper.js";
 import { sleep, SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
 import type { ChildProcess } from "node:child_process";
 import { spawn as nodeSpawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createServer } from "node:net";
 import { availableParallelism } from "node:os";
 
 import { failureText } from "../../model/failure.js";
 import { cleanSpawnArgs } from "../terminal/cleanSpawn.js";
 import { childEnvironment } from "../shell/loginEnvironment.js";
 
-import { VOICE_SAMPLE_RATE } from "../../ipc/voice.js";
 import type { TranscribeOptions, Transcriber } from "./dictationStream.js";
 import {
 	cleanTranscript,
@@ -54,19 +57,6 @@ export interface WhisperServerDeps {
 	readonly freePort: () => Promise<number>;
 	readonly secret: () => string;
 	readonly clock: Pick<Clock, "after">;
-}
-
-export function freePort(): Promise<number> {
-	return new Promise((resolve, reject) => {
-		const server = createServer();
-		server.unref();
-		server.on("error", reject);
-		server.listen(0, "127.0.0.1", () => {
-			const address = server.address();
-			const port = typeof address === "object" && address ? address.port : 0;
-			server.close(() => resolve(port));
-		});
-	});
 }
 
 export const NODE_DEPS: WhisperServerDeps = {
@@ -91,7 +81,7 @@ export const NODE_DEPS: WhisperServerDeps = {
  * take the CPU from everything else on the Mac.
  */
 export function serverThreads(cores: number): number {
-	return Math.max(2, Math.min(4, Math.floor(cores / 2)));
+	return clamp(Math.floor(cores / 2), 2, 4);
 }
 
 /**
@@ -158,7 +148,7 @@ interface Running {
 export class WhisperServer implements Transcriber {
 	readonly live = true;
 	private running: Running | undefined;
-	private queue: Promise<unknown> = Promise.resolve();
+	private readonly inTurn = oneAtATime();
 	/** Calls the idle stop off. */
 	private idle: (() => void) | undefined;
 	private readonly onExit = () => this.stop();
@@ -187,9 +177,7 @@ export class WhisperServer implements Transcriber {
 	}
 
 	transcribe(pcm: Uint8Array, options: TranscribeOptions): Promise<string> {
-		const run = this.queue.then(() => this.request(pcm, options));
-		this.queue = run.catch(() => undefined);
-		return run;
+		return this.inTurn(() => this.request(pcm, options));
 	}
 
 	stop(): void {
@@ -247,7 +235,7 @@ export class WhisperServer implements Transcriber {
 		running.child = child;
 		child.stderr?.setEncoding("utf8");
 		child.stderr?.on("data", (chunk: string) => {
-			stderr = (stderr + chunk).slice(-4000);
+			stderr = stderrEnd(stderr, chunk);
 		});
 		let gone = undefined as (() => Error) | undefined;
 		child.on("error", (error) => {
@@ -289,7 +277,7 @@ export class WhisperServer implements Transcriber {
 			"audio.wav",
 		);
 		for (const [name, value] of inferenceFields(options)) form.set(name, value);
-		const seconds = pcm.byteLength / 2 / VOICE_SAMPLE_RATE;
+		const seconds = pcmSeconds(pcm);
 		const deadline = transcriptionDeadlineMs(seconds) - 50_000;
 		let response: Response;
 		try {

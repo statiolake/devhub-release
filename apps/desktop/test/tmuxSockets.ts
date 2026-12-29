@@ -23,15 +23,16 @@
  * still there. A test that leaks a socket now says so.
  */
 
-import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
 import {
   bundledTmuxMissing,
   bundledTmuxPath,
 } from "../src/main/terminal/bundledTmux";
 import type { Lack } from "../src/model/needs.testKit";
 import { makeSocketDir } from "../src/model/scratch.testKit";
+import { endTmuxServer, tmuxSocketDirectory } from "./tmuxServer";
+
+export { tmuxSocketDirectory };
 
 // The tmux DevHub runs, inside the app (`src/main/terminal/bundledTmux.ts`,
 // `out/tmux`, fetched by `build:binaries`, which `test` runs first): never the
@@ -58,49 +59,15 @@ function checkTmuxForCi(): void {
   }
 }
 
-/**
- * The directory tmux actually puts the sockets in, under `TMUX_TMPDIR`.
- *
- * An unset variable is not a case to work around. It means this process would
- * quietly write into the shared directory instead, which is the whole of what
- * this file exists to prevent, so it stops here rather than at the next
- * cleanup nobody runs.
- */
-export function tmuxSocketDirectory(): string {
-  const root = process.env.TMUX_TMPDIR;
-  if (root === undefined || root.length === 0) {
-    throw new Error(
-      "TMUX_TMPDIR is unset, so tmux would put this test's sockets in the shared /tmp/tmux-<uid> directory and leave them there. It is set by the vitest global setup in test/tmuxSockets.ts and by test/terminal/run-under-electron.sh; if it is missing here, the environment is not reaching this process.",
-    );
-  }
-  return join(root, `tmux-${process.getuid?.() ?? 0}`);
-}
-
 /** The socket files that exist in this run's socket directory right now. */
 export function tmuxSocketFiles(): readonly string[] {
   const directory = tmuxSocketDirectory();
   return existsSync(directory) ? [...readdirSync(directory)].sort() : [];
 }
 
-/**
- * Stop the server on one of this run's sockets, and take the socket with it.
- *
- * The unlink is not belt and braces: tmux leaves the file whatever way the
- * server ends, so this is the only thing that removes it. Doing it here rather
- * than in each caller is what makes "the directory is empty" a statement about
- * servers instead of a statement about which cleanup path a test happened to
- * take — and it is safe only because the directory belongs to this run.
- */
-export function killTmuxServer(socket: string): void {
-  if (TMUX !== undefined) {
-    try {
-      execFileSync(TMUX, ["-L", socket, "kill-server"], { stdio: "ignore" });
-    } catch {
-      // Not a swallow: no server on that socket is the state this wants.
-    }
-  }
-  rmSync(join(tmuxSocketDirectory(), socket), { force: true });
-}
+/** `endTmuxServer`, by the bundled tmux. */
+export const killTmuxServer = (socket: string): void =>
+  endTmuxServer(TMUX, socket);
 
 /** Vitest's global setup: give this run its own socket directory. */
 export function setup(): void {

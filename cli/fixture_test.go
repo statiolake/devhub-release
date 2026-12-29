@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -17,7 +18,7 @@ import (
 // is what each side writes of it: requests.jsonl and input.jsonl are written
 // here and read by the app's suite (src/main/cli/protocol.fixture.test.ts), and
 // trace.txt by scripts/bench_cli_test.py;
-// answers.jsonl, frames.jsonl, paths.jsonl and known.json are written there and read here.
+// answers.jsonl, frames.jsonl, paths.jsonl, help.jsonl and known.json are written there and read here.
 // DEVHUB_UPDATE_FIXTURE=1 makes either suite write its own.
 
 // written holds the lines this command sends to the file of them.
@@ -93,16 +94,24 @@ func TestKnownFixture(t *testing.T) {
 	type hub struct {
 		Command, Protocol string
 		Frames            frames
+		Starts            []hubStart
+		Exits             []hubExit
 	}
 	type variables struct {
 		ControlSocket, Machine, Origin, LaunchCommand string
 	}
+	type size struct {
+		Bytes int64
+		Said  string
+	}
 	type known struct {
+		Sizes                                             []size
 		Variables                                         variables
 		InstallHint                                       string
 		ClipboardBytes, AttachmentBytes, AttachmentsBytes int
 		ClipboardTools                                    []string
 		Hub                                               hub
+		ThisMachine                                       string
 		PeerCommand                                       string
 	}
 	text, err := os.ReadFile("testdata/known.json")
@@ -112,6 +121,11 @@ func TestKnownFixture(t *testing.T) {
 	var app known
 	if err := strictly(text, &app); err != nil {
 		t.Fatal(err)
+	}
+	code := 3
+	signal := func(sig syscall.Signal) *string {
+		name := signalName(sig)
+		return &name
 	}
 	command := known{
 		Variables: variables{
@@ -124,8 +138,14 @@ func TestKnownFixture(t *testing.T) {
 		Hub: hub{Command: HubCommand, Protocol: HubProtocol, Frames: frames{
 			Start: frameStart, Stdin: frameStdin, StdinEnd: frameStdinEnd, Kill: frameKill,
 			Hello: frameHello, Stdout: frameStdout, Stderr: frameStderr, Exit: frameExit, Failed: frameFailed,
+		}, Starts: []hubStart{{"exit 3", stdinPipe}, {"exit 3", stdinNone}}, Exits: []hubExit{
+			{Code: &code}, {Signal: signal(syscall.SIGTERM)}, {Signal: signal(syscall.SIGKILL)},
 		}},
+		ThisMachine: ThisMachine,
 		PeerCommand: PeerCommand,
+	}
+	for _, one := range app.Sizes {
+		command.Sizes = append(command.Sizes, size{one.Bytes, megabytes(one.Bytes)})
 	}
 	slices.Sort(app.ClipboardTools)
 	command.ClipboardTools = slices.Sorted(slices.Values(command.ClipboardTools))
@@ -162,6 +182,19 @@ func TestPathFixture(t *testing.T) {
 	for _, one := range readAs[expansion](t, "paths.jsonl") {
 		if got := ExpandPath(one.Raw, one.Cwd, one.Home); got != one.Path {
 			t.Errorf("ExpandPath(%q, %q, %q) = %q, the app's is %q", one.Raw, one.Cwd, one.Home, got, one.Path)
+		}
+	}
+}
+
+// Words ask for help here where they do after --tell (argumentWords.ts).
+func TestHelpFixture(t *testing.T) {
+	type asked struct {
+		Words []string `json:"words"`
+		Help  bool     `json:"help"`
+	}
+	for _, one := range readAs[asked](t, "help.jsonl") {
+		if got := AsksForHelp(one.Words); got != one.Help {
+			t.Errorf("AsksForHelp(%q) = %t, the app's is %t", one.Words, got, one.Help)
 		}
 	}
 }

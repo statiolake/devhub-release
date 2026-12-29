@@ -4,12 +4,15 @@
  * (`agentHosts.ts`), and decided again on every round's reading of it.
  *
  * Which account, whether the API and which key are each decided in one place
- * (`agent/claudeAccounts.ts`, `agent/claudeBilling.ts`, `agent/apiKeyPool.ts`;
- * `docs/multi-account.md`, `docs/claude-billing.md`). Here they are made over
- * one set of facts, in their order: an account with room comes before the API
- * key, and the next key before the plan.
+ * (`agent/claudeAccounts.ts`, `agent/claudeBilling.ts`, `agent/apiKeyPool.ts`),
+ * and their order in `agent/claudeFunding.ts` (`docs/multi-account.md`,
+ * `docs/claude-billing.md`). Here they are given the settings, the files and
+ * the machines.
  */
 
+import { readProfile } from "./usageReaders.js";
+import { withoutStop } from "../../model/cutText.js";
+import { CLAUDE } from "../../model/configTables/claude.js";
 import type { Runs } from "../agent/conversation/conversation.js";
 import {
 	launchProfile,
@@ -17,21 +20,27 @@ import {
 } from "../../model/configuredProfiles.js";
 import { claudeConfigDir } from "../agent/conversation/claude/sessionFiles.js";
 import { type MachineId, THIS_MACHINE } from "../../model/machineId.js";
-import type { SessionId, AgentId } from "../../model/ids.js";
+import type { SessionId, AgentId, AgentProfileId } from "../../model/ids.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { noticeOf, type Notices } from "./notices.js";
-import { Refusal } from "../../model/refusal.js";
-import { errorWireAt, withDetail, failureText } from "../../model/failure.js";
+import { type Notices, noticeAbout } from "./notices.js";
+import {
+	bothRead,
+	type Reason,
+	reasonIn,
+	Refusal,
+} from "../../model/refusal.js";
+import { unreadReason } from "../failureReason.js";
+import { failureText } from "../../model/failure.js";
 import {
 	API_BILLING_RECORDS,
-	ClaudeBilling,
+	API_PERIODS,
+	type ClaudeBilling,
 	type ApiBillingRecord,
 	type ApiPeriod,
 	type BesideAgent,
-	windowsAtSwitch,
-	windowsBelowSwitch,
 	type ClaudeRound,
+	accountsHere,
 } from "../agent/claudeBilling.js";
 import {
 	API_KEY_VARIABLE,
@@ -43,6 +52,7 @@ import {
 	type ApiKeySource,
 	type KeyProbe,
 } from "../agent/apiKeySource.js";
+import { ClaudeFunding } from "../agent/claudeFunding.js";
 import { apiAllowance, type ApiSpend } from "../agent/apiSpend.js";
 import { ApiKeyPool } from "../agent/apiKeyPool.js";
 import {
@@ -54,7 +64,7 @@ import {
 import { localSessionFiles } from "../agent/conversation/claude/sessionFiles.js";
 import { dropSecrets, placeSecret } from "../secrets/secretLaunch.js";
 import type { Runtime } from "../runtime/runtime.js";
-import { extraUsageRemains, type UsageWindow } from "../../model/usage.js";
+import type { UsageWindow } from "../../model/usage.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import type { Config } from "../../model/config.js";
 import { secretRef } from "../../model/secretRef.js";
@@ -69,7 +79,6 @@ import {
 	SecretRefused,
 	type SecretResolver,
 } from "../secrets/resolver.js";
-import { JsonShapeRefused } from "../storage/jsonFile.js";
 import { KeptFile } from "../storage/keptFile.js";
 import type { UsageLimits } from "./usageLimits.js";
 import type {
@@ -78,6 +87,11 @@ import type {
 } from "../agent/conversation/handle.js";
 import { expandHome } from "../../model/homePath.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
+
+/** Why a side question had no key to be asked with, and `who` mends it. */
+function asideKeyUnread(why: string, who: string): string {
+	return `このエージェントは今 API で動いていますが、横の質問に渡す API キーを読めませんでした: ${withoutStop(why)}。${who}設定の「${CLAUDE.keys.api_keys.row.label}」を確かめてから、もう一度聞いてください。`;
+}
 
 export interface AgentBillingPorts {
 	/** The settings as they are when asked. */
@@ -110,7 +124,7 @@ export interface AgentBillingPorts {
 		api: boolean,
 	) => void;
 	/** What each CLI's plan has left, as last read. */
-	readonly usageLimits: Pick<UsageLimits, "wire" | "report">;
+	readonly usageLimits: Pick<UsageLimits, "wire" | "of">;
 	/** The readout is to be drawn again. */
 	readonly usageLimitsChanged: (limits: UsageLimitsWire) => void;
 	readonly secretResolver: () => Pick<SecretResolver, "resolve">;
@@ -124,11 +138,10 @@ export interface AgentBillingPorts {
 }
 
 /** What each Claude Agent runs on, an account or an API key, and its moves between them. */
-/** The listed accounts (`[claude] accounts`), which run out together: a name no config dir has. */
-const ACCOUNTS = "[claude] accounts";
-
 export class AgentBilling {
 	readonly #ports: AgentBillingPorts;
+	/** Their order, and whose subscription each is on (`claudeFunding.ts`). */
+	readonly #funding: ClaudeFunding;
 	/** Which backend each Claude Agent is on (`claudeBilling.ts`). */
 	readonly apiFallback: ClaudeBilling;
 	/** Which Claude account each Agent is on (`claudeAccounts.ts`). */
@@ -139,17 +152,15 @@ export class AgentBilling {
 	readonly #accountRecords: AgentRecords<AccountRecord>;
 	/** The Agent's CLI again on its session, on what it is given now. */
 	readonly #restartAgent = async (
-		agentId: string,
+		agentId: AgentId,
 		options?: RestartOptions,
 	) => {
-		await (await this.#ports.conversation(agentId as AgentId)).restart(options);
+		await (await this.#ports.conversation(agentId)).restart(options);
 	};
 
 	/** One notice for the person, per switch. */
 	readonly #switchNotice = (text: string) =>
-		this.#ports.notices.report(
-			noticeOf(withDetail(errorWireAt("api_billing_switched"), text)),
-		);
+		this.#ports.notices.report(noticeAbout("api_billing_switched", text));
 
 	/** The API refused a request for want of credit: whether another key is left. With none it is out for every Agent. */
 	readonly #creditRefused = (agentId: AgentId, key: string | undefined) => {
@@ -183,16 +194,7 @@ export class AgentBilling {
 		this.#ports.notices.fileSaid(accountRecords.refused);
 		const periods = new KeptFile<readonly ApiPeriod[]>(
 			join(this.#ports.stateFolder, STATE_FILES.apiPeriods),
-			{
-				empty: [],
-				decode: (value) => {
-					if (!Array.isArray(value))
-						throw new JsonShapeRefused("API の期間のリストではありません");
-					return value as readonly ApiPeriod[];
-				},
-				text: JSON.stringify,
-				lost: "API の期間は空から始めます",
-			},
+			API_PERIODS,
 		);
 		this.#ports.notices.fileSaid(periods.refused);
 		this.claudeAccounts = new ClaudeAccounts({
@@ -213,53 +215,54 @@ export class AgentBilling {
 			now: () => Date.now(),
 			log: (line) => console.log(`[devhub] ${line}`),
 		});
-		this.apiFallback = new ClaudeBilling({
-			settings: () => ({
-				enabled: this.#ports.config().claude.api_switch,
-				source: this.apiKeys.source(),
-				apiBeforeExtraUsage: this.#ports.config().claude.api_before_extra_usage,
-				fiveHour: this.#ports.config().claude.api_switch_five_hour,
-			}),
-			keyState: (source) => this.#ports.keyProbe.state(source),
-			records: apiBilling.records,
-			periods,
-			restart: this.#restartAgent,
-			subscriptionOf: (profile) => this.#subscriptionOf(profile),
-			subscriptionBack: (since, subscription) =>
-				this.#claudeSubscriptionBack(since, subscription),
-			// The hard monthly limit on DevHub's tracked spend: 0, reached, or
-			// no credit left, no API.
-			apiAllowance: () => this.#apiAllowance(),
-			creditRefused: this.#creditRefused,
-			// Read of the account the readout is of alone.
-			extraUsageRemains: (subscription) =>
-				(subscription === ACCOUNTS ||
-					subscription === this.#readoutConfigDir()) &&
-				extraUsageRemains(
-					this.#ports.usageLimits
-						.wire()
-						.clis.find((one) => one.cli === "claude")?.extraUsage,
-				),
-			now: () => Date.now(),
-			log: (line) => console.log(`[devhub] ${line}`),
-			notice: this.#switchNotice,
-			unregistered: (ref) => {
-				this.#ports.secretMissing(ref);
+		this.#funding = new ClaudeFunding({
+			accounts: this.claudeAccounts,
+			configDirOf: (id) => {
+				const profile = launchProfile(this.#ports.config(), id);
+				return profile === undefined ? undefined : this.#configDirOf(profile);
 			},
-			unread: (text) => {
-				this.#ports.notices.report(
-					noticeOf(withDetail(errorWireAt("api_billing_switched"), text), {
-						retry: this.#retryKey,
-					}),
-				);
+			readoutConfigDir: () => this.#readoutConfigDir(),
+			readout: () => this.#ports.usageLimits.of("claude"),
+			weeklyPercent: () =>
+				this.#ports.config().claude.api_switch_weekly_percent,
+			billing: {
+				settings: () => ({
+					enabled: this.#ports.config().claude.api_switch,
+					source: this.apiKeys.source(),
+					apiBeforeExtraUsage:
+						this.#ports.config().claude.api_before_extra_usage,
+					fiveHour: this.#ports.config().claude.api_switch_five_hour,
+				}),
+				keyState: (source) => this.#ports.keyProbe.state(source),
+				records: apiBilling.records,
+				periods,
+				restart: this.#restartAgent,
+				// The hard monthly limit on DevHub's tracked spend: 0, reached, or
+				// no credit left, no API.
+				apiAllowance: () => this.#apiAllowance(),
+				creditRefused: this.#creditRefused,
+				now: () => Date.now(),
+				log: (line) => console.log(`[devhub] ${line}`),
+				notice: this.#switchNotice,
+				unregistered: (ref) => {
+					this.#ports.secretMissing(ref);
+				},
+				unread: (text) => {
+					this.#ports.notices.report(
+						noticeAbout("api_billing_switched", text, {
+							retry: this.#retryKey,
+						}),
+					);
+				},
+				changed: () => this.#ports.changed(),
 			},
-			changed: () => this.#ports.changed(),
 		});
+		this.apiFallback = this.#funding.billing;
 	}
 
 	/** The account a Claude Agent of this Mac runs on now (`AgentWiringOptions.claudeAccount`). */
-	claudeAccount(agentId: AgentId, profile: string): string | undefined {
-		return this.claudeAccounts.manages({ machine: THIS_MACHINE, profile })
+	claudeAccount(agentId: AgentId, profile: AgentProfileId): string | undefined {
+		return this.claudeAccounts.managesHere(profile)
 			? this.claudeAccounts.accountOf(agentId, profile)
 			: undefined;
 	}
@@ -267,7 +270,7 @@ export class AgentBilling {
 	/** The variables of the account it is on now (`AgentWiringOptions.claudeAccountEnv`). */
 	claudeAccountEnv(
 		agentId: AgentId,
-		profile: string,
+		profile: AgentProfileId,
 	): Readonly<Record<string, string>> | undefined {
 		return this.claudeAccounts.currentEnv({
 			agentId,
@@ -279,7 +282,7 @@ export class AgentBilling {
 	/** What its CLI starts with: the account it is on (`AgentWiringOptions.claudeLaunchEnv`). */
 	claudeLaunchEnv(
 		agentId: AgentId,
-		profile: string,
+		profile: AgentProfileId,
 		session: SessionId | undefined,
 	): Readonly<Record<string, string>> | undefined {
 		return this.claudeAccounts.launchEnv(
@@ -294,17 +297,8 @@ export class AgentBilling {
 	}
 
 	/** Whether a new Agent starts on the API key (`AgentWiringOptions.startsOnApi`). */
-	startsOnApi(agentId: AgentId, profile: string): boolean {
-		this.#noteClaudeWindows();
-		// An account with room comes before the API key.
-		if (
-			this.#subscriptionOf(profile) === ACCOUNTS &&
-			!this.claudeAccounts.allOut()
-		)
-			return false;
-		if (this.apiFallback.choice(profile) !== "api") return false;
-		this.apiFallback.startOnApi(agentId, profile);
-		return true;
+	startsOnApi(agentId: AgentId, profile: AgentProfileId): boolean {
+		return this.#funding.startsOnApi(agentId, profile);
 	}
 
 	/** The API key of an Agent on it now, placed on its machine for each start of its CLI (`AgentWiringOptions.claudeBackend`). */
@@ -394,13 +388,12 @@ export class AgentBilling {
 	 */
 	async claudeBeside(
 		agentId: AgentId,
-		profile: string,
+		profile: AgentProfileId,
 		machine: MachineId,
 	): Promise<BesideAgent> {
-		const env =
-			machine === THIS_MACHINE
-				? this.claudeAccountEnv(agentId, profile)
-				: undefined;
+		const env = accountsHere("claude", machine)
+			? this.claudeAccountEnv(agentId, profile)
+			: undefined;
 		if (!this.apiFallback.onApi(agentId))
 			return {
 				env,
@@ -413,27 +406,31 @@ export class AgentBilling {
 		const allowance = this.#apiAllowance();
 		if (!allowance.allowed) {
 			const { blocked, why } = allowance;
-			const later =
+			const later = (limit: string) =>
 				why === "unread" || why === "unreadable"
 					? "少ししてから、もう一度聞いてください。"
 					: `${
-							why === "reached"
-								? "マスターが設定の「月間の API 上限」を上げるか、"
-								: ""
+							why === "reached" ? limit : ""
 						}エージェントの番が終わってサブスクリプションに戻ってから、もう一度聞いてください。`;
-			const next = `このエージェントは今 API で動いているので、横の質問にも答えません。${later}`;
+			const next =
+				"このエージェントは今 API で動いているので、横の質問にも答えません。";
+			const raised = `設定の「${CLAUDE.keys.api_monthly_limit_usd.row.label}」を上げるか、`;
 			throw new Refusal(
-				`${blocked.message}。${next}`,
-				`${blocked.shown}。${next}`,
+				`${blocked.message}。${next}${later(`マスターが${raised}`)}`,
+				`${blocked.shown}。${next}${later(raised)}`,
 			);
 		}
 		await this.#keysKnown();
 		const key = this.apiKeys.source();
-		const unread = (why: string) =>
-			new Refusal(
-				`このエージェントは今 API で動いていますが、横の質問に渡す API キーを読めませんでした: ${why}。マスターが設定の「API キーを使う順」を確かめてから、もう一度聞いてください。`,
+		const unread = (why: Reason) => {
+			const { message, shown } = reasonIn(
+				why,
+				(said) => asideKeyUnread(said, "マスターが"),
+				(said) => asideKeyUnread(said, ""),
 			);
-		if (key === undefined) throw unread("使えるキーがありません");
+			return new Refusal(message, shown);
+		};
+		if (key === undefined) throw unread(bothRead("使えるキーがありません"));
 		let apiKey: ApiKeyStart;
 		try {
 			apiKey = await this.#handedOver(
@@ -444,11 +441,11 @@ export class AgentBilling {
 			);
 		} catch (error: unknown) {
 			this.#keyNotRead(key, error);
-			throw unread(
-				failureText(
-					error instanceof SecretRefused ? (error.cause ?? error) : error,
-				),
-			);
+			const cause = causeOf(error);
+			throw unread({
+				message: failureText(cause),
+				shown: unreadReason(cause, "the key of a side question"),
+			});
 		}
 		return {
 			env,
@@ -481,11 +478,7 @@ export class AgentBilling {
 			key,
 			error instanceof SecretMissing
 				? "missing"
-				: unreadKey(
-						failureText(
-							error instanceof SecretRefused ? (error.cause ?? error) : error,
-						),
-					),
+				: unreadKey(failureText(causeOf(error))),
 		);
 	}
 
@@ -551,15 +544,7 @@ export class AgentBilling {
 
 	/** One Agent, read by a round: moved to another account, another key or back, when it is due (`AgentWiringOptions.observeBilling`). */
 	observeBilling(round: ClaudeRound): void {
-		const { agent } = round;
-		this.#noteClaudeWindows();
-		// The accounts are the plan's: one on the API is none of theirs.
-		if (
-			!this.apiFallback.onApi(agent.id) &&
-			!this.claudeAccounts.observe(round)
-		)
-			return;
-		this.apiFallback.observe(round);
+		this.#funding.observe(round);
 	}
 
 	/** The Agents there are now: what is kept of one that has gone goes with it. */
@@ -603,20 +588,10 @@ export class AgentBilling {
 		);
 	}
 
-	/** The account the usage readout is of: that of the first Claude profile, which the reader reads (`usageReaders.ts`). */
+	/** The account the usage readout is of: that of the profile its reader reads (`readProfile`). */
 	#readoutConfigDir(): string | undefined {
-		const profile = this.#ports
-			.config()
-			.agent_profiles.find((one) => one.kind === "claude");
+		const profile = readProfile("claude", this.#ports.config().agent_profiles);
 		return profile === undefined ? undefined : this.#configDirOf(profile);
-	}
-
-	/** The subscription `profile`'s Agents run on (`ClaudeBillingOptions.subscriptionOf`): the listed accounts are one together. */
-	#subscriptionOf(id: string): string {
-		if (this.claudeAccounts.manages({ machine: THIS_MACHINE, profile: id }))
-			return ACCOUNTS;
-		const profile = launchProfile(this.#ports.config(), id);
-		return profile === undefined ? "" : this.#configDirOf(profile);
 	}
 
 	/**
@@ -625,54 +600,14 @@ export class AgentBilling {
 	 */
 	reported(
 		agentId: AgentId,
-		profile: string,
+		profile: AgentProfileId,
 		windows: readonly UsageWindow[],
 	): boolean {
-		const account = this.claudeAccount(agentId, profile);
-		if (account !== undefined) this.claudeAccounts.reported(account, windows);
-		const on = launchProfile(this.#ports.config(), account ?? profile);
-		return (
-			on !== undefined && this.#configDirOf(on) === this.#readoutConfigDir()
-		);
+		return this.#funding.reported(agentId, profile, windows);
 	}
+}
 
-	/** Whether `subscription` reads as back: an account of the list read with room, or every window below 100%, seen after `since`. */
-	#claudeSubscriptionBack(since: number, subscription: string): boolean {
-		if (subscription === ACCOUNTS) return this.claudeAccounts.roomSince(since);
-		// Read of the readout's account alone: another is back at its reset.
-		if (subscription !== this.#readoutConfigDir()) return false;
-		const claude = this.#ports.usageLimits
-			.report()
-			.clis.find((one) => one.cli === "claude");
-		return windowsBelowSwitch(
-			claude?.windows ?? [],
-			this.#ports.config().claude.api_switch_weekly_percent,
-			since,
-		);
-	}
-
-	/**
-	 * What is read at its switch point by a window now (the 5-hour window
-	 * full, the weekly at `api_switch_weekly_percent`), of the readout's
-	 * account and of the listed ones together: noted, for idle Agents and new
-	 * sessions on it to go on the API key.
-	 */
-	#noteClaudeWindows(): void {
-		const back = this.claudeAccounts.enabled
-			? this.claudeAccounts.firstBack()
-			: undefined;
-		if (back !== undefined)
-			this.apiFallback.noteExhausted(back.resetsAt, back.which, ACCOUNTS);
-		const read = this.#readoutConfigDir();
-		if (read === undefined) return;
-		const claude = this.#ports.usageLimits
-			.wire()
-			.clis.find((one) => one.cli === "claude");
-		for (const { resetsAt, which } of windowsAtSwitch(
-			claude?.windows ?? [],
-			this.#ports.config().claude.api_switch_weekly_percent,
-			Date.now(),
-		))
-			this.apiFallback.noteExhausted(resetsAt, which, read);
-	}
+/** What a key was not read for: what the refusal of it was made from, where there is that. */
+function causeOf(error: unknown): unknown {
+	return error instanceof SecretRefused ? (error.cause ?? error) : error;
 }

@@ -34,10 +34,14 @@ export const DROPPED_FILES = `${DEVHUB_FOLDER}/dropped`;
 
 /**
  * Why this Mac's files cannot be copied into a Workspace on another
- * machine (`host`): there is no road for a file's bytes to that machine.
+ * machine (`host`), or opened there: there is no road for a file's bytes
+ * to that machine.
  */
-export function droppedElsewhere(host: string): string {
-  return `このワークスペースは ${host} にあるため、このマシンのファイルはコピーできません`;
+export function droppedElsewhere(
+  host: string,
+  act: "コピーできません" | "開けません" = "コピーできません",
+): string {
+  return `このワークスペースは ${host} にあるため、このマシンのファイルは${act}`;
 }
 
 /**

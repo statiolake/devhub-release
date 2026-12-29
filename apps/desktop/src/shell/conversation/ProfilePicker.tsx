@@ -11,13 +11,13 @@
  * failed is said in the picker's place.
  */
 
+import { whileAsked } from "../useReading";
 import {
   type AgentProfileChoice,
   profileLeftWords,
 } from "../../model/profileChoices";
 import { useConversationActions } from "./ConversationContext";
 import { useEffect, useState } from "react";
-import { failureWords } from "../failure";
 import { useNow } from "../useNow";
 import { Waiting } from "../components/shell/SurfaceState";
 import {
@@ -64,21 +64,14 @@ export function ProfilePicker({
   const now = useNow(60_000);
   /** The switches asked for and not done, each until the profiles are read as they are after it. */
   const [switching, setSwitching] = useState(0);
-  useEffect(() => {
-    let current = true;
-    profileChoices().then(
-      (read) => {
-        if (current) setChoices(read);
-      },
-      (error: unknown) => {
-        if (current) setUnread(failureWords(error));
-        reportFailure(error);
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [profileChoices, reportFailure, reads, settingsRevision]);
+  useEffect(
+    () =>
+      whileAsked(profileChoices(), setChoices, {
+        draw: setUnread,
+        say: reportFailure,
+      }),
+    [profileChoices, reportFailure, reads, settingsRevision],
+  );
   if (choices === undefined)
     return unread === undefined ? (
       <Waiting line label="プロファイルを読み込み中…" />
@@ -106,9 +99,11 @@ export function ProfilePicker({
       offer={undefined}
       onOpen={() => setReads((count) => count + 1)}
       choose={(id) => {
+        const chosen = choices.find((choice) => choice.id === id);
+        if (chosen === undefined) return;
         setSwitching((count) => count + 1);
         askSession(
-          switchProfile(id)
+          switchProfile(chosen.id)
             .then(profileChoices)
             .then(setChoices)
             .finally(() => setSwitching((count) => count - 1)),

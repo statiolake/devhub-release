@@ -34,7 +34,7 @@
 
 import type { ContainerMount } from "./dockerJson.js";
 import { pathBelow } from "../../model/pathWithin.js";
-import { joinPath, normalisePath } from "../../model/pathNames.js";
+import { joinPath, tidyPath } from "../../model/pathNames.js";
 
 /**
  * The table between a Workspace's machine and its toolchain.
@@ -45,6 +45,8 @@ import { joinPath, normalisePath } from "../../model/pathNames.js";
 export interface PathMap {
 	/** The mounts it was made from; `undefined` for the identity. */
 	readonly mounts: readonly ContainerMount[] | undefined;
+	/** Those of them that are a folder of the machine; `undefined` for the identity. */
+	readonly binds: readonly ContainerMount[] | undefined;
 	/** A machine path as the toolchain names it. */
 	toToolchain(machinePath: string): string | undefined;
 	/** A toolchain path as the machine names it. */
@@ -60,6 +62,7 @@ export interface PathMap {
  */
 export const IDENTITY_PATH_MAP: PathMap = Object.freeze({
 	mounts: undefined,
+	binds: undefined,
 	toToolchain: (path: string) => normalised(path),
 	toMachine: (path: string) => normalised(path),
 });
@@ -67,8 +70,11 @@ export const IDENTITY_PATH_MAP: PathMap = Object.freeze({
 /** An absolute path without `.`, `..`, doubled or trailing slashes; else `undefined`. */
 function normalised(path: string): string | undefined {
 	if (!path.startsWith("/")) return undefined;
-	return normalisePath("/", path);
+	return tidyPath(path);
 }
+
+/** Only a bind is a folder of the machine: a volume is the engine's own. */
+const isBind = (mount: ContainerMount): boolean => mount.type === "bind";
 
 function joined(base: string, rest: string): string {
 	return rest === "" ? base : joinPath(base, rest);
@@ -97,11 +103,11 @@ class MountPathMap implements PathMap {
 	/** Every mount, by destination, for what the container sees. */
 	readonly mounts: readonly ContainerMount[];
 	/** The binds alone, for what the machine has. */
-	private readonly binds: readonly ContainerMount[];
+	readonly binds: readonly ContainerMount[];
 
 	constructor(mounts: readonly ContainerMount[]) {
 		this.mounts = mounts;
-		this.binds = mounts.filter((mount) => mount.type === "bind");
+		this.binds = mounts.filter(isBind);
 	}
 
 	toToolchain(machinePath: string): string | undefined {
@@ -126,7 +132,7 @@ class MountPathMap implements PathMap {
 	/** Through the deepest mount by destination, refusing a non-bind. */
 	private outOf(path: string): string | undefined {
 		const found = deepest(this.mounts, path, (mount) => mount.destination);
-		if (found === undefined || found.mount.type !== "bind") return undefined;
+		if (found === undefined || !isBind(found.mount)) return undefined;
 		return joined(found.mount.source, found.rest);
 	}
 }
@@ -140,8 +146,7 @@ class MountPathMap implements PathMap {
 export function pathMapFromMounts(mounts: readonly ContainerMount[]): PathMap {
 	const clean = mounts.map((mount) => {
 		const destination = normalised(mount.destination);
-		const source =
-			mount.type === "bind" ? normalised(mount.source) : mount.source;
+		const source = isBind(mount) ? normalised(mount.source) : mount.source;
 		if (destination === undefined || source === undefined) {
 			throw new Error(
 				`a ${mount.type} mount of ${JSON.stringify(mount.source)} at ` +

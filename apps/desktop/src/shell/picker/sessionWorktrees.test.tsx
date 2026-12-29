@@ -11,7 +11,9 @@
  * still says what the CLI called it.
  */
 
-import { sessionId } from "../../model/ids";
+import { aWorkspaceId, aSessionId } from "../../model/ids.testKit";
+import type { PastSession } from "../../model/pastSession";
+import { sessionId, type SessionId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,17 +21,17 @@ import type { PickerValue } from "./PickerContext";
 import { PickerContext } from "./PickerContext";
 import { AgentPicker } from "./AgentPicker";
 import { SessionPicker } from "../components/shell/SessionPicker";
-import type { PastSessionWire } from "../../ipc/sessions";
 import { fakeOf } from "../../model/fake.testKit";
+import { optionNames } from "./options.testKit";
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
-const WORKSPACE = "550e8400-e29b-41d4-a716-446655440000";
+const WORKSPACE = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
 const ROOT = "/projects/widget";
 const PLACE = { kind: "local", path: ROOT };
 
-const SESSIONS: readonly PastSessionWire[] = [
+const SESSIONS: readonly PastSession[] = [
   {
     id: sessionId("s-here"),
     title: "Write the README",
@@ -62,7 +64,7 @@ const SESSIONS: readonly PastSessionWire[] = [
  * A session whose worktree was removed and whose branch was then deleted:
  * offered all the same, since the resume cuts the branch again.
  */
-const LOST: PastSessionWire = {
+const LOST: PastSession = {
   id: sessionId("s-lost"),
   title: "Deleted branch",
   cwd: "/projects/widget_lost",
@@ -75,7 +77,7 @@ const LOST: PastSessionWire = {
 };
 
 function mountNewAgent(
-  sessions: readonly PastSessionWire[] = SESSIONS,
+  sessions: readonly PastSession[] = SESSIONS,
   resumeSessionElsewhere = vi.fn().mockResolvedValue(undefined),
 ) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
@@ -127,14 +129,6 @@ function mountNewAgent(
     </PickerContext.Provider>,
   );
   return { dispatch, resumeSessionElsewhere, onDismiss, reportFailure };
-}
-
-function optionNames(): string[] {
-  return screen.getAllByRole("option").map((option) => {
-    const title = option.querySelector(".mac-list-title")?.textContent ?? "";
-    const detail = option.querySelector(".mac-list-subtitle")?.textContent;
-    return detail === undefined ? title : `${title} | ${detail}`;
-  });
 }
 
 describe("New Agent's earlier sessions", () => {
@@ -226,13 +220,13 @@ describe("New Agent's earlier sessions", () => {
 
 describe("/resume", () => {
   /** What going on there is told of a listed session. */
-  const there = ({ id, worktree, cwd }: PastSessionWire) => ({
+  const there = ({ id, worktree, cwd }: PastSession) => ({
     id,
     worktree,
     cwd,
   });
 
-  function mountResume(current?: string) {
+  function mountResume(current?: SessionId) {
     const onChoose = vi.fn();
     const onChooseElsewhere = vi.fn();
     render(
@@ -283,7 +277,7 @@ describe("/resume", () => {
   });
 
   it("says which one is the conversation it was asked in, and does not go on with it again", async () => {
-    const { onChoose } = mountResume("s-here");
+    const { onChoose } = mountResume(aSessionId("s-here"));
     const row = await screen.findByRole("option", { name: /^Docs/u });
     expect(row).toHaveTextContent("いま開いている会話です。");
     expect(row).toHaveAttribute("aria-disabled", "true");

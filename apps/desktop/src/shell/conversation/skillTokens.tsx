@@ -18,7 +18,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { SlashCommand } from "../../model/conversation";
+import { type SlashCommand, commandWord } from "../../model/conversation";
 import { mayStandAt, nameTokens } from "./commandCompletion";
 
 export interface TextSegment {
@@ -33,9 +33,7 @@ const TRAILING = /[.,;:!?)\]}"'`]+$/u;
 export type SkillWords = ReadonlyMap<string, SlashCommand>;
 
 export function skillWords(commands: readonly SlashCommand[]): SkillWords {
-  return new Map(
-    commands.map((command) => [`${command.trigger}${command.name}`, command]),
-  );
+  return new Map(commands.map((command) => [commandWord(command), command]));
 }
 
 /**
@@ -91,23 +89,26 @@ export function useSkillWords(): SkillWords {
   return useContext(SkillWordsContext);
 }
 
+/** `segments` as text, each recognised name in a `Name` of its own. */
+const drawn = (
+  segments: ReturnType<typeof tokenizeSkills>,
+  Name: "span" | "mark",
+) =>
+  segments.map((segment, index) =>
+    segment.skill ? (
+      <Name key={index} className="conversation-skill">
+        {segment.text}
+      </Name>
+    ) : (
+      segment.text
+    ),
+  );
+
 /** `text` with its recognised names as pills; the same characters as `text`. */
 export function SkillText({ text }: { readonly text: string }) {
   const words = useSkillWords();
   const segments = useMemo(() => tokenizeSkills(text, words), [text, words]);
-  return (
-    <>
-      {segments.map((segment, index) =>
-        segment.skill ? (
-          <span key={index} className="conversation-skill">
-            {segment.text}
-          </span>
-        ) : (
-          segment.text
-        ),
-      )}
-    </>
-  );
+  return <>{drawn(segments, "span")}</>;
 }
 
 /**
@@ -145,15 +146,7 @@ export function SkillBackdrop({
       className="conversation-composer-backdrop"
       aria-hidden="true"
     >
-      {segments.map((segment, index) =>
-        segment.skill ? (
-          <mark key={index} className="conversation-skill">
-            {segment.text}
-          </mark>
-        ) : (
-          segment.text
-        ),
-      )}
+      {drawn(segments, "mark")}
       {"​"}
     </div>
   );

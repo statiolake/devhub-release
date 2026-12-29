@@ -5,15 +5,21 @@
  * tmux server's, so a host that ends takes only its clients with it.
  */
 
+import { builtPath } from "../shell/appRoot.js";
 import type { ToPtyHost } from "./protocol.js";
 import { parentPort } from "../process/parentPort.js";
-import { spawn, type ChildProcess } from "node:child_process";
+import {
+	spawn,
+	type ChildProcess,
+	type ChildProcessByStdio,
+} from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import { readFile } from "node:fs/promises";
 import { failureText } from "../../model/failure.js";
 import { ownedSpawnArgs } from "../terminal/cleanSpawn.js";
-import { ownSshRuns, tellOwnSshTo } from "../terminal/ownSsh.js";
+import { ownSshChild, tellOwnSshTo } from "../terminal/ownSsh.js";
 import type { PtyLaunch } from "../terminal/pty.js";
-import { spawnThroughHub, type HubRoute } from "../terminal/hubChild.js";
+import { spawnThroughHub, type HubChild } from "../terminal/hubChild.js";
 import { LibGhosttyVt } from "./vt/libghosttyVt.js";
 import {
 	TmuxMachineStream,
@@ -28,11 +34,11 @@ tellOwnSshTo(say);
 /** Every machine stream's control client this host started that has not exited. */
 const clients = new Set<ChildProcess>();
 
-/** A control client through its host's hub: no ssh of its own. */
-function spawnThroughHubPipes(
-	launch: PtyLaunch & { hub: HubRoute },
+/** A started control client as the stream's process; `ends`: the event its end is told by. */
+function controlClient(
+	child: ChildProcessByStdio<Writable | null, Readable, Readable> | HubChild,
+	ends: "close" | "exit",
 ): StreamProcess {
-	const child = spawnThroughHub(launch.hub, "pipe");
 	let exited = false;
 	const exitListeners: ((code?: number) => void)[] = [];
 	const exit = (code?: number): void => {
@@ -40,14 +46,18 @@ function spawnThroughHubPipes(
 		exited = true;
 		for (const listener of exitListeners) listener(code);
 	};
-	child.on("close", (code: number | null) => exit(code ?? undefined));
+	const say = (text: string) => {
+		console.error("[devhub] tmux control client:", text);
+	};
+	child.on(ends, (code: number | null) => exit(code ?? undefined));
 	child.on("error", (error: Error) => {
-		console.error("[devhub] tmux control client:", failureText(error));
+		say(failureText(error));
 		exit(undefined);
 	});
 	child.stderr.on("data", (chunk: Buffer) => {
-		console.error("[devhub] tmux control client:", chunk.toString().trimEnd());
+		say(chunk.toString().trimEnd());
 	});
+	// A write after the child has gone is the end, said by `exit`, not a failure.
 	child.stdin?.on("error", () => undefined);
 	return {
 		write: (text) => {
@@ -74,11 +84,12 @@ function spawnThroughHubPipes(
  * (`ownedSpawnArgs`): the kernel ends it when this host ends, however it
  * ends. Its stdin closing is not enough — tmux does not always let a control
  * client go when it does (`native/execClean.c`) — and such a client stayed
- * attached, at its size, after the host was gone.
+ * attached, at its size, after the host was gone. One through its host's hub
+ * has no ssh of its own.
  */
 function spawnPipes(launch: PtyLaunch): StreamProcess {
 	if (launch.hub !== undefined)
-		return spawnThroughHubPipes({ ...launch, hub: launch.hub });
+		return controlClient(spawnThroughHub(launch.hub, "pipe"), "close");
 	const owned = ownedSpawnArgs(
 		launch.file,
 		launch.args,
@@ -90,40 +101,17 @@ function spawnPipes(launch: PtyLaunch): StreamProcess {
 		env: launch.env,
 		stdio: ["pipe", "pipe", "pipe"],
 	});
-	ownSshRuns(launch.ownSsh, child.pid, (ended) => child.once("exit", ended));
+	ownSshChild(launch.ownSsh, child);
 	clients.add(child);
 	child.once("exit", () => clients.delete(child));
 	child.once("error", () => clients.delete(child));
-	child.stderr.on("data", (chunk: Buffer) => {
-		console.error("[devhub] tmux control client:", chunk.toString().trimEnd());
-	});
-	// A write after the child has gone is the end, said by `exit`, not a failure.
-	child.stdin.on("error", () => undefined);
-	return {
-		write: (text) => {
-			child.stdin.write(text);
-		},
-		onData: (listener) => {
-			child.stdout.on("data", (chunk: Buffer) =>
-				listener(new Uint8Array(chunk)),
-			);
-		},
-		onExit: (listener) => {
-			child.on("exit", (code) => listener(code ?? undefined));
-			child.on("error", () => listener(undefined));
-		},
-		kill: () => {
-			child.kill();
-		},
-	};
+	return controlClient(child, "exit");
 }
-
-/** `out/vt/ghostty-vt.wasm`, beside `out/main` (`scripts/build-native.mjs`). */
-const VT_WASM = new URL("../../vt/ghostty-vt.wasm", import.meta.url);
 
 const host = new PtyHost({
 	post: say,
-	loadVt: async () => LibGhosttyVt.load(await readFile(VT_WASM)),
+	loadVt: async () =>
+		LibGhosttyVt.load(await readFile(builtPath("terminalEngine"))),
 	openStream: (launch, ended) =>
 		new TmuxMachineStream({
 			process: spawnPipes(launch),

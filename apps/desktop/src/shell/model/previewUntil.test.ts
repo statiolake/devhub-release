@@ -6,6 +6,9 @@
  * of the size it had before.
  */
 
+import { nextMoment } from "../../model/waiting.testKit";
+import { aWorkspaceId } from "../../model/ids.testKit";
+import type { WorkspaceId } from "../../model/ids";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WindowArrangementWire } from "../../ipc/window";
 import type { AppSnapshotWire } from "../../ipc/appShell";
@@ -87,12 +90,12 @@ describe("a preview main was told of", () => {
     frame?.();
     model.preview({ sidebarWidth: 300 });
     model.previewUntil("sidebarWidth", Promise.reject(new Error("no")));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextMoment();
     model.preview({ sidebarWidth: 320 });
     frame?.();
     expect(model.get().preview.sidebarWidth).toBe(320);
     model.previewUntil("sidebarWidth", Promise.reject(new Error("no")));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextMoment();
     frame?.();
     expect(model.get().preview).toEqual({});
   });
@@ -101,9 +104,9 @@ describe("a preview main was told of", () => {
 describe("a Workspace the person has just chosen", () => {
   const SELECT = {
     type: "select_context",
-    context: { kind: "workspace", workspaceId: "B" },
+    context: { kind: "workspace", workspaceId: aWorkspaceId("B") },
   } as const;
-  const snapshot = (revision: number, workspaceId: string) =>
+  const snapshot = (revision: number, workspaceId: WorkspaceId) =>
     ({
       revision,
       selection: { context: { kind: "workspace", workspaceId } },
@@ -125,7 +128,10 @@ describe("a Workspace the person has just chosen", () => {
         raiseFailure: raised,
       }),
     );
-    model.seed({ snapshot: snapshot(1, "A"), arrangement: showing("a") });
+    model.seed({
+      snapshot: snapshot(1, aWorkspaceId("A")),
+      arrangement: showing("a"),
+    });
     /** What is drawn: the row selected, and the tree on screen. */
     const drawn = () => {
       const { snapshot: said, preview, arrangement } = model.get();
@@ -137,7 +143,7 @@ describe("a Workspace the person has just chosen", () => {
     };
     return { model, drawn, raised };
   }
-  const at = (workspaceId: string, editorKey: string) => [
+  const at = (workspaceId: WorkspaceId, editorKey: string) => [
     { kind: "workspace", workspaceId },
     { kind: "editor", editorKey },
   ];
@@ -151,24 +157,24 @@ describe("a Workspace the person has just chosen", () => {
     );
     const before = model.get();
     const asked = model.dispatch(SELECT);
-    expect(drawn()).toEqual(at("B", "b"));
+    expect(drawn()).toEqual(at(aWorkspaceId("B"), "b"));
     expect(model.get().snapshot).toBe(before.snapshot);
     expect(model.get().arrangement).toBe(before.arrangement);
     // Main says the arrangement, then answers; the frame comes after both.
     model.seed({ arrangement: showing("b") });
-    answer({ kind: "updated", snapshot: snapshot(2, "B") });
+    answer({ kind: "updated", snapshot: snapshot(2, aWorkspaceId("B")) });
     await asked;
-    expect(drawn()).toEqual(at("B", "b"));
+    expect(drawn()).toEqual(at(aWorkspaceId("B"), "b"));
     frame?.();
     expect(model.get().preview).toEqual({});
-    expect(drawn()).toEqual(at("B", "b"));
+    expect(drawn()).toEqual(at(aWorkspaceId("B"), "b"));
   });
 
   it("is main's again when main refuses", async () => {
     const { model, drawn, raised } = world(Promise.reject(new Error("no")));
     await model.dispatch(SELECT);
     frame?.();
-    expect(drawn()).toEqual(at("A", "a"));
+    expect(drawn()).toEqual(at(aWorkspaceId("A"), "a"));
     expect(raised).toHaveBeenCalledOnce();
   });
 });

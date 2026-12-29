@@ -5,6 +5,7 @@
  * screenshot's clip count from the document's corner, everything else from
  * the corner of what is seen.
  */
+import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../electron.js", () => ({ electron: {} }));
 
@@ -12,9 +13,10 @@ import { browserCommand } from "./browserCommand.testKit.js";
 import { DebuggerMux } from "./debuggerMux.js";
 import { BrowserDriver } from "./driver.js";
 import type { GuestPage } from "./guestCommands.js";
-import { framePoint, placesOf, type BoxModel } from "./pagePoint.js";
+import { callOn, framePoint, placesOf, type BoxModel } from "./pagePoint.js";
 import type { BrowserTab, WorkspaceBrowser } from "./types.js";
 import { noCredentials } from "./browserHost.testKit.js";
+import { FULL_SESSION } from "../../model/browserContainer.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
 interface Box {
@@ -227,6 +229,7 @@ function pageOf(
 	);
 	const tab = {
 		id: 1,
+		container: FULL_SESSION,
 		mux,
 		contents: {
 			getURL: () => "https://example.com/",
@@ -241,6 +244,7 @@ function pageOf(
 		control: {
 			act: (_what: string, run: () => unknown) => run(),
 			offReason: () => undefined,
+			takeWords: () => undefined,
 		},
 		audit: { record: () => undefined },
 		tabs: () => [tab],
@@ -256,7 +260,7 @@ function pageOf(
 	const driver = new BrowserDriver(browser, () => [], noCredentials);
 	const run = (...words: string[]) =>
 		driver.run(browserCommand(words), {
-			agentId: "a1",
+			agentId: anAgentId("a1"),
 			agentName: "Agent",
 			// A picture's bytes are answered, not written.
 			local: false,
@@ -460,6 +464,26 @@ describe("a picture of one element", () => {
 			captureBeyondViewport: true,
 			clip: { x: 500, y: 1200, width: 2400, height: 300, scale: 1 },
 		});
+	});
+});
+
+describe("a function run on an element", () => {
+	const sending = (answer: object) => (method: string) =>
+		Promise.resolve(
+			method === "DOM.resolveNode" ? { object: { objectId: "1" } } : answer,
+		);
+
+	it("answers what it returned", async () => {
+		const send = sending({ result: { value: 3 } });
+		await expect(callOn(send, 1, "() => 3")).resolves.toBe(3);
+	});
+
+	it("refuses with the page's own words when the page threw", async () => {
+		const send = sending({
+			result: {},
+			exceptionDetails: { exception: { description: "TypeError: no" } },
+		});
+		await expect(callOn(send, 1, "() => 3")).rejects.toThrow("TypeError: no");
 	});
 });
 

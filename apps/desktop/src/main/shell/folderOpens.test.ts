@@ -4,16 +4,13 @@
  * folder is found as it was named.
  */
 
+import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { sidebarWorkspaces } from "../../model/sidebarOrder.js";
 import { agentId, workspaceId } from "../../model/ids.js";
-import { workspaceLocation } from "../../model/location.js";
-import {
-	requestedAtPath,
-	requestedLocation,
-	type IntentOutcome,
-} from "../../model/intents.js";
-import { snapshotWire } from "../../model/wire.js";
+import { workspaceLocation, requestedAtPath } from "../../model/location.js";
+import { requestedLocation, type IntentOutcome } from "../../model/intents.js";
+import { snapshotWire } from "./snapshotWire.js";
 import {
 	coordinatorFor,
 	scratchModel,
@@ -72,7 +69,8 @@ function world() {
 		model: () => coordinator.model,
 		dispatch: (intent, began) => operations.dispatch(intent, began),
 		rowOf: (operation) => coordinator.rowOf(operation),
-		snapshot,
+		repositoryOf: () => undefined,
+		directOf: () => false,
 		keyboard,
 		dispatchOwn: (intent) => operations.dispatchOwn(intent),
 		labelOf: () => "widget",
@@ -96,6 +94,7 @@ function world() {
 		wentTo,
 		gitCommand: () => Promise.reject(new Error("no git here")),
 		worktrees: { expected: () => AT },
+		homeOf: () => undefined,
 	});
 	const rows = () => sidebarWorkspaces(snapshot()).rows.map((row) => row.id);
 	const selected = () => coordinator.model.selectedWorkspaceId();
@@ -128,7 +127,10 @@ describe("a folder opened as the person", () => {
 		expect(keyboard.inSidebar).toBe(false);
 		expect(wentTo).toHaveBeenCalledWith(AT);
 		expect(agents).toEqual([]);
-		await folders.open({ location: AT }, { profileId: "claude" });
+		await folders.open(
+			{ location: AT },
+			{ profileId: anAgentProfileId("claude") },
+		);
 		expect(agents).toEqual([{ workspaceId: WS, profileId: "claude" }]);
 	});
 });
@@ -154,7 +156,7 @@ describe("a folder opened with nobody going there", () => {
 			{ left: true } as SheetAct,
 			"/dev/widget を作成しました。",
 			FOLDER,
-			{ profileId: "claude" },
+			{ profileId: anAgentProfileId("claude") },
 		);
 		expect(selected()).not.toBe(WS);
 		expect(agents).toEqual([

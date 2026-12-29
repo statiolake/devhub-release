@@ -35,8 +35,9 @@
  * setting names (itself 9–24), which keeps every page drawable and every
  * pane at least a few cells wide.
  */
+import { clamp } from "./clamp.js";
 
-/** The terminal font size a setting may name (`configTables/appearance.ts`, `wire.ts`). */
+/** The terminal font size a setting may name (`configTables/appearance.ts`, `main/shell/snapshotWire.ts`). */
 export const MIN_TERMINAL_FONT_SIZE = 9;
 /** The largest. */
 export const MAX_TERMINAL_FONT_SIZE = 24;
@@ -55,7 +56,7 @@ export const TERMINAL_ZOOM_NONE = 100;
  * `reset` is not "zoom to the base size" — it is "forget the zoom", which is
  * the same thing said in the one place the base is not needed to say it.
  */
-export type TerminalZoomDirection = "in" | "out" | "reset";
+export type ZoomStep = "in" | "out" | "reset";
 
 /** Whether a number is a zoom at all: one of the steps. */
 export function isTerminalZoomPercent(value: number): boolean {
@@ -75,14 +76,15 @@ export function terminalZoomFactor(percent: number): number {
  */
 export function nextTerminalZoomPercent(
   percent: number,
-  direction: TerminalZoomDirection,
+  direction: ZoomStep,
 ): number {
   if (direction === "reset") return TERMINAL_ZOOM_NONE;
   const at = TERMINAL_ZOOM_STEPS.indexOf(percent);
   const from = at === -1 ? TERMINAL_ZOOM_STEPS.indexOf(TERMINAL_ZOOM_NONE) : at;
-  const to = Math.min(
+  const to = clamp(
+    from + (direction === "in" ? 1 : -1),
+    0,
     TERMINAL_ZOOM_STEPS.length - 1,
-    Math.max(0, from + (direction === "in" ? 1 : -1)),
   );
   return TERMINAL_ZOOM_STEPS[to] ?? TERMINAL_ZOOM_NONE;
 }

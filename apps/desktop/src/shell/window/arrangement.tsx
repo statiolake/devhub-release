@@ -16,7 +16,7 @@
 
 import type { OpenModal } from "../../ipc/modals";
 import type { WindowArrangementWire } from "../../ipc/window";
-import type { Size } from "../../model/geometry";
+import type { Size, Point } from "../../model/geometry";
 import {
   regionKey,
   sidebarOverlayHolds,
@@ -167,7 +167,7 @@ export function previewUntil(
 }
 
 /** Where the pointer last was in the window; undefined once it left it. */
-let pointer: { x: number; y: number } | undefined;
+let pointer: Point | undefined;
 
 /**
  * Follow the pointer over the document. Over a browser tab's view the

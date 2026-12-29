@@ -32,7 +32,7 @@ import {
 	PHONE_INTENT_CALLS,
 	PROJECTION_CALLS,
 } from "./appShell.js";
-import type { Family } from "./calls.js";
+import type { Family, PhoneUse, PhoneAsker } from "./calls.js";
 import { PHONE_CONVERSATION_CALLS, PHONE_EDIT_CALLS } from "./conversation.js";
 import { DRAFT_CALLS } from "./drafts.js";
 import { ESCALATION_EMBED_CALLS } from "./escalationEmbeds.js";
@@ -72,7 +72,7 @@ export const PHONE_FAMILIES = [
 	WORKSPACE_OPENING_CALLS,
 ] as const satisfies readonly Family<
 	Readonly<Record<string, unknown>>,
-	"stream" | "phone" | undefined
+	PhoneAsker | undefined
 >[];
 
 const members = PHONE_FAMILIES.flatMap((family) => Object.values(family));
@@ -81,9 +81,9 @@ const members = PHONE_FAMILIES.flatMap((family) => Object.values(family));
 export interface PhoneCall {
 	readonly kind: "call";
 	readonly channel: string;
-	readonly phone: "reads" | "acts";
+	readonly phone: PhoneUse;
 	/** `stream`: it is asked of the page's stream, and names it. `phone`: its answer is told the sign-in. */
-	readonly asker: "stream" | "phone" | undefined;
+	readonly asker: PhoneAsker | undefined;
 }
 
 /** The calls a phone may make, by their channel. */

@@ -7,6 +7,13 @@
 
 import type { RequestChoice } from "./conversation.js";
 
+/** The answer of `choices` that denies and carries words to the Agent; none: its CLI has no such one. */
+export function denialWithWords(
+  choices: readonly RequestChoice[],
+): RequestChoice | undefined {
+  return choices.find((one) => one.tone === "deny" && one.takesText);
+}
+
 type Answer = Omit<RequestChoice, "id">;
 
 const answer = (tone: RequestChoice["tone"], label: string): Answer => ({

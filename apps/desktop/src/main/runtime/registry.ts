@@ -240,6 +240,12 @@ function machineRuntimeFor(
 	}
 }
 
+/** Where a Workspace is: its machine and folder, and the container its programs run in. */
+interface ToolchainPlace {
+	readonly location: WorkspaceLocation;
+	readonly container?: ContainerAttachment | undefined;
+}
+
 /**
  * The runtime a Workspace's toolchain runs on: its language servers, `:!`,
  * builds and `toolchain` extension parts (`docs/container-workspaces.md`,
@@ -255,10 +261,9 @@ function machineRuntimeFor(
  * A container is never answered with the machine: a build meant for the
  * container must not quietly run beside it.
  */
-export async function toolchainFor(workspace: {
-	readonly location: WorkspaceLocation;
-	readonly container?: ContainerAttachment | undefined;
-}): Promise<ToolchainRuntime> {
+export async function toolchainFor(
+	workspace: ToolchainPlace,
+): Promise<ToolchainRuntime> {
 	const machine = machineRuntimeFor(workspace.location);
 	if (workspace.container === undefined) return machine;
 	return CONTAINERS.toolchainFor({
@@ -273,10 +278,9 @@ export async function toolchainFor(workspace: {
  * (`ContainerToolchains.held`): the machine's runtime with no container;
  * `undefined` when its container's toolchain is not open.
  */
-export async function heldToolchainFor(workspace: {
-	readonly location: WorkspaceLocation;
-	readonly container?: ContainerAttachment | undefined;
-}): Promise<ToolchainRuntime | undefined> {
+export async function heldToolchainFor(
+	workspace: ToolchainPlace,
+): Promise<ToolchainRuntime | undefined> {
 	const machine = machineRuntimeFor(workspace.location);
 	if (workspace.container === undefined) return machine;
 	return CONTAINERS.held({
@@ -397,4 +401,9 @@ export function localRuntime(): Runtime {
  */
 export function liveRuntimes(): readonly Runtime[] {
 	return [LOCAL, ...SSH.values()];
+}
+
+/** The live runtime of `machine`; one DevHub has nothing to do with has none, and is not begun with to ask. */
+export function liveRuntime(machine: MachineId): Runtime | undefined {
+	return liveRuntimes().find((runtime) => runtime.id === machine);
 }

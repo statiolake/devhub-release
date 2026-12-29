@@ -1,0 +1,22 @@
+tmux upstream commit 43d1445dee4d416f64a0c899c5df4dab1bdd395a (master,
+after 3.8a), without the $OpenBSD$ id line:
+
+    Keep the line wrapped if the next character does not fit during reflow,
+    GitHub issue 5910 from Leo Henon.
+
+In 3.7c a line fitted to a new width stops being one line where a wide
+character did not fit at the end of a row: its rows never join again, and a
+copy has a line break there. Drop the patch once DevHub builds a release
+that has the commit.
+
+--- a/grid.c
++++ b/grid.c
+@@ -1345,7 +1345,7 @@
+ 		grid_move_cells(gd, 0, want, yy + lines, left, 8);
+ 		from->cellsize = from->cellused = left;
+ 		lines--;
+-	} else if (!wrapped)
++	} else if (~from->flags & GRID_LINE_WRAPPED)
+ 		gl->flags &= ~GRID_LINE_WRAPPED;
+ 
+ 	/* Remove the lines that were completely consumed. */

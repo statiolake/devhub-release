@@ -61,22 +61,32 @@
  * Pure.
  */
 
-import { type Condition, sameCondition } from "./condition.js";
+import type { TaskMoment } from "./taskMoment.js";
+import { type Condition } from "./condition.js";
 import { type Raised, raisedRef, escalationRef } from "./raised.js";
 import { taskMark, type TaskId } from "./orchestrationIds.js";
-import { troubleOn, troubleOpen, type Trouble } from "./troubles.js";
 import {
-  escalationState,
+  troubleOn,
+  troubleOpen,
+  type Trouble,
+  troubleStandsFor,
+} from "./troubles.js";
+import {
   holdEscalation,
   isDraft,
-  isHeld,
   isOpen,
   isPending,
   standsForCondition,
   type Escalation,
   standsFor,
+  isAsked,
+  isScreened,
 } from "./escalations.js";
-import type { TasksFile } from "./tasksFile.js";
+import {
+  type TasksFile,
+  escalationsTold,
+  type ToldTasks,
+} from "./tasksFile.js";
 
 /** What stands on a task for the master: one trouble, or else one escalation. */
 export interface Stands<E, B> {
@@ -209,7 +219,7 @@ export function unshownOf(
   escalations: readonly Escalation[],
 ): Escalation | undefined {
   return (
-    escalations.find((one) => escalationState(one) === "screening") ??
+    escalations.find((one) => isScreened(one)) ??
     escalations.filter(isDraft).sort(precedes)[0]
   );
 }
@@ -243,10 +253,7 @@ export const CONDITION_GONE_NOTE =
  */
 function outranking(
   one: Escalation,
-  on: {
-    readonly escalations: readonly Escalation[];
-    readonly troubles: readonly Trouble[];
-  },
+  on: Pick<TaskMoment, "escalations" | "troubles">,
 ): Raised | undefined {
   const stands = forMaster(one.taskId, on.escalations, on.troubles);
   const trouble = stands.troubles[0];
@@ -266,13 +273,9 @@ function outranking(
  */
 export function overrideOf(
   one: Escalation,
-  on: {
-    readonly escalations: readonly Escalation[];
-    readonly troubles: readonly Trouble[];
-    readonly running: boolean;
-  },
+  on: Pick<TaskMoment, "escalations" | "troubles" | "running">,
 ): Override | undefined {
-  if (!isPending(one) && !isHeld(one)) return undefined;
+  if (!isAsked(one)) return undefined;
   if (on.running && !standsForCondition(one)) return { by: "running" };
   if (!isPending(one)) return undefined;
   const under = outranking(one, on);
@@ -299,10 +302,7 @@ export function overridingTrouble(
  * and on load, so the store never holds two things standing on a task.
  * It is shown again by the draft's promotion once nothing stands there.
  */
-export function applyPrecedence(
-  file: TasksFile,
-  now: number,
-): { readonly file: TasksFile; readonly said: readonly string[] } {
+export function applyPrecedence(file: TasksFile, now: number): ToldTasks {
   const said: string[] = [];
   const on = { escalations: file.escalations, troubles: file.troubles };
   const escalations = file.escalations.map((one) => {
@@ -314,9 +314,7 @@ export function applyPrecedence(
     );
     return holdEscalation(one, under, now);
   });
-  return said.length === 0
-    ? { file, said }
-    : { file: { ...file, escalations }, said };
+  return escalationsTold(file, escalations, said);
 }
 
 /**
@@ -331,11 +329,6 @@ export function raisedFor(
 ): boolean {
   return (
     escalations.some((one) => standsFor(one, condition)) ||
-    troubles.some(
-      (one) =>
-        troubleOpen(one) &&
-        one.condition !== undefined &&
-        sameCondition(one.condition, condition),
-    )
+    troubles.some((one) => troubleStandsFor(one, condition))
   );
 }

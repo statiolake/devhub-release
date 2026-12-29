@@ -10,9 +10,9 @@ import type {
 	FileTreeCommandContext,
 	TaskCommandContext,
 } from "../../../../../packages/extension-api/devhub.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import type { Notices } from "./notices.js";
-import { workspaceId as parseWorkspaceId } from "../../model/ids.js";
+import { type WorkspaceId, workspaceIdWritten } from "../../model/ids.js";
 import {
 	taskCommandContext,
 	taskEntryLacks,
@@ -37,6 +37,7 @@ import type { PersonsAct } from "../questions/personsAct.js";
 import type { Members } from "../orchestrator/members.js";
 import { parseGitHubItemUrl } from "../../model/github.js";
 import type { TaskStore } from "../orchestrator/taskStore.js";
+import { FILES_NAME } from "../../model/editorSession.js";
 
 export interface ExtensionCommandsPorts {
 	readonly extensions: Pick<EnabledExtensions, "enabled">;
@@ -45,9 +46,9 @@ export interface ExtensionCommandsPorts {
 	readonly notices: Pick<Notices, "answerFailure">;
 	/** The model as it is when asked. */
 	readonly model: () => Pick<AppModel, "selectedWorkspaceId">;
-	/** What DevHub's own commands act through. */
+	/** What DevHub's own commands act through, and what they are resolved on. */
 	readonly keys: () => ChordHost;
-	readonly tasks: () => Pick<TaskStore, "task">;
+	readonly tasks: () => Pick<TaskStore, "requireTask">;
 	readonly orchestrator: () => {
 		readonly members: Pick<Members, "agentsOf">;
 	};
@@ -105,7 +106,7 @@ export class ExtensionCommands {
 	 * own with no Workspace in view: an extension's command is refused then.
 	 */
 	async runCommandFromEditor(
-		workspaceId: string | undefined,
+		workspaceId: WorkspaceId | undefined,
 		command: string,
 		args: readonly string[],
 	): Promise<void> {
@@ -114,7 +115,7 @@ export class ExtensionCommands {
 			if (workspaceId === undefined)
 				throw new Refusal(`${command}: 表示中のワークスペースがありません`);
 			await this.#run(
-				parseWorkspaceId(workspaceId),
+				workspaceId,
 				extension.repository,
 				extension.id,
 				undefined,
@@ -127,7 +128,7 @@ export class ExtensionCommands {
 		// An extension's page (`:{Ex}` alone): in the Editor's own Workspace.
 		if (isPageCommandId(command) && workspaceId !== undefined) {
 			await this.#ports.pagesShown.pageShown(
-				parseWorkspaceId(workspaceId),
+				workspaceId,
 				pageCommandRepository(command),
 			);
 			return;
@@ -163,12 +164,7 @@ export class ExtensionCommands {
 
 	/** The context a task entry runs with on `taskId` (`taskCommandContext`). */
 	taskContext(taskId: TaskId): TaskCommandContext {
-		const task = this.#ports.tasks().task(taskId);
-		if (task === undefined)
-			throw new Refusal(
-				`タスク #${String(taskId)} はありません`,
-				"このタスクはもうありません。",
-			);
+		const task = this.#ports.tasks().requireTask(taskId);
 		return taskCommandContext(
 			{
 				id: task.id,
@@ -202,14 +198,15 @@ export class ExtensionCommands {
 		const lacks = taskEntryLacks(entry, context);
 		if (lacks !== undefined)
 			throw new Refusal(
-				`${entry.title} はタスク #${String(taskId)} では使えません: ${lacks}がありません`,
+				`${entry.title} はタスク ${taskMark(taskId)} では使えません: ${lacks}がありません`,
 				`${entry.title} はこのタスクでは使えません: ${lacks}がありません。`,
 			);
 		const workspace =
-			context.task.workspace ?? this.#ports.model().selectedWorkspaceId();
+			workspaceIdWritten(context.task.workspace) ??
+			this.#ports.model().selectedWorkspaceId();
 		if (workspace === undefined)
 			throw new Refusal(
-				`${entry.title} には動かすワークスペースが要りますが、タスク #${String(taskId)} には開いているものがありません`,
+				`${entry.title} には動かすワークスペースが要りますが、タスク ${taskMark(taskId)} には開いているものがありません`,
 				`${entry.title} には動かすワークスペースが要りますが、このタスクには開いているものがありません。`,
 			);
 		await this.#run(workspace, repository, id, context);
@@ -221,7 +218,7 @@ export class ExtensionCommands {
 	 * paths. An entry no enabled extension has is refused, never run.
 	 */
 	async runFileTreeCommand(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		repository: string,
 		id: string,
 		context: FileTreeCommandContext,
@@ -229,8 +226,7 @@ export class ExtensionCommands {
 		const entry = this.#commandOf(repository)?.fileTree.find(
 			(one) => one.id === id,
 		);
-		if (entry === undefined)
-			throw noSuchEntry(repository, "ファイルツリー", id);
+		if (entry === undefined) throw noSuchEntry(repository, FILES_NAME, id);
 		await this.#run(workspaceId, repository, id, context);
 	}
 

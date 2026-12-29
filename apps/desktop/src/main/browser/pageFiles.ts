@@ -4,6 +4,8 @@
  * download goes and whether it may, and which files a page is sent.
  */
 
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import type { DownloadEnd } from "../../model/browserStates.js";
 import { keeps } from "../../model/browserContainer.js";
 import { realpath } from "node:fs/promises";
 import { basename } from "node:path";
@@ -25,30 +27,29 @@ import { NotTheAgentsTurn } from "./control.js";
 import { downloadNotice } from "./downloadNotice.js";
 import { pageFile, type PageFile } from "./pageFile.js";
 import type { PageQuestions } from "./pageQuestions.js";
-import { downloadSite, originOf, type DownloadHooks } from "./session.js";
+import { downloadSite, type DownloadHooks, downloadName } from "./session.js";
 import type { BrowserFileChooser, BrowserTab } from "./types.js";
-import type { FileApproval, WorkspaceBrowserImpl } from "./workspaceBrowser.js";
+import type { FileApproval, PlacedTab } from "./workspaceBrowser.js";
+import { chosenInDialog } from "../openDialog.js";
+import { shownSite } from "./pageDialogs.js";
+
+const SENT_NOTHING = "何も送っていない。";
 
 export interface PageFilesPorts {
 	readonly questions: Pick<Questions, "put">;
 	/** A page's tab, and the browser it is in. */
-	tabOf(contents: Electron.WebContents):
-		| {
-				readonly browser: WorkspaceBrowserImpl;
-				readonly tab: BrowserTab;
-		  }
-		| undefined;
+	tabOf(contents: Electron.WebContents): PlacedTab | undefined;
 	/** A Workspace's folder on this machine; undefined for one on a host. */
-	workspaceFolder(workspaceId: string): string | undefined;
-	agentName(agentId: string): string;
+	workspaceFolder(workspaceId: WorkspaceId): string | undefined;
+	agentName(agentId: AgentId): string;
 	/** What an Agent may do, as the person said (`BrowserAgents.grants`). */
-	grants(agentId: string): readonly AgentGrant[];
+	grants(agentId: AgentId): readonly AgentGrant[];
 	readonly askPermission: PageQuestions["askPermission"];
 	/** What the person said for good of a site of the kept profile. */
 	permission(site: string, permission: string): boolean | undefined;
 	/** The window a dialog of DevHub's opens over. */
 	window(): Electron.BrowserWindow | undefined;
-	showFront(workspaceId: string, focus: boolean): void;
+	showFront(workspaceId: WorkspaceId, focus: boolean): void;
 	/** Something in the notification center: a fact, with `key`, until `unsay`. */
 	say(notice: BoardNotice): void;
 	unsay(key: string): void;
@@ -65,7 +66,7 @@ export class PageFiles {
 	private readonly agentDownloads = new WeakMap<
 		Electron.DownloadItem,
 		{
-			readonly agentId: string | undefined;
+			readonly agentId: AgentId | undefined;
 			readonly inFolder: boolean;
 			unasked: boolean;
 		}
@@ -124,7 +125,7 @@ export class PageFiles {
 				// saved without asking is said too: the person was not asked,
 				// so they are told.
 				let allowed = failure === undefined && waiting !== true;
-				let ended: "completed" | "interrupted" | undefined;
+				let ended: DownloadEnd | undefined;
 				const announce = (): void => {
 					if ((agent && !unasked) || !allowed || ended === undefined) return;
 					this.ports.say(
@@ -214,7 +215,7 @@ export class PageFiles {
 			contents,
 			[DOWNLOAD_PERMISSION],
 			site ?? "",
-			item.getFilename() || "download",
+			downloadName(item),
 		);
 		// An Agent's download may be asked in a pane the person is not
 		// looking at: said in the notification center while it waits.
@@ -254,31 +255,31 @@ export class PageFiles {
 	 * sends them, chooses others, or sends none.
 	 */
 	async approve(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		request: FileApproval,
 	): Promise<readonly PageFile[]> {
 		if (request.paths.length === 0)
-			throw new Refusal("name a file to send: --path F.");
+			throw new Refusal("送るファイルを --path F で渡す。");
 		const files = await Promise.all(request.paths.map(pageFile));
 		if (!request.multiple && request.paths.length > 1)
 			throw new Refusal(
-				"the page's file chooser takes one file: give one --path.",
+				"このページのファイル選択が受け取るのは 1 個だけ。--path を 1 つにする。",
 			);
 		if (this.ports.grants(request.agent.id).includes("send_files")) {
 			const folder = this.ports.workspaceFolder(workspaceId);
 			if (folder === undefined)
 				throw new NotTheAgentsTurn(
-					`the person left sending files to agents (${grantLabel("send_files")}) for files inside the workspace's folder, and this workspace's folder is on a host, not this machine: nothing was sent. Ask the person.`,
+					`「${grantLabel("send_files")}」で送れるのはワークスペースのフォルダの中のファイルだけで、このワークスペースのフォルダはこのマシンではなくホストにある。${SENT_NOTHING}マスターに頼む。`,
 				);
 			const root = await realpath(folder);
 			for (const file of files)
 				if (!isWithin(file.path, root))
 					throw new NotTheAgentsTurn(
-						`${withName(file)} is outside the workspace's folder (${root}): the person left sending files to agents (${grantLabel("send_files")}) for files inside it only, so nothing was sent. Copy the file into the folder, or ask the person.`,
+						`${withName(file)} はワークスペースのフォルダ (${root}) の外にある。「${grantLabel("send_files")}」で送れるのはその中のファイルだけなので、${SENT_NOTHING}ファイルをフォルダの中にコピーするか、マスターに頼む。`,
 					);
 			return files;
 		}
-		const site = originOf(request.tab.contents.getURL());
+		const site = shownSite(request.tab.contents.getURL());
 		const several = request.paths.length > 1;
 		const { answer: answered } = this.ports.questions.put({
 			who: request.agent.label,
@@ -317,33 +318,27 @@ export class PageFiles {
 			const chosen = await this.chooseFiles(workspaceId, request.multiple);
 			if (chosen.length === 0)
 				throw new NotTheAgentsTurn(
-					"the person chose no file: nothing was sent.",
+					`マスターはファイルを選ばなかった。${SENT_NOTHING}`,
 				);
 			return Promise.all(chosen.map(pageFile));
 		}
 		throw new NotTheAgentsTurn(
 			answer.kind === "unanswered"
-				? "the person did not answer: nothing was sent. Ask them, or try again when they are there."
-				: "the person chose not to send the file(s): nothing was sent.",
+				? `マスターの答えがなかった。${SENT_NOTHING}マスターに声をかけるか、いるときにもう一度送る。`
+				: `マスターは送らないことを選んだ。${SENT_NOTHING}`,
 		);
 	}
 
 	/** The person's open dialog over the window, at the Workspace's folder: the files chosen, none when cancelled. */
 	private async chooseFiles(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		multiple: boolean,
 	): Promise<readonly string[]> {
 		const folder = this.ports.workspaceFolder(workspaceId);
-		const options: Electron.OpenDialogOptions = {
+		return chosenInDialog(this.ports.window(), {
 			properties: multiple ? ["openFile", "multiSelections"] : ["openFile"],
 			...(folder === undefined ? {} : { defaultPath: folder }),
-		};
-		const window = this.ports.window();
-		const result =
-			window === undefined || window.isDestroyed()
-				? await electron.dialog.showOpenDialog(options)
-				: await electron.dialog.showOpenDialog(window, options);
-		return result.canceled ? [] : result.filePaths;
+		});
 	}
 
 	/**
@@ -351,7 +346,7 @@ export class PageFiles {
 	 * the page: DevHub's open dialog, and the files chosen set in the input.
 	 */
 	personChooses(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		tab: BrowserTab,
 		chooser: BrowserFileChooser,
 	): void {
@@ -361,7 +356,7 @@ export class PageFiles {
 				await tab.mux.devhub(
 					"DOM.setFileInputFiles",
 					{ files, backendNodeId: chooser.backendNodeId },
-					chooser.sessionId,
+					chooser.cdpSession,
 				);
 			})
 			.catch((error: unknown) => {

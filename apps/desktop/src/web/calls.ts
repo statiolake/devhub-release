@@ -17,6 +17,8 @@
  * for them in a notice (`waiting`), with why.
  */
 
+import { later } from "../model/later";
+import { asRecord } from "../model/record";
 import { Listeners } from "../model/listeners";
 import {
   noAnswerBut,
@@ -40,7 +42,7 @@ import {
 import type { SignatureOf } from "../ipc/calls";
 import type { PhoneAsk } from "../ipc/modals";
 import type { PhoneCall } from "../ipc/phone";
-import type { AppErrorWire } from "../ipc/failure";
+import type { AppError } from "../model/appError";
 import {
   failureStack,
   errorWire,
@@ -53,12 +55,13 @@ import { askDevHub, type Fetch } from "./build";
 import type { Link } from "./link";
 import { listenedFor } from "./listenedFor";
 import type { Wording } from "../model/notice";
+import { randomHex } from "../model/randomHex.js";
 
 /** A refusal or failure of a call, as DevHub worded it, with its status. */
 export class WebCallError extends NamedFailure {
   constructor(
     readonly status: number,
-    wire: AppErrorWire,
+    wire: AppError,
   ) {
     super(wire);
   }
@@ -139,16 +142,6 @@ export interface CallsOptions {
   readonly fetch?: Fetch;
 }
 
-/** Not `randomUUID`: the page may be no secure context. */
-function newId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-}
-
-const later = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 export class Calls implements Transport {
   readonly #options: CallsOptions;
   readonly #waiting = new Set<Waiting>();
@@ -220,7 +213,7 @@ export class Calls implements Transport {
   ): Promise<unknown> {
     const reads = phone === "reads";
     const { link } = this.#options;
-    let id = newId();
+    let id = randomHex();
     const whole = () =>
       wireStringify({
         id,
@@ -276,7 +269,7 @@ export class Calls implements Transport {
               410,
               "DevHub はこの操作を受け取りましたが、その答えはもう残っていません。画面で結果を確かめてください。",
             );
-          id = newId();
+          id = randomHex();
         } else if (!repeatable) {
           const now = Date.now();
           // Past this DevHub no longer knows one it did have.
@@ -424,10 +417,7 @@ export class Calls implements Transport {
     } catch {
       said = undefined;
     }
-    const record =
-      typeof said === "object" && said !== null
-        ? (said as Record<string, unknown>)
-        : {};
+    const record = asRecord(said) ?? {};
     if (status === 200 && ("value" in record || "state" in record))
       return { kind: "answered", answer: record as unknown as CallAnswerWire };
     if (status !== 200 && isAppError(record["error"])) {

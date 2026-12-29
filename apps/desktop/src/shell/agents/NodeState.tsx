@@ -3,6 +3,7 @@
  * a popover and on the task's page.
  */
 
+import { stateIn } from "../../model/projectWorkflow";
 import type { GraphNode, GraphNodeState } from "./planGraph";
 import type { TaskWire } from "../../ipc/orchestratorBoard";
 import {
@@ -20,7 +21,7 @@ import {
   troubleStopped,
 } from "../components/StatusMark";
 import { retryMark, retryWords } from "../../model/failedAct";
-import { dateTime } from "../../model/clockTime";
+import { clockTime, dateTime } from "../../model/clockTime";
 
 /** A node's state in words: a task's by the one function, with its number. */
 export function nodeStateWords(node: {
@@ -46,7 +47,7 @@ export function NodeState({
   words,
   task,
 }: {
-  readonly state: GraphNodeState | "done";
+  readonly state: GraphNodeState;
   readonly queued: boolean;
   readonly words: string;
   /** The task it is the state of: stopped on a trouble, it says so. */
@@ -66,13 +67,15 @@ export function NodeState({
   );
 }
 
+/** Which step of its workflow a task is at, said on its own. */
+export const stepWords = (step: string): string => `工程: ${step}`;
+
 /**
  * The step of its workflow a task is at, by the name the flow gives it;
  * none when it is on no flow or matches no step of it.
  */
 export function workflowStep(task: TaskWire | undefined): string | undefined {
-  const reading = task?.workflow?.reading;
-  return reading?.kind === "matched" ? reading.state.name : undefined;
+  return stateIn(task?.workflow?.reading)?.name;
 }
 
 /**
@@ -119,29 +122,31 @@ export function nodeFlags(
 
 /**
  * A gate's checks in words, `確認 10:12 → 次回 10:42`, wherever they are said:
- * `at` is how a moment is, and `noted` says what the last one found too.
+ * `whole` with the dates and what the last one found, `short` on its node.
  */
 export function checkWords(
   check: NonNullable<GraphNode["check"]>,
   now: number,
-  at: (moment: number) => string,
-  noted = false,
+  how: "whole" | "short",
 ): string {
   const { last, nextAt } = check;
-  const note = noted && last !== undefined ? `「${last.note}」` : "";
+  const at = (moment: number) =>
+    how === "whole" ? dateTime(moment) : clockTime(moment, now);
+  const note = how === "whole" && last !== undefined ? `「${last.note}」` : "";
   const said = last === undefined ? "未確認" : `確認 ${at(last.at)}${note}`;
   if (nextAt === undefined) return said;
   return `${said} → 次回 ${nextAt <= now ? "確認待ち" : at(nextAt)}`;
 }
+
+/** Who a gate waits on. */
+export const byWords = (by: string): string => `担当: ${by}`;
 
 /** A gate's whole say, on hover: who, when expected, its checks. */
 export function gateTooltip(node: GraphNode, now: number): string | undefined {
   if (node.kind !== "gate") return undefined;
   return [
     node.title,
-    ...(node.by === undefined ? [] : [`担当: ${node.by}`]),
-    ...(node.check === undefined
-      ? []
-      : [checkWords(node.check, now, dateTime, true)]),
+    ...(node.by === undefined ? [] : [byWords(node.by)]),
+    ...(node.check === undefined ? [] : [checkWords(node.check, now, "whole")]),
   ].join("\n");
 }

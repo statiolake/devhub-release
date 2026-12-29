@@ -5,27 +5,9 @@
  * own directory, for `editor-under-electron.mjs`.
  */
 
-import { fileURLToPath } from "node:url";
-import { build } from "vite";
+import { appPages } from "../harness/pages.mjs";
 
-const APP = fileURLToPath(new URL("../..", import.meta.url));
-
-await build({
-  root: APP,
-  configFile: fileURLToPath(new URL("../../vite.config.ts", import.meta.url)),
-  logLevel: "warn",
-  plugins: [
-    {
-      name: "devhub-editor-test-entry",
-      // The config file's `input` names every page; this test builds one.
-      config(config) {
-        config.build.rolldownOptions.input = {
-          editor: fileURLToPath(new URL("./page.html", import.meta.url)),
-        };
-        config.build.outDir = fileURLToPath(
-          new URL("../../out/test-editor/page", import.meta.url),
-        );
-      },
-    },
-  ],
+await appPages({
+  pages: { editor: "test/editor/page.html" },
+  to: "out/test-editor/page",
 });

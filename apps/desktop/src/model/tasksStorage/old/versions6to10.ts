@@ -5,21 +5,23 @@
  * conversion.
  */
 
+import { finiteNumber } from "../../jsonValue.js";
+import { isRecord, recordsIn, listIn } from "../../record.js";
 import { isRowKind } from "../../condition.js";
 import { failureText } from "../../failure.js";
 import { isNumbered, taskId as numberOfTask } from "../../orchestrationIds.js";
 import { escalationToday, todaysForm } from "./records.js";
-import { isRecord, TITLE_LIMIT } from "../../escalationChecks.js";
+import { TITLE_LIMIT } from "../../escalationChecks.js";
 import { TASK_CLOSED_NOTE } from "../../escalations.js";
 import { defaultPriority } from "../../priority.js";
 import { ROW_RULES } from "../../row.js";
 import { parseSubject } from "../../subject.js";
 import { createTask, type Task, trackingTitle } from "../../tasks.js";
-import type { TasksFile } from "../../tasksFile.js";
 import { escalationFrom } from "../current/escalation.js";
 import { nextNumber, tasksFromJson } from "../current/file.js";
 import { unparsedRows } from "../current/ledger.js";
-import { list, num } from "./values.js";
+import {} from "./values.js";
+import type { ToldTasks } from "../../tasksFile.js";
 
 /**
  * The kinds of a version 6 ledger that went to the person after the
@@ -91,7 +93,7 @@ function rowEscalation(
 ): Record<string, unknown> {
   const kind = String(row["kind"]);
   const subject = String(row["subject"]);
-  const at = num(row["at"]) ?? 0;
+  const at = finiteNumber(row["at"]) ?? 0;
   const about = parseSubject(subject);
   const text = String(row["text"] ?? "");
   const turned = V6_TURNED[kind];
@@ -107,7 +109,7 @@ function rowEscalation(
       : "";
     title = `DevHub の不具合: ${about}${kind} がリーダーの ${String(turned.limit)} 回の番で片づかない`;
     markdown = [
-      `DevHub は ${kind} (${turned.title}) をリーダーに ${String(num(row["given"]) ?? 0)} 回知らせたが、条件が続いている。たいていは DevHub の不具合か設計の誤り。`,
+      `DevHub は ${kind} (${turned.title}) をリーダーに ${String(finiteNumber(row["given"]) ?? 0)} 回知らせたが、条件が続いている。たいていは DevHub の不具合か設計の誤り。`,
       "",
       text,
     ].join("\n");
@@ -144,7 +146,7 @@ function rowEscalation(
       ? about.id
       : /(?:^|\s)agent=(\S+)/u.exec(String(row["marks"]))?.[1];
   return {
-    id: num(row["board"]),
+    id: finiteNumber(row["board"]),
     ...(about?.kind === "task" ? { taskId: about.id } : {}),
     title,
     question: {
@@ -197,19 +199,19 @@ export function migrateTasksV6(value: Record<string, unknown>): {
   readonly said: readonly string[];
 } {
   const said: string[] = [];
-  const escalations: Record<string, unknown>[] = list(value["escalations"])
-    .filter(isRecord)
-    .map((one) => {
-      const { workflowState: _state, ...rest } = one;
-      void _state;
-      // How a premise had moved (`withdrawn.stale`) is not kept.
-      if (isRecord(rest["withdrawn"])) {
-        const { stale: _stale, ...withdrawn } = rest["withdrawn"];
-        void _stale;
-        return { ...rest, withdrawn };
-      }
-      return rest;
-    });
+  const escalations: Record<string, unknown>[] = recordsIn(
+    value["escalations"],
+  ).map((one) => {
+    const { workflowState: _state, ...rest } = one;
+    void _state;
+    // How a premise had moved (`withdrawn.stale`) is not kept.
+    if (isRecord(rest["withdrawn"])) {
+      const { stale: _stale, ...withdrawn } = rest["withdrawn"];
+      void _stale;
+      return { ...rest, withdrawn };
+    }
+    return rest;
+  });
   // A row of the board that does not make an escalation the version 7
   // reader takes is left out, said: never the whole file for one row.
   const converted = (
@@ -241,7 +243,7 @@ export function migrateTasksV6(value: Record<string, unknown>): {
     }
   };
   const standings: unknown[] = [];
-  for (const row of list(value["standings"])) {
+  for (const row of listIn(value["standings"])) {
     if (!isRecord(row)) {
       standings.push(row);
       continue;
@@ -265,8 +267,8 @@ export function migrateTasksV6(value: Record<string, unknown>): {
       if (one !== undefined) escalations.push(one);
     }
   }
-  const ids = new Set(escalations.map((one) => num(one["id"])));
-  for (const past of list(value["pastAlarms"])) {
+  const ids = new Set(escalations.map((one) => finiteNumber(one["id"])));
+  for (const past of listIn(value["pastAlarms"])) {
     if (
       !isRecord(past) ||
       !isRecord(past["row"]) ||
@@ -274,7 +276,7 @@ export function migrateTasksV6(value: Record<string, unknown>): {
     )
       continue;
     const row = past["row"];
-    const id = num(row["board"]);
+    const id = finiteNumber(row["board"]);
     if (id === undefined || ids.has(id)) {
       said.push(
         `a past alarm (${JSON.stringify(row["kind"])} !${String(id)}) shares its number with an escalation kept, and was left out.`,
@@ -284,7 +286,7 @@ export function migrateTasksV6(value: Record<string, unknown>): {
     ids.add(id);
     const one = converted(
       rowEscalation(row, {
-        at: num(past["withdrawn"]["at"]) ?? 0,
+        at: finiteNumber(past["withdrawn"]["at"]) ?? 0,
         note: String(past["withdrawn"]["note"] ?? ""),
       }),
       `a past alarm (${JSON.stringify(row["kind"])})`,
@@ -299,20 +301,20 @@ export function migrateTasksV6(value: Record<string, unknown>): {
   const pending = (one: Record<string, unknown>) =>
     one["answer"] === undefined && one["withdrawn"] === undefined;
   const byId = (a: Record<string, unknown>, b: Record<string, unknown>) =>
-    (num(a["id"]) ?? 0) - (num(b["id"]) ?? 0);
+    (finiteNumber(a["id"]) ?? 0) - (finiteNumber(b["id"]) ?? 0);
   const first = new Map<number, Record<string, unknown>>();
   for (const one of [...escalations].sort(
     (a, b) =>
       Number(a["condition"] !== undefined) -
         Number(b["condition"] !== undefined) || byId(a, b),
   )) {
-    const task = num(one["taskId"]);
+    const task = finiteNumber(one["taskId"]);
     if (task !== undefined && pending(one) && !first.has(task))
       first.set(task, one);
   }
   const out: Record<string, unknown>[] = [];
   for (const one of [...escalations].sort(byId)) {
-    const task = num(one["taskId"]);
+    const task = finiteNumber(one["taskId"]);
     const keeper = task === undefined ? undefined : first.get(task);
     if (task === undefined || !pending(one) || keeper === one || !keeper) {
       out.push(one);
@@ -333,7 +335,7 @@ export function migrateTasksV6(value: Record<string, unknown>): {
     out.push({
       ...rest,
       withdrawn: {
-        at: num(one["createdAt"]) ?? 0,
+        at: finiteNumber(one["createdAt"]) ?? 0,
         note: `移行: %${String(task)} には !${String(keeper["id"])} が出ている (タスクに 1 件)。まだ要るなら escalation reraise ${String(one["id"])}`,
       },
     });
@@ -366,21 +368,17 @@ export function migrateTasksV6(value: Record<string, unknown>): {
 export function migrateTasksV7(
   value: Record<string, unknown>,
   now: number,
-): { readonly file: TasksFile; readonly said: readonly string[] } {
+): ToldTasks {
   const said: string[] = [];
-  const tasks = list(value["tasks"]).filter(isRecord);
-  const open = new Set(
-    tasks
-      .filter((one) => one["done"] === undefined)
-      .map((one) => num(one["id"])),
-  );
+  const tasks = recordsIn(value["tasks"]);
+  const open = new Set(tasks.map((one) => finiteNumber(one["id"])));
   let nextTask = nextNumber(
     value["nextTask"],
     Math.max(0, ...tasks.map((one) => one["id"]).filter(isNumbered)),
   );
   const made: Task[] = [];
   const escalations: Record<string, unknown>[] = [];
-  for (const one of list(value["escalations"])) {
+  for (const one of listIn(value["escalations"])) {
     if (!isRecord(one)) {
       escalations.push(one as Record<string, unknown>);
       continue;
@@ -388,7 +386,7 @@ export function migrateTasksV7(
     const id = String(one["id"]);
     const pending =
       one["answer"] === undefined && one["withdrawn"] === undefined;
-    const taskId = num(one["taskId"]);
+    const taskId = finiteNumber(one["taskId"]);
     if (taskId === undefined && !pending) {
       said.push(
         `!${id} 「${String(one["title"])}」 was closed and about no task: dropped (every escalation is on a task).`,
@@ -432,8 +430,8 @@ export function migrateTasksV7(
   // left out of the list when it was dropped.
   const onTask = new Map(
     escalations.flatMap((one) =>
-      isRecord(one) && num(one["taskId"]) !== undefined
-        ? [[num(one["id"]), num(one["taskId"])] as const]
+      isRecord(one) && finiteNumber(one["taskId"]) !== undefined
+        ? [[finiteNumber(one["id"]), finiteNumber(one["taskId"])] as const]
         : [],
     ),
   );
@@ -449,7 +447,7 @@ export function migrateTasksV7(
           return answer;
         const others = answer["others"].flatMap((other: unknown) => {
           if (!isRecord(other) || other["taskId"] !== undefined) return [other];
-          const taskId = onTask.get(num(other["id"]));
+          const taskId = onTask.get(finiteNumber(other["id"]));
           if (taskId !== undefined) return [{ ...other, taskId }];
           said.push(
             `%${String(task["id"])}'s answer for the leader named !${String(other["id"])}, about no task and dropped: left out of what it names.`,
@@ -539,8 +537,7 @@ const V8_DROPPED_CONDITIONS: Readonly<Record<string, string>> = {
 export function migrateTasksV8(
   value: Record<string, unknown>,
   now: number,
-): { readonly file: TasksFile; readonly said: readonly string[] } {
-  void now;
+): ToldTasks {
   const said: string[] = [];
   const standings = Array.isArray(value["standings"])
     ? value["standings"].flatMap((row: unknown): unknown[] => {
@@ -571,16 +568,15 @@ export function migrateTasksV8(
     : value["standings"];
   said.push(...unparsedRows({ standings }));
   const tracking = new Set(
-    list(value["tasks"])
-      .filter(isRecord)
+    recordsIn(value["tasks"])
       .filter((task) => task["tracking"] === true)
-      .map((task) => num(task["id"])),
+      .map((task) => finiteNumber(task["id"])),
   );
-  let nextBug = num(value["nextBugReport"]) ?? 1;
+  let nextBug = finiteNumber(value["nextBugReport"]) ?? 1;
   const bugReports: Record<string, unknown>[] = [
-    ...list(value["bugReports"]).filter(isRecord),
+    ...recordsIn(value["bugReports"]),
   ];
-  const escalations = list(value["escalations"]).flatMap((one): unknown[] => {
+  const escalations = listIn(value["escalations"]).flatMap((one): unknown[] => {
     if (!isRecord(one)) return [one];
     const id = String(one["id"]);
     const open = one["answer"] === undefined && one["withdrawn"] === undefined;
@@ -602,7 +598,7 @@ export function migrateTasksV8(
       );
       return [];
     }
-    const taskId = num(one["taskId"]);
+    const taskId = finiteNumber(one["taskId"]);
     const question = isRecord(one["question"]) ? one["question"] : {};
     const separate = tracking.has(taskId);
     const asked = one["origin"];
@@ -638,7 +634,7 @@ export function migrateTasksV8(
             },
           }
         : {}),
-      at: num(one["createdAt"]) ?? now,
+      at: finiteNumber(one["createdAt"]) ?? now,
     };
     nextBug += 1;
     bugReports.push(report);
@@ -653,12 +649,11 @@ export function migrateTasksV8(
     escalations.flatMap((one) => (isRecord(one) ? [String(one["id"])] : [])),
   );
   const gone = new Set(
-    list(value["escalations"])
-      .filter(isRecord)
+    recordsIn(value["escalations"])
       .map((one) => String(one["id"]))
       .filter((id) => !kept.has(id)),
   );
-  const tasks = list(value["tasks"]).map((task) => {
+  const tasks = listIn(value["tasks"]).map((task) => {
     if (!isRecord(task)) return task;
     const { nag, ...rest } = task;
     if (nag !== undefined)
@@ -696,7 +691,7 @@ export function migrateTasksV8(
 
 /**
  * Version 9 → 10 (`TASKS_FILE_VERSION`): each task records its primary
- * member (`Task.primary`), on the file as parsed.
+ * member (`Task.member`, stored as `primary`), on the file as parsed.
  *
  * - An entry provably superseded — stopped, its last session one a later
  *   entry of the task went on with — is dropped (`withoutSuperseded`'s
@@ -707,17 +702,14 @@ export function migrateTasksV8(
  *
  * Each thing dropped or chosen is a line of `said`.
  */
-export function migrateTasksV9(value: Record<string, unknown>): {
-  readonly file: TasksFile;
-  readonly said: readonly string[];
-} {
+export function migrateTasksV9(value: Record<string, unknown>): ToldTasks {
   const said: string[] = [];
-  const tasks = list(value["tasks"]).map((task) => {
+  const tasks = listIn(value["tasks"]).map((task) => {
     if (!isRecord(task) || task["primary"] !== undefined) return task;
     const id = String(task["id"]);
-    const entries = list(task["agents"]);
+    const entries = listIn(task["agents"]);
     const sessionsOf = (one: unknown): readonly unknown[] =>
-      isRecord(one) ? list(one["sessions"]) : [];
+      isRecord(one) ? listIn(one["sessions"]) : [];
     const agents = entries.filter((one, at) => {
       if (!isRecord(one) || one["stoppedAt"] === undefined) return true;
       const last = sessionsOf(one).at(-1);
@@ -742,7 +734,7 @@ export function migrateTasksV9(value: Record<string, unknown>): {
       said.push(`%${id}'s one agent ${only["agentId"]} is its primary member.`);
       return { ...task, agents, primary: only["agentId"] };
     }
-    if (agents.length > 1 && task["done"] === undefined)
+    if (agents.length > 1)
       said.push(
         `%${id} has ${String(agents.length)} agents and no primary member: the leader chooses one (task primary).`,
       );
@@ -770,12 +762,9 @@ function renamed(
  * what names one — an escalation's draft held under it, a task's mute
  * stored by it — names it as `trouble`, not `bug`.
  */
-export function migrateTasksV10(value: Record<string, unknown>): {
-  readonly file: TasksFile;
-  readonly said: readonly string[];
-} {
+export function migrateTasksV10(value: Record<string, unknown>): ToldTasks {
   const said: string[] = [];
-  const escalations = list(value["escalations"]).map((one) => {
+  const escalations = listIn(value["escalations"]).map((one) => {
     if (!isRecord(one) || !isRecord(one["draft"])) return one;
     const draft = one["draft"];
     return isRecord(draft["held"])
@@ -785,7 +774,7 @@ export function migrateTasksV10(value: Record<string, unknown>): {
         }
       : one;
   });
-  const tasks = list(value["tasks"]).map((task) =>
+  const tasks = listIn(value["tasks"]).map((task) =>
     isRecord(task) && Array.isArray(task["suppressed"])
       ? {
           ...task,

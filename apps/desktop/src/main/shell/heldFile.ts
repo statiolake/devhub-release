@@ -24,12 +24,16 @@
  *   and nothing of such a file waits.
  */
 
-import { isMissing } from "../../model/atomicFile.js";
+import { sha256Hex } from "../../model/sha256.js";
+import { isMissing } from "../../model/isMissing.js";
 import { isUtf8 } from "node:buffer";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { RELOAD_LABEL, type PendingChange } from "../../model/pendingChange.js";
+import {
+	WaitingChange,
+	changedOutsideWords,
+	type PendingChange,
+} from "../../model/pendingChange.js";
 import { writePersonFile } from "../../model/personFile.js";
 import { Refusal } from "../../model/refusal.js";
 import { notUtf8 } from "../runtime/wholeText.js";
@@ -51,9 +55,7 @@ export interface HeldFileOptions {
 }
 
 function revisionOf(text: string | undefined): string {
-	return text === undefined
-		? "absent"
-		: createHash("sha256").update(text).digest("hex");
+	return text === undefined ? "absent" : sha256Hex(text);
 }
 
 export class HeldFile {
@@ -64,15 +66,15 @@ export class HeldFile {
 	#base: string | undefined;
 	/** Whether any text in use could be diffed yet. */
 	#based: boolean;
-	#pending:
-		| { readonly text: string | undefined; readonly change: PendingChange }
-		| undefined;
+	/** The change that waits, with the file's text as it was then. */
+	readonly #waiting: WaitingChange<string | undefined>;
 	/** Why the file cannot be read now, while it cannot. */
 	#failure: { readonly error: unknown } | undefined;
 
 	/** The file as it is now, read: what this run starts on. */
 	constructor(options: HeldFileOptions) {
 		this.#options = options;
+		this.#waiting = new WaitingChange(options.pending);
 		try {
 			this.#text = readFileSync(options.file, "utf8");
 		} catch (error) {
@@ -100,7 +102,7 @@ export class HeldFile {
 
 	/** The change that waits for the person's answer, if one does. */
 	get pending(): PendingChange | undefined {
-		return this.#pending?.change;
+		return this.#waiting.change;
 	}
 
 	async #disk(): Promise<Buffer | undefined> {
@@ -120,34 +122,28 @@ export class HeldFile {
 			now = (await this.#disk())?.toString("utf8");
 		} catch (error) {
 			// Its reader says it (`text` throws); nothing of it waits.
-			this.#withdraw();
+			this.#waiting.withdraw();
 			this.#failure = { error };
 			await this.#options.applied();
 			return;
 		}
 		this.#failure = undefined;
 		if (now === this.#text) {
-			this.#withdraw();
+			this.#waiting.withdraw();
 			if (failed) await this.#options.applied();
 			return;
 		}
 		const lines = this.#options.diff(this.#base, now);
 		if (lines === undefined || lines.length === 0 || !this.#based) {
-			this.#withdraw();
+			this.#waiting.withdraw();
 			this.#use(now, lines !== undefined);
 			await this.#options.applied();
 			return;
 		}
-		const revision = revisionOf(now);
-		if (this.#pending?.change.revision !== revision) {
-			const change: PendingChange = {
-				file: this.#options.file,
-				revision,
-				lines,
-			};
-			this.#pending = { text: now, change };
-			this.#options.pending(change);
-		}
+		this.#waiting.ask(
+			{ file: this.#options.file, revision: revisionOf(now), lines },
+			now,
+		);
 		// Readable again: its reader reads the text in use again.
 		if (failed) await this.#options.applied();
 	}
@@ -159,12 +155,8 @@ export class HeldFile {
 	 */
 	async accept(revision: string): Promise<boolean> {
 		await this.check();
-		const pending = this.#pending;
-		if (pending === undefined || pending.change.revision !== revision)
+		if (!this.#waiting.accept(revision, (text) => this.#use(text, true)))
 			return false;
-		this.#pending = undefined;
-		this.#options.pending(undefined);
-		this.#use(pending.text, true);
 		await this.#options.applied();
 		return true;
 	}
@@ -178,9 +170,7 @@ export class HeldFile {
 		const disk = await this.#disk();
 		if (disk?.toString("utf8") !== this.#text) {
 			await this.check();
-			throw new Refusal(
-				`${this.#options.file} が DevHub の外で変更されているため、書き込みませんでした。通知の「${RELOAD_LABEL}」でその変更を適用するか、ファイルを元に戻してから、もう一度行ってください。`,
-			);
+			throw new Refusal(changedOutsideWords(this.#options.file));
 		}
 		// What is written is made from the text in use, which has none of the
 		// bytes that are no text.
@@ -194,11 +184,5 @@ export class HeldFile {
 		if (!diffed) return;
 		this.#base = text;
 		this.#based = true;
-	}
-
-	#withdraw(): void {
-		if (this.#pending === undefined) return;
-		this.#pending = undefined;
-		this.#options.pending(undefined);
 	}
 }

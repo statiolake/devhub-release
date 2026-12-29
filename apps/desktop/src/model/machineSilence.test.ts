@@ -9,7 +9,7 @@ import {
   type MachineSilence,
   type SilentWorkspace,
 } from "./machineSilence.js";
-import { asKnownNow } from "./wire.js";
+import { asKnownNow } from "../main/shell/snapshotWire.js";
 
 const NOW = new Date(2030, 0, 2, 12, 40).getTime();
 const SINCE = new Date(2030, 0, 2, 12, 34).getTime();

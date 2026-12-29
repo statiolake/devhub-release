@@ -5,6 +5,7 @@
  * What the field cannot take is refused, never passed over.
  */
 
+import { later } from "../../model/later.js";
 import { Refusal } from "../../model/refusal.js";
 import type { MuxClient } from "./debuggerMux.js";
 import { clickElement, pressKey } from "./pageHands.js";
@@ -141,6 +142,6 @@ export async function setChecked(
 		if (now === want || now === "gone") return;
 		if (Date.now() >= until)
 			throw new Refusal(`${name} をクリックしても状態が変わらなかった。`);
-		await new Promise((done) => setTimeout(done, 50));
+		await later(50);
 	}
 }

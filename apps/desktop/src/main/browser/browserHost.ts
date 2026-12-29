@@ -9,6 +9,14 @@
  * told of each, and the person's acts on them.
  */
 
+import { COPY_PERMISSION } from "../shell/defaultPermissions.js";
+import { ALL_A_SITE_LEFT } from "../../model/site.js";
+import {
+	browserTabAfter,
+	type BrowserTabId,
+} from "../../model/browserTabId.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import { commandLabel } from "../../model/commands.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 import {
 	containerLabel,
@@ -42,11 +50,11 @@ import type { AgentGrant } from "../../model/grants.js";
 import type { ClosedWebPage } from "../../model/recentlyClosed.js";
 import { Refusal } from "../../model/refusal.js";
 import { electron } from "../electron.js";
-import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { changed } from "../pageStates.js";
-import type { Questions } from "../questions/questions.js";
+import { type Questions, CANCEL_ROW } from "../questions/questions.js";
 import type { Credentials } from "../secrets/credentials.js";
-import { APP_ROOT } from "../shell/appRoot.js";
+import { preloadPath } from "../shell/appRoot.js";
 import type { DocumentOutbox } from "../shell/documentOutbox.js";
 import { isQuitting } from "../shell/lifecycle.js";
 import type { BoardNotice } from "../shell/noticeBoard.js";
@@ -63,8 +71,13 @@ import {
 } from "../../model/browserAddress.js";
 import { AuditLog } from "./audit.js";
 import { BrowserAgents } from "./browserAgents.js";
-import { BrowserComments } from "./browserComments.js";
-import { BrowserFile, keptTabs, type SitePermissions } from "./browserFile.js";
+import { BrowserComments, type CommentTarget } from "./browserComments.js";
+import {
+	BrowserFile,
+	keptPages,
+	keptTabs,
+	type SitePermissions,
+} from "./browserFile.js";
 import { BrowserProfiles } from "./browserProfiles.js";
 import { chromeOf, tabWords } from "./chrome.js";
 import { PageFinds } from "./pageFind.js";
@@ -76,12 +89,12 @@ import { TabSleep } from "./tabSleep.js";
 import { SiteZoom } from "./siteZoom.js";
 import { TabViews } from "./tabViews.js";
 import { commentPictures } from "./comments.js";
-import { COPY_PERMISSION } from "./session.js";
 import { RunPictures } from "./runPictures.js";
-import { pageOf, type BrowserTab } from "./types.js";
-import { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
-import type { BrowserZoomStep } from "./zoom.js";
+import { pageOf, type BrowserTab, type PageAddress } from "./types.js";
+import { WorkspaceBrowserImpl, type PlacedTab } from "./workspaceBrowser.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
+import type { BrowserTabPage } from "../pane/browserPages.js";
+import type { ZoomStep } from "../../model/terminalZoom.js";
 
 export interface BrowserHostPorts {
 	readonly userData: string;
@@ -91,27 +104,29 @@ export interface BrowserHostPorts {
 	 * Show a tab of a Workspace's browser in its layout (`TreeLayout.show`):
 	 * at the pane that shows it, else a new one; with the keys on `focus`.
 	 */
-	showTab(workspaceId: string, tab: number, focus: boolean): void;
+	showTab(workspaceId: WorkspaceId, tab: BrowserTabId, focus: boolean): void;
 	/**
 	 * An Agent started using the browser at `tab`: when no browser view is
 	 * in the tab of the Agent's pane, one opens right of that pane, without
 	 * the keys. With a view there, nothing: the web tab is in its strip.
 	 */
-	showBeside(workspaceId: string, tab: number, agentId: string): void;
+	showBeside(
+		workspaceId: WorkspaceId,
+		tab: BrowserTabId,
+		agentId: AgentId,
+	): void;
 	/**
 	 * A Workspace's tabs came, went or are called anew: the panes showing
 	 * them follow (`browserPages.ts`). Settles once the layout has them.
 	 */
-	tabsChanged(workspaceId: string): Promise<void>;
+	tabsChanged(workspaceId: WorkspaceId): Promise<void>;
 	/** The person closed a tab of the full session that was at `url`: it can be opened again. */
-	tabClosed(workspaceId: string, page: ClosedWebPage, label: string): void;
+	tabClosed(workspaceId: WorkspaceId, page: ClosedWebPage, label: string): void;
 	/** The web pages of a Workspace the person closed and can open again, the last first. */
-	closedPages(
-		workspaceId: string,
-	): readonly { readonly url: string; readonly title: string }[];
-	workspaceExists(workspaceId: string): boolean;
-	agentName(agentId: string): string;
-	workspaceOfAgent(agentId: string): string | undefined;
+	closedPages(workspaceId: WorkspaceId): readonly PageAddress[];
+	workspaceExists(workspaceId: WorkspaceId): boolean;
+	agentName(agentId: AgentId): string;
+	workspaceOfAgent(agentId: AgentId): WorkspaceId | undefined;
 	/** Something the person asked for by a key failed: say it to them, with what they were doing. */
 	failed(error: unknown, doing?: string): void;
 	/**
@@ -125,23 +140,23 @@ export interface BrowserHostPorts {
 	 * Agent `agentId` acts on tab `tab` (`AgentBrowser.touch`): it operates
 	 * the page for the rest of its turn (`AppModel.touchPage`).
 	 */
-	touched(workspaceId: string, tab: number, agentId: string): void;
+	touched(workspaceId: WorkspaceId, tab: BrowserTabId, agentId: AgentId): void;
 	/**
 	 * The person has the Workspace's browser (they took it over, were asked,
 	 * or switched Agents off): no Agent operates its tabs.
 	 */
-	handedOver(workspaceId: string): void;
+	handedOver(workspaceId: WorkspaceId): void;
 	/**
 	 * The Agent operating tab `tab`, by id, or nobody: the model's one fact
 	 * (`AppModel.touchPage`). `operationsChanged` is called when it moves.
 	 */
-	operator(workspaceId: string, tab: number): string | undefined;
+	operator(workspaceId: WorkspaceId, tab: BrowserTabId): AgentId | undefined;
 	/**
 	 * A Workspace's folder on this Mac: where its Agents' downloads are
 	 * kept, and what 「確かめずに送る」 sends from. Undefined for one
 	 * on a host.
 	 */
-	workspaceFolder(workspaceId: string): string | undefined;
+	workspaceFolder(workspaceId: WorkspaceId): string | undefined;
 	/** Every question DevHub puts to the person (`questions/questions.ts`). */
 	readonly questions: Pick<
 		Questions,
@@ -156,7 +171,7 @@ export interface BrowserHostPorts {
 	/** `[browser] sleep_minutes`, read at each look. */
 	sleepMinutes(): number;
 	/** An Agent's grants changed: said where they are drawn (the snapshot). */
-	grantsChanged(agentId: string): void;
+	grantsChanged(agentId: AgentId): void;
 	/**
 	 * The logins and secrets an Agent may ask to have filled, the person's
 	 * approval of each (`secrets/credentials.ts`).
@@ -166,15 +181,13 @@ export interface BrowserHostPorts {
 	 * The Agent the person's comments on a page go to: the one beside the
 	 * Workspace's pages (`AppModel.agentBeside`).
 	 */
-	commentTarget(
-		workspaceId: string,
-	): { readonly agentId: string; readonly name: string } | undefined;
+	commentTarget(workspaceId: WorkspaceId): CommentTarget | undefined;
 	/**
 	 * Queue the comments' message for the Agent, origin `browser-comments`,
 	 * the pictures as its image blocks; `done` told whether it was delivered.
 	 */
 	deliverComments(
-		agentId: string,
+		agentId: AgentId,
 		text: string,
 		pictures: readonly string[],
 		done: (delivered: boolean) => void,
@@ -198,14 +211,14 @@ export interface BrowserHostShell {
 	 */
 	readonly document: Pick<DocumentOutbox, "tell" | "isDestroyed">;
 	/** A Workspace's page host in the document, while it has one. */
-	pageHost(workspaceId: string): RegionInstance | undefined;
+	pageHost(workspaceId: WorkspaceId): RegionInstance | undefined;
 	/** The page host instance `id` of the document; throws for any other. */
 	pageHostInstance(id: unknown): RegionInstance;
 }
 
 export class BrowserHost {
 	private readonly ports: BrowserHostPorts;
-	private readonly browsers = new Map<string, WorkspaceBrowserImpl>();
+	private readonly browsers = new Map<WorkspaceId, WorkspaceBrowserImpl>();
 	/**
 	 * Every tab's page, a view of DevHub's window (`tabViews.ts`), laid
 	 * where the document says (`lay`).
@@ -221,9 +234,9 @@ export class BrowserHost {
 		},
 		overlayPage: () => ({
 			url: `${SHELL_ORIGIN}/page-overlay.html`,
-			preload: join(APP_ROOT, "out", "preload", "pageOverlay.js"),
+			preload: preloadPath("pageOverlay"),
 		}),
-		tabPreload: () => join(APP_ROOT, "out", "preload", "tabPage.js"),
+		tabPreload: () => preloadPath("tabPage"),
 		seenChanged: () => {
 			// The cursor is on screen where its overlay draws it, and the
 			// pins over the live page in front.
@@ -269,11 +282,11 @@ export class BrowserHost {
 			),
 		);
 		const { browsers } = this;
-		const agentName = (agentId: string): string => ports.agentName(agentId);
-		const publish = (workspaceId: string): void => {
+		const agentName = (agentId: AgentId): string => ports.agentName(agentId);
+		const publish = (workspaceId: WorkspaceId): void => {
 			this.publish(workspaceId);
 		};
-		const showFront = (workspaceId: string, focus: boolean): void => {
+		const showFront = (workspaceId: WorkspaceId, focus: boolean): void => {
 			this.showFront(workspaceId, focus);
 		};
 		const failed = (error: unknown, doing?: string): void => {
@@ -418,7 +431,7 @@ export class BrowserHost {
 	 * The command line's and `Cmd+Shift+C`'s: pick an element of the page in
 	 * front to comment on, or stop picking.
 	 */
-	async togglePicking(workspaceId: string): Promise<void> {
+	async togglePicking(workspaceId: WorkspaceId): Promise<void> {
 		if (this.comments.isPicking(workspaceId))
 			this.comments.stopPicking(workspaceId);
 		else await this.comments.startPicking(workspaceId);
@@ -428,12 +441,12 @@ export class BrowserHost {
 	 * The person takes a Workspace's browser over from its Agent: the
 	 * toolbar's 引き継ぐ, the operated page's, its notice's (`control.ts`).
 	 */
-	takeOver(workspaceId: string): void {
+	takeOver(workspaceId: WorkspaceId): void {
 		this.browsers.get(workspaceId)?.control.takeOver();
 	}
 
 	/** `Cmd+Q Cmd+T`: take over a Workspace's browser, or hand it back. */
-	toggleTakeOver(workspaceId: string): void {
+	toggleTakeOver(workspaceId: WorkspaceId): void {
 		const browser = this.browsers.get(workspaceId);
 		if (browser === undefined) return;
 		browser.control.toggle();
@@ -442,12 +455,14 @@ export class BrowserHost {
 	// ------------------------------------------------------------ browsers
 
 	/** A Workspace's browser, made the first time it is asked for. */
-	browser(workspaceId: string): WorkspaceBrowserImpl {
+	browser(workspaceId: WorkspaceId): WorkspaceBrowserImpl {
 		const known = this.browsers.get(workspaceId);
 		if (known !== undefined) return known;
 		const browser: WorkspaceBrowserImpl = new WorkspaceBrowserImpl({
 			workspaceId,
-			firstId: Math.max(0, ...(this.file.tabs(workspaceId)?.ids ?? [])) + 1,
+			firstId: browserTabAfter(
+				Math.max(0, ...(this.file.tabs(workspaceId)?.ids ?? [])),
+			),
 			profile: this.profiles.full(),
 			incognitoProfile: (container) =>
 				this.profiles.secret(workspaceId, container),
@@ -485,6 +500,8 @@ export class BrowserHost {
 						this.publish(workspaceId);
 					});
 			},
+			isOnScreen: (tab) =>
+				tab.popupWindow?.isVisible() ?? this.laid.shows(tab.contents),
 			onScreen: (): boolean => {
 				// What is drawn over the page is seen, and drawing, only in
 				// its overlay over the live page (`tabViews.ts`, rule e).
@@ -520,8 +537,7 @@ export class BrowserHost {
 				// A press in a tab's page: its pane has the keys, and it is
 				// the browser's tab in front.
 				if (press) {
-					browser.activate(tab.id);
-					this.ports.showTab(workspaceId, tab.id, true);
+					this.bringForward(workspaceId, browser, tab.id);
 				}
 			},
 			pressing: (tab) => {
@@ -575,7 +591,10 @@ export class BrowserHost {
 	 * as it is made, none of them loaded until it is shown or an Agent
 	 * reaches it (`WorkspaceBrowserImpl.reopen`).
 	 */
-	private restore(workspaceId: string, browser: WorkspaceBrowserImpl): void {
+	private restore(
+		workspaceId: WorkspaceId,
+		browser: WorkspaceBrowserImpl,
+	): void {
 		const kept = this.file.tabs(workspaceId);
 		if (kept === undefined) return;
 		// Not kept again while half made: each tab is kept once it is there.
@@ -588,11 +607,11 @@ export class BrowserHost {
 		this.keep(workspaceId);
 	}
 
-	private readonly restoring = new Set<string>();
+	private readonly restoring = new Set<WorkspaceId>();
 	/** Every Workspace `prune` has been told is open, this run. */
-	private readonly seenOpen = new Set<string>();
+	private readonly seenOpen = new Set<WorkspaceId>();
 	/** Keep a Workspace's tabs for the next run, when they changed. */
-	private keep(workspaceId: string): void {
+	private keep(workspaceId: WorkspaceId): void {
 		const browser = this.browsers.get(workspaceId);
 		if (
 			browser === undefined ||
@@ -624,7 +643,7 @@ export class BrowserHost {
 	}
 
 	/** The person zoomed a tab's page (`siteZoom.ts`). */
-	zoom(workspaceId: string, tab: BrowserTab, step: BrowserZoomStep): void {
+	zoom(workspaceId: WorkspaceId, tab: BrowserTab, step: ZoomStep): void {
 		const browser = this.browsers.get(workspaceId);
 		if (browser !== undefined) this.siteZoom.step(browser, tab, step);
 	}
@@ -635,13 +654,13 @@ export class BrowserHost {
 	}
 
 	/** The last pane showing a Workspace's browser was closed: what waited there for the person goes. */
-	paneClosed(workspaceId: string): void {
+	paneClosed(workspaceId: WorkspaceId): void {
 		this.questions.paneClosed(workspaceId);
 		this.browsers.get(workspaceId)?.control.paneClosed();
 	}
 
 	/** A Workspace closed: its tabs go with it. */
-	forget(workspaceId: string): void {
+	forget(workspaceId: WorkspaceId): void {
 		this.file.forget(workspaceId);
 		this.comments.forget(workspaceId);
 		const browser = this.browsers.get(workspaceId);
@@ -663,11 +682,7 @@ export class BrowserHost {
 	}
 
 	/** A page's tab, and the browser it is in. */
-	private tabOf(
-		contents: Electron.WebContents,
-	):
-		| { readonly browser: WorkspaceBrowserImpl; readonly tab: BrowserTab }
-		| undefined {
+	private tabOf(contents: Electron.WebContents): PlacedTab | undefined {
 		for (const browser of this.browsers.values()) {
 			const tab = browser.tabs().find((one) => one.contents === contents);
 			if (tab !== undefined) return { browser, tab };
@@ -720,8 +735,8 @@ export class BrowserHost {
 	 * order: those a pane can show (a popup is a window of its own).
 	 */
 	operatedTabs(): readonly {
-		readonly workspaceId: string;
-		readonly tabs: readonly number[];
+		readonly workspaceId: WorkspaceId;
+		readonly tabs: readonly BrowserTabId[];
 	}[] {
 		return [...this.browsers].flatMap(([workspaceId, browser]) => {
 			const operated = browser.operated();
@@ -788,7 +803,7 @@ export class BrowserHost {
 	}
 
 	/** What the page hosts, the overlays and the document ask of it, answered on `ipc`. */
-	install(ipc: Pick<PageIpc, "handle" | "on">): void {
+	install(ipc: PageAnswers): void {
 		answerCalls(
 			ipc,
 			PAGE_HOST_CALLS,
@@ -842,12 +857,12 @@ export class BrowserHost {
 	}
 
 	private readonly listeners = new Listeners<
-		(workspaceId: string, chrome: BrowserChromeWire) => void
+		(workspaceId: WorkspaceId, chrome: BrowserChromeWire) => void
 	>();
 
 	/** Hear every Workspace's browser as it is published (the phone's). */
 	onChanged(
-		listener: (workspaceId: string, chrome: BrowserChromeWire) => void,
+		listener: (workspaceId: WorkspaceId, chrome: BrowserChromeWire) => void,
 	): () => void {
 		return this.listeners.add(listener);
 	}
@@ -856,14 +871,13 @@ export class BrowserHost {
 	 * What a Workspace's browser holds moved, or may have: its page host, if
 	 * it has one, is told how it stands, and so is whoever hears them all.
 	 */
-	publish(workspaceId: string): void {
+	publish(workspaceId: WorkspaceId): void {
 		// The person has it, or no Agent may act: no page is operated. Said
 		// to the model only while one is, so it is said once.
 		const browser = this.browsers.get(workspaceId);
-		const control = browser?.control.state();
 		if (
-			(control?.holder === "person" || control?.off === true) &&
 			browser !== undefined &&
+			(browser.control.personHolds() || browser.control.state().off) &&
 			browser.operated().size > 0
 		)
 			this.ports.handedOver(workspaceId);
@@ -876,7 +890,7 @@ export class BrowserHost {
 	}
 
 	/** What a page host's page draws. */
-	pageHost(workspaceId: string): PageHostWire {
+	pageHost(workspaceId: WorkspaceId): PageHostWire {
 		return {
 			workspaceId,
 			browser: this.chrome(workspaceId),
@@ -884,7 +898,7 @@ export class BrowserHost {
 	}
 
 	/** A Workspace's browser as its toolbar draws it: never made by asking. */
-	chrome(workspaceId: string): BrowserChromeWire {
+	chrome(workspaceId: WorkspaceId): BrowserChromeWire {
 		return chromeOf(this.browsers.get(workspaceId), {
 			comments: this.comments.wire(workspaceId),
 			prompts: this.questions.prompts(workspaceId),
@@ -896,7 +910,7 @@ export class BrowserHost {
 	// ----------------------------------------------------------- the person
 
 	/** Something the person did in a page host's page. */
-	async act(workspaceId: string, action: PageHostAction): Promise<void> {
+	async act(workspaceId: WorkspaceId, action: PageHostAction): Promise<void> {
 		switch (action.kind) {
 			case "comment-edit":
 				this.comments.edit(workspaceId, action.id, action.text);
@@ -954,7 +968,7 @@ export class BrowserHost {
 			}
 			case "find":
 			case "find-step": {
-				const found = browser.tabs().find((one) => one.id === action.id);
+				const found = browser.tab(action.id);
 				if (found === undefined) return;
 				if (action.kind === "find-step") this.finds.step(found, action.delta);
 				else this.finds.find(found, action.query, action.caseSensitive);
@@ -972,7 +986,7 @@ export class BrowserHost {
 	 * container, or where `where` says.
 	 */
 	private async personsNewTab(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		where:
 			| { readonly incognito: true }
 			| { readonly container: BrowserContainer }
@@ -1001,15 +1015,12 @@ export class BrowserHost {
 
 	/** Back or Forward in a tab of a Workspace's browser, or in the one in front (`walk`). */
 	history(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		direction: NavigationDirection,
-		id?: number,
+		id?: BrowserTabId,
 	): void {
 		const browser = this.browsers.get(workspaceId);
-		const tab =
-			id === undefined
-				? browser?.activeTab()
-				: browser?.tabs().find((one) => one.id === id);
+		const tab = id === undefined ? browser?.activeTab() : browser?.tab(id);
 		if (tab !== undefined) this.walk(tab, direction);
 	}
 
@@ -1024,7 +1035,7 @@ export class BrowserHost {
 	 * tab has, for a page that was closed with them.
 	 */
 	async openLink(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		url: string,
 		trail?: BrowserTrail,
 	): Promise<void> {
@@ -1052,10 +1063,8 @@ export class BrowserHost {
 		const session =
 			inTab === undefined
 				? this.profiles.kept()
-				: this.browsers
-						.get(inTab.workspaceId)
-						?.tabs()
-						.find((one) => one.id === inTab.tab)?.contents.session;
+				: this.browsers.get(inTab.workspaceId)?.tab(inTab.tab)?.contents
+						.session;
 		session?.preconnect({ url: new URL(url).origin, numSockets: 1 });
 	}
 
@@ -1068,7 +1077,7 @@ export class BrowserHost {
 	 * it. The tab is not kept across a restart (`keptTabs`).
 	 */
 	async openFile(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		fileUrl: string,
 		root: string,
 	): Promise<void> {
@@ -1084,7 +1093,7 @@ export class BrowserHost {
 	 * The tab in front of a Workspace's browser shown in its layout, with the
 	 * keys on `focus`; nothing when it has none.
 	 */
-	private showFront(workspaceId: string, focus: boolean): void {
+	private showFront(workspaceId: WorkspaceId, focus: boolean): void {
 		const front = this.browsers.get(workspaceId)?.activeTab();
 		if (front !== undefined) this.ports.showTab(workspaceId, front.id, focus);
 	}
@@ -1095,11 +1104,7 @@ export class BrowserHost {
 	 * before it is made, or while it is making them again (`restore`, one
 	 * after another), the tabs kept from the last run, by the ids they had.
 	 */
-	tabPages(workspaceId: string): readonly {
-		readonly id: string;
-		readonly label: string;
-		readonly detail?: string;
-	}[] {
+	tabPages(workspaceId: WorkspaceId): readonly BrowserTabPage[] {
 		const browser = this.browsers.get(workspaceId);
 		const open = [
 			...(browser === undefined
@@ -1121,21 +1126,22 @@ export class BrowserHost {
 		const have = new Set(open.map((one) => one.id));
 		return [
 			...open,
-			...kept.ids.flatMap((id, index) =>
-				have.has(String(id))
-					? []
-					: [{ id: String(id), label: kept.urls[index]! }],
+			...keptPages(kept).flatMap(({ id, url }) =>
+				have.has(String(id)) ? [] : [{ id: String(id), label: url }],
 			),
 		];
 	}
 
 	/** The id of a Workspace's browser's tab in front; undefined: it has none. */
-	frontTab(workspaceId: string): number | undefined {
+	frontTab(workspaceId: WorkspaceId): BrowserTabId | undefined {
 		return this.browsers.get(workspaceId)?.activeTab()?.id;
 	}
 
 	/** A new tab in a Workspace's browser, for a pane, at `url` (absent: blank): its id. */
-	async newTab(workspaceId: string, url = "about:blank"): Promise<number> {
+	async newTab(
+		workspaceId: WorkspaceId,
+		url = "about:blank",
+	): Promise<BrowserTabId> {
 		// For a pane the person opened: shown as soon as it is a tab. Not
 		// `person`: the layout puts it in the pane it is making.
 		const tab = await this.browser(workspaceId).openTab(url, {
@@ -1145,7 +1151,7 @@ export class BrowserHost {
 	}
 
 	/** The person closed a tab: what it showed can be opened again. */
-	private personClosed(workspaceId: string, id: number): void {
+	private personClosed(workspaceId: WorkspaceId, id: BrowserTabId): void {
 		const page = this.closedPage(workspaceId, id);
 		const label = this.tabPages(workspaceId).find(
 			(one) => one.id === String(id),
@@ -1155,13 +1161,25 @@ export class BrowserHost {
 			this.ports.tabClosed(workspaceId, page, label ?? page.url);
 	}
 
+	private bringForward(
+		workspaceId: WorkspaceId,
+		browser: WorkspaceBrowserImpl,
+		tab: BrowserTabId,
+	): void {
+		browser.activate(tab);
+		this.ports.showTab(workspaceId, tab, true);
+	}
+
 	/**
 	 * What opening a tab again needs: of one that may be written down, a web
 	 * page of the full session, never a secret tab's.
 	 */
-	closedPage(workspaceId: string, tab: number): ClosedWebPage | undefined {
+	closedPage(
+		workspaceId: WorkspaceId,
+		tab: BrowserTabId,
+	): ClosedWebPage | undefined {
 		const browser = this.browsers.get(workspaceId);
-		const found = browser?.tabs().find((one) => one.id === tab);
+		const found = browser?.tab(tab);
 		if (browser === undefined || found === undefined || !keeps(found.container))
 			return undefined;
 		const url = this.tabUrl(workspaceId, tab);
@@ -1177,11 +1195,11 @@ export class BrowserHost {
 	 * nor told what is.
 	 */
 	private knownAddresses(
-		workspaceId: string,
-		tab: number,
+		workspaceId: WorkspaceId,
+		tab: BrowserTabId,
 	): readonly KnownAddressWire[] {
 		const browser = this.browsers.get(workspaceId);
-		const own = browser?.tabs().find((one) => one.id === tab);
+		const own = browser?.tab(tab);
 		if (browser === undefined || own === undefined) return [];
 		const beside = browser
 			.tabs()
@@ -1217,11 +1235,8 @@ export class BrowserHost {
 	}
 
 	/** Where a tab of a Workspace's browser is now; undefined: nowhere yet. */
-	tabUrl(workspaceId: string, tab: number): string | undefined {
-		const found = this.browsers
-			.get(workspaceId)
-			?.tabs()
-			.find((one) => one.id === tab);
+	tabUrl(workspaceId: WorkspaceId, tab: BrowserTabId): string | undefined {
+		const found = this.browsers.get(workspaceId)?.tab(tab);
 		const url = found === undefined ? undefined : pageOf(found).url;
 		return url === undefined || isBlankTab(url) ? undefined : url;
 	}
@@ -1230,18 +1245,18 @@ export class BrowserHost {
 	 * Make a Workspace's browser for a pane that shows one of its tabs: the
 	 * tabs kept from the last run are made again, not loaded (`restore`).
 	 */
-	ensureBrowser(workspaceId: string): void {
+	ensureBrowser(workspaceId: WorkspaceId): void {
 		if (this.file.tabs(workspaceId) !== undefined) this.browser(workspaceId);
 	}
 
 	/** What the layout was last told of each Workspace's tabs. */
-	private readonly saidTabs = new Map<string, string>();
+	private readonly saidTabs = new Map<WorkspaceId, string>();
 
 	/**
 	 * Tell the layout a Workspace's tabs, when they changed: settles once
 	 * it has them; undefined when nothing changed.
 	 */
-	private tabsSaid(workspaceId: string): Promise<void> | undefined {
+	private tabsSaid(workspaceId: WorkspaceId): Promise<void> | undefined {
 		const said = JSON.stringify(this.tabPages(workspaceId));
 		if (this.saidTabs.get(workspaceId) === said) return undefined;
 		this.saidTabs.set(workspaceId, said);
@@ -1281,7 +1296,7 @@ export class BrowserHost {
 		);
 	}
 
-	private focusAddress(workspaceId: string): void {
+	private focusAddress(workspaceId: WorkspaceId): void {
 		this.ports
 			.shell()
 			?.pageHost(workspaceId)
@@ -1328,7 +1343,7 @@ export class BrowserHost {
 	 * whether it took the key: `browser_stop` with nothing under way
 	 * declines, so `Esc` is the page's own then.
 	 */
-	command(workspaceId: string, command: BrowserCommandId): boolean {
+	command(workspaceId: WorkspaceId, command: BrowserCommandId): boolean {
 		const failed =
 			(what?: string) =>
 			(error: unknown): void => {
@@ -1393,8 +1408,7 @@ export class BrowserHost {
 				const by = command === "browser_next_tab" ? 1 : tabs.length - 1;
 				const next = tabs[(index + by) % tabs.length];
 				if (next === undefined || next === tab) return false;
-				browser.activate(next.id);
-				this.ports.showTab(workspaceId, next.id, true);
+				this.bringForward(workspaceId, browser, next.id);
 				return true;
 			}
 			case "browser_open_in_system_browser":
@@ -1420,7 +1434,7 @@ export class BrowserHost {
 
 	/** The person clears what the site in front keeps: asked first, as it ends their sign-in. */
 	private async askToClear(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		tab: BrowserTab,
 	): Promise<void> {
 		const { questions } = this.ports;
@@ -1431,15 +1445,10 @@ export class BrowserHost {
 			act,
 			workspaceId,
 			about: site,
-			title: "このサイトのデータを消す",
-			question: `「${containerLabel(tab.container).short}」のブラウザに ${site} が残したもの（Cookie、保存したデータ、キャッシュ、サービスワーカー）を消し、開いているこのサイトのページを読み込み直します。このサイトへのサインインは切れます。`,
+			title: commandLabel("browser_clear_site_data"),
+			question: `「${containerLabel(tab.container).short}」のブラウザに ${site} が残したもの${ALL_A_SITE_LEFT}を消し、開いているこのサイトのページを読み込み直します。このサイトへのサインインは切れます。`,
 			rows: [
-				{
-					word: "cancel",
-					label: "キャンセル",
-					english: "Cancel",
-					refuses: true,
-				},
+				CANCEL_ROW,
 				{
 					word: "clear",
 					label: "消す",
@@ -1475,7 +1484,10 @@ export class BrowserHost {
 	 * What is still open: a Workspace's browser whose Workspace closed goes
 	 * with its tabs; an Agent that went takes its driver and its CDP token.
 	 */
-	prune(workspaces: ReadonlySet<string>, agents: ReadonlySet<string>): void {
+	prune(
+		workspaces: ReadonlySet<WorkspaceId>,
+		agents: ReadonlySet<AgentId>,
+	): void {
 		for (const workspaceId of [...this.browsers.keys()]) {
 			if (!workspaces.has(workspaceId)) this.forget(workspaceId);
 		}
@@ -1487,7 +1499,7 @@ export class BrowserHost {
 			if (this.seenOpen.has(workspaceId) && !workspaces.has(workspaceId))
 				this.file.forget(workspaceId);
 		}
-		for (const workspaceId of Object.keys(this.file.comments())) {
+		for (const workspaceId of this.file.comments().keys()) {
 			if (this.seenOpen.has(workspaceId) && !workspaces.has(workspaceId))
 				this.comments.forget(workspaceId);
 		}

@@ -14,6 +14,8 @@
     "useDefineForClassFields": false,
     "esModuleInterop": true,
     "resolveJsonModule": true,
+    // A module Node also loads as it is written names what it imports `.ts`.
+    "rewriteRelativeImportExtensions": true,
     "strict": true,
     "useUnknownInCatchVariables": false,
     "noImplicitOverride": true,

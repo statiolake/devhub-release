@@ -7,14 +7,20 @@
 /** The theme a selection falls back to for a name nobody has. */
 export const DEFAULT_DARK_THEME = "DevHub Dark";
 export const DEFAULT_LIGHT_THEME = "DevHub Light";
-/** `[appearance] theme` when the file does not say. */
-export const DEFAULT_THEME_SELECTION = `light:${DEFAULT_LIGHT_THEME},dark:${DEFAULT_DARK_THEME}`;
 
 /** Which theme each appearance wears. */
 export interface ThemeSelection {
   readonly light: string;
   readonly dark: string;
 }
+
+/** Which theme each appearance wears when the file does not say. */
+export const DEFAULT_THEMES: ThemeSelection = {
+  light: DEFAULT_LIGHT_THEME,
+  dark: DEFAULT_DARK_THEME,
+};
+/** `[appearance] theme` when the file does not say. */
+export const DEFAULT_THEME_SELECTION = formatThemeSelection(DEFAULT_THEMES);
 
 /**
  * `[appearance] theme`, read: `Name`, or `light:Name,dark:Name` in either

@@ -11,7 +11,12 @@ import {
   type ClosingAgent,
   ongoingLoss,
   type OngoingWork,
+  type LossWords,
 } from "./ongoingWork.js";
+import { fewOf } from "./cutText.js";
+
+/** The act that closes a Workspace, wherever a button or a menu offers it. */
+export const CLOSE_WORKSPACE = "ワークスペースを閉じる";
 
 /** What closing one thing ends, by the name it has on screen. */
 export interface CloseEnd {
@@ -107,10 +112,7 @@ export function closeLines(closes: Closes): string {
 }
 
 /** What a turn in `status` that is stopped was at, said to each reader. */
-function interrupted(status: AgentStatus): {
-  readonly said: string;
-  readonly shown: string;
-} {
+function interrupted(status: AgentStatus): LossWords {
   switch (status) {
     case "working":
       return { said: "a turn is in progress", shown: "進行中のターン" };
@@ -148,7 +150,7 @@ export function agentStops(agent: {
   readonly status: AgentStatus;
   readonly interruptsNothing: boolean;
   readonly ongoing: OngoingWork;
-}): { readonly said: string; readonly shown: string } | undefined {
+}): LossWords | undefined {
   const stops = [
     agent.interruptsNothing ? undefined : interrupted(agent.status),
     ongoingLoss(agent.ongoing),
@@ -171,10 +173,7 @@ export function unsavedLines(names: readonly string[]): readonly string[] {
 
 /** Of `unsavedLines`, those a question has room for, and how many more. */
 export function fewLines(lines: readonly string[]): readonly string[] {
-  const more = lines.length - UNSAVED_SHOWN;
-  return more <= 0
-    ? lines
-    : [...lines.slice(0, UNSAVED_SHOWN), `ほか ${String(more)} 件の${UNSAVED}`];
+  return fewOf(lines, UNSAVED_SHOWN, `件の${UNSAVED}`);
 }
 
 /** What is lost of a file that is not saved. */

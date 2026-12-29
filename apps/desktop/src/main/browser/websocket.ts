@@ -120,6 +120,8 @@ export function acceptWebSocket(
 	);
 	let buffer: Buffer = head.length > 0 ? Buffer.from(head) : Buffer.alloc(0);
 	let fragments: Buffer[] = [];
+	/** The bytes of `fragments`: a message is bounded as a frame is. */
+	let held = 0;
 	let open = true;
 	const messageListeners: Array<(text: string) => void> = [];
 	const closeListeners: Array<() => void> = [];
@@ -150,9 +152,15 @@ export function acceptWebSocket(
 				case 0x0:
 				case 0x1:
 					fragments.push(frame.payload);
+					held += frame.payload.length;
+					if (held > MAX_INCOMING) {
+						close(1009, "message too big");
+						return;
+					}
 					if (frame.fin) {
 						const text = Buffer.concat(fragments).toString("utf8");
 						fragments = [];
+						held = 0;
 						for (const listener of messageListeners) listener(text);
 					}
 					break;

@@ -32,12 +32,6 @@ export interface FileTreeCommandsWire {
 	readonly entries: readonly FileTreeEntryManifest[];
 }
 
-/** One enabled extension's task entries, as the shell offers them. */
-export interface TaskCommandsWire {
-	readonly repository: string;
-	readonly entries: readonly TaskEntryManifest[];
-}
-
 /** An extension's commands as the broker and the shell list them (`ext/commands`, the command line): none without a `command`. */
 export function extensionCommandWire(extension: {
 	readonly repository: string;
@@ -56,7 +50,7 @@ export function extensionCommandWire(extension: {
 }
 
 /**
- * How long an extension's command may take: it may start its part first, and
- * the approval that needs waits on the person.
+ * How long a call that may start an extension's part first may take (one of
+ * its commands, a server's launch): the approval that needs waits on the person.
  */
-export const EXTENSION_COMMAND_MS = 10 * 60_000;
+export const PART_START_MS = 10 * 60_000;

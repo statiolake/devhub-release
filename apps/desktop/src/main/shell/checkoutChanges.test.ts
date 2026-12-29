@@ -1,9 +1,12 @@
 /** The one reader of a checkout's changes, on a real repository. */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { until } from "../../model/waiting.testKit.js";
 import type { Workspace } from "../../model/workspace.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import type { GitReading } from "../../model/gitChanges.js";
 import { CheckoutChanges } from "./checkoutChanges.js";
@@ -19,7 +22,7 @@ eachWithARepository();
 function reader(root = repository) {
 	const gitCommand = vi.fn(() => Promise.resolve(command));
 	const workspace = fakeOf<Workspace>("Workspace", { id: "w", root });
-	let selected = "w";
+	let selected = aWorkspaceId("w");
 	const changes = new CheckoutChanges({
 		gitCommand,
 		workspaces: () => [workspace],
@@ -32,9 +35,10 @@ function reader(root = repository) {
 		workspace,
 		gitCommand,
 		heard,
-		follow: () => changes.follow("w", (reading) => heard.push(reading)),
+		follow: () =>
+			changes.follow(aWorkspaceId("w"), (reading) => heard.push(reading)),
 		select: (id: string) => {
-			selected = id;
+			selected = aWorkspaceId(id);
 		},
 		files: () => {
 			const last = heard.at(-1);
@@ -48,20 +52,16 @@ function reader(root = repository) {
 describe("what is changed in a checkout", () => {
 	it("is told to who follows it, again as it is touched, and read for nobody else", async () => {
 		const r = reader();
-		r.changes.touched("w");
+		r.changes.touched(aWorkspaceId("w"));
 		const stop = r.follow();
-		await vi.waitFor(() => {
-			expect(r.files()).toEqual([]);
-		});
+		await until("no change told", () => isDeepStrictEqual(r.files(), []));
 		await writeFile(join(repository, "README"), "changed\n");
-		r.changes.touched("w");
-		r.changes.touched("w");
-		await vi.waitFor(() => {
-			expect(r.files()).toEqual(["README"]);
-		});
+		r.changes.touched(aWorkspaceId("w"));
+		r.changes.touched(aWorkspaceId("w"));
+		await until("README told", () => isDeepStrictEqual(r.files(), ["README"]));
 		expect(r.heard).toHaveLength(2);
 		stop();
-		r.changes.touched("w");
+		r.changes.touched(aWorkspaceId("w"));
 		await new Promise((resolve) => setTimeout(resolve, 400));
 		expect(r.gitCommand).toHaveBeenCalledTimes(2);
 	});
@@ -82,19 +82,15 @@ describe("what is changed in a checkout", () => {
 		await new Promise((resolve) => setTimeout(resolve, 400));
 		expect(r.heard).toEqual([]);
 		r.select("w");
-		r.changes.arrived("w");
-		await vi.waitFor(() => {
-			expect(r.files()).toEqual([]);
-		});
+		r.changes.arrived(aWorkspaceId("w"));
+		await until("no change told", () => isDeepStrictEqual(r.files(), []));
 		stop();
 	});
 
 	it("says a folder in no repository", async () => {
 		const r = reader(parent);
 		const stop = r.follow();
-		await vi.waitFor(() => {
-			expect(r.files()).toBe("none");
-		});
+		await until("no repository told", () => r.files() === "none");
 		stop();
 	});
 
@@ -103,9 +99,11 @@ describe("what is changed in a checkout", () => {
 		await writeFile(join(repository, "README"), "changed\n");
 		const path = join(repository, "README");
 		const base = { kind: "text", text: "widget\n" };
-		expect(await changes.base("w", path)).toEqual(base);
-		expect(await changes.base("w", path)).toEqual(base);
-		expect(await changes.base("w", join(repository, "new"))).toMatchObject({
+		expect(await changes.base(aWorkspaceId("w"), path)).toEqual(base);
+		expect(await changes.base(aWorkspaceId("w"), path)).toEqual(base);
+		expect(
+			await changes.base(aWorkspaceId("w"), join(repository, "new")),
+		).toMatchObject({
 			kind: "none",
 		});
 	});

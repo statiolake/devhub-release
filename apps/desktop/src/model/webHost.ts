@@ -35,6 +35,13 @@ export function isLoopback(address: string): boolean {
   return ipv4(address)?.[0] === 127 || ipv6(address) === "::1";
 }
 
+/** Whether a URL's `hostname` is this machine's loopback: its name, or an address of it. */
+export function isLoopbackHost(hostname: string): boolean {
+  return (
+    hostname === "localhost" || isLoopback(hostname.replace(/^\[|\]$/gu, ""))
+  );
+}
+
 /**
  * Whether `address` is one Tailscale gives a machine: of the carrier-grade
  * NAT range (100.64.0.0/10) or of Tailscale's own unique local prefix

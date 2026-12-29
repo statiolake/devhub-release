@@ -5,9 +5,15 @@
  * pictures, its links and what DevHub recorded about it.
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { lessMotion } from "../motion.testKit";
 import type { AgentId } from "../../model/ids";
 import { taskId, troubleId, escalationId } from "../../model/orchestrationIds";
-import { regrouped, tasksIn } from "../../ipc/orchestratorBoard.testKit";
+import {
+  regrouped,
+  tasksIn,
+  aTaskAgentWire,
+} from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -28,7 +34,7 @@ import { askingTask, questionWire } from "./task.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 import { workspaceRoot } from "../../model/location";
-import { taskFolders } from "../../model/taskPlaces";
+import { taskFolders } from "../../ipc/taskPlaces";
 import { agentsValue, mainHasSaid } from "./agents.fixture";
 import { NO_VISUAL_SHOWN } from "../../model/escalationVisuals";
 import {
@@ -36,12 +42,10 @@ import {
   FILES,
   LOCAL,
   NOW,
-  SUBMIT,
   answerEscalation,
   boardSection,
   cardsOf,
   copyText,
-  motion,
   mount,
   mountWithModel,
   openFull,
@@ -169,15 +173,13 @@ describe("a question, drawn as the conversation draws a message", () => {
   const TASK = askingTask(taskId(9), {
     title: "ログインの retry 方針",
     agents: [
-      {
+      aTaskAgentWire({
         agentId: anAgentId("a1"),
         name: "login-fix",
-        live: true,
-        resumable: false,
-        // Its worktree: a path is looked for there first, then in its
+        live: true, // Its worktree: a path is looked for there first, then in its
         // Workspace's folder.
         folder: "/w/wt",
-      },
+      }),
     ],
     escalations: [
       questionWire({
@@ -200,7 +202,7 @@ describe("a question, drawn as the conversation draws a message", () => {
   function open() {
     FILES[`${ESC}/a1-retry.png`] = new Uint8Array([137, 80, 78, 71]);
     FILES[`${ESC}/a2-backoff.png`] = new Uint8Array([137, 80, 78, 71]);
-    motion(true);
+    lessMotion();
     mount(
       { ...BOARD, tasks: regrouped(BOARD, { answer: [TASK] }) },
       WORKSPACES,
@@ -212,7 +214,7 @@ describe("a question, drawn as the conversation draws a message", () => {
   it("keeps its popover open, on the same node, when a picture opened from it closes by a click", async () => {
     FILES[`${ESC}/a1-retry.png`] = new Uint8Array([137, 80, 78, 71]);
     FILES[`${ESC}/a2-backoff.png`] = new Uint8Array([137, 80, 78, 71]);
-    motion(true);
+    lessMotion();
     const dispatch = mount(
       { ...BOARD, tasks: regrouped(BOARD, { answer: [TASK] }) },
       WORKSPACES,
@@ -270,12 +272,12 @@ describe("a question, drawn as the conversation draws a message", () => {
       document.removeEventListener("click", clicked);
     }
     // A press outside it, with no picture open, still closes it.
-    fireEvent.mouseDown(boardSection());
+    fireEvent.pointerDown(boardSection());
     expect(popover()).toBeNull();
   });
 
   it("emphasizes only the node whose popover is open, among escalated ones", () => {
-    motion(true);
+    lessMotion();
     const rect = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockReturnValue({
@@ -328,7 +330,7 @@ describe("a question, drawn as the conversation draws a message", () => {
   });
 
   it("leaves the answer being typed alone when the board changes under its popover", () => {
-    motion(true);
+    lessMotion();
     const view = (board: OrchestratorBoardWire) => (
       <AgentsValueProvider
         value={agentsValue({
@@ -384,7 +386,7 @@ describe("a question, drawn as the conversation draws a message", () => {
   });
 
   it("keeps the keys in its popover when the button that had them goes, so Escape still closes it", () => {
-    motion(true);
+    lessMotion();
     const view = (task: TaskWire) => (
       <AgentsValueProvider
         value={agentsValue({
@@ -434,7 +436,7 @@ describe("a question, drawn as the conversation draws a message", () => {
   });
 
   it("moves its popover to another node with one word to the model, not a close and then an open", () => {
-    motion(true);
+    lessMotion();
     const model = mountWithModel({
       ...BOARD,
       tasks: regrouped(BOARD, {
@@ -460,7 +462,7 @@ describe("a question, drawn as the conversation draws a message", () => {
     // A press on another node, then its click: the press must not close
     // the popover first, or the model's word for that close can come back
     // after the click opened the other one, and close it.
-    fireEvent.mouseDown(node(2));
+    fireEvent.pointerDown(node(2));
     fireEvent.click(node(2));
     expect(
       document.querySelector(".orchestrator-graph-popover"),
@@ -480,7 +482,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       }),
     };
     const mount = () => {
-      motion(true);
+      lessMotion();
       // The model's outcome of a leave arrives only when the test says.
       let settleLeave: (outcome: unknown) => void = () => undefined;
       const dispatch = vi.fn((intent: { type: string }) =>
@@ -562,7 +564,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       fireEvent.click(node(9));
       const field = screen.getByRole("dialog").querySelector("textarea")!;
       fireEvent.change(field, { target: { value: "実行して" } });
-      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+      fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
       await act(async () => {
         await Promise.resolve();
         await Promise.resolve();
@@ -581,7 +583,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       }),
     };
     const mount = () => {
-      motion(true);
+      lessMotion();
       const dispatch = vi.fn().mockResolvedValue(undefined);
       const rect = vi
         .spyOn(HTMLElement.prototype, "getBoundingClientRect")
@@ -646,8 +648,8 @@ describe("a question, drawn as the conversation draws a message", () => {
     it("leaves a press of the mouse's side buttons to Back and Forward", () => {
       const { dispatch, node, rect } = mount();
       fireEvent.click(node(9));
-      fireEvent.mouseDown(document.body, { button: 3 });
-      fireEvent.mouseDown(document.body, { button: 4 });
+      fireEvent.pointerDown(document.body, { button: 3 });
+      fireEvent.pointerDown(document.body, { button: 4 });
       expect(open()).not.toBeNull();
       expect(left(dispatch)).toHaveLength(0);
       rect.mockRestore();
@@ -656,7 +658,7 @@ describe("a question, drawn as the conversation draws a message", () => {
     it("closes with a press outside, whole", () => {
       const { dispatch, node, rect } = mount();
       fireEvent.click(node(9));
-      fireEvent.mouseDown(document.body);
+      fireEvent.pointerDown(document.body);
       expect(open()).toBeNull();
       expect(left(dispatch)).toHaveLength(1);
       rect.mockRestore();
@@ -697,7 +699,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       expect(
         document.querySelector(".orchestrator-popover-nav button"),
       ).not.toBeNull();
-      fireEvent.mouseDown(document.body);
+      fireEvent.pointerDown(document.body);
       expect(open()).toBeNull();
       expect(left(dispatch)).toHaveLength(1);
       rect.mockRestore();
@@ -706,7 +708,7 @@ describe("a question, drawn as the conversation draws a message", () => {
 
   describe("an answer sent from the graph popover", () => {
     const mountPopover = () => {
-      motion(true);
+      lessMotion();
       const dispatch = vi.fn().mockResolvedValue(undefined);
       const rect = vi
         .spyOn(HTMLElement.prototype, "getBoundingClientRect")
@@ -752,7 +754,7 @@ describe("a question, drawn as the conversation draws a message", () => {
 
     it("closes the popover when sent with ⌘Enter", async () => {
       const { popover, field, rect } = mountPopover();
-      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+      fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
       await settle();
       expect(answerEscalation).toHaveBeenCalledWith(
         expect.anything(),
@@ -776,7 +778,7 @@ describe("a question, drawn as the conversation draws a message", () => {
 
     it("closes for good, not as Back to the popover before it", async () => {
       const { field, rect, dispatch } = mountPopover();
-      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+      fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
       await settle();
       // Back could land on the popover this one was moved to from.
       expect(dispatch).not.toHaveBeenCalledWith(
@@ -796,7 +798,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       answerEscalation.mockImplementationOnce(
         () => new Promise<void>(() => undefined),
       );
-      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+      fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
       expect(answerEscalation).toHaveBeenCalledTimes(1);
       expect(popover()).toBeNull();
       rect.mockRestore();
@@ -807,7 +809,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       answerEscalation.mockImplementationOnce(() =>
         Promise.reject(new Error("the orchestrator is gone")),
       );
-      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+      fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
       await settle();
       expect(popover()).toBeNull();
       expect(reportFailure).toHaveBeenCalledWith(
@@ -847,7 +849,7 @@ describe("a question, drawn as the conversation draws a message", () => {
   });
 
   it("says over the body that its raiser judged words enough", () => {
-    motion(true);
+    lessMotion();
     const task = askingTask(taskId(12), {
       title: "設定の既定値",
       escalations: [
@@ -909,14 +911,14 @@ describe("a question, drawn as the conversation draws a message", () => {
       at: { x: 10, y: 20 },
     });
     // ⌘C on the focused link, nothing selected: its path.
-    fireEvent.keyDown(inWorktree, { key: "c", metaKey: true });
+    fireEvent.keyDown(inWorktree, { key: "c", ...COMMAND_HELD });
     await waitFor(() => {
       expect(copyText).toHaveBeenCalledWith("/w/wt/src/auth/login.ts");
     });
   });
 
   it("opens a path in no open Workspace in the Orchestrator's own Workspace's Editor", async () => {
-    motion(true);
+    lessMotion();
     const task = askingTask(taskId(11), {
       title: "計画の見直し",
       agents: [],
@@ -949,7 +951,7 @@ describe("a question, drawn as the conversation draws a message", () => {
   });
 
   it("gives a URL chip the conversation's link menu", async () => {
-    motion(true);
+    lessMotion();
     mount(
       {
         ...BOARD,

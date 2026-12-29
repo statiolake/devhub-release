@@ -15,6 +15,10 @@ function inWindow(minute: number, from: number, until: number): boolean {
     : minute >= from || minute < until;
 }
 
+/** Whether the hour `at` is in begins in the window. */
+const hourInWindow = (at: Date, from: number, until: number): boolean =>
+  inWindow(at.getHours() * 60, from, until);
+
 /**
  * The switch due by `now`: the hour on the hour it is in, when that hour
  * and `now` are both in the window — the switch to make now if it was not
@@ -26,14 +30,13 @@ export function autoOffDue(
   config: OrchestratorConfig["auto_off"],
   now: number,
 ): number | undefined {
-  const from = clockMinutes(config.from);
-  const until = clockMinutes(config.until);
-  if (!config.enabled || from === undefined || until === undefined)
-    return undefined;
+  const hours = hoursOf(config);
+  if (hours === undefined) return undefined;
+  const { from, until } = hours;
   const date = new Date(now);
   if (!inWindow(date.getHours() * 60 + date.getMinutes(), from, until))
     return undefined;
-  if (!inWindow(date.getHours() * 60, from, until)) return undefined;
+  if (!hourInWindow(date, from, until)) return undefined;
   date.setMinutes(0, 0, 0);
   return date.getTime();
 }
@@ -43,16 +46,26 @@ export function nextAutoOffAt(
   config: OrchestratorConfig["auto_off"],
   now: number,
 ): number | undefined {
-  const from = clockMinutes(config.from);
-  const until = clockMinutes(config.until);
-  if (!config.enabled || from === undefined || until === undefined)
-    return undefined;
+  const hours = hoursOf(config);
+  if (hours === undefined) return undefined;
+  const { from, until } = hours;
   const hour = new Date(now);
   hour.setMinutes(0, 0, 0);
   for (let ahead = 1; ahead <= 25; ahead += 1) {
     const at = new Date(hour.getTime());
     at.setHours(hour.getHours() + ahead);
-    if (inWindow(at.getHours() * 60, from, until)) return at.getTime();
+    if (hourInWindow(at, from, until)) return at.getTime();
   }
   return undefined;
+}
+
+/** The minutes of the day it is off from and until; none when it is not on, or a time does not read. */
+function hoursOf(
+  config: OrchestratorConfig["auto_off"],
+): { readonly from: number; readonly until: number } | undefined {
+  const from = clockMinutes(config.from);
+  const until = clockMinutes(config.until);
+  return !config.enabled || from === undefined || until === undefined
+    ? undefined
+    : { from, until };
 }

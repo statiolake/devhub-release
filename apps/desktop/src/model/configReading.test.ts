@@ -575,6 +575,7 @@ describe("readConfig", () => {
         code: "invalid_extension",
         path: 'extensions."me/tool.js".version',
         entry: 'extensions."me/tool.js"',
+        hint: "書けるのは空白を含まないリリースのタグです。",
       },
     ]);
     expect(Object.keys(config.extensions)).toEqual(["me/other"]);

@@ -1,3 +1,4 @@
+import { aWebSessionId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type { ConversationEventBatch } from "../../ipc/conversation.js";
 import { CALL_KEPT_MS, type WebAttachmentWire } from "../../ipc/webWire.js";
@@ -102,7 +103,7 @@ function fixture(entries: readonly TranscriptEntry[] = answers(2)) {
 		page: (session = "S1") => {
 			const sent: { channel: string; payload: unknown }[] = [];
 			const client: WebConversationClient = {
-				session,
+				session: aWebSessionId(session),
 				attached: new Set(),
 				send: (channel, json) =>
 					sent.push({ channel, payload: JSON.parse(json) as unknown }),
@@ -357,7 +358,7 @@ describe("a held message a phone has open to change", () => {
 		const [one, again, other] = [page("S1"), page("S1"), page("S2")];
 		for (const { client } of [one, again, other])
 			await conversations.attach(client, A1);
-		conversations.editor("S1", A1);
+		conversations.editor(aWebSessionId("S1"), A1);
 
 		conversations.detach(other.client, A1);
 		one.close();
@@ -372,7 +373,7 @@ describe("a held message a phone has open to change", () => {
 		const { conversations, gaveUp, goesOn, page } = fixture();
 		const { client, close } = page();
 		await conversations.attach(client, A1);
-		conversations.editor("S1", A1);
+		conversations.editor(aWebSessionId("S1"), A1);
 		close();
 		goesOn("a little");
 		expect(gaveUp).toEqual([]);
@@ -382,8 +383,8 @@ describe("a held message a phone has open to change", () => {
 
 	it("is given up as the phone is signed out", () => {
 		const { conversations, gaveUp } = fixture();
-		conversations.editor("S1", A1);
-		conversations.editor("S2", A1);
+		conversations.editor(aWebSessionId("S1"), A1);
+		conversations.editor(aWebSessionId("S2"), A1);
 		conversations.signedOut((session) => session === "S2");
 		expect(gaveUp).toEqual(["phone:S1"]);
 	});

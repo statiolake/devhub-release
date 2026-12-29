@@ -6,6 +6,15 @@
  * container is ever in it (`docs/browser.md`).
  */
 
+import { sameJson } from "../../model/jsonValue.js";
+import { cutTo } from "../../model/cutText.js";
+import {
+	isBrowserTabId,
+	type BrowserTabId,
+	browserTabAfter,
+} from "../../model/browserTabId.js";
+import { workspaceIdWritten, type WorkspaceId } from "../../model/ids.js";
+import { isRecord, stringsIn, listIn } from "../../model/record.js";
 import type { KeptPermission } from "../../model/sitePermissions.js";
 import { type NamingFile, namingFile } from "../storage/namedFiles.js";
 import { Listeners } from "../../model/listeners.js";
@@ -17,9 +26,14 @@ import {
 	MICROPHONE_PERMISSION,
 } from "../../model/sitePermissions.js";
 import { KeptFile } from "../storage/keptFile.js";
-import { JsonShapeRefused } from "../storage/jsonFile.js";
+import {
+	type LeaveOut,
+	eachRead,
+	JsonShapeRefused,
+} from "../storage/jsonFile.js";
 import { opensInTheBrowser } from "./addresses.js";
 import {
+	ofWorkspaces,
 	commentPictures,
 	keptComments,
 	readComments,
@@ -29,6 +43,7 @@ import { keeps, type BrowserContainer } from "../../model/browserContainer.js";
 import { readKeptZoom, type KeptZoom } from "./zoom.js";
 import type { TouchedSite, TouchedSites } from "./documentGuard.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
+import type { KeptPage } from "./types.js";
 
 interface Stored {
 	permissions?: Record<string, Record<string, boolean>>;
@@ -60,7 +75,7 @@ export interface KeptTabs {
 	 * Each one's tab id, by `urls`' order: it is made again with it, so a
 	 * pane that showed it shows it again (`browserPages.ts`).
 	 */
-	readonly ids: readonly number[];
+	readonly ids: readonly BrowserTabId[];
 	/**
 	 * Each one's title, by `urls`' order: the strip names a tab by it while
 	 * it is not loaded. `""` when it had none (or the file kept none).
@@ -72,16 +87,30 @@ export interface KeptTabs {
 	readonly front: number;
 }
 
+/** Each kept tab by itself, in order. */
+export function keptPages({
+	urls,
+	ids,
+	titles,
+	trails,
+}: KeptTabs): readonly (KeptPage & {
+	readonly id: BrowserTabId;
+})[] {
+	return urls.map((url, index) => ({
+		url,
+		id: ids[index]!,
+		title: titles[index] ?? "",
+		trail: trails[index] ?? undefined,
+	}));
+}
+
 /** What of a browser's tabs is kept: its full-session pages, in order. */
 export function keptTabs(
-	tabs: readonly {
-		readonly id: number;
+	tabs: readonly (KeptPage & {
+		readonly id: BrowserTabId;
 		readonly container: BrowserContainer;
-		readonly url: string;
-		readonly title: string;
-		readonly trail?: BrowserTrail | undefined;
 		readonly front: boolean;
-	}[],
+	})[],
 ): KeptTabs {
 	const kept = tabs.filter(
 		(tab) => keeps(tab.container) && opensInTheBrowser(tab.url),
@@ -95,9 +124,11 @@ export function keptTabs(
 	};
 }
 
-/** A `KeptTabs` read back from the file, or undefined for anything else. */
-function readKept(value: unknown): KeptTabs | undefined {
-	if (typeof value !== "object" || value === null) return undefined;
+/** A `KeptTabs` read back from the file. */
+function readKept(value: unknown): KeptTabs {
+	const wrong = () =>
+		new JsonShapeRefused("it is not the tabs' addresses and the one in front");
+	if (!isRecord(value)) throw wrong();
 	const { urls, ids, titles, trails, front } = value as {
 		urls?: unknown;
 		ids?: unknown;
@@ -105,16 +136,16 @@ function readKept(value: unknown): KeptTabs | undefined {
 		trails?: unknown;
 		front?: unknown;
 	};
-	if (!Array.isArray(urls) || typeof front !== "number") return undefined;
+	if (!Array.isArray(urls) || typeof front !== "number") throw wrong();
 	// Each page with its id; one kept with none (or one already taken) is
 	// given the next free one.
-	const given = Array.isArray(ids) ? ids : [];
-	const named: unknown[] = Array.isArray(titles) ? titles : [];
-	const behind: unknown[] = Array.isArray(trails) ? trails : [];
-	const taken = new Set<number>();
+	const given = listIn(ids);
+	const named = listIn(titles);
+	const behind = listIn(trails);
+	const taken = new Set<BrowserTabId>();
 	const pages: {
 		url: string;
-		id: number | undefined;
+		id: BrowserTabId | undefined;
 		title: string;
 		trail: BrowserTrail | null;
 	}[] = [];
@@ -122,11 +153,7 @@ function readKept(value: unknown): KeptTabs | undefined {
 		if (typeof url !== "string" || !opensInTheBrowser(url)) return;
 		const title = named[index];
 		const id = given[index];
-		const usable =
-			typeof id === "number" &&
-			Number.isSafeInteger(id) &&
-			id > 0 &&
-			!taken.has(id);
+		const usable = isBrowserTabId(id) && !taken.has(id);
 		if (usable) taken.add(id);
 		pages.push({
 			url,
@@ -135,10 +162,10 @@ function readKept(value: unknown): KeptTabs | undefined {
 			trail: readTrail(behind[index]) ?? null,
 		});
 	});
-	let next = Math.max(0, ...taken) + 1;
+	let last = Math.max(0, ...taken);
 	return {
 		urls: pages.map((page) => page.url),
-		ids: pages.map((page) => page.id ?? next++),
+		ids: pages.map((page) => page.id ?? browserTabAfter(last++)),
 		titles: pages.map((page) => page.title),
 		trails: pages.map((page) => page.trail),
 		front: front < pages.length ? front : -1,
@@ -162,7 +189,14 @@ export class BrowserFile implements TouchedSites {
 		this.path = join(userData, STATE_FILES.browser);
 		this.file = new KeptFile<Stored>(this.path, {
 			empty: {},
-			decode: (value) => decodeStored(value, userData),
+			decode: (value, leaveOut) => {
+				try {
+					return decodeStored(value, userData, leaveOut);
+				} catch (error: unknown) {
+					if (!(error instanceof TypeError)) throw error;
+					throw new JsonShapeRefused(error.message);
+				}
+			},
 			text: (stored) => `${JSON.stringify(stored, null, 2)}\n`,
 			lost: "ブラウザのサイトの許可、残したタブ、ズーム、エージェントが手を入れたサイトの記録は空から始めます",
 		});
@@ -188,12 +222,12 @@ export class BrowserFile implements TouchedSites {
 	}
 
 	/** The tabs a Workspace's browser had, to be made again. */
-	tabs(workspaceId: string): KeptTabs | undefined {
+	tabs(workspaceId: WorkspaceId): KeptTabs | undefined {
 		return this.stored.tabs?.[workspaceId];
 	}
 
-	keepTabs(workspaceId: string, kept: KeptTabs): void {
-		if (JSON.stringify(this.tabs(workspaceId)) === JSON.stringify(kept)) return;
+	keepTabs(workspaceId: WorkspaceId, kept: KeptTabs): void {
+		if (sameJson(this.tabs(workspaceId), kept)) return;
 		this.change({
 			...this.stored,
 			tabs: { ...(this.stored.tabs ?? {}), [workspaceId]: kept },
@@ -251,11 +285,11 @@ export class BrowserFile implements TouchedSites {
 	}
 
 	/** The factor of `site` in a Workspace's full session; undefined: 1. */
-	zoom(workspaceId: string, site: string): number | undefined {
+	zoom(workspaceId: WorkspaceId, site: string): number | undefined {
 		return this.stored.zoom?.[workspaceId]?.[site];
 	}
 
-	keepZoom(workspaceId: string, site: string, factor: number): void {
+	keepZoom(workspaceId: WorkspaceId, site: string, factor: number): void {
 		const sites = { ...(this.stored.zoom?.[workspaceId] ?? {}) };
 		if (factor === 1) delete sites[site];
 		else sites[site] = factor;
@@ -266,13 +300,18 @@ export class BrowserFile implements TouchedSites {
 	}
 
 	/** Each Workspace's comments waiting to be sent. */
-	comments(): Readonly<Record<string, BrowserComment[]>> {
-		return this.stored.comments ?? {};
+	comments(): ReadonlyMap<WorkspaceId, readonly BrowserComment[]> {
+		return new Map(
+			Object.entries(this.stored.comments ?? {}).flatMap(([id, comments]) => {
+				const workspaceId = workspaceIdWritten(id);
+				return workspaceId === undefined ? [] : [[workspaceId, comments]];
+			}),
+		);
 	}
 
 	keepComments(all: Parameters<typeof keptComments>[0]): void {
 		const kept = keptComments(all);
-		if (JSON.stringify(kept) === JSON.stringify(this.comments())) return;
+		if (sameJson(kept, this.stored.comments ?? {})) return;
 		const { comments: _old, ...rest } = this.stored;
 		this.change(
 			Object.keys(kept).length === 0 ? rest : { ...rest, comments: kept },
@@ -294,15 +333,17 @@ export class BrowserFile implements TouchedSites {
 	}
 
 	/** The Workspaces with tabs or a zoom in it. */
-	workspaces(): ReadonlySet<string> {
-		return new Set([
-			...Object.keys(this.stored.tabs ?? {}),
-			...Object.keys(this.stored.zoom ?? {}),
-		]);
+	workspaces(): ReadonlySet<WorkspaceId> {
+		return new Set(
+			[
+				...Object.keys(this.stored.tabs ?? {}),
+				...Object.keys(this.stored.zoom ?? {}),
+			].flatMap((id) => workspaceIdWritten(id) ?? []),
+		);
 	}
 
 	/** A Workspace closed: what was kept of its tabs, and its zoom, goes too. */
-	forget(workspaceId: string): void {
+	forget(workspaceId: WorkspaceId): void {
 		if (!this.workspaces().has(workspaceId)) return;
 		const tabs = { ...this.stored.tabs };
 		delete tabs[workspaceId];
@@ -314,19 +355,33 @@ export class BrowserFile implements TouchedSites {
 
 /** An answer kept of Chromium's `media` was of the camera and the microphone both. */
 function readPermissions(
-	kept: NonNullable<Stored["permissions"]>,
+	kept: object,
+	leaveOut: LeaveOut,
 ): NonNullable<Stored["permissions"]> {
 	return Object.fromEntries(
-		Object.entries(kept).map(([site, { media, ...answers }]) => [
-			site,
-			media === undefined
-				? answers
-				: {
-						[CAMERA_PERMISSION]: media,
-						[MICROPHONE_PERMISSION]: media,
-						...answers,
-					},
-		]),
+		eachRead(
+			Object.entries(kept),
+			leaveOut,
+			([site]) => `${cutTo(site, 100)} の許可`,
+			([site, given]: [string, unknown]) => {
+				if (
+					!isRecord(given) ||
+					Object.values(given).some((one) => typeof one !== "boolean")
+				)
+					throw new JsonShapeRefused("it is not yes or no for each permission");
+				const { media, ...answers } = given as Record<string, boolean>;
+				return [
+					site,
+					media === undefined
+						? answers
+						: {
+								[CAMERA_PERMISSION]: media,
+								[MICROPHONE_PERMISSION]: media,
+								...answers,
+							},
+				];
+			},
+		),
 	);
 }
 
@@ -340,44 +395,50 @@ function readTouched(kept: object): Record<string, TouchedSite> {
 				{
 					what: typeof what === "string" ? what : "?",
 					at: typeof at === "number" ? at : 0,
-					origins: Array.isArray(origins)
-						? origins.filter((one) => typeof one === "string")
-						: [],
+					origins: stringsIn(origins),
 				},
 			];
 		}),
 	);
 }
 
-/** What `browser.json` keeps, read: what is not kept any more is dropped. */
-function decodeStored(value: unknown, userData: string): Stored {
-	if (typeof value !== "object" || value === null || Array.isArray(value))
-		throw new JsonShapeRefused("it is not an object");
-	try {
-		// Only what is kept: an old `agentsOn` is dropped, since Agents'
-		// grants are per Agent and kept for the run only.
-		const { permissions, tabs, zoom, comments, touchedSites } = value as Stored;
-		const kept: Record<string, KeptTabs> = {};
-		for (const [workspaceId, one] of Object.entries(tabs ?? {})) {
-			const read = readKept(one);
-			if (read !== undefined) kept[workspaceId] = read;
-		}
-		const waiting = readComments(comments, commentPictures(userData));
-		return {
-			...(permissions === undefined
-				? {}
-				: { permissions: readPermissions(permissions) }),
-			...(Object.keys(kept).length === 0 ? {} : { tabs: kept }),
-			...(Object.keys(readKeptZoom(zoom)).length === 0
-				? {}
-				: { zoom: readKeptZoom(zoom) }),
-			...(Object.keys(waiting).length === 0 ? {} : { comments: waiting }),
-			...(touchedSites === undefined
-				? {}
-				: { touchedSites: readTouched(touchedSites) }),
-		};
-	} catch (error: unknown) {
-		if (!(error instanceof TypeError)) throw error;
-		throw new JsonShapeRefused(error.message);
-	}
+/** What `browser.json` keeps, read: what is not kept any more is dropped, and what does not read is left out. */
+function decodeStored(
+	value: unknown,
+	userData: string,
+	leaveOut: LeaveOut,
+): Stored {
+	if (!isRecord(value)) throw new JsonShapeRefused("it is not an object");
+	// Only what is kept: an old `agentsOn` is dropped, since Agents'
+	// grants are per Agent and kept for the run only.
+	const { permissions, tabs, zoom, comments, touchedSites } = value as Readonly<
+		Record<string, unknown>
+	>;
+	const bySite = (kept: unknown, what: string): object | undefined => {
+		if (kept === undefined || isRecord(kept)) return kept;
+		leaveOut(what, "it is not kept by site");
+		return undefined;
+	};
+	const allowed = bySite(permissions, "サイトの許可");
+	const touched = bySite(touchedSites, "エージェントが手を入れたサイトの記録");
+	const kept = ofWorkspaces(tabs, leaveOut, "残したタブ", readKept);
+	const zoomed = readKeptZoom(
+		Object.fromEntries(
+			ofWorkspaces(zoom, leaveOut, "ズーム", (sites) => {
+				if (!isRecord(sites))
+					throw new JsonShapeRefused("it is not a factor for each site");
+				return sites;
+			}),
+		),
+	);
+	const waiting = readComments(comments, commentPictures(userData), leaveOut);
+	return {
+		...(allowed === undefined
+			? {}
+			: { permissions: readPermissions(allowed, leaveOut) }),
+		...(kept.length === 0 ? {} : { tabs: Object.fromEntries(kept) }),
+		...(Object.keys(zoomed).length === 0 ? {} : { zoom: zoomed }),
+		...(Object.keys(waiting).length === 0 ? {} : { comments: waiting }),
+		...(touched === undefined ? {} : { touchedSites: readTouched(touched) }),
+	};
 }

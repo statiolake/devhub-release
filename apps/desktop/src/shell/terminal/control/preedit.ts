@@ -23,6 +23,7 @@
  * preedit and the textarea with it.
  */
 
+import type { Size } from "../../../model/geometry";
 import {
   IME_IDLE,
   imeStep,
@@ -170,7 +171,7 @@ export interface PreeditSurface {
   readonly input: HTMLTextAreaElement;
   /** The preedit's canvas, over the cells. */
   readonly canvas: HTMLCanvasElement;
-  cell(): { readonly width: number; readonly height: number };
+  cell(): Size;
   paint(
     canvas: HTMLCanvasElement,
     layout: ReturnType<typeof preeditLayout>,

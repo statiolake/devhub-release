@@ -7,6 +7,7 @@
  * (`claude/tools.ts`).
  */
 
+import { firstSaid } from "../../../model/cutText.js";
 import {
 	isJsonObject,
 	type JsonObject,
@@ -74,6 +75,5 @@ export function callTarget(input: JsonValue): CallTarget | undefined {
 /** A value's first line, when it is words. */
 export function firstLine(value: JsonValue | undefined): string | undefined {
 	if (typeof value !== "string") return undefined;
-	const line = value.split("\n", 1)[0]!.trim();
-	return line === "" ? undefined : line;
+	return firstSaid(value) || undefined;
 }

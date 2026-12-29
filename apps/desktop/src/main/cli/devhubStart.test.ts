@@ -77,7 +77,7 @@ describe("DevHub's start, waited for", () => {
 	it("is not waited for without end", async () => {
 		const start = new DevhubStart<string>();
 		const waited = start.ended(waiter());
-		const refused = expect(waited).rejects.toThrow("60 秒たっても");
+		const refused = expect(waited).rejects.toThrow("1 分たっても");
 		await vi.advanceTimersByTimeAsync(START_LIMIT_MS);
 		await refused;
 	});

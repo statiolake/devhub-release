@@ -1,9 +1,32 @@
 /* What comes, goes or changes in its place: the keyframes and the boxes
    `motion.tsx` draws. */
 
-@keyframes mac-fade-in {
+/* What points at why a key did nothing (a tab's lock, a pane's edge): 2px left
+   and right, once. */
+@keyframes mac-refused-nudge {
+  0%,
+  25%,
+  75%,
+  100% {
+    transform: translateX(0);
+  }
+  42% {
+    transform: translateX(-2px);
+  }
+  58% {
+    transform: translateX(2px);
+  }
+}
+
+/* A small control or mark that pops into being, on a spring (`--ease-pop`). */
+@keyframes mac-pop-in {
   from {
     opacity: 0;
+    transform: scale(var(--motion-scale-pop));
+  }
+
+  40% {
+    opacity: 1;
   }
 }
 

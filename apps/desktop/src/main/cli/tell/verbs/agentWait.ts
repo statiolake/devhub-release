@@ -3,6 +3,8 @@
  * says.
  */
 
+import type { AgentId } from "../../../../model/ids.js";
+import { liveLoop } from "../../../../model/agentLoop.js";
 import { isWhere } from "../../../../model/agentStatus.js";
 import { type AgentWaitUntil } from "../../../../model/verbCards.js";
 import type { Agent } from "../../../../model/agent.js";
@@ -16,14 +18,16 @@ import { turnReadable } from "../../../../model/turns.js";
 import { Refusal } from "../../../../model/refusal.js";
 import type { TellCommand } from "../command.js";
 import { callerKey } from "../caller.js";
-import {
-	entriesAfter,
-	isAgentOutput,
-	failureKey,
-} from "../words/conversation.js";
+import { unreadOutput } from "../words/conversation.js";
 import { requestView } from "../words/request.js";
-import { newsLine, unfollowedTold } from "../words/agent.js";
+import {
+	newsLine,
+	openRequestsNote,
+	unfollowedTold,
+	failureKey,
+} from "../words/agent.js";
 import { openAgent, openAgents } from "../agents.js";
+import type { TaskAgent } from "../../../../model/taskAgents.js";
 
 type Ports = Pick<TellPorts, "workspaces" | "drawn" | "conversation" | "moves">;
 
@@ -52,12 +56,8 @@ export function agentWaitVerbs(
 /** When `agent`'s loop comes next: idle now is not done. */
 async function loopOf(ports: Ports, agent: Agent): Promise<number | undefined> {
 	// Not read now: the state it is waited for is the Agent's own.
-	const loop = (await readableConversation(ports, agent))?.loopNow();
-	return loop === undefined ||
-		loop.paused !== undefined ||
-		loop.ended !== undefined
-		? undefined
-		: loop.next;
+	const loop = liveLoop((await readableConversation(ports, agent))?.loopNow());
+	return loop?.paused === undefined ? loop?.next : undefined;
 }
 
 async function wait(
@@ -86,7 +86,7 @@ async function wait(
 		if (reached || clock.now() >= deadline) {
 			const loop = await loopOf(ports, agent);
 			return {
-				message: `${agent.name} は ${status}${requests > 0 ? ` (開いている依頼 ${String(requests)} 件)` : ""}${reached ? "" : ` (${String(timeoutSeconds)} 秒たっても変わらず)`}。${loop === undefined ? "" : `繰り返しがあり、${clockTime(loop, clock.now())} にまた始まります。`}`,
+				message: `${agent.name} は ${status}${openRequestsNote(requests)}${reached ? "" : ` (${String(timeoutSeconds)} 秒たっても変わらず)`}。${loop === undefined ? "" : `繰り返しがあり、${clockTime(loop, clock.now())} にまた始まります。`}`,
 				data: {
 					agentId: id,
 					status,
@@ -147,7 +147,7 @@ function waitTargets(
 			throw new Refusal(
 				"エージェントを名指すか --workspace を付けるか、どちらか一方にしてください (--workspace はその中のすべてのエージェントです)。",
 			);
-		const named = new Map<string, Agent>();
+		const named = new Map<AgentId, Agent>();
 		for (const name of command.agents) {
 			const agent = call.agent(name);
 			call.notSelf(agent, "エージェントは自分自身を待てません。");
@@ -190,7 +190,7 @@ async function newsOf(
 	if (conversation === undefined) return undefined;
 	const seen = memory.seen(callerKey(call.caller), agent.id);
 	const entries = conversation.entries();
-	const unread = entriesAfter(entries, seen?.cursor).filter(isAgentOutput);
+	const unread = unreadOutput(entries, seen?.cursor);
 	const requests = conversation
 		.requests()
 		.filter((request) => seen?.requests.has(request.id) !== true);
@@ -236,7 +236,7 @@ async function waitAny(
 	for (;;) {
 		const mark = ports.moves.mark();
 		const ready: NonNullable<Awaited<ReturnType<typeof newsOf>>>[] = [];
-		const gone: { agentId: string; name: string }[] = [];
+		const gone: Pick<TaskAgent, "agentId" | "name">[] = [];
 		for (const target of targets) {
 			const agent = openAgent(ports, target.id);
 			if (agent === undefined) {
@@ -315,7 +315,7 @@ async function waitAll(
 							]),
 					...states.map(
 						(state) =>
-							`${state.reached ? " " : "-"} ${state.name} (${state.agentId}): ${state.status}${state.requests > 0 ? ` (開いている依頼 ${String(state.requests)} 件)` : ""}`,
+							`${state.reached ? " " : "-"} ${state.name} (${state.agentId}): ${state.status}${openRequestsNote(state.requests)}`,
 					),
 				].join("\n"),
 				data: { reached, mode: "all", until: command.until, agents: states },

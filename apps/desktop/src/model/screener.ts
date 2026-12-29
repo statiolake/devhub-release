@@ -18,6 +18,7 @@
  * Pure: the question and the reading of its reply.
  */
 
+import { onlyWordOf } from "./replyWord.js";
 import {
   SCREENER_VERDICTS,
   isScreenerVerdict,
@@ -30,7 +31,12 @@ import {
   SCREENER_ORDER,
 } from "./ruleCards.js";
 import { STEP_FACTS_NAME, concernsBlock } from "./escalationBrief.js";
+import { RUNG_WORDS } from "./row.js";
 import { bothRead, type Reason } from "./refusal.js";
+import { saidLines } from "./cutText.js";
+
+/** What an escalation's raiser recommends, said on a line of its own. */
+export const recommendedWords = (what: string): string => `推奨: ${what}`;
 
 /** The label of the summary section of the screener's reply. */
 const SUMMARY_LABEL = "要約:";
@@ -73,11 +79,14 @@ export function screenerPrompt(
       : "問い";
   const options = escalation.question.options ?? [];
   const returns = escalation.returns ?? [];
-  const raiser = escalation.origin === "leader" ? "リーダー" : "メンバー";
+  const raiser =
+    RUNG_WORDS[escalation.origin === "leader" ? "leader" : "member"];
   return [
-    escalation.origin === "leader"
-      ? "あなたはスクリーナー。チームのリーダーが上げたエスカレーション (マスターへの問い) を、下の文面だけで審査する。ツールは使わない。経緯は知らなくてよい: 文面だけで判断できるかを見るのが仕事。リーダーが上げたものなので、return と leader はどちらもリーダーに返る (leader は、マスターではなくリーダーが自分で決められるという意味)。"
-      : "あなたはスクリーナー。チームのメンバーが上げたエスカレーション (マスターへの問い) を、下の文面だけで審査する。ツールは使わない。経緯は知らなくてよい: 文面だけで判断できるかを見るのが仕事。",
+    `あなたはスクリーナー。チームの${raiser}が上げたエスカレーション (マスターへの問い) を、下の文面だけで審査する。経緯は知らなくてよい: 文面だけで判断できるかを見るのが仕事。${
+      escalation.origin === "leader"
+        ? "リーダーが上げたものなので、return と leader はどちらもリーダーに返る (leader は、マスターではなくリーダーが自分で決められるという意味)。"
+        : ""
+    }`,
     "",
     "基準:",
     `1. ${selfContained.ja}。`,
@@ -128,7 +137,7 @@ export function screenerPrompt(
     ...(options.length === 0 ? [] : [`ボタン: ${options.join(" / ")}`]),
     ...(escalation.recommendation === undefined
       ? []
-      : [`推奨: ${escalation.recommendation.text}`]),
+      : [recommendedWords(escalation.recommendation.text)]),
     ...(escalation.links.length === 0
       ? []
       : [
@@ -159,28 +168,20 @@ export type ScreenerReply =
   | { readonly kind: "unreadable"; readonly reason: Reason };
 
 /**
- * The reply read: its first line one verdict word (Markdown emphasis,
- * quotes and a trailing colon aside), then the reason (one sentence or a
+ * The reply read: its first line one verdict word (`onlyWordOf`), then the reason (one sentence or a
  * few lines joined) up to the line labelled `要約:`, and after that label
  * the summary. Anything else — no verdict, no reason, no summary — does
  * not read: never guessed.
  */
 export function screenerReplyOf(reply: string): ScreenerReply {
-  const lines = reply
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
+  const lines = saidLines(reply);
   const [first, ...rest] = lines;
   if (first === undefined)
     return {
       kind: "unreadable",
       reason: bothRead("スクリーナーが何も答えなかった"),
     };
-  const word = first
-    .replace(/[*`"'「」]/gu, "")
-    .replace(/[:：。.]$/u, "")
-    .trim()
-    .toLowerCase();
+  const word = onlyWordOf(first)?.toLowerCase();
   if (!isScreenerVerdict(word))
     return {
       kind: "unreadable",

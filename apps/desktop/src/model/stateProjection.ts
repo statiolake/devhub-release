@@ -10,8 +10,6 @@ import {
 } from "./appModel.js";
 import { AgentProfile } from "./agentProfile.js";
 import {
-  agentId as parseAgentId,
-  agentProfileId as parseAgentProfileId,
   workspaceId as parseWorkspaceId,
   type AgentId,
   type WorkspaceId,
@@ -25,7 +23,7 @@ import { plaintextSecrets } from "./profileSecrets.js";
 import { withoutPages } from "./layoutTree.js";
 import { OPENING_CUT_SHORT } from "./workspaceOpeningWords.js";
 import type { WorktreeWanted } from "./worktrees.js";
-import { pageHeld } from "./pageKinds.js";
+import { agentOnPage } from "./pageKinds.js";
 import { isOwnSession } from "./ownSessions.js";
 import { landedIn } from "./sidebarOrder.js";
 import { heldSnapshot } from "./snapshotKeys.js";
@@ -54,7 +52,7 @@ import {
 function launchProfile(record: AgentStateRecord): AgentProfile {
   return refuseRecord(`agent ${record.agent_id}'s profile`, () =>
     AgentProfile.create(
-      parseAgentProfileId(record.profile_id),
+      record.profile_id,
       record.profile_display_name,
       record.profile_kind,
       record.profile_command ?? record.profile_kind,
@@ -101,8 +99,8 @@ export function hydrateModel(
   // Every row there was, before the Agents that do not come back are taken
   // out of the records: where the selection lands is told from its place.
   const saved = state.workspaces.map((record) => ({
-    id: record.workspace_id as WorkspaceId,
-    agents: record.agents.map((agent) => ({ id: agent.agent_id as AgentId })),
+    id: record.workspace_id,
+    agents: record.agents.map((agent) => ({ id: agent.agent_id })),
   }));
   const restored = state.workspaces.map((record) => {
     const where = `workspace ${record.workspace_id}`;
@@ -110,7 +108,7 @@ export function hydrateModel(
       where,
       () =>
         new Workspace(
-          parseWorkspaceId(record.workspace_id),
+          record.workspace_id,
           workspaceLocation({
             ...record.location,
             path: record.canonical_path,
@@ -163,7 +161,7 @@ export function hydrateModel(
       const ask = agentRecord.not_started;
       refuseRecord(`agent ${agentRecord.agent_id}`, () => {
         model.restoreAgent({
-          id: parseAgentId(agentRecord.agent_id),
+          id: agentRecord.agent_id,
           workspaceId: id,
           profile: launchProfile(agentRecord),
           ordinal: agentRecord.ordinal,
@@ -207,7 +205,7 @@ export function hydrateModel(
     ) {
       const lastAgentId = record.last_agent_id;
       refuseRecord(`${where}'s last agent`, () => {
-        model.restoreLastAgent(id, parseAgentId(lastAgentId));
+        model.restoreLastAgent(id, lastAgentId);
       });
     }
     record.agents = agents;
@@ -225,7 +223,7 @@ export function hydrateModel(
         state.workspaces.flatMap((record) =>
           record.terminal_layout === undefined
             ? []
-            : [[parseWorkspaceId(record.workspace_id), record.terminal_layout]],
+            : [[record.workspace_id, record.terminal_layout]],
         ),
       ),
     );
@@ -419,10 +417,10 @@ function withoutAgents(
   const kept =
     layout === undefined
       ? undefined
-      : withoutPages(
-          layout,
-          (page) => page.of === "agent" && gone.has(pageHeld(page) as AgentId),
-        );
+      : withoutPages(layout, (page) => {
+          const agentId = agentOnPage(page);
+          return agentId !== undefined && gone.has(agentId);
+        });
   return {
     ...rest,
     agents: workspace.agents.filter((agent) => !gone.has(agent.id)),
@@ -501,10 +499,10 @@ function contextFromRecord(record: NavigationContextRecord): NavigationContext {
     case "workspace":
       return {
         kind: "workspace",
-        workspaceId: parseWorkspaceId(record.workspace_id),
+        workspaceId: record.workspace_id,
       };
     case "agent":
-      return { kind: "agent", agentId: parseAgentId(record.agent_id) };
+      return { kind: "agent", agentId: record.agent_id };
   }
 }
 

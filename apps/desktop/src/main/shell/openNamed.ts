@@ -6,10 +6,7 @@
 
 import { workspaceAt } from "../../model/location.js";
 import type { MachineId } from "../../model/machineId.js";
-import {
-	agentId as parseAgentId,
-	workspaceId as parseWorkspaceId,
-} from "../../model/ids.js";
+import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
 import type { Workspace } from "../../model/workspace.js";
 import type { AppModel } from "../../model/appModel.js";
@@ -17,15 +14,15 @@ import { Refusal } from "../../model/refusal.js";
 import { AgentNotOpen, WorkspaceNotOpen } from "../../model/notOpen.js";
 
 /** The open Agent `id`. */
-export function openAgent(model: AppModel, id: string): Agent {
-	const agent = model.agent(parseAgentId(id));
+export function openAgent(model: AppModel, id: AgentId): Agent {
+	const agent = model.agent(id);
 	if (!agent) throw new AgentNotOpen(id);
 	return agent;
 }
 
 /** The open Workspace `id`. */
-export function openWorkspace(model: AppModel, id: string): Workspace {
-	const workspace = model.workspace(parseWorkspaceId(id));
+export function openWorkspace(model: AppModel, id: WorkspaceId): Workspace {
+	const workspace = model.workspace(id);
 	if (!workspace) throw new WorkspaceNotOpen(id);
 	return workspace;
 }

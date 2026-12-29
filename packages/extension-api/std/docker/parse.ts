@@ -15,6 +15,10 @@
  * never read as an empty list.
  */
 
+/** The labels Compose writes on every container it makes. */
+export const COMPOSE_PROJECT_LABEL = "com.docker.compose.project";
+export const COMPOSE_SERVICE_LABEL = "com.docker.compose.service";
+
 /** The `--format` for the commands that print a row per line. */
 export const JSON_FORMAT = "{{json .}}";
 
@@ -174,13 +178,16 @@ export function parseLabelList(text: string): Record<string, string> {
   return labels;
 }
 
+/** A container's name: the engine writes a `/` before it. */
+const withoutSlash = (name: string): string => name.replace(/^\//u, "");
+
 /** `docker ps [--all] --no-trunc --format PS_FORMAT`'s stdout. */
 export function parsePs(stdout: string): PsRow[] {
   return jsonLines(stdout, "docker ps").map((row) => {
     const id = text(row, "ID");
     const names = text(row, "Names")
       .split(",")
-      .map((name) => name.replace(/^\//u, ""))
+      .map((name) => withoutSlash(name))
       .filter((name) => name !== "");
     if (id === "" || names.length === 0) {
       throw new Error("docker ps answered a container with no ID or Names");
@@ -203,10 +210,10 @@ export function parsePs(stdout: string): PsRow[] {
 /** The `--filter` values for one Compose project and service. */
 export function composeFilters(project: string, service?: string): string[] {
   return [
-    `label=com.docker.compose.project=${project}`,
+    `label=${COMPOSE_PROJECT_LABEL}=${project}`,
     ...(service === undefined
       ? []
-      : [`label=com.docker.compose.service=${service}`]),
+      : [`label=${COMPOSE_SERVICE_LABEL}=${service}`]),
   ];
 }
 
@@ -223,8 +230,8 @@ export interface ComposeIdentity {
 export function composeIdentity(
   labels: Readonly<Record<string, string>>,
 ): ComposeIdentity | undefined {
-  const project = labels["com.docker.compose.project"];
-  const service = labels["com.docker.compose.service"];
+  const project = labels[COMPOSE_PROJECT_LABEL];
+  const service = labels[COMPOSE_SERVICE_LABEL];
   if (project === undefined || service === undefined) return undefined;
   const files = labels["com.docker.compose.project.config_files"] ?? "";
   return {
@@ -365,7 +372,7 @@ export function parseInspectedContainer(value: unknown): InspectedContainer {
   const created = field(value, "Created");
   return {
     id,
-    name: name.replace(/^\//u, ""),
+    name: withoutSlash(name),
     running: field(state, "Running") === true,
     paused: field(state, "Paused") === true,
     status: typeof status === "string" ? status : "unknown",

@@ -20,6 +20,7 @@
  * tells it what changes, and draws what it says (`TerminalSays`).
  */
 
+import { setApart } from "../../../ipc/contextMenu";
 import { READ_MS } from "../../../model/hand";
 import { failureText } from "../../../model/failure";
 import type { FindHears } from "../../find/engine";
@@ -49,7 +50,7 @@ import {
   retriesAttach,
   terminalErrorSummary,
   type TerminalClient,
-  type TerminalReceipt,
+  type TerminalAttachReceipt,
 } from "../client";
 import { surfaceBridge } from "../surfaceBridge";
 import { AttachHold } from "./attachHold";
@@ -88,6 +89,13 @@ export interface TerminalSays {
   readonly openFind: () => void;
 }
 
+/** The surface a page draws a terminal on: its key, what it is called, and who carries it. */
+export interface TerminalSurfaceOf {
+  readonly surfaceKey: string;
+  readonly surfaceLabel: string;
+  readonly client: TerminalClient;
+}
+
 export class TerminalController {
   readonly #surfaceKey: string;
   readonly #client: TerminalClient;
@@ -108,9 +116,9 @@ export class TerminalController {
   /** What `setReadingBack` was last told. */
   #readingBack = false;
   #disposed = false;
-  #receipt: TerminalReceipt | undefined;
+  #receipt: TerminalAttachReceipt | undefined;
   /** The view something typed was not taken by, and that was said (`#untaken`). */
-  #untakenSaid: TerminalReceipt | undefined;
+  #untakenSaid: TerminalAttachReceipt | undefined;
   #serial = 0;
   /** The view attached last has drawn something. */
   #drew = false;
@@ -122,11 +130,7 @@ export class TerminalController {
 
   constructor(
     host: HTMLElement,
-    surface: {
-      readonly surfaceKey: string;
-      readonly surfaceLabel: string;
-      readonly client: TerminalClient;
-    },
+    surface: TerminalSurfaceOf,
     live: LiveProps,
     says: TerminalSays,
   ) {
@@ -238,9 +242,7 @@ export class TerminalController {
             if (text !== "") this.#send({ kind: "paste", text });
           },
         },
-        ...menu().map((item, index) =>
-          index === 0 ? { ...item, separatorBefore: true as const } : item,
-        ),
+        ...setApart(menu()),
       ],
       { x: event.clientX, y: event.clientY },
     );
@@ -288,7 +290,7 @@ export class TerminalController {
    * What was typed was not taken: said, once for a view (a key held down
    * fails many times a second). A view that is going says so itself.
    */
-  #untaken(receipt: TerminalReceipt, error: unknown): void {
+  #untaken(receipt: TerminalAttachReceipt, error: unknown): void {
     if (this.#receipt !== receipt || this.#untakenSaid === receipt) return;
     const code = error instanceof TerminalFailure ? error.code : undefined;
     if (code === "host_restarted") return;
@@ -407,7 +409,7 @@ export class TerminalController {
     this.#says.setReadingBack(back);
   }
 
-  async #detach(r: TerminalReceipt): Promise<void> {
+  async #detach(r: TerminalAttachReceipt): Promise<void> {
     await this.#client
       .detach({
         schemaVersion: TERMINAL_PROTOCOL_VERSION,
@@ -440,8 +442,10 @@ export class TerminalController {
           targetGeneration: 0,
           cols: size.cols,
           rows: size.rows,
-          pixelWidth: Math.round(size.cols * this.#display.cell().width),
-          pixelHeight: Math.round(size.rows * this.#display.cell().height),
+          pixelWidth: Math.round(size.cols * this.#display.windowCell().width),
+          pixelHeight: Math.round(
+            size.rows * this.#display.windowCell().height,
+          ),
         },
         this.#onMessage(mine),
       );

@@ -1,9 +1,11 @@
 /** The import sheet's rows (`cookieSites.ts`), made in main: no page loads the list of sites. */
 
+import { byCodeUnit } from "./nameOrder.js";
 import {
   type CookieSiteRow,
   type ReplacedLogin,
   sensitiveKindOf,
+  type ImportKind,
 } from "./cookieSites.js";
 import { siteOf } from "./site.js";
 
@@ -18,7 +20,7 @@ export function cookieSiteRows(
   replaced: Iterable<ReplacedLogin> = [],
 ): readonly CookieSiteRow[] {
   const counts = new Map<string, { cookies: number; passwords: number }>();
-  const count = (host: string, kind: "cookies" | "passwords") => {
+  const count = (host: string, kind: ImportKind) => {
     const site = siteOf(host);
     const row = counts.get(site) ?? { cookies: 0, passwords: 0 };
     row[kind] += 1;
@@ -43,7 +45,5 @@ export function cookieSiteRows(
     }),
   );
   // Stable: a site before what is replaced on it.
-  return [...sites, ...replacing].sort((a, b) =>
-    a.site < b.site ? -1 : a.site > b.site ? 1 : 0,
-  );
+  return [...sites, ...replacing].sort((a, b) => byCodeUnit(a.site, b.site));
 }

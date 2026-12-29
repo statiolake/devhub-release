@@ -5,8 +5,9 @@
  * nothing.
  */
 
+import { sameLogin, type IssueReference } from "../../model/github.js";
 import { gitHubRefused } from "../shell/githubHttp.js";
-import { asRecord } from "../../model/record.js";
+import { asRecord, recordsIn, listIn } from "../../model/record.js";
 import { PROJECT_SCOPE_FIX } from "../../model/projectStatus.js";
 import { holdOn } from "../../model/githubBudget.js";
 import { parseProjectRef } from "../../model/projectRef.js";
@@ -20,7 +21,12 @@ import {
 	type PullState,
 	type PullSummary,
 } from "../../model/github.js";
-import { type GraphQlError, saysRateLimit } from "../shell/githubGraphQl.js";
+import {
+	type GraphQlError,
+	saysRateLimit,
+	saysScopeMissing,
+	type GraphQlAnswer,
+} from "../shell/githubGraphQl.js";
 import {
 	GitHubUnavailable,
 	limitReached,
@@ -95,13 +101,7 @@ export interface GitHubReading {
 // --- parsing ---------------------------------------------------------------------
 
 export function nodes(value: unknown): Record<string, unknown>[] {
-	const list = asRecord(value)?.["nodes"];
-	return Array.isArray(list)
-		? list.flatMap((one) => {
-				const node = asRecord(one);
-				return node === undefined ? [] : [node];
-			})
-		: [];
+	return recordsIn(asRecord(value)?.["nodes"]);
 }
 
 /**
@@ -122,11 +122,7 @@ export function githubRefused(
 }
 
 /** An Issue's URL as REST names it, or a refusal to write by anything else. */
-export function issueOfUrl(url: string): {
-	readonly owner: string;
-	readonly repository: string;
-	readonly number: number;
-} {
+export function issueOfUrl(url: string): IssueReference {
 	const item = parseGitHubItemUrl(url);
 	if (item?.kind !== "issue")
 		throw new Refusal(
@@ -149,18 +145,13 @@ function itemIn(node: Record<string, unknown>): GitHubItem | undefined {
 	return parseGitHubItemUrl(str(node["url"]) ?? "");
 }
 
-/** Whether two logins are one account; undefined (a deleted one) is nobody. */
-export function sameLogin(a: string | undefined, b: string): boolean {
-	return a !== undefined && a.toLowerCase() === b.toLowerCase();
-}
-
 /** An Issue's `blockedBy`, when the answer holds all of it. */
 function blockedByOf(
 	node: Record<string, unknown>,
 ): Pick<KnownItem, "blockedBy"> {
 	const list = asRecord(node["blockedBy"]);
 	if (list === undefined || !Array.isArray(list["nodes"])) return {};
-	if (asRecord(list["pageInfo"])?.["hasNextPage"] === true) return {};
+	if (goesOn(list)) return {};
 	const blockedBy = nodes(list).map((one) => {
 		const item = itemIn(one);
 		const summary = nodeSummaryOf(one);
@@ -182,7 +173,7 @@ function linksOf(
 		const value = asRecord(node[name]);
 		if (value === undefined) missing.push(`${name} unread`);
 		else if (
-			asRecord(value["pageInfo"])?.["hasNextPage"] === true ||
+			goesOn(value) ||
 			// `last:` cuts the earlier events off: a relation they made may
 			// stand unseen, so the list is not known in full.
 			asRecord(value["pageInfo"])?.["hasPreviousPage"] === true
@@ -346,11 +337,19 @@ interface ThreadsPage {
 	readonly after?: string;
 }
 
+/** Whether a list of GitHub's goes on past what the answer holds. */
+const goesOn = (list: unknown): boolean =>
+	asRecord(asRecord(list)?.["pageInfo"])?.["hasNextPage"] === true;
+
+/** Where it goes on: the next page's place; undefined: this was the last. */
+const nextPage = (list: unknown): string | undefined =>
+	goesOn(list)
+		? str(asRecord(asRecord(list)?.["pageInfo"])?.["endCursor"])
+		: undefined;
+
 function threadsOf(value: unknown, viewer: string): ThreadsPage {
 	const unresolved = nodes(value).filter((one) => one["isResolved"] === false);
-	const pageInfo = asRecord(asRecord(value)?.["pageInfo"]);
-	const after =
-		pageInfo?.["hasNextPage"] === true ? str(pageInfo["endCursor"]) : undefined;
+	const after = nextPage(value);
 	return {
 		count: nodes(value).length,
 		unresolved: unresolved.length,
@@ -445,13 +444,10 @@ export function problemOf(error: GraphQlError, asked: AskedNames): string {
 					: head === "pulls"
 						? "pull request details"
 						: undefined;
-	const scope =
-		error.type === "INSUFFICIENT_SCOPES" ||
-		/read:project/u.test(error.message ?? "");
 	const message = error.message ?? error.type ?? "an error without a message";
 	return [
 		where === undefined ? `GitHub: ${message}` : `${where}: ${message}`,
-		...(scope ? [MISSING_SCOPE_FIX] : []),
+		...(saysScopeMissing(error) ? [MISSING_SCOPE_FIX] : []),
 	].join(" — ");
 }
 
@@ -460,10 +456,7 @@ export function problemOf(error: GraphQlError, asked: AskedNames): string {
  * not the search it was asked: nothing found is an answer, no search is not.
  */
 export function parseReading(
-	answer: {
-		readonly data?: unknown;
-		readonly errors?: readonly GraphQlError[] | null;
-	},
+	answer: GraphQlAnswer<unknown>,
 	asked: AskedNames & { readonly search: boolean },
 ): GitHubReading {
 	const data = asRecord(answer.data);
@@ -520,23 +513,19 @@ export function parseReading(
 	}
 	let search: GitHubReading["search"];
 	if (asked.search) {
-		const pageInfo = asRecord(found?.["pageInfo"]);
 		search = {
 			items: nodes(found).flatMap((node) => {
 				const item = parseItem(node, viewer);
 				return item === undefined ? [] : [item];
 			}),
-			next:
-				pageInfo?.["hasNextPage"] === true
-					? (str(pageInfo["endCursor"]) ?? null)
-					: null,
+			next: nextPage(found) ?? null,
 			...(typeof found?.["issueCount"] === "number"
 				? { count: found["issueCount"] }
 				: {}),
 		};
 	}
 	const pulls = new Map<string, PullReading>();
-	for (const one of Array.isArray(data["pulls"]) ? data["pulls"] : []) {
+	for (const one of listIn(data["pulls"])) {
 		const node = asRecord(one);
 		const details = node === undefined ? undefined : parseDetails(node, viewer);
 		if (details !== undefined) pulls.set(details.nodeId, details);

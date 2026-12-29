@@ -41,6 +41,7 @@
  * person pressed something of the sheet, which has the focus then.
  */
 
+import { isNowhere } from "../window/focusAt";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { useFloatHost } from "../components/shell/floatHost";
 import { useWaits } from "../window/byItself";
@@ -102,8 +103,7 @@ export function useInitialFocus<T extends HTMLElement>(
       if (waiting.current) return;
       // Nothing in the page holds the focus, so the keyboard the page was just
       // handed would go to the document. That is the dead sheet.
-      const active = document.activeElement;
-      if (active !== null && active !== document.body) return;
+      if (!isNowhere(document.activeElement)) return;
       take.current();
     };
     window.addEventListener("focus", recover);

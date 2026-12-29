@@ -1,6 +1,9 @@
+import { nextMoment } from "../../model/waiting.testKit.js";
+import { entryId } from "../../model/conversation.js";
+import { aClaudeRound } from "./claudeBilling.testKit.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 import { sessionId } from "../../model/ids.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { agentAs } from "../../model/agents.testKit.js";
 import type { ClaudeRound } from "./claudeBilling.js";
 import { describe, expect, it } from "vitest";
@@ -55,19 +58,17 @@ function setup(options: { accounts?: readonly string[] } = {}) {
 		...over
 	}: Partial<Omit<ClaudeRound, "agent">> & {
 		readonly profile?: string;
-	} = {}): ClaudeRound => ({
-		agent: agentAs({
-			id: anAgentId("agent-1"),
-			name: "Fixer",
-			profileId: profile,
-		}),
-		status: "idle",
-		machine: THIS_MACHINE,
-		session: undefined,
-		stopped: undefined,
-		unasked: false,
-		...over,
-	});
+	} = {}): ClaudeRound =>
+		aClaudeRound({
+			agent: agentAs({
+				id: anAgentId("agent-1"),
+				name: "Fixer",
+				profileId: profile,
+			}),
+			status: "idle",
+			machine: THIS_MACHINE,
+			...over,
+		});
 
 	/** Its CLI starts, as `launchEnv` is asked. */
 	const start = (
@@ -76,7 +77,7 @@ function setup(options: { accounts?: readonly string[] } = {}) {
 		agentId: anAgentId("agent-1"),
 		name: "Fixer",
 		machine: THIS_MACHINE,
-		profile: "a",
+		profile: anAgentProfileId("a"),
 		...over,
 	});
 	return {
@@ -95,8 +96,6 @@ function setup(options: { accounts?: readonly string[] } = {}) {
 	};
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
 describe("ClaudeAccounts", () => {
 	it("is off with fewer than two accounts", () => {
 		const t = setup({ accounts: ["a"] });
@@ -108,7 +107,10 @@ describe("ClaudeAccounts", () => {
 	it("leaves an Agent of an unlisted profile, or on another machine, alone", () => {
 		const t = setup();
 		expect(
-			t.accounts.launchEnv(t.start({ profile: "other" }), undefined),
+			t.accounts.launchEnv(
+				t.start({ profile: anAgentProfileId("other") }),
+				undefined,
+			),
 		).toBeUndefined();
 		expect(
 			t.accounts.launchEnv(
@@ -125,7 +127,12 @@ describe("ClaudeAccounts", () => {
 		t.records.set("agent-1", { account: "b", since: t.now() });
 		// Switched to profile c: the restart starts it on c.
 		t.accounts.forget(anAgentId("agent-1"));
-		expect(t.accounts.launchEnv(t.start({ profile: "c" }), undefined)).toEqual({
+		expect(
+			t.accounts.launchEnv(
+				t.start({ profile: anAgentProfileId("c") }),
+				undefined,
+			),
+		).toEqual({
 			CLAUDE_CONFIG_DIR: "/cfg/c",
 		});
 		expect(t.records.has("agent-1")).toBe(false);
@@ -146,13 +153,13 @@ describe("ClaudeAccounts", () => {
 		const stopped = t.agent({
 			stopped: {
 				kind: "limit",
-				entry: "t1",
+				entry: entryId("t1"),
 				resetsAt: t.now() + HOUR,
 				over: false,
 			},
 		});
 		expect(t.accounts.observe(stopped)).toBe(false);
-		await settle();
+		await nextMoment();
 		expect(t.restarts).toEqual(["agent-1, its limit lifted"]);
 		// The restart asks for its environment: the next account, the session there.
 		expect(t.accounts.launchEnv(t.start(), sessionId("s1"))).toEqual({
@@ -160,7 +167,9 @@ describe("ClaudeAccounts", () => {
 		});
 		expect(t.copied).toEqual(["s1: /cfg/a -> /cfg/b (-work)"]);
 		expect(t.records.get("agent-1")?.account).toBe("b");
-		expect(t.accounts.movedTo(anAgentId("agent-1"), "a")).toBe("Account b");
+		expect(
+			t.accounts.movedTo(anAgentId("agent-1"), anAgentProfileId("a")),
+		).toBe("Account b");
 		expect(t.notices).toHaveLength(1);
 		expect(t.notices[0]).toContain("Account b");
 	});
@@ -176,10 +185,10 @@ describe("ClaudeAccounts", () => {
 			},
 		]);
 		expect(t.accounts.observe(t.agent({ status: "working" }))).toBe(false);
-		await settle();
+		await nextMoment();
 		expect(t.restarts).toEqual([]);
 		t.accounts.observe(t.agent({ status: "idle" }));
-		await settle();
+		await nextMoment();
 		expect(t.restarts).toEqual(["agent-1, its limit lifted"]);
 	});
 
@@ -189,13 +198,13 @@ describe("ClaudeAccounts", () => {
 			t.agent({
 				stopped: {
 					kind: "limit",
-					entry: "t1",
+					entry: entryId("t1"),
 					resetsAt: t.now() + HOUR,
 					over: false,
 				},
 			}),
 		);
-		await settle();
+		await nextMoment();
 		t.accounts.launchEnv(t.start(), undefined);
 		t.advance(2 * HOUR);
 		expect(t.accounts.isOut("a")).toBe(false);
@@ -222,14 +231,14 @@ describe("ClaudeAccounts", () => {
 				t.agent({
 					stopped: {
 						kind: "limit",
-						entry: "t1",
+						entry: entryId("t1"),
 						resetsAt: t.now() + HOUR,
 						over: false,
 					},
 				}),
 			),
 		).toBe(true);
-		await settle();
+		await nextMoment();
 		expect(t.restarts).toEqual([]);
 		// Its CLI, if restarted, stays where it is.
 		expect(t.accounts.launchEnv(t.start(), undefined)).toEqual({
@@ -257,7 +266,7 @@ describe("ClaudeAccounts", () => {
 			expect(t.accounts.firstBack()?.resetsAt).toBe(resetsAt);
 		});
 
-		it.fails("says it was the week, as it was marked", () => {
+		it("says it was the week, as it was marked", () => {
 			expect(reported().t.accounts.firstBack()?.which).toBe("weekly");
 		});
 	});
@@ -329,13 +338,13 @@ describe("ClaudeAccounts", () => {
 			t.agent({
 				stopped: {
 					kind: "limit",
-					entry: "t1",
+					entry: entryId("t1"),
 					resetsAt: t.now() - HOUR,
 					over: true,
 				},
 			}),
 		);
-		await settle();
+		await nextMoment();
 		expect(t.restarts).toEqual([]);
 	});
 });

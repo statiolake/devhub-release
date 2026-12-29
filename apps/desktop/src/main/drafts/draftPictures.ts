@@ -13,13 +13,14 @@
  * told.
  */
 
+import { sha256Hex, isSha256Hex } from "../../model/sha256.js";
 import { type NamingFile, unnamedAside } from "../storage/namedFiles.js";
 import { megabytes } from "../../model/amounts.js";
-import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { SentImage } from "../../model/conversation.js";
-import { isMissing, writeFileAtomic } from "../../model/atomicFile.js";
+import { writeFileAtomic } from "../../model/atomicFile.js";
+import { isMissing } from "../../model/isMissing.js";
 import { failureText } from "../../model/failure.js";
 
 /** The most the pictures of all drafts take on disk together, in bytes. */
@@ -35,8 +36,6 @@ export interface KeptPicture {
 	readonly label: string;
 }
 
-const FILE = /^[0-9a-f]{64}$/u;
-
 /** `value` as `unsent.json` has a picture; undefined: it is none. */
 export function keptPicture(value: unknown): KeptPicture | undefined {
 	const { id, file, bytes, mediaType, label } = (value ?? {}) as Partial<
@@ -45,7 +44,7 @@ export function keptPicture(value: unknown): KeptPicture | undefined {
 	if (
 		typeof id !== "string" ||
 		typeof file !== "string" ||
-		!FILE.test(file) ||
+		!isSha256Hex(file) ||
 		typeof bytes !== "number" ||
 		typeof mediaType !== "string" ||
 		typeof label !== "string"
@@ -54,14 +53,13 @@ export function keptPicture(value: unknown): KeptPicture | undefined {
 	return { id, file, bytes, mediaType, label };
 }
 
-const bytesOf = (image: SentImage): Buffer =>
+/** The bytes `image` carries. */
+export const bytesOf = (image: SentImage): Buffer =>
 	Buffer.from(image.source.base64, "base64");
 
-const named = (bytes: Buffer): string =>
-	createHash("sha256").update(bytes).digest("hex");
-
 /** The name of the file `image` is in, if it is kept. */
-export const contentOf = (image: SentImage): string => named(bytesOf(image));
+export const contentOf = (image: SentImage): string =>
+	sha256Hex(bytesOf(image));
 
 export class DraftPictures {
 	readonly #folder: string;
@@ -79,7 +77,9 @@ export class DraftPictures {
 	/** Those not of `kept` moved out of the way of the drafts of this run, which name all the others. */
 	setAside(kept: readonly KeptPicture[]): void {
 		if (this.drafts === "unread")
-			unnamedAside(this.#folder, new Set(kept.map((one) => one.file)));
+			unnamedAside(this.#folder, new Set(kept.map((one) => one.file)), (name) =>
+				isSha256Hex(name),
+			);
 	}
 
 	/**
@@ -92,7 +92,7 @@ export class DraftPictures {
 		others: readonly KeptPicture[],
 	): KeptPicture | string {
 		const bytes = bytesOf(image);
-		const file = named(bytes);
+		const file = sha256Hex(bytes);
 		const sizes = new Map(others.map((one) => [one.file, one.bytes]));
 		if (!sizes.has(file)) {
 			const total = [...sizes.values()].reduce((sum, one) => sum + one, 0);
@@ -116,14 +116,14 @@ export class DraftPictures {
 		return { mediaType, label, source: { kind: "data", base64 } };
 	}
 
-	/** Remove every file but those of `kept`. */
+	/** Remove every picture but those of `kept`; a file DevHub did not name (`contentOf`) is not its own to remove. */
 	sweep(kept: readonly KeptPicture[]): void {
 		if (this.drafts === "newer") return;
 		const named = new Set(kept.map((one) => one.file));
 		try {
 			this.#files ??= new Set(readdirSync(this.#folder));
 			for (const file of this.#files) {
-				if (named.has(file)) continue;
+				if (named.has(file) || !isSha256Hex(file)) continue;
 				rmSync(join(this.#folder, file), { force: true });
 				this.#files.delete(file);
 			}

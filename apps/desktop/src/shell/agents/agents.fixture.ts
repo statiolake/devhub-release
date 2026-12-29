@@ -4,8 +4,9 @@
  * board, no clone known), and the test gives what it is about.
  */
 
+import { GITHUB_IDLE } from "../../model/githubHealth";
 import { afterEach } from "vitest";
-import { EMPTY_BOARD, GITHUB_IDLE } from "../../ipc/orchestratorBoard";
+import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import { documentModel } from "../model/documentModel";
 import type { AgentsValue } from "./AgentsContext";
 

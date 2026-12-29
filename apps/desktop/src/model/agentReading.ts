@@ -1,6 +1,6 @@
 import type { AgentFailure } from "./agentFailure.js";
 import type { AgentStatus } from "./agentStatus.js";
-import type { SessionRuns, TurnOutcome } from "./conversation.js";
+import type { SessionRuns, TurnOutcome, EntryId } from "./conversation.js";
 import type { PermissionAsk, QuestionAsk } from "./conversationReadings.js";
 import type { AgentId } from "./ids.js";
 import { type Reason, sameReason } from "./refusal.js";
@@ -16,7 +16,7 @@ export interface AgentLastTurn {
   readonly stopped?:
     | ({ readonly kind: "limit" } & AgentLimitStop)
     /** Of the turn that ended with `entry`: what is done about it is done once. */
-    | { readonly kind: "credit"; readonly entry: string }
+    | { readonly kind: "credit"; readonly entry: EntryId }
     | { readonly kind: "cut" };
 }
 
@@ -43,7 +43,9 @@ export function sameLastTurn(
 export function limitStopOf({
   lastTurn,
 }: {
-  readonly lastTurn?: AgentLastTurn | undefined;
+  readonly lastTurn?:
+    | { readonly stopped?: AgentLastTurn["stopped"] }
+    | undefined;
 }): AgentLimitStop | undefined {
   const stopped = lastTurn?.stopped;
   return stopped?.kind === "limit" ? stopped : undefined;
@@ -56,7 +58,7 @@ export function limitStopOf({
  * (`LimitResumer.limit`), and the failure's words.
  */
 export interface AgentLimitStop {
-  readonly entry: string;
+  readonly entry: EntryId;
   readonly resetsAt: number | undefined;
   readonly over: boolean;
   readonly detail?: string;
@@ -81,6 +83,18 @@ export interface AgentStop {
   readonly kind: "sign_in" | "failed" | "devhub";
   /** What failed, in the provider's, the CLI's or DevHub's words. */
   readonly reason: Reason;
+}
+
+/** What stopped an agent of `cli`, in short: a report's title, and what its task waits on. */
+export function stopWords(kind: AgentStop["kind"], cli: string): string {
+  switch (kind) {
+    case "sign_in":
+      return `${cli} のサインイン切れ`;
+    case "failed":
+      return `${cli} の失敗`;
+    case "devhub":
+      return "DevHub の不具合";
+  }
 }
 
 /**
@@ -270,6 +284,15 @@ export interface AgentInjection {
   readonly silentSince?: number;
   /** When DevHub sends it its loop's words next (`ConversationFacts.loopAt`); absent while no loop runs. */
   readonly loopAt?: number;
+}
+
+/**
+ * Whether words written at `receipt` (the conversation's `written` after them)
+ * are read in a reading that stands at `read` (`AgentInjection.written`): from
+ * there the Agent's status says what it does with them.
+ */
+export function readBack(read: number | undefined, receipt: number): boolean {
+  return (read ?? 0) >= receipt;
 }
 
 export function sameInjection(a: AgentInjection, b: AgentInjection): boolean {

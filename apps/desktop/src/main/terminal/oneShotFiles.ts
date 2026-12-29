@@ -10,6 +10,7 @@
  * a tmux across a network is a file that is not there.
  */
 
+import { PRIVATE_FILE } from "../../model/atomicFile.js";
 import { writeNewText } from "../runtime/wholeText.js";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -40,7 +41,7 @@ export class OneShotFiles {
 			let created: boolean;
 			try {
 				// Exclusive create: never write through an existing path.
-				created = await writeNewText(this.o.host, path, text, 0o600);
+				created = await writeNewText(this.o.host, path, text, PRIVATE_FILE);
 			} catch (failure: unknown) {
 				throw portFailure("failed", { cause: failure });
 			}

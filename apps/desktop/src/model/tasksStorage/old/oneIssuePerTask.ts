@@ -22,7 +22,7 @@
  * - **Pull requests** of an open task with an Issue stay on it: which of
  *   them GitHub relates to the Issue is the ordinary pull-request sync's to
  *   settle once GitHub is read, as for any task. Those of a task with no
- *   Issue, and of a done task, cannot be placed without reading GitHub, so
+ *   Issue cannot be placed without reading GitHub, so
  *   they are dropped: the task starts with none.
  *
  * Every change is a line for the main leader (a `links_changed` row of
@@ -34,9 +34,10 @@
  * (`versions1to5.ts`) calls it; nothing at run time knows of it.
  */
 
+import { isRecord, stringsIn } from "../../record.js";
 import { taskId } from "../../orchestrationIds.js";
 import { gitHubUrlKey, linkName, isPullKey } from "../../github.js";
-import { isRecord, TITLE_LIMIT } from "../../escalationChecks.js";
+import { TITLE_LIMIT } from "../../escalationChecks.js";
 import { type PlanEdge, taskRef } from "../../plan.js";
 import {
   defaultPriority,
@@ -68,9 +69,7 @@ function legacyOf(parsed: unknown): Map<number, LegacyLinks> {
       one["relations"] === undefined
     )
       continue;
-    const links = Array.isArray(one["links"])
-      ? one["links"].filter((each): each is string => typeof each === "string")
-      : [];
+    const links = stringsIn(one["links"]);
     const labels = isRecord(one["linkLabels"])
       ? Object.keys(one["linkLabels"]).length
       : 0;
@@ -129,11 +128,11 @@ export function withOneIssuePerTask(
    * other drops them, each said.
    */
   const settle = (task: Task, issue: string | undefined, prs: string[]) => {
-    const keeps = task.done === undefined && issue !== undefined;
+    const keeps = issue !== undefined;
     if (!keeps)
       for (const pr of prs)
         dropped.push(
-          `%${String(task.id)}'s pull request ${pr} was dropped: ${task.done === undefined ? "the task has no Issue, and which Issue the pull request closes cannot be read without GitHub" : "the task is done"}; the task starts with no pull requests.`,
+          `%${String(task.id)}'s pull request ${pr} was dropped: the task has no Issue, and which Issue the pull request closes cannot be read without GitHub; the task starts with no pull requests.`,
         );
     return {
       ...task,
@@ -193,71 +192,58 @@ export function withOneIssuePerTask(
       issues[0] === undefined ? undefined : url(issues[0]),
       keptPrs.map(url),
     );
-    if (issues.length === 0 && kept.done === undefined && prs.length > 0)
+    if (issues.length === 0 && prs.length > 0)
       notices.push(
         `- ${ref}: Issue がなく PR だけ (${prs.map(linkName).join(", ")}): PR が閉じる Issue は GitHub を読まないと決められないので、PR を外した。このタスクは Issue なし`,
       );
     const made: { task: number; issue: string }[] = [];
     let anchor = original.id;
-    // A done task is not split: its further Issues, and the pull requests
-    // under them, go with nothing to hold them, each said.
-    if (original.done !== undefined)
-      for (const issue of issues.slice(1))
-        dropped.push(
-          `%${String(original.id)}'s further Issue ${url(issue)}${prs
-            .filter((pr) => old.under.get(pr) === issue)
-            .map((pr) => ` (and its pull request ${url(pr)})`)
-            .join(
-              "",
-            )} was dropped: the task is done, so it is not split into a task per Issue.`,
-        );
-    if (original.done === undefined)
-      for (const issue of issues.slice(1)) {
-        const id = taskId(next++);
-        const title = [...`${original.title} (${linkName(issue)})`]
-          .slice(0, TITLE_LIMIT)
-          .join("");
-        let priority: number;
-        try {
-          priority = resolvePriority(tasks, undefined, { after: anchor });
-        } catch (error: unknown) {
-          if (!(error instanceof PriorityError)) throw error;
-          priority = defaultPriority(tasks);
-        }
-        const task = settle(
-          {
-            id,
-            title,
-            rev: 1,
-            premiseRev: 1,
-            ...(original.estimate === undefined
-              ? {}
-              : { estimate: original.estimate }),
-            ...(original.deadline === undefined
-              ? {}
-              : { deadline: original.deadline }),
-            pulls: [],
-            agents: [],
-            createdAt: now,
-            updatedAt: now,
-            priority,
-          },
-          url(issue),
-          prs.filter((pr) => old.under.get(pr) === issue).map(url),
-        );
-        tasks = [...tasks, task];
-        anchor = id;
-        const self = taskRef(original.id);
-        const copied: PlanEdge[] = file.edges.flatMap((edge) =>
-          edge.to === self
-            ? { from: edge.from, to: taskRef(id) }
-            : edge.from === self
-              ? { from: taskRef(id), to: edge.to }
-              : [],
-        );
-        edges = [...edges, ...copied];
-        made.push({ task: id, issue });
+    for (const issue of issues.slice(1)) {
+      const id = taskId(next++);
+      const title = [...`${original.title} (${linkName(issue)})`]
+        .slice(0, TITLE_LIMIT)
+        .join("");
+      let priority: number;
+      try {
+        priority = resolvePriority(tasks, undefined, { after: anchor });
+      } catch (error: unknown) {
+        if (!(error instanceof PriorityError)) throw error;
+        priority = defaultPriority(tasks);
       }
+      const task = settle(
+        {
+          id,
+          title,
+          rev: 1,
+          premiseRev: 1,
+          ...(original.estimate === undefined
+            ? {}
+            : { estimate: original.estimate }),
+          ...(original.deadline === undefined
+            ? {}
+            : { deadline: original.deadline }),
+          pulls: [],
+          agents: [],
+          createdAt: now,
+          updatedAt: now,
+          priority,
+        },
+        url(issue),
+        prs.filter((pr) => old.under.get(pr) === issue).map(url),
+      );
+      tasks = [...tasks, task];
+      anchor = id;
+      const self = taskRef(original.id);
+      const copied: PlanEdge[] = file.edges.flatMap((edge) =>
+        edge.to === self
+          ? { from: edge.from, to: taskRef(id) }
+          : edge.from === self
+            ? { from: taskRef(id), to: edge.to }
+            : [],
+      );
+      edges = [...edges, ...copied];
+      made.push({ task: id, issue });
+    }
     if (made.length > 0) {
       kept = { ...kept, rev: kept.rev + 1, premiseRev: kept.premiseRev + 1 };
       notices.push(

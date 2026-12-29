@@ -11,6 +11,7 @@
  * the window to the front at what it is about.
  */
 
+import type { DirectOf } from "../../model/drawnOrder.js";
 import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { electron } from "../electron.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
@@ -23,7 +24,6 @@ import {
 import type { Notices } from "./notices.js";
 import type { Config } from "../../model/config.js";
 import type { AppModel } from "../../model/appModel.js";
-import type { DirectOf } from "../../model/wire.js";
 import type { UserIntent } from "../../model/intents.js";
 import type { DevhubLinks } from "./devhubLinks.js";
 

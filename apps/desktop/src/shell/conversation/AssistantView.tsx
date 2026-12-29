@@ -2,6 +2,7 @@
  * The Agent's answer in the transcript, and a plan's steps as a checklist.
  */
 
+import { THINKING } from "./activity";
 import type {
   AssistantBlock,
   AssistantEntry,
@@ -14,7 +15,7 @@ import { RemotePictures } from "./RemotePicture";
 import { type Status, StatusMark } from "../components/StatusMark";
 import { useAnswerCopies, useConversationActions } from "./ConversationContext";
 import { useCallback } from "react";
-import { CopyButton } from "./CopyButton";
+import { CopyButton, COPY_ANSWER } from "./CopyButton";
 
 /** What "Copy" on an answer copies: the Markdown of its pieces, block after block. */
 export function answerSource(pieces: readonly AssistantEntry[]): string {
@@ -67,7 +68,7 @@ function BlockView({
       return (
         <details className="conversation-thinking">
           <summary>
-            {streaming ? "思考中…" : "思考"}
+            {streaming ? THINKING : "思考"}
             <span className="mac-twisty" aria-hidden="true" />
           </summary>
           <div className="conversation-thinking-text">{block.text}</div>
@@ -141,7 +142,7 @@ export function AssistantView({ entry }: { readonly entry: AssistantEntry }) {
       </RemotePictures>
       {ends.has(id) ? (
         <div className="conversation-message-actions">
-          <CopyButton copy={copyAnswer} label="回答をコピー" />
+          <CopyButton copy={copyAnswer} label={COPY_ANSWER} />
         </div>
       ) : null}
     </div>

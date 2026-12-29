@@ -26,9 +26,11 @@
  * render of its own.
  */
 
+import { clamp } from "../../model/clamp";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { motionMs } from "../motion";
 import { reducedMotion } from "../reducedMotion";
+import type { Point } from "../../model/geometry";
 
 /**
  * The spring off the edge, per unit mass: about 12% overshoot, at rest in
@@ -42,23 +44,18 @@ const REST = { offset: 0.5, speed: 8 } as const;
 /** The longest frame a step takes, so a stalled tab does not fling the box. */
 const MAX_STEP_S = 1 / 30;
 
-export interface Offset {
-  readonly x: number;
-  readonly y: number;
-}
-
 /** Decelerating: fast at first, at rest at the end. */
 export function easeOutCubic(t: number): number {
-  const clamped = Math.min(Math.max(t, 0), 1);
+  const clamped = clamp(t, 0, 1);
   return 1 - (1 - clamped) ** 3;
 }
 
 /** One step of the spring pulling `offset` to nothing; `dt` in seconds. */
 export function springStep(
-  offset: Offset,
-  velocity: Offset,
+  offset: Point,
+  velocity: Point,
   dt: number,
-): { readonly offset: Offset; readonly velocity: Offset } {
+): { readonly offset: Point; readonly velocity: Point } {
   const step = Math.min(dt, MAX_STEP_S);
   const { stiffness, damping } = SNAP_OUT_SPRING;
   const vx = velocity.x + (-stiffness * offset.x - damping * velocity.x) * step;
@@ -70,7 +67,7 @@ export function springStep(
 }
 
 /** Whether the spring has come to rest. */
-export function springAtRest(offset: Offset, velocity: Offset): boolean {
+export function springAtRest(offset: Point, velocity: Point): boolean {
   return (
     Math.hypot(offset.x, offset.y) < REST.offset &&
     Math.hypot(velocity.x, velocity.y) < REST.speed
@@ -80,15 +77,15 @@ export function springAtRest(offset: Offset, velocity: Offset): boolean {
 type Motion =
   | {
       readonly kind: "in";
-      readonly from: Offset;
+      readonly from: Point;
       readonly start: number;
       /** How long it takes. */
       readonly over: number;
     }
   | {
       readonly kind: "out";
-      offset: Offset;
-      velocity: Offset;
+      offset: Point;
+      velocity: Point;
       last: number;
     };
 
@@ -112,7 +109,7 @@ export function useSnapGlide(own: RefObject<HTMLElement | null>): void {
   const frame = useRef<number | undefined>(undefined);
 
   /** Where the box is drawn from its place now (in `right`/`bottom` terms). */
-  const current = (now: number): Offset => {
+  const current = (now: number): Point => {
     const each = motion.current;
     if (each === undefined) return { x: 0, y: 0 };
     if (each.kind === "out") return each.offset;
@@ -120,7 +117,7 @@ export function useSnapGlide(own: RefObject<HTMLElement | null>): void {
     return { x: each.from.x * left, y: each.from.y * left };
   };
 
-  const draw = (element: HTMLElement, offset: Offset) => {
+  const draw = (element: HTMLElement, offset: Point) => {
     // `right` grows leftwards and `bottom` upwards: the box drawn `offset`
     // further along them is moved the other way on screen.
     element.style.transform =

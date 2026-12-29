@@ -14,7 +14,10 @@
 
 import type { Session } from "electron";
 
-const GRANTED = new Set(["clipboard-sanitized-write"]);
+/** A page's `navigator.clipboard.write`: granted, but on a page a secret was filled into (`BrowserHost`). */
+export const COPY_PERMISSION = "clipboard-sanitized-write";
+
+const GRANTED = new Set([COPY_PERMISSION]);
 
 /** Whether the default session grants `permission` by itself. */
 export function grantedToDevhubPages(permission: string): boolean {

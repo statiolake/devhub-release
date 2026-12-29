@@ -19,6 +19,7 @@
  *   conversation says why and waits for a restart.
  */
 
+import { exitCodeWords, endedAs } from "../../../model/endedWords.js";
 import { programSaid } from "../../../model/programSaid.js";
 import { devhubLine, lineTypeOf } from "./devhubLines.js";
 
@@ -122,8 +123,8 @@ export function endingDetail(program: string, ending: HostEnding): string {
 	switch (ending.kind) {
 		case "exited":
 			return wantedTerminal(ending)
-				? `DevHub started ${program} without a terminal, on its interactive path, which needs one: a bug in DevHub, not in ${program} (exit ${String(ending.code)})${words}`
-				: `${program} exited with code ${String(ending.code)}${words}`;
+				? `DevHub started ${program} without a terminal, on its interactive path, which needs one: a bug in DevHub, not in ${program} (${endedAs(ending)})${words}`
+				: `${program} ended with ${endedAs(ending)}${words}`;
 		case "host_failed":
 			return `${program} could not be started${words}`;
 		case "vanished":
@@ -138,6 +139,6 @@ export function startFailedWords(agent: string, ending: HostEnding): string {
 	if (wantedTerminal(ending))
 		return `DevHub が ${agent} を正しく起動できませんでした。DevHub の不具合です。${words}`;
 	return ending.kind === "exited"
-		? `${agent} は起動の途中で終了しました（終了コード ${String(ending.code)}）。${words}`
+		? `${agent} は起動の途中で終了しました（${exitCodeWords(ending.code)}）。${words}`
 		: `${agent} を起動できませんでした。${words}`;
 }

@@ -1034,7 +1034,7 @@ the monospace block, an unknown tool's JSON, a plan's words,
 Codex's command or file diff — is in a band of its own that scrolls inside,
 both ways, past a cap: 40% of the view, as the composer's field is, and in a
 short window no more than what is left once the composer and the rest of the
-card are drawn (`100vh - 320px`), never under three lines. A 300-line script,
+card are drawn (the window's height less 320px), never under three lines. A 300-line script,
 a 5,000-character line or a 2,000-character token has the answers right under
 its band, so the whole card fits in the pane: the words give way, never the
 answers. What the band holds wraps, as tool input does everywhere in the
@@ -2966,7 +2966,7 @@ conversation's own opaque ground with its words in the secondary ink (dragged
 over the transcript, the row covers it where a pill is); a row too long for the
 pane wraps, still flush right. On the composer it has a strip of its own under
 the transcript, as tall as it is and kept while no button is offered. Any part of it drags it anywhere in the pane, a button included: a press
-that moves more than `DRAG_THRESHOLD` is a drag and
+that moves more than the threshold (`isDrag`) is a drag and
 presses nothing; one that does not, a trackpad tap included, is a click of
 the button under it. With anything in it focused, ⌥ and the arrow keys move
 it 8px at a time. Within `SMART_BUTTONS_SNAP` of the composer's top edge
@@ -3723,13 +3723,14 @@ restart of its CLI), the same for every kind of Agent, about two things:
   never by its name or the file it is in, so one trusted once is trusted
   wherever it appears on that machine, and anything that changes what runs
   asks again:
-  - **A well-known package launcher** (`npx`, `bunx`, `pnpm dlx`,
-    `yarn dlx`, `uvx`, `pipx run`, `docker run`/`podman run`): the package or
+  - **A package launcher** (`npx`, `npm exec`, `bunx`, `pnpm dlx` and
+    `pnpx`, `yarn dlx`, `uvx`, `pipx run`, `docker run`/`podman run`; the table
+    is `model/packageRunners.ts`): the package or
     image spec as written, whether it is pinned to one release, and what it
     resolves to now — npm's exact version and integrity (`npm view` on that
     machine, so its `.npmrc` and registry are the ones asked; a copy
-    installed in the project's `node_modules`, which `npx` prefers, is
-    identified by that copy instead), PyPI's version and the sha256 of the
+    installed in the project's `node_modules`, which `npx`, `npm exec` and
+    `bunx` prefer, is identified by that copy instead), PyPI's version and the sha256 of the
     release's files (pypi.org's JSON API; a custom index the launcher is
     configured with is not consulted), the digest in an image spec or the id
     of the image `docker run` would use on that machine. An **unpinned** spec

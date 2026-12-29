@@ -1,0 +1,14 @@
+name: Collect the tools
+description: >-
+  The tools the Tools job built (tools.yml), put in the tools cache, where
+  build:binaries' build_tools.py finds them, so it builds nothing.
+
+runs:
+  using: composite
+  steps:
+    - name: Unpack them into the tools cache
+      uses: actions/download-artifact@v4
+      with:
+        pattern: tools-*
+        merge-multiple: true
+        path: ~/.cache/devhub/tools

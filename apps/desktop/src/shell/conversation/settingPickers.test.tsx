@@ -8,6 +8,7 @@
  * open one is DevHub's list rows with a check the size of their words.
  */
 
+import { anAgentProfileId } from "../../model/ids.testKit";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import "@testing-library/jest-dom/vitest";
@@ -25,7 +26,6 @@ import { EMPTY_SESSION, type SessionFacts } from "../../model/conversation";
 import {
   draw,
   fakeActions,
-  installResizeObserver,
   openSetting,
   settingPicker,
   settingValue,
@@ -34,7 +34,6 @@ import { foldedTranscript } from "./transcripts.fixture";
 import { readSheet } from "../../../test/sheet";
 
 beforeAll(() => {
-  installResizeObserver();
   // jsdom lays nothing out to scroll.
   Element.prototype.scrollIntoView = vi.fn();
 });
@@ -367,8 +366,11 @@ describe("how a picker is drawn", () => {
     // Its place without an anchor: whole, and no wider than the bar.
     const menu = /\.conversation-setting-menu \{([^}]*)\}/u;
     const place = menu.exec(everywhere)?.[1];
-    expect(place).toMatch(/left: 0;/u);
-    expect(place).toMatch(/bottom: calc\(100% \+/u);
+    const over = /\[data-over="control"\]\) \{([^}]*)\}/u.exec(
+      readSheet("src/shell/styles/overControl.css"),
+    )?.[1];
+    expect(over).toMatch(/left: 0;/u);
+    expect(over).toMatch(/bottom: calc\(100% \+/u);
     expect(place).toMatch(/max-width: min\(24em, 100%\);/u);
     expect(everywhere).not.toMatch(/anchor\(/u);
     // At its button, and in the bar where it would run past the bar's end.
@@ -406,9 +408,11 @@ describe("how a picker is drawn", () => {
         expect(rule.body, rule.selector).not.toMatch(/box-shadow|background/);
     draw(withSession(THREE));
     fireEvent.click(settingPicker("モデル"));
-    expect(document.querySelector(".conversation-setting-menu")).toHaveClass(
-      "mac-float",
-    );
+    expect(
+      document.querySelector(
+        '.conversation-setting-menu.mac-float[data-over="control"]',
+      ),
+    ).not.toBeNull();
   });
 });
 
@@ -618,7 +622,7 @@ describe("the defaults for new sessions", () => {
 describe("the profile picker", () => {
   const choices = [
     {
-      id: "claude",
+      id: anAgentProfileId("claude"),
       label: "Claude",
       current: true,
       description: "ふだんの仕事",
@@ -629,7 +633,12 @@ describe("the profile picker", () => {
         },
       },
     },
-    { id: "claude-work", label: "Claude (仕事)", current: false, left: {} },
+    {
+      id: anAgentProfileId("claude-work"),
+      label: "Claude (仕事)",
+      current: false,
+      left: {},
+    },
   ];
 
   it("lists the profiles of the Agent's CLI with what each is for and has left, and switches on a choice", async () => {

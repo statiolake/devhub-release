@@ -4,7 +4,7 @@
  */
 
 import type { PageId } from "./pageId.js";
-import type { LayoutRect } from "./geometry.js";
+import type { LayoutRect, Size } from "./geometry.js";
 import type {
   LayoutNode,
   LayoutTab,
@@ -26,6 +26,15 @@ export const DIRECTION_WORDS: Readonly<Record<LayoutDirection, string>> = {
   down: "下",
 };
 
+/** The size of a place in the tree, as a terminal takes it. */
+export const cellsOf = (place: {
+  readonly width: number;
+  readonly height: number;
+}): { readonly cols: number; readonly rows: number } => ({
+  cols: place.width,
+  rows: place.height,
+});
+
 /** The terminal area of a Workspace, in cells, as its page last measured it. */
 export interface LayoutArea {
   readonly cols: number;
@@ -41,7 +50,7 @@ export interface LayoutArea {
    * (`PaneFixed`, pixels) is in cells. Absent until a page has measured:
    * `DEFAULT_CELL`.
    */
-  readonly cell?: { readonly width: number; readonly height: number };
+  readonly cell?: Size;
 }
 
 /** A pane's extent as it is asked for: in cells, or as a part of a whole. */
@@ -243,12 +252,12 @@ export function layOutPixels(
   seam: number,
   dividing?: DividedSplit,
 ): {
-  readonly panes: ReadonlyMap<string, LayoutRect>;
+  readonly panes: ReadonlyMap<PageId, LayoutRect>;
   readonly seams: readonly PixelSeam[];
 } {
   if (tab.zoomed !== undefined)
     return { panes: new Map([[tab.zoomed, rect]]), seams: [] };
-  const panes = new Map<string, LayoutRect>();
+  const panes = new Map<PageId, LayoutRect>();
   const seams: PixelSeam[] = [];
   const walk = (node: LayoutNode, box: LayoutRect, path: readonly number[]) => {
     if (node.kind === "pane") {
@@ -268,17 +277,18 @@ export function layOutPixels(
       0,
     );
     let offset = 0;
+    /** From `offset` on, `length` of the split's own direction and all of the other. */
+    const across = (length: number): LayoutRect =>
+      row
+        ? { x: box.x + offset, y: box.y, width: length, height: box.height }
+        : { x: box.x, y: box.y + offset, width: box.width, height: length };
     node.children.forEach((child, index) => {
       const size = sizes[index]!;
-      const inner: LayoutRect = row
-        ? { x: box.x + offset, y: box.y, width: size, height: box.height }
-        : { x: box.x, y: box.y + offset, width: box.width, height: size };
+      const inner = across(size);
       walk(child.node, inner, [...path, index]);
       offset += size;
       if (index < node.children.length - 1) {
-        const line: LayoutRect = row
-          ? { x: box.x + offset, y: box.y, width: seam, height: box.height }
-          : { x: box.x, y: box.y + offset, width: box.width, height: seam };
+        const line = across(seam);
         seams.push({
           path,
           index,

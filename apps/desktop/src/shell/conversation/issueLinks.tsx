@@ -23,6 +23,7 @@
  * already knows the title of — the Workspace's own Issue and pull request.
  */
 
+import type { WorkspaceRepository } from "../../model/workspaceRepository";
 import {
   createContext,
   useContext,
@@ -30,12 +31,11 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus";
 import {
   sameRepositoryName,
   type GitHubItemKind,
-  type RepositoryReference,
   issueName,
+  type IssueReference,
 } from "../../model/github";
 import {
   issueMentions,
@@ -75,8 +75,8 @@ export const NO_ISSUE_PLACE: IssuePlace = {
  * among every Workspace's (`rows`: the clones DevHub knows).
  */
 export function issuePlaceOf(
-  row: WorkspaceRepositoryWire | undefined,
-  rows: readonly WorkspaceRepositoryWire[],
+  row: WorkspaceRepository | undefined,
+  rows: readonly WorkspaceRepository[],
 ): IssuePlace {
   const items = new Map<number, KnownNumber>();
   if (row?.issueRepository !== undefined) {
@@ -154,12 +154,6 @@ export function IssueDocument({
   );
 }
 
-/** A reference of a text as it is drawn: what it resolved to. */
-export interface IssueTarget {
-  readonly repository: RepositoryReference;
-  readonly number: number;
-}
-
 /**
  * The repository each reference of `text` means, by where the reference
  * starts in it; none for a reference that names nothing. `wanted`: the text
@@ -168,18 +162,18 @@ export interface IssueTarget {
 export function useIssueTargets(
   text: string,
   wanted: boolean,
-): ReadonlyMap<number, IssueTarget> {
+): ReadonlyMap<number, IssueReference> {
   const place = useContext(IssuePlaceContext);
   const earlier = useContext(IssueEvidenceContext);
   return useMemo(() => {
-    const targets = new Map<number, IssueTarget>();
+    const targets = new Map<number, IssueReference>();
     if (!wanted) return targets;
     const mentions: readonly IssueMention[] = issueMentions(text);
     const { resolutions } = readIssueMentions(mentions, place, earlier);
     mentions.forEach((mention, index) => {
       const repository = resolutions[index]?.repository;
       if (repository !== undefined && !mention.url)
-        targets.set(mention.start, { repository, number: mention.number });
+        targets.set(mention.start, { ...repository, number: mention.number });
     });
     return targets;
   }, [text, wanted, place, earlier]);
@@ -193,7 +187,7 @@ export function IssueLink({
   target,
   children,
 }: {
-  readonly target: IssueTarget | undefined;
+  readonly target: IssueReference | undefined;
   readonly children: ReactNode;
 }) {
   const place = useContext(IssuePlaceContext);
@@ -202,25 +196,19 @@ export function IssueLink({
   const known =
     target !== undefined &&
     place.current !== undefined &&
-    sameRepositoryName(place.current, target.repository)
+    sameRepositoryName(place.current, target)
       ? place.items.get(target.number)
       : undefined;
   // Asked of main only for a number the page does not know already.
   const read = useItemKind(
-    target === undefined || known !== undefined
-      ? undefined
-      : {
-          owner: target.repository.owner,
-          repository: target.repository.repository,
-          number: target.number,
-        },
+    target === undefined || known !== undefined ? undefined : target,
   );
   const kind =
     known?.kind ?? (read === "issue" || read === "pull" ? read : undefined);
   const url =
     target === undefined
       ? undefined
-      : issueReferenceUrl(target.repository, target.number, kind);
+      : issueReferenceUrl(target, target.number, kind);
   if (target === undefined || url === undefined) return <>{children}</>;
   const menu = linkMenuHandlers(
     () => urlMenu(url, { openLink, copyText }),
@@ -240,10 +228,10 @@ export function IssueLink({
             ? "issueOpen"
             : undefined
       }
-      state={undefined}
+      read={false}
       number={children}
       title={known?.title}
-      names={issueName({ ...target.repository, number: target.number })}
+      names={issueName(target)}
       menu={{
         // The view is the Agents page, and a tool call's row stays as it
         // was: the link is followed outside DevHub and nothing else happens.

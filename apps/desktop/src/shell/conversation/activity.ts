@@ -8,9 +8,13 @@
  * may be a past one, and what is said is the wait (`READING_CONVERSATION`).
  */
 
-import { turnOf } from "../../model/conversation";
+import { turnOf, isRunning, isTold } from "../../model/conversation";
 import type { Transcript } from "../../model/conversation";
+import { ofThisTurn } from "../../model/conversationReadings";
 import { agentStatusWord } from "../../model/agentStatus";
+
+/** An Agent is thinking: beside its box, and over the thought itself. */
+export const THINKING = "思考中…";
 
 export type Activity =
   | { readonly phase: "thinking" }
@@ -46,15 +50,13 @@ export function deriveActivity(
   if (turnOf(state) !== "running") return undefined;
   if (transcript.requests.length > 0) return { phase: "asking" };
   if (transcript.compacting) return { phase: "compacting" };
-  const { entries } = transcript;
-  for (let i = entries.length - 1; i >= 0; i -= 1) {
-    const entry = entries[i]!;
-    if (entry.kind === "user" || entry.kind === "turn-end") break;
+  for (const entry of ofThisTurn(transcript)) {
+    if (isTold(entry)) break;
     if (entry.kind === "assistant" && entry.streaming) {
       const last = entry.blocks[entry.blocks.length - 1];
       return { phase: last?.kind === "text" ? "responding" : "thinking" };
     }
-    if (entry.kind === "tool" && entry.status === "running") {
+    if (isRunning(entry)) {
       return { phase: "tool", tool: entry.tool };
     }
   }
@@ -67,10 +69,8 @@ export function deriveActivity(
  */
 export function estimateTokens(transcript: Transcript): number {
   let chars = 0;
-  const { entries } = transcript;
-  for (let i = entries.length - 1; i >= 0; i -= 1) {
-    const entry = entries[i]!;
-    if (entry.kind === "user" || entry.kind === "turn-end") break;
+  for (const entry of ofThisTurn(transcript)) {
+    if (isTold(entry)) break;
     if (entry.kind !== "assistant") continue;
     for (const block of entry.blocks) {
       if (block.kind === "text") chars += block.markdown.length;
@@ -83,7 +83,7 @@ export function estimateTokens(transcript: Transcript): number {
 export function activityLabel(activity: Activity): string {
   switch (activity.phase) {
     case "thinking":
-      return "思考中…";
+      return THINKING;
     case "responding":
       return "応答中…";
     case "tool":

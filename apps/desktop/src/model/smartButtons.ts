@@ -35,7 +35,9 @@
  * own would lose it with every reload of the page.
  */
 
-import type { Edges, Size } from "./geometry.js";
+import { clamp } from "./clamp.js";
+import { isWhole } from "./jsonValue.js";
+import type { Edges, Size, Point } from "./geometry.js";
 
 export interface SmartButtonsOffset {
   readonly right: number;
@@ -72,12 +74,7 @@ export interface SmartButtonsPlacement {
 export const SMART_BUTTONS_MAX_OFFSET = 100_000;
 
 function isPixels(value: unknown): boolean {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value <= SMART_BUTTONS_MAX_OFFSET
-  );
+  return isWhole(value, 0) && value <= SMART_BUTTONS_MAX_OFFSET;
 }
 
 /** Whether this is an offset a box can be at: whole pixels, in range. */
@@ -140,7 +137,7 @@ export function clampOffset(
   box: Size,
 ): SmartButtonsOffset {
   const within = (value: number, room: number) =>
-    Math.round(Math.min(Math.max(value, 0), Math.max(room, 0)));
+    Math.round(clamp(value, 0, Math.max(room, 0)));
   return {
     right: within(offset.right, pane.width - box.width),
     bottom: within(offset.bottom, pane.height - box.height),
@@ -154,7 +151,7 @@ export function clampOffset(
  */
 export function draggedOffset(
   start: SmartButtonsOffset,
-  moved: { readonly x: number; readonly y: number },
+  moved: Point,
   pane: Size,
   box: Size,
 ): SmartButtonsOffset {
@@ -279,7 +276,7 @@ export function snapSpot(
   const side = upDown && toSide <= SMART_BUTTONS_SNAP ? toSide : Infinity;
   if (top === Infinity && side === Infinity) return offset;
   const along = (value: number) =>
-    Math.min(Math.max(Math.round(value), 0), SMART_BUTTONS_MAX_OFFSET);
+    clamp(Math.round(value), 0, SMART_BUTTONS_MAX_OFFSET);
   if (top <= side) {
     return { anchored: "top", along: along(anchor.right - boxRight) };
   }

@@ -1,3 +1,4 @@
+import { anAgentProfileId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   modelKindProblem,
@@ -54,11 +55,13 @@ describe("an Agent's model", () => {
   });
 
   it("refuses every kind but Claude's", () => {
-    expect(modelKindProblem("claude", "claude")).toBeUndefined();
-    expect(modelKindProblem("codex", "codex")).toMatch(
+    expect(
+      modelKindProblem("claude", anAgentProfileId("claude")),
+    ).toBeUndefined();
+    expect(modelKindProblem("codex", anAgentProfileId("codex"))).toMatch(
       /--model は Claude のプロファイル用です。'codex' は codex を動かし/u,
     );
-    expect(modelKindProblem("custom", "shell")).toMatch(
+    expect(modelKindProblem("custom", anAgentProfileId("shell"))).toMatch(
       /'shell' は custom を動かし/u,
     );
   });

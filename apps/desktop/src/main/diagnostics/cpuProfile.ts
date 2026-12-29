@@ -11,6 +11,9 @@
  * the session is closed when the profile is written or fails.
  */
 
+import { clamp } from "../../model/clamp.js";
+import { fileTime } from "../../model/clockTime.js";
+import { later } from "../../model/later.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { Session } from "node:inspector";
 import { join } from "node:path";
@@ -45,7 +48,7 @@ function post(
 
 /** The file name of a capture started at `now`: sortable, no colons. */
 export function cpuProfileName(now: Date): string {
-	return `devhub-main-${now.toISOString().replace(/[:.]/g, "-")}.cpuprofile`;
+	return `devhub-main-${fileTime(now)}.cpuprofile`;
 }
 
 /**
@@ -55,15 +58,11 @@ export function cpuProfileName(now: Date): string {
 export async function captureCpuProfile(
 	directory: string,
 	seconds: number,
-	wait: (ms: number) => Promise<void> = (ms) =>
-		new Promise((resolve) => setTimeout(resolve, ms)),
+	wait: (ms: number) => Promise<void> = later,
 ): Promise<CpuProfileResult> {
 	if (running) throw new CpuProfileBusy("a CPU profile is being taken already");
 	running = true;
-	const span = Math.min(
-		CPU_PROFILE_MAX_SECONDS,
-		Math.max(1, Math.round(seconds)),
-	);
+	const span = clamp(Math.round(seconds), 1, CPU_PROFILE_MAX_SECONDS);
 	const session = new Session();
 	try {
 		session.connect();

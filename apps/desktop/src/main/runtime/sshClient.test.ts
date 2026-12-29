@@ -8,6 +8,7 @@
  * `realSshd.test.ts`.
  */
 
+import { FAKE_ENVIRONMENT, fakeRuntime, run } from "./sshRuntime.testKit.js";
 import { createServer, type Server } from "node:net";
 import {
 	chmod,
@@ -23,8 +24,6 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { NamedFailure } from "../../model/failure.js";
 import { makeSocketDir } from "../../model/scratch.testKit.js";
-import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken } from "../terminal/ports.js";
 import { bundledSshPath, sshHelperEnvironment } from "./bundledSsh.js";
 import {
 	FAKE_SSH,
@@ -39,7 +38,6 @@ import {
 	forgetSshClients,
 	onSshNotice,
 	type SshNotice,
-	reportsOpenssh,
 	sayUnsupportedOptions,
 	sshClientReady,
 	stopMasterArgv,
@@ -95,19 +93,6 @@ describe("the bundled ssh's place", () => {
 			SSH_SK_HELPER: "/app/out/openssh/libexec/ssh-sk-helper",
 		});
 	});
-
-	it("reads OpenSSH's -V line, and nothing that only begins like it", () => {
-		expect(reportsOpenssh("OpenSSH_10.6p2, LibreSSL 4.4.1\n", "10.6p2")).toBe(
-			true,
-		);
-		expect(reportsOpenssh("OpenSSH_10.6p21, LibreSSL 4.4.1", "10.6p2")).toBe(
-			false,
-		);
-		expect(reportsOpenssh("OpenSSH_9.9p1, LibreSSL 3.3.6", "10.6p2")).toBe(
-			false,
-		);
-		expect(reportsOpenssh("", "10.6p2")).toBe(false);
-	});
 });
 
 describe("the client, checked at its first use", () => {
@@ -147,7 +132,7 @@ describe("the client, checked at its first use", () => {
 			"echo 'cannot execute' >&2\nexit 126",
 		);
 		await expect(sshClientReady(failing, "10.6p2", {})).rejects.toThrow(
-			/did not start \(exit 126: cannot execute\); expected OpenSSH_10\.6p2/u,
+			/did not start \(exit code 126: cannot execute\); expected OpenSSH_10\.6p2/u,
 		);
 		const missing = join(bin, "no-such-ssh");
 		await expect(sshClientReady(missing, "10.6p2", {})).rejects.toThrow(
@@ -207,27 +192,15 @@ describe("a runtime's ssh", () => {
 		);
 		const bundled = join(bin, "bundled-ssh");
 		await writeFile(bundled, FAKE_SSH, { mode: 0o700 });
-		const runtime = new SshRuntime({
-			host: "build-box.example.com",
+		const runtime = fakeRuntime({
 			controlDirectory: join(makeSocketDir("sshp"), "c"),
 			sshPath: bundled,
-			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: {
-				...process.env,
-				SHELL: "/bin/sh",
+				...FAKE_ENVIRONMENT,
 				PATH: `${pathDirectory}:${process.env["PATH"] ?? ""}`,
 			},
 		});
-		const result = await runtime.exec({
-			argv: ["/bin/echo", "here"],
-			deadline: OperationDeadline.in(10_000),
-			cancel: new CancellationToken(),
-			limits: {
-				stdoutBytes: 4096,
-				stderrBytes: 4096,
-				overflow: { kind: "truncate" },
-			},
-		});
+		const result = await run(runtime, ["/bin/echo", "here"]);
 		expect(result.stdout.toString("utf8")).toBe("here\n");
 		await runtime.dispose();
 		expect(existsSync(mark)).toBe(false);
@@ -242,24 +215,11 @@ describe("a runtime's ssh", () => {
 			`ssh-comes-and-goes-${String(Math.random()).slice(2)}`,
 		);
 		await writeFile(path, FAKE_SSH, { mode: 0o700 });
-		const runtime = new SshRuntime({
-			host: "build-box.example.com",
+		const runtime = fakeRuntime({
 			controlDirectory: join(makeSocketDir("sshg"), "c"),
 			sshPath: path,
-			sshVersion: FAKE_SSH_VERSION,
-			localEnvironment: { ...process.env, SHELL: "/bin/sh" },
 		});
-		const echo = () =>
-			runtime.exec({
-				argv: ["/bin/echo", "here"],
-				deadline: OperationDeadline.in(10_000),
-				cancel: new CancellationToken(),
-				limits: {
-					stdoutBytes: 4096,
-					stderrBytes: 4096,
-					overflow: { kind: "truncate" },
-				},
-			});
+		const echo = () => run(runtime, ["/bin/echo", "here"]);
 		expect((await echo()).stdout.toString("utf8")).toBe("here\n");
 		await rm(path);
 		const failure = await echo().catch((error: unknown) => error);
@@ -284,29 +244,17 @@ describe("a runtime's ssh", () => {
 			`ssh-helpers-${String(Math.random()).slice(2)}`,
 			`printf '%s|%s|%s\\n' "$1" "$SSH_PKCS11_HELPER" "$SSH_SK_HELPER" >> ${JSON.stringify(log)}\nexec ${JSON.stringify(fake)} "$@"`,
 		);
-		const runtime = new SshRuntime({
-			host: "build-box.example.com",
+		const runtime = fakeRuntime({
 			controlDirectory: join(makeSocketDir("sshh"), "c"),
 			sshPath: wrapper,
-			sshVersion: FAKE_SSH_VERSION,
 			// What the person's own environment says is not what ssh gets.
 			localEnvironment: {
-				...process.env,
-				SHELL: "/bin/sh",
+				...FAKE_ENVIRONMENT,
 				SSH_PKCS11_HELPER: "/usr/libexec/ssh-pkcs11-helper",
 				SSH_SK_HELPER: "/usr/libexec/ssh-sk-helper",
 			},
 		});
-		await runtime.exec({
-			argv: ["/bin/sh", "-c", "true"],
-			deadline: OperationDeadline.in(10_000),
-			cancel: new CancellationToken(),
-			limits: {
-				stdoutBytes: 4096,
-				stderrBytes: 4096,
-				overflow: { kind: "truncate" },
-			},
-		});
+		await run(runtime, ["/bin/sh", "-c", "true"]);
 		await runtime.dispose();
 		const own = sshHelperEnvironment(wrapper);
 		const lines = (await readFile(log, "utf8")).trim().split("\n");
@@ -509,12 +457,10 @@ ${answer}`,
 		const { directory, ssh, log, server } =
 			await directoryWithMaster("stopped");
 		const runtime = (host: string) =>
-			new SshRuntime({
+			fakeRuntime({
 				host,
 				controlDirectory: directory,
 				sshPath: ssh,
-				sshVersion: FAKE_SSH_VERSION,
-				localEnvironment: { ...process.env, SHELL: "/bin/sh" },
 			});
 		// Two hosts, one directory: their first ssh each waits on one sweep.
 		await Promise.all([

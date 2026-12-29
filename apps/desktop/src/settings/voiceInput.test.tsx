@@ -5,6 +5,7 @@
  * voice input off, and turning it off offers to delete the model.
  */
 
+import type { VoiceModelState, VoiceStanding } from "../model/voiceInput";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -14,11 +15,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  VoiceModelState,
-  VoiceSetupApi,
-  VoiceSetupWire,
-} from "../ipc/voice";
+import type { VoiceSetupApi } from "../ipc/voice";
 import { SettingsApp } from "./SettingsApp";
 import { testClient, testConfig } from "./settings.testKit";
 
@@ -29,7 +26,7 @@ afterEach(() => {
 function setupWire(
   enabled: boolean,
   small: VoiceModelState = { kind: "absent" },
-): VoiceSetupWire {
+): VoiceStanding {
   return {
     recogniser: true,
     enabled,
@@ -56,14 +53,14 @@ function setupWire(
   };
 }
 
-function fakeVoice(initial: VoiceSetupWire): VoiceSetupApi {
-  let listener: ((setup: VoiceSetupWire) => void) | undefined;
-  const becomes = (setup: VoiceSetupWire) => {
+function fakeVoice(initial: VoiceStanding): VoiceSetupApi {
+  let listener: ((setup: VoiceStanding) => void) | undefined;
+  const becomes = (setup: VoiceStanding) => {
     listener?.(setup);
     return Promise.resolve();
   };
   return {
-    onSetup: vi.fn((next: (setup: VoiceSetupWire) => void) => {
+    onSetup: vi.fn((next: (setup: VoiceStanding) => void) => {
       listener = next;
       queueMicrotask(() => listener?.(initial));
       return () => {
@@ -97,7 +94,7 @@ function fakeVoice(initial: VoiceSetupWire): VoiceSetupApi {
   };
 }
 
-async function open(setup: VoiceSetupWire) {
+async function open(setup: VoiceStanding) {
   const voice = fakeVoice(setup);
   const { client } = testClient(testConfig());
   render(<SettingsApp client={{ ...client, voice }} />);

@@ -5,6 +5,7 @@
  * list of references and `:diagnostics`.
  */
 
+import { rangeStart } from "./types";
 import { sameFile, type FileRef } from "../../model/workspaceFile";
 import type { ExContext } from "./context";
 import type { Location } from "../../model/languageRequests";
@@ -16,10 +17,7 @@ import { listBelow } from "../session/windows";
 /** The jump a location is: its range's start, in its file. */
 export function jumpOf(location: Location): JumpLocation {
   return {
-    pos: {
-      lineNumber: location.range.startLineNumber,
-      column: location.range.startColumn,
-    },
+    pos: rangeStart(location.range),
     file: location.file,
   };
 }

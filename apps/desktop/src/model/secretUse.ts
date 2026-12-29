@@ -9,6 +9,10 @@
  * Pure: no import.
  */
 
+import { ORCHESTRATOR_NAME } from "./windowTitles.js";
+
+export const SSH_PASSPHRASE = "SSH の鍵のパスフレーズ";
+
 /** One use of a secret's value, as the settings name it. */
 export type SecretUse =
   /** A key of `[claude] api_keys`; `index`: its place in the order they are used in. */
@@ -48,6 +52,12 @@ interface UseSaid {
   readonly place: string;
 }
 
+const variableOf = (of: string, name: string) => ({
+  name,
+  of,
+  place: `${of}の ${name}`,
+});
+
 export function wordsOfUse(use: SecretUse): UseSaid {
   switch (use.kind) {
     case "claude-key":
@@ -60,17 +70,17 @@ export function wordsOfUse(use: SecretUse): UseSaid {
       };
     case "profile": {
       const of = `プロファイル「${use.name}」`;
-      return { name: use.variable, of, place: `${of}の ${use.variable}` };
+      return variableOf(of, use.variable);
     }
     case "agent": {
       const of = `エージェント「${use.name}」`;
-      return { name: use.variable, of, place: `${of}の ${use.variable}` };
+      return variableOf(of, use.variable);
     }
     case "orchestrator":
       return {
         name: use.variable,
-        of: "Orchestrator",
-        place: `Orchestrator の ${use.variable}`,
+        of: ORCHESTRATOR_NAME,
+        place: `${ORCHESTRATOR_NAME} の ${use.variable}`,
       };
     case "extension": {
       const of = `拡張機能 ${use.repository}`;
@@ -87,7 +97,7 @@ export function wordsOfUse(use: SecretUse): UseSaid {
     case "ssh-passphrase":
       return {
         name: use.key,
-        of: "SSH の鍵のパスフレーズ",
+        of: SSH_PASSPHRASE,
         place: `SSH の鍵 ${use.key}`,
       };
   }

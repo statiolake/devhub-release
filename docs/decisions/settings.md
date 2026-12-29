@@ -1,9 +1,6 @@
 # How a setting is declared: decision records
 
-Why a setting of `settings.toml` is said once, and what derives from it.
-Append-only, the oldest first: a record is never edited to match a later
-change; a later decision is a new record that names the one it changes.
-Paths without a prefix are under `apps/desktop/src/`.
+Why a setting of `settings.toml` is said once, and what derives from it. How a record is kept: [README](../README.md#decision-records).
 
 ## 1. A setting is one declaration (2026-12)
 

@@ -1,3 +1,5 @@
+import { sameJson } from "../../model/jsonValue.js";
+import type { AgentId } from "../../model/ids.js";
 import { failureText } from "../../model/failure.js";
 import { escalationRef } from "../../model/raised.js";
 import { type Condition, taskCondition } from "../../model/condition.js";
@@ -45,6 +47,7 @@ import {
 	troubleOn,
 	onTasks,
 	type Trouble,
+	type TroubleHandling,
 } from "../../model/troubles.js";
 import type { TaskStore } from "./taskStore.js";
 import { readingIn } from "../../model/troubleReading.js";
@@ -95,7 +98,7 @@ export interface StalledTasksPorts {
 	readonly heads: Pick<CardHeads, "shownHeads">;
 	readonly acts: TaskActs;
 	readonly ownFailures: OwnFailures;
-	readonly orchestratorAgentId: () => string | undefined;
+	readonly orchestratorAgentId: () => AgentId | undefined;
 	readonly troubles: () => Troubles;
 	readonly now: () => number;
 	readonly publish: () => void;
@@ -469,8 +472,7 @@ export class StalledTasks {
 
 	/** Report `was` as `now` says it, written only when that says something else. */
 	#setLevel(was: Trouble, now: Trouble): void {
-		if (JSON.stringify(now) !== JSON.stringify(was))
-			this.ports.store.setTrouble(was.id, () => now);
+		if (!sameJson(now, was)) this.ports.store.setTrouble(was.id, () => now);
 	}
 
 	/**
@@ -508,14 +510,11 @@ export class StalledTasks {
 	 */
 	again(
 		on: ReadonlyMap<TaskId, ReadonlySet<TaskAct>>,
-		how: "retry" | "close",
+		how: Extract<TroubleHandling, "retry" | "close">,
 	): void {
 		const store = this.ports.store;
 		const now = this.ports.now();
-		const open = [...on].filter(([id]) => {
-			const task = store.task(id);
-			return task !== undefined && task.done === undefined;
-		});
+		const open = [...on].filter(([id]) => store.task(id) !== undefined);
 		for (const [id, acts] of open) {
 			this.#stood.delete(id);
 			this.#overdue?.delete(id);

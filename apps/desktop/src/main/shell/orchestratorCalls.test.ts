@@ -3,6 +3,9 @@
  * refused before it is reached, and what reaches it, or the part beside it.
  */
 
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
+import type { GitHubStanding } from "../../model/githubHealth.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
 import { anAct } from "../questions/questions.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,13 +13,11 @@ import { ESCALATION_EMBED_CALLS } from "../../ipc/escalationEmbeds.js";
 import { ORCHESTRATOR_CALLS } from "../../ipc/orchestrator.js";
 import {
 	EMPTY_BOARD,
-	type GitHubStatusWire,
 	ORCHESTRATOR_BOARD_CALLS,
 } from "../../ipc/orchestratorBoard.js";
 import { addRunningAgent } from "../../model/agents.testKit.js";
 import { agentId } from "../../model/ids.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
-import type { PageIpc } from "../pageIpc.js";
 import { toDomainProfile } from "./domainProfile.js";
 import { servicesWith } from "./lateServices.testKit.js";
 import type { BoardNotice } from "./noticeBoard.js";
@@ -26,6 +27,7 @@ import {
 	type OrchestratorCallParts,
 } from "./orchestratorCalls.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { heardIpc } from "../pageIpc.testKit.js";
 
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 
@@ -33,32 +35,23 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-const GITHUB: GitHubStatusWire = { state: "active", boards: [], assigned: 3 };
+const GITHUB: GitHubStanding = { state: "active", boards: [], assigned: 3 };
 
 function world(ports: Partial<OrchestratorCallParts> = {}) {
-	const handlers = new Map<
-		string,
-		(event: unknown, ...given: unknown[]) => unknown
-	>();
-	const answer = (
-		channel: string,
-		handler: (event: unknown, ...given: unknown[]) => unknown,
-	) => {
-		handlers.set(channel, handler);
-	};
+	const heard = heardIpc();
 	const model = scratchModel();
 	addRunningAgent(
 		model,
 		model.scratchWorkspaceId,
 		AGENT,
-		toDomainProfile({
-			id: "claude",
-			display_name: "Claude",
-			kind: "claude",
-			command: "claude",
-			args: [],
-			env: {},
-		}),
+		toDomainProfile(
+			aConfiguredAgentProfile({
+				id: anAgentProfileId("claude"),
+				display_name: "Claude",
+				kind: "claude",
+				command: "claude",
+			}),
+		),
 	);
 	const orchestrator = {
 		board: { wire: () => ({ ...EMPTY_BOARD, revision: 4 }) },
@@ -83,10 +76,7 @@ function world(ports: Partial<OrchestratorCallParts> = {}) {
 	const setGrant = vi.fn();
 	const dispatched = vi.fn(async () => undefined);
 	answerOrchestratorCalls(
-		fakeOf<Pick<PageIpc, "handle" | "on">>("PageIpc", {
-			handle: answer,
-			on: answer,
-		}),
+		heard.ipc,
 		fakeOf<OrchestratorCallParts>("OrchestratorCallParts", {
 			model: () => model,
 			services: servicesWith({ orchestrator }),
@@ -115,21 +105,21 @@ function world(ports: Partial<OrchestratorCallParts> = {}) {
 					did("delete", task, worktree),
 			},
 			extensionCommands: { runTaskCommand: async () => undefined },
-			githubStatus: { wire: () => GITHUB },
+			githubStatus: { standing: () => GITHUB },
 			bringToFront: () => did("front"),
 			...ports,
 		}),
 	);
 	/** A page's call, by its channel; a refusal rejects, whenever it is made. */
-	const ask = async (
-		{ channel }: { readonly channel: string },
-		...given: unknown[]
-	) => handlers.get(channel)!({ sender: undefined }, ...given);
+	const ask = (call: { readonly channel: string }, ...given: unknown[]) =>
+		heard.ask(undefined, call, ...given);
 	/** What a page that begins to listen to a state is told. */
 	const stands = (state: "onOrchestratorBoard" | "onGitHubStatus"): unknown => {
-		const { channel } = ORCHESTRATOR_BOARD_CALLS[state];
 		const send = vi.fn();
-		handlers.get(channel)!({ sender: { send, on: vi.fn(), once: vi.fn() } });
+		heard.tell(
+			{ send, on: vi.fn(), once: vi.fn() },
+			ORCHESTRATOR_BOARD_CALLS[state],
+		);
 		expect(send).toHaveBeenCalledTimes(1);
 		return send.mock.lastCall?.[1] as unknown;
 	};

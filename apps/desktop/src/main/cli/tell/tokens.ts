@@ -14,24 +14,23 @@
  * not the rows added up. `--json` is `TokensJson`.
  */
 
+import { clamp } from "../../../model/clamp.js";
+import { UNIT_MS } from "../../../model/interval.js";
+import { typedMoment } from "../../../model/clockTime.js";
+import type {
+	TokenTotals,
+	TokenRow,
+	TokenReport,
+	TokenRangeKind,
+} from "../../../model/tokenUsage.js";
 import { cutTo } from "../../../model/cutText.js";
 import { tokenCount } from "../../../model/amounts.js";
 import { namesOfMachine } from "../../../model/machineId.js";
 import { machineWhere } from "../../../model/machineName.js";
-import type {
-	TokenRangeKind,
-	TokenReportWire,
-	TokenRowWire,
-	TokenTotalsWire,
-} from "../../../ipc/tokenUsage.js";
-import type {
-	TokenGrouping,
-	TokenView,
-} from "../../../model/tokenGroupings.js";
+import type { TokenView } from "../../../model/tokenGroupings.js";
 import {
-	formatCost,
-	formatRate,
-	pricedFigure,
+	TOKEN_FIGURES,
+	type TokenFigureKey,
 } from "../../../model/tokenFigures.js";
 import { clockAt } from "../../orchestrator/eventWords.js";
 import {
@@ -61,36 +60,22 @@ export function parseSince(value: string): TokenSince | undefined {
 	if (named !== undefined) return { range: named };
 	const ago = /^(\d+(?:\.\d+)?)(m|h|d)$/u.exec(value);
 	if (ago) {
-		const unit = { m: 60_000, h: 3_600_000, d: 86_400_000 }[ago[2] as "m"];
+		const unit = UNIT_MS[ago[2] as "m" | "h" | "d"];
 		return { agoMs: Number(ago[1]) * unit };
 	}
-	if (/^\d{4}-\d{2}-\d{2}/u.test(value)) {
-		const at = parseUntil(value);
-		if (at !== undefined) return { at };
-	}
-	return undefined;
-}
-
-/** `--until`'s value: a date and time; a date alone is local midnight, as a person means it. */
-export function parseUntil(value: string): number | undefined {
-	const at = Date.parse(
-		/^\d{4}-\d{2}-\d{2}$/u.test(value) ? `${value}T00:00` : value,
-	);
-	return Number.isFinite(at) ? at : undefined;
+	const at = typedMoment(value);
+	return at === undefined ? undefined : { at };
 }
 
 /** A row as `--json` writes it: its words said. */
-export type TokenRowJson = Omit<
-	TokenRowWire,
-	"label" | "detail" | "children"
-> & {
+export type TokenRowJson = Omit<TokenRow, "label" | "detail" | "children"> & {
 	readonly label: string;
 	readonly detail?: string;
 	readonly children: readonly TokenRowJson[];
 };
 
-export type TokensJson = Omit<TokenReportWire, "range" | "rows"> & {
-	readonly range: Omit<TokenReportWire["range"], "source"> & {
+export type TokensJson = Omit<TokenReport, "range" | "rows"> & {
+	readonly range: Omit<TokenReport["range"], "source"> & {
 		/** "5-hour window", "Today", … */
 		readonly label: string;
 		readonly source: string;
@@ -107,7 +92,7 @@ export type TokensJson = Omit<TokenReportWire, "range" | "rows"> & {
 const english = (text: ReportText | readonly ReportText[]) =>
 	reportText(text, "en");
 
-const rowJson = ({ detail, ...row }: TokenRowWire): TokenRowJson => ({
+const rowJson = ({ detail, ...row }: TokenRow): TokenRowJson => ({
 	...row,
 	label: english(row.label),
 	...(detail === undefined ? {} : { detail: english(detail) }),
@@ -117,10 +102,7 @@ const rowJson = ({ detail, ...row }: TokenRowWire): TokenRowJson => ({
 export const COST_NOTE =
 	"Estimated at Anthropic's API list price; a Claude plan is not billed this, its 5-hour and weekly windows are what limit it.";
 
-export function tokensJson(
-	report: TokenReportWire,
-	cache: TokenView,
-): TokensJson {
+export function tokensJson(report: TokenReport, cache: TokenView): TokensJson {
 	return {
 		schema: 1,
 		cache,
@@ -139,36 +121,18 @@ export function tokensJson(
 	};
 }
 
-const priced = (t: TokenTotalsWire, figure: string) =>
-	pricedFigure(t, figure, "no price");
-
-const COLUMNS: Readonly<
-	Record<TokenView, readonly [string, (t: TokenTotalsWire) => string][]>
-> = {
-	raw: [
-		["input", (t) => tokenCount(t.input)],
-		["cache read", (t) => tokenCount(t.cacheRead)],
-		["cache write", (t) => tokenCount(t.cacheWrite5m + t.cacheWrite1h)],
-		["output", (t) => tokenCount(t.output)],
-		["total", (t) => tokenCount(t.total)],
-	],
-	weighted: [
-		["weighted in", (t) => priced(t, tokenCount(t.weightedInput))],
-		["output", (t) => tokenCount(t.output)],
-		["hit rate", (t) => formatRate(t.hitRate)],
-		["est. cost", (t) => priced(t, formatCost(t.cost))],
-	],
+const HEADS: Readonly<Record<TokenFigureKey, string>> = {
+	input: "input",
+	cacheRead: "cache read",
+	cacheWrite: "cache write",
+	output: "output",
+	total: "total",
+	weightedInput: "weighted in",
+	hitRate: "hit rate",
+	cost: "est. cost",
 };
 
-const BY_WORD: Readonly<Record<TokenGrouping, string>> = {
-	agent: "agent",
-	task: "task",
-	workspace: "workspace",
-	role: "role",
-	model: "model",
-};
-
-function nameOf(row: TokenRowWire): string {
+function nameOf(row: TokenRow): string {
 	const models =
 		row.models.length > 0 ? ` [${row.models.map(modelLabel).join(", ")}]` : "";
 	return `${english(row.label)}${row.detail === undefined ? "" : ` (${english(row.detail)})`}${row.kind === "agent" ? models : ""}`;
@@ -176,39 +140,38 @@ function nameOf(row: TokenRowWire): string {
 
 /** The report as a table. */
 export function tokensText(
-	report: TokenReportWire,
+	report: TokenReport,
 	cache: TokenView,
 	now: number,
 ): string {
-	const columns = COLUMNS[cache];
-	const sorted = (rows: readonly TokenRowWire[]) =>
+	const columns = TOKEN_FIGURES[cache];
+	const cellsOf = (totals: TokenTotals) =>
+		columns.map((one) => one.text(totals, "no price"));
+	const sorted = (rows: readonly TokenRow[]) =>
 		cache === "weighted"
 			? [...rows].sort((a, b) => b.totals.cost - a.totals.cost)
 			: rows;
 	const lines: [string, string[]][] = [];
 	for (const row of sorted(report.rows)) {
-		lines.push([nameOf(row), columns.map(([, cell]) => cell(row.totals))]);
+		lines.push([nameOf(row), cellsOf(row.totals)]);
 		for (const child of sorted(row.children))
-			lines.push([
-				`  ${nameOf(child)}`,
-				columns.map(([, cell]) => cell(child.totals)),
-			]);
+			lines.push([`  ${nameOf(child)}`, cellsOf(child.totals)]);
 	}
-	lines.push(["Total", columns.map(([, cell]) => cell(report.totals))]);
-	const width = Math.min(
-		56,
-		Math.max(4, ...lines.map(([name]) => name.length)),
-	);
+	lines.push(["Total", cellsOf(report.totals)]);
+	const width = clamp(Math.max(...lines.map(([name]) => name.length)), 4, 56);
 	const cut = (name: string) => cutTo(name, width);
-	const widths = columns.map(([head], index) =>
-		Math.max(head.length, ...lines.map(([, cells]) => cells[index]!.length)),
+	const widths = columns.map((one, index) =>
+		Math.max(
+			HEADS[one.key].length,
+			...lines.map(([, cells]) => cells[index]!.length),
+		),
 	);
 	const format = (name: string, cells: readonly string[]) =>
 		[
 			cut(name).padEnd(width),
 			...cells.map((cell, index) => cell.padStart(widths[index]!)),
 		].join("  ");
-	const head = `Tokens · ${english({ word: report.range.kind })} ${clockAt(report.range.from, now)}–${clockAt(report.range.to, now)} (${english(report.range.source)}${report.range.resetsAt === undefined ? "" : `, resets ${clockAt(report.range.resetsAt, now)}`}) · by ${BY_WORD[report.by]} · ${cache === "raw" ? "without cache weighting" : "cache-aware"}`;
+	const head = `Tokens · ${english({ word: report.range.kind })} ${clockAt(report.range.from, now)}–${clockAt(report.range.to, now)} (${english(report.range.source)}${report.range.resetsAt === undefined ? "" : `, resets ${clockAt(report.range.resetsAt, now)}`}) · by ${report.by} · ${cache === "raw" ? "without cache weighting" : "cache-aware"}`;
 	const notes = [
 		...(report.rows.length === 0 ? ["No requests in this range."] : []),
 		...(cache === "weighted"
@@ -243,7 +206,7 @@ export function tokensText(
 		head,
 		format(
 			"",
-			columns.map(([name]) => name),
+			columns.map((one) => HEADS[one.key]),
 		),
 		...lines.map(([name, cells]) => format(name, cells)),
 		...notes,

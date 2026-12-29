@@ -12,15 +12,14 @@
  * nothing of commands, and what takes two parts together.
  */
 
-import { selectedWorkspace } from "../../model/sidebarOrder.js";
-import { type AppSnapshotWire, pageIntent } from "../../ipc/appShell.js";
+import { goTo } from "../../model/intents.js";
+import { type DirectOf, drawnSidebar } from "../../model/drawnOrder.js";
+import type { AppModel } from "../../model/appModel.js";
+import { pageIntent } from "../../ipc/appShell.js";
 import { ORCHESTRATOR_CALLS } from "../../ipc/orchestrator.js";
 import { WINDOW_CALLS } from "../../ipc/window.js";
 import { chordHelpRows } from "../../model/chordHelp.js";
-import {
-	workspaceId as parseWorkspaceId,
-	type AgentId,
-} from "../../model/ids.js";
+import { type AgentId } from "../../model/ids.js";
 import { BROWSER_OPENER_LABELS } from "../../model/fileOpeners.js";
 import { ORCHESTRATOR_MODES } from "../../model/orchestratorModes.js";
 import { Refusal } from "../../model/refusal.js";
@@ -30,7 +29,7 @@ import type { Grouping } from "../group/grouping.js";
 import type { Questions } from "../questions/questions.js";
 import type { AppCommands } from "./appCommands.js";
 import type { BrowserImport } from "./browserImport.js";
-import { selectedAgent } from "./chords.js";
+import { selectedAgent, type CommandGround } from "./chords.js";
 import type { CloseQuestions } from "./closeQuestions.js";
 import type { CommandLine } from "./commandLine.js";
 import type { DevhubLinks } from "./devhubLinks.js";
@@ -41,13 +40,13 @@ import { isDestinationSurface } from "./historyKeys.js";
 import { runNamedCommand, type ChordHost } from "./keyboard.js";
 import type { KeyboardPlace } from "./keyboardPlace.js";
 import type { LateServices } from "./lateServices.js";
+import type { MachineReach } from "./machineReach.js";
 import type { Notices } from "./notices.js";
 import { openNotificationHistory } from "./notificationHistorySheet.js";
 import type { Operations } from "./operations.js";
 import type { OrchestratorHome } from "./orchestratorHome.js";
 import type { PagesShown } from "./pagesShown.js";
 import type { Panes } from "./panes.js";
-import type { Projection } from "./projection.js";
 import type { Pushes } from "./pushes.js";
 import type { RecentlyClosed } from "./recentlyClosed.js";
 import type { RepositoryStatusWatcher } from "./repositoryStatus.js";
@@ -58,10 +57,14 @@ import { shellWindow, shellDocument } from "./shellWindow.js";
 import { settingsWindowRecordsKeys } from "./settingsWindow.js";
 import type { WindowLook } from "./windowLook.js";
 import type { Containers } from "./workspaceContainers.js";
+import { ORCHESTRATOR_NAME } from "../../model/windowTitles.js";
 
 /** What the commands act on. */
 export interface ChordHostParts {
-	readonly projection: Projection;
+	readonly model: () => AppModel;
+	/** Whether the person is in direct talk with an Agent. */
+	readonly directOf: DirectOf;
+	readonly machines: Pick<MachineReach, "silenceOf">;
 	readonly operations: Operations;
 	readonly saved: SavedState;
 	readonly services: LateServices;
@@ -95,7 +98,9 @@ export interface ChordHostParts {
 
 export function chordHost(parts: ChordHostParts): ChordHost {
 	const {
-		projection,
+		model,
+		directOf,
+		machines,
 		operations,
 		saved,
 		services,
@@ -128,22 +133,25 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 	const report = (failure: unknown) => {
 		notices.answerFailure(failure, "キー操作");
 	};
-	/** The page's snapshot with what main alone knows that chords read. */
-	const snapshot = (): AppSnapshotWire => {
-		const standing = projection.snapshot();
-		// The Workspace the chords act on (`resolveChord`'s).
-		const workspaceId = selectedWorkspace(standing)?.id;
-		const browser =
-			workspaceId === undefined ? undefined : browsers.chrome(workspaceId);
+	const ground = (): CommandGround => {
+		const now = model();
+		const workspaceId = now.selectedWorkspaceId();
 		return {
-			...standing,
+			model: now,
+			sidebar: drawnSidebar(
+				now.snapshot(),
+				repositoryStatus.repositoryOf,
+				directOf,
+			),
+			repositoryOf: repositoryStatus.repositoryOf,
+			directOf,
+			silent: (id) => machines.silenceOf(id).silence !== undefined,
 			recentlyClosed: saved.current.recently_closed.length,
-			...(browser === undefined ? {} : { browser }),
+			browser:
+				workspaceId === undefined ? undefined : browsers.chrome(workspaceId),
 			// An Agent is a tab of its Workspace's, and the Orchestrator's row
 			// its Workspace's locked one: their keys are the panes' too.
-			...(workspaceId !== undefined && !keyboard.inSidebar
-				? { keysInPanes: true as const }
-				: {}),
+			keysInPanes: workspaceId !== undefined && !keyboard.inSidebar,
 		};
 	};
 	const host: ChordHost = {
@@ -154,7 +162,7 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 		...secrets.commandActs,
 		...containers.commandActs,
 		...failureAnswers.commandActs,
-		snapshot,
+		ground,
 		interacted: (surface) => {
 			if (isDestinationSurface(surface)) keyboard.noteInteraction();
 		},
@@ -182,17 +190,16 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 			panes.nothingToDo();
 		},
 		showPage: (workspaceId, repository) => {
-			pagesShown.showPage(parseWorkspaceId(workspaceId), repository);
+			pagesShown.showPage(workspaceId, repository);
 		},
 		"browser-take-over": ({ workspaceId }) => {
 			browsers.toggleTakeOver(workspaceId);
 		},
 		"toggle-markdown-preview": ({ workspaceId }) => {
-			const id = parseWorkspaceId(workspaceId);
 			pagesShown
-				.showWorkspacePage(id, "editor", { focus: true })
+				.showWorkspacePage(workspaceId, "editor", { focus: true })
 				.then(() => {
-					editors.toggleMarkdownPreview(id);
+					editors.toggleMarkdownPreview(workspaceId);
 				})
 				.catch((failure: unknown) => {
 					notices.answerFailure(failure, "Markdown プレビューの切り替え");
@@ -317,9 +324,9 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 			repositoryStatus.look();
 		},
 		show_chord_help: async () => {
-			const now = snapshot();
+			const now = model();
 			const rows = chordHelpRows(keyboard.readOut(keymap.bindings), {
-				workspace: selectedWorkspace(now) !== undefined,
+				workspace: now.selectedWorkspaceId() !== undefined,
 				agent: selectedAgent(now) !== undefined,
 			});
 			const chosen =
@@ -371,7 +378,7 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 			return questions
 				.pick({
 					act,
-					title: "Orchestrator",
+					title: ORCHESTRATOR_NAME,
 					question: "Orchestrator のモードは？",
 					rows: ORCHESTRATOR_MODES.map((one) => ({
 						word: one.mode,
@@ -388,27 +395,15 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 		// The screen first (a deliberate move, as the row's click is),
 		// then the composer on it.
 		orchestrator_request: () => {
-			return operations
-				.dispatch({
-					type: "select_context",
-					context: { kind: "orchestrator" },
-					reason: "explicit",
-				})
-				.then(() => {
-					pushes.tell(ORCHESTRATOR_CALLS.onOpenOrchestratorRequest, undefined);
-				});
+			return operations.dispatch(goTo({ kind: "orchestrator" })).then(() => {
+				pushes.tell(ORCHESTRATOR_CALLS.onOpenOrchestratorRequest, undefined);
+			});
 		},
 		// The same way: the screen, then the memory editor on it.
 		orchestrator_memory: () => {
-			return operations
-				.dispatch({
-					type: "select_context",
-					context: { kind: "orchestrator" },
-					reason: "explicit",
-				})
-				.then(() => {
-					pushes.tell(ORCHESTRATOR_CALLS.onOpenOrchestratorMemory, undefined);
-				});
+			return operations.dispatch(goTo({ kind: "orchestrator" })).then(() => {
+				pushes.tell(ORCHESTRATOR_CALLS.onOpenOrchestratorMemory, undefined);
+			});
 		},
 		"copy-link": ({ link, markdown }) =>
 			devhubLinks.copyDevhubLink(link, markdown),

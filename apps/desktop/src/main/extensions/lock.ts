@@ -9,6 +9,7 @@
  * (`devhub --tell extensions forget <repo>`).
  */
 
+import { isSha256Hex } from "../../model/sha256.js";
 import { isRecord } from "../../model/record.js";
 import { JsonShapeRefused, recordForm } from "../storage/jsonFile.js";
 import { PinnedFile } from "../storage/pinnedFile.js";
@@ -43,8 +44,6 @@ export type LockCheck =
 	  };
 
 const LOCK = recordForm(1, "extensions");
-const SHA256 = /^[0-9a-f]{64}$/u;
-
 export class ExtensionLock {
 	readonly #file: PinnedFile<LockEntry>;
 
@@ -91,7 +90,7 @@ export class ExtensionLock {
 
 	/** A new install: the entry replaces the repository's, its approval cleared. */
 	record(entry: Omit<LockEntry, "approved">): LockEntry {
-		if (!SHA256.test(entry.sha256)) {
+		if (!isSha256Hex(entry.sha256)) {
 			throw new Error(`"${entry.sha256}" is not a sha256`);
 		}
 		const previous = this.get(entry.repository);
@@ -138,7 +137,7 @@ function decodeEntries(value: unknown): LockEntry[] {
 			typeof entry?.repository !== "string" ||
 			typeof entry.tag !== "string" ||
 			typeof entry.sha256 !== "string" ||
-			!SHA256.test(entry.sha256) ||
+			!isSha256Hex(entry.sha256) ||
 			typeof entry.installedAt !== "string"
 		) {
 			throw new JsonShapeRefused(`extensions[${String(index)}] is malformed`);

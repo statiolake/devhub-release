@@ -26,6 +26,7 @@
  * it finds nothing to move and changes nothing. No value is printed.
  */
 
+import { listIn } from "../../model/record.js";
 import { CLAUDE } from "../../model/configTables/claude.js";
 import { refusedKeysOf } from "../../model/configTables/declare.js";
 import { SETTINGS_FILE } from "../../model/configTables/index.js";
@@ -38,12 +39,15 @@ import {
 	DEFAULT_NAMESPACE,
 	parseSecretRef,
 	SECRETS_PAGE,
+	NOT_SHOWN,
+	DEVHUB_FORM,
 } from "../../model/secretRef.js";
 import type { StoreToMove } from "./secretStore.js";
 import { Refusal } from "../../model/refusal.js";
-import { spelled } from "../../model/tomlPath.js";
+import { spelled, holderIn } from "../../model/tomlPath.js";
 import { isTable } from "../../model/tomlValue.js";
 import { failureReason } from "../failureReason.js";
+import { LEGACY_PREFIX } from "./secretStore.js";
 
 /** The settings file, as text: undefined, there is none. */
 export interface SettingsText {
@@ -76,7 +80,7 @@ const POOL_PREFIX = "anthropic-api-key.";
 const STAND_IN = devhubRef(`${DEFAULT_NAMESPACE}.moving`, DEFAULT_NAMESPACE);
 
 function local(name: string): string {
-	return `devhub://${DEFAULT_NAMESPACE}/${name}`;
+	return devhubRef(DEFAULT_NAMESPACE, name).uri;
 }
 
 function isReference(text: string): boolean {
@@ -101,6 +105,9 @@ export async function migrateSecrets(
 	return { moved, rewritten, left };
 }
 
+const notMoved = (old: string, failure: unknown) =>
+	`${old} は移せませんでした: ${failureReason(failure, `${old} was not moved`)}`;
+
 async function moveStore(
 	store: MigratedStore,
 	moved: string[],
@@ -111,7 +118,7 @@ async function moveStore(
 	if (files) await moveNamesake(store, moved, left);
 	for (const name of await store.legacy.list()) {
 		if (files && name === DEFAULT_NAMESPACE) continue;
-		const old = `devhub.${name}`;
+		const old = `${LEGACY_PREFIX}${name}`;
 		const ref = devhubRef(DEFAULT_NAMESPACE, name);
 		try {
 			const value = await store.legacy.get(name);
@@ -127,9 +134,7 @@ async function moveStore(
 			await store.legacy.delete(name);
 			moved.push(`${old} → ${ref.uri}`);
 		} catch (failure: unknown) {
-			left.push(
-				`${old} は移せませんでした: ${failureReason(failure, `${old} was not moved`)}`,
-			);
+			left.push(notMoved(old, failure));
 		}
 	}
 }
@@ -145,7 +150,7 @@ async function moveNamesake(
 	left: string[],
 ): Promise<void> {
 	const name = DEFAULT_NAMESPACE;
-	const old = `devhub.${name}`;
+	const old = `${LEGACY_PREFIX}${name}`;
 	const ref = devhubRef(DEFAULT_NAMESPACE, name);
 	try {
 		// Once moved, a folder is there: only a file is the old item.
@@ -175,9 +180,7 @@ async function moveNamesake(
 		await store.delete(STAND_IN);
 		moved.push(`${old} → ${ref.uri}`);
 	} catch (failure: unknown) {
-		left.push(
-			`${old} は移せませんでした: ${failureReason(failure, `${old} was not moved`)}`,
-		);
+		left.push(notMoved(old, failure));
 	}
 }
 
@@ -240,16 +243,11 @@ function moveNames(
 		if (isReference(value)) continue;
 		if (!named.has(value)) {
 			left.push(
-				`${spelled(path)} は移しませんでした: 参照でも、DevHub の保存先にある名前でもありません（キーそのものかもしれないので、ここには出しません）。キーなら${SECRETS_PAGE}で登録し、設定にはその参照（devhub://<名前空間>/<名前>）を書いてください。`,
+				`${spelled(path)} は移しませんでした: 参照でも、DevHub の保存先にある名前でもありません${NOT_SHOWN}。キーなら${SECRETS_PAGE}で登録し、設定にはその参照（${DEVHUB_FORM}）を書いてください。`,
 			);
 			continue;
 		}
-		const holder = path
-			.slice(0, -1)
-			.reduce<unknown>(
-				(at, step) => (at as Record<string | number, unknown>)[step],
-				document,
-			) as Record<string | number, unknown>;
+		const holder = holderIn(document, path)!;
 		holder[path[path.length - 1]!] = local(value);
 		rewritten.push(
 			`${spelled(path)}: ${JSON.stringify(value)} → ${JSON.stringify(local(value))}`,
@@ -265,7 +263,7 @@ function moveClaude(
 	const claude = document.claude;
 	if (!isTable(claude)) return;
 	const secret = claude.api_key_secret;
-	const keys = Array.isArray(claude.api_keys) ? claude.api_keys : [];
+	const keys = listIn(claude.api_keys);
 	const labels = keys.filter(
 		(key): key is string => typeof key === "string" && !isReference(key),
 	);

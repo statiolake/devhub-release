@@ -20,12 +20,14 @@
  * `MAX_FILE` each and `MAX_TOTAL` for one command.
  */
 
+import { hasControlCharacter } from "../../model/controlCharacters.js";
 import { megabytes } from "../../model/amounts.js";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
 	pointReferences,
 	sharedNames,
+	uniquePictureName,
 	unreferencedAttachments,
 } from "../../model/escalationVisuals.js";
 import { unreferencedRefusal } from "./escalationRefusals.js";
@@ -62,8 +64,7 @@ export function checkCaption(caption: string | undefined): string | undefined {
 		throw new AttachmentError(
 			`キャプションは ${String(CAPTION_LIMIT)} 文字までにしてください。`,
 		);
-	// eslint-disable-next-line no-control-regex -- control characters are the point
-	if (/[\u0000-\u001f\u007f]/u.test(trimmed))
+	if (hasControlCharacter(trimmed))
 		throw new AttachmentError("キャプションは 1 行にしてください。");
 	return trimmed;
 }
@@ -123,9 +124,7 @@ export function placeEscalationAttachments(
 			basename(file.name),
 			pictureKindOf(file.bytes)!,
 		);
-		let to = `a${String(index + 1)}-${safe}`;
-		for (let n = 2; taken.has(to); n += 1)
-			to = `a${String(index + 1)}-${String(n)}-${safe}`;
+		const to = uniquePictureName(`a${String(index + 1)}-${safe}`, taken);
 		taken.add(to);
 		const caption = checkCaption(file.caption);
 		return {

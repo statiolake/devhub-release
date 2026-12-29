@@ -11,22 +11,15 @@
  * `host/status`, in which each asks every other peer it holds.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { identify, isRunning, signalProcess } from "../ownedProcess.testKit.js";
-import { ExtensionHost } from "../../extensionHost/host.js";
 import { encodeLinkFrame } from "../../ipc/frames.js";
-import {
-	channelOfPort,
-	RpcPeer,
-	type ExtensionHostEndWire,
-	type ExtensionHostStateWire,
-	type HostIdentity,
-	type HostStatus,
-} from "../../ipc/extensionHost.js";
+import { type HostStatus } from "../../ipc/extensionHost.js";
 import { LocalRuntime } from "../runtime/local.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import type { SshRuntime } from "../runtime/ssh.js";
@@ -35,11 +28,14 @@ import {
 	ExtensionHosts,
 	type ExtensionHostsPorts,
 	type MeshChannel,
-	type PageEnds,
-	type UiHostProcess,
 	type WorkspacePlaces,
 } from "./hosts.js";
-import { realHosts, type RealHosts } from "./realHosts.fixture.js";
+import {
+	realHosts,
+	type RealHosts,
+	inProcessUiHost,
+	TestPage,
+} from "./realHosts.fixture.js";
 import { bothRead } from "../../model/refusal.js";
 
 let fixture: RealHosts;
@@ -52,60 +48,6 @@ afterAll(() => fixture.dispose());
 
 const sshRuntime = (): SshRuntime => fixture.sshRuntime();
 const channel = (): MeshChannel => fixture.channel();
-
-/** The UI host's core in this process, its ports Node's. */
-function inProcessUiHost(): UiHostProcess {
-	const host = new ExtensionHost({
-		roles: ["ui"],
-		pid: process.pid,
-		node: process.version,
-		digest: script.sha256,
-		now: () => performance.now(),
-		stderr: () => undefined,
-	});
-	return {
-		connect: (message, port) => host.connect(message.peer, channelOfPort(port)),
-		onExit: () => undefined,
-		kill: () => host.closeAll(),
-		lastStderr: () => "",
-	};
-}
-
-const PAGE_IDENTITY: HostIdentity = {
-	roles: [],
-	pid: 0,
-	node: "the page",
-	digest: "",
-};
-
-/** The Editor page: an `RpcPeer` on each end it is handed, answering `host/ping`. */
-class TestPage implements PageEnds {
-	readonly peers = new Map<string, { generation: number; rpc: RpcPeer }>();
-	readonly states: ExtensionHostStateWire[] = [];
-	readonly anomalies: string[] = [];
-
-	deliver(end: ExtensionHostEndWire, port: MeshChannel["port1"]): void {
-		const key = end.peer.kind === "ui" ? "ui" : end.peer.roles.join("+");
-		const rpc = new RpcPeer(channelOfPort(port), {
-			name: key,
-			anomaly: (text) => this.anomalies.push(text),
-		});
-		rpc.handle("host/ping", () => PAGE_IDENTITY);
-		this.peers.get(key)?.rpc.close();
-		this.peers.set(key, { generation: end.generation, rpc });
-	}
-	state(state: ExtensionHostStateWire): void {
-		this.states.push(state);
-	}
-	stateOf(roles: string): ExtensionHostStateWire["state"] | undefined {
-		return this.states.filter((s) => s.roles.join("+") === roles).at(-1)?.state;
-	}
-	peer(key: string): RpcPeer {
-		const found = this.peers.get(key);
-		if (found === undefined) throw new Error(`the page has no end to ${key}`);
-		return found.rpc;
-	}
-}
 
 let hosts: ExtensionHosts | undefined;
 afterEach(() => {
@@ -127,7 +69,7 @@ function supervise(
 	const local = places.machine.id === THIS_MACHINE ? places.machine : undefined;
 	hosts = new ExtensionHosts({
 		channel,
-		launchUiHost: inProcessUiHost,
+		launchUiHost: () => inProcessUiHost(script.sha256),
 		hostDigest: () => Promise.resolve(script.sha256),
 		extensions: {
 			config: () => ({ extensions: [] }),
@@ -141,7 +83,7 @@ function supervise(
 		places: () =>
 			Promise.resolve({
 				info: {
-					id: "w1",
+					id: aWorkspaceId("w1"),
 					label: "w1",
 					folder: "/work",
 					machine: { kind: "local" },
@@ -200,7 +142,7 @@ describe.each([
 		const toolchain: ToolchainRuntime = made.toolchain ?? machine;
 		const supervisor = supervise({ machine, toolchain });
 		const page = new TestPage();
-		supervisor.attachPage("w1", page);
+		supervisor.attachPage(aWorkspaceId("w1"), page);
 		const roles =
 			toolchain === machine ? ["machine+toolchain"] : ["machine", "toolchain"];
 		for (const role of roles) {
@@ -222,7 +164,7 @@ describe.each([
 		}
 
 		// Main and each host; each host and the page, and the UI host.
-		const statuses = await supervisor.workspaceStatus("w1");
+		const statuses = await supervisor.workspaceStatus(aWorkspaceId("w1"));
 		expect(statuses.map((status) => status.identity.roles.join("+"))).toEqual(
 			roles,
 		);
@@ -249,7 +191,7 @@ describe.each([
 			{ helloMs: 4_000, hostProgram: () => Promise.resolve(path) },
 		);
 		const page = new TestPage();
-		supervisor.attachPage("w1", page);
+		supervisor.attachPage(aWorkspaceId("w1"), page);
 		await expect
 			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })
 			.toBe("disconnected");
@@ -266,7 +208,7 @@ describe.each([
 			toolchain: made.machine,
 		});
 		const page = new TestPage();
-		supervisor.attachPage("w1", page);
+		supervisor.attachPage(aWorkspaceId("w1"), page);
 		await expect
 			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })
 			.toBe("running");
@@ -325,7 +267,7 @@ describe("a server's program, on this machine", () => {
 			},
 		);
 		const page = new TestPage();
-		supervisor.attachPage("w1", page);
+		supervisor.attachPage(aWorkspaceId("w1"), page);
 		await expect
 			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })
 			.toBe("running");

@@ -14,8 +14,8 @@
  * told by its fingerprint (`sshSecrets.ts`).
  */
 
+import { sha256Hex } from "../../../model/sha256.js";
 import type { FileSaid } from "../../storage/fileSaid.js";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import {
@@ -23,8 +23,9 @@ import {
 	PASSPHRASE_NAMESPACE,
 	SECRETS_PAGE,
 	type DevhubRef,
+	withRefUri,
 } from "../../../model/secretRef.js";
-import { SecretRecords } from "../secretRecords.js";
+import { SecretRecords, FILE_LEFT_ALONE } from "../secretRecords.js";
 import { putSecret, type SecretStore } from "../secretStore.js";
 import type { SecretValue } from "../secretValue.js";
 import { fingerprint, parsePrivateKey, type HeldKey } from "./sshKeys.js";
@@ -52,10 +53,7 @@ export function openKeyFile(
 
 /** Where the passphrase of the key with this public blob is kept. */
 export function passphraseRef(blob: Buffer): DevhubRef {
-	return devhubRef(
-		PASSPHRASE_NAMESPACE,
-		createHash("sha256").update(blob).digest("hex"),
-	);
+	return devhubRef(PASSPHRASE_NAMESPACE, sha256Hex(blob));
 }
 
 /** `<state>/ssh-passphrases.json` (`../secretRecords.ts`) and the passphrases it names. */
@@ -76,9 +74,9 @@ export class PassphraseBook extends SecretRecords<RememberedPassphrase> {
 					file: fields.text("file"),
 					fingerprint: fields.text("fingerprint"),
 				}),
-				unread: `これは、覚えた SSH の鍵のパスフレーズがどの鍵のファイルのものかの記録です。ファイルには手を付けていません。読めるようになるまで、覚えたパスフレーズは使われず (ssh が要るときに尋ねます)、新しく覚えることも消すこともできません。パスフレーズは保存先に残っています。`,
+				unread: `これは、覚えた SSH の鍵のパスフレーズがどの鍵のファイルのものかの記録です。${FILE_LEFT_ALONE}読めるようになるまで、覚えたパスフレーズは使われず (ssh が要るときに尋ねます)、新しく覚えることも消すこともできません。パスフレーズは保存先に残っています。`,
 				anew: `${SECRETS_PAGE}でパスフレーズを登録し直してください。`,
-				encode: (record) => ({ ...record, ref: record.ref.uri }),
+				encode: withRefUri,
 			},
 			onUnread,
 		);

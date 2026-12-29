@@ -3,8 +3,11 @@
  * anchored to and its own size, as they are laid out now.
  */
 
+import { sameJson } from "../../model/jsonValue";
+import { onResize } from "../onResize";
+import { ownBox } from "../cssZoom";
 import type { AgentWire } from "../../ipc/appShell";
-import type { Edges, Size } from "../../model/geometry";
+import { hasNoArea, type Edges, type Size } from "../../model/geometry";
 import { useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 
@@ -32,13 +35,13 @@ function anchorOf(
  * their words.
  */
 function anchorBox(anchor: HTMLElement): Edges {
-  const { left, top, right, bottom } = anchor.getBoundingClientRect();
+  const { left, top, right, bottom } = ownBox(anchor);
   const standing = anchor
     .closest(".conversation-dock")
     ?.querySelector(".conversation-standings");
   return {
     left,
-    top: Math.min(top, standing?.getBoundingClientRect().top ?? top),
+    top: Math.min(top, standing ? ownBox(standing).top : top),
     right,
     bottom,
   };
@@ -107,11 +110,11 @@ export function useMetrics(
     const measure = () => {
       // Set aside with its composer (the side questions have the page): it has
       // no box to stand on, until it is resized into one.
-      const at = anchorBox(anchor);
-      if (at.left === at.right && at.top === at.bottom)
+      if (hasNoArea(anchor.getBoundingClientRect()))
         return setMetrics("waiting");
-      const paneRect = pane.getBoundingClientRect();
-      const boxRect = box.getBoundingClientRect();
+      const at = anchorBox(anchor);
+      const paneRect = ownBox(pane);
+      const boxRect = ownBox(box);
       const next: Metrics = {
         pane: paneRect,
         anchor: at,
@@ -121,9 +124,7 @@ export function useMetrics(
       // in the observer's own pass: an unchanged measure would still render,
       // and a render that resizes the box is the "ResizeObserver loop" notice.
       setMetrics((was) =>
-        was !== undefined &&
-        was !== "waiting" &&
-        JSON.stringify(was) === JSON.stringify(next)
+        was !== undefined && was !== "waiting" && sameJson(was, next)
           ? was
           : next,
       );
@@ -133,11 +134,9 @@ export function useMetrics(
     // ordinary update, the box was placed a frame after the composer moved,
     // and while a window was dragged wider it trailed the composer's edge by
     // up to 8px, frame after frame (docs/motion.md).
-    const observer = new ResizeObserver(() => flushSync(measure));
-    for (const each of [pane, box, ...movers(anchor, pane)]) {
-      observer.observe(each);
-    }
-    return () => observer.disconnect();
+    return onResize([pane, box, ...movers(anchor, pane)], () =>
+      flushSync(measure),
+    );
     // `agent` and `count`, beyond the observers: another Agent has another
     // composer, and a button coming or going changes the box's size before any
     // observer has had a frame to say so.

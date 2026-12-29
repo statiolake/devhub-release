@@ -12,6 +12,7 @@
  * command gone (Ctrl-C), whose request is dropped and never carried out.
  */
 
+import { limitLength } from "../../model/amounts.js";
 import { InvariantViolation } from "../../model/invariant.js";
 import { Refusal } from "../../model/refusal.js";
 import { failureText } from "../../model/failure.js";
@@ -107,7 +108,7 @@ export class DevhubStart<Made> {
 			const limit = setTimeout(() => {
 				settle({
 					refusal: new Refusal(
-						`DevHub の起動が ${String(START_LIMIT_MS / 1000)} 秒たっても終わらないため、待つのをやめました。何もしていません。DevHub のウインドウが開くのを確かめてから、もう一度実行してください。開かなければ、DevHub を終了して起動し直してください。`,
+						`DevHub の起動が ${limitLength(START_LIMIT_MS)}たっても終わらないため、待つのをやめました。何もしていません。DevHub のウインドウが開くのを確かめてから、もう一度実行してください。開かなければ、DevHub を終了して起動し直してください。`,
 					),
 				});
 			}, START_LIMIT_MS);

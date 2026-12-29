@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** The board's unsent words over a restart (`boardDrafts.ts`, `docs/drafts.md`). */
 
+import { QUIET } from "./quietBridge.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -21,15 +22,6 @@ import { agentsValue } from "./agents.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 
-vi.stubGlobal(
-  "ResizeObserver",
-  class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  },
-);
-
 const saveDraft = vi.fn(() => Promise.resolve(true));
 const saveOrchestratorMemory = vi.fn(() => Promise.resolve());
 const sendOrchestratorRequest = vi.fn(() => Promise.resolve());
@@ -40,8 +32,7 @@ const elsewhere = new Set<
 let openRequest: (() => void) | undefined;
 let openMemory: (() => void) | undefined;
 window.devhub = {
-  // No projection comes: what reads it (a key's name) has none.
-  onSnapshot: () => () => undefined,
+  ...QUIET,
   saveDraft,
   getBoardDrafts: () => Promise.resolve([]),
   onDraftElsewhere: (
@@ -50,7 +41,6 @@ window.devhub = {
     elsewhere.add(listener);
     return () => elsewhere.delete(listener);
   },
-  onDraftPictures: () => () => undefined,
   dropDraftPicture,
   saveOrchestratorMemory,
   sendOrchestratorRequest,

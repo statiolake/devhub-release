@@ -7,6 +7,7 @@
  * never written into it when one of them changes. Pure.
  */
 
+import type { AgentId } from "./ids.js";
 import {
   lockedPair,
   putInNewTab,
@@ -15,12 +16,12 @@ import {
 } from "./layoutTree.js";
 import {
   paneHolding,
-  type LayoutTab,
-  allPanes,
   type WorkspaceLayout,
+  panesOfTab,
 } from "./layoutShape.js";
+import { fnv1a } from "./fnv1a.js";
 import { pageId, type PageId } from "./pageId.js";
-import { pageHeld } from "./pageKinds.js";
+import { agentOnPage, type PageRef } from "./pageKinds.js";
 
 /**
  * - `pane`: it has one.
@@ -34,7 +35,7 @@ export type AgentSeat = "pane" | "may" | "none";
 /** The Orchestrator row's locked tab in a Workspace. */
 export type LockedTab =
   /** It is this Workspace's, with its leader, if there is one. */
-  | { readonly kind: "own"; readonly leader: string | undefined }
+  | { readonly kind: "own"; readonly leader: AgentId | undefined }
   /** It is another Workspace's: there is none here. */
   | { readonly kind: "none" }
   /** Main has not said whose it is: what the layout has stands. */
@@ -48,16 +49,26 @@ const NO_LEADER_PANE = pageId("rleader00");
  * The id of the pane an Agent is given: the same whenever it is worked out,
  * so a pane nobody has moved yet is one pane from one reading to the next.
  */
-export function agentPaneId(agentId: string): PageId {
-  // The last 40 bits of a UUID's, in eight of `a-z0-9` (`isPageId`).
-  const bits = Number.parseInt(agentId.replace(/-/gu, "").slice(-10), 16);
-  return `r${bits.toString(36).padStart(8, "0")}` as PageId;
+export function agentPaneId(agentId: AgentId): PageId {
+  // The last 40 bits of a UUID, in eight of `a-z0-9` (`isPageId`); of an id
+  // written down that is any other word (`agentIdWritten`), its hash.
+  const last = agentId.replace(/-/gu, "").slice(-10);
+  return pageId(
+    /^[0-9a-f]{10}$/iu.test(last)
+      ? `r${Number.parseInt(last, 16).toString(36).padStart(8, "0")}`
+      : `r${fnv1a(agentId)}`,
+  );
+}
+
+/** The pane an Agent is given. */
+export function agentPane(id: AgentId): PageRef {
+  return { id: agentPaneId(id), of: "agent", page: id };
 }
 
 /** `layout`, as it was last arranged, with every Agent where it is now. */
 export function seated(
   layout: WorkspaceLayout | undefined,
-  seats: ReadonlyMap<string, AgentSeat>,
+  seats: ReadonlyMap<AgentId, AgentSeat>,
   locked: LockedTab,
   /** What the locked tab is called. */
   name: string,
@@ -68,16 +79,17 @@ export function seated(
   if (next !== undefined) {
     const inLocked = new Set(
       next.tabs.flatMap((tab) =>
-        tab.locked === true ? allPanes(alone(tab)).map((one) => one.id) : [],
+        tab.locked === true ? panesOfTab(tab).map((one) => one.id) : [],
       ),
     );
-    next = withoutPages(
-      next,
-      (ref, pane) =>
-        ref.of === "agent" &&
+    next = withoutPages(next, (ref, pane) => {
+      const agentId = agentOnPage(ref);
+      return (
+        agentId !== undefined &&
         !inLocked.has(pane) &&
-        (seats.get(pageHeld(ref)) ?? "none") === "none",
-    );
+        (seats.get(agentId) ?? "none") === "none"
+      );
+    });
   }
   if (locked.kind === "own")
     next = lockedPair(
@@ -102,14 +114,6 @@ export function seated(
       seat === "pane" &&
       (next === undefined || paneHolding(next, "agent", id) === undefined)
     )
-      next = putInNewTab(
-        next,
-        { id: agentPaneId(id), of: "agent", page: id },
-        false,
-      );
+      next = putInNewTab(next, agentPane(id), false);
   return next;
-}
-
-function alone(tab: LayoutTab): WorkspaceLayout {
-  return { tabs: [tab], active: 0 };
 }

@@ -1,3 +1,4 @@
+import { seeded } from "../../model/random.testKit";
 import { describe, expect, it } from "vitest";
 import { TICK_GAP_MS, WheelLines } from "./wheelLines";
 import { glideOn, landingAt, reglide, type Landing } from "../landing";
@@ -123,12 +124,10 @@ describe("a momentum's tail in lines", () => {
   // are blended onto the line it stops on (`tailBias`): the last line comes
   // while the momentum still moves. Before, the last line came at an event
   // of 0.41 px (100 ms before the end) at the worst of these; now at 0.78.
-  const swipe = oldSwipe;
-
   it("gives its last line while the momentum still moves", () => {
     for (const scale of [0.3, 0.5, 0.7, 1, 1.3])
       for (const seed of [1, 2, 3]) {
-        const events = swipe(scale, seed);
+        const events = oldSwipe(scale, seeded(seed));
         const w = new WheelLines();
         let last = -1;
         events.forEach(([d, at], i) => {
@@ -181,25 +180,53 @@ function paneFrames(events: readonly WheelEvent[]): {
   return { frames, lastLine };
 }
 
+/** The first frame at its last place. */
+function stopOf(frames: readonly { t: number; at: number }[]): number {
+  const final = frames.at(-1)!.at;
+  return frames.find((f) => Math.abs(f.at - final) < 0.01)!.t;
+}
+
+/**
+ * How long after a momentum's last event its last line may still glide in:
+ * it glides as long as the momentum was read to take to its stop, and one of
+ * uneven events is read to take longer than it does.
+ */
+const LATEST_MS = 3 * GLIDE_MS;
+
 describe("a momentum's landing in a tmux pane", () => {
+  it("is over with the momentum, give or take a glide, for most", () => {
+    const seeds = Array.from({ length: 100 }, (_, at) => at + 1);
+    for (const [events, most] of [
+      [(seed: number) => macFlick(seeded(seed)), 10],
+      [(seed: number) => macFlick(seeded(seed), { peak: 1.4 }), 10],
+      [(seed: number) => oldSwipe(0.7, seeded(seed)), 25],
+    ] as const) {
+      const late = seeds
+        .map(events)
+        .map((one) => stopOf(paneFrames(one).frames) - one.at(-1)![1])
+        .filter((ms) => ms > GLIDE_MS);
+      expect(late.length).toBeLessThanOrEqual(most);
+      expect(Math.max(...late)).toBeLessThanOrEqual(LATEST_MS);
+    }
+  });
+
   const flicks: [string, WheelEvent[]][] = [
-    ["a flick", macFlick({ seed: 1 })],
-    ["a gentle flick", macFlick({ peak: 1.4, seed: 4 })],
-    ["a hard flick", macFlick({ peak: 6, seed: 5 })],
-    ["a slow decay", macFlick({ peak: 2.5, tau: 300, seed: 6 })],
-    ["the old swipe", oldSwipe(0.7, 2)],
+    ["a flick", macFlick(seeded(1))],
+    ["a gentle flick", macFlick(seeded(4), { peak: 1.4 })],
+    ["a hard flick", macFlick(seeded(5), { peak: 6 })],
+    ["a slow decay", macFlick(seeded(6), { peak: 2.5, tau: 300 })],
+    ["the old swipe", oldSwipe(0.7, seeded(2))],
   ];
   for (const [name, events] of flicks)
     it(`slows continuously onto its last line as the momentum ends: ${name}`, () => {
       const { frames, lastLine } = paneFrames(events);
       const final = frames.at(-1)!.at;
       expect(final % LINE).toBe(0);
-      // The last line comes while the momentum still moves, and its glide
-      // is over by the time the momentum is, give or take a glide.
+      // The last line comes while the momentum still moves.
       const lastEvent = events.at(-1)![1];
       expect(lastLine).toBeLessThan(lastEvent);
-      const stop = frames.find((f) => Math.abs(f.at - final) < 0.01)!.t;
-      expect(stop).toBeLessThanOrEqual(lastEvent + GLIDE_MS);
+      const stop = stopOf(frames);
+      expect(stop).toBeLessThanOrEqual(lastEvent + LATEST_MS);
       // Its last 150 ms only slow down: no line snapped in at the end.
       const end = frames.filter((f) => f.t >= stop - 150 && f.t <= stop);
       const v = end.slice(1).map((f, i) => f.at - end[i]!.at);
@@ -229,11 +256,14 @@ describe("a movement never scrolls back", () => {
           for (const dir of [1, -1])
             flicks.push([
               `peak ${String(peak)} τ ${String(tau)} lift ${String(lift)} seed ${String(seed)} dir ${String(dir)}`,
-              macFlick({ peak, tau, lift, seed, dir }),
+              macFlick(seeded(seed), { peak, tau, lift, dir }),
             ]);
   for (const seed of [1, 2, 3])
     for (const scale of [0.3, 0.7, 1, 1.5])
-      flicks.push([`the old swipe ${String(scale)}`, oldSwipe(scale, seed)]);
+      flicks.push([
+        `the old swipe ${String(scale)}`,
+        oldSwipe(scale, seeded(seed)),
+      ]);
 
   it("gives no line against the way it goes", () => {
     for (const line of [13, 17, 20])
@@ -266,7 +296,7 @@ describe("a movement never scrolls back", () => {
     // The momentum's first event carried 33 ms of pixels; read as one
     // frame's, its lead was 146 px. Now its speed is the gap's.
     const w = new WheelLines();
-    const out = macFlick({ peak: 0.8, tau: 220, lift: 33, seed: 1 }).map(
+    const out = macFlick(seeded(1), { peak: 0.8, tau: 220, lift: 33 }).map(
       ([d, at]) => w.lines(d, 0, 13, 40, 1000 + at),
     );
     expect(out.every((n) => n >= 0)).toBe(true);

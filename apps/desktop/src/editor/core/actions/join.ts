@@ -26,6 +26,7 @@ import type { ChangeContext, EditRef } from "../context";
 import { formatSettings } from "../options/formatoptions";
 import { defineAction } from "../registry";
 import { joinRules, joinStep } from "../textFormat";
+import { toStartOf } from "../change";
 
 interface Join {
   readonly first: number;
@@ -70,6 +71,37 @@ function spans(ctx: ChangeContext, requests: readonly JoinRequest[]): Join[] {
   return joins;
 }
 
+/** Lines `first`..`last` joined as `rules` say (`:join`'s too): the edit at the last join. */
+export function joinRun(
+  ctx: Pick<ChangeContext, "buffer" | "edit">,
+  first: number,
+  last: number,
+  rules: ReturnType<typeof joinRules>,
+): EditRef | undefined {
+  let joined = ctx.buffer.getLineContent(first);
+  let atEnd: EditRef | undefined;
+  for (let line = first; line < last; line++) {
+    const next = ctx.buffer.getLineContent(line + 1);
+    const { drop, separator } = joinStep(
+      joined,
+      ctx.buffer.getLineContent(line),
+      next,
+      rules,
+    );
+    atEnd = ctx.edit(
+      {
+        startLineNumber: line,
+        startColumn: ctx.buffer.getLineMaxColumn(line),
+        endLineNumber: line + 1,
+        endColumn: drop + 1,
+      },
+      separator,
+    );
+    joined += separator + next.slice(drop);
+  }
+  return atEnd;
+}
+
 /**
  * Join as `J` (`spaces`) or `gJ` does, for each request; fails the command
  * when nothing was joined.
@@ -86,34 +118,9 @@ export function joinLines(
   }
   const rules = joinRules(formatSettings(ctx), spaces);
   for (const { first, last, cursors } of joins) {
-    let joined = ctx.buffer.getLineContent(first);
-    let atEnd: EditRef | undefined;
-    for (let line = first; line < last; line++) {
-      const lineEnd = ctx.buffer.getLineMaxColumn(line);
-      const next = ctx.buffer.getLineContent(line + 1);
-      const { drop, separator } = joinStep(
-        joined,
-        ctx.buffer.getLineContent(line),
-        next,
-        rules,
-      );
-      atEnd = ctx.edit(
-        {
-          startLineNumber: line,
-          startColumn: lineEnd,
-          endLineNumber: line + 1,
-          endColumn: drop + 1,
-        },
-        separator,
-      );
-      joined += separator + next.slice(drop);
-    }
-    const edit = atEnd as EditRef;
+    const edit = joinRun(ctx, first, last, rules) as EditRef;
     for (const cursor of cursors) {
-      ctx.placeCursor(cursor, (after) => {
-        const at = after.rangeOf(edit);
-        return { lineNumber: at.startLineNumber, column: at.startColumn };
-      });
+      ctx.placeCursor(cursor, toStartOf(edit));
     }
   }
 }

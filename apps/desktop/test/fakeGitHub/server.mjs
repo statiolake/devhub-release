@@ -279,6 +279,8 @@ function toG(c) {
         nodes: closing.map(toG),
       }),
       blockedBy: () => ({ pageInfo: none, nodes: [] }),
+      // Nothing here makes a branch by GitHub's own button.
+      linkedBranches: () => ({ nodes: [] }),
     };
   }
   const rollup =
@@ -367,6 +369,18 @@ const root = {
       : S.users[login] === undefined
         ? null
         : userG(login),
+  repository: ({ owner, name }) => {
+    const repo = `${owner}/${name}`;
+    return S.repos[repo] === undefined
+      ? null
+      : {
+          nameWithOwner: repo,
+          issue: ({ number }) => {
+            const c = find(repo, number);
+            return c?.kind === "issue" ? toG(c) : null;
+          },
+        };
+  },
   resource: ({ url }) => toG(byUrl(url)),
   nodes: ({ ids }) => ids.map((id) => toG(all().find((c) => c.id === id))),
   updateProjectV2ItemFieldValue: ({ input }) => {
@@ -415,7 +429,16 @@ function restPull(p) {
     ...restIssue(p),
     merged: p.merged,
     draft: p.isDraft,
-    head: { ref: p.head.ref, sha: p.head.sha },
+    merged_at: p.merged ? p.updated_at : null,
+    head: {
+      ref: p.head.ref,
+      sha: p.head.sha,
+      // Its own repository: the fake has no forks.
+      repo: {
+        name: p.repo.split("/")[1],
+        owner: { login: p.repo.split("/")[0] },
+      },
+    },
     base: { ref: p.base.ref },
     mergeable: true,
     mergeable_state: "clean",

@@ -5,13 +5,16 @@
  * or a bracket.
  */
 
+import { JAPANESE, WIDE_PUNCTUATION } from "./japaneseText.js";
+
 /** Written in full width: Japanese letters and the punctuation between them. */
-const WIDE =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\u30fb\u30fc\uff00-\uffef…]/u;
+const WIDE = new RegExp(`[${JAPANESE}…]`, "u");
 
 /** Of those, the punctuation and brackets: nothing is spaced from them. */
-const PUNCTUATION =
-  /[\u3000-\u3003\u3008-\u301f\u30fb\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65…]/u;
+const PUNCTUATION = new RegExp(
+  `[\\u3000-\\u3003\\u3008-\\u301f\\u30fb${WIDE_PUNCTUATION}…]`,
+  "u",
+);
 
 /**
  * The pieces of a Japanese sentence put together, each edge spaced by what

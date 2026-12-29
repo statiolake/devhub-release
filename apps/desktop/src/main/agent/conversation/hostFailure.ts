@@ -5,12 +5,8 @@
  */
 
 import { Refusal } from "../../../model/refusal.js";
-import { withoutLinks } from "../../../model/withoutLinks.js";
-import {
-	failureLine,
-	failureText,
-	NamedFailure,
-} from "../../../model/failure.js";
+import { failureWithoutLinks } from "../../../model/withoutLinks.js";
+import { failureLine, NamedFailure } from "../../../model/failure.js";
 
 /** Why the link to a host could not do what it was asked. */
 export type HostLinkFailureCode =
@@ -107,6 +103,11 @@ const SAID: Readonly<Record<HostLinkFailureCode, string | undefined>> = {
 	start_refused: undefined,
 };
 
+/** Whether `error` says the CLI's host has ended: nobody is left to hear or to answer. */
+export function hostHasGone(error: unknown): error is HostLinkFailure {
+	return error instanceof HostLinkFailure && error.code === "host_gone";
+}
+
 export class HostLinkFailure extends Refusal {
 	constructor(
 		readonly code: HostLinkFailureCode,
@@ -121,11 +122,6 @@ export class HostLinkFailure extends Refusal {
 		super(message, SAID[code] ?? message, options);
 		this.name = "HostLinkFailure";
 	}
-}
-
-/** What failed the link, whole: a link's message is for the log and whoever asked, and the person is given `SAID`. */
-export function hostFailureWords(failure: unknown): string {
-	return withoutLinks(failureText(failure));
 }
 
 /**
@@ -163,6 +159,17 @@ export function machineFailed(failure: unknown): failure is NamedFailure {
 	return machineFailure(failure) !== undefined;
 }
 
+/** What the person is shown of a send that failed: a link's failure in its own words for them. */
+export function sendFailureShown(failure: Error): string {
+	return failure instanceof HostLinkFailure ? failure.shown : failure.message;
+}
+
+/** What of a link's commands a machine failed: a read, a write, or the answer to one. */
+export type LinkCommandFailure = Extract<
+	HostLinkFailureCode,
+	"read_failed" | "write_failed" | "write_unanswered"
+>;
+
 /**
  * A command DevHub ran for a host that failed, as the link's failure when the
  * machine failed it (`machineFailure`): `code`, or `sign_in_failed` for a
@@ -174,7 +181,7 @@ export function machineFailed(failure: unknown): failure is NamedFailure {
  */
 export function linkFailure(
 	failure: unknown,
-	code: "read_failed" | "write_failed" | "write_unanswered",
+	code: LinkCommandFailure,
 	said: string,
 ): unknown {
 	if (failure instanceof HostLinkFailure) return failure;
@@ -182,7 +189,7 @@ export function linkFailure(
 	if (machine === undefined) return failure;
 	return new HostLinkFailure(
 		machine === "sign_in" ? "sign_in_failed" : code,
-		`${said}: ${hostFailureWords(failure)}`,
+		`${said}: ${failureWithoutLinks(failure)}`,
 		undefined,
 		{ cause: failure },
 	);

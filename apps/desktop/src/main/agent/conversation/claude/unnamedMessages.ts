@@ -8,7 +8,7 @@
  */
 
 import type { JsonObject } from "../../../../model/jsonValue.js";
-import { decodeReceived, decodeSent, ECHO_OF_KEY } from "./decode.js";
+import { decodeReceived, decodeSent, ECHO_OF_KEY, textsOf } from "./decode.js";
 import { invocation } from "./sentMessages.js";
 
 const USER_LINE = '{"type":"user"';
@@ -60,9 +60,7 @@ export class UnnamedMessages {
 		)
 			return line;
 		const command = echo.content.find((block) => block.kind === "command");
-		const words = echo.content.flatMap((block) =>
-			block.kind === "text" ? [block.text] : [],
-		);
+		const words = textsOf(echo.content);
 		const invokes = invocation(command?.line ?? words.join("\n"));
 		const at = this.#waiting.findIndex((each) => each.invokes === invokes);
 		if (at < 0) return line;

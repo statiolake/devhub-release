@@ -29,6 +29,8 @@ import {
 } from "./voiceModels.js";
 import { Refusal } from "../../model/refusal.js";
 
+const RETRY_RESUMES = "再試行すると続きから再開します。";
+
 /** The part of `fetch` a download uses. */
 export type ModelFetcher = (
 	url: string,
@@ -199,7 +201,7 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 			if (isAbort(error) || signal.aborted) throw error;
 			// What arrived is kept: the retry resumes it.
 			throw new ModelDownloadError(
-				"ダウンロードが途中で切れました。再試行すると続きから再開します。",
+				`ダウンロードが途中で切れました。${RETRY_RESUMES}`,
 				false,
 				{ cause: error },
 			);
@@ -211,7 +213,7 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 	const size = await sizeOf(partial);
 	if (total !== undefined && size < total) {
 		throw new ModelDownloadError(
-			"ダウンロードが途中で終わりました。再試行すると続きから再開します。",
+			`ダウンロードが途中で終わりました。${RETRY_RESUMES}`,
 		);
 	}
 	if (size < pin.minBytes) {

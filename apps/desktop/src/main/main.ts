@@ -25,7 +25,7 @@
  */
 
 // The quit trace and the microphone permission. MUST stay the first import.
-import { PAGE_SCHEME } from "../ipc/origins.js";
+import { PAGE_SCHEME_PRIVILEGES } from "../model/origins.js";
 import "./shimEntry.js";
 
 import minimist from "minimist";
@@ -116,16 +116,7 @@ if (!app.requestSingleInstanceLock()) {
 	// 4. The pages' own scheme, served from one directory only
 	// (shell/shellPageProtocol.ts).
 	protocol.registerSchemesAsPrivileged([
-		{
-			scheme: PAGE_SCHEME,
-			privileges: {
-				secure: true,
-				standard: true,
-				supportFetchAPI: true,
-				corsEnabled: true,
-				codeCache: true,
-			},
-		},
+		PAGE_SCHEME_PRIVILEGES,
 		// Extension pages' web frames (shell/framesProtocol.ts).
 		FRAME_SCHEME_PRIVILEGES,
 	]);

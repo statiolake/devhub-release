@@ -3,10 +3,10 @@
  * or a gate's.
  */
 
-import { clockTime } from "../../model/clockTime";
+import { pressesControl } from "../../model/keyPress";
 import type { ComponentProps, CSSProperties, RefObject } from "react";
 import type { TaskWire } from "../../ipc/orchestratorBoard";
-import { primaryAgent } from "../../model/boardReading";
+import { memberAgent } from "../../ipc/boardReading";
 import { agentStatusWord, type AgentStatus } from "../../model/agentStatus";
 import {
   agentStatus,
@@ -24,6 +24,8 @@ import {
   NodeState,
   nodeStateWords,
   workflowStep,
+  byWords,
+  stepWords,
 } from "./NodeState";
 import {
   NODE_HEIGHT,
@@ -65,7 +67,7 @@ export function PlanNode({
 }) {
   const reportFailure = useAgentsPart("reportFailure");
   const flags = nodeFlags(node, now);
-  const main = task === undefined ? undefined : primaryAgent(task);
+  const main = task === undefined ? undefined : memberAgent(task);
   // The card's state turns: what an Agent at work would say.
   const turning =
     node.state === "processing" &&
@@ -104,7 +106,7 @@ export function PlanNode({
         {workflowStep(task) === undefined ? null : (
           <span
             className="orchestrator-node-step"
-            title={`工程: ${workflowStep(task) ?? ""}`}
+            title={stepWords(workflowStep(task) ?? "")}
           >
             {workflowStep(task)}
           </span>
@@ -134,12 +136,12 @@ export function PlanNode({
         )
       ) : node.check === undefined ? (
         <span className="orchestrator-node-meta">
-          {node.by === undefined ? "" : `担当: ${node.by}`}
+          {node.by === undefined ? "" : byWords(node.by)}
         </span>
       ) : (
         // DevHub cannot check it: when it was last checked, and the next.
         <span className="orchestrator-node-meta" data-check="">
-          {checkWords(node.check, now, (at) => clockTime(at, now))}
+          {checkWords(node.check, now, "short")}
         </span>
       )}
     </>
@@ -171,7 +173,7 @@ export function PlanNode({
     onFocus: lit,
     onBlur: unlit,
   };
-  const label = `${node.label} ${node.title}: ${[troubleStopped(task) ? TROUBLE_STOPPED_WORD : nodeStateWords(node), ...flags.map((one) => one.word), ...(node.check === undefined ? [] : [checkWords(node.check, now, (at) => clockTime(at, now))])].join("、")}`;
+  const label = `${node.label} ${node.title}: ${[troubleStopped(task) ? TROUBLE_STOPPED_WORD : nodeStateWords(node), ...flags.map((one) => one.word), ...(node.check === undefined ? [] : [checkWords(node.check, now, "short")])].join("、")}`;
   const menu =
     task === undefined ? undefined : taskMenuHandlers(task, reportFailure);
   return task === undefined ? (
@@ -190,7 +192,7 @@ export function PlanNode({
       {...light}
       onClick={onToggle}
       onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
+        if (pressesControl(event.key)) {
           event.preventDefault();
           onToggle();
         }

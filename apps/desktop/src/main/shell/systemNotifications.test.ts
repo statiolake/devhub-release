@@ -9,9 +9,8 @@ import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SystemNotificationsPorts } from "./systemNotifications.js";
 import { quietNotices } from "./notices.testKit.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
+import { agentId, workspaceId } from "../../model/ids.js";
 import {
 	localWorkspace,
 	scratchModel,
@@ -50,13 +49,7 @@ const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400e0");
 function world() {
 	const model = scratchModel();
 	model.addWorkspace(localWorkspace("/src/repo", REPO));
-	addRunningAgent(
-		model,
-		REPO,
-		AGENT,
-		AgentProfile.create(agentProfileId("claude"), "Claude", "claude", "claude"),
-		"none",
-	);
+	addRunningAgent(model, REPO, AGENT, claude, "none");
 	model.setWindowFocused(false);
 	const went: string[] = [];
 	const general = { notify_on_idle: true, notify_sound: false };

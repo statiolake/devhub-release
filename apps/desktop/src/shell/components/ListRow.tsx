@@ -7,6 +7,7 @@
  * `model/picker.ts` `bestFirst`, where a key takes the highlight `movedTo`.
  */
 
+import { rowsInSight } from "../scrollRoom";
 import {
   useEffect,
   type HTMLAttributes,
@@ -91,7 +92,6 @@ export function useCurrentInSight(
 
 /** Rows a page moves in `list`: as many as it shows, less one. */
 export function rowsPerPage(list: Element | null | undefined): number {
-  const row = list?.querySelector<HTMLElement>("[role=option]");
-  if (!list || !row || row.offsetHeight === 0) return 8;
-  return Math.max(1, Math.floor(list.clientHeight / row.offsetHeight) - 1);
+  const shown = rowsInSight(list, "[role=option]");
+  return shown === 0 ? 8 : Math.max(1, Math.floor(shown) - 1);
 }

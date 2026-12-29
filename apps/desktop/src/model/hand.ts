@@ -13,12 +13,14 @@
  */
 export const SETTLED_MS = 150;
 
+/** The slowest motion of the design language: `--motion-slower`. */
+export const SLOWEST_MOTION_MS = 320;
+
 /**
- * Meant: staying is a choice. As long as the slowest motion
- * (`--motion-slower`, and `--wait-after` in `tokens.css`), so that nothing
+ * Meant: staying is a choice. As long as the slowest motion, so that nothing
  * answers a stay while something could still be moving under the pointer.
  */
-export const MEANT_MS = 320;
+export const MEANT_MS = SLOWEST_MOTION_MS;
 
 /**
  * Held: longer than the gap between two keys of somebody typing and than a
@@ -45,4 +47,9 @@ export const READ_MS = 6000;
  * in CSS pixels: more than the drift of a click on a trackpad, tap-to-click
  * included, and less than any move meant as one.
  */
-export const DRAG_THRESHOLD = 4;
+const DRAG_THRESHOLD = 4;
+
+/** Whether a press whose pointer has gone this far from where it began is a drag. */
+export function isDrag(across: number, down: number): boolean {
+  return Math.hypot(across, down) >= DRAG_THRESHOLD;
+}

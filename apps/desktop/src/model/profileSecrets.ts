@@ -3,12 +3,14 @@
  * person, and how the Settings window is kept from seeing them.
  */
 
+import type { AgentProfileId } from "./ids.js";
 import { joined } from "./japaneseSpacing.js";
 import {
   type AgentProfileKind,
   ORCHESTRATOR_LAUNCH_ID,
 } from "./agentProfile.js";
 import { SECRETS_PAGE } from "./secretRef.js";
+import type { ProgramWords } from "./configSecrets.js";
 
 /**
  * Which variables hold a key, by name: the one table every check of a
@@ -158,6 +160,16 @@ export function plaintextSecrets(profile: {
   return { variables, arguments: secretArguments(profile.args) };
 }
 
+/** What gives each of those keys, as the person is told: `env OPENAI_API_KEY`, `引数 --api-key`. */
+export function plaintextNames(
+  found: ReturnType<typeof plaintextSecrets>,
+): string[] {
+  return [
+    ...found.variables.map((name) => `env ${name}`),
+    ...found.arguments.map((each) => `引数 ${each.flag}`),
+  ];
+}
+
 /**
  * The rule (`SECRET_VARIABLE_NAMES`, `SECRET_ARGUMENT_FLAGS`) as the person
  * is told it, made from the table itself: every notice, every refusal and the
@@ -178,14 +190,11 @@ export function secretRuleSentence(): string {
  * env`, which has no `secrets` of its own).
  */
 export function plaintextSecretsProblem(
-  owner: { readonly id: string; readonly displayName: string },
+  owner: { readonly id: AgentProfileId; readonly displayName: string },
   profile: Parameters<typeof plaintextSecrets>[0],
 ): string | undefined {
   const found = plaintextSecrets(profile);
-  const named = [
-    ...found.variables.map((name) => `env ${name}`),
-    ...found.arguments.map((each) => `引数 ${each.flag}`),
-  ];
+  const named = plaintextNames(found);
   if (named.length === 0) return undefined;
   const where =
     owner.id === ORCHESTRATOR_LAUNCH_ID
@@ -210,7 +219,7 @@ export const PLAINTEXT_KEPT = "（settings.toml に書いたまま）";
 export function maskPlaintext(
   env: Readonly<Record<string, string>>,
   args: readonly string[],
-): { env: Record<string, string>; args: string[] } {
+): ProgramWords {
   const masked = { ...env };
   for (const name of plaintextSecrets({ env: Object.entries(env), args })
     .variables)
@@ -235,13 +244,8 @@ export function maskPlaintext(
 export function unmaskPlaintext(
   env: Readonly<Record<string, string>>,
   args: readonly string[],
-  written:
-    | {
-        readonly env: Readonly<Record<string, string>>;
-        readonly args: readonly string[];
-      }
-    | undefined,
-): { env: Record<string, string>; args: string[] } {
+  written: ProgramWords | undefined,
+): ProgramWords {
   const restored = { ...env };
   for (const [name, value] of Object.entries(env)) {
     const before = written?.env[name];

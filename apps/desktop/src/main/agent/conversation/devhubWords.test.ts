@@ -1,5 +1,7 @@
 /** DevHub's own words, held in the same list as the person's: what is so of them alone. */
 
+import { HandClock } from "../../../model/clock.testKit.js";
+import { aPendingMessage } from "../../../model/conversation.testKit.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
 import { conversationWith } from "./ports.testKit.js";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,13 +15,12 @@ import {
 } from "../../../model/conversation.js";
 import { conversationStatus } from "../../../model/conversationReadings.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import { FakeClaudeHost, settle } from "./claudeHost.testKit.js";
+import { FakeClaudeHost } from "./claudeHost.testKit.js";
 import type { AgentConversation } from "./conversation.js";
-import { heldFile } from "./conversation.testKit.js";
+import { heldFile, settle } from "./conversation.testKit.js";
 import { MAYBE_SENT, writesLeft } from "./heldMessages.js";
 import { RESAY_MS } from "./heldQueue.js";
 import { HostLinkFailure } from "./hostFailure.js";
-import { HandClock } from "./limitResume.testKit.js";
 
 const open: AgentConversation[] = [];
 afterEach(async () => {
@@ -71,13 +72,14 @@ async function agent(kept: readonly PendingMessage[] = []) {
 			state: WaitingState = { kind: "waiting" },
 			id: PendingId = newPendingId(),
 		) => {
-			await conversation.given({
-				id,
-				text,
-				images: [],
-				state,
-				devhub: { origin: "orchestrator", ...whose },
-			});
+			await conversation.given(
+				aPendingMessage({
+					id,
+					text,
+					state,
+					devhub: { origin: "orchestrator", ...whose },
+				}),
+			);
 			await settle();
 			return id;
 		},
@@ -287,20 +289,18 @@ describe("DevHub's words kept", () => {
 	it("are held again as whose they are, one whose write was not seen to end as maybe sent", async () => {
 		const { host, transcript } = await agent(
 			writesLeft([
-				{
+				aPendingMessage({
 					id: pendingId("held:a"),
 					text: "perhaps",
-					images: [],
 					state: { kind: "going", writing: true, from: { kind: "waiting" } },
 					devhub: { origin: "orchestrator" },
-				},
-				{
+				}),
+				aPendingMessage({
 					id: pendingId("held:b"),
 					text: "waits",
-					images: [],
 					state: { kind: "waiting" },
 					devhub: { origin: "extension" },
-				},
+				}),
 			]),
 		);
 		expect(host.messages).toEqual([]);

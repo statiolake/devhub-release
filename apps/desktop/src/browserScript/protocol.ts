@@ -7,6 +7,8 @@
  * Pure.
  */
 
+import type { BrowserTabId } from "../model/browserTabId.js";
+
 /**
  * The policy on each file of the page: nothing from the network, and scripts
  * from the page's own build alone. In the Worker text is evaluated as code
@@ -22,10 +24,199 @@ export type TextMatch =
 
 /** A tab as the script's API knows it. */
 export interface ScriptTab {
-  readonly id: number;
+  readonly id: BrowserTabId;
   readonly url: string;
   readonly incognito: boolean;
 }
+
+/** How long a call waits when the script names no `timeout`: Playwright's own. */
+export const WAIT_MS = 30_000;
+
+/** A call that waited out its time, in Playwright's words: scripts read them. `waiting`: for what, or how the page is. */
+export const timedOut = (call: string, ms: number, waiting = ""): string =>
+  `${call}: Timeout ${String(ms)}ms exceeded${waiting}.`;
+
+/** A step of a locator: how the elements it matches are found in those of the step before. */
+export interface LocatorStep {
+  readonly kind: "css" | "role" | "text" | "label" | "nth";
+  readonly selector?: string;
+  readonly role?: string;
+  readonly name?: TextMatch;
+  readonly text?: TextMatch;
+  readonly exact?: boolean;
+  readonly index?: number;
+  readonly includeHidden?: boolean;
+  readonly checked?: boolean;
+  readonly disabled?: boolean;
+  readonly level?: number;
+}
+
+/**
+ * What a script can ask of DevHub: each operation, what it takes and what it
+ * answers. The API (`worker.ts`) asks by this, and main (`main/browser/script.ts`)
+ * answers by it. A member the script gives as it likes is `unknown`: main says
+ * what of it there is.
+ */
+interface Operation<Takes extends object, Answers> {
+  readonly takes: Takes;
+  readonly answers: Answers;
+}
+type Nothing = Readonly<Record<never, never>>;
+type Done = null;
+
+/** Of the run, on no page. */
+export interface RunOperations {
+  readonly tabs: Operation<Nothing, Done>;
+  readonly sleep: Operation<{ readonly ms: number }, Done>;
+  readonly newTab: Operation<
+    {
+      readonly url: string;
+      readonly incognito: boolean;
+      readonly container?: string | undefined;
+    },
+    ScriptTab
+  >;
+  readonly cookies: Operation<
+    { readonly urls: readonly unknown[] },
+    readonly object[]
+  >;
+}
+
+/** Of a page, which each names beside what it takes (`OnPage`). */
+export interface PageOperations {
+  readonly url: Operation<Nothing, string>;
+  readonly title: Operation<Nothing, string>;
+  readonly goto: Operation<
+    {
+      readonly url: string;
+      readonly waitUntil: unknown;
+      readonly timeout: number;
+    },
+    Done
+  >;
+  readonly reload: Operation<
+    { readonly waitUntil: unknown; readonly timeout: number },
+    Done
+  >;
+  readonly loadState: Operation<
+    { readonly state: unknown; readonly timeout: number },
+    Done
+  >;
+  readonly content: Operation<Nothing, unknown>;
+  readonly ariaSnapshot: Operation<Nothing, string>;
+  readonly evaluate: Operation<
+    {
+      readonly expression: string;
+      readonly isFunction: boolean;
+      readonly arg: unknown;
+      readonly hasArg: boolean;
+    },
+    unknown
+  >;
+  readonly screenshot: Operation<
+    {
+      readonly path: unknown;
+      readonly fullPage: boolean;
+      readonly type: "png" | "jpeg";
+    },
+    string
+  >;
+  readonly bringToFront: Operation<Nothing, Done>;
+  readonly close: Operation<Nothing, Done>;
+  readonly fillLogin: Operation<
+    { readonly user: string | undefined; readonly otp: boolean },
+    object
+  >;
+  readonly locator: Operation<
+    {
+      readonly action: LocatorAction;
+      readonly steps: readonly LocatorStep[];
+      /** How the script wrote it, for what is said of it. */
+      readonly description: string;
+      /** What `action` takes. */
+      readonly args: object;
+    },
+    unknown
+  >;
+}
+
+/** Of the elements a locator matches. */
+export interface LocatorOperations {
+  readonly count: Operation<Nothing, number>;
+  readonly click: Operation<
+    {
+      readonly button: unknown;
+      readonly clickCount: unknown;
+      readonly modifiers: unknown;
+    },
+    Done
+  >;
+  readonly hover: Operation<Nothing, Done>;
+  readonly fill: Operation<{ readonly value: string }, Done>;
+  readonly type: Operation<{ readonly text: string }, Done>;
+  readonly press: Operation<{ readonly key: string }, Done>;
+  readonly check: Operation<{ readonly checked: boolean }, Done>;
+  readonly selectOption: Operation<
+    { readonly values: readonly unknown[] },
+    readonly string[]
+  >;
+  readonly textContent: Operation<Nothing, unknown>;
+  readonly innerText: Operation<Nothing, unknown>;
+  readonly inputValue: Operation<Nothing, unknown>;
+  readonly getAttribute: Operation<{ readonly name: string }, unknown>;
+  readonly isVisible: Operation<Nothing, unknown>;
+  readonly isChecked: Operation<Nothing, unknown>;
+  readonly waitFor: Operation<
+    { readonly state: unknown; readonly timeout: number },
+    Done
+  >;
+}
+
+export type RunOperation = keyof RunOperations;
+export type PageOperation = keyof PageOperations;
+export type ScriptOperation = RunOperation | PageOperation;
+export type LocatorAction = keyof LocatorOperations;
+
+type Takes<Table, Name extends keyof Table> = Table[Name] extends {
+  readonly takes: infer Taken extends object;
+}
+  ? Taken
+  : never;
+export type Answer<Table, Name extends keyof Table> = Table[Name] extends {
+  readonly answers: infer Answered;
+}
+  ? Answered
+  : never;
+export type RunTakes<Op extends RunOperation> = Takes<RunOperations, Op>;
+export type PageTakes<Op extends PageOperation> = Takes<PageOperations, Op>;
+export type LocatorTakes<Action extends LocatorAction> = Takes<
+  LocatorOperations,
+  Action
+>;
+/** The page an operation of one is on, by its tab's id. */
+export interface OnPage {
+  readonly page: BrowserTabId;
+}
+
+/** `Taken` as main has it, from the script: each member there is, of any value. */
+type Said<Taken> = { readonly [Key in keyof Taken]?: unknown };
+
+/** An operation asked for, as main reads it: by its name, what it takes. */
+export type AskedOfRun = {
+  [Op in RunOperation]: { readonly op: Op; readonly args: Said<RunTakes<Op>> };
+}[RunOperation];
+export type AskedOfPage = {
+  [Op in PageOperation]: {
+    readonly op: Op;
+    readonly args: Said<PageTakes<Op> & OnPage>;
+  };
+}[PageOperation];
+export type AskedOfLocator = {
+  [Action in LocatorAction]: {
+    readonly action: Action;
+    readonly args: Said<LocatorTakes<Action>>;
+  };
+}[LocatorAction];
 
 /** The first message, with the port: the script, and the tabs as they are. */
 export interface ScriptStart {
@@ -33,7 +224,7 @@ export interface ScriptStart {
   readonly filename: string;
   readonly tabs: readonly ScriptTab[];
   /** The tab `page` is, or none. */
-  readonly current: number | null;
+  readonly current: BrowserTabId | null;
 }
 
 export type ToScript =
@@ -54,8 +245,8 @@ export type ToScript =
   | {
       /** A tab opened from another (`page.on('popup')`). */
       readonly kind: "popup";
-      readonly page: number;
-      readonly opener: number;
+      readonly page: BrowserTabId;
+      readonly opener: BrowserTabId;
       readonly tabs: readonly ScriptTab[];
     };
 
@@ -63,6 +254,7 @@ export type FromScript =
   | {
       readonly kind: "call";
       readonly id: number;
+      /** A `ScriptOperation`, or whatever the script says. */
       readonly op: string;
       /** The arguments, as JSON text. */
       readonly args: string;

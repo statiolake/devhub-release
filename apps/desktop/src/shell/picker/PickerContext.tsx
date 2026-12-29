@@ -16,10 +16,19 @@
  * used to be pushed to nobody at all.
  */
 
+import { endsPicker } from "../../ipc/workspaceOpening";
+import type { PendingId } from "../../model/conversation";
+import type { ConfirmationId } from "../../model/intents";
+import type { PastSession, PreviewLine } from "../../model/pastSession";
 import type { GitHubLogin } from "../../model/github";
 import type { SshConfigHost } from "../../model/sshConfig";
 import type { RequestedLocation } from "../../model/location";
-import type { SessionId } from "../../model/ids";
+import type {
+  SessionId,
+  AgentId,
+  WorkspaceId,
+  AgentProfileId,
+} from "../../model/ids";
 import {
   createContext,
   useCallback,
@@ -36,11 +45,7 @@ import type {
   AppLoadState,
   AppOutcomeWire,
 } from "../../ipc/appShell";
-import type {
-  PastSessionWire,
-  SessionPreviewLineWire,
-} from "../../ipc/sessions";
-import type { ResumeElsewhere } from "../../ipc/picker";
+import type { ResumeElsewhere, WorktreeAnswer } from "../../ipc/picker";
 import type {
   AssignmentBranchWire,
   BranchListWire,
@@ -186,15 +191,15 @@ export interface PickerValue {
    */
   readonly listAgentSessions: (
     place: RequestedLocation,
-    profileId: string,
-  ) => Promise<readonly PastSessionWire[]>;
+    profileId: AgentProfileId,
+  ) => Promise<readonly PastSession[]>;
   /** The last exchanges of one of them. Throws the reason it cannot read them. */
   readonly previewAgentSession: (
     place: RequestedLocation,
-    profileId: string,
+    profileId: AgentProfileId,
     session: SessionId,
     cwd: string,
-  ) => Promise<readonly SessionPreviewLineWire[]>;
+  ) => Promise<readonly PreviewLine[]>;
   /** An earlier session of another worktree, gone on with in that worktree. */
   readonly resumeSessionElsewhere: (
     request: ResumeElsewhere,
@@ -204,7 +209,7 @@ export interface PickerValue {
   readonly agentActions: () => Promise<readonly AgentActionWire[]>;
   /** Say one of them to a running agent. Queued, not sent. */
   readonly runAgentAction: (
-    agentId: string,
+    agentId: AgentId,
     actionId: string,
   ) => Promise<AppOutcomeWire>;
   /**
@@ -214,14 +219,14 @@ export interface PickerValue {
    * goes is still the idle gate's decision, and may already have been reached.
    */
   readonly confirmInjection: (
-    agentId: string,
-    injectionId: string,
+    agentId: AgentId,
+    injectionId: PendingId,
     text: string,
   ) => Promise<AppOutcomeWire>;
   /** Drop a queued message without sending it. The agent keeps running. */
   readonly cancelInjection: (
-    agentId: string,
-    injectionId: string,
+    agentId: AgentId,
+    injectionId: PendingId,
   ) => Promise<AppOutcomeWire>;
   /**
    * Answer the three-way question about a worktree main is closing.
@@ -230,8 +235,8 @@ export interface PickerValue {
    * it does not carry out either answer itself. Throws git's reason.
    */
   readonly answerWorktreeClose: (
-    workspaceId: string,
-    answer: "close" | "delete",
+    workspaceId: WorkspaceId,
+    answer: WorktreeAnswer,
   ) => Promise<AppOutcomeWire>;
 
   readonly pendingConfirmation: PendingConfirmation | null;
@@ -311,7 +316,16 @@ export function PickerProvider({
     (intent: AppIntentWire) => model.dispatch(intent, setPendingConfirmation),
     [model],
   );
-  const applySnapshot = model.applySnapshot;
+  /** What an act came to, once the state it left is the page's. */
+  const landed = useCallback(
+    <Outcome extends { readonly snapshot: AppOutcomeWire["snapshot"] }>(
+      outcome: Outcome,
+    ): Outcome => {
+      model.applySnapshot(outcome.snapshot);
+      return outcome;
+    },
+    [model],
+  );
   const agentProfiles = useModel(["agentProfiles"], (one) => one.agentProfiles);
   const picker = useWorkspacePickerRun(bridge, reportFailure);
 
@@ -326,11 +340,10 @@ export function PickerProvider({
    */
   const applyOpening = useCallback(
     (outcome: AppOutcomeWire) => {
-      applySnapshot(outcome.snapshot);
       picker.settle();
-      return outcome;
+      return landed(outcome);
     },
-    [applySnapshot, picker],
+    [landed, picker],
   );
 
   const confirmPending = useCallback(
@@ -366,8 +379,10 @@ export function PickerProvider({
     );
   }, []);
 
-  const value = useMemo<PickerValue>(
-    () => ({
+  const value = useMemo<PickerValue>(() => {
+    const leaveLookup = () => void bridge.cancelPickerLookup();
+    const leaveAct = () => void bridge.leaveSheetAct();
+    return {
       state,
       dispatch,
       reportFailure,
@@ -409,42 +424,30 @@ export function PickerProvider({
         ),
       projectDefaultDirectory: () => bridge.projectDefaultDirectory(),
       cloneParentDirectories: (signal) => {
-        signal?.addEventListener("abort", () => {
-          void bridge.cancelPickerLookup();
-        });
+        signal?.addEventListener("abort", leaveLookup);
         return bridge.cloneParentDirectories();
       },
       githubLogin: () => bridge.githubLogin(),
       findIssueRepositories: (issueUrl, signal) => {
         // Main keeps one lookup and cancels it by name of being the one that is
         // running, so there is nothing to pass and nothing to match up.
-        signal?.addEventListener("abort", () => {
-          void bridge.cancelPickerLookup();
-        });
+        signal?.addEventListener("abort", leaveLookup);
         return bridge.findIssueRepositories(issueUrl);
       },
       cloneRepository: (url, parentDirectory, signal) => {
-        signal?.addEventListener("abort", () => {
-          void bridge.leaveSheetAct();
-        });
+        signal?.addEventListener("abort", leaveAct);
         return bridge.cloneRepository(url, parentDirectory);
       },
       assignmentBranch: (url, place, signal) => {
-        signal?.addEventListener("abort", () => {
-          void bridge.cancelPickerLookup();
-        });
+        signal?.addEventListener("abort", leaveLookup);
         return bridge.assignmentBranch(url, place);
       },
       fetchForAssignment: (place, signal) => {
-        signal?.addEventListener("abort", () => {
-          void bridge.cancelPickerLookup();
-        });
+        signal?.addEventListener("abort", leaveLookup);
         return bridge.fetchForAssignment(place);
       },
       prepareIssueFolder: (request, signal) => {
-        signal?.addEventListener("abort", () => {
-          void bridge.leaveSheetAct();
-        });
+        signal?.addEventListener("abort", leaveAct);
         return bridge.prepareIssueFolder(request);
       },
       assignIssue: async (request) =>
@@ -459,31 +462,21 @@ export function PickerProvider({
 
       agentActions: () => asItStands(bridge.onAgentActions),
       runAgentAction: async (agentId, actionId) => {
-        const outcome = await bridge.runAgentAction(agentId, actionId);
-        applySnapshot(outcome.snapshot);
-        return outcome;
+        return landed(await bridge.runAgentAction(agentId, actionId));
       },
       // Confirming and cancelling both change what the agent's row says about
       // its queue — waiting for a prompt, or cancelled — so the page is handed
       // the state that says so rather than finding out on the next poll.
       confirmInjection: async (agentId, injectionId, text) => {
-        const outcome = await bridge.confirmInjection(
-          agentId,
-          injectionId,
-          text,
+        return landed(
+          await bridge.confirmInjection(agentId, injectionId, text),
         );
-        applySnapshot(outcome.snapshot);
-        return outcome;
       },
       cancelInjection: async (agentId, injectionId) => {
-        const outcome = await bridge.cancelInjection(agentId, injectionId);
-        applySnapshot(outcome.snapshot);
-        return outcome;
+        return landed(await bridge.cancelInjection(agentId, injectionId));
       },
       answerWorktreeClose: async (workspaceId, answer) => {
-        const outcome = await bridge.answerWorktreeClose(workspaceId, answer);
-        applySnapshot(outcome.snapshot);
-        return outcome;
+        return landed(await bridge.answerWorktreeClose(workspaceId, answer));
       },
 
       pendingConfirmation,
@@ -492,22 +485,21 @@ export function PickerProvider({
         setPendingConfirmation(null);
       },
       adoptConfirmation,
-    }),
-    [
-      adoptConfirmation,
-      agentProfiles,
-      applyOpening,
-      applySnapshot,
-      bridge,
-      confirmPending,
-      dispatch,
-      folderChooser,
-      pendingConfirmation,
-      picker,
-      reportFailure,
-      state,
-    ],
-  );
+    };
+  }, [
+    adoptConfirmation,
+    agentProfiles,
+    applyOpening,
+    landed,
+    bridge,
+    confirmPending,
+    dispatch,
+    folderChooser,
+    pendingConfirmation,
+    picker,
+    reportFailure,
+    state,
+  ]);
 
   return (
     <PickerContext.Provider value={value}>{children}</PickerContext.Provider>
@@ -566,7 +558,7 @@ function useWorkspacePickerRun(
   const buffered = useRef<WorkspacePickerEvent[]>([]);
 
   const process = useCallback((event: WorkspacePickerEvent) => {
-    if (event.operationId !== operation.current) return;
+    if (event.searchId !== operation.current) return;
     if (event.kind === "started") {
       sequence.current = event.sequence;
       setCandidates([]);
@@ -584,7 +576,7 @@ function useWorkspacePickerRun(
           ? current
           : [...current, event],
       );
-    } else if (event.kind === "completed" || event.kind === "cancelled") {
+    } else if (endsPicker(event)) {
       if (event.kind === "completed") {
         setLeftOut(event.leftOut);
         setUnanswered(event.unanswered?.shown);
@@ -619,9 +611,9 @@ function useWorkspacePickerRun(
       operation.current = null;
       sequence.current = -1;
       buffered.current = [];
-      let operationId: string;
+      let searchId: string;
       try {
-        operationId = await bridge.startWorkspacePicker(query);
+        searchId = await bridge.startWorkspacePicker(query);
       } catch (error: unknown) {
         // Recovers in place: the picker stops claiming to be searching. The
         // failure itself is reported, not explained here.
@@ -632,12 +624,12 @@ function useWorkspacePickerRun(
         return;
       }
       if (generation !== startGeneration.current) return;
-      operation.current = operationId;
+      operation.current = searchId;
       sequence.current = -1;
       const pending = buffered.current;
       buffered.current = [];
       for (const event of pending) {
-        if (event.operationId === operationId) processRef.current(event);
+        if (event.searchId === searchId) processRef.current(event);
       }
     },
     [bridge, reportFailure],
@@ -679,7 +671,7 @@ function useWorkspacePickerRun(
  */
 function confirmIntent(
   purpose: PendingConfirmation["purpose"]["kind"],
-  confirmationId: string,
+  confirmationId: ConfirmationId,
   save: boolean,
 ): AppIntentWire {
   switch (purpose) {

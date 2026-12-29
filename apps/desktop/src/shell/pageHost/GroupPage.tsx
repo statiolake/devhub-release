@@ -27,6 +27,9 @@
  *   an Agent's composer has one (`useGroupField`).
  */
 
+import { isWhole } from "../../model/jsonValue";
+import { useVoiceHere } from "../conversation/FieldDictation";
+import type { WorkspaceId } from "../../model/ids";
 import { HELD_WORD } from "../../model/taskState";
 import {
   memo,
@@ -44,21 +47,26 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { PageHostBridge } from "../../ipc/contract";
 import type { GroupAction, GroupWire } from "../../ipc/group";
-import { cameBack, draftOf } from "../../model/draft";
+import { cameBack, draftOf, type CaretText } from "../../model/draft";
 import {
   EVERYONE_HANDLE,
   mentionBeingTyped,
   mentionsIn,
   type GroupEntry,
+  handleOf,
+  GROUP_IS_EMPTY,
 } from "../../model/group";
 import { draftPlaceOf, useKeptDraft } from "../draftReport";
-import { isImeComposing } from "../../model/ime";
-import { toAppError } from "../failure";
+import { entersBy } from "../components/shell/entersBy";
+import { leavesBy } from "../components/shell/leavesBy";
+import { raise } from "../failure";
 import { shellBridge } from "../window/bridge";
 import { fieldDone, homeShown } from "../window/keyboard";
 import { OptionList, optionKey } from "../components/OptionList";
 import { walks } from "../components/ListRow";
 import { CloseIcon } from "../conversation/icons";
+import { ActivityMark } from "../conversation/ActivityLine";
+import { Notice } from "../conversation/Notice";
 import { MessageBox } from "../conversation/MessageBox";
 import { PersonBubble } from "../conversation/UserView";
 import { remarkUrls } from "../conversation/remarkUrls";
@@ -66,30 +74,25 @@ import { Answers } from "../components/shell/Answers";
 import { StatusMark, agentStatus } from "../components/StatusMark";
 import { agentStatusWord } from "../../model/agentStatus";
 import { Empty, Waiting } from "../components/shell/SurfaceState";
-import type { VoiceApi } from "../../ipc/voice";
 import { usePageDrop } from "../pageDrops/registry";
 import { groupDrop } from "../pageDrops/groupDrop";
 import { usePageHost } from "./pageHostBridge";
 import { keptClear } from "../toasts/clearPlaces";
 
+const ADD_MEMBER_LABEL = "メンバーを追加";
+
 const REMARK = [remarkGfm, remarkUrls];
 
-function raise(error: unknown): void {
-  shellBridge().raiseFailure(toAppError(error));
-}
+const raised = (error: unknown): void => {
+  raise(shellBridge(), error);
+};
 
-/** What is being written to the group, and where the caret is in it. */
-interface Written {
-  readonly text: string;
-  readonly caret: number;
-}
-
-const NOTHING: Written = { text: "", caret: 0 };
+const NOTHING: CaretText = { text: "", caret: 0 };
 
 /** The group's field, whether or not it is drawn. */
 interface GroupField {
-  readonly written: Written;
-  readonly write: (next: Written) => void;
+  readonly written: CaretText;
+  readonly write: (next: CaretText) => void;
   /** Send what is written: the field is empty at once, and what is refused comes back. */
   readonly send: () => void;
   /** Tell main the draft now. */
@@ -104,11 +107,11 @@ interface GroupField {
  */
 function useGroupField(
   bridge: PageHostBridge,
-  workspaceId: string,
+  workspaceId: WorkspaceId,
   group: GroupWire | undefined,
 ): GroupField {
   const [written, setWritten] = useState(NOTHING);
-  const [going, setGoing] = useState<readonly Written[]>([]);
+  const [going, setGoing] = useState<readonly CaretText[]>([]);
   // A group taken back whole (「取り消す」) is as it was before it was made,
   // and its draft is gone, here as in main.
   const made =
@@ -132,7 +135,7 @@ function useGroupField(
           : cameBack(kept, now.text, now.caret),
       );
     },
-    raise,
+    raised,
   );
   const send = () => {
     const one = written;
@@ -149,7 +152,7 @@ function useGroupField(
           if (now.text.trim() === "") return one;
           return cameBack(one.text, now.text, now.caret);
         });
-        raise(error);
+        raised(error);
       },
     );
   };
@@ -165,7 +168,7 @@ export function GroupChatPage({
   workspaceId,
   visible,
 }: {
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   readonly visible: boolean;
 }) {
   const { bridge } = usePageHost();
@@ -175,7 +178,7 @@ export function GroupChatPage({
   useEffect(() => bridge.onGroup(setGroup), [bridge]);
   const act = useCallback(
     (action: GroupAction) => {
-      void bridge.groupAct(action).catch(raise);
+      void bridge.groupAct(action).catch(raised);
     },
     [bridge],
   );
@@ -188,13 +191,18 @@ export function GroupChatPage({
   return <GroupPage group={group} act={act} field={field} />;
 }
 
+/** A part of the page: the group it draws, and what a press in it does. */
+interface GroupPartProps {
+  readonly group: GroupWire;
+  readonly act: (action: GroupAction) => void;
+}
+
 export function GroupPage({
   group,
   act,
   field,
-}: {
+}: Pick<GroupPartProps, "act"> & {
   readonly group: GroupWire | undefined;
-  readonly act: (action: GroupAction) => void;
   readonly field: GroupField;
 }) {
   if (group === undefined) return <Waiting label="グループを読み込み中…" />;
@@ -215,13 +223,7 @@ export function GroupPage({
 }
 
 // Not drawn again for a key typed in the field.
-const Members = memo(function Members({
-  group,
-  act,
-}: {
-  readonly group: GroupWire;
-  readonly act: (action: GroupAction) => void;
-}) {
+const Members = memo(function Members({ group, act }: GroupPartProps) {
   const [renaming, setRenaming] = useState<string | undefined>(undefined);
   /** The field's handle taken, once: Enter also takes the keyboard from it. */
   const rename = (
@@ -251,11 +253,8 @@ const Members = memo(function Members({
               rename(member, event.currentTarget);
             }}
             onKeyDown={(event) => {
-              if (event.key !== "Enter" && event.key !== "Escape") return;
-              // One an input method takes names nothing.
-              if (isImeComposing(event.nativeEvent)) return;
-              if (event.key === "Escape")
-                event.currentTarget.value = member.handle;
+              if (leavesBy(event)) event.currentTarget.value = member.handle;
+              else if (!entersBy(event)) return;
               rename(member, event.currentTarget);
               fieldDone(event.currentTarget);
             }}
@@ -288,14 +287,16 @@ const Members = memo(function Members({
       {group.others.length === 0 ? null : (
         <select
           className="mac-popup group-join"
-          aria-label="メンバーを追加"
+          aria-label={ADD_MEMBER_LABEL}
           value=""
           onChange={(event) => {
-            const agentId = event.currentTarget.value;
-            if (agentId !== "") act({ kind: "join", agentId });
+            const chosen = event.currentTarget.value;
+            const other = group.others.find((one) => one.agentId === chosen);
+            if (other !== undefined)
+              act({ kind: "join", agentId: other.agentId });
           }}
         >
-          <option value="">メンバーを追加…</option>
+          <option value="">{`${ADD_MEMBER_LABEL}…`}</option>
           {group.others.map((one) => (
             <option
               key={one.agentId}
@@ -317,13 +318,7 @@ const Members = memo(function Members({
  * The log, in the conversation's scroll and with its rows: nothing said yet
  * is the one empty state, saying what the group is for and how to begin.
  */
-const Log = memo(function Log({
-  group,
-  act,
-}: {
-  readonly group: GroupWire;
-  readonly act: (action: GroupAction) => void;
-}) {
+const Log = memo(function Log({ group, act }: GroupPartProps) {
   const end = useRef<HTMLDivElement>(null);
   const last = group.log.length;
   const floored = group.floor !== undefined || group.queue.length > 0;
@@ -341,11 +336,11 @@ const Log = memo(function Log({
           />
         ) : (
           <Empty
-            title="グループにメンバーがいません"
+            title={GROUP_IS_EMPTY}
             message={`マスターとこのワークスペースのエージェントが、1 つの会話で話す場所です。${
               group.others.length > 0
-                ? "「メンバーを追加…」で加えてから、下に書き込みます"
-                : "エージェントを始めると、ここに「メンバーを追加…」が出ます"
+                ? `「${ADD_MEMBER_LABEL}…」で加えてから、下に書き込みます`
+                : `エージェントを始めると、ここに「${ADD_MEMBER_LABEL}…」が出ます`
             }（入れるのは、このワークスペースの GUI エージェントだけです）。`}
           />
         )
@@ -430,11 +425,7 @@ function Entry({
     case "note":
       return (
         <div className="conversation-entry" data-kind="notice">
-          <div className="conversation-notice" data-level="info">
-            <div className="conversation-notice-body">
-              <span className="conversation-notice-text">{entry.text}</span>
-            </div>
-          </div>
+          <Notice level="info" text={entry.text} />
         </div>
       );
   }
@@ -465,13 +456,7 @@ function NoPicture({ alt }: { readonly alt?: string }) {
  * is doing: the working mark (or the waiting one) and the words, at the
  * log's end.
  */
-function Floor({
-  group,
-  act,
-}: {
-  readonly group: GroupWire;
-  readonly act: (action: GroupAction) => void;
-}) {
+function Floor({ group, act }: GroupPartProps) {
   const floor = group.floor;
   if (floor === undefined && group.queue.length === 0) return null;
   return (
@@ -481,10 +466,8 @@ function Floor({
       role="status"
       aria-live="polite"
     >
-      {floor === undefined ? null : floor.state === "answering" ? (
-        <span className="mac-spinner" aria-hidden="true" />
-      ) : (
-        <span className="conversation-activity-waiting" aria-hidden="true" />
+      {floor === undefined ? null : (
+        <ActivityMark waiting={floor.state !== "answering"} />
       )}
       {floor === undefined ? null : (
         <span className="conversation-activity-label">
@@ -527,13 +510,7 @@ function Floor({
 }
 
 /** 指名 held for the person's word: the sentence, and its two answers. */
-const Held = memo(function Held({
-  group,
-  act,
-}: {
-  readonly group: GroupWire;
-  readonly act: (action: GroupAction) => void;
-}) {
+const Held = memo(function Held({ group, act }: GroupPartProps) {
   if (group.held.length === 0) return null;
   const more = group.budget > 0 ? group.budget : 1;
   return (
@@ -581,16 +558,12 @@ function Input({
   group,
   act,
   field,
-}: {
-  readonly group: GroupWire;
-  readonly act: (action: GroupAction) => void;
-  readonly field: GroupField;
-}) {
+}: GroupPartProps & { readonly field: GroupField }) {
   const { text, caret } = field.written;
   const [pick, setPick] = useState(0);
   const box = useRef<HTMLTextAreaElement>(null);
   const listId = useId();
-  const voice = useMemo(() => shellBridge().voice as VoiceApi | undefined, []);
+  const voice = useVoiceHere();
   // Drawn again, or its words put in from elsewhere: the caret is in its place.
   useLayoutEffect(() => {
     const own = box.current;
@@ -621,8 +594,6 @@ function Input({
         );
   const highlighted = Math.min(pick, offers.length - 1);
   const { agentIds, everyone, unknown } = mentionsIn(text, members);
-  const handleOf = (agentId: string) =>
-    group.members.find((one) => one.agentId === agentId)?.handle ?? agentId;
   const complete = (handle: string) => {
     if (typing === undefined) return;
     const next = `${text.slice(0, typing.start)}@${handle} ${text.slice(caret)}`;
@@ -657,7 +628,10 @@ function Input({
   return (
     <div className="conversation-composer group-composer" onBlur={field.flush}>
       {offers.length === 0 ? null : (
-        <div className="conversation-completions mac mac-float">
+        <div
+          className="conversation-completions mac mac-float"
+          data-over="control"
+        >
           <OptionList
             id={listId}
             label="ハンドルの候補"
@@ -686,7 +660,7 @@ function Input({
         onSend={send}
         onKey={onKey}
         voice={voice}
-        reportFailure={raise}
+        reportFailure={raised}
         fieldProps={{
           ...(writable ? { "data-focus-home": "" } : {}),
           ...walks(offers.length > 0 ? listId : undefined, highlighted),
@@ -704,7 +678,7 @@ function Input({
                     ? "宛先: 全員（ランダムな順）"
                     : agentIds.length === 0
                       ? "宛先なし: 誰も答えない（@ で呼ぶ）"
-                      : `宛先: ${agentIds.map(handleOf).join(" → ")}`}
+                      : `宛先: ${agentIds.map((agentId) => handleOf(group.members, agentId)).join(" → ")}`}
             </span>
             <label className="group-budget">
               議論
@@ -717,8 +691,7 @@ function Input({
                 aria-label="1 ラウンドに指名で始まるターン数"
                 onChange={(event) => {
                   const budget = Number(event.currentTarget.value);
-                  if (Number.isInteger(budget) && budget >= 0)
-                    act({ kind: "budget", budget });
+                  if (isWhole(budget, 0)) act({ kind: "budget", budget });
                 }}
               />
               ターン

@@ -22,3 +22,7 @@ export function failureReason(failure: unknown, what: string): string {
 		console.warn(`[devhub] ${what}: ${withoutLinks(message)}`);
 	return shown;
 }
+
+/** `failureReason` of reading `what`, which failed. */
+export const unreadReason = (failure: unknown, what: string): string =>
+	failureReason(failure, `${what} was not read`);

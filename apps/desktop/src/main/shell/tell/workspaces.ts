@@ -3,7 +3,7 @@
  * (`devhub --tell workspace list`): in the order the Sidebar draws them.
  */
 
-import type { DirectOf } from "../../../model/wire.js";
+import type { DirectOf } from "../../../model/drawnOrder.js";
 import { drawnAgent } from "../../../model/drawnAgent.js";
 import { type TellWorkspace, type TellPorts } from "../../cli/tell/ports.js";
 import { orderWorkspaces } from "../../../model/workspaceOrder.js";

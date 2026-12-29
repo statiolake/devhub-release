@@ -4,6 +4,7 @@
  * along: every chord that goes somewhere, Back and Forward.
  */
 
+import type { HostedPage } from "../ptyHost/client.js";
 import type { BrowserTabRef } from "../../ipc/browser.js";
 import { LIGHTBOX_CALLS } from "../../ipc/lightbox.js";
 import type { Pushed } from "../../ipc/calls.js";
@@ -32,6 +33,8 @@ import type { ChordEffects } from "./keyboard.js";
 import { pageIntent } from "../../ipc/appShell.js";
 import { shellWindow } from "./shellWindow.js";
 
+const PLACE_AGAIN_LABEL = "もう一度";
+
 /** The find commands, by what each asks of the page. */
 const FIND_COMMANDS = [
 	["open", "find_in_page"],
@@ -53,6 +56,9 @@ export interface KeyboardPlacePorts {
 	readonly dispatch: (intent: UserIntent) => void;
 	readonly tell: <T>(push: Pushed<T>, payload: NoInfer<T>) => void;
 }
+
+/** A page with a lightbox on it, as it is told to put it away. */
+type LightboxPage = Pick<HostedPage, "id" | "isDestroyed" | "send">;
 
 /** Where the window's keyboard is, and a move that takes it along. */
 export class KeyboardPlace {
@@ -160,10 +166,7 @@ export class KeyboardPlace {
 	}
 
 	/** The pages with a lightbox open on them (`LIGHTBOX_CALLS.lightboxOpen`). */
-	readonly #lightboxPages = new Map<
-		number,
-		{ isDestroyed(): boolean; send(channel: string): void }
-	>();
+	readonly #lightboxPages = new Map<number, LightboxPage>();
 
 	/**
 	 * Back or Forward through the places the window has shown, raised by main.
@@ -233,6 +236,10 @@ export class KeyboardPlace {
 	 * The person put the keyboard in the content area, by a click there: it
 	 * is not in the Sidebar any more, and the next move in the tree takes it
 	 * along.
+	 *
+	 * Where the arrangement said "the Sidebar" it says something else now, so
+	 * the window is told the new one before it is asked to act on it; where it
+	 * did not, it is the one the last change of the projection said.
 	 */
 	leftForContent(): void {
 		const left = this.inSidebar;
@@ -274,11 +281,11 @@ export class KeyboardPlace {
 		this.#ports.notices.report({
 			key: KEYBOARD_MISSED,
 			summary: "キーがペーンに届いていません。",
-			detail: "「もう一度」で、選んでいるペーンにキーを置き直します。",
+			detail: `「${PLACE_AGAIN_LABEL}」で、選んでいるペーンにキーを置き直します。`,
 			technical: said,
 			actions: [
 				{
-					label: "もう一度",
+					label: PLACE_AGAIN_LABEL,
 					run: () => {
 						this.placeOnSurface();
 					},
@@ -310,13 +317,7 @@ export class KeyboardPlace {
 	 * would put the keys in the wrong pane.
 	 */
 	placeOnSurface(): void {
-		// The arrangement said "the Sidebar" a moment ago and says something
-		// else now, so the window is told the new one before it is asked to
-		// act on it. Said only then: otherwise the arrangement is the one the
-		// last change of the projection said.
-		const left = this.inSidebar;
-		this.inSidebar = false;
-		if (left) this.#ports.pages().publishLayoutState();
+		this.leftForContent();
 		shellWindow().focusSurface();
 	}
 
@@ -340,14 +341,7 @@ export class KeyboardPlace {
 	}
 
 	/** A page says whether it has a lightbox open. */
-	lightboxOpen(
-		page: {
-			readonly id: number;
-			isDestroyed(): boolean;
-			send(channel: string): void;
-		},
-		open: boolean,
-	): void {
+	lightboxOpen(page: LightboxPage, open: boolean): void {
 		if (open) this.#lightboxPages.set(page.id, page);
 		else this.#lightboxPages.delete(page.id);
 	}

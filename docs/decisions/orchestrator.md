@@ -1,9 +1,6 @@
 # The Orchestrator: decision records
 
-Why `docs/orchestrator.md` is as it is, and what it replaced. Append-only, the oldest first:
-a record is never edited to match a later change; a later decision is a new
-record that names the one it changes. The specification says only what is,
-and names no record.
+Why `docs/orchestrator.md` is as it is, and what it replaced. How a record is kept: [README](../README.md#decision-records).
 
 ## Leader turns are forked by DevHub, at the process level
 

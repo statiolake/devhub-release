@@ -29,6 +29,7 @@
  * reason anybody could name. `LOCAL_CADENCE` (`local.ts`) states this machine's
  * numbers directly, which is the honest shape for a machine with no latency.
  */
+import { clamp } from "../../model/clamp.js";
 
 /** What fraction of the wall clock a reconcile loop may spend in flight. */
 export const RECONCILE_DUTY_CYCLE = 8;
@@ -52,12 +53,10 @@ export function remoteReconcileIntervalMs(medianRoundTripMs: number): number {
 		// is that DevHub cannot say what it costs.
 		return REMOTE_RECONCILE_CEILING_MS;
 	}
-	return Math.min(
+	return clamp(
+		Math.round(RECONCILE_DUTY_CYCLE * medianRoundTripMs),
+		REMOTE_RECONCILE_FLOOR_MS,
 		REMOTE_RECONCILE_CEILING_MS,
-		Math.max(
-			REMOTE_RECONCILE_FLOOR_MS,
-			Math.round(RECONCILE_DUTY_CYCLE * medianRoundTripMs),
-		),
 	);
 }
 

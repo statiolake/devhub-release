@@ -4,17 +4,18 @@
  * its terminals, its worktree where the person said so, its container.
  */
 
+import { machineOf } from "./workspaceMachines.js";
 import { closingDeletesWorktree, worktreeOf } from "../../model/worktrees.js";
-import type { MachineId } from "../../model/machineId.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { EffectOf } from "../../model/coordinator.js";
 import {
 	agentsInspection,
-	busy,
 	CLEAN,
 	unsavedEditors,
 	type CloseInspectionInputs,
 	type ResourceInspection,
+	busyIfAny,
+	busyCount,
 } from "../../model/closeInspection.js";
 import type { CloseStep, DiagnosticCode } from "../../model/close.js";
 import type { Workspace } from "../../model/workspace.js";
@@ -67,8 +68,6 @@ export interface WorkspaceClosingPorts {
 	readonly notices: Notices;
 	/** What git last said of a Workspace's folder. */
 	readonly repositories: () => Pick<RepositoryStatusWatcher, "of">;
-	/** The machine a Workspace's folder is on. */
-	readonly machineOf: (workspaceId: WorkspaceId) => MachineId | undefined;
 	/** The files changed and not saved in a Workspace's Editors. */
 	readonly unsaved: (
 		workspaceId: WorkspaceId,
@@ -124,7 +123,7 @@ export class WorkspaceClosing {
 			workspace === undefined || worktree === "keep"
 				? CLEAN
 				: await this.#looseCommits(workspace),
-			agents.length - (stopping.kind === "busy" ? stopping.count : 0),
+			agents.length - busyCount(stopping),
 		);
 	}
 
@@ -135,7 +134,7 @@ export class WorkspaceClosing {
 				await this.#ports.gitCommand(runtimeFor(workspace.location)),
 				workspace.root,
 			);
-			return commits === 0 ? CLEAN : busy(commits);
+			return busyIfAny(commits);
 		} catch (error: unknown) {
 			return {
 				kind: "unknown",
@@ -347,7 +346,7 @@ export class WorkspaceClosing {
 			// A workspace the model no longer has is one nothing can be reported
 			// about — there is no machine to name — so that failure stays a
 			// failure rather than becoming a note with a hole in it.
-			const machine = this.#ports.machineOf(workspaceId);
+			const machine = machineOf(this.#ports.model(), workspaceId);
 			const left =
 				machine === undefined
 					? undefined

@@ -1,5 +1,7 @@
 /** A Workspace's browser as one of its Agents sees it: the one way in for its roads. */
 
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import { type AgentRoad } from "./audit.js";
 import type { AuditLog } from "./audit.js";
 import { type AgentControl, NotTheAgentsTurn } from "./control.js";
@@ -10,7 +12,6 @@ import {
 } from "../../model/grants.js";
 import type { PageFile } from "./pageFile.js";
 import type { PageDialog } from "./pageDialogs.js";
-import type { TabDisposition } from "./pagePolicy.js";
 import { navigationRefusal, NotAllowed } from "./policy.js";
 import type {
 	BrowserDownload,
@@ -18,6 +19,7 @@ import type {
 	BrowserTab,
 	FileInputRequest,
 	WorkspaceBrowser,
+	OpenTabOptions,
 } from "./types.js";
 import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 import {
@@ -57,7 +59,7 @@ export class AgentBrowser implements WorkspaceBrowser {
 		private readonly browser: WorkspaceBrowserImpl,
 		private readonly grants: () => readonly AgentGrant[],
 		/** The Agent: its id, and how the Sidebar names it. */
-		private readonly agent: { readonly id: string; readonly label: string },
+		private readonly agent: { readonly id: AgentId; readonly label: string },
 		/** Why it may not act, for want of `needed` (any container grant when undefined). */
 		private readonly refusal: (needed?: BrowserGrant) => string = (needed) =>
 			`not granted: ${needed ?? "full_session or private"}`,
@@ -67,7 +69,7 @@ export class AgentBrowser implements WorkspaceBrowser {
 		);
 	}
 
-	get workspaceId(): string {
+	get workspaceId(): WorkspaceId {
 		return this.browser.workspaceId;
 	}
 
@@ -91,9 +93,17 @@ export class AgentBrowser implements WorkspaceBrowser {
 		return this.browser.tabs().filter((tab) => this.visible(tab));
 	}
 
+	tab(id: BrowserTabId): BrowserTab | undefined {
+		return this.tabs().find((one) => one.id === id);
+	}
+
 	activeTab(): BrowserTab | undefined {
 		const front = this.browser.activeTab();
 		return front !== undefined && this.visible(front) ? front : undefined;
+	}
+
+	isOnScreen(tab: BrowserTab): boolean {
+		return this.browser.isOnScreen(tab);
 	}
 
 	ready(tab: BrowserTab): Promise<void> {
@@ -130,12 +140,7 @@ export class AgentBrowser implements WorkspaceBrowser {
 	/** Open a tab for the Agent, at an address it may go to (`navigationRefusal`). */
 	async openTab(
 		url: string,
-		options: {
-			readonly disposition?: TabDisposition;
-			readonly incognito?: boolean;
-			readonly named?: string;
-			readonly unkept?: () => void;
-		} = {},
+		options: OpenTabOptions = {},
 	): Promise<BrowserTab> {
 		const place = this.placeFor(options);
 		// Without プライベート there is no such tab, and a refusal is kept.
@@ -162,10 +167,10 @@ export class AgentBrowser implements WorkspaceBrowser {
 	private placeFor({
 		named,
 		incognito,
-	}: {
-		readonly incognito?: boolean;
-		readonly named?: string;
-	}): { readonly kept: boolean; readonly container: () => BrowserContainer } {
+	}: Pick<OpenTabOptions, "incognito" | "named">): {
+		readonly kept: boolean;
+		readonly container: () => BrowserContainer;
+	} {
 		const own = (container: () => BrowserContainer) => ({
 			kept: false,
 			container,
@@ -192,16 +197,16 @@ export class AgentBrowser implements WorkspaceBrowser {
 		return this.browser.containers.named(this.agent.id, "1");
 	}
 
-	activate(id: number): void {
+	activate(id: BrowserTabId): void {
 		if (this.owns(id)) this.browser.activate(id);
 	}
 
-	closeTab(id: number): void {
+	closeTab(id: BrowserTabId): void {
 		if (this.owns(id)) this.browser.closeTab(id);
 	}
 
-	private owns(id: number): boolean {
-		return this.tabs().some((tab) => tab.id === id);
+	private owns(id: BrowserTabId): boolean {
+		return this.tab(id) !== undefined;
 	}
 
 	onTabAdded(listener: (tab: BrowserTab) => void): () => void {
@@ -300,7 +305,7 @@ export class AgentBrowser implements WorkspaceBrowser {
 	}
 
 	/** This Agent acts on `tab`: it operates the page until its turn ends. */
-	touch(tab: BrowserTab, agentId: string): void {
+	touch(tab: BrowserTab, agentId: AgentId): void {
 		this.browser.touch(tab, agentId);
 	}
 }

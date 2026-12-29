@@ -27,7 +27,7 @@
  * **Where.** On the composer's top edge, or on the panels that stand on it
  * (the Agent's goal, its loop). The box can be dragged anywhere in
  * the pane by any part of it, a button included: a press that moves past
- * `DRAG_THRESHOLD` is a drag and presses nothing, one that does
+ * the threshold (`followDrag`) is a drag and presses nothing, one that does
  * not is a click. From the keyboard, ⌥ and an arrow move it while anything in
  * it has focus. Within `SMART_BUTTONS_SNAP` pixels of the composer's top or
  * right edge it snaps to it and stays anchored there as that grows and moves;
@@ -52,6 +52,8 @@
  * pointed at.
  */
 
+import { ownPixels } from "../cssZoom";
+import { repositoryOf } from "../../model/workspaceRepository";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { AgentWire } from "../../ipc/appShell";
 import type { AgentActionWire } from "../../ipc/agentActions";
@@ -82,7 +84,7 @@ import {
 } from "./smartButtonLines";
 import { useMetrics, useRoom } from "./smartButtonsMetrics";
 import { AutomaticMenu, FIRES_WHEN } from "./AutomaticMenu";
-import { DRAG_THRESHOLD } from "../../model/hand";
+import { followDrag } from "../window/pointerDrag";
 
 /**
  * How the row meets the composer it stands on: inset from its right edge past
@@ -107,9 +109,7 @@ interface SmartButtonsProps {
 export function SmartButtons({ agent, stored }: SmartButtonsProps) {
   const repositoryStatus = useAgentsPart("repositoryStatus");
   const agentActions = useAgentsPart("agentActions");
-  const repository = repositoryStatus.workspaces.find(
-    (entry) => entry.workspaceId === agent.workspaceId,
-  );
+  const repository = repositoryOf(repositoryStatus, agent.workspaceId);
   const lines = smartButtonLines(agent, repository, agentActions);
   const automatic = agentActions.filter((action) =>
     isAutomaticTrigger(action.trigger),
@@ -151,58 +151,17 @@ function SmartButtonsBox({
     undefined,
   );
   useEffect(() => () => clearTimeout(settleTimer.current), []);
-  // Whether the press under way has moved far enough to be a drag: the click
-  // it ends in is then swallowed.
-  const dragged = useRef(false);
-  // The press under way: the pointer that went down on the box, from its
-  // down until its release, and nothing else. Only its moves, with its
-  // button still held, move the box. It ends however the press ends — the
-  // release, wherever in the page it lands; the press cancelled or its
-  // capture lost; the page going out of sight; a context menu taking the
-  // pointer; a move with no button held — so a press whose end this page did
-  // not see is over, and no pointer that is only hovering can carry the box
-  // off. The page losing the focus is none of these: a press beside a
-  // browser's page that has the keys takes the focus and gives it back with
-  // the button held (`window/pointerDrag.ts`). And
-  // once dropped, the box stays where it was dropped until main answers,
-  // whatever the pointer does meanwhile.
-  const pressing = useRef<number | undefined>(undefined);
-  const [drag, setDrag] = useState<{
-    readonly pointer: { readonly x: number; readonly y: number };
-    readonly from: SmartButtonsOffset;
-    readonly to: SmartButtonsSpot | undefined;
-  }>();
+  // What gives up the press under way (`window/pointerDrag.ts`). Only that
+  // press moves the box: a pointer that is only hovering never does. Once
+  // dropped, the box stays where it was dropped until main answers, whatever
+  // the pointer does meanwhile.
+  const giveUp = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => giveUp.current?.(), []);
+  /** Where a drag has the box, from its first move until main has it there. */
+  const [dragTo, setDragTo] = useState<SmartButtonsSpot>();
   // Mid-drag the box is exactly under the pointer; only going onto the
   // composer's edge and coming off it are animated (`snapGlide.ts`).
   useSnapGlide(own);
-  /** The press is over without a drop: the box goes back to where it rests. */
-  const endPress = () => {
-    if (pressing.current === undefined) return;
-    pressing.current = undefined;
-    dragged.current = false;
-    setDrag(undefined);
-  };
-  const endPressRef = useRef(endPress);
-  endPressRef.current = endPress;
-  const pressed = drag !== undefined;
-  useEffect(() => {
-    if (!pressed) return;
-    // Bubbling, so the box's own release — which drops — is heard first.
-    const end = () => endPressRef.current();
-    const hidden = () => {
-      if (document.visibilityState === "hidden") end();
-    };
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
-    window.addEventListener("contextmenu", end);
-    document.addEventListener("visibilitychange", hidden);
-    return () => {
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-      window.removeEventListener("contextmenu", end);
-      document.removeEventListener("visibilitychange", hidden);
-    };
-  }, [pressed]);
 
   const fallback = defaultSpot(SPACING);
   const offsetOf = (spot: SmartButtonsSpot): SmartButtonsOffset =>
@@ -231,7 +190,7 @@ function SmartButtonsBox({
         : metrics.box.height + SPACING.gap
       : 0,
   );
-  const shownSpot = drag?.to ?? rest;
+  const shownSpot = dragTo ?? rest;
   const drawn = offsetOf(shownSpot);
   /** The spot a box at this offset belongs at, snapped if near the anchor. */
   const snapped = (offset: SmartButtonsOffset): SmartButtonsSpot =>
@@ -252,6 +211,8 @@ function SmartButtonsBox({
       ...(spot === undefined || sameSpot(spot, fallback) ? {} : { spot }),
     });
   };
+  const now = useRef({ metrics, snapped, place });
+  now.current = { metrics, snapped, place };
   const anchored = isAnchoredSpot(shownSpot) ? shownSpot.anchored : undefined;
   const setAutomatic = (actionId: string, on: boolean) =>
     dispatch({
@@ -271,7 +232,7 @@ function SmartButtonsBox({
       aria-orientation="horizontal"
       data-placed={stored === undefined ? "default" : "moved"}
       {...(anchored === undefined ? {} : { "data-anchored": anchored })}
-      {...(drag?.to === undefined ? {} : { "data-dragging": "" })}
+      {...(dragTo === undefined ? {} : { "data-dragging": "" })}
       {...(settling ? { "data-settling": "" } : {})}
       {...(offered.length === 0 && ticked.length === 0 && !menuOpen
         ? { "data-quiet": "" }
@@ -288,73 +249,37 @@ function SmartButtonsBox({
         if (event.button !== 0 || event.isPrimary === false) return;
         // The Auto panel's switches are its own; nothing in it moves the box.
         if ((event.target as Element).closest(".smart-buttons-menu")) return;
-        dragged.current = false;
-        pressing.current = event.pointerId;
-        setDrag({
-          pointer: { x: event.clientX, y: event.clientY },
-          from: resting,
-          to: undefined,
+        const row = event.currentTarget;
+        const from = resting;
+        const { clientX, clientY } = event;
+        let to: SmartButtonsSpot | undefined;
+        giveUp.current?.();
+        giveUp.current = followDrag(event.nativeEvent, {
+          on: (event.target as Element).closest("button") ?? row,
+          moved: (at) => {
+            const { metrics, snapped } = now.current;
+            if (metrics === undefined) return;
+            const by = {
+              x: ownPixels(row, at.clientX - clientX),
+              y: ownPixels(row, at.clientY - clientY),
+            };
+            to = snapped(draggedOffset(from, by, metrics.pane, metrics.box));
+            setDragTo(to);
+          },
+          ended: (how) => {
+            giveUp.current = undefined;
+            if (to === undefined) return;
+            if (how !== "let-go") {
+              // Over without a drop: the box goes back to where it rests.
+              setDragTo(undefined);
+              return;
+            }
+            // Held where it was dropped until main's snapshot says so, then
+            // drawn from the snapshot; a refusal goes to the page's root and
+            // the box goes back to where main still has it.
+            void now.current.place(to).finally(() => setDragTo(undefined));
+          },
         });
-      }}
-      onPointerMove={(event) => {
-        if (pressing.current !== event.pointerId) return;
-        // No button held: the press ended where this view did not hear it
-        // (another view took the pointer, the window lost focus). Hovering
-        // never moves the box.
-        if ((event.buttons & 1) === 0) {
-          endPress();
-          return;
-        }
-        if (drag === undefined || metrics === undefined) return;
-        const moved = {
-          x: event.clientX - drag.pointer.x,
-          y: event.clientY - drag.pointer.y,
-        };
-        // Under the threshold the press is a click, of whatever it is on: a
-        // double-click is two of those, and neither is a place to remember.
-        if (
-          drag.to === undefined &&
-          Math.hypot(moved.x, moved.y) < DRAG_THRESHOLD
-        ) {
-          return;
-        }
-        if (drag.to === undefined) {
-          // Now a drag. The pointer is the box's until it lets go — taken
-          // only now, so a click is never taken from the button it is on.
-          dragged.current = true;
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }
-        setDrag({
-          ...drag,
-          to: snapped(
-            draggedOffset(drag.from, moved, metrics.pane, metrics.box),
-          ),
-        });
-      }}
-      onPointerUp={(event) => {
-        if (pressing.current !== event.pointerId) return;
-        pressing.current = undefined;
-        if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        }
-        const to = drag?.to;
-        if (to === undefined) {
-          setDrag(undefined);
-          return;
-        }
-        // Held where it was dropped until main's snapshot says so, then
-        // drawn from the snapshot; a refusal goes to the page's root and
-        // the box goes back to where main still has it.
-        void place(to).finally(() => setDrag(undefined));
-      }}
-      onPointerCancel={endPress}
-      onLostPointerCapture={endPress}
-      // The click that ends a drag presses nothing, whatever it lands on.
-      onClickCapture={(event) => {
-        if (!dragged.current) return;
-        dragged.current = false;
-        event.preventDefault();
-        event.stopPropagation();
       }}
       onDoubleClick={(event) => {
         // On the box's own ground: a double-click on a button is two clicks.

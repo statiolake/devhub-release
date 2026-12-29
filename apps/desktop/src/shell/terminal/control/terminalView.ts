@@ -8,10 +8,10 @@
  * Pure: the surface's display (`display.ts`) owns the painter.
  */
 
+import { sameJson } from "../../../model/jsonValue";
 import {
   BELOW_ROWS,
   type ControlToPage,
-  type CopySpan,
   type PaneModes,
   type VtCursor,
   type VtFrame,
@@ -25,8 +25,10 @@ import {
   type HlAttr,
   type GridChanges,
   type GridView,
+  type DefaultColours,
 } from "../../grid/state";
 import type { UnderlineKind } from "../../grid/strokes";
+import type { CopySpan } from "../../../model/terminalSelection";
 
 /** The engine's number for an underline (`VtStyle.underline`). */
 const UNDERLINES: Readonly<Record<number, UnderlineKind>> = {
@@ -43,7 +45,7 @@ const UNDERLINES: Readonly<Record<number, UnderlineKind>> = {
  */
 export function hlOf(
   style: VtStyle,
-  defaults: { readonly foreground: number; readonly background: number },
+  defaults: Pick<DefaultColours, "foreground" | "background">,
 ): HlAttr {
   const hl: { -readonly [K in keyof HlAttr]: HlAttr[K] } = {};
   if (style.fg !== undefined) hl.foreground = style.fg;
@@ -109,18 +111,21 @@ export interface MarkColors {
   readonly currentText: number;
 }
 
+/** What a cell with no colours of its own is drawn in. */
+export const defaultsOf = ({
+  foreground,
+  background,
+}: Pick<DefaultColours, "foreground" | "background">): DefaultColours => ({
+  foreground,
+  background,
+  special: foreground,
+});
+
 export function newTerminalView(
-  colors: MarkColors & {
-    readonly foreground: number;
-    readonly background: number;
-  },
+  colors: MarkColors & Pick<DefaultColours, "foreground" | "background">,
 ): TerminalView {
   return {
-    state: initialGridState({
-      foreground: colors.foreground,
-      background: colors.background,
-      special: colors.foreground,
-    }),
+    state: initialGridState(defaultsOf(colors)),
     cols: 0,
     rows: 0,
     below: 0,
@@ -145,11 +150,14 @@ function hlId(view: TerminalView, key: string): number {
   return hl;
 }
 
+/** The name an engine's style has in `hlIds`. */
+const styleKey = (styleId: number): string => `style:${String(styleId)}`;
+
 /** The engine's frame into the grid. */
 function applyFrame(view: TerminalView, frame: VtFrame): void {
   for (const [styleId, style] of frame.styles)
     view.state.hl.set(
-      hlId(view, `style:${String(styleId)}`),
+      hlId(view, styleKey(styleId)),
       hlOf(style, view.state.defaults),
     );
   let { grid } = view.state;
@@ -209,7 +217,7 @@ function applyFrame(view: TerminalView, frame: VtFrame): void {
       grid.chars[at + x] = row.cells[x];
       const styleId = row.styles[x];
       grid.hls[at + x] =
-        styleId === 0 ? 0 : (view.hlIds.get(`style:${String(styleId)}`) ?? 0);
+        styleId === 0 ? 0 : (view.hlIds.get(styleKey(styleId)) ?? 0);
     }
     grid.dirty.add(row.y);
   }
@@ -289,7 +297,7 @@ function over(
  * underline: drawn over the cells in their colours, cell for cell. Empty spans take them away.
  */
 export function setMarks(view: TerminalView, marks: ViewMarks): void {
-  if (JSON.stringify(view.marks ?? null) === JSON.stringify(marks)) return;
+  if (sameJson(view.marks ?? null, marks)) return;
   view.marks = Object.values(marks).every(
     (spans: readonly CopySpan[]) => spans.length === 0,
   )

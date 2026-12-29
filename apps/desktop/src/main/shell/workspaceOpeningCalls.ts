@@ -16,10 +16,9 @@ import type { AppModel } from "../../model/appModel.js";
 import type { Config } from "../../model/config.js";
 import { abbreviateHome, workspaceLocation } from "../../model/location.js";
 import { requestedLocation } from "../../model/intents.js";
-import { namedFailure, workspaceFailure } from "../../model/failure.js";
-import { type HomeOf } from "../../model/wire.js";
-import { electron } from "../electron.js";
-import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { cancelledFailure, namedFailure } from "../../model/failure.js";
+import { type HomeOf } from "./snapshotWire.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { runtimeFor } from "../runtime/registry.js";
 import type { Runtime } from "../runtime/runtime.js";
 import type { FolderOpens } from "./folderOpens.js";
@@ -48,6 +47,7 @@ import {
 	startWorkspacePicker,
 } from "./workspacePicker.js";
 import { expandHome } from "../../model/homePath.js";
+import { chosenInDialog } from "../openDialog.js";
 
 export interface WorkspaceOpeningParts {
 	readonly folders: FolderOpens;
@@ -72,23 +72,23 @@ export interface WorkspaceOpeningParts {
 
 /** The system's own dialog for a folder. */
 export async function pickFolder(): Promise<string | undefined> {
-	const { window } = shellWindow();
-	const options: Electron.OpenDialogOptions = {
+	const [picked] = await chosenInDialog(shellWindow().window, {
 		properties: ["openDirectory", "createDirectory"],
-	};
-	const picked = window.isDestroyed()
-		? await electron.dialog.showOpenDialog(options)
-		: await electron.dialog.showOpenDialog(window, options);
-	return picked.canceled ? undefined : picked.filePaths[0];
+	});
+	return picked;
 }
 
 /** What the picker and the Issue sheet ask, answered. */
 export function answerWorkspaceOpenings(
-	ipc: Pick<PageIpc, "handle" | "on">,
+	ipc: PageAnswers,
 	parts: WorkspaceOpeningParts,
 ): void {
 	/** Ends the search under way: one runs at a time. */
 	let cancelPicker: (() => void) | undefined;
+	const stopPicker = (): void => {
+		cancelPicker?.();
+		cancelPicker = undefined;
+	};
 	const clone = async (url: string, parentDirectory: string) =>
 		cloneProject({
 			url,
@@ -105,28 +105,24 @@ export function answerWorkspaceOpenings(
 	answerCalls(ipc, WORKSPACE_OPENING_CALLS, {
 		chooseWorkspaceFolder: () => pickFolder(),
 		startWorkspacePicker: (query) => {
-			cancelPicker?.();
+			stopPicker();
 			const config = parts.config();
-			const operationId = randomUUID();
+			const searchId = randomUUID();
 			cancelPicker = startWorkspacePicker(
 				config,
 				query,
-				operationId,
+				searchId,
 				(pickerEvent: WorkspacePickerEvent) => {
 					parts.tell(WORKSPACE_OPENING_CALLS.onWorkspacePicker, pickerEvent);
 				},
 			);
-			return operationId;
+			return searchId;
 		},
-		cancelWorkspacePicker: () => {
-			cancelPicker?.();
-			cancelPicker = undefined;
-		},
+		cancelWorkspacePicker: stopPicker,
 		// Picking a candidate is the same act as opening a folder, so it takes the
 		// same path through the model: one way to add a Workspace, not two.
 		selectWorkspacePicker: async (path, create, withAgent) => {
-			cancelPicker?.();
-			cancelPicker = undefined;
+			stopPicker();
 			// A date source offers today's folder before anything has made it —
 			// see `ensureWorkspaceFolder`, which is the making, and is separate
 			// from `createProject` because the two want opposite answers to "it
@@ -150,8 +146,7 @@ export function answerWorkspaceOpenings(
 		},
 		listSelectionBranches: () => parts.folders.selectionBranches(),
 		openBranchWorkspace: async (place, branch, create, withAgent, listed) => {
-			cancelPicker?.();
-			cancelPicker = undefined;
+			stopPicker();
 			return await opened(
 				parts.operations.askedAgain(() =>
 					parts.folders.openBranch(place, branch, create, withAgent, listed),
@@ -164,8 +159,7 @@ export function answerWorkspaceOpenings(
 		// error inside the message — so the sheet that asked shows the sentence
 		// and not the catch-all.
 		createProject: async (path, withAgent) => {
-			cancelPicker?.();
-			cancelPicker = undefined;
+			stopPicker();
 			return opened(
 				parts.sheetActs.run(
 					{ failed: `${path} にプロジェクトを作成できませんでした。` },
@@ -182,8 +176,7 @@ export function answerWorkspaceOpenings(
 			);
 		},
 		cloneProject: async (url, parentDirectory, withAgent) => {
-			cancelPicker?.();
-			cancelPicker = undefined;
+			stopPicker();
 			return opened(
 				parts.sheetActs.run(cloneWords(url), async (act) => {
 					const made = await clone(url, parentDirectory);
@@ -196,7 +189,8 @@ export function answerWorkspaceOpenings(
 				}),
 			);
 		},
-		projectDefaultDirectory: () => defaultProjectDirectory(parts.config()),
+		projectDefaultDirectory: () =>
+			abbreviateHome(defaultProjectDirectory(parts.config()), homedir()),
 		// The folders a clone can go into: see `cloneParentChoices`.
 		cloneParentDirectories: async () => {
 			const config = parts.config();
@@ -208,7 +202,12 @@ export function answerWorkspaceOpenings(
 				"クローン先の候補フォルダ",
 				(cancel) => collectParentDirectories(config, cancel),
 			);
-			return { ...found, folders: cloneParentChoices(config, found.folders) };
+			return {
+				...found,
+				folders: cloneParentChoices(config, found.folders).map((path) =>
+					abbreviateHome(path, homedir()),
+				),
+			};
 		},
 		cloneRepository: async (url, parentDirectory) => {
 			return await parts.sheetActs.run(cloneWords(url), async (act) => {
@@ -231,8 +230,7 @@ export function answerWorkspaceOpenings(
 			return await readSshHosts();
 		},
 		openSshWorkspace: async (host, path, withAgent) => {
-			cancelPicker?.();
-			cancelPicker = undefined;
+			stopPicker();
 			return await opened(
 				parts.operations.askedAgain(() =>
 					parts.folders.open(
@@ -280,9 +278,10 @@ export function answerWorkspaceOpenings(
 			// person looks at a spinner. Bounded like every other lookup, and
 			// for the same reason: the parts' own timeouts say nothing about
 			// the sum, which is the number actually being waited out.
-			parts.lookups.bounded(`${url} のブランチ`, (cancel) =>
-				parts.issues.branchFor(url, place, cancel),
-			),
+			parts.lookups.bounded(`${url} のブランチ`, async (cancel) => ({
+				...(await parts.issues.branchFor(url, place, cancel)),
+				home: parts.homeOf(workspaceLocation(place)),
+			})),
 		// The fetch an assignment begins with: once, before the branch is asked
 		// about, and not under the lookup deadline — it is the one network step
 		// that has to finish, and it gets git's own timeout. Escape still stops
@@ -299,9 +298,7 @@ export function answerWorkspaceOpenings(
 					);
 				} catch (error: unknown) {
 					if (cancel.isCancelled)
-						throw namedFailure(
-							workspaceFailure("取得はキャンセルされました。"),
-						);
+						throw cancelledFailure("取得はキャンセルされました。");
 					throw namedFailure(error);
 				}
 			});

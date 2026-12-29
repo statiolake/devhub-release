@@ -1,12 +1,12 @@
 /** An Agent asked for in a Workspace of its own, over a real coordinator. */
 
+import { claude } from "../../model/agents.testKit.js";
 import type { Effect } from "../../model/coordinator.js";
 import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
-import { workspaceLocation } from "../../model/location.js";
+import { agentId, workspaceId } from "../../model/ids.js";
+import { workspaceLocation, requestedAtPath } from "../../model/location.js";
 import {
 	operationId,
-	requestedAtPath,
 	requestedLocation,
 	type ProviderEvent,
 	type UserIntent,
@@ -18,15 +18,8 @@ import {
 
 const WS = workspaceId("550e8400-e29b-41d4-a716-446655440000");
 export const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
-const PROFILE = AgentProfile.create(
-	agentProfileId("claude"),
-	"Claude",
-	"claude",
-	"claude",
-);
-
 /** A coordinator with one Agent whose launch is under way, and its completion. */
-export function launching(profile: AgentProfile = PROFILE) {
+export function launching(profile: AgentProfile = claude) {
 	const coordinator = coordinatorFor(scratchModel(), {
 		workspaceId: () => WS,
 		agentId: () => AGENT,

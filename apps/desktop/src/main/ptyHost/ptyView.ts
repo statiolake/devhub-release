@@ -15,6 +15,7 @@
  * program writes.
  */
 
+import type { PtyId } from "../../model/ptyId.js";
 import {
 	BELOW_ROWS,
 	INPUT_UNREACHED,
@@ -23,6 +24,7 @@ import {
 	type PageToControl,
 	type PaneModes,
 	type ViewEnd,
+	type EngineColors,
 } from "../../ipc/terminalControl.js";
 import { failureStack, failureText } from "../../model/failure.js";
 import { traceKeyName } from "../../model/keyTrace.js";
@@ -32,21 +34,22 @@ import type {
 	PtyInput,
 	PtySnapshot,
 	PtyStream,
+	PtySize,
 } from "../pty/ptyServer.js";
 import {
 	selectedText,
 	type Rows,
 	type Selection,
 } from "../../model/terminalSelection.js";
-import { PtyFind } from "./ptyFind.js";
+import { PtyFind, type Timers } from "./ptyFind.js";
 import { viewPlace, keptRow } from "./keptPlace.js";
 import { hostKeyTrace } from "./keyTrace.js";
 import { mouseReport } from "./mouseReport.js";
 import type { LibGhosttyVt, VtPane } from "./vt/libghosttyVt.js";
 
-export interface PtyViewOptions {
+export interface PtyViewOptions extends PtySize {
 	readonly stream: PtyStream;
-	readonly id: string;
+	readonly id: PtyId;
 	/**
 	 * Where what the person types here is written: this PTY, and with it
 	 * every other its tab broadcasts to (`PtyHost`, `broadcast`). Absent:
@@ -54,15 +57,10 @@ export interface PtyViewOptions {
 	 */
 	readonly typed?: (input: PtyInput) => Promise<void>;
 	readonly vt: LibGhosttyVt;
-	readonly cols: number;
-	readonly rows: number;
 	readonly post: (message: ControlToPage) => void;
 	readonly ended: (reason: ViewEnd) => void;
 	readonly frameMs?: number;
-	readonly timers?: {
-		set(fn: () => void, ms: number): unknown;
-		clear(handle: unknown): void;
-	};
+	readonly timers?: Timers;
 }
 
 /**
@@ -72,8 +70,9 @@ export interface PtyViewOptions {
  */
 const UNSAID_MODES = [9, 1004, 1007] as const;
 
+/** How many frames a page may be behind before the next waits for it. */
 const MAX_UNACKED = 4;
-/** As the control client's (`ACK_STALL_MS`): a page that lost count. */
+/** How long it is waited for: past it the page has lost count. */
 const ACK_STALL_MS = 1000;
 const NODE_TIMERS = {
 	set: (fn: () => void, ms: number): unknown => setTimeout(fn, ms),
@@ -85,6 +84,11 @@ export class PtyView {
 	#engine: VtPane | undefined;
 	/** The history `#engine` was opened to keep, which it has for its life. */
 	#keeps = 0;
+	/**
+	 * The picture `#engine` began from was a full-screen program's, which has
+	 * nothing of the screen and the history under it (`captureWords`).
+	 */
+	#overUnread = false;
 	#watch: { dispose(): void } | undefined;
 	#clipboard: { dispose(): void } | undefined;
 	/** Which watch is current: an older one's events are dropped. */
@@ -108,9 +112,7 @@ export class PtyView {
 	#moved = 0;
 	/** `wheel` messages taken since the last frame (`VtFrame.wheels`). */
 	#wheels = 0;
-	#colors:
-		| { foreground: number; background: number; palette?: readonly number[] }
-		| undefined;
+	#colors: EngineColors | undefined;
 	/** The find bar's search, while it has a query. */
 	#find: PtyFind | undefined;
 	#ended = false;
@@ -174,6 +176,7 @@ export class PtyView {
 			kept ??
 			this.#o.vt.open(snapshot.cols, snapshot.rows, snapshot.historyLimit);
 		this.#keeps = snapshot.historyLimit;
+		this.#overUnread = snapshot.alternate;
 		if (this.#colors !== undefined) engine.setColors(this.#colors);
 		this.#engine = engine;
 		engine.resize(snapshot.cols, snapshot.rows);
@@ -237,7 +240,8 @@ export class PtyView {
 			case "output":
 				this.#wrote(event.bytes);
 				this.#dirty = true;
-				this.#schedule();
+				if (this.#unread) void this.#resync();
+				else this.#schedule();
 				return;
 			case "resync":
 				void this.#resync();
@@ -255,6 +259,14 @@ export class PtyView {
 			case "clipboard":
 				return;
 		}
+	}
+
+	/**
+	 * The full-screen program has left the screen to what was under it, which
+	 * the engine never had: it is read before anything is drawn (`#flush`).
+	 */
+	get #unread(): boolean {
+		return this.#overUnread && this.#engine?.alternateScreen === false;
 	}
 
 	#wrote(bytes: Uint8Array): void {
@@ -515,11 +527,14 @@ export class PtyView {
 
 	/** The frame now, the timer's with it: a frame the page waits on. */
 	#flushNow(): void {
-		if (this.#flushTimer !== undefined) {
-			this.#timers().clear(this.#flushTimer);
-			this.#flushTimer = undefined;
-		}
+		this.#clearFlushTimer();
 		this.#flush();
+	}
+
+	#clearFlushTimer(): void {
+		if (this.#flushTimer === undefined) return;
+		this.#timers().clear(this.#flushTimer);
+		this.#flushTimer = undefined;
 	}
 
 	#bottom(): void {
@@ -549,6 +564,7 @@ export class PtyView {
 	#flush(): void {
 		const engine = this.#engine;
 		if (!this.#visible || this.#ended || engine === undefined) return;
+		if (this.#unread) return;
 		if (!(this.#dirty || this.#all || this.#wheels > 0)) return;
 		if (this.#seq - this.#acked >= MAX_UNACKED) {
 			if (this.#moved !== 0)
@@ -629,10 +645,7 @@ export class PtyView {
 		this.#generation += 1;
 		this.#find?.end();
 		this.#clearAckStall();
-		if (this.#flushTimer !== undefined) {
-			this.#timers().clear(this.#flushTimer);
-			this.#flushTimer = undefined;
-		}
+		this.#clearFlushTimer();
 		this.#watch?.dispose();
 		this.#clipboard?.dispose();
 		this.#engine?.dispose();

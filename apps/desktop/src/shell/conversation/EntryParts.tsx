@@ -3,27 +3,28 @@
  * wire, an image, a tool's output.
  */
 
+import { dataUrl } from "../../model/bytes";
+import { exitCodeWords } from "../../model/endedWords";
 import type { JsonValue } from "../../model/jsonValue";
 import type {
   ImageRef,
   ToolOutput,
   ToolOutputPart,
 } from "../../model/conversation";
+import { cutExtension } from "../../model/pathNames";
 import { useState } from "react";
 import { useConversationActions } from "./ConversationContext";
 import { Lightbox, LightboxPicture } from "./Lightbox";
 import { imageMenu, linkMenuHandlers } from "./linkMenu";
 import { pngOf } from "./diagramCopy";
 import { LinkedText } from "./LinkedText";
+import { valueWords } from "../../model/noticeWords";
+import { stepTo } from "../accessibility/roleKeys";
 
 export function JsonView({ value }: { readonly value: JsonValue }) {
-  // A bare string is shown as itself: a command line or a path reads better
-  // without the quotes and escapes JSON would give it.
-  const text =
-    typeof value === "string" ? value : JSON.stringify(value, null, 2);
   return (
     <pre className="conversation-json">
-      <code>{text}</code>
+      <code>{valueWords(value)}</code>
     </pre>
   );
 }
@@ -35,7 +36,7 @@ export function JsonView({ value }: { readonly value: JsonValue }) {
 export function imageUrl(image: ImageRef): string | undefined {
   switch (image.source.kind) {
     case "data":
-      return `data:${image.mediaType};base64,${image.source.base64}`;
+      return dataUrl(image.mediaType, image.source.base64);
     case "url":
       return /^(?:data|https):/u.test(image.source.url)
         ? image.source.url
@@ -93,7 +94,7 @@ export function ImageView({
         saveImage: async () =>
           saveSlideImages({
             images: [await pngOf(url)],
-            name: image.label.replace(/\.[a-z0-9]+$/iu, "") || "image",
+            name: cutExtension(image.label)[0] || "image",
           }),
       }),
     showContextMenu,
@@ -149,15 +150,18 @@ export function ImageLightbox({
       onClose={onClose}
       onKeyDown={(event) => {
         if (images.length < 2) return;
-        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+        const to = stepTo(event.key, at, images.length, "horizontal");
+        if (to === undefined) return;
         event.preventDefault();
-        const step = event.key === "ArrowRight" ? 1 : -1;
-        setAt((now) => (now + step + images.length) % images.length);
+        setAt(to);
       }}
     >
       <LightboxPicture key={at} src={shown.src} alt={shown.alt} />
       {images.length < 2 ? null : (
-        <span className="conversation-lightbox-count" aria-live="polite">
+        <span
+          className="mac-float conversation-lightbox-count"
+          aria-live="polite"
+        >
           {at + 1} / {images.length}
         </span>
       )}
@@ -270,7 +274,7 @@ function PartView({ part }: { readonly part: ToolOutputPart }) {
               className="conversation-output-note"
               data-failed={part.exitCode !== 0 || undefined}
             >
-              終了コード {part.exitCode}
+              {exitCodeWords(part.exitCode)}
             </div>
           ) : null}
         </>

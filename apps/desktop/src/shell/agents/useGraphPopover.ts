@@ -10,7 +10,7 @@
 
 import { useCallback, useState } from "react";
 import type { OrchestratorViewStateWire } from "../../ipc/appShell";
-import { popoverView } from "../../model/orchestratorView";
+import { popoverView, popoverOf } from "../../model/orchestratorView";
 import type { AgentsValue } from "./AgentsContext";
 
 /** Where the popover has been in this opening, and the node (`at`) that is the way back from. */
@@ -34,7 +34,7 @@ export function useGraphPopover(
   readonly closePopAnswered: () => void;
 } {
   const [kept, setTrail] = useState<Trail>(() => ({
-    at: told?.view.kind === "graph" ? told.view.popover : undefined,
+    at: popoverOf(told?.view),
     steps: [],
   }));
   // Under a task's page the diagram stays as it was left.

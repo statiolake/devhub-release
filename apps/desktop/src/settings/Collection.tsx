@@ -23,10 +23,19 @@ import {
   useState,
   type ReactElement,
   type ReactNode,
+  type CSSProperties,
 } from "react";
 import { entryNames, keyEdits, listEdits } from "../model/settingsChange";
-import { MinusGlyph, PlusGlyph, useLeave } from "./controls";
+import {
+  ChevronDownGlyph,
+  ChevronUpGlyph,
+  MinusGlyph,
+  PlusGlyph,
+  useLeave,
+  ScreenHead,
+} from "./controls";
 import type { ApplyEdits } from "./SettingRow";
+import { named } from "../shell/components/named";
 
 export interface CollectionEntry {
   /** Stable within one render — the list is keyed and focused by it. */
@@ -92,6 +101,10 @@ export function useSelection(keys: readonly string[]) {
         : { key, at, form: now.form + 1 },
     );
   }, []);
+  /** The list was narrowed: what was selected may not be in it, so the first is. */
+  const selectFirst = useCallback(() => {
+    select(undefined, 0);
+  }, [select]);
   /** The selected entry, `was`, is called `key` from now on. */
   const rename = useCallback((was: string, key: string) => {
     if (was !== key) want((now) => ({ ...now, key, was }));
@@ -116,7 +129,7 @@ export function useSelection(keys: readonly string[]) {
       ? // Another one, in the place of the one that is gone.
         `${String(wanted.form)} ${keys[selected]!}`
       : String(wanted.form);
-  return { selected, form, select, rename };
+  return { selected, form, select, selectFirst, rename };
 }
 
 /**
@@ -322,7 +335,7 @@ export function Collection({
             <Fragment key={entry.key}>
               {entry.group !== undefined &&
               entry.group !== entries[index - 1]?.group ? (
-                <div className="sf-list-group" role="presentation">
+                <div className="mac-list-heading" role="presentation">
                   {entry.group}
                 </div>
               ) : null}
@@ -335,9 +348,7 @@ export function Collection({
                 data-lines={
                   entry.problem || entry.note || entry.path ? "2" : undefined
                 }
-                data-depth={
-                  entry.depth ? String(Math.min(entry.depth, 2)) : undefined
-                }
+                style={{ "--depth": entry.depth ?? 0 } as CSSProperties}
                 // Moving to an entry selects it: the arrows walk the list
                 // (`accessibility/roleKeys.ts`), and it is one stop of Tab.
                 onFocus={() => {
@@ -394,8 +405,7 @@ export function Collection({
             <button
               type="button"
               className="mac-icon-button"
-              aria-label={addLabel}
-              title={addLabel}
+              {...named(addLabel ?? "追加")}
               onClick={onAdd}
             >
               <PlusGlyph />
@@ -415,22 +425,20 @@ export function Collection({
                 <button
                   type="button"
                   className="mac-icon-button"
-                  aria-label="上に移動"
-                  title="上に移動"
+                  {...named("上に移動")}
                   disabled={moves(-1) === undefined}
                   onClick={moves(-1)}
                 >
-                  ↑
+                  <ChevronUpGlyph />
                 </button>
                 <button
                   type="button"
                   className="mac-icon-button"
-                  aria-label="下に移動"
-                  title="下に移動"
+                  {...named("下に移動")}
                   disabled={moves(1) === undefined}
                   onClick={moves(1)}
                 >
-                  ↓
+                  <ChevronDownGlyph />
                 </button>
               </>
             ) : null}
@@ -439,7 +447,7 @@ export function Collection({
       </div>
 
       <div className={`sf-detail${isEmpty ? " is-empty" : ""}`}>
-        {reset ? <div className="sf-screen-head">{reset}</div> : null}
+        <ScreenHead>{reset}</ScreenHead>
         {isEmpty ? (
           <Empty
             glyph={
@@ -472,7 +480,7 @@ export function Collection({
           </Empty>
         ) : (
           <div className="sf-detail-column">
-            {another ? <div className="sf-screen-head">{another}</div> : null}
+            <ScreenHead>{another}</ScreenHead>
             {selected === undefined ? (
               emptyBody
             ) : (

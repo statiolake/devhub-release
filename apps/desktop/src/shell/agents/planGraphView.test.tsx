@@ -5,10 +5,16 @@
  * it, and moving through it by the pointer and the keyboard.
  */
 
+import { lessMotion } from "../motion.testKit";
+import { HandFrames } from "../frames.testKit";
 import { needs } from "../../model/needs.testKit";
 import { anAgentId } from "../../model/ids.testKit";
 import { gateId, taskId } from "../../model/orchestrationIds";
-import { regrouped, tasksIn } from "../../ipc/orchestratorBoard.testKit";
+import {
+  regrouped,
+  tasksIn,
+  aPlanNodeWire,
+} from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import { join } from "node:path";
 import {
@@ -35,7 +41,6 @@ import {
   BOARD,
   NOW,
   barItem,
-  motion,
   mount,
   moveOrchestratorTask,
   openFull,
@@ -132,30 +137,13 @@ describe("the グラフ tab", () => {
             return this.classList.contains("orchestrator-graph") ? value : 0;
           }),
       );
-    // `requestAnimationFrame`, run by hand: `run` runs the frames due.
-    const due = new Map<number, FrameRequestCallback>();
-    let id = 0;
-    const { requestAnimationFrame, cancelAnimationFrame } = window;
-    window.requestAnimationFrame = (callback) => {
-      id += 1;
-      due.set(id, callback);
-      return id;
-    };
-    window.cancelAnimationFrame = (handle) => {
-      due.delete(handle);
-    };
+    const frames = new HandFrames();
     return {
       graph,
-      pending: () => due.size,
-      run: (now: number) => {
-        const callbacks = [...due.values()];
-        due.clear();
-        for (const callback of callbacks) callback(now);
-      },
+      frames,
       restore: () => {
         for (const spy of spies) spy.mockRestore();
-        window.requestAnimationFrame = requestAnimationFrame;
-        window.cancelAnimationFrame = cancelAnimationFrame;
+        frames.restore();
       },
     };
   }
@@ -167,7 +155,7 @@ describe("the グラフ tab", () => {
   };
 
   it("glides the diagram to the node a count goes to, then beats it once", () => {
-    motion(false);
+    lessMotion(false);
     const laid = paneOverAnswerBelow();
     try {
       mount({
@@ -185,17 +173,17 @@ describe("the グラフ tab", () => {
       expect(node).toHaveFocus();
       expect(laid.graph().scrollTop).toBe(0);
       expect(node).not.toHaveAttribute("data-beat");
-      laid.run(1000);
-      laid.run(1100);
+      laid.frames.run(1000);
+      laid.frames.run(1100);
       const midway = laid.graph().scrollTop;
       expect(midway).toBeGreaterThan(0);
       // (The node's middle at the pane's: the counts take no band from it.)
       expect(midway).toBeLessThan(880);
       expect(node).not.toHaveAttribute("data-beat");
       // Landed exactly, and only then the beat.
-      laid.run(2000);
+      laid.frames.run(2000);
       expect(laid.graph().scrollTop).toBe(880);
-      expect(laid.pending()).toBe(0);
+      expect(laid.frames.asked).toBe(0);
       expect(node).toHaveAttribute("data-beat");
       // The swell's end is not the beat's: the light's is.
       ended(node, "orchestrator-node-arrive");
@@ -208,7 +196,7 @@ describe("the グラフ tab", () => {
   });
 
   it("lets go of the glide when the person scrolls the diagram", () => {
-    motion(false);
+    lessMotion(false);
     const laid = paneOverAnswerBelow();
     try {
       mount({
@@ -219,12 +207,12 @@ describe("the グラフ tab", () => {
         },
       });
       pressBarItem("orchestrator.answer");
-      laid.run(1000);
-      laid.run(1100);
+      laid.frames.run(1000);
+      laid.frames.run(1100);
       const midway = laid.graph().scrollTop;
       expect(midway).toBeGreaterThan(0);
       fireEvent.wheel(laid.graph());
-      laid.run(2000);
+      laid.frames.run(2000);
       expect(laid.graph().scrollTop).toBe(midway);
     } finally {
       laid.restore();
@@ -232,7 +220,7 @@ describe("the グラフ tab", () => {
   });
 
   it("under Reduce Motion lands at once from the off-screen mark, and beats without a glide", () => {
-    motion(true);
+    lessMotion();
     const laid = paneOverAnswerBelow();
     try {
       mount({
@@ -250,7 +238,7 @@ describe("the グラフ tab", () => {
       );
       expect(node).toHaveFocus();
       expect(laid.graph().scrollTop).toBe(880);
-      expect(laid.pending()).toBe(0);
+      expect(laid.frames.asked).toBe(0);
       expect(node).toHaveAttribute("data-beat");
       ended(node, "orchestrator-node-arrive-light");
       expect(node).not.toHaveAttribute("data-beat");
@@ -417,7 +405,7 @@ describe("the グラフ tab", () => {
     "draws a task queued for a run slot apart from one that runs, light and dark, in DevHub's own Electron",
     { timeout: 90_000, ...needs(lacksLayout) },
     async () => {
-      motion(true);
+      lessMotion();
       const agent = (id: string, status: "working" | "idle") => ({
         agentId: id,
         name: `member ${id}`,
@@ -491,8 +479,8 @@ describe("the グラフ tab", () => {
     },
   );
 
-  it("names a task's primary Agent on its node, and nobody where it has none", () => {
-    motion(true);
+  it("names a task's member on its node, and nobody where it has none", () => {
+    lessMotion();
     const agents = [
       { agentId: anAgentId("a1"), name: "実装", live: false, resumable: true },
       {
@@ -509,7 +497,7 @@ describe("the グラフ tab", () => {
           taskWire({
             id: taskId(2),
             title: "担当あり",
-            primaryAgentId: anAgentId("a1"),
+            memberAgentId: anAgentId("a1"),
             agents,
           }),
           taskWire({ id: taskId(3), title: "担当なし", agents }),
@@ -648,15 +636,7 @@ describe("the グラフ tab", () => {
         next,
       },
       plan: {
-        after: [
-          {
-            ref: "g1",
-            kind: "gate",
-            satisfied: false,
-            short: "#9",
-            words: "gate=1",
-          },
-        ],
+        after: [aPlanNodeWire({ kind: "gate", short: "#9" })],
       },
     });
     const fine = taskWire({
@@ -750,15 +730,7 @@ describe("the グラフ tab", () => {
       state: "processing",
       queued: true,
       plan: {
-        after: [
-          {
-            ref: "g1",
-            kind: "gate",
-            satisfied: false,
-            short: "#9",
-            words: "gate=1",
-          },
-        ],
+        after: [aPlanNodeWire({ kind: "gate", short: "#9" })],
       },
     });
     mount({
@@ -915,7 +887,7 @@ describe("the plan's two rules for a node and its popover", () => {
   };
 
   it("has exactly one composer in a popover, with a question and without one", () => {
-    motion(true);
+    lessMotion();
     mount(BOARD);
     toGraph();
     const asked = document.querySelector<HTMLElement>('[data-task-id="1"]')!;
@@ -931,7 +903,7 @@ describe("the plan's two rules for a node and its popover", () => {
   });
 
   it("says a deadline in no node and no popover: neither its day, its hour nor the time left", () => {
-    motion(true);
+    lessMotion();
     const first = tasksIn(BOARD, "moving")[0]!;
     mount({
       ...BOARD,

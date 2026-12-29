@@ -2,12 +2,12 @@
  * `devhub --tell session list|meta`, and a listed session resumed.
  */
 
+import type { PastSession } from "../../../../model/pastSession.js";
 import { aWorkspaceId, anAgentId } from "../../../../model/ids.testKit.js";
 import { workspaceRoot } from "../../../../model/location.js";
 import { sessionId } from "../../../../model/ids.js";
 import { describe, expect, it } from "vitest";
 import { parseTellArguments } from "../command.js";
-import { type PastSession } from "../../../agent/conversation/sessionReading.js";
 import {
 	workspace,
 	coordinator,

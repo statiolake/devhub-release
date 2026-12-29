@@ -13,6 +13,7 @@
  * a key of the host and are skipped; a `@revoked` key is never a match.
  */
 
+import { escapeRegExp } from "../../../model/regExp.js";
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -72,7 +73,7 @@ function globOf(pattern: string): RegExp {
 				? ".*"
 				: character === "?"
 					? "."
-					: character.replace(/[.+^${}()|[\]\\]/gu, "\\$&"),
+					: escapeRegExp(character),
 		)
 		.join("");
 	return new RegExp(`^${escaped}$`, "iu");

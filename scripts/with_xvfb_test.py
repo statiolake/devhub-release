@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from owned_process import Session  # noqa: E402
+from owned_process import Session, running  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parent
 HELPER = SCRIPTS / "with-xvfb.sh"
@@ -43,15 +43,6 @@ def children(parent: int, name: str) -> list[int]:
 		if ppid == parent and comm == name:
 			found.append(int(entry.name))
 	return found
-
-
-def running(pid: int) -> bool:
-	"""Alive and not a zombie (a container's PID 1 need not reap)."""
-	try:
-		stat = Path(f"/proc/{pid}/stat").read_text()
-	except OSError:
-		return False
-	return stat[stat.rindex(")") + 2] != "Z"
 
 
 def gone_within(pid: int, seconds: float) -> bool:

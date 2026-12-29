@@ -67,7 +67,7 @@
 
 /* One whole, split into its parts: a 2px ground gap between them. */
 .tk-input {
-  gap: 2px;
+  gap: var(--row-gap);
 }
 
 .tk-input > span + span {
@@ -137,16 +137,4 @@
 
 .tk-spark circle {
   fill: var(--accent);
-}
-
-/* A column's heading is pressed to sort by it. Its words stay on the
-   column's right edge: the hit area grows out of the padding round them. */
-.tk-sort {
-  margin-right: calc(-1 * var(--space-1));
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-small);
-}
-
-.tm-columns [aria-sort="ascending"] {
-  color: var(--primary);
 }

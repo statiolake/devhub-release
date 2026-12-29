@@ -22,13 +22,20 @@
  *   in an iframe, the point in the iframe's content (`intoFrame`).
  */
 
+import { hasNoArea, wholeOf } from "../../model/geometry.js";
+import { programSaid } from "../../model/programSaid.js";
 import { Refusal } from "../../model/refusal.js";
+import { thrownWords, type EvaluateResult } from "./pageThrown.js";
+
+const NOT_DONE = "頼まれた操作はしていない。";
+const BRING_IT_OUT =
+	"それを出す操作 (メニューや折り畳みを開くなど) を先にする。";
 
 /** Send one command to the page's debugger, at the session named. */
 export type PageSender<Method extends string = string> = (
 	method: Method,
 	params: Record<string, unknown>,
-	sessionId?: string,
+	cdpSession?: string,
 ) => Promise<unknown>;
 
 /** What finding an element's frame and its box sends: nothing that acts. */
@@ -41,6 +48,17 @@ export type LookMethod =
 	| "DOM.getBoxModel"
 	| "Runtime.callFunctionOn"
 	| "Runtime.releaseObject";
+
+/** Let go of an object of the page's, once what was asked of it is known. */
+export function letGo(
+	send: PageSender<"Runtime.releaseObject">,
+	objectId: string,
+	cdpSession?: string,
+): void {
+	void send("Runtime.releaseObject", { objectId }, cdpSession).catch(
+		() => undefined,
+	);
+}
 
 /** A node: by the debugger's number for it, or as an object of one of the page's worlds. */
 export type DomNodeRef =
@@ -69,12 +87,12 @@ export interface Viewport {
 
 export async function viewportOf(
 	send: PageSender<LookMethod>,
-	sessionId?: string,
+	cdpSession?: string,
 ): Promise<Viewport> {
 	const { cssVisualViewport: now } = (await send(
 		"Page.getLayoutMetrics",
 		{},
-		sessionId,
+		cdpSession,
 	)) as {
 		cssVisualViewport: {
 			clientWidth: number;
@@ -118,9 +136,9 @@ const NOTHING_THERE = "No node found at given location";
 export async function nodeAt(
 	send: PageSender,
 	at: Point,
-	sessionId?: string,
+	cdpSession?: string,
 ): Promise<NodeAt | undefined> {
-	const viewport = await viewportOf(send, sessionId);
+	const viewport = await viewportOf(send, cdpSession);
 	const place = inDocument(viewport, at);
 	let found: { backendNodeId: number; frameId: string };
 	try {
@@ -128,14 +146,14 @@ export async function nodeAt(
 			"DOM.getNodeForLocation",
 			// Whole pixels only: the one the point is in.
 			{ x: Math.floor(place.x), y: Math.floor(place.y) },
-			sessionId,
+			cdpSession,
 		)) as typeof found;
 	} catch (error) {
 		if (error instanceof Error && error.message.includes(NOTHING_THERE))
 			return undefined;
 		throw error;
 	}
-	const held = await frameHeld(send, found, found.frameId, sessionId);
+	const held = await frameHeld(send, found, found.frameId, cdpSession);
 	return {
 		backendNodeId: found.backendNodeId,
 		frameId: found.frameId,
@@ -164,14 +182,14 @@ export async function frameHeld(
 	send: PageSender<LookMethod>,
 	node: DomNodeRef,
 	frameId: string,
-	sessionId?: string,
+	cdpSession?: string,
 ): Promise<HeldFrame | undefined> {
 	const { node: said } = (await send(
 		"DOM.describeNode",
 		"objectId" in node
 			? { objectId: node.objectId }
 			: { backendNodeId: node.backendNodeId },
-		sessionId,
+		cdpSession,
 	)) as { node: { frameId?: string; contentDocument?: unknown } };
 	// A document's root element is told with the frame it is in.
 	return said.frameId === undefined || said.frameId === frameId
@@ -186,9 +204,9 @@ interface FrameTree {
 
 async function frameTreeOf(
 	send: PageSender<"Page.getFrameTree">,
-	sessionId?: string,
+	cdpSession?: string,
 ): Promise<FrameTree> {
-	const { frameTree } = (await send("Page.getFrameTree", {}, sessionId)) as {
+	const { frameTree } = (await send("Page.getFrameTree", {}, cdpSession)) as {
 		frameTree: FrameTree;
 	};
 	return frameTree;
@@ -208,7 +226,7 @@ export async function framesOf(
 async function framePath(
 	send: PageSender<LookMethod>,
 	frameId: string,
-	sessionId?: string,
+	cdpSession?: string,
 ): Promise<readonly string[]> {
 	const path = (tree: FrameTree): readonly string[] | undefined => {
 		if (tree.frame.id === frameId) return [frameId];
@@ -218,9 +236,9 @@ async function framePath(
 		}
 		return undefined;
 	};
-	const around = path(await frameTreeOf(send, sessionId));
+	const around = path(await frameTreeOf(send, cdpSession));
 	if (around === undefined)
-		throw new Refusal(`the frame at that point has gone (${frameId})`);
+		throw new Refusal(`その場所の枠（iframe）はもうない (${frameId})`);
 	return around;
 }
 
@@ -231,20 +249,20 @@ async function framePath(
 async function framesAround(
 	send: PageSender<LookMethod>,
 	frameId: string,
-	sessionId?: string,
+	cdpSession?: string,
 ): Promise<readonly string[]> {
-	return (await framePath(send, frameId, sessionId)).slice(0, -1);
+	return (await framePath(send, frameId, cdpSession)).slice(0, -1);
 }
 
 async function frameOwner(
 	send: PageSender<LookMethod>,
 	frameId: string,
-	sessionId?: string,
+	cdpSession?: string,
 ): Promise<number> {
 	const { backendNodeId } = (await send(
 		"DOM.getFrameOwner",
 		{ frameId },
-		sessionId,
+		cdpSession,
 	)) as { backendNodeId: number };
 	return backendNodeId;
 }
@@ -275,8 +293,7 @@ export async function objectOf(
 	const { object } = (await send("DOM.resolveNode", node)) as {
 		object: { objectId?: string };
 	};
-	if (object.objectId === undefined)
-		throw new Refusal("the element could not be reached");
+	if (object.objectId === undefined) throw new Refusal("その要素に届かない");
 	return object.objectId;
 }
 
@@ -302,8 +319,7 @@ export async function frameOf(
 							node: { frameId?: string };
 						}
 					).node.frameId;
-		if (frameId === undefined)
-			throw new Refusal("the element is no longer in the page");
+		if (frameId === undefined) throw new Refusal("その要素はもうページにない");
 		const [page, ...inside] = [...(await framePath(send, frameId))].reverse();
 		return {
 			page: page!,
@@ -315,8 +331,7 @@ export async function frameOf(
 			),
 		};
 	} finally {
-		for (const objectId of objects)
-			void send("Runtime.releaseObject", { objectId }).catch(() => undefined);
+		for (const objectId of objects) letGo(send, objectId);
 	}
 }
 
@@ -325,12 +340,17 @@ export async function clientPoint(
 	send: PageSender,
 	hit: NodeAt,
 	at: Point,
-	sessionId?: string,
+	cdpSession?: string,
 ): Promise<Point> {
-	const [inside] = await framesAround(send, hit.frameId, sessionId);
+	const [inside] = await framesAround(send, hit.frameId, cdpSession);
 	return inside === undefined
 		? { x: hit.viewport.offset.x + at.x, y: hit.viewport.offset.y + at.y }
-		: intoFrame(send, await frameOwner(send, inside, sessionId), at, sessionId);
+		: intoFrame(
+				send,
+				await frameOwner(send, inside, cdpSession),
+				at,
+				cdpSession,
+			);
 }
 
 /** What `DOM.getBoxModel` answers: quads in the viewport, corners clockwise from the top left. */
@@ -348,9 +368,13 @@ const NO_BOX = "Could not compute box model";
 async function boxModel(
 	send: PageSender<LookMethod>,
 	node: DomNodeRef,
-	sessionId?: string,
+	cdpSession?: string,
 ): Promise<BoxModel> {
-	const { model } = (await send("DOM.getBoxModel", { ...node }, sessionId)) as {
+	const { model } = (await send(
+		"DOM.getBoxModel",
+		{ ...node },
+		cdpSession,
+	)) as {
 		model: BoxModel;
 	};
 	return model;
@@ -361,10 +385,10 @@ export async function intoFrame(
 	send: PageSender,
 	owner: number,
 	at: Point,
-	sessionId?: string,
+	cdpSession?: string,
 ): Promise<Point> {
 	return framePoint(
-		await boxModel(send, { backendNodeId: owner }, sessionId),
+		await boxModel(send, { backendNodeId: owner }, cdpSession),
 		at,
 	);
 }
@@ -416,12 +440,7 @@ export function placesOf(
 	viewport: Pick<Viewport, "width" | "height">,
 ): readonly Point[] {
 	const seen = quads.map(boxOf).flatMap((box): Rect[] => {
-		const part = shared(box, {
-			x: 0,
-			y: 0,
-			width: viewport.width,
-			height: viewport.height,
-		});
+		const part = shared(box, wholeOf(viewport));
 		return part === undefined ? [] : [part];
 	});
 	const at = (box: Rect, across: number, down: number): Point => ({
@@ -479,12 +498,17 @@ export async function callOn(
 		| { readonly objectId: string }
 	)[] = [],
 ): Promise<unknown> {
-	const { result } = (await send("Runtime.callFunctionOn", {
+	const { result, exceptionDetails } = (await send("Runtime.callFunctionOn", {
 		objectId: await objectOf(send, { backendNodeId: node }),
 		functionDeclaration,
 		arguments: args,
 		returnByValue: true,
-	})) as { result: { value?: unknown } };
+	})) as EvaluateResult;
+	// A page may have put its own functions in the place of the browser's.
+	if (exceptionDetails !== undefined)
+		throw new Refusal(
+			`ページの要素を調べる途中で、ページの JavaScript が例外を投げた: ${programSaid(thrownWords(exceptionDetails))}。操作が済んだかどうかは分からない。スナップショットを取り直して、今の状態を見てから次を決める。`,
+		);
 	return result.value;
 }
 
@@ -549,7 +573,7 @@ export async function elementPoint(
 		const [first] = drawn;
 		if (first === undefined)
 			throw new Refusal(
-				`${name} は描かれておらず (非表示か、大きさがない)、ポインタを当てる場所がない。頼まれた操作はしていない。それを出す操作 (メニューや折り畳みを開くなど) を先にする。`,
+				`${name} は描かれておらず (非表示か、大きさがない)、ポインタを当てる場所がない。${NOT_DONE}${BRING_IT_OUT}`,
 			);
 		const viewport = await viewportOf(send);
 		const places = placesOf(drawn, viewport);
@@ -569,10 +593,10 @@ export async function elementPoint(
 		}
 		if (centre === undefined)
 			throw new Refusal(
-				`${name} はページの見える範囲 (${String(Math.round(viewport.width))}×${String(Math.round(viewport.height))}) の外 (${said(boxOf(first))}) にあり、スクロールしても入らないので、ポインタが届かない。頼まれた操作はしていない。それを出す操作 (メニューを開くなど) を先にする。`,
+				`${name} はページの見える範囲 (${String(Math.round(viewport.width))}×${String(Math.round(viewport.height))}) の外 (${said(boxOf(first))}) にあり、スクロールしても入らないので、ポインタが届かない。${NOT_DONE}${BRING_IT_OUT}`,
 			);
 		throw new Refusal(
-			`${name} は ${there ?? ""} に覆われていて、ポインタが届かない (${said(centre)})。頼まれた操作はしていない。覆っているものを閉じるかどけてから、もう一度する。`,
+			`${name} は ${there ?? ""} に覆われていて、ポインタが届かない (${said(centre)})。${NOT_DONE}覆っているものを閉じるかどけてから、もう一度する。`,
 		);
 	}
 }
@@ -613,7 +637,7 @@ export async function elementBox(
 			box,
 			shown: around.reduce<Rect | undefined>(
 				(left, iframe) => left && shared(left, boxOf(iframe.content)),
-				box.width > 0 && box.height > 0 ? box : undefined,
+				hasNoArea(box) ? undefined : box,
 			),
 		};
 	} catch (error) {

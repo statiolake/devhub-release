@@ -12,10 +12,12 @@
  * page's own clipboard is gated on the view having the focus.
  */
 
+import { screenDensity } from "../cssZoom";
 import { namedFailure } from "../../model/failure";
 import { svgDataUrl } from "./diagramSvg";
 import type { SvgSize } from "./svgSays";
 import { Refusal } from "../../model/refusal";
+import { fromBase64 } from "../../model/base64";
 
 export const MAX_CANVAS_SIDE = 8192;
 /** Room around the picture, in CSS pixels, so a paste does not crop it to its ink. */
@@ -40,7 +42,7 @@ export async function svgToPng(
   svg: string,
   size: SvgSize,
   background: string | undefined,
-  pixelRatio: number = window.devicePixelRatio,
+  pixelRatio: number = screenDensity(),
   margin: number = PNG_MARGIN,
 ): Promise<Uint8Array> {
   return pngOfPicture(svgDataUrl(svg), () => {
@@ -116,11 +118,11 @@ export async function pngOfPicture(
 export async function pngOf(url: string): Promise<Uint8Array> {
   const comma = url.indexOf(",");
   if (url.startsWith("data:image/png;base64,")) {
-    return Uint8Array.from(atob(url.slice(comma + 1)), (c) => c.charCodeAt(0));
+    return fromBase64(url.slice(comma + 1));
   }
   return pngOfPicture(url, ({ naturalWidth: width, naturalHeight: height }) => {
     const scale = url.startsWith("data:image/svg+xml")
-      ? rasterScale({ width, height }, window.devicePixelRatio, 0)
+      ? rasterScale({ width, height }, screenDensity(), 0)
       : 1;
     return {
       width: width * scale,

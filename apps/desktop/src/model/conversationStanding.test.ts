@@ -29,7 +29,15 @@ import {
   type TranscriptEntry,
   type TurnEndEntry,
 } from "./conversation.js";
-import { permission, shell } from "./conversation.testKit.js";
+import {
+  permission,
+  shell,
+  aUserEntry,
+  aNoticeEntry,
+  aCommandEntry,
+  aTurnEndEntry,
+  aPendingMessage,
+} from "./conversation.testKit.js";
 import { NOTICE_WORDS } from "./noticeWords.js";
 
 const NONE = { phase: "ready", turn: "none" } as const;
@@ -43,42 +51,20 @@ const said = (
   id: string,
   origin: SentOrigin = "person",
   parent: string | null = null,
-): TranscriptEntry => ({
-  kind: "user",
-  id: entryId(id),
-  parent: parent === null ? null : entryId(parent),
-  origin,
-  text: "go",
-  images: [],
-  rewindable: true,
-});
-const notice = (id: string, text: string): TranscriptEntry => ({
-  kind: "notice",
-  id: entryId(id),
-  parent: null,
-  level: "info",
-  text,
-  detail: undefined,
-});
-const command = (line: string): TranscriptEntry => ({
-  kind: "command",
-  id: entryId("c1"),
-  parent: null,
-  line,
-  output: undefined,
-  failed: false,
-});
-const end = (more: Partial<TurnEndEntry>): TurnEndEntry => ({
-  kind: "turn-end",
-  id: entryId("t1"),
-  outcome: "completed",
-  detail: undefined,
-  usage: undefined,
-  durationMs: undefined,
-  stopped: undefined,
-  answers: [],
-  ...more,
-});
+): TranscriptEntry =>
+  aUserEntry({
+    id: entryId(id),
+    parent: parent === null ? null : entryId(parent),
+    origin,
+    text: "go",
+    rewindable: true,
+  });
+const notice = (id: string, text: string): TranscriptEntry =>
+  aNoticeEntry({ id: entryId(id), text });
+const command = (line: string): TranscriptEntry =>
+  aCommandEntry({ id: entryId("c1"), line });
+const end = (more: Partial<TurnEndEntry>): TurnEndEntry =>
+  aTurnEndEntry({ id: entryId("t1"), outcome: "completed", ...more });
 
 const COMPLETED = [said("u1"), end({})];
 const STOPPED = [said("u1"), end({ outcome: "interrupted" })];
@@ -108,13 +94,12 @@ const CREDIT = [
 const AFTER = notice("n2", "restarted");
 
 const held = (more: Partial<PendingMessage>): readonly PendingMessage[] => [
-  {
+  aPendingMessage({
     id: pendingId("held:1"),
     text: "go",
-    images: [],
     state: { kind: "waiting" },
     ...more,
-  },
+  }),
 ];
 const WAITS = held({});
 const OPEN = held({

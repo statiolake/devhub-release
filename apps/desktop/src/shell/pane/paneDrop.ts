@@ -8,6 +8,7 @@
  * `tabDropAt`, which reads the strip.
  */
 
+import { sameJson } from "../../model/jsonValue";
 import type { PageId } from "../../model/pageId";
 import { DIRECTION_WORDS } from "../../model/layoutPlaces";
 import { joinTab, LayoutRefusal, move, unitOf } from "../../model/layoutTree";
@@ -17,14 +18,15 @@ import {
   tabIndexOf,
   type WorkspaceLayout,
 } from "../../model/layoutShape";
-import type { LayoutRect } from "../../model/geometry";
+import { within, type LayoutRect, type Point } from "../../model/geometry";
+import { STANDING_TAB } from "../components/tabStrip/standingTab";
 import { PANE_SEAM } from "../../model/windowLayout";
 
 /** On a pane: beside it, in its place, or (`page`) the page there takes it. */
 export type PaneDropWhere = LayoutDirection | "swap" | "page";
 
 export type PaneDrop =
-  | { readonly pane: string; readonly where: PaneDropWhere }
+  | { readonly pane: PageId; readonly where: PaneDropWhere }
   /** A whole side of the tab on screen. */
   | { readonly edge: LayoutDirection }
   | { readonly tab: number }
@@ -39,9 +41,8 @@ export function tabDropAt(
   const strip = root?.querySelector(".devhub-tabs");
   if (strip == null) return undefined;
   const box = strip.getBoundingClientRect();
-  if (x < box.left || x > box.right || y < box.top || y > box.bottom)
-    return undefined;
-  const tabs = [...strip.querySelectorAll(".devhub-tab:not([data-leaving])")];
+  if (!within({ x, y }, box)) return undefined;
+  const tabs = [...strip.querySelectorAll(STANDING_TAB)];
   const at = tabs.findIndex((one) => {
     const r = one.getBoundingClientRect();
     return x >= r.left && x <= r.right;
@@ -57,31 +58,26 @@ export function tabDropAt(
  * dragged `unit`.
  */
 export function paneDropAt(
-  point: { readonly x: number; readonly y: number },
-  boxes: ReadonlyMap<string, LayoutRect>,
-  unit: ReadonlySet<string>,
+  point: Point,
+  boxes: ReadonlyMap<PageId, LayoutRect>,
+  unit: ReadonlySet<PageId>,
   onStrip: { readonly tab: number } | "new-tab" | undefined,
   /** Whose the middle of a pane is; undefined: nobody's, its nearest side's. */
-  middle: (pane: string) => "swap" | "page" | undefined = () => "swap",
+  middle: (pane: PageId) => "swap" | "page" | undefined = () => "swap",
 ): PaneDrop | undefined {
   if (onStrip !== undefined) return onStrip;
   // The tab's own edge first: it has something to go beside only where
   // the tab holds a pane that is not dragged.
   const all = bodyOf(boxes);
   if (all !== undefined && [...boxes.keys()].some((id) => !unit.has(id))) {
-    const inside =
-      point.x >= all.x &&
-      point.x <= all.x + all.width &&
-      point.y >= all.y &&
-      point.y <= all.y + all.height;
-    const away: readonly (readonly [LayoutDirection, number])[] = [
+    const away: readonly Away[] = [
       ["left", point.x - all.x],
       ["right", all.x + all.width - point.x],
       ["up", point.y - all.y],
       ["down", all.y + all.height - point.y],
     ];
-    const nearest = away.reduce((a, b) => (b[1] < a[1] ? b : a));
-    if (inside && nearest[1] <= EDGE) return { edge: nearest[0] };
+    const [edge, far] = nearestSide(away);
+    if (within(point, all) && far <= EDGE) return { edge };
   }
   for (const [pane, box] of boxes) {
     if (unit.has(pane)) continue;
@@ -93,30 +89,35 @@ export function paneDropAt(
   return undefined;
 }
 
+/** How far a side is. */
+type Away = readonly [LayoutDirection, number];
+
+const nearestSide = (sides: readonly Away[]): Away =>
+  sides.reduce((a, b) => (b[1] < a[1] ? b : a));
+
 /**
  * Where in a pane's rectangle a point is: its nearest side, by the share of
  * the pane it is away, and whether it is in the middle third each way.
  */
 export function placeIn(
-  point: { readonly x: number; readonly y: number },
+  point: Point,
   box: LayoutRect,
 ): { readonly side: LayoutDirection; readonly middle: boolean } | undefined {
+  if (!within(point, box)) return undefined;
   const fx = (point.x - box.x) / box.width;
   const fy = (point.y - box.y) / box.height;
-  if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return undefined;
   const third = (f: number) => f >= 1 / 3 && f <= 2 / 3;
-  const sides: readonly (readonly [LayoutDirection, number])[] = [
+  const sides: readonly Away[] = [
     ["left", fx],
     ["right", 1 - fx],
     ["up", fy],
     ["down", 1 - fy],
   ];
-  const nearest = sides.reduce((a, b) => (b[1] < a[1] ? b : a));
-  return { side: nearest[0], middle: third(fx) && third(fy) };
+  return { side: nearestSide(sides)[0], middle: third(fx) && third(fy) };
 }
 
 export function sameDrop(a: PaneDrop | undefined, b: PaneDrop | undefined) {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return sameJson(a, b);
 }
 
 /** How near the tab's outer edge a drop is that whole side's. */
@@ -124,7 +125,7 @@ export const EDGE = 24;
 
 /** The rectangle the panes of the tab on screen cover together. */
 export function bodyOf(
-  boxes: ReadonlyMap<string, LayoutRect>,
+  boxes: ReadonlyMap<PageId, LayoutRect>,
 ): LayoutRect | undefined {
   let all: LayoutRect | undefined;
   for (const box of boxes.values()) {
@@ -162,7 +163,7 @@ export function paneDropSays(drop: PaneDrop): string {
  * the pane's own tab.
  */
 export function paneDropWords(
-  pane: string,
+  pane: PageId,
   drop: PaneDrop,
   shown: { readonly tab: number; readonly own: boolean } = {
     tab: 0,

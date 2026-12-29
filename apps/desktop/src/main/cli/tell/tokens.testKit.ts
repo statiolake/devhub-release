@@ -4,13 +4,14 @@
  * and a Codex rollout on an SSH host that no Agent ran.
  */
 
+import type { TokenReport } from "../../../model/tokenUsage.js";
+import { anAgentId } from "../../../model/ids.testKit.js";
 import { sessionId } from "../../../model/ids.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { UsageStore } from "../../tokenUsage/usageStore.js";
 import { buildTokenReport, resolveRange } from "../../../model/tokenReport.js";
 import { claudeUsage, codexUsage } from "../../../model/tokenTranscripts.js";
-import type { TokenReportWire } from "../../../ipc/tokenUsage.js";
 import { THIS_MACHINE, machineOfHost } from "../../../model/machineId.js";
 
 export const NOW = Date.parse("2026-11-13T10:00:00.000Z");
@@ -25,9 +26,7 @@ const fixture = (name: string) => {
 };
 
 /** The fixtures' requests, Claude's session run by one Agent. */
-export function fixtureReport(
-	by: "agent" | "model" = "agent",
-): TokenReportWire {
+export function fixtureReport(by: "agent" | "model" = "agent"): TokenReport {
 	const store = UsageStore.in();
 	const claude = claudeUsage(fixture("claude-session.jsonl"), {});
 	store.read(
@@ -68,7 +67,7 @@ export function fixtureReport(
 		ownerOf: (_machine, cli) =>
 			cli === "claude"
 				? {
-						agentId: "a1",
+						agentId: anAgentId("a1"),
 						name: "Builder",
 						profile: "Claude",
 						machine: THIS_MACHINE,

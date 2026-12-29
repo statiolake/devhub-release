@@ -2,9 +2,7 @@
 
 Why a Workspace's terminals, and later everything else in its window, are
 laid out by DevHub and reached through one command surface (`pane`, `term`),
-and where the process server under them stops. Append-only, the oldest first:
-a record is never edited to match a later change; a later decision is a new
-record that names the one it changes.
+and where the process server under them stops. How a record is kept: [README](../README.md#decision-records).
 
 ## 1. DevHub owns the layout; the backend only holds processes (2026-12)
 
@@ -779,7 +777,8 @@ The code was renamed in one commit (place, resident, subject → pane,
 page; `kind: "pane"` and `page` in a saved layout). A layout saved in the
 old words does not read, like any damaged one: what was running — its
 terminals, Agents and Editor windows — comes back as a tab each
-(`takeIn`), and the person is told once (`LAYOUT_RESET_NOTICE`).
+(`takeIn`), and the person is told once, with where the file is kept as it
+was (`Mend`).
 `pane list --json` says `page` where it said `subject`.
 
 ### Two constraints said on a node: a locked tab, bound panes

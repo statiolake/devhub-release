@@ -31,9 +31,9 @@ import {
 	type ElementBox,
 	type DomNodeRef,
 	type PageSender,
-	type Rect,
+	letGo,
 } from "./pagePoint.js";
-import { thrownWords, type ExceptionDetails } from "./pageHands.js";
+import { thrownWords, type ExceptionDetails } from "./pageThrown.js";
 import { programSaid } from "../../model/programSaid.js";
 import { Refusal } from "../../model/refusal.js";
 
@@ -46,13 +46,11 @@ export interface ElementPlace extends ElementAddress {
 	readonly frames?: readonly ElementAddress[];
 }
 
-/** An element as it was picked. */
-export interface NamedElement extends ElementIdentity, ElementPlace {
-	/** Its box in the page's viewport, in CSS pixels; empty for one with no box of its own. */
-	readonly box: Rect;
-	/** The part of the box the iframes it is in show. */
-	readonly shown: Rect | undefined;
-}
+/** An element as it was picked; `box` is empty for one with no box of its own. */
+export interface NamedElement
+	extends ElementIdentity,
+		ElementPlace,
+		ElementBox {}
 
 /** Where an element is now. */
 export type FoundElement =
@@ -90,15 +88,12 @@ async function identify(
 		if (answer.exceptionDetails !== undefined || !answer.result.value)
 			throw new Refusal(
 				programSaid(
-					thrownWords(
-						answer.exceptionDetails,
-						"the element could not be named",
-					),
+					thrownWords(answer.exceptionDetails, "要素の名前を読めなかった"),
 				),
 			);
 		return answer.result.value;
 	} finally {
-		void send("Runtime.releaseObject", { objectId }).catch(() => undefined);
+		letGo(send, objectId);
 	}
 }
 

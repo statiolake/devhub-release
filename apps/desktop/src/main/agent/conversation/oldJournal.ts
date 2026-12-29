@@ -59,7 +59,10 @@ export class OldJournal {
 		this.#limits += 1;
 		return ownLineText({
 			type: "devhub_limit",
-			record: { n: this.#limits, stop: old.record },
+			record: {
+				n: this.#limits,
+				stop: { ...old.record, entry: entryId(old.record.entry) },
+			},
 		});
 	}
 

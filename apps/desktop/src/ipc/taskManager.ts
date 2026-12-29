@@ -8,11 +8,10 @@
  * `docs/task-manager.md`.
  */
 
-import type { AgentId } from "../model/ids.js";
+import type { AgentId, WorkspaceId } from "../model/ids.js";
 import { type Bridge, call, family, nothing } from "./calls.js";
 import {
 	agent,
-	type PageGiven,
 	kinds,
 	optional,
 	record,
@@ -57,7 +56,17 @@ export function sameProcess(a: RunningProcess, b: RunningProcess): boolean {
 	return a.pid === b.pid && a.started === b.started && a.args === b.args;
 }
 
-export interface TaskRowWire {
+/** What processes cost the machine, added up. */
+export interface ResourceUseWire {
+	/** Their footprint: what they cost wherever their pages are, compressed and swapped out included. */
+	readonly memoryBytes: number;
+	/** What of `memoryBytes` is in RAM now. */
+	readonly residentBytes: number;
+	readonly cpuPercent: number;
+	readonly processCount: number;
+}
+
+export interface TaskRowWire extends ResourceUseWire {
 	/** Stable across refreshes, so a collapsed row stays collapsed. */
 	readonly id: string;
 	readonly kind: TaskRowKind;
@@ -66,18 +75,9 @@ export interface TaskRowWire {
 	readonly detail?: string;
 	/** A process row's own process. */
 	readonly process?: RunningProcess;
-	/**
-	 * The footprint of the row and everything under it: what it costs
-	 * wherever its pages are, compressed and swapped out included.
-	 */
-	readonly memoryBytes: number;
-	/** What of `memoryBytes` is in RAM now. */
-	readonly residentBytes: number;
-	readonly cpuPercent: number;
-	readonly processCount: number;
 	readonly actions: readonly TaskActionWire[];
-	readonly workspaceId?: string;
-	readonly agentId?: string;
+	readonly workspaceId?: WorkspaceId;
+	readonly agentId?: AgentId;
 	readonly children: readonly TaskRowWire[];
 }
 
@@ -124,12 +124,7 @@ export interface TaskSnapshotWire {
 	readonly memoryMetric: MemoryMetricWire;
 	readonly system: SystemMemoryWire;
 	/** Every row added up: what DevHub costs this machine. */
-	readonly total: {
-		readonly memoryBytes: number;
-		readonly residentBytes: number;
-		readonly cpuPercent: number;
-		readonly processCount: number;
-	};
+	readonly total: ResourceUseWire;
 	readonly rows: readonly TaskRowWire[];
 }
 
@@ -143,10 +138,10 @@ export type TaskReveal = Taken<typeof taskReveal>;
 /** What the Task Manager window asks of main: a snapshot, and what a row offers. */
 export const TASK_MANAGER_CALLS = family("taskManager", {
 	snapshot: call<() => TaskSnapshotWire>({ heard: nothing }),
-	stopAgent: call<(agentId: string) => void, [AgentId]>({
+	stopAgent: call<(agentId: AgentId) => void>({
 		heard: takes(["agentId", agent]),
 	}),
-	reveal: call<(target: PageGiven<TaskReveal>) => void, [TaskReveal]>({
+	reveal: call<(target: TaskReveal) => void>({
 		heard: takes(["target", taskReveal]),
 	}),
 	/** End the process the person confirmed in the window's own dialog. */

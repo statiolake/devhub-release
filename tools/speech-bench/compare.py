@@ -52,6 +52,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+from build_whisper import BINARY, DEFAULT_OUT_DIR, SERVER_BINARY, cache_root, downloaded, say  # noqa: E402
+
 AUDIO_SUFFIXES = {".wav", ".m4a", ".mp3", ".aiff", ".aif", ".caf", ".flac", ".mp4"}
 HF_BASE = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
 
@@ -66,10 +70,6 @@ MODEL_ALIASES = {
 	"medium": "ggml-medium-q5_0.bin",
 	"base": "ggml-base-q5_1.bin",
 }
-
-
-def say(message: str) -> None:
-	print(f"==> {message}", file=sys.stderr, flush=True)
 
 
 def fail(message: str) -> "None":
@@ -127,15 +127,6 @@ def wav_seconds(path: Path) -> float:
 # --- finding things -----------------------------------------------------------
 
 
-def cache_root() -> Path:
-	"""Where scripts/build_whisper.py caches (DEVHUB_WHISPER_CACHE, XDG_CACHE_HOME)."""
-	override = os.environ.get("DEVHUB_WHISPER_CACHE")
-	if override:
-		return Path(override)
-	xdg = os.environ.get("XDG_CACHE_HOME")
-	return (Path(xdg) if xdg else Path.home() / ".cache") / "devhub" / "whisper"
-
-
 def find_binary(explicit: str | None, devhub_name: str, upstream_name: str) -> Path | None:
 	"""--whisper-bin, else DevHub's dist/whisper build, else the build cache, else
 	whisper.cpp's own name on PATH (e.g. Homebrew's whisper-cpp)."""
@@ -144,7 +135,7 @@ def find_binary(explicit: str | None, devhub_name: str, upstream_name: str) -> P
 		if not (path.is_file() and os.access(path, os.X_OK)):
 			fail(f"{path} is not an executable")
 		return path
-	candidates = [REPO_ROOT / "dist" / "whisper" / devhub_name]
+	candidates = [DEFAULT_OUT_DIR / devhub_name]
 	candidates += sorted(
 		(Path(p) for p in glob.glob(str(cache_root() / "bin" / "*" / devhub_name))),
 		key=lambda p: p.stat().st_mtime,
@@ -158,7 +149,7 @@ def find_binary(explicit: str | None, devhub_name: str, upstream_name: str) -> P
 
 
 def model_dirs(extra: list[str]) -> list[Path]:
-	return [Path(d).expanduser() for d in extra] + [REPO_ROOT / "dist" / "whisper", cache_root() / "models"]
+	return [Path(d).expanduser() for d in extra] + [DEFAULT_OUT_DIR, cache_root() / "models"]
 
 
 def find_model(name: str, dirs: list[Path], download: bool) -> Path:
@@ -180,12 +171,9 @@ def find_model(name: str, dirs: list[Path], download: bool) -> Path:
 	partial = target.with_suffix(".part")
 	url = f"{HF_BASE}/{filename}"
 	say(f"downloading {filename} from {url}")
-	try:
-		with urllib.request.urlopen(url, timeout=60) as response, partial.open("wb") as out:
-			shutil.copyfileobj(response, out, 1 << 20)
-	except OSError as error:
-		partial.unlink(missing_ok=True)
-		fail(f"could not download {filename}: {error}")
+	problem = downloaded(url, partial)
+	if problem is not None:
+		fail(f"could not download {filename}: {problem}")
 	partial.replace(target)
 	return target
 
@@ -429,8 +417,8 @@ def main(argv: list[str]) -> int:
 	models: list[Path] = []
 	modes: list[str] = []
 	if not args.skip_whisper:
-		cli_bin = find_binary(args.whisper_bin, "devhub-whisper", "whisper-cli")
-		server_bin = find_binary(args.whisper_server_bin, "devhub-whisper-server", "whisper-server")
+		cli_bin = find_binary(args.whisper_bin, BINARY, "whisper-cli")
+		server_bin = find_binary(args.whisper_server_bin, SERVER_BINARY, "whisper-server")
 		mode = args.whisper_mode or ("server" if server_bin else "cli")
 		modes = ["server", "cli"] if mode == "both" else [mode]
 		for m in modes:

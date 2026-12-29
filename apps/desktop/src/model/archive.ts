@@ -26,8 +26,6 @@ import type { TaskEnd, Task } from "./tasks.js";
 import {
   taskMark,
   type TaskId,
-  type TroubleId,
-  type TaskIdOrNone,
   type EscalationId,
 } from "./orchestrationIds.js";
 import { type Trouble, type TroubleHandling } from "./troubles.js";
@@ -38,19 +36,18 @@ import {
   type EscalationState,
 } from "./escalations.js";
 import { type Raised, raisedRef } from "./raised.js";
+import { taskJson } from "./tasksStorage/current/task.js";
 
 /** The archive's file, beside the tasks file. */
 export const ARCHIVE_FILE = "orchestrator-archive.jsonl";
 
 /** A task done or dropped. */
-export interface ClosedTask {
+export interface ClosedTask extends Pick<Task, "id" | "title"> {
   readonly kind: "task";
-  readonly id: TaskId;
-  readonly title: string;
   readonly how: TaskEnd;
   /** When it ended. */
   readonly at: number;
-  /** Why, as it was decided (`Task.cleanupHold`, `done.note`). */
+  /** Why, as it was decided (`Task.cleanupHold`), else the note it was closed with. */
   readonly why?: string;
   /** The task when it left; absent: its record does not read. */
   readonly was?: Task;
@@ -59,11 +56,9 @@ export interface ClosedTask {
 }
 
 /** An escalation closed (answered or withdrawn). */
-export interface ClosedEscalation {
+export interface ClosedEscalation
+  extends Pick<Escalation, "id" | "taskId" | "title"> {
   readonly kind: "escalation";
-  readonly id: EscalationId;
-  readonly taskId: TaskId;
-  readonly title: string;
   readonly state: EscalationState;
   readonly at: number;
   /** The answer's words, or why it was withdrawn. */
@@ -75,11 +70,9 @@ export interface ClosedEscalation {
 }
 
 /** A trouble handled. */
-export interface ClosedTrouble {
+export interface ClosedTrouble
+  extends Pick<Trouble, "id" | "taskId" | "title"> {
   readonly kind: "trouble";
-  readonly id: TroubleId;
-  readonly taskId: TaskIdOrNone;
-  readonly title: string;
   readonly handled: TroubleHandling;
   readonly at: number;
   /** The trouble as stored, to be shown as it is. */
@@ -88,32 +81,31 @@ export interface ClosedTrouble {
 
 export type Closed = ClosedTask | ClosedEscalation | ClosedTrouble;
 
+/** How a task is closed: 完了 or 外す, and the note given with it. */
+export interface TaskClose {
+  readonly how: TaskEnd;
+  readonly note?: string | undefined;
+}
+
 /**
- * A task leaving the tasks file: how it ended, read off what it records —
- * its close or drop as decided (`decided`: `Task.cleanupHold`, as it stood
- * before the close took it off).
+ * `task`, as it stood last, leaving the tasks file at `now` by `close`: why is
+ * what was decided on it (`Task.cleanupHold`), else the note.
  */
 export function closedTask(
   task: Task,
+  { how, note }: TaskClose,
   now: number,
-  decided: Task["cleanupHold"] = task.cleanupHold,
 ): ClosedTask {
-  const how: TaskEnd =
-    task.done !== undefined
-      ? "完了"
-      : decided?.what === "完了"
-        ? "完了"
-        : "外す";
-  const why = decided?.why ?? task.done?.note;
+  const why = task.cleanupHold?.why ?? note;
   return {
     kind: "task",
     id: task.id,
     title: task.title,
     how,
-    at: task.done?.at ?? decided?.at ?? now,
+    at: now,
     ...(why === undefined ? {} : { why }),
     was: task,
-    record: task,
+    record: taskJson(task),
   };
 }
 
@@ -241,6 +233,9 @@ export type ClosedLink = (
   /** An escalation's task. */
   readonly taskId?: TaskId;
 };
+
+/** What a link to something closed can name. */
+export type ClosedKind = "task" | "escalation";
 
 /**
  * A closed task or escalation as a `devhub:` link shows it (`ClosedLink`):

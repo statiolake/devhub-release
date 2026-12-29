@@ -1,7 +1,12 @@
 import { DEFAULT_TERMINAL_GRANTS, TERMINAL_GRANTS } from "../grants.js";
 import { agentAccess } from "./agentAccess.js";
 import { PROGRAM, programRefusal } from "./runtimes.js";
-import { setting, type ConfigTable, type TableValues } from "./declare.js";
+import {
+  setting,
+  type ConfigTable,
+  type TableValues,
+  BACK_TO_DEFAULT,
+} from "./declare.js";
 
 /** `[terminal]`: DevHub's own terminals. */
 export const TERMINAL = {
@@ -106,7 +111,7 @@ export const TERMINAL = {
         example: false,
         permission: {
           closed: () => false,
-          said: "読み取れないあいだは false として扱い、SSH ホストのプログラムにクリップボードを読ませません（DevHub の既定の true は使いません）。true か false を書いてください。既定に戻すにはキーを消してください。",
+          said: `読み取れないあいだは false として扱い、SSH ホストのプログラムにクリップボードを読ませません（DevHub の既定の true は使いません）。true か false を書いてください。${BACK_TO_DEFAULT}`,
         },
         row: {
           label: "ホストからのペースト",
@@ -123,9 +128,12 @@ export const TERMINAL = {
       // The level this key held before, a string.
       before:
         '以前の文字列はもう読みません: "off" は `[]`、"text" は `["read", "type"]`、"full" は `["read", "type", "run"]` と書いてください。',
-      means:
-        'ターミナルがエージェント（とマスター以外の devhub）に許可することの既定（[browser] agent_access と同じ仕組み）。ターミナルごとに、マスターがそのターミナルのステータスバーのターミナルの項目（またはコマンドラインの pane access --read|--type|--run on|off）でチェックを付け外しした許可はそのターミナルだけのもので（DevHub を終えるまで続き、保存されない）、ほかの許可はいつもこの値に従う（この値の変更は、動いているターミナルにもすぐ届く）: "read"（画面を読む: term capture、term wait。なくても、エージェントが自分で開いたペーンと任されたペーンは読める）、"type"（文字を打つ: 文字と、編集や移動だけのキー。実行するもの — Return、制御キー、コマンド — はまずマスターに聞く。なければ何も書き込めない）、"run"（確かめずに実行する: 実行するものも聞かない。"type" がなければ効かない）。マスター自身はいつでも入力・実行できる。以前の文字列（"off"、"text"、"full"）は読まない: "off" は []、"text" は ["read", "type"]、"full" は ["read", "type", "run"] と書く（docs/terminal-permission.md）。決めるのはマスター: エージェントは頼まれずにこのキーを書かない。',
-      example: ["read", "type", "run"],
+      of: "ターミナルがエージェント（とマスター以外の devhub）に許可することの既定（[browser] agent_access と同じ仕組み）",
+      whose: "ターミナル",
+      item: "ターミナル",
+      commands: "コマンドラインの pane access --read|--type|--run on|off",
+      lets: '"read"（画面を読む: term capture、term wait。なくても、エージェントが自分で開いたペーンと任されたペーンは読める）、"type"（文字を打つ: 文字と、編集や移動だけのキー。実行するもの — Return、制御キー、コマンド — はまずマスターに聞く。なければ何も書き込めない）、"run"（確かめずに実行する: 実行するものも聞かない。"type" がなければ効かない）。マスター自身はいつでも入力・実行できる。以前の文字列（"off"、"text"、"full"）は読まない: "off" は []、"text" は ["read", "type"]、"full" は ["read", "type", "run"] と書く（docs/terminal-permission.md）。',
+      example: [...TERMINAL_GRANTS],
     }),
     tmux_control_mode: {
       removed:

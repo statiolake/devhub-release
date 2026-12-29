@@ -20,6 +20,8 @@
  * fake processor is fed chunks by the test, as the audio thread would.
  */
 
+import { mic, installAudio, hear, update, fakeVoice } from "./voice.testKit";
+import { type VoiceStatus, voiceStatusOf } from "../../model/voiceInput";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -37,7 +39,6 @@ import {
   it,
   vi,
 } from "vitest";
-import type { VoiceApi, VoiceStatus } from "../../ipc/voice";
 import { EMPTY_SESSION } from "../../model/conversation";
 import {
   concatenate,
@@ -59,9 +60,10 @@ import { toAppError } from "../failure";
 import { namedFailure } from "../../model/failure";
 import { APP_ERROR_SUMMARY } from "../../model/failureCatalogue";
 import { hostPlatform } from "../../model/keyNotation";
-import { draw, fakeActions, installResizeObserver } from "./surface.testKit";
+import { draw, fakeActions } from "./surface.testKit";
 import { foldedTranscript } from "./transcripts.fixture";
 import { Refusal } from "../../model/refusal";
+import { deferred } from "../../model/waiting.testKit";
 
 describe("the recording, as Whisper reads it", () => {
   it("brings 48 kHz down to 16 kHz, averaging each interval", () => {
@@ -157,135 +159,6 @@ describe("the shortcut and the language", () => {
   });
 });
 
-// --- the composer -------------------------------------------------------------
-
-interface FakeProcessor {
-  onaudioprocess: ((event: unknown) => void) | null;
-}
-
-let processor: FakeProcessor | undefined;
-let tracksStopped = 0;
-let contextsOpen = 0;
-/** What `getUserMedia` answers; a test may hold it back. */
-let openMicrophone: () => Promise<unknown>;
-
-/**
- * This test's microphone. Each test has its own, so a recording an earlier
- * test left starting — whose microphone opens, and is stopped, only after
- * that test unmounted — is not counted against this one.
- */
-let stream: { getTracks: () => { stop: () => void }[] };
-
-function installAudio() {
-  processor = undefined;
-  tracksStopped = 0;
-  contextsOpen = 0;
-  const mine = {
-    getTracks: () => [
-      {
-        stop: () => {
-          if (stream === mine) tracksStopped += 1;
-        },
-      },
-    ],
-  };
-  stream = mine;
-  openMicrophone = () => Promise.resolve(mine);
-  Object.defineProperty(navigator, "mediaDevices", {
-    configurable: true,
-    value: {
-      getUserMedia: vi.fn(() => openMicrophone()),
-      enumerateDevices: vi.fn(() => Promise.resolve([])),
-    },
-  });
-  class FakeAudioContext {
-    readonly sampleRate = 48_000;
-    readonly destination = {};
-    constructor() {
-      contextsOpen += 1;
-    }
-    createMediaStreamSource() {
-      return { connect() {}, disconnect() {} };
-    }
-    createScriptProcessor() {
-      const made = { onaudioprocess: null, connect() {}, disconnect() {} };
-      processor = made;
-      return made;
-    }
-    createAnalyser() {
-      return {
-        fftSize: 2048,
-        smoothingTimeConstant: 0.8,
-        getFloatTimeDomainData(into: Float32Array) {
-          into.fill(0.1);
-        },
-      };
-    }
-    close() {
-      contextsOpen -= 1;
-      return Promise.resolve();
-    }
-  }
-  vi.stubGlobal("AudioContext", FakeAudioContext);
-  // jsdom draws nothing; the waveform's own tests stand in a context.
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-}
-
-/** A promise and the hands that settle it. */
-function held<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-}
-
-/** One chunk from the microphone, as the audio thread would hand it over. */
-function hear(samples: number) {
-  act(() =>
-    processor!.onaudioprocess!({
-      inputBuffer: {
-        getChannelData: () => new Float32Array(samples).fill(0.2),
-      },
-    }),
-  );
-}
-
-type UpdateListener = Parameters<VoiceApi["onUpdate"]>[0];
-type StatusListener = Parameters<VoiceApi["onStatus"]>[0];
-let updateListener: UpdateListener | undefined;
-
-/** Main's answer to the running dictation, as it would send it. */
-function update(committed: string, tentative = "") {
-  act(() => updateListener?.({ session: 7, update: { committed, tentative } }));
-}
-
-function fakeVoice(overrides: Partial<VoiceApi> = {}): VoiceApi {
-  updateListener = undefined;
-  return {
-    onStatus: vi.fn((listener: StatusListener) => {
-      listener({ available: true });
-      return () => undefined;
-    }),
-    setUp: vi.fn(() => Promise.resolve(true)),
-    requestMicrophone: vi.fn(() => Promise.resolve(true)),
-    warm: vi.fn(() => Promise.resolve()),
-    begin: vi.fn(() => Promise.resolve(7)),
-    audio: vi.fn(),
-    end: vi.fn(() => Promise.resolve("直して")),
-    cancel: vi.fn(),
-    onUpdate: vi.fn((listener: UpdateListener) => {
-      updateListener = listener;
-      return () => {
-        updateListener = undefined;
-      };
-    }),
-    ...overrides,
-  };
-}
-
 const READY = foldedTranscript([
   { type: "session", session: EMPTY_SESSION },
   { type: "state", state: { phase: "ready", turn: "none" } },
@@ -297,7 +170,6 @@ function composer(): HTMLTextAreaElement {
 
 describe("dictating in the composer", () => {
   beforeAll(() => {
-    installResizeObserver();
     Element.prototype.scrollIntoView = vi.fn();
   });
   beforeEach(installAudio);
@@ -380,15 +252,28 @@ describe("dictating in the composer", () => {
     fireEvent.click(button);
     await waitFor(() => expect(voice.setUp).toHaveBeenCalled());
     act(() =>
-      push?.({
-        available: false,
-        reason: "ダウンロードしています…",
-        step: {
-          kind: "downloading",
-          received: 233 * 1024 * 1024,
-          total: 466 * 1024 * 1024,
-        },
-      }),
+      push?.(
+        voiceStatusOf({
+          recogniser: true,
+          enabled: true,
+          model: "small",
+          models: [
+            {
+              id: "small",
+              label: "Whisper small",
+              file: "ggml-small.bin",
+              size: "466 MiB",
+              host: "example.com",
+              state: {
+                kind: "downloading",
+                received: 233 * 1024 * 1024,
+                total: 466 * 1024 * 1024,
+              },
+            },
+          ],
+          directory: "~/whisper",
+        }),
+      ),
     );
     expect(await screen.findByRole("status")).toHaveTextContent(
       "音声認識モデルをダウンロード中… 50%（233 MB / 466 MB）",
@@ -433,7 +318,7 @@ describe("dictating in the composer", () => {
   });
 
   it("shows the press at once, and keeps what it hears until main has opened the session", async () => {
-    const begun = held<number>();
+    const begun = deferred<number>();
     const voice = fakeVoice({ begin: vi.fn(() => begun.promise) });
     draw(READY, fakeActions({ voice }));
     fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
@@ -461,14 +346,14 @@ describe("dictating in the composer", () => {
     // Stopped: the waveform and the audio are let go of.
     expect(document.querySelector(".conversation-dictation-wave")).toBe(null);
     await waitFor(() => expect(composer().value).toBe("直して"));
-    expect(contextsOpen).toBe(0);
-    expect(tracksStopped).toBe(1);
+    expect(mic.contextsOpen).toBe(0);
+    expect(mic.tracksStopped).toBe(1);
   });
 
   it("spins, saying what it waits on, until the microphone and the recogniser are both live", async () => {
-    const opened = held<unknown>();
-    openMicrophone = () => opened.promise;
-    const warmed = held<void>();
+    const opened = deferred<unknown>();
+    mic.open = () => opened.promise;
+    const warmed = deferred<void>();
     const voice = fakeVoice({ warm: vi.fn(() => warmed.promise) });
     draw(READY, fakeActions({ voice }));
     fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
@@ -481,7 +366,7 @@ describe("dictating in the composer", () => {
     expect(opening).toHaveAttribute("data-busy");
     // The microphone is open; the recogniser is still loading: it records
     // into the buffer, draws what it hears, and still spins.
-    await act(async () => opened.resolve(stream));
+    await act(async () => opened.resolve(mic.stream));
     const recording = await screen.findByRole("button", {
       name: "音声入力を停止",
     });
@@ -528,11 +413,11 @@ describe("dictating in the composer", () => {
       ),
     );
     expect(voice.cancel).toHaveBeenCalledWith(7);
-    expect(contextsOpen).toBe(0);
+    expect(mic.contextsOpen).toBe(0);
   });
 
   it("ends a recording stopped before main answered, with all it heard", async () => {
-    const begun = held<number>();
+    const begun = deferred<number>();
     const voice = fakeVoice({ begin: vi.fn(() => begun.promise) });
     draw(READY, fakeActions({ voice }));
     fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
@@ -547,8 +432,8 @@ describe("dictating in the composer", () => {
   });
 
   it("gives up when pressed again while the microphone opens", async () => {
-    const opened = held<unknown>();
-    openMicrophone = () => opened.promise;
+    const opened = deferred<unknown>();
+    mic.open = () => opened.promise;
     const voice = fakeVoice();
     draw(READY, fakeActions({ voice }));
     fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
@@ -564,15 +449,15 @@ describe("dictating in the composer", () => {
     );
     await waitFor(() => expect(voice.cancel).toHaveBeenCalledWith(7));
     // The microphone that opens after is closed again at once.
-    await act(async () => opened.resolve(stream));
-    await waitFor(() => expect(tracksStopped).toBe(1));
-    expect(processor).toBeUndefined();
+    await act(async () => opened.resolve(mic.stream));
+    await waitFor(() => expect(mic.tracksStopped).toBe(1));
+    expect(mic.processor).toBeUndefined();
   });
 
   it("gives up on a microphone that does not open, and says so", async () => {
     vi.useFakeTimers();
     try {
-      openMicrophone = () => new Promise(() => undefined);
+      mic.open = () => new Promise(() => undefined);
       const voice = fakeVoice();
       const actions = fakeActions({ voice });
       draw(READY, actions);
@@ -583,9 +468,9 @@ describe("dictating in the composer", () => {
       );
       expect(reported.summary).toBe(VOICE_FAILED_TITLE);
       expect(reported.detail).toMatch(/^マイクを開けませんでした。/u);
-      expect(reported.technical).toMatch(/did not open within 10 seconds/);
+      expect(reported.technical).toMatch(/did not open within 10 s/);
       expect(voice.cancel).toHaveBeenCalledWith(7);
-      expect(contextsOpen).toBe(0);
+      expect(mic.contextsOpen).toBe(0);
       expect(screen.getByRole("button", { name: "音声入力" })).toHaveAttribute(
         "data-phase",
         "idle",
@@ -634,7 +519,7 @@ describe("dictating in the composer", () => {
 
     await waitFor(() => expect(composer().value).toBe("これを直して"));
     expect(voice.end).toHaveBeenCalledWith(7);
-    expect(tracksStopped).toBe(1);
+    expect(mic.tracksStopped).toBe(1);
     expect(actions.send).not.toHaveBeenCalled();
   });
 
@@ -706,7 +591,7 @@ describe("dictating in the composer", () => {
     expect(voice.end).not.toHaveBeenCalled();
     expect(voice.cancel).toHaveBeenCalledWith(7);
     expect(actions.interrupt).not.toHaveBeenCalled();
-    expect(tracksStopped).toBe(1);
+    expect(mic.tracksStopped).toBe(1);
   });
 
   it("hands a refused microphone to the page's root", async () => {
@@ -821,7 +706,7 @@ describe("how a dictation failure reads", () => {
     expect(error.summary).toBe(MICROPHONE_DENIED_TITLE);
     expect(error.summary).not.toMatch(/native app shell/);
     expect(error.detail).toBe(
-      "マイクを開けませんでした。システム設定 → プライバシーとセキュリティ → マイク で DevHub を許可してから再試行してください。",
+      "マイクを開けませんでした。システム設定 ▸ プライバシーとセキュリティ ▸ マイク で DevHub を許可してから再試行してください。",
     );
     expect(error.technical).toContain("Permission denied");
     expect(error.actions).toEqual(["open_microphone_settings"]);

@@ -9,12 +9,7 @@
 import { machineFile } from "../../model/workspaceFile";
 import { VIM_WINDOW_ENTRIES } from "./windowKeys.testKit";
 import { describe, expect, it } from "vitest";
-import {
-  currentWindowId,
-  type Session,
-  type SessionStep,
-  type WindowId,
-} from "../session/model";
+import { currentWindowId, type Session, type WindowId } from "../session/model";
 import { openPath } from "../session/open";
 import { goToWindow, openWindow } from "../session/windows";
 import { builtinRegistry } from "./builtins";
@@ -31,16 +26,11 @@ import { OptionStore } from "./optionStore";
 import { RegisterStore } from "./registers";
 import { StringBuffer } from "./stringBuffer";
 import { FakeView } from "./fakeView.testKit";
-import { FakeTree, oneWindow } from "./tree.testKit";
+import { must, FakeTree, oneWindow } from "./tree.testKit";
 import type { Pos } from "./types";
 
 // `<C-w>w` as Vim has it: the Editor binds no window key by default.
 const registry = builtinRegistry("mac").with(VIM_WINDOW_ENTRIES);
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
 
 /**
  * A session (`session`), a text per buffer number, and an engine per window

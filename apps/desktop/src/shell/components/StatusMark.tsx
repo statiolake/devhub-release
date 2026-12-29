@@ -17,7 +17,7 @@
  * mark alone (the Sidebar, the tab strip) leaves `worded` out.
  */
 
-import { useRef, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import type { AgentStatus } from "../../model/agentStatus";
 import type {
   OrchestratorBoardWire,
@@ -26,7 +26,8 @@ import type {
 import { WORK_STATE_WORDS, type WorkState } from "../../model/conversation";
 import { whatStands } from "../../model/forMaster";
 import type { TaskStateKind } from "../../model/taskState";
-import { motionMs } from "../motion";
+import { useTurned } from "../motion";
+import { named } from "./named";
 
 /** Every state DevHub shows. */
 export type Status =
@@ -150,11 +151,10 @@ export const TROUBLE_STOPPED_WORD = "困りごとで停止中";
  * bar's count say it from.
  */
 export function troubleStopped(
-  task: Pick<TaskWire, "done" | "troubles"> | undefined,
+  task: Pick<TaskWire, "troubles"> | undefined,
 ): boolean {
   return (
     task !== undefined &&
-    task.done === undefined &&
     whatStands([], task.troubles ?? []).troubles.some(
       (report) => report.blocking,
     )
@@ -178,7 +178,7 @@ export function taskStatus(
   state: TaskStateKind | "gate",
   troubleStopped = false,
 ): Status {
-  if (troubleStopped && state !== "done" && state !== "gate") return "failed";
+  if (troubleStopped && state !== "gate") return "failed";
   switch (state) {
     case "processing":
       return "working";
@@ -194,8 +194,6 @@ export function taskStatus(
       return "held";
     case "neglected":
       return "neglected";
-    case "done":
-      return "done";
     case "gate":
       return "gate";
   }
@@ -298,33 +296,19 @@ export interface StatusMarkProps {
  * in; the check of done pops in (`macos.css`, `.mac-status`).
  */
 export function StatusMark({ status, word, why, worded }: StatusMarkProps) {
-  const shown = useRef(status);
-  const [was, setWas] = useState<Status>();
-  if (shown.current !== status) {
-    const old = shown.current;
-    shown.current = status;
-    setWas(motionMs("--motion-fast") === 0 ? undefined : old);
-  }
+  const [was, gone] = useTurned(status);
   const whole = why === undefined ? word : `${word}: ${why}`;
   return (
     <span
       className="mac-status"
       data-status={status}
       role="img"
-      aria-label={whole}
-      title={whole}
+      {...named(whole)}
     >
       <span className="mac-status-marks">
         <Mark key={status} status={status} turned={was !== undefined} />
         {was === undefined ? null : (
-          <Mark
-            key={`was:${was}`}
-            status={was}
-            was
-            onGone={() => {
-              setWas(undefined);
-            }}
-          />
+          <Mark key={`was:${was}`} status={was} was onGone={gone} />
         )}
       </span>
       {worded === true ? (

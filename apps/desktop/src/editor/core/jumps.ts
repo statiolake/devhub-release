@@ -10,6 +10,7 @@
 
 import { bufferName, bufferOf } from "../session/model";
 import type { ExContext } from "./context";
+import { vimError } from "../../model/vimErrors";
 import { defineState } from "./registry";
 import type { BufferId, Pos } from "./types";
 
@@ -161,13 +162,13 @@ export type ChangeMove =
 /** `g;` (`count` < 0) and `g,` (`count` > 0), as `nv_pcmark` clamps them. */
 export function moveChange(list: ChangeList, count: number): ChangeMove {
   const len = list.entries.length;
-  if (len === 0) return { error: "E664: 変更リストが空です" };
+  if (len === 0) return { error: vimError.noChanges };
   let n = list.idx;
   if (n + count < 0) {
-    if (n === 0) return { error: "E662: 変更リストの先頭" };
+    if (n === 0) return { error: vimError.changesStart };
     n = 0;
   } else if (n + count >= len) {
-    if (n === len - 1) return { error: "E663: 変更リストの末尾" };
+    if (n === len - 1) return { error: vimError.changesEnd };
     n = len - 1;
   } else {
     n += count;
@@ -179,20 +180,33 @@ export function moveChange(list: ChangeList, count: number): ChangeMove {
 
 const pad = (n: number, width: number) => String(n).padStart(width, " ");
 
+/** A list of places as its command shows it: how many steps each is from where the list stands (in `steps` columns), marked `>`, and where. */
+function listed<E>(
+  heading: string,
+  steps: number,
+  list: { readonly entries: readonly E[]; readonly idx: number },
+  of: (entry: E) => { readonly pos: Pos; readonly said: string },
+): string {
+  const lines = [heading];
+  list.entries.forEach((entry, i) => {
+    const { pos, said } = of(entry);
+    lines.push(
+      `${i === list.idx ? ">" : " "} ${pad(Math.abs(i - list.idx), steps)} ${pad(pos.lineNumber, 5)} ${pad(pos.column - 1, 4)} ${said}`,
+    );
+  });
+  if (list.idx === list.entries.length) lines.push(">");
+  return lines.join("\n");
+}
+
 /** What `:jumps` shows (`ex_jumps`): `describe` is the line's text in this buffer, the buffer's name in another. */
 export function formatJumps(
   list: JumpList,
   describe: (entry: JumpEntry) => string,
 ): string {
-  const lines = [" jump line  col file/text"];
-  list.entries.forEach((entry, i) => {
-    const marker = i === list.idx ? ">" : " ";
-    lines.push(
-      `${marker} ${pad(Math.abs(i - list.idx), 2)} ${pad(entry.pos.lineNumber, 5)} ${pad(entry.pos.column - 1, 4)} ${describe(entry)}`,
-    );
-  });
-  if (list.idx === list.entries.length) lines.push(">");
-  return lines.join("\n");
+  return listed(" jump line  col file/text", 2, list, (entry) => ({
+    pos: entry.pos,
+    said: describe(entry),
+  }));
 }
 
 /** What `:changes` shows (`ex_changes`): `describe` is the line's text. */
@@ -200,13 +214,8 @@ export function formatChanges(
   list: ChangeList,
   describe: (pos: Pos) => string,
 ): string {
-  const lines = ["change line  col text"];
-  list.entries.forEach((pos, i) => {
-    const marker = i === list.idx ? ">" : " ";
-    lines.push(
-      `${marker} ${pad(Math.abs(i - list.idx), 3)} ${pad(pos.lineNumber, 5)} ${pad(pos.column - 1, 4)} ${describe(pos)}`,
-    );
-  });
-  if (list.idx === list.entries.length) lines.push(">");
-  return lines.join("\n");
+  return listed("change line  col text", 3, list, (pos) => ({
+    pos,
+    said: describe(pos),
+  }));
 }

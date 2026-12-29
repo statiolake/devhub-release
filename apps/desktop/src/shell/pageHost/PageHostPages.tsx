@@ -17,16 +17,12 @@
  * line (`LINE_EDITOR`) keep their own.
  */
 
+import type { WorkspaceId } from "../../model/ids";
 import { useEffect, useReducer, useRef, useState } from "react";
-import {
-  EXTENSION_HOST_PORT_MESSAGE,
-  RpcPeer,
-  type ExtensionHostEndWire,
-} from "../../ipc/extensionHost";
-import { channelOfMessagePort } from "../../editor/page/hosts";
+import { RpcPeer } from "../../ipc/extensionHost";
+import { onExtensionHostEnd } from "../../editor/page/hosts";
 import { readKey } from "../../editor/monaco/keys";
-import { PAGE_INPUT } from "../../editor/page/extensionPage/List";
-import { LINE_EDITOR } from "../../editor/page/lineEditor";
+import { keysAreItsOwn } from "../../editor/page/extensionPage/List";
 import { ExtensionPageView } from "../../editor/page/extensionPage/Page";
 import {
   PageSurface,
@@ -69,29 +65,15 @@ export function pageHostSurface({
   // (`ShellDocument`).
   surfaces.set(instance, made);
   let newest = 0;
-  // The port comes posted to the document, marked with the instance it is
-  // for: every area's, and every Editor's, arrive here.
-  window.addEventListener("message", (event: MessageEvent) => {
-    const data = event.data as {
-      readonly type?: unknown;
-      readonly instance?: unknown;
-      readonly end?: ExtensionHostEndWire;
-    } | null;
-    if (event.source !== window || data?.type !== EXTENSION_HOST_PORT_MESSAGE)
-      return;
-    if (data.instance !== instance) return;
-    const port = event.ports[0];
-    if (port === undefined || data.end === undefined) {
-      throw new Error("page host: the UI host's end came without its port");
-    }
+  onExtensionHostEnd(instance, (end, channel) => {
     // Crossed a newer end on the way: never used.
-    if (data.end.generation <= newest) {
-      port.close();
+    if (end.generation <= newest) {
+      channel.close();
       return;
     }
-    newest = data.end.generation;
+    newest = end.generation;
     made.connect(
-      new RpcPeer(channelOfMessagePort(port), {
+      new RpcPeer(channel, {
         name: "UI ホスト",
         anomaly: (text) => {
           console.error(`[devhub] the Workspace's pages: ${text}`);
@@ -110,6 +92,12 @@ export function pageHostSurface({
   return made;
 }
 
+interface PageHostPageProps {
+  readonly id: string;
+  readonly title: string;
+  readonly visible: boolean;
+}
+
 /**
  * An extension's page at its place in a Workspace's tree
  * (`main/pane/extensionPages.ts`): opened on the Workspace's port when it is
@@ -126,11 +114,9 @@ export function ExtensionPageFrame({
   id = repository,
   title,
   visible,
-}: {
+}: Omit<PageHostPageProps, "id"> & {
   readonly repository: string;
   readonly id?: string;
-  readonly title: string;
-  readonly visible: boolean;
 }) {
   const region = usePageHost();
   const surface = pageHostSurface(region);
@@ -162,7 +148,7 @@ export function StatusPageCard({
   repository,
   title,
 }: {
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   readonly repository: string;
   readonly title: string;
 }) {
@@ -174,13 +160,11 @@ export function StatusPageCard({
       arrangement?.sides.find((one) => one.workspaceId === workspaceId)
         ?.instance,
   );
+  const page = `status:${workspaceId}:${repository}`;
   return (
     // The card is the page's place: its notices are drawn in it.
-    <StatusPage.Provider value={`status:${workspaceId}:${repository}`}>
-      <div
-        className="status-page-card"
-        {...dropPageProps(`status:${workspaceId}:${repository}`)}
-      >
+    <StatusPage.Provider value={page}>
+      <div className="status-page-card" {...dropPageProps(page)}>
         {instance === undefined ? (
           <Waiting label={`${title} を準備中…`} />
         ) : (
@@ -204,15 +188,7 @@ export function StatusPageCard({
  * has them, and gives them on to its current region's web frame once that can
  * take them (`Frame.tsx`).
  */
-function PageHostPage({
-  id,
-  title,
-  visible,
-}: {
-  readonly id: string;
-  readonly title: string;
-  readonly visible: boolean;
-}) {
+function PageHostPage({ id, title, visible }: PageHostPageProps) {
   const region = usePageHost();
   const surface = pageHostSurface(region);
   const page: ExtensionPage | undefined = surface.pages.get(id);
@@ -259,12 +235,7 @@ function PageHostPage({
       }}
       onKeyDownCapture={(event) => {
         // A page's field and a code view's `/` `?` line keep their keys.
-        if (
-          event.target instanceof HTMLElement &&
-          (event.target.classList.contains(PAGE_INPUT) ||
-            event.target.closest(`.${LINE_EDITOR}`) !== null)
-        )
-          return;
+        if (keysAreItsOwn(event.target)) return;
         const read = readKey(event.nativeEvent, false);
         if (read.kind !== "key") return;
         event.preventDefault();

@@ -64,56 +64,36 @@
  * classification of failures that could disagree with `sessionsLeftRunning`.
  */
 
-import { machineId, type MachineId } from "../../model/machineId.js";
+import { type MachineId } from "../../model/machineId.js";
 import { whileOnMachine } from "../runtime/machineHolds.js";
 import {
 	CancellationToken,
-	PortFailure,
 	type MarkedSession,
-	type OwnedSessionRecord,
-	type StateNames,
+	type SessionKeeping,
 } from "../terminal/ports.js";
+import {
+	sweepPlan,
+	type SweepAccounting,
+} from "../terminal/sessionAccounting.js";
 import { runtimesLetGo } from "./lifecycle.js";
-import { failureText, failureStack } from "../../model/failure.js";
+import {
+	failureText,
+	failureStack,
+	isCancellation,
+} from "../../model/failure.js";
+import type { AgentHostFiles } from "../agent/conversation/hostCommand.js";
+import { causesOf } from "../../model/causesOf.js";
 
 /** As much of a machine's tmux adapter as a sweep uses. */
-export interface SweepAdapter {
-	/** False on a machine with no tmux: no server, so no sessions. */
-	readonly adapterAvailable: boolean;
-	/** This DevHub's owner id: the sessions it made carry it. */
-	readonly owner: string;
-	markedSessions(cancel?: CancellationToken): Promise<readonly MarkedSession[]>;
-	/** Kills it only while it carries `owner`. */
-	closeMarkedSession(
-		record: OwnedSessionRecord,
-		cancel?: CancellationToken,
-	): Promise<void>;
-	/** What a person types there to run `args` on DevHub's tmux server. */
-	personCommand(args: readonly string[]): string;
-	/** Gives a session from before owners this DevHub's. */
-	adoptMarkedSession(
-		record: OwnedSessionRecord,
-		cancel?: CancellationToken,
-	): Promise<void>;
-}
-
-/**
- * One machine's GUI Agent host directories (`hostCommand.ts`), by the id of
- * the Agent each belongs to.
- */
-export interface AgentHostFiles {
-	list(): Promise<readonly string[]>;
-	remove(agentId: string): Promise<void>;
-}
-
-/** What the model still accounts for, read fresh for every sweep. */
-export interface SweepAccounting extends StateNames {
-	/**
-	 * This run began from the last state saved. False: one not named here is not
-	 * known to be gone, and nothing of it is closed or removed.
-	 */
-	readonly whole: boolean;
-}
+export type SweepAdapter = Pick<
+	SessionKeeping,
+	| "adapterAvailable"
+	| "owner"
+	| "markedSessions"
+	| "closeMarkedSession"
+	| "personCommand"
+	| "adoptMarkedSession"
+>;
 
 export interface SessionSweepWorld {
 	/** One machine's adapter. Rejects when the machine cannot be reached. */
@@ -130,7 +110,7 @@ export interface SessionSweepWorld {
 	opensQuietly(machine: MachineId): Promise<boolean>;
 	/** Every machine a Workspace is on right now, this one always among them. */
 	workspaceMachines(): readonly MachineId[];
-	/** The persisted set, as it was written: strings, not yet machines. */
+	/** The persisted set: one that names no machine was left out, and said, as the state was read (`model/stateRecord.ts`). */
 	remembered(): readonly MachineId[];
 	/** Take one machine out of the persisted set, and save. */
 	forget(machine: MachineId): void;
@@ -154,106 +134,10 @@ export interface SessionSweepWorld {
 	): void;
 }
 
-/**
- * What the sweep accounts for: every Workspace and Agent of the model, and
- * each Agent held out of the model because its snapshot's plain-text key
- * could not be moved into the secret store (`heldAgentIds`): its session and
- * host files are kept as they are.
- */
-export function sweepAccounting(
-	workspaces: Iterable<{
-		readonly id: string;
-		readonly agents: Iterable<{ readonly id: string }>;
-	}>,
-	held: Iterable<string>,
-	whole: boolean,
-): SweepAccounting {
-	const ids = new Set<string>();
-	const agents = new Set<string>(held);
-	for (const workspace of workspaces) {
-		ids.add(workspace.id);
-		for (const agent of workspace.agents) agents.add(agent.id);
-	}
-	return { workspaces: ids, agents, whole };
-}
-
 /** How one machine's sweep ended. */
 export type SweepOutcome =
 	| { readonly kind: "swept"; readonly reaped: number }
 	| { readonly kind: "postponed"; readonly reason: string };
-
-/** Whether the model accounts for a session: its Workspace or its Agent. */
-export function isAccounted(
-	session: OwnedSessionRecord,
-	accounted: SweepAccounting,
-): boolean {
-	switch (session.kind) {
-		case "scratch":
-			// The bootstrap anchor of a server an older build started
-			// (`pty/tmux/legacySessions.ts`): nothing accounts for it.
-			return false;
-		case "workspace":
-			return accounted.workspaces.has(session.workspaceId);
-		case "agent":
-			return accounted.agents.has(session.agentId);
-		case "terminal":
-			// A `tm-` session is an older build's: a Workspace's terminals are its
-			// tree's (`docs/decisions/layout.md`), so nothing accounts for it.
-			return false;
-		// The server's, as Scratch is, and holds what is accounted for one
-		// window at a time: never a session to close.
-		case "pty-session":
-			return true;
-		case "pty":
-			return accounted.agents.has(session.ptyId);
-	}
-}
-
-/** What one sweep does with one machine's marked sessions. */
-export interface SweepPlan {
-	/** This DevHub's, and done: nothing in its model names them. */
-	readonly close: readonly OwnedSessionRecord[];
-	/** This DevHub's, not named, and not known to be done: left running. */
-	readonly unsure: readonly OwnedSessionRecord[];
-	/** From before owners, and named by this DevHub's model: made its own. */
-	readonly adopt: readonly OwnedSessionRecord[];
-	/** Not this DevHub's to close: left running, and said. */
-	readonly strays: readonly MarkedSession[];
-}
-
-/**
- * What may be closed, decided without a tmux: a session is closed only when
- * it carries this DevHub's owner id (it made it) and its model no longer
- * names it (it is done), which it says only when it began whole
- * (`SweepAccounting.whole`). One another DevHub made — a second Mac on the same
- * host, another profile — is never closed whatever this model says; one from
- * before owners is this DevHub's when its model names it (adopted), and a
- * stray otherwise. Every kind is named in `isAccounted`: a new kind of
- * session is a compile error there, not one silently kept or killed.
- */
-export function sweepPlan(
-	sessions: readonly MarkedSession[],
-	accounted: SweepAccounting,
-	owner: string,
-): SweepPlan {
-	const close: OwnedSessionRecord[] = [];
-	const unsure: OwnedSessionRecord[] = [];
-	const adopt: OwnedSessionRecord[] = [];
-	const strays: MarkedSession[] = [];
-	for (const session of sessions) {
-		const named = isAccounted(session.record, accounted);
-		if (session.owner === owner) {
-			if (!named) (accounted.whole ? close : unsure).push(session.record);
-		} else if (session.owner === undefined && named) {
-			adopt.push(session.record);
-		} else if (!named) {
-			strays.push(session);
-		}
-		// Another DevHub's session that this model names is an id clash
-		// nobody can make (ids are UUIDs): it is left as it is.
-	}
-	return { close, unsure, adopt, strays };
-}
 
 export class SessionSweeper {
 	readonly #world: SessionSweepWorld;
@@ -279,20 +163,12 @@ export class SessionSweeper {
 	 * nothing has remembered it yet.
 	 */
 	machines(): readonly MachineId[] {
-		const machines = new Set<MachineId>(this.#world.workspaceMachines());
-		for (const raw of this.#world.remembered()) {
-			try {
-				machines.add(machineId(raw));
-			} catch (error: unknown) {
-				// A name this build cannot read is not a reason to refuse the
-				// state file, and not a machine either: say so once and go on.
-				console.error(
-					`[devhub] sweep: ${raw} in session_machines names no machine`,
-					failureText(error),
-				);
-			}
-		}
-		return [...machines];
+		return [
+			...new Set([
+				...this.#world.workspaceMachines(),
+				...this.#world.remembered(),
+			]),
+		];
 	}
 
 	/**
@@ -425,7 +301,7 @@ export class SessionSweeper {
 			// failed. Any other failure after a stop is still the machine's.
 			if (
 				this.#cancel.isCancelled &&
-				(isCancellation(error) || runtimesLetGo())
+				(causesOf(error).some(isCancellation) || runtimesLetGo())
 			) {
 				console.info(
 					`[devhub] sweep: ${machine}: stopped as DevHub goes (it ended on: ${reason})`,
@@ -464,14 +340,4 @@ export class SessionSweeper {
 		}
 		return { kind: "swept", reaped };
 	}
-}
-
-/** Whether `failure`, or a cause of it, is a runtime operation cancelled. */
-function isCancellation(failure: unknown): boolean {
-	for (let at: unknown = failure, depth = 0; depth < 8; depth += 1) {
-		if (at instanceof PortFailure && at.code === "cancelled") return true;
-		if (!(at instanceof Error)) return false;
-		at = at.cause;
-	}
-	return false;
 }

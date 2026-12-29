@@ -71,8 +71,20 @@
  * edited something.
  */
 
+import { orLate } from "../orLate.js";
+import { SYSTEM_CLOCK } from "../../model/clock.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { commandTitle } from "../../model/commands.js";
+import {
+	type WorkspaceRepository,
+	type WorkspaceRepositories,
+	repositoryOf,
+} from "../../model/workspaceRepository.js";
 import type { MachineId } from "../../model/machineId.js";
-import { CheckoutChanges } from "./checkoutChanges.js";
+import {
+	CheckoutChanges,
+	type CheckoutChangesDeps,
+} from "./checkoutChanges.js";
 import type { Workspace } from "../../model/workspace.js";
 import type { RemoteIdentity } from "../../model/location.js";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
@@ -86,12 +98,11 @@ import {
 	repositoryUrl,
 } from "../../model/github.js";
 import { gitHubRepositoryOf } from "../../model/remoteIdentity.js";
-import { watchLimitAdvice } from "../../model/unfollowedWords.js";
+import {
+	watchLimitAdvice,
+	unwatchedWords,
+} from "../../model/unfollowedWords.js";
 import { HeadWatcher } from "./headWatcher.js";
-import type {
-	RepositoryStatusWire,
-	WorkspaceRepositoryWire,
-} from "../../ipc/repositoryStatus.js";
 import {
 	readAhead,
 	readBranch,
@@ -112,12 +123,7 @@ import {
 	ROUND,
 	type ReadingTrust,
 } from "./branchReadings.js";
-import {
-	paceEvery,
-	STEADY_PACE,
-	type PollPace,
-	type PollWait,
-} from "./pollCadence.js";
+import { paceEvery, type PollPace } from "./pollCadence.js";
 import { readGitHubToken } from "./ghCli.js";
 import { type BranchReference } from "./github.js";
 import type { GitHubItemKeeper } from "./githubItemKeeper.js";
@@ -125,25 +131,14 @@ import type { GitHubItemKeeper } from "./githubItemKeeper.js";
 /** How long somebody waits for what is old of a Workspace to be read again. */
 const LOOK_WAIT_MS = 2_000;
 
-export interface RepositoryStatusDeps {
-	/** The git for one machine, resolved on it. */
-	readonly gitCommand: (runtime: Runtime) => Promise<GitCommand>;
+export interface RepositoryStatusDeps extends CheckoutChangesDeps {
 	/** Where what GitHub says of an item is kept, whoever asked it. */
 	readonly items: GitHubItemKeeper;
 	/** This machine's child environment (`childEnvironment`), read at each use. */
 	readonly environment: () => Readonly<Record<string, string | undefined>>;
-	readonly workspaces: () => readonly Workspace[];
-	/**
-	 * The machine a Workspace's folder is on. Each Workspace's own: two open
-	 * ones can sit on two machines, the git that reads one of them means
-	 * nothing on the other, and what a poll may cost is a property of the link.
-	 */
-	readonly runtimeOf: (workspace: Workspace) => Runtime;
-	/** The Workspace the selection is on: its branch is read first in a round. */
-	readonly selected: () => string | undefined;
 	/** The rows, and what is wrong that no row says. */
 	readonly publish: (
-		status: RepositoryStatusWire,
+		status: WorkspaceRepositories,
 		troubles: readonly RepositoryTrouble[],
 	) => void;
 	/**
@@ -208,7 +203,7 @@ type BranchReading =
  *
  * The one answer for every question asked of a number: what a branch's pull
  * request and Issue are looked up in, and what a bare `#128` in a GUI
- * Agent's conversation links to (`WorkspaceRepositoryWire.issueRepository`).
+ * Agent's conversation links to (`WorkspaceRepository.issueRepository`).
  */
 function issueRepositoryOf(
 	remote: RemoteIdentity | undefined,
@@ -344,8 +339,9 @@ function readingOf(
  */
 interface Clocks {
 	readonly runtime: Runtime;
-	readonly slow: PollWait;
-	readonly fast: PollWait;
+	/** Each stops its polling. */
+	readonly slow: () => void;
+	readonly fast: () => void;
 }
 
 export class RepositoryStatusWatcher {
@@ -362,9 +358,9 @@ export class RepositoryStatusWatcher {
 	 */
 	private readonly branches: BranchReadings;
 	/** The last local reading for each workspace, by workspace id. */
-	private readonly readings = new Map<string, LocalReading>();
+	private readonly readings = new Map<WorkspaceId, LocalReading>();
 	/** The checkouts somebody looked at, being read again, by workspace id. */
-	private readonly rereading = new Map<string, Promise<void>>();
+	private readonly rereading = new Map<WorkspaceId, Promise<void>>();
 	/** git, as each machine's last round resolved it, by machine. */
 	private readonly commands = new Map<MachineId, GitCommand>();
 	/**
@@ -381,7 +377,7 @@ export class RepositoryStatusWatcher {
 	private readonly lastRoundAt = new Map<MachineId, number>();
 	/** Each Workspace's last full round, by workspace id, for `--metrics`. */
 	private readonly lastRound = new Map<
-		string,
+		WorkspaceId,
 		{ readonly at: number; readonly trigger: RepositoryRoundTrigger }
 	>();
 	/** What is changed in each checkout, for the rows and for the Editors that show it. */
@@ -402,7 +398,7 @@ export class RepositoryStatusWatcher {
 	 * shell's environment to find it in.
 	 */
 	private stopped = true;
-	private published: RepositoryStatusWire = { workspaces: [] };
+	private published: WorkspaceRepositories = { workspaces: [] };
 
 	constructor(private readonly deps: RepositoryStatusDeps) {
 		this.changes = new CheckoutChanges(deps);
@@ -420,15 +416,13 @@ export class RepositoryStatusWatcher {
 	 * window opened between two rounds must not have to wait a minute to draw
 	 * a branch name.
 	 */
-	get last(): RepositoryStatusWire {
+	get last(): WorkspaceRepositories {
 		return this.published;
 	}
 
 	/** What the last reading says of a Workspace; nothing before its first round. */
-	of(workspaceId: string | undefined): WorkspaceRepositoryWire | undefined {
-		return this.published.workspaces.find(
-			(entry) => entry.workspaceId === workspaceId,
-		);
+	of(workspaceId: WorkspaceId | undefined): WorkspaceRepository | undefined {
+		return repositoryOf(this.published, workspaceId);
 	}
 
 	/**
@@ -436,7 +430,7 @@ export class RepositoryStatusWatcher {
 	 * or GitHub's, and why GitHub's last look at it was incomplete, where the
 	 * row does not say so itself.
 	 */
-	ageOf(workspaceId: string): {
+	ageOf(workspaceId: WorkspaceId): {
 		readonly readAt?: number;
 		readonly incomplete?: Reason;
 	} {
@@ -457,7 +451,7 @@ export class RepositoryStatusWatcher {
 	 * the projection: the reading the Sidebar's button draws, so the order on
 	 * screen and the order the chords step through are the same list.
 	 */
-	readonly repositoryOf = (workspaceId: string): string | undefined =>
+	readonly repositoryOf = (workspaceId: WorkspaceId): string | undefined =>
 		this.of(workspaceId)?.mainWorktree;
 
 	/**
@@ -509,7 +503,7 @@ export class RepositoryStatusWatcher {
 			if (this.clocks.has(id)) continue;
 			// On the pace (`pollCadence.ts`): a minute in front of a person,
 			// longer while nobody looks, and due again the moment they are back.
-			const pace = this.deps.pace ?? STEADY_PACE;
+			const pace = this.deps.pace ?? SYSTEM_CLOCK;
 			const interval = (): number => runtime.cadence.repositoryPollMs;
 			this.clocks.set(id, {
 				runtime,
@@ -541,8 +535,8 @@ export class RepositoryStatusWatcher {
 	private unfollow(id: MachineId): void {
 		const clocks = this.clocks.get(id);
 		if (!clocks) return;
-		clocks.slow.cancel();
-		clocks.fast.cancel();
+		clocks.slow();
+		clocks.fast();
 		this.clocks.delete(id);
 		this.commands.delete(id);
 		// A machine nothing is open on any more has no round to have been recent:
@@ -607,33 +601,39 @@ export class RepositoryStatusWatcher {
 	 * must not be a `git status` of every checkout on the machine. One no round
 	 * has read yet is left to the round that is on its way to it.
 	 */
-	async looked(workspaceId: string): Promise<void> {
+	async looked(workspaceId: WorkspaceId): Promise<void> {
 		const look = this.readLooked(workspaceId);
-		let waited: ReturnType<typeof setTimeout> | undefined;
-		const late = new Promise<"late">((resolve) => {
-			waited = setTimeout(resolve, LOOK_WAIT_MS, "late");
-		});
-		try {
-			// The race holds a rejection back from whoever stopped waiting, and one
-			// is a bug: a promise of its own takes it to the root handler.
-			if ((await Promise.race([look, late])) === "late") void look.then();
-		} finally {
-			clearTimeout(waited);
-		}
+		// The race holds a rejection back from whoever stopped waiting, and one
+		// is a bug: a promise of its own takes it to the root handler.
+		if ((await orLate(look, LOOK_WAIT_MS, "late")) === "late") void look.then();
 	}
 
-	private async readLooked(workspaceId: string): Promise<void> {
-		await this.checkoutLooked(workspaceId);
+	private async readLooked(workspaceId: WorkspaceId): Promise<void> {
+		if (!this.isFresh(workspaceId)) await this.checkoutLooked(workspaceId);
 		const reference = this.readings.get(workspaceId)?.reference;
 		if (reference !== undefined && !this.stopped)
 			await this.branches.read([reference], LOOKED);
 	}
 
+	/** Whether a Workspace's checkout was read within a focus's age. */
+	private isFresh(workspaceId: WorkspaceId): boolean {
+		const entry = this.readings.get(workspaceId);
+		const runtime = entry && this.deps.runtimeOf(entry.workspace);
+		return (
+			entry !== undefined &&
+			runtime !== undefined &&
+			Date.now() - entry.readAt <
+				runtime.cadence.repositoryFocusRefreshMinIntervalMs
+		);
+	}
+
 	/**
-	 * The checkout's half of `looked`, for what rests on git alone — whether a
-	 * worktree may go without a question. Never two at a time for one Workspace.
+	 * A checkout read now, whatever its age, for what rests on git alone —
+	 * whether a worktree may go without a question: the pointer that presses
+	 * the row's ✕ has just had the row read, and what an Agent wrote since is
+	 * what there is to lose. Never two at a time for one Workspace.
 	 */
-	async checkoutLooked(workspaceId: string): Promise<void> {
+	async checkoutLooked(workspaceId: WorkspaceId): Promise<void> {
 		const underWay = this.rereading.get(workspaceId);
 		if (underWay !== undefined) return underWay;
 		const entry = this.readings.get(workspaceId);
@@ -644,9 +644,7 @@ export class RepositoryStatusWatcher {
 			runtime === undefined ||
 			command === undefined ||
 			this.stopped ||
-			runtime.silence() !== undefined ||
-			Date.now() - entry.readAt <
-				runtime.cadence.repositoryFocusRefreshMinIntervalMs
+			runtime.silence() !== undefined
 		)
 			return;
 		const reading = this.readCheckout(command, entry.workspace).then((read) => {
@@ -1045,15 +1043,11 @@ export class RepositoryStatusWatcher {
 					`DevHub could not watch ${worktree} for branch changes: ${reason}`,
 			)
 			.join("\n");
-		const rest =
-			failures.length > 1
-				? ` ほか ${String(failures.length - 1)} 件のフォルダ`
-				: "";
 		return {
 			about: "watch",
 			level: "info",
 			summary: "ブランチを切り替えても、すぐには表示に反映されません。",
-			detail: `${first.worktree}${rest} の変更を監視できないため、約 1 分ごとに読み直しています。すぐに反映するには、「ブランチ、プルリクエスト、Issue の情報を更新」を実行してください。${watchLimitAdvice(technical, process.platform)}`,
+			detail: `${unwatchedWords(first.worktree, failures.length)}すぐに反映するには、「${commandTitle("refresh_repositories")}」を実行してください。${watchLimitAdvice(technical, process.platform)}`,
 			technical,
 		};
 	}
@@ -1066,11 +1060,11 @@ export class RepositoryStatusWatcher {
 	 * clock per machine that has just heard back from GitHub. One projection
 	 * means none of them can draw a row differently.
 	 */
-	private project(): RepositoryStatusWire {
+	private project(): WorkspaceRepositories {
 		const open = this.deps.workspaces();
 		// A Workspace that has closed keeps no reading: the row it belonged to is
 		// gone, and a reading nothing draws is a reading that goes stale unseen.
-		const ids = new Set<string>(open.map((workspace) => workspace.id));
+		const ids = new Set<WorkspaceId>(open.map((workspace) => workspace.id));
 		for (const id of [...this.readings.keys()]) {
 			if (!ids.has(id)) this.readings.delete(id);
 		}
@@ -1089,7 +1083,7 @@ export class RepositoryStatusWatcher {
 			const entry = this.readings.get(workspace.id);
 			return entry ? [entry] : [];
 		});
-		const workspaces = entries.map((entry): WorkspaceRepositoryWire => {
+		const workspaces = entries.map((entry): WorkspaceRepository => {
 			const { facts } = entry;
 			const own = facts?.remote && gitHubRepositoryOf(facts.remote);
 			const known =

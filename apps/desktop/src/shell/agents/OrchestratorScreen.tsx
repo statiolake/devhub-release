@@ -15,6 +15,9 @@
  * `docs/orchestrator.md`.
  */
 
+import { useSameShape } from "../useSameShape";
+import { goTo } from "../../model/intents";
+import type { AgentId, WorkspaceId } from "../../model/ids";
 import { commandTitle } from "../../model/commands";
 import type { TaskId } from "../../model/orchestrationIds";
 import {
@@ -52,7 +55,7 @@ import {
   useStackHistory,
 } from "./orchestratorHistory";
 import { EndedConversation } from "./EndedConversation";
-import { memory, releaseOrchestratorMemory } from "./orchestratorMemory";
+import { releaseOrchestratorMemory } from "./orchestratorMemory";
 import { NO_TASK_COMMANDS, TaskCommands } from "./TaskEntries";
 import { openQuestions } from "./taskQuestion";
 import { LinkWorkspaces } from "./taskPlaces";
@@ -173,8 +176,7 @@ const UNDER = { kind: "graph" } as const;
 
 /**
  * The task whose page the pane is told to show, if it is still there to
- * show. One done since it was last drawn (`memory.drawn`) lands on the
- * diagram.
+ * show.
  */
 function restoredTask(
   all: readonly TaskWire[],
@@ -182,25 +184,7 @@ function restoredTask(
 ): TaskWire | undefined {
   if (told?.view.kind !== "task") return undefined;
   const { id } = told.view;
-  const found = all.find((one) => one.id === id);
-  return found?.state.kind === "done" &&
-    memory.drawn?.id === id &&
-    !memory.drawn.done
-    ? undefined
-    : found;
-}
-
-/**
- * `value` as long as it says the same. Each app snapshot is a new object
- * through and through, so the Workspaces read anew are a new array even
- * when nothing in them changed — and the diagram and the task page, drawn
- * again for that, are what made typing an answer stutter while agents ran.
- */
-function useSameShape<T>(value: T): T {
-  const kept = useRef({ value, key: JSON.stringify(value) });
-  const key = JSON.stringify(value);
-  if (kept.current.key !== key) kept.current = { value, key };
-  return kept.current.value;
+  return all.find((one) => one.id === id);
 }
 
 /** An ended agent's conversation being read, and what it is over. */
@@ -241,8 +225,8 @@ function StackPage({
   const under = useRef<HTMLDivElement>(null);
   const all = board.tasks;
   const told = usePaneView(snapshot);
-  // Where the pane was left: that task, again — unless it has gone, or was
-  // done since, and then the page.
+  // Where the pane was left: that task, again — unless it has gone, and then
+  // the page.
   const [initial] = useState(() => restoredTask(all, told));
   const stack = useNavStack<TaskWire>(
     pane,
@@ -298,34 +282,19 @@ function StackPage({
   useEffect(() => {
     if (nav === "push" && shown !== undefined && live === undefined) drop();
   }, [nav, shown, live, drop]);
-  // How the task was when it was last drawn, for `restoredTask`.
-  const openId = nav === "push" ? open?.id : undefined;
-  const openDone = open?.state.kind === "done";
-  useEffect(() => {
-    memory.drawn =
-      openId === undefined ? undefined : { id: openId, done: openDone };
-  }, [openId, openDone]);
   // Jumping to an agent is a deliberate move: a place in Back and Forward
   // at once, so prefix+h comes back here (`NavigationReason`).
   const focusAgent = useCallback(
-    (agentId: string) => {
-      void dispatch({
-        type: "select_context",
-        context: { kind: "agent", agentId },
-        reason: "explicit",
-      });
+    (agentId: AgentId) => {
+      void dispatch(goTo({ kind: "agent", agentId }));
     },
     [dispatch],
   );
   // So is going to a Workspace's editor: prefix+h comes back here, to the
   // task that was open.
   const focusWorkspace = useCallback(
-    (workspaceId: string) => {
-      void dispatch({
-        type: "select_context",
-        context: { kind: "workspace", workspaceId },
-        reason: "explicit",
-      });
+    (workspaceId: WorkspaceId) => {
+      void dispatch(goTo({ kind: "workspace", workspaceId }));
     },
     [dispatch],
   );

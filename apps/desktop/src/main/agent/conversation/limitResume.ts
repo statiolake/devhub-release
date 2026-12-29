@@ -55,6 +55,7 @@
  * for long after is not what the person set this up for.
  */
 
+import { sameJson } from "../../../model/jsonValue.js";
 import {
 	limitOver,
 	limitOverAt,
@@ -63,25 +64,27 @@ import {
 	limitStop,
 	RESET_MARGIN_MS,
 } from "../../../model/conversationReadings.js";
-import type {
-	EntryId,
-	LimitResume,
-	Transcript,
+import {
+	type EntryId,
+	type LimitResume,
+	type Transcript,
+	isTold,
 } from "../../../model/conversation.js";
 import type { AgentLimitStop } from "../../../model/agentReading.js";
 import { DueTimer } from "./dueSend.js";
-import { goalMarker } from "./goalKeeper.js";
-import type { OwnWords, WrittenWords } from "./heldQueue.js";
-import { HostLinkFailure } from "./hostFailure.js";
-import { RecordKeeper, type KeeperPorts } from "./keeper.js";
+import { goalMarker, type GoalMark } from "./goalKeeper.js";
+import type { WrittenWords } from "./heldQueue.js";
+import { sendFailureShown } from "./hostFailure.js";
+import { RecordKeeper, type KeeperPorts, type DueWords } from "./keeper.js";
 import type { OwnLine } from "./ownLines.js";
+
+const GO_ON_BY_MESSAGE = "続けるにはメッセージを送ってください";
 
 /** The soonest a resume is written after it was set: time to see it, and to cancel it. */
 export const SOONEST_MS = 30_000;
 
 /** Why it is not gone on with after its program ended, and what to do. */
-export const PROGRAM_GONE =
-	"エージェントのプログラムが終了しました。続けるにはメッセージを送ってください";
+export const PROGRAM_GONE = `エージェントのプログラムが終了しました。${GO_ON_BY_MESSAGE}`;
 
 export interface LimitResumeSettings {
 	/** `[agents] resume_after_limit`. */
@@ -93,7 +96,7 @@ export interface LimitResumeSettings {
 /** What DevHub decided about a usage-limit stop of the Agent's. */
 export interface LimitDecision {
 	/** The stop's `turn-end` entry. */
-	readonly entry: string;
+	readonly entry: EntryId;
 	/** When the message is due, in epoch ms. With neither, it is over. */
 	readonly at?: number;
 	/** When the limit resets, while the Orchestrator sends the Agent on: its words do not say it to the next DevHub. */
@@ -140,12 +143,9 @@ export function wordsWhileStopped(
 	text: string,
 	/** The line to keep with them, asked for as they are written. */
 	own?: () => OwnLine,
-): Pick<OwnWords, "due" | "take"> {
+): DueWords {
 	const { id } = goalMarker(transcript());
-	const spoken = () =>
-		transcript()
-			.entries.filter((each) => each.kind === "user" && each.parent === null)
-			.at(-1)?.id;
+	const spoken = () => transcript().entries.filter(isTold).at(-1)?.id;
 	const last = spoken();
 	const due = () => goalMarker(transcript()).id === id;
 	const said = (): WrittenWords => ({
@@ -172,7 +172,7 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 	#standing: SeenStop | undefined;
 	#shown: LimitResume | undefined;
 	/** Where the conversation stood (`goalMarker`) as its words failed: said while it stands there. */
-	#failedAt: string | undefined;
+	#failedAt: GoalMark | undefined;
 
 	constructor(
 		ports: KeeperPorts,
@@ -324,7 +324,7 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 	}
 
 	/** Have its words said; why they were not is said where the resume was. */
-	#have(words: Pick<OwnWords, "due" | "take">): void {
+	#have(words: DueWords): void {
 		this.say(words).catch((failure: Error) => {
 			console.error(
 				"[devhub] the message after a usage limit was not sent:",
@@ -336,13 +336,12 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 			this.#failedAt = goalMarker(this.ports.transcript()).id;
 			this.#display({
 				kind: "failed",
-				failure:
-					failure instanceof HostLinkFailure ? failure.shown : failure.message,
+				failure: sendFailureShown(failure),
 			});
 		});
 	}
 
-	#words({ entry }: SeenStop): Pick<OwnWords, "due" | "take"> {
+	#words({ entry }: SeenStop): DueWords {
 		return wordsWhileStopped(
 			this.ports.transcript,
 			this.settings().message,
@@ -391,16 +390,14 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 		if (resetsAt === undefined) {
 			this.#display({
 				kind: "unscheduled",
-				reason:
-					"CLI がリセット時刻を知らせていません。続けるにはメッセージを送ってください",
+				reason: `CLI がリセット時刻を知らせていません。${GO_ON_BY_MESSAGE}`,
 			});
 			return;
 		}
 		if (resetsAt <= this.ports.clock.now()) {
 			this.#display({
 				kind: "unscheduled",
-				reason:
-					"DevHub が読んだときには、もうリセットされていました。続けるにはメッセージを送ってください",
+				reason: `DevHub が読んだときには、もうリセットされていました。${GO_ON_BY_MESSAGE}`,
 			});
 			return;
 		}
@@ -427,7 +424,7 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 	}
 
 	#display(resume: LimitResume | undefined): void {
-		if (JSON.stringify(resume) === JSON.stringify(this.#shown)) return;
+		if (sameJson(resume, this.#shown)) return;
 		this.#shown = resume;
 		this.ports.show({ type: "limit-resume", resume });
 	}

@@ -22,18 +22,24 @@
  *   are; a session an Agent runs now is refused, its pairs being the Agent's.
  */
 
+import type { KnownSession } from "../../model/pastSession.js";
 import { NO_META, withMeta, type AgentMeta } from "../../model/agentMeta.js";
 import {
 	isFollowedKind,
 	type SessionNameKind,
 } from "../../model/agentProfile.js";
 import type { Agent } from "../../model/agent.js";
-import type { AgentId, SessionId } from "../../model/ids.js";
+import type { AgentId, SessionId, AgentProfileId } from "../../model/ids.js";
 import { modelOverride } from "../../model/agentModel.js";
-import { givenBack, type GivenBack } from "../../model/sessionMeta.js";
+import {
+	givenBack,
+	hasNoneOfItsOwn,
+	type GivenBack,
+} from "../../model/sessionMeta.js";
 import { resumedSession } from "../agent/conversation/sessionArgs.js";
 import type { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { Refusal } from "../../model/refusal.js";
+import type { CliSession } from "../../model/draft.js";
 
 export interface SessionMetaKeeperPorts {
 	/** Every Agent open now. */
@@ -51,25 +57,14 @@ export interface SessionMetaKeeperPorts {
 	 * The configured profile's own arguments, to tell the model an Agent was
 	 * given over them (`modelOverride`); undefined: no such profile now.
 	 */
-	profileArgs?(profileId: string): readonly string[] | undefined;
-}
-
-export interface KnownSession {
-	/** What the Agent on it is called, or was named by a person. */
-	readonly name?: string;
-	readonly meta?: AgentMeta;
-	readonly managed?: boolean;
-	/** The model it ran on over its profile's own (`model/agentModel.ts`). */
-	readonly model?: string;
-	/** The Agent running it now. */
-	readonly liveAgentId?: AgentId;
+	profileArgs?(profileId: AgentProfileId): readonly string[] | undefined;
 }
 
 export class SessionMetaKeeper {
 	/** The Agents whose session is known, each until the save after it is gone. */
-	readonly #running = new Map<string, Agent>();
+	readonly #running = new Map<AgentId, Agent>();
 	/** The Agents the sweep has seen, and what it last wrote for each. */
-	readonly #swept = new Map<string, string | undefined>();
+	readonly #swept = new Map<AgentId, string | undefined>();
 
 	constructor(
 		readonly index: SessionMetaFile,
@@ -77,7 +72,7 @@ export class SessionMetaKeeper {
 	) {}
 
 	/** These Agents were there before anybody could start one on a session. */
-	seed(agentIds: Iterable<string>): void {
+	seed(agentIds: Iterable<AgentId>): void {
 		for (const agentId of agentIds)
 			if (!this.#swept.has(agentId)) this.#swept.set(agentId, undefined);
 	}
@@ -114,7 +109,7 @@ export class SessionMetaKeeper {
 			// which writes these down then.
 			if (agent.session !== undefined) this.#write(agent, kind, agent.session);
 		}
-		const open = new Set<string>(agents.map((agent) => agent.id));
+		const open = new Set<AgentId>(agents.map((agent) => agent.id));
 		for (const kept of [this.#swept, this.#running])
 			for (const agentId of [...kept.keys()])
 				if (!open.has(agentId)) kept.delete(agentId);
@@ -153,10 +148,15 @@ export class SessionMetaKeeper {
 		this.#givesBack(agent, kind, session);
 	}
 
-	/** Give `agent` back what is kept of `session`; false: there is nothing for it. */
+	/**
+	 * Give `agent` back what is kept of `session`; false: there is nothing for
+	 * it. A name a person gave the Agent stays its own, and is the session's
+	 * from now on.
+	 */
 	#givesBack(agent: Agent, kind: SessionNameKind, session: SessionId): boolean {
 		const given = givenBack(this.index.of(kind, session), agent);
 		if (given === undefined) return false;
+		if (agent.named) this.#write(agent, kind, session, given);
 		// Seen as it will be: having it again is no change of the Agent's own.
 		const then = signature(agent, this.modelOf(agent), given);
 		if (this.#swept.get(agent.id) === then) return true;
@@ -166,9 +166,7 @@ export class SessionMetaKeeper {
 	}
 
 	/** The session Agent `agentId` runs, with the CLI it is of: until the save after the Agent is gone. */
-	cliSessionOf(
-		agentId: string,
-	): { readonly cli: string; readonly session: SessionId } | undefined {
+	cliSessionOf(agentId: AgentId): CliSession | undefined {
 		const agent = this.#running.get(agentId);
 		return agent?.session === undefined
 			? undefined
@@ -176,8 +174,8 @@ export class SessionMetaKeeper {
 	}
 
 	/** The sessions of `kind` something is kept of, or an Agent runs. */
-	known(kind: SessionNameKind): Map<string, KnownSession> {
-		const known = new Map<string, KnownSession>();
+	known(kind: SessionNameKind): Map<SessionId, KnownSession> {
+		const known = new Map<SessionId, KnownSession>();
 		for (const record of this.index.records)
 			if (record.kind === kind)
 				known.set(record.session, {
@@ -258,14 +256,19 @@ export class SessionMetaKeeper {
 		this.ports.runs(agent.id, session);
 	}
 
-	/** `agent`'s pairs and name, written down under `session`. */
-	#write(agent: Agent, kind: SessionNameKind, session: SessionId): void {
+	/** `agent`'s pairs and name, written down under `session`; `carries`: what it is being given back. */
+	#write(
+		agent: Agent,
+		kind: SessionNameKind,
+		session: SessionId,
+		carries: Pick<GivenBack, "meta" | "managed"> = agent,
+	): void {
 		this.index.remember(
 			kind,
 			session,
-			agent.meta,
+			carries.meta,
 			{ name: agent.name, named: agent.named },
-			agent.managed,
+			carries.managed,
 			this.modelOf(agent),
 		);
 	}
@@ -284,7 +287,7 @@ function signature(
 	model: string | undefined,
 	given?: GivenBack,
 ): string {
-	const bare = Object.keys(agent.meta).length === 0 && !agent.managed;
+	const bare = hasNoneOfItsOwn(agent);
 	return JSON.stringify([
 		given === undefined || !bare ? agent.meta : given.meta,
 		given?.name ?? agent.name,

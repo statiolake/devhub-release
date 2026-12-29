@@ -4,6 +4,7 @@
  * (the Editor's pickers, a question that offers a Workspace's files).
  */
 
+import { grouped } from "../../../model/amounts";
 import type { ReactNode } from "react";
 import { baseName, parentPath } from "../../../model/pathNames";
 import type { PickerItem } from "../../../shell/components/shell/Picker";
@@ -29,7 +30,7 @@ export function fileRow(
 
 /** A search that stopped at `count` of `of`, what was searched for. */
 export function cutShortWords(of: string, count: number): string {
-  return `${of}が多すぎるため、見つかった順に ${count.toLocaleString()} 件で止めました。`;
+  return `${of}が多すぎるため、見つかった順に ${grouped(count)} 件で止めました。`;
 }
 
 /** `of`: what was searched for; `count`: how many of them came. */

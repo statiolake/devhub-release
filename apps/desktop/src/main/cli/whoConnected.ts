@@ -20,7 +20,12 @@
  * for them (`model/personGives.ts`) is not taken from it.
  */
 
-import { agentIdWritten, type AgentId } from "../../model/ids.js";
+import type { PageId } from "../../model/pageId.js";
+import {
+	agentIdWritten,
+	type AgentId,
+	type WorkspaceId,
+} from "../../model/ids.js";
 import type { Socket } from "node:net";
 
 import { readPeer } from "../secrets/ssh/sshPeer.js";
@@ -28,6 +33,8 @@ import type { PtyInfo } from "../pty/ptyServer.js";
 import type { TellCaller } from "./tell/caller.js";
 import { Refusal } from "../../model/refusal.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import type { OwnSsh } from "../terminal/ownSsh.js";
+import { programPid, isTerminal } from "../pty/ptyServer.js";
 
 /** Where on this machine the process that connected was started. */
 export type Connected =
@@ -52,11 +59,11 @@ export interface ConnectedPorts {
 	/** This machine's PTYs now. */
 	ptys(): Promise<readonly Pick<PtyInfo, "id" | "kind" | "pid" | "exited">[]>;
 	/** DevHub's own ssh processes now (`OwnSshProcesses.now`). */
-	ownSsh(): readonly { readonly pid: number; readonly host: string }[];
+	ownSsh(): readonly OwnSsh[];
 	/** The Agent of DevHub's now that opened terminal `pty`, if one did. */
-	openedBy(pty: string): AgentId | undefined;
+	openedBy(terminal: PageId): AgentId | undefined;
 	/** Whether anyone but the person ran a command in terminal `pty` or typed into it. */
-	usedByOthers(pty: string): boolean;
+	usedByOthers(terminal: PageId): boolean;
 	/** `readPeer`; tests give their own. */
 	readonly peer?: typeof readPeer;
 }
@@ -72,8 +79,8 @@ export async function whoConnected(
 		socket,
 		async () => {
 			for (const pty of await ports.ptys()) {
-				if (pty.pid <= 0 || pty.exited !== undefined) continue;
-				places.set(pty.pid, placeOf(pty, ports));
+				const pid = programPid(pty);
+				if (pid !== undefined) places.set(pid, placeOf(pty, ports));
 			}
 			for (const { pid, host } of ports.ownSsh())
 				places.set(pid, { kind: "own-ssh", host });
@@ -99,7 +106,7 @@ function placeOf(
 	pty: Pick<PtyInfo, "id" | "kind">,
 	ports: ConnectedPorts,
 ): Connected {
-	if (pty.kind !== "terminal") {
+	if (!isTerminal(pty)) {
 		const own = agentIdWritten(pty.id);
 		return own === undefined
 			? {
@@ -133,7 +140,7 @@ const NOT_KNOWN = {
 export function settledCaller(
 	claimed: TellCaller,
 	connected: Connected,
-	workspaceOf: (agentId: AgentId) => string | undefined,
+	workspaceOf: (agentId: AgentId) => WorkspaceId | undefined,
 ): TellCaller {
 	switch (connected.kind) {
 		case "terminal":

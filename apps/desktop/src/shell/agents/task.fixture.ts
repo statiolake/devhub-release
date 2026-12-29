@@ -1,3 +1,4 @@
+import { aTaskWire } from "../../ipc/orchestratorBoard.testKit";
 import {
   taskId,
   escalationId,
@@ -46,18 +47,13 @@ export function taskWire(overrides: TaskOverrides = {}): TaskWire {
       : (overrides.plan?.after ?? []).some((one) => !one.satisfied)
         ? "waiting"
         : "checking");
-  return {
+  return aTaskWire({
     id: taskId(1),
     title: "ログイン画面の 500 エラーを直す",
-    rev: 1,
-    agents: [],
-    createdAt: 0,
-    updatedAt: 0,
-    escalations: [],
     ...overrides,
     state: typeof state === "string" ? stateOf(state) : state,
     plan: { after: [], before: [], ...overrides.plan },
-  };
+  });
 }
 
 /** A question on task `taskId`, open unless `overrides` answer or withdraw it. */

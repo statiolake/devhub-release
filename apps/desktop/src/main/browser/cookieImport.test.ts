@@ -420,7 +420,7 @@ describe("saved passwords", () => {
 		);
 		await importFromBrowser(run.ports);
 		expect([...run.store.values.values()]).toEqual(["pa55-bob"]);
-		expect(run.said[0]!.detail).toContain("パスワードが空です");
+		expect(run.said[0]!.technical).toContain("パスワードが空です");
 	});
 
 	it("come in alone when only passwords are chosen, the cookies untouched and unsaid", async () => {

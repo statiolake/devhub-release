@@ -6,6 +6,9 @@
  * one of them at a time.
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { drawnAt } from "../cssZoom.testKit";
+import { aSubagentInfo } from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import { useLayoutEffect } from "react";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
@@ -21,13 +24,7 @@ import {
 import { applyEvents } from "../../model/transcriptFold";
 import { entryId, type ToolEntry } from "../../model/conversation";
 import { WIDE_PANE_PX, type ChildAgent } from "./subagentLayout";
-import {
-  draw,
-  entry,
-  fakeActions,
-  installResizeObserver,
-  keysOn,
-} from "./surface.testKit";
+import { paneWidth, draw, entry, fakeActions, keysOn } from "./surface.testKit";
 import {
   assistant,
   opened,
@@ -36,12 +33,10 @@ import {
   toolRequest,
   foldedTranscript,
 } from "./transcripts.fixture";
-import { hostPlatform } from "../../model/keyNotation";
 import { STOPPED_WORD } from "../../model/stoppedAgent";
 import { readSheet } from "../../../test/sheet";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
-const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 type Spawns = NonNullable<ToolEntry["spawns"]>;
 
@@ -55,13 +50,12 @@ function subagent(
     tool(id, `Task: ${label}`, {
       name: "タスク",
       status: state === "running" ? "running" : "succeeded",
-      spawns: {
+      spawns: aSubagentInfo({
         label,
         prompt: `do ${label}`,
-        model: undefined,
         state,
         takesMessages,
-      },
+      }),
     }),
   );
 }
@@ -77,24 +71,6 @@ const TWO = foldedTranscript([
 /** Every place an entry is drawn: there must be exactly one. */
 function drawn(id: string): number {
   return document.querySelectorAll(`[data-entry-id="${id}"]`).length;
-}
-
-/**
- * A pane of a given width: every ResizeObserver reports it as soon as it
- * observes, as the browser does for a box it has laid out.
- */
-function paneWidth(width: number) {
-  globalThis.ResizeObserver = class {
-    constructor(private readonly callback: ResizeObserverCallback) {}
-    observe(target: Element) {
-      this.callback(
-        [{ target, contentRect: { width } } as unknown as ResizeObserverEntry],
-        this as unknown as ResizeObserver,
-      );
-    }
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
 }
 
 beforeAll(() => {
@@ -117,7 +93,6 @@ afterEach(cleanup);
 describe("a narrow pane", () => {
   beforeEach(() => {
     paneWidth(600);
-    installResizeObserver();
   });
 
   it("draws each subagent inline, with no bar of subagents above the composer", () => {
@@ -628,6 +603,42 @@ describe("the column, laid out as VS Code lays out its views", () => {
     expect(column.style.getPropertyValue("--subagent-column-width")).toBe("");
   });
 
+  it("is dragged by the pointer in a pane drawn larger, not by twice as much", () => {
+    const undo = drawnAt(2);
+    try {
+      boxes({
+        ".conversation-subagent-column": { width: 800, height: 1600 },
+        ".conversation-views": { width: 2400, height: 1600 },
+        '[data-view="a"]': { width: 800, height: 600 },
+        '[data-view="b"]': { width: 800, height: 400 },
+        '[data-view="c"]': { width: 800, height: 600 },
+      });
+      draw(THREE);
+      const column = screen.getByRole("complementary", {
+        name: "サブエージェント",
+      });
+      const edge = screen.getByRole("separator", {
+        name: "サブエージェント列の幅を変更",
+      });
+      fireEvent.pointerDown(edge, { clientX: 1600, pointerId: 1 });
+      fireEvent.pointerMove(edge, { clientX: 1400, buttons: 1, pointerId: 1 });
+      expect(column.style.getPropertyValue("--subagent-column-width")).toBe(
+        "500px",
+      );
+      fireEvent.pointerUp(edge, { pointerId: 1 });
+      const sash = screen.getAllByRole("separator", {
+        name: /^.* と .* の大きさを変更$/,
+      })[0]!;
+      fireEvent.pointerDown(sash, { clientY: 600, pointerId: 1 });
+      fireEvent.pointerMove(sash, { clientY: 640, buttons: 1, pointerId: 1 });
+      fireEvent.pointerUp(sash, { pointerId: 1 });
+      expect(pane("Alpha").style.flexGrow).toBe("320");
+      expect(pane("Beta").style.flexGrow).toBe("180");
+    } finally {
+      undo();
+    }
+  });
+
   it("shares the height of two open panes by the sash between them, past a folded one, and evens them on a double-click", () => {
     boxes({
       '[data-view="a"]': { width: 400, height: 300 },
@@ -791,7 +802,7 @@ describe("a message to a subagent that takes the person's messages", () => {
     expect(fields).toHaveLength(1);
     expect(where).toContainElement(fields[0]!);
     fireEvent.change(fields[0]!, { target: { value: "look in lib/ too" } });
-    fireEvent.keyDown(fields[0]!, { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(fields[0]!, { key: "Enter", ...COMMAND_HELD });
   }
 
   it("is in the column's pane when the subagent is beside the conversation", () => {
@@ -807,7 +818,7 @@ describe("a message to a subagent that takes the person's messages", () => {
 
   it("is in the pane the subagent fills when maximized", () => {
     paneWidth(600);
-    installResizeObserver();
+
     const actions = fakeActions();
     draw(TALKING, actions);
     fireEvent.click(screen.getByRole("button", { name: "Alpha を最大化" }));

@@ -3,9 +3,11 @@
  * subject of it with what it needs (`status`, `board`).
  */
 
+import { usageShareWords } from "../../../../model/usage.js";
+import type { AgentId } from "../../../../model/ids.js";
 import {
-	SAVING_FORK_CAP,
-	SAVING_MAX_RUNNING,
+	modeDoes,
+	type OrchestratorMode,
 } from "../../../../model/orchestratorModes.js";
 import { timeLength } from "../../../../model/amounts.js";
 import { escalationRef } from "../../../../model/raised.js";
@@ -15,58 +17,76 @@ import {
 } from "../../../orchestrator/invariant.js";
 import {
 	gitHubItemUrl,
-	isItemOpen,
 	issueName,
 	type KnownItem,
+	pullStands,
+	type PullSummary,
+	stateSansDraft,
 } from "../../../../model/github.js";
 import { dateTime } from "../../../../model/clockTime.js";
 import {
 	firstReadingWords,
+	type GitHubPollOutcome,
 	apiLimited,
 	limitedWords,
 	rateVerdict,
 	rateWords,
+	GITHUB_API_NAMES,
 } from "../../../../model/githubBudget.js";
-import type {
-	GitHubStatusWire,
-	OrchestratorBoardWire,
-} from "../../../../ipc/orchestratorBoard.js";
+import type { OrchestratorBoardWire } from "../../../../ipc/orchestratorBoard.js";
 import type {
 	StatusAgent,
 	SubjectStatus,
 } from "../../../orchestrator/boardWire.js";
 import { statusTold } from "../../../../model/memberState.js";
-import { notGivenWords, pollTimes } from "../../../../model/githubHealth.js";
+import {
+	notGivenWords,
+	pollTimes,
+	type GitHubStanding,
+} from "../../../../model/githubHealth.js";
 import { planWindowWords } from "../../../../model/usageClis.js";
 import type { ModeSwitch } from "../../../orchestrator/modeSwitch.js";
 import { pullState, type TellReview } from "./workspace.js";
 import { raisedLines, taskDetailLines, taskLine } from "./task.js";
 import { iso } from "./time.js";
 
-/** What saving is. */
-const LOWERED = `並列を抑えた full (リーダーの番は最大 ${String(SAVING_FORK_CAP)}、実行中のタスクは最大 ${String(SAVING_MAX_RUNNING)})`;
+/** How a poll went. */
+const POLL_WORDS: Readonly<Record<GitHubPollOutcome, string>> = {
+	ok: "ok",
+	failed: "failed",
+	in_flight: "in flight",
+};
+
+/** The mode in an answer's data: itself, and whether that is a pause. */
+export function modeJson(mode: OrchestratorMode): {
+	readonly mode: OrchestratorMode;
+	readonly paused: boolean;
+} {
+	return { mode, paused: mode === "off" };
+}
 
 /** The mode in words: what it does, and why when saving was automatic. */
 export function modeLine({
 	mode,
 	autoSaving: auto,
 }: Pick<ModeSwitch, "mode" | "autoSaving">): string {
+	const does = modeDoes(mode, false);
 	switch (mode) {
 		case "full":
-			return "mode: full (イベントごとにすぐ、それぞれリーダーの番で扱う)";
+			return `mode: full: ${does}`;
 		case "off":
-			return "mode: off (届くのはマスターの言葉とピン留めしたタスクだけ。いま成り立っていることは再開時に一度伝える。GitHub は読み続ける。起動時はいつも off)";
+			return `mode: off: ${does}いま成り立っていることは再開時に一度伝える。`;
 		case "saving":
 			return auto === undefined
-				? `mode: saving (選択): ${LOWERED}`
-				: `mode: saving (自動: ${planWindowWords(auto)}が ${String(Math.round(auto.usedPercent))}%、節約のしきい値 ${String(auto.threshold)}%): ${LOWERED}。リセットされると full に戻る`;
+				? `mode: saving (選択): ${does}`
+				: `mode: saving (自動: ${planWindowWords(auto)}が ${usageShareWords(auto.usedPercent)}、節約のしきい値 ${String(auto.threshold)}%): ${does}リセットされると full に戻る。`;
 	}
 }
 
 /** `orchestrator status`'s GitHub line: polling (in every mode), or idle and why. */
 export function githubPollingLine(
-	github: GitHubStatusWire,
-	orchestratorAgentId: string | undefined,
+	github: GitHubStanding,
+	orchestratorAgentId: AgentId | undefined,
 ): string {
 	const {
 		state,
@@ -107,12 +127,12 @@ export function githubPollingLine(
 		...(last === undefined
 			? []
 			: [
-					`last GraphQL poll ${dateTime(last.at)} (${last.outcome === "failed" && problem !== undefined ? `failed: ${problem}` : last.outcome})`,
+					`last GraphQL poll ${dateTime(last.at)} (${last.outcome === "failed" && problem !== undefined ? `failed: ${problem}` : POLL_WORDS[last.outcome]})`,
 				]),
 		...(restPoll === undefined
 			? []
 			: [
-					`last REST poll ${dateTime(restPoll.at)} (${restPoll.outcome === "in_flight" ? "in flight" : restPoll.outcome}${restPoll.problem === undefined ? "" : `: ${restPoll.problem}`})`,
+					`last REST poll ${dateTime(restPoll.at)} (${POLL_WORDS[restPoll.outcome]}${restPoll.problem === undefined ? "" : `: ${restPoll.problem}`})`,
 				]),
 		...(next === undefined
 			? []
@@ -121,8 +141,8 @@ export function githubPollingLine(
 			? []
 			: (
 					[
-						["REST", apis.rest],
-						["GraphQL", apis.graphql],
+						[GITHUB_API_NAMES.rest, apis.rest],
+						[GITHUB_API_NAMES.graphql, apis.graphql],
 					] as const
 				).flatMap(([name, api]) => {
 					const limited = apiLimited(api, now);
@@ -158,11 +178,11 @@ function itemJson({
 }: ItemInTasks): Record<string, unknown> {
 	const { pull } = item;
 	return {
-		kind: item.kind === "pull" ? "pr" : "issue",
+		kind: itemWord(item),
 		ref: itemToken(item),
 		url: gitHubItemUrl(item),
 		title: item.title,
-		state: isItemOpen(item.state) ? "open" : item.state,
+		state: stateSansDraft(item.state),
 		assigned: item.assignedToMe === true,
 		inPopulation,
 		projects: item.boards.map(({ ref, lane }) => ({ project: ref, lane })),
@@ -174,16 +194,20 @@ function itemJson({
 						url: gitHubItemUrl(item),
 						state: item.state,
 						// Not read yet: null (unknown), never none.
-						review: pull === undefined ? null : (pull.review ?? "none"),
-						unresolved: pull?.conversations.unresolved ?? null,
-						checks: pull === undefined ? null : (pull.checks?.state ?? "none"),
+						...(pull === undefined
+							? { review: null, unresolved: null, checks: null }
+							: pullStands(pull)),
 					},
 	};
 }
 
+function itemWord({ kind }: Pick<KnownItem, "kind">): "pr" | "issue" {
+	return kind === "pull" ? "pr" : "issue";
+}
+
 /** An item as a line names it: `issue=acme/app#1`, `pr=acme/app#9`. */
 function itemToken(item: KnownItem): string {
-	return `${item.kind === "pull" ? "pr" : "issue"}=${issueName(item)}`;
+	return `${itemWord(item)}=${issueName(item)}`;
 }
 
 /** `status --json`: one stable shape for a task, an item and an agent. */
@@ -238,7 +262,7 @@ function itemLines({ item, inPopulation }: ItemInTasks): string[] {
 	return [
 		`${itemToken(item)}「${item.title}」  ${item.state}, ${item.assignedToMe === true ? "自分に割り当て" : "自分に割り当てなし"}, ${inPopulation ? "対象内" : "対象外"}  ${gitHubItemUrl(item)}`,
 		`  lanes      ${item.boards.length === 0 ? "-" : item.boards.map((one) => `${one.ref} ${one.lane ?? "(none)"}`).join(", ")}`,
-		`  pull req.  ${item.kind !== "pull" ? "none" : `#${String(item.number)} ${item.state}, ${pull === undefined ? "review 未読, unresolved 未読, checks 未読" : `review ${pull.review ?? "none"}, unresolved ${String(pull.conversations.unresolved)}, checks ${pull.checks?.state ?? "none"}`}`}`,
+		`  pull req.  ${item.kind !== "pull" ? "none" : `#${String(item.number)} ${item.state}, ${pull === undefined ? "review 未読, unresolved 未読, checks 未読" : pullWords(pull)}`}`,
 	];
 }
 
@@ -311,4 +335,9 @@ export function needsActionLines(
 				`  ${one.line}  [${timeLength(now - one.since, { language: "en" })}]`,
 		),
 	];
+}
+
+function pullWords(pull: PullSummary): string {
+	const { review, unresolved, checks } = pullStands(pull);
+	return `review ${review}, unresolved ${String(unresolved)}, checks ${checks}`;
 }

@@ -4,6 +4,7 @@
  * vocabulary, in one place.
  */
 
+import { RESUME_SESSION_LABEL } from "./noticeWords.js";
 import type { AgentFailure, AgentFailureCode } from "./agentFailure.js";
 
 /**
@@ -18,8 +19,7 @@ export function hostNotReplacedSummary(name: string): string {
 }
 
 /** What the person can do about it (`hostNotReplacedSummary`). */
-export const HOST_NOT_REPLACED_ADVICE =
-  "このエージェントを閉じて、新しいエージェントの「セッションを再開」から同じ会話を続けられます。";
+export const HOST_NOT_REPLACED_ADVICE = `このエージェントを閉じて、新しいエージェントの「${RESUME_SESSION_LABEL}」から同じ会話を続けられます。`;
 
 /**
  * The failure's name, as its page's notice heads it: a few words
@@ -101,36 +101,33 @@ export function agentFailureSummary(code: AgentFailureCode): string {
   }
 }
 
-/** What the person is told of why, where it is more than `agentFailureSummary`. */
-export function agentFailureSaid(failure: AgentFailure): string | undefined {
-  const said = failure.reason?.shown.trim();
-  return said === undefined ||
-    said === "" ||
-    said === agentFailureSummary(failure.code)
-    ? undefined
-    : said;
-}
+/**
+ * The failures whose reason is the whole of it: their summaries say that the
+ * runtime refused or fell silent, or that an operation was given up, and their
+ * reasons say which and why, so the summary beside one says it twice.
+ */
+const REASON_SAYS_ALL: ReadonlySet<AgentFailureCode> = new Set([
+  "tmux_command_failed",
+  "tmux_command_timed_out",
+  "request_refused",
+]);
 
 /**
- * What this Agent's Sidebar row says about the last refusal.
- *
- * One sentence, built in one place, for the same reason `closeFailureLabel`
- * is: the row and the page's notice must not describe one failure two ways.
- *
- * The two tmux codes are the one case where the reason *replaces* the summary
- * rather than following it. Their summaries say the runtime refused or fell
- * silent, and their reasons say which command it refused and what it said
- * about it — so the summary is the same sentence with the facts taken out, and
- * putting both on screen reads as a sentence that has been said twice. Every
- * other code's reason adds something the summary does not have, so every other
- * code keeps both. See `PortFailure` in `main/terminal/ports.ts` for what a
- * reason may hold.
+ * What the person is told of a failure, a sentence of its own each: what
+ * failed, then why. The Sidebar's row and the page's notice both say these,
+ * so one failure is never described two ways. See `PortFailure` in
+ * `main/terminal/ports.ts` for what a reason may hold.
  */
+export function agentFailureSentences(
+  failure: AgentFailure,
+): readonly string[] {
+  const summary = agentFailureSummary(failure.code);
+  const said = failure.reason?.shown.trim();
+  if (said === undefined || said === "" || said === summary) return [summary];
+  return REASON_SAYS_ALL.has(failure.code) ? [said] : [summary, said];
+}
+
+/** The same on one line, as the Agent's Sidebar row says it. */
 export function agentFailureLabel(failure: AgentFailure): string {
-  const said = agentFailureSaid(failure);
-  if (said === undefined) return agentFailureSummary(failure.code);
-  return failure.code === "tmux_command_failed" ||
-    failure.code === "tmux_command_timed_out"
-    ? said
-    : `${agentFailureSummary(failure.code)}${said}`;
+  return agentFailureSentences(failure).join("");
 }

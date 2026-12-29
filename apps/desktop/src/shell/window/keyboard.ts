@@ -81,6 +81,18 @@
  * them (`regionShown`).
  */
 
+import { coarsePointer, byFinger } from "../coarsePointer";
+import { wordsSelected } from "../selection";
+import {
+  isInert,
+  mayHaveKeys,
+  isNowhere,
+  keyOfRegion,
+  regionOf,
+  isLaidOut,
+} from "./focusAt";
+import type { BrowserTabId } from "../../model/browserTabId";
+import type { WorkspaceId } from "../../model/ids";
 import { typesText } from "../typesText";
 import { Listeners } from "../../model/listeners";
 import {
@@ -98,6 +110,7 @@ import type {
   KeyboardCheckWire,
   KeyboardPlacementWire,
 } from "../../ipc/window";
+import type { BrowserTabRef } from "../../ipc/browser";
 
 interface Registered {
   readonly element: HTMLElement;
@@ -146,8 +159,8 @@ let focusedPage: string | undefined;
 let holder: Element | undefined;
 /** Each browser tab's page (`browserPlaces.ts`). */
 let browserPage: (
-  workspaceId: string,
-  tab: number,
+  workspaceId: WorkspaceId,
+  tab: BrowserTabId,
 ) => BrowserPageHandle | undefined = () => undefined;
 
 /**
@@ -191,13 +204,12 @@ export function regionShows(identity: ChildIdentity): void {
 
 /** A browser tab's page, for a placement on its pane. */
 export function setBrowserPages(
-  find: (workspaceId: string, tab: number) => BrowserPageHandle | undefined,
+  find: (
+    workspaceId: WorkspaceId,
+    tab: BrowserTabId,
+  ) => BrowserPageHandle | undefined,
 ): void {
   browserPage = find;
-}
-
-function drawn(element: Element): boolean {
-  return element.isConnected && element.checkVisibility();
 }
 
 /**
@@ -209,7 +221,7 @@ function inFloat(element: Element | null): boolean {
   return (
     element !== null &&
     floatLayer().contains(element) &&
-    element.closest("[data-region-key]") === null
+    regionOf(element) === null
   );
 }
 
@@ -227,11 +239,7 @@ function keepsKeys(element: Element | null): boolean {
 
 /** Whether a key typed at `element` reaches it: not one that is disabled, or in what is `inert`. */
 function takesKeys(element: Element): boolean {
-  return (
-    drawn(element) &&
-    !element.matches(":disabled") &&
-    element.closest("[inert]") === null
-  );
+  return isLaidOut(element) && mayHaveKeys(element);
 }
 
 /**
@@ -274,7 +282,7 @@ function focusWithin(container: HTMLElement): void {
       home.focus({ preventScroll: true });
       if (home === document.activeElement) return;
     }
-  const key = container.dataset["regionKey"];
+  const key = keyOfRegion(container);
   const remembered = key === undefined ? undefined : lastFocused.get(key);
   if (
     remembered !== undefined &&
@@ -401,12 +409,8 @@ function keysHeld(
   const active = document.activeElement;
   if (inFloat(active)) return true;
   const page = placedPage(next.identity);
-  if (
-    page !== undefined &&
-    (focusedPage === page.key || askedPage === page.key)
-  )
-    return true;
-  if (region === undefined || !drawn(region)) return true;
+  if (page !== undefined && givenKeys(page)) return true;
+  if (region === undefined || !isLaidOut(region)) return true;
   if (active === null || !region.contains(active)) return false;
   if (active !== region) return true;
   return homesOf(region).length === 0;
@@ -419,8 +423,7 @@ function described(element: Element | null): string {
     .slice(0, 3)
     .map((name) => `.${name}`)
     .join("");
-  const key =
-    element.closest<HTMLElement>("[data-region-key]")?.dataset["regionKey"];
+  const key = keyOfRegion(regionOf(element));
   return `${element.tagName.toLowerCase()}${classes}${key === undefined ? "" : ` in ${key}`}`;
 }
 
@@ -448,7 +451,7 @@ function land(next: KeyboardPlacementWire): boolean {
   // its toolbar's Back): a key there would not be the page's, and Back
   // would be the window's (`main/shell/historyKeys.ts`). A page not on
   // screen yet takes them as it comes (`browserPageShown`).
-  if (identity.kind === "page" && identity.of === "browser") {
+  if (browserTabNumber(identity) !== undefined) {
     const active = document.activeElement;
     if (typesText(active) && region.element.contains(active)) return true;
     // A blank tab's pane names its address the keys' home.
@@ -485,7 +488,10 @@ function land(next: KeyboardPlacementWire): boolean {
  * pane gone to another of its tabs) lands in it now. Only while the keys
  * are still that pane's, or nowhere: never taken from another region.
  */
-export function browserPageShown(workspaceId: string, tab: number): void {
+export function browserPageShown(
+  workspaceId: WorkspaceId,
+  tab: BrowserTabId,
+): void {
   if (placement === undefined) return;
   const identity = placement.identity;
   if (
@@ -495,12 +501,7 @@ export function browserPageShown(workspaceId: string, tab: number): void {
   )
     return;
   const active = document.activeElement;
-  if (
-    active !== null &&
-    active !== document.body &&
-    placedRegion()?.contains(active) !== true
-  )
-    return;
+  if (!isNowhere(active) && placedRegion()?.contains(active) !== true) return;
   place(placement);
 }
 
@@ -545,10 +546,10 @@ export function regionShown(element: HTMLElement): void {
 export function homeShown(home: HTMLElement): void {
   if (placement === undefined) return;
   const region = placedRegion();
-  if (region === undefined || !region.contains(home) || !drawn(home)) return;
+  if (region === undefined || !region.contains(home) || !isLaidOut(home))
+    return;
   const active = document.activeElement;
-  const nowhere = active === null || active === document.body;
-  if (!nowhere && !region.contains(active)) return;
+  if (!isNowhere(active) && !region.contains(active)) return;
   if (reached(region)) return;
   if (!takesKeys(home) && pendingCheck === undefined) {
     region.focus({ preventScroll: true });
@@ -576,13 +577,18 @@ export function homeOfLanding(home: HTMLElement): boolean {
   return true;
 }
 
+/** The keyboard goes to `element`'s home, if it has one. */
+function goHome(element: HTMLElement): void {
+  homesOf(element)[0]?.focus({ preventScroll: true });
+}
+
 /**
  * A field opened in place (a name being changed) is done with: the keyboard
  * goes on in its region's home, before the field goes and leaves it nowhere.
  */
 export function fieldDone(field: Element): void {
-  const region = field.closest<HTMLElement>("[data-region-key]");
-  if (region !== null) homesOf(region)[0]?.focus({ preventScroll: true });
+  const region = regionOf(field);
+  if (region !== null) goHome(region);
 }
 
 /** Who hears `keyboardPage` become another (`onKeyboardPage`). */
@@ -636,14 +642,14 @@ export function mayTakeFocus(element: Element): boolean {
     !active.matches("[data-focus-home]")
   )
     return false;
-  const mine = element.closest<HTMLElement>("[data-region-key]");
-  const nowhere = active === null || active === document.body;
+  const mine = regionOf(element);
+  const nowhere = isNowhere(active);
   if (!nowhere && active.contains(element)) return true;
   // Drawn alone (a test, a harness, the phone's page): there is no window
   // to place it in.
   if (mine === null) return regions.size === 0;
   if (nowhere) return placedRegion() === mine;
-  return active.closest("[data-region-key]") === mine;
+  return regionOf(active) === mine;
 }
 
 function regionWire(
@@ -664,19 +670,14 @@ function regionWire(
 export function regionUnder(
   element: Element,
 ): Pick<HistoryAskWire, "region" | "tab"> {
-  const key =
-    element.closest<HTMLElement>("[data-region-key]")?.dataset["regionKey"];
+  const key = keyOfRegion(regionOf(element));
   const registered = key === undefined ? undefined : regions.get(key);
   if (registered === undefined)
     return { region: { kind: "shell" }, tab: undefined };
   const { identity } = registered;
-  const tab = browserTabNumber(identity);
   return {
     region: regionWire(registered, element),
-    tab:
-      identity.kind === "page" && tab !== undefined
-        ? { workspaceId: identity.workspaceId, tab }
-        : undefined,
+    tab: browserTabOf(identity),
   };
 }
 
@@ -705,8 +706,7 @@ function documentFocused(target: Element): void {
     holder instanceof HTMLIFrameElement &&
     !(target instanceof HTMLIFrameElement);
   holder = target;
-  const key =
-    target instanceof HTMLElement ? target.dataset["regionKey"] : undefined;
+  const key = keyOfRegion(target);
   const registered = key === undefined ? undefined : regions.get(key);
   if (
     registered !== undefined &&
@@ -716,7 +716,7 @@ function documentFocused(target: Element): void {
   ) {
     const page = placedPage(registered.identity);
     if (placing || page === undefined || !page.shown()) return;
-    if (focusedPage === page.key || askedPage === page.key) return;
+    if (givenKeys(page)) return;
     if (placement !== undefined && regionKey(placement.identity) === key)
       place(placement);
     return;
@@ -764,8 +764,8 @@ function focused(event: FocusEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
   documentFocused(target);
-  const container = target.closest<HTMLElement>("[data-region-key]");
-  const key = container?.dataset["regionKey"];
+  const container = regionOf(target);
+  const key = keyOfRegion(container);
   const registered = key === undefined ? undefined : regions.get(key);
   if (registered === undefined || key === undefined) return;
   // A frame is entered by a press in it, or as its page's home: never
@@ -796,7 +796,7 @@ function unfocused(event: FocusEvent): void {
     if (
       placement === undefined ||
       target.isConnected ||
-      (active !== null && active !== document.body) ||
+      !isNowhere(active) ||
       lastFocused.get(regionKey(placement.identity)) !== target
     )
       return;
@@ -825,7 +825,7 @@ function unfocused(event: FocusEvent): void {
 export function frameFocused(): void {
   const frame = document.activeElement;
   if (!(frame instanceof HTMLIFrameElement)) return;
-  if (holder === frame || frame.closest("[inert]") !== null) return;
+  if (holder === frame || isInert(frame)) return;
   frame.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
 }
 
@@ -838,32 +838,39 @@ export function frameFocused(): void {
  * Answers whether it was off screen.
  */
 export function keysBack(frame: HTMLIFrameElement): boolean {
-  if (frame.closest("[inert]") === null) return false;
+  if (!isInert(frame)) return false;
   frame.blur();
   if (
     holder instanceof HTMLElement &&
     holder !== frame &&
     holder.isConnected &&
-    holder.closest("[inert]") === null
+    !isInert(holder)
   )
     holder.focus();
   else if (placement !== undefined) place(placement);
   return true;
 }
 
-/** The browser page `identity` places the keyboard on, if it is one. */
-function placedPage(identity: ChildIdentity): BrowserPageHandle | undefined {
+/** The browser tab `identity` shows, if it is a browser pane. */
+function browserTabOf(identity: ChildIdentity): BrowserTabRef | undefined {
   const tab = browserTabNumber(identity);
   return identity.kind === "page" && tab !== undefined
-    ? browserPage(identity.workspaceId, tab)
+    ? { workspaceId: identity.workspaceId, tab }
     : undefined;
 }
 
+/** The browser page `identity` places the keyboard on, if it is one. */
+function placedPage(identity: ChildIdentity): BrowserPageHandle | undefined {
+  const at = browserTabOf(identity);
+  return at && browserPage(at.workspaceId, at.tab);
+}
+
+/** Whether `page` has the keyboard, or main was asked to give it. */
+const givenKeys = (page: BrowserPageHandle): boolean =>
+  focusedPage === page.key || askedPage === page.key;
+
 /** The region of the browser pane showing `page`. */
-function pageRegion(page: {
-  readonly workspaceId: string;
-  readonly tab: number;
-}): HTMLElement | undefined {
+function pageRegion(page: BrowserTabRef): HTMLElement | undefined {
   for (const { element, identity } of regions.values())
     if (
       identity.kind === "page" &&
@@ -876,8 +883,7 @@ function pageRegion(page: {
 
 /** Whether `element` is a region itself, which holds nothing. */
 function bareRegion(element: Element | null): element is HTMLElement {
-  const key =
-    element instanceof HTMLElement ? element.dataset["regionKey"] : undefined;
+  const key = keyOfRegion(element);
   return key !== undefined && regions.get(key)?.element === element;
 }
 
@@ -900,9 +906,7 @@ function bareRegion(element: Element | null): element is HTMLElement {
  * where the focus is came before main said the page had let go, so it is read
  * again now.
  */
-export function browserPageFocused(
-  page: { readonly workspaceId: string; readonly tab: number } | undefined,
-): void {
+export function browserPageFocused(page: BrowserTabRef | undefined): void {
   if (page === undefined) {
     focusedPage = undefined;
     const active = document.activeElement;
@@ -915,7 +919,7 @@ export function browserPageFocused(
   const asked = askedPage === key;
   if (asked) askedPage = undefined;
   const region = pageRegion(page);
-  const own = region?.dataset["regionKey"];
+  const own = keyOfRegion(region);
   if (own !== undefined) {
     lastFocused.delete(own);
     been = own;
@@ -939,7 +943,7 @@ export function browserPageFocused(
  * it asked for that.
  */
 export function raisesKeyboard(element: Element): boolean {
-  return typesText(element) && window.matchMedia("(pointer: coarse)").matches;
+  return typesText(element) && coarsePointer();
 }
 
 /** The trigger of something open that takes the keys: `aria-haspopup`, which a `<select>` has by being one. */
@@ -974,8 +978,8 @@ const OPENED = '[aria-haspopup][aria-expanded="true"], select';
 function pressReleased(event: PointerEvent | DragEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
-  const touch = "pointerType" in event && event.pointerType === "touch";
-  const region = target.closest("[data-region-key]");
+  const touch = byFinger(event);
+  const region = regionOf(target);
   const inSidebar = region !== null && region === regions.get(SIDEBAR)?.element;
   // Opened over a region (the Editor's pickers), and not main's: those are
   // the modal layer's, which is a region.
@@ -1000,14 +1004,13 @@ function pressReleased(event: PointerEvent | DragEvent): void {
     const active = document.activeElement;
     if (typesText(active)) return;
     if (!inSidebar) {
-      if (document.getSelection()?.isCollapsed === false) return;
+      if (wordsSelected()) return;
       if (target.closest(OPENED) !== null) return;
-      const nowhere =
-        active === null || active === document.body || bareRegion(active);
+      const nowhere = isNowhere(active) || bareRegion(active);
       if (!nowhere && !active.contains(target)) return;
     }
     if (modal !== null && (floats || modal.isConnected)) {
-      if (modal.isConnected) homesOf(modal)[0]?.focus({ preventScroll: true });
+      if (modal.isConnected) goHome(modal);
       return;
     }
     if (!touch) toField(active);
@@ -1048,9 +1051,7 @@ export function installPageKeyboard(bridge: {
     listener: (placement: KeyboardPlacementWire) => void,
   ): () => void;
   onBrowserPageFocus(
-    listener: (
-      page: { readonly workspaceId: string; readonly tab: number } | undefined,
-    ) => void,
+    listener: (page: BrowserTabRef | undefined) => void,
   ): () => void;
   documentTookKeys(): void;
   contentFocused(focus: ContentFocusWire): void;
@@ -1107,4 +1108,9 @@ export function resetKeyboardForTests(): void {
   pendingCheck = undefined;
   missing = false;
   browserPage = () => undefined;
+}
+
+/** For a press (`onMouseDown`) that leaves the keys where they are. */
+export function keepFocus(event: Pick<Event, "preventDefault">): void {
+  event.preventDefault();
 }

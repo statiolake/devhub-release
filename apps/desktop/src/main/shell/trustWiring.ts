@@ -20,6 +20,7 @@ import { askTrust, TrustSheet } from "./trustSheet.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
 import { ownFolders } from "../trust/ownFolders.js";
 import { activeProfile } from "../../model/profile.js";
+import { findGit } from "./programs.js";
 
 /** What the folders' trust is made of. */
 export interface FolderTrustParts {
@@ -58,10 +59,7 @@ export function wireFolderTrust(parts: FolderTrustParts): FolderTrust {
 		parts;
 	/** Git on `runtime`'s machine, as trust asks it; `undefined`: there is none. */
 	const gitOn = async (runtime: Runtime): Promise<GitCommand | undefined> => {
-		const git = await runtime.resolveProgram(
-			settings.config.runtimes.git,
-			launchEnvironment()["PATH"] ?? "",
-		);
+		const git = await findGit(settings.config, runtime);
 		return git.kind === "unavailable" ? undefined : { runtime, git: git.value };
 	};
 	const locations = activeProfile();

@@ -5,6 +5,7 @@
  * `auto`; the tests of one that is add it to the capture's own list.
  */
 
+import { recordedLines, type RecordedLine } from "../recorded.testKit.js";
 import { sessionId } from "../../../../model/ids.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -14,21 +15,15 @@ import {
 } from "../../../../model/cliDefaults.js";
 import { AcpAdapter } from "./adapter.js";
 
-interface Crossed {
-	readonly dir: "in" | "out";
-	readonly line: string;
-}
-
-const CAPTURE: readonly Crossed[] = readFileSync(
-	new URL("./fixtures/antigravity-no-auto.capture.ndjson", import.meta.url),
-	"utf8",
-)
-	.split("\n")
-	.filter((line) => line.length > 0)
-	.map((line) => JSON.parse(line) as Crossed);
+const CAPTURE: readonly RecordedLine[] = recordedLines(
+	readFileSync(
+		new URL("./fixtures/antigravity-no-auto.capture.ndjson", import.meta.url),
+		"utf8",
+	),
+);
 
 /** The capture, its session offering `auto` as well. */
-function offeringAuto(): readonly Crossed[] {
+function offeringAuto(): readonly RecordedLine[] {
 	return CAPTURE.map((crossed) => {
 		const message = JSON.parse(crossed.line) as {
 			result?: {
@@ -46,7 +41,7 @@ function offeringAuto(): readonly Crossed[] {
 }
 
 /** Run the capture through an adapter, and what it still wants to write at its end. */
-function open(crossings: readonly Crossed[], mode: string) {
+function open(crossings: readonly RecordedLine[], mode: string) {
 	const target = new AcpAdapter({
 		clientVersion: "0.1.0",
 		cwd: "/home/user/project",
@@ -56,7 +51,7 @@ function open(crossings: readonly Crossed[], mode: string) {
 	});
 	const queued = [...target.opening()];
 	for (const crossed of crossings) {
-		if (crossed.dir === "in") {
+		if (crossed.side === "sent") {
 			expect(queued.shift()).toBe(crossed.line);
 			target.sent(crossed.line);
 		} else queued.push(...target.received(crossed.line).replies);
@@ -114,7 +109,7 @@ describe("the mode Antigravity's sessions start in", () => {
 		const replies: string[] = [];
 		for (const line of target.opening()) target.sent(line);
 		for (const crossed of offeringAuto()) {
-			if (crossed.dir === "in") continue;
+			if (crossed.side === "sent") continue;
 			for (const line of target.received(crossed.line).replies) {
 				replies.push(line);
 				target.sent(line);

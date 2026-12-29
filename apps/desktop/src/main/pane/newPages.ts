@@ -3,8 +3,9 @@
  * laid out before it or after (`PageKindPort.paneIsPage`).
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
 import type { LayoutArea } from "../../model/layoutPlaces.js";
-import { paneHolding, allPanes } from "../../model/layoutShape.js";
+import { paneHolding, paneShown } from "../../model/layoutShape.js";
 import {
 	OWNED,
 	type PageKind,
@@ -13,20 +14,25 @@ import {
 	type PageRef,
 } from "../../model/pageKinds.js";
 import { laidAt, type PanePlace, pop } from "../../model/layoutTree.js";
-import { mintPageId } from "../../model/pageId.js";
+import { mintPageId, type PageId } from "../../model/pageId.js";
 import { Refusal } from "../../model/refusal.js";
 import type { PageKinds } from "./pageKinds.js";
 import { panesOf, type PagesRead } from "./panesRead.js";
 import type { FreshWhat, LaidOut, PaneWhat } from "./ports.js";
 import type { TreeLayoutHost } from "./treeLayout.js";
+import type { PtySize } from "../pty/ptyServer.js";
 
 export class NewPages {
 	readonly #host: Pick<TreeLayoutHost, "layout" | "opened" | "setLayout">;
 	readonly #kinds: PageKinds;
 	/** The Workspace's area, in cells. */
-	readonly #area: (workspaceId: string) => LayoutArea;
+	readonly #area: (workspaceId: WorkspaceId) => LayoutArea;
 	/** What a pane about to be laid out is called (`PageAgreement.called`). */
-	readonly #called: (workspaceId: string, pane: string, label: string) => void;
+	readonly #called: (
+		workspaceId: WorkspaceId,
+		pane: PageId,
+		label: string,
+	) => void;
 	/**
 	 * The pages being made for a pane laid out already (`placed`), by kind
 	 * and page, each settled when its making is over, whichever way.
@@ -38,8 +44,12 @@ export class NewPages {
 	constructor(ports: {
 		readonly host: Pick<TreeLayoutHost, "layout" | "opened" | "setLayout">;
 		readonly kinds: PageKinds;
-		readonly area: (workspaceId: string) => LayoutArea;
-		readonly called: (workspaceId: string, pane: string, label: string) => void;
+		readonly area: (workspaceId: WorkspaceId) => LayoutArea;
+		readonly called: (
+			workspaceId: WorkspaceId,
+			pane: PageId,
+			label: string,
+		) => void;
 	}) {
 		this.#host = ports.host;
 		this.#kinds = ports.kinds;
@@ -79,12 +89,12 @@ export class NewPages {
 	 * is told before the pane is laid out, where it is known by then.
 	 */
 	async placed(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		what: PaneWhat,
-		size: { readonly cols: number; readonly rows: number },
+		size: PtySize,
 		place: PanePlace,
 		laid?: LaidOut,
-		fresh?: { readonly from: string | undefined; readonly what: FreshWhat },
+		fresh?: { readonly from: PageId | undefined; readonly what: FreshWhat },
 	): Promise<PageRef> {
 		const id = mintPageId();
 		const port = this.#kinds.of(what.of);
@@ -129,10 +139,7 @@ export class NewPages {
 				// The pane of origin's kind and no other: the one read the new
 				// page's folder waits for.
 				const layout = this.#host.layout(workspaceId);
-				const origin =
-					layout === undefined
-						? undefined
-						: allPanes(layout).find((one) => one.id === fresh.from);
+				const origin = paneShown(layout, fresh.from);
 				const reading: PagesRead = new Map(
 					origin === undefined
 						? []

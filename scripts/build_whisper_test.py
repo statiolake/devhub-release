@@ -63,21 +63,6 @@ class BinaryKey(unittest.TestCase):
 		self.assertNotEqual(base, bw.binary_key(flags=bw.CMAKE_FLAGS + ("-DX=1",)))
 
 
-class ForeignLibraries(unittest.TestCase):
-	def test_accepts_only_what_macos_ships(self) -> None:
-		output = (
-			"build/bin/whisper-cli:\n"
-			"\t/System/Library/Frameworks/Metal.framework/Versions/A/Metal (compatibility version 1.0.0)\n"
-			"\t/usr/lib/libc++.1.dylib (compatibility version 1.0.0)\n"
-			"\t/opt/homebrew/opt/libomp/lib/libomp.dylib (compatibility version 5.0.0)\n"
-			"\t@rpath/libggml.dylib (compatibility version 0.0.0)\n"
-		)
-		self.assertEqual(
-			bw.foreign_libraries(output),
-			["/opt/homebrew/opt/libomp/lib/libomp.dylib", "@rpath/libggml.dylib"],
-		)
-
-
 class InstallProblems(unittest.TestCase):
 	def setUp(self) -> None:
 		self.dir = Path(tempfile.mkdtemp())

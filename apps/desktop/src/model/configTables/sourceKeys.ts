@@ -5,6 +5,7 @@
  * throws them.
  */
 
+import { isArgument } from "../agentProfile.js";
 import { isHomeOrAbsolutePath } from "../homePath.js";
 import { setting, type TableKeys } from "./declare.js";
 import { ID_NOTE, idRefusal } from "./names.js";
@@ -145,7 +146,7 @@ export const SOURCE_KEYS = {
     {
       required: true,
       rule: (command) =>
-        command.length === 0 || command.some((word) => word.includes("\0"))
+        command.length === 0 || !command.every(isArgument)
           ? { code: "invalid_command" }
           : undefined,
       means: "1 行に 1 つフォルダを出すプログラム。",

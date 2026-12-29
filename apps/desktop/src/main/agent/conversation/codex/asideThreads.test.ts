@@ -1,5 +1,6 @@
 /** A side question asked of Codex, on a fork of the conversation's thread. */
 
+import { anAside } from "../../../../model/aside.testKit.js";
 import { describe, expect, it } from "vitest";
 import { fixture, MAIN, OPTIONS, outline, ready } from "./adapter.testKit.js";
 import { CodexAdapter } from "./adapter.js";
@@ -18,15 +19,7 @@ describe("a side question", () => {
 			harness.receive(line);
 		harness.transcript = applyEvent(harness.transcript, {
 			type: "asides",
-			asides: [
-				{
-					id: "aside-1",
-					question: "Which file?",
-					by: undefined,
-					at: 1,
-					outcome: undefined,
-				},
-			],
+			asides: [anAside({ id: "aside-1", question: "Which file?", at: 1 })],
 		});
 		const from = harness.written.length;
 		const before = outline(harness.transcript);

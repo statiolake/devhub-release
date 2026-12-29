@@ -1,11 +1,19 @@
-import { cutTo, lineTo } from "./cutText.js";
+import { fencedCode } from "./markdownCode.js";
+import { cutTo, lineTo, endTo, firstSaid } from "./cutText.js";
 import { timeLength } from "./amounts.js";
-import type {
-  RunningTask,
-  ToolEntry,
-  ToolOutput,
-  TranscriptEntry,
+import {
+  type RunningTask,
+  type ToolEntry,
+  type ToolOutput,
+  type TranscriptEntry,
+  saidIn,
+  isOwnEntry,
+  ranInBackground,
+  answerLine,
 } from "./conversation.js";
+
+const personLine = (text: string): string | undefined =>
+  text.trim() === "" ? undefined : `[user] ${text.trim()}`;
 
 /**
  * The transcript excerpts DevHub adds to what it raises (an escalation of
@@ -32,30 +40,15 @@ export const EXCERPT_LINE_CHARS = 2_000;
 export function transcriptExcerpt(
   entries: readonly TranscriptEntry[],
 ): string | undefined {
-  const main = entries.filter(
-    (one) => !("parent" in one) || one.parent === null,
-  );
+  const main = entries.filter(isOwnEntry);
   const said = (one: TranscriptEntry): string | undefined => {
     switch (one.kind) {
       case "user":
-        return one.text.trim() === "" ? undefined : `[user] ${one.text.trim()}`;
-      case "answer": {
-        const words = one.answers
-          .map((each) =>
-            each.secret
-              ? `${each.question} → (秘密)`
-              : `${each.question} → ${[...each.chosen, ...(each.written === undefined ? [] : [each.written])].join(" / ")}`,
-          )
-          .join("\n");
-        return words === "" ? undefined : `[user] ${words}`;
-      }
+        return personLine(one.text);
+      case "answer":
+        return personLine(one.answers.map(answerLine).join("\n"));
       case "assistant": {
-        const text = one.blocks
-          .flatMap((block) =>
-            block.kind === "text" ? [block.markdown.trim()] : [],
-          )
-          .filter((each) => each !== "")
-          .join("\n");
+        const text = saidIn(one).trim();
         return text === "" ? undefined : `[assistant] ${text}`;
       }
       default:
@@ -73,16 +66,8 @@ export function transcriptExcerpt(
         return one.status === "failed" || one.status === "denied"
           ? `[tool error] ${firstLine(one.title)}: ${one.status === "denied" ? "denied" : firstLine(toolErrorText(one) ?? "failed")}`
           : undefined;
-      case "notice":
-        return one.level === "error"
-          ? `[error] ${firstLine(one.text)}`
-          : undefined;
-      case "turn-end":
-        return one.outcome === "failed"
-          ? `[turn failed] ${firstLine(one.detail ?? "")}`.trimEnd()
-          : undefined;
       default:
-        return undefined;
+        return faultLine(one);
     }
   };
   const lines = main.flatMap((one, at) => {
@@ -93,7 +78,7 @@ export function transcriptExcerpt(
 }
 
 function firstLine(text: string): string {
-  return (text.trim().split("\n")[0] ?? "").slice(0, 300);
+  return cutTo(firstSaid(text), 300);
 }
 
 /** What a failed call said of its failure: its stderr, else its output. */
@@ -109,19 +94,21 @@ function toolErrorText(one: ToolEntry): string | undefined {
   return undefined;
 }
 
+/** What failed around an agent's own acts, on a line: an error it was shown, a turn that failed; undefined: neither. */
+function faultLine(one: TranscriptEntry): string | undefined {
+  if (one.kind === "notice" && one.level === "error")
+    return `[error] ${firstLine(one.text)}`;
+  if (one.kind === "turn-end" && one.outcome === "failed")
+    return `[turn failed] ${firstLine(one.detail ?? "")}`.trimEnd();
+  return undefined;
+}
+
 /** The section appended once `who`'s transcript is read: its tail, fenced. */
 export function transcriptSection(who: string, text: string): string {
-  const tail =
-    text.length > TRANSCRIPT_EXCERPT_CHARS
-      ? `…${text.slice(-TRANSCRIPT_EXCERPT_CHARS)}`
-      : text;
-  return [
-    "",
-    `## 直前の会話 (${who}、抜粋)`,
-    "```text",
-    tail.replace(/```/gu, "ʼʼʼ"),
-    "```",
-  ].join("\n");
+  const tail = endTo(text, TRANSCRIPT_EXCERPT_CHARS);
+  return ["", `## 直前の会話 (${who}、抜粋)`, fencedCode(tail, "text")].join(
+    "\n",
+  );
 }
 
 /** The most of one call an account line keeps. */
@@ -144,39 +131,29 @@ export function accountAfter(
   asked: number,
 ): string | undefined {
   const lines = entries.slice(asked + 1).flatMap((one): string[] => {
-    if ("parent" in one && one.parent !== null) return [];
+    if (!isOwnEntry(one)) return [];
     switch (one.kind) {
       case "user":
-        return one.text.trim() === "" ? [] : [`[user] ${one.text.trim()}`];
+        return [personLine(one.text) ?? []].flat();
       case "command":
-        return one.line === undefined ? [] : [`[user] ${one.line.trim()}`];
+        return [personLine(one.line ?? "") ?? []].flat();
       case "assistant": {
-        const text = one.blocks
-          .flatMap((block) =>
-            block.kind === "text" ? [block.markdown.trim()] : [],
-          )
-          .filter((each) => each !== "")
-          .join("\n");
+        const text = saidIn(one).trim();
         return text === "" ? [] : [`[assistant] ${text}`];
       }
       case "tool": {
-        const call = calledFor(one).trim().replace(/\s+/gu, " ");
         const failure =
           one.status === "failed"
             ? `: ${firstLine(toolErrorText(one) ?? "")}`.replace(/: $/u, "")
             : "";
         return [
-          `[tool] ${cutTo(call, ACCOUNT_CALL_CHARS)} (${one.status}${failure})`,
+          `[tool] ${lineTo(calledFor(one), ACCOUNT_CALL_CHARS)} (${one.status}${failure})`,
         ];
       }
-      case "notice":
-        return one.level === "error" ? [`[error] ${firstLine(one.text)}`] : [];
-      case "turn-end":
-        return one.outcome === "failed"
-          ? [`[turn failed] ${firstLine(one.detail ?? "")}`.trimEnd()]
-          : [];
-      default:
-        return [];
+      default: {
+        const line = faultLine(one);
+        return line === undefined ? [] : [line];
+      }
     }
   });
   return lines.length === 0
@@ -204,23 +181,15 @@ export function activityExcerpt(
   runningFor: (entry: ToolEntry) => number | undefined,
 ): string | undefined {
   const cut = (text: string): string => lineTo(text, ACTIVITY_FIELD_CHARS);
-  const main = entries
-    .filter((one) => !("parent" in one) || one.parent === null)
-    .slice(-ACTIVITY_ENTRIES);
+  const main = entries.filter(isOwnEntry).slice(-ACTIVITY_ENTRIES);
   const lines = main.flatMap((one): string[] => {
     if (one.kind === "assistant") {
-      const text = one.blocks
-        .flatMap((block) =>
-          block.kind === "text" ? [block.markdown.trim()] : [],
-        )
-        .filter((each) => each !== "")
-        .join(" ");
+      const text = saidIn(one).trim();
       return text === "" ? [] : [`[assistant] ${cut(text)}`];
     }
     if (one.kind === "user") return [`[user] ${cut(one.text)}`];
     if (one.kind !== "tool") return [];
-    const background =
-      one.background !== undefined || one.target?.background === true;
+    const background = ranInBackground(one);
     const ran = runningFor(one);
     const output = (one.output ?? []).flatMap((part) =>
       part.kind === "command"

@@ -4,12 +4,13 @@
  * first. What each verb answers is tested beside it (`verbs/`).
  */
 
+import { nextMoment } from "../../../model/waiting.testKit.js";
 import { escalationsShown } from "../../orchestrator/boardWire.testKit.js";
-import { anAgentId } from "../../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit.js";
 import { taskId, escalationId } from "../../../model/orchestrationIds.js";
 import { escalationState } from "../../../model/escalations.js";
 import { knownItem } from "../../../model/github.testKit.js";
-import { tick } from "../../orchestrator/orchestratorWorld.testKit.js";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetLifecycleForTests, shutdown } from "../../shell/lifecycle.js";
 import { VERB_CARDS, type CardedVerb } from "../../../model/verbCards.js";
@@ -83,7 +84,7 @@ describe("direct talk", () => {
 		).rejects.toThrow(/マスターと直接会話中です/u);
 		// Over: as ever.
 		ports.service.directTalk.setDirectTalk(anAgentId("aaaa1111-0000"), false);
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		await nextMoment();
 		await viaSocket(
 			service,
 			["agent", "send", "aaaa", "--text", "続けて"],
@@ -126,7 +127,7 @@ describe("the verbs that are the person's alone (their cards' `by`)", () => {
 		const terminal = {
 			machine: THIS_MACHINE,
 			agentId: undefined,
-			workspaceId: "w1",
+			workspaceId: aWorkspaceId("w1"),
 		};
 		const none = { kind: "none", reason: "外" } as const;
 		await service.run(askpass, { ...terminal, proof: { kind: "terminal" } });
@@ -382,7 +383,7 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 
 	it("fails the operation with GitHub's reason; the card is its task's, unread until a read of it succeeds: no notice, and no escalation beside the task's shown one", async () => {
 		const { ports, calls, run } = onDemand();
-		await tick();
+		await nextMoment();
 		ports.items = [];
 		await run(["task", "new", "--title", "API", "--issue", CARD]);
 		ports.readCard = (url) => {
@@ -407,7 +408,7 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		// task over: the draft is shown at the next pass.
 		withAgent(ports, "bbbb2222-0000", { status: "idle" });
 		ports.service.observe();
-		await tick();
+		await nextMoment();
 		expect(
 			escalationState(ports.service.escalations.byId(escalationId(1))!),
 		).toBe("open");

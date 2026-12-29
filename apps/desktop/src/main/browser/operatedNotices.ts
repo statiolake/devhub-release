@@ -18,30 +18,33 @@
  * whenever they may have moved, and the board keeps one notice per key.
  */
 
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import { TAKE_OVER_LABEL } from "../../model/noticeWords.js";
+import type { WorkspaceId } from "../../model/ids.js";
 import type { ConditionNotice } from "../shell/noticeBoard.js";
 
 /** One Workspace's browser, as far as the condition reads it. */
 export interface OperatedBrowser {
-	readonly workspaceId: string;
+	readonly workspaceId: WorkspaceId;
 	/** Its name, as the Sidebar says it. */
 	readonly label: string;
 	/** The tabs Agents operate, in the order they are in its strip. */
-	readonly operated: readonly number[];
+	readonly operated: readonly BrowserTabId[];
 }
 
 /** The key of a browser's notice: its Workspace's. */
-export function operatedBrowserKey(workspaceId: string): string {
+export function operatedBrowserKey(workspaceId: WorkspaceId): string {
 	return `browser-operated:${workspaceId}`;
 }
 
 export function operatedBrowserNotices(facts: {
 	readonly browsers: readonly OperatedBrowser[];
 	/** Whether a pane on screen shows the tab now. */
-	readonly shown: (workspaceId: string, tab: number) => boolean;
+	readonly shown: (workspaceId: WorkspaceId, tab: BrowserTabId) => boolean;
 	/** Bring the tab on screen: its Workspace, its pane, its web tab. */
-	readonly open: (workspaceId: string, tab: number) => void;
+	readonly open: (workspaceId: WorkspaceId, tab: BrowserTabId) => void;
 	/** The person takes the Workspace's browser over (`BrowserHost.takeOver`). */
-	readonly takeOver: (workspaceId: string) => void;
+	readonly takeOver: (workspaceId: WorkspaceId) => void;
 }): ConditionNotice[] {
 	return facts.browsers.flatMap((browser) => {
 		const first = browser.operated[0];
@@ -64,7 +67,7 @@ export function operatedBrowserNotices(facts: {
 						},
 					},
 					{
-						label: "引き継ぐ",
+						label: TAKE_OVER_LABEL,
 						run: () => {
 							facts.open(browser.workspaceId, tab);
 							facts.takeOver(browser.workspaceId);

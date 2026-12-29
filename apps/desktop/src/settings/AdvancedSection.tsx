@@ -10,10 +10,9 @@ import {
   type SettingsRuntimeWire,
   type SettingsSnapshot,
 } from "../ipc/settings";
-import type { Config } from "../model/config";
 import { RUNTIMES } from "../model/configTables/runtimes";
 import { Dialog } from "../shell/components/shell/Dialog";
-import { settingRows, type ApplyEdits } from "./SettingRow";
+import { settingRows, type SettingsPartProps } from "./SettingRow";
 import {
   Form,
   Group,
@@ -112,9 +111,7 @@ export function AdvancedSection({
   onCopyDiagnostics,
   status,
   busy,
-}: {
-  readonly config: Config;
-  readonly change: ApplyEdits;
+}: SettingsPartProps & {
   readonly runtime: SettingsRuntimeWire;
   readonly diagnostics: SettingsSnapshot["diagnostics"];
   /** The entries of the file DevHub runs without. */
@@ -179,7 +176,7 @@ export function AdvancedSection({
 
       <Group heading="診断">
         <Row label="このセッション">
-          <code className="mac-mono">{diagnostics.sessionId}</code>
+          <code className="mac-mono">{diagnostics.runId}</code>
         </Row>
         <Row label="前回の終了">
           <span>

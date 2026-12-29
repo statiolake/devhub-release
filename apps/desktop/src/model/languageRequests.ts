@@ -129,14 +129,22 @@ export function diagnosticWho(d: Diagnostic): string {
     .join("");
 }
 
+/** Orders what is somewhere in a file by where it starts. */
+export const byStart = (
+  {
+    range: a,
+  }: { readonly range: Pick<Range, "startLineNumber" | "startColumn"> },
+  {
+    range: b,
+  }: { readonly range: Pick<Range, "startLineNumber" | "startColumn"> },
+): number =>
+  a.startLineNumber - b.startLineNumber || a.startColumn - b.startColumn;
+
 /** By where they start, then the worst first (every source's order: `]d`, the markers). */
 export function sortDiagnostics(list: readonly Diagnostic[]): Diagnostic[] {
   const worst = SEVERITY_RANK;
   return [...list].sort(
-    (a, b) =>
-      a.range.startLineNumber - b.range.startLineNumber ||
-      a.range.startColumn - b.range.startColumn ||
-      worst[a.severity] - worst[b.severity],
+    (a, b) => byStart(a, b) || worst[a.severity] - worst[b.severity],
   );
 }
 
@@ -269,6 +277,12 @@ export interface InlineCompletions {
 
 // ---- the questions -----------------------------------------------------------------
 
+/** What a formatter is told of a buffer's indentation. */
+export interface Indentation {
+  readonly tabSize: number;
+  readonly insertSpaces: boolean;
+}
+
 /** Where each request is made, and what it answers. */
 export interface Requests {
   definition: { at: { pos: Pos }; answer: readonly Location[] };
@@ -294,11 +308,11 @@ export interface Requests {
   };
   /** `tabSize` and `insertSpaces` are the buffer's (`editor.indent_width`, `editor.insert_spaces`). */
   rangeFormatting: {
-    at: { range: Range; tabSize: number; insertSpaces: boolean };
+    at: { range: Range } & Indentation;
     answer: readonly TextEdit[];
   };
   formatting: {
-    at: { tabSize: number; insertSpaces: boolean };
+    at: Indentation;
     answer: readonly TextEdit[];
   };
   documentSymbol: {

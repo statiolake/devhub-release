@@ -24,7 +24,6 @@ import {
 	by,
 	bytes,
 	flag,
-	type PageGiven,
 	listOf,
 	optional,
 	record,
@@ -111,10 +110,7 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 	 * The person's own act: never refused for the run queue, and it counts.
 	 * Resolves with the agent now running it.
 	 */
-	resumeAgent: call<
-		(agentId: AgentId) => string | undefined,
-		[agentId: AgentId]
-	>({
+	resumeAgent: call<(agentId: AgentId) => string | undefined>({
 		heard: takes(["agentId", agent]),
 		phone: "acts",
 	}),
@@ -122,10 +118,7 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 	 * Direct talk on or off for an agent the orchestrator manages, from its
 	 * pane's switch: the person's own act.
 	 */
-	setAgentDirect: call<
-		(agentId: AgentId, on: boolean) => void,
-		[agentId: AgentId, on: boolean]
-	>({
+	setAgentDirect: call<(agentId: AgentId, on: boolean) => void>({
 		heard: takes(["agentId", agent], ["on", flag]),
 		phone: "acts",
 	}),
@@ -134,7 +127,7 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 	 * view: what it holds stays there, unsent, and a notice says so when it
 	 * holds anything (its pane's switch sends it first instead).
 	 */
-	endDirectTalk: call<(agentId: AgentId) => void, [agentId: AgentId]>({
+	endDirectTalk: call<(agentId: AgentId) => void>({
 		heard: takes(["agentId", agent]),
 		phone: "acts",
 	}),
@@ -144,11 +137,7 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 	 * person's own act. The snapshot says it back (`WorkspaceWire.agentAccess`).
 	 */
 	setAgentAccess: call<
-		(
-			workspaceId: string,
-			change: PageGiven<Taken<typeof accessChange>>,
-		) => void,
-		[workspaceId: WorkspaceId, change: Taken<typeof accessChange>]
+		(workspaceId: WorkspaceId, change: Taken<typeof accessChange>) => void
 	>({
 		heard: takes(["workspaceId", workspace], ["change", accessChange]),
 		phone: "acts",
@@ -157,10 +146,7 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 	 * A task's ended agent's conversation, read from its stored session
 	 * without starting its CLI; sending needs `resumeAgent`.
 	 */
-	readEndedConversation: call<
-		(agentId: AgentId) => EndedConversationWire,
-		[agentId: AgentId]
-	>({
+	readEndedConversation: call<(agentId: AgentId) => EndedConversationWire>({
 		heard: takes(["agentId", agent]),
 		phone: "reads",
 	}),
@@ -221,7 +207,7 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 	}),
 	/**
 	 * The worktrees 「タスクとワークツリーを削除」 would remove with the task
-	 * (`main/shell/taskDeletion.ts`): offered on its right-click only when
+	 * (`main/orchestrator/taskDeletion.ts`): offered on its right-click only when
 	 * there is one.
 	 */
 	orchestratorTaskWorktrees: call<(task: TaskId) => readonly string[]>({

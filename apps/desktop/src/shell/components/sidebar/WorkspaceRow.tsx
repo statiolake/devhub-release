@@ -3,14 +3,15 @@
  * Agents' under it; and the row's last frame once it has closed.
  */
 
+import type { AgentId, WorkspaceId } from "../../../model/ids";
+import type { WorkspaceRepository } from "../../../model/workspaceRepository";
 import { type TaskId, taskMark } from "../../../model/orchestrationIds";
 import { itemGlyph } from "../itemGlyph";
 import { gitHubItemUrl } from "../../../model/github";
 import { memo, useMemo, type CSSProperties, type ReactElement } from "react";
 import { type AgentWire, type WorkspaceWire } from "../../../ipc/appShell";
 import { listedAgents, orchestratorsAgent } from "../../../model/sidebarOrder";
-import { primaryAgent } from "../../../model/boardReading";
-import type { WorkspaceRepositoryWire } from "../../../ipc/repositoryStatus";
+import { memberAgent } from "../../../ipc/boardReading";
 import { closingDeletesWorktree } from "../../../model/worktrees";
 import {
   silenceWords,
@@ -34,7 +35,7 @@ import {
 } from "../../../model/projectStatus";
 import { stoppedSaid } from "../../../model/stoppedAgent";
 import {
-  issueLabel,
+  itemLabel,
   checksBadge,
   hasUnresolvedConversations,
   pullRequestFacts,
@@ -49,6 +50,25 @@ import { AgentRowItem } from "./AgentRow";
 import { CreateAgentButton, RowSelect, WorkspaceGlyph } from "./rowParts";
 import { useRowContext } from "./rowContext";
 import { isClosing } from "../../../model/close";
+
+/**
+ * What a row reads of the projection beyond its own Workspace, as scalars:
+ * the rows are memoised (`memo`), and a scalar that did not move is what
+ * lets a row that did not change skip a snapshot (`sharedStructure.ts`).
+ */
+export interface RowSelection {
+  /** This Workspace's row is the selection. */
+  readonly selected: boolean;
+  /** The selected Agent, when it is one of this Workspace's. */
+  readonly selectedAgentId: AgentId | undefined;
+  /**
+   * The keys are in the Sidebar and the selection is in this row: its
+   * selected row is then the current one (`data-current` on the row's tree
+   * item; the row primitive draws it). False for every other row, so the
+   * keys coming and going redraw the one row that shows it.
+   */
+  readonly keyed: boolean;
+}
 
 export const WorkspaceRow = memo(function WorkspaceRow({
   workspace,
@@ -76,11 +96,8 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   /** Its mark, and whether it is Scratch. See `rowIdentity`. */
   readonly identity: RowIdentity;
   /** What it is working on, as of the last look. Absent until the first one. */
-  readonly repository: WorkspaceRepositoryWire | undefined;
-  readonly selected: boolean;
-  readonly selectedAgentId: string | undefined;
-  readonly keyed: boolean;
-}) {
+  readonly repository: WorkspaceRepository | undefined;
+} & RowSelection) {
   const {
     openLink,
     closeWorkspace,
@@ -114,6 +131,9 @@ export const WorkspaceRow = memo(function WorkspaceRow({
     [workspace.agents, orchestratorAgentId, side],
   );
   const itemId = treeItemId(side === "own" ? "own" : "workspace", workspace.id);
+
+  // It can be put elsewhere and closed: not Scratch, nor one closing already.
+  const leaves = !closing && !identity.fixed;
 
   // What the close button is about to do, read from the same rule main uses to
   // decide it (`closingDeletesWorktree`). A second copy of the rule here is how
@@ -169,7 +189,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       // A Workspace on its way out is not somewhere to put anything, and is
       // not something to pick up: it is leaving. Scratch is not picked up
       // either: it is first because it is Scratch, not because it was put there.
-      draggable={!closing && !identity.fixed && !underOrchestrator}
+      draggable={leaves && !underOrchestrator}
       aria-level={level}
       aria-selected={selected}
       data-current={keyed ? "" : undefined}
@@ -294,9 +314,10 @@ export const WorkspaceRow = memo(function WorkspaceRow({
               mark — see `.row-issue-title`. */}
           {collapsed || !issue ? null : (
             <button
-              className={`row-issue-title is-issue-${issue.state}`}
+              className="row-issue-title"
+              data-mark={itemGlyph(issue)}
               type="button"
-              aria-label={issueLabel(issue)}
+              aria-label={itemLabel(issue)}
               onClick={() => {
                 openLink(gitHubItemUrl(issue), workspace.id);
               }}
@@ -369,7 +390,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             closing deletes the folder (`closingDeletesWorktree`). The ellipsis
             is the rest of that promise: a question may follow, and does
             whenever there is anything in the folder to lose. */}
-          {!closing && !identity.fixed && (
+          {leaves && (
             <button
               className="mac-icon-button row-action-button"
               data-size="small"
@@ -432,7 +453,7 @@ function AgentTree({
   readonly agents: readonly AgentWire[];
   readonly identity: RowIdentity;
   /** The selected Agent, when it is one of these. */
-  readonly selectedAgentId: string | undefined;
+  readonly selectedAgentId: AgentId | undefined;
   /** The keys are in the Sidebar, and the selected Agent is one of these. */
   readonly keyed: boolean;
   readonly closing: boolean;
@@ -474,7 +495,7 @@ function ProjectBadge({
   issue,
   repository,
 }: {
-  readonly issue: NonNullable<WorkspaceRepositoryWire["issue"]>;
+  readonly issue: NonNullable<WorkspaceRepository["issue"]>;
   readonly repository: string | undefined;
 }): ReactElement | null {
   const lane = primaryLane(issue.boards, repository);
@@ -522,7 +543,7 @@ function ProjectBadge({
 function WorkspaceMarks({
   repository,
 }: {
-  readonly repository: WorkspaceRepositoryWire | undefined;
+  readonly repository: WorkspaceRepository | undefined;
 }) {
   const { openLink } = useRowContext();
   const pullRequest = repository?.pullRequest;
@@ -561,7 +582,8 @@ function WorkspaceMarks({
           one column down the Sidebar whatever else a row has to show. */}
       {pullRequest && repository ? (
         <button
-          className={`mac-icon-button row-link-button is-pr-${pullRequest.state}`}
+          className="mac-icon-button row-link-button"
+          data-mark={itemGlyph(pullRequest)}
           data-size="small"
           type="button"
           aria-label={rowSpoken(pullRequestFacts(pullRequest))}
@@ -629,7 +651,7 @@ export function ClosingGhostRow({ label }: { label: string }) {
  */
 function queuedStartIn(
   board: SidebarValue["board"],
-  workspaceId: string,
+  workspaceId: WorkspaceId,
 ): TaskId | undefined {
   const id = board.startsIn?.[workspaceId];
   return id !== undefined &&
@@ -639,16 +661,16 @@ function queuedStartIn(
 }
 
 /**
- * The task whose primary agent ran in `workspaceId` and has stopped
+ * The task whose member ran in `workspaceId` and has stopped
  * (`TaskAgentWire.workspaceId`), as the Workspace row's tooltip says it:
  * the task, the agent and whether it can go on. Undefined: none.
  */
 function stoppedWorkAt(
   board: SidebarValue["board"],
-  workspaceId: string,
+  workspaceId: WorkspaceId,
 ): { readonly facts: readonly { readonly text: string }[] } | undefined {
   for (const task of board.tasks) {
-    const agent = primaryAgent(task);
+    const agent = memberAgent(task);
     if (agent?.workspaceId !== workspaceId || agent.live) continue;
     return {
       facts: [

@@ -1,5 +1,6 @@
 /** What an ACP agent says it is, asked without opening a session. */
 
+import { programJson } from "../../../../model/programSaid.js";
 import type { LineProcess } from "../../../process/lineProcess.js";
 import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
 import { acpInitialize, agentInfoOf, type AcpAgentInfo } from "./initialize.js";
@@ -25,13 +26,9 @@ export function acpAgentInfo(
 		child.onLine((line) => {
 			let message: JsonValue;
 			try {
-				message = JSON.parse(line) as JsonValue;
-			} catch {
-				reject(
-					new Error(
-						`the ACP server wrote a line that is not JSON: ${line.slice(0, 200)}`,
-					),
-				);
+				message = programJson("the ACP server", line) as JsonValue;
+			} catch (error) {
+				reject(error as Error);
 				return;
 			}
 			if (!isJsonObject(message)) return;

@@ -9,8 +9,11 @@
  * still known rather than instead of it.
  */
 
+import { aWorkspaceId } from "../../../model/ids.testKit";
+import { bareSnapshot } from "../../snapshot.fixture";
+import type { WorkspaceRepositories } from "../../../model/workspaceRepository";
 import { ITEM_STATE_WORDS, type Checks } from "../../../model/github";
-import { knownItem, pullState } from "../../../model/github.testKit";
+import { knownItem, pullState, aChecks } from "../../../model/github.testKit";
 import { readFileSync } from "node:fs";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -20,13 +23,12 @@ import type {
   TerminalActivityWire,
   CloseWire,
 } from "../../../ipc/appShell";
-import type { RepositoryStatusWire } from "../../../ipc/repositoryStatus";
 import { clockTime } from "../../../model/clockTime";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { agentWire } from "../../picker/sheet.fixture";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { workspaceRow, scratchWorkspace } from "../../../ipc/appShell.testKit";
 import { fakeOf } from "../../../model/fake.testKit";
 import { readSheet } from "../../../../test/sheet";
 
@@ -53,34 +55,12 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const SNAPSHOT = {
-  schemaVersion: 1,
-  revision: 1,
-  readiness: "ready",
-  selection: { context: ON_SCRATCH },
-  sidebar: { width: 248 },
-  smartButtons: {},
-  scratchWorkspaceId: SCRATCH_ID,
-  workspaces: [
-    scratchWorkspace(),
-    {
-      id: "w-1",
-      label: "widget",
-      location: { kind: "local" },
-      root: "/projects/widget",
-      displayRoot: "/projects/widget",
-      key: "/projects/widget",
-      state: { kind: "available" },
-      pinned: true,
-      close: { kind: "idle" },
-      canCreateAgent: true,
-      agents: [],
-    },
-  ],
-} as unknown as AppSnapshotWire;
+const SNAPSHOT = bareSnapshot({
+  workspaces: [scratchWorkspace(), workspaceRow("w-1", "widget")],
+});
 
 function mount(
-  repositoryStatus: RepositoryStatusWire,
+  repositoryStatus: WorkspaceRepositories,
   /** The workspace's own state, for the one test that is about a failed close. */
   workspaceClose: CloseWire = { kind: "idle" },
   /** What the workspace's own terminals are doing (`WorkspaceWire.terminals`). */
@@ -126,10 +106,10 @@ function mount(
   };
 }
 
-const WORKING_ON: RepositoryStatusWire = {
+const WORKING_ON: WorkspaceRepositories = {
   workspaces: [
     {
-      workspaceId: "w-1",
+      workspaceId: aWorkspaceId("w-1"),
       branch: "feature/128-tidy",
       issue: knownItem("https://github.com/example/widget/issues/128", {
         title: "Tidy the picker",
@@ -227,8 +207,11 @@ describe("a workspace row", () => {
     // The pull request is the trailing group's last mark; the Issue is not in
     // that group any more.
     const marks = row?.querySelector(".row-marks");
-    expect(marks?.querySelector(".is-issue-open")).toBeNull();
-    expect(marks?.lastElementChild).toHaveClass("is-pr-draft");
+    expect(marks?.querySelector('[data-mark="issueOpen"]')).toBeNull();
+    expect(marks?.lastElementChild).toHaveAttribute(
+      "data-mark",
+      "pullRequestDraft",
+    );
     // The mark has no hover of its own. Everything the row no longer says in
     // words is in the row's tooltip: the number and the whole title, as the
     // link to the Issue, and the branch.
@@ -277,7 +260,7 @@ describe("a workspace row", () => {
     mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "spike/rework",
           pullRequest: knownItem("https://github.com/example/widget/pull/9", {
             title: "Rework",
@@ -292,7 +275,9 @@ describe("a workspace row", () => {
     );
     expect(row?.querySelector(".row-branch")?.textContent).toBe("spike/rework");
     expect(row?.querySelector(".row-issue-title")).toBeNull();
-    expect(row?.querySelector(".row-marks .is-pr-open")).not.toBeNull();
+    expect(
+      row?.querySelector('.row-marks [data-mark="pullRequest"]'),
+    ).not.toBeNull();
   });
 
   it("opens the Issue from its mark and from its icon", () => {
@@ -317,7 +302,7 @@ describe("a workspace row", () => {
     mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "main",
           mainWorktree: "/projects/widget",
           repositoryUrl: "https://github.com/example/widget",
@@ -339,7 +324,7 @@ describe("a workspace row", () => {
     mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "spike/rework",
           pullRequest: knownItem("https://github.com/example/widget/pull/7", {
             title: "Rework the picker",
@@ -349,7 +334,7 @@ describe("a workspace row", () => {
       ],
     });
     expect(
-      document.querySelector(".row-link-button.is-pr-open"),
+      document.querySelector('.row-link-button[data-mark="pullRequest"]'),
     ).not.toHaveAttribute("data-tooltip-lines");
     expect(prLines()).toEqual([
       { icon: "pullRequest", text: "#7 Rework the picker" },
@@ -381,7 +366,7 @@ describe("a workspace row", () => {
     mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "feature/128-tidy",
           pullRequest: knownItem("https://github.com/example/widget/pull/9", {
             title: "Tidy the picker",
@@ -391,7 +376,9 @@ describe("a workspace row", () => {
         },
       ],
     });
-    const mark = document.querySelector(`.row-link-button.is-pr-${state}`);
+    const mark = document.querySelector(
+      `.row-link-button[data-mark="${glyph}"]`,
+    );
     expect(mark).toHaveAttribute(
       "aria-label",
       expect.stringContaining(`プルリクエスト #9、${ITEM_STATE_WORDS[state]}`),
@@ -406,7 +393,7 @@ describe("a workspace row", () => {
     mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "feature/128-tidy",
           issue: knownItem("https://github.com/example/widget/issues/128", {
             title: "Tidy the picker",
@@ -415,7 +402,9 @@ describe("a workspace row", () => {
         },
       ],
     });
-    const mark = document.querySelector(`.row-issue-title.is-issue-${state}`);
+    const mark = document.querySelector(
+      `.row-issue-title[data-mark="${glyph}"]`,
+    );
     expect(mark).toHaveAttribute(
       "aria-label",
       expect.stringContaining(`Issue #128、${ITEM_STATE_WORDS[state]}`),
@@ -432,7 +421,7 @@ describe("a workspace row", () => {
       mount({
         workspaces: [
           {
-            workspaceId: "w-1",
+            workspaceId: aWorkspaceId("w-1"),
             pullRequest: knownItem("https://github.com/example/widget/pull/9", {
               title: "t",
               state,
@@ -463,7 +452,7 @@ describe("a pull request's unresolved conversations", () => {
     mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "feature/128-tidy",
           pullRequest: knownItem("https://github.com/example/widget/pull/7", {
             title: "Rework the picker",
@@ -472,7 +461,7 @@ describe("a pull request's unresolved conversations", () => {
         },
       ],
     });
-    return document.querySelector(".row-link-button.is-pr-open");
+    return document.querySelector('.row-link-button[data-mark="pullRequest"]');
   }
 
   it("puts the conversation mark on the pull request mark", () => {
@@ -531,7 +520,9 @@ describe("a pull request's unresolved conversations", () => {
 
   it("draws nothing when there is no pull request to be about", () => {
     mount({
-      workspaces: [{ workspaceId: "w-1", branch: "feature/128-tidy" }],
+      workspaces: [
+        { workspaceId: aWorkspaceId("w-1"), branch: "feature/128-tidy" },
+      ],
     });
     expect(document.querySelector(".row-mark-badge")).toBeNull();
   });
@@ -567,7 +558,7 @@ describe("a pull request's CI", () => {
     mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "feature/128-tidy",
           pullRequest: knownItem("https://github.com/example/widget/pull/7", {
             title: "Rework the picker",
@@ -579,7 +570,7 @@ describe("a pull request's CI", () => {
         },
       ],
     });
-    return document.querySelector(".row-link-button.is-pr-open");
+    return document.querySelector('.row-link-button[data-mark="pullRequest"]');
   }
 
   function badges(mark: Element | null) {
@@ -596,12 +587,9 @@ describe("a pull request's CI", () => {
   }
 
   it("wears a cross when it is failing, and says how many of how many", () => {
-    const mark = withChecks({
-      state: "failing",
-      total: 12,
-      failing: 3,
-      pending: 0,
-    });
+    const mark = withChecks(
+      aChecks({ state: "failing", total: 12, failing: 3 }),
+    );
     expect(badges(mark)).toEqual(["checksFailing"]);
     expect(hover(mark)).toEqual([
       { icon: "pullRequest", text: "#7 Rework the picker" },
@@ -614,12 +602,9 @@ describe("a pull request's CI", () => {
   });
 
   it("wears a dot while it is pending, and says how many have not finished", () => {
-    const mark = withChecks({
-      state: "pending",
-      total: 12,
-      failing: 0,
-      pending: 4,
-    });
+    const mark = withChecks(
+      aChecks({ state: "pending", total: 12, pending: 4 }),
+    );
     expect(badges(mark)).toEqual(["checksPending"]);
     expect(hover(mark)).toContainEqual({
       icon: "checksPending",
@@ -628,12 +613,7 @@ describe("a pull request's CI", () => {
   });
 
   it("wears nothing when it is passing, and says so in words", () => {
-    const mark = withChecks({
-      state: "passing",
-      total: 1,
-      failing: 0,
-      pending: 0,
-    });
+    const mark = withChecks(aChecks({ state: "passing", total: 1 }));
     expect(badges(mark)).toEqual([]);
     expect(hover(mark)).toContainEqual({
       icon: "checksPassing",
@@ -642,12 +622,7 @@ describe("a pull request's CI", () => {
   });
 
   it("says the verdict alone when none of the counted checks are in it", () => {
-    const mark = withChecks({
-      state: "failing",
-      total: 5,
-      failing: 0,
-      pending: 0,
-    });
+    const mark = withChecks(aChecks({ state: "failing", total: 5 }));
     expect(badges(mark)).toEqual(["checksFailing"]);
     expect(hover(mark)).toContainEqual({
       icon: "checksFailing",
@@ -663,7 +638,7 @@ describe("a pull request's CI", () => {
 
   it("sits beside the conversation badge, each saying its own line", () => {
     const mark = withChecks(
-      { state: "failing", total: 12, failing: 3, pending: 0 },
+      aChecks({ state: "failing", total: 12, failing: 3 }),
       2,
     );
     expect(badges(mark)).toEqual(["conversation", "checksFailing"]);
@@ -675,7 +650,7 @@ describe("a pull request's CI", () => {
   });
 
   it("says it in the row's own tooltip too", () => {
-    withChecks({ state: "pending", total: 3, failing: 0, pending: 1 });
+    withChecks(aChecks({ state: "pending", total: 3, pending: 1 }));
     const row = document.querySelector(".workspace-row:not(.is-scratch)");
     expect(
       JSON.parse(row?.getAttribute("data-tooltip-lines") ?? "[]"),
@@ -708,10 +683,10 @@ describe("the mark a workspace row starts with", () => {
 
   it("is a folder, whatever kind of checkout the folder is", () => {
     for (const workspaces of [
-      [{ workspaceId: "w-1" }],
+      [{ workspaceId: aWorkspaceId("w-1") }],
       [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "main",
           mainWorktree: "/projects/widget",
           worktree: "/projects/widget",
@@ -719,7 +694,7 @@ describe("the mark a workspace row starts with", () => {
       ],
       [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "feature/128-tidy",
           mainWorktree: "/projects/other",
           worktree: "/projects/widget",
@@ -738,7 +713,7 @@ describe("the mark a workspace row starts with", () => {
     mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "feature/128-tidy",
           mainWorktree: "/projects/other",
           worktree: "/projects/widget",
@@ -770,7 +745,7 @@ describe("the mark a workspace row starts with", () => {
     mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "main",
           mainWorktree: "/projects",
           worktree: "/projects",
@@ -789,7 +764,7 @@ describe("the mark a workspace row starts with", () => {
     const { openLink } = mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "main",
           mainWorktree: "/projects/widget",
           worktree: "/projects/widget",
@@ -816,7 +791,7 @@ describe("the mark a workspace row starts with", () => {
     // The row is selected by clicking it, because the select button's hit
     // area runs under the whole row.
     mount({
-      workspaces: [{ workspaceId: "w-1", branch: "main" }],
+      workspaces: [{ workspaceId: aWorkspaceId("w-1"), branch: "main" }],
     });
     const glyph = document.querySelector(
       ".workspace-row:not(.is-scratch) .row-glyph",
@@ -832,7 +807,7 @@ describe("the mark a workspace row starts with", () => {
     mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "main",
           repositoryUrl: "https://github.com/example/widget",
         },
@@ -858,7 +833,7 @@ describe("a workspace row, continued", () => {
 
   it("offers no repository button for a remote it cannot name a page for", () => {
     mount({
-      workspaces: [{ workspaceId: "w-1", branch: "main" }],
+      workspaces: [{ workspaceId: aWorkspaceId("w-1"), branch: "main" }],
     });
     expect(screen.queryByRole("button", { name: /on GitHub/u })).toBeNull();
   });
@@ -867,7 +842,7 @@ describe("a workspace row, continued", () => {
     const worktree = (dirty: boolean | undefined) => ({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "feature/128-tidy",
           // The row is /projects/widget, and so is the checkout it is in; the
           // repository is somewhere else. So this workspace is a worktree of
@@ -932,10 +907,10 @@ describe("a workspace row, continued", () => {
       // remove` takes the checkout's root, so a row that is not that root is
       // closed and nothing on disk is touched.
       for (const workspaces of [
-        [{ workspaceId: "w-1", branch: "main" }],
+        [{ workspaceId: aWorkspaceId("w-1"), branch: "main" }],
         [
           {
-            workspaceId: "w-1",
+            workspaceId: aWorkspaceId("w-1"),
             mainWorktree: "/projects/other",
             worktree: "/projects/widget/nested",
           },
@@ -988,7 +963,9 @@ describe("a workspace row, continued", () => {
     const { openLink } = mount(WORKING_ON);
 
     fireEvent.click(
-      document.querySelector(".row-issue-title.is-issue-open") as HTMLElement,
+      document.querySelector(
+        '.row-issue-title[data-mark="issueOpen"]',
+      ) as HTMLElement,
     );
     expect(openLink).toHaveBeenCalledWith(
       "https://github.com/example/widget/issues/128",
@@ -996,7 +973,9 @@ describe("a workspace row, continued", () => {
     );
 
     fireEvent.click(
-      document.querySelector(".row-link-button.is-pr-draft") as HTMLElement,
+      document.querySelector(
+        '.row-link-button[data-mark="pullRequestDraft"]',
+      ) as HTMLElement,
     );
     expect(openLink).toHaveBeenCalledWith(
       "https://github.com/example/widget/pull/210",
@@ -1006,7 +985,7 @@ describe("a workspace row, continued", () => {
 
   it("says nothing about an Issue when the workspace has none", () => {
     mount({
-      workspaces: [{ workspaceId: "w-1", branch: "main" }],
+      workspaces: [{ workspaceId: aWorkspaceId("w-1"), branch: "main" }],
     });
     expect(screen.getByText("main")).toBeInTheDocument();
     expect(document.querySelector(".row-issue-title")).toBeNull();
@@ -1020,7 +999,7 @@ describe("a workspace row, continued", () => {
     mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "feature/128-tidy",
           unavailable: {
             number: 128,
@@ -1059,7 +1038,7 @@ describe("a workspace row, continued", () => {
     mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           unavailable: {
             reason: {
               message:
@@ -1085,7 +1064,7 @@ describe("a workspace row, continued", () => {
     mount({
       workspaces: [
         {
-          workspaceId: "w-1",
+          workspaceId: aWorkspaceId("w-1"),
           branch: "feature/7-x",
           pending: { number: 7, until: until.getTime() },
         },
@@ -1417,7 +1396,11 @@ describe("the hovers the Sidebar does not raise", () => {
   it("puts Reading #N in the row's tooltip, and not on the spinner", () => {
     mount({
       workspaces: [
-        { workspaceId: "w-1", branch: "feature/7-x", pending: { number: 7 } },
+        {
+          workspaceId: aWorkspaceId("w-1"),
+          branch: "feature/7-x",
+          pending: { number: 7 },
+        },
       ],
     });
     const spinner = document.querySelector(".row-marks > .mac-spinner");

@@ -1,3 +1,12 @@
+import { claudeLines } from "../recorded.testKit.js";
+import { type RecordedLine } from "../recorded.testKit.js";
+import {
+	claudeInit,
+	claudeEcho,
+	claudeMessage,
+	claudeResult,
+} from "../claudeCli.testKit.js";
+import { claudeHistoryLines } from "./history.js";
 /**
  * Claude's stream-json as its adapter's tests write it: single lines around a
  * state built from them, and whole turns from the fixtures.
@@ -9,7 +18,6 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { readFileSync } from "node:fs";
 import { ClaudeAdapter } from "./adapter.js";
-import { OldJournal } from "../oldJournal.js";
 import type { ConversationCommand } from "../protocolAdapter.js";
 import { noticeAccount } from "../noticeAccount.testKit.js";
 import type {
@@ -23,31 +31,14 @@ export const FIXTURES = join(
 	"fixtures",
 );
 
-interface FixtureLine {
-	readonly side: "sent" | "received";
-	readonly line: string;
-}
-
-/** A fixture's lines, read as a conversation reads its journal's (`OldJournal`): some are captures of an earlier DevHub. */
-export function fixture(name: string): readonly FixtureLine[] {
-	const journal = new OldJournal();
-	return readFileSync(join(FIXTURES, name), "utf8")
-		.split("\n")
-		.filter((text) => text !== "" && !text.startsWith("#"))
-		.map((text) => {
-			if (text.startsWith("> "))
-				return { side: "sent", line: journal.sent(text.slice(2)) };
-			if (text.startsWith("< "))
-				return { side: "received", line: journal.received(text.slice(2)) };
-			throw new Error(
-				`fixture ${name} has a line that is neither "> " nor "< ": ${text}`,
-			);
-		});
+/** A fixture's lines, as a conversation reads its journal's. */
+export function fixture(name: string): readonly RecordedLine[] {
+	return claudeLines(readFileSync(join(FIXTURES, name), "utf8"));
 }
 
 export function play(
 	adapter: ClaudeAdapter,
-	lines: readonly FixtureLine[],
+	lines: readonly RecordedLine[],
 ): ConversationEvent[] {
 	const events: ConversationEvent[] = [];
 	for (const { side, line } of lines) {
@@ -96,12 +87,9 @@ export const SESSION = sessionId("00000000-0000-4000-8000-000000000009");
 
 export function init(fields: Record<string, unknown> = {}): string {
 	return json({
-		type: "system",
-		subtype: "init",
+		...claudeInit("2.1.0"),
 		session_id: SESSION,
 		cwd: "/home/testuser/project",
-		model: "claude-sonnet-5",
-		permissionMode: "default",
 		slash_commands: [
 			"review",
 			"model",
@@ -110,19 +98,12 @@ export function init(fields: Record<string, unknown> = {}): string {
 			"login",
 			"logout",
 		],
-		claude_code_version: "2.1.0",
 		...fields,
 	});
 }
 
-export function echo(text: string, uuid: string): string {
-	return json({
-		type: "user",
-		message: { role: "user", content: text },
-		parent_tool_use_id: null,
-		session_id: SESSION,
-		uuid,
-	});
+export function echo(content: unknown, uuid: string): string {
+	return json({ ...claudeEcho(content, uuid), session_id: SESSION });
 }
 
 export function assistantLine(
@@ -132,9 +113,7 @@ export function assistantLine(
 	extra: Record<string, unknown> = {},
 ): string {
 	return json({
-		type: "assistant",
-		message: { id: messageId, role: "assistant", content },
-		parent_tool_use_id: parent,
+		...claudeMessage(messageId, content, { parent }),
 		session_id: SESSION,
 		...extra,
 	});
@@ -193,14 +172,8 @@ export function canUseTool(
 
 export function result(fields: Record<string, unknown> = {}): string {
 	return json({
-		type: "result",
-		subtype: "success",
-		is_error: false,
-		duration_ms: 100,
-		result: "done",
+		...claudeResult(),
 		session_id: SESSION,
-		// Every result measured says it: a model's turn asks the model once or more.
-		num_turns: 1,
 		total_cost_usd: 0.5,
 		usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 2 },
 		...fields,
@@ -263,5 +236,16 @@ export function askingForBash(): ClaudeAdapter {
 			],
 		}),
 	);
+	return adapter;
+}
+
+/**
+ * The lines `history.ts` makes of the hand-written session file
+ * (`claude-session-file.handwritten.jsonl`), put before the CLI's own.
+ */
+export function resumed(name: string): ClaudeAdapter {
+	const adapter = new ClaudeAdapter("boot");
+	const file = readFileSync(join(FIXTURES, name), "utf8");
+	for (const line of claudeHistoryLines(SESSION, file)) adapter.received(line);
 	return adapter;
 }

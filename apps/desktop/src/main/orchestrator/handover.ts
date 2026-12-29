@@ -27,17 +27,19 @@
  * A run held here still counts against the limit, and a start or resume
  * held here is still in flight.
  */
+import { timeLength } from "../../model/amounts.js";
 import { type AgentId } from "../../model/ids.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
+import { readBack } from "../../model/agentReading.js";
+import type { WriteReceipt } from "../agent/conversation/reading.js";
 import type { MemberRunKind } from "./runBackground.js";
 
 /** How long a start or resume handed over may go unseen at work before it is released anyway. */
 export const HANDOVER_MS = 120_000;
 
-/** Where a send was written: the agent, and its conversation's `written` after it. */
-export interface WriteAt {
+/** Where a send was written: the agent, and the receipt of it. */
+export interface WriteAt extends WriteReceipt {
 	readonly agent: AgentId;
-	readonly written: number;
 }
 
 export interface HandoverPorts {
@@ -74,11 +76,9 @@ export class Handovers {
 	constructor(private readonly ports: HandoverPorts) {}
 
 	/**
-	 * The agent took a run's words now: held until its facts read them. A
-	 * send with nowhere to read it back (typed into a terminal) is not held.
+	 * The agent took a run's words now: held until its facts read them.
 	 */
 	hold(task: TaskId, label: string, kind: MemberRunKind, to?: WriteAt): void {
-		if (kind === "send" && to === undefined) return;
 		this.#held.push({
 			task,
 			label,
@@ -110,7 +110,7 @@ export class Handovers {
 			);
 			return true;
 		}
-		return written >= run.to.written;
+		return readBack(written, run.to.written);
 	}
 
 	/**
@@ -128,7 +128,7 @@ export class Handovers {
 			released = true;
 			if (over) continue;
 			this.ports.log(
-				`[run.start] ${taskMark(run.task)}: ${run.label}: handed over ${String(Math.round((now - run.at) / 1000))}s ago and its agent never seen at work: released`,
+				`[run.start] ${taskMark(run.task)}: ${run.label}: handed over ${timeLength(now - run.at, { language: "en" })} ago and its agent never seen at work: released`,
 			);
 			this.ports.lapsed(run.task, run.label, now - run.at);
 		}

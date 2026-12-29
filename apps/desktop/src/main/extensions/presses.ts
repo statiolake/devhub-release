@@ -10,12 +10,13 @@
  * what it asks for, for a press of its own.
  */
 
-import type {
-	ExtensionPress,
-	ExtensionPressedWire,
-	ExtensionsWire,
-	ExtensionStatusWire,
-	PressOf,
+import type { ExtensionStatus } from "../../model/extensions/status.js";
+import {
+	isUnderWay,
+	type ExtensionPress,
+	type ExtensionPressedWire,
+	type ExtensionsWire,
+	type PressOf,
 } from "../../ipc/extensions.js";
 import { extensionNeeds } from "../../model/extensionStanding.js";
 import { failureStack, reasonOf } from "../../model/failure.js";
@@ -70,10 +71,10 @@ export class ExtensionPresses {
 		}
 	}
 
-	#lookDaily(rows: readonly ExtensionStatusWire[]): void {
+	#lookDaily(rows: readonly ExtensionStatus[]): void {
 		if (this.#looking) return;
 		this.#looking = true;
-		const newer = (of: readonly ExtensionStatusWire[]) =>
+		const newer = (of: readonly ExtensionStatus[]) =>
 			JSON.stringify(
 				of.map((row) => [row.repository, row.available, row.updateError]),
 			);
@@ -111,8 +112,7 @@ export class ExtensionPresses {
 	}
 
 	#underWay(repository: string): boolean {
-		const stands = this.#pressed.get(repository)?.stands;
-		return stands === "waiting" || stands === "working";
+		return isUnderWay(this.#pressed.get(repository));
 	}
 
 	#stands(repository: string, how: ExtensionPressedWire | undefined): void {

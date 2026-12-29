@@ -14,18 +14,24 @@
  * reason (`PackageRefused`), naming the package, the source and the target.
  */
 
+import { endedAs } from "../../model/endedWords.js";
+import { childEnvironmentMade } from "../shell/loginEnvironment.js";
+import { runToEnd, type ProgramRun } from "../terminal/programRun.js";
+import { isRecord, isStringList } from "../../model/record.js";
 import { readZip, unreadableArchive } from "./archive.js";
 import { interpolateAll } from "./expr.js";
 import { githubAssetUrl, MASON_REGISTRY } from "./fetch.js";
 import {
 	coalesceByTarget,
-	targetHolds,
 	placeTargetName,
 	candidateTargets,
 	type PlaceTarget,
 	type Targeted,
+	anyHolds,
 } from "./target.js";
 import { type Reason, Refusal } from "../../model/refusal.js";
+
+const FILE_UNNAMED = "のファイルの名前が、パッケージの一覧に書かれていません。";
 
 /** One package of `registry.json`, the fields DevHub reads. */
 export interface RegistryPackage {
@@ -55,6 +61,22 @@ export interface RegistrySource {
  * that takes longer is said before that.
  */
 export const SERVER_INSTALL_TIMEOUT_MS = 9 * 60_000;
+
+/** An installer, run to its end: what it printed, its errors last. */
+export async function runInstaller(
+	run: Pick<ProgramRun, "file" | "args"> &
+		Required<Pick<ProgramRun, "name" | "cwd" | "env">>,
+): Promise<{ code: number | null; output: string }> {
+	const { code, stdout, stderr } = await runToEnd({
+		...run,
+		env: { ...(await childEnvironmentMade()), ...run.env },
+		timeoutMs: SERVER_INSTALL_TIMEOUT_MS,
+	});
+	return {
+		code,
+		output: `${stdout.toString("utf8")}${stderr.toString("utf8")}`,
+	};
+}
 
 /** A refusal: what DevHub will not install, said whole. */
 export class PackageRefused extends Refusal {
@@ -177,55 +199,41 @@ export interface PlannedDownload {
 }
 
 /** What installing a package for one target means. */
-export type PackagePlan =
-	| {
-			readonly kind: "files";
-			readonly package: string;
-			readonly version: string;
-			readonly source: string;
-			readonly target: string;
-			readonly downloads: readonly PlannedDownload[];
-			/** Bin name → mason's bin expression, interpolated (`exec:libexec/bin/x`). */
-			readonly bins: Readonly<Record<string, string>>;
-	  }
-	| {
-			readonly kind: "npm";
-			readonly package: string;
-			readonly version: string;
-			readonly source: string;
-			readonly target: string;
-			/** `name@version`, then the extra packages. */
-			readonly specs: readonly string[];
-			readonly bins: Readonly<Record<string, string>>;
-	  }
-	| {
-			readonly kind: "pypi";
-			readonly package: string;
-			readonly version: string;
-			readonly source: string;
-			readonly target: string;
-			/** pip's requirements: `name[extras]==version`, then the extra packages. */
-			readonly specs: readonly string[];
-			/** `pypi:<script>` or `pyvenv:<module>`. */
-			readonly bins: Readonly<Record<string, string>>;
-	  }
-	| {
-			/** Built on the place, with its own `go` (`golang.ts`). */
-			readonly kind: "golang";
-			readonly package: string;
-			readonly version: string;
-			readonly source: string;
-			readonly target: string;
-			/**
-			 * `go install`'s arguments, as mason's (`managers/golang.lua`):
-			 * `<module>[/<subpath>]@<version>`, then each extra package
-			 * `@latest`.
-			 */
-			readonly specs: readonly string[];
-			/** `golang:<bin>`: the file `go install` put in GOBIN. */
-			readonly bins: Readonly<Record<string, string>>;
-	  };
+export interface PlannedPackage {
+	readonly package: string;
+	readonly version: string;
+	readonly source: string;
+	readonly target: string;
+	/**
+	 * Bin name → mason's bin expression, interpolated: `exec:libexec/bin/x`,
+	 * `pypi:<script>`, `pyvenv:<module>`, or `golang:<bin>` (the file
+	 * `go install` put in GOBIN).
+	 */
+	readonly bins: Readonly<Record<string, string>>;
+}
 
+/** One a registry's own program installs. */
+interface RegistryPlan<K extends "npm" | "pypi" | "golang">
+	extends PlannedPackage {
+	readonly kind: K;
+	/**
+	 * What its program is told to install: `name@version` for npm,
+	 * `name[extras]==version` for pip, `<module>[/<subpath>]@<version>`
+	 * for `go install` (built on the place with its own `go`,
+	 * `golang.ts`); then each extra package.
+	 */
+	readonly specs: readonly string[];
+}
+
+/** What a server's package is made of, and how: from files, or by a registry's own program. */
+export type PackagePlan =
+	| (PlannedPackage & {
+			readonly kind: "files";
+			readonly downloads: readonly PlannedDownload[];
+	  })
+	| RegistryPlan<"npm">
+	| RegistryPlan<"pypi">
+	| RegistryPlan<"golang">;
 interface SemVer {
 	readonly parts: readonly number[];
 }
@@ -280,9 +288,28 @@ function placement(file: string): { source: string; out: string } {
 
 function filesOf(value: unknown): string[] {
 	if (typeof value === "string") return [value];
-	if (Array.isArray(value) && value.every((one) => typeof one === "string"))
-		return value as string[];
+	if (isStringList(value)) return value as string[];
 	return [];
+}
+
+/**
+ * A bin expression of a recipe, read: what makes the program (`npm`,
+ * `golang`, …; `exec`, the file itself, which a bare path is too), and what
+ * is named there.
+ */
+export function readBin(expression: string): {
+	readonly kind: string;
+	readonly target: string;
+} {
+	const named = /^([a-z-]+):(.+)$/u.exec(expression);
+	return named === null
+		? { kind: "exec", target: expression }
+		: { kind: named[1]!, target: named[2]! };
+}
+
+/** A plan's source without its version: `pkg:npm/pyright`. */
+export function sourceName(plan: PackagePlan): string {
+	return plan.source.replace(/@[^@]*$/u, "");
 }
 
 /**
@@ -300,7 +327,7 @@ export function planPackage(
 			const unreadable = unreadableArchive(one.out);
 			if (unreadable !== undefined)
 				throw cannotInstall(
-					`${plan.package} ${plan.version} (${plan.source.replace(/@[^@]*$/u, "")}) for ${plan.target}: ${unreadable.message}`,
+					`${plan.package} ${plan.version} (${sourceName(plan)}) for ${plan.target}: ${unreadable.message}`,
 					unreadable.shown,
 				);
 		}
@@ -321,7 +348,7 @@ function recipe(
 	const named = `${spec.name} ${resolved} `;
 	if (
 		source.supported_platforms !== undefined &&
-		!source.supported_platforms.some((one) => targetHolds(one, place))
+		!anyHolds(source.supported_platforms, place)
 	) {
 		throw cannotInstall(
 			`${said}: the package supports ${source.supported_platforms.join(", ")} only`,
@@ -349,6 +376,18 @@ function recipe(
 			Object.entries(interpolated).filter(([, value]) => value !== ""),
 		);
 	};
+	const noneForTarget = (
+		candidates: unknown,
+		none: string,
+		nothing: string,
+	) => {
+		const { message, shown } = libcNote(place);
+		const has = candidateTargets(candidates as never);
+		return cannotInstall(
+			`${said}: ${none} for this target (it has ${has.join(", ")})${message}`,
+			`${named}${nothing}がありません（あるのは ${has.join("、")}）。${shown}`,
+		);
+	};
 	switch (purl.type) {
 		case "github": {
 			if (source.asset === undefined) {
@@ -359,18 +398,17 @@ function recipe(
 				place,
 			);
 			if (chosen === undefined) {
-				const { message, shown } = libcNote(place);
-				const has = candidateTargets(source.asset as never);
-				throw cannotInstall(
-					`${said}: the release has no asset for this target (it has ${has.join(", ")})${message}`,
-					`${named}のリリースに、${target} 向けのファイルがありません（あるのは ${has.join("、")}）。${shown}`,
+				throw noneForTarget(
+					source.asset,
+					"the release has no asset",
+					`のリリースに、${target} 向けのファイル`,
 				);
 			}
 			const files = filesOf(chosen["file"]);
 			if (files.length === 0)
 				throw cannotInstall(
 					`${said}: the asset names no file`,
-					`${named}のファイルの名前が、パッケージの一覧に書かれていません。`,
+					`${named}${FILE_UNNAMED}`,
 				);
 			const repository = `${purl.namespace ?? ""}/${purl.name}`;
 			const placed = files.map(placement);
@@ -403,19 +441,18 @@ function recipe(
 				place,
 			);
 			if (chosen === undefined) {
-				const { message, shown } = libcNote(place);
-				const has = candidateTargets(source.download as never);
-				throw cannotInstall(
-					`${said}: it has no download for this target (it has ${has.join(", ")})${message}`,
-					`${named}に、${target} 向けのダウンロードがありません（あるのは ${has.join("、")}）。${shown}`,
+				throw noneForTarget(
+					source.download,
+					"it has no download",
+					`に、${target} 向けのダウンロード`,
 				);
 			}
 			const interpolated = interpolateAll(chosen, context, place);
 			const files = interpolated["files"];
-			if (files === null || typeof files !== "object")
+			if (!isRecord(files))
 				throw cannotInstall(
 					`${said}: the download names no files`,
-					`${named}のファイルの名前が、パッケージの一覧に書かれていません。`,
+					`${named}${FILE_UNNAMED}`,
 				);
 			return {
 				kind: "files",
@@ -498,4 +535,18 @@ function libcNote(place: PlaceTarget): Reason {
 					"C ライブラリの種類が分からなかったため、_gnu と _musl のファイルは選べませんでした。",
 			}
 		: { message: "", shown: "" };
+}
+
+/** An installer that ran and failed: what it was asked for, and the last it said. */
+export function installFailed(
+	program: "npm" | "pip",
+	specs: readonly string[],
+	{ code, output }: { readonly code: number | null; readonly output: string },
+): Refusal {
+	const asked = `${program} install ${specs.join(" ")}`;
+	const last = output.trim().split("\n").slice(-5).join(" / ");
+	return new Refusal(
+		`${asked} failed (${endedAs({ code })}): ${last}`,
+		`${asked} に失敗しました（${program}: ${last}）。`,
+	);
 }

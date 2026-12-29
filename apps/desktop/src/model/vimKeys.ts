@@ -31,7 +31,7 @@
  * listener and main's key layer (`main/shell/keyboard.ts`) both read with it.
  */
 
-import { GRAPHEMES } from "./graphemes.js";
+import { graphemes } from "./graphemes.js";
 import { isImeComposing } from "./ime.js";
 import { Refusal } from "./refusal.js";
 
@@ -40,11 +40,6 @@ export type Key = string;
 
 /** The keys that cancel: `<Esc>` to the Editor's engine in every mode, and to its command line. */
 export const ESCAPE_KEYS: readonly Key[] = ["<Esc>", "<C-[>", "<C-c>"];
-
-/** The text's graphemes (user-perceived characters). */
-function graphemes(text: string): { readonly text: string }[] {
-  return [...GRAPHEMES.segment(text)].map((s) => ({ text: s.segment }));
-}
 
 /** `KeyboardEvent.key` values that have a name in Vim's notation. */
 export const KEY_NAMES: Readonly<Record<string, string>> = {
@@ -77,6 +72,11 @@ export const KEY_NAMES: Readonly<Record<string, string>> = {
   F12: "F12",
 };
 
+/** The `KeyboardEvent.key` of the key named `name` in Vim's notation. */
+export function keyOfName(name: string | undefined): string | undefined {
+  return Object.keys(KEY_NAMES).find((one) => KEY_NAMES[one] === name);
+}
+
 /** Characters that are spelled by name inside `<…>` (with a modifier). */
 export const CHAR_NAMES: Readonly<Record<string, string>> = {
   "<": "lt",
@@ -85,7 +85,7 @@ export const CHAR_NAMES: Readonly<Record<string, string>> = {
   " ": "Space",
 };
 
-const ARIA_MODIFIERS: Readonly<Record<string, string>> = {
+const ARIA_MODIFIERS: Readonly<Record<KeyModifier, string>> = {
   D: "Meta",
   C: "Control",
   M: "Alt",
@@ -94,14 +94,10 @@ const ARIA_MODIFIERS: Readonly<Record<string, string>> = {
 
 /** A key as `aria-keyshortcuts` writes it: `<D-CR>` is `Meta+Enter`, `<M-Up>` `Alt+ArrowUp`. */
 export function ariaKey(key: Key): string {
-  const inner = /^<(.+)>$/u.exec(key)?.[1];
-  if (inner === undefined) return key;
-  const [, held = "", name = inner] = /^((?:[DCMS]-)*)(.+)$/u.exec(inner) ?? [];
-  const of = (names: Readonly<Record<string, string>>) =>
-    Object.keys(names).find((one) => names[one] === name);
+  const { modifiers, name, char } = keyParts(key);
   return [
-    ...[...held.replaceAll("-", "")].map((m) => ARIA_MODIFIERS[m]!),
-    name === "Space" ? name : (of(KEY_NAMES) ?? of(CHAR_NAMES) ?? name),
+    ...[...modifiers].map((m) => ARIA_MODIFIERS[m]),
+    char === " " ? "Space" : (char ?? keyOfName(name) ?? name),
   ].join("+");
 }
 
@@ -224,6 +220,11 @@ function readBracketed(inner: string): Key | undefined {
   return undefined;
 }
 
+/** The keys that type `text`. */
+export function typedText(text: string): Key[] {
+  return graphemes(text).map((g) => g.text);
+}
+
 /**
  * Split Vim notation into keys, each in the canonical form: `"d2w<Esc>"` is
  * `d 2 w <Esc>`, `"<lt>"` is `<`. A `<` that does not start a key's spelling
@@ -232,7 +233,7 @@ function readBracketed(inner: string): Key | undefined {
  */
 export function parseKeys(text: string): Key[] {
   const out: Key[] = [];
-  const chars = graphemes(text).map((g) => g.text);
+  const chars = typedText(text);
   for (let i = 0; i < chars.length; i++) {
     if (chars[i] === "<") {
       let close = chars.indexOf(">", i + 2);

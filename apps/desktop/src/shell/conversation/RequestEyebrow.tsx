@@ -10,6 +10,7 @@ import { QuestionWay } from "../components/shell/QuestionWay";
 export function RequestEyebrow({ children }: { readonly children: ReactNode }) {
   return (
     <div className="conversation-request-eyebrow" aria-hidden="true">
+      <span className="mac-dot conversation-waiting-mark" />
       {children}
       <QuestionWay className="conversation-request-way" />
     </div>

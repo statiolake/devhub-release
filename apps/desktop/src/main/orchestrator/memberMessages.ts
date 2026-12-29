@@ -22,13 +22,19 @@
  * text is the person's to replace by name (`model/injectedTexts.ts`).
  */
 
-import type { EscalationId, TaskId } from "../../model/orchestrationIds.js";
+import { pickedAnswer } from "../../model/leaderMemory.js";
+import type {
+	EscalationId,
+	TaskId,
+	TitledTask,
+} from "../../model/orchestrationIds.js";
 import type { PersonWords } from "../../model/escalations.js";
 import { cliFacts } from "../../model/cliFacts.js";
 import { injected } from "../../model/injectedTexts.js";
+import { RUNG_WORDS } from "../../model/row.js";
 
-export const MASTER = "マスター";
-export const LEADER = "リーダー";
+export const MASTER = RUNG_WORDS.master;
+export const LEADER = RUNG_WORDS.leader;
 
 /** Every speaker a member-bound text may start with. */
 export const MEMBER_SPEAKERS = [MASTER, LEADER] as const;
@@ -165,10 +171,7 @@ export function answeredWords(
 		ID: String(id),
 		TITLE: title,
 		ANSWER: answers
-			.flatMap(({ option, text }) => [
-				...(option === undefined ? [] : [`「${option}」`]),
-				...(text === "" || text === option ? [] : [text]),
-			])
+			.map(({ option, text }) => pickedAnswer(option, text))
 			.join(" "),
 	});
 }
@@ -191,7 +194,7 @@ export function returnedWords(
  * next step, with its workflow state's instruction when it has one.
  */
 export function noProgressFact(
-	task: { readonly id: TaskId; readonly title: string },
+	task: TitledTask,
 	workflow?: {
 		readonly name: string;
 		readonly instruction?: string | undefined;
@@ -214,7 +217,7 @@ export function noProgressFact(
  * the event's, when one can be muted (`escalation new --event`).
  */
 export function eventMessage(
-	task: { readonly id: TaskId; readonly title: string },
+	task: TitledTask,
 	fact: string,
 	gated?: string,
 	kind?: string,

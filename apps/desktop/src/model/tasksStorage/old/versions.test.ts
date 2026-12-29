@@ -1,3 +1,4 @@
+import type { AgentId } from "../../ids.js";
 import { anAgentId } from "../../ids.testKit.js";
 import { taskId, escalationId, type TaskId } from "../../orchestrationIds.js";
 import { describe, expect, it } from "vitest";
@@ -33,7 +34,6 @@ function taskStatus(
   escalations: readonly Escalation[],
   waiting: boolean,
 ): string {
-  if (task.done !== undefined) return "done";
   if (escalations.some((one) => one.taskId === task.id && isOpen(one)))
     return "answer";
   return waiting ? "waiting" : "in_progress";
@@ -234,7 +234,7 @@ const OLD = {
 };
 
 describe("the conversion from before tasks", () => {
-  const { file, said } = migrateOldFiles(OLD, 1_000);
+  const { file, ended, said } = migrateOldFiles(OLD, 1_000);
   const byTitle = (title: string) =>
     file.tasks.find((one) => one.title === title)!;
   const status = (title: string) =>
@@ -245,18 +245,17 @@ describe("the conversion from before tasks", () => {
     );
 
   it("makes each escalation a task under its own number, in the matching status", () => {
-    expect(file.tasks.slice(0, 5).map((one) => [one.id, one.title])).toEqual([
+    expect(file.tasks.slice(0, 4).map((one) => [one.id, one.title])).toEqual([
       [1, "決済のタイムアウトを延ばす修正をマージしてよいか"],
       [2, "ログイン 500 の直し方"],
       [3, "リリース日をいつにするか"],
       [4, "調査の範囲を広げてよいか"],
-      [5, "ログの保存期間"],
     ]);
     expect(
       file.tasks
-        .slice(0, 5)
+        .slice(0, 4)
         .map((one) => taskStatus(one, file.escalations, waitingIn(file, one))),
-    ).toEqual(["answer", "in_progress", "waiting", "in_progress", "done"]);
+    ).toEqual(["answer", "in_progress", "waiting", "in_progress"]);
     // Status is derived, never stored.
     for (const task of file.tasks) expect(task).not.toHaveProperty("status");
     // Its wait is a gate before it: the time, any of, with the note.
@@ -273,10 +272,15 @@ describe("the conversion from before tasks", () => {
       },
     ]);
     expect(file.edges).toEqual([{ from: "g1", to: `t${String(release.id)}` }]);
-    expect(byTitle("ログの保存期間").done).toEqual({
-      at: 120,
-      note: "90 日で設定した",
-    });
+    // A closed one is the archive's.
+    expect(ended).toContainEqual(
+      expect.objectContaining({
+        title: "ログの保存期間",
+        how: "完了",
+        at: 120,
+        why: "90 日で設定した",
+      }),
+    );
     // Its rank is dropped: its priority is the fresh one by id.
     const ranked = byTitle("決済のタイムアウトを延ばす修正をマージしてよいか");
     expect(ranked).not.toHaveProperty("priorityNote");
@@ -343,25 +347,23 @@ describe("the conversion from before tasks", () => {
     expect(said).toContain(
       `%${String(byTitle("acme/web#7")!.id)}'s pull request https://github.com/acme/web/pull/7 was dropped: the task has no Issue, and which Issue the pull request closes cannot be read without GitHub; the task starts with no pull requests.`,
     );
-    const open = file.tasks.filter((one) => one.done === undefined);
-    const bound = open.flatMap((one) =>
+    const bound = file.tasks.flatMap((one) =>
       one.agents.map((agent) => agent.agentId),
     );
     expect(new Set(bound).size).toBe(bound.length);
   });
 
   it("gives every open task a priority of its own, by its number", () => {
-    const open = file.tasks.filter((one) => one.done === undefined);
+    const open = file.tasks;
     expect(open.map((one) => one.priority)).toEqual(
       open.map((_, at) => open.length - at),
     );
   });
 
   it("makes the person's requests tasks: an open one with their words, a filed one done", () => {
-    expect(status("ダッシュボードの数字を確認して")).toBe("done");
-    expect(byTitle("ダッシュボードの数字を確認して").done?.note).toBe(
-      "https://github.com/acme/app/issues/140",
-    );
+    expect(
+      ended.find((one) => one.title === "ダッシュボードの数字を確認して")?.why,
+    ).toBe("https://github.com/acme/app/issues/140");
     expect(status("請求書 CSV の文字化けを直す")).toBe("in_progress");
     expect(byTitle("請求書 CSV の文字化けを直す")).toMatchObject({
       request: {
@@ -612,7 +614,6 @@ describe("version 5 to 6: the answers are facts, the reader reads only what is k
         agents: [],
         createdAt: 1,
         updatedAt: 1,
-        done: { at: 5 },
       },
     ],
     escalations: [],
@@ -671,7 +672,7 @@ describe("version 5 to 6: the answers are facts, the reader reads only what is k
     }
   });
 
-  it("says an answer that does not read and leaves it out, never in silence; a done task's go with it", () => {
+  it("says an answer that does not read and leaves it out, never in silence", () => {
     const { file, said } = migrateTasksV5(
       v5({
         tasks: [
@@ -683,12 +684,7 @@ describe("version 5 to 6: the answers are facts, the reader reads only what is k
               { escalation: 5, at: 52 },
             ],
           },
-          {
-            ...v5().tasks[1],
-            escalationAnswers: [
-              { escalation: 6, at: 53, event: event("person.answered") },
-            ],
-          },
+          v5().tasks[1],
         ],
       }),
       0,
@@ -883,26 +879,13 @@ describe("a version-5 file's run-queue list, as priorities (`withPriorities`)", 
 
   it("gives the open tasks without one a value in the old order, below the rest", () => {
     const given = withPriorities(
-      [
-        open(1),
-        open(2),
-        open(3, 0),
-        open(4),
-        { id: taskId(5), done: {} as unknown },
-      ] as {
+      [open(1), open(2), open(3, 0), open(4)] as {
         id: TaskId;
         priority?: number;
-        done?: unknown;
       }[],
       [4, 1],
     );
-    expect(given.map((one) => one.priority)).toEqual([
-      -2,
-      -3,
-      0,
-      -1,
-      undefined,
-    ]);
+    expect(given.map((one) => one.priority)).toEqual([-2, -3, 0, -1]);
   });
 });
 
@@ -973,7 +956,7 @@ describe("what only a conversion or an older build wrote, at every version (`rea
   };
   const leftoverLines = [
     `%1's pull request ${PR}, waiting on a link check, was dropped: the task has no Issue, and which Issue the pull request closes is no longer read from GitHub for a conversion; the task starts with no pull requests.`,
-    `%2's pull request ${PR}, waiting on a link check, was dropped: the task is done; the task starts with no pull requests.`,
+    `%2's pull request ${PR}, waiting on a link check, was dropped: the task is gone; the task starts with no pull requests.`,
     "%3's link check was dropped: its pull requests stay under its Issue and are settled against GitHub by the pull-request sync.",
     "%1's lastReview (the retired 完了 review) was dropped: nothing reads it now.",
     "%1's queuedStart (the retired run queue's start) was dropped: nothing reads it now.",
@@ -1003,7 +986,7 @@ describe("what only a conversion or an older build wrote, at every version (`rea
               lastNeedsHandling: 3,
               masterCommentRun: { at: 4, seenRunning: true },
             }
-          : one,
+          : { ...one, done: { at: 5 } },
     );
     return { ...plain, tasks, ...leftovers, version };
   };
@@ -1230,7 +1213,7 @@ describe("what only a conversion or an older build wrote, at every version (`rea
 });
 
 describe("version 9 → 10: each task records its primary member (migrateTasksV9)", () => {
-  const agent = (agentId: string, sessions: string[], stoppedAt?: number) => ({
+  const agent = (agentId: AgentId, sessions: string[], stoppedAt?: number) => ({
     agentId,
     name: agentId,
     sessions,
@@ -1262,12 +1245,15 @@ describe("version 9 → 10: each task records its primary member (migrateTasksV9
   it("makes a task's one agent its primary; several leave none for the leader", () => {
     const { file: read, said } = migrateTasksV9(
       file([
-        task(1, [agent("a", ["s1"])]),
-        task(2, [agent("b", ["s2"], 5), agent("c", ["s3"])]),
+        task(1, [agent(anAgentId("a"), ["s1"])]),
+        task(2, [
+          agent(anAgentId("b"), ["s2"], 5),
+          agent(anAgentId("c"), ["s3"]),
+        ]),
         task(3, []),
       ]),
     );
-    expect(read.tasks.map((one) => one.primary)).toEqual([
+    expect(read.tasks.map((one) => one.member)).toEqual([
       "a",
       undefined,
       undefined,
@@ -1277,10 +1263,15 @@ describe("version 9 → 10: each task records its primary member (migrateTasksV9
 
   it("drops an entry provably superseded by a resume under a new id, then makes the one left primary", () => {
     const { file: read, said } = migrateTasksV9(
-      file([task(1, [agent("old", ["s1"], 5), agent("new", ["s1"])])]),
+      file([
+        task(1, [
+          agent(anAgentId("old"), ["s1"], 5),
+          agent(anAgentId("new"), ["s1"]),
+        ]),
+      ]),
     );
     expect(read.tasks[0]!.agents.map((one) => one.agentId)).toEqual(["new"]);
-    expect(read.tasks[0]!.primary).toBe("new");
+    expect(read.tasks[0]!.member).toBe("new");
     expect(said.join("\n")).toContain("its conversation s1 goes on as new");
   });
 });

@@ -14,6 +14,7 @@
  * the spawn nor the bytes are on main's thread; anywhere else, here.
  */
 
+import { bufferOf } from "../../model/bytes.js";
 import { Buffer } from "node:buffer";
 
 import { programSaid } from "../../model/programSaid.js";
@@ -143,11 +144,7 @@ export function openByteStream(
 		const end: StreamEnd = {
 			code: exit.code,
 			signal: exit.signal,
-			stderr: Buffer.from(
-				exit.stderr.buffer,
-				exit.stderr.byteOffset,
-				exit.stderr.byteLength,
-			),
+			stderr: bufferOf(exit.stderr),
 		};
 		const fault = exit.fault;
 		const faultFailure = () =>
@@ -184,9 +181,7 @@ export function openByteStream(
 		);
 		if (running === undefined) return;
 		for await (const chunk of running.stdout) {
-			yield Buffer.isBuffer(chunk)
-				? chunk
-				: Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+			yield bufferOf(chunk);
 		}
 	}
 

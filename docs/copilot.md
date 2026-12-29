@@ -108,10 +108,8 @@ from `LSP_INLINE_EVENTS`, its page (`:Copilot`). `showMessageRequest` is
 DevHub's (`lsp/ask`).
 
 Per document: `enabled` is the server's gate (`enabledBy`), with global,
-language and buffer values, so "off for Markdown, on for TypeScript" is
-`[copilot] enabled = false` and `[language.typescript.copilot] enabled =
-true` in `editor-settings.toml`, and the extension holds no on/off of its
-own. `didChangeStatus`'s `busy` is shown: the part's word on its server
+language and buffer values (`docs/editor.md`, "Settings", its example), and
+the extension holds no on/off of its own. `didChangeStatus`'s `busy` is shown: the part's word on its server
 is `copilot: working` while it works (`setStatus`, tone `info`), and its
 page and `:Copilot status` say `(working)`. Not built: `debounce_ms` (the page's
 debounce stays 75 ms). Before the first document opens the server is not

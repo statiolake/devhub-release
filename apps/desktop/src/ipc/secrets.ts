@@ -8,7 +8,8 @@
  * that main sends has a value, its length, or anything made from one.
  */
 
-import type { Readout } from "./failure.js";
+import type { Login } from "../model/login.js";
+import type { Readout } from "../model/appError.js";
 import { type Bridge, call, family, nothing, state } from "./calls.js";
 import { kinds, listOf, type Taken, takes, text } from "./takes.js";
 
@@ -41,11 +42,7 @@ export interface SecretRowWire {
 	readonly stored: boolean;
 	/** When it was last used, in epoch ms; absent: not known. */
 	readonly lastUsed?: number;
-	readonly login?: {
-		readonly origins: readonly string[];
-		readonly user: string;
-		readonly hints: readonly string[];
-	};
+	readonly login?: Login;
 	/** The key files a passphrase opens. */
 	readonly keyFiles?: readonly {
 		readonly file: string;

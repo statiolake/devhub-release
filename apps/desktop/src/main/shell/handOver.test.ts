@@ -8,11 +8,12 @@
  * one in, is `orchestratorFeed.test.ts`'s.
  */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
+import { anAppError } from "../../model/appError.testKit.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
-import { addRunningAgent } from "../../model/agents.testKit.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { claude, mine, addRunningAgent } from "../../model/agents.testKit.js";
+import { agentId, workspaceId } from "../../model/ids.js";
 import type { UserIntent } from "../../model/intents.js";
 import {
 	localWorkspace,
@@ -24,20 +25,7 @@ import { NamedFailure } from "../../model/failure.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto, quietNotices } from "./notices.testKit.js";
 
-const CLAUDE = AgentProfile.create(
-	agentProfileId("claude"),
-	"Claude",
-	"claude",
-	"claude",
-);
 /** The person's own command: a terminal. */
-const MINE = AgentProfile.create(
-	agentProfileId("mine"),
-	"Mine",
-	"custom",
-	"my-agent",
-);
-
 const orchestrated = (leaderTurns: object = {}) =>
 	servicesWith({
 		orchestrator: { orchestratorAgentId: undefined, leaderTurns },
@@ -50,8 +38,8 @@ describe("the hand-over and terminal agents", () => {
 		const model = scratchModel();
 		const workspace = localWorkspace("/dev/project");
 		model.addWorkspace(workspace);
-		addRunningAgent(model, workspace.id, terminal, MINE);
-		addRunningAgent(model, workspace.id, gui, CLAUDE);
+		addRunningAgent(model, workspace.id, terminal, mine);
+		addRunningAgent(model, workspace.id, gui, claude);
 		const dispatched: UserIntent[] = [];
 		const handedOver = vi.fn(() => Promise.resolve());
 		const handOver = new HandOver({
@@ -78,8 +66,6 @@ describe("the hand-over and terminal agents", () => {
 	});
 });
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
 /** What hands over an Agent the model calls `Codex 1`. */
 const handing = (ports: Pick<HandOverPorts, "dispatch" | "notices">) => {
 	const model = scratchModel();
@@ -103,7 +89,7 @@ describe("a refusal the person's own act met", () => {
 			notices: noticesInto(published),
 		});
 		app.manageAgent(anAgentId("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d"));
-		await settle();
+		await nextMoment();
 		expect(published).toEqual([
 			expect.objectContaining({
 				summary: expect.stringContaining("Codex 1") as unknown,
@@ -117,20 +103,19 @@ describe("a refusal the person's own act met", () => {
 
 	it("a worded refusal keeps its own words", async () => {
 		const published: BoardNotice[] = [];
-		const refusal = new NamedFailure({
-			code: "invalid_intent",
-			module: "app",
-			summary: "Orchestrator 自身は管理下に置けません。",
-			actions: [],
-			runtimeVersion: "test",
-			timestampMs: 0,
-		});
+		const refusal = new NamedFailure(
+			anAppError({
+				module: "app",
+				summary: "Orchestrator 自身は管理下に置けません。",
+				runtimeVersion: "test",
+			}),
+		);
 		const app = handing({
 			dispatch: () => Promise.reject(refusal),
 			notices: noticesInto(published),
 		});
 		app.manageAgent(anAgentId("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d"));
-		await settle();
+		await nextMoment();
 		expect(published.map((one) => one.summary)).toEqual([
 			"Orchestrator 自身は管理下に置けません。",
 		]);
@@ -143,7 +128,7 @@ describe("a refusal the person's own act met", () => {
 			notices: noticesInto(published),
 		});
 		app.releaseWorkspace(workspaceId("550e8400-e29b-41d4-a716-446655440003"));
-		await settle();
+		await nextMoment();
 		expect(published).toEqual([
 			expect.objectContaining({
 				technical: expect.stringContaining(

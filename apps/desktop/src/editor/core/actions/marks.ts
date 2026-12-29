@@ -12,13 +12,15 @@
  * `gi` (`actions/insertEntry.ts`).
  */
 
-import { isTyping, isVisual } from "../types";
+import { lineEnd } from "../buffer";
+import { MARKS } from "../marks";
+import { primaryOf, isTyping, isVisual } from "../types";
 import type { CommandContext, HookContext, TypedRange } from "../context";
 import {
   clampPos,
   mapPos,
   rangesAfter,
-  sortEdits,
+  inOrder,
   type Gravity,
 } from "../cursors";
 import { changeList } from "../jumps";
@@ -57,20 +59,13 @@ export const fileMarks = defineState<ReadonlyMap<string, UppercaseMark>>({
 
 const LOWER = /^[a-z]$/u;
 const UPPER = /^[A-Z]$/u;
-/** The special marks a command may set, by name. */
-const SETTABLE = new Set(["'", "[", "]", "<", ">"]);
 /** Those only edits and mode changes set; `.` is the change list's newest (`jumps.ts`). */
 const KEPT = new Set([".", "^"]);
 
 /** The name a mark char is stored under (`` ` `` is `'`), or `undefined` for a char that is no mark. */
 export function markName(char: string): string | undefined {
   if (char === "`") return "'";
-  return LOWER.test(char) ||
-    UPPER.test(char) ||
-    SETTABLE.has(char) ||
-    KEPT.has(char)
-    ? char
-    : undefined;
+  return MARKS.includes(char) ? char : undefined;
 }
 
 export function isFileMark(name: string): boolean {
@@ -90,7 +85,7 @@ export function putMark(
     ctx.set(fileMarks, new Map(ctx.get(fileMarks)).set(name, mark));
     return true;
   }
-  if (!LOWER.test(name) && !SETTABLE.has(name)) return false;
+  if (KEPT.has(name)) return false;
   ctx.set(marks, withMark(ctx.get(marks), name, pos));
   return true;
 }
@@ -124,15 +119,15 @@ export const setMark = defineAction({
   keys: ["m"],
   chars: 1,
   run(ctx) {
-    const { head } = ctx.cursors.cursors[ctx.cursors.primary];
+    const { head } = primaryOf(ctx.cursors);
     if (!putMark(ctx, ctx.chars[0], head)) ctx.fail();
   },
 });
 
 // ---- the hooks ------------------------------------------------------------------
 
-/** Whether a change deleted whole lines `startLine`..`endLine - 1`: the lines' marks go. */
-function deletedLines(edit: TextEdit): [number, number] | undefined {
+/** The whole lines a change deleted, first and last: what was on them (a mark) goes. */
+export function deletedLines(edit: TextEdit): [number, number] | undefined {
   const { range, text } = edit;
   if (
     text === "" &&
@@ -204,10 +199,7 @@ export const followEdits = defineHook({
   id: "marks.followEdits",
   on: "bufferChange",
   run(ctx: HookContext, event) {
-    const edits: TextEdit[] = event.changes.map((c) => ({
-      range: c.range,
-      text: c.text,
-    }));
+    const edits = event.changes;
     const next = new Map<string, Pos>();
     for (const [name, pos] of ctx.get(marks)) {
       // `[` stays before text typed at it
@@ -220,7 +212,7 @@ export const followEdits = defineHook({
       if (mapped) next.set(name, mapped);
     }
     // where the changes' new text is now, in order
-    const sorted = sortEdits(edits).map(({ edit }) => edit);
+    const sorted = inOrder(edits);
     const after = rangesAfter(sorted);
     if (after.length > 0) {
       const starts = after.map((r, i) => ownStart(sorted[i], r));
@@ -277,11 +269,7 @@ export function setChangeMarks(
 
 /** The last character of line `lineNumber`. */
 const endOfLine = (lines: Lines, lineNumber: number): Pos =>
-  clampPos(
-    lines,
-    { lineNumber, column: lines.getLineContent(lineNumber).length + 1 },
-    "normal",
-  );
+  clampPos(lines, lineEnd(lines, lineNumber), "normal");
 
 /** The last character of the text `start`..`end`: on its line's text, where `lastCovered` may be a line end. */
 export function lastCharacter(lines: Lines, start: Pos, end: Pos): Pos {
@@ -303,7 +291,7 @@ export const recordInsert = defineHook({
   id: "marks.recordInsert",
   on: "insertStart",
   run(ctx) {
-    const { head } = ctx.cursors.cursors[ctx.cursors.primary];
+    const { head } = primaryOf(ctx.cursors);
     ctx.set(marks, withMark(ctx.get(marks), "[", head));
   },
 });
@@ -313,7 +301,7 @@ export const recordMode = defineHook({
   id: "marks.recordMode",
   on: "mode",
   run(ctx, event) {
-    const primary = ctx.cursors.cursors[ctx.cursors.primary];
+    const primary = primaryOf(ctx.cursors);
     if (isTyping(event.from) && event.to === "normal") {
       ctx.set(marks, withMark(ctx.get(marks), "^", primary.head));
     }

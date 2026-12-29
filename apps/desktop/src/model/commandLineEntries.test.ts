@@ -1,3 +1,6 @@
+import { anAgentProfileId } from "./ids.testKit.js";
+import { aBinding } from "./keybindings.testKit.js";
+import { taskId } from "./orchestrationIds.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { complete, readLine, whoRuns } from "./commandLine.js";
 import {
@@ -28,13 +31,13 @@ afterEach(() => {
 });
 
 /** One of the person's bindings in `global`. */
-const bound = (keys: string, command: string): Binding => ({
-  keys: parseKeys(keys),
-  place: "global",
-  command,
-  args: [],
-  source: ["keybindings", 0],
-});
+const bound = (keys: string, command: string): Binding =>
+  aBinding({
+    keys: parseKeys(keys),
+    place: "global",
+    command,
+    source: ["keybindings", 0],
+  });
 
 function entries(available: (id: CommandId) => boolean = () => true) {
   return commandLineEntries({ bindings, available });
@@ -103,7 +106,9 @@ describe("the command line's entries", () => {
     const listed = enabledEntries({
       bindings,
       available: () => true,
-      profiles: [{ id: "claude-work", label: "Claude (仕事)" }],
+      profiles: [
+        { id: anAgentProfileId("claude-work"), label: "Claude (仕事)" },
+      ],
     }).find((entry) => entry.name === "agent_profile:claude-work");
     expect(listed).toMatchObject({
       title: "このエージェントのプロファイルを「Claude (仕事)」に切り替える",
@@ -294,7 +299,7 @@ describe("the command line's entries", () => {
       bindings,
       available: (id) => id === "open_settings",
       task: {
-        id: 7,
+        id: taskId(7),
         offers: [
           { repository: "me/rev", entry: { id: "open", title: "差分を開く" } },
         ],
@@ -302,7 +307,7 @@ describe("the command line's entries", () => {
     });
     expect(listed.map((e) => [e.name, e.category, e.title])).toEqual([
       ["open_settings", expect.any(String), expect.any(String)],
-      ["task:me/rev:open", "タスク #7", "差分を開く"],
+      ["task:me/rev:open", "タスク %7", "差分を開く"],
     ]);
     expect(parseExtensionRowId("task:me/rev:open")).toEqual({
       repository: "me/rev",

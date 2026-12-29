@@ -18,6 +18,7 @@
  * range provider is the same computation.
  */
 
+import { isLargeModel } from "./options";
 import type { FoldRegion, Folding } from "../core/view";
 import { foldingRules } from "./languageConfig";
 import { foldingInternals, monaco } from "./load";
@@ -70,12 +71,7 @@ export class MonacoFolding implements Folding {
       // A page's code or diff view has folding off (`viewParts.tsx`): no folds.
       if (!this.editor.getOption(monaco.editor.EditorOption.folding))
         return undefined;
-      if (
-        (
-          model as unknown as { isTooLargeForTokenization(): boolean }
-        ).isTooLargeForTokenization()
-      )
-        return undefined;
+      if (isLargeModel(model)) return undefined;
       throw new Error("MonacoFolding: folding is off for this model");
     }
     const version = model.getVersionId();

@@ -3,7 +3,8 @@
  * and entry is, with the comments that are its own.
  */
 
-import { isRecord } from "./record.js";
+import { holderIn } from "./tomlPath.js";
+import { isRecord, listIn } from "./record.js";
 import { parseTOML, getStaticTOMLValue, type AST } from "toml-eslint-parser";
 import { failureText } from "./failure.js";
 import { TomlSyntaxError } from "./tomlValue.js";
@@ -54,15 +55,7 @@ export function blockLists(
   return new Set(
     parseTomlDocument(source).ast.body[0].body.flatMap((node) =>
       node.type === "TOMLTable" && node.kind === "array"
-        ? [
-            node.resolvedKey
-              .slice(0, -1)
-              .reduce<unknown>(
-                (holder, step) =>
-                  (holder as Record<string | number, unknown>)[step],
-                value,
-              ),
-          ]
+        ? [holderIn(value, node.resolvedKey)]
         : [],
     ),
   );
@@ -197,5 +190,5 @@ export function entriesIn(
 
 /** The entries `value` has; none when it is no list. */
 export function listEntries(value: unknown): readonly unknown[] {
-  return Array.isArray(value) ? value : [];
+  return listIn(value);
 }

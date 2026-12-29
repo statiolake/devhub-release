@@ -7,6 +7,7 @@
  * text; only code is monospace.
  */
 
+import { clamp } from "../../../model/clamp";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type {
@@ -14,10 +15,10 @@ import type {
   KbdNode,
   MarkdownNode,
   ProgressNode,
-  Role,
   TextNode,
 } from "../../../../../../packages/extension-api/devhub";
 import { displayKeys } from "../../../model/keyNotation";
+import { TONES, toneStyle } from "./tone";
 import { remarkUrls } from "../../../shell/conversation/remarkUrls";
 
 const REMARK_PLUGINS = [remarkGfm, remarkUrls];
@@ -47,28 +48,19 @@ export function MarkdownView({ node }: { readonly node: MarkdownNode }) {
 
 export function TextView({ node }: { readonly node: TextNode }) {
   return (
-    <p className="devhub-extension-page-paragraph" data-tone={node.tone}>
+    <p className="devhub-extension-page-paragraph" style={toneStyle(node.tone)}>
       {node.text}
     </p>
   );
 }
-
-/** A badge's tone as a flag's: a severity or a change is one of the flag's two, what is added or marked the accent. */
-const FLAG_TONE: Partial<Record<Role, "danger" | "warning" | "accent">> = {
-  error: "danger",
-  removed: "danger",
-  warning: "warning",
-  changed: "warning",
-  added: "accent",
-  accent: "accent",
-};
 
 export function BadgeView({ node }: { readonly node: BadgeNode }) {
   return (
     <div className="devhub-extension-page-flow">
       <span
         className="mac-flag"
-        data-tone={node.tone === undefined ? undefined : FLAG_TONE[node.tone]}
+        data-tone={node.tone === undefined ? undefined : TONES[node.tone].flag}
+        style={toneStyle(node.tone)}
       >
         {node.text}
       </span>
@@ -77,8 +69,7 @@ export function BadgeView({ node }: { readonly node: BadgeNode }) {
 }
 
 export function ProgressView({ node }: { readonly node: ProgressNode }) {
-  const value =
-    node.value === undefined ? undefined : Math.max(0, Math.min(1, node.value));
+  const value = node.value === undefined ? undefined : clamp(node.value, 0, 1);
   return (
     <div className="devhub-extension-page-progress">
       {node.label === undefined ? null : (

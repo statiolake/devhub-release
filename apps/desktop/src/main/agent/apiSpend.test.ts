@@ -1,3 +1,4 @@
+import { loopTurn } from "../../model/waiting.testKit.js";
 import { CREDIT_RECHECK_MS } from "../../model/tokenPrices.js";
 import { describe, expect, it, vi } from "vitest";
 import type { UsedTokens } from "../../model/tokenRequest.js";
@@ -82,7 +83,7 @@ describe("DevHub's tracked API spend", () => {
 		// A reading that brought nothing new redraws nothing.
 		clock.now += SPEND_KEPT_MS;
 		spend.current();
-		await new Promise((resolve) => setImmediate(resolve));
+		await loopTurn();
 		expect(reading.moved).toBe(1);
 	});
 

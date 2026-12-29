@@ -7,6 +7,14 @@
  * (`carryClaudeSession`), and no file of Claude's is ever changed.
  */
 
+import { PROBE_LIMITS } from "../../../runtime/remoteScript.js";
+import { newestFirst } from "../../../../model/pastSession.js";
+import { momentIn } from "../../../../model/clockTime.js";
+import type {
+	PastSession,
+	SessionScope,
+	PreviewLine,
+} from "../../../../model/pastSession.js";
 import { SESSIONS_READ } from "../../../../model/verbCards.js";
 import {
 	machineScript,
@@ -26,24 +34,21 @@ import {
 } from "./sessionFiles.js";
 import {
 	listedId,
-	type PreviewLine,
 	tailRecords,
-	PREVIEWED,
-	shortened,
+	previewed,
 	type SessionProfile,
 	type RepositoryWorktrees,
-	type SessionScope,
-	type PastSession,
 	askMachine,
 	clippedLine,
 	jsonRecord,
+	notTold,
+	mustAnswer,
 } from "../sessionReading.js";
 import type { SessionFolders } from "../../claudeAccounts.js";
 import type { Runtime } from "../../../runtime/runtime.js";
 import { OperationDeadline } from "../../../terminal/command.js";
 import { CancellationToken } from "../../../terminal/ports.js";
-import { SessionsUnreadable, SessionNotResumable } from "../failures.js";
-import { machinePrefix } from "../../../../model/machineName.js";
+import { SessionNotResumable } from "../failures.js";
 import { baseName, parentPath } from "../../../../model/pathNames.js";
 
 /** A Claude session file's end, as its last messages. Exported for its tests. */
@@ -53,7 +58,7 @@ export function claudePreview(text: string): readonly PreviewLine[] {
 		const said = recordedWords(record);
 		if (said !== undefined) lines.push({ role: said.who, text: said.text });
 	}
-	return lines.slice(-PREVIEWED).map(shortened);
+	return previewed(lines);
 }
 
 /** The accounts sessions are looked for in: main's (`appController`). */
@@ -214,10 +219,7 @@ export async function listClaudeSessions(
 			).map((session) => ({ ...session, account: id })),
 		),
 	);
-	return listed
-		.flat()
-		.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
-		.slice(0, SESSIONS_READ);
+	return listed.flat().sort(newestFirst).slice(0, SESSIONS_READ);
 }
 
 /** The sessions in one config dir, of those `holds` says are to be read there. */
@@ -234,9 +236,10 @@ async function listedIn(
 	// which are siblings under `projects/`.
 	const across = scope === "here" && repository !== undefined;
 	const directory = scope === "here" && !across ? here : parentPath(here);
+	const what = `DevHub は ${directory} の Claude のセッションを一覧できませんでした`;
 	const answer = await askMachine(
 		runtime,
-		`DevHub は ${directory} の Claude のセッションを一覧できませんでした`,
+		what,
 	)({
 		argv: machineScript(CLAUDE_LISTING_SCRIPT, [
 			directory,
@@ -255,11 +258,7 @@ async function listedIn(
 			},
 		},
 	});
-	if (answer.code !== 0) {
-		throw new SessionsUnreadable(
-			`DevHub は ${machinePrefix(runtime.names)}${directory} の Claude のセッションを一覧できませんでした: ${whyFailed(answer)}`,
-		);
-	}
+	mustAnswer(runtime, what, answer);
 	return parseClaudeListing(
 		answer.stdout.toString("utf8"),
 		baseName(here),
@@ -312,7 +311,6 @@ export function parseClaudeListing(
 		// A file with no message a person wrote is a session nobody can go on
 		// with — Claude's own `/resume` leaves those out too.
 		if (title === undefined) continue;
-		const updatedAt = stamp ? Date.parse(stamp) : Number.NaN;
 		// Claude finds a session by the directory its file is kept under,
 		// whatever its lines say.
 		const resumableHere = folder === "." || folder === `./${project}`;
@@ -327,7 +325,7 @@ export function parseClaudeListing(
 		sessions.push({
 			id,
 			title: clippedLine(title),
-			updatedAt: Number.isNaN(updatedAt) ? undefined : updatedAt,
+			updatedAt: momentIn(stamp),
 			cwd: ran,
 			// Claude records an empty branch where there is no repository.
 			branch: branch === "" ? undefined : branch,
@@ -342,7 +340,7 @@ export function parseClaudeListing(
  * line that holds none is logged and read as absent, as in `claudeRecords`.
  */
 function listedRecord(
-	id: string,
+	id: SessionId,
 	line: string,
 ): Record<string, unknown> | undefined {
 	const record = jsonRecord(line);
@@ -361,7 +359,7 @@ function listedRecord(
  * prompt.
  */
 function titleOf(
-	id: string,
+	id: SessionId,
 	namedLine: string | undefined,
 	generatedLine: string | undefined,
 	first: string | undefined,
@@ -375,7 +373,7 @@ function titleOf(
 
 /** The text under `key` of a listed line of type `type`, if there is one. */
 function recordText(
-	id: string,
+	id: SessionId,
 	line: string | undefined,
 	type: string,
 	key: string,
@@ -412,7 +410,7 @@ export async function claudeSessionPresent(
 }
 
 /** The session, as `CARRY_SCRIPT` is handed it. */
-const CARRIED = "$3" as SessionId;
+const CARRIED = "$3";
 
 /**
  * Copy session `$3`'s file from project `$1` (and the session's own folder of
@@ -451,22 +449,17 @@ export async function carryClaudeSession(
 	const source = await claudeSessionProject(runtime, profile, from, session);
 	const target = `${parentPath(source)}/${claudeProjectName(await runtime.realpath(to))}`;
 	if (source === target) return;
+	const what = `DevHub は Claude のセッション ${session} を ${to} に移せませんでした`;
 	const answer = await askMachine(
 		runtime,
-		`DevHub は Claude のセッション ${session} を ${to} に移せませんでした`,
+		what,
 	)({
 		argv: machineScript(CARRY_SCRIPT, [source, target, session]),
 		deadline: OperationDeadline.in(30_000),
 		cancel: new CancellationToken(),
-		limits: {
-			stdoutBytes: 16 * 1024,
-			stderrBytes: 16 * 1024,
-			overflow: { kind: "truncate" },
-		},
+		limits: PROBE_LIMITS,
 	});
 	if (answer.code !== 0) {
-		throw new SessionNotResumable(
-			`DevHub は Claude のセッション ${session} を ${machinePrefix(runtime.names)}${to} に移せませんでした: ${whyFailed(answer)}`,
-		);
+		throw new SessionNotResumable(notTold(runtime, what, whyFailed(answer)));
 	}
 }

@@ -6,6 +6,9 @@
  * and `conversationHost.suite.ts` holds all of them to it.
  */
 
+import { textOrJson } from "../../../model/jsonValue.js";
+import { anExecResult } from "../../runtime/runtime.testKit.js";
+import { loopTurn } from "../../../model/waiting.testKit.js";
 import { Buffer } from "node:buffer";
 import type {
 	ByteStream,
@@ -33,7 +36,8 @@ import {
 } from "./hostOver.js";
 import { STREAM_EXIT, WRITE_EXIT } from "./hostScript.js";
 
-const gone = () =>
+/** What work a host has ended is refused with. */
+export const hostGone = () =>
 	new HostLinkFailure("host_gone", "the host has ended", undefined);
 
 export class FakeHost implements ConversationHost {
@@ -82,7 +86,7 @@ export class FakeHost implements ConversationHost {
 
 	/** The CLI prints `value`: a line as it is, or a message. */
 	print(value: unknown): void {
-		const line = typeof value === "string" ? value : JSON.stringify(value);
+		const line = textOrJson(value);
 		this.#bytes = Buffer.concat([this.#bytes, Buffer.from(`${line}\n`)]);
 		if (line !== "")
 			this.journal.push({ line, offset: this.#bytes.byteLength });
@@ -136,17 +140,17 @@ export class FakeHost implements ConversationHost {
 
 	async write(line: string, afterOffset: number, at: number): Promise<void> {
 		await Promise.resolve();
-		if (this.#ending !== undefined) throw gone();
+		if (this.#ending !== undefined) throw hostGone();
 		if (
 			this.refuseWrite === true ||
 			(this.refuseWrite === "message" && line.includes('"type":"user"'))
 		) {
 			this.refuseWrite = false;
-			throw gone();
+			throw hostGone();
 		}
 		this.inLog.push({ afterOffset, at, line });
 		this.onWrite(line);
-		if (this.slowWrites) await new Promise((resolve) => setImmediate(resolve));
+		if (this.slowWrites) await loopTurn();
 	}
 
 	async restart(
@@ -181,7 +185,7 @@ export class FakeHost implements ConversationHost {
 
 	async sleep(mark: readonly string[]): Promise<void> {
 		await Promise.resolve();
-		if (this.#ending !== undefined) throw gone();
+		if (this.#ending !== undefined) throw hostGone();
 		if (this.refuseSleep) {
 			this.refuseSleep = false;
 			throw new HostLinkFailure(
@@ -321,20 +325,13 @@ export class FakeMachine implements HostRuntime {
 				args,
 				Buffer.from(request.stdin ?? "").toString("utf8"),
 			).then(
-				(stdout) => ({
-					code: 0,
-					signal: null,
-					stdout: Buffer.from(stdout),
-					stderr: Buffer.alloc(0),
-				}),
+				(stdout) => anExecResult({ stdout }),
 				(failure: unknown) => {
 					if (!(failure instanceof HostLinkFailure)) throw failure;
-					return {
+					return anExecResult({
 						code: failure.code === "host_gone" ? WRITE_EXIT.hostGone : 1,
-						signal: null,
-						stdout: Buffer.alloc(0),
-						stderr: Buffer.from(`${failure.message}\n`),
-					};
+						stderr: `${failure.message}\n`,
+					});
 				},
 			)
 		);
@@ -376,7 +373,7 @@ export class FakeMachine implements HostRuntime {
 				return said === "said" ? "" : `${said}\n`;
 			}
 			case "restart": {
-				if (host.ending !== undefined) throw gone();
+				if (host.ending !== undefined) throw hostGone();
 				const { argv, rest } = argvRead(stdin);
 				await host.restart(argv.slice(1), rest.split("\n").slice(0, -1));
 				return "";

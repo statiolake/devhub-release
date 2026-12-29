@@ -15,6 +15,7 @@ import {
 	OperationDeadline,
 	parseLines,
 	parseRecords,
+	definedEnvironment,
 	serverReach,
 	FIELD_SEPARATOR,
 	RECORD_SEPARATOR,
@@ -25,6 +26,7 @@ import {
 	type PortFailure,
 	CancellationToken,
 	portFailure,
+	type ClientInfo,
 } from "./ports.js";
 import { lookAtServer, type ServerLook } from "./serverLook.js";
 import {
@@ -37,7 +39,6 @@ import {
 import {
 	type TmuxClient,
 	type TmuxOutput,
-	definedEnvironment,
 	tmuxSubcommand,
 } from "./tmuxClient.js";
 import {
@@ -53,12 +54,11 @@ import {
 	withSummary,
 } from "../../model/failure.js";
 import type { Reason } from "../../model/refusal.js";
-import { shellQuote } from "../../model/shellQuote.js";
 import { RuntimeOperationGate } from "./operationGate.js";
 
 /**
  * The tmux release a version names: DevHub's own build is the release plus
- * the upstream fixes it carries (`3.7c+devhub.1`, `scripts/build_tmux.py`).
+ * the upstream fixes it carries (`3.7c+devhub.3`, `scripts/build_tmux.py`).
  * What a server does with DevHub's commands is the release's, so a server of
  * the same release built without those fixes — the one an earlier DevHub
  * started — is still DevHub's to drive. Exported for its test.
@@ -88,7 +88,7 @@ function serverDied(
 			),
 			{
 				message:
-					`The tmux server on socket "${socket}"${machineWhere(machine)} ended unexpectedly while DevHub was using it ("server exited unexpectedly", under \`${subcommand}\`). ` +
+					`${serverAt(machine, socket)} ended unexpectedly while DevHub was using it ("server exited unexpectedly", under \`${subcommand}\`). ` +
 					"Every terminal and Agent that ran there has ended. DevHub starts a new server for what is opened next.",
 				shown:
 					"そこで動いていたターミナルとエージェントは、すべて終了しました。次に開いたものは、新しいサーバーで動きます。",
@@ -97,27 +97,39 @@ function serverDied(
 	);
 }
 
+/** The tmux server on `socket`, as an English sentence opens with it. */
+const serverAt = (
+	machine: Parameters<typeof machineWhere>[0],
+	socket: string,
+): string => `The tmux server on socket "${socket}"${machineWhere(machine)}`;
+
+/** The tmux server on `socket`, as a sentence to the person opens with it. */
+const serverOn = (
+	machine: Parameters<typeof machinePrefix>[0],
+	socket: string,
+): string =>
+	`${joined(machinePrefix(machine), "ソケット")}「${socket}」で動いている tmux サーバーは`;
+
 /**
  * What a person is told about a running server that is not DevHub's tmux:
  * which socket, both versions, that nothing was stopped, and the one command
- * that clears it. Exported for its test.
+ * that clears it (`stop`). Exported for its test.
  */
 export function serverVersionMismatch(
 	socket: string,
 	running: string,
 	expected: string,
 	machine: MachineNames,
-	tmux: string,
+	stop: string,
 ): Reason {
 	const version = running.length > 0 ? `tmux ${running}` : "another tmux";
-	const stop = `${shellQuote(tmux)} -L ${socket} kill-server`;
 	return {
 		message:
-			`The tmux server on socket "${socket}"${machineWhere(machine)} is ${version}, not DevHub's own ${expected}. ` +
+			`${serverAt(machine, socket)} is ${version}, not DevHub's own ${expected}. ` +
 			`When its sessions are done, stop it with \`${stop}\` and DevHub starts its own. ` +
 			"DevHub leaves it running: an earlier DevHub started it with the tmux on the PATH, most likely, and its Agents are yours to end.",
 		shown:
-			`${joined(machinePrefix(machine), "ソケット")}「${socket}」で動いている tmux サーバーは ${running.length > 0 ? `tmux ${running}` : "別の tmux"} で、DevHub の tmux ${expected} ではありません。以前の DevHub が PATH の tmux で起動したものと思われます。` +
+			`${serverOn(machine, socket)} ${running.length > 0 ? `tmux ${running}` : "別の tmux"} で、DevHub の tmux ${expected} ではありません。以前の DevHub が PATH の tmux で起動したものと思われます。` +
 			`中のエージェントやターミナルを終えてから \`${stop}\` で止めると、DevHub が自分の tmux を起動します。`,
 	};
 }
@@ -126,14 +138,6 @@ export function serverVersionMismatch(
 const CLIENT_FIELDS = ["#{client_tty}", "#{client_session}"];
 const CLIENT_FORMAT = CLIENT_FIELDS.join(FIELD_SEPARATOR) + RECORD_SEPARATOR;
 
-/** One tmux client, attached to one session. */
-export interface ClientInfo {
-	/** The terminal it draws on; "" for a control client, which has none. */
-	readonly tty: string;
-	/** The session it is showing. */
-	readonly session: string;
-}
-
 /** The commands of one operation: on one socket, in one time, for one asker. */
 export interface ServerCalls {
 	readonly socket: SocketName;
@@ -141,6 +145,8 @@ export interface ServerCalls {
 	readonly deadline: OperationDeadline;
 	/** `stdin`: what the client reads (`source-file -`). */
 	run(args: readonly string[], stdin?: Uint8Array): Promise<TmuxOutput>;
+	/** What it said, its refusal thrown. */
+	must(args: readonly string[]): Promise<TmuxOutput>;
 	/** The same with a time of its own, from now. */
 	again(): ServerCalls;
 }
@@ -209,21 +215,27 @@ export class TmuxServer {
 		cancel: CancellationToken,
 		deadline = OperationDeadline.in(this.o.timeoutMs),
 	): ServerCalls {
+		const run: ServerCalls["run"] = async (args, stdin) => {
+			const output = await this.o.client.run(
+				socket,
+				args,
+				cancel,
+				deadline,
+				stdin,
+			);
+			if (output.success) this.deathSaidOn.delete(socket);
+			if (output.noServer && this.acceptedServerOn === socket)
+				this.acceptedServerOn = undefined;
+			return output;
+		};
 		return {
 			socket,
 			cancel,
 			deadline,
-			run: async (args, stdin) => {
-				const output = await this.o.client.run(
-					socket,
-					args,
-					cancel,
-					deadline,
-					stdin,
-				);
-				if (output.success) this.deathSaidOn.delete(socket);
-				if (output.noServer && this.acceptedServerOn === socket)
-					this.acceptedServerOn = undefined;
+			run,
+			must: async (args) => {
+				const output = await run(args);
+				if (!output.success) throw output.refusal();
 				return output;
 			},
 			again: () => this.calls(socket, cancel),
@@ -314,7 +326,7 @@ export class TmuxServer {
 					running,
 					expected,
 					this.o.host.names,
-					this.o.client.executable().path,
+					this.o.client.personCommand(at.socket, ["kill-server"]),
 				),
 			});
 		}
@@ -327,14 +339,14 @@ export class TmuxServer {
 	 */
 	foreign(socket: SocketName): PortFailure {
 		const machine = this.o.host.names;
-		const stop = `${shellQuote(this.o.client.executable().path)} -L ${socket} kill-server`;
+		const stop = this.o.client.personCommand(socket, ["kill-server"]);
 		return portFailure("conflict", {
 			reason: {
 				message:
-					`The tmux server on socket "${socket}"${machineWhere(machine)} is not DevHub's: it does not carry DevHub's mark. DevHub leaves it alone and can run nothing there. ` +
+					`${serverAt(machine, socket)} is not DevHub's: it does not carry DevHub's mark. DevHub leaves it alone and can run nothing there. ` +
 					`When what runs on it is done, stop it with \`${stop}\`, or name another tmux socket in DevHub's settings (runtimes.tmux_socket_name).`,
 				shown:
-					`${joined(machinePrefix(machine), "ソケット")}「${socket}」で動いている tmux サーバーは、DevHub が起動したものではないため使用しません。` +
+					`${serverOn(machine, socket)}、DevHub が起動したものではないため使用しません。` +
 					`中のプログラムを終えてから \`${stop}\` で止めるか、設定で tmux のソケット名を変えてください。`,
 			},
 		});

@@ -29,7 +29,7 @@ export function wearEditorTheme(wire: EditorThemeWire, doc: Document): void {
   for (const [name, value] of Object.entries(wire.theme.properties)) {
     root.style.setProperty(name, value);
   }
-  root.style.setProperty("--devhub-editor-font", wire.fontFamily);
+  root.style.setProperty("--devhub-editor-font", wire.font.family);
   listeners.tell();
 }
 

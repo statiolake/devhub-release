@@ -8,6 +8,7 @@
  * the call is the stream's, and the sign-in when it is the phone's.
  */
 
+import type { WebSessionId } from "./webSessions.js";
 import { PHONE_CALLS } from "../../ipc/phone.js";
 import { Refusal } from "../../model/refusal.js";
 import type { PhoneStream } from "./phoneStream.js";
@@ -32,6 +33,9 @@ export function askedAmiss(status: number, message: string): CallRefused {
 	);
 }
 
+/** The refusal of an address DevHub has nothing at. */
+export const notFound = (): CallRefused => askedAmiss(404, "Not found.");
+
 /** What answers a channel (`pageIpcHandler`). */
 export type PhoneHandler = (
 	channel: string,
@@ -42,7 +46,7 @@ export async function runWebCall(
 	handler: PhoneHandler,
 	channel: string,
 	args: readonly unknown[],
-	session: string,
+	session: WebSessionId,
 	stream: () => PhoneStream,
 ): Promise<unknown> {
 	const asked = PHONE_CALLS.get(channel);

@@ -15,6 +15,8 @@
  * and the wire to them name too; here is the port the core asks by.
  */
 
+import type { PickRow } from "../../model/pickRow";
+import { UNTRUSTED_WORD } from "../../model/trust";
 import type {
   FeatureAnswer,
   Diagnostic,
@@ -100,6 +102,12 @@ export type { PendingAnswer } from "./pending";
 interface AskingContext {
   readonly features: Pick<LanguageFeatures, "servers">;
   readonly language: { readonly id: string };
+}
+
+/** What `serves` reads of a command's context, and where it says why not. */
+interface CommandAsking extends AskingContext {
+  readonly features: Pick<LanguageFeatures, "servers" | "provides">;
+  error(text: string): void;
 }
 
 /** The servers of a buffer's language that do not run now, by name. */
@@ -196,6 +204,13 @@ export function noLanguageServer(
   return `E: ${language} の言語サーバーはどれも${FEATURE_WORDS[feature]}を提供していません`;
 }
 
+/** Whether `feature` can be asked now; when it cannot, why is said on the message line. */
+export function serves(ctx: CommandAsking, feature: Feature): boolean {
+  if (ctx.features.provides(feature)) return true;
+  ctx.error(noLanguageServer(ctx, feature));
+  return false;
+}
+
 /** Servers, by name, in a sentence that goes on after them. */
 function named(names: readonly string[]): string {
   const known = names.filter((name) => name !== "").join("、");
@@ -209,13 +224,32 @@ export function serversUntrusted(
   const waiting = features.servers()?.untrusted ?? [];
   return waiting.length === 0
     ? undefined
-    : `フォルダを信頼していないため、${named(waiting)}を起動していません。ステータスバーの「未信頼」を押して信頼すると、すぐに起動します`;
+    : `フォルダを信頼していないため、${named(waiting)}を起動していません。ステータスバーの「${UNTRUSTED_WORD}」を押して信頼すると、すぐに起動します`;
 }
 
 // ---- floats ----------------------------------------------------------------------------
 
 /** What a float tells, for the command that asks for the keys of its own (`Floats.focus`). */
 export type FloatAbout = "hover" | "diagnostic";
+
+/** Which side of its position a float is on. */
+export type FloatSide = "above" | "below";
+
+/** What is asked to be shown in the float. */
+export interface FloatAsk {
+  readonly at: Pos;
+  /** Markdown: a fenced block is drawn as code. */
+  readonly markdown: string;
+  /** Above the position (the default) or below it. */
+  readonly prefer?: FloatSide;
+  /**
+   * It stays while the text and the cursor change (signature help, while
+   * typing the arguments); the window changing or scrolling still closes it.
+   */
+  readonly follows?: boolean;
+  /** Absent: no command gives it the keys (signature help). */
+  readonly about?: FloatAbout;
+}
 
 /**
  * The page's one float (`docs/language-servers.md` "Floats"): what `K`
@@ -225,20 +259,7 @@ export type FloatAbout = "hover" | "diagnostic";
  */
 export interface Floats {
   /** Open it at `at`, replacing one that is open. */
-  open(request: {
-    readonly at: Pos;
-    /** Markdown: a fenced block is drawn as code. */
-    readonly markdown: string;
-    /** Above the position (the default) or below it. */
-    readonly prefer?: "above" | "below";
-    /**
-     * It stays while the text and the cursor change (signature help, while
-     * typing the arguments); the window changing or scrolling still closes it.
-     */
-    readonly follows?: boolean;
-    /** Absent: no command gives it the keys (signature help). */
-    readonly about?: FloatAbout;
-  }): void;
+  open(request: FloatAsk): void;
   /**
    * Give the open float the keys (`K` again) when it is one of `about`:
    * false when it is not, or none is open.
@@ -279,15 +300,6 @@ export const noPickers: PickerPort = {
 
 // ---- asking the person -------------------------------------------------------------
 
-/** One row of a quick pick. */
-export interface PromptRow {
-  readonly label: string;
-  /** The second line, dimmer. */
-  readonly detail?: string;
-  /** Why the row is listed but cannot be chosen. */
-  readonly unavailable?: string;
-}
-
 /**
  * DevHub's quick pick as a command waits for it (`rename`'s name,
  * `codeAction`'s actions): each answers `undefined` when the person cancels. A command
@@ -299,7 +311,7 @@ export interface Prompts {
   choose(request: {
     readonly title: string;
     readonly question: string;
-    readonly rows: readonly PromptRow[];
+    readonly rows: readonly PickRow[];
   }): PendingAnswer<number | undefined>;
   /** Type a line, starting with `default`. */
   input(request: {
@@ -309,17 +321,20 @@ export interface Prompts {
   }): PendingAnswer<string | undefined>;
 }
 
+const nobodyToAsk = (): never => {
+  throw new Error("languageFeatures: no quick pick here");
+};
+
 /** No quick pick (a test without a page): asking is an error. */
 export const noPrompts: Prompts = {
-  choose: () => {
-    throw new Error("languageFeatures: no quick pick here");
-  },
-  input: () => {
-    throw new Error("languageFeatures: no quick pick here");
-  },
+  choose: nobodyToAsk,
+  input: nobodyToAsk,
 };
 
 // ---- the insert-mode ports ---------------------------------------------------------
+
+/** How much of a suggestion is accepted. */
+export type InlinePart = "all" | "word" | "line";
 
 /**
  * Ghost text (inline completions, Copilot: Monaco's inline
@@ -334,7 +349,7 @@ export interface InlineSuggestions {
    * Accept it, or a word or line of it, typing it: what it typed (for the
    * insert log), or `undefined` when nothing was shown.
    */
-  accept(part: "all" | "word" | "line"): AcceptedItem | undefined;
+  accept(part: InlinePart): AcceptedItem | undefined;
   /** Hide it, and cancel its request on the way (`$/cancelRequest`). */
   dismiss(): void;
   /** Show the next or previous item, asking when none is shown. */

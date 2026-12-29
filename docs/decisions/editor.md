@@ -1,9 +1,6 @@
 # The Editor: decision records
 
-Why `docs/editor.md` is as it is. Append-only, the oldest first: a record is
-never edited to match a later change; a later decision is a new record that
-names the one it changes. The specification says only what is. Paths without a
-prefix are under `apps/desktop/src/`.
+Why `docs/editor.md` is as it is. How a record is kept: [README](../README.md#decision-records).
 
 ## 1. A modern editor with Vim's keys, not a Vim (2026-12)
 

@@ -10,20 +10,21 @@
  * whitespace at the seam needs no more.
  */
 
-const CJK_SCRIPTS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
-
-/** Han, kana, and the CJK punctuation and full-width forms written with them. */
-export function isCjk(character: string): boolean {
-  const code = character.codePointAt(0) ?? 0;
-  return (
-    CJK_SCRIPTS.test(character) ||
-    (code >= 0x3000 && code <= 0x303f) ||
-    (code >= 0xff00 && code <= 0xffef)
-  );
-}
+import { isJapanese } from "./japaneseText.js";
 
 /** Whether `before` (a character) and `after` (a character) meet with a space. */
 export function needsSpace(before: string, after: string): boolean {
   if (before === "" || after === "") return false;
-  return !isCjk(before) && !isCjk(after) && !/\s/u.test(before + after);
+  return (
+    !isJapanese(before) && !isJapanese(after) && !/\s/u.test(before + after)
+  );
+}
+
+/** `text` and `more` as one, with a space only where `needsSpace` says so. */
+export function joinSpoken(text: string, more: string): string {
+  if (more === "") return text;
+  if (text === "") return more;
+  return needsSpace(text.at(-1)!, more[0]!)
+    ? `${text} ${more}`
+    : `${text}${more}`;
 }

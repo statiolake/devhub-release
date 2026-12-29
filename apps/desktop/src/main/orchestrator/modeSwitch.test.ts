@@ -11,9 +11,9 @@ describe("the nightly switch to off (auto_off)", () => {
 		const run = world({ autoOff: ON, start: at(19, 10) });
 		expect(run.service.modes.mode).toBe("full");
 		expect(run.service.board.wire().autoOff).toEqual({ nextAt: at(20) });
-		run.pass(at(19, 59) + 30_000 - run.clock.now);
+		run.pass(at(19, 59) + 30_000 - run.clock.now());
 		expect(run.service.modes.mode).toBe("full");
-		run.pass(at(20) + 30_000 - run.clock.now);
+		run.pass(at(20) + 30_000 - run.clock.now());
 		expect(run.service.modes.mode).toBe("off");
 		expect(run.service.board.wire()).toMatchObject({
 			mode: "off",
@@ -31,19 +31,19 @@ describe("the nightly switch to off (auto_off)", () => {
 		const run = world({ autoOff: ON, start: at(20) + 5_000 });
 		// Launched in the 20:00 hour: that hour counts as done.
 		expect(run.service.modes.mode).toBe("full");
-		run.pass(at(21) + 1_000 - run.clock.now);
+		run.pass(at(21) + 1_000 - run.clock.now());
 		expect(run.service.modes.mode).toBe("off");
-		run.pass(at(21, 30) - run.clock.now);
+		run.pass(at(21, 30) - run.clock.now());
 		run.service.modes.setMode("full");
 		// The note goes with the person's choice.
 		expect(run.service.board.wire().autoOff?.at).toBeUndefined();
-		run.pass(at(21, 59) - run.clock.now);
+		run.pass(at(21, 59) - run.clock.now());
 		expect(run.service.modes.mode).toBe("full");
-		run.pass(at(22) + 1_000 - run.clock.now);
+		run.pass(at(22) + 1_000 - run.clock.now());
 		expect(run.service.modes.mode).toBe("off");
 		// Through the rest of the night and the morning it stays off: nothing
 		// turns it on.
-		run.pass(at(9, 0, 18) - run.clock.now);
+		run.pass(at(9, 0, 18) - run.clock.now());
 		expect(run.service.modes.mode).toBe("off");
 	});
 
@@ -52,7 +52,7 @@ describe("the nightly switch to off (auto_off)", () => {
 		const offs: number[] = [];
 		for (let hour = 0; hour <= 6; hour += 1) {
 			run.service.modes.setMode("full");
-			run.pass(at(hour, 0, 18) + 1_000 - run.clock.now);
+			run.pass(at(hour, 0, 18) + 1_000 - run.clock.now());
 			if (run.service.modes.mode === "off") offs.push(hour);
 		}
 		expect(offs).toEqual([0, 1, 2, 3, 4]);
@@ -63,7 +63,7 @@ describe("the nightly switch to off (auto_off)", () => {
 			autoOff: { ...ON, enabled: false },
 			start: at(19, 30),
 		});
-		run.pass(at(23) - run.clock.now);
+		run.pass(at(23) - run.clock.now());
 		expect(run.service.modes.mode).toBe("full");
 		expect(run.service.board.wire().autoOff).toEqual({});
 	});
@@ -71,12 +71,12 @@ describe("the nightly switch to off (auto_off)", () => {
 	it("switches at a wake inside the window when the hour passed in the sleep, not after it", () => {
 		// No timers: a sleeping machine's timer has not run.
 		const run = world({ autoOff: ON, start: at(19, 50) });
-		run.clock.now = at(22, 40);
+		run.clock.jump(at(22, 40) - run.clock.now());
 		run.service.modes.wake();
 		expect(run.service.modes.mode).toBe("off");
 		// Woken after the window: nothing to switch.
 		const late = world({ autoOff: ON, start: at(19, 50) });
-		late.clock.now = at(5, 20, 18);
+		late.clock.jump(at(5, 20, 18) - late.clock.now());
 		late.service.modes.wake();
 		expect(late.service.modes.mode).toBe("full");
 	});

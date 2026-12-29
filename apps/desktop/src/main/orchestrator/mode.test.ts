@@ -1,8 +1,9 @@
+import { HandClock } from "../../model/clock.testKit.js";
 import { gateCheck } from "./events.testKit.js";
 import { escalationId, taskId, gateId } from "../../model/orchestrationIds.js";
 import type { AgentId } from "../../model/ids.js";
-import { anAgentId } from "../../model/ids.testKit.js";
-import { FakeClock, serviceWith } from "./servicePorts.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { serviceWith } from "./servicePorts.testKit.js";
 import { dispatcherIn } from "./events.fixture.js";
 /**
  * The Orchestrator's three modes (`mode.ts`): the transitions, the automatic
@@ -232,11 +233,12 @@ function dispatcher(
 		settings: () => ({
 			event_prompt: "{EVENT}",
 			init_prompt: undefined,
+			permissions: [],
 			events: ["*"],
 		}),
 		deliver: (_agent, text) => {
 			sent.push(text);
-			return {};
+			return { kind: "written", written: 0 };
 		},
 		now: () => state.now,
 	});
@@ -454,6 +456,7 @@ function fateIn(
 		settings: () => ({
 			event_prompt: "{EVENT}",
 			init_prompt: undefined,
+			permissions: [],
 			events: ["*"],
 		}),
 		deliver: () => ({}),
@@ -514,6 +517,7 @@ describe("every kind in every mode", () => {
 			settings: () => ({
 				event_prompt: "{EVENT}",
 				init_prompt: undefined,
+				permissions: [],
 				events: ["*"],
 			}),
 			deliver: () => ({}),
@@ -593,11 +597,12 @@ describe("off: the timers are off, the person's answers go", () => {
 			settings: () => ({
 				event_prompt: "{EVENT}",
 				init_prompt: undefined,
+				permissions: [],
 				events: ["*"],
 			}),
 			deliver: (_agent, text) => {
 				sent.push(text);
-				return {};
+				return { kind: "written", written: 0 };
 			},
 		});
 		// The answer is the task's `escalationAnswers`, given by the loop's
@@ -623,7 +628,7 @@ describe("the service's mode", () => {
 	function service(mode?: "full" | "saving" | "off") {
 		const sent: string[] = [];
 		const changes: string[] = [];
-		const clock = new FakeClock(NOW);
+		const clock = new HandClock(NOW);
 		const settings = { ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" };
 		const run = serviceWith(clock, {
 			store: TaskStore.inMemory(),
@@ -631,7 +636,7 @@ describe("the service's mode", () => {
 				{
 					id: anAgentId("orch"),
 					name: "orchestrator",
-					workspaceId: "w",
+					workspaceId: aWorkspaceId("w"),
 					status: "idle",
 					close: "idle",
 					presentation: "gui",
@@ -640,7 +645,7 @@ describe("the service's mode", () => {
 			settings: () => settings,
 			deliver: (_agent, text) => {
 				sent.push(text);
-				return {};
+				return { kind: "written", written: 0 };
 			},
 			publish: () => undefined,
 			modeChanged: (change, auto) => {
@@ -668,7 +673,7 @@ describe("the service's mode", () => {
 		const { run, sent, clock } = service();
 		run.leaderTurns.assign(anAgentId("orch"));
 		run.tasks.newTask({ title: "仕事" });
-		clock.pass(2 * HOUR);
+		clock.advance(2 * HOUR);
 		run.observe();
 		expect(sent).toHaveLength(0);
 		run.modes.setMode("full");
@@ -681,7 +686,7 @@ describe("the service's mode", () => {
 	it("switches on the readout, and back on its reset, saying so", () => {
 		const { run, changes } = service("full");
 		run.modes.observeUsage(
-			limits([{ window: "5-hour", used: 85, resetsAt: NOW + HOUR }]),
+			limits([{ window: "5-hour", used: 85, resetsAt: NOW + HOUR }]).clis,
 		);
 		expect(run.modes.mode).toBe("saving");
 		expect(run.modes.autoSaving?.usedPercent).toBe(85);
@@ -694,12 +699,12 @@ describe("the service's mode", () => {
 			resetsAt: NOW + HOUR,
 		});
 		run.modes.observeUsage(
-			limits([{ window: "5-hour", used: 86, resetsAt: NOW + HOUR }]),
+			limits([{ window: "5-hour", used: 86, resetsAt: NOW + HOUR }]).clis,
 		);
 		expect(run.modes.autoSaving?.usedPercent).toBe(86);
 		expect(run.board.wire()).toEqual(board);
 		run.modes.observeUsage(
-			limits([{ window: "5-hour", used: 3, resetsAt: NOW + 6 * HOUR }]),
+			limits([{ window: "5-hour", used: 3, resetsAt: NOW + 6 * HOUR }]).clis,
 		);
 		expect(run.modes.mode).toBe("full");
 		expect(run.board.wire().autoSaving).toBeUndefined();
@@ -708,7 +713,7 @@ describe("the service's mode", () => {
 
 	it("reads saving_threshold as it is now", () => {
 		const { run, settings } = service("full");
-		run.modes.observeUsage(limits([{ window: "7-day", used: 85 }]));
+		run.modes.observeUsage(limits([{ window: "7-day", used: 85 }]).clis);
 		expect(run.modes.mode).toBe("saving");
 		(settings as { saving_threshold: number }).saving_threshold = 90;
 		run.modes.settingsChanged();
@@ -729,8 +734,8 @@ describe("the service's mode", () => {
 
 	it("never turns an off one on, whatever the readout", () => {
 		const { run } = service();
-		run.modes.observeUsage(limits([{ window: "5-hour", used: 99 }]));
-		run.modes.observeUsage(limits([{ window: "5-hour", used: 1 }]));
+		run.modes.observeUsage(limits([{ window: "5-hour", used: 99 }]).clis);
+		run.modes.observeUsage(limits([{ window: "5-hour", used: 1 }]).clis);
 		expect(run.modes.mode).toBe("off");
 	});
 });

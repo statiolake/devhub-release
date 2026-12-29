@@ -3,6 +3,9 @@
  * in, out of credit — and the command that signs each CLI in again.
  */
 
+import { hasWords } from "./hasWords.js";
+import { UNIT_MS } from "./interval.js";
+import { isRecord } from "./record.js";
 import { programOf, type KnownCliKind } from "./agentProfile.js";
 
 /**
@@ -62,12 +65,7 @@ export function usageLimitSaid(
       text,
     );
   if (span !== null) {
-    const units: Record<string, number> = {
-      d: 86_400_000,
-      h: 3_600_000,
-      m: 60_000,
-      s: 1_000,
-    };
+    const units: Record<string, number> = UNIT_MS;
     let ms = 0;
     for (const part of span[1]!.matchAll(/(\d+)\s*([dhms])/giu))
       ms += Number(part[1]) * units[part[2]!.toLowerCase()]!;
@@ -119,7 +117,7 @@ export function inWords(text: string): string {
 
 /** The message of a provider's reply: `error.message`, `message` or `error`, itself a reply or its words. */
 function messageIn(reply: unknown): string | undefined {
-  if (typeof reply !== "object" || reply === null) return undefined;
+  if (!isRecord(reply)) return undefined;
   const { error, message } = reply as {
     readonly error?: unknown;
     readonly message?: unknown;
@@ -128,9 +126,7 @@ function messageIn(reply: unknown): string | undefined {
     messageIn(error) ??
     (typeof message === "string" ? message : undefined) ??
     (typeof error === "string" ? error : undefined);
-  return said === undefined || said.trim() === ""
-    ? undefined
-    : failureSaid(said.trim()).words;
+  return hasWords(said) ? failureSaid(said.trim()).words : undefined;
 }
 
 /**

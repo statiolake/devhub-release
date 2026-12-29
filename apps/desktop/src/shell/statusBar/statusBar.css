@@ -15,8 +15,7 @@
   height: 100%;
   align-items: center;
   gap: var(--space-1);
-  animation: mac-fade-in calc(var(--motion-fast) * var(--motion-travel))
-    var(--ease-standard);
+  animation: mac-fade-in var(--motion-move);
 }
 
 /* The page before: its items fade out under the new page's fading in. The
@@ -24,8 +23,7 @@
 .status-bar-items[data-leaving] {
   position: absolute;
   inset: 0 var(--inset);
-  animation: mac-fade-out calc(var(--motion-fast) * var(--motion-travel))
-    var(--ease-standard) forwards;
+  animation: mac-fade-out var(--motion-move) forwards;
   pointer-events: none;
 }
 
@@ -100,19 +98,6 @@
   height: var(--control-height-small);
 }
 
-/* The tone colours the icon alone; the words stay in the two inks. */
-.status-bar-item[data-tone="warning"] .status-bar-icon {
-  color: var(--severity-warning);
-}
-
-.status-bar-item[data-tone="error"] .status-bar-icon {
-  color: var(--severity-error);
-}
-
-.status-bar-item[data-tone="accent"] .status-bar-icon {
-  color: var(--accent);
-}
-
 /* The page's mode: one slot, one look. */
 .status-bar-item[data-mode] {
   color: var(--primary);
@@ -140,12 +125,6 @@
   font-weight: var(--weight-semibold);
 }
 
-/* A switch that is on is lit as every control that is on. */
-.status-bar-item[aria-checked="true"] {
-  background: var(--selection-focused);
-  color: var(--accent);
-}
-
 /* An item's own card: hung over its item, above the bar, from the item's
    edge on its side of the bar (`placeOf`), its tail pointing down at the
    item's middle. It is the one popover over the bar: a card DevHub draws
@@ -168,10 +147,6 @@
   display: flex;
   max-width: min(var(--float-width), calc(100% - 2 * var(--inset)));
   max-height: var(--status-card-room);
-  border-radius: var(--radius-medium);
-  background: var(--raised);
-  box-shadow: var(--elevation-float);
-  color: var(--primary);
   /* The bar's type: the card is drawn in the float layer, not in the bar. */
   font-size: var(--text-small);
   animation: mac-fade-in var(--motion-fast) var(--ease-standard);

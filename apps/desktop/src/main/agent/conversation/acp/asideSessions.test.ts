@@ -4,6 +4,7 @@
  * from the conversation.
  */
 
+import { anAside } from "../../../../model/aside.testKit.js";
 import { ConversationRefused } from "../failures.js";
 import { describe, expect, it } from "vitest";
 import { applyEvent } from "../../../../model/transcriptFold.js";
@@ -77,15 +78,7 @@ function asked(offered: object = { fork: {}, close: {} }) {
 	const harness = open(offered);
 	const asides: ConversationEvent = {
 		type: "asides",
-		asides: [
-			{
-				id: "aside-1",
-				question: "Which file?",
-				by: undefined,
-				at: 1,
-				outcome: undefined,
-			},
-		],
+		asides: [anAside({ id: "aside-1", question: "Which file?", at: 1 })],
 	};
 	harness.transcript = applyEvent(harness.transcript, asides);
 	for (const line of harness.adapter.encode({

@@ -17,13 +17,8 @@ import {
   type Session,
 } from "../session/model";
 import { EditApplier, type EditTarget } from "./workspaceEdit";
-
-const at = (line: number, from: number, to = from): Range => ({
-  startLineNumber: line,
-  startColumn: from,
-  endLineNumber: line,
-  endColumn: to,
-});
+import { edit } from "../core/notation.testKit";
+import { at } from "./ranges.testKit";
 const machine = (path: string) => ({ on: "machine" as const, path });
 
 /** A fake page: `disk` the Workspace's files, `open` the loaded buffers' texts. */
@@ -154,8 +149,6 @@ function page(disk: Record<string, string>, loaded: readonly string[] = []) {
     versions,
   };
 }
-
-const edit = (range: Range, text: string): TextEdit => ({ range, text });
 
 describe("the edit applier", () => {
   it("edits a loaded buffer as one undo step, and a file not loaded as a hidden buffer left modified", async () => {

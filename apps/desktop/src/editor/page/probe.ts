@@ -5,16 +5,25 @@
  * by its steps, as a command would.
  */
 
+import { later } from "../../model/later";
+import type { CmdlineKind } from "../core/cmdline";
+import type { ScrollPlace } from "../core/view";
+import { isLargeModel } from "../monaco/options";
 import { exCommandLine } from "../core/actions/cmdline";
 import { machineFile } from "../../model/workspaceFile";
 import { positionAtWantX } from "../core/change";
 import type { CursorPlaces, Pos } from "../core/types";
-import { comparePos } from "../core/types";
+import { primaryOf, comparePos, caret } from "../core/types";
 import { selectionsToPlaces } from "../monaco/buffer";
 import { languageFacts } from "../monaco/languageConfig";
 import { editorWorkersStarted, monaco } from "../monaco/load";
 import { OWN_CARETS } from "../monaco/view";
-import { bufferName, ok, isModified } from "../session/model";
+import {
+  bufferName,
+  ok,
+  isModified,
+  currentWindowIfAny,
+} from "../session/model";
 import { openPath } from "../session/open";
 import { nextTab } from "../session/treeTabs";
 import {
@@ -52,8 +61,7 @@ function sortedPlaces(
   positions: readonly (readonly [number, number])[],
 ): CursorPlaces {
   const cursors = positions.map(([lineNumber, column]) => {
-    const p = { lineNumber, column };
-    return { head: p, anchor: p };
+    return caret({ lineNumber, column });
   });
   const primary = cursors[0];
   const sorted = [...cursors].sort((a, b) => comparePos(a.head, b.head));
@@ -89,8 +97,7 @@ export function installProbe(options: ProbeOptions): void {
       return waiting?.server === "DevHub" && waiting.what.startsWith("pane ");
     });
   const paneSettled = async () => {
-    while (paneWaiting())
-      await new Promise((resolve) => setTimeout(resolve, 2));
+    while (paneWaiting()) await later(2);
   };
   const probe = {
     // Monaco's features, fed by fakes and driven by commands.
@@ -101,14 +108,12 @@ export function installProbe(options: ProbeOptions): void {
     size: () => ({
       lines: m().model.getLineCount(),
       length: m().model.getValueLength(),
-      tooLargeForTokenization: (
-        m().model as unknown as { isTooLargeForTokenization(): boolean }
-      ).isTooLargeForTokenization(),
+      tooLargeForTokenization: isLargeModel(m().model),
     }),
     /** One line of the current model. */
     line: (n: number) => m().model.getLineContent(n),
     /** `editor.incremental_search` / `editor.incremental_command`: the command line's text as typed so far. */
-    previewLine: (kind: "/" | "?" | ":", text: string) => {
+    previewLine: (kind: CmdlineKind, text: string) => {
       c.line.previewSearch(kind, text);
     },
     /** The command line typed after `/`, `?` or `:` ends with `<CR>`. */
@@ -297,7 +302,7 @@ export function installProbe(options: ProbeOptions): void {
     positionAtX: (v: number, x: number) => m().view.positionAtX(v, x),
     /** Where `j` lands from a curswant x (`change.ts`' own helper). */
     positionAtWantX: (l: number, x: number) => positionAtWantX(m().view, l, x),
-    scrollToViewLine: (v: number, at: "top" | "center" | "bottom") => {
+    scrollToViewLine: (v: number, at: ScrollPlace) => {
       m().view.scrollToViewLine(v, at);
     },
     languageLoaded: () =>
@@ -372,7 +377,7 @@ export function installProbe(options: ProbeOptions): void {
         const text = (s: string | null) => (s ?? "").replaceAll(" ", " ");
         const sample = () => {
           const { editor, engine, host, view } = m();
-          const head = engine.cursors.cursors[engine.cursors.primary].head;
+          const head = primaryOf(engine.cursors).head;
           const box = editor.getDomNode()?.getBoundingClientRect();
           const caret = host
             .querySelector(".devhub-caret")
@@ -471,9 +476,7 @@ export function installProbe(options: ProbeOptions): void {
         kind: entry?.kind,
         readOnly: entry?.readOnly === true,
         windows: [...c.windows.mounted.keys()].length,
-        cursor: plain(
-          m().engine.cursors.cursors[m().engine.cursors.primary].head,
-        ),
+        cursor: plain(primaryOf(m().engine.cursors).head),
       };
     },
     /** An ex command line, submitted. */
@@ -646,10 +649,7 @@ export function installProbe(options: ProbeOptions): void {
     /** The current buffer's path, if it is a file's. */
     bufferPath: () => {
       const s = c.session;
-      return s.buffers.get(
-        (s.current === undefined ? undefined : s.windows.get(s.current))
-          ?.buffer ?? 0,
-      )?.file?.path;
+      return s.buffers.get(currentWindowIfAny(s)?.buffer ?? 0)?.file?.path;
     },
   };
   Object.assign(window, { devhubEditorProbe: probe });

@@ -32,6 +32,8 @@ import { failureText } from "../../model/failure.js";
 import { electron } from "../electron.js";
 import type { RunningProcess } from "../../ipc/taskManager.js";
 import {
+	PS,
+	childrenByParent,
 	parseFootprints,
 	parseProcessTables,
 	parseProcStatus,
@@ -50,13 +52,14 @@ import {
 	type ElectronProcess,
 	type TaskReading,
 	type WorkspaceView,
+	type DevHubPage,
 } from "../diagnostics/taskTree.js";
 import { SERVER_LOOK_RECORD, type PtyProcesses } from "../pty/ptyServer.js";
 import { programOutput, runToEnd } from "../terminal/programRun.js";
 import { nativeHelperPath } from "./appRoot.js";
 import { childEnvironmentMade } from "./loginEnvironment.js";
 
-const FOOTPRINT_HELPER = nativeHelperPath("devhub-footprint");
+const FOOTPRINT_HELPER = nativeHelperPath("footprint");
 
 /** How long one command of a reading may take. */
 const READING_TIMEOUT_MS = 10_000;
@@ -103,16 +106,12 @@ async function readProcStatuses(
 	processes: readonly ProcessRow[],
 	roots: readonly number[],
 ): Promise<Map<number, ProcessMemory>> {
-	const childrenOf = new Map<number, number[]>();
-	for (const row of processes) {
-		if (row.ppid === row.pid) continue;
-		childrenOf.set(row.ppid, [...(childrenOf.get(row.ppid) ?? []), row.pid]);
-	}
+	const childrenOf = childrenByParent(processes);
 	const pids = new Set<number>();
 	const walk = (pid: number) => {
 		if (pids.has(pid)) return;
 		pids.add(pid);
-		for (const child of childrenOf.get(pid) ?? []) walk(child);
+		for (const child of childrenOf.get(pid) ?? []) walk(child.pid);
 	};
 	for (const root of roots) walk(root);
 	const memory = new Map<number, ProcessMemory>();
@@ -132,7 +131,7 @@ export interface TaskReadingSources {
 	/** The model's Workspaces, in the Sidebar's order. */
 	workspaces(): readonly WorkspaceView[];
 	/** DevHub's own pages, by renderer pid. */
-	pages(): readonly { readonly pid: number; readonly name: string }[];
+	pages(): readonly DevHubPage[];
 	/** This Mac's PTY server, or nothing to say when it is not up. */
 	pty(): Promise<PtyProcesses>;
 }
@@ -153,8 +152,8 @@ export async function takeTaskReading(
 		return output(file, args);
 	};
 	const [stat, running, footprints, system, pty] = await Promise.all([
-		ask("/bin/ps", PS_STAT_ARGUMENTS),
-		ask("/bin/ps", PS_RUNNING_ARGUMENTS),
+		ask(PS, PS_STAT_ARGUMENTS),
+		ask(PS, PS_RUNNING_ARGUMENTS),
 		readFootprints(ask),
 		readSystemMemory({
 			platform: process.platform,
@@ -224,7 +223,7 @@ export async function processAt(
 	pid: number,
 ): Promise<RunningProcess | undefined> {
 	const { code, signal, stdout, stderr } = await runToEnd({
-		file: "/bin/ps",
+		file: PS,
 		args: runningArguments(pid),
 		env: psEnvironment(await childEnvironmentMade()),
 		timeoutMs: READING_TIMEOUT_MS,

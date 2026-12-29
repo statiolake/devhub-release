@@ -9,7 +9,8 @@
  * Pure.
  */
 
-import { clockTime } from "./clockTime.js";
+import type { AgentProfileId } from "./ids.js";
+import { clockTime, resetsWords } from "./clockTime.js";
 import type { Unusable } from "./orchestratorPurposes.js";
 import {
   NO_PLAN_LIMITS,
@@ -20,7 +21,7 @@ import {
 
 /** One profile the Agent can be switched to. */
 export interface AgentProfileChoice {
-  readonly id: string;
+  readonly id: AgentProfileId;
   readonly label: string;
   /** The profile the Agent runs from now. */
   readonly current: boolean;
@@ -84,7 +85,7 @@ export function profileLeftWords(
         now,
       );
       parts.push(
-        `${usageWindowWords(one.window)} 残り ${usageShareWords(usedPercent === undefined ? undefined : 100 - usedPercent)}${resetsAt === undefined ? "" : `（${clockTime(resetsAt, now)} にリセット）`}`,
+        `${usageWindowWords(one.window)} 残り ${usageShareWords(usedPercent === undefined ? undefined : 100 - usedPercent)}${resetsAt === undefined ? "" : `（${resetsWords(resetsAt, now)}）`}`,
       );
     }
   if (

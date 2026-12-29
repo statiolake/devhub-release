@@ -5,6 +5,13 @@
  * the broker has read, main takes as it is.
  */
 
+import { isWhole } from "../jsonValue.js";
+import {
+  agentIdWritten,
+  workspaceIdWritten,
+  type AgentId,
+  type WorkspaceId,
+} from "../ids.js";
 import { isRecord } from "../record.js";
 import type {
   Decoration,
@@ -47,6 +54,18 @@ export function argumentReaders(refused: (why: string) => Error) {
     if (typeof value !== "string") throw refused(`${what} must be text`);
     return value;
   };
+  /** A Workspace by its id; whether it is open is the member's to say. */
+  const workspace = (value: Given): WorkspaceId => {
+    const id = workspaceIdWritten(text(value, "the Workspace's id"));
+    if (id === undefined) throw refused("the Workspace's id must be one word");
+    return id;
+  };
+  /** An Agent by its id; whether it is there is the member's to say. */
+  const agent = (value: Given): AgentId => {
+    const id = agentIdWritten(text(value, "the Agent's id"));
+    if (id === undefined) throw refused("the Agent's id must be one word");
+    return id;
+  };
   const list = (value: Given, what: string): readonly JsonValue[] => {
     if (!Array.isArray(value)) throw refused(`${what} must be a list`);
     return value;
@@ -71,9 +90,9 @@ export function argumentReaders(refused: (why: string) => Error) {
     return word;
   };
   const place = (value: Given, what: string): number => {
-    if (!Number.isSafeInteger(value) || (value as number) < 1)
+    if (!isWhole(value, 1))
       throw refused(`${what} must be a whole number of 1 or more`);
-    return value as number;
+    return value;
   };
   const range = (value: Given, what: string): Range => {
     const of = record(value, what);
@@ -117,6 +136,8 @@ export function argumentReaders(refused: (why: string) => Error) {
   };
   return {
     text,
+    workspace,
+    agent,
     list,
     /**
      * The list of `kind` that `member` takes, where its row says it is, each

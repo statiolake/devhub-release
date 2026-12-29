@@ -13,6 +13,8 @@ import {
   type SplitAxis,
   type SplitNode,
   sum,
+  flowsInto,
+  sizeAlong,
 } from "./layoutShape.js";
 
 /**
@@ -100,14 +102,33 @@ export function withNodes(
   };
 }
 
+/**
+ * `root` with the nodes `by` answers another for in their places: each keeps
+ * its place's share, and what is put in is not looked into.
+ */
+export function withReplaced(
+  root: LayoutNode,
+  by: (node: LayoutNode) => LayoutNode | undefined,
+): LayoutNode {
+  const other = by(root);
+  if (other !== undefined) return other;
+  return root.kind === "pane"
+    ? root
+    : {
+        ...root,
+        children: root.children.map((child) => ({
+          ...child,
+          node: withReplaced(child.node, by),
+        })),
+      };
+}
+
 /** `node`'s own children where a split of `axis` takes them for its (`normal`), else itself. */
 export function asChildren(
   node: LayoutNode,
   axis: SplitAxis,
 ): readonly LayoutChild[] {
-  return node.kind === "split" && node.axis === axis && node.bound !== true
-    ? node.children
-    : [{ node, weight: 1 }];
+  return flowsInto(node, axis) ? node.children : [{ node, weight: 1 }];
 }
 
 /** `node` as what comes into a split of `axis` (`cameIn`), `weight` in all. */
@@ -209,6 +230,6 @@ export function withFixed(
   if (node.kind !== "pane") return node;
   return {
     ...node,
-    fixed: { ...node.fixed, [axis === "row" ? "width" : "height"]: pixels },
+    fixed: { ...node.fixed, [sizeAlong(axis)]: pixels },
   };
 }

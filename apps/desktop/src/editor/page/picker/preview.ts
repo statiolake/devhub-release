@@ -14,6 +14,9 @@
  * (`PreviewSaid`).
  */
 
+import type { EditorFileAt } from "../../../model/editorFileAt";
+import type { MonospaceFont } from "../../../model/fontFamily";
+import { failedRead } from "../files";
 import { RETRY_LABEL } from "../../../model/noticeWords";
 import type { EditorFileReadWire } from "../../../ipc/editorFiles";
 import { baseName } from "../../../model/pathNames";
@@ -22,15 +25,10 @@ import { unopenedOf, type UnopenedFile } from "../files";
 import { layoutOnResize } from "../layoutOnResize";
 import { readingOptions, wrappingFor } from "../../monaco/options";
 import { languageForPath } from "../../monaco/languageConfig";
-import { failureWords } from "../../../shell/failure";
 
 /** What the preview shows: a file (absolute), and where in it. */
-export interface ItemPreviewTarget {
-  readonly path: string;
-  /** The 1-based line to reveal and highlight. */
-  readonly line?: number;
-  /** A match on that line: UTF-16 columns, 1-based; `length` 0 for none. */
-  readonly column?: number;
+export interface ItemPreviewTarget extends Omit<EditorFileAt, "end"> {
+  /** Of the match at `line` and `column`, in UTF-16 columns; 0 for none. */
   readonly length?: number;
 }
 
@@ -44,11 +42,7 @@ export interface ItemPreviewPorts {
   ): Promise<monaco.editor.ITextModel | UnopenedFile | undefined>;
   /** A file of more than `atMost` bytes is not read: it says it is large. */
   readFile(path: string, atMost: number): Promise<EditorFileReadWire>;
-  readonly font: {
-    readonly fontFamily: string;
-    readonly fontSize: number;
-    readonly lineHeight: number;
-  };
+  readonly font: MonospaceFont;
 }
 
 /** Files bigger than this are not previewed (a log, a bundle). */
@@ -220,7 +214,7 @@ export class ItemPreview {
     try {
       file = await this.ports.readFile(path, MAX_PREVIEW);
     } catch (error: unknown) {
-      file = { kind: "refused", reason: failureWords(error), failed: true };
+      file = failedRead(error);
     }
     switch (file.kind) {
       case "absent":

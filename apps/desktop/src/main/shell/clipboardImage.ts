@@ -11,11 +11,10 @@
  * not trusted to have sent what it says it sent.
  */
 
+import { pictureKindOf } from "../../model/pictures.js";
+import { bufferOf } from "../../model/bytes.js";
 import { electron } from "../electron.js";
 import { Refusal } from "../../model/refusal.js";
-
-/** The eight bytes every PNG starts with. */
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 /** Far beyond any diagram at 2x; past it the page has sent something else. */
 export const MAX_CLIPBOARD_PNG_BYTES = 64 * 1024 * 1024;
@@ -28,13 +27,10 @@ export function clipboardPng(value: Uint8Array): Buffer {
 			"画像が大きすぎるため、コピーできません。",
 		);
 	}
-	if (
-		value.byteLength < PNG_SIGNATURE.length ||
-		PNG_SIGNATURE.some((byte, at) => value[at] !== byte)
-	) {
+	if (pictureKindOf(value)?.mediaType !== "image/png") {
 		throw new Error("The image to copy is not a PNG.");
 	}
-	return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+	return bufferOf(value);
 }
 
 /** Write the PNG `value` to the clipboard as an image, or reject why not. */

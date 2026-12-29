@@ -7,16 +7,19 @@
  * it, and joined by what arrives while it stands.
  */
 
+import { anAgentId } from "../../model/ids.testKit";
+import type { AgentId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TrustItemWire, TrustReviewWire } from "../../ipc/trust";
+import type { TrustItem } from "../../model/trust";
+import type { TrustReviewWire } from "../../ipc/trust";
 import { TrustReview } from "./TrustReview";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId";
 
 afterEach(cleanup);
 
-const agent = (name: string) =>
+const agent = (name: AgentId) =>
   ({ name, waits: "agent", agentId: name }) as const;
 
 /** What the facts under `row` say, by label. */
@@ -32,7 +35,7 @@ const REPOSITORY = "repository\0local\0/Users/me/work/app/.git";
 const FOLDER = "folder\0local\0/Users/me/work/notes";
 const SERVER = "server\0ssh:box\0abc";
 
-const repository: TrustItemWire = {
+const repository: TrustItem = {
   kind: "unit",
   key: REPOSITORY,
   unit: {
@@ -46,7 +49,7 @@ const repository: TrustItemWire = {
   ancestors: ["/Users/me/work", "/Users/me", "/Users"],
 };
 
-const folder: TrustItemWire = {
+const folder: TrustItem = {
   kind: "unit",
   key: FOLDER,
   unit: {
@@ -60,7 +63,7 @@ const folder: TrustItemWire = {
   ancestors: ["/Users/me/work", "/Users/me", "/Users"],
 };
 
-const server: TrustItemWire = {
+const server: TrustItem = {
   kind: "mcp-server",
   key: SERVER,
   machine: machineOfHost("box"),
@@ -113,8 +116,11 @@ const server: TrustItemWire = {
 const review: TrustReviewWire = {
   sheetId: "b1",
   entries: [
-    { item: repository, requesters: [agent("Reviewer"), agent("Writer")] },
-    { item: server, requesters: [agent("Builder")] },
+    {
+      item: repository,
+      requesters: [agent(anAgentId("Reviewer")), agent(anAgentId("Writer"))],
+    },
+    { item: server, requesters: [agent(anAgentId("Builder"))] },
   ],
 };
 
@@ -212,7 +218,7 @@ describe("the trust question", () => {
   describe("with one thing to trust", () => {
     const alone: TrustReviewWire = {
       sheetId: "b1",
-      entries: [{ item: folder, requesters: [agent("Notes")] }],
+      entries: [{ item: folder, requesters: [agent(anAgentId("Notes"))] }],
     };
     const button = (name: string) => screen.getByRole("button", { name });
 
@@ -232,7 +238,7 @@ describe("the trust question", () => {
         <TrustReview
           review={{
             sheetId: "b1",
-            entries: [{ item, requesters: [agent("A")] }],
+            entries: [{ item, requesters: [agent(anAgentId("A"))] }],
           }}
           onAnswer={vi.fn()}
         />,
@@ -314,7 +320,10 @@ describe("the trust question", () => {
           entries: [
             {
               item: folder,
-              requesters: [{ name: "x", waits: "editor" }, agent("A")],
+              requesters: [
+                { name: "x", waits: "editor" },
+                agent(anAgentId("A")),
+              ],
             },
           ],
         }}
@@ -375,8 +384,8 @@ describe("the trust question", () => {
         review={{
           sheetId: "b2",
           entries: [
-            { item: repository, requesters: [agent("Reviewer")] },
-            { item: folder, requesters: [agent("Notes")] },
+            { item: repository, requesters: [agent(anAgentId("Reviewer"))] },
+            { item: folder, requesters: [agent(anAgentId("Notes"))] },
           ],
         }}
         onAnswer={onAnswer}
@@ -432,7 +441,10 @@ describe("the trust question", () => {
     fireEvent.click(rows()[0]!);
     const more = {
       ...review,
-      entries: [...review.entries, { item: folder, requesters: [agent("N")] }],
+      entries: [
+        ...review.entries,
+        { item: folder, requesters: [agent(anAgentId("N"))] },
+      ],
     };
     rerender(<TrustReview review={more} onAnswer={onAnswer} />);
     expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual([

@@ -23,14 +23,21 @@
  * session's tokens stay the Agent's after it is closed and after a restart.
  */
 
+import { WaitingWrites } from "../storage/waitingWrites.js";
+import type {
+	TokenQuery,
+	TokenSourceState,
+	ApiCredit,
+	TokenReport,
+} from "../../model/tokenUsage.js";
 import type { SessionId } from "../../model/ids.js";
 import {
 	claudeSubagentLabel,
 	claudeSubagentMeta,
 	claudeTranscriptOf,
+	type TranscriptOf,
 } from "../agent/conversation/claude/sessionFiles.js";
 import { rolloutThread } from "../agent/conversation/codex/sessionFiles.js";
-import type { ReadExtraUsage } from "../../model/usageClis.js";
 import { failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
 import type { LiveRequest, UsageRecord } from "../../model/tokenRequest.js";
@@ -44,8 +51,7 @@ import {
 	resolveRange,
 	type PlanWindows,
 	type SessionOwner,
-	type TokenTask,
-	type TokenWorkspace,
+	type TokenReportInput,
 } from "../../model/tokenReport.js";
 import {
 	claudeUsage,
@@ -54,12 +60,6 @@ import {
 	type TokenCli,
 	type TranscriptState,
 } from "../../model/tokenTranscripts.js";
-import type {
-	ApiCreditWire,
-	TokenQueryWire,
-	TokenReportWire,
-	TokenSourceWire,
-} from "../../ipc/tokenUsage.js";
 import {
 	READ_BUDGET_BYTES,
 	type ListedFile,
@@ -68,14 +68,9 @@ import {
 	type TranscriptRoot,
 } from "./transcriptMachine.js";
 import { type MachineId, isThisMachine } from "../../model/machineId.js";
-import type { FileBehind } from "../storage/unwrittenFiles.js";
-import {
-	couldNotWrite,
-	isBehind,
-	isWritten,
-} from "../storage/unwrittenFiles.js";
 import type { Billed } from "./importEarlier.js";
 import type { UsageStore } from "./usageStore.js";
+import { DAY_MS } from "../../model/clock.js";
 
 /** How much of one file one reading reads. */
 export const CHUNK_BYTES = 4 * 1024 * 1024;
@@ -87,7 +82,7 @@ const SOURCE_BUDGET_BYTES = {
 /** An SSH host's folders are read again no sooner than this. */
 export const REMOTE_EVERY_MS = 60_000;
 /** How long after its last line a transcript is looked at still: 35 days. */
-export const TRANSCRIPTS_BACK_MS = 35 * 24 * 60 * 60 * 1000;
+export const TRANSCRIPTS_BACK_MS = 35 * DAY_MS;
 
 export interface TokenSource {
 	readonly root: TranscriptRoot;
@@ -101,23 +96,16 @@ export interface LostSource {
 }
 
 /** What a report needs of the app besides the requests. */
-export interface TokenReportContext {
-	readonly tasks: readonly TokenTask[];
-	readonly workspaces: readonly TokenWorkspace[];
+export interface TokenReportContext
+	extends Pick<TokenReportInput, "tasks" | "workspaces">,
+		Partial<Pick<TokenReportInput, "ownerOf">>,
+		Pick<TokenReport, "extraUsage"> {
 	readonly windows: PlanWindows;
-	/** Who ran a session DevHub has no owner of its own for (tasks, session metadata). */
-	readonly ownerOf?: (
-		machine: MachineId,
-		cli: string,
-		session: SessionId,
-	) => SessionOwner | undefined;
 	/** This month on the API, where it is used: the report carries `api`. */
 	readonly api?: {
 		/** The month's credit as last read (`apiSpend.ts`). */
-		readonly credit: ApiCreditWire;
+		readonly credit: ApiCredit;
 	};
-	/** Claude's extra usage this month, as its usage endpoint last said. */
-	readonly extraUsage?: ReadExtraUsage;
 }
 
 export interface TokenUsageDeps {
@@ -142,12 +130,6 @@ export interface HeardUse {
 	readonly api: boolean;
 }
 
-/** A transcript's path, as what it is a transcript of. */
-export interface TranscriptOf {
-	readonly session: SessionId;
-	readonly subagent?: string;
-}
-
 /** What `path`, under `cli`'s root, is the transcript of; undefined: not one. */
 export function transcriptOfFile(
 	cli: TokenCli,
@@ -164,7 +146,7 @@ export const sourceKey = (root: TranscriptRoot) =>
 	`${root.machine}\u0000${root.cli}\u0000${root.root}`;
 /** Why what Claude used on the machine of `sources` is not all read. */
 function unreadOf(
-	sources: readonly (LostSource | TokenSourceWire)[],
+	sources: readonly (LostSource | TokenSourceState)[],
 ): SpendUnread | undefined {
 	let reading = false;
 	for (const source of sources) {
@@ -176,24 +158,48 @@ function unreadOf(
 	return reading ? { kind: "reading" } : undefined;
 }
 
-export class TokenUsageService implements FileBehind {
-	readonly #status = new Map<string, TokenSourceWire>();
+/** When the other machines' transcripts are read: once it is time again, or at once. */
+export type RemoteRead = "due" | "now";
+
+/** A piece of a transcript that was read, and where the reading of its file stood before it. */
+interface TranscriptPart {
+	readonly root: TranscriptRoot;
+	readonly file: ListedFile;
+	readonly of: TranscriptOf;
+	readonly start: number;
+	readonly data: Buffer;
+	readonly state: TranscriptState;
+}
+
+export class TokenUsageService {
+	readonly #status = new Map<string, TokenSourceState>();
 	readonly #remoteAt = new Map<string, number>();
 	/** Subagent meta files already looked at, so a missing one is not asked again. */
 	readonly #labelsAsked = new Set<string>();
 	#earlier: Promise<void> | undefined;
 	#reading: Promise<void> | undefined;
-	/** Heard, and not in the store yet. */
-	#waiting: HeardUse[] = [];
-	/** When the first of those could not be written. */
-	#since = "";
+	/** Heard, and in the store or waiting to be. */
+	readonly #heard: WaitingWrites<HeardUse>;
 	/** Why this machine's Claude transcripts are not all read; the first reading is one to come. */
 	#unread: SpendUnread | undefined = { kind: "reading" };
 
-	constructor(private readonly deps: TokenUsageDeps) {}
-
-	get path(): string {
-		return this.deps.path;
+	constructor(private readonly deps: TokenUsageDeps) {
+		this.#heard = new WaitingWrites({
+			path: deps.path,
+			missing: (since) => `${since} 以後に使用したトークン`,
+			write: (uses) => {
+				deps.store.heard(
+					uses.map(({ cli, owner, request, api }) => ({
+						machine: owner.machine,
+						cli,
+						session: request.session,
+						owner,
+						request,
+						api,
+					})),
+				);
+			},
+		});
 	}
 
 	/** Every request kept, the oldest first. */
@@ -206,42 +212,7 @@ export class TokenUsageService implements FileBehind {
 	 * written waits in memory and is tried again (`unwrittenFiles.ts`).
 	 */
 	heard(uses: readonly HeardUse[]): void {
-		if (uses.length === 0) return;
-		const behind = this.#waiting.length > 0;
-		this.#waiting.push(...uses);
-		if (behind) return;
-		this.#since = new Date().toLocaleString();
-		isBehind(this);
-		this.again();
-	}
-
-	flush(): void {
-		if (this.#waiting.length === 0) return;
-		try {
-			this.deps.store.heard(
-				this.#waiting.map(({ cli, owner, request, api }) => ({
-					machine: owner.machine,
-					cli,
-					session: request.session,
-					owner,
-					request,
-					api,
-				})),
-			);
-		} catch (error: unknown) {
-			couldNotWrite(this, error, `${this.#since} 以後に使用したトークン`);
-			throw error;
-		}
-		this.#waiting = [];
-		isWritten(this, true);
-	}
-
-	again(): void {
-		try {
-			this.flush();
-		} catch {
-			// Told as every file's is (`couldNotWrite`).
-		}
+		this.#heard.add(uses);
 	}
 
 	/** What DevHub sees each Agent run now: kept as the session's owner. */
@@ -288,7 +259,7 @@ export class TokenUsageService implements FileBehind {
 				...apiBilledCost([
 					...this.deps.store.requests(from, to, "api"),
 					// Not written yet, and spent all the same.
-					...this.#waiting.flatMap(({ api, request }) =>
+					...this.#heard.waiting.flatMap(({ api, request }) =>
 						api && request.at >= from && request.at <= to ? [request] : [],
 					),
 				]),
@@ -312,7 +283,7 @@ export class TokenUsageService implements FileBehind {
 	}
 
 	/** One reading: this Mac's folders, and the hosts' when they are due. */
-	refresh(options: { readonly remote?: "due" | "now" } = {}): Promise<void> {
+	refresh(options: { readonly remote?: RemoteRead } = {}): Promise<void> {
 		if (this.#reading) return this.#reading;
 		const reading = this.#read(options.remote ?? "due").finally(() => {
 			this.#reading = undefined;
@@ -321,7 +292,7 @@ export class TokenUsageService implements FileBehind {
 		return reading;
 	}
 
-	async #read(remote: "due" | "now"): Promise<void> {
+	async #read(remote: RemoteRead): Promise<void> {
 		this.#earlier ??= this.deps.earlier(this.deps.store);
 		await this.#earlier;
 		const now = this.deps.now();
@@ -377,16 +348,11 @@ export class TokenUsageService implements FileBehind {
 	/** Whether some of its files are left to read. */
 	async #readSource(source: TokenSource): Promise<boolean> {
 		const { root } = source;
-		const days = Math.ceil(TRANSCRIPTS_BACK_MS / (24 * 60 * 60 * 1000)) + 1;
+		const days = Math.ceil(TRANSCRIPTS_BACK_MS / DAY_MS) + 1;
 		const listed = await source.machine.list(root, days);
 		const there = new Set(listed.map((one) => one.path));
 		const { store } = this.deps;
-		const wanted: {
-			file: ListedFile;
-			of: TranscriptOf;
-			start: number;
-			state: TranscriptState;
-		}[] = [];
+		const wanted: Omit<TranscriptPart, "root" | "data">[] = [];
 		for (const file of listed) {
 			const of = transcriptOfFile(root.cli, root.root, file.path);
 			if (of === undefined) continue;
@@ -469,17 +435,7 @@ export class TokenUsageService implements FileBehind {
 		return left;
 	}
 
-	#ingest(
-		read: {
-			readonly root: TranscriptRoot;
-			readonly file: ListedFile;
-			readonly of: TranscriptOf;
-			readonly start: number;
-			readonly data: Buffer;
-			readonly state: TranscriptState;
-		},
-		label: string | undefined,
-	): void {
+	#ingest(read: TranscriptPart, label: string | undefined): void {
 		const { root, file, of, start } = read;
 		let { state } = read;
 		let data: Uint8Array = read.data;
@@ -523,12 +479,12 @@ export class TokenUsageService implements FileBehind {
 		);
 	}
 
-	sources(): readonly TokenSourceWire[] {
+	sources(): readonly TokenSourceState[] {
 		return [...this.#status.values()];
 	}
 
 	/** A report, from what is kept so far. */
-	report(query: TokenQueryWire, context: TokenReportContext): TokenReportWire {
+	report(query: TokenQuery, context: TokenReportContext): TokenReport {
 		const now = this.deps.now();
 		const ownerOf = (machine: MachineId, cli: string, session: SessionId) =>
 			this.ownerOf(machine, cli, session) ??
@@ -552,7 +508,7 @@ export class TokenUsageService implements FileBehind {
 	}
 
 	#build(
-		query: TokenQueryWire,
+		query: TokenQuery,
 		context: TokenReportContext,
 		now: number,
 		ownerOf: (
@@ -560,7 +516,7 @@ export class TokenUsageService implements FileBehind {
 			cli: string,
 			session: SessionId,
 		) => SessionOwner | undefined,
-	): TokenReportWire {
+	): TokenReport {
 		const range = resolveRange(query.range, now, context.windows, {
 			...(query.from === undefined ? {} : { from: query.from }),
 			...(query.to === undefined ? {} : { to: query.to }),

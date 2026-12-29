@@ -13,6 +13,7 @@
  * normalised here: `lineComment` may be a string or `{ comment, noIndent }`.
  */
 
+import { baseName } from "../../model/pathNames";
 import { vimError } from "../../model/vimErrors";
 import type { Language, Languages } from "../core/languageFeatures";
 import type { OptionBinding } from "../core/optionStore";
@@ -118,7 +119,7 @@ export function filetypeBinding(
  */
 export function languageForPath(path: string | undefined): string {
   if (path === undefined) return "plaintext";
-  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  const name = baseName(path).toLowerCase();
   const languages = monaco.languages.getLanguages();
   const named = languages.find((language) =>
     language.filenames?.some((file) => file.toLowerCase() === name),

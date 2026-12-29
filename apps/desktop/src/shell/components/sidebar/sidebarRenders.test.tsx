@@ -12,6 +12,9 @@
  * (`workspaceRowFacts`), an Agent row its note (`agentNote`).
  */
 
+import { aWorkspaceId } from "../../../model/ids.testKit";
+import type { WorkspaceId } from "../../../model/ids";
+import { bareSnapshot } from "../../snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +22,12 @@ import type { AppSnapshotWire } from "../../../ipc/appShell";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import {
+  agentRow,
+  workspaceRow,
+  SCRATCH_ID,
+  scratchWorkspace,
+} from "../../../ipc/appShell.testKit";
 import { fakeOf } from "../../../model/fake.testKit";
 
 const drawn = vi.hoisted(() => ({
@@ -68,53 +76,35 @@ afterEach(() => {
 
 const WORKSPACES = 20;
 
-function agent(id: string, workspaceId: string, status = "idle") {
-  return {
-    id,
-    workspaceId,
-    ordinal: 0,
-    name: id,
-    profile: { id: "p", kind: "claude", chosenModel: undefined },
+function agent(id: string, workspaceId: WorkspaceId, status = "idle") {
+  return agentRow(id, workspaceId, {
     drawn: { status: status, unread: undefined },
-    close: { kind: "idle" },
-    activity: undefined,
-  };
+  });
 }
 
 function workspace(n: number, status = "idle") {
-  const id = `w-${String(n)}`;
-  return {
-    id,
-    label: `project-${String(n)}`,
-    location: { kind: "local" },
+  const id = aWorkspaceId(`w-${String(n)}`);
+  return workspaceRow(id, `project-${String(n)}`, {
     root: `/home/example/project-${String(n)}`,
     displayRoot: `~/project-${String(n)}`,
     key: `/home/example/project-${String(n)}`,
-    state: { kind: "available" },
-    pinned: true,
-    close: { kind: "idle" },
-    canCreateAgent: true,
     agents: [agent(`a-${String(n)}`, id, status)],
-  };
+  });
 }
 
 /** The projection, with Workspace `working`'s Agent working. */
 function snapshot(working?: number, revision = 1): AppSnapshotWire {
-  return structuredClone({
-    schemaVersion: 1,
-    revision,
-    readiness: "ready",
-    selection: { context: ON_SCRATCH },
-    sidebar: { width: 248 },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
-    workspaces: [
-      scratchWorkspace({ agents: [] as never }),
-      ...Array.from({ length: WORKSPACES }, (_, index) =>
-        workspace(index + 1, index + 1 === working ? "working" : "idle"),
-      ),
-    ],
-  }) as unknown as AppSnapshotWire;
+  return structuredClone(
+    bareSnapshot({
+      revision,
+      workspaces: [
+        scratchWorkspace({ agents: [] as never }),
+        ...Array.from({ length: WORKSPACES }, (_, index) =>
+          workspace(index + 1, index + 1 === working ? "working" : "idle"),
+        ),
+      ],
+    }),
+  ) as unknown as AppSnapshotWire;
 }
 
 const context = fakeOf<SidebarValue>("SidebarValue", {

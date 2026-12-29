@@ -19,7 +19,12 @@
  * press on the box, which focuses the field and leaves the recording running.
  */
 
-import { megabytes } from "../../model/amounts";
+import { goOnAt } from "../fieldCaret";
+import { shellBridge } from "../window/bridge";
+import { isLeaving } from "../components/shell/leavesBy";
+import { busyMarks } from "../components/busyMarks";
+import { RETRY_LABEL } from "../../model/noticeWords";
+import { isComing } from "../../model/voiceInput";
 import { displayKeys } from "../../model/keyNotation";
 import {
   useCallback,
@@ -27,9 +32,10 @@ import {
   useState,
   type KeyboardEvent,
   type RefObject,
+  useMemo,
 } from "react";
 import type { VoiceApi } from "../../ipc/voice";
-import { downloadPercent, type VoiceLanguage } from "../../model/voiceInput";
+import type { VoiceLanguage } from "../../model/voiceInput";
 import {
   hasDictated,
   LANGUAGE_LABELS,
@@ -42,12 +48,19 @@ import {
 import { placeCommandOf, placeKeys } from "../../editor/page/personKeymap";
 import { BusyGlyph } from "../components/BusyGlyph";
 import { MicIcon } from "./icons";
-import { storage, useDictation, type Dictation } from "./useDictation";
+import {
+  isWithoutVoice,
+  storage,
+  useDictation,
+  type Dictation,
+  type DictationPhase,
+} from "./useDictation";
 
 export interface FieldDictation {
   readonly dictation: Dictation;
   readonly language: VoiceLanguage;
   readonly cycleLanguage: () => void;
+
   /**
    * The field's own keys for dictation: ⌘⇧M starts or stops, Esc throws a
    * recording away (and goes no further, so it neither stops a turn nor
@@ -58,14 +71,13 @@ export interface FieldDictation {
   readonly onFieldFocus: () => void;
 }
 
-export function useFieldDictation({
-  voice,
-  reportFailure,
-  field,
-  text,
-  setText,
-  onWords,
-}: {
+/** This page's dictation, where it has one: a phone's has none. */
+export function useVoiceHere(): VoiceApi | undefined {
+  return useMemo(() => shellBridge().voice as VoiceApi | undefined, []);
+}
+
+/** A field the voice writes into: the field, its words, and how they change. */
+export interface DictatedField {
   readonly voice: VoiceApi | undefined;
   readonly reportFailure: (error: unknown) => void;
   readonly field: RefObject<HTMLTextAreaElement | null>;
@@ -75,7 +87,16 @@ export function useFieldDictation({
   readonly setText: (update: (current: string) => string) => void;
   /** Words went in. */
   readonly onWords?: () => void;
-}): FieldDictation {
+}
+
+export function useFieldDictation({
+  voice,
+  reportFailure,
+  field,
+  text,
+  setText,
+  onWords,
+}: DictatedField): FieldDictation {
   const [language, setLanguage] = useState<VoiceLanguage>(() =>
     savedLanguage(storage()),
   );
@@ -111,11 +132,7 @@ export function useFieldDictation({
             current === from.text);
         const next = placeDictation(current, from, words);
         anchor.current = next.anchor;
-        if (following)
-          requestAnimationFrame(() => {
-            input?.focus();
-            input?.setSelectionRange(next.caret, next.caret);
-          });
+        if (following) goOnAt(input, next.caret);
         return next.text;
       });
       onWords?.();
@@ -137,7 +154,7 @@ export function useFieldDictation({
       dictation.toggle();
       return true;
     }
-    if (event.key === "Escape" && dictation.cancel()) {
+    if (isLeaving(event.nativeEvent) && dictation.cancel()) {
       event.preventDefault();
       event.stopPropagation();
       return true;
@@ -170,7 +187,7 @@ export function DictationTentative({
         role="status"
         data-failed={failed || undefined}
       >
-        <span>{setupLine(dictation)}</span>
+        <span>{dictation.reason}</span>
         {failed ? (
           <button
             type="button"
@@ -179,7 +196,7 @@ export function DictationTentative({
             data-size="small"
             onClick={dictation.retry}
           >
-            再試行
+            {RETRY_LABEL}
           </button>
         ) : null}
       </div>
@@ -201,20 +218,6 @@ export function DictationTentative({
   );
 }
 
-/** What the setup line says. */
-function setupLine(dictation: Dictation): string {
-  const step = dictation.step;
-  if (step?.kind === "downloading") {
-    const percent = downloadPercent(step.received, step.total);
-    return `音声認識モデルをダウンロード中…${
-      percent === undefined
-        ? ""
-        : ` ${String(percent)}%（${megabytes(step.received)} / ${megabytes(step.total!)}）`
-    }`;
-  }
-  return dictation.reason ?? "";
-}
-
 /** What a press still waits on, as its tooltip says it; a press gives up (or stops). */
 const WAITING_TITLES = {
   microphone: "マイクを起動中… — もう一度押すと中止",
@@ -223,7 +226,7 @@ const WAITING_TITLES = {
 
 /** What a press does, and the key that does the same (`field:dictate`). */
 function dictationTitle(
-  phase: "idle" | "starting" | "recording" | "transcribing",
+  phase: Exclude<DictationPhase, "unavailable" | "setup">,
 ): string {
   const keys = placeKeys("field", "dictate");
   const byKey = keys === undefined ? "" : `（${keys}）`;
@@ -263,13 +266,10 @@ export function DictationControls({
   const unavailable = phase === "unavailable";
   // What a press asked for is on its way: Busy, from the press on.
   const busy =
-    waitingFor !== undefined ||
-    (phase === "setup" &&
-      (dictation.step?.kind === "downloading" ||
-        dictation.step?.kind === "verifying"));
+    waitingFor !== undefined || (phase === "setup" && isComing(dictation.step));
   return (
     <>
-      {phase !== "unavailable" && phase !== "setup" ? (
+      {!isWithoutVoice(phase) ? (
         <button
           type="button"
           className="mac-button conversation-dictation-language"
@@ -298,8 +298,7 @@ export function DictationControls({
         // Unavailable is drawn so, and still pressed: the press says why.
         aria-disabled={unavailable || undefined}
         data-waiting={waitingFor}
-        data-busy={busy ? "" : undefined}
-        aria-busy={busy || undefined}
+        {...busyMarks(busy)}
         title={
           unavailable || phase === "setup"
             ? dictation.reason

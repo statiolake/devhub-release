@@ -1,15 +1,7 @@
+import { codeOf } from "./domainError.testKit.js";
 import { describe, expect, it } from "vitest";
-import { DomainError, DomainErrorCode } from "./domainError.js";
+import { DomainErrorCode } from "./domainError.js";
 import { gitHubRepositoryOf, remoteIdentity } from "./remoteIdentity.js";
-
-function codeOf(run: () => unknown): DomainErrorCode | undefined {
-  try {
-    run();
-  } catch (error) {
-    return error instanceof DomainError ? error.code : undefined;
-  }
-  return undefined;
-}
 
 describe("remote identity", () => {
   it("normalises https and ssh aliases without credentials", () => {
@@ -21,6 +13,16 @@ describe("remote identity", () => {
     expect(https).toBe("github.com/owner/repo");
     expect(ssh).toBe(https);
     expect(scp).toBe(ssh);
+  });
+
+  it("reads a remote on an ssh alias, its user left to ssh, and no path as one", () => {
+    expect(remoteIdentity("gh:acme/App.git")).toBe("gh/acme/App");
+    expect(remoteIdentity("gh:acme/App.git")).toBe(
+      remoteIdentity("git@gh:acme/App.git"),
+    );
+    expect(codeOf(() => remoteIdentity("/srv/git/a:b"))).toBe(
+      DomainErrorCode.InvalidRemote,
+    );
   });
 
   it("drops only the scheme's own default port", () => {

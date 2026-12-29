@@ -24,17 +24,16 @@
 import { Listeners } from "../../model/listeners.js";
 import { join } from "node:path";
 
-import type {
-	VoiceConsentWire,
-	VoiceTurnedOn,
-	VoiceModelState,
-	VoiceSetupWire,
-	VoiceStatus,
-} from "../../ipc/voice.js";
+import type { VoiceConsentWire, VoiceTurnedOn } from "../../ipc/voice.js";
 import {
 	NO_RECOGNISER,
 	voiceStatusOf,
 	type VoiceModelId,
+	type VoiceStanding,
+	type VoiceModelState,
+	type VoiceStatus,
+	isComing,
+	downloadPercent,
 } from "../../model/voiceInput.js";
 import {
 	downloadModel as realDownload,
@@ -123,7 +122,7 @@ export class VoiceSetup {
 		this.#changed();
 	}
 
-	wire(): VoiceSetupWire {
+	wire(): VoiceStanding {
 		const settings = this.#deps.settings.read();
 		const chosen = this.#pin(settings.model);
 		const override =
@@ -173,6 +172,14 @@ export class VoiceSetup {
 		);
 	}
 
+	/** The settings, and the model they name; refused when there is none of that name. */
+	#chosen() {
+		const settings = this.#deps.settings.read();
+		const pin = this.#pin(settings.model);
+		if (pin === undefined) throw new Refusal(NO_SUCH_MODEL);
+		return { settings, pin };
+	}
+
 	/**
 	 * A press of the microphone while dictation cannot run: turn voice input
 	 * on (asking first when that downloads), or retry a failed download.
@@ -180,12 +187,9 @@ export class VoiceSetup {
 	 */
 	async setUp(): Promise<boolean> {
 		if (!this.#deps.recogniser) throw new Refusal(NO_RECOGNISER);
-		const settings = this.#deps.settings.read();
-		const pin = this.#pin(settings.model);
-		if (pin === undefined) throw new Refusal(NO_SUCH_MODEL);
+		const { settings, pin } = this.#chosen();
 		const state = this.#states.get(pin.id);
-		if (state?.kind === "downloading" || state?.kind === "verifying")
-			return true;
+		if (isComing(state)) return true;
 		if (settings.enabled && state?.kind === "failed") {
 			this.retry();
 			return true;
@@ -274,9 +278,7 @@ export class VoiceSetup {
 
 	/** Download again what failed, from where it stopped. */
 	retry(): void {
-		const settings = this.#deps.settings.read();
-		const pin = this.#pin(settings.model);
-		if (pin === undefined) throw new Refusal(NO_SUCH_MODEL);
+		const { settings, pin } = this.#chosen();
 		if (!settings.enabled)
 			throw new Refusal("音声入力がオフです。先にオンにしてください。");
 		if (this.#running === undefined && this.#needsDownload(pin))
@@ -337,9 +339,7 @@ export class VoiceSetup {
 			signal: controller.signal,
 			onProgress: ({ received, total }) => {
 				const percent =
-					total === undefined || total === 0
-						? Math.floor(received / 4_000_000)
-						: Math.floor((received / total) * 100);
+					downloadPercent(received, total) ?? Math.floor(received / 4_000_000);
 				if (percent === this.#lastPercent) return;
 				this.#lastPercent = percent;
 				this.#set(pin.id, { kind: "downloading", received, total });

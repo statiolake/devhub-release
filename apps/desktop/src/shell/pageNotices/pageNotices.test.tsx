@@ -8,6 +8,7 @@
  * reported rather than vanishing.
  */
 
+import { loopTurn } from "../../model/waiting.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -61,12 +62,6 @@ function outlet() {
       pressed?.(press);
     },
   };
-}
-
-/** The microtask a render's declarations are told after. */
-async function settled(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
 }
 
 function Declares({
@@ -167,7 +162,7 @@ describe("a page's notices", () => {
         />
       </Page>,
     );
-    await settled();
+    await loopTurn();
     expect(said.last()[0]).toMatchObject({
       technical: "exit code 1",
       actions: [],
@@ -181,7 +176,7 @@ describe("a page's notices", () => {
         <Declares notices={[failed("読み込めませんでした。")]} />
       </Page>,
     );
-    await settled();
+    await loopTurn();
     expect(said.last()).toEqual([
       {
         page: "page:w:agent:a",
@@ -197,7 +192,7 @@ describe("a page's notices", () => {
         <Declares notices={[failed("まだ読み取れません。")]} />
       </Page>,
     );
-    await settled();
+    await loopTurn();
     expect(said.last().map((one) => one.summary)).toEqual([
       "まだ読み取れません。",
     ]);
@@ -206,7 +201,7 @@ describe("a page's notices", () => {
         <Declares notices={[]} />
       </Page>,
     );
-    await settled();
+    await loopTurn();
     expect(said.last()).toEqual([]);
   });
 
@@ -221,7 +216,7 @@ describe("a page's notices", () => {
         />
       </Page>,
     );
-    await settled();
+    await loopTurn();
     expect(said.last()).toHaveLength(2);
     rerender(
       <Page>
@@ -231,7 +226,7 @@ describe("a page's notices", () => {
         />
       </Page>,
     );
-    await settled();
+    await loopTurn();
     expect(said.last().map((one) => one.summary)).toEqual(["二つ目"]);
   });
 
@@ -245,7 +240,7 @@ describe("a page's notices", () => {
         <Page page="page:w:agent:b">{null}</Page>
       </>,
     );
-    await settled();
+    await loopTurn();
     expect(said.last().map((one) => one.page)).toEqual(["page:w:agent:a"]);
     expect(pageNotices("page:w:agent:b")).toEqual([]);
   });
@@ -272,7 +267,7 @@ describe("a page's notices", () => {
         <Declares notices={[notice(latest)]} />
       </Page>,
     );
-    await settled();
+    await loopTurn();
     expect(said.last()[0]).toMatchObject({
       actions: [{ label: "続ける" }],
       closable: true,
@@ -317,7 +312,7 @@ describe("a page's notices", () => {
     );
     quiet.mockRestore();
     expect(String(thrown[0])).toMatch(/has no page/u);
-    expect(String(thrown[1])).toMatch(/share a key/u);
+    expect(String(thrown[1])).toMatch(/share an id/u);
   });
 
   it("says a notice declared in a document that connected nowhere as the window's failure", async () => {
@@ -330,7 +325,7 @@ describe("a page's notices", () => {
         <Declares notices={[failed("誰にも言えない")]} />
       </Page>,
     );
-    await settled();
+    await loopTurn();
     stop();
     expect(reported).toHaveLength(1);
     expect(reported[0]).toMatch(/page:w:agent:alone read have nowhere/u);

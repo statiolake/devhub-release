@@ -7,6 +7,8 @@
  * `custom` profile) runs as it is.
  */
 
+import { anExecResult } from "../runtime/runtime.testKit.js";
+import { aPtySpec } from "../pty/ptyServer.testKit.js";
 import { withCommandEnvironment } from "../agent/conversation/codex/commandEnvironment.js";
 import {
 	type SessionId,
@@ -106,21 +108,23 @@ function wired(
 	);
 	// The machine's PTY server: the Agent a round finds runs as pid 4242.
 	const server = new FakePtyServer(4242);
-	void server.spawn({
-		id: AGENT,
-		owner: { kind: "agent", agentId: AGENT },
-		workspaceId: WORKSPACE,
-		root: "/srv/api",
-		keepAfterExit: false,
-	});
-	for (const id of trust.earlier ?? [])
-		void server.spawn({
-			id,
-			owner: { kind: "agent-host", agentId: id },
+	void server.spawn(
+		aPtySpec({
+			id: AGENT,
+			owner: { kind: "agent", agentId: AGENT },
 			workspaceId: WORKSPACE,
 			root: "/srv/api",
-			keepAfterExit: false,
-		});
+		}),
+	);
+	for (const id of trust.earlier ?? [])
+		void server.spawn(
+			aPtySpec({
+				id,
+				owner: { kind: "agent-host", agentId: id },
+				workspaceId: WORKSPACE,
+				root: "/srv/api",
+			}),
+		);
 	server.spawn = spawn;
 	server.respawn = respawn;
 	const makeDirectory = vi.fn(() => Promise.resolve());
@@ -135,14 +139,11 @@ function wired(
 			names: {},
 			// A placement (`placeSecret`) answers where it put the file.
 			exec: (request: { readonly argv: readonly string[] }) =>
-				Promise.resolve({
-					code: 0,
-					signal: null,
-					stdout: Buffer.from(
-						`${HOME}/.devhub/secrets/${request.argv[4] ?? ""}\n`,
-					),
-					stderr: Buffer.alloc(0),
-				}),
+				Promise.resolve(
+					anExecResult({
+						stdout: `${HOME}/.devhub/secrets/${request.argv[4] ?? ""}\n`,
+					}),
+				),
 			ptyPlan: undefined,
 			deepestExisting: undefined,
 			linkAt: () => Promise.resolve(undefined),
@@ -150,7 +151,6 @@ function wired(
 	const wiring = wireAgents({
 		ptys: () => Promise.resolve(server),
 		model: () => model,
-		machineOf: () => THIS_MACHINE,
 		machineRuntime,
 		report:
 			trust.report ??

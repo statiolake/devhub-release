@@ -4,6 +4,7 @@
  * about its task; once it is over, the leader is told to catch up.
  */
 
+import { subjectKey } from "../../model/subject.js";
 import { shortId } from "../../model/idNames.js";
 import type { Agent } from "../../model/agent.js";
 import type { AgentId } from "../../model/ids.js";
@@ -15,7 +16,7 @@ import type { Task } from "../../model/tasks.js";
 import { recordTaking } from "../../model/taskPresence.js";
 import type { TaskAgent } from "../../model/taskAgents.js";
 import type { TaskStore } from "./taskStore.js";
-import type { OrchestratorEvent } from "./events.js";
+import { isScriptLine, type OrchestratorEvent } from "./events.js";
 import { injected } from "../../model/injectedTexts.js";
 import { forkSubjects } from "./forkDelivery.js";
 import { Refusal } from "../../model/refusal.js";
@@ -26,6 +27,7 @@ import type { Members } from "./members.js";
 import type { MemberWords } from "./memberWords.js";
 import type { Ledger } from "./ledger.js";
 import type { LeaderTurns } from "./leaderTurns.js";
+import { talkedWith } from "../../model/taskAgents.js";
 
 export interface DirectTalkPorts {
 	/** What the service was handed. */
@@ -99,7 +101,11 @@ export class DirectTalk {
 		);
 	}
 
-	/** Whether direct talk can hold for `agentId`: orchestrated, on a task. */
+	/**
+	 * Whether direct talk can hold for `agentId`: on an open task, whose loop
+	 * and leader are what it holds. One managed on no task is `orchestrated`
+	 * and has nothing to hold.
+	 */
 	canDirectTalk(
 		agentId: AgentId,
 		roster: readonly Agent[] = this.ports.host.agents(),
@@ -118,11 +124,7 @@ export class DirectTalk {
 		return new Set(
 			this.ports.store
 				.tasks()
-				.filter(
-					(task) =>
-						task.done === undefined &&
-						task.agents.some((one) => one.directTalk !== undefined),
-				)
+				.filter((task) => talkedWith(task).length > 0)
 				.map((task) => task.id),
 		);
 	}
@@ -167,20 +169,22 @@ export class DirectTalk {
 		if (
 			event.type.startsWith("person.") ||
 			event.type.startsWith("devhub.") ||
-			event.type.startsWith("custom.")
+			isScriptLine(event)
 		)
 			return false;
-		const direct = this.ports.store
-			.tasks()
-			.filter((task) => task.done === undefined)
-			.flatMap((task) =>
-				task.agents
-					.filter((one) => one.directTalk !== undefined)
-					.map((one) => ({ agentId: one.agentId, taskId: task.id })),
-			);
+		const direct = this.ports.store.tasks().flatMap((task) =>
+			talkedWith(task).map((one) => ({
+				agentId: one.agentId,
+				taskId: task.id,
+			})),
+		);
 		if (direct.length === 0) return false;
-		const agents = new Set(direct.map((one) => `agent ${one.agentId}`));
-		const tasks = new Set(direct.map((one) => `task ${String(one.taskId)}`));
+		const agents = new Set(
+			direct.map((one) => subjectKey({ kind: "agent", id: one.agentId })),
+		);
+		const tasks = new Set(
+			direct.map((one) => subjectKey({ kind: "task", id: one.taskId })),
+		);
 		const subjects = [...forkSubjects([event])];
 		return (
 			subjects.length > 0 &&
@@ -255,7 +259,7 @@ export class DirectTalk {
 	#directTalkOver(agentId: AgentId, taskId: TaskId): void {
 		const store = this.ports.store;
 		const task = store.task(taskId);
-		if (task === undefined || task.done !== undefined) return;
+		if (task === undefined) return;
 		// The loop says DevHub's words as its notice (`instructionMessage`).
 		this.ports.memberWords.words(taskId, "devhub", injected("direct_leave"));
 		const short = shortId(agentId);

@@ -12,27 +12,24 @@ import type { StatusItem } from "./registry";
 /** The classes an item is drawn in, by where it is: `status-bar`, `web-status`. */
 type Place = "status-bar" | "web-status";
 
-export function StatusGlyph({
-  item,
-  place,
-}: {
+interface PartProps {
   readonly item: StatusItem;
   readonly place: Place;
-}): ReactNode {
+}
+
+export function StatusGlyph({ item, place }: PartProps): ReactNode {
   return item.icon === undefined ? null : (
-    <span className={`${place}-icon`} aria-hidden="true">
+    <span
+      className={`status-item-icon ${place}-icon`}
+      data-tone={item.tone}
+      aria-hidden="true"
+    >
       {item.icon}
     </span>
   );
 }
 
-export function StatusWords({
-  item,
-  place,
-}: {
-  readonly item: StatusItem;
-  readonly place: Place;
-}): ReactNode {
+export function StatusWords({ item, place }: PartProps): ReactNode {
   return (
     <>
       <StatusGlyph item={item} place={place} />

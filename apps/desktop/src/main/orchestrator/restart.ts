@@ -48,7 +48,7 @@ export type OrchestratorRestartOutcome =
 	| {
 			readonly kind: "clean-restarted";
 			readonly agentId: AgentId;
-			readonly was: string;
+			readonly was: AgentId;
 			readonly requeued: number;
 	  }
 	| { readonly kind: "declined" };

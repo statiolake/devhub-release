@@ -13,7 +13,8 @@
  * typing takes nothing from them.
  */
 
-import { aWorkspaceId } from "../../../model/ids.testKit";
+import { workspaceRow } from "../../../ipc/appShell.testKit";
+import { aWorkspaceId, aPageId } from "../../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -69,9 +70,14 @@ const TERMINAL: ChildIdentity = {
   workspaceId: aWorkspaceId("w"),
   of: "terminal",
   page: "1",
-  pane: "1",
+  pane: aPageId("1"),
 };
-const AGENT: ChildIdentity = { ...TERMINAL, of: "agent", page: "2", pane: "2" };
+const AGENT: ChildIdentity = {
+  ...TERMINAL,
+  of: "agent",
+  page: "2",
+  pane: aPageId("2"),
+};
 
 /** A pane of the window, registered for the keyboard as `Region` does. */
 function Pane({
@@ -99,15 +105,9 @@ const RETRY_AND_MORE = {
 } as const;
 
 function unavailable(): WorkspaceWire {
-  return {
-    id: "workspace-1",
-    label: "example",
-    root: "/example",
-    displayRoot: "/example",
+  return workspaceRow("workspace-1", "example", {
     state: { kind: "unavailable", reason: "close_root_missing" },
-    close: { kind: "idle" },
-    agents: [],
-  } as unknown as WorkspaceWire;
+  });
 }
 
 describe("a Surface with something to answer", () => {

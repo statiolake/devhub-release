@@ -13,6 +13,7 @@
  * it now, until a later reading succeeds.
  */
 
+import { LEADER_MEMORY_IS } from "../../model/injectedTexts";
 import { escalationRef } from "../../model/raised";
 import { useEffect, useRef, useState } from "react";
 import { failureWords } from "../failure";
@@ -22,6 +23,8 @@ import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
 import { useBoardDraft, useBoardDrafts } from "./boardDrafts";
 import { boardDraftsHere } from "./orchestratorMemory";
 import { OrchestratorSheet } from "./OrchestratorSheet";
+
+const LEADERS_MEMORY = "リーダーの記憶";
 
 /** The leader's memory as text to edit; what keeps it is main's `LeaderMemory`. */
 type MemoryText = OrchestratorBoardWire["memory"];
@@ -39,13 +42,13 @@ export function MemoryEditor({
   const kept = useBoardDrafts();
   const current = useRef(memory);
   current.current = memory;
-  useEffect(() => {
-    const subscribe = shellBridge().onOpenOrchestratorMemory;
-    if (typeof subscribe !== "function") return undefined;
-    return subscribe(() => {
-      setOpened(current.current);
-    });
-  }, []);
+  useEffect(
+    () =>
+      shellBridge().onOpenOrchestratorMemory(() => {
+        setOpened(current.current);
+      }),
+    [],
+  );
   if (opened === undefined || !kept) return null;
   return (
     <MemorySheet
@@ -125,8 +128,8 @@ function MemorySheet({
     <OrchestratorSheet
       id="orchestrator-memory-editor"
       opened={opened}
-      label="リーダーの記憶"
-      hint="リーダーの記憶。マスターの答えがリーダーの判断と食い違った件から学んだことを、1 行に 1 つ書きます。行を消すと忘れ、書き直すと置き換わります。保存すると、リーダーに今の記憶が渡ります。"
+      label={LEADERS_MEMORY}
+      hint={`${LEADERS_MEMORY}。${LEADER_MEMORY_IS}を、1 行に 1 つ書きます。行を消すと忘れ、書き直すと置き換わります。保存すると、リーダーに今の記憶が渡ります。`}
       note={
         <>
           {memory.failure === undefined ? null : (
@@ -157,7 +160,7 @@ function MemorySheet({
         </>
       }
       field={{
-        label: "リーダーの記憶",
+        label: LEADERS_MEMORY,
         placeholder: "（まだ何もありません）",
         rows: 8,
       }}

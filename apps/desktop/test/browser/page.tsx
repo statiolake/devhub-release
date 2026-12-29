@@ -9,6 +9,8 @@
  * (`window.testSlot`, `window.testFront`).
  */
 
+import type { BrowserTabId } from "../../src/model/browserTabId";
+import type { WorkspaceId } from "../../src/model/ids";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { PixelSeam } from "../../src/model/layoutPlaces";
@@ -29,11 +31,11 @@ import "../../src/shell/pane/panePage.css";
 import "../../src/shell/styles/shell.css";
 
 interface Slot {
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   /** Who operates the tab it shows: its pane lies a guard over the page. */
   readonly actor: string | undefined;
   /** The tab its pane shows: the browser's tab in front, as main says. */
-  readonly tab: number | undefined;
+  readonly tab: BrowserTabId | undefined;
   readonly rect: {
     readonly x: number;
     readonly y: number;
@@ -44,11 +46,14 @@ interface Slot {
 
 declare global {
   interface Window {
-    testSlot?: (workspaceId: string, slot: Pick<Slot, "rect"> | null) => void;
+    testSlot?: (
+      workspaceId: WorkspaceId,
+      slot: Pick<Slot, "rect"> | null,
+    ) => void;
     /** The tab a Workspace's pane shows, or none. */
-    testFront?: (workspaceId: string, tab: number | null) => void;
+    testFront?: (workspaceId: WorkspaceId, tab: BrowserTabId | null) => void;
     /** Who operates the tab a Workspace's pane shows, by name, or nobody. */
-    testOperator?: (workspaceId: string, actor: string | null) => void;
+    testOperator?: (workspaceId: WorkspaceId, actor: string | null) => void;
     /**
      * A tree's seam (`PaneSeam`) at `seam`, with a conversation's stand-in
      * left of it, or neither (`null`). The first share of what it previews
@@ -60,7 +65,7 @@ declare global {
     devhubPageOverlayTest?: {
       onOverlay(
         listener: (
-          part: { readonly workspaceId: string } & (
+          part: { readonly workspaceId: WorkspaceId } & (
             | { readonly pins: PageOverlayWire["pins"] }
             | {
                 readonly cursor: NonNullable<
@@ -72,7 +77,7 @@ declare global {
           ),
         ) => void,
       ): () => void;
-      act(workspaceId: string, act: PageOverlayAct): Promise<void>;
+      act(workspaceId: WorkspaceId, act: PageOverlayAct): Promise<void>;
     };
   }
 }
@@ -104,7 +109,7 @@ window.devhubPageOverlayTest?.onOverlay((part) => {
  * box would cut them (`over.at` the slot's corner: every mark at its place).
  */
 function overlayClient(
-  workspaceId: string,
+  workspaceId: WorkspaceId,
   actor: string | undefined,
 ): PageOverlayApi {
   return {
@@ -142,9 +147,9 @@ if (layerElement === null || root === null)
 // the defaults): its Model asks main for none.
 documentModel().seed({ snapshot: undefined });
 
-const slots = new Map<string, Pick<Slot, "rect">>();
-const fronts = new Map<string, number>();
-const operators = new Map<string, string>();
+const slots = new Map<WorkspaceId, Pick<Slot, "rect">>();
+const fronts = new Map<WorkspaceId, BrowserTabId>();
+const operators = new Map<WorkspaceId, string>();
 const layer = new BrowserPlaces(layerElement, {
   bridge: shellBridge(),
 });

@@ -26,9 +26,9 @@ describe("another's words, put into a sentence of DevHub's", () => {
   });
 
   it("are without a value in what is thrown of them", () => {
-    expect(opRefusal("op://a/b/c", "other", `API_KEY: ${value}`, 1)).toContain(
-      `op: API_KEY: ${REDACTED}`,
-    );
+    expect(
+      opRefusal("op://a/b/c", "other", `API_KEY: ${value}`, 1).shown,
+    ).toContain(`op: API_KEY: ${REDACTED}`);
     const refused = answeredWith(422, `token: ${value}`);
     expect(failureText(refused)).toContain(`token: ${REDACTED}`);
     expect(JSON.stringify(refused.wire)).not.toContain(value);

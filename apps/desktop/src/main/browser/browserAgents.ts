@@ -22,6 +22,10 @@
  * (`AgentBrowser`).
  */
 
+import { pageInFront } from "./types.js";
+import { resultPart } from "../cli/answerPart.js";
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import {
 	browserRefusal,
 	narrowed,
@@ -37,42 +41,48 @@ import { act, logged } from "./agentAct.js";
 import { AgentBrowser } from "./agentBrowser.js";
 import type { AuditLog } from "./audit.js";
 import { CdpEndpoint } from "./cdpEndpoint.js";
-import { NotTheAgentsTurn } from "./control.js";
-import { BrowserDriver, type DriverAnswer } from "./driver.js";
+import { NotTheAgentsTurn, type BrowserAsk } from "./control.js";
+import {
+	BrowserDriver,
+	type DriverAnswer,
+	type DriverCaller,
+} from "./driver.js";
 import { NotAllowed } from "./policy.js";
 import { browserCard, type BrowserCommand } from "./verbs.js";
 import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 
 export interface BrowserAgentsPorts {
 	/** A Workspace's browser, made when it has none yet. */
-	browser(workspaceId: string): WorkspaceBrowserImpl;
+	browser(workspaceId: WorkspaceId): WorkspaceBrowserImpl;
 	/** A Workspace's browser, when it has one. */
-	existing(workspaceId: string): WorkspaceBrowserImpl | undefined;
+	existing(workspaceId: WorkspaceId): WorkspaceBrowserImpl | undefined;
 	readonly audit: AuditLog;
-	workspaceExists(workspaceId: string): boolean;
-	workspaceOfAgent(agentId: string): string | undefined;
+	workspaceExists(workspaceId: WorkspaceId): boolean;
+	workspaceOfAgent(agentId: AgentId): WorkspaceId | undefined;
 	/** A Workspace's folder on this machine; undefined for one on a host. */
-	workspaceFolder(workspaceId: string): string | undefined;
-	agentName(agentId: string): string;
+	workspaceFolder(workspaceId: WorkspaceId): string | undefined;
+	agentName(agentId: AgentId): string;
 	/** What the settings let every Agent do, as they are now (`BrowserHostPorts`). */
 	defaultGrants(): readonly AgentGrant[];
 	/** An Agent's grants changed, or whose word one is: said where they are drawn (the snapshot). */
-	grantsChanged(agentId: string): void;
+	grantsChanged(agentId: AgentId): void;
 	/** The logins and secrets an Agent may ask to have filled. */
 	credentials(): Credentials;
 	/** No Agent operates the Workspace's pages any more. */
-	handedOver(workspaceId: string): void;
+	handedOver(workspaceId: WorkspaceId): void;
 	/** An Agent started using the browser at `tab`: shown beside its pane. */
-	showBeside(workspaceId: string, tab: number, agentId: string): void;
-	showFront(workspaceId: string, focus: boolean): void;
-	publish(workspaceId: string): void;
+	showBeside(
+		workspaceId: WorkspaceId,
+		tab: BrowserTabId,
+		agentId: AgentId,
+	): void;
+	showFront(workspaceId: WorkspaceId, focus: boolean): void;
+	publish(workspaceId: WorkspaceId): void;
 }
 
 /** An Agent's `browser ask` waiting on the person (`BrowserAgents.askOf`). */
-export interface BrowserAskOf {
-	readonly text: string;
-	readonly since: number;
-	readonly workspaceId: string;
+export interface BrowserAskOf extends Pick<BrowserAsk, "text" | "since"> {
+	readonly workspaceId: WorkspaceId;
 	/** The page in front of its Workspace's browser; "" when none. */
 	readonly url: string;
 	readonly title: string;
@@ -83,7 +93,7 @@ export class BrowserAgents {
 	 * Each Agent's grants (`GrantStore`, the store a terminal's grants are
 	 * kept in too).
 	 */
-	private readonly agentGrants = new GrantStore<AgentGrant>({
+	private readonly agentGrants = new GrantStore<AgentGrant, AgentId>({
 		defaults: () => this.ports.defaultGrants(),
 		changed: (agentId, before, after) => {
 			this.follow(agentId, before, after, "person");
@@ -92,10 +102,10 @@ export class BrowserAgents {
 	/** The settings' grants the Agents were last brought to (`settingsChanged`). */
 	private settled: readonly AgentGrant[];
 	/** A Workspace's browser as each of its Agents sees it (`AgentBrowser`), by Agent. */
-	private readonly views = new Map<string, AgentBrowser>();
-	private readonly drivers = new Map<string, BrowserDriver>();
+	private readonly views = new Map<AgentId, AgentBrowser>();
+	private readonly drivers = new Map<AgentId, BrowserDriver>();
 	/** The Agents whose use of the browser was shown beside their pane once. */
-	private readonly shownFor = new Set<string>();
+	private readonly shownFor = new Set<AgentId>();
 	readonly endpoint: CdpEndpoint;
 
 	constructor(private readonly ports: BrowserAgentsPorts) {
@@ -120,22 +130,22 @@ export class BrowserAgents {
 	 * gave or took on it over them. The person is never held to it: they
 	 * open any container, always.
 	 */
-	grants(agentId: string): readonly AgentGrant[] {
+	grants(agentId: AgentId): readonly AgentGrant[] {
 		return this.agentGrants.grants(agentId);
 	}
 
 	/** What Agent `agentId` may do, with whose word each grant is. */
-	held(agentId: string): HeldGrants<AgentGrant> {
+	held(agentId: AgentId): HeldGrants<AgentGrant> {
 		return this.agentGrants.held(agentId);
 	}
 
 	/** Every grant of Agent `agentId` is the settings' again. */
-	resetGrants(agentId: string): void {
+	resetGrants(agentId: AgentId): void {
 		this.agentGrants.reset(agentId);
 	}
 
 	/** Check or uncheck one of Agent `agentId`'s grants. */
-	setGrant(agentId: string, grant: AgentGrant, on: boolean): void {
+	setGrant(agentId: AgentId, grant: AgentGrant, on: boolean): void {
 		this.agentGrants.set(agentId, grant, on);
 	}
 
@@ -143,7 +153,7 @@ export class BrowserAgents {
 	 * The settings changed: each of `agents`, the Agents there are, whose
 	 * grants that changes is brought to them.
 	 */
-	settingsChanged(agents: Iterable<string>): void {
+	settingsChanged(agents: Iterable<AgentId>): void {
 		const before = this.settled;
 		this.settled = this.ports.defaultGrants();
 		if (before.join() === this.settled.join()) return;
@@ -164,7 +174,7 @@ export class BrowserAgents {
 	 * them, is untouched.
 	 */
 	private follow(
-		agentId: string,
+		agentId: AgentId,
 		before: readonly AgentGrant[],
 		after: readonly AgentGrant[],
 		by: "person" | "settings",
@@ -197,7 +207,7 @@ export class BrowserAgents {
 	}
 
 	/** The command line's: check a grant of Agent `agentId`'s, or uncheck it. */
-	toggleGrant(agentId: string, grant: AgentGrant): void {
+	toggleGrant(agentId: AgentId, grant: AgentGrant): void {
 		this.setGrant(agentId, grant, !this.grants(agentId).includes(grant));
 	}
 
@@ -205,7 +215,7 @@ export class BrowserAgents {
 	 * What Agent `agentId` is told for want of `needed` (any container grant
 	 * when undefined): what to ask the person for, by its own name.
 	 */
-	private refusal(agentId: string, needed?: BrowserGrant): string {
+	private refusal(agentId: AgentId, needed?: BrowserGrant): string {
 		return browserRefusal(
 			this.ports.agentName(agentId),
 			needed,
@@ -214,7 +224,10 @@ export class BrowserAgents {
 	}
 
 	/** A Workspace's browser as one of its Agents sees it. */
-	private agentBrowser(workspaceId: string, agentId: string): AgentBrowser {
+	private agentBrowser(
+		workspaceId: WorkspaceId,
+		agentId: AgentId,
+	): AgentBrowser {
 		let view = this.views.get(agentId);
 		if (view === undefined) {
 			const { ports } = this;
@@ -240,14 +253,9 @@ export class BrowserAgents {
 	 * browser, through its own driver.
 	 */
 	async run(
-		agentId: string,
+		agentId: AgentId,
 		command: BrowserCommand,
-		caller: {
-			readonly local: boolean;
-			readonly cwd: string;
-			/** The asking command went away: an `ask` of its is withdrawn. */
-			readonly gone?: AbortSignal;
-		},
+		caller: Pick<DriverCaller, "local" | "cwd" | "gone">,
 	): Promise<DriverAnswer> {
 		const workspaceId = this.ports.workspaceOfAgent(agentId);
 		if (workspaceId === undefined || !this.ports.workspaceExists(workspaceId))
@@ -275,7 +283,9 @@ export class BrowserAgents {
 						);
 					const url = await this.endpoint.endpointFor(agentId);
 					return {
-						message: `### Result\n${url}\nDevHub のブラウザへの、あなた専用の接続先です。Playwright の connectOverCDP (か Playwright MCP の --cdp-endpoint) でつなぐだけにし、そのために Playwright を入れたり自分のブラウザを起動したりしないでください。動かせるのはこのワークスペースのブラウザだけで、あなたに許可された範囲に限ります。マスターがあなたのコンテナの許可を取り消すと閉じます。`,
+						message: resultPart(
+							`${url}\nDevHub のブラウザへの、あなた専用の接続先です。Playwright の connectOverCDP (か Playwright MCP の --cdp-endpoint) でつなぐだけにし、そのために Playwright を入れたり自分のブラウザを起動したりしないでください。動かせるのはこのワークスペースのブラウザだけで、あなたに許可された範囲に限ります。マスターがあなたのコンテナの許可を取り消すと閉じます。`,
+						),
 						data: { endpoint: url },
 					};
 				},
@@ -319,21 +329,18 @@ export class BrowserAgents {
 	 * gone the moment the person hands back, declines, or switches the
 	 * browser off for Agents. Never makes a browser.
 	 */
-	askOf(agentId: string): BrowserAskOf | undefined {
+	askOf(agentId: AgentId): BrowserAskOf | undefined {
 		const workspaceId = this.ports.workspaceOfAgent(agentId);
 		if (workspaceId === undefined) return undefined;
 		const browser = this.ports.existing(workspaceId);
 		const ask = browser?.control.state().ask;
 		if (browser === undefined || ask === undefined || ask.agentId !== agentId)
 			return undefined;
-		const tab = browser.activeTab();
-		const live = tab !== undefined && !tab.contents.isDestroyed();
 		return {
 			text: ask.text,
 			since: ask.since,
 			workspaceId,
-			url: live ? tab.contents.getURL() : "",
-			title: live ? tab.contents.getTitle() : "",
+			...pageInFront(browser.activeTab()),
 		};
 	}
 
@@ -342,7 +349,7 @@ export class BrowserAgents {
 	 * `agentId` made at `since` is declined with their words — never a later
 	 * one. Answers whether that ask was still waiting.
 	 */
-	declineAsk(agentId: string, since: number, words: string): boolean {
+	declineAsk(agentId: AgentId, since: number, words: string): boolean {
 		const workspaceId = this.ports.workspaceOfAgent(agentId);
 		if (workspaceId === undefined) return false;
 		return (
@@ -356,7 +363,7 @@ export class BrowserAgents {
 	 * An Agent went: its driver and its CDP token go too, and its containers
 	 * with every tab in them.
 	 */
-	gone(agentId: string): void {
+	gone(agentId: AgentId): void {
 		this.drivers.get(agentId)?.dispose();
 		this.drivers.delete(agentId);
 		this.endpoint.revoke(agentId, "ended");
@@ -369,7 +376,7 @@ export class BrowserAgents {
 	}
 
 	/** The Agents still open are `agents`: each other one went (`gone`). */
-	prune(agents: ReadonlySet<string>): void {
+	prune(agents: ReadonlySet<AgentId>): void {
 		for (const agentId of new Set([
 			...this.drivers.keys(),
 			...this.views.keys(),
@@ -380,7 +387,7 @@ export class BrowserAgents {
 	}
 
 	/** A Workspace's browser closed: its Agents see it no more. */
-	workspaceClosed(workspaceId: string): void {
+	workspaceClosed(workspaceId: WorkspaceId): void {
 		for (const [agentId, view] of this.views)
 			if (view.workspaceId === workspaceId) this.views.delete(agentId);
 	}

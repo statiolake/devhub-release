@@ -21,6 +21,10 @@ import {
 /** The scheme main serves frames on (`main/shell/framesProtocol.ts`). */
 export const FRAME_SCHEME = "devhub-frame";
 
+/** The origin of the frame `token` names: its files and nothing else. */
+export const frameOrigin = (token: string): string =>
+	`${FRAME_SCHEME}://${token}`;
+
 /** Main asks a page for a file of one of its web frames. */
 export interface WebFrameReadWire {
 	readonly id: number;

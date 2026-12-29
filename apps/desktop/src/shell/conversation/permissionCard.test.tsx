@@ -6,7 +6,9 @@
  * answer — the first — is the filled primary.
  */
 
-import { aWorkspaceId } from "../../model/ids.testKit";
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { aPendingRequest } from "../../model/conversation.testKit";
+import { aWorkspaceId, aPageId } from "../../model/ids.testKit";
 import type { JsonValue } from "../../model/jsonValue";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -18,23 +20,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestId, type ConversationEvent } from "../../model/conversation";
-import {
-  aMomentLater,
-  draw,
-  fakeActions,
-  installResizeObserver,
-  keysOn,
-} from "./surface.testKit";
+import { aMomentLater, draw, fakeActions, keysOn } from "./surface.testKit";
 import {
   ALLOW_DENY,
   opened,
@@ -43,7 +31,7 @@ import {
 } from "./transcripts.fixture";
 import { placeShortcuts, submitKeys } from "../../editor/page/personKeymap";
 import { toolRequestSubject } from "../../main/agent/conversation/claude/toolRequests";
-import { displayKeys, hostPlatform } from "../../model/keyNotation";
+import { displayKeys } from "../../model/keyNotation";
 import { TYPING_QUIET_MS } from "../../model/quiet";
 import type { ChildIdentity } from "../../model/windowLayout";
 import {
@@ -54,23 +42,22 @@ import {
 import { installQuestions } from "../window/questionHere";
 import { KeysHere } from "../model/keysByLine";
 import { RequestEyebrow } from "./RequestEyebrow";
+import { agentPane } from "./windowPane.testKit";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
-const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
-
-beforeAll(installResizeObserver);
 
 afterEach(cleanup);
 
 /** The card of a request to run Claude's `tool`, as its adapter hands it over. */
 function asking(tool: string, input: { readonly [key: string]: JsonValue }) {
   return foldedTranscript([
-    opened({
-      id: requestId("p1"),
-      entry: undefined,
-      subject: toolRequestSubject(tool, input, undefined),
-      choices: ALLOW_DENY,
-    }),
+    opened(
+      aPendingRequest({
+        id: requestId("p1"),
+        subject: toolRequestSubject(tool, input, undefined),
+        choices: ALLOW_DENY,
+      }),
+    ),
   ]);
 }
 
@@ -345,24 +332,17 @@ describe("the keyboard after an answer", () => {
     Element.prototype.checkVisibility ??= () => true;
     const one = opened(toolRequest("p1", undefined));
     const { redraw, container } = draw(foldedTranscript([one]));
-    const pane = (page: string): ChildIdentity => ({
-      kind: "page",
-      workspaceId: aWorkspaceId("w"),
-      of: "agent",
-      page,
-      pane: page,
-    });
-    registerRegion(pane("1"), container);
+    registerRegion(agentPane(aPageId("1")), container);
     const other = document.body.appendChild(document.createElement("div"));
     try {
       cardOf("p1")?.focus();
       redraw(foldedTranscript([one, closed("p1")]));
       // The person went to the other pane, which is still being drawn: the
       // keys are that pane's, and it has them once it is there.
-      place({ identity: pane("2"), sequence: 1 });
+      place({ identity: agentPane(aPageId("2")), sequence: 1 });
       const two = opened(toolRequest("p2", undefined));
       redraw(foldedTranscript([one, closed("p1"), two]));
-      registerRegion(pane("2"), other);
+      registerRegion(agentPane(aPageId("2")), other);
       await waitFor(() => expect(document.activeElement).toBe(other));
       quiet();
       expect(document.activeElement).toBe(other);
@@ -390,7 +370,7 @@ describe("the keyboard after an answer", () => {
       workspaceId: aWorkspaceId("w"),
       of: "agent",
       page: "1",
-      pane: "1",
+      pane: aPageId("1"),
     };
     registerRegion(agent, container);
     try {
@@ -464,7 +444,7 @@ describe("the keyboard after an answer", () => {
     expect(answer).toHaveTextContent(/^Deny$/u);
     expect(answer).toHaveAttribute("data-key", submitKeys());
     expect(answer).toHaveAttribute("title", `Deny（${submitKeys()}）`);
-    fireEvent.keyDown(reason, { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(reason, { key: "Enter", ...COMMAND_HELD });
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("p1", {
         kind: "choice",

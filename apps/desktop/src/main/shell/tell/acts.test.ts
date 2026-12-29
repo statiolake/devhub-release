@@ -1,5 +1,6 @@
 /** What a command line does to an open Agent or Workspace (`tell/acts.ts`). */
 
+import { anAgentId } from "../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { defaultConfig } from "../../../model/config.js";
 import { agentId } from "../../../model/ids.js";
@@ -72,7 +73,7 @@ describe("a command line's acts", () => {
 
 	it("stop and restart nobody who is not open", async () => {
 		const { acts, did } = world();
-		const gone = "550e8400-e29b-41d4-a716-4466554400ff";
+		const gone = anAgentId("550e8400-e29b-41d4-a716-4466554400ff");
 		await expect(acts.closeAgent(gone)).rejects.toThrow(
 			`エージェント ${gone} はもう開いていません`,
 		);

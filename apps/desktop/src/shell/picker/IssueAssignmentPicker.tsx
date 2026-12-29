@@ -20,14 +20,17 @@
  * it back to whichever step caused it.
  */
 
+import { ASSIGN_AN_ISSUE } from "../../model/noticeWords";
 import { placeKeys } from "../../editor/page/personKeymap";
-import { locationLabel, type RequestedLocation } from "../../model/location";
+import {
+  abbreviateHome,
+  locationLabel,
+  type RequestedLocation,
+} from "../../model/location";
 import { useMemo } from "react";
 import type { AgentChoice } from "../components/shell/AgentProfilePicker";
 import type {
   AssignmentBranchWire,
-  IssueAssignment,
-  IssueFolderRequest,
   FoundClones,
   FoundFolders,
   OriginFetchWire,
@@ -47,16 +50,20 @@ import type { WizardInput, WizardStep } from "../components/shell/wizardFlow";
 import {
   cloneParentList,
   cloneParentOf,
+  TYPE_THE_PARENT,
+  cloneTitle,
+  CHOOSE_THE_PARENT,
 } from "../components/shell/cloneDestination";
-import type { AgentActionWire } from "../../ipc/agentActions";
 import { githubCloneTarget } from "../../model/projects";
 import { baseName, parentPath } from "../../model/pathNames";
 import { worktreeDirectory, type WorkItem } from "../../model/worktrees";
-import { failureHeadline, spokenFailure, toAppError } from "../failure";
+import { failureWords, spokenFailure, toAppError } from "../failure";
 import { Refusal } from "../../model/refusal";
-import { usePicker } from "./PickerContext";
+import { usePicker, type PickerValue } from "./PickerContext";
 import { FolderAgentPicker } from "./AgentPicker";
 import { searchText } from "../../model/fuzzy";
+
+const CLONE = "クローン…";
 
 export interface IssueAssignmentPickerProps {
   readonly onDismiss: () => void;
@@ -123,35 +130,17 @@ export function IssueAssignmentPicker({
   return <Wizard start={start} onFinished={onDismiss} />;
 }
 
-interface FlowServices {
-  readonly findIssueRepositories: (
-    url: string,
-    signal?: AbortSignal,
-  ) => Promise<FoundClones>;
-  readonly cloneRepository: (
-    url: string,
-    parent: string,
-    signal?: AbortSignal,
-  ) => Promise<string>;
-  readonly prepareIssueFolder: (
-    request: IssueFolderRequest,
-    signal?: AbortSignal,
-  ) => Promise<RequestedLocation>;
-  readonly assignIssue: (request: IssueAssignment) => Promise<unknown>;
-  readonly cloneParentDirectories: (
-    signal?: AbortSignal,
-  ) => Promise<FoundFolders>;
-  readonly assignmentBranch: (
-    url: string,
-    place: RequestedLocation,
-    signal?: AbortSignal,
-  ) => Promise<AssignmentBranchWire>;
-  readonly fetchForAssignment: (
-    place: RequestedLocation,
-    signal?: AbortSignal,
-  ) => Promise<OriginFetchWire>;
-  readonly agentActions: () => Promise<readonly AgentActionWire[]>;
-}
+type FlowServices = Pick<
+  PickerValue,
+  | "findIssueRepositories"
+  | "cloneRepository"
+  | "prepareIssueFolder"
+  | "assignIssue"
+  | "cloneParentDirectories"
+  | "assignmentBranch"
+  | "fetchForAssignment"
+  | "agentActions"
+>;
 
 /**
  * Which Issue.
@@ -179,7 +168,7 @@ function issueUrlStep(services: FlowServices): WizardStep {
       await input.working("設定を読み込み中…", () => services.agentActions())
     ).filter((action) => action.trigger === "issue");
     const answer = await input.ask({
-      title: "Issue をアサイン",
+      title: ASSIGN_AN_ISSUE,
       question:
         "取り組む GitHub の Issue またはプルリクエストを貼り付け、エージェントに何をさせるかを選んでください。",
       // The one field here worth an example: it shows where the number goes,
@@ -267,12 +256,10 @@ function repositoryStep(services: FlowServices, work: Work): WizardStep {
       // can act on: here is what happened, and here is what you may do about
       // it. Looking again is one of the answers rather than something DevHub
       // decides on their behalf.
-      const spoken = spokenFailure(error);
-      if (!spoken) throw error;
       const answer = await input.ask({
         ...NOTHING_LISTED,
         title: `${repositoryName(item)} を探しています`,
-        question: failureHeadline(spoken),
+        question: refusalWords(error),
         items: [],
         pinned: [
           {
@@ -282,7 +269,7 @@ function repositoryStep(services: FlowServices, work: Work): WizardStep {
           },
           {
             id: CLONE_ELSEWHERE,
-            label: "クローン…",
+            label: CLONE,
             detail: `探す代わりに ${repositoryName(item)} をクローン`,
           },
         ],
@@ -319,7 +306,7 @@ function repositoryStep(services: FlowServices, work: Work): WizardStep {
       pinned: [
         {
           id: CLONE_ELSEWHERE,
-          label: "クローン…",
+          label: CLONE,
           detail: `${repositoryName(item)} を別の場所にもう一度クローン`,
         },
       ],
@@ -471,9 +458,7 @@ function branchStep(
         services.assignmentBranch(gitHubItemUrl(item), place, signal),
       );
     } catch (error: unknown) {
-      const spoken = spokenFailure(error);
-      if (!spoken) throw error;
-      refusal = failureHeadline(spoken);
+      refusal = refusalWords(error);
     }
     // An Issue's branch that cannot be had (a link to one that was deleted or
     // lives in another copy, a name nobody pushed) is no branch at all: it is
@@ -488,7 +473,7 @@ function branchStep(
       if (item.kind === "pull" && plan.branch !== undefined) {
         throw new Refusal(unreachableHead(item, plan));
       }
-      plan = { reachable: false };
+      plan = { reachable: false, home: plan.home };
     }
     const wip = wipBranchForIssue(item.number);
     const answer = await input.ask({
@@ -558,6 +543,8 @@ function folderRows(
   // it are not answers of their own.
   // A pull request's branch is its head; a new one is never offered for it.
   const offerNew = work.kind !== "pull" && branch !== wip;
+  const shown = abbreviateHome(root, plan.home);
+  const beside = (path: string) => besideRoot(root, path, plan.home);
   const rows: PickerItem[] = [];
   if (existing !== undefined && checkedOutAt !== root) {
     rows.push(
@@ -565,7 +552,7 @@ function folderRows(
         ? {
             id: OPEN_CHECKOUT,
             label: `${existing} をそのワークツリーで開く`,
-            detail: `${besideRoot(root, checkedOutAt)} にチェックアウト済み`,
+            detail: `${beside(checkedOutAt)} にチェックアウト済み`,
             searchText: searchText([
               "existing branch worktree",
               existing,
@@ -575,7 +562,7 @@ function folderRows(
         : {
             id: EXISTING_BRANCH,
             label: `${existing} を新しいワークツリーで開く`,
-            detail: `既存のブランチを ${besideRoot(root, worktreeDirectory(root, work, existing))} にチェックアウト`,
+            detail: `既存のブランチを ${beside(worktreeDirectory(root, work, existing))} にチェックアウト`,
             searchText: searchText(["existing branch worktree", existing]),
           },
     );
@@ -584,23 +571,25 @@ function folderRows(
     rows.push({
       id: NEW_WORKTREE,
       label: `${wip} を新しいワークツリーに作成`,
-      detail: `デフォルトブランチからの新しいブランチ、${besideRoot(root, worktreeDirectory(root, work, wip))} に作成`,
+      detail: `デフォルトブランチからの新しいブランチ、${beside(worktreeDirectory(root, work, wip))} に作成`,
       searchText: searchText(["new branch worktree", wip]),
       creates: true,
     });
   }
-  if (existing !== undefined && checkedOutAt === root) {
+  const openAtRoot = existing !== undefined && checkedOutAt === root;
+  const atRoot = `${existing ?? ""} をルートのチェックアウトで開く`;
+  if (openAtRoot) {
     rows.push({
       id: OPEN_CHECKOUT,
-      label: `${existing} をルートのチェックアウトで開く`,
-      detail: `${root} にチェックアウト済み`,
+      label: atRoot,
+      detail: `${shown} にチェックアウト済み`,
       searchText: searchText(["existing branch root", existing, root]),
     });
   } else if (existing !== undefined && checkedOutAt === undefined) {
     rows.push({
       id: ROOT_EXISTING_BRANCH,
-      label: `${existing} をルートのチェックアウトで開く`,
-      detail: `${root} を既存のブランチに切り替える`,
+      label: atRoot,
+      detail: `${shown} を既存のブランチに切り替える`,
       searchText: searchText(["existing branch root switch", existing, root]),
     });
   }
@@ -608,16 +597,16 @@ function folderRows(
     rows.push({
       id: ROOT_NEW_BRANCH,
       label: `${wip} をルートのチェックアウトに作成`,
-      detail: `デフォルトブランチからの新しいブランチ、${root} で切り替え`,
+      detail: `デフォルトブランチからの新しいブランチ、${shown} で切り替え`,
       searchText: searchText(["new branch root switch", wip, root]),
       creates: true,
     });
   }
-  if (!(existing !== undefined && checkedOutAt === root)) {
+  if (!openAtRoot) {
     rows.push({
       id: ROOT_CHECKOUT,
       label: "ルートのチェックアウトをそのまま開く",
-      detail: `${root} のブランチは変更しない`,
+      detail: `${shown} のブランチは変更しない`,
       searchText: searchText(["repository root as is", root]),
     });
   }
@@ -627,10 +616,16 @@ function folderRows(
 /**
  * A folder as the branch question names it: `../widget_128` when
  * it sits beside the repository, which is where DevHub puts worktrees, and
- * the whole path when it is anywhere else.
+ * the whole path (home as `~`) when it is anywhere else.
  */
-function besideRoot(root: string, path: string): string {
-  return parentPath(path) === parentPath(root) ? `../${baseName(path)}` : path;
+function besideRoot(
+  root: string,
+  path: string,
+  home: string | undefined,
+): string {
+  return parentPath(path) === parentPath(root)
+    ? `../${baseName(path)}`
+    : abbreviateHome(path, home);
 }
 
 /**
@@ -690,17 +685,15 @@ function cloneDestinationStep(
         services.cloneParentDirectories(signal),
       );
     } catch (error: unknown) {
-      const spoken = spokenFailure(error);
-      if (!spoken) throw error;
-      refusal = failureHeadline(spoken);
+      refusal = refusalWords(error);
     }
     const answer = await input.ask({
       ...NOTHING_LISTED,
-      title: `${repositoryName(item)} をクローン`,
+      title: cloneTitle(repositoryName(item)),
       question:
         refusal === undefined
-          ? `${reason}クローン先のフォルダを選んでください。`
-          : `${refusal} クローン先のフォルダを入力してください。`,
+          ? `${reason}${CHOOSE_THE_PARENT}`
+          : `${refusal} ${TYPE_THE_PARENT}`,
       // No starting value: the field is a filter over the rows now, and a path
       // typed into it before anything is chosen would hide the list it is
       // meant to search. Where projects go is a *row* — main puts it there when
@@ -870,7 +863,7 @@ function staleOriginStep(
           searchText: "yes anyway offline stale local",
         },
       ],
-      problem: failureHeadline(failure),
+      problem: failureWords(failure),
     });
     // Escape is the other answer, and it is the runner's: back to the
     // question before. Going on fetches nothing more.
@@ -878,4 +871,11 @@ function staleOriginStep(
       ? branchStep(services, work, place, "on-disk")
       : undefined;
   };
+}
+
+/** What a failure says to the person, for a question to carry; one with no words of its own is thrown on. */
+function refusalWords(error: unknown): string {
+  const spoken = spokenFailure(error);
+  if (!spoken) throw error;
+  return failureWords(spoken);
 }

@@ -25,15 +25,21 @@
  * first has the scroll.
  */
 
+import { clamp } from "../../model/clamp";
+import { furthestLeft, furthestTop } from "../scrollRoom";
+import { ownBox } from "../cssZoom";
+import { liesWithin } from "../../model/geometry";
 import { cubicBezier } from "../window/paneMotion";
 import { STILL_PX } from "../motion";
 import { reducedMotion } from "../reducedMotion";
+import { PERSON_ACTS } from "../personActs";
 
-/** `--ease-standard`, as `tokens.css` writes it. */
-export const REVEAL_EASING = cubicBezier(0.2, 0, 0, 1);
+/** `--ease-standard`. */
+export const REVEAL_EASING_POINTS = [0.2, 0, 0, 1] as const;
+export const REVEAL_EASING = cubicBezier(...REVEAL_EASING_POINTS);
 
 /** The shortest glide, `--motion-slow`, and the longest. */
-const REVEAL_MIN_MS = 240;
+export const REVEAL_MIN_MS = 240;
 const REVEAL_MAX_MS = 480;
 
 /**
@@ -47,13 +53,20 @@ export function revealMs(distance: number): number {
 /** The animation whose end ends the beat, in both motions (planGraph.css). */
 export const ARRIVE_ANIMATION = "orchestrator-node-arrive-light";
 
-/**
- * Where what the pane shows begins: its top. The counts are the page's
- * status bar, at the card's top left over the diagram, and take no band
- * from it (`GraphSummary`).
- */
-export function barFoot(pane: HTMLElement): number {
-  return pane.getBoundingClientRect().top;
+/** What the pane shows, in its own pixels: the counts bar lies over it and takes no band from it (`GraphSummary`). */
+export function shownBox(pane: HTMLElement): {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+} {
+  const { left, top } = ownBox(pane);
+  return {
+    left,
+    top,
+    right: left + pane.clientWidth,
+    bottom: top + pane.clientHeight,
+  };
 }
 
 interface Scroll {
@@ -63,44 +76,29 @@ interface Scroll {
 
 /** Where the scroll box puts `node` in the middle of what it shows. */
 function targetOf(pane: HTMLElement, node: HTMLElement): Scroll | undefined {
-  const box = pane.getBoundingClientRect();
-  const shown = {
-    left: box.left,
-    top: barFoot(pane),
-    right: box.left + pane.clientWidth,
-    bottom: box.top + pane.clientHeight,
-  };
-  const rect = node.getBoundingClientRect();
-  if (
-    rect.left >= shown.left &&
-    rect.right <= shown.right &&
-    rect.top >= shown.top &&
-    rect.bottom <= shown.bottom
-  )
-    return undefined;
-  const clamp = (value: number, max: number) =>
-    Math.min(Math.max(value, 0), Math.max(max, 0));
+  const shown = shownBox(pane);
+  const rect = ownBox(node);
+  if (liesWithin(rect, shown)) return undefined;
   return {
     left: clamp(
       pane.scrollLeft +
         (rect.left + rect.right) / 2 -
         (shown.left + shown.right) / 2,
-      pane.scrollWidth - pane.clientWidth,
+      0,
+      furthestLeft(pane),
     ),
     top: clamp(
       pane.scrollTop +
         (rect.top + rect.bottom) / 2 -
         (shown.top + shown.bottom) / 2,
-      pane.scrollHeight - pane.clientHeight,
+      0,
+      furthestTop(pane),
     ),
   };
 }
 
 /** The glide running in each pane, to let go of. */
 const running = new WeakMap<HTMLElement, () => void>();
-
-/** What in the pane is the person's own scroll, or a press that takes over. */
-const TAKE_OVER = ["wheel", "pointerdown", "keydown", "touchstart"] as const;
 
 /** The node beats once: set anew, so a beat running starts over. */
 function beat(node: HTMLElement) {
@@ -140,7 +138,7 @@ export function revealNode(pane: HTMLElement, node: HTMLElement): void {
   let frame = 0;
   const stop = () => {
     cancelAnimationFrame(frame);
-    for (const type of TAKE_OVER) pane.removeEventListener(type, stop);
+    for (const type of PERSON_ACTS) pane.removeEventListener(type, stop);
     running.delete(pane);
   };
   const step = (now: number) => {
@@ -158,7 +156,7 @@ export function revealNode(pane: HTMLElement, node: HTMLElement): void {
     pane.scrollTop = from.top + (target.top - from.top) * at;
     frame = requestAnimationFrame(step);
   };
-  for (const type of TAKE_OVER)
+  for (const type of PERSON_ACTS)
     pane.addEventListener(type, stop, { passive: true });
   running.set(pane, stop);
   frame = requestAnimationFrame(step);

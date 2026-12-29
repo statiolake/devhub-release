@@ -24,16 +24,16 @@
  * (`pageKeys.ts`).
  */
 
-import { useRef, type KeyboardEvent } from "react";
+import { useComposing, type CompositionHandlers } from "../useComposing";
+import { type KeyboardEvent } from "react";
 import { isImeComposing } from "../../model/ime";
 import { submitsField } from "../../editor/page/personKeymap";
 import { turnPage } from "./pageKeys";
 
 /** What a field needs to be spread with for these keys to be its keys. */
-export interface MessageKeys<T extends HTMLElement> {
+export interface MessageKeys<T extends HTMLElement>
+  extends CompositionHandlers {
   readonly onKeyDown: (event: KeyboardEvent<T>) => void;
-  readonly onCompositionStart: () => void;
-  readonly onCompositionEnd: () => void;
 }
 
 /**
@@ -44,7 +44,7 @@ export function useMessageKeys<T extends HTMLElement = HTMLTextAreaElement>(
   send: () => void,
   own?: (event: KeyboardEvent<T>) => void,
 ): MessageKeys<T> {
-  const composing = useRef(false);
+  const [composing, composition] = useComposing();
   return {
     onKeyDown: (event) => {
       if (isImeComposing(event.nativeEvent, composing.current)) return;
@@ -57,11 +57,6 @@ export function useMessageKeys<T extends HTMLElement = HTMLTextAreaElement>(
       if (event.isDefaultPrevented()) return;
       if (turnPage(event, event.currentTarget)) event.preventDefault();
     },
-    onCompositionStart: () => {
-      composing.current = true;
-    },
-    onCompositionEnd: () => {
-      composing.current = false;
-    },
+    ...composition,
   };
 }

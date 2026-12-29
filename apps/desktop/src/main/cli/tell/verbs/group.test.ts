@@ -1,3 +1,4 @@
+import { agentAs } from "../../../../model/agents.testKit.js";
 /**
  * `devhub --tell group ask|show` (`docs/group-chat.md`).
  */
@@ -7,13 +8,13 @@ import { describe, expect, it } from "vitest";
 import { parseTellArguments } from "../command.js";
 import { GroupService } from "../../../group/groupService.js";
 import { groupsInMemory } from "../../../group/groupStore.js";
-import { EMPTY_TRANSCRIPT } from "../../../../model/conversation.js";
+import { EMPTY_TRANSCRIPT, pendingId } from "../../../../model/conversation.js";
 import type { WordsOutcome } from "../../../agent/conversation/heldRecord.js";
 import { parsePaneOrigin } from "../../../../model/paneOrigin.js";
 import { agent, workspace, coordinator, setup } from "../service.testKit.js";
 
 describe("the group chat from the command line (docs/group-chat.md)", () => {
-	const A = "aaaa1111-0000";
+	const A = anAgentId("aaaa1111-0000");
 
 	const B = anAgentId("dddd4444-0000");
 
@@ -31,22 +32,23 @@ describe("the group chat from the command line (docs/group-chat.md)", () => {
 		const groups = new GroupService(
 			{
 				agents: () =>
-					[A, B].map((id) => ({
-						id,
-						name: id,
-						workspaceId: "w1",
-						status: "idle",
-						presentation: "gui" as const,
-						orchestrators: false,
-						kind: id === A ? "claude" : "codex",
-						contextKey: "s:0",
-					})),
+					[A, B].map((id) =>
+						agentAs({
+							id,
+							name: id,
+							workspaceId: aWorkspaceId("w1"),
+							status: "idle",
+							kind: id === A ? "claude" : "codex",
+							contextKey: "s:0",
+						}),
+					),
+				orchestrators: () => false,
 				network: { away: false, backAt: undefined },
 				workspaceName: () => "app",
 				transcript: () => Promise.resolve(EMPTY_TRANSCRIPT),
 				queue: (_agentId, _text, done) => {
 					delivered.push(done);
-					return `i${String(delivered.length)}`;
+					return pendingId(`i${String(delivered.length)}`);
 				},
 				withdraw: () => {},
 				failed: () => {},
@@ -63,7 +65,9 @@ describe("the group chat from the command line (docs/group-chat.md)", () => {
 		};
 		groups.join(aWorkspaceId("w1"), A);
 		groups.join(aWorkspaceId("w1"), B);
-		const [ha, hb] = groups.state("w1").members.map((one) => one.handle);
+		const [ha, hb] = groups
+			.state(aWorkspaceId("w1"))
+			.members.map((one) => one.handle);
 		return {
 			service,
 			ports,

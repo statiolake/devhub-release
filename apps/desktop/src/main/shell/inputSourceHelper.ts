@@ -16,14 +16,10 @@
  * person, and how often, is `ChordInputSource`'s to decide.
  */
 
+import { namedFailureAt } from "../../model/failure.js";
 import { dirname } from "node:path";
 
-import {
-	errorWireAt,
-	failureText,
-	NamedFailure,
-	withDetail,
-} from "../../model/failure.js";
+import { failureText, NamedFailure } from "../../model/failure.js";
 import {
 	type LineProcess,
 	PendingRequests,
@@ -32,8 +28,6 @@ import {
 import type { MachineCommand } from "../runtime/runtime.js";
 import { nativeHelperPath } from "./appRoot.js";
 import type { InputSourcePort } from "./chordInputSource.js";
-
-const INPUT_SOURCE_HELPER = "devhub-input-source";
 
 /**
  * The port chords switch on this platform: the helper, where the build puts
@@ -44,16 +38,14 @@ const INPUT_SOURCE_HELPER = "devhub-input-source";
  */
 export function chordInputSourcePort(
 	platform: NodeJS.Platform = process.platform,
-	path = nativeHelperPath(INPUT_SOURCE_HELPER),
+	path = nativeHelperPath("inputSource"),
 ): InputSourceHelper | undefined {
 	if (platform !== "darwin") return undefined;
 	return new InputSourceHelper(path);
 }
 
 function unavailable(detail: string): NamedFailure {
-	return new NamedFailure(
-		withDetail(errorWireAt("input_source_unavailable"), detail),
-	);
+	return namedFailureAt("input_source_unavailable", detail);
 }
 
 export class InputSourceHelper implements InputSourcePort {

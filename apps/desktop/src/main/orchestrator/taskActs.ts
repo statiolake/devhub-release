@@ -1,3 +1,4 @@
+import type { AgentId } from "../../model/ids.js";
 import { type TaskStates } from "./taskStates.js";
 import { actStands } from "../../model/taskMoment.js";
 import type { Agent } from "../../model/agent.js";
@@ -28,7 +29,7 @@ export interface TaskActsPorts {
 	>;
 	readonly network: NetworkWatch;
 	readonly now: () => number;
-	readonly orchestratorAgentId: () => string | undefined;
+	readonly orchestratorAgentId: () => AgentId | undefined;
 	readonly states: () => TaskStates;
 	readonly schedule: (now: number) => void;
 	readonly observe: () => void;
@@ -71,7 +72,7 @@ export class TaskActs {
 	): void {
 		const store = this.ports.store;
 		const task = store.task(id);
-		if (task === undefined || task.done !== undefined) return;
+		if (task === undefined) return;
 		const now = this.ports.now();
 		const before = failedAct(task.failedActs, act);
 		const counted = act === "words" || !this.ports.network.excuses();
@@ -115,7 +116,6 @@ export class TaskActs {
 	moments(): readonly number[] {
 		return this.ports.store
 			.tasks()
-			.filter((task) => task.done === undefined)
 			.flatMap((task) => (task.failedActs ?? []).map((one) => one.next));
 	}
 
@@ -168,7 +168,7 @@ export class TaskActs {
 		const store = this.ports.store;
 		for (const task of store.tasks()) {
 			const failed = task.failedActs;
-			if (task.done !== undefined || failed === undefined) continue;
+			if (failed === undefined) continue;
 			store.setFailures(task.id, () =>
 				failed.map((one) => networkBack(one, now)),
 			);

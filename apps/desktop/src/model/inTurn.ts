@@ -21,3 +21,9 @@ export function inTurn<K, T>(
   asked.then(forget, forget);
   return asked;
 }
+
+/** One queue, by itself: what it is given is done one at a time, in the order asked. */
+export function oneAtATime(): <T>(ask: () => Promise<T>) => Promise<T> {
+  const turns: Turns<"it"> = new Map();
+  return (ask) => inTurn(turns, "it", ask);
+}

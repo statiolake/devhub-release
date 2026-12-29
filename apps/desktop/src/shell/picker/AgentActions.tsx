@@ -12,7 +12,8 @@
  * at first", and one of the two answers would eventually be wrong.
  */
 
-import { agentById } from "../../model/snapshotReading";
+import type { AgentId } from "../../model/ids";
+import { snapshotIn, agentById } from "../../ipc/snapshotReading";
 import { useState } from "react";
 import { useReading } from "../useReading";
 import type { AgentActionWire } from "../../ipc/agentActions";
@@ -23,7 +24,7 @@ import { usePicker } from "./PickerContext";
 import { searchText } from "../../model/fuzzy";
 
 export interface AgentActionsProps {
-  readonly agentId: string;
+  readonly agentId: AgentId;
   readonly onDismiss: () => void;
 }
 
@@ -32,8 +33,7 @@ export function AgentActions({ agentId, onDismiss }: AgentActionsProps) {
   const [actions, setActions] = useState<readonly AgentActionWire[]>();
   const { failure } = useReading(agentActions, setActions);
 
-  const agent =
-    state.status === "ready" ? agentById(state.snapshot, agentId) : undefined;
+  const agent = agentById(snapshotIn(state), agentId);
 
   const items: readonly PickerItem[] = (actions ?? []).map(
     (action): PickerItem => ({
@@ -53,11 +53,7 @@ export function AgentActions({ agentId, onDismiss }: AgentActionsProps) {
     <Picker
       preview="none"
       title="エージェントに送る"
-      question={
-        agent
-          ? `${agent.name} にどのアクションを送りますか？`
-          : "このエージェントにどのアクションを送りますか？"
-      }
+      question={`${agent ? `${agent.name} ` : "このエージェント"}にどのアクションを送りますか？`}
       items={items}
       waiting={
         actions === undefined && failure === undefined

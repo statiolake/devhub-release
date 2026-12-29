@@ -6,23 +6,30 @@
  * asked (`keyboardPlace.ts`).
  */
 
-import { isThisMachine } from "../../model/machineId.js";
+import type { PageId } from "../../model/pageId.js";
+import { isFocused, paneOfAgent } from "../pane/ports.js";
+import type { WorkspaceRepositories } from "../../model/workspaceRepository.js";
+import { shellIn } from "../pane/terminalPages.js";
+import { isThisMachine, rootHere } from "../../model/machineId.js";
 import type { Pushed } from "../../ipc/calls.js";
 import type { LinkTarget } from "../../ipc/links.js";
-import type { RepositoryStatusWire } from "../../ipc/repositoryStatus.js";
 import { pageSurfaceKey } from "../../ipc/terminal.js";
 import { TERMINAL_SURFACE_CALLS } from "../../ipc/terminalSurface.js";
 import type { AppModel } from "../../model/appModel.js";
-import {
-	agentId as parseAgentId,
-	workspaceId as parseWorkspaceId,
-	type AgentId,
-	type WorkspaceId,
-} from "../../model/ids.js";
+import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import { sameContext } from "../../model/navigationContext.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
-import type { IntentOutcome, UserIntent } from "../../model/intents.js";
-import { focusedOf, allPanes, paneIdsOf } from "../../model/layoutShape.js";
+import {
+	goTo,
+	type IntentOutcome,
+	type UserIntent,
+} from "../../model/intents.js";
+import {
+	focusedOf,
+	allPanes,
+	paneIdsOf,
+	panesOfTab,
+} from "../../model/layoutShape.js";
 import { pageHeld, type PageKind } from "../../model/pageKinds.js";
 import { AgentNotOpen, WorkspaceNotOpen } from "../../model/notOpen.js";
 import { Refusal } from "../../model/refusal.js";
@@ -60,10 +67,19 @@ export interface PagesShownPorts {
 	readonly layout: () => TreeLayout;
 	readonly panes: () => PaneService;
 	/** What git last said of each Workspace: whose a web page is (`linkRoute.ts`). */
-	readonly repositories: () => RepositoryStatusWire;
+	readonly repositories: () => WorkspaceRepositories;
 	readonly dispatch: (intent: UserIntent) => Promise<IntentOutcome>;
 	/** To the window's document alone. */
 	readonly tell: <T>(push: Pushed<T>, payload: NoInfer<T>) => void;
+}
+
+/** A tab to open in a Workspace's terminal: what it is called and runs, and where. */
+export interface NewTerminalTab {
+	readonly name: string;
+	/** Empty: the login shell. */
+	readonly argv: readonly string[];
+	readonly cwd?: string;
+	readonly env?: Readonly<Record<string, string>>;
 }
 
 /** A Workspace's pages put on screen, for the person and on an Agent's behalf. */
@@ -78,7 +94,7 @@ export class PagesShown {
 	readonly commandActs = {
 		// Shown again by 「再試行」: showing it twice is showing it once.
 		"show-workspace-page": (asked) => {
-			this.showWorkspacePage(parseWorkspaceId(asked.workspaceId), asked.page, {
+			this.showWorkspacePage(asked.workspaceId, asked.page, {
 				focus: true,
 			}).catch((failure: unknown) => {
 				this.#ports.notices.answerFailure(failure, "ページの表示", {
@@ -122,16 +138,7 @@ export class PagesShown {
 				options.focus,
 				options.asker === undefined,
 			);
-			if (options.focus && model.selectedWorkspaceId() !== workspaceId)
-				await this.#ports.dispatch({
-					type: "select_context",
-					context: { kind: "workspace", workspaceId },
-					reason: "explicit",
-				});
-			// The keys are placed by main, as for every other page: the
-			// Editor's own focus never takes them from another region (the
-			// Sidebar, a terminal; `EditorController.mayTakeKeys`).
-			if (options.focus) this.#ports.keyboard.placeOnSurface();
+			if (options.focus) await this.keysTo(workspaceId);
 			return;
 		}
 		if (page === "browser") {
@@ -220,17 +227,21 @@ export class PagesShown {
 			focus,
 			...(ownTab === undefined ? {} : { ownTab }),
 		});
-		const model = this.#ports.model();
-		if (focus && model.selectedWorkspaceId() !== workspaceId)
-			await this.#ports.dispatch({
-				type: "select_context",
-				context: { kind: "workspace", workspaceId },
-				reason: "explicit",
-			});
-		// Asked for with the keys: placed there again even when its pane had
-		// them already, so they leave wherever in the pane they were (a
-		// browser's toolbar, whose Back was pressed) for the page.
-		if (focus) this.#ports.keyboard.placeOnSurface();
+		if (focus) await this.keysTo(workspaceId);
+	}
+
+	/**
+	 * The Workspace on screen, and the keys on its pane that has them. They are
+	 * placed by main for every page: the Editor's own focus never takes them
+	 * from another region (the Sidebar, a terminal;
+	 * `EditorController.mayTakeKeys`). And placed again even when the pane had
+	 * them already, so they leave wherever in the pane they were (a browser's
+	 * toolbar, whose Back was pressed) for the page.
+	 */
+	async keysTo(workspaceId: WorkspaceId): Promise<void> {
+		if (this.#ports.model().selectedWorkspaceId() !== workspaceId)
+			await this.#ports.dispatch(goTo({ kind: "workspace", workspaceId }));
+		this.#ports.keyboard.placeOnSurface();
 	}
 
 	/**
@@ -297,11 +308,9 @@ export class PagesShown {
 	 * rejection. An extension's `pages.show` too.
 	 */
 	async pageShown(workspaceId: WorkspaceId, repository: string): Promise<void> {
-		const extension = this.#ports.extensions.withPage.find(
-			(one) => one.repository === repository,
-		);
-		const page = extension?.manifest.page;
-		if (page === undefined) {
+		if (
+			!this.#ports.extensions.pages.some((one) => one.repository === repository)
+		) {
 			throw new Refusal(
 				`${repository} には表示するページがありません (入っていないか、オフか、ページがありません)`,
 			);
@@ -320,14 +329,10 @@ export class PagesShown {
 	async browserShownBeside(
 		workspaceId: WorkspaceId,
 		tab: string,
-		agentId: string,
+		agentId: AgentId,
 	): Promise<void> {
 		const tree = this.#ports.layout();
-		const pane = await tree.holder(
-			workspaceId,
-			"agent",
-			(page) => page.id === agentId,
-		);
+		const pane = await paneOfAgent(tree, workspaceId, agentId);
 		const layout = this.#ports.model().terminalLayout(workspaceId);
 		if (pane === undefined || layout === undefined) return;
 		const around = layout.tabs.find((one) =>
@@ -335,9 +340,7 @@ export class PagesShown {
 		);
 		if (
 			around === undefined ||
-			allPanes({ tabs: [around], active: 0 }).some(
-				(one) => one.of === "browser",
-			)
+			panesOfTab(around).some((one) => one.of === "browser")
 		)
 			return;
 		// (Beside a pane of a locked tab it is made in an ordinary tab.)
@@ -415,11 +418,10 @@ export class PagesShown {
 		target: LinkTarget,
 	): Promise<void> {
 		const model = this.#ports.model();
-		const asker =
-			target.agentId === undefined ? undefined : parseAgentId(target.agentId);
+		const asker = target.agentId;
 		const workspace =
 			target.workspaceId !== undefined
-				? model.workspace(parseWorkspaceId(target.workspaceId))
+				? model.workspace(target.workspaceId)
 				: asker !== undefined
 					? model.workspaceForAgent(asker)
 					: undefined;
@@ -429,7 +431,7 @@ export class PagesShown {
 		)
 			throw target.workspaceId === undefined && asker !== undefined
 				? new AgentNotOpen(asker)
-				: new WorkspaceNotOpen(target.workspaceId ?? "?", {
+				: new WorkspaceNotOpen(target.workspaceId, {
 						of: "このファイル",
 					});
 		const workspaceId =
@@ -447,10 +449,7 @@ export class PagesShown {
 			workspace === undefined || isThisMachine(workspace.machine),
 			{
 				kindOf: localKindOf,
-				folder:
-					from !== undefined && from.location.kind === "local"
-						? from.location.path
-						: undefined,
+				folder: rootHere(from),
 				trusted: async (folder) =>
 					(
 						await this.#ports
@@ -478,13 +477,8 @@ export class PagesShown {
 	 */
 	async openTerminalTab(
 		workspaceId: WorkspaceId,
-		window: {
-			readonly name: string;
-			readonly argv: readonly string[];
-			readonly cwd?: string;
-			readonly env?: Readonly<Record<string, string>>;
-		},
-	): Promise<string> {
+		window: NewTerminalTab,
+	): Promise<PageId> {
 		const pane = await this.#ports.layout().newTab(workspaceId, {
 			focus: true,
 			what: {
@@ -498,10 +492,8 @@ export class PagesShown {
 					title: window.name,
 				},
 			},
-			// A command DevHub was asked to run there is not the person's.
 			laid: (made) => {
-				if (window.argv.length > 0)
-					this.#ports.panes().rights.markUsed(workspaceId, made);
+				this.#ports.panes().rights.startedWith(workspaceId, made, window.argv);
 			},
 		});
 		await this.showWorkspacePage(workspaceId, "terminal", { focus: true });
@@ -516,17 +508,16 @@ export class PagesShown {
 	 * container that is gone is said here, not by a tab that opens and
 	 * closes. Refuses, in words, a Workspace without one.
 	 */
-	async openContainerTerminal(workspaceId: string): Promise<void> {
-		const id = parseWorkspaceId(workspaceId);
-		await this.#ports.layout().newTab(id, {
+	async openContainerTerminal(workspaceId: WorkspaceId): Promise<void> {
+		await this.#ports.layout().newTab(workspaceId, {
 			focus: true,
 			what: {
 				kind: "new",
 				of: "terminal",
-				terminal: { command: [], keep: false, container: true },
+				terminal: shellIn({ container: true }),
 			},
 		});
-		await this.showWorkspacePage(id, "terminal", { focus: true });
+		await this.showWorkspacePage(workspaceId, "terminal", { focus: true });
 	}
 
 	/**
@@ -534,10 +525,9 @@ export class PagesShown {
 	 * screen enters its scrollback mode; said when the keyboard is not in a
 	 * terminal.
 	 */
-	async terminalScrollMode(workspaceId: string): Promise<void> {
-		const id = parseWorkspaceId(workspaceId);
-		const focused = ((await this.#ports.layout().list(id)) ?? []).find(
-			(one) => one.tabActive && one.active,
+	async terminalScrollMode(workspaceId: WorkspaceId): Promise<void> {
+		const focused = ((await this.#ports.layout().list(workspaceId)) ?? []).find(
+			isFocused,
 		);
 		if (focused?.of !== "terminal") {
 			// An answer to the key, not a failure.
@@ -549,7 +539,7 @@ export class PagesShown {
 		}
 		this.#ports.tell(
 			TERMINAL_SURFACE_CALLS.onTerminalScrollMode,
-			pageSurfaceKey(id, focused.page),
+			pageSurfaceKey(workspaceId, focused.page),
 		);
 	}
 }

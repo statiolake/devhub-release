@@ -4,14 +4,16 @@
  * `event_msg` ones, what was said in it.
  */
 
+import { jsonIn } from "../../../../model/jsonValue.js";
+import { isRecord } from "../../../../model/record.js";
+import type { PreviewLine } from "../../../../model/pastSession.js";
 import { isSessionId, type SessionId } from "../../../../model/ids.js";
-import { SessionNotResumable } from "../failures.js";
 import {
-	PREVIEWED,
-	shortened,
-	tailRecords,
-	type PreviewLine,
-} from "../sessionReading.js";
+	SessionNotResumable,
+	ENDED_OR_NOT_YET,
+	processesLooked,
+} from "../failures.js";
+import { previewed, tailRecords } from "../sessionReading.js";
 import type { PaneRecord } from "../terminalSession.js";
 import { rolloutThread } from "./sessionFiles.js";
 
@@ -29,20 +31,15 @@ export function codexPreview(text: string): readonly PreviewLine[] {
 		if (payload.type === "agent_message")
 			lines.push({ role: "agent", text: payload.message });
 	}
-	return lines.slice(-PREVIEWED).map(shortened);
+	return previewed(lines);
 }
 
 /** A rollout's first line's thread and source, when it is a `session_meta` naming one. */
 function sessionMeta(
 	line: string,
 ): { readonly id: SessionId; readonly source: unknown } | undefined {
-	let value: unknown;
-	try {
-		value = JSON.parse(line);
-	} catch {
-		return undefined;
-	}
-	if (typeof value !== "object" || value === null) return undefined;
+	const value = jsonIn(line);
+	if (!isRecord(value)) return undefined;
 	const meta = value as Record<string, unknown>;
 	const payload = meta["payload"] as Record<string, unknown> | undefined;
 	const id = payload?.["id"];
@@ -61,11 +58,7 @@ function isSubagentSource(source: unknown): boolean {
 	const subagent = (name: string) =>
 		name.replace(/[_-]/g, "").toLowerCase().startsWith("subagent");
 	if (typeof source === "string") return subagent(source);
-	return (
-		typeof source === "object" &&
-		source !== null &&
-		Object.keys(source).some(subagent)
-	);
+	return isRecord(source) && Object.keys(source).some(subagent);
 }
 
 /**
@@ -125,8 +118,8 @@ export function codexPaneThread(
 			`このターミナルのエージェントの Codex（${where}）は、まだスレッドを開いていません。Codex は最初のターンからスレッドを書きます。`,
 			codexRuns
 				? ""
-				: "ペーンに Codex のプロセスがありません。終了したか、まだ始まっていないのかもしれません。",
-			`調べたプロセス: ${processes.join(", ") || "なし"}。`,
+				: `ペーンに Codex のプロセスがありません。${ENDED_OR_NOT_YET}`,
+			processesLooked(processes),
 			passed.length > 0
 				? `開いているが選ばなかったロールアウト: ${passed.join("; ")}。`
 				: "",

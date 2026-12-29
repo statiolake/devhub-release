@@ -1,0 +1,135 @@
+/**
+ * Where a `devhub:` link goes: what it is resolved against, and the move that
+ * follows it — one function for every door a link comes in by.
+ *
+ * A chip clicked on the Agents page (`shell/agents/devhubLinks.tsx`) and a
+ * link the system hands DevHub from outside — Slack, Notes, a browser
+ * (`main/shell/openFromUrl.ts`) — resolve against the same places and move
+ * through the same intents, so a link means one thing wherever it is
+ * clicked. A click is an explicit move through the intents the window
+ * already has — no new door:
+ *
+ * - an agent, a workspace, the Orchestrator row: `select_context` with
+ *   `reason: "explicit"`, a place in Back and Forward at once;
+ * - a task, or an escalation (its task): one move to the Orchestrator row
+ *   with the task open over its board (`show_orchestrator_view`, `reason: "explicit"`),
+ *   so it is one entry in Back and Forward and Back from it is where the
+ *   link was clicked; the board follows the model (`orchestratorHistory.ts`);
+ * - a file: main opens it in the workspace that holds it, through the
+ *   open-file routing, as an explicit move (`openLinkedFile`);
+ * - a session: the agent running it, selected; resuming one is still the
+ *   person's own `/resume`.
+ *
+ * Pure: the ports are the page's bridge or main's own dispatch.
+ */
+
+import { goTo } from "../model/intents.js";
+import type { WorkspaceId, AgentId, SessionId } from "../model/ids.js";
+import type { AppIntentWire, AppOutcomeWire } from "./appShell.js";
+import type { OrchestratorBoardWire } from "./orchestratorBoard.js";
+import { boardEscalations } from "./boardReading.js";
+import type { FileRange } from "./conversation.js";
+import type {
+	LinkableWorkspace,
+	LinkPlaces,
+	ResolvedLink,
+} from "../model/devhubLink.js";
+import { taskRef } from "../model/plan.js";
+import { Refusal } from "../model/refusal.js";
+
+/**
+ * The places a link can name, from the snapshot and the board: of each row
+ * only what a link asks, since the page keeps them until one of these moves
+ * (`AgentsDevhubLinks`), and the rest of a row moves with every turn.
+ */
+export function linkPlaces(
+	snapshot: { readonly workspaces: readonly LinkableWorkspace[] } | undefined,
+	board: OrchestratorBoardWire,
+): LinkPlaces {
+	return {
+		workspaces: (snapshot?.workspaces ?? []).map(
+			({ id, label, root, location, agents }) => ({
+				id,
+				label,
+				root,
+				location,
+				agents: agents.map(({ id, name, drawn }) => ({
+					id,
+					name,
+					drawn: { status: drawn.status },
+				})),
+			}),
+		),
+		tasks: board.tasks,
+		escalations: boardEscalations(board),
+		orchestrator: true,
+	};
+}
+
+export interface LinkNavigationPorts {
+	readonly dispatch: (
+		intent: AppIntentWire,
+	) => Promise<AppOutcomeWire | undefined>;
+	readonly openLinkedFile: (
+		workspaceId: WorkspaceId,
+		path: string,
+		range: FileRange | undefined,
+	) => Promise<void>;
+	readonly sessionAgent: (session: SessionId) => Promise<AgentId | null>;
+}
+
+/** Go where a resolved link leads, as an explicit move. */
+export async function navigateLink(
+	target: ResolvedLink,
+	ports: LinkNavigationPorts,
+): Promise<void> {
+	const select = (
+		context: Extract<AppIntentWire, { type: "select_context" }>["context"],
+	) => ports.dispatch(goTo(context));
+	switch (target.kind) {
+		case "agent":
+			await select({ kind: "agent", agentId: target.agent.id });
+			return;
+		case "workspace":
+			await select({ kind: "workspace", workspaceId: target.workspace.id });
+			return;
+		case "orchestrator":
+			await select({ kind: "orchestrator" });
+			return;
+		// A task: its node's popover over the diagram (a done one, not drawn,
+		// its full page). A question: its task's full page, to answer it.
+		case "task":
+			await ports.dispatch({
+				type: "show_orchestrator_view",
+				view: { kind: "graph", popover: taskRef(target.task.id) },
+				reason: "explicit",
+			});
+			return;
+		case "escalation":
+			await ports.dispatch({
+				type: "show_orchestrator_view",
+				view: { kind: "task", id: target.task.id },
+				reason: "explicit",
+			});
+			return;
+		case "file":
+			await ports.openLinkedFile(
+				target.workspace.id,
+				target.path,
+				target.line === undefined
+					? undefined
+					: { kind: "line", line: target.line, column: target.column ?? 1 },
+			);
+			return;
+		case "session": {
+			const agentId = await ports.sessionAgent(target.session);
+			if (agentId === null)
+				throw new Refusal(
+					`No open agent is running the session ${target.session} (見つかりません). Resume it from an agent's /resume.`,
+					"このセッションを動かしているエージェントは開いていません。エージェントの入力欄の /resume から再開してください。",
+				);
+			await select({ kind: "agent", agentId });
+			return;
+		}
+	}
+}

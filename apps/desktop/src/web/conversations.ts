@@ -23,6 +23,7 @@
  * (`waiting`). Each is given after what it follows.
  */
 
+import type { AgentId } from "../model/ids";
 import { eventPlace } from "../ipc/conversation";
 import type {
   ConversationAttachment,
@@ -93,16 +94,16 @@ export function followConversations(options: {
   /** The draft of an Agent's field, of what DevHub has for it. */
   readonly draft: {
     /** Settles once what was typed here is what DevHub has. */
-    readonly told: (agentId: string) => Promise<unknown> | undefined;
-    readonly given: (agentId: string, draft: string) => string;
+    readonly told: (agentId: AgentId) => Promise<unknown> | undefined;
+    readonly given: (agentId: AgentId, draft: string) => string;
     /** No pane shows the Agent any more. */
-    readonly left: (agentId: string) => void;
+    readonly left: (agentId: AgentId) => void;
   };
   /** Says `message` to the person, until `during` is over. */
   readonly say: (message: string, during: Promise<unknown>) => void;
 }): Pick<ConversationApi, "attach" | "detach"> {
   const { transport, stream, draft, say } = options;
-  const followed = new Map<string, Followed>();
+  const followed = new Map<AgentId, Followed>();
   /** The last attach or detach asked of the stream about each Agent. */
   let turns = new Map<string, Promise<unknown>>();
 
@@ -166,7 +167,7 @@ export function followConversations(options: {
 
   /** What the page lacks, asked of the stream there is now: what was asked before is of no use. */
   const askFor = async (
-    agentId: string,
+    agentId: AgentId,
     each: Followed,
     lacks: ConversationAskWire,
   ): Promise<WebAttachmentWire> => {
@@ -243,7 +244,7 @@ export function followConversations(options: {
 
   /** Reads all of what `answer` is the end of, and has the pane attach again, to that or to why not. */
   const readForPane = async (
-    agentId: string,
+    agentId: AgentId,
     each: Followed,
     answer: Anew,
   ): Promise<void> => {
@@ -266,7 +267,7 @@ export function followConversations(options: {
 
   /** Asks what the page `lacks` of it, for the pane there is. */
   const goOnWith = async (
-    agentId: string,
+    agentId: AgentId,
     each: Followed,
     lacks: ConversationAskWire,
   ): Promise<void> => {

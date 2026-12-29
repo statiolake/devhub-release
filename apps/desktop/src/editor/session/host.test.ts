@@ -5,6 +5,7 @@
  * are the test's own stand-ins.
  */
 
+import { aPageId } from "../../model/ids.testKit";
 import { describe, expect, it } from "vitest";
 import { defineAction } from "../core/registry";
 import { FakeTree, oneWindow } from "../core/tree.testKit";
@@ -93,8 +94,8 @@ describe("session port", () => {
     t.tabs = {
       tabs: [
         {
-          panes: [{ id: "%1", of: "editor", page: "1", label: "a" }],
-          focused: "%1",
+          panes: [{ id: aPageId("%1"), of: "editor", page: "1", label: "a" }],
+          focused: aPageId("%1"),
         },
       ],
       active: 0,

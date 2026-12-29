@@ -1,5 +1,6 @@
 /** What the log keeps of what an Agent did, and of what it typed. */
 
+import { anAgentId } from "../../model/ids.testKit.js";
 import {
 	mkdirSync,
 	readFileSync,
@@ -128,7 +129,7 @@ describe("the audit log", () => {
 			kept: false,
 			outcome: "refused",
 		});
-		expect(log.lines("a1").map((one) => one.url)).toEqual([
+		expect(log.lines(anAgentId("a1")).map((one) => one.url)).toEqual([
 			"https://example.com/kept",
 			"https://example.com/private",
 			"https://example.com/private",
@@ -179,7 +180,7 @@ describe("the audit log", () => {
 			action: "Input.dispatchMouseEvent",
 			outcome: "ok",
 		});
-		const lines = log.lines("a");
+		const lines = log.lines(anAgentId("a"));
 		expect(lines.map((one) => [one.action, one.count])).toEqual([
 			["reads", 5],
 			["Input.dispatchMouseEvent", undefined],
@@ -237,7 +238,7 @@ describe("the audit log", () => {
 		say();
 		expect(
 			log
-				.lines("a")
+				.lines(anAgentId("a"))
 				.map(({ tab, action, outcome, detail, count }) => [
 					tab,
 					action,

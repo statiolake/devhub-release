@@ -5,6 +5,10 @@
  * server → client requests, `:lsp`'s requests, and a program not found.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { aHostedServer } from "../../model/hostedServer.testKit.js";
+import type { HostedServer } from "../../model/hostedServer.js";
 import { lacksProgram, needs } from "../../model/needs.testKit.js";
 import type { LspStanding } from "../../model/languageServerStanding.js";
 import {
@@ -35,7 +39,6 @@ import {
   type LspApplyEdit,
   type LspDocStanding,
   type ProgramRefused,
-  type LspServerConfigWire,
   type LspServerFailure,
   type RpcChannel,
   type RpcMessage,
@@ -104,20 +107,17 @@ function scratch(): string {
 
 function fakeConfig(
   record: string,
-  extra: Partial<LspServerConfigWire> = {},
-): LspServerConfigWire {
-  return {
+  extra: Partial<HostedServer> = {},
+): HostedServer {
+  return aHostedServer({
     name: "fake",
     source: { kind: "settings" },
     command: [process.execPath, FAKE, record],
     languages: ["rust"],
     rootMarkers: ["Cargo.toml"],
-    rootRequired: false,
-    disable: [],
     settings: { fake: { answer: 42 } },
-    initOptions: {},
     ...extra,
-  };
+  });
 }
 
 interface Heard {
@@ -935,7 +935,7 @@ describe("the LSP client", () => {
       .toMatchObject({
         state: "stopped",
         reason:
-          "its Workspace is inactive: stopped, it starts again when the Workspace is active",
+          "ワークスペースが非アクティブなので止めています。アクティブになると起動し直します",
       });
     client.resume();
     await expect
@@ -1059,7 +1059,7 @@ describe("the LSP client", () => {
         name: "fake",
         state: "stopped",
         reason:
-          "stopped by :lsp stop; :lsp restart, or a document of its languages opened, starts it again",
+          ":lsp stop で止めました。:lsp restart か、この言語の文書を開くと起動し直します",
       });
     await expect(page.request("lsp/stop", { server: "nope" })).rejects.toThrow(
       "no server is named nope here",
@@ -1875,17 +1875,13 @@ describe("the LSP client", () => {
       const { page, heard } = setup({
         folder: dir,
         servers: [
-          {
+          aHostedServer({
             name: "pyright",
             source: { kind: "settings" },
             command: ["pyright-langserver", "--stdio"],
             languages: ["python"],
             rootMarkers: ["pyproject.toml"],
-            rootRequired: false,
-            disable: [],
-            settings: {},
-            initOptions: {},
-          },
+          }),
         ],
         mounts: null,
         workspaceSettings: {},
@@ -2213,10 +2209,7 @@ describe("a part's word on its server", () => {
 
 describe("the UI host's servers", () => {
   /** A client as the UI host has it: DevHub's servers, fed by every page, each page's folder asked. */
-  function uiHost(
-    servers: LspServerConfigWire[],
-    folders: Record<string, string>,
-  ) {
+  function uiHost(servers: HostedServer[], folders: Record<string, string>) {
     const logs: string[] = [];
     const client = new LspClient({
       configuration: Promise.resolve({
@@ -2244,7 +2237,7 @@ describe("the UI host's servers", () => {
       "lsp/part/launch",
       () => null,
     );
-    const pageOf = (workspace: string) => {
+    const pageOf = (workspace: WorkspaceId) => {
       const { a, b } = pair();
       client.attachPage(
         new RpcPeer(a, { name: "host", anomaly: () => {} }),
@@ -2293,8 +2286,8 @@ describe("the UI host's servers", () => {
       ],
       { w1: local, w2: "/home/someone/on-ssh" },
     );
-    const one = pageOf("w1");
-    const two = pageOf("w2");
+    const one = pageOf(aWorkspaceId("w1"));
+    const two = pageOf(aWorkspaceId("w2"));
     open(one.page, 1, join(local, "a.py"), "python");
     await expect
       .poll(
@@ -2318,7 +2311,7 @@ describe("the UI host's servers", () => {
     // Said as how the server stands for that document, while it is open.
     await expect
       .poll(() => standing(two.heard, 2, "ghost")?.reason, SLOW)
-      .toContain("open in another Workspace's Editor too");
+      .toContain("別のワークスペースのエディタでも");
     expect(standing(two.heard, 2, "ghost")?.state).toBe("none");
     // The server serves the first page's document.
     expect(standing(one.heard, 1, "ghost")?.state).toBe("running");
@@ -2378,7 +2371,7 @@ describe("the UI host's servers", () => {
       settings: {},
     });
     const { client, pageOf } = uiHost([ghost], { w1: dir });
-    const one = pageOf("w1");
+    const one = pageOf(aWorkspaceId("w1"));
     open(one.page, 1, join(dir, "a.py"), "python");
     await expect
       .poll(
@@ -2971,6 +2964,35 @@ describe("how each server stands for a document (lsp/standing)", () => {
       .toEqual({ name: "fake", state: "untrusted", reason: untrusted });
     expect(wanted).toEqual([["fake"], ["fake"]]);
     expect(failing.flat()).toEqual([]);
+  });
+
+  it("kills a server on its way out too when the host ends", async () => {
+    const { dir, file, record } = project();
+    // No wait of the client's runs out: only its death ends the stop.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { client, page, heard } = setup(
+        {
+          folder: dir,
+          servers: [fakeConfig(record)],
+          mounts: null,
+          workspaceSettings: {},
+        },
+        { env: { ...process.env, FAKE_IGNORES_SHUTDOWN: "1" } },
+      );
+      openRust(page, file);
+      await expect
+        .poll(() => standing(heard, 1, "fake")?.state, SLOW)
+        .toBe("running");
+      const stopped = page.request("lsp/stop", { server: "fake" });
+      await expect
+        .poll(() => recorded(record).map((one) => one.method), SLOW)
+        .toContain("shutdown");
+      client.dispose();
+      await stopped;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says a server main could not make (its package, its folder not trusted) failed, with why", async () => {

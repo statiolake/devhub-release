@@ -21,10 +21,15 @@
  * does not declare: DevHub does not use it.
  */
 
+import { textOf } from "./spoken.js";
+import { CLAUDE_FLAGS } from "../../../../model/cliDefaults.js";
+import type { ProgramRan } from "../../../../model/endedWords.js";
+import { asRecord, listIn } from "../../../../model/record.js";
 import { programSaid } from "../../../../model/programSaid.js";
 import {
 	ASIDE_TIMEOUT_MS,
 	type AsideOutcome,
+	ASK_IT_AGAIN,
 } from "../../../../model/aside.js";
 import { creditRefusal } from "../../../../model/providerWords.js";
 import { withArgument, withModel } from "../../../../model/agentModel.js";
@@ -33,8 +38,8 @@ import { Refusal } from "../../../../model/refusal.js";
 import type { UsedTokens } from "../../../../model/tokenRequest.js";
 import {
 	SYNTHETIC_MODEL,
-	claudeCounts,
-	emptyCounts,
+	claudeUsed,
+	UNNAMED_MODEL,
 } from "../../../../model/tokenTranscripts.js";
 import type { ExecLimits } from "../../../runtime/runtime.js";
 import { withSecretReader } from "../../../secrets/secretLaunch.js";
@@ -47,7 +52,7 @@ import {
 	type AsideFork,
 	type ForkPorts,
 } from "../aside.js";
-import { messagesOf, type OneShotExit } from "../bare.js";
+import { messagesOf } from "../bare.js";
 import { resultOf } from "./decode.js";
 import { userMessage } from "./userMessage.js";
 
@@ -63,7 +68,7 @@ const OUTPUT: ExecLimits = {
 		failure: () =>
 			new Refusal(
 				"the fork that answers a side question wrote more than DevHub reads",
-				"答えが長すぎて受け取れませんでした。質問を絞って、もう一度聞いてください。",
+				`答えが長すぎて受け取れませんでした。質問を絞って、${ASK_IT_AGAIN}`,
 			),
 	},
 };
@@ -130,14 +135,16 @@ export function claudeAsideArgs(
 	const named = model === undefined ? args : withModel(args, model);
 	return [
 		...withArgument(
-			effort === undefined ? named : withArgument(named, "--effort", effort),
+			effort === undefined
+				? named
+				: withArgument(named, CLAUDE_FLAGS.effort, effort),
 			"--settings",
 			JSON.stringify({
 				...settings,
 				hooks: {
 					...before,
 					PreToolUse: [
-						...(Array.isArray(preToolUse) ? (preToolUse as unknown[]) : []),
+						...listIn(preToolUse),
 						{
 							matcher: "*",
 							hooks: [{ type: "command", command: REFUSE_TOOL }],
@@ -170,23 +177,21 @@ export function claudeAsideUse(
 	const messages = messagesOf(stdout);
 	const answer = messages
 		.filter((message) => message["type"] === "assistant")
-		.map((message) => record(message["message"]))
+		.map((message) => asRecord(message["message"]))
 		.filter((message) => message?.["model"] !== SYNTHETIC_MODEL)
 		.at(-1);
 	const result = resultOf(messages)?.raw;
 	for (const said of [result, answer]) {
-		const usage = record(said?.["usage"]);
+		const usage = asRecord(said?.["usage"]);
 		if (usage === undefined) continue;
-		const counts = claudeCounts(usage);
-		if (emptyCounts(counts)) continue;
+		const used = claudeUsed(usage);
+		if (used === undefined) continue;
 		// A result with no answer before it still names the one model it ran on.
-		const ran = Object.keys(record(result?.["modelUsage"]) ?? {});
+		const ran = Object.keys(asRecord(result?.["modelUsage"]) ?? {});
 		const model = answer?.["model"] ?? (ran.length === 1 ? ran[0] : undefined);
 		return {
-			// With no name it has no price, and counts at the dearest.
-			model: typeof model === "string" ? model : "unknown",
-			counts,
-			...(usage["speed"] === "fast" ? { fast: true as const } : {}),
+			model: typeof model === "string" ? model : UNNAMED_MODEL,
+			...used,
 		};
 	}
 	return undefined;
@@ -202,22 +207,8 @@ export function claudeAsideRan(stdout: string): AsideRan {
 		used: claudeAsideUse(stdout),
 		creditRefused:
 			typeof error === "string" &&
-			creditRefusal(error, textOf(last?.["message"])),
+			creditRefusal(error, textOf(asRecord(last?.["message"])?.["content"])),
 	};
-}
-
-function textOf(message: unknown): string {
-	const content = record(message)?.["content"];
-	return (Array.isArray(content) ? (content as unknown[]) : [])
-		.map((block) => record(block)?.["text"])
-		.filter((text) => typeof text === "string")
-		.join(" ");
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-	return typeof value === "object" && value !== null
-		? (value as Record<string, unknown>)
-		: undefined;
 }
 
 /** The key it ran on is put out by then (`BesideAgent.ended`), so another asking is on the next. */
@@ -228,7 +219,7 @@ const NO_CREDIT =
 const SAID_MAX = 400;
 
 /** What came of it, read off its output: Claude Code's message of type `result`. */
-export function claudeAsideOutcome(exit: OneShotExit): AsideOutcome {
+export function claudeAsideOutcome(exit: ProgramRan): AsideOutcome {
 	const result = resultOf(messagesOf(exit.stdout));
 	if (result?.subtype === "error_max_turns")
 		return { kind: "failed", reason: ASIDE_NEEDS_TOOLS };
@@ -240,7 +231,7 @@ export function claudeAsideOutcome(exit: OneShotExit): AsideOutcome {
 		);
 		return {
 			kind: "failed",
-			reason: `Claude Code が答えずに終わりました${said === "" ? "。もう一度聞いてください。" : `（CLI: ${said}）。`}`,
+			reason: `Claude Code が答えずに終わりました${said === "" ? `。${ASK_IT_AGAIN}` : `（CLI: ${said}）。`}`,
 		};
 	}
 	return result.text === ""

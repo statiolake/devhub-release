@@ -18,7 +18,8 @@ import {
   type Permission,
   loosenedBy,
   closedEntry,
-  closedPermissions,
+  permissionsClose,
+  RUNS_ON_LAST_READ,
 } from "./configPermissions.js";
 import { maskConfig } from "./configSecrets.js";
 import {
@@ -38,6 +39,7 @@ import { refusedKeysIn, refusal, byKind } from "./retiredKeys.js";
 import { contentLines } from "./settingsDiff.js";
 import { isTable, renderValue, type TomlValue } from "./tomlValue.js";
 import {
+  holderIn,
   itemAt,
   samePath,
   spelled,
@@ -256,17 +258,15 @@ export function readEntries(rest: Record<string, unknown>): {
       return at;
     });
   };
-  const holderOf = (segments: TomlPath): unknown =>
-    itemAt(rest, segments.slice(0, -1));
   const takeEntryOut = (segments: TomlPath): void => {
-    const holder = holderOf(segments);
+    const holder = holderIn(rest, segments);
     const last = segments[segments.length - 1] as TomlStep;
     if (Array.isArray(holder) && typeof last === "number") {
       const order = places.get(holder) ?? holder.map((_, index) => index);
       order.splice(last, 1);
       places.set(holder, order);
       holder.splice(last, 1);
-    } else delete (holder as Record<string, unknown>)[last as string];
+    } else delete holder![last];
   };
   for (;;) {
     let error: ConfigError;
@@ -360,9 +360,8 @@ export function readEntries(rest: Record<string, unknown>): {
     // line of `PERMISSIONS`, which is the file not read, never a loop.
     if (closedAt.some((at) => samePath(at, closed.at))) throw error;
     closedAt.push(closed.at);
-    (holderOf(closed.at) as Record<TomlStep, unknown>)[
-      closed.at[closed.at.length - 1] as TomlStep
-    ] = closed.value;
+    holderIn(rest, closed.at)![closed.at[closed.at.length - 1] as TomlStep] =
+      closed.value;
   }
 }
 
@@ -418,5 +417,5 @@ export function settingsCheckMessage(
   if (check.ok) return `${file}: OK。DevHub はこのまま読み込めます。`;
   if (check.leftOut !== undefined)
     return `${file}: 次の項目は読み込めないため使いません。ほかの設定はそのまま読み込みます:\n${check.leftOut.map((one) => `- ${one}`).join("\n")}`;
-  return `${file}: 読み込めません: ${check.problem ?? "理由不明"}\nDevHub は最後に読み込めた設定で動き続けます（この起動でまだ読み込めていなければデフォルト。ただし、許可にあたる設定はデフォルトではなく、いちばん厳しい値: ${closedPermissions()}）。ファイルは書き換えません。`;
+  return `${file}: 読み込めません: ${check.problem ?? "理由不明"}\n${RUNS_ON_LAST_READ}${permissionsClose()}。`;
 }

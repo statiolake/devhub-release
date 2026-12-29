@@ -1,3 +1,5 @@
+import { duplicateRow } from "./rows.js";
+import { inTableOrder } from "./tableOrder.js";
 import type { TableColumn, TableNode } from "../../devhub.js";
 
 export type TableRow = TableNode["rows"][number];
@@ -7,12 +9,12 @@ export interface TableModelOptions {
   readonly id: string;
   readonly columns: readonly TableColumn[];
   /** The sort to start with; none keeps the rows as given. */
-  readonly sort?: { readonly column: string; readonly direction: Direction };
+  readonly sort?: NonNullable<TableNode["sort"]>;
 }
 
 /**
  * A `table` node's model: rows, sorted by a sortable column. Numbers sort
- * as numbers, text by code units, a row with no cell in the column after
+ * as numbers, text as names do (case aside, digits by their number), a row with no cell in the column after
  * the rest in either direction; equal rows keep their given order.
  */
 export interface TableModel {
@@ -49,7 +51,7 @@ export function tableModel(options: TableModelOptions): TableModel {
     set(next) {
       const seen = new Set<string>();
       for (const row of next) {
-        if (seen.has(row.id)) throw new Error(`duplicate row id "${row.id}"`);
+        if (seen.has(row.id)) throw duplicateRow(row.id);
         seen.add(row.id);
       }
       rows = next;
@@ -72,7 +74,7 @@ export function tableModel(options: TableModelOptions): TableModel {
       sort = undefined;
     },
     render() {
-      const sorted = sort === undefined ? [...rows] : sortRows(rows, sort);
+      const sorted = sort === undefined ? [...rows] : inTableOrder(rows, sort);
       return {
         type: "table",
         id: options.id,
@@ -82,35 +84,4 @@ export function tableModel(options: TableModelOptions): TableModel {
       };
     },
   };
-}
-
-function sortRows(
-  rows: readonly TableRow[],
-  sort: { readonly column: string; readonly direction: Direction },
-): TableRow[] {
-  const sign = sort.direction === "ascending" ? 1 : -1;
-  return rows
-    .map((row, index) => ({ row, index }))
-    .sort((a, b) => {
-      const x = a.row.cells[sort.column];
-      const y = b.row.cells[sort.column];
-      if (x === undefined || y === undefined) {
-        if (x === y) return a.index - b.index;
-        return x === undefined ? 1 : -1;
-      }
-      const order =
-        typeof x === "number" && typeof y === "number"
-          ? x - y
-          : typeof x === "number"
-            ? -1
-            : typeof y === "number"
-              ? 1
-              : x < y
-                ? -1
-                : x > y
-                  ? 1
-                  : 0;
-      return order === 0 ? a.index - b.index : order * sign;
-    })
-    .map((entry) => entry.row);
 }

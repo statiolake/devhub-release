@@ -10,6 +10,10 @@
  * feature later never brings its keys or widgets back with it.
  */
 
+import { LARGE_MODEL_LENGTH, LARGE_MODEL_LINES } from "./largeModel";
+import { rootProperty, screenDensity } from "../../shell/cssZoom";
+import { PANE_INSET } from "../../model/windowLayout";
+import type { MonospaceFont } from "../../model/fontFamily";
 import type { EditorSettingKey } from "../../model/editorSettings";
 import type { OptionValue } from "../core/context";
 import { monaco } from "./load";
@@ -32,23 +36,22 @@ export function inputEditable(editable: boolean): monaco.editor.IEditorOptions {
 export const DOM_WRAP_MAX_LINES = 2_000;
 export const DOM_WRAP_MAX_LENGTH = 256 * 1024;
 
-/**
- * Monaco's large-file mode, as `TextModel` decides it when it makes a
- * model (`LARGE_FILE_SIZE_THRESHOLD`, `LARGE_FILE_LINE_COUNT_THRESHOLD`):
- * past 20M characters or 300K lines, no tokens, no wrapping, no folding.
- */
-export const LARGE_MODEL_LENGTH = 20 * 1024 * 1024;
-export const LARGE_MODEL_LINES = 300_000;
+/** A text too large for all but its lines; wrapped by width alone (`simple`) or by the DOM (`advanced`). */
+export type SizeClass = "large" | "simple" | "advanced";
 
 /** How a text of `lines` lines and `length` characters is shown: Monaco's large-file mode, or wrapped by the DOM or by count. */
-export function sizeClass(
-  lines: number,
-  length: number,
-): "large" | "simple" | "advanced" {
+export function sizeClass(lines: number, length: number): SizeClass {
   if (length > LARGE_MODEL_LENGTH || lines > LARGE_MODEL_LINES) return "large";
   return lines <= DOM_WRAP_MAX_LINES && length <= DOM_WRAP_MAX_LENGTH
     ? "advanced"
     : "simple";
+}
+
+/** Whether Monaco made `model` in its large-file mode (`docs/editor.md` "Large files"). */
+export function isLargeModel(model: monaco.editor.ITextModel): boolean {
+  return (
+    model as unknown as { isTooLargeForTokenization(): boolean }
+  ).isTooLargeForTokenization();
 }
 
 /** How `model`'s lines are wrapped (`DOM_WRAP_MAX_LINES`). */
@@ -56,14 +59,13 @@ export function wrappingFor(
   model: monaco.editor.ITextModel | null,
 ): "advanced" | "simple" {
   return model === null ||
-    (model.getLineCount() <= DOM_WRAP_MAX_LINES &&
-      model.getValueLength() <= DOM_WRAP_MAX_LENGTH)
+    sizeClass(model.getLineCount(), model.getValueLength()) === "advanced"
     ? "advanced"
     : "simple";
 }
 
-/** The scrollbars' breadth, as DevHub's own (`tokens.css`: the inset, 8px, its thumb inset). */
-export const SCROLLBAR_SIZE = 8;
+/** The scrollbars' breadth, as DevHub's own (`tokens.css`): the inset. */
+const SCROLLBAR_SIZE = PANE_INSET;
 
 /**
  * A completion row's height: the one row's, `--row-height`
@@ -72,10 +74,7 @@ export const SCROLLBAR_SIZE = 8;
  * own (the line's) stands.
  */
 function completionRow(): number | undefined {
-  if (typeof document === "undefined") return undefined;
-  const px = parseFloat(
-    getComputedStyle(document.documentElement).getPropertyValue("--row-height"),
-  );
+  const px = parseFloat(rootProperty("--row-height"));
   return Number.isFinite(px) ? px : undefined;
 }
 
@@ -85,23 +84,12 @@ function completionRow(): number | undefined {
  *  `terminal_line_height` (`shell/grid/painter.ts`, `measureFont`), so
  *  DevHub's monospace text has one line height (Monaco rounds it to a whole
  *  pixel). */
-export function fontOptions(font: {
-  readonly fontFamily: string;
-  readonly fontSize: number;
-  readonly lineHeight: number;
-}): monaco.editor.IEditorOptions {
-  const row = measureFont(
-    {
-      family: font.fontFamily,
-      size: font.fontSize,
-      lineHeight: font.lineHeight,
-    },
-    globalThis.devicePixelRatio || 1,
-  );
+export function fontOptions(font: MonospaceFont): monaco.editor.IEditorOptions {
+  const row = measureFont(font, screenDensity());
   const completion = completionRow();
   return {
-    fontFamily: font.fontFamily,
-    fontSize: font.fontSize,
+    fontFamily: font.family,
+    fontSize: font.size,
     lineHeight: row.height,
     ...(completion === undefined ? {} : { suggestLineHeight: completion }),
   };
@@ -219,7 +207,7 @@ const scrollbarOf = (
 
 /** A text shown in the Editor's look and never typed in (a picker's preview, a page's code): no wrapping, no cursor's line. */
 export function readingOptions(
-  font: Parameters<typeof fontOptions>[0],
+  font: MonospaceFont,
 ): monaco.editor.IStandaloneEditorConstructionOptions {
   return {
     ...editorOptions(null),

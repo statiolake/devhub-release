@@ -7,9 +7,11 @@
  * that the reader's status reaches the wire, and what the log says.
  */
 
+import { textOrJson } from "../../model/jsonValue.js";
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import type { ConfiguredProgram } from "../../model/configuredProgram.js";
 import { describe, expect, it, vi } from "vitest";
 import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
-import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import type { UsageReading } from "../../model/usage.js";
 import { NamedFailure } from "../../model/failure.js";
@@ -76,7 +78,7 @@ class ScriptedProcess implements LineProcess {
 	}
 
 	say(line: object | string): void {
-		const text = typeof line === "string" ? line : JSON.stringify(line);
+		const text = textOrJson(line);
 		for (const listener of this.#lines) listener(text);
 	}
 
@@ -209,7 +211,7 @@ function profile(
 	display_name = kind === "claude" ? "Claude" : "Codex",
 ): ConfiguredAgentProfile {
 	return {
-		id: `${kind}-${display_name}`,
+		id: anAgentProfileId(`${kind}-${display_name}`),
 		display_name,
 		kind,
 		command: kind,
@@ -223,7 +225,7 @@ function acpProfile(
 	command: string,
 ): ConfiguredAgentProfile {
 	return {
-		id: `acp-${display_name}`,
+		id: anAgentProfileId(`acp-${display_name}`),
 		display_name,
 		kind: "acp",
 		command,
@@ -340,7 +342,7 @@ function harness(options: {
 		runtime: {
 			resolveProgram: (configured) => {
 				resolved.push(configured);
-				return Promise.resolve<SettingsResolvedRuntimeWire>(
+				return Promise.resolve<ConfiguredProgram>(
 					options.missing?.includes(configured)
 						? {
 								kind: "unavailable",

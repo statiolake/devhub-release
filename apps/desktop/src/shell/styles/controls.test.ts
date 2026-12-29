@@ -122,10 +122,7 @@ function bareControls(name: string, text: string): readonly string[] {
 }
 
 const files = readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter(
-  (path) =>
-    path.endsWith(".tsx") &&
-    !path.endsWith(".test.tsx") &&
-    !isTestSupport(path),
+  (path) => path.endsWith(".tsx") && !isTestSupport(path),
 );
 
 describe("what is pressed or typed into", () => {

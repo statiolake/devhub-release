@@ -15,28 +15,9 @@ import {
 	withoutValues,
 	type AxNode,
 } from "./snapshot.js";
+import type { EvaluateResult } from "./pageThrown.js";
 import { Refusal } from "../../model/refusal.js";
 import { failureText } from "../../model/failure.js";
-
-/** An exception thrown in the page, as Chromium tells of one. */
-export interface ExceptionDetails {
-	readonly text?: string;
-	readonly exception?: { readonly description?: string };
-}
-
-/** What an exception said, in the page's own words: scrubbed (`programSaid`) by whoever puts them in a sentence. */
-export function thrownWords(
-	{ exception, text }: ExceptionDetails = {},
-	unsaid = "例外",
-): string {
-	return exception?.description ?? text ?? unsaid;
-}
-
-/** What Chromium answers an evaluation with. */
-export interface EvaluateResult {
-	readonly result: { readonly value?: unknown };
-	readonly exceptionDetails?: ExceptionDetails;
-}
 
 /**
  * The page's aria snapshot, Playwright MCP's format (also the script's

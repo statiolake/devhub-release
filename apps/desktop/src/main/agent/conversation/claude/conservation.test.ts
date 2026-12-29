@@ -1,3 +1,6 @@
+import { type RecordedLine } from "../recorded.testKit.js";
+import { seeded } from "../../../../model/random.testKit.js";
+import { SESSION, echo, init, result } from "./adapter.testKit.js";
 import { sessionId } from "../../../../model/ids.js";
 import { entryId } from "../../../../model/conversation.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -7,7 +10,6 @@ import {
 	WrittenSends,
 	conservationProblems,
 	sendAccount,
-	seeded,
 	PageFold,
 	ledgerProblems,
 } from "../conservation.testKit.js";
@@ -15,48 +17,16 @@ import { ClaudeAdapter } from "./adapter.js";
 import { SendLedger } from "../../../../model/sendLedger.js";
 import { noticeAccount } from "../noticeAccount.testKit.js";
 
-const SESSION = "00000000-0000-4000-8000-000000000009";
 const json = (value: unknown) => JSON.stringify(value);
 
-const INIT = json({
-	type: "system",
-	subtype: "init",
-	session_id: SESSION,
-	cwd: "/home/testuser/project",
-	model: "claude-sonnet-5",
-	permissionMode: "default",
-	slash_commands: ["compact", "cost"],
-	claude_code_version: "2.1.0",
-});
-
-const RESULT = json({
-	type: "result",
-	num_turns: 1,
-	subtype: "success",
-	is_error: false,
-	duration_ms: 100,
-	result: "done",
-	session_id: SESSION,
-	total_cost_usd: 0.5,
-	usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 2 },
-});
-
-const echo = (text: string, uuid: string) =>
-	json({
-		type: "user",
-		message: { role: "user", content: text },
-		parent_tool_use_id: null,
-		session_id: SESSION,
-		uuid,
-	});
-
-type Line = { readonly side: "sent" | "received"; readonly line: string };
+const INIT = init({ slash_commands: ["compact", "cost"] });
+const RESULT = result();
 
 /** A conversation driven at random, every line kept for a replay. */
 class Walk {
 	readonly adapter = new ClaudeAdapter("walk");
 	readonly page = new PageFold();
-	readonly lines: Line[] = [];
+	readonly lines: RecordedLine[] = [];
 	readonly written = new WrittenSends();
 	#uuids = 0;
 
@@ -367,7 +337,7 @@ describe("whether Claude has a turn open", () => {
 				mark === "restart"
 					? RESTART_MARK
 					: mark === "rewind"
-						? rewindMark(entryId(rewindable(walk)), false)
+						? rewindMark(rewindable(walk), false)
 						: resumeMark(sessionId("other")),
 			);
 			expect(open(walk), mark).toBe(false);

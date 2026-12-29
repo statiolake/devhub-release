@@ -1,7 +1,7 @@
 /** What was written to a task that has ended is told to the person, once. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppErrorWire } from "../../ipc/failure.js";
+import type { AppError } from "../../model/appError.js";
 import type { SentImage } from "../../model/conversation.js";
 import { escalationId, taskId } from "../../model/orchestrationIds.js";
 import { Refusal } from "../../model/refusal.js";
@@ -36,7 +36,7 @@ function world() {
 		holds: () => false,
 		places: () => new Map(),
 	});
-	const said: Pick<AppErrorWire, "summary" | "detail">[] = [];
+	const said: Pick<AppError, "summary" | "detail">[] = [];
 	const keepPictures = vi.fn<LeftUnsentPorts["keepPictures"]>(() => [
 		"/data/devhub/unsent/task-9-1.png",
 	]);

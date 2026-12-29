@@ -1,6 +1,5 @@
 import { profileLocations } from "./profile.js";
 import { describe, expect, it } from "vitest";
-import { ThemeCatalog } from "./themes/theme.js";
 import {
   fzfColorsOf,
   opaqueHex,
@@ -10,12 +9,7 @@ import {
   themeFilePath,
   themeFileText,
 } from "./publishedTheme.js";
-
-function builtin(name: string) {
-  const theme = new ThemeCatalog().find(name);
-  if (!theme) throw new Error(`no ${name}`);
-  return theme;
-}
+import { builtin } from "./themes/catalog.testKit.js";
 
 function nord(temporary = false) {
   return publishedThemeOf(builtin("Nord"), temporary);

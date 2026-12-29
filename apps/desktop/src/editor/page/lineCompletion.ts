@@ -13,7 +13,7 @@ import {
   readHead,
   type CommandDeclaration,
   type CommandTable,
-  type Completions,
+  noCompletions,
 } from "../../model/commandLine";
 import { exCommand } from "../../model/commandLineEntries";
 import { FILE_TREE_COMMANDS } from "../../model/fileTreeCommands";
@@ -25,6 +25,7 @@ import {
   type ActionMode,
   actionRefusal,
   type Registry,
+  takesActions,
 } from "../core/registry";
 import type { LineCompleter } from "./lineFeatures";
 import { placeBindings } from "./personKeymap";
@@ -53,7 +54,7 @@ export function editorCommands(
     .map((entry) => exCommand(entry, at !== undefined));
   const keys = new Map<string, string[]>();
   for (const one of registry.bindings()) {
-    if (one.table !== "normal" && one.table !== "visual") continue;
+    if (!takesActions(one.table)) continue;
     const shown = printKeys(one.keys);
     for (const source of one.sources) {
       const list = keys.get(source) ?? [];
@@ -107,11 +108,7 @@ export function lineCompleter(
       head.command.needs === "editor" &&
       caret > head.nameTo
     )
-      return own === undefined ? nothing(caret) : own(text, caret);
+      return own === undefined ? noCompletions(caret) : own(text, caret);
     return complete(now, text, caret, () => []);
   };
-}
-
-function nothing(caret: number): Completions {
-  return { from: caret, to: caret, items: [] };
 }

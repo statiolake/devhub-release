@@ -47,10 +47,15 @@
  * `--devhub-editor-highlight`, …).
  */
 
+import { clamp } from "../../model/clamp";
+import { lineEnd } from "../core/buffer";
 import {
   isTyping,
   comparePos,
   isVisual,
+  primaryFirst,
+  rangeEnd,
+  rangeStart,
   type CursorSet,
   type Mode,
   type Pos,
@@ -66,9 +71,10 @@ import {
   PLACE_LINES,
   type Reveal,
   type RowPos,
+  type ScrollPlace,
   type WindowView,
 } from "../core/view";
-import { placesToSelections, selectionsToPlaces } from "./buffer";
+import { placesToSelections, selectionOf, selectionsToPlaces } from "./buffer";
 import { monaco } from "./load";
 import { inputEditable } from "./options";
 import { InvisibleMarks, type InvisibleMode } from "./invisibles";
@@ -89,23 +95,6 @@ export const HAS_KEYS = "devhub-has-keys";
 /** An engine scroll: animated while the editor's `smoothScrolling` is on. */
 const SMOOTH = monaco.editor.ScrollType.Smooth;
 const IMMEDIATE = monaco.editor.ScrollType.Immediate;
-
-function selection(anchor: Pos, head: Pos): monaco.Selection {
-  return new monaco.Selection(
-    anchor.lineNumber,
-    anchor.column,
-    head.lineNumber,
-    head.column,
-  );
-}
-
-function start(r: Range): Pos {
-  return { lineNumber: r.startLineNumber, column: r.startColumn };
-}
-
-function end(r: Range): Pos {
-  return { lineNumber: r.endLineNumber, column: r.endColumn };
-}
 
 export class MonacoView implements WindowView {
   readonly geometry: ViewGeometry;
@@ -205,29 +194,24 @@ export class MonacoView implements WindowView {
       getLineCount: () => model.getLineCount(),
       getLineContent: (n: number) => model.getLineContent(n),
     };
-    const order = [
-      set.cursors[set.primary],
-      ...set.cursors.filter((_, i) => i !== set.primary),
-    ];
-    return order.flatMap((c) => {
+    return primaryFirst(set).flatMap((c) => {
       const backward = comparePos(c.head, c.anchor) < 0;
       const target = selectionTarget(lines, c, mode, tabSize);
       if (target.type === "char") {
         const r = target.range;
         return [
-          backward ? selection(end(r), start(r)) : selection(start(r), end(r)),
+          backward
+            ? selectionOf(rangeEnd(r), rangeStart(r))
+            : selectionOf(rangeStart(r), rangeEnd(r)),
         ];
       }
       if (target.type === "line") {
         const from = { lineNumber: target.startLine, column: 1 };
-        const to = {
-          lineNumber: target.endLine,
-          column: model.getLineMaxColumn(target.endLine),
-        };
-        return [backward ? selection(to, from) : selection(from, to)];
+        const to = lineEnd(model, target.endLine);
+        return [backward ? selectionOf(to, from) : selectionOf(from, to)];
       }
       const rows = backward ? [...target.ranges].reverse() : target.ranges;
-      return rows.map((r) => selection(start(r), end(r)));
+      return rows.map((r) => selectionOf(rangeStart(r), rangeEnd(r)));
     });
   }
 
@@ -276,17 +260,14 @@ export class MonacoView implements WindowView {
 
   // ---- scrolling ---------------------------------------------------------------
 
-  scrollToViewLine(viewLine: number, at: "top" | "center" | "bottom"): void {
+  scrollToViewLine(viewLine: number, at: ScrollPlace): void {
     this.editor.setScrollTop(this.geometry.scrollTopFor(viewLine, at), SMOOTH);
   }
 
   /** From the rows the window is scrolling to (`visibleViewLines`), not those drawn mid-animation. */
   scrollByViewLines(n: number): void {
     const first = this.geometry.visibleViewLines().first;
-    const target = Math.max(
-      1,
-      Math.min(first + n, this.geometry.viewLineCount()),
-    );
+    const target = clamp(first + n, 1, this.geometry.viewLineCount());
     this.scrollToViewLine(target, "top");
   }
 

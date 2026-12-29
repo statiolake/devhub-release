@@ -9,11 +9,14 @@
  * being decided by which source finished first.
  */
 
+import { aFilesystemSource } from "../../model/configTables/workspaceSources.testKit.js";
 import { mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspacePickerEvent } from "../../ipc/workspaceOpening.js";
 import type { Config } from "../../model/config.js";
+import { abbreviateHome } from "../../model/location.js";
 import type { WorkspaceSource } from "../../model/configTables/workspaceSources.js";
 import { defaultConfig } from "../../model/config.js";
 import {
@@ -48,16 +51,13 @@ function configWith(sources: readonly WorkspaceSource[]): Config {
 }
 
 function directorySource(id: string, path: string): WorkspaceSource {
-	return {
-		type: "filesystem",
+	return aFilesystemSource({
 		id,
 		path,
 		min_depth: 1,
 		max_depth: 1,
 		kinds: ["directory"],
-		include_hidden: false,
-		exclude_names: [],
-	};
+	});
 }
 
 /** A source that names `/projects/p1` to `/projects/p{count}`, in that order, then `after`. */
@@ -265,7 +265,7 @@ describe("a source that does not answer", () => {
 			unanswered: {
 				shown: `答えなかったソースがあるため、足りないものがあるかもしれません。「gone」: ${gone} を読めません（ファイルかフォルダがありません）、「repos」: sh が終了コード 3 で終わりました（fatal: no such host）。設定の「ワークスペースのソース」を確かめてください。`,
 				message: expect.stringMatching(
-					/^Not every workspace source answered, so something may be missing: "gone": .*ENOENT.*; "repos": sh exited with 3 \(fatal: no such host\)\. Check them in Settings/u,
+					/^Not every workspace source answered, so something may be missing: "gone": .*ENOENT.*; "repos": sh ended \(exit code 3\) \(fatal: no such host\)\. Check them in Settings/u,
 				),
 			},
 		});
@@ -469,16 +469,13 @@ describe("the folders a clone could go into", () => {
 		await mkdir(join(root, "code", "beta"), { recursive: true });
 		await mkdir(join(root, "work", "gamma"), { recursive: true });
 
-		const source: WorkspaceSource = {
-			type: "filesystem",
+		const source: WorkspaceSource = aFilesystemSource({
 			id: "all",
 			path: root,
 			min_depth: 2,
 			max_depth: 2,
 			kinds: ["directory"],
-			include_hidden: false,
-			exclude_names: [],
-		};
+		});
 		const { folders: parents } = await collectParentDirectories(
 			configWith([source]),
 		);
@@ -493,16 +490,14 @@ describe("the folders a clone could go into", () => {
 		await mkdir(join(root, "second", "b"), { recursive: true });
 		await mkdir(join(root, "first", "a"), { recursive: true });
 
-		const at = (id: string, path: string): WorkspaceSource => ({
-			type: "filesystem",
-			id,
-			path,
-			min_depth: 1,
-			max_depth: 1,
-			kinds: ["directory"],
-			include_hidden: false,
-			exclude_names: [],
-		});
+		const at = (id: string, path: string): WorkspaceSource =>
+			aFilesystemSource({
+				id,
+				path,
+				min_depth: 1,
+				max_depth: 1,
+				kinds: ["directory"],
+			});
 		const { folders: parents } = await collectParentDirectories(
 			configWith([
 				at("one", join(root, "first")),
@@ -628,10 +623,11 @@ describe("a path typed", () => {
 		(await run(configWith([]), `${root}${query}`)).flatMap((event) =>
 			event.kind === "candidate"
 				? [
-						`${event.written}${event.missing ? ` (made for ${String(event.forQuery)})` : ""}`.replaceAll(
-							root,
-							"",
-						),
+						// As a person writes it: from `~` where the checkout is in the home.
+						event.written.replace(abbreviateHome(root, homedir()), "") +
+							(event.missing
+								? ` (made for ${String(event.forQuery).replace(root, "")})`
+								: ""),
 					]
 				: [],
 		);

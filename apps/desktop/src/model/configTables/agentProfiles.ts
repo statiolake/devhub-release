@@ -1,3 +1,5 @@
+import { agentProfileId, type AgentProfileId } from "../ids.js";
+import { SECRET_REF_FORMS } from "../secretRef.js";
 import {
   AGENT_PROFILE_KINDS,
   AGENT_KIND_NAMES,
@@ -10,6 +12,7 @@ import {
   isProgram,
   kindTakes,
   type KindsKey,
+  GUI_BY_KIND,
 } from "../agentProfile.js";
 import { PLAINTEXT_KEPT, secretRuleSentence } from "../profileSecrets.js";
 import {
@@ -29,7 +32,6 @@ import {
   variables,
 } from "./names.js";
 import type { TomlPath } from "../tomlPath.js";
-import { SETTINGS_SECTION_NAMES } from "../settingsSections.js";
 
 const NOT_TAKEN = { code: "invalid_profile" } as const satisfies ValueRefusal;
 
@@ -159,7 +161,7 @@ const PROFILE = {
       }),
       {
         unsaid: {},
-        means: `値がシークレットの変数を、その参照で: devhub://<名前空間>/<名前>（DevHub の保存先。値は DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録する）か op://<保管庫>/<項目>/<フィールド>（1Password。DevHub が op で読む）。DevHub は起動のたびに値を読み、プログラムが動くマシンの ~/.devhub/secrets（0600、そのログインの 0700 のフォルダ）のファイルに接続の標準入力で書き、起動はプログラムを始める直前にそれを読んで消す。GUI エージェントのホストは CLI を始めるたびに読むので、DevHub はそのたびに置き直す（再起動すればその後保存先に入れたキーも使う）。読まれずに残ったファイルは、そのマシンへの次の書き込みが 10 分を過ぎたものを消す。値は設定にも argv にもログにも出ない。変数は env かここのどちらか一方に書く。env に devhub:// と書いても参照ではなくその文字列のまま渡る。`,
+        means: `値がシークレットの変数を、その参照で: ${SECRET_REF_FORMS}。DevHub は起動のたびに値を読み、プログラムが動くマシンの ~/.devhub/secrets（0600、そのログインの 0700 のフォルダ）のファイルに接続の標準入力で書き、起動はプログラムを始める直前にそれを読んで消す。GUI エージェントのホストは CLI を始めるたびに読むので、DevHub はそのたびに置き直す（再起動すればその後保存先に入れたキーも使う）。読まれずに残ったファイルは、そのマシンへの次の書き込みが 10 分を過ぎたものを消す。値は設定にも argv にもログにも出ない。変数は env かここのどちらか一方に書く。env に devhub:// と書いても参照ではなくその文字列のまま渡る。`,
         example: { CURSOR_API_KEY: "devhub://local/cursor-api-key" },
       },
     ),
@@ -209,7 +211,7 @@ const PROFILE = {
     advisor: setting(TEXT, {
       kept: (model) => model.trim(),
       rule: (model) =>
-        model === "" || model.includes("\0") ? NOT_TAKEN : undefined,
+        model === "" || !isArgument(model) ? NOT_TAKEN : undefined,
       typeNote: kindsSaid("advisor"),
       means:
         "相談の相手: Claude の advisor ツールに、プロファイルの args のあとに --advisor <model> として渡す（args の --advisor が優先）。Opus に聞く Sonnet のエージェント向け。",
@@ -243,14 +245,14 @@ const PROFILE = {
     ),
     secrets: SECRETS_MOVED,
     presentation: {
-      removed:
-        "エージェントは、種類が GUI を持つかぎり GUI で起動します（`custom` だけがターミナルです）。プロファイルごとに表示を選ぶ設定はありません。",
+      removed: GUI_BY_KIND + "プロファイルごとに表示を選ぶ設定はありません。",
     },
   },
 } as const;
 
 /** An Agent profile, its `command` its kind's where the file names none. */
-export type ConfiguredAgentProfile = ValuesOf<typeof PROFILE> & {
+export type ConfiguredAgentProfile = Omit<ValuesOf<typeof PROFILE>, "id"> & {
+  readonly id: AgentProfileId;
   readonly command: string;
 };
 
@@ -290,7 +292,11 @@ export function withProgram(
   profile: ValuesOf<typeof PROFILE>,
 ): ConfiguredAgentProfile {
   // One without either was refused (`PROFILE.rule`).
-  return { ...profile, command: profile.command ?? programOf(profile.kind)! };
+  return {
+    ...profile,
+    id: agentProfileId(profile.id),
+    command: profile.command ?? programOf(profile.kind)!,
+  };
 }
 
 /**

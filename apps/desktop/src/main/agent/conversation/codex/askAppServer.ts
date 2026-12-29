@@ -9,7 +9,7 @@ import { withSession } from "../sessionArgs.js";
 import { codexStructuredArgs } from "./sessionArgs.js";
 import { askMachine, type SessionProfile } from "../sessionReading.js";
 import { programWhy } from "../../../../model/programSaid.js";
-import { decodeLine } from "./decode.js";
+import { decodeLine, refusalWords } from "./decode.js";
 import { codexInitialize, INITIALIZED } from "./initialize.js";
 import { Reader } from "./reader.js";
 
@@ -133,9 +133,7 @@ export async function askAppServer(
 			answers.set(message.id, { result: message.result });
 		else if (message.kind === "error")
 			answers.set(message.id, {
-				refusal: new asked.failure(
-					`${asked.what}: ${message.message} (${String(message.code)})`,
-				),
+				refusal: new asked.failure(`${asked.what}: ${refusalWords(message)}`),
 			});
 	}
 	const greeted = answers.get(GREETING);
@@ -143,7 +141,7 @@ export async function askAppServer(
 	return questions.map(({ id }) => {
 		const answer = answers.get(id);
 		if (answer !== undefined) return answer;
-		const said = programWhy(stderr.toString("utf8"));
+		const said = programWhy(stderr);
 		throw new asked.failure(
 			`${asked.what}: codex app-server が答えずに終了しました${said ? `: ${said}` : "。"}`,
 		);

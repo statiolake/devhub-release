@@ -1,3 +1,5 @@
+import { agentAtWork } from "../../model/agentStatus.js";
+import { limitLength } from "../../model/amounts.js";
 import { shortId } from "../../model/idNames.js";
 import { agentCondition, agentMarks } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
@@ -30,7 +32,7 @@ export interface LeaderWaitsPorts {
 	readonly now: () => number;
 	readonly network: NetworkWatch;
 	/** The orchestrator's agent, while it is on the roster. */
-	readonly leader: () => string | undefined;
+	readonly leader: () => AgentId | undefined;
 	readonly forks: ForkPool;
 	readonly directTalk: () => DirectTalk;
 	readonly memory: LeaderMemory;
@@ -83,7 +85,7 @@ export class LeaderWaits {
 		const running = agents.filter(
 			({ id, workStatus }) =>
 				ids.has(id) &&
-				(workStatus === "working" || workStatus === "background") &&
+				agentAtWork(workStatus) &&
 				!this.ports.directTalk().isDirectTalk(id, agents),
 		);
 		const seen = new Set(running.map((one) => one.id));
@@ -126,7 +128,7 @@ export class LeaderWaits {
 			// (`ForkPool`), so stopping it does not close it before it reads them.
 			void this.ports.memory.deliver(id, stoppedMessage(stop));
 			this.ports.host.log(
-				`[devhub] agent=${short}, a leader, ran ${stop.map((one) => `${one.where} "${one.title}"`).join(", ")} for ${String(BACKGROUND_WAIT_MS / 1000)}s: stopped, and told why`,
+				`[devhub] agent=${short}, a leader, ran ${stop.map((one) => `${one.where} "${one.title}"`).join(", ")} for ${limitLength(BACKGROUND_WAIT_MS, "en")}: stopped, and told why`,
 			);
 			await Promise.all(stop.map((work) => this.#stop(id, work)));
 		}

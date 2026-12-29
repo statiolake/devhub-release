@@ -118,6 +118,24 @@ export type RequestedLocation =
   | { readonly kind: "ssh"; readonly host: string; readonly path: string };
 
 /**
+ * Another folder on the same machine as `location`: every field that says
+ * *which machine* is carried over and only the path changes. A switch, so
+ * that a kind added later is a compile error here, rather than a call site
+ * that keeps compiling while dropping which machine it was.
+ */
+export function requestedAtPath(
+  location: RequestedLocation,
+  path: string,
+): RequestedLocation {
+  switch (location.kind) {
+    case "local":
+      return { kind: "local", path };
+    case "ssh":
+      return { kind: "ssh", host: location.host, path };
+  }
+}
+
+/**
  * `path` as somebody wrote it (`~/src`), on a machine: to be resolved there
  * before it is a location.
  */
@@ -148,27 +166,6 @@ export function workspaceLocation(
         host: sshHost(requested.host),
         path: workspaceRoot(requested.path),
       };
-  }
-}
-
-/**
- * The same machine, a different folder on it.
- *
- * Re-pointing a Workspace at another folder cannot move it to another
- * computer, so every field that says *which machine* is carried over and only
- * the path changes. It is a switch here rather than a ternary at the call site
- * so that a kind added later is a compile error here rather than a call site
- * that keeps compiling while quietly dropping which machine it was.
- */
-export function relocatedOnSameMachine(
-  location: WorkspaceLocation,
-  path: string,
-): RequestedLocation {
-  switch (location.kind) {
-    case "local":
-      return { kind: "local", path };
-    case "ssh":
-      return { kind: "ssh", host: location.host, path };
   }
 }
 
@@ -228,4 +225,16 @@ export function locationLabel(
     case "ssh":
       return `${location.host}:${location.path}`;
   }
+}
+
+/** How the machine `host` is said beside a name or as a row. */
+export function sshHostWords(host: string): string {
+  return `SSH: ${host}`;
+}
+
+/** Whether a Workspace's folder is on this Mac, by its place as a page has it; main asks its `machine` (`isThisMachine`). */
+export function onThisMac(workspace: {
+  readonly location: { readonly kind: WorkspaceLocation["kind"] };
+}): boolean {
+  return workspace.location.kind === "local";
 }

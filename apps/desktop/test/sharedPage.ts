@@ -115,7 +115,9 @@ function fromLibrary(): boolean {
   // as it is imported: `monaco/load.ts` makes Monaco's services then, and
   // its theme service reads `CSS.escape` and the OS colour scheme
   // (`matchMedia`, light here). Given after the snapshot, so taken back
-  // with the file and given again to the next.
+  // with the file and given again to the next. And a `ResizeObserver`, which
+  // has nothing to say: jsdom lays nothing out (`shell/resizing.testKit.ts`
+  // has one the test speaks for).
   (globalThis as { CSS?: unknown }).CSS ??= {
     escape: (v: string) => v,
   };
@@ -126,6 +128,23 @@ function fromLibrary(): boolean {
     addListener() {},
     removeListener() {},
   })) as unknown as typeof window.matchMedia;
+  // A pointer event is a mouse event with its pointer: without one of its own
+  // the testing library makes a bare `Event`, and the page hears a press of no
+  // button.
+  globalThis.PointerEvent ??= class extends MouseEvent {
+    readonly pointerId: number;
+    readonly pointerType: string;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+      this.pointerType = init.pointerType ?? "";
+    }
+  } as unknown as typeof PointerEvent;
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
 
   // Listeners and timers, taken back when the file ends.
   const listeners: [EventTarget, string, unknown, unknown][] = [];

@@ -1,4 +1,6 @@
-import { type RowKind, sameCondition } from "../../model/condition.js";
+import { stateIn } from "../../model/projectWorkflow.js";
+import type { AgentId } from "../../model/ids.js";
+import { type RowKind, isAmong } from "../../model/condition.js";
 import { gitHubItemUrl } from "../../model/github.js";
 import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import { closedLine, closedReading } from "../../model/archive.js";
@@ -9,6 +11,8 @@ import type { TaskPlan } from "./taskPlan.js";
 import type { PlanReview } from "./planReview.js";
 import type { TaskCards } from "./taskCards.js";
 import {
+	emittedMarks,
+	emittedOf,
 	told,
 	conditionOf,
 	READ_IN_FULL,
@@ -41,7 +45,7 @@ export interface LeaderLinesPorts {
 	readonly now: () => number;
 	readonly observe: () => void;
 	/** The orchestrator's agent, while it is on the roster. */
-	readonly leader: () => string | undefined;
+	readonly leader: () => AgentId | undefined;
 	readonly events: EventDispatcher;
 	readonly forks: ForkPool;
 	readonly mode: OrchestratorModeControl;
@@ -96,7 +100,7 @@ export class LeaderLines {
 			throw new Refusal(
 				`${type} は [orchestrator] events で外されていて、リーダーに届かないので、何も送らず取っておいてもいません。設定で通すか、別の種類で出してください。`,
 			);
-		const marks = `${type} ${text}`;
+		const marks = emittedMarks({ type, text });
 		// One said already and not yet dropped is not this one: a new line,
 		// never folded into it.
 		this.ports.ledger.setRows("emitted", (rows) =>
@@ -189,24 +193,23 @@ export class LeaderLines {
 			of("agent_untasked"),
 			READ_IN_FULL,
 		);
-		// Off, a gate before no pinned task is not asked about (`PlanReview.readPlan`):
-		// not read, its row is kept as it stands, not cleared.
-		const off = this.ports.mode.mode === "off";
+		// A gate not asked about now is not read: its row is kept as it
+		// stands, not cleared.
+		const { mode } = this.ports.mode;
 		const plan = this.ports.tasks.plan();
 		const checks = this.ports.ledger.reconcile(
 			"gate_check",
 			of("gate_check"),
 			(one) => {
-				if (!off) return false;
 				const gate = parseSubject(one.subject);
-				return !(
-					gate?.kind === "gate" && this.ports.tasks.beforePinned(plan, gate.id)
+				return (
+					gate?.kind === "gate" &&
+					!this.ports.tasks.gateAsked(plan, gate.id, mode)
 				);
 			},
 		);
 		for (const event of states) {
-			const said = (one: Row) =>
-				event.conditions.some((each) => sameCondition(each, one));
+			const said = (one: Row) => isAmong(event.conditions, one);
 			const due =
 				event.type === "gate.check"
 					? checks.length === 0
@@ -293,13 +296,10 @@ export class LeaderLines {
 				continue;
 			// A paused state, or one whose tasks are dropped by rule, is not
 			// the leader's to track.
-			const workflow = this.ports.cards.readWorkflow(undefined, item.item);
-			if (
-				workflow?.reading.kind === "matched" &&
-				(workflow.reading.state.work === "paused" ||
-					workflow.reading.state.drop === true)
-			)
-				continue;
+			const state = stateIn(
+				this.ports.cards.readWorkflow(undefined, item.item)?.reading,
+			);
+			if (state?.work === "paused" || state?.drop === true) continue;
 			holding.push({
 				subject: subjectKey({ kind: "item", key }),
 				kind: "untracked_issue",
@@ -355,10 +355,8 @@ export class LeaderLines {
 			[],
 			READ_IN_FULL,
 		)) {
-			const at = row.marks.indexOf(" ");
 			this.say([row], () => ({
-				type: row.marks.slice(0, at) as `custom.${string}`,
-				text: row.marks.slice(at + 1),
+				...emittedOf(row.marks),
 				conditions: [conditionOf(row)],
 			}));
 		}

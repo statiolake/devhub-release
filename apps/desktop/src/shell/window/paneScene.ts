@@ -5,6 +5,7 @@
  * `paneGlide.ts` draws them.
  */
 
+import type { PageId } from "../../model/pageId";
 import {
   edgesOf,
   sameRect,
@@ -25,9 +26,9 @@ export interface PaneScene {
   /** The tab on screen, and how many there are. */
   readonly tab: number;
   readonly tabs: number;
-  readonly zoomed: string | undefined;
+  readonly zoomed: PageId | undefined;
   /** Every pane drawn, by id. */
-  readonly panes: ReadonlyMap<string, LayoutRect>;
+  readonly panes: ReadonlyMap<PageId, LayoutRect>;
 }
 
 /** An edge that moved no further than this is a key's resize step. */
@@ -84,11 +85,11 @@ export function restingPlace(box: LayoutRect): DrawnPlace {
  */
 export function sceneTransition(opts: {
   readonly change: LayoutChange;
-  readonly shown: ReadonlyMap<string, DrawnPlace>;
+  readonly shown: ReadonlyMap<PageId, DrawnPlace>;
   readonly before: PaneScene;
   readonly after: PaneScene;
-  readonly focused?: string;
-}): Transition<string> {
+  readonly focused?: PageId;
+}): Transition<PageId> {
   const { change, shown, before, after } = opts;
   return plan({
     change,
@@ -108,12 +109,6 @@ export function sceneTransition(opts: {
  * How much of a box is cut away at each side: depths, `clip-path: inset`'s,
  * not the places of its edges (`Edges`).
  */
-export interface Insets {
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly left: number;
-}
 
 /**
  * A new pane is uncovered in place by the edges of the panes that were over
@@ -130,7 +125,7 @@ export function uncoveredBy(
   pane: Edges,
   covers: readonly { readonly from: Edges; readonly to: Edges }[],
   gap: number,
-): Insets | undefined {
+): Edges | undefined {
   /** The cut at one side, by the panes' edge there and the side they span. */
   const cut = (
     leaves: (one: { readonly from: Edges; readonly to: Edges }) => boolean,
@@ -154,7 +149,7 @@ export function uncoveredBy(
   };
   const down = (rect: Edges) => [rect.top, rect.bottom] as const;
   const across = (rect: Edges) => [rect.left, rect.right] as const;
-  const insets: Insets = {
+  const insets: Edges = {
     left: cut(
       ({ from, to }) => to.right < from.right,
       (from) =>
@@ -191,29 +186,19 @@ export function uncoveredBy(
   return Object.values(insets).some((one) => one > 0) ? insets : undefined;
 }
 
-/** Whether `inner` lies wholly in `outer`. */
-export function liesWithin(inner: Edges, outer: Edges): boolean {
-  return (
-    inner.left >= outer.left &&
-    inner.top >= outer.top &&
-    inner.right <= outer.right &&
-    inner.bottom <= outer.bottom
-  );
-}
-
 /**
  * What each pane of a tab covers, by pane. A pane is named by the page on
  * top of it (`layoutTree.ts`), so a glance changes its pane's name: the
  * pane that arrives covers the one that was, and the pane that comes back
  * is one that was covered.
  */
-export type PaneTops = ReadonlyMap<string, readonly string[]>;
+export type PaneTops = ReadonlyMap<PageId, readonly PageId[]>;
 
 /** The panes that arrived as a glance: each covers a pane that was shown. */
 export function glancesArrived(
   before: PaneTops,
   after: PaneTops,
-): readonly string[] {
+): readonly PageId[] {
   return [...after]
     .filter(
       ([pane, under]) =>
@@ -227,7 +212,5 @@ export function glancesArrived(
  * was covered by a pane that is gone.
  */
 export function glanceLeft(before: PaneTops, after: PaneTops): boolean {
-  for (const [pane, under] of before)
-    if (!after.has(pane) && under.some((one) => after.has(one))) return true;
-  return false;
+  return glancesArrived(after, before).length > 0;
 }

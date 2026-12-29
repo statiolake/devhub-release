@@ -61,8 +61,18 @@ describe("session-meta.json", () => {
 			at: 100,
 		});
 		expect(again.of("codex", sessionId("c-1"))).toBeUndefined();
+		// Its metadata gone, the name a person gave stands.
 		again.remember("claude", sessionId("c-1"), {});
-		expect(SessionMetaFile.load(path).index.records).toEqual([]);
+		expect(SessionMetaFile.load(path).index.records).toEqual([
+			{
+				kind: "claude",
+				session: "c-1",
+				meta: {},
+				name: "Fixer",
+				named: true,
+				at: 200,
+			},
+		]);
 	});
 
 	it("leaves out what does not read, keeps the file as it was, and says it once", () => {

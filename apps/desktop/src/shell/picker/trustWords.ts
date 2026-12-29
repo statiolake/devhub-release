@@ -4,14 +4,18 @@
  */
 
 import { joined } from "../../model/japaneseSpacing";
-import { identityTarget, shownValue } from "../../model/mcpIdentityWords";
-import type {
-  HiddenValueWire,
-  McpFileWire,
-  McpIdentityWire,
-  TrustFolderReason,
-  TrustUnitWire,
-} from "../../ipc/trust";
+import {
+  type HiddenValue,
+  type McpFile,
+  type McpIdentity,
+  identityTarget,
+  shownValue,
+} from "../../model/mcpIdentity";
+import type { TrustFolderReason, TrustUnit } from "../../model/trust";
+
+const FOLDER = "フォルダ";
+
+const HEADERS = "ヘッダー";
 
 /** Why a folder is asked about on its own, in a sentence. */
 const FOLDER_REASON: Readonly<Record<TrustFolderReason, string>> = {
@@ -23,7 +27,7 @@ const FOLDER_REASON: Readonly<Record<TrustFolderReason, string>> = {
 };
 
 /** What trusting a unit covers. */
-function unitCoverage(unit: TrustUnitWire): string {
+function unitCoverage(unit: TrustUnit): string {
   switch (unit.kind) {
     case "repository":
       return "すべてのワークツリーとコミット済みのフォルダ、およびそのフックを含む。";
@@ -34,9 +38,11 @@ function unitCoverage(unit: TrustUnitWire): string {
   }
 }
 
+const settingOf = (name: string) => `設定の ${name}`;
+
 /** One label and value per fact of a unit beside its path and machine, for a list of them. */
 export function unitFacts(
-  unit: TrustUnitWire,
+  unit: TrustUnit,
 ): readonly (readonly [string, string])[] {
   return [
     ["範囲", unitCoverage(unit)],
@@ -44,18 +50,6 @@ export function unitFacts(
       ? [["Git ディレクトリ", unit.commonDir] as const]
       : []),
   ];
-}
-
-/** What a unit is, in one or two words. */
-export function unitKind(unit: TrustUnitWire): string {
-  switch (unit.kind) {
-    case "repository":
-      return "リポジトリ";
-    case "folder":
-      return "フォルダ";
-    case "parent":
-      return "フォルダ以下すべて";
-  }
 }
 
 /** A hash, short enough to read and long enough to compare. */
@@ -68,7 +62,7 @@ export function shortHash(hash: string): string {
   return `${algorithm}:${value.slice(0, 12)}…`;
 }
 
-function fileFact(label: string, file: McpFileWire): readonly [string, string] {
+function fileFact(label: string, file: McpFile): readonly [string, string] {
   return file.kind === "hashed"
     ? [label, `${file.path}（${shortHash(file.sha256)}）`]
     : [label, `${file.path}、ハッシュ未計算: ${file.reason}`];
@@ -76,26 +70,26 @@ function fileFact(label: string, file: McpFileWire): readonly [string, string] {
 
 /** The scripts it names, and what else its file says, each by its own name. */
 function furtherFacts(
-  identity: McpIdentityWire,
+  identity: McpIdentity,
 ): readonly (readonly [string, string])[] {
   return [
     ...(identity.files ?? []).map((file) => fileFact("スクリプト", file)),
     ...(identity.also ?? []).map(
-      ({ name, value }) => [`設定の ${name}`, shownValue(value)] as const,
+      ({ name, value }) => [settingOf(name), shownValue(value)] as const,
     ),
   ];
 }
 
 /** One label and value per fact of a server's identity, for a list of them. */
 export function identityFacts(
-  identity: McpIdentityWire,
+  identity: McpIdentity,
 ): readonly (readonly [string, string])[] {
   const facts: (readonly [string, string])[] = [];
   if (identity.transport === "http") {
     facts.push(["接続先", identityTarget(identity)]);
     if ((identity.headers ?? []).length > 0)
       facts.push([
-        "ヘッダー",
+        HEADERS,
         `${(identity.headers ?? []).map((header) => header.name).join(", ")}（値は非表示）`,
       ]);
     return [...facts, ...furtherFacts(identity)];
@@ -117,7 +111,7 @@ export function identityFacts(
   if (identity.binary !== undefined)
     facts.push(fileFact("プログラム", identity.binary));
   if (identity.cwd !== undefined)
-    facts.push(["フォルダ", shownValue(identity.cwd)]);
+    facts.push([FOLDER, shownValue(identity.cwd)]);
   if ((identity.env ?? []).length > 0)
     facts.push([
       "環境",
@@ -130,18 +124,15 @@ export function identityFacts(
 
 /** The hidden values of an identity, under the label each is in: what it is called, and its hash. */
 function hiddenValues(
-  identity: McpIdentityWire,
+  identity: McpIdentity,
 ): readonly (readonly [label: string, name: string, hash: string])[] {
-  const hidden = (
-    label: string,
-    name: string,
-    value: string | HiddenValueWire,
-  ) => (typeof value === "string" ? [] : [[label, name, value.hash] as const]);
+  const hidden = (label: string, name: string, value: string | HiddenValue) =>
+    typeof value === "string" ? [] : [[label, name, value.hash] as const];
   const args = (identity.args ?? []).filter((arg) => typeof arg !== "string");
   return [
     ...hidden("実行", "コマンド", identity.command ?? ""),
     ...hidden("接続先", "接続先", identity.url ?? ""),
-    ...hidden("フォルダ", "フォルダ", identity.cwd ?? ""),
+    ...hidden(FOLDER, FOLDER, identity.cwd ?? ""),
     ...args.flatMap((arg, index) =>
       hidden(
         "実行",
@@ -153,10 +144,10 @@ function hiddenValues(
       hidden("環境", name, value),
     ),
     ...(identity.headers ?? []).flatMap(({ name, value }) =>
-      hidden("ヘッダー", name, value),
+      hidden(HEADERS, name, value),
     ),
     ...(identity.also ?? []).flatMap(({ name, value }) =>
-      hidden(`設定の ${name}`, name, value),
+      hidden(settingOf(name), name, value),
     ),
   ];
 }
@@ -169,10 +160,10 @@ const NOTHING = "なし";
  * hidden value stays hidden, and is said to have changed.
  */
 export function changedFacts(
-  was: McpIdentityWire,
-  now: McpIdentityWire,
+  was: McpIdentity,
+  now: McpIdentity,
 ): readonly { readonly label: string; readonly values: readonly string[] }[] {
-  const byLabel = (identity: McpIdentityWire) => {
+  const byLabel = (identity: McpIdentity) => {
     const facts = new Map<string, string[]>();
     for (const [label, value] of identityFacts(identity))
       facts.set(label, [...(facts.get(label) ?? []), value]);

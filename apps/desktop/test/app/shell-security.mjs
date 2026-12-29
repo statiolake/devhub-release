@@ -12,105 +12,36 @@
 //   (`main/shell/defaultPermissions.ts`).
 //
 //   scripts/with-xvfb.sh node test/app/shell-security.mjs   (after the build)
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { isShellDocument, startApp, freePort } from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import {
+  cdp,
+  newRun,
+  until,
+  windowOf,
+  originOf,
+  sendPage,
+} from "../harness/drive.mjs";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const root = mkdtempSync(join(tmpdir(), "dh-sec-"));
-const paths = makeProfile(root);
-const port = await freePort();
-
+const run = await newRun("dh-sec-");
+const { port } = run;
+const { check } = run;
+const { targets, drawn } = windowOf(port);
 // The web page a frame must not load: it says when it is asked.
 let asked = 0;
 const web = createServer((_req, res) => {
   asked += 1;
-  res.writeHead(200, { "content-type": "text/html" });
-  res.end("<title>web</title><p>a web page");
+  sendPage(res, "<title>web</title><p>a web page");
 });
-await new Promise((resolve) => web.listen(0, "127.0.0.1", resolve));
-const webUrl = `http://127.0.0.1:${String(web.address().port)}/framed`;
+const webUrl = `${await originOf(web)}/framed`;
 
-const app = await startApp(paths, {
-  port,
-  logPath: join(root, "app.log"),
+await run.start({
   size: [1200, 800],
 });
 
-/** A CDP session on one target. */
-async function cdp(url) {
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  let id = 0;
-  const pending = new Map();
-  ws.onmessage = (event) => {
-    const m = JSON.parse(event.data);
-    const waiting = pending.get(m.id);
-    if (waiting === undefined) return;
-    pending.delete(m.id);
-    if (m.error) waiting.reject(new Error(JSON.stringify(m.error)));
-    else waiting.resolve(m.result);
-  };
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      id += 1;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return {
-    async evaluate(expression) {
-      const r = await send("Runtime.evaluate", {
-        expression,
-        awaitPromise: true,
-        returnByValue: true,
-      });
-      if (r.exceptionDetails)
-        throw new Error(JSON.stringify(r.exceptionDetails));
-      return r.result.value;
-    },
-    close: () => ws.close(),
-  };
-}
-
-const targets = async () =>
-  (await fetch(`http://127.0.0.1:${String(port)}/json/list`)).json();
-
-async function until(what, check, timeout = 20_000) {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    const value = await check().catch(() => undefined);
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
-    await sleep(250);
-  }
-}
-
-const failures = [];
-async function check(name, run) {
-  try {
-    await run();
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    failures.push(name);
-    console.log(`not ok - ${name}\n  ${String(error.stack ?? error)}`);
-  }
-}
-
 try {
-  const page = await until("the window's document", async () =>
-    (await targets()).find(isShellDocument),
-  );
-  const doc = await cdp(page.webSocketDebuggerUrl);
-  await until("the document drawn", () =>
-    doc.evaluate("document.querySelector('[data-region]') !== null"),
-  );
+  const doc = await drawn();
 
   await check(
     "a frame in the document loads the diagrams frame and never a web page",
@@ -172,16 +103,7 @@ try {
   );
   doc.close();
 } catch (error) {
-  failures.push(String(error));
-  console.log(`not ok - ${String(error.stack ?? error)}`);
+  await run.threw(error);
 } finally {
-  app.stop();
-  web.close();
-  if (failures.length === 0)
-    rmSync(root, { recursive: true, force: true, maxRetries: 10 });
-  else console.log(`the run's files: ${root}`);
-}
-if (failures.length > 0) {
-  console.log(`${String(failures.length)} failed`);
-  process.exit(1);
+  run.end();
 }

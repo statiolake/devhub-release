@@ -258,6 +258,12 @@
  *   completes wherever its second stroke lands (`KeyRouter.disarm`).
  */
 
+import { BROWSER_OPENER_LABELS } from "./fileOpeners.js";
+import { RETRY_CHANGES_NOTHING } from "./refusal.js";
+import { isAgentProfileId, type AgentProfileId } from "./ids.js";
+import { PRIVACY_PANE_NAMES } from "./privacyPanes.js";
+import { RECENTLY_CLOSED_LABEL } from "./recentlyClosed.js";
+import { TASK_MANAGER, TOKEN_MANAGER } from "./windowTitles.js";
 import { OWNER_PATTERN, REPOSITORY_PATTERN } from "./github.js";
 import { OFF_MAC } from "./keyNotation.js";
 import type { DefaultKeys, BindingPlace, Region } from "./keybindings.js";
@@ -866,7 +872,7 @@ const LISTED = [
     id: "browser_open_in_system_browser",
     title: "ブラウザのページをシステムブラウザで開く",
     english: "Browser: Open Page in System Browser",
-    label: "システムブラウザで開く",
+    label: BROWSER_OPENER_LABELS.system,
     needs: "workspace",
     category: "Browser",
     defaultKeys: browserKey("S-o"),
@@ -919,7 +925,7 @@ const LISTED = [
     id: "import_from_browser",
     fromTell: {
       does: "asks",
-      instead: `Cookie とパスワードの取り込みは、マスター本人が DevHub でプロファイルとサイトを選び、macOS ではキーチェーンの許可に答えて行うもので、エージェントからはできません。必要なら、マスターに頼んでください (そのまま伝えられる文: 「Chrome / Edge から Cookie とパスワードを DevHub に取り込んでください。DevHub の設定の『${SETTINGS_SECTION_NAMES.Secrets}』か、コマンドラインの『${IMPORT_FROM_BROWSER}』です」)。再試行しても結果は変わりません。`,
+      instead: `Cookie とパスワードの取り込みは、マスター本人が DevHub でプロファイルとサイトを選び、macOS ではキーチェーンの許可に答えて行うもので、エージェントからはできません。必要なら、マスターに頼んでください (そのまま伝えられる文: 「Chrome / Edge から Cookie とパスワードを DevHub に取り込んでください。DevHub の設定の『${SETTINGS_SECTION_NAMES.Secrets}』か、コマンドラインの『${IMPORT_FROM_BROWSER}』です」)。${RETRY_CHANGES_NOTHING}。`,
     },
     title: IMPORT_FROM_BROWSER,
     english: "Import Cookies and Passwords from Chrome or Edge…",
@@ -1289,7 +1295,7 @@ const LISTED = [
       does: "asks",
       instead: "最新のものなら run reopen_closed を使ってください。",
     },
-    title: "最近閉じた項目…",
+    title: `${RECENTLY_CLOSED_LABEL}…`,
     english: "Recently Closed…",
     needs: "nothing",
     category: "Workspace",
@@ -1364,7 +1370,7 @@ const LISTED = [
     // and volumes is switched (`model/macPrivacy.ts`): the button of the
     // notice of a refusal. Command line only.
     id: "open_files_privacy_settings",
-    title: "macOS の「ファイルとフォルダ」設定を開く",
+    title: `macOS の「${PRIVACY_PANE_NAMES.files_and_folders}」設定を開く`,
     english: "Open Files and Folders Privacy Settings",
     needs: "nothing",
     category: "DevHub",
@@ -1373,7 +1379,7 @@ const LISTED = [
   {
     // The same at Full Disk Access, for the places only it opens.
     id: "open_full_disk_access_settings",
-    title: "macOS の「フルディスクアクセス」設定を開く",
+    title: `macOS の「${PRIVACY_PANE_NAMES.full_disk_access}」設定を開く`,
     english: "Open Full Disk Access Settings",
     needs: "nothing",
     category: "DevHub",
@@ -1453,8 +1459,8 @@ const LISTED = [
     // own (`docs/task-manager.md`). A row of the menu bar's ウインドウ menu,
     // with no key.
     id: "open_task_manager",
-    title: "Task Manager",
-    english: "Task Manager",
+    title: TASK_MANAGER,
+    english: TASK_MANAGER,
     needs: "nothing",
     category: "DevHub",
     defaultKeys: LINE_ONLY,
@@ -1464,8 +1470,8 @@ const LISTED = [
     // (`docs/token-manager.md`). A row of the menu bar's ウインドウ menu,
     // with no key.
     id: "open_token_manager",
-    title: "Token Manager",
-    english: "Token Manager",
+    title: TOKEN_MANAGER,
+    english: TOKEN_MANAGER,
     needs: "nothing",
     category: "DevHub",
     defaultKeys: LINE_ONLY,
@@ -1630,7 +1636,7 @@ const LISTED = [
   },
   {
     // The task open over the board (its popover or its page): the same
-    // acts as its node's right-click menu (`main/shell/taskDeletion.ts`),
+    // acts as its node's right-click menu (`main/orchestrator/taskDeletion.ts`),
     // asked first. Command line only.
     id: "delete_task",
     title: "タスクを削除…",
@@ -1851,13 +1857,16 @@ export type AgentProfileCommandId = `agent_profile:${string}`;
 
 const AGENT_PROFILE_COMMAND = new RegExp(`^agent_profile:(${ID_IN_COMMAND})$`);
 
-export function agentProfileCommandId(profile: string): AgentProfileCommandId {
+export function agentProfileCommandId(
+  profile: AgentProfileId,
+): AgentProfileCommandId {
   return `agent_profile:${profile}`;
 }
 
 /** The profile an `agent_profile:` entry switches to, or undefined for any other name. */
-export function agentProfileOf(id: string): string | undefined {
-  return AGENT_PROFILE_COMMAND.exec(id)?.[1];
+export function agentProfileOf(id: string): AgentProfileId | undefined {
+  const named = AGENT_PROFILE_COMMAND.exec(id)?.[1];
+  return named !== undefined && isAgentProfileId(named) ? named : undefined;
 }
 
 /**

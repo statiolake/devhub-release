@@ -2,16 +2,16 @@
 
 /** The Tokens tab's API month: spend (never a balance), the limit less it, and DevHub's own API-billed requests. */
 
+import type { ApiMonthUse, TokenReport } from "../model/tokenUsage";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ApiMonthWire, TokenReportWire } from "../ipc/tokenUsage";
 import { fixtureReport } from "../main/cli/tell/tokens.testKit";
 import { ApiMonth, ExtraUsageMonth } from "./TokensView";
 
 afterEach(cleanup);
 
-function withApi(api: ApiMonthWire): TokenReportWire {
+function withApi(api: ApiMonthUse): TokenReport {
   const report = fixtureReport();
   return { ...report, api };
 }

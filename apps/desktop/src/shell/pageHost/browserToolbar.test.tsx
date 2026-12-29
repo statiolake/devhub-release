@@ -33,11 +33,7 @@ beforeEach(() => {
       return Promise.resolve(chosen);
     },
   });
-  globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
+
   vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
     () => room,
   );

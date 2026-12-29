@@ -9,6 +9,7 @@ import { isRecord } from "../record.js";
 import { ConfigError } from "../configError.js";
 import {
   eachKey,
+  isRefusedKey,
   settingValueRefusal,
   settledSetting,
   type ConfigSetting,
@@ -231,7 +232,7 @@ function wrongInside(
     return undefined;
   }
   for (const [key, inner] of Object.entries(one.keys)) {
-    if ("removed" in inner || "moved" in inner) continue;
+    if (isRefusedKey(inner)) continue;
     const wrong = wrongIn(inner, values[key], [...path, key], values);
     if (wrong !== undefined) return wrong;
   }

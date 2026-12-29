@@ -1,3 +1,7 @@
+import { withWindow } from "../session/model";
+import { currentWindow } from "../session/model";
+import { editBuffer } from "../session/buffers";
+import { expect } from "vitest";
 /**
  * A fake of the Workspace's layout tree for the harness: a `SessionStore`
  * whose `pane` effects are recorded (`sent`) and answered by hand, as the
@@ -48,14 +52,19 @@ export class FakeTree {
     return this.sent[this.sent.length - 1];
   }
 
+  private oldest() {
+    const pending = this.waiting.shift();
+    if (pending === undefined) throw new Error("fake tree: nothing to answer");
+    return pending;
+  }
+
   /**
    * The tree answers the oldest command: done, after `then` carried out
    * what it did to the session (a window made, the keyboard moved), as
    * the page has the tree's reading before the answer settles.
    */
   async answer(then?: (session: Session) => SessionStep): Promise<void> {
-    const pending = this.waiting.shift();
-    if (pending === undefined) throw new Error("fake tree: nothing to answer");
+    const pending = this.oldest();
     if (then !== undefined) this.store.apply(then(this.store.state));
     await pending.answer(undefined);
   }
@@ -91,8 +100,7 @@ export class FakeTree {
 
   /** The tree refuses the oldest command, in its words. */
   async refuse(message: string): Promise<void> {
-    const pending = this.waiting.shift();
-    if (pending === undefined) throw new Error("fake tree: nothing to answer");
+    const pending = this.oldest();
     await pending.fail(message);
   }
 }
@@ -103,4 +111,34 @@ export function oneWindow(path?: string, root = "/work"): Session {
   let s = goToWindow(made.step.session, made.window, { place: false }).session;
   if (path !== undefined) s = openPath(s, { file: machineFile(path) }).session;
   return s;
+}
+
+/** The tree after a step that is not refused. */
+export function must(step: SessionStep): Session {
+  expect(step.error).toBeUndefined();
+  expect(step.beep).toBeUndefined();
+  return step.session;
+}
+
+/** `a` and `b`, or the files named, opened one after another; the first on screen, with no alternate. */
+export function store(...files: readonly string[]): SessionStore {
+  let s = oneWindow();
+  for (const file of files.length > 0 ? files : ["a", "b"])
+    s = must(openPath(s, { file: machineFile(file) }));
+  s = must(editBuffer(s, { buffer: 1 }));
+  s = withWindow(s, { ...currentWindow(s), alternate: undefined });
+  return new SessionStore({ session: s, effects: [] });
+}
+
+/** One window on `/w/a.rs`, its buffer loaded. */
+export function onRustFile(): Session {
+  const s = must(
+    openPath(oneWindow(undefined, "/w"), { file: machineFile("a.rs") }),
+  );
+  return must(editBuffer(s, { buffer: 1 }));
+}
+
+/** The tree made the output's window (not given the keyboard). */
+export function shownIn(s: Session, buffer: number): Session {
+  return must(openWindow(s, { buffer, from: 1 }).step);
 }

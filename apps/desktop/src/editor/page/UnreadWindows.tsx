@@ -14,7 +14,7 @@
 
 import { OverWindows } from "./OverWindows";
 import { readingWords } from "./files";
-import { Failure, Waiting } from "../../shell/components/shell/SurfaceState";
+import { Waiting } from "../../shell/components/shell/SurfaceState";
 import {
   bufferName,
   bufferOf,
@@ -22,6 +22,7 @@ import {
   type WindowId,
 } from "../session/model";
 import type { EditorController } from "./controller";
+import { Unopened } from "./Unopened";
 
 export function UnreadWindows({
   controller,
@@ -57,24 +58,14 @@ export function Unread({
   const unopened = controller.unopened(buffer);
   if (unopened === undefined && !controller.beingRead(buffer)) return null;
   const { session } = controller;
-  const again = unopened?.again;
   return (
     <div className="devhub-editor-unread">
       {unopened !== undefined ? (
-        <Failure
-          summary={unopened.summary}
-          detail={unopened.detail}
-          actions={
-            again && {
-              quiet: {
-                label: again.label,
-                run: () => {
-                  again.run();
-                  controller.goToWindowOf(window);
-                },
-              },
-            }
-          }
+        <Unopened
+          file={unopened}
+          then={() => {
+            controller.goToWindowOf(window);
+          }}
         />
       ) : // The question says what it is about, and nothing is read until it
       // is answered.

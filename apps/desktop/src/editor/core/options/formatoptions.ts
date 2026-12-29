@@ -8,18 +8,15 @@
  * (`operators/format.ts`), typing (`insert/wrap.ts`) and `o` `O`.
  */
 
+import type { EditorSettingKey } from "../../../model/editorSettings";
 import type { CommandContext } from "../context";
 import { defineOption } from "../registry";
-import {
-  commentTokens,
-  type FormatSettings,
-  type JoinMultibyte,
-} from "../textFormat";
+import { commentTokens, type FormatSettings } from "../textFormat";
 import { expandtab, tabstop } from "./indent";
 import { joinspaces, textwidth } from "./textwidth";
 
-const flag = (setting: Parameters<typeof defineOption>[0]["setting"]) =>
-  defineOption<boolean>({ setting });
+const flag = <K extends EditorSettingKey>(setting: K) =>
+  defineOption({ setting });
 
 export const autoWrapText = flag("editor.auto_wrap_text");
 export const autoWrapComments = flag("editor.auto_wrap_comments");
@@ -43,7 +40,7 @@ export const breakAfterSingleSpacedPeriod = flag(
 export const joinRemovesCommentLeader = flag(
   "editor.join_removes_comment_leader",
 );
-export const joinSpaceAtMultibyte = defineOption<JoinMultibyte>({
+export const joinSpaceAtMultibyte = defineOption({
   setting: "editor.join_space_at_multibyte",
 });
 

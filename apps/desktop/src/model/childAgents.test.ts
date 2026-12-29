@@ -7,10 +7,8 @@
 import { aPageId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { listedAgents, tabOrder } from "./sidebarOrder.js";
-import { type AppSnapshotWire } from "../ipc/appShell.js";
-import { AgentProfile } from "./agentProfile.js";
-import { agentId, agentProfileId, workspaceId, type AgentId } from "./ids.js";
-import { addRunningAgent } from "./agents.testKit.js";
+import { agentId, workspaceId, type AgentId } from "./ids.js";
+import { claude, addRunningAgent } from "./agents.testKit.js";
 import { allPanes } from "./layoutShape.js";
 import { pageHeld } from "./pageKinds.js";
 import { split } from "./layoutTree.js";
@@ -18,11 +16,11 @@ import { ownSessionMeta, resumedMeta } from "./ownSessions.js";
 import { hydrateModel } from "./stateProjection.js";
 import type { AppModel } from "./appModel.js";
 import {
+  wireOf,
   localWorkspace,
   scratchModel,
   scratchWorkspace,
 } from "./workspaces.testKit.js";
-import { snapshotWire } from "./wire.js";
 import { stateFromSnapshot } from "./state.testKit.js";
 
 const ROOT = "/src/orchestrator";
@@ -32,13 +30,6 @@ const LEADER = agentId("550e8400-e29b-41d4-a716-4466554400e0");
 const FORK = agentId("550e8400-e29b-41d4-a716-4466554400e1");
 const MEMBER = agentId("550e8400-e29b-41d4-a716-4466554400e2");
 const NEXT = agentId("550e8400-e29b-41d4-a716-4466554400e3");
-
-const claude = AgentProfile.create(
-  agentProfileId("claude"),
-  "Claude",
-  "claude",
-  "claude",
-);
 
 /** The Orchestrator's Workspace open with its leader, and one more. */
 function withLeader(): AppModel {
@@ -51,7 +42,7 @@ function withLeader(): AppModel {
   return model;
 }
 
-function addFork(model: AppModel, parent: string | undefined = LEADER): void {
+function addFork(model: AppModel, parent: AgentId | undefined = LEADER): void {
   addRunningAgent(
     model,
     WS,
@@ -84,15 +75,6 @@ const parentOf = (model: AppModel, id: AgentId) =>
     .snapshot()
     .workspaces.flatMap((one) => one.agents)
     .find((one) => one.id === id)?.parent;
-
-const wire = (model: AppModel): AppSnapshotWire =>
-  snapshotWire(
-    model.snapshot(),
-    "ready",
-    () => undefined,
-    () => undefined,
-    () => false,
-  );
 
 describe("an Agent shown in its parent's conversation", () => {
   it("opens no tab when it starts, and the selection stays where it was", () => {
@@ -151,7 +133,7 @@ describe("an Agent shown in its parent's conversation", () => {
   it("is listed nowhere of its own: not among the rows a chord or a close walks", () => {
     const model = withLeader();
     addFork(model);
-    const workspace = wire(model).workspaces.find((one) => one.id === WS)!;
+    const workspace = wireOf(model).workspaces.find((one) => one.id === WS)!;
     expect(listedAgents(workspace.agents).map((one) => one.id)).toEqual([
       LEADER,
     ]);
@@ -177,7 +159,7 @@ describe("an Agent shown in its parent's conversation", () => {
     const model = withLeader();
     addFork(model);
     const leader = () =>
-      wire(model)
+      wireOf(model)
         .workspaces.flatMap((one) => one.agents)
         .find((one) => one.id === LEADER)?.drawn.status;
     model.setAgentStatus(LEADER, "idle");

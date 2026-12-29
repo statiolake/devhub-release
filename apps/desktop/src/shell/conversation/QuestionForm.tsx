@@ -3,11 +3,16 @@
  * each, and the answer they make.
  */
 
-import type { Question, RequestAnswer } from "../../model/conversation";
+import { answerDigit } from "../components/shell/Answers";
+import type {
+  Question,
+  RequestAnswer,
+  RequestId,
+} from "../../model/conversation";
 import { questionsAnswer } from "../../model/questionAnswer";
 import { type MessageKeys, useMessageKeys } from "./messageKeys";
 import { useState } from "react";
-import { draftOf } from "../../model/draft";
+import { brought } from "../../model/draft";
 import { usePartDraft } from "./partDraft";
 import { OptionRow, PickedMark, QuestionLayout } from "./QuestionOptions";
 
@@ -52,7 +57,7 @@ function QuestionFields({
   readonly pick: (label: string, on: boolean) => void;
   readonly other: string;
   readonly setOther: (text: string) => void;
-  readonly requestId: string;
+  readonly requestId: RequestId;
   /** What was kept of `other` comes ahead of what it holds, or `instead` of it; it picks nothing. */
   readonly bringOther: (kept: string, instead: boolean) => void;
   readonly keys: MessageKeys<HTMLTextAreaElement>;
@@ -66,6 +71,7 @@ function QuestionFields({
   const [focused, setFocused] = useState<string | undefined>(undefined);
   /** Where the keyboard comes to in the card: its first question's first row. */
   const first = position.index === 0;
+  const control = question.multiSelect ? "checkbox" : "radio";
   const otherChosen = otherCounts(question, picked, other);
   return (
     <QuestionLayout
@@ -80,14 +86,14 @@ function QuestionFields({
             label={option.label}
             description={option.description}
             multiple={question.multiSelect}
-            digit={at < 9 ? at + 1 : undefined}
+            digit={answerDigit(at)}
             picked={picked.includes(option.label)}
             shown={shown(option.label)}
             point={(on) => point(option.label, on)}
             control={
               <input
                 className="conversation-question-control"
-                type={question.multiSelect ? "checkbox" : "radio"}
+                type={control}
                 name={question.id}
                 data-card-home={first && at === 0 ? "" : undefined}
                 checked={picked.includes(option.label)}
@@ -105,17 +111,13 @@ function QuestionFields({
             className="mac-list-row mac-field-box conversation-question-other-row"
             data-current={otherChosen ? "" : undefined}
             data-filled={otherChosen ? true : undefined}
-            data-kind={question.multiSelect ? "checkbox" : "radio"}
-            data-key={
-              question.options.length < 9
-                ? question.options.length + 1
-                : undefined
-            }
+            data-kind={control}
+            data-key={answerDigit(question.options.length)}
           >
             <PickedMark picked={otherChosen} />
             <textarea
               data-draft=""
-              className="conversation-question-other"
+              className="mac-field-grows conversation-question-other"
               aria-label={`${question.header}: その他`}
               placeholder="その他 — 回答を入力"
               rows={1}
@@ -144,7 +146,7 @@ export function QuestionForm({
   send,
 }: {
   readonly id: string;
-  readonly requestId: string;
+  readonly requestId: RequestId;
   readonly questions: readonly Question[];
   readonly busy: boolean;
   readonly send: (answer: RequestAnswer) => void;
@@ -209,10 +211,7 @@ export function QuestionForm({
           bringOther={(kept, instead) =>
             setOther((now) => ({
               ...now,
-              [question.id]: draftOf([
-                kept,
-                instead ? "" : (now[question.id] ?? ""),
-              ]),
+              [question.id]: brought(kept, instead)(now[question.id] ?? ""),
             }))
           }
           setOther={(text) => {

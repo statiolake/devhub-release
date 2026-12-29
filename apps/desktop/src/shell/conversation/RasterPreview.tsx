@@ -7,8 +7,9 @@
  * (as it is, or redrawn as one); a right-click offers the same.
  */
 
-import { memo, useState } from "react";
-import { Lightbox, LightboxPicture, opensLightbox } from "./Lightbox";
+import { COPY_IMAGE } from "./linkMenu";
+import { memo } from "react";
+import { Lightbox, LightboxPicture, useEnlarged } from "./Lightbox";
 import { useConversationActions } from "./ConversationContext";
 import { CopyButton } from "./CopyButton";
 import { pngOf } from "./diagramCopy";
@@ -16,9 +17,7 @@ import type { PreviewProps } from "./Preview";
 import { headerLanguage, PreviewFigure } from "./PreviewFigure";
 import { Picture } from "./Picture";
 
-export const IMAGE_MENU = [
-  { id: "copy-image", label: "画像をコピー" },
-] as const;
+export const IMAGE_MENU = [{ id: "copy-image", label: COPY_IMAGE }] as const;
 
 export const RasterPreview = memo(function RasterPreview({
   code: url,
@@ -29,30 +28,26 @@ export const RasterPreview = memo(function RasterPreview({
   const copy = async () => {
     if (!reading) await writeClipboardImage(pngOf(url));
   };
-  const [enlarged, setEnlarged] = useState(false);
+  const { enlarged, enlarge, onClick, close } = useEnlarged(!reading);
   const alt = info ?? "画像";
   return (
     <PreviewFigure
       kind="image"
       language={headerLanguage(info, "image")}
       actions={null}
-      copy={<CopyButton copy={copy} label="画像をコピー" />}
+      copy={<CopyButton copy={copy} label={IMAGE_MENU[0].label} />}
       menu={[{ ...IMAGE_MENU[0], run: copy }]}
-      enlarge={() => {
-        if (!reading) setEnlarged(true);
-      }}
+      enlarge={enlarge}
     >
       <div
         className="conversation-diagram-picture"
         data-enlarge
-        onClick={(event) => {
-          if (!reading && opensLightbox(event)) setEnlarged(true);
-        }}
+        onClick={onClick}
       >
         <Picture src={reading ? undefined : url} alt={alt} boxed />
       </div>
       {enlarged ? (
-        <Lightbox label={alt} onClose={() => setEnlarged(false)}>
+        <Lightbox label={alt} onClose={close}>
           <LightboxPicture src={url} alt={alt} />
         </Lightbox>
       ) : null}

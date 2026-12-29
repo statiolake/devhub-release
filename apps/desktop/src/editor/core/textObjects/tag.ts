@@ -9,12 +9,12 @@
  * the inner text of the one around it.
  */
 
-import { range } from "../types";
+import { graphemes } from "../../../model/graphemes";
 import type { TextObjectContext, TypedRange } from "../context";
 import { defineTextObject } from "../registry";
 import { joinedLines } from "../search";
 import type { Cursor } from "../types";
-import { graphemes } from "../text";
+import { charRange } from "../targets";
 
 interface Element {
   readonly openStart: number;
@@ -105,10 +105,7 @@ function tagObject(
     }
     const s = o.pos(span.start);
     const t = o.pos(span.end);
-    return {
-      type: "char",
-      range: range(s, t),
-    };
+    return charRange(s, t);
   }
   return undefined;
 }

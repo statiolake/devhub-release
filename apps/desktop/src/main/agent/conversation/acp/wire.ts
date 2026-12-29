@@ -3,17 +3,27 @@
  * the protocol gives it.
  */
 
+import { recordsIn } from "../../../../model/record.js";
 import type { ImageRef } from "../../../../model/conversation.js";
 import { programSaid } from "../../../../model/programSaid.js";
 import {
 	isJsonObject,
 	type JsonObject,
 	type JsonValue,
+	finiteNumber,
 } from "../../../../model/jsonValue.js";
 import { ProtocolMismatch } from "../protocolAdapter.js";
 
 export function field(object: JsonObject, key: string): JsonValue | undefined {
 	return Object.hasOwn(object, key) ? object[key] : undefined;
+}
+
+/** The objects of a list under `key`, what else is in it left out; of what is no list, none. */
+export function objectsField(
+	object: JsonObject,
+	key: string,
+): readonly JsonObject[] {
+	return recordsIn(field(object, key)).filter(isJsonObject);
 }
 
 export function stringField(
@@ -39,10 +49,7 @@ export function countField(
 	object: JsonObject,
 	key: string,
 ): number | undefined {
-	const value = field(object, key);
-	return typeof value === "number" && Number.isFinite(value)
-		? value
-		: undefined;
+	return finiteNumber(field(object, key));
 }
 
 /** What a JSON-RPC error says. */

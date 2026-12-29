@@ -48,12 +48,12 @@ import {
 import { dirname } from "node:path";
 import {
 	isLeftAsItIs,
-	isMissing,
 	leaveAsItIs,
 	PRIVATE_FILE,
 	PRIVATE_FOLDER,
 	sweepStaged,
 } from "../../model/atomicFile.js";
+import { isMissing } from "../../model/isMissing.js";
 import { Refusal } from "../../model/refusal.js";
 import { failureText, plainReason } from "../../model/failure.js";
 import {
@@ -61,6 +61,7 @@ import {
 	FileUnopened,
 	NEWER_ADVICE,
 	newerFile,
+	recordsUnread,
 	unopenedFile,
 	unreadFile,
 } from "./fileSaid.js";
@@ -68,8 +69,37 @@ import {
 export interface JsonRead<T> {
 	/** What the file holds; undefined when it is not there or does not read. */
 	readonly value: T | undefined;
-	/** Why it does not read, and where it is now: for the person to be told. */
+	/**
+	 * Why it does not read, and where it is now: for the person to be told.
+	 * With a `value`: which of its records are not in that (`LeaveOut`), and
+	 * where the file is kept as it was. Whoever reads writes the value back, so
+	 * that the next start has nothing of it to say again.
+	 */
 	readonly refused: FileSaid | undefined;
+}
+
+/**
+ * One record of a file does not read, and costs only itself: the rest is gone
+ * on with. `record`: as the person would know it; `why`: in the program's words.
+ */
+export type LeaveOut = (record: string, why: string) => void;
+
+/** What `read` makes of each of `entries`; one it refuses (`JsonShapeRefused`) is left out, called `named`. */
+export function eachRead<E, T>(
+	entries: Iterable<E>,
+	leaveOut: LeaveOut,
+	named: (entry: E) => string,
+	read: (entry: E) => T,
+): T[] {
+	const all: T[] = [];
+	for (const entry of entries)
+		try {
+			all.push(read(entry));
+		} catch (error: unknown) {
+			if (!(error instanceof JsonShapeRefused)) throw error;
+			leaveOut(named(entry), error.message);
+		}
+	return all;
 }
 
 /** Thrown by a decoder for a document that is JSON but not its shape. */
@@ -153,7 +183,7 @@ const UPDATE = {
 /** `path`, decoded; what `unread` says when it does not read. */
 export function readJsonFile<T>(
 	path: string,
-	decode: (value: unknown) => T,
+	decode: (value: unknown, leaveOut: LeaveOut) => T,
 	unread: WhenUnread,
 ): JsonRead<T> {
 	sweepStaged(path);
@@ -169,7 +199,7 @@ export function readJsonFile<T>(
 /** `readJsonFile`, for a reader that is asynchronous. */
 export async function readJsonFileAsync<T>(
 	path: string,
-	decode: (value: unknown) => T,
+	decode: (value: unknown, leaveOut: LeaveOut) => T,
 	unread: WhenUnread,
 ): Promise<JsonRead<T>> {
 	sweepStaged(path);
@@ -205,6 +235,49 @@ export function goneOnWithout(
 	return unopenedFile(path, error, lost);
 }
 
+/** DevHub goes on without these records of the file at `path`, which is kept as it was beside it. */
+export function goneOnWithoutSome(
+	path: string,
+	left: readonly { readonly record: string; readonly why: string }[],
+): FileSaid {
+	return saidWithoutSome(path, left, keepAside(path));
+}
+
+/** The same, of a file whose copy as it was is at `copy`. */
+export function saidWithoutSome(
+	path: string,
+	left: readonly { readonly record: string; readonly why: string }[],
+	copy: string,
+): FileSaid {
+	const whys = left.map(({ record, why }) => `${record}: ${why}`);
+	console.warn(`[devhub] ${path} was read without ${whys.join("; ")}`);
+	return recordsUnread(
+		path,
+		left.map(({ record }) => record),
+		copy,
+		whys,
+	);
+}
+
+/** The name of the copy of `path` set aside after `earlier` others. */
+function asideName(path: string, as: string, earlier: number): string {
+	return `${path}.${as}${earlier === 0 ? "" : `.${String(earlier)}`}`;
+}
+
+/** An empty private file at the first name `keepAside` has free, for a copy that cannot be a link. */
+export function freeAside(path: string): string {
+	for (let suffix = 0; ; suffix += 1) {
+		const aside = asideName(path, "corrupt", suffix);
+		try {
+			closeSync(openSync(aside, "wx", PRIVATE_FILE));
+			return aside;
+		} catch (error: unknown) {
+			if ((error as NodeJS.ErrnoException | undefined)?.code !== "EEXIST")
+				throw error;
+		}
+	}
+}
+
 /** DevHub goes on without the file at `path`, for `error`: a newer DevHub's stays as it is, any other is set aside. */
 export function goneOnUnread(
 	path: string,
@@ -221,11 +294,18 @@ export function goneOnUnread(
 function decoded<T>(
 	path: string,
 	text: string,
-	decode: (value: unknown) => T,
+	decode: (value: unknown, leaveOut: LeaveOut) => T,
 	unread: WhenUnread,
 ): JsonRead<T> {
 	try {
-		return { value: decode(JSON.parse(text)), refused: undefined };
+		const left: { readonly record: string; readonly why: string }[] = [];
+		const value = decode(JSON.parse(text), (record, why) => {
+			left.push({ record, why });
+		});
+		return {
+			value,
+			refused: left.length === 0 ? undefined : goneOnWithoutSome(path, left),
+		};
 	} catch (error: unknown) {
 		const newer = error instanceof JsonNewer;
 		if (
@@ -263,8 +343,7 @@ export function setAside(path: string, as?: string): string {
  */
 export function keepAside(path: string, as = "corrupt"): string {
 	for (let suffix = 0; suffix < 1000; suffix += 1) {
-		const aside =
-			suffix === 0 ? `${path}.${as}` : `${path}.${as}.${String(suffix)}`;
+		const aside = asideName(path, as, suffix);
 		try {
 			linkSync(path, aside);
 		} catch (error: unknown) {

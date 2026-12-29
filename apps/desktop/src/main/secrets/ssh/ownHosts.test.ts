@@ -1,8 +1,8 @@
 /** What DevHub's own agent socket for a host shows, and whom it passes through to. */
 
+import { anAgentId } from "../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
-	hostKey,
 	knownLine,
 	listing,
 	loginData,
@@ -14,8 +14,9 @@ import {
 import { AGENT_FAILURE, SIGN_RESPONSE } from "./sshAgent.js";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
+import { sha256Hex } from "../../../model/sha256.js";
+import { hostKey } from "./sshKeys.testKit.js";
 
 tidyAfterEach();
 
@@ -173,7 +174,7 @@ describe("a host's IdentityAgent", () => {
 
 	it("runs DevHub's own ssh on its socket for the host", () => {
 		const { fake } = withAgents();
-		const name = createHash("sha256").update("other").digest("hex");
+		const name = sha256Hex("other");
 		const socket = join(fake.directory, "agent", `d-${name.slice(0, 16)}.sock`);
 		expect(
 			fake.ssh.connection("other", ["other"], undefined, fake.agentSocket),
@@ -275,7 +276,9 @@ describe("a host's IdentityAgent", () => {
 
 	it("never reaches an Agent's socket, with the grant or without: its ssh reads ssh_config itself", async () => {
 		const { fake, chosen } = withAgents();
-		const path = fake.ssh.agentEnvironment("agent-1")["SSH_AUTH_SOCK"]!;
+		const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
+			"SSH_AUTH_SOCK"
+		]!;
 		expect(await listing(path)).toEqual(["launch key"]);
 		fake.grants = [];
 		expect(await listing(path)).toHaveLength(1);
@@ -345,7 +348,9 @@ describe("a host's IdentityAgent", () => {
 	it("refuses one of DevHub's own sockets, which would ask itself", async () => {
 		const host = hostKey();
 		const fake = setup({ knownHosts: knownLine("build.example.com", host) });
-		const own = fake.ssh.agentEnvironment("agent-1")["SSH_AUTH_SOCK"]!;
+		const own = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
+			"SSH_AUTH_SOCK"
+		]!;
 		fake.agentSocket = own;
 		const path = fake.ssh.connection(
 			"build",

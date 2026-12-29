@@ -42,10 +42,10 @@
  * where the window's drag region is declared, once.
  */
 
+import { titleBarShown } from "../appearance";
 import { SidebarProvider } from "./SidebarContext";
 import { useModel } from "../model/documentModel";
 import { Sidebar } from "../components/sidebar/Sidebar";
-import { APPEARANCE } from "../../model/configTables/appearance";
 
 export function SidebarApp() {
   return (
@@ -66,11 +66,7 @@ export function SidebarApp() {
  */
 function Column() {
   const snapshot = useModel(["snapshot"], (model) => model.snapshot);
-  const titleBar = useModel(
-    ["appearance"],
-    ({ appearance }) =>
-      appearance?.titleBar ?? APPEARANCE.keys.title_bar.default,
-  );
+  const titleBar = useModel(["appearance"], titleBarShown);
   if (snapshot === undefined) return null;
   return (
     // `app-shell` because that is the selector `tokens.css` hangs the two

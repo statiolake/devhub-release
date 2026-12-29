@@ -5,6 +5,9 @@
  * folder or repository that is not trusted runs, by whatever path it is
  * named, and what cannot be told counts as not trusted.
  */
+import { anExecResult } from "../runtime/runtime.testKit.js";
+import { command } from "../shell/gitRepository.testKit.js";
+import { anAgentId } from "../../model/ids.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import {
 	mkdir,
@@ -20,7 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { localRuntime } from "../runtime/registry.js";
 import { pathMapFromMounts } from "../runtime/pathMap.js";
 import type { ExecResult, Runtime } from "../runtime/runtime.js";
-import { runGit, type GitCommand } from "../shell/git.js";
+import { runGit } from "../shell/git.js";
 import { readFolderIdentity, readWorkTree } from "./folderIdentity.js";
 import { FolderTrust } from "./folderTrust.js";
 import { settingsPath } from "../../model/menuPath.js";
@@ -28,23 +31,14 @@ import type { McpProbe } from "./mcpIdentity.js";
 import { Refusal } from "../../model/refusal.js";
 
 /** The Agent that asks, where which it is does not matter. */
-const ASKER = { waits: "agent" as const, agentId: "agent-1", name: "Reviewer" };
+const ASKER = {
+	waits: "agent" as const,
+	agentId: anAgentId("agent-1"),
+	name: "Reviewer",
+};
 
 /** Settings ▸ Trust, as the reasons name it. */
 const TRUST = settingsPath("Trust");
-
-const command: GitCommand = {
-	runtime: localRuntime(),
-	git: "git",
-	addedEnvironment: {
-		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_CONFIG_SYSTEM: "/dev/null",
-		GIT_AUTHOR_NAME: "DevHub Test",
-		GIT_AUTHOR_EMAIL: "test@example.com",
-		GIT_COMMITTER_NAME: "DevHub Test",
-		GIT_COMMITTER_EMAIL: "test@example.com",
-	},
-};
 
 let root: string;
 /** An untrusted repository, a Workspace's folder in most cases. */
@@ -383,14 +377,11 @@ describe("FolderTrust.programsCovered", () => {
 		const container = (fields: readonly (readonly [string, string])[]) => ({
 			names: { container: "box" },
 			exec: () =>
-				Promise.resolve({
-					code: 0,
-					signal: null,
-					stdout: Buffer.from(
-						`${fields.map(([dir, flag]) => `${dir}\u0000${flag}\u0000`.repeat(3)).join("")}end\u0000`,
-					),
-					stderr: Buffer.from(""),
-				}),
+				Promise.resolve(
+					anExecResult({
+						stdout: `${fields.map(([dir, flag]) => `${dir}\u0000${flag}\u0000`.repeat(3)).join("")}end\u0000`,
+					}),
+				),
 		});
 		const answers = await folderTrust.programsCovered(
 			localRuntime(),

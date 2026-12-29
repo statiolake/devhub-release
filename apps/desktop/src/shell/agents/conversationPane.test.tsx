@@ -8,6 +8,9 @@
  * so a burst of streaming deltas is one redraw rather than one per token.
  */
 
+import { HandFrames } from "../frames.testKit";
+import type { AgentId } from "../../model/ids";
+import type { WorkspaceRepositories } from "../../model/workspaceRepository";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 import { knownItem } from "../../model/github.testKit";
 import "@testing-library/jest-dom/vitest";
@@ -40,7 +43,6 @@ import {
   type AgentOrchestrationWire,
   type OrchestratorBoardWire,
 } from "../../ipc/orchestratorBoard";
-import type { RepositoryStatusWire } from "../../ipc/repositoryStatus";
 import { useContext, type ReactNode, type RefObject } from "react";
 import { ComposerFooterExtra } from "../conversation/BackgroundTasks";
 import type { ComposerSend } from "../conversation/Composer";
@@ -112,7 +114,7 @@ vi.mock("../conversation/ConversationSurface", () => ({
 }));
 
 const reportFailure = vi.fn();
-let repositoryStatus: RepositoryStatusWire = { workspaces: [] };
+let repositoryStatus: WorkspaceRepositories = { workspaces: [] };
 /** No board: a pane drawn alone, unless a test gives it one. */
 let board: OrchestratorBoardWire | undefined;
 vi.mock("./AgentsContext", () => {
@@ -124,13 +126,10 @@ vi.mock("./AgentsContext", () => {
 });
 
 /** Animation frames, run by hand. */
-let frames = new Map<number, FrameRequestCallback>();
-let nextFrame = 1;
+let frames: HandFrames;
 function runFrame() {
-  const due = [...frames.values()];
-  frames = new Map();
   act(() => {
-    for (const callback of due) callback(performance.now());
+    frames.run();
   });
 }
 
@@ -148,15 +147,7 @@ beforeEach(() => {
   resetStatus();
   resetPageNotices();
   reportFailure.mockReset();
-  frames = new Map();
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-    const id = nextFrame++;
-    frames.set(id, callback);
-    return id;
-  });
-  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
-    frames.delete(id);
-  });
+  frames = new HandFrames();
   window.devhub = {
     conversation: {
       attach: (_agentId: string, onEvent: ConversationEventListener) => {
@@ -196,7 +187,7 @@ function pane(hidden: boolean) {
   return (
     <ConversationPane
       agentId={anAgentId("agent-1")}
-      workspaceId="workspace-1"
+      workspaceId={aWorkspaceId("workspace-1")}
       label="Agent 1"
       cli="Claude"
       hidden={hidden}
@@ -331,9 +322,9 @@ describe("drawing once per frame", () => {
   it("draws nothing after it is gone", async () => {
     const view = await attached();
     act(() => listener!(6, delta("x")));
-    expect(frames.size).toBe(1);
+    expect(frames.asked).toBe(1);
     view.unmount();
-    expect(frames.size).toBe(0);
+    expect(frames.asked).toBe(0);
   });
 });
 
@@ -348,7 +339,7 @@ describe("a hidden pane", () => {
       listener!(7, delta("b"));
     });
     runFrame();
-    expect(frames.size).toBe(0);
+    expect(frames.asked).toBe(0);
     expect(drawn.length).toBe(before);
     view.rerender(pane(false));
     expect(markdownOf(drawn.at(-1)!)).toBe("ab");
@@ -379,11 +370,11 @@ describe("the Workspace's GitHub repository", () => {
     repositoryStatus = {
       workspaces: [
         {
-          workspaceId: "workspace-2",
+          workspaceId: aWorkspaceId("workspace-2"),
           issueRepository: { owner: "other-org", repository: "gadget" },
         },
         {
-          workspaceId: "workspace-1",
+          workspaceId: aWorkspaceId("workspace-1"),
           issueRepository: { owner: "example", repository: "widget" },
           issue: knownItem("https://github.com/example/widget/issues/128", {
             title: "Tidy",
@@ -403,7 +394,7 @@ describe("the Workspace's GitHub repository", () => {
 
   it("is nothing while its Workspace has no GitHub repository", async () => {
     repositoryStatus = {
-      workspaces: [{ workspaceId: "workspace-1" }],
+      workspaces: [{ workspaceId: aWorkspaceId("workspace-1") }],
     };
     await attached();
     expect(repositories.at(-1)?.current).toBeUndefined();
@@ -427,7 +418,7 @@ describe("closing the Agent", () => {
     return render(
       <ConversationPane
         agentId={anAgentId("agent-1")}
-        workspaceId="workspace-1"
+        workspaceId={aWorkspaceId("workspace-1")}
         label="Agent 1"
         cli="Codex"
         hidden={false}
@@ -492,13 +483,13 @@ describe("closing the Agent", () => {
 describe("ending direct talk with words in the composer", () => {
   async function directPane(
     send: ComposerSend,
-    setAgentDirect: (agentId: string, on: boolean) => Promise<void>,
+    setAgentDirect: (agentId: AgentId, on: boolean) => Promise<void>,
   ) {
     board = {
       ...EMPTY_BOARD,
       agentStates: {
-        "agent-1": {
-          orchestrated: true,
+        [anAgentId("agent-1")]: {
+          canDirectTalk: true,
           direct: true,
         } as unknown as AgentOrchestrationWire,
       },
@@ -586,7 +577,7 @@ describe("one that ended while it was read in another's conversation", () => {
   const its = (ended: boolean) => (
     <ConversationPane
       agentId={anAgentId("agent-1")}
-      workspaceId="workspace-1"
+      workspaceId={aWorkspaceId("workspace-1")}
       label="Agent 1"
       cli="Claude"
       hidden={false}
@@ -706,7 +697,7 @@ describe("the Agents shown in it", () => {
     <StatusPage.Provider value="page-1">
       <ConversationPane
         agentId={anAgentId("agent-1")}
-        workspaceId="workspace-1"
+        workspaceId={aWorkspaceId("workspace-1")}
         label="Agent 1"
         cli="Claude"
         hidden={false}

@@ -3,15 +3,18 @@
  * stepped past, and said once per kind.
  */
 
-import { cutTo } from "../../../../model/cutText.js";
 import { failureText } from "../../../../model/failure.js";
 import {
 	isJsonObject,
 	type JsonObject,
 	type JsonValue,
 } from "../../../../model/jsonValue.js";
-import type { TranscriptWriter } from "../transcriptWriter.js";
-import { ProtocolMismatch } from "../protocolAdapter.js";
+import { rawStart, type TranscriptWriter } from "../transcriptWriter.js";
+import {
+	ProtocolMismatch,
+	refusedLine,
+	placeKind,
+} from "../protocolAdapter.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import { TranscriptInvariantError } from "../../../../model/transcriptFold.js";
 
@@ -34,7 +37,7 @@ function rawOf(line: string): JsonValue {
 	try {
 		return JSON.parse(line) as JsonValue;
 	} catch {
-		return cutTo(line, 4_000);
+		return rawStart(line);
 	}
 }
 
@@ -69,7 +72,7 @@ export class OddLines {
 		const type = rawTypeOf(line);
 		const kind =
 			error instanceof ProtocolMismatch
-				? `mismatch at ${error.path.replace(/\[\d+\]/gu, "[]")}`
+				? `mismatch at ${placeKind(error.path)}`
 				: error instanceof TranscriptInvariantError
 					? "transcript invariant"
 					: error instanceof Error
@@ -80,11 +83,7 @@ export class OddLines {
 			NOTICE_WORDS.skipped(this.writer.agent),
 			`${this.writer.program} printed a "${type}" line DevHub could not follow (${failureText(error)}); DevHub skipped it`,
 			rawOf(line),
-			error instanceof ProtocolMismatch ||
-				error instanceof TranscriptInvariantError ||
-				!(error instanceof Error)
-				? undefined
-				: error.stack,
+			refusedLine(error) || !(error instanceof Error) ? undefined : error.stack,
 		);
 	}
 

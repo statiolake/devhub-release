@@ -40,6 +40,7 @@
  * something to push.
  */
 
+import { agentTurnDone } from "./agentStatus.js";
 import type { AgentId } from "./ids.js";
 import type { Agent } from "./agent.js";
 import {
@@ -91,8 +92,8 @@ interface TriggerState {
 }
 
 export class AutomaticActions {
-  readonly #states = new Map<string, Map<AgentActionTrigger, TriggerState>>();
-  readonly #ticked = new Map<string, ReadonlySet<string>>();
+  readonly #states = new Map<AgentId, Map<AgentActionTrigger, TriggerState>>();
+  readonly #ticked = new Map<AgentId, ReadonlySet<string>>();
 
   /**
    * Read every Agent's repository again, and say what to send.
@@ -106,7 +107,7 @@ export class AutomaticActions {
     actions: readonly AutomaticActionChoice[],
   ): readonly AutomaticFiring[] {
     const firings: AutomaticFiring[] = [];
-    const present = new Set<string>(agents.map(({ agent }) => agent.id));
+    const present = new Set<AgentId>(agents.map(({ agent }) => agent.id));
     for (const id of [...this.#states.keys()]) {
       if (!present.has(id)) {
         this.#states.delete(id);
@@ -129,7 +130,7 @@ export class AutomaticActions {
         if (trigger === undefined || !isAutomaticTrigger(trigger)) continue;
         this.#state(agent.id, trigger).handled = undefined;
       }
-      if (agent.status !== "idle" || agent.reading.injection.queued > 0)
+      if (!agentTurnDone(agent.status) || agent.reading.injection.queued > 0)
         continue;
       for (const trigger of AUTOMATIC_TRIGGERS) {
         const key = keys.get(trigger);
@@ -157,7 +158,7 @@ export class AutomaticActions {
    * A person sent this trigger's action themselves: the event standing now
    * has been answered, and is not sent again on its own.
    */
-  answered(agentId: string, trigger: AgentActionTrigger): void {
+  answered(agentId: AgentId, trigger: AgentActionTrigger): void {
     if (!isAutomaticTrigger(trigger)) return;
     const state = this.#state(agentId, trigger);
     if (state.holding) state.handled = eventKey(trigger, state);
@@ -215,7 +216,7 @@ export class AutomaticActions {
     return keys;
   }
 
-  #state(agentId: string, trigger: AgentActionTrigger): TriggerState {
+  #state(agentId: AgentId, trigger: AgentActionTrigger): TriggerState {
     let states = this.#states.get(agentId);
     if (states === undefined) {
       states = new Map();

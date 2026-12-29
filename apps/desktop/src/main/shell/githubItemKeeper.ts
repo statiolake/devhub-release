@@ -17,6 +17,7 @@
  * asked again once it moved or is older than the asker trusts.
  */
 
+import { sameJson } from "../../model/jsonValue.js";
 import {
 	type GitHubItem,
 	gitHubItemKey,
@@ -25,6 +26,7 @@ import {
 	type PullSummary,
 } from "../../model/github.js";
 import { Listeners } from "../../model/listeners.js";
+import { HOUR_MS } from "../../model/clock.js";
 
 /** The parts of what GitHub says of an item, by the requests that read them. */
 interface ItemParts {
@@ -83,7 +85,7 @@ export interface ItemAsker {
 const PARTS = ["summary", "pull", "boards"] as const;
 
 /** One nobody reads or learns of for this long is let go: no asker is about it any more. */
-const KEPT_IDLE_MS = 60 * 60_000;
+const KEPT_IDLE_MS = HOUR_MS;
 
 interface Kept {
 	parts: ItemKnown;
@@ -158,7 +160,7 @@ export class GitHubItemKeeper {
 			const known = kept.parts[name];
 			if (known !== undefined && known.at > learned.at) continue;
 			if (name === "summary" && isUndone(kept.parts.summary, learned)) continue;
-			changed ||= JSON.stringify(known?.said) !== JSON.stringify(said);
+			changed ||= !sameJson(known?.said, said);
 			kept.parts = { ...kept.parts, [name]: { said, at: learned.at } };
 		}
 		return changed;

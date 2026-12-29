@@ -5,8 +5,7 @@
  * (`model/keybindings.ts`) read too; the engine reaches it here.
  */
 
-import { parseKeys, type Key } from "../../model/vimKeys";
-import { graphemes } from "./text";
+import { parseKeys, type Key, typedText } from "../../model/vimKeys";
 
 export {
   ACT_KEYS,
@@ -22,13 +21,9 @@ export {
   keyParts,
   parseKeys,
   printKeys,
+  typedText,
   type KeyParts,
 } from "../../model/vimKeys";
-
-/** The keys that type `text`. */
-export function typedText(text: string): Key[] {
-  return graphemes(text).map((g) => g.text);
-}
 
 /** The keys that run `line` at the command line, whatever it starts with there (`lineStart`). */
 export function typedLine(line: string): Key[] {

@@ -184,7 +184,7 @@ describe("a Claude session read back as history", () => {
 					subtype: "informational",
 					level: "warning",
 					content:
-						"このセッションのファイルは DevHub が読み戻せる大きさ (32 MiB) を超えているため、これより前の会話はここに表示しません。CLI はすべて持っています。",
+						"このセッションのファイルは DevHub が読み戻せる大きさ (32 MB) を超えているため、これより前の会話はここに表示しません。CLI はすべて持っています。",
 				},
 			},
 		]);

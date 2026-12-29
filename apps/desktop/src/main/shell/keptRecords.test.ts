@@ -9,9 +9,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { addRunningAgent } from "../../model/agents.testKit.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId } from "../../model/ids.js";
+import { codex, addRunningAgent } from "../../model/agents.testKit.js";
+import { agentId } from "../../model/ids.js";
 import {
 	localWorkspace,
 	scratchModel,
@@ -20,20 +19,13 @@ import { KeptRecords } from "./keptRecords.js";
 import { quietNotices } from "./notices.testKit.js";
 import { stateFromSnapshot } from "../../model/state.testKit.js";
 
-const CODEX = AgentProfile.create(
-	agentProfileId("codex"),
-	"Codex",
-	"codex",
-	"codex",
-);
-
 it("counts an Agent the state holds among those it keeps the records of, and only there", () => {
 	const there = agentId("550e8400-e29b-41d4-a716-446655440001");
 	const held = agentId("550e8400-e29b-41d4-a716-446655440002");
 	const model = scratchModel();
 	const workspace = localWorkspace("/dev/project");
 	model.addWorkspace(workspace);
-	addRunningAgent(model, workspace.id, there, CODEX);
+	addRunningAgent(model, workspace.id, there, codex);
 	const state = stateFromSnapshot(model.snapshot());
 	const record = state.workspaces[0]!.agents[0]!;
 	state.workspaces[0]!.agents.push({
@@ -68,9 +60,9 @@ it("counts an Agent the state holds among those it keeps the records of, and onl
 		true,
 		false,
 	]);
-	expect(kept.heldMessages.agents()).toEqual([there, held]);
+	expect(kept.heldMessages.ids()).toEqual([there, held]);
 	state.workspaces[0]!.agents.pop();
 	kept.follow();
-	expect(kept.heldMessages.agents()).toEqual([there]);
+	expect(kept.heldMessages.ids()).toEqual([there]);
 	expect(readFileSync(file, "utf8")).not.toContain(held);
 });

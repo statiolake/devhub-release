@@ -6,6 +6,9 @@
  * to have begun.
  */
 
+import { HandClock } from "../../../model/clock.testKit.js";
+import { anAgentId } from "../../../model/ids.testKit.js";
+import { settle } from "./conversation.testKit.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
 import { conversationWith } from "./ports.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -14,7 +17,6 @@ import {
 	type PendingMessage,
 } from "../../../model/conversation.js";
 import { HeldRecord, type WordsOutcome } from "./heldRecord.js";
-import { settle } from "./claudeHost.testKit.js";
 import { CodexAdapter } from "./codex/adapter.js";
 import { fixture, MAIN, OPTIONS } from "./codex/adapter.testKit.js";
 import type { AgentConversation } from "./conversation.js";
@@ -22,9 +24,9 @@ import { keepingOf, sayTo } from "./handle.testKit.js";
 import { FakeHost } from "./fakeHost.testKit.js";
 
 import { RESAY_MS } from "./heldQueue.js";
-import { HandClock, memoryRecords } from "./limitResume.testKit.js";
+import { memoryRecords } from "./limitResume.testKit.js";
 
-const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+const AGENT = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1");
 
 interface Call {
 	/** None: a notification. */

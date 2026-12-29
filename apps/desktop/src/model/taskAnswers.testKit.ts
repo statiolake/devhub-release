@@ -9,6 +9,8 @@
  * combinations that have it. A change of an answer is a change of that file.
  */
 
+import { anAnswerDelivery } from "./tasks.testKit.js";
+import { aFailedAct } from "./failedAct.testKit.js";
 import { troubleId, taskId, escalationId } from "./orchestrationIds.js";
 import type { FailedAct, TaskAct } from "./failedAct.js";
 import { judge, loopCondition, loopStep, type LoopAction } from "./loop.js";
@@ -216,14 +218,12 @@ export function* worlds(): Generator<readonly [string, World]> {
 const NEXT_TRY = new Date(2026, 0, 5, 5, 18).getTime();
 
 function failure(act: TaskAct, tries: number): FailedAct {
-  return {
+  return aFailedAct({
     act,
     reason: { message: "HTTP 502", shown: "502" },
     tries,
-    since: 0,
-    at: 0,
     next: NEXT_TRY,
-  };
+  });
 }
 
 const failedOf = (world: World): FailedAct | undefined => {
@@ -336,7 +336,7 @@ function momentOf(world: World): TaskMoment {
           ]
         : [],
     answers: world.answerDue
-      ? [{ escalation: escalationId(3), at: 0, title: "質問", answers: [] }]
+      ? [anAnswerDelivery({ escalation: escalationId(3), title: "質問" })]
       : [],
     event:
       world.event === undefined ? undefined : aRow("no_progress", world.event),

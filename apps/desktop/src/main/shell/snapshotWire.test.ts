@@ -1,0 +1,855 @@
+/**
+ * What survives the projection seam.
+ *
+ * A wire type is the fields listed of the model's (`model/sent.ts`), with
+ * branded ids widened to `string`: what is listed of a variant crosses inside
+ * it, no two variants land on the same wire value, and what nobody listed
+ * stays in main. A payload beside its tag, as an
+ * optional field, would make `{ state: "available", stateDiagnostic:
+ * "cleanup_failed" }` writable: a state the model makes unrepresentable. That
+ * the reason which crosses is the reason a person reads is
+ * `model/closeFailureWords.test.ts`.
+ */
+
+import { domainRefusal, agentRefusal } from "../../model/requestRefusals.js";
+import { describe, expect, it } from "vitest";
+import {
+	claude,
+	codex,
+	mine,
+	addRunningAgent,
+} from "../../model/agents.testKit.js";
+import { agentId, workspaceId } from "../../model/ids.js";
+import {
+	CLOSE_STEPS,
+	DIAGNOSTIC_CODES,
+	type DiagnosticCode,
+	type Close,
+} from "../../model/close.js";
+import { Workspace, type WorkspaceState } from "../../model/workspace.js";
+import { workspaceLocation } from "../../model/location.js";
+import { DomainError, DomainErrorCode } from "../../model/domainError.js";
+import {
+	agentProfilesWire,
+	promptCachesWire,
+	snapshotWire,
+} from "./snapshotWire.js";
+import {
+	errorWire,
+	NamedFailure,
+	namedFailureAt,
+} from "../../model/failure.js";
+import { pageIntent } from "../../ipc/appShell.js";
+import type {
+	AgentSnapshot,
+	AppSnapshot,
+	WorkspaceSnapshot,
+} from "../../model/appModel.js";
+import { bothRead } from "../../model/refusal.js";
+
+function agent(close: Close): AgentSnapshot {
+	return {
+		id: "11111111-1111-4111-8111-111111111111",
+		workspaceId: "22222222-2222-4222-8222-222222222222",
+		profile: {
+			id: "claude",
+			kind: "claude",
+			displayName: "Claude",
+			args: [],
+		},
+		name: "claude 1",
+		meta: {},
+		ordinal: 1,
+		status: "idle",
+		close,
+		unread: undefined,
+		activity: undefined,
+	} as unknown as AgentSnapshot;
+}
+
+function workspace(
+	state: WorkspaceState,
+	agents: readonly AgentSnapshot[] = [],
+): WorkspaceSnapshot {
+	return {
+		id: "22222222-2222-4222-8222-222222222222",
+		label: "example",
+		location: { kind: "local", path: "/example" },
+		root: "/example",
+		key: "/example",
+		state,
+		close: { kind: "idle" },
+		agents,
+		canCreateAgent: true,
+		lastAgentId: undefined,
+		terminals: { status: "idle", unread: undefined },
+		terminalLabels: {},
+		pageLooks: {},
+		touches: {},
+	} as unknown as WorkspaceSnapshot;
+}
+
+function snapshotOf(workspaces: readonly WorkspaceSnapshot[]): AppSnapshot {
+	return {
+		revision: 1,
+		selection: { context: { kind: "global" } },
+		workspaces,
+		sidebar: { width: 248 },
+		smartButtons: {},
+		history: { canGoBack: false, canGoForward: false },
+		visited: [],
+		orchestratorView: { view: { kind: "graph" }, arrived: "open" },
+	} as unknown as AppSnapshot;
+}
+
+function projectWorkspace(state: WorkspaceState) {
+	return snapshotWire(
+		snapshotOf([workspace(state)]),
+		"ready",
+		() => undefined,
+		() => undefined,
+		() => false,
+	).workspaces[0]!.state;
+}
+
+function projectClose(close: Close) {
+	return snapshotWire(
+		snapshotOf([{ ...workspace({ kind: "available" }), close }]),
+		"ready",
+		() => undefined,
+		() => undefined,
+		() => false,
+	).workspaces[0]!.close;
+}
+
+function projectAgentClose(close: Close) {
+	return snapshotWire(
+		snapshotOf([workspace({ kind: "available" }, [agent(close)])]),
+		"ready",
+		() => undefined,
+		() => undefined,
+		() => false,
+	).workspaces[0]!.agents[0]!.close;
+}
+
+const WORKSPACE_STATES: readonly WorkspaceState[] = [
+	{ kind: "available" },
+	{ kind: "unavailable", reason: "root_missing" },
+];
+
+const CLOSES: readonly Close[] = [
+	{ kind: "idle" },
+	{ kind: "running" },
+	{ kind: "failed", step: "editor", diagnostic: "close_editor_unresponsive" },
+];
+
+describe("a Workspace's state across the wire", () => {
+	it("carries each variant whole", () => {
+		for (const state of WORKSPACE_STATES) {
+			expect(projectWorkspace(state)).toEqual(state);
+		}
+	});
+
+	it("gives every variant a distinct wire value", () => {
+		const seen = WORKSPACE_STATES.map((state) =>
+			JSON.stringify(projectWorkspace(state)),
+		);
+		expect(new Set(seen).size).toBe(WORKSPACE_STATES.length);
+	});
+});
+
+describe("a Workspace's close across the wire", () => {
+	it("carries each variant whole", () => {
+		for (const close of CLOSES) {
+			expect(projectClose(close)).toEqual(close);
+		}
+	});
+
+	it("carries both halves of a failure: the step, and the reason", () => {
+		// Either alone is unreadable. Every step reports the same handful of
+		// diagnostics, so the diagnostic without the step never says which step
+		// stopped — and the step without the reason never says why.
+		for (const step of CLOSE_STEPS) {
+			for (const diagnostic of DIAGNOSTIC_CODES) {
+				expect(projectClose({ kind: "failed", step, diagnostic })).toEqual({
+					kind: "failed",
+					step,
+					diagnostic,
+				});
+			}
+		}
+	});
+
+	it("says nothing about a close in the Workspace's availability", () => {
+		// Two facts, not one. A Workspace whose folder vanished mid-close is
+		// both, and one used to overwrite the other.
+		const projected = snapshotWire(
+			snapshotOf([
+				{
+					...workspace({ kind: "unavailable", reason: "root_missing" }),
+					close: { kind: "running" },
+				},
+			]),
+			"ready",
+			() => undefined,
+			() => undefined,
+			() => false,
+		).workspaces[0]!;
+		expect(projected.state).toEqual({
+			kind: "unavailable",
+			reason: "root_missing",
+		});
+		expect(projected.close).toEqual({ kind: "running" });
+	});
+});
+
+describe("an Agent's close across the wire", () => {
+	it("carries each variant whole", () => {
+		for (const close of CLOSES) {
+			expect(projectAgentClose(close)).toEqual(close);
+		}
+	});
+
+	/**
+	 * The bug this file exists for: an Agent that would not stop reached the
+	 * page as a bare word, so the row could say that it would
+	 * not stop and never why — although DevHub knew, and had written it down.
+	 */
+	it("carries the reason a close failed, whichever it is", () => {
+		const codes: readonly DiagnosticCode[] = DIAGNOSTIC_CODES;
+		for (const diagnostic of codes) {
+			const projected = projectAgentClose({
+				kind: "failed",
+				step: "agents",
+				diagnostic,
+			});
+			if (projected.kind !== "failed") throw new Error("unreachable");
+			expect(projected.diagnostic).toBe(diagnostic);
+		}
+	});
+});
+
+describe("a field nobody listed", () => {
+	it("stays in main, however deep it is", () => {
+		const unlisted = { notForPages: "notForPages" };
+		const held = {
+			...agent({ kind: "idle", ...unlisted } as Close),
+			...unlisted,
+			failure: {
+				code: "conversation_failed",
+				reason: { message: "gone", shown: "gone", ...unlisted },
+				...unlisted,
+			},
+		} as unknown as AgentSnapshot;
+		const snapshot = {
+			...snapshotOf([
+				{
+					...workspace({ kind: "available", ...unlisted } as WorkspaceState, [
+						held,
+					]),
+					...unlisted,
+					location: { kind: "ssh", host: "nas", path: "/srv", ...unlisted },
+					container: { ref: { by: "name", name: "box", ...unlisted } },
+				} as unknown as WorkspaceSnapshot,
+			]),
+			...unlisted,
+			sidebar: { width: 248, collapsed: false, ...unlisted },
+			smartButtons: { gui: { right: 1, bottom: 2, ...unlisted } },
+			orchestratorView: {
+				view: { kind: "graph", popover: "t1", ...unlisted },
+				arrived: "open",
+			},
+		} as unknown as AppSnapshot;
+		const crossed = snapshotWire(
+			snapshot,
+			"ready",
+			() => undefined,
+			() => undefined,
+			() => false,
+		);
+		expect(JSON.stringify(crossed)).not.toContain("notForPages");
+		// What is listed beside it did cross.
+		const [row] = crossed.workspaces;
+		expect(row!.location).toEqual({ kind: "ssh", host: "nas" });
+		expect(row!.container).toEqual({ ref: { by: "name", name: "box" } });
+		expect(row!.agents[0]!.failure).toEqual({
+			code: "conversation_failed",
+			reason: { message: "gone", shown: "gone" },
+		});
+		expect(crossed.orchestratorView?.view).toEqual({
+			kind: "graph",
+			popover: "t1",
+		});
+	});
+});
+
+describe("the Agents' prompt caches", () => {
+	it("are by the Agent, those that have one, and nothing nobody listed", () => {
+		const caches = [
+			{ id: "a", promptCache: { ttlSeconds: 300, notForPages: true } },
+			{ id: "b", promptCache: undefined },
+		] as unknown as readonly AgentSnapshot[];
+		expect(promptCachesWire(caches)).toEqual({ a: { ttlSeconds: 300 } });
+	});
+});
+
+describe("the order the projection puts the rows in", () => {
+	const row = (id: string, label: string, key: string): WorkspaceSnapshot =>
+		({
+			...workspace({ kind: "available" }),
+			id,
+			label,
+			key,
+			root: key,
+		}) as unknown as WorkspaceSnapshot;
+
+	const A = "22222222-2222-4222-8222-22222222000a";
+	const B = "22222222-2222-4222-8222-22222222000b";
+	const W = "22222222-2222-4222-8222-22222222000c";
+
+	const project = (order: readonly string[]) =>
+		snapshotWire(
+			{
+				...snapshotOf([
+					row(B, "beta", "/b"),
+					row(A, "alpha", "/a"),
+					row(W, "alpha_wt", "/a_wt"),
+				]),
+				workspaceOrder: order,
+			} as unknown as AppSnapshot,
+			"ready",
+			(id) => (id === A || id === W ? "/a" : undefined),
+			() => undefined,
+			() => false,
+		).workspaces;
+
+	it("says which group each row is in, so nobody has to work it out twice", () => {
+		expect(project([]).map((one) => [one.label, one.groupKey])).toEqual([
+			["alpha", "/a"],
+			["alpha_wt", "/a"],
+			["beta", "/b"],
+		]);
+	});
+
+	it("applies the person's arrangement over the automatic rule", () => {
+		expect(project([B, A]).map((one) => one.label)).toEqual([
+			"beta",
+			"alpha",
+			"alpha_wt",
+		]);
+	});
+});
+
+/**
+ * A path written the way the person whose folder it is writes it.
+ *
+ * `~` is not a fact about a path, it is a fact about a path *and a machine*.
+ * The page has no home directory it could use — and the one it could reach for
+ * would be this Mac's, which is right about local rows and quietly wrong about
+ * every row on a host. So the projection is told whose home to use, per machine,
+ * and `root` crosses unchanged beside it for everything that is not reading.
+ */
+describe("the path a row shows", () => {
+	const HOME = "/Users/example";
+	const REMOTE_HOME = "/volume1/home/example";
+
+	function rowAt(
+		root: string,
+		location: unknown,
+		home: (id: string) => string,
+	) {
+		const one = {
+			...workspace({ kind: "available" }),
+			root,
+			key: root,
+			location,
+		} as unknown as WorkspaceSnapshot;
+		return snapshotWire(
+			snapshotOf([one]),
+			"ready",
+			() => undefined,
+			(at) => home(at.kind === "ssh" ? at.host : "local"),
+			() => false,
+		).workspaces[0]!;
+	}
+
+	const local = { kind: "local", path: "/x" };
+	const nas = { kind: "ssh", host: "nas", path: "/x" };
+
+	it("abbreviates a folder under this machine's home", () => {
+		const row = rowAt(`${HOME}/projects/x`, local, () => HOME);
+		expect(row.displayRoot).toBe("~/projects/x");
+		// And the canonical root is untouched: it is what identifies the Workspace,
+		// keys its sessions, is handed to git and is printed by the CLI.
+		expect(row.root).toBe(`${HOME}/projects/x`);
+	});
+
+	it("leaves a folder that is not under it alone", () => {
+		const row = rowAt("/srv/api", local, () => HOME);
+		expect(row.displayRoot).toBe("/srv/api");
+	});
+
+	it("uses the remote machine's home for a remote folder", () => {
+		// The whole point. This Mac's home is no prefix of a NAS's, so a page doing
+		// this for itself would show the full path here and think it was right.
+		const row = rowAt(`${REMOTE_HOME}/api`, nas, (id) =>
+			id === "nas" ? REMOTE_HOME : HOME,
+		);
+		expect(row.displayRoot).toBe("~/api");
+	});
+
+	it("shows the true path until the machine has answered", () => {
+		// A host DevHub has not reached yet. Longer, never wrong.
+		const row = rowAt(`${REMOTE_HOME}/api`, nas, () => "");
+		expect(row.displayRoot).toBe(`${REMOTE_HOME}/api`);
+	});
+});
+
+describe("where the Smart Buttons were dragged, across the wire", () => {
+	const place = (spot?: unknown) =>
+		pageIntent(
+			{
+				type: "place_smart_buttons",
+				...(spot === undefined ? {} : { spot }),
+			},
+			"intent",
+		);
+
+	it("carries a place, and a put-back as no place", () => {
+		expect(place({ right: 20, bottom: 30 })).toEqual({
+			type: "place_smart_buttons",
+			spot: { right: 20, bottom: 30 },
+		});
+		expect(place({ anchored: "top", along: 40 })).toEqual({
+			type: "place_smart_buttons",
+			spot: { anchored: "top", along: 40 },
+		});
+		expect(place()).toEqual({ type: "place_smart_buttons" });
+	});
+
+	it("refuses a place that is not one", () => {
+		expect(() => place({ right: -3, bottom: 0 })).toThrow(
+			/fault of DevHub's own/u,
+		);
+		expect(() => place({ anchored: "under", along: 0 })).toThrow(
+			/fault of DevHub's own/u,
+		);
+		expect(() => place({ anchored: "top", along: -1 })).toThrow(
+			/fault of DevHub's own/u,
+		);
+		expect(() => place({ right: "20", bottom: 0 })).toThrow(
+			/fault of DevHub's own/u,
+		);
+		expect(() => place(null)).toThrow(/fault of DevHub's own/u);
+	});
+});
+
+/**
+ * Whether a person gave an Agent its name crosses as `named`: the row
+ * needs it to know what leads.
+ */
+describe("a name somebody gave an Agent, across the wire", () => {
+	const project = (named: boolean) =>
+		snapshotWire(
+			snapshotOf([
+				workspace({ kind: "available" }, [
+					{ ...agent({ kind: "running" }), named },
+				]),
+			]),
+			"ready",
+			() => undefined,
+			() => undefined,
+			() => false,
+		).workspaces[0]!.agents[0]!;
+
+	it("says named when somebody named it", () => {
+		expect(project(true).named).toBe(true);
+	});
+
+	it("says it is not when the name is DevHub's own label", () => {
+		expect(project(false).named).toBe(false);
+	});
+});
+
+describe("an intent that is main's own", () => {
+	const AGENT = "33333333-3333-4333-8333-333333333333";
+	const WORKSPACE = "22222222-2222-4222-8222-222222222222";
+
+	it("is refused of a page, which has none of them to ask for", () => {
+		for (const given of [
+			{ type: "reset_agent_name", agentId: AGENT },
+			{ type: "set_agent_meta", agentId: AGENT, key: "role" },
+			{ type: "reconcile_agent", agentId: AGENT },
+			{ type: "retry_workspace", workspaceId: WORKSPACE },
+			{ type: "locate_workspace", workspaceId: WORKSPACE, path: "/dev/a" },
+			{ type: "open_folder", path: "/dev/a" },
+			{ type: "nothing_known" },
+			{},
+			undefined,
+		])
+			expect(() => pageIntent(given, "intent")).toThrow(
+				/fault of DevHub's own/u,
+			);
+	});
+
+	it("detaches a container, and never attaches the one a page names", () => {
+		const detach = {
+			type: "set_workspace_container",
+			workspaceId: WORKSPACE,
+		} as const;
+		expect(pageIntent(detach, "intent")).toEqual(detach);
+		expect(() =>
+			pageIntent(
+				{
+					...detach,
+					container: { ref: { by: "name", name: "app" }, user: "dev" },
+				},
+				"intent",
+			),
+		).toThrow(/main alone attaches one/u);
+	});
+});
+
+describe("why a selection moves, across the wire", () => {
+	const WORKSPACE = "22222222-2222-4222-8222-222222222222";
+	const select = (reason?: unknown) =>
+		pageIntent(
+			{
+				type: "select_context",
+				context: { kind: "workspace", workspaceId: WORKSPACE },
+				...(reason === undefined ? {} : { reason }),
+			},
+			"intent",
+		);
+
+	it("carries an explicit destination (a click on a Sidebar row)", () => {
+		expect(select("explicit")).toMatchObject({ reason: "explicit" });
+	});
+
+	it("says nothing for passing through, and refuses a word it does not know", () => {
+		expect("reason" in select()).toBe(false);
+		expect(() => select("sideways")).toThrow(/fault of DevHub's own/u);
+	});
+});
+
+describe("an automatic action ticked, across the wire", () => {
+	const AGENT = "33333333-3333-4333-8333-333333333333";
+	const tick = (actionId: unknown, automatic: unknown) =>
+		pageIntent(
+			{
+				type: "set_automatic_action",
+				agentId: AGENT,
+				actionId,
+				automatic,
+			},
+			"intent",
+		);
+
+	it("carries which action, for which Agent, on or off", () => {
+		expect(tick("fix_ci", true)).toEqual({
+			type: "set_automatic_action",
+			agentId: AGENT,
+			actionId: "fix_ci",
+			automatic: true,
+		});
+	});
+
+	it("refuses an action that is not named, and a tick that is not one", () => {
+		expect(() => tick("", true)).toThrow(/fault of DevHub's own/u);
+		expect(() => tick(3, true)).toThrow(/fault of DevHub's own/u);
+		expect(() => tick("fix_ci", "yes")).toThrow(/fault of DevHub's own/u);
+	});
+});
+
+describe("how an Agent is shown, across the wire", () => {
+	const WORKSPACE = "22222222-2222-4222-8222-222222222222";
+	const request = (presentation?: unknown) =>
+		pageIntent(
+			{
+				type: "create_agent",
+				workspaceId: WORKSPACE,
+				profileId: "claude",
+				...(presentation === undefined ? {} : { presentation }),
+			},
+			"intent",
+		);
+
+	// A New Agent never says; the kind decides.
+	it("carries no presentation from a New Agent's request, whatever it says", () => {
+		expect(request()).not.toHaveProperty("presentation");
+		expect(request("tui")).not.toHaveProperty("presentation");
+	});
+
+	it("offers each profile's presentation, and no other to choose", () => {
+		const custom = mine;
+		expect(agentProfilesWire([claude, custom]).profiles).toEqual([
+			{
+				id: "claude",
+				displayName: "Claude",
+				kind: "claude",
+				presentation: "gui",
+			},
+			{
+				id: "mine",
+				displayName: "Mine",
+				kind: "custom",
+				presentation: "tui",
+			},
+		]);
+	});
+
+	it("says the model a Claude Agent's arguments name, and none when they name none", () => {
+		const base = agent({ kind: "running" });
+		const shown = snapshotWire(
+			snapshotOf([
+				workspace({ kind: "available" }, [
+					{
+						...base,
+						profile: {
+							...base.profile,
+							args: ["--model", "haiku"],
+						} as unknown as AgentSnapshot["profile"],
+					},
+				]),
+			]),
+			"ready",
+			() => undefined,
+			() => undefined,
+			() => false,
+		);
+		expect(shown.workspaces[0]!.agents[0]!.model).toBe("haiku");
+		const none = snapshotWire(
+			snapshotOf([workspace({ kind: "available" }, [base])]),
+			"ready",
+			() => undefined,
+			() => undefined,
+			() => false,
+		);
+		expect(none.workspaces[0]!.agents[0]).not.toHaveProperty("model");
+	});
+
+	it("says how each Agent was launched", () => {
+		const shown = snapshotWire(
+			snapshotOf([
+				workspace({ kind: "available" }, [
+					{ ...agent({ kind: "running" }), presentation: "gui" },
+				]),
+			]),
+			"ready",
+			() => undefined,
+			() => undefined,
+			() => false,
+		).workspaces[0]!.agents[0]!;
+		expect(shown.presentation).toBe("gui");
+	});
+});
+
+/**
+ * The coordinator's refusals are named failures like every other: the model
+ * names what it refused in its own vocabulary, and these are the one place
+ * that vocabulary becomes a title.
+ */
+describe("a refusal the model raises", () => {
+	it("is a named failure under the title its domain code reads as", () => {
+		const cases: readonly [DomainErrorCode, string][] = [
+			[DomainErrorCode.UnknownWorkspace, "unknown_context"],
+			[DomainErrorCode.UnknownAgent, "unknown_context"],
+			[DomainErrorCode.WorkspaceUnavailable, "workspace_unavailable"],
+			[DomainErrorCode.WorkspaceClosing, "workspace_closing"],
+			[DomainErrorCode.WorkspaceClosingFailed, "workspace_close_failed"],
+			[DomainErrorCode.InvalidProfile, "agent_profile_unavailable"],
+			[DomainErrorCode.ScratchCannotClose, "request_refused"],
+		];
+		for (const [code, wire] of cases) {
+			const refusal = domainRefusal(code);
+			expect(refusal).toBeInstanceOf(NamedFailure);
+			expect(errorWire(refusal)).toBe(refusal.wire);
+			expect(refusal.wire.code).toBe(wire);
+		}
+	});
+
+	it("carries the raiser's sentence as its detail", () => {
+		expect(
+			domainRefusal(DomainErrorCode.InvalidProfile, "only as a terminal").wire,
+		).toMatchObject({
+			code: "agent_profile_unavailable",
+			summary: "このプロファイルからエージェントを起動できませんでした。",
+			detail: "only as a terminal",
+		});
+		expect(namedFailureAt("operation_pending").wire).not.toHaveProperty(
+			"detail",
+		);
+	});
+
+	it("says why a terminal is refused the orchestrator, whichever way the refusal came", () => {
+		const refusal = domainRefusal(DomainErrorCode.TerminalAgentUnmanageable);
+		expect(refusal.wire.code).toBe("invalid_intent");
+		expect(refusal.wire.detail).toMatch(
+			/^Orchestrator の管理下に置くことはできません: ターミナル \(TUI\) のエージェントは Orchestrator の管理下に置けません — DevHub はそのターンの内容を読めない/u,
+		);
+	});
+
+	it("names the Agent port's refusal by what the port said", () => {
+		// The person's words are drawn; the asker's go with it where they say more.
+		expect(
+			agentRefusal("tmux_session_conflict", {
+				message: "taken by %3",
+				shown: "ほかの DevHub が使っています。",
+			}).wire,
+		).toMatchObject({
+			code: "tmux_session_conflict",
+			detail: "ほかの DevHub が使っています。",
+			technical: "taken by %3",
+		});
+		expect(
+			agentRefusal("tmux_session_conflict", bothRead("taken")).wire,
+		).not.toHaveProperty("technical");
+		expect(agentRefusal("agent_runtime_unavailable").wire.code).toBe(
+			"agent_runtime_unavailable",
+		);
+		// A conversation's reading is drawn on its row, never as a port refusal.
+		expect(() => agentRefusal("conversation_failed")).toThrow(
+			/not a port refusal/,
+		);
+	});
+
+	it("is not a bare DomainError, which only the coordinator converts", () => {
+		// A `DomainError` that escaped the coordinator is a broken invariant, and
+		// is drawn as the catch-all rather than under a title it was never given.
+		expect(
+			errorWire(new DomainError(DomainErrorCode.WorkspaceClosing)).code,
+		).toBe("unexpected_failure");
+	});
+});
+
+describe("an Agent's terminal, across the wire", () => {
+	const WS = workspaceId("22222222-2222-4222-8222-222222222222");
+	const AG = agentId("33333333-3333-4333-8333-333333333333");
+
+	async function withAgent() {
+		const { scratchModel } = await import("../../model/workspaces.testKit.js");
+		const model = scratchModel();
+		model.addWorkspace(
+			new Workspace(WS, workspaceLocation({ kind: "local", path: "/dev/w" })),
+		);
+		addRunningAgent(model, WS, AG, codex);
+		model.selectContext({ kind: "agent", agentId: AG });
+		return model;
+	}
+
+	it("marks no managed Agent unread unless the person talks with it", async () => {
+		const model = await withAgent();
+		model.selectContext({
+			kind: "workspace",
+			workspaceId: model.snapshot().scratchWorkspaceId,
+		});
+		model.setAgentStatus(AG, "working");
+		model.setAgentStatus(AG, "idle");
+		const unread = (direct: boolean) =>
+			snapshotWire(
+				model.snapshot(),
+				"ready",
+				() => undefined,
+				() => undefined,
+				() => direct,
+			).workspaces.flatMap((one) => one.agents ?? [])[0]?.drawn.unread;
+		expect(unread(false)).toBeDefined();
+		model.setAgentManaged(AG, true);
+		expect(unread(false)).toBeUndefined();
+		expect(unread(true)).toBeDefined();
+	});
+
+	it("takes an Agent row's Manage with Orchestrator, and refuses any other flag: the person never takes one out", () => {
+		const manage = (managed: unknown) =>
+			pageIntent(
+				{
+					type: "set_agent_managed",
+					agentId: AG,
+					managed,
+				},
+				"intent",
+			);
+		expect(manage(true)).toEqual({
+			type: "set_agent_managed",
+			agentId: AG,
+			managed: true,
+		});
+		expect(() => manage(false)).toThrow(/fault of DevHub's own/u);
+		expect(() => manage("yes")).toThrow(/fault of DevHub's own/u);
+		const workspace = (managed: unknown) =>
+			pageIntent(
+				{
+					type: "set_workspace_managed",
+					workspaceId: WS,
+					managed,
+				},
+				"intent",
+			);
+		expect(workspace(true)).toEqual({
+			type: "set_workspace_managed",
+			workspaceId: WS,
+			managed: true,
+		});
+		expect(() => workspace(false)).toThrow(/fault of DevHub's own/u);
+	});
+
+	it("takes the Keep awake switch, and refuses what it could not be", () => {
+		const keep = (value: unknown) =>
+			pageIntent({ type: "keep_awake", on: value }, "intent");
+		expect(keep(true)).toEqual({ type: "keep_awake", on: true });
+		expect(keep(false)).toEqual({ type: "keep_awake", on: false });
+		expect(() => keep("yes")).toThrow(/fault of DevHub's own/u);
+	});
+});
+
+describe("the Orchestrator pane's intents", () => {
+	it("reads a view, and its reason", () => {
+		expect(
+			pageIntent(
+				{
+					type: "show_orchestrator_view",
+					view: { kind: "task", id: 3 },
+					reason: "explicit",
+				},
+				"intent",
+			),
+		).toEqual({
+			type: "show_orchestrator_view",
+			view: { kind: "task", id: 3 },
+			reason: "explicit",
+		});
+		// The board's Terminal tab is no view any more: its Workspace's
+		// terminals are ordinary tabs.
+		expect(() =>
+			pageIntent(
+				{
+					type: "show_orchestrator_view",
+					view: { kind: "terminal" },
+				},
+				"intent",
+			),
+		).toThrow();
+		expect(pageIntent({ type: "leave_orchestrator_view" }, "intent")).toEqual({
+			type: "leave_orchestrator_view",
+		});
+	});
+
+	it("refuses a view that names nothing", () => {
+		for (const view of [
+			{ kind: "task", id: 0 },
+			{ kind: "task", id: 1.5 },
+			{ kind: "files" },
+			{ kind: "file", path: "decisions.md" },
+			{ kind: "tab" },
+		])
+			expect(() =>
+				pageIntent(
+					{
+						type: "show_orchestrator_view",
+						view,
+					},
+					"intent",
+				),
+			).toThrow(/fault of DevHub's own/u);
+	});
+});

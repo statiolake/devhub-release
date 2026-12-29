@@ -15,7 +15,7 @@ export const ROW_CALLS = family("rows", {
 	 * the three-way one when there is. It answers nothing, because what happens
 	 * next may be a question; the projection says how it ended.
 	 */
-	closeWorkspace: call<(workspaceId: string) => void, [WorkspaceId]>({
+	closeWorkspace: call<(workspaceId: WorkspaceId) => void>({
 		heard: takes(["workspaceId", workspace]),
 		phone: "acts",
 	}),
@@ -24,7 +24,7 @@ export const ROW_CALLS = family("rows", {
 	 * conversation typed, for the person to run: the row menu's 「CLI をター
 	 * ミナルで開く」.
 	 */
-	openCliInTerminal: call<(agentId: string) => void, [AgentId]>({
+	openCliInTerminal: call<(agentId: AgentId) => void>({
 		heard: takes(["agentId", agent]),
 		phone: "acts",
 	}),
@@ -33,7 +33,7 @@ export const ROW_CALLS = family("rows", {
 	 * toolchain: the row menu's Attach Container…, which main answers with
 	 * the quick pick (`DevHub: Attach Container…`).
 	 */
-	attachContainer: call<(workspaceId: string) => void, [WorkspaceId]>({
+	attachContainer: call<(workspaceId: WorkspaceId) => void>({
 		heard: takes(["workspaceId", workspace]),
 		phone: "acts",
 	}),

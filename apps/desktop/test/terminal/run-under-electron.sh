@@ -6,22 +6,12 @@
 # interpreter runs JavaScript, not TypeScript.
 #
 # Everything else about the terminal is pure logic and runs under vitest.
-set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../under-electron.sh"
 
-TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP_DIR="$(cd "$TEST_DIR/../.." && pwd)"
-REPO_ROOT="$(cd "$APP_DIR/../.." && pwd)"
-
-ELECTRON="$("$APP_DIR/scripts/electron-path.sh")"
-if [ ! -x "$ELECTRON" ]; then
-	echo "no Electron at $ELECTRON — run 'pnpm install'" >&2
-	exit 1
-fi
-
-"$APP_DIR/node_modules/typescript-native/bin/tsc" -p "$TEST_DIR/tsconfig.json"
+compiled
 
 # Scratch directories the tests create live under .spike/, never in $TMPDIR.
-mkdir -p "$REPO_ROOT/.spike"
+mkdir -p "$APP_DIR/../../.spike"
 
 # This run owns its tmux socket directory. tmux never unlinks a socket file —
 # not when the server is killed, and not when it exits through `kill-server`

@@ -14,13 +14,6 @@ import { useRows } from "./useRows";
 const ROW = 20;
 
 beforeEach(() => {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe(): void {}
-      disconnect(): void {}
-    },
-  );
   // jsdom lays nothing out: a row is ROW high, a scroller as high as it says.
   Element.prototype.scrollIntoView = () => undefined;
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(

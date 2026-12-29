@@ -2,9 +2,10 @@
  * `devhub --tell escalation …`.
  */
 
+import { nextMoment } from "../../../../model/waiting.testKit.js";
 import { anAgentId } from "../../../../model/ids.testKit.js";
 import { escalationId, taskId } from "../../../../model/orchestrationIds.js";
-import { tick } from "../../../orchestrator/orchestratorWorld.testKit.js";
+
 import { describe, expect, it } from "vitest";
 import { parseTellArguments } from "../command.js";
 import { tellFromWords } from "../request.js";
@@ -166,13 +167,13 @@ describe("escalations", () => {
 			),
 		}));
 		ports.service.observe();
-		await tick();
+		await nextMoment();
 		expect(
 			ports.service.escalations.byId(escalationId(1))?.draft,
 		).toBeUndefined();
 		expect(ports.service.states.all().get(taskId(1))?.kind).toBe("answer");
 		await ports.service.answers.give(escalationId(1), "実行してよい");
-		await tick();
+		await nextMoment();
 		// Closed, it is kept (the last ones) and shown answered; the list is
 		// of the pending ones.
 		const answered = await viaSocket(
@@ -250,7 +251,7 @@ describe("escalations", () => {
 				),
 			});
 		// No question on a done task.
-		ports.store.complete(taskId(1), undefined, Date.now());
+		ports.store.close(taskId(1), { how: "完了" }, Date.now());
 		await expect(
 			viaSocket(
 				service,

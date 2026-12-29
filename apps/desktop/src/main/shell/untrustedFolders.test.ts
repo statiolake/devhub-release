@@ -1,17 +1,18 @@
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { anUntrustedFolder } from "../../model/trust.testKit.js";
 import { describe, expect, it, vi } from "vitest";
-import type { UntrustedFolderWire } from "../../ipc/trust.js";
+import type { UntrustedFolder } from "../../model/trust.js";
 import { quietNotices } from "./notices.testKit.js";
 import { UntrustedFolders } from "./untrustedFolders.js";
 
-const untrusted = (...files: string[]): UntrustedFolderWire => ({
-	workspace: "w1",
-	folder: "/home/user/api",
-	own: true,
-	files,
-	servers: [],
-	extensions: [],
-	trust: { unknown: "git が見つかりません" },
-});
+const untrusted = (...files: string[]): UntrustedFolder =>
+	anUntrustedFolder({
+		workspace: aWorkspaceId("w1"),
+		folder: "/home/user/api",
+		own: true,
+		files,
+		trust: { unknown: "git が見つかりません" },
+	});
 
 function setup() {
 	const notices = quietNotices();
@@ -37,7 +38,7 @@ function setup() {
 describe("a folder whose own settings files are not read", () => {
 	it("is said once an Editor of it is in view, with both answers", () => {
 		const { folders, inView, toasts, notices, ask } = setup();
-		folders.changed("w1", untrusted(".vscode/settings.json"));
+		folders.changed(aWorkspaceId("w1"), untrusted(".vscode/settings.json"));
 		expect(notices.board.history()).toEqual([]);
 		inView.add("w1");
 		folders.viewMoved();
@@ -61,15 +62,15 @@ describe("a folder whose own settings files are not read", () => {
 	it("is no news when the folder is opened again, and is when other files are not read", () => {
 		const { folders, inView, open, toasts } = setup();
 		inView.add("w1");
-		folders.changed("w1", untrusted(".vscode/settings.json"));
+		folders.changed(aWorkspaceId("w1"), untrusted(".vscode/settings.json"));
 		open.clear();
-		folders.changed("w1", undefined);
+		folders.changed(aWorkspaceId("w1"), undefined);
 		expect(toasts()).toEqual([]);
 		open.set("w1", "/home/user/api");
-		folders.changed("w1", untrusted(".vscode/settings.json"));
+		folders.changed(aWorkspaceId("w1"), untrusted(".vscode/settings.json"));
 		expect(toasts()).toEqual([]);
 		folders.changed(
-			"w1",
+			aWorkspaceId("w1"),
 			untrusted(".vscode/settings.json", ".devhub/editor-settings.toml"),
 		);
 		expect(toasts()).toHaveLength(1);
@@ -82,7 +83,7 @@ describe("a folder whose own settings files are not read", () => {
 			...untrusted(".vscode/settings.json"),
 			servers,
 		});
-		folders.changed("w1", waiting("gopls"));
+		folders.changed(aWorkspaceId("w1"), waiting("gopls"));
 		const [toast] = toasts();
 		expect(toast?.summary).toBe(
 			"api では、言語サーバー gopls を起動していません。フォルダの .vscode/settings.json を読んでいません。",
@@ -91,7 +92,7 @@ describe("a folder whose own settings files are not read", () => {
 			toast!.id,
 			toast!.actions!.findIndex((one) => one.label === "今はしない"),
 		);
-		folders.changed("w1", waiting("gopls", "taplo"));
+		folders.changed(aWorkspaceId("w1"), waiting("gopls", "taplo"));
 		expect(toasts()).toEqual([]);
 		expect(notices.board.history().map((one) => one.summary)).toEqual([
 			"api では、言語サーバー gopls、taplo を起動していません。フォルダの .vscode/settings.json を読んでいません。",
@@ -101,17 +102,17 @@ describe("a folder whose own settings files are not read", () => {
 	it("is not said of a folder with no settings of its own, whose servers alone wait", () => {
 		const { folders, inView, toasts } = setup();
 		inView.add("w1");
-		folders.changed("w1", { ...untrusted(), servers: ["gopls"] });
+		folders.changed(aWorkspaceId("w1"), { ...untrusted(), servers: ["gopls"] });
 		expect(toasts()).toEqual([]);
 	});
 
 	it("is said again once it was trusted and is not any more", () => {
 		const { folders, inView, toasts } = setup();
 		inView.add("w1");
-		folders.changed("w1", untrusted(".vscode/settings.json"));
-		folders.changed("w1", undefined);
+		folders.changed(aWorkspaceId("w1"), untrusted(".vscode/settings.json"));
+		folders.changed(aWorkspaceId("w1"), undefined);
 		expect(toasts()).toEqual([]);
-		folders.changed("w1", untrusted(".vscode/settings.json"));
+		folders.changed(aWorkspaceId("w1"), untrusted(".vscode/settings.json"));
 		expect(toasts()).toHaveLength(1);
 	});
 });

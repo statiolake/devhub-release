@@ -9,17 +9,17 @@ import type { CommandContext } from "../context";
 import { defineOption } from "../registry";
 import { cellsAt, vcolOf } from "../text";
 
-export const tabstop = defineOption<number>({
+export const tabstop = defineOption({
   setting: "editor.tab_width",
   backing: "tabSize",
 });
 
-export const shiftwidth = defineOption<number>({
+export const shiftwidth = defineOption({
   setting: "editor.indent_width",
   backing: "indentSize",
 });
 
-export const expandtab = defineOption<boolean>({
+export const expandtab = defineOption({
   setting: "editor.insert_spaces",
   backing: "insertSpaces",
 });

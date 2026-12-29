@@ -32,6 +32,7 @@ import type { Notices } from "./notices.js";
 import type { OrchestratorForks } from "./orchestratorForks.js";
 import type { OrchestratorHome } from "./orchestratorHome.js";
 import { isThisMachine } from "../../model/machineId.js";
+import { PS } from "../diagnostics/processTable.js";
 
 export interface AgentSkillsPorts {
 	/** This profile's user-data directory: the skills are kept in it. */
@@ -155,7 +156,7 @@ export class AgentSkills {
 			this.#ports.notices.sayFailure(what, { retry })(failure);
 		};
 		void programOutput({
-			file: "/bin/ps",
+			file: PS,
 			args: ["-ww", "-axo", "args="],
 			timeoutMs: 10_000,
 		})

@@ -38,6 +38,7 @@ import { credentialsMissing, type GitHubTokenResult } from "./ghCli.js";
 import type { GitHubUnavailable } from "./githubHttp.js";
 import { type GitHubItemKeeper, type ItemAsker } from "./githubItemKeeper.js";
 import { REPOSITORY_FOCUS_REFRESH_MIN_INTERVAL_MS } from "../runtime/cadence.js";
+import { HOUR_MS } from "../../model/clock.js";
 
 /** How old an answer may be for whoever needs it, and whether somebody does. */
 export interface ReadingTrust {
@@ -70,7 +71,7 @@ export const LOOKED: ReadingTrust = {
 export const NEWEST: ReadingTrust = { lookedMs: 0, saidMs: 0, asked: true };
 
 /** A branch nobody is on is kept this long, for whoever switches back to it. */
-const KEPT_MS = 60 * 60_000;
+const KEPT_MS = HOUR_MS;
 
 /** What is known of one branch. */
 export interface BranchKnown {

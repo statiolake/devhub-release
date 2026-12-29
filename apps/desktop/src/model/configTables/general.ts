@@ -1,4 +1,10 @@
+import { timeLength } from "../amounts.js";
+import { WAIT_CHECK_MS } from "../waitVerdict.js";
 import { setting, type ConfigTable, type TableValues } from "./declare.js";
+
+/** Where a file opens, for a key of an editor that is gone. */
+export const FILES_IN_TABS =
+  "ファイルはエディタタブで開きます（`docs/editor.md`）。";
 
 const NO_VS_CODE = "DevHub に VS Code はもうありません。";
 
@@ -29,8 +35,7 @@ export const GENERAL = {
       { type: "boolean" },
       {
         default: true,
-        means:
-          "デスクトップ通知を出す（番を終えたあともバックグラウンドの作業が 10 分片づかないときにも）。Orchestrator 自身のエージェント（本体、その fork、管理下のエージェント）は番ごとには通知しない。",
+        means: `デスクトップ通知を出す（番を終えたあともバックグラウンドの作業が ${timeLength(WAIT_CHECK_MS)}片づかないときにも）。Orchestrator 自身のエージェント（本体、その fork、管理下のエージェント）は番ごとには通知しない。`,
         example: false,
         row: {
           label: "デスクトップ通知",
@@ -85,7 +90,7 @@ export const GENERAL = {
       },
     ),
     workbench: {
-      removed: `${NO_VS_CODE}各ワークスペースのエディタ領域はターミナルで、ファイルはエディタタブで開きます（\`docs/editor.md\`）。`,
+      removed: `${NO_VS_CODE}各ワークスペースのエディタ領域はターミナルで、${FILES_IN_TABS}`,
     },
     editor: {
       removed:

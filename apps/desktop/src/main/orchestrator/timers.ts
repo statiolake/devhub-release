@@ -14,10 +14,11 @@
  * next goes on its time.
  */
 
+import { byName } from "../../model/nameOrder.js";
 import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
 import { parseInterval } from "../../model/interval.js";
 import type { OrchestratorEvent } from "./events.js";
-import type { SetTimer } from "./heldTimers.js";
+import type { Clock } from "../../model/clock.js";
 
 export interface TimerView {
 	readonly name: string;
@@ -32,7 +33,7 @@ export interface TimerPorts {
 	readonly defaults: () => OrchestratorConfig["timers"];
 	readonly dispatch: (event: OrchestratorEvent) => void;
 	readonly now?: () => number;
-	readonly setTimer: SetTimer;
+	readonly after: Clock["after"];
 }
 
 interface Running {
@@ -40,7 +41,7 @@ interface Running {
 	readonly ms: number;
 	readonly source: "settings";
 	nextAt: number;
-	handle: { cancel(): void };
+	stop: () => void;
 }
 
 export class OrchestratorTimers {
@@ -73,7 +74,7 @@ export class OrchestratorTimers {
 				want.interval !== running.interval ||
 				want.source !== running.source
 			) {
-				running.handle.cancel();
+				running.stop();
 				this.#running.delete(name);
 			}
 		}
@@ -86,7 +87,7 @@ export class OrchestratorTimers {
 				ms,
 				source: want.source,
 				nextAt: this.#now() + ms,
-				handle: { cancel: () => undefined },
+				stop: () => undefined,
 			};
 			this.#running.set(name, running);
 			this.#arm(name, running);
@@ -94,7 +95,7 @@ export class OrchestratorTimers {
 	}
 
 	#arm(name: string, running: Running): void {
-		running.handle = this.ports.setTimer(running.ms, () => {
+		running.stop = this.ports.after(running.ms, () => {
 			if (this.#running.get(name) !== running) return;
 			running.nextAt = this.#now() + running.ms;
 			this.#arm(name, running);
@@ -115,6 +116,6 @@ export class OrchestratorTimers {
 				source: running.source,
 				nextAt: running.nextAt,
 			}))
-			.sort((a, b) => a.name.localeCompare(b.name));
+			.sort((a, b) => byName(a.name, b.name));
 	}
 }

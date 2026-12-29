@@ -28,12 +28,14 @@
  */
 
 import {
-	MAX_TARGET_GENERATION,
 	TERMINAL_PROTOCOL_VERSION,
 	TerminalFailure,
 	type ExitReason,
 	type TerminalAttachReceipt,
 	type TerminalSize,
+	newAttachmentId,
+	type AttachedView,
+	type AttachmentId,
 } from "../../ipc/terminal.js";
 import type { PtyLaunch, PtyPlan } from "./pty.js";
 import type { PtyViewSpec } from "../ptyHost/protocol.js";
@@ -50,12 +52,18 @@ export function surfaceOwnerKey(viewLabel: string, surfaceKey: string): string {
 	return `${viewLabel}\u0000${surfaceKey}`;
 }
 
-export interface AttachContext {
-	readonly surfaceKey: string;
-	/** The page this surface is mounted in: one page holds several. */
-	readonly viewLabel: string;
-	/** The semantic terminal this attachment is a view of. */
+export interface AttachSurfaceRequest {
+	/** The semantic terminal the surface is a view of. */
 	readonly target: TerminalTarget;
+	readonly surfaceKey: string;
+	/** The page the surface is mounted in, which holds several; with the key, it names the owner. */
+	readonly viewLabel: string;
+	readonly size: TerminalSize;
+	/** The page as the pty host reaches it: the client talks to it there. */
+	readonly route: HostedRoute;
+}
+
+export interface AttachContext extends AttachSurfaceRequest {
 	/**
 	 * The machine's stream to run if the host has none: a tmux client of
 	 * the PTY session, as an attach argv (`-C` is put in here).
@@ -78,15 +86,12 @@ export interface AttachContext {
 	 * directories.
 	 */
 	readonly environment: Readonly<Record<string, string>>;
-	readonly size: TerminalSize;
 	/**
 	 * What this client's machine would run on this machine to start it
 	 * (`Runtime.ptyPlan`): on this Mac the attach itself, for a host its
 	 * `ssh -T`. `undefined`: it cannot say, and the attach is refused.
 	 */
 	readonly plan: (launch: PtyLaunch) => PtyPlan | undefined;
-	/** Where the page is reached from the pty host. */
-	readonly route: HostedRoute;
 	/**
 	 * The PTY's place in the pty host's pool: its view is kept whatever is
 	 * on screen, and this page is handed it (`ptyHost/host.ts`).
@@ -115,11 +120,8 @@ export interface AttachPermit {
  * attachment id and generation name the exact client it was handed. All four
  * must match: a stale handle is refused, never resolved to whatever is current.
  */
-export interface RequestIdentity {
-	readonly surfaceKey: string;
-	readonly attachmentId: string;
+export interface RequestIdentity extends AttachedView {
 	readonly viewLabel: string;
-	readonly targetGeneration: number;
 }
 
 /**
@@ -132,13 +134,9 @@ export interface HostedRoute {
 }
 
 /** One view for the pty host to start: `launch` is its stream, run on pipes. */
-export interface HostedOpen {
-	readonly id: string;
-	readonly surfaceKey: string;
-	readonly viewLabel: string;
+export interface HostedOpen extends Omit<AttachSurfaceRequest, "target"> {
+	readonly id: AttachmentId;
 	readonly targetGeneration: number;
-	readonly size: TerminalSize;
-	readonly route: HostedRoute;
 	/**
 	 * The machine's stream (`pty/tmux/machineStream.ts`), run on pipes if
 	 * it is not running: one per `pty.stream` key, shared by every view of
@@ -172,7 +170,7 @@ export interface HostedPtys {
 	 */
 	readonly available: boolean;
 	open(spec: HostedOpen): Promise<number>;
-	stop(id: string, reason: ExitReason): void;
+	stop(id: AttachmentId, reason: ExitReason): void;
 }
 
 export interface AttachmentManagerOptions {
@@ -210,7 +208,7 @@ class HostedEntry {
 	generation = 0;
 
 	constructor(
-		readonly id: string,
+		readonly id: AttachmentId,
 		readonly surfaceKey: string,
 		readonly viewLabel: string,
 		readonly target: TerminalTarget,
@@ -244,9 +242,9 @@ class HostedEntry {
 }
 
 export class AttachmentManager {
-	private readonly attachments = new Map<string, HostedEntry>();
+	private readonly attachments = new Map<AttachmentId, HostedEntry>();
 	/** Every hosted client until the host says it has ended, ledger or not. */
-	private readonly hostedClients = new Map<string, HostedEntry>();
+	private readonly hostedClients = new Map<AttachmentId, HostedEntry>();
 	private readonly inFlight = new Map<number, InFlightAttach>();
 	private nextAttachKey = 1;
 	private readonly randomBytes: (count: number) => Uint8Array;
@@ -264,7 +262,7 @@ export class AttachmentManager {
 		const seed = this.randomBytes(6);
 		let value = 0;
 		for (const byte of seed) value = value * 256 + byte;
-		this.generation = (value % MAX_TARGET_GENERATION) + 1;
+		this.generation = (value % Number.MAX_SAFE_INTEGER) + 1;
 	}
 
 	get count(): number {
@@ -427,7 +425,7 @@ export class AttachmentManager {
 	}
 
 	/** A hosted client ended, as the pty host says (or because it did). */
-	hostedEnded(id: string, reason: ExitReason): void {
+	hostedEnded(id: AttachmentId, reason: ExitReason): void {
 		const entry = this.hostedClients.get(id);
 		if (entry === undefined) return;
 		this.hostedClients.delete(id);
@@ -435,7 +433,7 @@ export class AttachmentManager {
 	}
 
 	/** The pty host generation a client was started in. */
-	hostedGeneration(id: string): number | undefined {
+	hostedGeneration(id: AttachmentId): number | undefined {
 		return this.attachments.get(id)?.generation;
 	}
 
@@ -487,15 +485,14 @@ export class AttachmentManager {
 		}
 	}
 
-	private nextId(): string {
-		return [...this.randomBytes(16)]
-			.map((byte) => byte.toString(16).padStart(2, "0"))
-			.join("");
+	private nextId(): AttachmentId {
+		return newAttachmentId(this.randomBytes);
 	}
 
 	private nextGeneration(): number {
 		const generation = this.generation;
-		this.generation = generation >= MAX_TARGET_GENERATION ? 1 : generation + 1;
+		this.generation =
+			generation >= Number.MAX_SAFE_INTEGER ? 1 : generation + 1;
 		return generation;
 	}
 }

@@ -1,16 +1,10 @@
-import { createHmac, generateKeyPairSync } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { namesOfHostKey, patternsName } from "./knownHosts.js";
-import { opensshKeyText, parsePrivateKey } from "./sshKeys.js";
-
-/** A host key's blob, made when the test runs. */
-function hostKey(): Buffer {
-	const { privateKey } = generateKeyPairSync("ed25519");
-	return parsePrivateKey(opensshKeyText(privateKey, "host"), undefined).blob;
-}
+import { hostKey } from "./sshKeys.testKit.js";
 
 function hashed(name: string): string {
 	const salt = Buffer.alloc(20, 7);
@@ -40,8 +34,8 @@ describe("known_hosts", () => {
 
 	it("names a host key's names, and none for a revoked key", () => {
 		const directory = mkdtempSync(join(tmpdir(), "devhub-known-"));
-		const key = hostKey();
-		const other = hostKey();
+		const key = hostKey().blob;
+		const other = hostKey().blob;
 		const line = (patterns: string, blob: Buffer, marker = "") =>
 			`${marker}${patterns} ssh-ed25519 ${blob.toString("base64")}`;
 		const file = join(directory, "known_hosts");

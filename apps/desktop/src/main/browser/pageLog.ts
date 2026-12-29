@@ -5,7 +5,7 @@
  */
 
 import type { MuxClient } from "./debuggerMux.js";
-import { thrownWords, type ExceptionDetails } from "./pageHands.js";
+import { thrownWords, type ExceptionDetails } from "./pageThrown.js";
 import type { BrowserTab } from "./types.js";
 
 export class PageLog {
@@ -47,7 +47,7 @@ export class PageLog {
 	private hear(
 		method: string,
 		params: Record<string, unknown>,
-		sessionId: string | undefined,
+		cdpSession: string | undefined,
 	): void {
 		if (method === "Runtime.consoleAPICalled") {
 			const args =
@@ -81,7 +81,7 @@ export class PageLog {
 				this.console.length = 0;
 				this.network.clear();
 				// A frame's own session (another site's) is not the page's.
-				if (sessionId === undefined && frame.loaderId !== undefined)
+				if (cdpSession === undefined && frame.loaderId !== undefined)
 					this.arrived.add(frame.loaderId);
 			}
 		}

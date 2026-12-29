@@ -1,3 +1,7 @@
+import { cutTo, firstSaid } from "../../model/cutText.js";
+import { TITLE_LIMIT } from "../../model/escalationChecks.js";
+import { unsentRequest } from "../../model/tasks.js";
+import type { Fork } from "../../model/forkWait.js";
 import { named } from "../../model/idNames.js";
 import { parseSubject } from "../../model/subject.js";
 import type { Ledger } from "./ledger.js";
@@ -31,7 +35,6 @@ import type { TaskPlan } from "./taskPlan.js";
 import type { PlanReview } from "./planReview.js";
 import type { OwnFailures } from "./ownFailures.js";
 import { deliveryPurpose } from "../../model/orchestratorPurposes.js";
-import { SAVING_MAX_RUNNING } from "../../model/orchestratorModes.js";
 import type { EscalationCause } from "../../model/escalations.js";
 import type { Task } from "../../model/tasks.js";
 import { type RungTaker } from "../../model/row.js";
@@ -49,12 +52,12 @@ import {
 } from "./events.js";
 import { EventDispatcher } from "./eventDispatcher.js";
 import { answeredNext } from "./eventWords.js";
-import { SAVING_FORK_CAP } from "../../model/orchestratorModes.js";
+import { leaderTurnCap, runningCap } from "../../model/orchestratorModes.js";
 import { OrchestratorModeControl } from "./mode.js";
-import { FORK_CAP, ForkPool, type ForkView, type TurnEnd } from "./forks.js";
+import { ForkPool, type TurnEnd, type RouterTurnFault } from "./forks.js";
 import { eventTasks, handledWhileQueued } from "./forkDelivery.js";
 import { readWords, RouterWords, type UnreadWords } from "./leaderWords.js";
-import { termShort } from "../../model/gateTerms.js";
+import { termsShort } from "../../model/gateTerms.js";
 import { type Reason, reasonIn, Refusal } from "../../model/refusal.js";
 import { saysWords } from "./memberWords.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
@@ -75,7 +78,7 @@ export interface LeaderTurnsPorts {
 		| "personMessage"
 		| "settings"
 		| "log"
-		| "setTimer"
+		| "after"
 	>;
 	readonly store: Pick<
 		TaskStore,
@@ -115,6 +118,12 @@ export interface LeaderTurnsPorts {
 	readonly reviews: () => PlanReview;
 	readonly ownFailures: () => OwnFailures;
 }
+
+/** Those of `events` that name no task. */
+const ofNoTask = (
+	events: readonly OrchestratorEvent[],
+): readonly OrchestratorEvent[] =>
+	events.filter((event) => eventTasks([event]).length === 0);
 
 /**
  * Who carries a leader's turn, and what comes of it: the pool of turns
@@ -239,7 +248,7 @@ export class LeaderTurns {
 			},
 			now: () => this.ports.now(),
 			log: host.log,
-			setTimer: host.setTimer,
+			after: host.after,
 			changed: () => {
 				this.ports.publish();
 			},
@@ -256,7 +265,7 @@ export class LeaderTurns {
 	readonly #routerWords: RouterWords;
 
 	/** The forks: waiting, running, and the last few that ended. */
-	forkList(): readonly ForkView[] {
+	forkList(): readonly Fork[] {
 		return this.forks.list();
 	}
 
@@ -332,24 +341,22 @@ export class LeaderTurns {
 	}
 
 	/**
-	 * How many leader turns may run at once now (saving runs fewer). Saving cuts
-	 * work, never what the master waits on: the person's own words and a
-	 * member's escalation to screen (on no board until a leader passes it)
-	 * get full's cap in saving too.
+	 * How many leader turns may run at once now, one of `events` among them
+	 * (`leaderTurnCap`).
 	 */
 	forkCap(events: readonly OrchestratorEvent[] = []): number {
-		if (this.ports.mode.mode !== "saving") return FORK_CAP;
-		return events.some((event) => isPersonInput(event) || isScreening(event))
-			? FORK_CAP
-			: SAVING_FORK_CAP;
+		return leaderTurnCap(
+			this.ports.mode.mode,
+			events.some((event) => isPersonInput(event) || isScreening(event)),
+		);
 	}
 
-	/** The slot limit now: `max_running`, at most `SAVING_MAX_RUNNING` unless full. */
+	/** The slot limit now (`runningCap`). */
 	slotLimit(): number {
-		const max = this.ports.host.settings().max_running;
-		return this.ports.mode.mode === "full"
-			? max
-			: Math.min(SAVING_MAX_RUNNING, max);
+		return runningCap(
+			this.ports.mode.mode,
+			this.ports.host.settings().max_running,
+		);
 	}
 
 	/** Whether a delivery is about a pinned task: the one rule's test. */
@@ -387,11 +394,12 @@ export class LeaderTurns {
 	request(text: string): Task {
 		const trimmed = text.trim();
 		const title =
-			trimmed
-				.split("\n")[0]!
-				.replace(/^#+\s*/u, "")
-				.trim()
-				.slice(0, 120) || "依頼";
+			cutTo(
+				firstSaid(trimmed)
+					.replace(/^#+\s*/u, "")
+					.trim(),
+				TITLE_LIMIT,
+			) || "依頼";
 		const made = this.ports.store.createTask(
 			{ title, request: trimmed },
 			this.ports.now(),
@@ -411,16 +419,12 @@ export class LeaderTurns {
 	 */
 	releaseRequests(): void {
 		for (const one of this.ports.store.tasks()) {
-			if (
-				one.request === undefined ||
-				one.request.sentAt !== undefined ||
-				one.done !== undefined
-			)
-				continue;
+			const request = unsentRequest(one);
+			if (request === undefined) continue;
 			const event: OrchestratorEvent = {
 				type: "person.new_request",
 				task: { id: one.id, title: one.title },
-				text: one.request.text,
+				text: request.text,
 			};
 			if (
 				!this.forks.carrying(
@@ -539,7 +543,6 @@ export class LeaderTurns {
 				typed ??
 				this.ports.store.tasks().find(
 					(one) =>
-						one.done === undefined &&
 						named(
 							one.agents,
 							agent,
@@ -650,7 +653,7 @@ export class LeaderTurns {
 	): void {
 		for (const id of eventTasks(events))
 			this.ports.acts.actFailed(id, "leader_turn", what, { next });
-		const taskless = events.filter((event) => eventTasks([event]).length === 0);
+		const taskless = ofNoTask(events);
 		if (taskless.length === 0) return;
 		if (this.ports.network.excuses()) {
 			// The network's doing: no failure to say. Tried once it is back; just
@@ -659,7 +662,7 @@ export class LeaderTurns {
 				`[network] ${key}: ${what.message.replaceAll("\n", "; ")}: tried again once the network is there`,
 			);
 			if (this.ports.network.away) this.ports.acts.whenBack(retry);
-			else this.ports.host.setTimer(SWEEP_INTERVAL_MS, retry);
+			else this.ports.host.after(SWEEP_INTERVAL_MS, retry);
 			return;
 		}
 		this.ports.ownFailures().stepFailed({
@@ -682,11 +685,11 @@ export class LeaderTurns {
 	 * at its failure's time (`OrchestratorService.#pass`), about none on its 「再試行」.
 	 */
 	#routerTurnFailed(
-		kind: "router_turn_unseen" | "router_turn_lost",
+		kind: RouterTurnFault,
 		events: readonly OrchestratorEvent[],
 		what: Reason,
 	): void {
-		const taskless = events.filter((event) => eventTasks([event]).length === 0);
+		const taskless = ofNoTask(events);
 		this.#leaderTurnFailed(
 			`${kind}:${[...new Set(taskless.map((event) => event.type))].join(",")}`,
 			events,
@@ -871,7 +874,7 @@ export function deliveryCause(
 	if (events.length === 0) return undefined;
 	const gate = (id: GateId) => {
 		const one = store.gate(id);
-		return `${gateMark(id)}${one === undefined ? "" : ` ${one.conditions.map(termShort).join(" / ")}`}`;
+		return `${gateMark(id)}${one === undefined ? "" : ` ${termsShort(one.conditions)}`}`;
 	};
 	const words = events.map((event): string => {
 		if (event.type === "gate.check")

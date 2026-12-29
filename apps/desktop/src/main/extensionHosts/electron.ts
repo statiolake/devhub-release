@@ -5,18 +5,24 @@
  * requests, and where the host program is on each place.
  */
 
+import type { MachineId } from "../../model/machineId.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { HELPERS } from "../process/helpers.js";
 import { deliveredDirectory } from "../runtime/machineHome.js";
 import { join } from "node:path";
 import { electron } from "../electron.js";
-import { APP_ROOT } from "../shell/appRoot.js";
+import { builtPath } from "../shell/appRoot.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import type { Pushed, RegionKind } from "../../ipc/calls.js";
-import type { ExtensionHostStateWire } from "../../ipc/extensionHost.js";
+import {
+	type ExtensionHostStateWire,
+	roleFlag,
+} from "../../ipc/extensionHost.js";
 import {
 	EDITOR_HOST_CALLS,
 	PAGE_HOST_HOST_CALLS,
 } from "../../ipc/extensionHostPages.js";
-import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { STREAM_STDERR_BYTES } from "../terminal/streamRun.js";
 import type { RegionInstance } from "../shell/regionInstances.js";
 import {
@@ -30,9 +36,10 @@ import type {
 	PageEnds,
 	UiHostProcess,
 } from "./hosts.js";
+import { keptUnlessFailed } from "../../model/keptUnlessFailed.js";
 
 /** The app's build of the host program. */
-export const HOST_DIRECTORY = join(APP_ROOT, "out", "extension-host");
+export const HOST_DIRECTORY = builtPath("extensionHost");
 
 /** A pair of ports, Electron's. */
 export function electronChannel(): MeshChannel {
@@ -43,9 +50,9 @@ export function electronChannel(): MeshChannel {
 export function electronUiHost(): UiHostProcess {
 	const child = electron.utilityProcess.fork(
 		join(HOST_DIRECTORY, "host.js"),
-		["--ui"],
+		[roleFlag("ui")],
 		{
-			serviceName: "DevHub UI Host",
+			serviceName: HELPERS.uiHost.serviceName,
 			// Main's environment as it is now, after the login environment's
 			// import, as the conversation engine's: what a server a `ui` part
 			// declares runs in.
@@ -55,12 +62,12 @@ export function electronUiHost(): UiHostProcess {
 	);
 	// Its stdout and stderr are the host's log of last resort; kept in
 	// main's, as the process host's are.
-	child.stdout?.on("data", (chunk: Buffer) =>
-		process.stderr.write(`[ui host] ${chunk.toString("utf8")}`),
-	);
+	const logged = (chunk: Buffer) =>
+		process.stderr.write(`[ui host] ${chunk.toString("utf8")}`);
+	child.stdout?.on("data", logged);
 	let stderr = Buffer.alloc(0);
 	child.stderr?.on("data", (chunk: Buffer) => {
-		process.stderr.write(`[ui host] ${chunk.toString("utf8")}`);
+		logged(chunk);
 		stderr = Buffer.concat([stderr, chunk]).subarray(-STREAM_STDERR_BYTES);
 	});
 	return {
@@ -99,7 +106,7 @@ function endsOf(
 /** Each instance's ends, made at its first asking and let go of (`detach`) when it ends. */
 function endsWhileThere(
 	said: Pushed<ExtensionHostStateWire>,
-	detach: (workspace: string, ends: PageEnds) => void,
+	detach: (workspace: WorkspaceId, ends: PageEnds) => void,
 ): (instance: RegionInstance) => PageEnds {
 	const held = new Map<number, PageEnds>();
 	return (instance) => {
@@ -128,22 +135,19 @@ export function appHostScript(): Promise<HostScript> {
  * written by digest anywhere else (`delivery.ts`), once per place.
  */
 export function hostProgramOn(
-	thisMac: string,
+	thisMac: MachineId,
 ): (place: ToolchainRuntime) => Promise<string> {
 	const delivered = new Map<string, Promise<string>>();
 	return (place) => {
 		const script = appHostScript();
 		if (place.id === thisMac) return script.then((read) => read.path);
-		let path = delivered.get(place.id);
-		if (path === undefined) {
-			path = script.then((read) =>
-				deliverHostScript(place, read, deliveredDirectory("extension-host")),
-			);
-			// A failed delivery is asked again next time, as a tool's is.
-			path.catch(() => delivered.delete(place.id));
-			delivered.set(place.id, path);
-		}
-		return path;
+		return keptUnlessFailed(delivered, place.id, async () =>
+			deliverHostScript(
+				place,
+				await script,
+				deliveredDirectory("extension-host"),
+			),
+		);
 	};
 }
 
@@ -154,7 +158,7 @@ export function hostProgramOn(
  */
 export function installExtensionHostIpc(
 	hosts: ExtensionHosts,
-	ipc: Pick<PageIpc, "handle" | "on">,
+	ipc: PageAnswers,
 	instance: (id: unknown, kind: RegionKind) => RegionInstance,
 ): void {
 	// A page host's port to the UI host, for its extension tabs.

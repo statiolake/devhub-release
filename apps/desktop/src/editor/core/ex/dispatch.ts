@@ -27,7 +27,9 @@
  *   turned around (Vim asks first).
  */
 
-import { fromEnds, type LineSpan, mergeSharing } from "../lineSpans";
+import { lineEnd } from "../buffer";
+import { primaryOf } from "../types";
+import { fromEnds, type LineSpan, mergeSharing, spanHas } from "../lineSpans";
 import { vimError } from "../../../model/vimErrors";
 import { lastVisual } from "../actions/visual";
 import { markAt, markName } from "../actions/marks";
@@ -79,7 +81,7 @@ function patternLine(
   const { pattern } = wanted;
   const from = backwards
     ? { lineNumber: line, column: 1 }
-    : { lineNumber: line, column: ctx.buffer.getLineMaxColumn(line) };
+    : lineEnd(ctx.buffer, line);
   const found = findMatch(
     ctx.buffer,
     pattern,
@@ -181,6 +183,12 @@ function slotsOf(ctx: CommandContext, range: ParsedRange | undefined): Slot[] {
   return [{ line: primaryLine }];
 }
 
+/** What a range's addresses came to: the last two of them, or the one there is. */
+function lastTwo(got: readonly number[]): LineSpan {
+  const end = got[got.length - 1];
+  return { start: got.length > 1 ? got[got.length - 2] : end, end };
+}
+
 /** One slot's range: the last two addresses. */
 function slotSpan(
   ctx: CommandContext,
@@ -197,9 +205,7 @@ function slotSpan(
     const next = range.addresses[got.length];
     if (next?.semicolon) current = at.line;
   }
-  const end = got[got.length - 1];
-  const start = got.length > 1 ? got[got.length - 2] : end;
-  return { start, end };
+  return lastTwo(got);
 }
 
 /**
@@ -219,8 +225,7 @@ function numberRange(
     const at = base.kind === "line" ? base.line : Infinity;
     got.push(at + address.offsets.reduce((a, b) => a + b, 0));
   }
-  const end = got[got.length - 1];
-  const start = got.length > 1 ? got[got.length - 2] : end;
+  const { start, end } = lastTwo(got);
   return start <= end ? { start, end } : { start: end, end: start };
 }
 
@@ -318,7 +323,7 @@ export function primarySpan(
   ctx: CommandContext,
   spans: readonly LineSpan[],
 ): number {
-  const line = ctx.cursors.cursors[ctx.cursors.primary].head.lineNumber;
-  const found = spans.findIndex((s) => line >= s.start && line <= s.end);
+  const line = primaryOf(ctx.cursors).head.lineNumber;
+  const found = spans.findIndex((s) => spanHas(s, line));
   return Math.max(found, 0);
 }

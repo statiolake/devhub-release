@@ -9,6 +9,7 @@
  * its size going with it would be placed from a stale size the next time.
  */
 
+import { nextMoment } from "../../model/waiting.testKit";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -210,7 +211,7 @@ describe("the tooltip page", () => {
     expect(ahead).toHaveAttribute("data-level", "near");
     expect(ahead).not.toHaveAttribute("data-stale");
     expect(
-      (ahead!.querySelector(".tooltip-meter-fill") as HTMLElement).style.width,
+      (ahead!.querySelector(".mac-progress-bar") as HTMLElement).style.width,
     ).toBe("86.4%");
     expect(ahead!.querySelector(".tooltip-meter-reset")).toHaveTextContent(
       /^リセットまであと 2 時間 10 分 · /u,
@@ -270,7 +271,9 @@ describe("the tooltip page", () => {
    * draws names an ink, and that the ink is one `tokens.css` declares.
    */
   it("gives every workspace mark a colour, from a token that exists", () => {
-    const css = readFileSync("src/shell/tooltip/tooltipPage.css", "utf8");
+    const css = ["tooltip/tooltipPage.css", "styles/stateInks.css"]
+      .map((sheet) => readFileSync(`src/shell/${sheet}`, "utf8"))
+      .join("\n");
     const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
     for (const mark of [
       "repository",
@@ -294,9 +297,9 @@ describe("the tooltip page", () => {
       );
       expect(css, `${mark} has no colour rule`).toMatch(rule);
     }
-    for (const token of [...css.matchAll(/color: var\((--[a-z-]+)\)/gu)].map(
-      (match) => match[1],
-    )) {
+    for (const token of [
+      ...css.matchAll(/(?:color|--state-ink): var\((--[a-z-]+)\)/gu),
+    ].map((match) => match[1])) {
       expect(tokens, `${token ?? ""} is not a token`).toContain(
         `${token ?? ""}:`,
       );
@@ -623,7 +626,7 @@ describe("the tooltip page", () => {
     });
     // The check is drawn, and the mutation it is re-measured on lands.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await nextMoment();
     });
     expect(document.querySelector("button.tooltip-copy")).toHaveAttribute(
       "data-copied",

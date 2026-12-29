@@ -46,9 +46,16 @@
  *   charged to them).
  */
 
-import type { ProgramEnded } from "../../model/endedWords.js";
+import { NO_VALUES } from "../../model/settingLayers.js";
+import { WORKSPACE_SIDES } from "../../model/workspaceFile.js";
+import { extensionOf } from "../../ipc/extensionBroker.js";
+import { limitLength } from "../../model/amounts.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import type { EventPort } from "../../ipc/eventPort.js";
+import { hostScriptDigest } from "./delivery.js";
+import { type ProgramEnded, endedWords } from "../../model/endedWords.js";
 import { inTurn, type Turns } from "../../model/inTurn.js";
-import { EXTENSION_COMMAND_MS } from "../../ipc/extensionCommands.js";
+import { PART_START_MS } from "../../ipc/extensionCommands.js";
 import type {
 	CommandContext,
 	PartRole,
@@ -70,6 +77,7 @@ import {
 	type ProgramRefused,
 	type RpcMethods,
 	type UiHostConnect,
+	rolesText,
 } from "../../ipc/extensionHost.js";
 import type {
 	BrokerConfig,
@@ -79,13 +87,13 @@ import type {
 	PartFile,
 	PartInit,
 	RegisteredCommandWire,
+	FilesSide,
 } from "../../ipc/extensionBroker.js";
 import { failureText } from "../../model/failure.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import { machinePrefix, machineWhere } from "../../model/machineName.js";
 import { CancellationToken } from "../terminal/ports.js";
-import type { LinkPort } from "../terminal/streamLink.js";
-import { keep } from "./hostLog.js";
+import { keep, warner } from "./hostLog.js";
 import {
 	HostServers,
 	type HostServersPorts,
@@ -109,8 +117,10 @@ import {
 import { runsFolderCode } from "../../model/extensions/manifest.js";
 import { failureReason } from "../failureReason.js";
 
+const UI_HOST_GONE = "the UI host that asked has gone";
+
 /** One end of a mesh port: Electron's `MessagePortMain`, or a test's. */
-export type MeshPort = LinkPort;
+export type MeshPort = EventPort;
 
 export interface MeshChannel {
 	readonly port1: MeshPort;
@@ -162,10 +172,10 @@ export interface HostsExtensions {
 	): Promise<JsonValue>;
 	/** Which of `files` a part of `role` reaches in the Editor, named in the other place (`ext/files`; `extensions/partFiles.ts`). */
 	files(
-		workspace: string,
+		workspace: WorkspaceId,
 		role: PartRole,
 		files: readonly string[],
-		to: "machine" | "place",
+		to: FilesSide,
 	): Promise<readonly PartFile[]>;
 	/** The UI host went: every `ui` part's Worker ends with its port. */
 	uiHostGone(reason: string): void;
@@ -178,9 +188,9 @@ export interface ExtensionHostsPorts
 	/** A new pair of ports: Electron's `MessageChannelMain`. */
 	channel(): MeshChannel;
 	launchUiHost(): UiHostProcess;
-	places(workspace: string): Promise<WorkspacePlaces>;
+	places(workspace: WorkspaceId): Promise<WorkspacePlaces>;
 	/** A Workspace's Agents and the one beside it, as text that differs when they do (`agents.onDidChange`). */
-	agents(workspace: string): string;
+	agents(workspace: WorkspaceId): string;
 	/** The host program's path on `place`, delivered there if need be. */
 	hostProgram(place: ToolchainRuntime): Promise<string>;
 	/**
@@ -194,6 +204,8 @@ export interface ExtensionHostsPorts
 	 * values. Absent: none.
 	 */
 	runSettings?(): LayerValues;
+	/** What the extensions' parts are doing changed: `info` says it anew. */
+	partsChanged?(): void;
 	/**
 	 * A part's `settings.set` of its own setting (`broker/setSetting`): the
 	 * run-time value (`null`: dropped), global or that language's, as
@@ -212,7 +224,7 @@ export interface ExtensionHostsPorts
 	 * that did not come back, a host `down` while its Workspace's Editor page
 	 * is not open.
 	 */
-	failed(workspace: string | undefined, message: string): void;
+	failed(workspace: WorkspaceId | undefined, message: string): void;
 	/** `INACTIVE_STOP_MS` unless a test says otherwise. */
 	readonly inactiveStopMs?: number;
 	/** `HELLO_MS` unless a test says otherwise. */
@@ -225,7 +237,7 @@ export interface ExtensionHostsPorts
  * How long a host may take from its start to its hello; then it is ended,
  * and whoever waits for it is told so. What comes before it (the place's
  * Node, the host program delivered) has limits of its own, so this is one
- * connection to the machine, a far one included (`ConnectTimeout`, 10 s),
+ * connection to the machine, a far one included (`ConnectTimeout`, `runtime/sshOptions.ts`),
  * and Node loading one file: long enough for a machine that is busy, and
  * past it the program is stuck.
  */
@@ -256,7 +268,7 @@ export interface PageEnds {
 
 export interface HostReading extends ExtensionHostStateWire {
 	/** `undefined` for the UI host. */
-	readonly workspace: string | undefined;
+	readonly workspace: WorkspaceId | undefined;
 	readonly log: readonly HostLog[];
 }
 
@@ -288,7 +300,7 @@ interface UiHost extends Supervised {
 }
 
 interface WorkspaceRecord {
-	readonly id: string;
+	readonly id: WorkspaceId;
 	/** Its Editor page, while one is attached. */
 	page: PageEnds | undefined;
 	/** A page has had this run's ends: the next one needs new hosts. */
@@ -309,8 +321,8 @@ interface WorkspaceRecord {
 
 /** The open Workspaces, and which of them are on screen (`sync`). */
 interface Wanted {
-	readonly open: readonly string[];
-	readonly active: ReadonlySet<string>;
+	readonly open: readonly WorkspaceId[];
+	readonly active: ReadonlySet<WorkspaceId>;
 }
 
 /** A host whose servers could not be built again runs on with what it has. */
@@ -318,21 +330,30 @@ function keepsServers(failure: unknown): string {
 	return `its servers could not be built again, so it keeps those it has: ${failureText(failure)}`;
 }
 
+/** The control port of a host that runs and has not closed it. */
+const openControl = (
+	host: { readonly control?: RpcPeer | undefined } | undefined,
+): RpcPeer | undefined =>
+	host?.control?.closed === false ? host.control : undefined;
+
 export class ExtensionHosts {
 	readonly #ports: ExtensionHostsPorts;
 	/** The servers each host is given, and what may run of them. */
 	readonly #servers: HostServers;
 	/** The settings tree each host is given. */
 	readonly #settings: HostSettings;
-	readonly #workspaces = new Map<string, WorkspaceRecord>();
+	readonly #workspaces = new Map<WorkspaceId, WorkspaceRecord>();
 	/** Who waits for a host to come up (`#comesUp`): each looks again at every change. */
 	#waiting: (() => void)[] = [];
 	#ui: UiHost | undefined;
 	#disposed = false;
 	/** Each open Workspace's Agents as they were last (`agents.onDidChange`). */
-	#agents: ReadonlyMap<string, string> = new Map();
+	#agents: ReadonlyMap<WorkspaceId, string> = new Map();
 	/** Each Workspace's page host, by the Workspace: its port to the UI host for its extension tabs. */
-	readonly #sides = new Map<string, { ends: PageEnds; generation: number }>();
+	readonly #sides = new Map<
+		WorkspaceId,
+		{ ends: PageEnds; generation: number }
+	>();
 
 	constructor(ports: ExtensionHostsPorts) {
 		this.#ports = ports;
@@ -360,7 +381,7 @@ export class ExtensionHosts {
 	 * and each follows its activity. One whose Agents changed is said to the
 	 * broker.
 	 */
-	sync(open: readonly string[], active: ReadonlySet<string>): void {
+	sync(open: readonly WorkspaceId[], active: ReadonlySet<WorkspaceId>): void {
 		this.#wanted = { open, active };
 		if (this.#started) this.#follow(this.#wanted);
 	}
@@ -400,7 +421,7 @@ export class ExtensionHosts {
 	 * `:restart`) has new hosts, since a link's ports are fixed when it
 	 * starts.
 	 */
-	attachPage(workspace: string, page: PageEnds): void {
+	attachPage(workspace: WorkspaceId, page: PageEnds): void {
 		if (this.#disposed) return;
 		let record = this.#workspaces.get(workspace);
 		if (record?.pageHad === true) {
@@ -429,7 +450,7 @@ export class ExtensionHosts {
 		}
 	}
 
-	#open(workspace: string, page: PageEnds | undefined): WorkspaceRecord {
+	#open(workspace: WorkspaceId, page: PageEnds | undefined): WorkspaceRecord {
 		const record: WorkspaceRecord = {
 			id: workspace,
 			page,
@@ -524,7 +545,7 @@ export class ExtensionHosts {
 	 * at that page, so a UI host that is down is started once more; its
 	 * restarts stay counted.
 	 */
-	attachSide(workspace: string, ends: PageEnds): void {
+	attachSide(workspace: WorkspaceId, ends: PageEnds): void {
 		if (this.#disposed) return;
 		const side = {
 			ends,
@@ -541,7 +562,7 @@ export class ExtensionHosts {
 	}
 
 	/** The page host went; with `ends`, only if they are still its. */
-	detachSide(workspace: string, ends?: PageEnds): void {
+	detachSide(workspace: WorkspaceId, ends?: PageEnds): void {
 		const side = this.#sides.get(workspace);
 		if (side === undefined || (ends !== undefined && side.ends !== ends))
 			return;
@@ -553,7 +574,7 @@ export class ExtensionHosts {
 	 * and the next page has new ones. With `page`, only if that is still the
 	 * page they are for.
 	 */
-	detachPage(workspace: string, page?: PageEnds): void {
+	detachPage(workspace: WorkspaceId, page?: PageEnds): void {
 		const record = this.#workspaces.get(workspace);
 		if (record === undefined) return;
 		if (page !== undefined && record.page !== page) return;
@@ -564,7 +585,7 @@ export class ExtensionHosts {
 	 * The next request after a drop, the page's or the broker's: each of its hosts that is
 	 * `disconnected` starts again.
 	 */
-	reconnect(workspace: string): void {
+	reconnect(workspace: WorkspaceId): void {
 		const record = this.#workspaces.get(workspace);
 		if (record === undefined) return;
 		if (record.hosts === undefined) {
@@ -602,7 +623,7 @@ export class ExtensionHosts {
 	}
 
 	/** Each of a Workspace's hosts' `host/status`. */
-	workspaceStatus(workspace: string): Promise<HostStatus[]> {
+	workspaceStatus(workspace: WorkspaceId): Promise<HostStatus[]> {
 		const hosts = this.#workspaces.get(workspace)?.hosts ?? [];
 		return Promise.all(
 			hosts.map((host) => {
@@ -718,7 +739,7 @@ export class ExtensionHosts {
 				this.#ports.now(),
 				process.lastStderr(),
 			);
-			const message = `UI ホストがコード ${String(code)} で終了しました${rest}`;
+			const message = `UI ホストが${endedWords({ code, signal: null })} で終了しました${rest}`;
 			this.#uiGone(ui, message);
 			if (!again) {
 				this.#uiDown(ui, message);
@@ -778,7 +799,7 @@ export class ExtensionHosts {
 	 * extension that holds `links.handleFile`. `true` when it took it.
 	 */
 	async offerFile(
-		workspace: string,
+		workspace: WorkspaceId,
 		file: string,
 		line: number | undefined,
 	): Promise<boolean> {
@@ -798,7 +819,7 @@ export class ExtensionHosts {
 	 * failure is the rejection.
 	 */
 	async runCommand(
-		workspace: string,
+		workspace: WorkspaceId,
 		extension: string,
 		id: string,
 		context?: CommandContext,
@@ -814,7 +835,7 @@ export class ExtensionHosts {
 				...(args.length === 0 ? {} : { args }),
 				...(context === undefined ? {} : { context }),
 			},
-			EXTENSION_COMMAND_MS,
+			PART_START_MS,
 		);
 	}
 
@@ -823,7 +844,7 @@ export class ExtensionHosts {
 	 * titles (`command/list`); none before the first host was ever started.
 	 */
 	async listCommands(
-		workspace: string,
+		workspace: WorkspaceId,
 		extension: string,
 	): Promise<readonly RegisteredCommandWire[]> {
 		if (this.#ui === undefined) return [];
@@ -843,7 +864,7 @@ export class ExtensionHosts {
 	 * started again on a command since refused.
 	 */
 	workspaceSettingsChanged(
-		workspace: string,
+		workspace: WorkspaceId,
 		settings: SettingsTree,
 		restart = false,
 	): void {
@@ -893,9 +914,12 @@ export class ExtensionHosts {
 	 * The broker hears each tree read (`workspace`'s; none: the person's),
 	 * what its parts' settings are (`extensionSettingsFrom`).
 	 */
-	#tellBroker(workspace: string | undefined, settings: SettingsTree): void {
-		const control = this.#ui?.control;
-		if (control === undefined || control.closed) return;
+	#tellBroker(
+		workspace: WorkspaceId | undefined,
+		settings: SettingsTree,
+	): void {
+		const control = openControl(this.#ui);
+		if (control === undefined) return;
 		if (workspace === undefined)
 			control.notify("broker/personSettings", { settings });
 		else control.notify("broker/workspaceSettings", { workspace, settings });
@@ -945,8 +969,8 @@ export class ExtensionHosts {
 	 * One not yet configured asks for them when it is.
 	 */
 	async #tellServers(record: WorkspaceRecord, host: LinkHost): Promise<void> {
-		const control = host.run?.control;
-		if (control === undefined || control.closed) return;
+		const control = openControl(host.run);
+		if (control === undefined) return;
 		await this.#next(control, async () => {
 			try {
 				await this.#serversAgain(control, host, this.#serversOf(record, host));
@@ -1006,14 +1030,14 @@ export class ExtensionHosts {
 		}
 		control.notify("broker/configure", config);
 		control.notify("broker/runSettings", {
-			run: this.#ports.runSettings?.() ?? { global: {}, languages: {} },
+			run: this.#ports.runSettings?.() ?? NO_VALUES,
 		});
 	}
 
 	/** The settings' run-time layer changed: the broker's parts follow. */
 	runSettingsChanged(run: LayerValues): void {
-		const control = this.#ui?.control;
-		if (control === undefined || control.closed) return;
+		const control = openControl(this.#ui);
+		if (control === undefined) return;
 		control.notify("broker/runSettings", { run });
 	}
 
@@ -1024,10 +1048,10 @@ export class ExtensionHosts {
 		// a host's is, its failure the same last-good and notice.
 		control.handle("broker/settingsTree", ({ workspace }) => {
 			const ui = this.#ui;
-			if (ui?.control !== control)
-				throw new Error("the UI host that asked has gone");
+			if (ui?.control !== control) throw new Error(UI_HOST_GONE);
 			return this.#settings.treeFor(ui, workspace ?? undefined);
 		});
+		control.on("broker/partsChanged", () => this.#ports.partsChanged?.());
 		control.handle("broker/setSetting", ({ key, value, language }) => {
 			const set = this.#ports.setRunSetting;
 			if (set === undefined)
@@ -1038,7 +1062,7 @@ export class ExtensionHosts {
 		control.handle("part/runUi", async ({ repository }) => {
 			const ui = this.#ui;
 			if (ui?.control !== control || ui.process === undefined) {
-				throw new Error("the UI host that asked has gone");
+				throw new Error(UI_HOST_GONE);
 			}
 			const process = ui.process;
 			const channel = this.#ports.channel();
@@ -1076,9 +1100,7 @@ export class ExtensionHosts {
 		control.handle("ext/deliver", async ({ repository, workspace, role }) => {
 			const record = this.#workspaces.get(workspace);
 			const places = record?.places;
-			const host = record?.hosts?.find((candidate) =>
-				candidate.roles.includes(role),
-			);
+			const host = record && hostServing(record, role);
 			if (places === undefined || host === undefined) {
 				throw new Error(
 					`the ${role} host of ${workspace} is not running, so ${repository} cannot be delivered there`,
@@ -1094,15 +1116,13 @@ export class ExtensionHosts {
 					`${folder} is not mounted in the toolchain${machineWhere(host.place.names)}, so a toolchain part has no folder there`,
 				);
 			}
-			const extension = extensions
-				.config()
-				.extensions.find((one) => one.repository === repository);
+			const extension = extensionOf(extensions.config(), repository);
 			const part = extension?.manifest.parts[role];
 			if (extension === undefined || part === undefined)
 				throw new Error(`${repository} has no ${role} part that may run`);
 			const byTrust = runsFolderCode(part, root);
 			const untrusted = byTrust
-				? (await this.#ports.whyUntrusted(workspace))?.reason
+				? (await this.#ports.whyUntrusted(workspace))?.reason.shown
 				: undefined;
 			if (untrusted !== undefined) {
 				const { title } = extension.manifest;
@@ -1125,9 +1145,9 @@ export class ExtensionHosts {
 		workspace,
 	}: Pick<MainServiceParams, "role" | "workspace">): PartPlace | undefined {
 		if (role === "ui") return { kind: "local" };
-		const host = this.#workspaces
-			.get(workspace ?? "")
-			?.hosts?.find((one) => one.roles.includes(role));
+		if (workspace === null) return undefined;
+		const record = this.#workspaces.get(workspace);
+		const host = record && hostServing(record, role);
 		return (
 			host && partPlace(role, host.placeWire.machine, host.placeWire.container)
 		);
@@ -1160,7 +1180,7 @@ export class ExtensionHosts {
 		this.#joinUi({ kind: "page", workspace: record.id }, record, record.page);
 	}
 
-	#connectPageHostToUi(workspace: string): void {
+	#connectPageHostToUi(workspace: WorkspaceId): void {
 		const side = this.#sides.get(workspace);
 		if (side === undefined) return;
 		this.#joinUi({ kind: "pageHost", workspace }, side, side.ends);
@@ -1228,7 +1248,7 @@ export class ExtensionHosts {
 		});
 		record.hosts =
 			places.toolchain.id === places.machine.id
-				? [host(["machine", "toolchain"], places.machine)]
+				? [host(WORKSPACE_SIDES, places.machine)]
 				: [
 						host(["machine"], places.machine),
 						host(["toolchain"], places.toolchain),
@@ -1248,12 +1268,15 @@ export class ExtensionHosts {
 	}
 
 	/** Settles once `workspace`'s host of `role` is up, or with why it is not coming. */
-	async #comesUp(workspace: string, role: PartRole): Promise<string | null> {
+	async #comesUp(
+		workspace: WorkspaceId,
+		role: PartRole,
+	): Promise<string | null> {
 		for (;;) {
 			const record = this.#workspaces.get(workspace);
 			if (record === undefined)
 				return "ワークスペースが閉じているため、拡張機能のホストがありません。";
-			const host = record.hosts?.find(({ roles }) => roles.includes(role));
+			const host = hostServing(record, role);
 			if (host === undefined) {
 				if (record.placing !== undefined) return record.placing;
 			} else if (host.state === "running") return null;
@@ -1303,7 +1326,7 @@ export class ExtensionHosts {
 		host: LinkHost,
 		run: Run,
 	): Promise<void> {
-		const name = `${record.id} の ${host.roles.join("+")} ホスト`;
+		const name = `${record.id} の ${rolesText(host.roles)} ホスト`;
 		const { place } = host;
 		let argv: string[];
 		let env: Record<string, string>;
@@ -1451,12 +1474,8 @@ export class ExtensionHosts {
 			this.#setState(record, host, "disconnected", message);
 			return;
 		}
-		const how =
-			ending.signal !== null
-				? `${ending.signal} で強制終了されました`
-				: `コード ${String(ending.code)} で終了しました`;
 		const { again, rest } = host.budget.died(this.#ports.now(), ending.stderr);
-		const message = `${machinePrefix(place.names)}${name}が${how}${rest}`;
+		const message = `${machinePrefix(place.names)}${name}が${endedWords(ending)} で終了しました${rest}`;
 		this.#ports.log(message);
 		if (again) this.#start(record, host);
 		else this.#setState(record, host, "down", message);
@@ -1530,8 +1549,8 @@ export class ExtensionHosts {
 		for (const record of [...this.#workspaces.values()])
 			for (const host of record.hosts ?? []) {
 				if (trust !== this.#servers.trust) return;
-				const control = host.run?.control;
-				if (control === undefined || control.closed) continue;
+				const control = openControl(host.run);
+				if (control === undefined) continue;
 				try {
 					if (
 						await this.#serversAgain(
@@ -1568,14 +1587,11 @@ export class ExtensionHosts {
 	): RpcPeer {
 		const control = new RpcPeer(channelOfPort(port), {
 			name,
-			anomaly: (line) => {
-				this.#ports.log(line);
-				keep(host.log, { level: "warn", text: line });
-			},
+			anomaly: warner(host.log, this.#ports.log),
 		});
 		const helloMs = this.#ports.helloMs ?? HELLO_MS;
 		const deadline = setTimeout(() => {
-			const message = `${name}が起動から ${String(helloMs / 1000)} 秒たっても応答しないため、停止しました`;
+			const message = `${name}が起動から ${limitLength(helloMs)}たっても応答しないため、停止しました`;
 			keep(host.log, { level: "error", text: message });
 			// Not heard any more: a hello that comes now is too late.
 			control.close();
@@ -1604,7 +1620,7 @@ export class ExtensionHosts {
 						hello();
 						return true;
 					}
-					const message = `${name}はこの DevHub のものと違う host.js で動いているため（sha256 ${got === "" ? "不明" : `${got.slice(0, 16)}…`}、この DevHub のものは ${want.slice(0, 16)}…）、停止し、起動し直しません。このマシンなら DevHub を開き直してください（動いている間に host.js が変わりました）。ホストやコンテナなら、そのデータフォルダから extension-host/${want.slice(0, 16)} を消すと、次の起動で配り直します`;
+					const message = `${name}はこの DevHub のものと違う host.js で動いているため（sha256 ${got === "" ? "不明" : `${hostScriptDigest(got)}…`}、この DevHub のものは ${hostScriptDigest(want)}…）、停止し、起動し直しません。このマシンなら DevHub を開き直してください（動いている間に host.js が変わりました）。ホストやコンテナなら、そのデータフォルダから extension-host/${hostScriptDigest(want)} を消すと、次の起動で配り直します`;
 					keep(host.log, { level: "error", text: message });
 					otherBuild(message);
 					return false;
@@ -1637,8 +1653,16 @@ export class ExtensionHosts {
 }
 
 /** A Workspace whose places could not be had, as its page shows it. */
+/** The Workspace's host that runs `role`'s parts, once its hosts are placed. */
+function hostServing(
+	{ hosts }: WorkspaceRecord,
+	role: PartRole,
+): LinkHost | undefined {
+	return hosts?.find(({ roles }) => roles.includes(role));
+}
+
 function placingState(message: string): ExtensionHostStateWire {
-	return { roles: ["machine", "toolchain"], state: "disconnected", message };
+	return { roles: WORKSPACE_SIDES, state: "disconnected", message };
 }
 
 function stateOf(host: Supervised): ExtensionHostStateWire {
@@ -1650,7 +1674,7 @@ function stateOf(host: Supervised): ExtensionHostStateWire {
 }
 
 function readingOf(
-	workspace: string | undefined,
+	workspace: WorkspaceId | undefined,
 	host: Supervised,
 ): HostReading {
 	return {
@@ -1663,6 +1687,6 @@ function readingOf(
 }
 
 /** A Workspace's host, as a log names it. */
-function hostName(workspace: string, { roles }: Supervised): string {
+function hostName(workspace: WorkspaceId, { roles }: Supervised): string {
 	return describePeer({ kind: "host", workspace, roles });
 }

@@ -1,3 +1,5 @@
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { anExecResult } from "../runtime/runtime.testKit.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -108,12 +110,10 @@ function run(fake: Fake, over: Partial<ExecAsk> = {}) {
 				names: {},
 				exec: (request) => {
 					fake.execs.push(request);
-					const base: ExecResult = {
-						code: 0,
-						signal: null,
-						stdout: Buffer.alloc(0),
-						stderr: Buffer.alloc(0),
-					};
+					const base: ExecResult = anExecResult({
+						stdout: "",
+						stderr: "",
+					});
 					// `placeSecret`: answers where it put the file.
 					if (request.argv[3] === "devhub-secret")
 						return Promise.resolve({
@@ -128,9 +128,9 @@ function run(fake: Fake, over: Partial<ExecAsk> = {}) {
 			},
 		},
 		{
-			agentId: "agent-1",
+			agentId: anAgentId("agent-1"),
 			agentName: "Alice's Agent",
-			workspaceId: "w1",
+			workspaceId: aWorkspaceId("w1"),
 			env: [{ name: "GITHUB_TOKEN", ref: "devhub://local/github-token" }],
 			argv: ["gh", "api", "user"],
 			cwd: "/home/user/app",
@@ -304,7 +304,7 @@ describe("a program run with secrets", () => {
 		await run(fake);
 		const [line] = fake.audit.history(1).entries;
 		expect(line).toMatchObject({
-			agentId: "agent-1",
+			by: { kind: "agent", agentId: "agent-1" },
 			action: "secrets-exec",
 			url: "/home/user/app",
 			outcome: "ok",
@@ -316,11 +316,8 @@ describe("a program run with secrets", () => {
 
 	it("answers with the exit code and both outputs", async () => {
 		const fake = setup();
-		fake.output = () => ({
-			code: 3,
-			stdout: Buffer.from("out\n"),
-			stderr: Buffer.from("err\n"),
-		});
+		fake.output = () =>
+			anExecResult({ code: 3, stdout: "out\n", stderr: "err\n" });
 		const outcome = await run(fake);
 		const answer = execAnswer(outcome);
 		expect(answer.message).toContain("終了コード 3");

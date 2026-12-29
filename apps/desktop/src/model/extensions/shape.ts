@@ -9,6 +9,7 @@
  * a value where this one says all that is wrong with a file at once.
  */
 
+import { keyUnder } from "../keyUnder.js";
 import { isRecord } from "../record.js";
 import type { JsonValue } from "../jsonValue.js";
 import { joined } from "../japaneseSpacing.js";
@@ -60,10 +61,6 @@ export type Partly<T> = T extends readonly (infer E)[]
   : T extends object
     ? { readonly [K in keyof T]?: Partly<T[K]> }
     : T;
-
-export function join(path: string, key: string): string {
-  return path === "" ? key : `${path}.${key}`;
-}
 
 // ---- values ------------------------------------------------------------------
 
@@ -148,7 +145,7 @@ export function json(
       return value.flatMap(
         (one, index) => each(one, `${path}[${String(index)}]`, found) ?? [],
       );
-    if (typeof value === "object" && value !== null)
+    if (isRecord(value))
       return entries(value as Record<string, unknown>, path, found);
     if (typeof value === "string") {
       const refused = why(value);
@@ -166,7 +163,7 @@ export function json(
   ): { [key: string]: JsonValue } => {
     const out: { [key: string]: JsonValue } = {};
     for (const [key, one] of Object.entries(value)) {
-      const read = each(one, join(path, key), found);
+      const read = each(one, keyUnder(path, key), found);
       if (read !== undefined) out[key] = read;
     }
     return out;
@@ -304,12 +301,12 @@ export function record<const F extends Fields>(
       for (const key of Object.keys(object))
         if (!Object.hasOwn(fields, key))
           found.refuse(
-            join(path, key),
+            keyUnder(path, key),
             `ここに置けるキーではありません（置けるキー: ${keys.join(", ")}）`,
           );
       const out: Record<string, unknown> = {};
       for (const [key, field] of Object.entries(fields)) {
-        const at = join(path, key);
+        const at = keyUnder(path, key);
         const own = Object.hasOwn(object, key) ? object[key] : undefined;
         const put = (read: unknown): void => {
           if (read !== undefined) out[key] = read;
@@ -325,7 +322,7 @@ export function record<const F extends Fields>(
           found.unread.push({
             path: at,
             message:
-              "もう読まれないキーです。拡張機能のマニフェストから消してかまいません",
+              "もう読まれないキーです。使うのに支障はありません（拡張機能の作者がマニフェストから消せます）",
           });
         else if (field.never !== undefined) found.refuse(at, field.never);
         else put(field.optional.read(own, at, found));
@@ -347,7 +344,7 @@ export function byName<T>(
       if (object === undefined) return undefined;
       const out: Record<string, T> = {};
       for (const [name, item] of Object.entries(object)) {
-        const at = join(path, spelled(name));
+        const at = keyUnder(path, spelled(name));
         const refused = why(name);
         if (refused !== undefined) {
           found.refuse(at, refused);

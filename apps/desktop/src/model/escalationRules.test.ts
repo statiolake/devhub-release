@@ -43,18 +43,12 @@ import {
   reraiseRequest,
   withdrawInFile,
 } from "./escalationRules.js";
-import { EMPTY_TASKS, type TasksFile } from "./tasksFile.js";
+import { type TasksFile } from "./tasksFile.js";
 import { tasksFromJson, tasksJson } from "./tasksStorage/current/file.js";
-import { createTask, editTask } from "./tasks.js";
+import { editTask } from "./tasks.js";
+import { fileWith } from "./tasks.testKit.js";
 
 const PULL = "https://github.com/acme/app/pull/5";
-
-function fileWith(count: number): TasksFile {
-  const tasks = Array.from({ length: count }, (_, index) =>
-    createTask(taskId(index + 1), { title: `task ${String(index + 1)}` }, 0),
-  );
-  return { ...EMPTY_TASKS, nextTask: taskId(count + 1), tasks };
-}
 
 /** A member's escalation of `kind`, held for the leader's screening. */
 function ask(

@@ -10,38 +10,15 @@
  * anywhere else, or its text parsed anywhere but the model that defines it.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { isTestSupport } from "../../model/testSupport.testKit.js";
+import { shippedSources } from "../../model/sourceImports.testKit.js";
 
-const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-
-/** Every source file of the app, tests aside, as `path relative to src`. */
-function sources(): readonly {
-	readonly path: string;
-	readonly code: string;
-}[] {
-	const found: { path: string; code: string }[] = [];
-	const walk = (directory: string): void => {
-		for (const entry of readdirSync(directory, { withFileTypes: true })) {
-			const path = join(directory, entry.name);
-			if (entry.isDirectory()) {
-				walk(path);
-				continue;
-			}
-			if (!/\.(ts|tsx|mts)$/.test(entry.name)) continue;
-			if (isTestSupport(entry.name)) continue;
-			found.push({
-				path: relative(SRC, path).split(sep).join("/"),
-				code: withoutComments(readFileSync(path, "utf8")),
-			});
-		}
-	};
-	walk(SRC);
-	return found;
-}
+/** Every source file of the app, tests aside, its comments left out. */
+const sources = () =>
+	shippedSources().map(({ path, text }) => ({
+		path,
+		code: withoutComments(text),
+	}));
 
 /** The code without its comments, which may name anything they like. */
 function withoutComments(text: string): string {
@@ -134,6 +111,10 @@ describe("the settings file", () => {
 		// that asks for "no settings" has a way to fail that the file's owner
 		// already answered.
 		expect(offenders(/\brequireConfig\b|\bcurrentConfig\b/, [])).toEqual([]);
-		expect(offenders(/:\s*Config\s*\|\s*undefined/, [])).toEqual([]);
+		// The model's own check of a save has what the file said before it, which
+		// is nothing for the first.
+		expect(
+			offenders(/:\s*Config\s*\|\s*undefined/, ["model/configSecrets.ts"]),
+		).toEqual([]);
 	});
 });

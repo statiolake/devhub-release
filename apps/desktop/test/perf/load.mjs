@@ -17,20 +17,24 @@
 // Prints one JSON line: per phase, main's thread and each process's busy
 // fraction (CPU / wall; 1 is one core). A step that fails (a task or an Agent
 // not made) is in `errors`, and the run exits 1.
-import {
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  appendFileSync,
-  mkdirSync,
-  symlinkSync,
-} from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { mkdtempSync, readFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import minimist from "minimist";
-import { startApp, freePort } from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import { freePort } from "../../src/main/loopback.ts";
+import {
+  linuxProcesses,
+  linuxStat,
+  saysGone,
+} from "../../src/main/ownedProcess.testKit.ts";
+import { startApp, trustUnder } from "../harness/app.mjs";
+import {
+  fakeClaudeIn,
+  makeProfile,
+  FAKE_STREAM_PROFILE,
+} from "../harness/profile.mjs";
 
 const argv = minimist(process.argv.slice(2), {
   boolean: ["idle", "profile"],
@@ -41,45 +45,20 @@ const root = mkdtempSync(join(argv.out, "devhub-load-"));
 const paths = makeProfile(root);
 appendFileSync(
   paths.settings,
-  '\n[[agent_profiles]]\nid = "fakestream"\ndisplay_name = "FakeStream"\nkind = "claude"\n' +
-    `command = ${JSON.stringify(join(here, "fake-claude-stream.mjs"))}\n` +
+  FAKE_STREAM_PROFILE +
     '\n[[agent_profiles]]\nid = "fakecodex"\ndisplay_name = "FakeCodex"\nkind = "codex"\n' +
     `command = ${JSON.stringify(join(here, "fake-codex-stream.mjs"))}\n`,
 );
 // The orchestrator, its forks and handlers run `claude`: the harness's fake, which answers each message with one streamed paragraph.
-const bin = join(root, "bin");
-mkdirSync(bin, { recursive: true });
-symlinkSync(
-  join(here, "..", "harness", "fake-claude.mjs"),
-  join(bin, "claude"),
-);
+const bin = fakeClaudeIn(root);
 /** What a failed `devhub` call said: its stderr, else its stdout, else the error. */
 const failure = (e) =>
   `${String(e.stderr ?? "")}${String(e.stdout ?? "")}`.trim() || String(e);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** A stat file's parent pid and utime + stime (1/100 s); undefined: gone. */
-const stat = (path) => {
-  let text;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ESRCH") return undefined;
-    throw error;
-  }
-  const f = text.slice(text.lastIndexOf(")") + 2).split(" ");
-  return { ppid: Number(f[1]), ticks: Number(f[11]) + Number(f[12]) };
-};
 /** `root` and every process under it, now. */
 function tree(root) {
   const children = new Map();
-  for (const name of readdirSync("/proc")) {
-    if (!/^\d+$/.test(name)) continue;
-    const one = stat(`/proc/${name}/stat`);
-    if (one === undefined) continue;
-    const list = children.get(one.ppid) ?? [];
-    list.push(Number(name));
-    children.set(one.ppid, list);
-  }
+  for (const [pid, { ppid }] of linuxProcesses())
+    children.set(ppid, [...(children.get(ppid) ?? []), pid]);
   const pids = [];
   const queue = [root];
   while (queue.length > 0) {
@@ -110,7 +89,7 @@ function names(appPid) {
     try {
       comm = readFileSync(`/proc/${pid}/comm`, "utf8").trim();
     } catch (error) {
-      if (error.code === "ENOENT" || error.code === "ESRCH") continue; // gone since the walk
+      if (saysGone(error)) continue; // gone since the walk
       throw error;
     }
     named.set(pid, comm);
@@ -124,26 +103,24 @@ function names(appPid) {
 async function busy(appPid, seconds) {
   const named = names(appPid);
   const before = new Map(
-    [...named.keys()].map((pid) => [pid, stat(`/proc/${pid}/stat`)?.ticks]),
+    [...named.keys()].map((pid) => [pid, linuxStat(pid)?.busy]),
   );
-  const thread = stat(`/proc/${appPid}/task/${appPid}/stat`).ticks;
+  const thread = linuxStat(`${appPid}/task/${appPid}`).busy;
   const t = Date.now();
   await sleep(seconds * 1000);
   const wall = (Date.now() - t) / 1000;
-  const fraction = (ticks) => Math.round((ticks / 100 / wall) * 1000) / 1000;
+  const fraction = (ms) => Math.round(ms / wall) / 1000;
   const processes = {};
   let total = 0;
   for (const [pid, name] of named) {
     const a = before.get(pid);
-    const b = stat(`/proc/${pid}/stat`)?.ticks;
+    const b = linuxStat(pid)?.busy;
     if (a === undefined || b === undefined) continue;
     total += b - a;
     processes[name] = (processes[name] ?? 0) + fraction(b - a);
   }
   return {
-    mainThread: fraction(
-      stat(`/proc/${appPid}/task/${appPid}/stat`).ticks - thread,
-    ),
+    mainThread: fraction(linuxStat(`${appPid}/task/${appPid}`).busy - thread),
     total: fraction(total),
     processes: Object.fromEntries(
       Object.entries(processes).sort(([, a], [, b]) => b - a),
@@ -154,6 +131,8 @@ async function busy(appPid, seconds) {
 const app = await startApp(paths, {
   port: await freePort(),
   logPath: join(root, "app.log"),
+  // Its folders trusted beforehand: nobody is here to answer the trust sheet.
+  seed: (userData) => trustUnder(userData, root),
   env: {
     PATH: `${bin}:${process.env.PATH}`,
     // Main's startup stages on stderr (`diagnostics/startupTrace.ts`).

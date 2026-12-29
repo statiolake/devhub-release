@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addRunningAgent } from "./agents.testKit.js";
+import { claude, codex, addRunningAgent } from "./agents.testKit.js";
 import { type AppCoordinator, type Effect } from "./coordinator.js";
 import {
   coordinatorFor,
@@ -16,7 +16,7 @@ import {
   type WorkspaceId,
   sessionId,
 } from "./ids.js";
-import { workspaceLocation } from "./location.js";
+import { workspaceLocation, requestedAtPath } from "./location.js";
 import type { AgentFailureCode } from "./agentFailure.js";
 import type { NavigationContext } from "./navigationContext.js";
 import { NO_INJECTION } from "./agentReading.js";
@@ -27,13 +27,12 @@ import {
   unsavedEditors,
 } from "./closeInspection.js";
 import { sidebarWorkspaces } from "./sidebarOrder.js";
-import { type AppErrorCodeWire } from "../ipc/failure.js";
+import { type AppErrorCode } from "./appError.js";
 import { InvariantViolation } from "./invariant.js";
 import {
   confirmationId,
   StaleCompletion,
   operationId,
-  requestedAtPath,
   requestedLocation,
   type IntentOutcome,
   type OperationToken,
@@ -50,13 +49,6 @@ import { THIS_MACHINE, machineOfHost } from "./machineId.js";
 const WS_A = workspaceId("550e8400-e29b-41d4-a716-446655440000");
 const AG_A = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 const CONFIRM = confirmationId("550e8400-e29b-41d4-a716-4466554400c0");
-const codex = AgentProfile.create(
-  agentProfileId("codex"),
-  "Codex",
-  "codex",
-  "codex",
-);
-
 /**
  * A test driver that plays the adapter's part: it collects the effects the
  * coordinator emits and hands back exactly the completion each one asked for.
@@ -183,7 +175,7 @@ class Driver {
  */
 function errorCode(
   run: () => unknown,
-): AppErrorCodeWire | "stale" | "invariant" | undefined {
+): AppErrorCode | "stale" | "invariant" | undefined {
   try {
     run();
   } catch (error) {
@@ -1886,12 +1878,6 @@ describe("restarting an Agent's session", () => {
 
   it("refuses a profile of another CLI: a session goes on only under its own", () => {
     const { driver } = restarting("idle");
-    const claude = AgentProfile.create(
-      agentProfileId("claude"),
-      "Claude",
-      "claude",
-      "claude",
-    );
     expect(() =>
       driver.dispatch({
         type: "restart_agent",

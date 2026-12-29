@@ -20,24 +20,34 @@
  * Workspace's Agents), ← closes (`TreeTable`), and every column heading sorts.
  */
 
+import { Legend } from "../taskManager/Legend";
+import { TOKEN_MANAGER } from "../model/windowTitles";
+import {
+  type TokenQuery,
+  type TokenRow,
+  type TokenReport,
+  TOKEN_RANGE_KINDS,
+  type TokenRangeKind,
+} from "../model/tokenUsage";
+import { AGENT_KIND_NAMES } from "../model/agentProfile";
+import { DAY_MS, MINUTE_MS } from "../model/clock";
 import { Segmented } from "../shell/components/Segmented";
 import { namesOfMachine } from "../model/machineId";
-import { tokenCount } from "../model/amounts";
+import { tokenCount, grouped } from "../model/amounts";
 import { reportText, type ReportText } from "../model/tokenReportWords";
 import { useCallback, useMemo, useState } from "react";
 import {
-  type TokenQueryWire,
-  TOKEN_RANGE_KINDS,
-  type TokenRangeKind,
-  type TokenReportWire,
-  type TokenRowWire,
-} from "../ipc/tokenUsage";
-import { formatBilled, formatCost, formatRate } from "../model/tokenFigures";
+  formatBilled,
+  formatCost,
+  formatRate,
+  type TokenFigureKey,
+} from "../model/tokenFigures";
 import { type TokenGrouping, type TokenView } from "../model/tokenGroupings";
 import type { TokenManagerApi } from "../ipc/tokenManager";
 import { extraUsageRemaining } from "../model/usage";
 import { usePolled } from "../shell/components/polled";
 import {
+  SortHeader,
   TreeTable,
   shownRows,
   useToggled,
@@ -46,23 +56,25 @@ import {
 import { OwnWindowBar, type SayFailed } from "../shell/pageNotices/OwnWindow";
 import { useCopied } from "../shell/components/shell/copying";
 import { Failure, Waiting } from "../shell/components/shell/SurfaceState";
-import { COPIED_LABEL, RETRY_LABEL } from "../model/noticeWords";
+import { COPIED_LABEL, COPY_FAILED } from "../model/noticeWords";
 import { failureNotice } from "../shell/failure";
-import { copyDetail } from "../shell/pageNotices/copyDetail";
+import { retryActions } from "../shell/pageNotices/copyDetail";
 import { countedAtDearest, modelLabel } from "../model/tokenPrices";
 import {
   DEFAULT_SORT,
   TOKEN_COLUMNS,
   inputParts,
-  priced,
   unpricedWords,
   sortTokenRows,
   columnOf,
-  type TokenColumnKey,
   type TokenSort,
 } from "./tokenRows";
-import { clockTime } from "../model/clockTime";
+import { clockTime, resetsWords } from "../model/clockTime";
 import { machinePrefix } from "../model/machineName";
+
+const API_SPEND_TITLE = "今月の API 支出";
+
+const EXTRA_USAGE_TITLE = "今月の Extra usage";
 
 /** The report's texts, in the page's language. */
 const said = (text: ReportText | readonly ReportText[]) =>
@@ -101,7 +113,7 @@ const VIEWS: readonly { id: TokenView; label: string; tooltip: string }[] = [
 
 /** A value for `<input type="datetime-local">`, in local time. */
 function localInput(ms: number): string {
-  const at = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
+  const at = new Date(ms - new Date(ms).getTimezoneOffset() * MINUTE_MS);
   return at.toISOString().slice(0, 16);
 }
 
@@ -114,17 +126,17 @@ function localInput(ms: number): string {
  * which DevHub's Agents spend with the API key
  * (`docs/claude-billing.md`).
  */
-export function ExtraUsageMonth({ report }: { report: TokenReportWire }) {
+export function ExtraUsageMonth({ report }: { report: TokenReport }) {
   const extra = report.extraUsage;
   if (extra === undefined) return null;
   const remaining = extraUsageRemaining(extra);
   const money = (minor: number | undefined) =>
     minor === undefined ? "—" : formatBilled(minor, extra.currency);
   return (
-    <section className="tm-header tk-api" aria-label="今月の Extra usage">
+    <section className="tm-header tk-api" aria-label={EXTRA_USAGE_TITLE}>
       <div className="tm-header-top">
         <div className="tm-meter-caption">
-          <span className="tm-caption">今月の Extra usage</span>
+          <span className="tm-caption">{EXTRA_USAGE_TITLE}</span>
           <span className="tm-figure">
             {extra.enabled ? "オン" : "オフまたは使い切り"} · 取得{" "}
             {clockTime(extra.readAt, report.takenAt)}
@@ -140,7 +152,7 @@ export function ExtraUsageMonth({ report }: { report: TokenReportWire }) {
         <Figure
           label="Extra usage の使用額"
           value={money(extra.used)}
-          title="Anthropic の使用量エンドポイントによる、今月の Extra usage の支出"
+          title={`Anthropic の使用量エンドポイントによる、${EXTRA_USAGE_TITLE} の支出`}
         />
         <Figure
           label="月間上限"
@@ -173,7 +185,7 @@ export function ExtraUsageMonth({ report }: { report: TokenReportWire }) {
  * at list price — and the hard limit less it. Only DevHub's use of the key;
  * use elsewhere is not counted. Never a balance.
  */
-export function ApiMonth({ report }: { report: TokenReportWire }) {
+export function ApiMonth({ report }: { report: TokenReport }) {
   const api = report.api;
   if (api === undefined) return null;
   const { credit, devhub } = api;
@@ -184,7 +196,7 @@ export function ApiMonth({ report }: { report: TokenReportWire }) {
       ? ""
       : `。上限までの残りでは、${countedAtDearest(unpriced)}`;
   return (
-    <section className="tm-header tk-api" aria-label="今月の API 支出">
+    <section className="tm-header tk-api" aria-label={API_SPEND_TITLE}>
       <div className="tm-header-top">
         <div className="tm-meter-caption">
           <span className="tm-caption">今月の API（DevHub）</span>
@@ -206,7 +218,7 @@ export function ApiMonth({ report }: { report: TokenReportWire }) {
       </div>
       <dl className="tk-figures">
         <Figure
-          label="今月の API 支出"
+          label={API_SPEND_TITLE}
           value={`~${formatCost(credit.spendUsd)}${unpriced === undefined ? "" : "+"}`}
           title={[
             "DevHub が集計した今月の API 費用: DevHub のエージェントによる API 課金リクエストを定価で計算",
@@ -249,13 +261,7 @@ function Figure({
   );
 }
 
-function Summary({
-  report,
-  view,
-}: {
-  report: TokenReportWire;
-  view: TokenView;
-}) {
+function Summary({ report, view }: { report: TokenReport; view: TokenView }) {
   const { totals, range } = report;
   const parts = inputParts(totals, view);
   const percent = (share: number) => `${(share * 100).toFixed(2)}%`;
@@ -275,7 +281,7 @@ function Summary({
           {said(range.source)}
           {range.resetsAt === undefined
             ? ""
-            : ` · ${clockTime(range.resetsAt, report.takenAt)}にリセット`}
+            : ` · ${resetsWords(range.resetsAt, report.takenAt)}`}
         </span>
       </div>
       <dl className="tk-figures">
@@ -291,22 +297,19 @@ function Summary({
               value={tokenCount(totals.processedInput)}
             />
             <Figure label="出力" value={tokenCount(totals.output)} />
-            <Figure
-              label="リクエスト"
-              value={totals.requests.toLocaleString("en-US")}
-            />
+            <Figure label="リクエスト" value={grouped(totals.requests)} />
           </>
         ) : (
           <>
             <Figure
-              label="見積もり費用"
-              value={priced(totals, formatCost(totals.cost))}
-              title="Anthropic の API 定価での見積もり。Claude プランではこの額は請求されない"
+              label={columnOf("weighted", "cost").label}
+              value={columnOf("weighted", "cost").text(totals)}
+              title={columnOf("weighted", "cost").title}
             />
             <Figure
-              label="重み付き入力"
-              value={priced(totals, tokenCount(totals.weightedInput))}
-              title="基本入力価格に換算した入力トークン"
+              label={columnOf("weighted", "weightedInput").label}
+              value={columnOf("weighted", "weightedInput").text(totals)}
+              title={columnOf("weighted", "weightedInput").title}
             />
             <Figure label="出力" value={tokenCount(totals.output)} />
             <Figure
@@ -333,19 +336,14 @@ function Summary({
           ) : null,
         )}
       </div>
-      <ul className="tm-legend" aria-label="入力の内訳">
-        {parts.map((part) => (
-          <li key={part.key}>
-            <span
-              className="tm-swatch"
-              data-part={part.key}
-              aria-hidden="true"
-            />
-            <span className="tm-caption">{part.label}</span>
-            <span className="tm-figure">{tokenCount(part.amount)}</span>
-          </li>
-        ))}
-      </ul>
+      <Legend
+        label="入力の内訳"
+        parts={parts.map(({ key, label, amount }) => ({
+          key,
+          label,
+          figure: tokenCount(amount),
+        }))}
+      />
       {view === "weighted" ? (
         <p className="tk-note">
           費用は Anthropic の API 定価（{report.prices.asOf}{" "}
@@ -401,12 +399,16 @@ function Sparkline({
   );
 }
 
+/** What a row's trend is drawn of in `view`: its tokens, or what they cost. */
+const seriesOf = (row: TokenRow, view: TokenView) =>
+  view === "raw" ? row.series : row.costSeries;
+
 function sparkLabel(
-  row: TokenRowWire,
+  row: TokenRow,
   view: TokenView,
-  report: TokenReportWire,
+  report: TokenReport,
 ): string {
-  const series = view === "raw" ? row.series : row.costSeries;
+  const series = seriesOf(row, view);
   let peak = 0;
   series.forEach((value, index) => {
     if (value > (series[peak] ?? 0)) peak = index;
@@ -416,7 +418,7 @@ function sparkLabel(
   return `ピーク ${view === "raw" ? tokenCount(value) : formatCost(value)}（${clockTime(at, report.takenAt)} 頃）`;
 }
 
-function detailOf(row: TokenRowWire): string | undefined {
+function detailOf(row: TokenRow): string | undefined {
   const parts = [
     row.detail === undefined ? undefined : said(row.detail),
     row.kind === "agent" && row.role !== undefined && row.role !== "outside"
@@ -430,11 +432,7 @@ function detailOf(row: TokenRowWire): string | undefined {
 }
 
 /** A row as the view draws it: its name, its trend and the view's columns. */
-function face(
-  row: TokenRowWire,
-  view: TokenView,
-  report: TokenReportWire,
-): RowFace {
+function face(row: TokenRow, view: TokenView, report: TokenReport): RowFace {
   const detail = detailOf(row);
   return {
     marks: { "data-kind": row.kind },
@@ -451,7 +449,7 @@ function face(
       <>
         <div role="gridcell" className="tk-trend">
           <Sparkline
-            series={view === "raw" ? row.series : row.costSeries}
+            series={seriesOf(row, view)}
             label={sparkLabel(row, view, report)}
           />
         </div>
@@ -475,7 +473,7 @@ function face(
   };
 }
 
-function Sources({ report }: { report: TokenReportWire }) {
+function Sources({ report }: { report: TokenReport }) {
   const said = report.sources.filter(
     (one) => one.problem !== undefined || one.catchingUp === true,
   );
@@ -486,8 +484,8 @@ function Sources({ report }: { report: TokenReportWire }) {
         <li key={`${one.machine}/${one.cli}/${one.root}`}>
           {machinePrefix(namesOfMachine(one.machine))}
           {one.problem === undefined
-            ? `${one.cli === "claude" ? "Claude" : "Codex"} の古いトランスクリプトを読み込み中: 数値は増えます。`
-            : `${one.cli === "claude" ? "Claude" : "Codex"} を読み込めませんでした: ${one.problem}`}
+            ? `${AGENT_KIND_NAMES[one.cli]} の古いトランスクリプトを読み込み中: 数値は増えます。`
+            : `${AGENT_KIND_NAMES[one.cli]} を読み込めませんでした: ${one.problem}`}
         </li>
       ))}
     </ul>
@@ -506,7 +504,7 @@ export function TokensView({
   const [range, setRange] = useState<TokenRangeKind>("window5h");
   const [custom, setCustom] = useState(() => {
     const now = Date.now();
-    return { from: now - 24 * 3_600_000, to: now };
+    return { from: now - DAY_MS, to: now };
   });
   const [by, setBy] = useState<TokenGrouping>("agent");
   const [view, setView] = useState<TokenView>("raw");
@@ -516,7 +514,7 @@ export function TokensView({
   });
   const [opened, toggle] = useToggled();
   const [copied, sayCopied] = useCopied<true>();
-  const query: TokenQueryWire = useMemo(
+  const query: TokenQuery = useMemo(
     () =>
       range === "custom"
         ? { range, by, from: custom.from, to: custom.to }
@@ -550,7 +548,7 @@ export function TokensView({
       ),
     [report, view, sort, opened],
   );
-  const sortBy = (key: TokenColumnKey) => {
+  const sortBy = (key: TokenFigureKey) => {
     setSort((current) =>
       current.key === key
         ? { key, ascending: !current.ascending }
@@ -564,7 +562,7 @@ export function TokensView({
         sayCopied(true);
       },
       (error: unknown) => {
-        onError(failureNotice(error, "コピーできませんでした"));
+        onError(failureNotice(error, COPY_FAILED));
       },
     );
   };
@@ -572,7 +570,7 @@ export function TokensView({
   const columns = TOKEN_COLUMNS[view];
   return (
     <>
-      <OwnWindowBar title="Token Manager">
+      <OwnWindowBar title={TOKEN_MANAGER}>
         <Segmented
           label="表示"
           options={VIEWS}
@@ -645,13 +643,7 @@ export function TokensView({
         )}
       </div>
       {report === undefined && failure !== undefined ? (
-        <Failure
-          {...failure}
-          actions={{
-            primary: { label: RETRY_LABEL, run: again },
-            quiet: copyDetail(failure),
-          }}
-        />
+        <Failure {...failure} actions={retryActions(failure, again)} />
       ) : report === undefined ? (
         <Waiting label="トランスクリプトを読み込み中…" />
       ) : (
@@ -677,30 +669,23 @@ export function TokensView({
                 推移
               </div>
               {columns.map((column) => (
-                <div
+                <SortHeader
                   key={column.key}
-                  role="columnheader"
                   className="tm-num"
                   data-column={column.key}
-                  aria-sort={
-                    sort.key === column.key
-                      ? sort.ascending
+                  label={column.label}
+                  title={column.title}
+                  sorted={
+                    sort.key !== column.key
+                      ? undefined
+                      : sort.ascending
                         ? "ascending"
                         : "descending"
-                      : "none"
                   }
-                >
-                  <button
-                    type="button"
-                    className="mac-hit tk-sort"
-                    title={column.title}
-                    onClick={() => {
-                      sortBy(column.key);
-                    }}
-                  >
-                    {column.label}
-                  </button>
-                </div>
+                  onSort={() => {
+                    sortBy(column.key);
+                  }}
+                />
               ))}
             </div>
           }

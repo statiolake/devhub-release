@@ -25,6 +25,7 @@
 
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { layout, product } from "./targets.mjs";
 
@@ -39,10 +40,12 @@ mkdirSync(`${root}/${layout.native}`, { recursive: true });
 // `src/main/ptyHost/vt/libghosttyVt.ts`): not native code, but a build input
 // that lives outside `src` and has to be in `out`, which is what the packaged
 // app carries. Copied on every platform.
-mkdirSync(`${root}/out/vt`, { recursive: true });
+mkdirSync(dirname(`${root}/${layout.built.terminalEngine}`), {
+  recursive: true,
+});
 copyFileSync(
   `${root}/vendor/libghostty-vt/ghostty-vt.wasm`,
-  `${root}/out/vt/ghostty-vt.wasm`,
+  `${root}/${layout.built.terminalEngine}`,
 );
 
 // `devhub-exec-clean`, which starts a program with nothing of its parent's
@@ -61,7 +64,7 @@ if (process.platform === "linux" || process.platform === "darwin") {
         "-Werror",
         ...(process.platform === "darwin" ? [minimumMacOS] : []),
         "-o",
-        `${layout.native}/devhub-exec-clean`,
+        `${layout.native}/${layout.helpers.execClean}`,
         "src/main/native/execClean.c",
       ],
       { cwd: root, stdio: "inherit" },
@@ -88,7 +91,7 @@ execFileSync(
     "-framework",
     "Carbon",
     "-o",
-    `${layout.native}/devhub-input-source`,
+    `${layout.native}/${layout.helpers.inputSource}`,
     "src/main/native/inputSource.c",
   ],
   { cwd: root, stdio: "inherit" },
@@ -100,7 +103,7 @@ execFileSync(
   [
     ...flags,
     "-o",
-    `${layout.native}/devhub-footprint`,
+    `${layout.native}/${layout.helpers.footprint}`,
     "src/main/native/footprint.c",
   ],
   { cwd: root, stdio: "inherit" },

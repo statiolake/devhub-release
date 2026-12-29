@@ -25,13 +25,14 @@
  * commit the next composition starts in the same task.
  */
 
+import type { Size } from "../../model/geometry";
 import { preeditLayout } from "./preeditLayout";
 
 export interface ImeTextareaPlace {
   /** The preedit's first cell, in the textarea's parent's pixels. */
   readonly left: number;
   readonly top: number;
-  readonly cell: { readonly width: number; readonly height: number };
+  readonly cell: Size;
   /** The preedit, `""` between compositions. */
   readonly text: string;
   /** The grid's CSS font. */

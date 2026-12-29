@@ -192,6 +192,21 @@ describe("a menu's button", () => {
   });
 });
 
+describe("a control with arrows of its own", () => {
+  it.each([
+    '<input id="own" type="range">',
+    '<span id="own" role="slider" tabindex="0"></span>',
+    '<span id="own" role="textbox" tabindex="0"></span>',
+  ])("keeps them in a toolbar: %s", (own) => {
+    draw(
+      `<div role="toolbar"><button id="a"></button>${own}<button id="b"></button></div>`,
+    );
+    $("own").focus();
+    expect(key("ArrowRight")).toBe(false);
+    expect(at()).toBe("own");
+  });
+});
+
 describe("a tree that keeps the focus itself", () => {
   const rows = [
     { depth: 0, open: true },

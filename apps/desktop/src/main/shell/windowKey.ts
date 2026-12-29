@@ -8,10 +8,10 @@
 
 import { WINDOW_KEY_CALLS } from "../../ipc/page.js";
 import { electron } from "../electron.js";
-import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { changed } from "../pageStates.js";
 
-export function tellWindowKey(ipc: Pick<PageIpc, "handle" | "on">): void {
+export function tellWindowKey(ipc: PageAnswers): void {
 	/** What Electron said of each window last; of one it has not, the window is asked. */
 	const said = new WeakMap<Electron.BrowserWindow, boolean>();
 	answerCalls(ipc, WINDOW_KEY_CALLS, {

@@ -6,10 +6,11 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FindHears } from "./engine";
 import { FindBar } from "./FindBar";
+import { drawnAt } from "../cssZoom.testKit";
 import { quietBridge } from "../bridge.testKit";
 
 /** The page, and the bar in it: at its top right, 50 high. */
-const PAGE = new DOMRect(100, 40, 600, 400);
+let PAGE = new DOMRect(100, 40, 600, 400);
 const BAR = { left: 300, top: 10, width: 290, height: 50 };
 
 let hears: FindHears;
@@ -68,6 +69,19 @@ it("goes just beneath a match that would be under it, and back for the next one 
   expect(at(new DOMRect(120, 55, 30, 15))).toBe("0 0px");
   expect(at(new DOMRect(500, 55, 30, 15))).toBe("0 20px");
   expect(at(new DOMRect(500, 200, 30, 15))).toBe("0 0px");
+});
+
+it("goes as far down on a page drawn larger, in the page's own pixels", () => {
+  const undo = drawnAt(2);
+  try {
+    PAGE = new DOMRect(200, 80, 1200, 800);
+    const at = open();
+    expect(at(new DOMRect(1000, 110, 60, 30))).toBe("0 20px");
+    expect(at(new DOMRect(1000, 400, 60, 30))).toBe("0 0px");
+  } finally {
+    undo();
+    PAGE = new DOMRect(100, 40, 600, 400);
+  }
 });
 
 it("stays in its place on a page with no room beneath the match", () => {

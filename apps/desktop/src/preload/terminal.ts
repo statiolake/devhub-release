@@ -29,8 +29,9 @@ import {
 	TerminalFailure,
 	type DevhubTerminalApi,
 	type TerminalAttachRequest,
-	type TerminalDetachRequest,
+	type TerminalAttachReceipt,
 	type TerminalResult,
+	type AttachmentId,
 } from "../ipc/terminal.js";
 import type { ViewRequest, ControlToPage } from "../ipc/terminalControl.js";
 import type { PageToPtyHost, PtyHostToPage } from "../main/ptyHost/protocol.js";
@@ -43,7 +44,7 @@ interface Channel {
 	readonly listener: (message: unknown) => void;
 	/** The host generation whose port carries this client, once main has said so. */
 	hosted: number | undefined;
-	attachmentId: string | undefined;
+	attachmentId: AttachmentId | undefined;
 	/** Its last message has come: nothing more will. */
 	ended: boolean;
 	/** A host that ended while this channel's attach was unanswered. */
@@ -62,18 +63,18 @@ const retired = new Map<string, string[]>();
 /** More than a surface ever has in flight; a client lost with its host never sends its end. */
 const MAX_RETIRED = 8;
 
-function isRetired(channelId: string, attachmentId: string): boolean {
+function isRetired(channelId: string, attachmentId: AttachmentId): boolean {
 	return retired.get(channelId)?.includes(attachmentId) === true;
 }
 
-function retire(channelId: string, attachmentId: string): void {
+function retire(channelId: string, attachmentId: AttachmentId): void {
 	const ids = retired.get(channelId) ?? [];
 	if (!ids.includes(attachmentId)) ids.push(attachmentId);
 	if (ids.length > MAX_RETIRED) ids.shift();
 	retired.set(channelId, ids);
 }
 
-function forget(channelId: string, attachmentId: string): void {
+function forget(channelId: string, attachmentId: AttachmentId): void {
 	const ids = retired.get(channelId)?.filter((id) => id !== attachmentId);
 	if (ids === undefined || ids.length === 0) retired.delete(channelId);
 	else retired.set(channelId, ids);
@@ -211,7 +212,7 @@ export const terminalApi: DevhubTerminalApi = {
 		return toHost(channel, "control", request);
 	},
 
-	detach: async (channelId, request: TerminalDetachRequest) => {
+	detach: async (channelId, request: TerminalAttachReceipt) => {
 		const channel = channels.get(channelId);
 		if (channel?.hosted !== undefined && channel.ended === false) {
 			retire(channelId, request.attachmentId);

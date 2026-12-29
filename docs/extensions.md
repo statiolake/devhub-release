@@ -41,7 +41,7 @@ the decision records
 | Shared code                         | DevHub's **standard library**: `@devhub/api` and its `std` modules, provided by the hosts at run time and versioned with the API. Third-party libraries through npm, bundled and pinned by the extension ([The standard library](#the-standard-library))                                                                                                                                                                                                                                                                                                                                                          |
 | WASM                                | Not the extension runtime now. The API stays capability-based and message-passing only, so a WASM part kind can be added later without an API change. WASM modules inside a part, for pure computation, are allowed now ([WASM](#wasm-not-now-but-not-precluded))                                                                                                                                                                                                                                                                                                                                                 |
 | Its page                            | Data, not HTML: a tree of DevHub components that DevHub draws and keys, a pane of its own in its Workspace's layout tree. Third-party web content is a sandboxed **web frame** inside the page ([The page](#the-page))                                                                                                                                                                                                                                                                                                                                                                                            |
-| What DevHub provides                | Only contribution points that must blend into the UI DevHub manages: a sidebar view, context menus, calls into DevHub's functions, the Editor's component embedded whole. What an extension draws in its own area (a chart) it draws in its own frame with its own library; DevHub ships no component for it ([The API](#the-api))                                                                                                                                                                                                                                                                                |
+| What DevHub provides                | Only contribution points that must blend into the UI it manages; what an extension draws in its own area is its own business ([The API](#the-api))                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | When its UI is shown                | When the person says: a page is opened by its command (`show_page:<owner/repo>`), as a pane right of the focused one, and closed as that pane is, or by a press on its server's word in the status bar, in the card over it, when the server declares `statusPage`; a palette entry wherever the extension runs. A manifest says no `when` and names no file kinds ([What is shown is the person's](#what-is-shown-is-the-persons))                                                                                                                                                                               |
 | Secrets                             | Named in settings by a secret reference (`docs/secrets.md`), resolved by main's one resolver, and given to the part that asks over private channels. Never to a page, an argv or a log. Never to a remote part without a per-host grant. The one exception: a third-party server that writes its own credential file (Copilot's) keeps it ([Third-party credentials](#third-party-credentials))                                                                                                                                                                                                                   |
 
@@ -889,9 +889,9 @@ forget <repo>`); `forget` lets go. `approved` (capabilities
     asking for more than was allowed; it does not run. What it asks for is
     listed under it, part by part, with **Allow v…**;
   - **installed and allowed**: "starts when used", **running**, or
-    **failed** (a part `down` past the restart rule, or restarting after a
-    crash, with the part's own words) with **Retry**, which has the broker
-    let go of its `down` parts (`broker/retry`) so the next event starts
+    **failed** (a part whose `activate` threw, one `down` past the restart
+    rule, or one restarting after a crash, with the part's own words) with
+    **Retry**, which has the broker let go of those parts (`broker/retry`) so the next event starts
     them afresh;
   - **damaged** (its directory gone, its manifest unreadable): **Install
     v… again**; **written for another extension API**: no button, a new
@@ -901,8 +901,11 @@ forget <repo>`); `forget` lets go. `approved` (capabilities
     `hosts`, and "v1.3.0 available" (asked when the window opens, else
     daily) with **Update**.
 
+  A manifest key nothing reads any more is a remark for the extension's
+  author under the row, not a problem of the person's.
+
   The rows are a state of main's (`onExtensions`), told again whenever the
-  lock, the settings or a press moves it. They never wait on GitHub: they are
+  lock, the settings, a press or a part (`broker/partsChanged`) moves it. They never wait on GitHub: they are
   what is on this Mac (`status("known")`: the lock, the manifests, an update
   answer already had), and the window asks main to ask GitHub as it opens
   (`look`), whose answer only adds "v1.3.0 available" or the reason it could
@@ -981,7 +984,9 @@ forget <repo>`); `forget` lets go. `approved` (capabilities
   the person sees in 未信頼 beside the servers that wait, not as a failure
   of the extension; a part or page that calls it gets those words as the
   refusal. It starts by itself once the folder is trusted, and is stopped
-  when it is not any more (`broker/trustChanged`).
+  when it is not any more (`broker/trustChanged`). A page on screen whose part
+  was refused so is then told `onDidShow` again, so what it follows recovers
+  without the person leaving it and coming back.
 - **One process per part instance** for a `machine` or `toolchain` part.
   It is a child of its role's host, run by that place's Node with the
   `node` flags below, over Node IPC. A `ui` part is one Worker in the
@@ -1086,9 +1091,8 @@ saying to remove it.
 
 ### The API
 
-The signatures are `packages/extension-api/devhub.d.ts`'s, each member
-with what it does and the capability it needs; this section is what a
-signature does not say. Every part gets the same `ExtensionContext`. What
+This section is what a signature (`packages/extension-api/devhub.d.ts`, each
+member with what it does and the capability it needs) does not say. Every part gets the same `ExtensionContext`. What
 differs is `place`, and which capabilities are granted: a member whose
 capability is not granted throws `PermissionError`, naming the capability
 and, for a remote part, the `hosts` line that would grant it. Every member
@@ -1228,8 +1232,7 @@ commands are palette entries (below).
   brings the pane that shows it), or, with no page, is refused with the
   list of subcommands.
 - **Completion.** `ExSpec.complete` may be `"extension"` (`CompletionSite`
-  `command`/`before`, `CompletionSource.extension`, `extensionKey`,
-  `extensionNeeded`): the first word completes to the registered ids, the
+  `command`/`before`, `CompletionSource.extension`, `extensionKey`): the first word completes to the registered ids, the
   later ones to the part's `complete(args)`, asked by `ext/complete` while
   the line is typed (`CommandLine` keeps the answers per line, as it keeps
   directory listings). A part with nothing approved for its role completes
@@ -1294,10 +1297,9 @@ button and key; what it opens is the extension's own page.
   (`@devhub/api`'s `TaskCommandContext`,
   `workspace` the open Workspace of the task's first Agent with one —
   `workspaceOfTaskAgent` — what the popover's `t` goes to; the Issue and
-  pull requests as `{ repo, number, url }`), `taskEntryHolds` decides
+  pull requests as `{ repo, number, url }`), `taskEntryLacks` decides
   `when`, and `taskCommandOffers` lists the offers in the extensions'
-  order and each manifest's. One whose `when` does not hold is not drawn
-  (hidden, not greyed). The snapshot carries the enabled extensions'
+  order and each manifest's; the others are hidden, not greyed. The snapshot carries the enabled extensions'
   entries (`AppSnapshotWire.taskCommands`, sent again on
   `EnabledExtensions.changed`).
 - **Where.** In both popovers of a task (a task's, and an open question's),
@@ -1344,8 +1346,7 @@ DevHub's menu item; what it does is the extension's subcommand.
   entries each time the menu opens (`editorFileTreeEntries`,
   `FileTreeCommandsWire`, in the configuration's order) and lists those
   whose `when` holds for the row (`fileTreeEntryHolds`: below the rows the
-  root, a folder) after the tree's own items and a separator. One whose
-  `when` does not hold is not drawn (hidden, not greyed).
+  root, a folder) after the tree's own items and a separator.
 - **Running.** The page sends the repository, the id, the tree's root and
   the row's path (`runEditorFileTreeEntry`); main refuses a path not under
   the root and an entry no enabled extension has, then runs it in the
@@ -1458,7 +1459,7 @@ status | undefined)` (`ServerStatus { text, tone?: "info" | "warning" |
 - **A click on a server's word**: a part's server may name one of its
   extension's `command.palette` ids as `statusCommand` (Copilot's
   `"statusCommand": "dashboard"`); main gives it to the host as a binding
-  names it (`ext:<owner/repo>:<id>`, `LspServerConfigWire.statusCommand`),
+  names it (`ext:<owner/repo>:<id>`, `HostedServer.statusCommand`),
   the host to the page (`LspServerInfo.statusCommand`), and that
   server's status item runs it when pressed, as a key bound to it would
   (`runBoundCommand`), its failure said; such a server is always an item
@@ -1474,7 +1475,7 @@ status | undefined)` (`ServerStatus { text, tone?: "info" | "warning" |
   page of its own on the port (`status:<owner/repo>`, beside a pane of
   the same page if one is open), opened as the card opens and closed as
   it closes, so its part draws it afresh each time. Carried as
-  `statusCommand` is: main gives the host `LspServerConfigWire.statusPage`
+  `statusCommand` is: main gives the host `HostedServer.statusPage`
   (the repository), the host the page `LspServerInfo.statusPage`, the
   page's server item `page`, and the Editor's language items make it a
   card (`Chrome.tsx`, `StatusPageCard` in
@@ -1595,8 +1596,8 @@ status | undefined)` (`ServerStatus { text, tone?: "info" | "warning" |
   offered. The holder's failure is
   the link's error. A holder whose part is not running is not asked.
 - **`workspace.editor.open(file, { at, reveal, split })`** hands the file, at `at`,
-  to the Workspace's Editor (`openForExtension`: the existence check of a
-  link, `handToEditor`). `reveal: true` shows the エディタ tab with the
+  to the Workspace's Editor (`openForExtension`: a link's check that it is
+  there and no folder, `handToEditor`). `reveal: true` shows the エディタ tab with the
   focus; without it the Editor page gets the file and the tab stays as it
   is. The file is one the part reaches ([The Editor API](#the-editor-api),
   "Which files"); `split` is below. The call is not a
@@ -1650,7 +1651,7 @@ Workspace's Editor page the rest over its port (`editor/*` in
 - **`read`**: the buffer's text and version; with no buffer of it, or no
   Editor page, main reads the machine's file as the Editor would open it
   (`workspace.editor.read` in `main/extensions/services.ts`,
-  `ServicePlaces.machine`, `EditorFiles.read`), `version` absent, where the
+  `EditorFiles.read`), `version` absent, where the
   file really is, by the same answer that let it be read. The text is the whole file's
   or none: one past `MAX_FILE_BYTES`, binary or in no encoding the
   Editor reads rejects, with why.
@@ -1760,8 +1761,8 @@ emptyMessage? })`: items are `ListRow`s with a `section`; empty sections
   surviving row below, else above (`FocusKeeper`). `tableModel({ id,
 columns, sort? })`: `sortBy` (ascending, then descending on the same
   column), `setSort`, `clearSort`; only `sortable` columns; numbers
-  numerically, text by code units, a missing cell last, ties in given
-  order. `formModel({ id, change, fields })`: field specs are `FormField`s
+  numerically, text as names sort (case aside, digits by their number), a
+  missing cell last, ties in given order. `formModel({ id, change, fields })`: field specs are `FormField`s
   without `error`, plus `required` (text) and `validate(value, values)`;
   number `min`/`max` are checked built in; `values`, `set`, `apply`,
   `errors`, `valid`, `dirty`/`dirtyFields` against the clean values,
@@ -1778,8 +1779,8 @@ columns, sort? })`: `sortBy` (ascending, then descending on the same
   looked by name (`place`: `{ kind: "machine", machine? }` or
   `{ kind: "container", container?, machine? }`; no `machine` is the one
   DevHub runs on). The
-  errors: `ProgramUnavailable` (its message is `runtimeUnavailable`'s,
-  word for word, with `" on <host>"` for an SSH
+  errors: `ProgramUnavailable` (its message is DevHub's own,
+  `std/exec/missingProgram.ts`, with `" on <host>"` for an SSH
   Workspace's machine and `" in the container[ <name>][ on <host>]"` for a toolchain part, the
   container's `machineWhere` (`model/machineName.ts`), its name when the ref has one),
   `ExecError` (`code`, `signal`, `stdout`, the last 64 KiB of `stderr`;
@@ -1952,7 +1953,7 @@ page diffs them. A node is data: its actions are names that come back as
 - `/` filters;
 - `<CR>`/`o` activate, and `za`, `l` and `h` open and close;
 - `m` and `<S-F10>` open the row's menu (the quick pick);
-- `g?` lists the keys;
+- `g?` lists the keys, from the tables they are read by;
 - a row's `actions` bind their keys;
 - `<Tab>`/`<S-Tab>` move between the regions;
 - `i` enters a field, and `<Esc>` leaves it;
@@ -2009,7 +2010,7 @@ DevHub prepends a frame script to each HTML file. It:
   its Workspace's page host: the peer `{ kind: "pageHost", workspace }`
   with a port of its own to the UI host (`startPageHostPages`, main's
   `ExtensionHosts.attachSide`, made again when the UI host restarts). The
-  surface → the broker: `page/open` (`{ extension, pageId }`, a long wait:
+  surface → the broker: `page/open` (`{ extension, surfacePage }`, a long wait:
   a part starting) and `page/event` (`action` with `name` and `item`,
   `show`, `hide`, `close`). The broker → the surface: `page/render`,
   `page/badge`, `page/notices`, `page/reveal`, and `page/failed` (`onOpen`
@@ -2110,13 +2111,13 @@ DevHub prepends a frame script to each HTML file. It:
   disabled one does nothing and says why in its tooltip). A change is
   reported **on leaving a field**, not per key, as
   `onAction(form.change, { node, field: { id, value } })`
-  ([What the person writes](#what-the-person-writes)); the person's
+  ("What the person writes" in [Splits, forms and tables](#splits-forms-and-tables)); the person's
   value is drawn (`shown`) until the part renders again, which is the
   part's word. A number outside `min`/`max` is brought inside; one that is
   not a number is dropped on leaving, with the bell. A field's `error` is
   drawn under it (`role="alert"`, `aria-describedby`). A click on a field is
   `<CR>` on it. The button keys are checked as a toolbar's (`refusedActions`).
-- <a id="what-the-person-writes"></a>**What the person writes** (`draft.ts`,
+- **What the person writes** (`draft.ts`,
   `tellWritten` in `model.ts`): a form field's text and a diff's comment are
   the page's drafts, and one rule tells the part of them. Anything the person
   does next (`<Esc>`, a press or a key elsewhere on the page, a blur), the
@@ -2136,12 +2137,13 @@ DevHub prepends a frame script to each HTML file. It:
   (`{ node, row }`, a double-click too); a row's `actions` bind their keys.
   The sort is the person's and local, with no action; the part's own `sort`
   is where the table starts and what it becomes when the part changes it.
-  Numbers sort before strings and numerically, strings with
-  `localeCompare` (numeric), ties as given.
+  The order is `tableModel`'s own (`std/pages/tableOrder.ts`).
 - **Display** (`Display.tsx`). `markdown` is `react-markdown` with GFM and
   `skipHtml`; a link is drawn but not followed (a click would navigate the
   renderer), an image is its alt text, only code is monospace; `text` and
-  `badge` take the `tone` roles; `progress` is a `progressbar` (a slide
+  `badge` take the `tone` roles, drawn in one table's colours wherever a page
+  has a tone (`tone.ts`: a row, a table's row, a toolbar's text, a mark);
+  `progress` is a `progressbar` (a slide
   when `value` is absent, still under reduced motion); `kbd` draws each key
   of `keys` as a keycap, written as every key DevHub shows is
   (`displayKeys`, `model/keyNotation.ts`: `<C-d>` is `⌃D` on the Mac and
@@ -2189,7 +2191,7 @@ DevHub prepends a frame script to each HTML file. It:
   textarea: it takes the keys when a new composer id comes (its zone
   scrolled into sight first: Monaco draws only the zones in sight) and on
   `i` in the view (effect `compose`); its text is reported as a form field's is
-  ([What the person writes](#what-the-person-writes)), as
+  ("What the person writes" in [Splits, forms and tables](#splits-forms-and-tables)), as
   `onAction(change, { node, field })`; the `field`
   page place's `field:submit` (`docs/keybindings.md` "Places": `<D-CR>` on
   the Mac, `<C-CR>` on Windows and Linux, the person's to change: a field
@@ -2467,8 +2469,8 @@ tooltip but `title`, and no notice but the page's (`setNotices`) and
   again serves the tree's id again. A `ui` part's
   `frames.serve` is refused (it has no files; its own frame is `{ page }`).
   The surface ↔ the broker (`ipc/extensionBroker.ts`): `frame/read`
-  (`{ pageId, source, path }`, the bytes base64), `frame/message` from the
-  surface, `frame/post` to it (`FrameSourceWire`, `FrameReadParams`,
+  (`{ surfacePage, source, path }`, the bytes base64), `frame/message` from the
+  surface, `frame/post` to it (`FrameSource`, `FrameReadParams`,
   `FrameMessageParams`); `frame.post` and `frame.onMessage` are
   `BrokerPages`', a message going to that page's subscriptions of that
   frame id alone.
@@ -2932,8 +2934,8 @@ hostsLine? }`), rebuilt as `PermissionError` in the part;
 - **For the page.** `ext/activate` can wait on a host
   starting and a delivery: the page calls it with a long timeout, not
   `RpcPeer`'s 30 s. `pages.open`'s wire arguments are
-  `[pageId, workspace]` (`WorkspaceInfo`), and a page's members carry
-  `pageId` first (`context.ts`).
+  `[key, workspace]` (`WorkspaceInfo`), and a page's members carry
+  that key first (`context.ts`).
 
 ## WASM: not now, but not precluded
 

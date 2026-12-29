@@ -31,6 +31,9 @@ import type { SecretUse } from "../secretUse.js";
 import type { TomlPath } from "../tomlPath.js";
 import { referencesIn } from "./secretReferences.js";
 
+/** How a key goes back to what DevHub ships. */
+export const BACK_TO_DEFAULT = "既定に戻すにはキーを消してください。";
+
 /** Why a value is refused. */
 export interface ValueRefusal {
   readonly code: ValidationCode;
@@ -130,14 +133,6 @@ export interface PermissionFields<V> {
   readonly unset?: string;
 }
 
-/** The entries of a list written in one field, divided by commas: `a, b ,c`. */
-export function splitList(text: string): string[] {
-  return text
-    .split(",")
-    .map((one) => one.trim())
-    .filter((one) => one.length > 0);
-}
-
 /** How a setting's row reads, and what its field takes. */
 export interface SettingRowWords {
   readonly label: string;
@@ -187,6 +182,11 @@ export type ConfigSetting = {
 export type RefusedKey =
   | { readonly removed: string }
   | { readonly moved: string | ((path: readonly string[]) => string) };
+
+/** Whether what is declared of a key is that DevHub refuses it by name. */
+export function isRefusedKey(one: DeclaredKey | RefusedKey): one is RefusedKey {
+  return "removed" in one || "moved" in one;
+}
 
 /** What a key of the file is. */
 export type DeclaredKey =
@@ -334,14 +334,21 @@ function keysOf(
   one: DeclaredKey | RefusedKey,
   at: KeyPath,
 ): readonly (readonly [KeyPath, ConfigSetting | RefusedKey])[] {
-  if ("schema" in one || "removed" in one || "moved" in one) return [[at, one]];
+  if ("schema" in one || isRefusedKey(one)) return [[at, one]];
+  return partsOf(one).flatMap(([steps, inner]) =>
+    keysOf(inner, [...at, ...steps]),
+  );
+}
+
+/** What is right under `one`, each with the path from it: a table's keys, a name's or an entry's part, or the keys only said of a value. */
+export function partsOf(
+  one: Exclude<DeclaredKey, ConfigSetting>,
+): readonly (readonly [KeyPath, DeclaredKey | RefusedKey])[] {
   if ("keys" in one)
-    return Object.entries(one.keys).flatMap(([key, inner]) =>
-      keysOf(inner, [...at, key]),
-    );
-  if ("each" in one) return keysOf(one.each, [...at, ANY_NAME]);
-  if ("entry" in one) return keysOf(one.entry, [...at, ANY_ENTRY]);
-  return one.keysSaid === undefined ? [] : keysOf(one.keysSaid, at);
+    return Object.entries(one.keys).map(([key, inner]) => [[key], inner]);
+  if ("each" in one) return [[[ANY_NAME], one.each]];
+  if ("entry" in one) return [[[ANY_ENTRY], one.entry]];
+  return one.keysSaid === undefined ? [] : [[[], one.keysSaid]];
 }
 
 /** Where what is under `part` is: a part of the top level under its name. */
@@ -367,7 +374,7 @@ export function declaredAt(
   if (step === undefined) return one;
   if ("keys" in one) {
     const inner = Object.hasOwn(one.keys, step) ? one.keys[step] : undefined;
-    return inner === undefined || "removed" in inner || "moved" in inner
+    return inner === undefined || isRefusedKey(inner)
       ? undefined
       : declaredAt(inner, rest);
   }
@@ -413,7 +420,7 @@ export function eachKey(
 ): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(keys).flatMap(([key, one]) => {
-      if ("removed" in one || "moved" in one) return [];
+      if (isRefusedKey(one)) return [];
       const value = of(one, key);
       return value === undefined ? [] : [[key, value] as const];
     }),
@@ -472,10 +479,14 @@ function takesSentence({ takes, schema }: ConfigSetting): string {
   return joined("書けるのは", takes ?? describeSchema(schema), "です。");
 }
 
+/** The steps of a declared path as the person reads them: `ANY_NAME` is `<name>`. */
+export function shownSteps(steps: readonly string[]): string[] {
+  return steps.map((step) => (step === ANY_NAME ? "<name>" : step));
+}
+
 /** The table `path` is, as the file heads it. */
 function headerOf(path: KeyPath): string {
-  const named = (steps: KeyPath) =>
-    steps.map((step) => (step === ANY_NAME ? "<name>" : step)).join(".");
+  const named = (steps: KeyPath) => shownSteps(steps).join(".");
   return path.at(-1) === ANY_ENTRY
     ? `[[${named(path.slice(0, -1))}]]`
     : `[${named(path)}]`;
@@ -520,4 +531,9 @@ export function settledSetting(
         : setting.kept(checked.value);
   const refusal = settingValueRefusal(setting, value, path, beside);
   return refusal === undefined ? { value } : { refusal };
+}
+
+/** Whether an Agent can be sent `text`: it says something, and no NUL ends it early. */
+export function isSendable(text: string): boolean {
+  return text.trim() !== "" && !text.includes("\0");
 }

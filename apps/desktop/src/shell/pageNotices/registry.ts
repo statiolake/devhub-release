@@ -25,6 +25,7 @@
  */
 
 import { Listeners } from "../../model/listeners";
+import { PageParts } from "../pageParts";
 import { useContext, useEffect, useRef } from "react";
 import type { ShellBridge } from "../../ipc/contract";
 import type {
@@ -49,10 +50,8 @@ export interface PageNotice extends Notice {
   readonly close?: () => void;
 }
 
-const pages = new Map<string, readonly PageNotice[]>();
-const parts = new Map<string, Map<string, readonly PageNotice[]>>();
+const declared = new PageParts<PageNotice>("page notices", (one) => one.key);
 const listeners = new Listeners<() => void>();
-const NONE: readonly PageNotice[] = [];
 /**
  * The notices a part withdrew as they were — it unmounted, or is not shown
  * — by page and key: their words. Not resolved: declared again with the
@@ -87,7 +86,7 @@ const pageOfNotice = new WeakMap<PageNotice, string>();
 let telling = false;
 
 function told(): void {
-  everything = [...pages.values()].flat();
+  everything = [...declared.pages.values()].flat();
   listeners.tell();
   if (telling) return;
   // Once the render's declarations have settled: a part that moves its
@@ -101,7 +100,7 @@ function told(): void {
 
 function tell(): void {
   const all: PageNoticeSaidWire[] = [];
-  for (const [page, notices] of pages)
+  for (const [page, notices] of declared.pages)
     for (const { actions = [], close, ...said } of notices)
       all.push({
         ...said,
@@ -127,25 +126,9 @@ function tell(): void {
   outlet.tellPageNotices(all);
 }
 
-function publish(page: string): void {
-  const own = parts.get(page);
-  const all = own === undefined ? [] : [...own.values()].flat();
-  if (all.length === 0) {
-    parts.delete(page);
-    if (pages.delete(page)) told();
-    return;
-  }
-  const keys = new Set(all.map((one) => one.key));
-  if (keys.size !== all.length)
-    throw new Error(`page notices of ${page} share a key`);
-  for (const one of all) pageOfNotice.set(one, page);
-  pages.set(page, all);
-  told();
-}
-
 /** The notices of `page` now, in the order its parts declared them. */
 export function pageNotices(page: string | undefined): readonly PageNotice[] {
-  return page === undefined ? NONE : (pages.get(page) ?? NONE);
+  return declared.of(page);
 }
 
 export function watchPageNotices(listener: () => void): () => void {
@@ -205,8 +188,7 @@ function pressed(press: PageNoticePressWire): void {
 
 /** For tests: nothing declared, and nowhere to say it. */
 export function resetPageNotices(): void {
-  pages.clear();
-  parts.clear();
+  declared.clear();
   withdrawn.clear();
   returning.clear();
   outlet = undefined;
@@ -228,10 +210,8 @@ export function declarePageNotices(
   notices: readonly PageNotice[],
   withdrawing = false,
 ): void {
-  const own = parts.get(page) ?? new Map<string, readonly PageNotice[]>();
-  parts.set(page, own);
   const now = new Set(notices.map((one) => one.key));
-  for (const old of own.get(part) ?? NONE) {
+  for (const old of declared.declared(page, part)) {
     if (now.has(old.key)) continue;
     const id = idOf(page, old.key);
     withdrawn.delete(id);
@@ -247,9 +227,10 @@ export function declarePageNotices(
     if (withdrawn.size <= WITHDRAWN_KEPT) break;
     withdrawn.delete(id);
   }
-  if (notices.length === 0) own.delete(part);
-  else own.set(part, notices);
-  publish(page);
+  const had = declared.of(page).length > 0;
+  declared.declare(page, part, notices);
+  for (const one of notices) pageOfNotice.set(one, page);
+  if (had || notices.length > 0) told();
 }
 
 /** What a set says, without its callbacks: what is said. */

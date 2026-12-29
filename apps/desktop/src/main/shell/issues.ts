@@ -18,6 +18,9 @@
  * long is its deadline (`deadlinedLookup`), which says so.
  */
 
+import { endsPicker } from "../../ipc/workspaceOpening.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { worktreeFolderPrefix } from "../../model/worktrees.js";
 import {
 	locationKey,
 	locationLabel,
@@ -182,7 +185,7 @@ export function cloneForAssignment(
 	repository: RepositoryReference,
 	{ repositories: found, unanswered }: FoundClones,
 	open: readonly Workspace[],
-	named: string | undefined,
+	named: WorkspaceId | undefined,
 ): RequestedLocation {
 	const name = repositoryName(repository);
 	const how =
@@ -202,12 +205,22 @@ export function cloneForAssignment(
 			);
 		return its.place;
 	}
+	const noneChosen = (
+		clones: typeof found,
+		said: string,
+		are: string,
+	): Refusal =>
+		new Refusal(
+			`${said}, and issue assign does not pick one: ${clones.map(describe).join(", ")}. ${how}`,
+			`${name} のクローンが ${String(clones.length)} 個${are}、どれを使うか決められません: ${clones.map((one) => locationLabel(one.place)).join("、")}`,
+		);
 	const opened = found.filter((clone) => openIn(clone, open).length > 0);
 	if (opened.length === 1) return opened[0]!.place;
 	if (opened.length > 1)
-		throw new Refusal(
-			`${name} is open as a Workspace in ${String(opened.length)} clones, and issue assign does not pick one: ${opened.map(describe).join(", ")}. ${how}`,
-			`${name} のクローンが ${String(opened.length)} 個開いていて、どれを使うか決められません: ${opened.map((one) => locationLabel(one.place)).join("、")}`,
+		throw noneChosen(
+			opened,
+			`${name} is open as a Workspace in ${String(opened.length)} clones`,
+			"開いていて",
 		);
 	const local = found.filter((clone) => clone.place.kind === "local");
 	const chosen =
@@ -220,9 +233,10 @@ export function cloneForAssignment(
 			`${name} のクローンが見つかりません。クローンするか、ワークスペースとして開いてください。SSH のものは開いている間だけ見つかります。${unanswered?.shown ?? ""}`,
 		);
 	if (chosen.length > 1)
-		throw new Refusal(
-			`${name} has ${String(chosen.length)} clones ${local.length > 0 ? "on this machine" : "on SSH hosts"}, and issue assign does not pick one: ${chosen.map(describe).join(", ")}. ${how}`,
-			`${name} のクローンが ${String(chosen.length)} 個あり、どれを使うか決められません: ${chosen.map((one) => locationLabel(one.place)).join("、")}`,
+		throw noneChosen(
+			chosen,
+			`${name} has ${String(chosen.length)} clones ${local.length > 0 ? "on this machine" : "on SSH hosts"}`,
+			"あり",
 		);
 	return chosen[0]!.place;
 }
@@ -234,7 +248,9 @@ export function cloneForAssignment(
  */
 function namesRepository(path: string, repository: string): boolean {
 	const name = baseName(path);
-	return name === repository || name.startsWith(`${repository}_`);
+	return (
+		name === repository || name.startsWith(worktreeFolderPrefix(repository))
+	);
 }
 
 /**
@@ -262,7 +278,7 @@ function searchSources(
 			"issue-clone-search",
 			(event: WorkspacePickerEvent) => {
 				if (event.kind === "candidate") paths.push(event.path);
-				else if (event.kind === "completed" || event.kind === "cancelled") {
+				else if (endsPicker(event)) {
 					stop();
 					resolve({
 						paths,

@@ -28,22 +28,28 @@
  *   runs: one found running, or rebuilt since by somebody else, is left alone.
  */
 
-import { asRecord } from "../../model/record.js";
-import { isRecord } from "../../model/record.js";
+import { wholeAnswer } from "./remoteScript.js";
+import { textOrJson, jsonIn } from "../../model/jsonValue.js";
+import { commandTitle } from "../../model/commands.js";
+import { mainCheckout } from "../../model/worktrees.js";
+import { COMPOSE_PROJECT_LABEL } from "./dockerJson.js";
+import { asRecord, isRecord, isStringList } from "../../model/record.js";
 import { WORK_TREE_ARGUMENTS } from "../shell/folderInGit.js";
 import { drawnIn } from "./devcontainerFiles.js";
 import { readText } from "./wholeText.js";
 import { Buffer } from "node:buffer";
 import { posix } from "node:path";
-import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import { runtimeUnavailable } from "../../model/runtimeMissing.js";
-import type { ContainerAttachment } from "../../model/container.js";
+import {
+	type ContainerAttachment,
+	shortId,
+	sameContainerRef,
+} from "../../model/container.js";
 import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, portFailure } from "../terminal/ports.js";
-import { BuildLogFile } from "./buildLog.js";
+import { BuildLogFile, builtContainerKey } from "./buildLog.js";
 import {
-	COMPOSE_PROJECT_LABEL,
 	devContainerMetadata,
 	findContainer,
 	locateContainer,
@@ -51,11 +57,10 @@ import {
 	type DockerOnMachine,
 } from "./container.js";
 import type { InspectedContainer } from "./dockerJson.js";
-import type { ExecLimits, ExecResult, Runtime } from "./runtime.js";
+import { programOn, type ExecResult, type Runtime } from "./runtime.js";
 import {
 	configArguments,
 	containerLayout,
-	mainCheckout,
 	parseDevcontainerJson,
 	worktreeFacts,
 	planWorkspace,
@@ -64,12 +69,14 @@ import {
 	writeWorktreeFiles,
 	type ContainerLayout,
 	type WorktreeMount,
+	isLinkedWorktree,
 } from "./worktreeMount.js";
 import { reasonIn } from "../../model/refusal.js";
 import { programSaid, programWhy } from "../../model/programSaid.js";
-import { shellQuote } from "../../model/shellQuote.js";
+import { wordInLine } from "../../model/shellQuote.js";
 import { machineWhere } from "../../model/machineName.js";
 import { failureText } from "../../model/failure.js";
+import { saidLines } from "../../model/cutText.js";
 
 /**
  * The machine a dev container is built on, as much of its runtime as that
@@ -248,8 +255,7 @@ const onOneLine = (text: string): string =>
 	);
 
 /** `value` as it is written: words as they are, anything else as JSON. */
-const written = (value: unknown): string =>
-	onOneLine(typeof value === "string" ? value : JSON.stringify(value));
+const written = (value: unknown): string => onOneLine(textOrJson(value));
 
 /** `value`'s entries, one that is no list being its only one; nothing said is none. */
 const entries = (value: unknown): readonly unknown[] =>
@@ -288,8 +294,8 @@ export function reachOf(definition: string): DefinitionReach {
 				? []
 				: [initialize],
 		(one) =>
-			Array.isArray(one) && one.every((word) => typeof word === "string")
-				? one.map((word) => onOneLine(readableWord(word))).join(" ")
+			isStringList(one)
+				? one.map((word) => onOneLine(wordInLine(word))).join(" ")
 				: written(one),
 	);
 	add("mount", entries(parsed["workspaceMount"]));
@@ -327,10 +333,6 @@ export function reachOf(definition: string): DefinitionReach {
 	return { kind: "read", reaches };
 }
 
-/** `word` of an argv as it reads in a line: quoted where a shell needs it. */
-const readableWord = (word: string): string =>
-	/^[A-Za-z0-9_@%+=:,./-]+$/u.test(word) ? word : shellQuote(word);
-
 /** The longest definition read. */
 const DEFINITION_BYTES = 1024 * 1024;
 
@@ -364,8 +366,8 @@ export async function reopenInContainer(
 		// A container DevHub started before (and still the same one) stays
 		// DevHub's to stop; one found running is not.
 		const kept =
-			request.current?.ref.by === "devcontainer" &&
-			request.current.ref.configFile === request.configFile &&
+			request.current !== undefined &&
+			sameContainerRef(request.current.ref, ref) &&
 			request.current.startedId === found.id;
 		return {
 			kind: "attach",
@@ -377,7 +379,7 @@ export async function reopenInContainer(
 	const cli = await resolveCli(request.machine, request.cli ?? "devcontainer");
 	const command = upCommandLine(request);
 	const { machine, folder, configFile } = request;
-	const key = [machine.id, folder, configFile].join("\0");
+	const key = builtContainerKey({ machine: machine.id, folder, configFile });
 	let containerId: string | undefined;
 	for (let changed = false; containerId === undefined; changed = true) {
 		const asked = await drawnIn(machine, folder, configFile);
@@ -408,7 +410,7 @@ export async function reopenInContainer(
 			throw portFailure("conflict", {
 				reason: {
 					message: `${configFile} is being built on ${request.docker.machineLabel} from what it was before it changed, so it was not built again. Wait for that build to end, then Reopen in Container again.`,
-					shown: `${configFile} は変わる前の内容でビルド中のため、いまの内容ではビルドしませんでした。そのビルドが終わってから「コンテナで開き直す」をもう一度実行してください。`,
+					shown: `${configFile} は変わる前の内容でビルド中のため、いまの内容ではビルドしませんでした。そのビルドが終わってから「${commandTitle("reopen_in_container")}」をもう一度実行してください。`,
 				},
 			});
 		containerId = await bringing.made;
@@ -419,8 +421,8 @@ export async function reopenInContainer(
 	if (located.id !== containerId) {
 		throw portFailure("failed", {
 			reason: {
-				message: `devcontainer up answered the container ${containerId.slice(0, 12)}, but the dev container labels of ${request.configFile} name ${located.name} (${located.id.slice(0, 12)}) on ${request.docker.machineLabel}. Its build log: ${request.logPath}`,
-				shown: `${request.configFile} からビルドしたコンテナではなく、前からある ${located.name} が見つかりました。使わないコンテナなら docker rm で削除してから、「コンテナで開き直す」をもう一度実行してください。ビルドのログ: ${request.logPath}`,
+				message: `devcontainer up answered the container ${shortId(containerId)}, but the dev container labels of ${request.configFile} name ${located.name} (${shortId(located.id)}) on ${request.docker.machineLabel}. Its build log: ${request.logPath}`,
+				shown: `${request.configFile} からビルドしたコンテナではなく、前からある ${located.name} が見つかりました。使わないコンテナなら docker rm で削除してから、「${commandTitle("reopen_in_container")}」をもう一度実行してください。ビルドのログ: ${request.logPath}`,
 			},
 		});
 	}
@@ -445,11 +447,7 @@ const READ_CONFIGURATION_TIMEOUT_MS = 60 * 1000;
 const STOP_TIMEOUT_MS = 60 * 1000;
 
 /** The CLI's output: its log on stderr (kept whole in the log file). */
-const CLI_LIMITS: ExecLimits = {
-	stdoutBytes: 4 * 1024 * 1024,
-	stderrBytes: 64 * 1024,
-	overflow: { kind: "truncate" },
-};
+const CLI_LIMITS = wholeAnswer(4 * 1024 * 1024);
 
 /** The command a person would run, spelled for the question and the log. */
 function upCommandLine(request: ReopenRequest): string {
@@ -461,11 +459,7 @@ async function resolveCli(
 	machine: DevContainerMachine,
 	program: string,
 ): Promise<string> {
-	const searchPath = (await machine.environment())["PATH"] ?? "";
-	const resolved: SettingsResolvedRuntimeWire = await machine.resolveProgram(
-		program,
-		searchPath,
-	);
+	const resolved = await programOn(machine, program);
 	if (resolved.kind === "unavailable") {
 		throw portFailure("unavailable", {
 			reason: reasonIn(
@@ -600,7 +594,7 @@ async function worktreePlan(
 		notes: note === undefined ? [] : [note],
 	});
 	const env = await machine.environment();
-	const git = await machine.resolveProgram("git", env["PATH"] ?? "");
+	const git = await programOn(machine, "git");
 	if (git.kind === "unavailable") {
 		return none(
 			`git is not on ${request.docker.machineLabel}'s PATH, so DevHub could not tell whether ${folder} is a git worktree, and mounts nothing for git.`,
@@ -617,7 +611,7 @@ async function worktreePlan(
 	if (revParse.code !== 0) return none();
 	const facts = worktreeFacts(revParse.stdout.toString("utf8"));
 	// The main checkout: no `read-configuration`, which is a Node start.
-	if (facts === undefined || facts.gitDir === facts.commonDir) return none();
+	if (facts === undefined || !isLinkedWorktree(facts)) return none();
 	const read = async (path: string): Promise<string | undefined> => {
 		try {
 			return await readText(machine, path, DEFINITION_BYTES);
@@ -731,7 +725,7 @@ export async function applyShutdownAction(
 			deadline: OperationDeadline.in(STOP_TIMEOUT_MS),
 		});
 		if (stopped.code !== 0) {
-			const said = programWhy(stopped.stderr.toString("utf8"));
+			const said = programWhy(stopped.stderr);
 			throw portFailure("failed", {
 				reason: {
 					message: `DevHub could not stop ${what} on ${docker.machineLabel}: ${said}`,
@@ -794,10 +788,9 @@ export function parseReadConfiguration(
 	if (!isRecord(configuration)) {
 		return undefined;
 	}
-	const folder =
-		typeof workspace === "object" && workspace !== null
-			? (workspace as { workspaceFolder?: unknown }).workspaceFolder
-			: undefined;
+	const folder = isRecord(workspace)
+		? (workspace as { workspaceFolder?: unknown }).workspaceFolder
+		: undefined;
 	return {
 		configuration: configuration as Record<string, unknown>,
 		workspaceFolder:
@@ -842,24 +835,14 @@ export function parseUpOutcome(
 }
 
 function lastJsonLine(stdout: string): Record<string, unknown> | undefined {
-	const last = stdout
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0)
-		.at(-1);
+	const last = saidLines(stdout).at(-1);
 	if (last === undefined) return undefined;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(last);
-	} catch {
-		return undefined;
-	}
-	return asRecord(parsed);
+	return asRecord(jsonIn(last));
 }
 
 /** What to say about a CLI that answered with something unreadable. */
 function describeCliFailure(result: ExecResult, stdout: string): string {
-	const stderr = programWhy(result.stderr.toString("utf8"));
+	const stderr = programWhy(result.stderr);
 	if (stderr.length > 0) return stderr;
 	const said = programWhy(stdout);
 	return said.length > 0 ? said : `it exited ${String(result.code)}`;

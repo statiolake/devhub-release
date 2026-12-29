@@ -3,6 +3,7 @@
  * its `+`, its mark.
  */
 
+import type { WorkspaceId } from "../../../model/ids";
 import type { ReactElement, ReactNode } from "react";
 import type { AgentProfilesWire, ContextWire } from "../../../ipc/appShell";
 import { shellBridge } from "../../window/bridge";
@@ -45,7 +46,7 @@ export function RowSelect({
    * rail the row with its words taken off.
    */
   readonly glyph?: ReactElement;
-  readonly workspaceId?: string;
+  readonly workspaceId?: WorkspaceId;
   /** The row's Issue takes its branch's place. */
   readonly issueTitled?: boolean;
   readonly children: ReactNode;
@@ -79,7 +80,7 @@ export function CreateAgentButton({
   workspaceId,
   where,
 }: {
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   /** What the row is called. */
   readonly where: string;
 }) {

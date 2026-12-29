@@ -33,10 +33,13 @@
  * does when an animation is given a new target.
  */
 
+import { rangeStart, range } from "../core/types";
 import type { Pos, Range } from "../core/types";
 import { graphemeStart, nextGrapheme } from "../core/text";
-import type { View, RowPos } from "../core/view";
+import type { View, RowPos, ScrollPlace } from "../core/view";
 import { monaco } from "./load";
+
+const NO_MODEL = "ViewGeometry: the editor has no model";
 
 /** What this file reads of Monaco's ViewModel, and nothing more. */
 interface ViewModelInternals {
@@ -67,13 +70,13 @@ export class ViewGeometry implements View {
 
   private get vm(): ViewModelInternals {
     const vm = (this.editor as unknown as EditorInternals)._getViewModel();
-    if (!vm) throw new Error("ViewGeometry: the editor has no model");
+    if (!vm) throw new Error(NO_MODEL);
     return vm;
   }
 
   private get model(): monaco.editor.ITextModel {
     const model = this.editor.getModel();
-    if (!model) throw new Error("ViewGeometry: the editor has no model");
+    if (!model) throw new Error(NO_MODEL);
     return model;
   }
 
@@ -104,12 +107,7 @@ export class ViewGeometry implements View {
       lineNumber: viewLine,
       column: vm.getLineMaxColumn(viewLine),
     });
-    return {
-      startLineNumber: start.lineNumber,
-      startColumn: start.column,
-      endLineNumber: end.lineNumber,
-      endColumn: end.column,
-    };
+    return range(start, end);
   }
 
   /** Whether `viewLine` is the last row of its model line. */
@@ -171,7 +169,7 @@ export class ViewGeometry implements View {
   }
 
   /** The scroll top that puts `viewLine` at the top, centre or bottom. */
-  scrollTopFor(viewLine: number, at: "top" | "center" | "bottom"): number {
+  scrollTopFor(viewLine: number, at: ScrollPlace): number {
     this.checkViewLine(viewLine);
     const top = this.vm.viewLayout.getVerticalOffsetForLineNumber(viewLine);
     const lineHeight = this.editor.getOption(
@@ -234,10 +232,7 @@ export class ViewGeometry implements View {
   xOf(p: Pos): number {
     const { viewLine } = this.modelToView(p);
     const range = this.viewLineRange(viewLine);
-    const start = {
-      lineNumber: range.startLineNumber,
-      column: range.startColumn,
-    };
+    const start = rangeStart(range);
     const [x0, x] = this.offsets(viewLine, [start, p]);
     return x - x0;
   }

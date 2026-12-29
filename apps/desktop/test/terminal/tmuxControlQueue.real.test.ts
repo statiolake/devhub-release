@@ -28,25 +28,15 @@
  * the fatal, which a failure here prints.
  */
 
+import { until } from "../../src/model/waiting.testKit";
 import { needs } from "../../src/model/needs.testKit";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { lacksTmux, TMUX, killTmuxServer } from "../tmuxSockets";
-
-async function until(
-  test: () => boolean,
-  ms: number,
-  what: string,
-): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!test()) {
-    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
+import { tmuxServerLog } from "../tmuxServer";
 
 describe(
   "a control client set aside with output queued for it",
@@ -80,21 +70,6 @@ describe(
       }
     };
 
-    /** The server's log, but for its record of the pane's output. */
-    const log = (): string =>
-      readdirSync(directory)
-        .filter((name) => name.startsWith("tmux-server-"))
-        .map((name) =>
-          readFileSync(join(directory, name), "utf8")
-            .split("\n")
-            .filter(
-              (line) => !/^\S+ (?:input_|screen_write_|grid_)/u.test(line),
-            )
-            .slice(-30)
-            .join("\n"),
-        )
-        .join("\n");
-
     const attach = (...flags: string[]): ChildProcess => {
       const client = spawn(
         TMUX as string,
@@ -122,11 +97,11 @@ describe(
     const write = async (command: string, marker: string): Promise<void> => {
       tmux("send-keys", "-t", "s", `${command}; echo ${marker}`, "Enter");
       await until(
+        `the pane's ${marker}`,
         () =>
           !alive() ||
           tmux("capture-pane", "-p", "-t", "s").split("\n").includes(marker),
         20_000,
-        `the pane's ${marker}`,
       );
     };
 
@@ -142,12 +117,12 @@ describe(
       const victim = attach();
       victim.stdout?.pause();
       await until(
+        "both control clients attached",
         () =>
           tmux("list-clients", "-F", "#{client_control_mode}")
             .split("\n")
             .filter((l) => l === "1").length === 2,
         10_000,
-        "both control clients attached",
       );
       const name = tmux("list-clients", "-F", "#{client_pid} #{client_name}")
         .split("\n")
@@ -170,6 +145,7 @@ describe(
       victim.stdout?.resume();
       let last = -1;
       await until(
+        "the client's queue written out",
         () => {
           if (!alive()) return true;
           const quiet = read === last;
@@ -177,13 +153,14 @@ describe(
           return quiet && read > 0;
         },
         20_000,
-        "the client's queue written out",
       );
 
       const survived = alive();
       expect(
         survived,
-        survived ? "" : `the tmux server exited; the end of its log:\n${log()}`,
+        survived
+          ? ""
+          : `the tmux server exited; the end of its log:\n${tmuxServerLog(directory)}`,
       ).toBe(true);
     });
   },

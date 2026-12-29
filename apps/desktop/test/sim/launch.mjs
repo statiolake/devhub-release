@@ -33,12 +33,12 @@
 // this writes that launcher as <root>/bin/devhub (the built CLI on this
 // app's control socket) and puts <root>/bin first on the app's PATH, which
 // its terminals and Agents inherit.
+import { freePort } from "../../src/main/loopback.ts";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { signalGroup } from "../../src/main/ownedProcess.testKit.ts";
 import {
-  freePort,
   installDevhub,
   portInUse,
   startApp,

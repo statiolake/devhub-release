@@ -9,13 +9,16 @@
  * the conversation it belongs to.
  */
 
+import { isJapanese, JAPANESE } from "../../model/japaneseText";
 import { bestFirst, matching } from "../../model/picker";
 import {
   mayStandInside,
   type SlashCommand,
   type Transcript,
-  type TranscriptEntry,
+  commandWord,
+  personText,
 } from "../../model/conversation";
+import type { CaretText } from "../../model/draft";
 
 /** A run of the text that is a command's or a skill's name after its trigger, known or not. */
 export interface NameToken {
@@ -31,9 +34,6 @@ export interface NameToken {
 /** The name being typed: it ends at the caret. */
 export type CompletionQuery = NameToken;
 
-const JAPANESE =
-  "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u3000-\\u303f\\uff00-\\uffef";
-const JAPANESE_CHAR = new RegExp(`[${JAPANESE}]`, "u");
 const NAME_END = new RegExp(`[\\s/$]|[${JAPANESE}]`, "u");
 
 /**
@@ -42,10 +42,10 @@ const NAME_END = new RegExp(`[\\s/$]|[${JAPANESE}]`, "u");
  * and not after what makes a path or URL (`src/foo`, `a/b`, `~/x`, `./x`,
  * `https://x`).
  */
-export function opensCommand(before: string): boolean {
+function opensCommand(before: string): boolean {
   if (before === "") return true;
   const last = [...before].pop()!;
-  return /[\s([{]/u.test(last) || JAPANESE_CHAR.test(last);
+  return /[\s([{]/u.test(last) || isJapanese(last);
 }
 
 /**
@@ -98,9 +98,9 @@ export function completed(
   text: string,
   query: CompletionQuery,
   command: SlashCommand,
-): { readonly text: string; readonly caret: number } {
+): CaretText {
   const rest = text.slice(query.end);
-  const word = `${command.trigger}${command.name}`;
+  const word = commandWord(command);
   const space = /^\s/u.test(rest) ? "" : " ";
   const head = `${text.slice(0, query.start)}${word}${space}`;
   return {
@@ -121,14 +121,6 @@ export function completions(
   return bestFirst(
     matching(query.name, offered, { text: (command) => command.name }),
   ).map((one) => one.item);
-}
-
-function personText(entry: TranscriptEntry): string | undefined {
-  return entry.kind === "user" &&
-    entry.parent === null &&
-    entry.origin === "person"
-    ? entry.text
-    : undefined;
 }
 
 /**

@@ -8,12 +8,13 @@
  * of the line before it (a blank line is emptied).
  */
 
-import { isVisual } from "../types";
+import { rangeInLine } from "../../../model/rangeInLine";
+import { isVisual, rangeStart } from "../types";
 import { spansOfLines } from "../lineSpans";
 import type { ChangeContext, OperatorTarget } from "../context";
 import { shiftLines } from "../indents";
 import { expandtab, shiftwidth, tabstop } from "../options/indent";
-import { startOfLine } from "../options/startofline";
+import { onLine } from "../options/startofline";
 import { formatSpans } from "../formatting";
 import { defineOperator } from "../registry";
 import { vcolOf, indentOf, isBlankLine } from "../text";
@@ -49,7 +50,7 @@ function shiftBlock(
     const start = range.startColumn - 1;
     // A line that ends before the block starts is left alone.
     if (start >= text.length) return;
-    const run = /^[ \t]*/u.exec(text.slice(start))?.[0] ?? "";
+    const run = indentOf(text.slice(start));
     const from = vcolOf(text, start, size);
     const oldWidth = vcolOf(text, start + run.length, size) - from;
     const next = indentOfCells(
@@ -59,22 +60,11 @@ function shiftBlock(
       from,
     );
     if (next === run) return;
-    ctx.edit(
-      {
-        startLineNumber: lineNumber,
-        startColumn: start + 1,
-        endLineNumber: lineNumber,
-        endColumn: start + run.length + 1,
-      },
-      next,
-    );
+    ctx.edit(rangeInLine(lineNumber, start + 1, start + run.length + 1), next);
   });
   const first = target.ranges[0];
   // The block's left edge stays where it was, the whitespace after it changes.
-  ctx.placeCursor(target.cursor, () => ({
-    lineNumber: first.startLineNumber,
-    column: first.startColumn,
-  }));
+  ctx.placeCursor(target.cursor, () => rangeStart(first));
 }
 
 /** Each target's cursor to its first line. */
@@ -83,10 +73,10 @@ function toFirstLines(
   targets: readonly OperatorTarget[],
 ): void {
   for (const target of targets)
-    ctx.placeCursor(target.cursor, {
-      lineNumber: linesOf(target)[0],
-      x: startOfLine(ctx, ctx.cursors.cursors[target.cursor]),
-    });
+    ctx.placeCursor(
+      target.cursor,
+      onLine(ctx, target.cursor, linesOf(target)[0]),
+    );
 }
 
 function shift(
@@ -129,10 +119,13 @@ export const reindentOperator = defineOperator({
     if (ctx.features.provides("rangeFormatting")) {
       formatSpans(ctx, spansOfLines(lines), (after) => {
         for (const target of targets) {
-          const x = startOfLine(ctx, ctx.cursors.cursors[target.cursor]);
-          const first = { lineNumber: linesOf(target)[0], column: 1 };
+          const { lineNumber, x } = onLine(
+            ctx,
+            target.cursor,
+            linesOf(target)[0],
+          );
           after.placeCursor(target.cursor, (placed) => ({
-            lineNumber: placed.map(first).lineNumber,
+            lineNumber: placed.map({ lineNumber, column: 1 }).lineNumber,
             x,
           }));
         }
@@ -157,15 +150,7 @@ export const reindentOperator = defineOperator({
       const next = blank ? "" : current;
       if (!blank) current = next;
       if (next === indent) continue;
-      ctx.edit(
-        {
-          startLineNumber: lineNumber,
-          startColumn: 1,
-          endLineNumber: lineNumber,
-          endColumn: indent.length + 1,
-        },
-        next,
-      );
+      ctx.edit(rangeInLine(lineNumber, 1, indent.length + 1), next);
     }
     toFirstLines(ctx, targets);
   },

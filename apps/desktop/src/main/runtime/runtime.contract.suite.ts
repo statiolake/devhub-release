@@ -20,7 +20,6 @@ import {
 	link,
 	lstat,
 	mkdir,
-	mkdtemp,
 	open,
 	readdir,
 	readFile,
@@ -31,14 +30,18 @@ import {
 	truncate,
 	writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeTempDir } from "../../model/temp.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalise } from "../cli/canonical.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, PortFailure } from "../terminal/ports.js";
 import type { ExecLimits, Runtime } from "./runtime.js";
-import { closed, nextMessage, testChannel } from "./ports.testKit.js";
+import {
+	closed,
+	nextMessage,
+	testChannel,
+} from "../../ipc/eventPort.testKit.js";
 import { ANY_VERSION, versionOf } from "./wholeFile.js";
 import { readText, writeNewText, writeText } from "./wholeText.js";
 import { versionsBy } from "./filesByCommand.js";
@@ -111,7 +114,7 @@ export function describeRuntimeContract(
 
 		beforeEach(async () => {
 			runtime = make();
-			scratch = await mkdtemp(join(tmpdir(), "devhub-runtime-"));
+			scratch = makeTempDir("devhub-runtime-");
 		});
 		afterEach(async () => {
 			await rm(scratch, { recursive: true, force: true });

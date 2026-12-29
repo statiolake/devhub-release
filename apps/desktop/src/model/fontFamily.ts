@@ -18,6 +18,8 @@
  * through TOML.
  */
 
+import { hasControlCharacter } from "./controlCharacters.js";
+
 /**
  * As many characters as DevHub will carry.
  *
@@ -27,14 +29,11 @@
  */
 export const MAX_FONT_FAMILY_LENGTH = 128;
 
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
-
 export function isValidFontFamily(value: string): boolean {
   return (
     value.trim().length > 0 &&
     [...value].length <= MAX_FONT_FAMILY_LENGTH &&
-    !CONTROL_CHARACTER.test(value)
+    !hasControlCharacter(value)
   );
 }
 
@@ -45,3 +44,22 @@ export function isValidFontFamily(value: string): boolean {
  * that someone typed a value and needs to know what would be accepted instead.
  */
 export const FONT_FAMILY_RULE = `フォントは CSS の font-family の値で書きます: 名前（Menlo、SF Mono、"Fira Code"）か、それをカンマで区切ったもの。空にはできず、制御文字は使えず、${String(MAX_FONT_FAMILY_LENGTH)} 文字までです。`;
+
+/** DevHub's monospace font as the settings have it (`[appearance] terminal_font_*`): what the terminals, the Editor and code everywhere are drawn in. */
+export interface MonospaceFont {
+  readonly family: string;
+  readonly size: number;
+  /** The row as a multiple of the font's line box (`terminal_line_height`). */
+  readonly lineHeight: number;
+}
+
+/** The monospace font every page wears: the terminal panes' own. */
+export const monospaceFontOf = (appearance: {
+  readonly terminalFontFamily: string;
+  readonly terminalFontSize: number;
+  readonly terminalLineHeight: number;
+}): MonospaceFont => ({
+  family: appearance.terminalFontFamily,
+  size: appearance.terminalFontSize,
+  lineHeight: appearance.terminalLineHeight,
+});

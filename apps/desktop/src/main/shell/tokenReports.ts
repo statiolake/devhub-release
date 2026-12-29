@@ -4,19 +4,16 @@
  * of this DevHub (its Agents, Workspaces, tasks and plan windows) is here.
  */
 
+import type { TokenQuery, TokenReport } from "../../model/tokenUsage.js";
 import { randomUUID } from "node:crypto";
-import {
-	agentId as parseAgentId,
-	type AgentId,
-	type SessionId,
-} from "../../model/ids.js";
+import { type AgentId, type SessionId } from "../../model/ids.js";
 import type { LateServices } from "./lateServices.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { Config } from "../../model/config.js";
 import {
 	accountWindows,
-	FIVE_HOUR_MINUTES,
-	WEEK_MINUTES,
+	planWindowOf,
+	type PlanWindow,
 } from "../../model/usage.js";
 import type { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { openMachines } from "./openMachines.js";
@@ -24,16 +21,15 @@ import type { UsageReadout } from "./usageReadout.js";
 import {
 	startTokenUsage,
 	type TokenUsage,
+	type ReportOptions,
 } from "../tokenUsage/tokenUsageWiring.js";
 import type {
 	HeardUse,
 	TokenReportContext,
 } from "../tokenUsage/tokenUsageService.js";
 import type { LiveRequest, UsedTokens } from "../../model/tokenRequest.js";
-import { ownerRole, type SessionOwner } from "../../model/tokenReport.js";
-import { machineRanOn } from "../../model/taskAgents.js";
+import { openOwner, recordedOwner } from "../tokenUsage/sessionOwners.js";
 import { isTokenCli } from "../../model/tokenTranscripts.js";
-import type { TokenQueryWire, TokenReportWire } from "../../ipc/tokenUsage.js";
 
 import type { Notices } from "./notices.js";
 
@@ -80,12 +76,8 @@ export class TokenReports {
 					runtime,
 				})),
 			agents: () =>
-				this.#ports
-					.model()
-					.workspaces.flatMap(({ agents }) =>
-						agents.flatMap(({ id }) => this.#counted(id) ?? []),
-					),
-			sessionOf: (agentId) => this.#ports.sessionNow(parseAgentId(agentId)),
+				this.#ports.model().agents.flatMap(({ id }) => this.#counted(id) ?? []),
+			sessionOf: (agentId) => this.#ports.sessionNow(agentId),
 			context: () => this.#context(),
 		});
 	}
@@ -93,25 +85,17 @@ export class TokenReports {
 	/** An Agent whose CLI's tokens are counted, and who it is; undefined: it is none, or closed. */
 	#counted(agentId: AgentId) {
 		const model = this.#ports.model();
-		const workspace = model.workspaces.find(({ agents }) =>
-			agents.some(({ id }) => id === agentId),
-		);
-		const agent = workspace?.agents.find(({ id }) => id === agentId);
-		if (workspace === undefined || agent === undefined) return undefined;
+		const place = model.agentPlace(agentId);
+		if (place === undefined) return undefined;
+		const { agent, workspace } = place;
 		const cli = agent.profile.kind;
 		if (!isTokenCli(cli)) return undefined;
-		const owner: SessionOwner = {
-			agentId: agent.id,
-			name: agent.name,
-			profile: agent.profile.displayName,
-			machine: workspace.machine,
-			workspaceId: workspace.id,
-			workspaceLabel: model.workspaceLabel(workspace.id),
-			role: ownerRole(
-				agent,
-				this.#ports.services.orchestrator.orchestratorAgentId,
-			),
-		};
+		const owner = openOwner(
+			model,
+			workspace,
+			agent,
+			this.#ports.services.orchestrator.orchestratorAgentId,
+		);
 		return { id: agent.id, cli, owner };
 	}
 
@@ -167,9 +151,9 @@ export class TokenReports {
 	 * window, and `devhub --tell usage --by …`.
 	 */
 	async report(
-		query: TokenQueryWire,
-		options?: { readonly remote?: "due" | "now"; readonly deadlineMs?: number },
-	): Promise<TokenReportWire> {
+		query: TokenQuery,
+		options?: ReportOptions,
+	): Promise<TokenReport> {
 		return this.#ports.services.tokenUsage.report(query, options);
 	}
 
@@ -177,19 +161,16 @@ export class TokenReports {
 	#context(): TokenReportContext {
 		// The open tasks: DevHub keeps no other.
 		const tasks = this.#ports.services.tasks.tasks();
-		const orchestratorId =
-			this.#ports.services.orchestrator.orchestratorAgentId;
+		const orchestrator = this.#ports.services.orchestrator.orchestratorAgentId;
 		const model = this.#ports.model();
-		const claude = this.#ports.usage.limits
-			.report()
-			.clis.find((one) => one.cli === "claude");
+		const claude = this.#ports.usage.limits.of("claude");
 		// A plan without a five-hour limit (Ultra) has no reset for it.
-		const resetOf = (minutes: number) =>
+		const resetOf = (which: PlanWindow) =>
 			accountWindows(claude?.windows ?? []).find(
-				(window) => window.durationMinutes === minutes,
+				(window) => planWindowOf(window) === which,
 			)?.resetsAt;
-		const fiveHour = resetOf(FIVE_HOUR_MINUTES);
-		const week = resetOf(WEEK_MINUTES);
+		const fiveHour = resetOf("five-hour");
+		const week = resetOf("weekly");
 		const claudeSettings = this.#ports.config().claude;
 		const showsApi =
 			claudeSettings.api_switch || claudeSettings.api_monthly_limit_usd > 0;
@@ -204,12 +185,7 @@ export class TokenReports {
 						},
 					}
 				: {}),
-			tasks: tasks.map((task) => ({
-				id: task.id,
-				title: task.title,
-				...(task.done === undefined ? {} : { done: true }),
-				agents: task.agents,
-			})),
+			tasks,
 			workspaces: model.workspaces.map((workspace) => ({
 				id: workspace.id,
 				label: model.workspaceLabel(workspace.id),
@@ -220,33 +196,13 @@ export class TokenReports {
 				...(fiveHour === undefined ? {} : { fiveHourResetsAt: fiveHour }),
 				...(week === undefined ? {} : { weekResetsAt: week }),
 			},
-			// A session no Agent was seen running: a task's binding recorded
-			// it, or DevHub wrote its Agent's metadata down.
-			ownerOf: (machine, cli, session) => {
-				for (const task of tasks)
-					for (const entry of task.agents)
-						if (
-							entry.sessions.includes(session) &&
-							machineRanOn(entry) === machine
-						)
-							return {
-								agentId: entry.agentId,
-								name: entry.name,
-								machine,
-								role: ownerRole(
-									{ id: entry.agentId, managed: true },
-									orchestratorId,
-								),
-							};
-				if (!isTokenCli(cli)) return undefined;
-				const record = this.#ports.recordOf(cli, session);
-				if (record?.name === undefined) return undefined;
-				return {
-					name: record.name,
+			ownerOf: (machine, cli, session) =>
+				recordedOwner(
+					{ tasks, recordOf: this.#ports.recordOf, orchestrator },
 					machine,
-					role: ownerRole({ managed: record.managed === true }, orchestratorId),
-				};
-			},
+					cli,
+					session,
+				),
 		};
 	}
 }

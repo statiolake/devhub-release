@@ -1,6 +1,7 @@
 /** A closed fold as Vim takes it, one line: to `j` `k`, a doubled operator's count, and every linewise target. */
 
-import type { TextBuffer } from "./buffer";
+import { lineEnd } from "./buffer";
+import type { Lines } from "./buffer";
 import type { View } from "./view";
 
 /**
@@ -10,15 +11,12 @@ import type { View } from "./view";
  */
 export function shownAsOne(
   view: Pick<View, "modelToView" | "viewLineRange" | "viewLineCount">,
-  lines: Pick<TextBuffer, "getLineCount" | "getLineMaxColumn">,
+  lines: Lines,
   line: number,
 ): { readonly startLine: number; readonly endLine: number } {
   const first = view.modelToView({ lineNumber: line, column: 1 }).viewLine;
   const startLine = view.viewLineRange(first).startLineNumber;
-  const row = view.modelToView({
-    lineNumber: startLine,
-    column: lines.getLineMaxColumn(startLine),
-  }).viewLine;
+  const row = view.modelToView(lineEnd(lines, startLine)).viewLine;
   const endLine =
     row >= view.viewLineCount()
       ? lines.getLineCount()

@@ -18,6 +18,8 @@
  *   engine's loop. A transcript never passes main.
  */
 
+import type { ExecRequest } from "../runtime/runtime.js";
+import type { ChildRequest } from "../terminal/childRun.js";
 import type { CodexNow } from "../agent/conversation/agentAdapter.js";
 import type { ProgramEnded } from "../../model/endedWords.js";
 import type { AgentId } from "../../model/ids.js";
@@ -32,7 +34,7 @@ import type { Transcript } from "../../model/conversation.js";
 import type { LiveRequest } from "../../model/tokenRequest.js";
 import type { Usage } from "../../model/usage.js";
 import type { ConversationEventBatch } from "../../ipc/conversation.js";
-import type { AppErrorWire } from "../../ipc/failure.js";
+import type { AppError } from "../../model/appError.js";
 import type { ConversationFacts } from "../agent/conversation/reading.js";
 import type { ConversationHandle } from "../agent/conversation/handle.js";
 import type { HostMethod } from "../agent/conversation/conversationHost.js";
@@ -113,7 +115,7 @@ export type ErrorWire =
 	| {
 			readonly kind: "named";
 			readonly name: string;
-			readonly wire: AppErrorWire;
+			readonly wire: AppError;
 	  }
 	/** Words written for a reader (`Refusal`): whose they are stays with them. */
 	| {
@@ -222,17 +224,12 @@ export type EngineQuestion =
 	 * (`AsidePorts.fork`), which main starts and ends: what came of it.
 	 */
 	| { readonly kind: "aside-fork"; readonly request: AsideFork }
-	| {
-			readonly kind: "exec";
-			readonly argv: readonly string[];
-			readonly cwd?: string;
-			readonly env?: Readonly<Record<string, string | undefined>>;
-			readonly stdin?: Uint8Array;
-			readonly timeoutMs: number;
-			readonly stdoutBytes: number;
-			readonly stderrBytes: number;
-			readonly overflow: "truncate" | "fail";
-	  }
+	| (Pick<ExecRequest, "argv" | "cwd" | "env"> &
+			Pick<ChildRequest, "stdoutBytes" | "stderrBytes" | "overflow"> & {
+				readonly kind: "exec";
+				readonly stdin?: Uint8Array;
+				readonly timeoutMs: number;
+			})
 	| {
 			readonly kind: "host";
 			readonly method: HostMethod;
@@ -282,14 +279,14 @@ export type FromEngine =
 	| { readonly type: "stream-cancel"; readonly stream: number };
 
 export type PageToEngine =
-	| { readonly type: "attach"; readonly agentId: string; readonly rid: number }
+	| { readonly type: "attach"; readonly agentId: AgentId; readonly rid: number }
 	/** Whether the conversation it attached is the one still followed. */
 	| {
 			readonly type: "still-followed";
-			readonly agentId: string;
+			readonly agentId: AgentId;
 			readonly rid: number;
 	  }
-	| { readonly type: "detach"; readonly agentId: string };
+	| { readonly type: "detach"; readonly agentId: AgentId };
 
 export type EngineToPage =
 	/** Every event up to now was sent before it. */

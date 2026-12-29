@@ -1,7 +1,7 @@
 /**
  * That every reason the model can compute is a reason a person can read.
  *
- * `model/wire.test.ts` pins the other half: the diagnostic crosses the wire
+ * `main/shell/snapshotWire.test.ts` pins the other half: the diagnostic crosses the wire
  * with the state that carries it, instead of being dropped and the tag
  * arriving alone. The two together are the rule — a stop or a close that
  * failed says *why*, in one vocabulary, wherever it is shown.

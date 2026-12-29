@@ -12,7 +12,7 @@
 
 import { KeyedListeners } from "../../model/listeners";
 import type { WorkspaceId } from "../../model/ids";
-import { pageKey, type PageKind } from "../../model/pageKinds";
+import { pageKey, type PageKind, type PlacedPage } from "../../model/pageKinds";
 
 /** A slot came (an element) or went (undefined). */
 export type SlotListener = (
@@ -23,12 +23,7 @@ export type SlotListener = (
 
 const placed = new Map<
   string,
-  {
-    readonly workspaceId: WorkspaceId;
-    readonly of: PageKind;
-    readonly page: string;
-    readonly element: HTMLElement;
-  }
+  PlacedPage & { readonly element: HTMLElement }
 >();
 const listeners = new KeyedListeners<PageKind, SlotListener>();
 

@@ -36,6 +36,7 @@ import {
 	repository,
 	TRUSTING,
 	eachWithARepository,
+	originWith,
 } from "./gitRepository.testKit.js";
 
 eachWithARepository();
@@ -385,20 +386,6 @@ describe("a branch for work with no Issue yet", () => {
 });
 
 describe("a branch that already exists somewhere", () => {
-	/** A bare `origin` with one branch on it that this clone does not have. */
-	async function originWith(branch: string): Promise<string> {
-		const origin = join(parent, "origin.git");
-		await runGit(command, ["init", "--bare", "-b", "main", origin]);
-		await runGit(command, ["remote", "add", "origin", origin], {
-			cwd: repository,
-		});
-		await runGit(command, ["push", "origin", `main:${branch}`], {
-			cwd: repository,
-		});
-		await runGit(command, ["fetch", "origin"], { cwd: repository });
-		return origin;
-	}
-
 	it("is checked out into a worktree rather than started again", async () => {
 		// The pull request case: the branch is somebody's work, on origin and not
 		// here. A new branch of the same name would be an empty worktree under a

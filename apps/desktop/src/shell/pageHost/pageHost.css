@@ -56,7 +56,7 @@
 }
 
 .browser-page-slot {
-  outline: 1px solid var(--browser-line);
+  outline: var(--hairline) solid var(--browser-line);
 }
 
 .browser-page-slot::before {
@@ -140,7 +140,7 @@
 /* The chrome's foot: room for the one hairline where the page begins (what
    is under it is foreign content), which the slot draws. */
 .browser-chrome {
-  border-bottom: 1px solid transparent;
+  border-bottom: var(--hairline) solid transparent;
 }
 
 /* The address is the one field (`.mac-field`), filling the room, 8 from
@@ -162,13 +162,8 @@
   flex: 1;
 }
 
-/* An operated page's address waits for the take-over: the field's
-   disabled look (`.mac-field:disabled`), on the label that is the field. */
-.browser-address:has(input:disabled) {
-  border-color: var(--line-soft);
-  background: var(--field-disabled);
-}
-
+/* An operated page's address waits for the take-over: disabled, as the
+   field it is in (`fields.css`). */
 .browser-address input:disabled {
   color: var(--tertiary);
 }
@@ -181,7 +176,7 @@
   right: 0;
   left: 0;
   display: flex;
-  max-height: 40vh;
+  max-height: calc(var(--window-share) * var(--window-height));
   flex-direction: column;
 }
 
@@ -218,13 +213,6 @@
   white-space: nowrap;
 }
 
-.browser-who-dot {
-  width: var(--space-2);
-  height: var(--space-2);
-  border-radius: var(--radius-pill);
-  background: currentColor;
-}
-
 /* The new tab button at the toolbar's end. */
 .browser-toolbar-end {
   display: inline-flex;
@@ -241,11 +229,7 @@
     var(--accent) var(--ink-tint),
     var(--surface)
   );
-  --browser-line: color-mix(
-    in srgb,
-    var(--accent) var(--ink-colour-line),
-    transparent
-  );
+  --browser-line: var(--accent-line);
 }
 
 .browser-pane[data-state="operated"] .browser-who {
@@ -279,7 +263,7 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--hairline) solid var(--line);
   background: var(--surface);
 }
 
@@ -337,9 +321,6 @@
   display: block;
   max-height: calc(4 * var(--leading));
   overflow-y: auto;
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
   font-size: var(--text-small);
   font-weight: var(--weight-semibold);
   overflow-wrap: anywhere;
@@ -401,7 +382,7 @@
 /* Under the toolbar, in DevHub's chrome (the page is seen below it): what
    picking says, the comments, Send (`--over-page-pin`). */
 .browser-comments {
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--hairline) solid var(--line);
   background: var(--surface);
 }
 
@@ -441,7 +422,7 @@
 }
 
 .browser-comments-list {
-  max-height: 40vh;
+  max-height: calc(var(--window-share) * var(--window-height));
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -453,7 +434,7 @@
   align-items: flex-start;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--line);
+  border-top: var(--hairline) solid var(--line);
 }
 
 .browser-comment-pin {
@@ -497,7 +478,6 @@
 
 .browser-comment-element code {
   flex: none;
-  font-family: var(--font-mono);
   font-size: var(--text-caption);
 }
 
@@ -520,11 +500,7 @@
 }
 
 .browser-comment-where:is([data-where="gone"], [data-where="unreachable"]) {
-  background: color-mix(
-    in srgb,
-    var(--severity-error) var(--ink-tint),
-    transparent
-  );
+  background: var(--severity-error-wash);
   color: var(--severity-error);
 }
 
@@ -592,14 +568,6 @@
 /* The transcript starts under the members' bar, not under a pane's handle. */
 .group-transcript {
   padding-top: var(--space-4);
-}
-
-/* Who said it, over what was said: a quiet line, the handle a link. */
-.group-said {
-  margin-bottom: var(--space-1);
-  color: var(--secondary);
-  font-size: var(--text-caption);
-  line-height: var(--leading-tight);
 }
 
 /* The speaker's name is a link with a hover ground of its own: its words

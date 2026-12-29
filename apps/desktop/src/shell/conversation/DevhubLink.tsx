@@ -22,40 +22,42 @@
  * quiet Not found.
  */
 
+import { whileAsked } from "../useReading";
+import type { WorkspaceId, AgentId, SessionId } from "../../model/ids.js";
 import { taskMark } from "../../model/orchestrationIds";
 import { shortId } from "../../model/idNames.js";
-import { closedRef } from "../../model/archive";
+import { closedRef, type ClosedKind } from "../../model/archive";
+import { expandDateTemplate } from "../../model/dateTemplate";
 import { recordedTime } from "../../model/clockTime";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { baseName } from "../../model/pathNames";
 import {
   formatDevhubLink,
   linkToTarget,
-  onThisMac,
   parseDevhubLink,
   positionSuffix,
   resolveDevhubLink,
   type LinkPlaces,
   type ResolvedLink,
   linkTargetName,
+  isArchived,
 } from "../../model/devhubLink";
+import { onThisMac } from "../../model/location";
 import type { ClosedLink } from "../../model/archive";
 import { PLACE_KIND_LABEL, PlaceChip } from "../components/PlaceChip";
 import { createPublishedContext } from "../model/publishedValue";
 import { devhubMenu, linkMenuHandlers, type ShowMenu } from "./linkMenu";
 import type { BrowserOpener } from "../../model/fileOpeners";
+import { ORCHESTRATOR_NAME } from "../../model/windowTitles.js";
 
 export interface DevhubLinkActs {
   readonly places: LinkPlaces;
   /** Go there, as an explicit move. Rejects with what went wrong. */
   readonly navigate: (target: ResolvedLink) => Promise<void>;
   /** The open agent running `session`, or `null` (asked of main). */
-  readonly sessionAgent: (session: string) => Promise<string | null>;
+  readonly sessionAgent: (session: SessionId) => Promise<AgentId | null>;
   /** Task or escalation `id` closed, as main keeps it, or `null` (`ClosedLink`). */
-  readonly closed: (
-    kind: "task" | "escalation",
-    id: number,
-  ) => Promise<ClosedLink | null>;
+  readonly closed: (kind: ClosedKind, id: number) => Promise<ClosedLink | null>;
   readonly reportFailure: (error: unknown) => void;
   /** Copy Link / Copy Markdown Link, through main, with its notice. */
   readonly copyLink: (link: string, markdown: boolean) => Promise<void>;
@@ -70,7 +72,7 @@ export interface DevhubLinkActs {
   readonly openFileIn?: (
     path: string,
     where: BrowserOpener,
-    workspaceId: string,
+    workspaceId: WorkspaceId,
   ) => Promise<void>;
 }
 
@@ -98,6 +100,45 @@ function Missing({
       <span className="mac-place-missing-mark">見つかりません</span>
     </span>
   );
+}
+
+/**
+ * How a link to `target` is followed: its press goes there; its right-click
+ * (or Shift+F10, ⌘C on it focused) offers Open, Copy Link and Copy Markdown
+ * Link — the Sidebar row menu's words (`linkMenu.ts`).
+ */
+export function linkHandlers(target: ResolvedLink, links: DevhubLinkActs) {
+  const open = () => links.navigate(target);
+  const { openFileIn } = links;
+  const { onContextMenu, onKeyDown } = linkMenuHandlers(
+    () =>
+      devhubMenu(formatDevhubLink(linkToTarget(target)), {
+        open,
+        copyLink: links.copyLink,
+        ...(target.kind !== "file"
+          ? {}
+          : {
+              file: target.path,
+              ...(openFileIn === undefined || !onThisMac(target.workspace)
+                ? {}
+                : {
+                    openIn: (file: string, where: BrowserOpener) =>
+                      openFileIn(file, where, target.workspace.id),
+                  }),
+            }),
+      }),
+    links.showContextMenu,
+    links.reportFailure,
+  );
+  return {
+    onPress: (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void open().catch(links.reportFailure);
+    },
+    onContextMenu,
+    onKeyDown,
+  };
 }
 
 function Chip({
@@ -143,49 +184,19 @@ function Chip({
           </>
         );
       case "orchestrator":
-        return <span className="mac-place-chip-name">Orchestrator</span>;
+        return <span className="mac-place-chip-name">{ORCHESTRATOR_NAME}</span>;
       case "session":
         return (
           <span className="mac-place-chip-name">{shortId(target.session)}</span>
         );
     }
   })();
-  const open = () => links.navigate(target);
-  // A right-click (or Shift+F10, ⌘C on it focused): Open, Copy Link, Copy
-  // Markdown Link — the Sidebar row menu's words (`linkMenu.ts`).
-  const { openFileIn } = links;
-  const menu = linkMenuHandlers(
-    () =>
-      devhubMenu(formatDevhubLink(linkToTarget(target)), {
-        open,
-        copyLink: links.copyLink,
-        ...(target.kind !== "file"
-          ? {}
-          : {
-              file: target.path,
-              ...(openFileIn === undefined || !onThisMac(target.workspace)
-                ? {}
-                : {
-                    openIn: (file: string, where: BrowserOpener) =>
-                      openFileIn(file, where, target.workspace.id),
-                  }),
-            }),
-      }),
-    links.showContextMenu,
-    links.reportFailure,
-  );
   return (
     <PlaceChip
       kind={target.kind}
       status={target.kind === "agent" ? target.agent.drawn.status : undefined}
       label={`${PLACE_KIND_LABEL[target.kind]} ${linkTargetName(target)}`}
-      onPress={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        void open().catch(links.reportFailure);
-      }}
-      onContextMenu={menu.onContextMenu}
-      onKeyDown={menu.onKeyDown}
+      {...linkHandlers(target, links)}
     >
       {label}
     </PlaceChip>
@@ -199,26 +210,21 @@ function SessionChip({
   children,
   href,
 }: {
-  readonly session: string;
+  readonly session: SessionId;
   readonly links: DevhubLinkActs;
   readonly children?: ReactNode;
   readonly href: string;
 }) {
   const [agentId, setAgentId] = useState<string | null | undefined>(undefined);
-  useEffect(() => {
-    let live = true;
-    links.sessionAgent(session).then(
-      (found) => {
-        if (live) setAgentId(found);
-      },
-      () => {
-        if (live) setAgentId(null);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [links, session]);
+  useEffect(
+    () =>
+      whileAsked(links.sessionAgent(session), setAgentId, {
+        draw: () => {
+          setAgentId(null);
+        },
+      }),
+    [links, session],
+  );
   if (agentId === null) return <Missing href={href}>{children}</Missing>;
   if (agentId === undefined)
     return <Chip target={{ kind: "session", session }} links={links} />;
@@ -228,12 +234,6 @@ function SessionChip({
   );
   if (!resolved.found) return <Missing href={href}>{children}</Missing>;
   return <Chip target={resolved.target} links={links} />;
-}
-
-/** When it closed, as a chip says it: the day (`YYYY-MM-DD`, local). */
-function closedDay(at: number): string {
-  const day = new Date(at);
-  return `${String(day.getFullYear())}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
 }
 
 /**
@@ -248,7 +248,7 @@ function ClosedChip({
   children,
   href,
 }: {
-  readonly kind: "task" | "escalation";
+  readonly kind: ClosedKind;
   readonly id: number;
   readonly links: DevhubLinkActs;
   readonly children?: ReactNode;
@@ -257,24 +257,19 @@ function ClosedChip({
   const [closed, setClosed] = useState<ClosedLink | null | undefined>(
     undefined,
   );
-  useEffect(() => {
-    let live = true;
-    links.closed(kind, id).then(
-      (found) => {
-        if (live) setClosed(found);
-      },
-      () => {
-        if (live) setClosed(null);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [links, kind, id]);
+  useEffect(
+    () =>
+      whileAsked(links.closed(kind, id), setClosed, {
+        draw: () => {
+          setClosed(null);
+        },
+      }),
+    [links, kind, id],
+  );
   if (closed === undefined || closed === null)
     return <Missing href={href}>{children}</Missing>;
   const ref = closedRef(closed);
-  const when = `${closed.how} ${closedDay(closed.at)}`;
+  const when = `${closed.how} ${expandDateTemplate("YYYY-MM-DD", new Date(closed.at))}`;
   return (
     <PlaceChip
       kind={kind}
@@ -310,7 +305,7 @@ export function DevhubLink({
   const resolved = resolveDevhubLink(parsed.link, links.places);
   if (resolved.found) return <Chip target={resolved.target} links={links} />;
   const link = parsed.link;
-  if (link.kind === "task" || link.kind === "escalation")
+  if (isArchived(link))
     return (
       <ClosedChip kind={link.kind} id={link.id} links={links} href={href}>
         {children}

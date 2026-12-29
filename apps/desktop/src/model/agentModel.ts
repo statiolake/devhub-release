@@ -17,8 +17,14 @@
  * cannot be read as another flag.
  */
 
+import type { AgentProfileId } from "./ids.js";
 import type { AgentProfileKind } from "./agentProfile.js";
-import { argumentValue, namedOnCommandLine } from "./cliDefaults.js";
+import {
+  argumentValue,
+  namedOnCommandLine,
+  withoutFlag,
+  CLAUDE_FLAGS,
+} from "./cliDefaults.js";
 
 /**
  * The model a start runs on over its profile's own, and whether the start
@@ -57,7 +63,7 @@ export function modelProblem(name: string): string | undefined {
  */
 export function modelKindProblem(
   kind: string,
-  profile: string,
+  profile: AgentProfileId,
 ): string | undefined {
   if (kind === "claude") return undefined;
   return `--model は Claude のプロファイル用です。'${profile}' は ${kind} を動かし、そのモデルは DevHub が選びません (プロファイル自身の引数で設定するか、--model を外してください)`;
@@ -65,7 +71,7 @@ export function modelKindProblem(
 
 /** The model `args` start Claude on (the last `--model`), if they name one. */
 export function modelOf(args: readonly string[]): string | undefined {
-  const value = argumentValue(args, "--model")?.trim();
+  const value = argumentValue(args, CLAUDE_FLAGS.model)?.trim();
   return value === undefined || value === "" ? undefined : value;
 }
 
@@ -85,7 +91,7 @@ export function withModel(
   args: readonly string[],
   model: string,
 ): readonly string[] {
-  return withArgument(args, "--model", model);
+  return withArgument(args, CLAUDE_FLAGS.model, model);
 }
 
 /** `args` with `value` as the one `flag` in them, at the end. */
@@ -94,17 +100,7 @@ export function withArgument(
   flag: string,
   value: string,
 ): readonly string[] {
-  const kept: string[] = [];
-  for (let at = 0; at < args.length; at += 1) {
-    const arg = args[at]!;
-    if (arg === flag) {
-      at += 1;
-      continue;
-    }
-    if (arg.startsWith(`${flag}=`)) continue;
-    kept.push(arg);
-  }
-  return [...kept, flag, value];
+  return [...withoutFlag(args, flag).args, flag, value];
 }
 
 /**

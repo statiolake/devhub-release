@@ -7,6 +7,7 @@
  * everything, and the two that a renderer must never be left to guess at.
  */
 
+import { agentRefusal } from "../../model/requestRefusals.js";
 import { machineOfHost } from "../../model/machineId.js";
 import { describe, expect, it } from "vitest";
 import { agentId as parseAgentId } from "../../model/ids.js";
@@ -16,7 +17,6 @@ import { portFailure } from "../terminal/ports.js";
 import { agentSubject, portRefusal, refusalWire } from "./agentFailure.js";
 import { SessionNotResumable } from "../agent/conversation/failures.js";
 import { errorWire, errorWireAt } from "../../model/failure.js";
-import { agentRefusal } from "../../model/wire.js";
 import { bothRead } from "../../model/refusal.js";
 import { agentFailureSummary } from "../../model/agentFailureWords.js";
 

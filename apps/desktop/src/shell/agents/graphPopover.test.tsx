@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 
 import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import type { ComponentProps } from "react";
-import { installResizeObserver } from "../conversation/surface.testKit";
 import { GraphPopover } from "./GraphPopover";
-
-beforeAll(installResizeObserver);
 
 type Props = ComponentProps<typeof GraphPopover>;
 

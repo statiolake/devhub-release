@@ -5,6 +5,8 @@
  * one use.
  */
 
+import { anExecResult } from "../runtime/runtime.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { Buffer } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentGrant } from "../../model/grants.js";
@@ -19,7 +21,6 @@ import { execWithSecrets } from "./exec.js";
 import {
 	AGENT,
 	type Fake,
-	hostKey,
 	knownLine,
 	loginData,
 	personAgent,
@@ -30,6 +31,7 @@ import {
 } from "./ssh/sshSecrets.testKit.js";
 import { SIGN_RESPONSE } from "./ssh/sshAgent.js";
 import { join } from "node:path";
+import { hostKey } from "./ssh/sshKeys.testKit.js";
 
 // The clipboard of an app that does not run here (`clipboardKept.test.ts`).
 vi.mock("../browser/clipboardKept.js", () => ({
@@ -77,8 +79,8 @@ function page(typed: string[]): BrowserTab {
 function fill(fake: Fake, typed: string[]): FillContext {
 	return {
 		tab: page(typed),
-		workspaceId: "w1",
-		agentId: "agent-1",
+		workspaceId: aWorkspaceId("w1"),
+		agentId: anAgentId("agent-1"),
 		agentName: "agent-1",
 		road: "cli",
 		credentials: fake.credentials,
@@ -103,7 +105,9 @@ interface Road {
 
 /** One signature on a connection bound to its host, with the last key listed. */
 async function signature(fake: Fake, host: ReturnType<typeof hostKey>) {
-	const path = fake.ssh.agentEnvironment("agent-1")["SSH_AUTH_SOCK"]!;
+	const path = fake.ssh.agentEnvironment(anAgentId("agent-1"))[
+		"SSH_AUTH_SOCK"
+	]!;
 	const id = Buffer.from("s");
 	const bound = await session(path);
 	await bound.bind(host, id);
@@ -135,18 +139,15 @@ const ROADS: readonly Road[] = [
 					runtime: {
 						names: {},
 						exec: () =>
-							Promise.resolve({
-								code: 0,
-								signal: null,
-								stdout: Buffer.from("/home/user/.devhub/secrets/x\n"),
-								stderr: Buffer.alloc(0),
-							}),
+							Promise.resolve(
+								anExecResult({ stdout: "/home/user/.devhub/secrets/x\n" }),
+							),
 					},
 				},
 				{
-					agentId: "agent-1",
+					agentId: anAgentId("agent-1"),
 					agentName: "agent-1",
-					workspaceId: "w1",
+					workspaceId: aWorkspaceId("w1"),
 					env: [{ name: "TOKEN", ref: REF }],
 					argv: ["true"],
 					cwd: "/work",

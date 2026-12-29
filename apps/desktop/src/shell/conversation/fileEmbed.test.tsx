@@ -11,10 +11,9 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EmbedFileWire } from "../../ipc/embeds";
 import { ConversationActionsProvider } from "./ConversationContext";
-import type { ConversationActions } from "./ConversationContext";
 import { EMBED_POLL_MS, isLocalSource } from "./FileEmbed";
 import { Markdown } from "./Markdown";
-import { fakeActions } from "./surface.testKit";
+import { fakeActions, type FakeActions } from "./surface.testKit";
 
 const SVG = (word: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><text>${word}</text></svg>`;
@@ -48,7 +47,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function draw(source: string, actions: ConversationActions) {
+function draw(source: string, actions: FakeActions) {
   return render(
     <ConversationActionsProvider value={actions}>
       <Markdown source={source} streaming={false} />
@@ -163,14 +162,14 @@ describe("a file an answer embeds", () => {
     const drawn = filesAt({ "/w/arch.svg": file(SVG("drawn"), "1") });
     // The second file's bytes never arrive.
     const read = drawn.readEmbedFile;
-    const live: ConversationActions = {
+    const live: FakeActions = {
       ...drawn,
       resolvePaths: (_cwd, paths) =>
         Promise.resolve(paths.map((path) => `/w/${path}`)),
       readEmbedFile: (path) =>
         path === "/w/late.svg" ? new Promise(() => undefined) : read(path),
     };
-    const page = (actions: ConversationActions) => (
+    const page = (actions: FakeActions) => (
       <ConversationActionsProvider value={actions}>
         <Markdown
           source={"![](arch.svg)\n\n![](late.svg)\n"}

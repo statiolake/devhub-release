@@ -5,10 +5,26 @@
  * virtual text as each window's decorations.
  */
 
+import { severityClass } from "../../shell/components/SeverityMark";
+import { rangeInLine } from "../../model/rangeInLine";
+import { firstSaid } from "../../model/cutText";
+import { lineEnd } from "../core/buffer";
 import type { Decoration } from "../../../../../packages/extension-api/devhub";
 import { SEVERITY_RANK, type Diagnostic } from "../../model/languageRequests";
 import type { DiagnosticDrawing } from "../core/options/diagnosticopt";
 import { monaco } from "../monaco/load";
+
+/** A severity as Monaco names it. */
+export function markerSeverity(
+  severity: Diagnostic["severity"],
+): monaco.MarkerSeverity {
+  return {
+    error: monaco.MarkerSeverity.Error,
+    warning: monaco.MarkerSeverity.Warning,
+    info: monaco.MarkerSeverity.Info,
+    hint: monaco.MarkerSeverity.Hint,
+  }[severity];
+}
 
 /** A diagnostic as Monaco's marker: the squiggle takes the theme's role for its severity. */
 export function markerOf(d: Diagnostic): monaco.editor.IMarkerData {
@@ -17,12 +33,7 @@ export function markerOf(d: Diagnostic): monaco.editor.IMarkerData {
     startColumn: d.range.startColumn,
     endLineNumber: d.range.endLineNumber,
     endColumn: d.range.endColumn,
-    severity: {
-      error: monaco.MarkerSeverity.Error,
-      warning: monaco.MarkerSeverity.Warning,
-      info: monaco.MarkerSeverity.Info,
-      hint: monaco.MarkerSeverity.Hint,
-    }[d.severity],
+    severity: markerSeverity(d.severity),
     message: d.message,
     ...(d.source === undefined ? {} : { source: d.source }),
     ...(d.code === undefined ? {} : { code: d.code }),
@@ -77,7 +88,7 @@ export function virtualTextOf(onLine: readonly Diagnostic[]): {
     SEVERITY_RANK[b.severity] < SEVERITY_RANK[a.severity] ? b : a,
   );
   return {
-    text: `${worst.message.split("\n")[0]}${onLine.length > 1 ? ` +${String(onLine.length - 1)}` : ""}`,
+    text: `${firstSaid(worst.message)}${onLine.length > 1 ? ` +${String(onLine.length - 1)}` : ""}`,
     severity: worst.severity,
   };
 }
@@ -109,19 +120,14 @@ export class WindowDiagnostics {
       byLine.set(line, [...(byLine.get(line) ?? []), d]);
     }
     for (const [line, onLine] of byLine) {
-      const range = {
-        startLineNumber: line,
-        startColumn: 1,
-        endLineNumber: line,
-        endColumn: 1,
-      };
+      const range = rangeInLine(line, 1, 1);
       if (drawing.signs) {
         const { severity } = virtualTextOf(onLine);
         // The severity's icon (`macos.css`, `.mac-severity-*`).
         decorations.push({
           range,
           options: {
-            glyphMarginClassName: `devhub-sign mac-severity mac-severity-${severity}`,
+            glyphMarginClassName: `devhub-sign ${severityClass(severity)}`,
           },
         });
       }
@@ -210,14 +216,11 @@ class InlineDiagnostics {
     const chips: HTMLElement[] = [];
     for (const item of this.#items) {
       if (model === null || item.line > model.getLineCount()) continue;
-      const end = editor.getScrolledVisiblePosition({
-        lineNumber: item.line,
-        column: model.getLineMaxColumn(item.line),
-      });
+      const end = editor.getScrolledVisiblePosition(lineEnd(model, item.line));
       if (end === null || end.top + end.height < 0 || end.top > layout.height)
         continue;
       const chip = document.createElement("span");
-      chip.className = `devhub-diagnostic-inline mac-severity mac-severity-${item.severity}`;
+      chip.className = `devhub-diagnostic-inline ${severityClass(item.severity)}`;
       chip.textContent = item.text;
       chip.title = item.text;
       const at = end.left - left;

@@ -33,6 +33,8 @@
  * Pure: the board in, positions out.
  */
 
+import { median } from "../../model/median";
+import { joinedShort } from "../../model/gateTerms";
 import {
   refId,
   taskRef,
@@ -52,12 +54,15 @@ import type {
   TaskWire,
 } from "../../ipc/orchestratorBoard";
 
+/** What a gate is called. */
+export const gateWords = (id: number): string => `ゲート ${String(id)}`;
+
 /**
  * What a node is, at a glance: a task's state (`model/taskState.ts`, by
  * the one function), or a gate. `none`: a task with no state (a DevHub bug
  * being repaired): no word.
  */
-export type GraphNodeState = Exclude<TaskStateKind, "done"> | "gate" | "none";
+export type GraphNodeState = TaskStateKind | "gate" | "none";
 
 export interface GraphNode {
   /** `t12`, `g3`. */
@@ -138,10 +143,11 @@ interface Draft {
   readonly preds: string[];
 }
 
+/** What of the board the plan is drawn from. */
+export type PlannedBoard = Pick<OrchestratorBoardWire, "tasks" | "plan">;
+
 /** The open tasks and unmet gates of `board`, laid out (see the module). */
-export function planGraph(
-  board: Pick<OrchestratorBoardWire, "tasks" | "plan">,
-): PlanGraph {
+export function planGraph(board: PlannedBoard): PlanGraph {
   const tasks = board.tasks;
   const gates = board.plan.gates;
   const drafts = new Map<string, Draft>();
@@ -158,7 +164,7 @@ export function planGraph(
         label: taskMark(task.id),
         title: task.title,
         // Its state, by the one function (`taskStateOf`), as main read it.
-        state: task.state.kind === "done" ? "none" : task.state.kind,
+        state: task.state.kind,
         stalled: false,
         ...(risk !== undefined && risk !== "scope_conflict" ? { risk } : {}),
         ...(task.pinned === true ? { pinned: true as const } : {}),
@@ -310,17 +316,12 @@ export function planGraph(
       return;
     }
     const wanted = row.map((item) => {
-      const from = above(item)
-        .filter((one) => topOf.has(one))
-        .map(centre)
-        .sort((a, b) => a - b);
-      const median =
-        from.length === 0
-          ? PAD + heightOf(item) / 2
-          : from.length % 2 === 1
-            ? from[(from.length - 1) / 2]!
-            : (from[from.length / 2 - 1]! + from[from.length / 2]!) / 2;
-      return median - heightOf(item) / 2;
+      const from = median(
+        above(item)
+          .filter((one) => topOf.has(one))
+          .map(centre),
+      );
+      return from === undefined ? PAD : from - heightOf(item) / 2;
     });
     const down = [...wanted];
     for (let at = 1; at < row.length; at += 1)
@@ -354,12 +355,11 @@ export function planGraph(
       order += 1;
     }
   });
-  const middle = (item: string) => topOf.get(item)! + heightOf(item) / 2;
   // Each line leaves its source and enters its target at a point of its
   // own, spread along the node's side in the order of the next point the
   // other lines go to, so lines into a join stay apart to the end.
   const port = (node: string, ends: readonly string[], other: string) => {
-    const sorted = [...ends].sort((a, b) => middle(a) - middle(b));
+    const sorted = [...ends].sort((a, b) => centre(a) - centre(b));
     const index = sorted.indexOf(other);
     const inset = 10;
     const span = NODE_HEIGHT - inset * 2;
@@ -379,7 +379,7 @@ export function planGraph(
     const parts = [`M ${String(x)} ${String(y)}`];
     for (const dummy of chain.slice(1, -1)) {
       const layer = Number(dummy.slice(dummy.lastIndexOf("@") + 1));
-      const cy = middle(dummy);
+      const cy = centre(dummy);
       parts.push(curve(x, y, leftOf(layer), cy));
       parts.push(`L ${String(leftOf(layer) + NODE_WIDTH)} ${String(cy)}`);
       x = leftOf(layer) + NODE_WIDTH;
@@ -400,8 +400,8 @@ function gateDraft(gate: GateWire): Draft {
     node: {
       ref: gate.ref,
       kind: "gate",
-      label: `ゲート ${String(gate.id)}`,
-      title: gate.conditions.map((one) => one.short).join(" / "),
+      label: gateWords(gate.id),
+      title: joinedShort(gate.conditions.map((one) => one.short)),
       state: "gate",
       by: gate.by,
       stalled: gate.stalled === true,
@@ -410,22 +410,4 @@ function gateDraft(gate: GateWire): Draft {
     },
     preds: [...gate.after],
   };
-}
-
-/** How many pairs of lines cross between two adjacent layers (for tests). */
-export function crossings(graph: PlanGraph): number {
-  const byRef = new Map(graph.nodes.map((one) => [one.ref, one]));
-  const spans = graph.edges
-    .map((edge) => ({ from: byRef.get(edge.from)!, to: byRef.get(edge.to)! }))
-    .filter((one) => one.to.layer === one.from.layer + 1);
-  let count = 0;
-  for (let i = 0; i < spans.length; i += 1)
-    for (let j = i + 1; j < spans.length; j += 1) {
-      const a = spans[i]!;
-      const b = spans[j]!;
-      if (a.from.layer !== b.from.layer) continue;
-      if ((a.from.order - b.from.order) * (a.to.order - b.to.order) < 0)
-        count += 1;
-    }
-  return count;
 }

@@ -4,7 +4,7 @@
  */
 
 import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
-import { field, stringField } from "./wire.js";
+import { objectsField, stringField } from "./wire.js";
 import {
 	EMPTY_SESSION,
 	type AgentSetting,
@@ -12,11 +12,7 @@ import {
 } from "../../../../model/conversation.js";
 
 export class AcpSettings {
-	private current: {
-		model: AgentSetting;
-		effort: AgentSetting;
-		mode: AgentSetting;
-	} = {
+	private current: Record<SettingName, AgentSetting> = {
 		model: EMPTY_SESSION.model,
 		effort: EMPTY_SESSION.effort,
 		mode: EMPTY_SESSION.mode,
@@ -58,11 +54,9 @@ export class AcpSettings {
 								: undefined;
 				if (which === undefined) continue;
 				if (which === "effort") this.effortOption = stringField(option, "id");
-				const choices = field(option, "options");
 				this.current[which] = {
 					current: stringField(option, "currentValue"),
-					choices: (Array.isArray(choices) ? choices : []).flatMap((choice) => {
-						if (!isJsonObject(choice)) return [];
+					choices: objectsField(option, "options").flatMap((choice) => {
 						const value = stringField(choice, "value");
 						if (value === undefined) return [];
 						const detail = stringField(choice, "description");
@@ -79,11 +73,10 @@ export class AcpSettings {
 		}
 		// The older `modes` shape, which ACP keeps beside config options.
 		if (isJsonObject(modes) && this.current.mode.choices.length === 0) {
-			const available = field(modes, "availableModes");
 			this.current.mode = {
 				current: stringField(modes, "currentModeId"),
-				choices: (Array.isArray(available) ? available : []).flatMap((mode) =>
-					isJsonObject(mode) && stringField(mode, "id") !== undefined
+				choices: objectsField(modes, "availableModes").flatMap((mode) =>
+					stringField(mode, "id") !== undefined
 						? [
 								{
 									id: stringField(mode, "id")!,

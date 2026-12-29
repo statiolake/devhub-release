@@ -6,7 +6,7 @@
 
 import { SECRET_QUESTION_CALLS } from "../../ipc/secretQuestions.js";
 import { Refusal } from "../../model/refusal.js";
-import { type PageIpc, answerCalls } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import type { Questions } from "../questions/questions.js";
 import type { LateServices } from "./lateServices.js";
 import type { Notices } from "./notices.js";
@@ -23,7 +23,7 @@ export interface SecretCallParts {
 }
 
 export function answerSecretCalls(
-	ipc: Pick<PageIpc, "handle" | "on">,
+	ipc: PageAnswers,
 	parts: SecretCallParts,
 ): void {
 	const { secrets, questions, services, notices } = parts;

@@ -13,7 +13,7 @@ import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
 import { basename } from "node:path";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { NOTICE_CALLS } from "../../ipc/notices.js";
-import type { AppErrorWire } from "../../ipc/failure.js";
+import type { AppError, AppErrorCode } from "../../model/appError.js";
 import type { ConfigDiagnostic } from "../../model/configError.js";
 import { leftOutNotice } from "../../model/diagnosticReason.js";
 import { drawnText, noticeLevelOf, type Wording } from "../../model/notice.js";
@@ -22,6 +22,8 @@ import {
 	errorWire,
 	NamedFailure,
 	withSummary,
+	errorWireAt,
+	withDetail,
 } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
 import type { NoticeJournal } from "../diagnostics/notices.js";
@@ -43,6 +45,8 @@ import type { AwayWords } from "./systemNotifications.js";
 import { MICROPHONE_SETTINGS_URL } from "../voice/voiceIpc.js";
 import { changed } from "../pageStates.js";
 import { SETTINGS_SECTION_NAMES } from "../../model/settingsSections.js";
+
+const MICROPHONE_LABEL = "マイクの設定を開く";
 
 export interface NoticesPorts {
 	readonly journal: NoticeJournal;
@@ -133,7 +137,7 @@ export class Notices {
 	/**
 	 * A command or a key of the person's that did not run (`commandFailure`),
 	 * answered (`answer`). A failure main has drawn already, as a notice or at
-	 * its subject (`AppErrorWire.reported`), is not drawn a second time: only
+	 * its subject (`AppError.reported`), is not drawn a second time: only
 	 * brought in front of them. `more` offers 「再試行」, but not under a
 	 * refusal: asked again, it is the same.
 	 */
@@ -211,7 +215,7 @@ export class Notices {
 	/**
 	 * What a `.catch` on work nobody awaits says: the failure of `what`, on
 	 * the toast. Never dropped, never only on the log. One main has drawn
-	 * already (`AppErrorWire.reported`) is not drawn a second time.
+	 * already (`AppError.reported`) is not drawn a second time.
 	 */
 	sayFailure(what: string, more?: NoticeMore): (error: unknown) => void {
 		return (error) => {
@@ -294,8 +298,8 @@ export const openSettingsAction: BoardAction = {
 
 /** 「マイクの設定を開く」, for a microphone the system keeps from DevHub. */
 const openMicrophoneAction: BoardAction = {
-	label: "マイクの設定を開く",
-	run: () => openOutside(MICROPHONE_SETTINGS_URL, "マイクの設定を開く"),
+	label: MICROPHONE_LABEL,
+	run: () => openOutside(MICROPHONE_SETTINGS_URL, MICROPHONE_LABEL),
 };
 
 /** To Settings' page of what no other has, where what DevHub does not use is listed. */
@@ -350,15 +354,19 @@ export interface NoticeMore {
 	readonly retry?: () => unknown;
 }
 
+/** The notice of `code`, with `detail` as what there is to know of it. */
+export const noticeAbout = (
+	code: AppErrorCode,
+	detail: string,
+	more?: NoticeMore,
+): BoardNotice => noticeOf(withDetail(errorWireAt(code), detail), more);
+
 /**
- * A failure in DevHub's own words (`AppErrorWire`), as a notice: what the
+ * A failure in DevHub's own words (`AppError`), as a notice: what the
  * person is given of it (`drawnFailure`), and the buttons. The notice's own answer (trying
  * again) is the last button.
  */
-export function noticeOf(
-	error: AppErrorWire,
-	more: NoticeMore = {},
-): BoardNotice {
+export function noticeOf(error: AppError, more: NoticeMore = {}): BoardNotice {
 	const key = more.key === undefined ? {} : { key: more.key };
 	const offered: BoardAction[] = error.actions.map((action) =>
 		action === "open_settings" ? openSettingsAction : openMicrophoneAction,

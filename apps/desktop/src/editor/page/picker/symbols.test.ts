@@ -1,3 +1,4 @@
+import { aDocumentSymbol } from "../../../model/languageRequests.testKit";
 import { describe, expect, it } from "vitest";
 import type { DocumentSymbol } from "../../../model/languageRequests";
 import { symbolItems } from "./symbols";
@@ -12,9 +13,8 @@ const r = (line: number, column = 1) => ({
 describe("symbolItems", () => {
   it("lists a container, then its children with the container's name", () => {
     const tree: DocumentSymbol[] = [
-      {
+      aDocumentSymbol({
         name: "S",
-        kind: "struct",
         range: r(1),
         selectionRange: r(1, 8),
         children: [
@@ -33,7 +33,7 @@ describe("symbolItems", () => {
             ],
           },
         ],
-      },
+      }),
       { name: "main", kind: "function", range: r(9), selectionRange: r(9, 4) },
     ];
     expect(

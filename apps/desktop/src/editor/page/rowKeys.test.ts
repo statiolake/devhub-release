@@ -6,6 +6,7 @@ import {
   visibleRows,
   type ExtensionPageState,
 } from "./extensionPage/model";
+import { focusKept } from "./rowKeys";
 import {
   cursorIndex,
   initialTree,
@@ -108,4 +109,15 @@ describe("the keys of rows, the same in every list", () => {
       expect(s.tables.get("n")?.focus).toBe(at);
     },
   );
+});
+
+describe("the focused row once the rows changed", () => {
+  it("is the same one, else the one now in its place, else the first", () => {
+    expect(focusKept("b", ["a", "b"], ["c", "a", "b"])).toBe("b");
+    expect(focusKept("b", ["a", "b", "c"], ["a", "c"])).toBe("c");
+    expect(focusKept("c", ["a", "b", "c"], ["a", "b"])).toBe("b");
+    expect(focusKept(undefined, ["a"], ["b", "c"])).toBe("b");
+    expect(focusKept("x", ["a"], ["b", "c"])).toBe("b");
+    expect(focusKept("a", ["a"], [])).toBeUndefined();
+  });
 });

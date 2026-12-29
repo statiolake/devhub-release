@@ -20,6 +20,7 @@
  *   `on-ac`.
  */
 
+import { onWindowSeen, isWindowSeen } from "../onWindowSeen.js";
 import { electron } from "../electron.js";
 import { IDLE_SECONDS, type PollCadence } from "./pollCadence.js";
 
@@ -57,12 +58,11 @@ export function followPresence(cadence: PollCadence): () => void {
 		);
 		cadence.set({
 			focused: BrowserWindow.getFocusedWindow() !== null,
-			visible: all.some((one) => one.isVisible() && !one.isMinimized()),
+			visible: all.some(isWindowSeen),
 		});
 	};
 	const watchWindow = (window: Electron.BrowserWindow): void => {
-		for (const event of ["show", "hide", "minimize", "restore"] as const)
-			window.on(event as "show", windows);
+		onWindowSeen(window, windows);
 		window.once("closed", () => {
 			setImmediate(windows);
 		});

@@ -6,10 +6,11 @@
  */
 
 import type { Theme } from "./theme.js";
+import { DEFAULT_LIGHT_THEME, DEFAULT_DARK_THEME } from "./selection.js";
 
 export const DEVHUB_THEMES: readonly Theme[] = [
   {
-    name: "DevHub Dark",
+    name: DEFAULT_DARK_THEME,
     background: "#121314",
     foreground: "#bbbebf",
     cursor: "#bbbebf",
@@ -36,7 +37,7 @@ export const DEVHUB_THEMES: readonly Theme[] = [
     ],
   },
   {
-    name: "DevHub Light",
+    name: DEFAULT_LIGHT_THEME,
     background: "#ffffff",
     foreground: "#202020",
     cursor: "#202020",

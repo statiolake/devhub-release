@@ -6,6 +6,7 @@
  * that wanted a package has it, or no open Workspace wants it.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
 import {
 	packagesCondition,
 	type SettingsProblem,
@@ -24,14 +25,14 @@ interface FailedPackagesPorts {
 export class FailedPackages {
 	readonly #ports: FailedPackagesPorts;
 	/** What each Workspace's servers wait for in vain, by the Workspace. */
-	readonly #failed = new Map<string, readonly SettingsProblem[]>();
+	readonly #failed = new Map<WorkspaceId, readonly SettingsProblem[]>();
 
 	constructor(ports: FailedPackagesPorts) {
 		this.#ports = ports;
 	}
 
 	/** The packages `workspace`'s servers could not have; none takes them back. */
-	of(workspace: string, problems: readonly SettingsProblem[]): void {
+	of(workspace: WorkspaceId, problems: readonly SettingsProblem[]): void {
 		if (problems.length === 0) {
 			if (!this.#failed.delete(workspace)) return;
 		} else this.#failed.set(workspace, problems);

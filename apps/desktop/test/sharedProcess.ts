@@ -10,6 +10,7 @@
 
 import { afterAll, vi } from "vitest";
 import { removeTempDirs } from "../src/model/temp.testKit.js";
+import { handedOut } from "../src/main/secrets/handedOut.js";
 import { flushUnwrittenFiles } from "../src/main/storage/unwrittenFiles.js";
 import {
   lifecycleLeftForTests,
@@ -30,6 +31,9 @@ afterAll(() => {
   // written after its directory was removed, and make it again.
   flushUnwrittenFiles(() => undefined);
   removeTempDirs();
+  // A secret one file made up is masked in every text of the process: in the
+  // next file's too, wherever its words hold it.
+  handedOut.forgetForTests();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();

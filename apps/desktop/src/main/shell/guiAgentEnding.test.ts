@@ -15,15 +15,17 @@
  * as live a conversation still busy with its host does).
  */
 
+import { settle } from "../agent/conversation/conversation.testKit.js";
+import { anAgentId } from "../../model/ids.testKit.js";
+import { anExecResult } from "../runtime/runtime.testKit.js";
 import { describe, expect, it } from "vitest";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { codex, addRunningAgent } from "../../model/agents.testKit.js";
 import { AppModel } from "../../model/appModel.js";
-import { AgentProfile } from "../../model/agentProfile.js";
 import {
 	agentId,
-	agentProfileId,
 	workspaceId,
 	sessionId,
+	type AgentId,
 } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
@@ -70,12 +72,10 @@ function held(): {
 }
 
 function answered(stdout: string): ExecResult {
-	return {
-		code: 0,
-		signal: null,
+	return anExecResult({
 		stdout: Buffer.from(stdout, "utf8"),
-		stderr: Buffer.alloc(0),
-	};
+		stderr: "",
+	});
 }
 
 /**
@@ -89,7 +89,7 @@ interface WiredOptions {
 	/** Where its conversation runs. */
 	readonly engine?: EngineClient;
 	/** An id it ran under before, whose session is still there and cannot be ended. */
-	readonly stuck?: string;
+	readonly stuck?: AgentId;
 }
 
 function wired(options: WiredOptions = {}) {
@@ -99,14 +99,7 @@ function wired(options: WiredOptions = {}) {
 			workspaceLocation({ kind: "local", path: "/srv/api" }),
 		),
 	);
-	const profile = AgentProfile.create(
-		agentProfileId("codex"),
-		"Codex",
-		"codex",
-		"codex",
-		[],
-		new Map(),
-	);
+	const profile = codex;
 	addRunningAgent(model, WORKSPACE, AGENT, profile);
 
 	let alive = true;
@@ -163,14 +156,13 @@ function wired(options: WiredOptions = {}) {
 			if (script === SENT_LOG_SCRIPT) {
 				await firstRead.promise;
 				if (removed) {
-					return {
+					return anExecResult({
 						code: WRITE_EXIT.stateMissing,
-						signal: null,
-						stdout: Buffer.alloc(0),
+						stdout: "",
 						stderr: Buffer.from(
 							`there is no host state at ${String(request.argv[4])}\n`,
 						),
-					};
+					});
 				}
 				return answered("");
 			}
@@ -260,7 +252,6 @@ function wired(options: WiredOptions = {}) {
 	const wiring = wireAgents({
 		ptys: () => Promise.resolve(server),
 		model: () => model,
-		machineOf: () => THIS_MACHINE,
 		machineRuntime: () => machine,
 		report: (said) => {
 			reports.push(said.summary);
@@ -314,17 +305,6 @@ function wired(options: WiredOptions = {}) {
 		},
 	};
 }
-
-/**
- * Lets every step that can run, run. The engine is in this process, each
- * message to or from it a later turn of the loop (`agentEngine/inMain.ts`), so
- * it is turns that are waited: of a stretch of time a busy machine gives any
- * number.
- */
-const settle = async (): Promise<void> => {
-	for (let turn = 0; turn < 100; turn += 1)
-		await new Promise((resolve) => setImmediate(resolve));
-};
 
 describe("closing a GUI Agent", () => {
 	it("says nothing when a round finds its session gone while the Stop is under way", async () => {
@@ -502,7 +482,7 @@ describe("an Agent DevHub has ended", () => {
 
 describe("a GUI Agent's /resume", () => {
 	it("goes on with no session that still runs under an earlier id of the Agent and could not be ended", async () => {
-		const LEFT = "00000000-0000-4000-8000-0000000000e9";
+		const LEFT = anAgentId("00000000-0000-4000-8000-0000000000e9");
 		const { adapter, wiring, firstRead } = wired({ stuck: LEFT });
 		firstRead.release();
 		await adapter.reconcile(THIS_MACHINE);

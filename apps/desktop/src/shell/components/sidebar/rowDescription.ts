@@ -1,10 +1,13 @@
+import type { WorkspaceId } from "../../../model/ids";
+import type { WorkspaceRepository } from "../../../model/workspaceRepository";
 import { taskMark } from "../../../model/orchestrationIds";
 import { itemGlyph } from "../itemGlyph";
 import { worktreeOf } from "../../../model/worktrees";
 import type { NeedsActionKind } from "../../../model/condition";
 import {
   type Checks,
-  type Conversations,
+  anyUnresolved,
+  conversationsText,
   gitHubItemUrl,
   ITEM_STATE_WORDS,
   type KnownItem,
@@ -22,7 +25,6 @@ import type {
   TaskWire,
 } from "../../../ipc/orchestratorBoard";
 import type { TooltipFactLine, TooltipLine } from "../../tooltip/lines";
-import type { WorkspaceRepositoryWire } from "../../../ipc/repositoryStatus";
 import type { GlyphName } from "./icons";
 import {
   PROJECT_SCOPE_HINT,
@@ -30,7 +32,7 @@ import {
 } from "../../../model/projectStatus";
 import { clockTime } from "../../../model/clockTime";
 import { agentStatusWord } from "../../../model/agentStatus";
-import { abbreviateHome } from "../../../model/location";
+import { sshHostWords, abbreviateHome } from "../../../model/location";
 import {
   silenceLine,
   type SilentWorkspace,
@@ -66,6 +68,7 @@ import {
   closeFailureLabel,
 } from "../../../model/closeFailureWords";
 import { isHomePath } from "../../../model/homePath";
+import { agentWord } from "./status";
 
 /**
  * The mark an Agent's row wears for its task's state: the hourglass for one
@@ -223,21 +226,33 @@ export const ORCHESTRATOR_IDENTITY = identity("orchestrator", true);
 
 export function rowIdentity(
   workspace: WorkspaceWire,
-  scratchWorkspaceId: string,
+  scratchWorkspaceId: WorkspaceId | undefined,
 ): RowIdentity {
   return workspace.id === scratchWorkspaceId
     ? identity("terminal", true)
     : identity(workspaceGlyphName(workspace.location), false);
 }
 
-/** The Issue, as the row draws it: which one, and what it is called. */
-export function issueMark(issue: KnownItem): string {
-  return `#${String(issue.number)} ${issue.title}`;
+/** An Issue or a pull request, as the row draws it: which one, and what it is called. */
+function itemMark(item: KnownItem): string {
+  return `#${String(item.number)} ${item.title}`;
 }
 
-/** The Issue, in full, for a reader who cannot see the mark beside it. */
-export function issueLabel(issue: KnownItem): string {
-  return `Issue #${String(issue.number)}、${ITEM_STATE_WORDS[issue.state]}: ${issue.title}`;
+/** The same in full, for a reader who cannot see the mark beside it. */
+export function itemLabel(item: KnownItem): string {
+  const kind = item.kind === "pull" ? "プルリクエスト" : "Issue";
+  return `${kind} #${String(item.number)}、${ITEM_STATE_WORDS[item.state]}: ${item.title}`;
+}
+
+/** An Issue or pull request as a fact of a row: a link to it. */
+function itemFact(item: KnownItem): RowFact {
+  return {
+    icon: itemGlyph(item),
+    text: itemMark(item),
+    spoken: itemLabel(item),
+    style: "muted",
+    ...gitHubHref(gitHubItemUrl(item)),
+  };
 }
 
 /**
@@ -247,36 +262,6 @@ export function issueLabel(issue: KnownItem): string {
 export function issueProjectLine(issue: KnownItem): string | undefined {
   if (issue.boards.length > 0) return projectsTooltip(issue.boards);
   return issue.boardsUnread === "unreadable" ? PROJECT_SCOPE_HINT : undefined;
-}
-
-/** The pull request, as the row draws it. */
-export function pullRequestMark(pullRequest: KnownItem): string {
-  return `#${String(pullRequest.number)} ${pullRequest.title}`;
-}
-
-/** The pull request, in full. */
-export function pullRequestLabel(pullRequest: KnownItem): string {
-  return `プルリクエスト #${String(pullRequest.number)}、${ITEM_STATE_WORDS[pullRequest.state]}: ${pullRequest.title}`;
-}
-
-/**
- * A pull request's unresolved review conversations, in words — or nothing,
- * when there are none and none went uncounted.
- *
- * A count read from only the first page of threads says so, rather than being
- * drawn as the whole of it: "2 unresolved conversations" about a pull request
- * with two hundred threads, most of them never looked at, would be a number
- * that is merely what fitted.
- */
-export function unresolvedConversationsText(
-  conversations: Conversations,
-): string | undefined {
-  const { unresolved, uncounted } = conversations;
-  if (unresolved === 0 && uncounted === 0) return undefined;
-  const counted = `未解決の会話 ${String(unresolved)} 件`;
-  return uncounted === 0
-    ? counted
-    : `${counted}、ほか未集計 ${String(uncounted)} 件`;
 }
 
 /**
@@ -309,15 +294,17 @@ const CHECKS_GLYPH: Record<Checks["state"], GlyphName> = {
  */
 export function checksText(checks: Checks): string {
   const checksOf = (count: number) => `${String(count)} 件のチェック`;
+  const partOf = (count: number) =>
+    `${checksOf(checks.total)}中 ${String(count)} 件`;
   switch (checks.state) {
     case "failing":
       return checks.failing === 0
         ? `CI: ${CHECK_WORDS.failing}`
-        : `CI: ${CHECK_WORDS.failing}（${checksOf(checks.total)}中 ${String(checks.failing)} 件）`;
+        : `CI: ${CHECK_WORDS.failing}（${partOf(checks.failing)}）`;
     case "pending":
       return checks.pending === 0
         ? `CI: ${CHECK_WORDS.pending}`
-        : `CI: ${CHECK_WORDS.pending}（${checksOf(checks.total)}中 ${String(checks.pending)} 件）`;
+        : `CI: ${CHECK_WORDS.pending}（${partOf(checks.pending)}）`;
     case "passing":
       return `CI: ${CHECK_WORDS.passing}（${checksOf(checks.total)}）`;
   }
@@ -332,8 +319,10 @@ export function checksText(checks: Checks): string {
  * never read. A failure and a run still going are the two worth a glance; the
  * tooltip still says "passing" for the one that is.
  */
-export function checksBadge(pullRequest: KnownItem): GlyphName | undefined {
-  const checks = pullRequest.pull?.checks;
+export function checksBadge({
+  pull,
+}: Pick<KnownItem, "pull">): GlyphName | undefined {
+  const checks = pull?.checks;
   if (checks === undefined || checks.state === "passing") return undefined;
   return CHECKS_GLYPH[checks.state];
 }
@@ -347,15 +336,12 @@ export function checksBadge(pullRequest: KnownItem): GlyphName | undefined {
  */
 export function pullRequestFacts(pullRequest: KnownItem): RowFact[] {
   const { pull } = pullRequest;
-  const conversations = pull && unresolvedConversationsText(pull.conversations);
+  const conversations =
+    pull && anyUnresolved(pull.conversations)
+      ? conversationsText(pull.conversations)
+      : undefined;
   return said([
-    {
-      icon: itemGlyph(pullRequest),
-      text: pullRequestMark(pullRequest),
-      spoken: pullRequestLabel(pullRequest),
-      style: "muted",
-      ...gitHubHref(gitHubItemUrl(pullRequest)),
-    },
+    itemFact(pullRequest),
     conversations === undefined
       ? undefined
       : { icon: "conversation", text: conversations, style: "muted" },
@@ -371,7 +357,7 @@ export function pullRequestFacts(pullRequest: KnownItem): RowFact[] {
 
 /** Why the row cannot say what it is working on, in the words the row draws. */
 export function unavailableText(
-  unavailable: NonNullable<WorkspaceRepositoryWire["unavailable"]>,
+  unavailable: NonNullable<WorkspaceRepository["unavailable"]>,
 ): string {
   return unavailable.number === undefined
     ? unavailable.reason.shown
@@ -380,7 +366,7 @@ export function unavailableText(
 
 /** The Issue is not read yet: it is being read, or GitHub's limit says from when. */
 export function pendingText(
-  pending: NonNullable<WorkspaceRepositoryWire["pending"]>,
+  pending: NonNullable<WorkspaceRepository["pending"]>,
   now: number = Date.now(),
 ): string {
   return pending.until === undefined
@@ -414,7 +400,7 @@ function repositoryPage(url: string): string {
 
 export function workspaceRowFacts(
   workspace: WorkspaceWire,
-  repository: WorkspaceRepositoryWire | undefined,
+  repository: WorkspaceRepository | undefined,
 ): RowFact[] {
   const issue = repository?.issue;
   const elsewhere =
@@ -425,7 +411,7 @@ export function workspaceRowFacts(
   // the name in the heading, subdued, rather than as lines of their own.
   const whereabouts = [
     workspace.location.kind === "ssh"
-      ? `SSH: ${workspace.location.host}`
+      ? sshHostWords(workspace.location.host)
       : undefined,
   ].filter((part): part is string => part !== undefined);
   const spokenWhereabouts = [
@@ -524,15 +510,7 @@ export function workspaceRowFacts(
           style: "muted",
         },
     // What it is for, and how it is going out.
-    issue
-      ? {
-          icon: itemGlyph(issue),
-          text: issueMark(issue),
-          spoken: issueLabel(issue),
-          style: "muted",
-          ...gitHubHref(gitHubItemUrl(issue)),
-        }
-      : undefined,
+    issue ? itemFact(issue) : undefined,
     // Which repository the Issue is numbered in, when that is not the
     // checkout's own — an upstream's Issues, say. The same repository twice
     // would be one fact on two lines.
@@ -648,9 +626,7 @@ export function agentRowFacts(
       ? undefined
       : {
           status: agentStatus(agent.drawn.status, agent.drawn.unread),
-          text: unread
-            ? `${agentStatusWord(agent.drawn.status)} · 未読`
-            : agentStatusWord(agent.drawn.status),
+          text: agentWord(agent.drawn.status, agent.drawn.unread),
           spoken: unread
             ? `${agentStatusWord(agent.drawn.status)} エージェント、未読`
             : `${agentStatusWord(agent.drawn.status)} エージェント`,

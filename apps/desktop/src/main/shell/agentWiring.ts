@@ -16,12 +16,21 @@
  * conversation sends from.
  */
 
+import { agentRefusal } from "../../model/requestRefusals.js";
 import type { Runs } from "../agent/conversation/conversation.js";
 import type { MachineId } from "../../model/machineId.js";
-import type { SessionId, AgentId, WorkspaceId } from "../../model/ids.js";
+import type {
+	SessionId,
+	AgentId,
+	WorkspaceId,
+	AgentProfileId,
+} from "../../model/ids.js";
 import type { AgentObservation } from "../../model/agentReading.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
-import { type PendingMessage, pendingId } from "../../model/conversation.js";
+import {
+	type PendingMessage,
+	type PendingId,
+} from "../../model/conversation.js";
 import type { BesideAgent, ClaudeRound } from "../agent/claudeBilling.js";
 import type { ApiKeyStart } from "../agent/conversation/claude/apiKeyStart.js";
 
@@ -44,7 +53,6 @@ import type { Runtime } from "../runtime/runtime.js";
 import type { FolderTrust } from "../trust/folderTrust.js";
 import type { AgentAdapter, InjectionRequest } from "./adapters.js";
 import { portRefusal } from "./agentFailure.js";
-import { agentRefusal } from "../../model/wire.js";
 import type { TailscaleSignIn } from "../runtime/tailscaleCheck.js";
 import {
 	AgentConversations,
@@ -61,8 +69,6 @@ export interface AgentWiringOptions {
 	readonly ptys: (machine: MachineId) => Promise<PtyServer>;
 	/** The live model: the authority on which Agents exist and where they run. */
 	readonly model: () => AppModel;
-	/** Which machine a Workspace's Agents run on: the one its folder is on. */
-	readonly machineOf: (workspaceId: WorkspaceId) => MachineId | undefined;
 	/** The machine itself, for a GUI Agent's host files and journal. */
 	readonly machineRuntime: (machine: MachineId) => Runtime;
 	/**
@@ -148,7 +154,7 @@ export interface AgentWiringOptions {
 	readonly earlierRuns?: (
 		agentId: AgentId,
 		session: SessionId,
-	) => readonly string[];
+	) => readonly AgentId[];
 	/**
 	 * The Agent runs from `profile` from now on, in the model and written
 	 * down (`set_agent_profile`). Throws where the model refuses it.
@@ -164,7 +170,7 @@ export interface AgentWiringOptions {
 	 * (`claudeBilling.ts`): Claude's subscription window is full and the
 	 * order puts the API key next. Asked at each start, before its backend.
 	 */
-	readonly startsOnApi?: (agentId: AgentId, profile: string) => boolean;
+	readonly startsOnApi?: (agentId: AgentId, profile: AgentProfileId) => boolean;
 	/**
 	 * The API key of a Claude GUI Agent on API billing now, placed on its
 	 * machine (`claudeBilling.ts`); undefined: the subscription. Asked at
@@ -188,7 +194,7 @@ export interface AgentWiringOptions {
 	 */
 	readonly claudeAccount?: (
 		agentId: AgentId,
-		profile: string,
+		profile: AgentProfileId,
 	) => string | undefined;
 	/**
 	 * What a Claude GUI Agent's CLI starts with on top of its profile's
@@ -198,7 +204,7 @@ export interface AgentWiringOptions {
 	 */
 	readonly claudeLaunchEnv?: (
 		agentId: AgentId,
-		profile: string,
+		profile: AgentProfileId,
 		session: SessionId | undefined,
 	) => Readonly<Record<string, string>> | undefined;
 	/**
@@ -208,7 +214,7 @@ export interface AgentWiringOptions {
 	 */
 	readonly claudeAccountEnv?: (
 		agentId: AgentId,
-		profile: string,
+		profile: AgentProfileId,
 	) => Readonly<Record<string, string>> | undefined;
 	/**
 	 * What a side question of a Claude GUI Agent is answered on
@@ -218,7 +224,7 @@ export interface AgentWiringOptions {
 	 */
 	readonly claudeBeside?: (
 		agentId: AgentId,
-		profile: string,
+		profile: AgentProfileId,
 		machine: MachineId,
 	) => Promise<BesideAgent>;
 	/** Each Claude GUI Agent's reading, as it changes and every round: the billing decides on it. */
@@ -257,7 +263,7 @@ export interface AgentWiringOptions {
 	 */
 	readonly ptysHeard?: (machine: MachineId) => number | undefined;
 	/** A round listed these PTYs on `machine` (`MachineWatch.listed`). */
-	readonly ptysListed?: (machine: MachineId, ids: readonly string[]) => void;
+	readonly ptysListed?: (machine: MachineId, ids: readonly AgentId[]) => void;
 	/**
 	 * `profile` with its command looked up on `machine`, as a launch runs it,
 	 * refused with `ProfileUnavailable` where it is not there. The same
@@ -335,7 +341,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			review = false,
 			pictures = [],
 			settled,
-		}: InjectionRequest): string {
+		}: InjectionRequest): PendingId {
 			// Nothing would ever be sent to it: said to whoever asks, and nothing
 			// is kept.
 			const agent = options.model().agent(agentId);
@@ -354,14 +360,17 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 
 		confirmInjection(
 			agentId: AgentId,
-			injectionId: string,
+			injectionId: PendingId,
 			text: string,
 		): Promise<boolean> {
-			return registry.conversation(agentId).agree(pendingId(injectionId), text);
+			return registry.conversation(agentId).agree(injectionId, text);
 		},
 
-		cancelInjection(agentId: AgentId, injectionId: string): Promise<boolean> {
-			return registry.conversation(agentId).withdraw(pendingId(injectionId));
+		cancelInjection(
+			agentId: AgentId,
+			injectionId: PendingId,
+		): Promise<boolean> {
+			return registry.conversation(agentId).withdraw(injectionId);
 		},
 
 		/**
@@ -378,10 +387,9 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		async closeWorkspaceAgents(workspaceId: WorkspaceId): Promise<void> {
 			const workspace = options.model().workspace(workspaceId);
 			if (!workspace) return;
-			const machine = options.machineOf(workspaceId);
 			for (const agent of workspace.agents) {
 				if (await starts.close(agent.id)) continue;
-				if (machine !== undefined) await conversations.stop(machine, agent.id);
+				await conversations.stop(workspace.machine, agent.id);
 			}
 		},
 	};

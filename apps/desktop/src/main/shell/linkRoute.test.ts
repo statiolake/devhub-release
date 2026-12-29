@@ -1,7 +1,8 @@
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import { knownItem, pullState } from "../../model/github.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
-import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus.js";
 import type { LinkTarget } from "../../ipc/links.js";
 import { type LinkRouteModel, linkWorkspace } from "./linkRoute.js";
 import { fakeOf } from "../../model/fake.testKit.js";
@@ -59,7 +60,7 @@ describe("a link's Workspace, by where it came from", () => {
 	});
 
 	it("is Scratch for a link whose Workspace has closed, or with none — never the Workspace on screen", () => {
-		const gone = "00000000-0000-4000-8000-00000000000f";
+		const gone = aWorkspaceId("00000000-0000-4000-8000-00000000000f");
 		expect(workspaceOf(model({ shown: AG_A }), { workspaceId: gone })).toBe(
 			SCRATCH,
 		);
@@ -68,7 +69,7 @@ describe("a link's Workspace, by where it came from", () => {
 });
 
 describe("a link's Workspace", () => {
-	const repositories: readonly WorkspaceRepositoryWire[] = [
+	const repositories: readonly WorkspaceRepository[] = [
 		{
 			workspaceId: WS_A,
 			branch: "feature/#12-tidy",

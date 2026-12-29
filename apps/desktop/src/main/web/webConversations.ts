@@ -32,7 +32,11 @@
  * and once it is signed out.
  */
 
-import { eventPlace } from "../../ipc/conversation.js";
+import type { WebSessionId } from "./webSessions.js";
+import {
+	eventPlace,
+	type ConversationSnapshot,
+} from "../../ipc/conversation.js";
 import { randomUUID } from "node:crypto";
 import type { ConversationEventBatch } from "../../ipc/conversation.js";
 import {
@@ -45,22 +49,14 @@ import {
 	type WebAttachmentWire,
 	wireStringify,
 } from "../../ipc/webWire.js";
-import type {
-	HeldEditor,
-	Transcript,
-	TranscriptEntry,
-} from "../../model/conversation.js";
+import type { HeldEditor, TranscriptEntry } from "../../model/conversation.js";
 import { endBegins } from "../../model/conversationEnd.js";
 import type { AgentId } from "../../model/ids.js";
+import type { EventPort } from "../../ipc/eventPort.js";
 import type { EngineToPage, PageToEngine } from "../agentEngine/protocol.js";
 
 /** One end of a port to the engine, as main holds it (`MessagePortMain`). */
-export interface EnginePortEnd {
-	postMessage(message: PageToEngine): void;
-	on(event: "message", listener: (message: { data: unknown }) => void): void;
-	start(): void;
-	close(): void;
-}
+export type EnginePortEnd = EventPort<PageToEngine>;
 
 /** What the follower needs of the engine (`EngineClient`). */
 export interface WebEngine {
@@ -83,8 +79,8 @@ export interface WebConversationSource {
 /** One page on a phone: what it attached, and where its pushes go. */
 export interface WebConversationClient {
 	/** The sign-in it is of (`WebSession.id`). */
-	readonly session: string;
-	readonly attached: Set<string>;
+	readonly session: WebSessionId;
+	readonly attached: Set<AgentId>;
 	/** A push that must be delivered, its payload already JSON. */
 	send(channel: string, payloadJson: string): void;
 }
@@ -185,14 +181,15 @@ class Followed {
 }
 
 /** Who the phone of a sign-in is, as it changes a held message. */
-export const heldEditor = (session: string): HeldEditor => `phone:${session}`;
+export const heldEditor = (session: WebSessionId): HeldEditor =>
+	`phone:${session}`;
 
 /** What the engine says to a question on main's port. */
 type EngineAnswer = Exclude<EngineToPage, { readonly type: "events" }>;
 
 /** The entries before the ones a page was sent first. */
 interface Earlier {
-	readonly agentId: string;
+	readonly agentId: AgentId;
 	readonly parts: ReturnType<typeof inParts>;
 	/** Gone once the page has not asked for a part for as long as it asks again after a lost answer. */
 	readonly drop: NodeJS.Timeout;
@@ -201,11 +198,11 @@ interface Earlier {
 export class WebConversations {
 	readonly #source: WebConversationSource;
 	readonly #clients = new Set<WebConversationClient>();
-	readonly #followed = new Map<string, Followed>();
+	readonly #followed = new Map<AgentId, Followed>();
 	/** By the id each page was given for its own (`EarlierWire`). */
 	readonly #earlier = new Map<string, Earlier>();
 	/** The sign-ins that opened a held message of an Agent's to change it, since they last let go. */
-	readonly #editing = new Map<AgentId, Set<string>>();
+	readonly #editing = new Map<AgentId, Set<WebSessionId>>();
 	#port: EnginePortEnd | undefined;
 	#nextRid = 1;
 	readonly #waiting = new Map<
@@ -290,7 +287,7 @@ export class WebConversations {
 	}
 
 	#keepEarlier(
-		agentId: string,
+		agentId: AgentId,
 		entries: readonly TranscriptEntry[],
 	): EarlierWire {
 		const id = randomUUID();
@@ -302,7 +299,7 @@ export class WebConversations {
 	}
 
 	/** Nobody reads on in the Agent's conversation, or in any. */
-	#dropEarlier(agentId?: string): void {
+	#dropEarlier(agentId?: AgentId): void {
 		for (const [id, { agentId: of, drop }] of this.#earlier) {
 			if (agentId !== undefined && of !== agentId) continue;
 			clearTimeout(drop);
@@ -322,19 +319,22 @@ export class WebConversations {
 	}
 
 	/** Who the phone of `session` is as it changes a held message of the Agent's: known from here on, to be given up. */
-	editor(session: string, agentId: AgentId): HeldEditor {
+	editor(session: WebSessionId, agentId: AgentId): HeldEditor {
 		const editing = this.#editing.get(agentId) ?? new Set();
 		this.#editing.set(agentId, editing.add(session));
 		return heldEditor(session);
 	}
 
 	/** A sign-in ended: one that no longer `stands` changes nothing any more. */
-	signedOut(stands: (session: string) => boolean): void {
+	signedOut(stands: (session: WebSessionId) => boolean): void {
 		for (const agentId of this.#editing.keys())
 			this.#stopEditing(agentId, (session) => !stands(session));
 	}
 
-	#stopEditing(agentId: AgentId, gone: (session: string) => boolean): void {
+	#stopEditing(
+		agentId: AgentId,
+		gone: (session: WebSessionId) => boolean,
+	): void {
 		const editing = this.#editing.get(agentId);
 		if (editing === undefined) return;
 		for (const session of [...editing].filter(gone)) {
@@ -345,7 +345,7 @@ export class WebConversations {
 	}
 
 	/** Whether a page that is here follows it: one of `session`, if it is given. */
-	#shown(agentId: string, session?: string): boolean {
+	#shown(agentId: AgentId, session?: WebSessionId): boolean {
 		for (const client of this.#clients)
 			if (
 				client.attached.has(agentId) &&
@@ -364,7 +364,7 @@ export class WebConversations {
 	}
 
 	/** The conversation, just read as of `revision`, is followed from there or from before. */
-	#follow(agentId: string, revision: number): Followed {
+	#follow(agentId: AgentId, revision: number): Followed {
 		const known = this.#followed.get(agentId);
 		if (known?.reaches(revision) === true) return known;
 		const followed = new Followed(revision);
@@ -391,21 +391,18 @@ export class WebConversations {
 			if (followed === undefined) return;
 			if (!followed.take(entry, jsonOf(i).length))
 				this.#followed.set(agentId, new Followed(revision));
-			else if (!followed.awaited && !this.#shown(agentId))
-				this.#letGo(agentId as AgentId);
+			else if (!followed.awaited && !this.#shown(agentId)) this.#letGo(agentId);
 		});
 	}
 
 	/** Whether the engine still sends the conversation main began to follow. */
-	async #stillFollowed(agentId: string): Promise<boolean> {
+	async #stillFollowed(agentId: AgentId): Promise<boolean> {
 		if (this.#port === undefined) return false;
 		const answer = await this.#askEngine({ type: "still-followed", agentId });
 		return answer.type === "still-followed" && answer.followed;
 	}
 
-	async #engineSnapshot(
-		agentId: string,
-	): Promise<{ transcript: Transcript; revision: number }> {
+	async #engineSnapshot(agentId: AgentId): Promise<ConversationSnapshot> {
 		const answer = await this.#askEngine({ type: "attach", agentId });
 		if (answer.type !== "attached")
 			throw new Error(`the conversation engine answered ${answer.type}`);
@@ -414,7 +411,7 @@ export class WebConversations {
 
 	#askEngine(asked: {
 		readonly type: "attach" | "still-followed";
-		readonly agentId: string;
+		readonly agentId: AgentId;
 	}): Promise<EngineAnswer> {
 		const port = this.#ensurePort();
 		const rid = this.#nextRid++;

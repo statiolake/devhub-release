@@ -38,7 +38,7 @@ export type BackgroundTaskEnd = "succeeded" | "failed" | "interrupted";
 export interface TaskEvent {
 	readonly type: "task";
 	readonly subtype: TaskEventKind;
-	readonly taskId: string | undefined;
+	readonly claudeTask: string | undefined;
 	readonly toolUseId: string | undefined;
 	/** How the task stands, in the CLI's word: a notification's, or what an update changed it to. */
 	readonly status: string | undefined;
@@ -88,7 +88,7 @@ export function taskEvent(subtype: TaskEventKind, raw: JsonObject): TaskEvent {
 	return {
 		type: "task",
 		subtype,
-		taskId: text(raw.task_id),
+		claudeTask: text(raw.task_id),
 		toolUseId: text(raw.tool_use_id),
 		status,
 		end: taskEnd(status),
@@ -154,7 +154,7 @@ function agentOf(row: JsonObject): readonly WorkflowAgent[] {
 			label: text(row.label) ?? `エージェント ${index}`,
 			phase: number(row.phaseIndex),
 			state,
-			agentId: text(row.agentId),
+			subagentId: text(row.agentId),
 			model: text(row.model),
 			tokens: number(row.tokens),
 			toolCalls: number(row.toolCalls),
@@ -172,7 +172,7 @@ function agentOf(row: JsonObject): readonly WorkflowAgent[] {
 /** A workflow a session's Workflow call launched. */
 export interface WorkflowLaunch {
 	readonly runId: string;
-	readonly taskId: string;
+	readonly claudeTask: string;
 	readonly toolUseId: string;
 }
 
@@ -196,7 +196,7 @@ export function workflowLaunch(record: JsonObject): WorkflowLaunch | undefined {
 		/^[\w.-]+$/u.test(runId) &&
 		taskId !== undefined &&
 		toolUseId !== undefined
-		? { runId, taskId, toolUseId }
+		? { runId, claudeTask: taskId, toolUseId }
 		: undefined;
 }
 
@@ -207,7 +207,7 @@ export function workflowLaunch(record: JsonObject): WorkflowLaunch | undefined {
  * undefined for a run that has not ended.
  */
 export function workflowEnded(
-	task: { readonly taskId: string; readonly toolUseId: string },
+	task: { readonly claudeTask: string; readonly toolUseId: string },
 	record: Readonly<Record<string, unknown>>,
 ): string | undefined {
 	const { status, summary } = record;
@@ -216,7 +216,7 @@ export function workflowEnded(
 	return JSON.stringify({
 		type: "system",
 		subtype: "task_notification" satisfies TaskEventKind,
-		task_id: task.taskId,
+		task_id: task.claudeTask,
 		tool_use_id: task.toolUseId,
 		task_type: WORKFLOW,
 		workflow_name: record["workflowName"],

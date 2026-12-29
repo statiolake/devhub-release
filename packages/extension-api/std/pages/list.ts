@@ -1,35 +1,26 @@
 import type {
-  ActionItem,
-  Action,
   EmptyNode,
   ListNode,
   ListRow,
   ListSection,
 } from "../../devhub.js";
-import { FocusKeeper, resolveRows } from "./rows.js";
+import {
+  resolveRows,
+  type RowModel,
+  type RowModelOptions,
+  Rows,
+} from "./rows.js";
 
-export interface SectionSpec {
-  readonly id: string;
-  readonly title: string;
-  /** Shown on the heading; the number of its items when absent. */
-  readonly badge?: string | number;
-  readonly collapsed?: boolean;
-}
+export type SectionSpec = Omit<ListSection, "rows">;
 
 /** A row, and the section it belongs to when the model has sections. */
 export interface ListItem extends ListRow {
   readonly section?: string;
 }
 
-export interface ListModelOptions {
-  /** The `list` node's id (an `empty` node answering for it has the same). */
-  readonly id: string;
+export interface ListModelOptions extends RowModelOptions {
   /** Sections in the order shown; items name theirs with `section`. Without it the rows have no heading. */
   readonly sections?: readonly SectionSpec[];
-  /** Actions every row takes. */
-  readonly actions?: readonly Action[];
-  /** What `render` says when there is no row (`Nothing to show.`). */
-  readonly emptyMessage?: string;
 }
 
 /**
@@ -37,18 +28,10 @@ export interface ListModelOptions {
  * sections and of rows with children, and the focused row, all kept while
  * `set` brings new items (see `FocusKeeper`).
  */
-export interface ListModel {
+export interface ListModel extends RowModel {
   set(items: readonly ListItem[]): void;
-  /** The focused row's id. */
-  readonly focused: string | undefined;
-  /** Focuses a row on screen; any other id is an error. */
-  focus(id: string): void;
-  /** Takes an action's row as the focus (`onAction`'s item); an item with no row is left alone. */
-  apply(item: ActionItem): void;
   /** Collapses or expands a section or a row with children. */
   toggle(id: string): void;
-  /** The `list` node, or `empty` with no rows. */
-  render(): ListNode | EmptyNode;
 }
 
 export function listModel(options: ListModelOptions): ListModel {
@@ -62,17 +45,8 @@ export function listModel(options: ListModelOptions): ListModel {
   }
   const rowState = new Map<string, boolean>();
   const sectionState = new Map<string, boolean>();
-  const focus = new FocusKeeper();
+  const drawn = new Rows(options);
   let items: readonly ListItem[] = [];
-  let built: { node: ListNode | EmptyNode } = { node: empty() };
-
-  function empty(): EmptyNode {
-    return {
-      type: "empty",
-      id: options.id,
-      message: options.emptyMessage ?? "Nothing to show.",
-    };
-  }
 
   function plain(item: ListItem): ListRow {
     const { section: _section, ...row } = item;
@@ -131,34 +105,22 @@ export function listModel(options: ListModelOptions): ListModel {
         rows: resolved.rows,
       });
     }
-    focus.reconcile(visible, parents);
-    if (shown.length === 0) {
-      built = { node: empty() };
-      return;
-    }
-    const node: ListNode = {
-      type: "list",
-      id: options.id,
-      ...(specs === undefined ? { rows: top } : { sections }),
-      ...(focus.id === undefined ? {} : { focus: focus.id }),
-      ...(options.actions === undefined ? {} : { actions: options.actions }),
-    };
-    built = { node };
+    drawn.drawn(
+      { visible, parents },
+      shown.length === 0
+        ? undefined
+        : specs === undefined
+          ? { rows: top }
+          : { sections },
+    );
   }
 
-  return {
-    set(next) {
+  return drawn.with({
+    set(next: readonly ListItem[]) {
       items = next;
       build();
     },
-    get focused() {
-      return focus.id;
-    },
-    focus: (id) => focus.focus(id),
-    apply(item) {
-      if (item.row !== undefined) focus.focus(item.row);
-    },
-    toggle(id) {
+    toggle(id: string) {
       const section = specs?.find((spec) => spec.id === id);
       if (section !== undefined) {
         sectionState.set(
@@ -166,14 +128,13 @@ export function listModel(options: ListModelOptions): ListModel {
           !(sectionState.get(id) ?? section.collapsed ?? false),
         );
       } else {
-        const row = findRow(built.node, id);
+        const row = findRow(drawn.node, id);
         if (row === undefined) throw new Error(`no row or section "${id}"`);
         rowState.set(id, !(row.collapsed ?? false));
       }
       build();
     },
-    render: () => built.node,
-  };
+  });
 }
 
 function findRow(node: ListNode | EmptyNode, id: string): ListRow | undefined {

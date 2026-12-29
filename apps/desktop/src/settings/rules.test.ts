@@ -5,6 +5,9 @@
  * through what `validateConfig` does not.
  */
 
+import { anAgentProfileId } from "../model/ids.testKit.js";
+import { aConfiguredAgentProfile } from "../model/configTables/agentProfiles.testKit.js";
+import { aFilesystemSource } from "../model/configTables/workspaceSources.testKit.js";
 import { describe, expect, it } from "vitest";
 import { defaultConfig, validateConfig, type Config } from "../model/config.js";
 import {
@@ -64,16 +67,13 @@ const CORPUS = [
   "a\u0000b",
 ];
 
-const SOURCE: FilesystemSource = {
-  type: "filesystem",
+const SOURCE: FilesystemSource = aFilesystemSource({
   id: "source",
   path: "~/dev",
   min_depth: 1,
   max_depth: 2,
   kinds: ["git_repository"],
-  include_hidden: false,
-  exclude_names: [],
-};
+});
 
 const DATED: DateSource = {
   type: "date",
@@ -82,14 +82,12 @@ const DATED: DateSource = {
   create_if_missing: true,
 };
 
-const PROFILE: ConfiguredAgentProfile = {
-  id: "agent",
+const PROFILE: ConfiguredAgentProfile = aConfiguredAgentProfile({
+  id: anAgentProfileId("agent"),
   display_name: "Agent",
   kind: "codex",
   command: "codex",
-  args: [],
-  env: {},
-};
+});
 
 function base(): Config {
   return {
@@ -149,7 +147,7 @@ describe("what the fields of an entry refuse", () => {
   });
 
   it("is what a save refuses of a profile", () => {
-    profiles((id) => ({ ...PROFILE, id }));
+    profiles((id) => ({ ...PROFILE, id: anAgentProfileId(id) }));
     profiles((display_name) => ({ ...PROFILE, display_name }));
     profiles((command) => ({ ...PROFILE, command }));
     profiles((key) => ({ ...PROFILE, env: { [key]: "value" } }));

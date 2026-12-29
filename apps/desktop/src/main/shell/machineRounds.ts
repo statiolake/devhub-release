@@ -9,13 +9,13 @@ import type { UserIntent } from "../../model/intents.js";
 import { failureText, failureStack } from "../../model/failure.js";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { noteMainActivity } from "../diagnostics/eventLoopLag.js";
-import type { PtyInfo } from "../pty/ptyServer.js";
+import { isTerminal, type TerminalPty } from "../pty/ptyServer.js";
 import { TmuxPtyServer } from "../pty/tmux/tmuxPtyServer.js";
 import { runtimeById, runtimeFor } from "../runtime/registry.js";
 import { PaneActivityTracker } from "../terminal/paneActivity.js";
 import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
 import type { AgentWiring } from "./agentWiring.js";
-import { runtimesLetGo } from "./lifecycle.js";
+import { saidAsQuit } from "./lifecycle.js";
 import type { PollPace } from "./pollCadence.js";
 import {
 	terminalActivityHost,
@@ -23,7 +23,7 @@ import {
 } from "./terminalActivityLoop.js";
 import { FailureOnce } from "./failureOnce.js";
 import type { TerminalWiring } from "./terminalWiring.js";
-import { agentMachines, machineOf } from "./workspaceMachines.js";
+import { agentMachines, workspacesOn } from "./workspaceMachines.js";
 
 /** The machines' loops, which exist once their wiring does (`MachineRounds.start`). */
 interface RunningLoops {
@@ -76,7 +76,7 @@ export class MachineRounds {
 		{
 			readonly heard: number;
 			readonly settled: boolean;
-			readonly reading: readonly PtyInfo[];
+			readonly reading: readonly TerminalPty[];
 		}
 	>();
 	readonly #terminalFailures = new FailureOnce();
@@ -205,7 +205,7 @@ export class MachineRounds {
 		wiring: TerminalWiring,
 	): Promise<void> {
 		let runtime: Awaited<ReturnType<typeof wiring.runtimes.for>>;
-		let reading: readonly PtyInfo[];
+		let reading: readonly TerminalPty[];
 		try {
 			runtime = await wiring.runtimes.for(runtimeById(machine));
 			if (!runtime.adapterAvailable) return;
@@ -219,7 +219,7 @@ export class MachineRounds {
 				reading = kept.reading;
 			} else {
 				const ptys = await new TmuxPtyServer(runtime).list(undefined, true);
-				reading = ptys.filter((pty) => pty.kind === "terminal");
+				reading = ptys.filter(isTerminal);
 				if (heard === undefined) this.#terminalListings.delete(machine);
 				else
 					this.#terminalListings.set(machine, {
@@ -237,12 +237,12 @@ export class MachineRounds {
 			// that (`lifecycle.ts`): said, not counted against the machine.
 			// Before that the runtimes are there, and a failure is the
 			// machine's as ever.
-			if (runtimesLetGo()) {
-				console.log(
-					`[devhub] quit: a terminal activity round on ${machine} ended on: ${failureText(error)}`,
-				);
+			if (
+				saidAsQuit(
+					`a terminal activity round on ${machine} ended on: ${failureText(error)}`,
+				)
+			)
 				return;
-			}
 			if (this.#terminalFailures.failed(machine, failureText(error))) {
 				console.error(
 					`[devhub] terminal activity on ${machine}: ${failureText(error)}`,
@@ -264,12 +264,7 @@ export class MachineRounds {
 		);
 		// Read the model after the round, as the Agent round does: a Workspace
 		// that closed while tmux was being asked is not one to report on.
-		const workspaces = this.#ports
-			.model()
-			.workspaces.filter(
-				(workspace) => machineOf(this.#ports.model(), workspace.id) === machine,
-			)
-			.map((workspace) => workspace.id);
+		const workspaces = workspacesOn(this.#ports.model(), machine);
 		this.#ports.apply({
 			type: "terminal_activity_observed",
 			workspaces: terminalObservations(verdicts, workspaces),

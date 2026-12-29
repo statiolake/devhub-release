@@ -1,70 +1,50 @@
 import { describe, expect, it } from "vitest";
 import { HeldKeys, inputEventsOf, type NeverLanded } from "./heldKeys.js";
-
-function key(
-	key: string,
-	code: string,
-	overrides: Partial<Electron.Input> = {},
-): Electron.Input {
-	return {
-		type: "keyDown",
-		key,
-		code,
-		isAutoRepeat: false,
-		isComposing: false,
-		shift: false,
-		control: false,
-		alt: false,
-		meta: false,
-		location: 0,
-		modifiers: [],
-		...overrides,
-	};
-}
+import { keyDown } from "./chords.testKit.js";
 
 describe("a key typed again", () => {
 	it("is the key and then its text", () => {
-		expect(inputEventsOf(key("a", "KeyA"))).toEqual([
+		expect(inputEventsOf(keyDown("a", "KeyA"))).toEqual([
 			{ type: "keyDown", keyCode: "a", modifiers: [] },
 			{ type: "char", keyCode: "a", modifiers: [] },
 		]);
-		expect(inputEventsOf(key("A", "KeyA", { shift: true }))).toEqual([
+		expect(inputEventsOf(keyDown("A", "KeyA", { shift: true }))).toEqual([
 			{ type: "keyDown", keyCode: "A", modifiers: ["shift"] },
 			{ type: "char", keyCode: "A", modifiers: ["shift"] },
 		]);
 	});
 
 	it("breaks a field's line with Return, and sends with a command's Return", () => {
-		expect(inputEventsOf(key("Enter", "Enter"))).toEqual([
+		expect(inputEventsOf(keyDown("Enter", "Enter"))).toEqual([
 			{ type: "keyDown", keyCode: "Enter", modifiers: [] },
 			{ type: "char", keyCode: "\r", modifiers: [] },
 		]);
-		expect(inputEventsOf(key("Enter", "Enter", { meta: true }))).toEqual([
+		expect(inputEventsOf(keyDown("Enter", "Enter", { meta: true }))).toEqual([
 			{ type: "keyDown", keyCode: "Enter", modifiers: ["meta"] },
 		]);
 	});
 
 	it("types no text for a command's key or a named one", () => {
-		expect(inputEventsOf(key("c", "KeyC", { control: true }))).toEqual([
+		expect(inputEventsOf(keyDown("c", "KeyC", { control: true }))).toEqual([
 			{ type: "keyDown", keyCode: "c", modifiers: ["control"] },
 		]);
-		expect(inputEventsOf(key("ArrowUp", "ArrowUp"))).toEqual([
+		expect(inputEventsOf(keyDown("ArrowUp", "ArrowUp"))).toEqual([
 			{ type: "keyDown", keyCode: "Up", modifiers: [] },
 		]);
-		expect(inputEventsOf(key("Enter", "Enter", { type: "keyUp" }))).toEqual([
-			{ type: "keyUp", keyCode: "Enter", modifiers: [] },
-		]);
+		expect(inputEventsOf(keyDown("Enter", "Enter", { type: "keyUp" }))).toEqual(
+			[{ type: "keyUp", keyCode: "Enter", modifiers: [] }],
+		);
 	});
 
 	it("names the key itself under a character the layout composed", () => {
-		expect(inputEventsOf(key("å", "KeyA", { alt: true }))).toEqual([
+		expect(inputEventsOf(keyDown("å", "KeyA", { alt: true }))).toEqual([
 			{ type: "keyDown", keyCode: "a", modifiers: ["alt"] },
 			{ type: "char", keyCode: "å", modifiers: ["alt"] },
 		]);
 	});
 
 	it("is nothing for a key it cannot say", () => {
-		expect(inputEventsOf(key("Dead", "Quote"))).toBeUndefined();
+		expect(inputEventsOf(keyDown("Dead", "Quote"))).toBeUndefined();
 	});
 });
 
@@ -74,7 +54,9 @@ describe("the keys held for a placement", () => {
 	 * Electron sends it (`before-input-event`), where `does` is what the
 	 * key does (a split places the keyboard).
 	 */
-	function held(does: (key: string, keys: HeldKeys) => void = () => undefined) {
+	function held(
+		does: (keyDown: string, keys: HeldKeys) => void = () => undefined,
+	) {
 		const typed: string[] = [];
 		const said: NeverLanded[] = [];
 		const soon: (() => void)[] = [];
@@ -85,7 +67,10 @@ describe("the keys held for a placement", () => {
 					typed.push(`char:${event.keyCode}`);
 					return;
 				}
-				const input = key(event.keyCode, `Key${event.keyCode.toUpperCase()}`);
+				const input = keyDown(
+					event.keyCode,
+					`Key${event.keyCode.toUpperCase()}`,
+				);
 				if (keys.hold(input)) return;
 				typed.push(`keyDown:${event.keyCode}`);
 				does(event.keyCode, keys);
@@ -120,21 +105,21 @@ describe("the keys held for a placement", () => {
 
 	it("takes no key while the keyboard is where it was placed", () => {
 		const { keys, bounded } = held();
-		expect(keys.hold(key("a", "KeyA"))).toBe(false);
+		expect(keys.hold(keyDown("a", "KeyA"))).toBe(false);
 		expect(bounded()).toBe(false);
 	});
 
 	it("holds the keys typed until the placement lands, then types them in order", () => {
 		const { keys, typed, settle, bounded } = held();
 		const sequence = keys.placed("pane 1");
-		expect(keys.hold(key("a", "KeyA"))).toBe(true);
-		expect(keys.hold(key("b", "KeyB"))).toBe(true);
+		expect(keys.hold(keyDown("a", "KeyA"))).toBe(true);
+		expect(keys.hold(keyDown("b", "KeyB"))).toBe(true);
 		expect(typed).toEqual([]);
 		keys.landed(sequence);
 		// One at a time: the next after the first came through.
 		expect(typed).toEqual(["keyDown:a", "char:a"]);
 		// A key typed meanwhile is behind those waiting.
-		expect(keys.hold(key("c", "KeyC"))).toBe(true);
+		expect(keys.hold(keyDown("c", "KeyC"))).toBe(true);
 		settle();
 		expect(typed).toEqual([
 			"keyDown:a",
@@ -144,14 +129,14 @@ describe("the keys held for a placement", () => {
 			"keyDown:c",
 			"char:c",
 		]);
-		expect(keys.hold(key("d", "KeyD"))).toBe(false);
+		expect(keys.hold(keyDown("d", "KeyD"))).toBe(false);
 		expect(bounded()).toBe(false);
 	});
 
 	it("goes on holding until the newest placement lands", () => {
 		const { keys, typed, settle } = held();
 		const first = keys.placed("pane 1");
-		keys.hold(key("a", "KeyA"));
+		keys.hold(keyDown("a", "KeyA"));
 		const second = keys.placed("pane 2");
 		keys.landed(first);
 		settle();
@@ -178,8 +163,8 @@ describe("the keys held for a placement", () => {
 		// pane has the focus, a second split and a character.
 		const first = keys.placed("pane 2");
 		panes = 2;
-		expect(keys.hold(key("s", "KeyS"))).toBe(true);
-		expect(keys.hold(key("x", "KeyX"))).toBe(true);
+		expect(keys.hold(keyDown("s", "KeyS"))).toBe(true);
+		expect(keys.hold(keyDown("x", "KeyX"))).toBe(true);
 		keys.landed(first);
 		settle();
 		// The second split ran in the first's pane; the character waits
@@ -199,14 +184,14 @@ describe("the keys held for a placement", () => {
 		const { keys, typed, settle, said, pass, bounded } = held();
 		// It ended having placed nothing: the keys go where the focus is.
 		const ended = keys.began();
-		expect(keys.hold(key("a", "KeyA"))).toBe(true);
+		expect(keys.hold(keyDown("a", "KeyA"))).toBe(true);
 		ended();
 		settle();
 		expect(typed).toEqual(["keyDown:a", "char:a"]);
 		// It placed the keyboard and went on (a PTY being made): the keys
 		// wait for the landing, not for its end.
 		const later = keys.began();
-		expect(keys.hold(key("b", "KeyB"))).toBe(true);
+		expect(keys.hold(keyDown("b", "KeyB"))).toBe(true);
 		const sequence = keys.placed("pane 2");
 		keys.landed(sequence);
 		settle();
@@ -215,12 +200,12 @@ describe("the keys held for a placement", () => {
 		expect(bounded()).toBe(false);
 		// One that goes on past the bound is slow, not wrong: nothing said.
 		keys.began();
-		expect(keys.hold(key("c", "KeyC"))).toBe(true);
+		expect(keys.hold(keyDown("c", "KeyC"))).toBe(true);
 		pass();
 		settle();
 		expect(typed.slice(-2)).toEqual(["keyDown:c", "char:c"]);
 		expect(said).toEqual([]);
-		expect(keys.hold(key("d", "KeyD"))).toBe(false);
+		expect(keys.hold(keyDown("d", "KeyD"))).toBe(false);
 	});
 
 	it("holds the keys after the answer to a question the command asked, however long it stood", () => {
@@ -229,13 +214,13 @@ describe("the keys held for a placement", () => {
 		keys.landed(keys.placed("question", true));
 		// While it stands the keys are its own.
 		expect(keys.unsettled()).toBe(false);
-		expect(keys.hold(key("n", "KeyN"))).toBe(false);
+		expect(keys.hold(keyDown("n", "KeyN"))).toBe(false);
 		pass();
 		// Answered: what had the keys before has them, and is not where the
 		// command leads.
 		keys.landed(keys.placed("pane 1"));
 		expect(keys.unsettled()).toBe(true);
-		expect(keys.hold(key("h", "KeyH"))).toBe(true);
+		expect(keys.hold(keyDown("h", "KeyH"))).toBe(true);
 		const there = keys.placed("the new Agent");
 		expect(typed).toEqual([]);
 		keys.landed(there);
@@ -251,7 +236,7 @@ describe("the keys held for a placement", () => {
 		keys.landed(keys.placed("what to open", true));
 		keys.landed(keys.placed("pane 1"));
 		pass();
-		expect(keys.hold(key("a", "KeyA"))).toBe(false);
+		expect(keys.hold(keyDown("a", "KeyA"))).toBe(false);
 		keys.landed(keys.placed("trust it?", true));
 		keys.landed(keys.placed("pane 1"));
 		expect(keys.unsettled()).toBe(true);
@@ -264,30 +249,30 @@ describe("the keys held for a placement", () => {
 	it("leaves a key it cannot type again to the focus", () => {
 		const { keys } = held();
 		keys.placed("pane 1");
-		expect(keys.hold(key("Dead", "Quote"))).toBe(false);
+		expect(keys.hold(keyDown("Dead", "Quote"))).toBe(false);
 	});
 
 	it("types them where the person put the focus, and drops them with the document", () => {
 		const { keys, typed, settle } = held();
 		keys.placed("pane 1");
-		keys.hold(key("a", "KeyA"));
+		keys.hold(keyDown("a", "KeyA"));
 		keys.release();
 		settle();
 		expect(typed).toEqual(["keyDown:a", "char:a"]);
 		keys.placed("pane 2");
-		keys.hold(key("b", "KeyB"));
+		keys.hold(keyDown("b", "KeyB"));
 		keys.release(true);
 		settle();
 		expect(typed).toEqual(["keyDown:a", "char:a"]);
-		expect(keys.hold(key("c", "KeyC"))).toBe(false);
+		expect(keys.hold(keyDown("c", "KeyC"))).toBe(false);
 	});
 
 	it("waits no longer than the bound: the keys go where the focus is, in order, and it is said", () => {
 		const { keys, typed, said, pass, bounded, settle } = held();
 		keys.placed("pane 7");
 		expect(bounded()).toBe(true);
-		keys.hold(key("a", "KeyA"));
-		keys.hold(key("b", "KeyB"));
+		keys.hold(keyDown("a", "KeyA"));
+		keys.hold(keyDown("b", "KeyB"));
 		pass();
 		settle();
 		expect(typed).toEqual(["keyDown:a", "char:a", "keyDown:b", "char:b"]);
@@ -295,7 +280,7 @@ describe("the keys held for a placement", () => {
 			{ placement: "pane 7", sequence: 1, landed: 0, keys: 2 },
 		]);
 		// The keyboard answers again, and nothing more waits.
-		expect(keys.hold(key("c", "KeyC"))).toBe(false);
+		expect(keys.hold(keyDown("c", "KeyC"))).toBe(false);
 		expect(bounded()).toBe(false);
 		// The landing said late is not a wait's end any more.
 		keys.landed(1);

@@ -4,12 +4,11 @@ package main
 // command and stream DevHub has for this host, so that one SSH session
 // carries all of them instead of one session each.
 //
-// Each Agent used to hold a session of its own for as long as it ran (the
-// `tail -f` of its journal), and every write to it opened another. An SSH
-// connection allows few sessions at once (sshd's MaxSessions is 10 by
-// default), so ten Agents on a host were the most it could carry — and well
-// before that the sessions DevHub keeps open crowded out the short ones, and
-// a message to an Agent waited for a slot that never came.
+// An Agent needs a stream for as long as it runs (the `tail -f` of its
+// journal), and one more for every write to it. An SSH connection allows few
+// sessions at once (sshd's MaxSessions is 10 by default): with a session for
+// each, ten Agents would be the most a host could carry, and the ones held
+// open would crowd out the short ones well before that.
 //
 // The protocol is frames both ways on the hub's stdin and stdout, in
 // `apps/desktop/src/main/terminal/hubChild.ts`'s words:
@@ -70,9 +69,14 @@ const maxFramePayload = 64 << 20
 
 type hubStart struct {
 	Script string `json:"script"`
-	// "pipe": held open and written by stdin frames; "none": /dev/null.
-	Stdin string `json:"stdin"`
+	Stdin  string `json:"stdin"`
 }
+
+// What a child's stdin is: held open and written by stdin frames, or /dev/null.
+const (
+	stdinPipe = "pipe"
+	stdinNone = "none"
+)
 
 type hubExit struct {
 	Code   *int    `json:"code"`
@@ -195,7 +199,7 @@ func (h *hub) start(id uint32, payload []byte) {
 	cmd := exec.Command(h.shell, "-c", request.Script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	child := &hubChild{cmd: cmd}
-	if request.Stdin == "pipe" {
+	if request.Stdin == stdinPipe {
 		pipe, err := cmd.StdinPipe()
 		if err != nil {
 			_ = h.write(frameFailed, id, []byte(err.Error()))
@@ -306,17 +310,23 @@ func (h *hub) endAll() {
 	}
 }
 
+// signalNames are the signals the hub is asked for and says an end was by.
+var signalNames = map[syscall.Signal]string{
+	syscall.SIGKILL: "SIGKILL",
+	syscall.SIGTERM: "SIGTERM",
+	syscall.SIGINT:  "SIGINT",
+	syscall.SIGHUP:  "SIGHUP",
+	syscall.SIGPIPE: "SIGPIPE",
+}
+
+// signalNamed is the signal of a name; a name not among them is SIGTERM.
 func signalNamed(name string) syscall.Signal {
-	switch name {
-	case "KILL", "SIGKILL":
-		return syscall.SIGKILL
-	case "INT", "SIGINT":
-		return syscall.SIGINT
-	case "HUP", "SIGHUP":
-		return syscall.SIGHUP
-	default:
-		return syscall.SIGTERM
+	for signal, its := range signalNames {
+		if its == name {
+			return signal
+		}
 	}
+	return syscall.SIGTERM
 }
 
 func exitPayload(cmd *exec.Cmd, waitErr error) []byte {
@@ -342,18 +352,8 @@ func exitPayload(cmd *exec.Cmd, waitErr error) []byte {
 }
 
 func signalName(sig syscall.Signal) string {
-	switch sig {
-	case syscall.SIGKILL:
-		return "SIGKILL"
-	case syscall.SIGTERM:
-		return "SIGTERM"
-	case syscall.SIGINT:
-		return "SIGINT"
-	case syscall.SIGHUP:
-		return "SIGHUP"
-	case syscall.SIGPIPE:
-		return "SIGPIPE"
-	default:
-		return fmt.Sprintf("SIG%d", int(sig))
+	if name, ok := signalNames[sig]; ok {
+		return name
 	}
+	return fmt.Sprintf("SIG%d", int(sig))
 }

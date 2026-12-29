@@ -2,9 +2,14 @@
  * Where the workspace picker looks: a collection of sources.
  */
 
-import type { Config } from "../model/config";
+import {
+  SETTINGS_HEADINGS,
+  NO_WORKSPACE_SOURCES,
+} from "../model/settingsSections";
+import { FolderGlyph } from "./glyphs";
 import { DEPTHS, SOURCE_KEYS } from "../model/configTables/sourceKeys";
 import {
+  DATE_PATH,
   newSource,
   WORKSPACE_SOURCES,
   type FilesystemSource,
@@ -16,7 +21,7 @@ import {
   freeName,
   useEntries,
 } from "./Collection";
-import { entryRows, type ApplyEdits } from "./SettingRow";
+import { entryRows, type SettingsPartProps } from "./SettingRow";
 import {
   Group,
   NumberField,
@@ -34,14 +39,6 @@ import {
   type MatchChoice,
 } from "./rules";
 
-function FolderGlyph() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <path d="M1.8 4.4a1.1 1.1 0 0 1 1.1-1.1h2.9l1.4 1.6h5.1a1.1 1.1 0 0 1 1.1 1.1v5.6a1.1 1.1 0 0 1-1.1 1.1H2.9a1.1 1.1 0 0 1-1.1-1.1z" />
-    </svg>
-  );
-}
-
 function CommandGlyph() {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -51,13 +48,7 @@ function CommandGlyph() {
   );
 }
 
-export function WorkspacesSection({
-  config,
-  change,
-}: {
-  readonly config: Config;
-  readonly change: ApplyEdits;
-}) {
+export function WorkspacesSection({ config, change }: SettingsPartProps) {
   useSettingShown("workspace_sources");
   const sources = config.workspace_sources;
   const {
@@ -84,7 +75,7 @@ export function WorkspacesSection({
 
   return (
     <Collection
-      label="ワークスペースのソース"
+      label={SETTINGS_HEADINGS.sources}
       entries={sources.map((item) => ({
         key: item.id,
         title: item.id,
@@ -111,7 +102,7 @@ export function WorkspacesSection({
       onRemove={remove}
       reset={<ResetLink />}
       empty={{
-        title: "ワークスペースのソースがありません",
+        title: NO_WORKSPACE_SOURCES,
         message: "ワークスペースピッカーが探す場所を追加する。",
       }}
     >
@@ -158,7 +149,7 @@ export function WorkspacesSection({
             >
               {row("path", {
                 name: "日付付きワークスペースのパス",
-                placeholder: "~/workspace/daily/YYYY/MMDD",
+                placeholder: DATE_PATH,
               })}
               {row("create_if_missing")}
             </Group>

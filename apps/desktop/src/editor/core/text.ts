@@ -6,23 +6,13 @@
  * Indices here are 0-based UTF-16 offsets into one line's text (a `Pos`'s
  * `column` minus one).
  */
-import { GRAPHEMES } from "../../model/graphemes";
+import { WIDE_PUNCTUATION } from "../../model/japaneseText";
+import { clamp } from "../../model/clamp";
+import { splitsPair } from "../../model/splitsPair";
+import { escapeRegExp } from "../../model/regExp";
+import { GRAPHEMES, graphemes } from "../../model/graphemes";
 
 // ---- graphemes --------------------------------------------------------------
-
-export interface Grapheme {
-  /** The UTF-16 offset it starts at. */
-  readonly index: number;
-  readonly text: string;
-}
-
-/** The line's graphemes (user-perceived characters), in order. */
-export function graphemes(text: string): Grapheme[] {
-  return [...GRAPHEMES.segment(text)].map((s) => ({
-    index: s.index,
-    text: s.segment,
-  }));
-}
 
 /**
  * A character after which, and before which, a grapheme always breaks:
@@ -80,6 +70,33 @@ export function nextGrapheme(text: string, index: number): number {
   return holding(text, Math.max(0, index)).end;
 }
 
+/** The grapheme at `index`; "" past the text's end. */
+export function graphemeAt(text: string, index: number): string {
+  return text.slice(index, nextGrapheme(text, index));
+}
+
+/** The column of the grapheme before `column` on the line (1-based), or `undefined` at its start. */
+export function columnBefore(text: string, column: number): number | undefined {
+  if (column <= 1 || text.length === 0) return undefined;
+  return graphemeStart(text, Math.min(column - 2, text.length - 1)) + 1;
+}
+
+/** The column of the grapheme after the one at `column` (1-based), or `undefined` past the last. */
+export function columnAfter(text: string, column: number): number | undefined {
+  if (column - 1 >= text.length) return undefined;
+  const next = nextGrapheme(text, column - 1);
+  return next < text.length ? next + 1 : undefined;
+}
+
+/** Which of `units`, a line's graphemes, stands at `column` (1-based); their count past the last. */
+export function graphemeAtColumn(
+  units: ReturnType<typeof graphemes>,
+  column: number,
+): number {
+  const found = units.findIndex((g) => g.index >= column - 1);
+  return found < 0 ? units.length : found;
+}
+
 /** The start of the grapheme before the one at `index`; 0 at the start. */
 export function previousGrapheme(text: string, index: number): number {
   const start = graphemeStart(text, index);
@@ -94,6 +111,11 @@ export function lastGraphemeStart(text: string): number {
 /** The blanks `text` begins with: a line's indent. */
 export function indentOf(text: string): string {
   return /^[ \t]*/u.exec(text)?.[0] ?? "";
+}
+
+/** `text` without the blanks it ends with. */
+export function withoutTrailingBlanks(text: string): string {
+  return text.replace(/[ \t]+$/u, "");
 }
 
 /**
@@ -141,7 +163,10 @@ const CLASSES: readonly (readonly [RegExp, ScriptClass])[] = [
   [/\p{Script=Hangul}/u, ScriptClass.Hangul],
   [/[\uff10-\uff19\uff21-\uff3a\uff41-\uff5a]/u, ScriptClass.FullwidthAlnum],
   [
-    /[\u3001-\u303f\u30a0\u30fb\ufe30-\ufe4f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/u,
+    new RegExp(
+      `[\\u3001-\\u303f\\u30a0\\u30fb\\ufe30-\\ufe4f${WIDE_PUNCTUATION}]`,
+      "u",
+    ),
     ScriptClass.CjkPunctuation,
   ],
   [/[\p{L}\p{N}_]/u, ScriptClass.Word],
@@ -170,14 +195,8 @@ function codePointAt(
   text: string,
   index: number,
 ): { cp: number; start: number } {
-  const unit = text.charCodeAt(index);
-  if (unit >= 0xdc00 && unit <= 0xdfff && index > 0) {
-    const high = text.charCodeAt(index - 1);
-    if (high >= 0xd800 && high <= 0xdbff) {
-      return { cp: text.codePointAt(index - 1) ?? unit, start: index - 1 };
-    }
-  }
-  return { cp: text.codePointAt(index) ?? unit, start: index };
+  const start = splitsPair(text, index) ? index - 1 : index;
+  return { cp: text.codePointAt(start) ?? 0, start };
 }
 
 /**
@@ -270,10 +289,6 @@ export function keywordAt(
   return { ...run(c, (index) => !isBlank(text[index])), keyword: false };
 }
 
-export function escapeRegExp(text: string): string {
-  return text.replace(/[\\^$.*+?()[\]{}|/]/gu, "\\$&");
-}
-
 /** A regular expression's source for one character of a keyword class. */
 function classSource(cls: number): string {
   const sourceOf = (one: number) =>
@@ -342,6 +357,10 @@ export function cellsAt(grapheme: string, at: number, tabSize: number): number {
 export function cellsOf(text: string, tabSize: number): number {
   return vcolOf(text, text.length, tabSize);
 }
+
+/** The blanks from the end of `text` to screen column `column`. */
+export const blanksTo = (column: number, text: string, tabSize: number) =>
+  " ".repeat(Math.max(0, column - cellsOf(text, tabSize)));
 
 /** The screen column (0-based) where the grapheme at `index` starts: tabs to `tabSize`, wide graphemes two. */
 export function vcolOf(text: string, index: number, tabSize: number): number {
@@ -466,7 +485,7 @@ export function addToNumber(
     ) {
       const c = text.charCodeAt(a);
       const base = c >= 97 ? 97 : 65;
-      const n = Math.max(0, Math.min(25, c - base + delta));
+      const n = clamp(c - base + delta, 0, 25);
       return {
         start: a,
         end: a + 1,

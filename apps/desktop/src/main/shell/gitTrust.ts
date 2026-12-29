@@ -5,6 +5,8 @@
  * (`noticeBoard.ts`, rule 10).
  */
 
+import { TRUST_NOT_TOLD } from "../trust/folderTrust.js";
+import { trustActions } from "./untrustedFolders.js";
 import { failureStack } from "../../model/failure.js";
 import type { MachineId } from "../../model/machineId.js";
 import { Listeners } from "../../model/listeners.js";
@@ -104,7 +106,7 @@ export class GitTrusts {
 			asked = await this.ports.trust.trustOf(held.runtime, machine, folder);
 		} catch (failure: unknown) {
 			throw new Refusal(
-				`${folder} を信頼しているかどうかを判断できないため、確認できません: ${failureReason(failure, "whether a folder is trusted was not told")}`,
+				`${folder} を信頼しているかどうかを判断できないため、確認できません: ${failureReason(failure, TRUST_NOT_TOLD)}`,
 			);
 		}
 		await this.ports.trust.askFolder(asked, folder, {
@@ -158,14 +160,11 @@ export class GitTrusts {
 			key: noteKey(runtime.id, folder),
 			level: "info",
 			summary: `${folder} の Git の設定にあるプログラムを使っていません。`,
-			detail: `信頼していないフォルダなので、DevHub の Git は、${withoutPrograms(programs)}動きます。${GIT_WITHOUT_PROGRAMS}`,
+			detail: `信頼していないフォルダなので、DevHub の Git は、${withoutPrograms(programs)}動きます。${GIT_WITHOUT_PROGRAMS.message}`,
 			// Its cause is that the folder is not trusted. Which programs comes to
 			// light one git command at a time, in every run anew, and is no news.
 			once: folder,
-			actions: [
-				{ label: "今はしない", run: () => undefined, leaves: true },
-				{ label: "信頼を確認…", run: () => this.ask(runtime.id, folder) },
-			],
+			actions: trustActions(() => this.ask(runtime.id, folder)),
 		});
 	}
 

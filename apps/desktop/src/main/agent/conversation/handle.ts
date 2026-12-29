@@ -25,18 +25,13 @@ import type {
 	RewindOutcome,
 	SentMessage,
 	SettingName,
-	Transcript,
 } from "../../../model/conversation.js";
 import type { LoopRequest, LoopSetter } from "../../../model/agentLoop.js";
 import type { WordsToSay } from "./heldRecord.js";
 import type { ConversationFacts, WriteReceipt } from "./reading.js";
 import type { AsideOutcome } from "../../../model/aside.js";
 import type { AskedCommand } from "./protocolAdapter.js";
-
-export interface ConversationSnapshot {
-	readonly transcript: Transcript;
-	readonly revision: number;
-}
+import type { ConversationSnapshot } from "../../../ipc/conversation.js";
 
 /** What whoever starts an Agent's CLI again knows of it. */
 export interface RestartOptions {

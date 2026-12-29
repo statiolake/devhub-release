@@ -1,5 +1,6 @@
 /** Which files an Agent's request puts into a page: the ones the person was shown, by where they really are. */
 
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import {
 	mkdirSync,
 	realpathSync,
@@ -44,8 +45,8 @@ function world(grants: readonly AgentGrant[], whileAsked = () => undefined) {
 	);
 	const send = async (...paths: string[]) =>
 		filesToHand(
-			await files.approve("w1", {
-				agent: { id: "a1", label: "claude 1" },
+			await files.approve(aWorkspaceId("w1"), {
+				agent: { id: anAgentId("a1"), label: "claude 1" },
 				tab: {
 					contents: { getURL: () => "https://example.com/" },
 				} as unknown as BrowserTab,
@@ -116,7 +117,7 @@ describe("a file an Agent names for a page", () => {
 		const { at, folder, asked, send } = world(["send_files"]);
 		symlinkSync(join(at, "outside.txt"), join(folder, "notes.pdf"));
 		await expect(send(join(folder, "notes.pdf"))).rejects.toThrow(
-			/outside the workspace's folder/u,
+			/ワークスペースのフォルダ .* の外にある/u,
 		);
 		expect(await send(join(folder, "report.pdf"))).toEqual([
 			join(folder, "report.pdf"),
@@ -126,7 +127,9 @@ describe("a file an Agent names for a page", () => {
 
 	it("is a file, and there", async () => {
 		const { folder, send } = world([]);
-		await expect(send(folder)).rejects.toThrow(/is not a file/u);
-		await expect(send(join(folder, "none"))).rejects.toThrow(/not there/u);
+		await expect(send(folder)).rejects.toThrow(/ファイルではない/u);
+		await expect(send(join(folder, "none"))).rejects.toThrow(
+			/このマシンにない/u,
+		);
 	});
 });

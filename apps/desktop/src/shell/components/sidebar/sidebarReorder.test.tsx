@@ -12,6 +12,9 @@
  * nothing moved.
  */
 
+import { aWorkspaceId } from "../../../model/ids.testKit";
+import type { WorkspaceId } from "../../../model/ids";
+import { bareSnapshot } from "../../snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +22,11 @@ import type { AppIntentWire, AppSnapshotWire } from "../../../ipc/appShell";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import {
+  agentRow,
+  workspaceRow,
+  scratchWorkspace,
+} from "../../../ipc/appShell.testKit";
 import { edgeScroll } from "./reorder";
 import { fakeOf } from "../../../model/fake.testKit";
 import { installRoleKeys } from "../../accessibility/roleKeys";
@@ -63,17 +70,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function agent(id: string, workspaceId: string, ordinal: number) {
-  return {
-    id,
-    workspaceId,
+function agent(id: string, workspaceId: WorkspaceId, ordinal: number) {
+  return agentRow(id, workspaceId, {
     ordinal,
-    name: id,
-    profile: { id: "p", kind: "claude", chosenModel: undefined },
-    drawn: { status: "idle", unread: undefined },
-    close: { kind: "idle" },
-    activity: undefined,
-  };
+  });
 }
 
 function workspace(
@@ -82,19 +82,10 @@ function workspace(
   groupKey: string,
   agents: ReturnType<typeof agent>[] = [],
 ) {
-  return {
-    id,
-    label,
-    location: { kind: "local" },
-    root: `/projects/${label}`,
-    key: `/projects/${label}`,
+  return workspaceRow(id, label, {
     groupKey,
-    state: { kind: "available" },
-    pinned: true,
-    close: { kind: "idle" },
-    canCreateAgent: true,
     agents,
-  };
+  });
 }
 
 /**
@@ -106,26 +97,19 @@ function workspace(
  * for the level below.
  */
 function snapshot(): AppSnapshotWire {
-  return {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
-    selection: { context: ON_SCRATCH },
-    sidebar: { width: 248 },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
+  return bareSnapshot({
     workspaces: [
       scratchWorkspace(),
       workspace("w-alpha", "alpha", "/projects/alpha", [
-        agent("a-1", "w-alpha", 0),
-        agent("a-2", "w-alpha", 1),
+        agent("a-1", aWorkspaceId("w-alpha"), 0),
+        agent("a-2", aWorkspaceId("w-alpha"), 1),
       ]),
       workspace("w-widget", "widget", "/projects/widget"),
       workspace("w-wt-a", "widget_a", "/projects/widget"),
       workspace("w-wt-b", "widget_b", "/projects/widget"),
       workspace("w-zebra", "zebra", "/projects/zebra"),
     ],
-  } as unknown as AppSnapshotWire;
+  });
 }
 
 function mount(dispatch: (intent: AppIntentWire) => void) {

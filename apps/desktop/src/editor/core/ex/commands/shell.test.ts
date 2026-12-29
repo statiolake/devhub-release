@@ -242,7 +242,7 @@ describe(":!cmd", () => {
     const { v, sh } = shellVim("|a");
     v.keys(":!false<CR>");
     sh.answer({ output: "", code: 1 });
-    expect(said(v)).toBe(":!false\nシェルが 1 を返しました");
+    expect(said(v)).toBe(":!false\nシェルが終了コード 1 で終わりました");
   });
 
   it(":!! runs the previous command, % is the file, | is part of it", () => {
@@ -315,7 +315,9 @@ describe("filter", () => {
     v.keys(":%!nope<CR>");
     sh.answer({ output: "nope: not found\n", code: 127 });
     v.is("|b\na");
-    expect(said(v)).toBe(":!nope\nnope: not found\nシェルが 127 を返しました");
+    expect(said(v)).toBe(
+      ":!nope\nnope: not found\nシェルが終了コード 127 で終わりました",
+    );
     expect(v.engine.lastFailed).toBe(true);
   });
 

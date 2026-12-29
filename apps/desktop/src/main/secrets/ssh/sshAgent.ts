@@ -70,6 +70,8 @@
  * are in `credentials-audit.jsonl` (`sshSecrets.ts`).
  */
 
+import { PRIVATE_FILE } from "../../../model/atomicFile.js";
+import type { AgentId } from "../../../model/ids.js";
 import { chmodSync, rmSync } from "node:fs";
 import {
 	createConnection,
@@ -97,6 +99,11 @@ export const SESSION_BIND = "session-bind@openssh.com";
 /** What the log names a request for the person's own agent by. */
 export const THEIR_AGENT = "マスター自身の ssh-agent";
 
+/** Whose connection is not bound to a host. */
+export const UNBOUND_BY = "OpenSSH 8.9 より前の ssh か、ssh 以外のプログラム";
+/** The host of a connection that is not bound to one, in words. */
+export const UNBOUND_HOST = `分からない (ssh が接続先を知らせていない: ${UNBOUND_BY})`;
+
 /** The longest message either side may send (OpenSSH's `AGENT_MAX_LEN`). */
 const MAX_MESSAGE = 256 * 1024;
 
@@ -106,7 +113,7 @@ const MAX_MESSAGE = 256 * 1024;
  */
 export type AgentOwner =
 	| { readonly kind: "devhub"; readonly host: string }
-	| { readonly kind: "agent"; readonly agentId: string };
+	| { readonly kind: "agent"; readonly agentId: AgentId };
 
 /** One key DevHub holds: an `[[ssh.keys]]` entry with `key`, or a `file` with its `passphrase`. */
 export interface AgentKey {
@@ -143,6 +150,16 @@ export type Admission =
 	| { readonly kind: "foreign" }
 	/** Not the owner's, on an Agent's socket: nothing is answered. */
 	| { readonly kind: "refused" };
+
+/** What a signature is asked of: whose connection, the key, what for. */
+export interface SignatureAsk {
+	readonly owner: AgentOwner;
+	/** The key's public half, as the request names it. */
+	readonly blob: Buffer;
+	readonly signedFor: SignedFor;
+	/** Whether the connection's process was found to be `owner`'s (`admit`). */
+	readonly proven: boolean;
+}
 
 /** What the agent asks of DevHub: its keys, their public halves, a signature. */
 export interface AgentPolicy {
@@ -186,32 +203,26 @@ export interface AgentPolicy {
 	 * person's approval), throws its refusal, which the policy logs. Never
 	 * asked for DevHub's own socket.
 	 */
-	signTheirs(request: {
-		readonly owner: AgentOwner & { readonly kind: "agent" };
-		readonly blob: Buffer;
-		readonly comment: string;
-		readonly signedFor: SignedFor;
-		/** Whether the connection's process was found to be `owner`'s (`admit`). */
-		readonly proven: boolean;
-	}): Promise<void>;
+	signTheirs(
+		request: SignatureAsk & {
+			readonly owner: AgentOwner & { readonly kind: "agent" };
+			readonly comment: string;
+		},
+	): Promise<void>;
 	/**
 	 * A signature of `data` with `key`, approved for `owner` as the policy
 	 * says; `hosts` the names of `key.hosts` the bound host key is known
 	 * for. Throws its refusal, which the agent logs as failure.
 	 */
-	sign(request: {
-		readonly owner: AgentOwner;
-		readonly key: AgentKey;
-		/** Its public half, as the request names it. */
-		readonly blob: Buffer;
-		readonly data: Buffer;
-		readonly flags: number;
-		readonly signedFor: SignedFor;
-		/** The names the bound host is, among the key's `hosts` (all of them when it has none). */
-		readonly hosts: readonly string[];
-		/** Whether the connection's process was found to be `owner`'s (`admit`). */
-		readonly proven: boolean;
-	}): Promise<Buffer>;
+	sign(
+		request: SignatureAsk & {
+			readonly key: AgentKey;
+			readonly data: Buffer;
+			readonly flags: number;
+			/** The names the bound host is, among the key's `hosts` (all of them when it has none). */
+			readonly hosts: readonly string[];
+		},
+	): Promise<Buffer>;
 	/**
 	 * The person's agent, where `owner`'s requests for other keys go on a
 	 * connection bound as `binding` says (undefined: not bound when it was
@@ -546,7 +557,7 @@ class Connection {
 				this.#agent.refused?.(
 					this.#owner,
 					key,
-					`鍵 ${key.ref} は ${key.hosts.join("、")} だけに使う設定 ([[ssh.keys]] hosts) で、この接続の相手は${this.#binding === undefined ? "分からない (ssh が接続先を知らせていない。OpenSSH 8.9 より前の ssh か、ssh 以外のプログラム)" : "そのどれでもない (known_hosts にあるそのホストの鍵と、接続先のホスト鍵が合わない)"}ため、署名をしませんでした。このホストに使う必要があるなら、マスターに hosts へ加えてもらうよう頼んでください。`,
+					`鍵 ${key.ref} は ${key.hosts.join("、")} だけに使う設定 ([[ssh.keys]] hosts) で、この接続の相手は${this.#binding === undefined ? UNBOUND_HOST : "そのどれでもない (known_hosts にあるそのホストの鍵と、接続先のホスト鍵が合わない)"}ため、署名をしませんでした。このホストに使う必要があるなら、マスターに hosts へ加えてもらうよう頼んでください。`,
 				);
 				return FAILURE;
 			}
@@ -681,7 +692,7 @@ export class SshAgent {
 		});
 		server.listen(path, () => {
 			try {
-				chmodSync(path, 0o600);
+				chmodSync(path, PRIVATE_FILE);
 			} catch {
 				// Gone already: the server's own error says so.
 			}

@@ -41,6 +41,7 @@
  * Under Reduce Motion nothing glides: the follow is the jump it always was.
  */
 
+import { translation } from "../glide";
 import { STILL_PX } from "../motion";
 import { reducedMotion } from "../reducedMotion";
 import { PANE_MS, POINT_TO_POINT_POINTS } from "../window/paneMotion";
@@ -48,17 +49,6 @@ import { PANE_MS, POINT_TO_POINT_POINTS } from "../window/paneMotion";
 /** WinUI's point to point, as a pane moves: how long the glide takes, and its curve as CSS. */
 export const FOLLOW_GLIDE_MS = PANE_MS.structural;
 export const FOLLOW_GLIDE_EASING = `cubic-bezier(${POINT_TO_POINT_POINTS.join(", ")})`;
-
-/** How far down `element`'s transform has it translated now, in px. */
-export function translatedY(element: HTMLElement): number {
-  const transform = getComputedStyle(element).transform;
-  if (transform === "" || transform === "none") return 0;
-  const flat = /^matrix\(([^)]*)\)$/.exec(transform);
-  if (flat) return Number(flat[1]!.split(",")[5]) || 0;
-  const deep = /^matrix3d\(([^)]*)\)$/.exec(transform);
-  if (deep) return Number(deep[1]!.split(",")[13]) || 0;
-  return 0;
-}
 
 export interface FollowGlide {
   /**
@@ -84,7 +74,7 @@ export function followGlide(content: HTMLElement): FollowGlide {
       return;
     }
     // Where it is drawn now: the glide still running, plus the scroll.
-    const from = (running ? translatedY(content) : 0) + by;
+    const from = (running ? translation(content).y : 0) + by;
     running?.cancel();
     running = undefined;
     if (Math.abs(from) < STILL_PX) return;

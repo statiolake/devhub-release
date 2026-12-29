@@ -1,54 +1,12 @@
 /**
- * `gu gU g~ g?`, their doubled forms, `~` and editor.tilde_operator. The
- * motions are stand-ins under their exact ids.
+ * `gu gU g~ g?`, their doubled forms, `~` and editor.tilde_operator.
  */
 
 import { describe, expect, it } from "vitest";
-import type { MotionResult } from "../context";
-import { defineMotion } from "../registry";
 import { vim as harness } from "../vim.testKit";
-import type { Pos } from "../types";
 
-const wordForward = defineMotion({
-  id: "wordForward",
-  keys: ["w"],
-  type: "exclusive",
-  run(ctx, cursor, count): Pos | MotionResult | undefined {
-    const { lineNumber } = cursor.head;
-    const text = ctx.buffer.getLineContent(lineNumber);
-    let at = cursor.head.column - 1;
-    for (let i = 0; i < count; i++) {
-      const next = text.slice(at).search(/\s\S/u);
-      if (next < 0) return { lineNumber, column: text.length + 1 };
-      at += next + 1;
-    }
-    return { lineNumber, column: at + 1 };
-  },
-});
-const right = defineMotion({
-  id: "right",
-  keys: ["l"],
-  type: "exclusive",
-  run(ctx, cursor, count): Pos | undefined {
-    const { lineNumber, column } = cursor.head;
-    const max = ctx.buffer.getLineMaxColumn(lineNumber);
-    if (column >= max) return undefined;
-    return { lineNumber, column: Math.min(max, column + count) };
-  },
-});
-const down = defineMotion({
-  id: "down",
-  keys: ["j"],
-  type: "linewise",
-  wantX: "keep",
-  run(ctx, cursor, count): Pos | undefined {
-    const lineNumber = cursor.head.lineNumber + count;
-    if (lineNumber > ctx.buffer.getLineCount()) return undefined;
-    return { lineNumber, column: 1 };
-  },
-});
 const vim = (text: string, options?: Record<string, boolean>) =>
-  harness(text, { entries: [wordForward, right, down], options });
+  harness(text, { options });
 
 describe("gu gU g~ g? and their doubled forms", () => {
   it("with a motion", () => {

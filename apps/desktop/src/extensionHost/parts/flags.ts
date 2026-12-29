@@ -17,6 +17,7 @@
  * `--allow-net`: Node 24 has none and ends on it (XN).
  */
 
+import { gitdirLink } from "../../model/gitdirLink.js";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -24,8 +25,7 @@ import {
   type NodeFlags,
   placeWord,
 } from "../../model/extensions/manifest.js";
-import { isWithin } from "../../model/pathWithin.js";
-import { stripSlashes } from "../../model/pathNames.js";
+import { outermost } from "../../model/pathWithin.js";
 
 export interface PartPaths {
   /** The extension's unpacked directory in the part's place. */
@@ -49,6 +49,10 @@ export function permissionArguments(
       path === GIT_DIRECTORIES ? paths.git : [placeWord(path, paths)],
     ),
   ];
+  // The outermost alone: a path inside another adds nothing, and Node (checked
+  // on 22.23) denies a directory granted after a path inside it: with
+  // `--allow-fs-read=/a/.git/x` before `--allow-fs-read=/a/.git`, `/a/.git`
+  // itself cannot be listed.
   return [
     "--permission",
     ...outermost(read).map((path) => `--allow-fs-read=${path}`),
@@ -58,23 +62,6 @@ export function permissionArguments(
     ...(node.exec.length > 0 ? ["--allow-child-process"] : []),
     ...(node.worker ? ["--allow-worker"] : []),
   ];
-}
-
-/**
- * The paths none of the others holds, in order. A path inside another
- * adds nothing, and Node (checked on 22.23) denies a directory granted
- * after a path inside it: with `--allow-fs-read=/a/.git/x` before
- * `--allow-fs-read=/a/.git`, `/a/.git` itself cannot be listed.
- */
-export function outermost(paths: readonly string[]): string[] {
-  const inside = (path: string, other: string) => {
-    const folder = stripSlashes(other);
-    return path !== folder && isWithin(path, folder);
-  };
-  const unique = [...new Set(paths)];
-  return unique.filter(
-    (path) => !unique.some((other) => other !== path && inside(path, other)),
-  );
 }
 
 /**
@@ -92,9 +79,9 @@ export function gitReadPaths(folder: string): string[] {
     const stats = statSync(dotGit, { throwIfNoEntry: false });
     if (stats?.isDirectory()) return [dotGit];
     if (stats?.isFile()) {
-      const line = /^gitdir: (.+)$/mu.exec(readFileSync(dotGit, "utf8"));
-      if (!line?.[1]) throw new Error(`${dotGit} names no gitdir`);
-      const gitDirectory = resolve(directory, line[1].trim());
+      const link = gitdirLink(readFileSync(dotGit, "utf8"));
+      if (link === undefined) throw new Error(`${dotGit} names no gitdir`);
+      const gitDirectory = resolve(directory, link);
       const commondir = join(gitDirectory, "commondir");
       // Only a linked worktree's git directory has one (not a
       // `--separate-git-dir` repository's).

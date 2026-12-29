@@ -10,8 +10,13 @@
  * behind the person's back.
  */
 
+import { PRIVATE_FOLDER, isOpenToOthers } from "../../model/atomicFile.js";
 import { chmodSync, mkdirSync, statSync } from "node:fs";
 import { Refusal } from "../../model/refusal.js";
+
+const OWN_FOLDER_ONLY =
+	"DevHub は自分のファイルを、このログイン自身のフォルダにだけ置きます。";
+const MOVE_IT_AWAY = "これをほかへ移せば、DevHub がフォルダを作ります。";
 
 /**
  * The lines, for a directory named by `path`: one shell word, quoted
@@ -24,7 +29,7 @@ export function privateDirectoryLines(path: string): string[] {
 		`devhub_dir=${path}`,
 		`mkdir -p -m 700 -- "$devhub_dir" || exit 1`,
 		`if [ -L "$devhub_dir" ] || [ ! -d "$devhub_dir" ]; then`,
-		`  printf '%s\\n' "DevHub は自分のファイルを、このログイン自身のフォルダにだけ置きます。フォルダの場所にあるのはリンクかファイルです: $(ls -ld -- "$devhub_dir")。これをほかへ移せば、DevHub がフォルダを作ります。" >&2`,
+		`  printf '%s\\n' "${OWN_FOLDER_ONLY}フォルダの場所にあるのはリンクかファイルです: $(ls -ld -- "$devhub_dir")。${MOVE_IT_AWAY}" >&2`,
 		`  exit 1`,
 		`fi`,
 		`if [ -z "$(find "$devhub_dir" -prune -user "$(id -u)" \\( -perm 700 -o -perm 2700 \\))" ]; then`,
@@ -44,11 +49,11 @@ export function privateDirectoryLines(path: string): string[] {
  * whose last folder is DevHub's.
  */
 export function privateDirectory(path: string): void {
-	mkdirSync(path, { recursive: true, mode: 0o700 });
+	mkdirSync(path, { recursive: true, mode: PRIVATE_FOLDER });
 	const found = statSync(path);
 	if (found.uid !== process.getuid?.())
 		throw new Refusal(
-			`DevHub は自分のファイルを、このログイン自身のフォルダにだけ置きます。${path} は別のユーザーのものです。これをほかへ移せば、DevHub がフォルダを作ります。`,
+			`${OWN_FOLDER_ONLY}${path} は別のユーザーのものです。${MOVE_IT_AWAY}`,
 		);
-	if ((found.mode & 0o077) !== 0) chmodSync(path, 0o700);
+	if (isOpenToOthers(found.mode)) chmodSync(path, PRIVATE_FOLDER);
 }

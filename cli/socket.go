@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"syscall"
 	"time"
@@ -82,6 +83,16 @@ type Response struct {
 // ErrNotRunning is a socket with nobody behind it.
 var ErrNotRunning = errors.New("DevHub が動いていません。")
 
+// say writes `value` as one line of the wire.
+func say(to io.Writer, value any) error {
+	line, err := encodeLine(value)
+	if err != nil {
+		return err
+	}
+	_, err = to.Write(line)
+	return err
+}
+
 // encodeLine is JSON.stringify's spelling: no HTML escaping, one line.
 func encodeLine(value any) ([]byte, error) {
 	var buffer bytes.Buffer
@@ -145,11 +156,7 @@ func (s *Session) Close() {
 // Ask sends one request on this connection and reads the line that answers
 // it: the first that does not say the request is held (Session.Held).
 func (s *Session) Ask(request Request) (Response, error) {
-	line, err := encodeLine(request)
-	if err != nil {
-		return Response{}, err
-	}
-	if _, err := s.connection.Write(line); err != nil {
+	if err := say(s.connection, request); err != nil {
 		return Response{}, err
 	}
 	traceStage("written")
@@ -163,7 +170,7 @@ func (s *Session) Ask(request Request) (Response, error) {
 			if err != nil && !errors.Is(err, net.ErrClosed) && err.Error() != "EOF" {
 				return Response{}, err
 			}
-			return Response{}, errors.New("DevHub が答えずに接続を閉じました。もう一度やり直してください。")
+			return Response{}, errClosedUnanswered
 		}
 		var response Response
 		if err := json.Unmarshal(answer, &response); err != nil {
@@ -178,13 +185,16 @@ func (s *Session) Ask(request Request) (Response, error) {
 	}
 }
 
+// errClosedUnanswered: the connection ended before the app answered on it.
+var errClosedUnanswered = errors.New("DevHub が答えずに接続を閉じました。もう一度やり直してください。")
+
 // AskAgain sends a request once more after an answer that asked for
 // something, on this connection, which the app kept open for it. Never on a
 // new one if this one failed: the app may have read the request and acted on
 // it before the answer was lost, and `agent send` twice is two messages.
 func (s *Session) AskAgain(request Request) (Response, error) {
 	if s.connection == nil {
-		return Response{}, errors.New("DevHub が答えずに接続を閉じました。もう一度やり直してください。")
+		return Response{}, errClosedUnanswered
 	}
 	traceAsk()
 	return s.Ask(request)
@@ -215,11 +225,7 @@ func Ping(socketPath string, timeout time.Duration) Presence {
 	}
 	defer connection.Close()
 	_ = connection.SetDeadline(time.Now().Add(timeout))
-	ping, err := encodeLine(Request{Kind: RequestPing})
-	if err != nil {
-		return Nobody
-	}
-	if _, err := connection.Write(ping); err != nil {
+	if err := say(connection, Request{Kind: RequestPing}); err != nil {
 		return Nobody
 	}
 	line, err := bufio.NewReader(connection).ReadBytes('\n')

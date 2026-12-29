@@ -11,8 +11,9 @@
  * the same answers.
  */
 
+import { ASK_IT_AGAIN } from "../../../model/aside.js";
 import type { AsideOutcome } from "../../../model/aside.js";
-import { asideFailed, ASIDE_EMPTY } from "./aside.js";
+import { asideFailed, ASIDE_EMPTY, ASK_IN_THE_CONVERSATION } from "./aside.js";
 import {
 	asideRequestId,
 	asideRequestOf,
@@ -117,7 +118,7 @@ export abstract class AsideForks<Ask> {
 			} catch (failure) {
 				this.over(question, {
 					kind: "failed",
-					reason: `${this.agent} の答えを DevHub が読めませんでした。メインの会話で聞いてください。`,
+					reason: `${this.agent} の答えを DevHub が読めませんでした。${ASK_IN_THE_CONVERSATION}`,
 				});
 				throw failure;
 			}
@@ -131,7 +132,7 @@ export abstract class AsideForks<Ask> {
 			open.fork = undefined;
 			this.over(question, {
 				kind: "failed",
-				reason: `答えが届く前に ${this.agent} が止まりました。もう一度聞いてください。`,
+				reason: `答えが届く前に ${this.agent} が止まりました。${ASK_IT_AGAIN}`,
 			});
 		}
 		this.#forks.clear();

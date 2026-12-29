@@ -29,6 +29,12 @@ export const MASON_REGISTRY = {
 	checksums: "checksums.txt",
 } as const;
 
+/** One build of it: its archive, and the archive's digest. */
+export interface PythonDownload {
+	readonly url: string;
+	readonly sha256: string;
+}
+
 /**
  * The Python DevHub delivers for a `pkg:pypi` package:
  * python-build-standalone's `install_only_stripped` CPython (Astral's
@@ -41,18 +47,13 @@ export interface PythonPin {
 	/** CPython's version, for `pip --python-version` and a sentence. */
 	readonly version: string;
 	/** By mason target name (`linux_x64_gnu`, `darwin_arm64`). */
-	readonly builds: Readonly<
-		Record<string, { readonly url: string; readonly sha256: string }>
-	>;
+	readonly builds: Readonly<Record<string, PythonDownload>>;
 }
 
 const PYTHON_RELEASE = "20261201";
 const PYTHON_VERSION = "3.13.18";
 
-function pythonBuild(
-	triple: string,
-	sha256: string,
-): { readonly url: string; readonly sha256: string } {
+function pythonBuild(triple: string, sha256: string): PythonDownload {
 	return {
 		url: githubAssetUrl(
 			"astral-sh/python-build-standalone",

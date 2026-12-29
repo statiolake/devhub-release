@@ -20,13 +20,13 @@ from its themes. WCAG AA is a test, not a preference.
 
 It is written once:
 
-| What                                                                                 | Where                                                                                       |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| The tokens                                                                           | `apps/desktop/src/shell/styles/tokens.css` (the book's copy: `docs/design/book/tokens.css`) |
-| The theme's anchors the tokens are written over                                      | `model/themes/theme.ts` `shellPaletteOfTheme` → `model/palette.ts` `paletteVariables`       |
-| The primitives every surface composes                                                | `apps/desktop/src/shell/styles/macos.css` (the book's: `docs/design/book/components.css`)   |
-| The Editor's view colours that are not UI (caret, matches, a diff's grounds, syntax) | `model/themes/monacoTheme.ts`, `editorRoles.ts` (`docs/themes.md`)                          |
-| Motion                                                                               | `docs/motion.md` (the rules), `docs/pane-motion.md` (panes); section 11 lists every change  |
+| What                                                                                 | Where                                                                                                |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| The tokens                                                                           | `apps/desktop/src/shell/styles/tokens.css`, which the book reads too (`docs/design/book/tokens.css`) |
+| The theme's anchors the tokens are written over                                      | `model/themes/theme.ts` `shellPaletteOfTheme` → `model/palette.ts` `paletteVariables`                |
+| The primitives every surface composes                                                | `apps/desktop/src/shell/styles/macos.css` (the book's: `docs/design/book/components.css`)            |
+| The Editor's view colours that are not UI (caret, matches, a diff's grounds, syntax) | `model/themes/monacoTheme.ts`, `editorRoles.ts` (`docs/themes.md`)                                   |
+| Motion                                                                               | `docs/motion.md` (the rules), `docs/pane-motion.md` (panes); section 11 lists every change           |
 
 No surface writes a colour, a type size, a spacing, a radius, a height, a
 line or a duration of its own, and no surface restates a state.
@@ -83,12 +83,12 @@ The window is one chrome with cards on it. Every edge is one of four things.
 Which one is decided by how the two sides stand to each other, never by
 taste or by which file draws it.
 
-| The two sides are…                                          | They are parted by                                                                               | Why                                                                                      |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| The two sides are…                                           | They are parted by                                                                               | Why                                                                                      |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
 | **Parts of the frame** (chrome ↔ chrome)                    | **Nothing**: position and space.                                                                 | They are one surface. A line between two parts of it is a cut in one thing.              |
 | **A page and the frame, a page and a page** (card ↔ chrome) | The card's **ground and corners**, and the **gap**: `--inset` of chrome.                         | A pane is an object on the frame. The space around an object parts it; a line would not. |
-| **One over the other**                                      | **Elevation**: a ring and a shadow, as one token.                                                | It really is above. A border as well would say it twice.                                 |
-| **Parts of one surface**                                    | **Space** first. Between the items of a series that must be told apart, a `--line-soft` divider. | Grouping is proximity. A box around a group that spacing already groups is noise.        |
+| **One over the other**                                       | **Elevation**: a ring and a shadow, as one token.                                                | It really is above. A border as well would say it twice.                                 |
+| **Parts of one surface**                                     | **Space** first. Between the items of a series that must be told apart, a `--line-soft` divider. | Grouping is proximity. A box around a group that spacing already groups is noise.        |
 
 Two exceptions, both stated:
 
@@ -119,16 +119,16 @@ The Sidebar is the chrome itself, not a card. Only pages are cards.
 
 ### The window's edges
 
-| Edge                                                    | Parted by                                      |
-| ------------------------------------------------------- | ---------------------------------------------- |
+| Edge                                                       | Parted by                                      |
+| ---------------------------------------------------------- | ---------------------------------------------- |
 | Title bar ↔ Sidebar, title bar ↔ strip, Sidebar ↔ strip | nothing: one chrome                            |
-| Tab ↔ tab                                               | space (2px); the current tab's fill            |
-| Strip ↔ panes, Sidebar ↔ panes                          | the gap (8px)                                  |
-| Pane ↔ pane                                             | the gap (8px), which is also the resize handle |
-| Pane ↔ the window's right edge                          | the gap (8px)                                  |
-| Panes ↔ the status bar                                  | the gap (8px); the bar is the chrome           |
-| A browser's toolbar ↔ its web content                   | `--line` (foreign content)                     |
-| The window's outer edges                                | never a line: the system draws the window      |
+| Tab ↔ tab                                                 | space (2px); the current tab's fill            |
+| Strip ↔ panes, Sidebar ↔ panes                           | the gap (8px)                                  |
+| Pane ↔ pane                                               | the gap (8px), which is also the resize handle |
+| Pane ↔ the window's right edge                            | the gap (8px)                                  |
+| Panes ↔ the status bar                                    | the gap (8px); the bar is the chrome           |
+| A browser's toolbar ↔ its web content                     | `--line` (foreign content)                     |
+| The window's outer edges                                   | never a line: the system draws the window      |
 
 There is no structural line in the window.
 
@@ -258,8 +258,8 @@ panes in several tabs).
   A pane has the grip whenever it has somewhere to go: another pane in its
   tab, or another tab. Only a lone pane in a lone tab has none. While it is
   dragged the card left behind dims in its place, every place it may be
-  dropped shows the one drop mark (`--selection-focused` with a 1px accent
-  edge), and beside the pointer stand its name and, in words, what letting
+  dropped shows the one drop mark (`--selection-focused` with
+  `--drop-edge`, 1px of the accent), and beside the pointer stand its name and, in words, what letting
   go there does (「左に並べる」, 「入れ替える」), or that it does nothing and
   why (`shell/pageDrops/dragPicture.ts`: one mark and one picture for every
   drag). Escape gives it up. Each drop is a `pane` command, so the CLI does
@@ -402,6 +402,9 @@ completion menu and its details, a hover, a tooltip, a notice, a dialog.
   the gutters); past that its text wraps. Taller than the room, what it
   holds scrolls in it. A float sized by its content alone is a defect: one
   long sentence takes it off the screen.
+- **`--window-share`** is what a box that grows with its content takes of the
+  window at most, before it scrolls: a field that grows as it is typed in, a
+  request's band, a float over a control.
 - **`--float-page-height`** is the one height of a float that holds
   an extension's page (a status item's card, "Status bar"): a page fills
   what it is given and has no height of its own.
@@ -413,6 +416,10 @@ completion menu and its details, a hover, a tooltip, a notice, a dialog.
   it (`components/shell/Panel.tsx`, whose layer the picker hangs in too).
 - A question inside a conversation is not a float: it is a card in the flow,
   with a `--line` ring and no shadow, because it is over nothing.
+- **Back to the end** (`components/BackToEnd.tsx`): while a view does not
+  follow what goes on at its end (a transcript, a terminal's output), one
+  small float at its foot, centred, 「最新」, or 「新しい出力」 where it is known
+  that something has come. Nothing changes its height as it comes and goes.
 - **What is over what** is one order, declared once (`tokens.css`, the
   `--z-*` tiers; `zIndex.test.ts`): inside a card (raised, sticky, the
   pane's furniture), then a pane's popover and menu, the status bar and its
@@ -1734,7 +1741,8 @@ follows.
   Hover: `--field-hover` and a `--line-strong` edge. With the caret, the
   edge is the focus mark. In error: the error's edge and a note under it.
   Disabled: `--field-disabled`, a `--line-soft` edge, `--tertiary` ink. The
-  composer is the same form at `--radius-large`. A select or a combobox is a field with
+  composer is the same form at `--radius-large`. One for a message grows
+  with it (`.mac-field-grows`) up to `--window-share`. A select or a combobox is a field with
   a 12 chevron at its end, by the same reasoning.
 - **Chip, segmented control**: the button's rule. A chip is the button a
   size down (20, `--radius-small`, `--text-small`). A segmented control is
@@ -1872,9 +1880,7 @@ ended is the empty state on its pane.
   at rest. Nothing from the left. Two things lie over the conversation's
   text: the line of a machine that does not answer (section 5, "Out of
   date"), and, while the transcript does not follow its end, the way back to
-  it (「新しい出力」 / 「最新」), a small float at its foot, centred, so the
-  transcript does not change its height as it comes and goes. Nothing is a
-  band across it.
+  it ("Floats", Back to the end). Nothing is a band across it.
 
 ### Browser page, and tabs inside a page
 
@@ -1990,10 +1996,12 @@ glyph and title, which are for a whole surface.
   The Sidebar and the tab strip show the mark alone; the word is in the
   tooltip.
 - **A flag** is a fact beside a state, never a state: a pill 16
-  high, padded 6, `--text-caption`, quiet on `--wash`. Two facts use
-  it, on a node of the Orchestrator's plan: queued (キュー待ち), and when
-  what failed is tried again (再試行 15:00). A fact that is
-  a warning or a danger would stand on the severity's wash in its colour.
+  high, padded 6, `--text-caption`, quiet on `--wash`. A node of the
+  Orchestrator's plan is queued (キュー待ち), or what failed is tried again
+  (再試行 15:00); a subagent's model; what became of a file in a diff. A
+  fact that is a warning or a danger would stand on the severity's wash in
+  its colour; a file added or deleted is neither, and only its word takes
+  the colour its lines have.
 - **A count** is a status item with a number: a state's mark, its word
   and its number (`--primary` semibold, tabular). It is drawn only in the
   status bar, and has no ground of its own.
@@ -2144,16 +2152,10 @@ of what the pane is of. What is under it is drawn as it was: it can still be
 read. Why, and what the person can do, is a notice; every notice of the
 page's, a failure's too, is in the one stack under the bar.
 
-**The status bar is a sheet** on the phone's page (`web/StatusSheet.tsx`):
-a swipe up from the bottom edge, or the handle at the pane's foot (a grip
-on `--chrome`), opens the sheet, which lists the pane's registered items —
-the same items, from the same registry, as the window's bar — stacked, the
-left side first, each usable at a finger's size (a set of choices as the
-segmented control at `--touch-target`, a switch lit when on, a command, a
-card under its row). A finger has no tooltip, so each row says its item's
-under it in `--secondary`. An item is as wide as the sheet whatever it
-holds: its sentence wraps, and its card (the same menu) is the sheet's
-width at most.
+**The status bar is a sheet** on the phone's page (`docs/web-ui.md`, "The
+status sheet"). Its handle at the pane's foot is a grip on `--chrome`; a set
+of choices is the segmented control at `--touch-target`, a switch is lit
+when on, and what a tooltip says stands under its row in `--secondary`.
 
 ### An extension's page
 
@@ -2179,7 +2181,7 @@ How the components make the window. Each is drawn at full size in the book.
 - **Splits, two and three deep.** Only gaps between panes: no line, no
   shadow, no header band. Do not make a pane flush with another or with the
   window's edge. A split is made as asked, however small its panes come
-  out (`splitPlace`, `model/layoutTree.ts`), with one exception: a split
+  out (`split`, `model/layoutTree.ts`), with one exception: a split
   to the left or right that would leave a pane under 240 wide stacks under
   the pane instead. Nothing is moved to another pane and nothing is
   refused for want of room. A split that names its
@@ -2681,7 +2683,7 @@ nothing and a double press does not paint them.
 Every drag is one grammar, whatever is dragged (a pane, a tab, a Sidebar
 row, a node's priority, a file).
 
-- It begins after the pointer has moved `DRAG_THRESHOLD` with the button down (in
+- It begins after the pointer has moved the threshold (`isDrag`) with the button down (in
   `model/hand.ts`: one value for every drag). Until
   then it is a press.
 - What is dragged stays where it was, in the Dragged state; what follows

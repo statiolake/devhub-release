@@ -3,20 +3,22 @@
  * read from the processes of its pane.
  */
 
+import { splitLines } from "../../../model/lineDiff.js";
+import { type SessionNameKind } from "../../../model/agentProfile.js";
 import {
 	machineScript,
 	statOf,
-	whyFailed,
+	EVERY_PROCESS_FUNCTION,
 } from "../../runtime/machineScript.js";
 import { CODEX_ROLLOUT_AWK } from "./codex/sessionFiles.js";
 import type { SessionId } from "../../../model/ids.js";
 import { codexPaneThread } from "./codex/rollout.js";
 import type { Runtime } from "../../runtime/runtime.js";
 import {
-	type ResumableKind,
 	askMachine,
 	type SessionProfile,
 	resumableKind,
+	mustAnswer,
 } from "./sessionReading.js";
 import { OperationDeadline } from "../../terminal/command.js";
 import { CancellationToken } from "../../terminal/ports.js";
@@ -59,9 +61,10 @@ import {
  * looks, which is a `note`, not a failure: the rest it listed still stand. A
  * descriptor or a process that goes away while it is read is gone, too.
  */
-const PANE_PROCESSES_SCRIPT = `pane=$1 kind=$2 dir=$3 files=\${4:-}
+const PANE_PROCESSES_SCRIPT = `${EVERY_PROCESS_FUNCTION}
+pane=$1 kind=$2 dir=$3 files=\${4:-}
 if command -v ps >/dev/null 2>&1; then
-	table=$(ps -A -o pid= -o ppid= -o comm=) || exit 70
+	table=$(every_process -o pid= -o ppid= -o comm=) || exit 70
 elif [ -d /proc/self ]; then
 	table=$(for s in /proc/[0-9]*/stat; do sed -n 's/^\\([0-9]*\\) (\\(.*\\)) [A-Za-z] \\([0-9]*\\) .*/\\1 \\3 \\2/p' "$s" 2>/dev/null; done)
 else
@@ -125,8 +128,7 @@ export interface PaneRecord {
 
 /** What `PANE_PROCESSES_SCRIPT` printed, as records. Exported for its tests. */
 export function parsePaneRecords(text: string): readonly PaneRecord[] {
-	const lines = text.split("\n");
-	if (lines.at(-1) === "") lines.pop();
+	const lines = splitLines(text);
 	if (lines.length % 2 !== 0) {
 		throw new Error(
 			"the listing of a pane's processes ended between a record's two lines",
@@ -160,14 +162,15 @@ export function parsePaneRecords(text: string): readonly PaneRecord[] {
 /** Ask the machine what the processes of pane `panePid` hold of `kind`'s sessions. */
 async function paneRecords(
 	runtime: Runtime,
-	kind: ResumableKind,
+	kind: SessionNameKind,
 	panePid: number,
 	directory: string,
 	files: "auto" | "lsof" = "auto",
 ): Promise<readonly PaneRecord[]> {
+	const what = `DevHub はターミナルのエージェントのペーン（pid ${String(panePid)}）のプロセスを読めませんでした`;
 	const answer = await askMachine(
 		runtime,
-		`DevHub はターミナルのエージェントのペーン（pid ${String(panePid)}）のプロセスを読めませんでした`,
+		what,
 	)({
 		argv: machineScript(PANE_PROCESSES_SCRIPT, [
 			String(panePid),
@@ -189,11 +192,7 @@ async function paneRecords(
 			},
 		},
 	});
-	if (answer.code !== 0) {
-		throw new SessionsUnreadable(
-			`${joined("DevHub は", machinePrefix(runtime.names), "ターミナルの")}エージェントのペーン（pid ${String(panePid)}）のプロセスを読めませんでした: ${whyFailed(answer)}`,
-		);
-	}
+	mustAnswer(runtime, what, answer);
 	return parsePaneRecords(answer.stdout.toString("utf8"));
 }
 
@@ -235,6 +234,7 @@ export async function terminalSession(
 	files: "auto" | "lsof" = "auto",
 	directory?: string,
 ): Promise<SessionId> {
+	const pane = `${joined(machinePrefix(runtime.names), "ペーン")}（pid ${String(panePid)}）`;
 	const kind = resumableKind(profile.kind);
 	if (kind === "opencode") {
 		if (directory === undefined) {
@@ -250,7 +250,7 @@ export async function terminalSession(
 				.map((record) => record.path),
 			await listOpencode(runtime, profile, cwd),
 			cwd,
-			`${joined(machinePrefix(runtime.names), "ペーン")} pid ${String(panePid)}`,
+			pane,
 		);
 	}
 	if (kind === "claude") {
@@ -260,7 +260,7 @@ export async function terminalSession(
 		const [outermost] = await paneRecords(runtime, "claude", panePid, sessions);
 		if (outermost === undefined) {
 			throw new SessionNotResumable(
-				`このターミナルのエージェントがどの Claude セッションにいるか分かりません。${joined(machinePrefix(runtime.names), "ペーン")}（pid ${String(panePid)}）のどのプロセスにも、${sessions} に Claude の記録がありません。Claude はターミナルで動いている間その記録（<pid>.json）を残します。ペーンで Claude がもう動いていないか、記録を残さない古いバージョンだと、記録はありません。`,
+				`このターミナルのエージェントがどの Claude セッションにいるか分かりません。${pane}のどのプロセスにも、${sessions} に Claude の記録がありません。Claude はターミナルで動いている間その記録（<pid>.json）を残します。ペーンで Claude がもう動いていないか、記録を残さない古いバージョンだと、記録はありません。`,
 			);
 		}
 		const session = claudeProcessSession(outermost.line);
@@ -272,6 +272,6 @@ export async function terminalSession(
 	}
 	return codexPaneThread(
 		await paneRecords(runtime, "codex", panePid, "", files),
-		`${joined(machinePrefix(runtime.names), "ペーン")} pid ${String(panePid)}`,
+		pane,
 	);
 }

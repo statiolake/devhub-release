@@ -18,6 +18,7 @@
  * history (`commandHistory.ts`).
  */
 
+import { onResize } from "../../shell/onResize";
 import { SearchGlyph } from "../../shell/components/shell/PickerParts";
 import {
   ListRow,
@@ -40,6 +41,7 @@ import {
   type CommandDeclaration,
   type CommandTable,
   type LineRunner,
+  noCompletions,
 } from "../../model/commandLine";
 import { commandLineTable } from "../../model/commandLineEntries";
 import type { CmdlineKind } from "../core/cmdline";
@@ -280,7 +282,7 @@ export function CommandLine({
       complete:
         kind === ":"
           ? lineCompleter(() => table, editor?.lineCompletion?.())
-          : (_text, caret) => ({ from: caret, to: caret, items: [] }),
+          : (_text, caret) => noCompletions(caret),
       submit,
       ...(kind === ":"
         ? {
@@ -347,7 +349,8 @@ export function CommandLine({
   );
   return createPortal(
     <div
-      className="devhub-editor-page devhub-editor-cmdline"
+      className="mac-float devhub-editor-page devhub-editor-cmdline"
+      data-height="modal"
       data-kind={search ? "search" : "command"}
       data-unworn={worn ? undefined : ""}
       onBlur={(event) => {
@@ -364,9 +367,9 @@ export function CommandLine({
       }}
     >
       <div ref={field} className="devhub-editor-cmdline-field">
-        <span className="devhub-editor-cmdline-kind" aria-hidden="true">
+        <code className="devhub-editor-cmdline-kind" aria-hidden="true">
           {search ? <SearchGlyph backward={kind === "?"} /> : ":"}
-        </span>
+        </code>
         <div
           ref={root}
           className="devhub-editor-cmdline-line"
@@ -408,9 +411,9 @@ export function CommandLine({
                     if (row.disabled !== true) run.current?.(row.line);
                   }}
                 >
-                  <span className="devhub-editor-cmdline-row-line">
+                  <code className="devhub-editor-cmdline-row-line">
                     {row.line}
-                  </span>
+                  </code>
                   {row.title === undefined ? null : (
                     <span className="devhub-editor-cmdline-row-title">
                       {row.title}
@@ -453,11 +456,6 @@ function useMenuBelowField(
       float.style.setProperty("--cmdline-menu-drop", `${String(drop)}px`);
     };
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(fieldElement);
-    observer.observe(lineElement);
-    return () => {
-      observer.disconnect();
-    };
+    return onResize([fieldElement, lineElement], measure);
   }, [field, line]);
 }

@@ -221,7 +221,7 @@ describe("reading a file", () => {
     expect(e.take().slice(3)).toEqual([
       `read ${A}`,
       "windows a.txt",
-      "ask a.txt はとても大きなファイルです（12.0 MB）",
+      "ask a.txt はとても大きなファイルです（12 MB）",
       `read ${A} large`,
       `watch ${A}`,
     ]);
@@ -239,7 +239,7 @@ describe("reading a file", () => {
     const said = e.controller.unopened(1);
     expect(said).toMatchObject({
       summary: "a.txt を開いていません",
-      detail: "大きすぎるため（12.0 MB）開いていません",
+      detail: "大きすぎるため（12 MB）開いていません",
       again: { label: "それでも開く" },
     });
     said?.again?.run();
@@ -397,6 +397,24 @@ describe("reading a file", () => {
     await settled();
     expect(await refused).toContain("バイナリファイルです");
   });
+});
+
+describe("a read that does not come back", () => {
+  it.each(["e!", `r ${B}`, `w >> ${B}`])(
+    ":%s says why, and the text stays",
+    async (line) => {
+      const e = new TestEditor({ files: { [A]: ONE, [B]: ONE } });
+      await e.open(A);
+      e.keys("x");
+      e.nextRead = new Refusal("接続が切れました");
+      e.line(line);
+      await settled();
+      expect(JSON.stringify([e.reported, e.asks()])).toContain(
+        "接続が切れました",
+      );
+      expect(e.text).toBe("ne\ntwo\nthree");
+    },
+  );
 });
 
 describe("writing a file", () => {
@@ -839,6 +857,20 @@ describe("two paths of one file (a link, another case)", () => {
     await e.open(A);
     await settled();
     expect(filesOf(e).filter((path) => path !== undefined)).toEqual([LINK]);
+  });
+
+  it("a buffer saved as another file is not the link's any more", async () => {
+    const e = new TestEditor({
+      files: { [LINK]: textFile(ONE, { real: A }), [A]: ONE },
+    });
+    await e.open(LINK);
+    e.keys("x");
+    e.line(`sav ${B}`);
+    await settled();
+    await e.open(LINK);
+    await settled();
+    expect(filesOf(e)).toEqual([B, LINK]);
+    expect(e.text).toBe("one\ntwo\nthree");
   });
 
   it("two links of one file are one buffer too", async () => {

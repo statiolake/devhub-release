@@ -6,13 +6,13 @@
  * chunk is laid out and whether or not that chunk is filled yet.
  */
 
+import { fakeResizeObserver } from "../resizing.testKit";
 import { cleanup, render } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { keepView, takeView } from "../window/keptViews";
 import { CHUNK_CLASS, CHUNKS_CLASS, UNFILLED } from "./chunkElements";
 import { useFollowScroll } from "./followScroll";
-import { fakeResizeObserver } from "./surface.testKit";
 
 const ENTRY_PX = 100;
 const CHUNK_PX = 3 * ENTRY_PX;

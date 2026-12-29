@@ -375,7 +375,7 @@ what a phone was sent: it holds across a DevHub started again, and for a page
 away for a day. So what main answers for a state is the same for as long as
 nothing changed: the snapshot is the last one told (`Projection.standing`),
 and what moves by itself is no part of a larger state. How GitHub stands
-(`GitHubStatusWire`) moves with every request DevHub makes of it, so it is
+(`GitHubStanding`) moves with every request DevHub makes of it, so it is
 beside the board and not in it. Each Agent's prompt cache moves with every
 request to its model, so it is beside the snapshot, and a phone, which has no
 tooltips to draw it in, is not told it.
@@ -710,8 +710,7 @@ is removed and the file reloaded.
 - The Settings group is `settings/PhoneGroup.tsx`. The server is started
   and stopped as the settings say by `main/web/phonePage.ts`, which
   `main/shell/bootstrapShell.ts` makes with what the page reaches from
-  `AppController` (`answerPhone`, made in `phoneParts.ts`;
-  `pushes.onWebPush`). The settings are declared in
+  `AppController` (`answerPhone`, made in `phoneParts.ts`). The settings are declared in
   `model/configTables/web.ts`.
 
 ## Not done yet

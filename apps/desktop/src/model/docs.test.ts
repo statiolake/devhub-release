@@ -46,7 +46,7 @@ import { defaultBindings } from "./keybindings.js";
 import { PLATFORMS } from "./keyNotation.js";
 import { parseKeys, printKeys } from "./vimKeys.js";
 import { ARCHIVE_FILE } from "./archive.js";
-import { TASKS_FILE } from "../main/orchestrator/taskStore.js";
+import { TASKS_FILE } from "./tasksFile.js";
 import {
   STATE_FILES,
   STATE_FOLDERS,

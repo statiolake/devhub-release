@@ -6,6 +6,9 @@
  * is asked on the way are said here side by side, for each vendor.
  */
 
+import { anExecResult } from "../runtime/runtime.testKit.js";
+import { aTrustOutcome } from "../trust/folderTrust.testKit.js";
+import { aPtySpec } from "../pty/ptyServer.testKit.js";
 import { COMMAND_ENVIRONMENT_SCRIPT } from "../agent/conversation/codex/commandEnvironment.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppModel } from "../../model/appModel.js";
@@ -22,11 +25,15 @@ import {
 } from "../../model/ids.js";
 import { workspaceLocation } from "../../model/location.js";
 import { fakeOf } from "../../model/fake.testKit.js";
-import { type MachineId, THIS_MACHINE } from "../../model/machineId.js";
+import {
+	type MachineId,
+	THIS_MACHINE,
+	sshHostOf,
+} from "../../model/machineId.js";
 import { guiAgentInstructions } from "../agent/conversation/linkInstructions.js";
 import { CLAUDE_BARE_FLAGS } from "../agent/conversation/claude/bare.js";
 import { hostOn } from "../agent/conversation/conversationHost.js";
-import { withSecretReader } from "../secrets/secretLaunch.js";
+import { onApiKey } from "../agent/conversation/claude/apiKeyStart.js";
 import {
 	CLAUDE_STRUCTURED_FLAGS,
 	SCHEDULE_TOOLS,
@@ -72,7 +79,10 @@ const NAMED: readonly (readonly [string, string])[] = [
 	...(["agent", "aside"] as const).map(
 		(slot) =>
 			[
-				withSecretReader([], { ANTHROPIC_API_KEY: `/keys/${slot}` })[2]!,
+				onApiKey(
+					{ file: "claude", args: [], env: {} },
+					{ keyFile: `/keys/${slot}` },
+				).args[1]!,
 				`<key ${slot}>`,
 			] as const,
 	),
@@ -168,7 +178,14 @@ function agent(on: With) {
 	const did: string[] = [];
 	const local = machine === THIS_MACHINE;
 	const model = new AppModel(
-		new Workspace(WORKSPACE, workspaceLocation({ kind: "local", path: ROOT })),
+		new Workspace(
+			WORKSPACE,
+			workspaceLocation(
+				local
+					? { kind: "local", path: ROOT }
+					: { kind: "ssh", host: sshHostOf(machine)!, path: ROOT },
+			),
+		),
 	);
 	const started = (how: string, spec: PtySpec) => {
 		did.push(`${how} ${spec.owner.kind}`);
@@ -180,21 +197,18 @@ function agent(on: With) {
 	};
 	const server = new FakePtyServer();
 	const standing = () =>
-		new FakePtyServer().spawn.call(server, {
-			id: AGENT,
-			owner: { kind: "agent-host", agentId: AGENT },
-			workspaceId: WORKSPACE,
-			root: ROOT,
-			keepAfterExit: false,
-		});
+		new FakePtyServer().spawn.call(
+			server,
+			aPtySpec({
+				id: AGENT,
+				owner: { kind: "agent-host", agentId: AGENT },
+				workspaceId: WORKSPACE,
+				root: ROOT,
+			}),
+		);
 	server.spawn = (spec) => started("spawn", spec);
 	server.respawn = (spec) => started("respawn", spec);
-	const answer = (stdout: string) => ({
-		code: 0,
-		signal: null,
-		stdout: Buffer.from(stdout),
-		stderr: Buffer.alloc(0),
-	});
+	const answer = (stdout: string) => anExecResult({ stdout });
 	const runtime = fakeOf<Runtime>("Runtime", {
 		id: machine,
 		home: async () => HOME,
@@ -272,8 +286,7 @@ function agent(on: With) {
 		deepestExisting: undefined,
 		linkAt: () => Promise.resolve(undefined),
 	});
-	const outcome: TrustOutcome = {
-		servers: [],
+	const outcome: TrustOutcome = aTrustOutcome({
 		leftOut: leftOut
 			? [
 					{
@@ -283,10 +296,8 @@ function agent(on: With) {
 					},
 				]
 			: [],
-		programsOff: [],
-		keepOut: [],
 		projectRoot: ROOT,
-	};
+	});
 	const apiKey = (slot: string) =>
 		api ? { keyFile: `/keys/${slot}` } : undefined;
 	const accountEnv = () =>
@@ -297,7 +308,6 @@ function agent(on: With) {
 	const wiring = wireAgents({
 		ptys: async () => server,
 		model: () => model,
-		machineOf: () => machine,
 		machineRuntime: () => runtime,
 		report: () => undefined,
 		observed: () => undefined,

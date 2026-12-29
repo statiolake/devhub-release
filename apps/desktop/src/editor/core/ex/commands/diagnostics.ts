@@ -11,6 +11,7 @@
  * runs it.
  */
 
+import { grouped } from "../../../../model/amounts";
 import {
   diagnosticWho,
   SEVERITY_WORDS,
@@ -72,7 +73,7 @@ export const diagnostics = defineEx({
         }));
         showLocationList(
           after,
-          `診断: ${String(all.length)} 件`,
+          `診断: ${grouped(all.length)} 件`,
           locations,
           all.map(({ d }) => diagnosticListText(d)),
         );

@@ -1,7 +1,10 @@
 /** The extension host's arguments (`entry.ts`). */
 
+import { workspaceIdWritten, type WorkspaceId } from "../model/ids.js";
 import type { PartRole } from "../../../../packages/extension-api/devhub.js";
+import { roleFlag } from "../ipc/extensionHost.js";
 import { WORKSPACE_SIDES } from "../model/workspaceFile.js";
+import { PART_ROLES } from "../model/extensions/manifest.js";
 
 /** What the arguments say, or why they say nothing. */
 export type HostArguments =
@@ -11,7 +14,7 @@ export type HostArguments =
   | {
       readonly kind: "link";
       readonly roles: readonly PartRole[];
-      readonly workspace: string;
+      readonly workspace: WorkspaceId;
     }
   /** A part's own process (`parts/runner.ts`), forked by its host. */
   | { readonly kind: "part" }
@@ -20,13 +23,12 @@ export type HostArguments =
 export function parseHostArguments(argv: readonly string[]): HostArguments {
   if (argv.length === 1 && argv[0] === "--part") return { kind: "part" };
   const roles = new Set<PartRole>();
-  let workspace: string | undefined;
+  let workspace: WorkspaceId | undefined;
   for (const word of argv) {
-    if (word === "--ui") roles.add("ui");
-    else if (word === "--machine") roles.add("machine");
-    else if (word === "--toolchain") roles.add("toolchain");
+    const role = PART_ROLES.find((one) => roleFlag(one) === word);
+    if (role !== undefined) roles.add(role);
     else if (word.startsWith("--workspace=")) {
-      workspace = word.slice("--workspace=".length);
+      workspace = workspaceIdWritten(word.slice("--workspace=".length));
     } else {
       return { kind: "refused", reason: `unknown argument ${word}` };
     }

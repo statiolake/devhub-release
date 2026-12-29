@@ -19,6 +19,8 @@ A source run states no commit, and `devhub --version` says so.
 from __future__ import annotations
 
 import json
+import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -38,6 +40,44 @@ DARWIN_MINIMUM_VERSION = PRODUCT["darwinMinimumVersion"]
 # (`apps/desktop/scripts/targets.mjs` reads the same).
 TARGETS = tuple(PRODUCT["rgDownloadUrls"])
 HOST_TARGETS = tuple(target for target in TARGETS if target.startswith("linux-"))
+
+
+def host_target() -> str:
+	"""The target this machine is, `<os>-<arch>` as `TARGETS` names them."""
+	os_name = {"darwin": "darwin", "linux": "linux"}.get(platform.system().lower())
+	arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64"}.get(platform.machine())
+	if os_name is None or arch is None:
+		raise SystemExit(f"DevHub is not built for this machine: {platform.system()} {platform.machine()}")
+	return f"{os_name}-{arch}"
+
+
+def npm_electron(desktop: Path) -> Path:
+	"""npm's Electron for the `apps/desktop` at `desktop`: the program `scripts/electron-path.sh`
+	there names, which downloads it the first time."""
+	return Path(
+		subprocess.run(
+			[str(desktop / "scripts" / "electron-path.sh")],
+			check=True,
+			capture_output=True,
+			text=True,
+		).stdout.strip()
+	)
+
+
+def devhub_cache(name: str) -> Path:
+	"""What DevHub's builds keep of `name` on this machine: `$XDG_CACHE_HOME/devhub/<name>`,
+	else `~/.cache/devhub/<name>`."""
+	base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+	return Path(base) / "devhub" / name
+
+
+def pinned_clone(repository: str, tag: str, commit: str, into: Path) -> Path:
+	"""`repository` at `tag`, which upstream may move: refused unless it is still `commit`."""
+	subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", tag, repository, str(into)], check=True)
+	head = head_of(into)
+	if head != commit:
+		raise SystemExit(f"{tag} of {repository} is {head} upstream, not the pinned {commit}; refusing to build it")
+	return into
 
 
 def head_of(tree: Path) -> str:

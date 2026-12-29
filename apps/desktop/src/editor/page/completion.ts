@@ -36,6 +36,7 @@
  *   nothing and accepting it types nothing.
  */
 
+import { rangeInLine } from "../../model/rangeInLine";
 import type { Notice } from "../../model/notice";
 import { askServers, type ServerFailures } from "./serverFailures";
 import type { CompletionItem } from "../../model/languageRequests";
@@ -44,7 +45,7 @@ import type {
   CompletionMenu,
   LanguageFeatures,
 } from "../core/languageFeatures";
-import type { TextEdit } from "../core/types";
+import { type TextEdit } from "../core/types";
 import { ChangesSince } from "./changesSince";
 import {
   isDisabledSuggestion,
@@ -212,12 +213,11 @@ export function registerCompletion(options: {
           return { suggestions: [] };
         }
         const word = model.getWordUntilPosition(position);
-        const range = {
-          startLineNumber: position.lineNumber,
-          startColumn: word.startColumn,
-          endLineNumber: position.lineNumber,
-          endColumn: position.column,
-        };
+        const range = rangeInLine(
+          position.lineNumber,
+          word.startColumn,
+          position.column,
+        );
         return {
           suggestions: answer.items.map((item) => {
             const one = suggestion(item, range);
@@ -243,14 +243,15 @@ export function registerCompletion(options: {
 const ROW = ".suggest-widget .monaco-list-row";
 
 /**
- * One window's menu over its editor's suggest widget. `onRow`: a row was
- * pressed with the mouse, already focused; the page gives the engine
- * `<C-y>`. `onLate`: an item was accepted before its resolve answered;
+ * One window's menu over its editor's suggest widget, drawn in `host`.
+ * `onRow`: a row was pressed with the mouse, already focused; the page
+ * gives the engine `<C-y>`. `onLate`: an item was accepted before its resolve answered;
  * its additional edits come later, for the page to apply. Disposing it
  * lets the mouse through again.
  */
 export function windowMenu(
   editor: monaco.editor.ICodeEditor,
+  host: HTMLElement,
   onRow: () => void,
   onLate: (model: monaco.editor.ITextModel, late: LateEdits) => void,
 ): CompletionMenu & monaco.IDisposable {
@@ -279,8 +280,6 @@ export function windowMenu(
       if (!isDisabledSuggestion(now.item)) return;
     }
   };
-  const host = editor.getDomNode();
-  if (!host) throw new Error("completion: the editor has no DOM node");
   const press = (event: Event) => {
     const row =
       event.target instanceof Element ? event.target.closest(ROW) : null;

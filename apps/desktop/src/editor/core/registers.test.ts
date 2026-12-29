@@ -5,21 +5,12 @@
  * under their ids.
  */
 
+import { yank } from "./yank.testKit";
 import { describe, expect, it } from "vitest";
-import { defineAction, defineOperator } from "./registry";
+import { defineAction } from "./registry";
 import { Clipboard, RegisterStore, valueText } from "./registers";
-import { targetText } from "./targets";
 import { vim as harness } from "./vim.testKit";
-import type { RegisterValue } from "./types";
-
-const char = (...values: string[][]): RegisterValue => ({
-  type: "char",
-  values,
-});
-const line = (...values: string[][]): RegisterValue => ({
-  type: "line",
-  values,
-});
+import { line, char } from "./registers.testKit";
 
 function store(clipboard = { text: "" }, inserted?: string) {
   return new RegisterStore(
@@ -142,27 +133,6 @@ describe("the system clipboard", () => {
 });
 
 // ---- through the keys ------------------------------------------------------------
-
-/** `y`, as far as these cases need: one value per target, the cursor to the target's start. */
-const yank = defineOperator({
-  id: "yank",
-  keys: ["y"],
-  repeatable: false,
-  run(ctx, targets) {
-    ctx.registers.yank(ctx.register, {
-      type: targets[0].type,
-      values: targets.map((t) => targetText(ctx.buffer, t)),
-    });
-    for (const t of targets) {
-      if (t.type === "char") {
-        ctx.placeCursor(t.cursor, {
-          lineNumber: t.range.startLineNumber,
-          column: t.range.startColumn,
-        });
-      }
-    }
-  },
-});
 
 /** `p`, linewise below and characterwise after the cursor, spread over the cursors. */
 const put = defineAction({

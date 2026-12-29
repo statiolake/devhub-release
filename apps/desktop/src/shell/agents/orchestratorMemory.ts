@@ -18,7 +18,11 @@
  * from when no snapshot says otherwise.
  */
 
-import type { TaskId, EscalationId } from "../../model/orchestrationIds";
+import type {
+  TaskId,
+  EscalationId,
+  TroubleId,
+} from "../../model/orchestrationIds";
 import type {
   EscalationWire,
   OrchestratorBoardWire,
@@ -46,8 +50,6 @@ export interface ThreadScroll {
 }
 
 export interface OrchestratorMemory {
-  /** The task whose full page is open over the diagram, and whether it was done then. */
-  drawn: { readonly id: number; readonly done: boolean } | undefined;
   /** Per task. */
   readonly scroll: Map<TaskId, ThreadScroll>;
   /** What main kept of the board's drafts is in the page's book (`takeBoardDrafts`). */
@@ -70,13 +72,12 @@ export interface OrchestratorMemory {
    * the troubles the task had then: what is said of one raised since is not
    * that it was answered.
    */
-  readonly instructed: Map<TaskId, ReadonlySet<number>>;
+  readonly instructed: Map<TaskId, ReadonlySet<TroubleId>>;
 }
 
 function fresh(): OrchestratorMemory {
   return {
     told: false,
-    drawn: undefined,
     scroll: new Map(),
     questions: new Map(),
     parked: new Set(),
@@ -115,9 +116,8 @@ export function boardDraftsHere(): readonly BoardDraft[] {
 /**
  * What a finished task left here, let go: everything kept per task (its
  * scroll, its unsent words and their pictures, its "sent") is kept only
- * while the board still shows that task. A done task holds nothing
- * (docs/orchestrator.md, "Completion"). The task whose page is open
- * (`memory.drawn`) is one entry and stays: its page says it is done. A
+ * while the board still shows that task. A closed task holds nothing
+ * (docs/orchestrator.md, "Completion"). A
  * board main has not published yet (revision 0: the page's first, or no
  * orchestrator) says nothing of what is open, and lets nothing go.
  *

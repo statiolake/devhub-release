@@ -5,17 +5,17 @@
  */
 
 import { useCallback, useState } from "react";
-import type { SettingsThemesWire } from "../ipc/settings";
+import type { SettingsApi, SettingsThemesWire } from "../ipc/settings";
 import { Waiting } from "../shell/components/shell/SurfaceState";
 import { ReadAgain, Row } from "./controls";
 import { useReading } from "../shell/useReading";
 import { runCommandLine } from "../shell/window/runCommandLine";
 
-export interface ThemesClient {
-  themes(): Promise<SettingsThemesWire>;
-}
-
-export function ThemePreviewRow({ client }: { readonly client: ThemesClient }) {
+export function ThemePreviewRow({
+  client,
+}: {
+  readonly client: Pick<SettingsApi, "themes">;
+}) {
   const [themes, setThemes] = useState<SettingsThemesWire>();
   const { failure, again } = useReading(
     useCallback(() => client.themes(), [client]),

@@ -6,12 +6,21 @@
  * saying it are written here (`DEVHUB_UPDATE_FIXTURE=1`) and read there.
  */
 
+import { megabytes } from "../../model/amounts.js";
+import { asksForHelp } from "../../model/argumentWords.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { PEER_COMMAND } from "../secrets/ssh/sshPeer.js";
 import { CLIPBOARD_TOOLS } from "../terminal/clipboardShims.js";
-import { HUB_FRAME, HUB_COMMAND, HUB_PROTOCOL } from "../terminal/hubChild.js";
+import {
+	HUB_FRAME,
+	HUB_COMMAND,
+	HUB_PROTOCOL,
+	type HubStart,
+} from "../terminal/hubChild.js";
+import type { ProgramEnded } from "../../model/endedWords.js";
+import { THIS_MACHINE } from "../../model/machineId.js";
 import { MAX_FILE, MAX_TOTAL } from "../orchestrator/attachments.js";
 import { DEVHUB_VARIABLES } from "./devhubLine.js";
 import { INSTALL_COMMAND_HINT } from "./install.js";
@@ -73,8 +82,26 @@ const KNOWN = {
 	clipboardBytes: MAX_CLIPBOARD_BYTES,
 	attachmentBytes: MAX_FILE,
 	attachmentsBytes: MAX_TOTAL,
+	sizes: [MAX_FILE, MAX_FILE + 1, 1.25 * MAX_FILE, 1023].map((bytes) => ({
+		bytes,
+		said: megabytes(bytes),
+	})),
 	clipboardTools: CLIPBOARD_TOOLS,
-	hub: { command: HUB_COMMAND, protocol: HUB_PROTOCOL, frames: HUB_FRAME },
+	thisMachine: THIS_MACHINE,
+	hub: {
+		command: HUB_COMMAND,
+		protocol: HUB_PROTOCOL,
+		frames: HUB_FRAME,
+		starts: [
+			{ script: "exit 3", stdin: "pipe" },
+			{ script: "exit 3", stdin: "none" },
+		] satisfies HubStart[],
+		exits: [
+			{ code: 3, signal: null },
+			{ code: null, signal: "SIGTERM" },
+			{ code: null, signal: "SIGKILL" },
+		] satisfies ProgramEnded[],
+	},
 	peerCommand: PEER_COMMAND,
 };
 
@@ -94,6 +121,20 @@ const PATHS = [
 	{ raw: "../x", cwd: "/w", home: "/home/u" },
 ].map((one) => ({ ...one, path: expandPath(one.raw, one.cwd, one.home) }));
 
+/** Command lines, and whether each asks for help. */
+const HELP = [
+	[],
+	["--help"],
+	["-h"],
+	["help"],
+	["src/a.ts", "--help"],
+	["--help=x"],
+	["-hv"],
+	["--", "--help"],
+	["--agent", "claude", "--", "-h"],
+	["-h", "--"],
+].map((words) => ({ words, help: asksForHelp(words) }));
+
 const asLines = (values: readonly unknown[]) =>
 	values.map((value) => `${JSON.stringify(value)}\n`).join("");
 
@@ -102,6 +143,7 @@ describe("what the app says, and what both know", () => {
 		["answers.jsonl", asLines([HELD, ...Object.values(ANSWERS)])],
 		["frames.jsonl", asLines(Object.values(FRAMES))],
 		["paths.jsonl", asLines(PATHS)],
+		["help.jsonl", asLines(HELP)],
 		["known.json", `${JSON.stringify(KNOWN, undefined, 2)}\n`],
 	])("is what the command's suite reads: %s", (name, now) => {
 		if (process.env["DEVHUB_UPDATE_FIXTURE"] === "1")

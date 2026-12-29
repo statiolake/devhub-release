@@ -14,8 +14,8 @@
  * reaches the internet for it.
  */
 
+import { sha256Hex } from "../../model/sha256.js";
 import { deliveredDirectory } from "../runtime/machineHome.js";
-import { createHash } from "node:crypto";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -29,10 +29,13 @@ import {
 	notWhatWasPublished,
 	type PackageFetcher,
 	type PythonPin,
+	type PythonDownload,
 } from "./fetch.js";
 import type { PackagePlace } from "./packages.js";
 import { cannotInstall } from "./registry.js";
 import { placeTargetName, type PlaceTarget } from "./target.js";
+import { keptUnlessFailed } from "../../model/keptUnlessFailed.js";
+import { numbersAtLeast } from "../../model/versions.js";
 
 /** The interpreter, relative to an unpacked build. */
 export const PYTHON_INTERPRETER = "python/bin/python3";
@@ -46,10 +49,8 @@ const KIND: ArchiveKind = {
 /** The oldest glibc python-build-standalone's builds run on. */
 const GLIBC_OLDEST: readonly number[] = [2, 17];
 
-export interface PythonBuild {
+export interface PythonBuild extends PythonDownload {
 	readonly target: string;
-	readonly url: string;
-	readonly sha256: string;
 }
 
 /** The pinned build for `place`, or a refusal naming why there is none. */
@@ -66,9 +67,7 @@ export function pythonBuildFor(
 		);
 	}
 	if (place.libc === "gnu" && place.libcVersion !== undefined) {
-		const [major = 0, minor = 0] = place.libcVersion;
-		const [floorMajor = 0, floorMinor = 0] = GLIBC_OLDEST;
-		if (major < floorMajor || (major === floorMajor && minor < floorMinor))
+		if (!numbersAtLeast(place.libcVersion, GLIBC_OLDEST))
 			throw cannotInstall(
 				`DevHub's Python needs glibc ${GLIBC_OLDEST.join(".")} or later, and this place has glibc ${place.libcVersion.join(".")}`,
 				`DevHub の Python を動かすには glibc ${GLIBC_OLDEST.join(".")} 以降が必要ですが、このマシンの glibc は ${place.libcVersion.join(".")} です。`,
@@ -104,27 +103,21 @@ export class Pythons {
 
 	/** The build's tarball: kept here, else downloaded and checked against the pin. */
 	tarball(build: PythonBuild): Promise<Uint8Array> {
-		let known = this.#tarballs.get(build.sha256);
-		if (known === undefined) {
-			known = this.#tarball(build);
-			this.#tarballs.set(build.sha256, known);
-			known.catch(() => this.#tarballs.delete(build.sha256));
-		}
-		return known;
+		return keptUnlessFailed(this.#tarballs, build.sha256, () =>
+			this.#tarball(build),
+		);
 	}
 
 	async #tarball(build: PythonBuild): Promise<Uint8Array> {
 		const directory = join(this.#options.root, "python");
 		const path = join(directory, `${build.sha256}.tar.gz`);
-		const sha = (bytes: Uint8Array): string =>
-			createHash("sha256").update(bytes).digest("hex");
 		if (existsSync(path)) {
 			const kept = new Uint8Array(await readFile(path));
-			if (sha(kept) === build.sha256) return kept;
+			if (sha256Hex(kept) === build.sha256) return kept;
 			this.#options.log(`${path} is damaged; DevHub's Python is fetched again`);
 		}
 		const bytes = await download(this.#options.fetcher, build.url);
-		const actual = sha(bytes);
+		const actual = sha256Hex(bytes);
 		if (actual !== build.sha256) {
 			throw notWhatWasPublished(
 				build.url,
@@ -140,13 +133,9 @@ export class Pythons {
 
 	/** The interpreter of `build` unpacked on this machine. */
 	here(build: PythonBuild): Promise<string> {
-		let known = this.#unpacked.get(build.sha256);
-		if (known === undefined) {
-			known = this.#here(build);
-			this.#unpacked.set(build.sha256, known);
-			known.catch(() => this.#unpacked.delete(build.sha256));
-		}
-		return known;
+		return keptUnlessFailed(this.#unpacked, build.sha256, () =>
+			this.#here(build),
+		);
 	}
 
 	async #here(build: PythonBuild): Promise<string> {

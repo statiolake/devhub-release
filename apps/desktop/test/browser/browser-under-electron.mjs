@@ -41,6 +41,17 @@
  *   with its picture.
  */
 
+import { identify, isRunning } from "../../src/main/ownedProcess.testKit.ts";
+import { abort, ownMain, runMain, suite } from "../harness/suite.mjs";
+import {
+  sendKey,
+  sendMouse,
+  sendPress,
+  button,
+  pointAt,
+} from "../harness/input.mjs";
+import { until } from "../../src/model/waiting.testKit.ts";
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { randomInt } from "node:crypto";
 import { createServer, request } from "node:http";
@@ -56,6 +67,13 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { channelsOf } from "../harness/channels.mjs";
+import {
+  presented as presentedIn,
+  middleOf,
+  drawnCount,
+  drawnRate,
+} from "../harness/onScreen.mjs";
+import { originOf, sendPage } from "../harness/drive.mjs";
 
 const require = createRequire(import.meta.url);
 const {
@@ -66,18 +84,9 @@ const {
   ipcMain,
   session,
   nativeImage,
-  protocol,
   screen,
   webContents,
 } = require("electron");
-
-// `main.ts` registers DevHub's page scheme; this test is its own main.
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: "devhub-app",
-    privileges: { secure: true, standard: true, supportFetchAPI: true },
-  },
-]);
 
 const OUT = new URL("../../out/test-browser/main/browser/", import.meta.url);
 /** The Workspaces of the cases with a whole `BrowserHost`, by ids as DevHub's are. */
@@ -89,6 +98,10 @@ const WORLD_PRELOAD_LINE = 8;
 const { FULL_SESSION } = await import(
   new URL("../../model/browserContainer.js", OUT).href
 );
+const { browserRefusal } = await import(
+  new URL("../../model/grants.js", OUT).href
+);
+const { shownAt, stillFor } = await import(new URL("pagesLaid.js", OUT).href);
 const { clearSite } = await import(new URL("siteData.js", OUT).href);
 const { AgentBrowser } = await import(new URL("agentBrowser.js", OUT).href);
 const { WorkspaceBrowserImpl } = await import(
@@ -173,34 +186,11 @@ function browserJson(userData) {
   return JSON.parse(readFileSync(join(userData, "browser.json"), "utf8"));
 }
 
-// Made, and removed once Electron has gone, by run-under-electron.sh.
-const scratch = process.env.DEVHUB_TEST_SCRATCH;
-if (!scratch) {
-  throw new Error(
-    "DEVHUB_TEST_SCRATCH is unset: run this through run-under-electron.sh",
-  );
-}
-app.setPath("userData", join(scratch, "profile"));
-app.on("window-all-closed", () => undefined);
-// A failure outside a test — a timed-out test's work going on — ends the
-// run, said, rather than leaving Electron up behind its error dialog.
-const abort = (error) => {
-  console.log(`not ok - the run\n  ${String(error?.stack ?? error)}`);
-  app.exit(1);
-};
-process.on("unhandledRejection", abort);
-process.on("uncaughtException", abort);
+const scratch = ownMain();
 // A camera for the permission test: with none, Chromium refuses a camera
 // before any permission is asked.
 app.commandLine.appendSwitch("use-fake-device-for-media-stream");
 
-let failed = 0;
-/**
- * The tests to run, when not all (`DEVHUB_BROWSER_TESTS`): parts of their
- * names, separated by `|`. For running one test, or one after another,
- * many times; the run's order is kept.
- */
-const ONLY = process.env.DEVHUB_BROWSER_TESTS?.split("|").filter(Boolean);
 /** What the test in progress last waited for: said when it times out. */
 let waitedFor = "nothing yet";
 /**
@@ -215,7 +205,7 @@ async function stuck() {
     ui.webContents.executeJavaScript("1").then(() => "answers"),
     new Promise((resolve) => setTimeout(() => resolve("is silent"), 3000)),
   ]);
-  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await sleep(1000);
   const pid = ui.webContents.getOSProcessId();
   const metrics = app.getAppMetrics();
   const metric = metrics.find((one) => one.pid === pid);
@@ -227,37 +217,22 @@ async function stuck() {
     );
   return `the document ${answered} (renderer ${String(pid)} at ${String(Math.round(metric?.cpu.percentCPUUsage ?? -1))}% CPU; busy: ${busy.join(" ") || "none"})`;
 }
-async function test(name, run, seconds = 30) {
-  if (ONLY !== undefined && !ONLY.some((part) => name.includes(part))) return;
-  let timer;
-  waitedFor = "nothing yet";
-  try {
-    await Promise.race([
-      run(),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          void stuck().then((state) =>
-            reject(
-              new Error(
-                `timed out after ${String(seconds)}s, past its last wait (${waitedFor}); ${state}`,
-              ),
-            ),
-          );
-        }, seconds * 1000);
-      }),
-    ]);
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    failed += 1;
-    console.log(
-      `not ok - ${name}\n  ${String(error?.stack ?? error).replaceAll("\n", "\n  ")}`,
-    );
+const { test, ended } = suite({
+  only: process.env.DEVHUB_BROWSER_TESTS,
+  seconds: 30,
+  before: () => {
+    waitedFor = "nothing yet";
+  },
+  stuck: async () => {
+    const wait = waitedFor;
+    return `past its last wait (${wait}); ${await stuck()}`;
+  },
+  after: async (failed) => {
     // The pages it left on screen would take the pointer of the tests after it.
-    for (const workspaceId of [...slots.keys()]) await hidePage(workspaceId);
-  } finally {
-    clearTimeout(timer);
-  }
-}
+    if (failed)
+      for (const workspaceId of [...slots.keys()]) await hidePage(workspaceId);
+  },
+});
 
 /**
  * What the test reads as a page hears an Agent's press: the page asks
@@ -295,8 +270,7 @@ function site() {
       // The page after it is the answer to the form itself.
       req.resume();
       req.on("end", () => {
-        res.writeHead(200, { "content-type": "text/html" });
-        res.end("<title>Signed in</title><h1>Signed in</h1>");
+        sendPage(res, "<title>Signed in</title><h1>Signed in</h1>");
       });
       return;
     }
@@ -307,8 +281,8 @@ function site() {
         // What a form sent again holds is said with it.
         const again = leaves.length > 0 ? ` ${body}` : "";
         leaves.push(`${req.method} ${url.search}${again}`);
-        res.writeHead(200, { "content-type": "text/html" });
-        res.end(
+        sendPage(
+          res,
           `<title>Sent</title><button>Touch</button><script>addEventListener("beforeunload",(e)=>e.preventDefault())</script>`,
         );
       });
@@ -353,16 +327,14 @@ function site() {
     if (url.pathname.startsWith("/held-")) {
       // A server that has not answered yet, however long the test takes.
       held.push(() => {
-        res.writeHead(200, { "content-type": "text/html" });
-        res.end(`<title>${url.pathname}</title><p>${url.pathname}`);
+        sendPage(res, `<title>${url.pathname}</title><p>${url.pathname}`);
       });
       return;
     }
     if (url.pathname.startsWith("/late-")) {
       // Commits only once its headers come, 700 ms on: a slow server.
       setTimeout(() => {
-        res.writeHead(200, { "content-type": "text/html" });
-        res.end(`<title>${url.pathname}</title><p>${url.pathname}`);
+        sendPage(res, `<title>${url.pathname}</title><p>${url.pathname}`);
       }, 700);
       return;
     }
@@ -374,7 +346,6 @@ function site() {
       setTimeout(() => res.end("<title>Slow</title><h1>Slow</h1>"), 1000);
       return;
     }
-    res.writeHead(200, { "content-type": "text/html" });
     const pages = {
       "/login": `<title>Sign in</title><h1>Sign in</h1><form method=post action=/login><label>User <input name=user></label><label>Password <input name=pw type=password></label><button>Sign in</button></form>`,
       "/app": `<title>App</title><h1>${user ? `Welcome ${user}` : "Signed out"}</h1><a href="/popup" target="_blank">Open popup</a><button onclick="window.open('/oauth','oauth','width=400')">Sign in with Acme</button><button onclick="window.open('/consent','consent','width=400,height=300')">Consent popup</button><p id=got></p><script>addEventListener("message",(e)=>{document.getElementById("got").textContent="got "+e.data})</script>`,
@@ -434,15 +405,12 @@ function site() {
       // A frame on another site (localhost under 127.0.0.1): a sign-in or SSO frame.
       "/embed": `<title>Embed</title><iframe src="http://localhost:${String(req.headers.host).split(":")[1]}/frame" width=400 height=200></iframe>`,
     };
-    res.end(
+    sendPage(
+      res,
       pages[url.pathname] ?? `<title>${url.pathname}</title><p>${url.pathname}`,
     );
   });
-  return new Promise((resolve) =>
-    server.listen(0, "127.0.0.1", () =>
-      resolve(`http://127.0.0.1:${server.address().port}`),
-    ),
-  );
+  return originOf(server);
 }
 
 // ---------------------------------------------------------- the document
@@ -481,13 +449,12 @@ function relayStandalone() {
       .find((one) => one.id === place.tab && one.popupWindow === undefined);
     if (tab === undefined || tab.contents.isDestroyed()) continue;
     const fine = tab.problem === undefined;
-    standaloneLaid.set(tab.contents, place);
+    standaloneLaid.set(tab.contents, { place, at: place.rect });
     pages.push({
       contents: tab.contents,
       rect: place.rect,
       radius: place.radius,
-      visible: place.show === "live" && fine,
-      covered: place.show === "covered" && fine,
+      ...shownAt(place, fine),
     });
   }
   standaloneViews.lay(pages, (contents) => held.has(contents));
@@ -548,6 +515,32 @@ async function frontFollows(workspaceId) {
 const actors = new Map();
 
 /** The page slot of `workspaceId` on screen at `rect`: its browser's page is seen there. */
+/** The whole of the window, for a page's place in it. */
+const WHOLE = { x: 0, y: 0, width: 800, height: 600 };
+
+/** The fixture page of the comments, loaded in a tab of `browser`. */
+async function commentsPage(browser, base) {
+  const tab = await browser.openTab(`${base}/comments`);
+  await waitFor("the page loaded", () =>
+    tab.contents.executeJavaScript(
+      "document.readyState === 'complete' && !!window.heard",
+    ),
+  );
+  return tab;
+}
+
+/** The comments on `browser`'s pages, for one Agent: `given` is what the test is about. */
+const commentsOn = (browser, given) =>
+  new BrowserComments({
+    browser: () => browser,
+    existing: () => browser,
+    publish: () => undefined,
+    showChrome: () => undefined,
+    target: () => ({ agentId: "a1", name: "claude 1" }),
+    save: () => undefined,
+    ...given,
+  });
+
 async function showPage(workspaceId, rect) {
   await frontFollows(workspaceId);
   slots.set(workspaceId, { rect });
@@ -620,8 +613,7 @@ const BOTH = ["full_session", "private"];
 const NO_CREDENTIALS = { forget: () => undefined };
 
 /** What an Agent short of `needed` is told, as the host's refusal says it. */
-const notGranted = (needed) =>
-  `このエージェントには DevHub のブラウザ${needed === undefined ? "" : `の「${needed}」`}が許可されていません`;
+const notGranted = (needed) => browserRefusal("Tester", needed, String);
 
 /**
  * Agent `id`'s view of `browser` and its driver, as the host builds them
@@ -706,6 +698,10 @@ function workspaceBrowser(audit) {
       }
       publishGuests(holder.browser);
     },
+    // As the host says it: a popup by its own window, a tab by its page's place.
+    isOnScreen: (tab) =>
+      tab.popupWindow?.isVisible() ??
+      (slots.has(workspaceId) && holder.browser?.activeTab() === tab),
     onScreen: () => slots.has(workspaceId),
     pageOnScreen: () => slots.has(workspaceId),
     // What the page's overlay draws (`pageOverlay/`): this document draws
@@ -773,16 +769,10 @@ const caller = {
 };
 const run = (driver, words, stdin) =>
   driver.run(browserCommand(words, stdin), caller);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Waits for `check` to hold, and answers what it answered. */
-const waitFor = async (what, check) => {
+const waitFor = (what, check) => {
   waitedFor = what;
-  for (let i = 0; i < 100; i += 1) {
-    const value = await check();
-    if (value) return value;
-    await sleep(50);
-  }
-  throw new Error(`never: ${what}`);
+  return until(what, check);
 };
 /** Credentials of which every reference is `secret`, and the person says yes. */
 const secretFor = (secret) => ({
@@ -866,53 +856,24 @@ async function cdp(url) {
   };
 }
 
-// Not `await app.whenReady()` at the top: Electron emits `ready` only once
-// the entry module has finished, and a top-level wait for it never would.
-// A failure outside a case (the set-up, the teardown) ends the run: left
-// unhandled, Electron ran on with nothing to do and the stage never ended.
-app
-  .whenReady()
-  .then(main)
-  .catch((error) => {
-    console.error(error);
-    app.exit(1);
-  });
+runMain(main);
 
 /** DevHub's window: its document holds every browser's pages. */
 let ui;
 
-/**
- * Until the document's frame with `selector`'s element in it is on the
- * screen: what a person sees before they press it, and what Chromium routes
- * a press by (it hit-tests the frame it has drawn, `docs/decisions/window.md`).
- * Without a selector, a mark added now: every change made before it is then
- * on the screen too. The time is Chromium's own for an element's first paint
- * (Element Timing, `renderTime`: when its frame was presented), so the
- * element has text and is made with an `elementtiming` attribute. Two `requestAnimationFrame`s are not this: measured,
- * a menu's frame was presented after them in about half the runs, by up to
- * 20 ms. Asked of the window's document, or of a tab's page (`contents`):
- * a press on the window is routed to the page under it by the frame that
- * page has drawn, which after a navigation is its new document's.
- */
+/** `presented`, asked of the window's document, or of a tab's page (`contents`). */
 const presented = (selector, contents = ui.webContents) =>
-  contents.executeJavaScript(`new Promise((done) => {
-    let element = ${selector === undefined ? "null" : `document.querySelector(${JSON.stringify(selector)})`};
-    const mark = element === null;
-    if (mark) {
-      element = document.createElement("div");
-      element.textContent = "·";
-      element.style.cssText = "position:fixed;left:0;bottom:0;font-size:8px;line-height:8px;pointer-events:none";
-      element.setAttribute("elementtiming", "presented");
-    }
-    const seen = new PerformanceObserver((list) => {
-      if (!list.getEntries().some((one) => one.element === element && one.renderTime > 0)) return;
-      seen.disconnect();
-      if (mark) element.remove();
-      done(true);
-    });
-    seen.observe({ type: "element", buffered: true });
-    if (mark) document.body.append(element);
-  })`);
+  contents.executeJavaScript(presentedIn(selector));
+
+/** A page has drawn its first frame (an expression). */
+const HAS_PAINTED = `performance.getEntriesByType("paint").some((one) => one.name === "first-contentful-paint")`;
+
+/** The person's other app: a window of its own, `x` from the screen's left. */
+const anotherApp = async (x = 0) => {
+  const window = new BrowserWindow({ width: 300, height: 300, x, y: 0 });
+  await window.loadURL("data:text/html,<title>Another app</title>");
+  return window;
+};
 
 async function main() {
   const base = await site();
@@ -1007,16 +968,9 @@ async function main() {
     // (`BrowserHost.sendStill`); the standalone pages are laid at the
     // document's own pixels.
     stillTaken: (contents, url, rect) => {
-      const place = standaloneLaid.get(contents);
-      if (ui.isDestroyed() || place === undefined) return;
-      if (place.show !== "covered") return;
-      if (JSON.stringify(place.rect) !== JSON.stringify(rect)) return;
-      ui.webContents.send(BROWSER_CALLS.onBrowserStill.channel, {
-        workspaceId: place.workspaceId,
-        tab: place.tab,
-        rect: place.rect,
-        url,
-      });
+      const still = stillFor(standaloneLaid.get(contents), url, rect);
+      if (ui.isDestroyed() || still === undefined) return;
+      ui.webContents.send(BROWSER_CALLS.onBrowserStill.channel, still);
     },
   });
   // The document's renderer going, or hanging, ends the run said: every
@@ -1065,15 +1019,11 @@ async function main() {
   // `backgroundThrottling`), so a page let go is measured with none held. Measured with another window
   // focused, DevHub's window minimized (Xvfb has no window manager: nothing
   // happens) and hidden (what a window manager does to a minimized one).
-  const DRAWN = `(() => {
-    if (!window.__drawn) {
-      window.__drawn = { frames: 0, ticks: 0, told: [] };
-      (function frame() { window.__drawn.frames++; requestAnimationFrame(frame); })();
-      setInterval(() => window.__drawn.ticks++, 10);
-      document.addEventListener("visibilitychange", () => window.__drawn.told.push(document.visibilityState));
-    }
-    return { ...window.__drawn, told: window.__drawn.told.join(","), state: document.visibilityState, focus: document.hasFocus() };
-  })()`;
+  const DRAWN = drawnCount(
+    "told: []",
+    `document.addEventListener("visibilitychange", () => drawn.told.push(document.visibilityState));`,
+  );
+
   /** Each surface's frames and timer ticks over a second, and what it was told meanwhile. */
   const rates = async (surfaces) => {
     const before = {};
@@ -1081,15 +1031,12 @@ async function main() {
       before[name] = await contents.executeJavaScript(DRAWN);
     const started = Date.now();
     await sleep(1000);
-    const seconds = (Date.now() - started) / 1000;
     const rate = {};
     for (const [name, contents] of Object.entries(surfaces)) {
       const after = await contents.executeJavaScript(DRAWN);
       rate[name] = {
-        frames: Math.round((after.frames - before[name].frames) / seconds),
-        ticks: Math.round((after.ticks - before[name].ticks) / seconds),
-        state: after.state,
-        told: after.told,
+        ...drawnRate(before[name], after, started),
+        told: after.told.join(","),
         focus: after.focus,
       };
     }
@@ -1134,7 +1081,7 @@ async function main() {
     assert.equal(heldPageCount(), 0, "no page held before this test");
     const own = workspaceBrowser(audit);
     const agent = agentOf(own, "a-front").driver;
-    await showPage(own.workspaceId, { x: 0, y: 0, width: 800, height: 600 });
+    await showPage(own.workspaceId, WHOLE);
     const shown = await own.openTab(`${base}/cursor`);
     const kept = await own.openTab(`${base}/frames`, {
       disposition: "background",
@@ -1189,9 +1136,8 @@ async function main() {
       "() => 1",
     ]);
     const popups = [popup.popupWindow];
-    const other = new BrowserWindow({ width: 300, height: 300, x: 0, y: 0 });
+    const other = await anotherApp();
     try {
-      await other.loadURL("data:text/html,<title>Another app</title>");
       for (const [state, enter] of BACKGROUND) {
         await enter(other, popups);
         const rate = await rates(surfaces);
@@ -1323,7 +1269,7 @@ async function main() {
 
   await test("what no Agent works on saves power in the background: the person's own tab and DevHub's document, throttled in a hidden window, and drawn again at once when shown", async () => {
     const own = workspaceBrowser(audit);
-    await showPage(own.workspaceId, { x: 0, y: 0, width: 800, height: 600 });
+    await showPage(own.workspaceId, WHOLE);
     const tab = await own.openTab(`${base}/frames`);
     const surfaces = {
       "the person's tab": tab.contents,
@@ -1338,9 +1284,8 @@ async function main() {
         one.frames >= 20 && one.ticks >= 20,
         `${name} in front: ${JSON.stringify(one)}`,
       );
-    const other = new BrowserWindow({ width: 300, height: 300, x: 0, y: 0 });
+    const other = await anotherApp();
     try {
-      await other.loadURL("data:text/html,<title>Another app</title>");
       for (const [, enter] of BACKGROUND) await enter(other);
       const hidden = await rates(surfaces);
       console.log(`# own, hidden: ${JSON.stringify(hidden)}`);
@@ -2416,8 +2361,7 @@ async function main() {
     const seen = [];
     const site = createServer((req, res) => {
       seen.push(req.headers);
-      res.writeHead(200, { "content-type": "text/html" });
-      res.end("<title>Site</title><p>site");
+      sendPage(res, "<title>Site</title><p>site");
     });
     await new Promise((done) => site.listen(0, "127.0.0.1", done));
     // A host of its own: what it keeps bars a fill there for the whole run.
@@ -3061,6 +3005,9 @@ async function main() {
         async () => dialogAsks[before],
       );
       assert.equal(asked.dialog.type, "beforeunload");
+      // Nobody answers before the question is drawn, and the page has heard by
+      // then that it stays: a leave begun before that is what it would stop.
+      await contents.executeJavaScript("0");
       asked.answer(true);
       await sleep(500);
     };
@@ -3162,10 +3109,8 @@ async function main() {
     const at = await contents.executeJavaScript(
       "(({x,y,width,height})=>({x:Math.round(x+width/2),y:Math.round(y+height/2)}))(document.querySelector('button').getBoundingClientRect())",
     );
-    for (const type of ["mouseDown", "mouseUp"]) {
-      contents.sendInputEvent({ type, ...at, button: "left", clickCount: 1 });
-      await sleep(100);
-    }
+    await sendPress(contents, at, { held: 100 });
+    await sleep(100);
     await waitFor(
       "the person's copy",
       async () => (await clipboard.readText()) === secret,
@@ -3642,7 +3587,10 @@ async function main() {
     browser.control.takeOver();
     release();
     await driving;
-    await assert.rejects(run(driver, ["snapshot"]), /took over/u);
+    await assert.rejects(
+      run(driver, ["snapshot"]),
+      /マスターがブラウザを引き継いで使っている/u,
+    );
     const client = await cdp(url);
     await client.send("Target.setAutoAttach", {
       autoAttach: true,
@@ -3829,7 +3777,7 @@ async function main() {
     );
     await assert.rejects(
       view.openTab("about:blank", { named: "full" }),
-      /「full_session」が許可されていません/u,
+      /「Full Session」が許可されていません/u,
     );
     assert.equal(
       view.tabs().some((tab) => tab.container === FULL_SESSION),
@@ -3883,9 +3831,7 @@ async function main() {
       await popup.close();
       await p.close();
       return result;`;
-    const runsBefore = readFileSync(auditPath, "utf8")
-      .split("\n")
-      .filter((line) => line.includes('"action":"run"')).length;
+    const since = Date.now();
     const answer = await run(driver, ["run", "-"], script);
     assert.equal(answer.data.result.heading, "Welcome bob");
     assert.equal(answer.data.result.got, "got token");
@@ -3898,18 +3844,22 @@ async function main() {
       answer.message,
       /### Console\npopup at http:\/\/127\.0\.0\.1:\d+\/oauth/u,
     );
-    const lines = readFileSync(auditPath, "utf8")
-      .trim()
-      .split("\n")
-      .map((one) => JSON.parse(one));
+    const lines = audit
+      .lines(caller.agentId, Infinity)
+      .filter((one) => one.at >= since);
     assert.ok(
       !JSON.stringify(lines).includes("s3cret-pw"),
       "typed text stays out of the log",
     );
     assert.equal(
-      lines.filter((one) => one.road === "cli" && one.action === "run").length -
-        runsBefore,
+      lines.filter((one) => one.road === "cli" && one.action === "run").length,
       1,
+    );
+    // Its page was an incognito one, which nothing is kept of: the log's
+    // file has no line of it.
+    assert.deepEqual(
+      audit.history(Infinity).entries.filter((one) => one.at >= since),
+      [],
     );
     const fills = lines.filter(
       (one) => one.road === "script" && one.action === "locator.fill",
@@ -3996,8 +3946,12 @@ async function main() {
       await sleep(50);
     const [one, two] = pages();
     assert.notEqual(new URL(one.getURL()).host, new URL(two.getURL()).host);
-    const pids = [one.getOSProcessId(), two.getOSProcessId()];
-    assert.notEqual(pids[0], pids[1], "each run has a process of its own");
+    const processes = [one, two].map((page) => identify(page.getOSProcessId()));
+    assert.notEqual(
+      processes[0].pid,
+      processes[1].pid,
+      "each run has a process of its own",
+    );
     assert.deepEqual(
       await one.executeJavaScript(`(async () => ({
         process: typeof process, require: typeof require,
@@ -4018,18 +3972,10 @@ async function main() {
     tester.grant([]);
     await ended;
     tester.grant(BOTH);
-    const alive = (pid) => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    };
     const deadline = Date.now() + 5_000;
-    while (pids.some(alive) && Date.now() < deadline) await sleep(50);
+    while (processes.some(isRunning) && Date.now() < deadline) await sleep(50);
     assert.deepEqual(
-      pids.map(alive),
+      processes.map(isRunning),
       [false, false],
       "a stopped run's process is gone, though it never yielded",
     );
@@ -4101,7 +4047,7 @@ async function main() {
       tester.grant([]);
       await assert.rejects(
         running,
-        /止めた: このエージェントには DevHub のブラウザが許可されていません/u,
+        /止めた: このエージェント（Tester）には DevHub のブラウザが許可されていません/u,
       );
       assert.ok(Date.now() - started < 3000, "stopped at once");
       tester.grant(BOTH);
@@ -4187,7 +4133,7 @@ async function main() {
     const shown = workspaceBrowser(audit);
     const shownAgent = agentOf(shown);
     const agent = shownAgent.driver;
-    await showPage(shown.workspaceId, { x: 0, y: 0, width: 800, height: 600 });
+    await showPage(shown.workspaceId, WHOLE);
     await run(agent, ["navigate", `${base}/cursor`]);
     const tab = shown.tabs()[0];
     await waitFor("the page loaded", () =>
@@ -4271,13 +4217,16 @@ async function main() {
       "() => window.scrollTo(0, 100)",
     ]);
     // Measured again as it follows the element (every 120 ms).
+    const followed = { x: 240, y: 330 };
     await waitFor("the cursor followed the scroll", () => {
       const at = shown.cursor.current().cursor;
-      return Math.abs(at.x - 240) <= 2 && Math.abs(at.y - 330) <= 2;
+      return (
+        Math.abs(at.x - followed.x) <= 2 && Math.abs(at.y - followed.y) <= 2
+      );
     }).catch(() => undefined);
     near(
       shown.cursor.current().cursor,
-      { x: 240, y: 330 },
+      followed,
       "after a scroll of 100 CSS px at 150%",
     );
     // Nothing of it in the page: the document draws it, over the tab's.
@@ -4310,22 +4259,14 @@ async function main() {
       assert.equal(shown.cursor.current().shown, true, "the cursor is up");
       const agentPresses =
         await tab.contents.executeJavaScript("window.pressed");
-      const content = ui.getContentBounds();
-      const { execFileSync } = require("node:child_process");
-      // --sync: back once the X server has the pointer there.
-      execFileSync("xdotool", [
-        "mousemove",
-        "--sync",
-        String(content.x + 160),
-        String(content.y + 320),
-      ]);
+      pointAt(ui, { x: 160, y: 320 });
       // A press within moments of the Agent's own input is taken for the
       // Agent's (`DebuggerMux.agentInputActive`): the person's comes after.
       await waitFor(
         "the Agent's input over",
         () => !tab.mux.agentInputActive(),
       );
-      execFileSync("xdotool", ["click", "1"]);
+      button("click");
       await sleep(300);
       assert.equal(
         await tab.contents.executeJavaScript("window.pressed"),
@@ -4353,7 +4294,7 @@ async function main() {
     const shown = workspaceBrowser(audit);
     const shownAgent = agentOf(shown);
     const agent = shownAgent.driver;
-    await showPage(shown.workspaceId, { x: 0, y: 0, width: 800, height: 600 });
+    await showPage(shown.workspaceId, WHOLE);
     await run(agent, ["navigate", `${base}/glide`]);
     const tab = shown.tabs()[0];
     await waitFor("the page loaded", () =>
@@ -4489,60 +4430,27 @@ async function main() {
 
   await test("comments on a page: picked with Chromium's picker, named in DevHub's world, unseen by the page; pinned, detached when gone, sent as one message with its picture", async () => {
     const shown = workspaceBrowser(audit);
-    await showPage(shown.workspaceId, { x: 0, y: 0, width: 800, height: 600 });
-    const tab = await shown.openTab(`${base}/comments`);
-    await waitFor("the page loaded", () =>
-      tab.contents.executeJavaScript(
-        "document.readyState === 'complete' && !!window.heard",
-      ),
-    );
+    await showPage(shown.workspaceId, WHOLE);
+    const tab = await commentsPage(shown, base);
     const delivered = [];
     const folder = join(scratch, "comment-pictures");
-    const comments = new BrowserComments(
-      {
-        folder,
-        runPictures: new RunPictures(folder, scratch),
-        browser: () => shown,
-        existing: () => shown,
-        publish: () => undefined,
-        showChrome: () => undefined,
-        target: () => ({ agentId: "a1", name: "claude 1" }),
-        deliver: (agentId, text, pictures, done) =>
-          delivered.push({ agentId, text, pictures, done }),
-        save: () => undefined,
-      },
-      {},
-    );
+    const comments = commentsOn(shown, {
+      folder,
+      runPictures: new RunPictures(folder, scratch),
+      deliver: (agentId, text, pictures, done) =>
+        delivered.push({ agentId, text, pictures, done }),
+    });
     const pageSees = () =>
       tab.contents.executeJavaScript(
         "({ heard: window.heard, globals: Object.getOwnPropertyNames(window).length, at: window.globalsAtLoad, nodes: document.querySelectorAll('*').length })",
       );
     // The person points at an element and clicks it.
-    const press = async (x, y) => {
-      tab.contents.sendInputEvent({ type: "mouseMove", x, y });
-      await sleep(50);
-      tab.contents.sendInputEvent({
-        type: "mouseDown",
-        x,
-        y,
-        button: "left",
-        clickCount: 1,
-      });
-      tab.contents.sendInputEvent({
-        type: "mouseUp",
-        x,
-        y,
-        button: "left",
-        clickCount: 1,
-      });
-    };
+    const press = (x, y) => sendPress(tab.contents, { x, y }, { moved: 50 });
     // Not picking, a click is the page's: once its first frame is on the
     // screen, which is what a person presses and what Chromium routes a
     // press by (`presented`). A loaded page has not always drawn it yet.
     await waitFor("the page's first frame is on the screen", () =>
-      tab.contents.executeJavaScript(
-        "performance.getEntriesByType('paint').some((one) => one.name === 'first-contentful-paint')",
-      ),
+      tab.contents.executeJavaScript(HAS_PAINTED),
     );
     await press(170, 140);
     await waitFor(
@@ -4640,11 +4548,11 @@ async function main() {
       assert.equal(delivered[0].agentId, "a1");
       assert.match(
         delivered[0].text,
-        /1\. The person: このボタンの余白を詰めて/u,
+        /1\. マスター: このボタンの余白を詰めて/u,
       );
       assert.match(
         delivered[0].text,
-        /CSS selector: `\[data-testid="save"\]`/u,
+        /CSS セレクター: `\[data-testid="save"\]`/u,
       );
       assert.match(delivered[0].text, /XPath: `\/html\/body\/button`/u);
       assert.equal(delivered[0].pictures.length, 2);
@@ -4653,8 +4561,7 @@ async function main() {
       // Esc over the page stops picking (Chromium's own cancel).
       await comments.startPicking("w1");
       tab.contents.focus();
-      tab.contents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
-      tab.contents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+      sendKey(tab.contents, "Escape");
       await waitFor("Esc stopped picking", () => !comments.isPicking("w1"));
       // What is drawn over the page is the list as it is now: a
       // comment made after a send is pinned, and one deleted — the last
@@ -4694,7 +4601,7 @@ async function main() {
 
   await test("comments in an iframe: taken, pinned and found again in the iframe they are in; a press into another site's is said, not swallowed", async () => {
     const shown = workspaceBrowser(audit);
-    await showPage(shown.workspaceId, { x: 0, y: 0, width: 800, height: 600 });
+    await showPage(shown.workspaceId, WHOLE);
     const tab = await shown.openTab(`${base}/comments-frames`);
     const settle = async () => {
       await waitFor("the page and its iframes loaded", async () => {
@@ -4710,33 +4617,13 @@ async function main() {
     };
     await settle();
     const delivered = [];
-    const comments = new BrowserComments(
-      {
-        folder: join(scratch, "comment-frame-pictures"),
-        runPictures: new RunPictures("comment-frame-pictures", scratch),
-        browser: () => shown,
-        existing: () => shown,
-        publish: () => undefined,
-        showChrome: () => undefined,
-        target: () => ({ agentId: "a1", name: "claude 1" }),
-        deliver: (_agentId, text) => delivered.push(text),
-        save: () => undefined,
-      },
-      {},
-    );
+    const comments = commentsOn(shown, {
+      folder: join(scratch, "comment-frame-pictures"),
+      runPictures: new RunPictures("comment-frame-pictures", scratch),
+      deliver: (_agentId, text) => delivered.push(text),
+    });
     onPressing = (pressed) => void comments.pressed("w1", pressed);
-    const press = async (x, y) => {
-      tab.contents.sendInputEvent({ type: "mouseMove", x, y });
-      await sleep(50);
-      for (const type of ["mouseDown", "mouseUp"])
-        tab.contents.sendInputEvent({
-          type,
-          x,
-          y,
-          button: "left",
-          clickCount: 1,
-        });
-    };
+    const press = (x, y) => sendPress(tab.contents, { x, y }, { moved: 50 });
     try {
       await comments.startPicking("w1");
       await press(215, 175);
@@ -4808,8 +4695,8 @@ async function main() {
       });
       assert.deepEqual(shown.pins.current(), []);
       comments.send("w1", []);
-      assert.match(delivered[0], /In the iframe: `#own`/u);
-      assert.match(delivered[0], /Not looked for: the iframe/u);
+      assert.match(delivered[0], /iframe の中: `#own`/u);
+      assert.match(delivered[0], /探していません。選んだときの iframe が/u);
     } finally {
       onPressing = () => undefined;
       comments.dispose();
@@ -4820,58 +4707,29 @@ async function main() {
 
   await test("an element picked for an extension: one click answers what finds it, picking ends, the page none the wiser, the drawer untouched", async () => {
     const shown = workspaceBrowser(audit);
-    await showPage(shown.workspaceId, { x: 0, y: 0, width: 800, height: 600 });
-    const tab = await shown.openTab(`${base}/comments`);
-    await waitFor("the page loaded", () =>
-      tab.contents.executeJavaScript(
-        "document.readyState === 'complete' && !!window.heard",
-      ),
-    );
+    await showPage(shown.workspaceId, WHOLE);
+    const tab = await commentsPage(shown, base);
     const folder = join(scratch, "extension-pick-pictures");
     // The picker is armed once the browser is shown for it (showChrome).
     let armed = 0;
-    const comments = new BrowserComments(
-      {
-        folder,
-        runPictures: new RunPictures(folder, scratch),
-        browser: () => shown,
-        existing: () => shown,
-        publish: () => undefined,
-        showChrome: () => {
-          armed += 1;
-        },
-        target: () => ({ agentId: "a1", name: "claude 1" }),
-        deliver: () => {
-          throw new Error("nothing is delivered for an extension's pick");
-        },
-        save: () => {
-          throw new Error("nothing is kept for an extension's pick");
-        },
+    const comments = commentsOn(shown, {
+      folder,
+      runPictures: new RunPictures(folder, scratch),
+      showChrome: () => {
+        armed += 1;
       },
-      {},
-    );
+      deliver: () => {
+        throw new Error("nothing is delivered for an extension's pick");
+      },
+      save: () => {
+        throw new Error("nothing is kept for an extension's pick");
+      },
+    });
     const pageSees = () =>
       tab.contents.executeJavaScript(
         "({ heard: window.heard, globals: Object.getOwnPropertyNames(window).length, nodes: document.querySelectorAll('*').length })",
       );
-    const press = async (x, y) => {
-      tab.contents.sendInputEvent({ type: "mouseMove", x, y });
-      await sleep(50);
-      tab.contents.sendInputEvent({
-        type: "mouseDown",
-        x,
-        y,
-        button: "left",
-        clickCount: 1,
-      });
-      tab.contents.sendInputEvent({
-        type: "mouseUp",
-        x,
-        y,
-        button: "left",
-        clickCount: 1,
-      });
-    };
+    const press = (x, y) => sendPress(tab.contents, { x, y }, { moved: 50 });
     try {
       await tab.contents.executeJavaScript("heard.clicks = 0");
       const before = await pageSees();
@@ -4905,8 +4763,7 @@ async function main() {
       const none = comments.pickFor("w1", "Review Relay");
       await waitFor("the picker armed again", () => armed === 2);
       tab.contents.focus();
-      tab.contents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
-      tab.contents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+      sendKey(tab.contents, "Escape");
       assert.equal(await none, undefined);
       assert.equal(comments.isPicking("w1"), false);
     } finally {
@@ -5158,14 +5015,15 @@ async function main() {
         () => opener.contents.getTitle() === "Links",
       );
       const press = (type) =>
-        opener.contents.sendInputEvent({
+        sendMouse(
+          opener.contents,
           type,
-          x: 150,
-          y: 120,
-          button: how === "middle click" ? "middle" : "left",
-          clickCount: 1,
-          modifiers: how === "middle click" ? [] : ["control", "meta"],
-        });
+          { x: 150, y: 120 },
+          {
+            button: how === "middle click" ? "middle" : "left",
+            modifiers: how === "middle click" ? [] : ["control", "meta"],
+          },
+        );
       await sleep(300);
       press("mouseMove");
       await sleep(100);
@@ -5204,8 +5062,7 @@ async function main() {
     await showPage(shown.workspaceId, RECT);
     // A port nothing listens on, until it does.
     const later = createServer((_req, res) => {
-      res.writeHead(200, { "content-type": "text/html" });
-      res.end("<title>Up now</title><p>up");
+      sendPage(res, "<title>Up now</title><p>up");
     });
     await new Promise((resolve) => later.listen(0, "127.0.0.1", resolve));
     const port = later.address().port;
@@ -5385,6 +5242,8 @@ async function main() {
       // The pane opened beside an Agent's is the layout's (`paneService`).
       showBeside: () => undefined,
       workspaceExists: () => true,
+      // No tab of this run goes to sleep.
+      sleepMinutes: () => 0,
       agentName: () => "claude 1",
       workspaceOfAgent: (agentId) => agents[agentId],
       touched: (workspaceId, tab, agentId) => {
@@ -5579,7 +5438,7 @@ async function main() {
       "the page outside refused",
       async () =>
         !local.contents.isLoading() &&
-        /DevHub refused this file/u.test(
+        /DevHub はこのファイルを開きません/u.test(
           await local.contents.executeJavaScript("document.body.innerText"),
         ),
     );
@@ -5606,7 +5465,7 @@ async function main() {
     for (const tab of [web, secret]) {
       await tab.contents.loadURL(pageUrl).catch(() => undefined);
       await waitFor("the refusal shown", async () =>
-        /DevHub refused this file/u.test(
+        /DevHub はこのファイルを開きません/u.test(
           await tab.contents.executeJavaScript("document.body.innerText"),
         ),
       );
@@ -5732,24 +5591,11 @@ async function main() {
       await showPage(WX, RECT);
       await waitFor("the page on screen", () => inPlace(tab));
       await waitFor("the page's first frame is on the screen", () =>
-        tab.contents.executeJavaScript(
-          "performance.getEntriesByType('paint').some((one) => one.name === 'first-contentful-paint')",
-        ),
+        tab.contents.executeJavaScript(HAS_PAINTED),
       );
       const click = async (id) => {
-        const { x, y } = await tab.contents.executeJavaScript(
-          `(() => { const box = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) }; })()`,
-        );
-        tab.contents.sendInputEvent({ type: "mouseMove", x, y });
-        await sleep(50);
-        for (const type of ["mouseDown", "mouseUp"])
-          tab.contents.sendInputEvent({
-            type,
-            x,
-            y,
-            button: "left",
-            clickCount: 1,
-          });
+        const at = await tab.contents.executeJavaScript(middleOf(`#${id}`));
+        await sendPress(tab.contents, at, { moved: 50 });
       };
       for (const [id, url, allow] of [
         ["plain", "zoommtg://a/join", true],
@@ -6469,14 +6315,7 @@ async function main() {
     // of theirs is one Chromium's Back steps over.
     await showPage(WA, RECT);
     await sleep(300);
-    for (const type of ["mouseMove", "mouseDown", "mouseUp"])
-      tab.contents.sendInputEvent({
-        type,
-        x: 150,
-        y: 120,
-        button: "left",
-        clickCount: 1,
-      });
+    await sendPress(tab.contents, { x: 150, y: 120 }, { moved: 0 });
     assert.equal((await at("/linked")).canGoBack, true);
     // `browser_back` / `browser_forward`: the toolbar's buttons and the
     // keys over the page run them (their keys are the binding table's,
@@ -6556,8 +6395,7 @@ async function main() {
     // a child window's `showInactive` is `orderFrontRegardless` on macOS,
     // by Electron's source) — so each road is driven here and the other
     // window must keep the focus throughout.
-    const other = new BrowserWindow({ width: 300, height: 300, x: 950, y: 0 });
-    await other.loadURL("data:text/html,<title>Another app</title>");
+    const other = await anotherApp(950);
     // Electron on X says the window it gives the focus has it at once, and
     // the one that had it hears that it lost it a few milliseconds later:
     // for that long both say they have it.
@@ -6638,7 +6476,7 @@ async function main() {
       raised.length = 0;
       await otherInFront();
 
-      await showPage(own.workspaceId, { x: 0, y: 0, width: 800, height: 600 });
+      await showPage(own.workspaceId, WHOLE);
       await run(agent, ["navigate", `${base}/cursor`]);
       await still("navigate");
       const snap = (await run(agent, ["snapshot"])).message;
@@ -6834,16 +6672,7 @@ async function main() {
     // (d) A key in the page goes to the chord router.
     keysHeard.length = 0;
     tab.contents.focus();
-    tab.contents.sendInputEvent({
-      type: "keyDown",
-      keyCode: "k",
-      modifiers: ["control"],
-    });
-    tab.contents.sendInputEvent({
-      type: "keyUp",
-      keyCode: "k",
-      modifiers: ["control"],
-    });
+    sendKey(tab.contents, "k", ["control"]);
     await waitFor("the chord router heard the key", () =>
       keysHeard.some(
         (one) => one.tab === tab.id && one.key === "k" && one.control,
@@ -6865,14 +6694,7 @@ async function main() {
     const menu = new Promise((resolve) =>
       tab.contents.once("context-menu", (_event, params) => resolve(params)),
     );
-    for (const type of ["mouseDown", "mouseUp"])
-      tab.contents.sendInputEvent({
-        type,
-        x: 20,
-        y: 20,
-        button: "right",
-        clickCount: 1,
-      });
+    await sendPress(tab.contents, { x: 20, y: 20 }, { button: "right" });
     assert.equal(
       typeof (await within(5000, menu, "context-menu")).x,
       "number",
@@ -6944,27 +6766,13 @@ async function main() {
     // On screen before the person clicks it, as anything they click is.
     await presented("#over-the-page");
     // A real pointer, through X, where there is one.
-    const { execFileSync } = require("node:child_process");
     const press = (x, y) => {
       if (process.platform !== "linux") {
-        for (const type of ["mouseDown", "mouseUp"])
-          ui.webContents.sendInputEvent({
-            type,
-            x,
-            y,
-            button: "left",
-            clickCount: 1,
-          });
+        void sendPress(ui.webContents, { x, y });
         return;
       }
-      const content = ui.getContentBounds();
-      execFileSync("xdotool", [
-        "mousemove",
-        "--sync",
-        String(content.x + x),
-        String(content.y + y),
-      ]);
-      execFileSync("xdotool", ["click", "1"]);
+      pointAt(ui, { x, y });
+      button("click");
     };
     try {
       press(170, 180);
@@ -7018,15 +6826,7 @@ async function main() {
       sizes: [PAGE.x - 1, PAGE.width],
     };
     ui.moveTop();
-    const { execFileSync } = require("node:child_process");
-    const content = ui.getContentBounds();
-    const to = (x) =>
-      execFileSync("xdotool", [
-        "mousemove",
-        "--sync",
-        String(content.x + x),
-        String(content.y + PAGE.y + 280),
-      ]);
+    const to = (x) => pointAt(ui, { x, y: PAGE.y + 280 });
     // The pointer rests over the conversation, not over where the page
     // comes: a page that draws under a resting pointer is sent a move.
     to(150);
@@ -7068,14 +6868,14 @@ async function main() {
       // On the divider, drawn under the pointer, before the press: a person
       // presses what they see lit (and a page is out of reach from then on).
       await onDivider();
-      execFileSync("xdotool", ["mousedown", "1"]);
+      button("mousedown");
       // Over the page, deep into it, and back over the conversation.
       const path = [340, 400, 500, 600, 500, 300, 220, 150];
       for (const x of path) {
         to(x);
         await sleep(40);
       }
-      execFileSync("xdotool", ["mouseup", "1"]);
+      button("mouseup");
       await waitFor(
         "the drag committed",
         async () =>
@@ -7119,9 +6919,9 @@ async function main() {
           `document.addEventListener("pointerdown", () => ${hold}(() => { const until = performance.now() + 500; while (performance.now() < until); }), { once: true, capture: true }); 1`,
         );
         await onDivider();
-        execFileSync("xdotool", ["mousedown", "1"]);
+        button("mousedown");
         for (const x of path) to(x);
-        execFileSync("xdotool", ["mouseup", "1"]);
+        button("mouseup");
         await waitFor(
           `the drag held ${at} committed`,
           async () =>
@@ -7305,6 +7105,5 @@ async function main() {
 
   endpoint.close();
   ui.destroy();
-  console.log(failed === 0 ? "# all passed" : `# ${String(failed)} failed`);
-  app.exit(failed === 0 ? 0 : 1);
+  return ended();
 }

@@ -14,6 +14,7 @@
  * and the next close runs the same steps again.
  */
 
+import { withinDeadline } from "../withDeadline.js";
 import {
 	CLOSE_STEPS,
 	type CloseStep,
@@ -62,21 +63,11 @@ export function withCloseDeadline<T>(
 	work: Promise<T>,
 	timeoutMs: number = CLOSE_STEP_TIMEOUT_MS,
 ): Promise<T> {
-	return new Promise<T>((resolve, reject) => {
-		const timer = setTimeout(() => {
-			reject(new CloseTimeout(CLOSE_TIMEOUT_DIAGNOSTIC[step]));
-		}, timeoutMs);
-		work.then(
-			(value) => {
-				clearTimeout(timer);
-				resolve(value);
-			},
-			(error: unknown) => {
-				clearTimeout(timer);
-				reject(error instanceof Error ? error : new Error(String(error)));
-			},
-		);
-	});
+	return withinDeadline(
+		() => work,
+		timeoutMs,
+		() => new CloseTimeout(CLOSE_TIMEOUT_DIAGNOSTIC[step]),
+	);
 }
 
 /**

@@ -3,7 +3,6 @@
  * has a key, by the keys in effect, under headings of what one does.
  */
 
-import type { ChordHelpRowWire } from "../ipc/modals.js";
 import {
   CATEGORY_LABELS,
   COMMANDS,
@@ -41,10 +40,10 @@ function groupOfLine(command: string, args: readonly string[]): string {
 export function chordHelpRows(
   bindings: readonly Binding[],
   selected: Readonly<Record<Exclude<CommandNeeds, "nothing">, boolean>>,
-): readonly ChordHelpRowWire[] {
+): readonly ChordHelpRow[] {
   // The pane keys and the person's own lines.
   const lines = boundLines(bindings, isCommandId).map(
-    ({ command, args, keys }): ChordHelpRowWire => {
+    ({ command, args, keys }): ChordHelpRow => {
       const { name, line } = keyLineName(command, args);
       return {
         command,
@@ -57,7 +56,7 @@ export function chordHelpRows(
     },
   );
   const commands = COMMANDS.map(
-    (command): ChordHelpRowWire => ({
+    (command): ChordHelpRow => ({
       command: command.id,
       args: [],
       label: command.title,
@@ -71,4 +70,20 @@ export function chordHelpRows(
   ).filter((row) => row.chords.length > 0);
   const rows = [...lines, ...commands];
   return GROUPS.flatMap((group) => rows.filter((row) => row.group === group));
+}
+
+/** One line of the key help: what the keys run, and what it does. */
+export interface ChordHelpRow {
+  /** What it runs: a command and its words. */
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly label: string;
+  /** Its English name, or the line it runs as `:` takes it where the label is a name for one. */
+  readonly also?: string;
+  /** The heading it stands under; rows of one heading come together. */
+  readonly group: string;
+  /** Every chord that reaches it, written out in full: `Cmd+Q Shift+N`. */
+  readonly chords: readonly string[];
+  /** What it waits for, where what it needs is not selected now. */
+  readonly needs?: string;
 }

@@ -11,6 +11,8 @@
  * what is done to its checkouts is `gitCheckouts.ts`.
  */
 
+import { limitLength } from "../../model/amounts.js";
+import { endedWords } from "../../model/endedWords.js";
 import { UPDATE_GIT } from "./folderInGit.js";
 import { withoutPrograms } from "../../model/settingsProblems.js";
 import type { ExecRequest, ExecResult, Runtime } from "../runtime/runtime.js";
@@ -25,6 +27,7 @@ import {
 	startsNothing,
 	TOO_OLD,
 } from "./gitGuard.js";
+import { machineCalled } from "../../model/machineName.js";
 import { settingsPath } from "../../model/menuPath.js";
 import {
 	failureText,
@@ -32,6 +35,7 @@ import {
 	workspaceFailure,
 } from "../../model/failure.js";
 import { programSaid, programWhy } from "../../model/programSaid.js";
+import type { ProgramRun } from "../terminal/programRun.js";
 
 /** The git binary DevHub resolved, and where it runs. */
 export interface GitCommand {
@@ -73,23 +77,9 @@ export interface GitTrust {
 	readonly held: (folder: string, names: readonly string[]) => void;
 }
 
-export interface GitRunOptions {
-	readonly cwd?: string;
-	readonly timeoutMs?: number;
-	/** What git reads on stdin (`hash-object --stdin-paths`, `mktree`). */
-	readonly stdin?: string;
-	/**
-	 * The token that abandons this git, and kills the process with it.
-	 *
-	 * Every call used to mint a fresh one here, which is the same as having
-	 * none: a caller who had stopped waiting — the person pressed Escape, the
-	 * lookup around it ran out of time — had no way to say so, and the child
-	 * went on running against a repository nobody was looking at any more. A
-	 * caller that can be abandoned passes its own token; one that cannot leaves
-	 * it out and gets the old behaviour, minted here.
-	 */
-	readonly cancel?: CancellationToken;
-}
+export type GitRunOptions = Partial<
+	Pick<ProgramRun, "cwd" | "timeoutMs" | "stdin" | "cancel">
+>;
 
 /** How long a git that talks to a network gets before DevHub stops waiting. */
 export const NETWORK_TIMEOUT_MS = 10 * 60 * 1000;
@@ -114,6 +104,11 @@ export const GIT_LIMITS = {
 	stderrBytes: MAX_STDERR_BYTES,
 	overflow: { kind: "truncate" },
 } as const;
+
+/** Whether git's answer may have been cut at `GIT_LIMITS`, which says nothing of it. */
+export function mayBeCut(answer: string): boolean {
+	return Buffer.byteLength(answer) >= GIT_LIMITS.stdoutBytes;
+}
 
 /**
  * What says to git where its repository is, not where it runs
@@ -209,7 +204,7 @@ export async function runGit(
 		});
 		if (reading.code === TOO_OLD)
 			throw workspaceFailure(
-				`このマシンの Git が古いため、信頼していないフォルダでは git ${args[0] ?? ""} を実行しません（リポジトリが指定するプログラムを止められません）。${UPDATE_GIT}${ranAt(command, args, cwd)}`,
+				`${machineCalled(command.runtime.names, "の Git が古いため、")}信頼していないフォルダでは git ${args[0] ?? ""} を実行しません（リポジトリが指定するプログラムを止められません）。${UPDATE_GIT}${ranAt(command, args, cwd)}`,
 			);
 		if (reading.code !== 0)
 			throw refusalOf(reading, command, ["config", "--list"], cwd);
@@ -246,9 +241,7 @@ function refusalOf(
 		sentence:
 			said.length > 0
 				? said
-				: answer.signal
-					? `git ${args[0] ?? ""} が停止されました（${answer.signal}）。`
-					: `git ${args[0] ?? ""} が失敗しました（終了コード ${String(answer.code ?? "unknown")}）。`,
+				: `git ${args[0] ?? ""} が失敗しました（${endedWords(answer)}）。`,
 		stderr,
 		ran:
 			ranAt(command, args, cwd) +
@@ -303,7 +296,7 @@ function gitDidNotAnswer(
 	if (failure.code === "cancelled") return failure;
 	if (failure.code === "timed_out") {
 		return workspaceFailure(
-			`git ${args[0] ?? ""} が ${String(Math.round(timeoutMs / 1000))} 秒以内に応答しませんでした。` +
+			`git ${args[0] ?? ""} が ${limitLength(timeoutMs)}以内に応答しませんでした。` +
 				ranAt(command, args, cwd),
 		);
 	}

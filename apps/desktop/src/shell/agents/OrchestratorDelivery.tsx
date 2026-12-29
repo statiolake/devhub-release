@@ -40,6 +40,9 @@ export function autoSavingWords(
   return `自動で Saving: ${planWindowWords(auto)}が ${used === undefined ? threshold : `${usageShareWords(used)}（${threshold}）`}。${resets}に Full に戻る。`;
 }
 
+const offAt = (at: number): string =>
+  `${clockTime(at, Date.now())} に自動で Off`;
+
 /**
  * The nightly switch, as the mode control says it: when it turned the mode
  * off (the note beside the control), and when it next will (the card).
@@ -49,13 +52,11 @@ export function autoOffWords(auto: OrchestratorBoardWire["autoOff"]): {
   readonly next?: string;
 } {
   return {
-    ...(auto?.at === undefined
-      ? {}
-      : { note: `${clockTime(auto.at, Date.now())} に自動で Off` }),
+    ...(auto?.at === undefined ? {} : { note: offAt(auto.at) }),
     ...(auto?.nextAt === undefined
       ? {}
       : {
-          next: `${clockTime(auto.nextAt, Date.now())} に自動で Off。以降は夜間の毎正時。`,
+          next: `${offAt(auto.nextAt)}。以降は夜間の毎正時。`,
         }),
   };
 }

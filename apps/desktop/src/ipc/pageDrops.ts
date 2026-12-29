@@ -1,5 +1,6 @@
 /** Files from the OS dropped on an Agent's page (`docs/page-drops.md`). */
 
+import type { WorkspaceId } from "../model/ids.js";
 import { call, family } from "./calls.js";
 import type { EditorTreeDoneWire } from "./editorFiles.js";
 import { flag, listOf, optional, takes, text, workspace } from "./takes.js";
@@ -30,7 +31,7 @@ export const PAGE_DROP_CALLS = family(
 		 */
 		placeDroppedFiles: call<
 			(
-				workspaceId: string | undefined,
+				workspaceId: WorkspaceId | undefined,
 				paths: readonly string[],
 				canAttach: boolean,
 			) => DropPlacementWire

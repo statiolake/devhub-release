@@ -47,7 +47,14 @@ export interface Call<
 	 * be asked for as often as it takes, or it `acts`, and is done once. One
 	 * that does not say is not the phone's, and is refused to it.
 	 */
-	readonly phone?: "reads" | "acts";
+	readonly phone?: PhoneUse;
+	/**
+	 * The page goes on from what main showed by it (a pane made, a Workspace
+	 * on screen): its answer comes once the page has heard all that main said
+	 * before it. Electron keeps what main says in order, and an answer in no
+	 * order with that: it overtakes it (`SAID_CALLS`).
+	 */
+	readonly afterSaid?: true;
 	/** The signature: a type only, never there. */
 	readonly signature?: S;
 }
@@ -111,15 +118,19 @@ interface StateSaid<T> {
 	readonly aside?: keyof T & string;
 }
 
+/** What a phone may do with a call: read, or act. */
+export type PhoneUse = "reads" | "acts";
+
 /** A member that says it is a phone's too. */
-type Phones = { readonly phone: "reads" | "acts" | "hears" };
+type Phones = { readonly phone: PhoneUse | "hears" };
 
 /** One member of a family, whichever it is. */
 type Declared =
 	| {
 			readonly kind: "call" | "send";
 			readonly heard: Heard<readonly unknown[]>;
-			readonly phone?: "reads" | "acts";
+			readonly phone?: PhoneUse;
+			readonly afterSaid?: true;
 	  }
 	| { readonly kind: "push"; readonly phone?: undefined }
 	| {
@@ -131,7 +142,7 @@ type Declared =
 /**
  * Declare a call by its signature, as the page spells it: `call<(pid: number)
  * => void>({ … })`. `G`: what main hears of it, where that is not what the
- * page has: an Agent, by the id a page has as text; what was still being made.
+ * page has: what was still being made.
  */
 export function call<
 	S extends AnyCall,
@@ -139,6 +150,7 @@ export function call<
 >(declared: {
 	readonly heard: Heard<G>;
 	readonly phone?: undefined;
+	readonly afterSaid?: true;
 }): Call<S, G>;
 /** Declare a call a phone may make too. */
 export function call<
@@ -146,12 +158,12 @@ export function call<
 	G extends readonly unknown[] = Parameters<S>,
 >(declared: {
 	readonly heard: Heard<G>;
-	readonly phone: "reads" | "acts";
+	readonly phone: PhoneUse;
 }): Call<S, G> & Phones;
 export function call<
 	S extends AnyCall,
 	G extends readonly unknown[] = Parameters<S>,
->(declared: Pick<Call<S, G>, "heard" | "phone">): Call<S, G> {
+>(declared: Pick<Call<S, G>, "heard" | "phone" | "afterSaid">): Call<S, G> {
 	return { kind: "call", ...declared };
 }
 
@@ -201,6 +213,9 @@ export const nothing = (): [] => [];
 export const PAGE_REGIONS = ["pageHost", "editor"] as const;
 export type RegionKind = (typeof PAGE_REGIONS)[number];
 
+/** A phone, by its stream or by its sign-in. */
+export type PhoneAsker = "stream" | "phone";
+
 /**
  * Who asks a family, where main has to know:
  *
@@ -217,13 +232,7 @@ export type RegionKind = (typeof PAGE_REGIONS)[number];
  *
  * A phone is none of the others, so nothing of their families is a phone's.
  */
-export type Asker =
-	| "window"
-	| "settings"
-	| "page"
-	| RegionKind
-	| "stream"
-	| "phone";
+export type Asker = "window" | "settings" | "page" | RegionKind | PhoneAsker;
 
 /** What a member of a family carries beside what it was declared with. */
 interface Crossing<By extends Asker | undefined> {
@@ -261,7 +270,7 @@ export function family<
 	By extends Asker,
 >(
 	name: string,
-	members: C & (By extends "stream" | "phone" ? C : NoPhones<C>),
+	members: C & (By extends PhoneAsker ? C : NoPhones<C>),
 	asker: By,
 ): Family<C, By>;
 export function family(

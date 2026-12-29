@@ -1,5 +1,6 @@
 /** A real repository for each test, and the git the tests ask it with. */
 
+import { GIT_ENVIRONMENT } from "../../model/git.testKit.js";
 import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,16 +12,7 @@ import { runGit, type GitCommand, type GitTrust } from "./git.js";
 export const command: GitCommand = {
 	runtime: localRuntime(),
 	git: "git",
-	addedEnvironment: {
-		// A repository made in a test belongs to nobody, so it must not read the
-		// machine's own identity or hooks.
-		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_CONFIG_SYSTEM: "/dev/null",
-		GIT_AUTHOR_NAME: "DevHub Test",
-		GIT_AUTHOR_EMAIL: "test@example.com",
-		GIT_COMMITTER_NAME: "DevHub Test",
-		GIT_COMMITTER_EMAIL: "test@example.com",
-	},
+	addedEnvironment: GIT_ENVIRONMENT,
 };
 
 /** The person has trusted every folder. */
@@ -52,4 +44,19 @@ export function eachWithARepository(): void {
 	afterEach(async () => {
 		await rm(parent, { recursive: true, force: true });
 	});
+}
+
+/** A bare `origin` this clone fetched, its default `main`, with `branches` on it that are not here; its path. */
+export async function originWith(...branches: readonly string[]) {
+	const origin = join(parent, "origin.git");
+	const cwd = repository;
+	await runGit(command, ["init", "--bare", "-b", "main", origin]);
+	await runGit(command, ["remote", "add", "origin", origin], { cwd });
+	await runGit(
+		command,
+		["push", "origin", "main", ...branches.map((one) => `main:${one}`)],
+		{ cwd },
+	);
+	await runGit(command, ["fetch", "origin"], { cwd });
+	return origin;
 }

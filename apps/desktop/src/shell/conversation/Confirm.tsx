@@ -10,6 +10,8 @@
  * back to what they pressed as it goes.
  */
 
+import { keysBack } from "../window/focusAt";
+import { leavesBy } from "../components/shell/leavesBy";
 import { answerKey } from "../components/shell/answerKey";
 import { useLayoutEffect, useRef } from "react";
 import { Answers } from "../components/shell/Answers";
@@ -34,14 +36,10 @@ export function Confirm({
   const cancel = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const asked = box.current;
-    const from = document.activeElement;
+    const back = keysBack();
     cancel.current?.focus();
     return () => {
-      if (
-        from instanceof HTMLElement &&
-        asked?.contains(document.activeElement) === true
-      )
-        from.focus();
+      if (asked?.contains(document.activeElement) === true) back();
     };
   }, []);
   return (
@@ -51,10 +49,7 @@ export function Confirm({
       role="group"
       aria-label={label}
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          // Given up; the turn is not interrupted by the same key.
-          event.preventDefault();
-          event.stopPropagation();
+        if (leavesBy(event)) {
           onCancel();
         } else if (
           answerKey(event.nativeEvent, event.target as Element) === "held"

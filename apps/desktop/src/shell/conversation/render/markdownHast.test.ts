@@ -8,6 +8,7 @@
 
 import type { Element, Root, RootContent } from "hast";
 import { describe, expect, it } from "vitest";
+import { plainMarkdown } from "../../../editor/core/actions/diagnostic";
 import { LINKS, markdownToHast, SIGILS, SOURCE_LINE } from "./markdownHast";
 
 function elements(node: Root | RootContent): Element[] {
@@ -165,5 +166,18 @@ describe("an Agent's Markdown, parsed in a render worker", () => {
       ["li", 5],
       ["li", 6],
     ]);
+  });
+});
+
+describe("plain text made Markdown (`plainMarkdown`), drawn", () => {
+  it("is the text as it was, its brackets and dollars no math", () => {
+    const text = "Literal['three'] is not `int`: \\(a\\) \\[b\\] $x$ $$y$$ <T>";
+    const words = (node: Root | RootContent): string =>
+      node.type === "text"
+        ? node.value
+        : "children" in node
+          ? node.children.map(words).join("")
+          : "";
+    expect(words(markdownToHast(plainMarkdown(text), "settled"))).toBe(text);
   });
 });

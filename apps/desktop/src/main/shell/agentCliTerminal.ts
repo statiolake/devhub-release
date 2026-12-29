@@ -14,9 +14,10 @@
  * other program run in it would have them.
  */
 
+import type { NewTerminalTab } from "./pagesShown.js";
 import type { Agent } from "../../model/agent.js";
 import type { Workspace } from "../../model/workspace.js";
-import type { SessionId } from "../../model/ids.js";
+import type { SessionId, WorkspaceId } from "../../model/ids.js";
 import { isFollowedKind } from "../../model/agentProfile.js";
 import { signInArguments } from "../../model/providerWords.js";
 import { resumeArgs, withSession } from "../agent/conversation/sessionArgs.js";
@@ -42,16 +43,11 @@ export interface AgentCliPlace {
 export interface CliTerminals {
 	/** A tab of its own with a login shell, shown with the keyboard: its pane's id. */
 	open(
-		workspaceId: string,
-		terminal: {
-			readonly name: string;
-			readonly argv: readonly [];
-			readonly cwd: string;
-			readonly env: Readonly<Record<string, string>>;
-		},
+		workspaceId: WorkspaceId,
+		terminal: Required<NewTerminalTab> & { readonly argv: readonly [] },
 	): Promise<string>;
 	/** One `term` command (`main/pane/paneService.ts`), as the person. */
-	term(workspaceId: string, words: readonly string[]): Promise<void>;
+	term(workspaceId: WorkspaceId, words: readonly string[]): Promise<void>;
 }
 
 /** A terminal that runs the sign-in of `place`'s CLI. */

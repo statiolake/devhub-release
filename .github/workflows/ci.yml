@@ -121,14 +121,8 @@ jobs:
           install: "false"
           go: "false"
 
-      # The tools the Tools job built, where build:binaries' build_tools.py
-      # finds them, so it builds nothing (tools.yml).
       - name: Collect the tools
-        uses: actions/download-artifact@v4
-        with:
-          pattern: tools-*
-          merge-multiple: true
-          path: ~/.cache/devhub/tools
+        uses: ./.github/actions/collect-tools
 
       - name: Install qemu-user
         uses: ./.github/actions/apt-install
@@ -185,14 +179,8 @@ jobs:
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
 
-      # The tools the Tools job built, where build:binaries' build_tools.py
-      # finds them, so it builds nothing (tools.yml).
       - name: Collect the tools
-        uses: actions/download-artifact@v4
-        with:
-          pattern: tools-*
-          merge-multiple: true
-          path: ~/.cache/devhub/tools
+        uses: ./.github/actions/collect-tools
 
       # `test` fetches the binaries DevHub bundles (build:binaries) first: the
       # tests that need a real tmux or bash run those, never the runner's own.
@@ -216,14 +204,8 @@ jobs:
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
 
-      # The tools the Tools job built, where build:binaries' build_tools.py
-      # finds them, so it builds nothing (tools.yml).
       - name: Collect the tools
-        uses: actions/download-artifact@v4
-        with:
-          pattern: tools-*
-          merge-multiple: true
-          path: ~/.cache/devhub/tools
+        uses: ./.github/actions/collect-tools
 
       - name: Build DevHub.app
         run: scripts/build-app.sh --without-whisper --no-zip

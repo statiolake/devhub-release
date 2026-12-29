@@ -2,8 +2,16 @@
  * An Agent in an answer.
  */
 
+import type { EntryId } from "../../../../model/conversation.js";
+import type { AgentMetaPair } from "../../../../model/agentMeta.js";
+import type { TellConversation } from "../conversation.js";
 import { shortId } from "../../../../model/idNames.js";
-import type { SessionId } from "../../../../model/ids.js";
+import type {
+	AgentId,
+	SessionId,
+	WorkspaceId,
+	AgentProfileId,
+} from "../../../../model/ids.js";
 import type { Agent } from "../../../../model/agent.js";
 import type { AgentPresentation } from "../../../../model/agentProfile.js";
 import type {
@@ -11,22 +19,18 @@ import type {
 	UnreadReason,
 } from "../../../../model/agentStatus.js";
 import { timeLength } from "../../../../model/amounts.js";
-import type { PromptCache } from "../../../../model/usage.js";
-import { claudeModel } from "../../../../model/agentModel.js";
 import { agentFailureSummary } from "../../../../model/agentFailureWords.js";
 import type { TaskId } from "../../../../model/orchestrationIds.js";
 import { parseGitHubItemUrl, gitHubItemUrl } from "../../../../model/github.js";
 import type { TaskState } from "../../../../model/taskState.js";
 import { PARENT_KEY } from "../../../../model/ownSessions.js";
-import type { RequestSubject } from "../../../../model/conversation.js";
-import { requestName } from "./request.js";
+import { requestName, type RequestView } from "./request.js";
 import { taskLine } from "./task.js";
 import { agoWords, dateTime } from "../../../../model/clockTime.js";
 import { TASK_MEMBER } from "../../../../model/taskMember.js";
 import type { NeedsActionKind } from "../../../../model/condition.js";
 import { STATE_KINDS } from "../../../orchestrator/events.js";
 import type { TaskAgentPick } from "../../../../model/taskAgents.js";
-import type { TellPorts } from "../ports.js";
 import { type TellSwitchedProfile } from "../../../shell/agentProfiles.js";
 import {
 	ISSUE_LINK_KEY,
@@ -34,6 +38,19 @@ import {
 } from "../../../orchestrator/invariant.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { unfollowedRefusal } from "../../../../model/turns.js";
+
+/** An Agent or a Workspace, once it is put under the Orchestrator. */
+export const nowManaged = (one: {
+	readonly name: string;
+	readonly id: string;
+}) => `${one.name} (${one.id}) を Orchestrator の管理下に置きました。`;
+
+/** The line that says something to an open Agent. */
+export const sendLine = (id: string) =>
+	`devhub --tell agent send ${id} --text "…"`;
+
+/** A prompt given to an Agent that starts: held until it takes one. */
+export const PROMPT_WHEN_READY = "準備ができたらプロンプトを伝えます";
 
 /**
  * `unfollowedRefusal` to whoever ran a command: an Agent among them, which
@@ -56,7 +73,7 @@ export type TellAgentControl =
 	| "launching"
 	| "launch-failed";
 
-function controlOf({ close, launch }: Agent): TellAgentControl {
+export function controlOf({ close, launch }: Agent): TellAgentControl {
 	if (close.kind === "running") return "closing";
 	if (close.kind === "failed") return "close-failed";
 	if (launch === undefined) return "running";
@@ -75,87 +92,28 @@ export function shownAgentFailure({
 			};
 }
 
-/**
- * An Agent's own part of its row in `agent list --json`: its keys are what
- * a caller reads, whatever the Agent's fields are called.
- */
-export interface TellAgentRow {
-	readonly id: string;
-	readonly name: string;
-	readonly workspaceId: string;
-	readonly profileId: string;
-	/** `claude`, `codex`, or the profile's other kind. */
-	readonly kind: string;
-	readonly presentation: AgentPresentation;
-	/** working, background, waiting, idle, error, unknown. */
-	readonly status: AgentStatus;
-	readonly unread: UnreadReason | undefined;
-	readonly activity: string | undefined;
-	/** Its idle CLI is stopped to free memory (`ConversationReading.asleep`). */
-	readonly asleep?: true;
-	readonly controlState: TellAgentControl;
-	readonly failure: ReturnType<typeof shownAgentFailure>;
-	/** Its prompt cache, for a GUI Claude Agent that has reported one. */
-	readonly promptCache: PromptCache | undefined;
-	/** Its own key/value pairs (`model/agentMeta.ts`). */
-	readonly meta: Readonly<Record<string, string>>;
-	/** Under the orchestrator's management (`Agent.managed`). */
-	readonly managed: boolean;
-	/** The model it runs on (`claudeModel`); absent: its arguments name none, and the CLI picks. */
-	readonly model?: string;
-	/**
-	 * The model its start chose (`--model`, `AgentProfile.chosenModel`);
-	 * absent: none was, and `model` is its profile's, `[agents.<cli>]`'s
-	 * default or a resumed session's.
-	 */
-	readonly chosenModel?: string;
-	/** Its profile's own `--model`, as configured now; absent: none. */
-	readonly profileModel?: string;
-}
-
-export function agentRow(
-	ports: Pick<TellPorts, "drawn" | "profileModel">,
+/** An Agent's failure as one key, so "the same failure" is one comparison. */
+export function failureKey(
 	agent: Agent,
-): TellAgentRow {
-	const { profile, reading } = agent;
-	const { status, unread } = ports.drawn(agent);
-	const model = claudeModel(profile);
-	const own = ports.profileModel(profile.id);
-	return {
-		id: agent.id,
-		name: agent.name,
-		workspaceId: agent.workspaceId,
-		profileId: profile.id,
-		kind: profile.kind,
-		presentation: agent.presentation,
-		status,
-		unread,
-		activity: reading.activity,
-		...(reading.asleep === true ? { asleep: true } : {}),
-		controlState: controlOf(agent),
-		failure: shownAgentFailure(agent),
-		promptCache: reading.promptCache,
-		meta: agent.meta,
-		managed: agent.managed,
-		...(model === undefined ? {} : { model }),
-		...(profile.chosenModel === undefined
-			? {}
-			: { chosenModel: profile.chosenModel }),
-		...(own === undefined ? {} : { profileModel: own }),
-	};
+	conversation: TellConversation | undefined,
+): string | undefined {
+	const broken = conversation?.failure();
+	if (broken !== undefined) return `broken: ${broken}`;
+	const failure = shownAgentFailure(agent);
+	return failure && `${failure.code}: ${failure.detail}`;
 }
 
 /**
  * One Agent as `agent show --json` writes it, and `agent list --json` as each
- * row's `state`. A stable shape: every key is always there, `null` where
+ * row. A stable shape: every key is always there, `null` where
  * there is nothing to say (a terminal Agent has no transcript; a CLI that
  * reports no context has none).
  */
 export interface TellAgentStatus {
-	readonly agentId: string;
+	readonly id: AgentId;
 	readonly name: string;
 	readonly kind: string;
-	readonly profile: string;
+	readonly profile: AgentProfileId;
 	readonly presentation: AgentPresentation;
 	/** Its own key/value pairs; `{}` when it has none. */
 	readonly meta: Readonly<Record<string, string>>;
@@ -183,12 +141,14 @@ export interface TellAgentStatus {
 		readonly task: TaskId | null;
 	} | null;
 	readonly workspace: {
-		readonly id: string;
+		readonly id: WorkspaceId;
 		readonly name: string;
 		readonly root: string;
 	};
 	/** working, background, waiting, idle, error, unknown. */
-	readonly status: string;
+	readonly status: AgentStatus;
+	/** Why its row is marked unread; null: it is not. What the caller has not read is `unread`. */
+	readonly unreadReason: UnreadReason | null;
 	/** Since when it has been in `status`, as DevHub saw it. */
 	readonly statusSince: string | null;
 	/** When its status or its activity last changed, as DevHub saw it. */
@@ -203,19 +163,17 @@ export interface TellAgentStatus {
 		readonly questions: number;
 		/** Answered in DevHub, by the person, only. */
 		readonly permissions: number;
-		readonly open: readonly {
-			readonly id: string;
-			readonly kind: RequestSubject["kind"];
-			readonly answerable: boolean;
-			readonly text: string;
-		}[];
+		readonly open: readonly Pick<
+			RequestView,
+			"id" | "kind" | "answerable" | "text"
+		>[];
 	} | null;
 	/** Output entries after what the caller last read, and where to read from. */
 	readonly unread: {
 		readonly entries: number;
 		/** Pass to `agent read --since`; null: read with --last. */
 		readonly since: string | null;
-		readonly cursor: string | null;
+		readonly cursor: EntryId | null;
 	} | null;
 	readonly context: {
 		readonly tokens: number;
@@ -240,18 +198,14 @@ export interface TellAgentStatus {
 
 /** One `wait --any` answer, as a line: who, why, and how to read it. */
 export function newsLine(news: {
-	readonly agentId: string;
+	readonly agentId: AgentId;
 	readonly name: string;
 	readonly status: string;
 	readonly reasons: readonly string[];
 	readonly unread: number;
 	readonly since: string | null;
-	readonly cursor: string | null;
-	readonly requests: readonly {
-		readonly id: string;
-		readonly kind: RequestSubject["kind"];
-		readonly answerable: boolean;
-	}[];
+	readonly cursor: EntryId | null;
+	readonly requests: readonly Pick<RequestView, "id" | "kind" | "answerable">[];
 	readonly failure: string | null;
 }): string {
 	const why = [
@@ -278,7 +232,7 @@ export function metaWords(
 	const entries = Object.entries(meta);
 	return entries.length === 0
 		? undefined
-		: entries.map(([key, value]) => `${key}=${value}`).join(" ");
+		: pairsWords(entries.map(([key, value]) => ({ key, value })));
 }
 
 /**
@@ -301,15 +255,20 @@ function modelLine(
 	return `${model} (開始時の指定: 当時のプロファイル、DevHub の既定 (settings.toml の [agents]) か再開したセッションのもの。いまのプロファイルは ${profile ?? "なし"}、--model の指定なし)`;
 }
 
+/** How long a status has stood since `since`: `for 5m`. */
+export function statusFor(since: string, now: number): string {
+	return `for ${timeLength(now - Date.parse(since), { language: "en" })}`;
+}
+
 /** `agent show`, as lines of text. */
 export function statusLines(state: TellAgentStatus, now: number): string[] {
 	const since =
 		state.statusSince === null
 			? ""
-			: ` for ${timeLength(now - Date.parse(state.statusSince), { language: "en" })} (since ${dateTime(Date.parse(state.statusSince))})`;
+			: ` ${statusFor(state.statusSince, now)} (since ${dateTime(Date.parse(state.statusSince))})`;
 	const cache = state.promptCache;
 	return [
-		`${state.name} (${state.agentId})  ${state.kind}/${state.presentation}, profile ${state.profile}, in ${state.workspace.name} (${state.workspace.root})`,
+		`${state.name} (${state.id})  ${state.kind}/${state.presentation}, profile ${state.profile}, in ${state.workspace.name} (${state.workspace.root})`,
 		`status    ${state.status}${since}${state.turn === null ? "" : `, turn ${state.turn}`}${state.control === "running" ? "" : `, ${state.control}`}${state.asleep ? ", asleep" : ""}`,
 		...(state.model === null && state.profileModel === null
 			? []
@@ -453,7 +412,28 @@ export function switchedConversation(
 /** That a session is an open Agent's, to whoever asked for a second one on it (`AskedAgents.ask`). */
 export function sessionHeldWords(
 	session: SessionId,
-	holder: { readonly id: string; readonly name: string },
+	holder: { readonly id: AgentId; readonly name: string },
 ): string {
-	return `セッション ${session} はエージェント ${holder.name} (${holder.id}) が開いているので、もう 1 つは始めませんでした。話しかけるには devhub --tell agent send ${holder.id} --text "…" を使ってください。`;
+	return `セッション ${session} はエージェント ${holder.name} (${holder.id}) が開いているので、もう 1 つは始めませんでした。話しかけるには ${sendLine(holder.id)} を使ってください。`;
+}
+
+/** Whether what an Agent or a session is marked with has every one of `pairs`. */
+export const carriesMeta = (
+	marked: Readonly<Record<string, string>> | undefined,
+	pairs: readonly AgentMetaPair[],
+): boolean => pairs.every(({ key, value }) => marked?.[key] === value);
+
+/** `pairs` as they are typed. */
+export const pairsWords = (pairs: readonly AgentMetaPair[]): string =>
+	pairs.map(({ key, value }) => `${key}=${value}`).join(" ");
+
+/** The Issues and pull requests `--meta` links the Agent to (`ISSUE_LINK_KEY`). */
+export const issueLinksIn = (
+	pairs: readonly AgentMetaPair[] = [],
+): readonly string[] =>
+	pairs.filter(({ key }) => key === ISSUE_LINK_KEY).map(({ value }) => value);
+
+/** After an Agent's status: how many of its requests wait for an answer; nothing for none. */
+export function openRequestsNote(requests: number): string {
+	return requests > 0 ? ` (開いている依頼 ${String(requests)} 件)` : "";
 }

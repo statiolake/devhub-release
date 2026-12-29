@@ -16,12 +16,17 @@
  * (`perfRecorder.ts`).
  */
 
+import { pageRoot } from "./pageRoot";
 import "./perfRecorder";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { installMonoFont, installPalette } from "./appearance";
-import { installRootFailureHandler, subscribeToUnhandled } from "./failure";
-import { documentModel, raiseUnlessReported } from "./model/documentModel";
+import {
+  installRootFailureHandler,
+  subscribeToUnhandled,
+  raise,
+} from "./failure";
+import { documentModel } from "./model/documentModel";
 import { installSelectionGuard } from "./selection";
 import { installWindowKey } from "./windowKey";
 import { installLinkHint } from "./statusBar/linkHint";
@@ -37,7 +42,7 @@ import { installPageKeyboard, regionUnder } from "./window/keyboard";
 import { installFinds } from "./find/finds";
 import { installQuestions } from "./window/questionHere";
 import { installLinkRest } from "./statusBar/linkRest";
-import { tabOfHintSource } from "./pageHost/browserPlaces";
+import { tabOfHintSource } from "./statusBar/hintSource";
 import { installPointerWatch } from "./window/arrangement";
 import { startupMark } from "./startupMarks";
 import { ShellDocument } from "./window/ShellDocument";
@@ -46,6 +51,7 @@ import { connectPageNotices } from "./pageNotices/registry";
 import { ignoreMonacoCancellations } from "../editor/monaco/load";
 import "./styles/shell.css";
 import "./styles/macos.css";
+import "./styles/overControl.css";
 import "./styles/reorder.css";
 import "./styles/toast.css";
 import "./sidebar/sidebarPage.css";
@@ -55,10 +61,7 @@ import "./picker/picker.css";
 import "./pageHost/pageHost.css";
 import "./tooltip/tooltipPage.css";
 
-const container = document.getElementById("root");
-if (!container) {
-  throw new Error("the window's page has no #root element");
-}
+const container = pageRoot();
 
 startupMark("page:read");
 await shellBridge().started();
@@ -70,7 +73,7 @@ ignoreMonacoCancellations(window);
 installRootFailureHandler();
 // What no one caught, raised once for the whole document.
 subscribeToUnhandled((error) => {
-  raiseUnlessReported(shellBridge(), error);
+  raise(shellBridge(), error);
 });
 // The pages' notices, said as DevHub's notices (`docs/page-notices.md`).
 connectPageNotices(shellBridge());

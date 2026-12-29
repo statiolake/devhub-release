@@ -33,7 +33,6 @@ import {
 } from "../../model/grants";
 import { agentGrantsItem, terminalGrantsItem } from "./agentAccess";
 import {
-  clearStatus,
   registerStatus,
   setStatusHint,
   statusHint,
@@ -51,13 +50,6 @@ afterEach(() => {
 });
 
 beforeAll(() => {
-  // What floats is drawn in the float layer over its origin
-  // (`window/floats.ts`): jsdom lays nothing out and observes no size.
-  globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
   Element.prototype.checkVisibility = () => true;
 });
 
@@ -135,7 +127,7 @@ describe("the status bar", () => {
     expect(drawn()).toEqual([]);
     const bar = screen.getByRole("toolbar");
     expect(bar.style.height).toBe("24px");
-    clearStatus("page:w:terminal:t");
+    registerStatus("page:w:terminal:t", []);
   });
 
   it("follows a page as it replaces its items", () => {
@@ -839,8 +831,6 @@ describe("a session's settings", () => {
     );
     expect(registering).toEqual([]);
     const pickers = readFileSync(join(folder, "SettingPickers.tsx"), "utf8");
-    expect(pickers).toMatch(
-      /SETTING_NAMES = \["model", "effort", "mode"\] as const/u,
-    );
+    expect(pickers).toMatch(/\{SETTING_NAMES\.filter\(/u);
   });
 });

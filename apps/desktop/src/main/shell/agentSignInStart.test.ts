@@ -10,11 +10,15 @@
  * nothing.
  */
 
-import { FAKE_TMUX } from "../runtime/sshRuntime.testKit.js";
+import {
+	fakeRuntime,
+	withFakeSsh,
+	FAKE_ENVIRONMENT,
+} from "../runtime/sshRuntime.testKit.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppModel } from "../../model/appModel.js";
 import { AgentProfile } from "../../model/agentProfile.js";
 import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
@@ -27,7 +31,6 @@ import {
 	AGENTS_OFF,
 } from "../agent/conversation/limitResume.testKit.js";
 import type { Runtime } from "../runtime/runtime.js";
-import { FAKE_SSH, FAKE_SSH_VERSION } from "../runtime/fakeSsh.fixture.js";
 import { SshRuntime } from "../runtime/ssh.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, PortFailure } from "../terminal/ports.js";
@@ -37,22 +40,18 @@ import { engineOn } from "../agentEngine/inMain.testKit.js";
 import { wireAgents } from "./agentWiring.js";
 import { bothRead } from "../../model/refusal.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { until } from "../../model/waiting.testKit.js";
 
 const HOST = "tailnet-box";
 const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000f1");
 const AGENT = agentId("00000000-0000-4000-8000-0000000000f2");
 
-let bin: string;
+withFakeSsh();
+
 let scratch: string;
 let tailscale: string;
 let control: string;
 const runtimes: SshRuntime[] = [];
-
-beforeAll(async () => {
-	bin = await mkdtemp(join(tmpdir(), "devhub-signin-start-ssh-"));
-	await writeFile(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
-	return () => rm(bin, { recursive: true, force: true });
-});
 
 beforeEach(async () => {
 	scratch = await mkdtemp(join(tmpdir(), "devhub-signin-start-"));
@@ -66,41 +65,26 @@ afterEach(async () => {
 	await rm(scratch, { recursive: true, force: true });
 });
 
-async function until(
-	what: string,
-	condition: () => boolean | Promise<boolean>,
-): Promise<void> {
-	const deadline = Date.now() + 10_000;
-	while (!(await condition())) {
-		if (Date.now() > deadline) throw new Error(`never: ${what}`);
-		await new Promise((resolve) => setTimeout(resolve, 20));
-	}
-}
-
 /**
  * The wiring of one Workspace on a held machine. Its Agent's session is
  * made with a command on that machine, so the start waits where every
  * command there waits: on the sign-in, until it is given up (`cancel`).
  */
 function wired() {
-	const machine = new SshRuntime({
+	const machine = fakeRuntime({
 		host: HOST,
 		controlDirectory: control,
-		sshPath: join(bin, "ssh"),
-		sshVersion: FAKE_SSH_VERSION,
 		localEnvironment: {
-			...process.env,
-			SHELL: "/bin/sh",
+			...FAKE_ENVIRONMENT,
 			DEVHUB_FAKE_TAILSCALE: tailscale,
 			DEVHUB_FAKE_SSH_LOG: join(scratch, "ssh.log"),
 		},
-		tmux: FAKE_TMUX,
 	});
 	runtimes.push(machine);
 	const model = new AppModel(
 		new Workspace(
 			WORKSPACE,
-			workspaceLocation({ kind: "local", path: "/srv/api" }),
+			workspaceLocation({ kind: "ssh", host: HOST, path: "/srv/api" }),
 		),
 	);
 	const sessionsMade: string[] = [];
@@ -139,7 +123,6 @@ function wired() {
 	const wiring = wireAgents({
 		ptys: () => Promise.resolve(server),
 		model: () => model,
-		machineOf: () => machine.id,
 		machineRuntime,
 		report: (message) => {
 			throw new Error(`nothing ends in these tests: ${message}`);

@@ -1,5 +1,8 @@
 /** What DevHub says of itself from its start on, as notices that stand while they are so. */
 
+import { GENERAL } from "../../model/configTables/general.js";
+import { SETTINGS_HEADINGS } from "../../model/settingsSections.js";
+import { limitLength } from "../../model/amounts.js";
 import { dirname } from "node:path";
 import { plainReason, writeAdvice } from "../../model/failure.js";
 import { onUnwrittenFiles, REWRITE_MS } from "../storage/unwrittenFiles.js";
@@ -27,7 +30,7 @@ export function sayLoginEnvironment(
 		login.kind === "failed" ? message : undefined,
 		{
 			summary: shown,
-			detail: `シェルの設定ファイルを直してから DevHub を再起動してください。取り込むかどうかは ${settingsPath("General", "環境")} の「ログインシェル」で切り替えられます。`,
+			detail: `シェルの設定ファイルを直してから DevHub を再起動してください。取り込むかどうかは ${settingsPath("General", SETTINGS_HEADINGS.environment)} の「${GENERAL.keys.import_login_environment.row.label}」で切り替えられます。`,
 			actions: [openSettingsAction],
 		},
 	);
@@ -61,7 +64,7 @@ export function sayUnwrittenFiles(
 				...[...files.values()].flatMap(({ missing }) =>
 					missing === undefined ? [] : [`ファイルにまだないもの: ${missing}。`],
 				),
-				`${[...advice].join("")}今の内容は、DevHub が動いているあいだは使えます。${String(REWRITE_MS / 1000)} 秒ごとと、DevHub を終了するときに、もう一度書き込みます。終了するときにも書き込めなければ、書き込めていない分は失われます。`,
+				`${[...advice].join("")}今の内容は、DevHub が動いているあいだは使えます。${limitLength(REWRITE_MS)}ごとと、DevHub を終了するときに、もう一度書き込みます。終了するときにも書き込めなければ、書き込めていない分は失われます。`,
 			].join("\n"),
 			technical: [...files]
 				.map(([path, { reason: why }]) => `${path}: ${why}`)

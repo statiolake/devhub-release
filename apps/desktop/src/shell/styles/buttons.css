@@ -37,9 +37,6 @@
 }
 
 .mac-mono {
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
   font-size: var(--text-caption);
 }
 
@@ -113,7 +110,7 @@
   gap: var(--space-1);
   min-height: var(--control-height);
   padding: 0 var(--space-3);
-  border: 1px solid var(--level-edge);
+  border: var(--hairline) solid var(--level-edge);
   border-radius: var(--radius-medium);
   background: var(--fill);
   color: var(--primary);
@@ -131,9 +128,11 @@
 /* The key that presses it, on its face while it does (a waiting card's
    answers, `data-key`; the card says when): after the label, a little into
    the padding, and as much room before the label, so the label is in the
-   middle whether the key is drawn or not, and nothing moves as it comes. */
+   middle whether the key is drawn or not, and nothing moves as it comes. An option
+   of a question wears its digit in the same face (`requests.css`). */
 .mac-button[data-key]::before,
-.mac-button[data-key]::after {
+.mac-button[data-key]::after,
+.conversation-question .mac-list-row::after {
   flex: none;
   content: attr(data-key) / "";
   font-size: var(--text-caption);
@@ -204,12 +203,14 @@
   transition-duration: 0s;
 }
 
-.mac-button[data-kind="quiet"] {
+.mac-button[data-kind="quiet"],
+.mac-segmented > .mac-button {
   background: none;
   color: var(--secondary);
 }
 
-.mac-button[data-kind="quiet"]:hover {
+.mac-button[data-kind="quiet"]:hover,
+.mac-segmented > .mac-button:hover {
   background: var(--fill);
 }
 
@@ -333,15 +334,6 @@ body.is-resizing-column {
   gap: var(--row-gap);
 }
 
-.mac-segmented > .mac-button {
-  background: none;
-  color: var(--secondary);
-}
-
-.mac-segmented > .mac-button:hover {
-  background: var(--fill);
-}
-
 .mac-segmented > .mac-button[aria-checked="true"] {
   background: var(--fill);
   color: var(--primary);
@@ -424,9 +416,11 @@ body.is-resizing-column {
   height: var(--icon-size-small);
 }
 
-/* A control that is on: lit with the focused selection under the accent. A
-   hit target says so with `data-on` alone: one that is only pressed in (the
+/* A control that is on: lit with the focused selection under the accent. So
+   is a status item that is a switch, in the bar and on the phone. A hit
+   target says so with `data-on` alone: one that is only pressed in (the
    Sidebar's button while the Sidebar is open) is not lit. */
+[role="switch"][aria-checked="true"],
 .mac-icon-button[aria-pressed="true"],
 :is(.mac-icon-button, .mac-hit)[data-on] {
   background: var(--selection-focused);

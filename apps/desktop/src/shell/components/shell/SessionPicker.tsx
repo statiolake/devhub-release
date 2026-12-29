@@ -18,32 +18,31 @@
  * in the note, a preview that could not be read in the preview's place.
  */
 
+import type {
+  PastSession,
+  SessionScope,
+  PreviewLine,
+} from "../../../model/pastSession";
 import type { SessionId } from "../../../model/ids";
 import { useCallback, useMemo, useState } from "react";
-import type {
-  PastSessionWire,
-  SessionElsewhere,
-  SessionPreviewLineWire,
-  SessionScopeWire,
-} from "../../../ipc/sessions";
+import type { SessionElsewhere } from "../../../ipc/sessions";
 import { Picker, type PickerItem } from "./Picker";
 import {
   elsewhereOf,
   sessionItem,
   SessionPreview,
   useSessionPreview,
+  useActiveItem,
 } from "./sessionRows";
 import { useReading } from "../../useReading";
 
 /** Where the sheet reads what it lists, bound to the Workspace or the Agent it asks for. */
 export interface SessionSource {
-  readonly list: (
-    scope: SessionScopeWire,
-  ) => Promise<readonly PastSessionWire[]>;
+  readonly list: (scope: SessionScope) => Promise<readonly PastSession[]>;
   readonly preview: (
     session: SessionId,
     cwd: string,
-  ) => Promise<readonly SessionPreviewLineWire[]>;
+  ) => Promise<readonly PreviewLine[]>;
 }
 
 export interface SessionPickerProps {
@@ -53,14 +52,14 @@ export interface SessionPickerProps {
   readonly cli: string;
   readonly source: SessionSource;
   /** The session the Agent is in now, when it has one: listed, not offered. */
-  readonly current?: string | undefined;
+  readonly current?: SessionId | undefined;
   readonly onChoose: (session: SessionId) => void;
   /** A session of another worktree of the repository, gone on with there. */
   readonly onChooseElsewhere?: (session: SessionElsewhere) => void;
   readonly onCancel: () => void;
 }
 
-const NO_SESSIONS: readonly PastSessionWire[] = [];
+const NO_SESSIONS: readonly PastSession[] = [];
 
 export function SessionPicker({
   title,
@@ -72,10 +71,10 @@ export function SessionPicker({
   onChooseElsewhere,
   onCancel,
 }: SessionPickerProps) {
-  const [scope, setScope] = useState<SessionScopeWire>("here");
+  const [scope, setScope] = useState<SessionScope>("here");
   const [listed, setListed] = useState<{
-    readonly scope: SessionScopeWire;
-    readonly sessions: readonly PastSessionWire[];
+    readonly scope: SessionScope;
+    readonly sessions: readonly PastSession[];
   }>();
   const { failure } = useReading(
     useCallback(
@@ -89,7 +88,7 @@ export function SessionPicker({
   const sessions = read?.sessions ?? NO_SESSIONS;
   const byId = useMemo(
     () =>
-      new Map<string, PastSessionWire>(
+      new Map<string, PastSession>(
         sessions.map((session) => [session.id, session]),
       ),
     [sessions],
@@ -118,11 +117,7 @@ export function SessionPicker({
   );
 
   // The preview of the row the person is on.
-  const [activeId, setActiveId] = useState<string>();
-  const onActiveChange = useCallback((item: PickerItem | undefined) => {
-    setActiveId(item?.id);
-  }, []);
-  const active = activeId === undefined ? undefined : byId.get(activeId);
+  const { active, onActiveChange } = useActiveItem(byId);
   const preview = useSessionPreview(
     active === undefined
       ? undefined

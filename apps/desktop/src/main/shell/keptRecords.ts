@@ -5,7 +5,8 @@
  * kept for as long as the state has a record of whom it is for.
  */
 
-import type { AgentId } from "../../model/ids.js";
+import { openAgentIds, openWorkspaceIds } from "./openIds.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import { type PendingMessage } from "../../model/conversation.js";
 import { join } from "node:path";
 import type { AppModel } from "../../model/appModel.js";
@@ -18,9 +19,10 @@ import {
 } from "../agent/conversation/agentRecords.js";
 import { HELD_RECORDS } from "../agent/conversation/heldMessages.js";
 import { resumedSession } from "../agent/conversation/sessionArgs.js";
-import { Drafts, type CliSession } from "../drafts/drafts.js";
+import { Drafts } from "../drafts/drafts.js";
 import type { Notices } from "./notices.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
+import type { CliSession } from "../../model/draft.js";
 
 export interface KeptRecordsPorts {
 	/** Where DevHub's state is: `state.json`'s folder. */
@@ -28,10 +30,10 @@ export interface KeptRecordsPorts {
 	/** This run began from the last state saved (`LoadMetadata.setAside`). */
 	readonly stateWhole: boolean;
 	/** The Agents a start held (`heldSnapshot`), by id. */
-	readonly heldAgents: () => readonly string[];
+	readonly heldAgents: () => readonly AgentId[];
 	readonly model: () => AppModel;
 	/** The CLI session an Agent runs, or ran. */
-	readonly sessionOf: (agentId: string) => CliSession | undefined;
+	readonly sessionOf: (agentId: AgentId) => CliSession | undefined;
 	/** Where a file that would not read is said. */
 	readonly notices: Pick<Notices, "fileSaid">;
 }
@@ -43,7 +45,7 @@ export class KeptRecords {
 	 */
 	readonly agentIds: () => KeptIds;
 	/** Every Workspace open, by id. */
-	readonly workspaceIds: () => KeptIds;
+	readonly workspaceIds: () => KeptIds<WorkspaceId>;
 
 	readonly drafts: Drafts;
 	readonly heldMessages: AgentRecords<readonly PendingMessage[]>;
@@ -103,20 +105,10 @@ export class KeptRecords {
 	}
 }
 
-/** Every Agent the model has, by id. */
-export function openAgentIds(model: AppModel): ReadonlySet<AgentId> {
-	return new Set(model.agents.map((agent) => agent.id));
-}
-
-/** Every Workspace the model has, by id. */
-export function openWorkspaceIds(model: AppModel): ReadonlySet<string> {
-	return new Set(model.workspaces.map((one) => String(one.id)));
-}
-
 /** The Agents whose launch goes on with a session of their CLI's. */
-function startedOnSessions(model: AppModel): ReadonlyMap<string, CliSession> {
+function startedOnSessions(model: AppModel): ReadonlyMap<AgentId, CliSession> {
 	return new Map(
-		model.agents.flatMap((agent): [string, CliSession][] => {
+		model.agents.flatMap((agent): [AgentId, CliSession][] => {
 			const cli = agent.profile.kind;
 			const session = resumedSession(cli, agent.profile.args);
 			return session === undefined ? [] : [[agent.id, { cli, session }]];

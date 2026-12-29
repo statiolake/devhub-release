@@ -38,6 +38,8 @@
  * what did not match: a number is never guessed.
  */
 
+import { momentIn } from "../../../../model/clockTime.js";
+import { programJson } from "../../../../model/programSaid.js";
 import { isRecord } from "../../../../model/record.js";
 import { atLeast } from "../../../../model/versions.js";
 import {
@@ -88,14 +90,7 @@ function mismatch(where: string, what: string): Error {
 
 /** `agy usage --json`'s whole output, read into the readout's windows. */
 export function decodeAntigravityUsage(output: string): readonly UsageWindow[] {
-	let root: unknown;
-	try {
-		root = JSON.parse(output);
-	} catch {
-		throw new Error(
-			`agy usage --json wrote something that is not JSON: ${output.trim().slice(0, 200)}`,
-		);
-	}
+	const root = programJson("agy usage --json", output);
 	const command = isRecord(root) ? root["command"] : undefined;
 	if (!isRecord(command)) throw mismatch("command", "is not an object");
 	if (command["name"] !== "usage")
@@ -139,8 +134,8 @@ export function decodeAntigravityUsage(output: string): readonly UsageWindow[] {
 			const reset = bucket["reset_time"];
 			let resetsAt: number | undefined;
 			if (reset !== undefined && reset !== null) {
-				const parsed = typeof reset === "string" ? Date.parse(reset) : NaN;
-				if (Number.isNaN(parsed))
+				const parsed = momentIn(reset);
+				if (parsed === undefined)
 					throw mismatch(
 						`${here}.reset_time`,
 						`is ${JSON.stringify(reset)}, not a time`,

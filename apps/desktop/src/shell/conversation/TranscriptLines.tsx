@@ -3,6 +3,7 @@
  * itself, a compaction, the end of a turn that did not complete.
  */
 
+import { GO_ON_LABEL } from "../../model/noticeWords";
 import type {
   CommandEntry,
   CompactionEntry,
@@ -65,9 +66,6 @@ export function CompactionView({ entry }: { readonly entry: CompactionEntry }) {
     </div>
   );
 }
-
-/** Goes on with a turn that was cut or failed. */
-export const GO_ON_LABEL = "続ける";
 
 /**
  * A turn that did not complete, and why: the one turn end the transcript draws.

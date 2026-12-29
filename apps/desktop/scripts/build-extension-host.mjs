@@ -20,11 +20,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import { COMMONJS_PACKAGE_JSON, layout, NODE_TARGET } from "./targets.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 /** What sits beside `host.js` wherever it is. */
-export const HOST_PACKAGE_JSON = '{ "type": "commonjs" }\n';
+export { COMMONJS_PACKAGE_JSON as HOST_PACKAGE_JSON };
 
 /** Bundle the host into `outDir/host.js`; resolves with that path. */
 export async function buildExtensionHost(outDir) {
@@ -37,14 +38,14 @@ export async function buildExtensionHost(outDir) {
     platform: "node",
     format: "cjs",
     // Electron 44's Node is 24.23; the delivered one is 24.22.
-    target: "node24",
+    target: NODE_TARGET,
     logLevel: "warning",
     legalComments: "none",
   });
-  writeFileSync(join(outDir, "package.json"), HOST_PACKAGE_JSON);
+  writeFileSync(join(outDir, "package.json"), COMMONJS_PACKAGE_JSON);
   return outfile;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  await buildExtensionHost(join(root, "out", "extension-host"));
+  await buildExtensionHost(join(root, layout.built.extensionHost));
 }

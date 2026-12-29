@@ -42,6 +42,17 @@ export class Listeners<Listener> {
     });
   }
 
+  /** `tell` for a teller that is never to fail by who listens: what each throws is given to `threw`. */
+  tellAll(threw: (error: unknown) => void, ...said: SaidTo<Listener>): void {
+    this.each((listener) => {
+      try {
+        (listener as (...said: unknown[]) => unknown)(...said);
+      } catch (error: unknown) {
+        threw(error);
+      }
+    });
+  }
+
   /** Tell each in the caller's way: a listener of more than one thing, or not all of them. */
   each(tell: (listener: Listener) => void): void {
     let failure: { readonly error: unknown } | undefined;

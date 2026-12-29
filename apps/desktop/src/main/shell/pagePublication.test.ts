@@ -6,7 +6,7 @@
  * `model/windowLayout.test.ts`'s.
  */
 
-import { aPageId } from "../../model/ids.testKit.js";
+import { aPageId, anAgentId, aBrowserTabId } from "../../model/ids.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import { defaultConfig } from "../../model/config.js";
@@ -225,7 +225,12 @@ describe("the pages Agents operate", () => {
 		...snapshot,
 		workspaces: snapshot.workspaces.map((one) =>
 			one.id === id
-				? { ...one, touches: { [pageOfKind("browser", tab)]: "agent-1" } }
+				? {
+						...one,
+						touches: {
+							[pageOfKind("browser", tab)]: anAgentId("agent-1"),
+						},
+					}
 				: one,
 		),
 	});
@@ -250,7 +255,9 @@ describe("the pages Agents operate", () => {
 		const { workspaces, window, browsers, notices, pages, showBrowserTab } =
 			world();
 		const id = workspaces[0]!.id;
-		browsers.operatedTabs.mockReturnValue([{ workspaceId: id, tabs: [3] }]);
+		browsers.operatedTabs.mockReturnValue([
+			{ workspaceId: id, tabs: [aBrowserTabId(3)] },
+		]);
 		pages.publishLayoutState();
 		const [toast] = notices.board.toasts();
 		expect(toast?.summary).toBe(

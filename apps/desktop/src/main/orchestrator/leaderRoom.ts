@@ -10,6 +10,7 @@
  * line. Its forks at work are not touched: each has a session of its own.
  */
 
+import { betweenTurns } from "../../model/agentStatus.js";
 import type { Agent } from "../../model/agent.js";
 import type { AgentId } from "../../model/ids.js";
 import type { DirectTalk } from "./directTalk.js";
@@ -17,6 +18,7 @@ import { failureText } from "../../model/failure.js";
 import type { OrchestratorModeControl } from "./mode.js";
 import type { NetworkWatch } from "./networkWatch.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
+import { COMPACT_COMMAND } from "../agent/conversation/sleepPlan.js";
 
 /** The most of its compaction line the main leader's context fills before DevHub compacts it. */
 export const ROOM_SHARE = 0.6;
@@ -45,6 +47,21 @@ export interface LeaderRoomPorts {
 	readonly leader: () => AgentId | undefined;
 }
 
+/**
+ * Whether what DevHub says to the main leader of itself waits: no network,
+ * the orchestrator off, or the person in direct talk with it.
+ */
+export function leaderLeftAlone(
+	ports: Pick<LeaderRoomPorts, "network" | "mode" | "directTalk">,
+	leader: AgentId,
+): boolean {
+	return (
+		ports.network.away ||
+		ports.mode.mode === "off" ||
+		ports.directTalk().isDirectTalk(leader)
+	);
+}
+
 export class LeaderRoom {
 	constructor(private readonly ports: LeaderRoomPorts) {}
 
@@ -62,11 +79,8 @@ export class LeaderRoom {
 		if (
 			agent === undefined ||
 			agent.profile.kind !== "claude" ||
-			agent.workStatus !== "idle" ||
-			agent.sending ||
-			this.ports.network.away ||
-			this.ports.mode.mode === "off" ||
-			this.ports.directTalk().isDirectTalk(agent.id)
+			!betweenTurns(agent) ||
+			leaderLeftAlone(this.ports, agent.id)
 		)
 			return;
 		const { context, contextKey } = agent.reading;
@@ -80,7 +94,7 @@ export class LeaderRoom {
 			`[devhub] the main leader's context (${String(context.tokens)} tokens) is past ${String(Math.round(line))}: compacted, so its forks have room`,
 		);
 		void Promise.resolve(
-			this.ports.host.deliver(agent.id, "/compact", [], "event"),
+			this.ports.host.deliver(agent.id, COMPACT_COMMAND, [], "event"),
 		).catch((error: unknown) => {
 			this.ports.host.log(
 				`[devhub] the main leader could not be compacted: ${failureText(error)}`,

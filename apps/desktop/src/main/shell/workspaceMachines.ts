@@ -23,6 +23,16 @@ export function machineOfAgent(
 	return workspace?.machine;
 }
 
+/** The open Workspaces on `machine`. */
+export function workspacesOn(
+	model: AppModel,
+	machine: MachineId,
+): readonly WorkspaceId[] {
+	return model.workspaces
+		.filter((workspace) => workspace.machine === machine)
+		.map((workspace) => workspace.id);
+}
+
 /** The machines with at least one Agent on them. */
 export function agentMachines(model: AppModel): ReadonlySet<MachineId> {
 	return new Set(

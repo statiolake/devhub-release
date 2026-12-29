@@ -26,7 +26,7 @@
  */
 
 import { partOf } from "../../lineSpans";
-import { normalisePath } from "../../../../model/pathNames";
+import { normalisePath, tidyPath } from "../../../../model/pathNames";
 import { vimError } from "../../../../model/vimErrors";
 import {
   machineFile,
@@ -50,16 +50,18 @@ import {
   ok,
   type SessionEffect,
   type Session,
+  isBlankUntitled,
   isModified,
 } from "../../../session/model";
 import { openPath } from "../../../session/open";
-import { MODIFIABLE_OFF, type ExCommand, type ExContext } from "../../context";
+import { type ExCommand, type ExContext } from "../../context";
 import { expandFileName, machineHome, type NameEnv } from "../../fileNames";
 import { defineAction, defineEx } from "../../registry";
 import { exSpans } from "../dispatch";
 import {
   isTextEncoding,
   TEXT_ENCODING_IDS,
+  type TextEncoding,
 } from "../../../../model/textEncoding";
 import {
   readFromShell,
@@ -102,7 +104,7 @@ function fileFor(ctx: ExContext, arg: string): FileRef | undefined {
     ctx.error(`E: コンテナ内のファイルは絶対パスで指定します: ${text}`);
     return undefined;
   }
-  return { on, path: normalisePath("/", path) };
+  return { on, path: tidyPath(path) };
 }
 
 /** The machine file `arg` names; a container file fails the command (`:r`, `:sav`, `:w {file}`). */
@@ -338,7 +340,7 @@ export const read = defineEx({
   complete: "file",
   run(ctx, command) {
     if (!ctx.modifiable) {
-      ctx.error(MODIFIABLE_OFF);
+      ctx.error(vimError.notModifiable());
       return;
     }
     const state = ctx.session.state;
@@ -373,19 +375,30 @@ export const read = defineEx({
   },
 });
 
-/** `:e[!]` re-edits the buffer's file (E37 for a modified one without `!`). */
-function reedit(ctx: ExContext, command: ExCommand, state: Session): void {
+/** The buffer's file read again, in `encoding` where one is said (E37 for a modified buffer without `!`). */
+function reedit(
+  ctx: ExContext,
+  command: ExCommand,
+  state: Session,
+  encoding?: TextEncoding,
+): void {
   const entry = bufferOf(state, ctx.buffer.id);
   if (entry.file === undefined) {
     ctx.error(vimError.noFileName);
     return;
   }
   if (isModified(entry) && !command.bang) {
-    ctx.session.apply(failedUnsaved(state, entry.number));
+    ctx.session.apply(failedUnsaved(state, entry.number, "reopen"));
     return;
   }
   ctx.session.apply(
-    ok(state, [{ type: "reloadBuffer", buffer: entry.number }]),
+    ok(state, [
+      {
+        type: "reloadBuffer",
+        buffer: entry.number,
+        ...(encoding === undefined ? {} : { encoding }),
+      },
+    ]),
   );
 }
 
@@ -448,18 +461,7 @@ export const reopen = defineEx({
       );
       return;
     }
-    const entry = bufferOf(state, ctx.buffer.id);
-    if (entry.file === undefined) {
-      ctx.error(vimError.noFileName);
-      return;
-    }
-    if (isModified(entry) && !command.bang) {
-      ctx.session.apply(failedUnsaved(state, entry.number));
-      return;
-    }
-    ctx.session.apply(
-      ok(state, [{ type: "reloadBuffer", buffer: entry.number, encoding }]),
-    );
+    reedit(ctx, command, state, encoding);
   },
 });
 
@@ -476,7 +478,7 @@ export const enew = defineEx({
   run(ctx) {
     const state = ctx.session.state;
     const here = bufferOf(state, ctx.buffer.id);
-    if (here.kind === "untitled" && !isModified(here)) return;
+    if (isBlankUntitled(here)) return;
     const added = addUntitled(state);
     ctx.session.apply(editBuffer(added.session, { buffer: added.buffer }));
   },

@@ -3,9 +3,9 @@
  * it was read at.
  */
 
-import { isMissing } from "./atomicFile.js";
+import { sha256Hex } from "./sha256.js";
+import { isMissing } from "./isMissing.js";
 import { resetTakes, withDefault, type ResetRows } from "./settingsReset.js";
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { parseConfigText, type Config, defaultConfig } from "./config.js";
 import { ConfigError, type ConfigDiagnostic } from "./configError.js";
@@ -14,7 +14,7 @@ import { type LeftOut, readConfig } from "./configReading.js";
 import { CONFIG_SCHEMA_VERSION } from "./configTables/index.js";
 import { changedText } from "./configWriting.js";
 import { failureText, plainReason } from "./failure.js";
-import { isLink, writePersonFile } from "./personFile.js";
+import { isLink, writePersonFile, LINK_LEFT_ALONE } from "./personFile.js";
 import { activeProfile } from "./profile.js";
 import { Refusal } from "./refusal.js";
 import { samePath, spelled, type TomlPath } from "./tomlPath.js";
@@ -35,7 +35,7 @@ function decodeUtf8(bytes: Buffer): string {
 export type ContentRevision = string;
 
 export function contentRevision(bytes: Buffer | string): ContentRevision {
-  return createHash("sha256").update(bytes).digest("hex");
+  return sha256Hex(bytes);
 }
 
 export interface LoadedConfig {
@@ -146,7 +146,7 @@ export class ConfigStore {
       if (await isLink(this.paths.file))
         throw new ConfigError({
           code: "io",
-          hint: "リンク先のファイルがないため読み込めませんでした。リンクは書き換えません。リンク先が読めるようになったら、設定ウインドウの再読み込みか DevHub の再起動で読み込みます。",
+          hint: `リンク先のファイルがないため読み込めませんでした。${LINK_LEFT_ALONE}リンク先が読めるようになったら、設定ウインドウの再読み込みか DevHub の再起動で読み込みます。`,
         });
       text = firstFile();
       await this.write(text);

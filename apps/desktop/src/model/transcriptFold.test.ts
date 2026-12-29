@@ -13,105 +13,41 @@ import {
   type Transcript,
 } from "./conversation.js";
 import {
+  READY,
+  RUNNING,
+  assistant as assistantEntry,
+  delta,
+  tool as toolEntry,
+  turnEnd,
+  user as userEntry,
+} from "./conversation.testKit.js";
+import {
   TranscriptFold,
   TranscriptInvariantError,
   applyEvent,
 } from "./transcriptFold.js";
 
-const READY: ConversationEvent = {
-  type: "state",
-  state: { phase: "ready", turn: "none" },
-};
-const RUNNING: ConversationEvent = {
-  type: "state",
-  state: { phase: "ready", turn: "running" },
-};
 const REWINDABLE: ConversationEvent = {
   type: "session",
   session: { ...EMPTY_TRANSCRIPT.session, canRewind: true },
 };
 
-function user(id: string): ConversationEvent {
-  return {
-    type: "entry",
-    entry: {
-      kind: "user",
-      id: entryId(id),
-      parent: null,
-      text: `message ${id}`,
-      images: [],
-      origin: "person",
-      rewindable: true,
-    },
-  };
-}
+const user = (id: string) => userEntry(id, `message ${id}`);
 
-function assistant(
-  id: string,
-  streaming: boolean,
-  parent: string | null = null,
-): ConversationEvent {
-  return {
-    type: "entry",
-    entry: {
-      kind: "assistant",
-      id: entryId(id),
-      parent: parent === null ? null : entryId(parent),
-      blocks: [
-        { kind: "thinking", text: "" },
-        { kind: "text", markdown: "" },
-      ],
-      streaming,
-    },
-  };
-}
+/** An answer that thought first. */
+const assistant = (id: string, streaming: boolean, parent?: string) =>
+  assistantEntry(
+    id,
+    [
+      { kind: "thinking", text: "" },
+      { kind: "text", markdown: "" },
+    ],
+    streaming,
+    parent,
+  );
 
-function tool(
-  id: string,
-  status: "running" | "succeeded",
-  parent: string | null = null,
-): ConversationEvent {
-  return {
-    type: "entry",
-    entry: {
-      kind: "tool",
-      id: entryId(id),
-      parent: parent === null ? null : entryId(parent),
-      tool: "Task",
-      title: "Task: look",
-      input: {},
-      status,
-      output: undefined,
-      spawns: undefined,
-      background: undefined,
-      outsideSandbox: false,
-      plan: undefined,
-      denial: undefined,
-      change: undefined,
-      asked: undefined,
-    },
-  };
-}
-
-function delta(id: string, block: number, text: string): ConversationEvent {
-  return { type: "text-delta", entry: entryId(id), block, text };
-}
-
-function turnEnd(id: string): ConversationEvent {
-  return {
-    type: "entry",
-    entry: {
-      kind: "turn-end",
-      id: entryId(id),
-      outcome: "completed",
-      detail: undefined,
-      usage: undefined,
-      durationMs: 10,
-      stopped: undefined,
-      answers: [],
-    },
-  };
-}
+const tool = (id: string, status: "running" | "succeeded") =>
+  toolEntry(id, { status });
 
 /** One turn of the shapes a stream has: a message, a call with a subagent, deltas, the end. */
 function turn(n: number): ConversationEvent[] {
@@ -128,7 +64,7 @@ function turn(n: number): ConversationEvent[] {
     tool(`t${n}`, "succeeded"),
     delta(`a${n}`, 1, "more"),
     assistant(`a${n}`, false),
-    turnEnd(`e${n}`),
+    turnEnd(`e${n}`, "completed"),
     READY,
   ];
 }
@@ -266,7 +202,7 @@ describe("a TranscriptFold's cost per event", () => {
       fold.apply(assistant(`a${n}`, false));
       fold.apply(tool(`t${n}`, "succeeded"));
       fold.apply(assistant(`s${n}`, false, `t${n}`));
-      fold.apply(turnEnd(`e${n}`));
+      fold.apply(turnEnd(`e${n}`, "completed"));
     }
     fold.apply(user("live-user"));
     fold.apply(RUNNING);

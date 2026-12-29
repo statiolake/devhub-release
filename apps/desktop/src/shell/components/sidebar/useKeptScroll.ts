@@ -14,12 +14,9 @@
  * the offset is not the person's and does not change the fact.
  */
 
+import { furthestTop } from "../../scrollRoom";
+import { onResize } from "../../onResize";
 import { useLayoutEffect, useRef, type RefObject } from "react";
-
-/** How far `region` can scroll now. */
-function reach(region: HTMLElement): number {
-  return Math.max(0, region.scrollHeight - region.clientHeight);
-}
 
 export function useKeptScroll(
   region: RefObject<HTMLElement | null>,
@@ -32,13 +29,13 @@ export function useKeptScroll(
     const element = region.current;
     if (element === null) return undefined;
     const put = () => {
-      const top = Math.min(wanted.current, reach(element));
+      const top = Math.min(wanted.current, furthestTop(element));
       if (element.scrollTop !== top) element.scrollTop = top;
     };
     const onScroll = () => {
       // The offset cut to what the container allows is the browser's doing,
       // and what `put` wrote is ours: neither is a place the person chose.
-      if (element.scrollTop === Math.min(wanted.current, reach(element)))
+      if (element.scrollTop === Math.min(wanted.current, furthestTop(element)))
         return;
       wanted.current = element.scrollTop;
     };
@@ -53,17 +50,12 @@ export function useKeptScroll(
     element.addEventListener("scroll", onScroll, { passive: true });
     element.addEventListener("wheel", byPerson, { passive: true });
     element.addEventListener("keydown", byPerson);
-    const watch =
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver(put);
-    watch?.observe(element);
-    for (const child of element.children) watch?.observe(child);
+    const off = onResize([element, ...element.children], put);
     return () => {
       element.removeEventListener("scroll", onScroll);
       element.removeEventListener("wheel", byPerson);
       element.removeEventListener("keydown", byPerson);
-      watch?.disconnect();
+      off();
     };
   }, [region, presentation]);
 }

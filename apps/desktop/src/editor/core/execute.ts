@@ -21,6 +21,7 @@
  * one undo step, the cursors after.
  */
 
+import { lineEnd } from "./buffer";
 import { UNRESOLVED } from "./change";
 import type { ChangeContext, MotionResult } from "./context";
 import { clampPos } from "./cursors";
@@ -30,6 +31,7 @@ import type { Command, FeedPart } from "./parser";
 import type { MotionEntry } from "./registry";
 import { lastCovered, mergeTargets } from "./targets";
 import {
+  primaryOf,
   isTyping,
   comparePos,
   isVisual,
@@ -48,6 +50,8 @@ import {
   isAbsolute,
   targetsOf,
   amountOf,
+  hasJumped,
+  leavesBuffer,
 } from "./commandTargets";
 
 // ---- the command kinds -------------------------------------------------------
@@ -76,7 +80,7 @@ function runMotion(
       deferred.set(i, result.defer);
       continue;
     }
-    if (result.buffer !== undefined && result.buffer !== core.buffer.id) {
+    if (leavesBuffer(result, core)) {
       return jumpToOtherBuffer(entry, result, run, core);
     }
     if (result.partial !== true) succeeded = true;
@@ -93,10 +97,10 @@ function runMotion(
   if (deferred.size > 0) return deferMotion(entry, deferred, run, core);
   if (run.failed || moved.every((m) => m === undefined))
     return { failed: true };
-  const primary = set.cursors[set.primary];
+  const primary = primaryOf(set);
   const newPrimary = moved[set.primary];
   if (
-    (entry.jump || run.jumped) &&
+    hasJumped(entry, run) &&
     newPrimary &&
     !posEquals(newPrimary.head, primary.head)
   ) {
@@ -128,7 +132,7 @@ function jumpToOtherBuffer(
     );
   }
   if (run.failed) return { failed: true };
-  if (entry.jump || run.jumped) emitJump(core, core.cursors);
+  if (hasJumped(entry, run)) emitJump(core, core.cursors);
   const port = run.session;
   port.apply(
     jumpToBuffer(port.state, {
@@ -197,10 +201,7 @@ function runVisualTextObject(
     if (range.type === "line") {
       linewise = true;
       first = { lineNumber: range.startLine, column: 1 };
-      last = {
-        lineNumber: range.endLine,
-        column: core.buffer.getLineMaxColumn(range.endLine),
-      };
+      last = lineEnd(core.buffer, range.endLine);
     } else {
       first = rangeStart(range.range);
       last = lastCovered(core.buffer, first, rangeEnd(range.range));
@@ -280,7 +281,7 @@ function runInsert(
   // In insert mode Monaco's cursors are the authority: take where its
   // primitives left them, unless the entry placed them itself.
   if (!run.change.touched && isTyping(core.mode)) {
-    core.setCursors(core.placesToSet(core.insert.cursors()));
+    core.takeInsertCursors();
   }
   finish(run, core);
   return { failed: run.failed };

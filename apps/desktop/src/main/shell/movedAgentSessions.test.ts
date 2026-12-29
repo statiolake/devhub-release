@@ -5,6 +5,7 @@
  * `AgentBilling` wires them.
  */
 
+import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import {
 	appendFileSync,
@@ -92,8 +93,8 @@ function moved() {
 		{
 			claude: { accounts: ["a", "b"] },
 			profiles: [
-				claudeProfile("a", join(dir, "a")),
-				claudeProfile("b", join(dir, "b")),
+				claudeProfile(anAgentProfileId("a"), join(dir, "a")),
+				claudeProfile(anAgentProfileId("b"), join(dir, "b")),
 			],
 		},
 		{ agentIds: () => open },
@@ -109,7 +110,9 @@ function moved() {
 			resetsAt: Date.now() + 3_600_000,
 		},
 	]);
-	expect(billing.claudeLaunchEnv(AGENT, "a", SESSION)).toEqual({
+	expect(
+		billing.claudeLaunchEnv(AGENT, anAgentProfileId("a"), SESSION),
+	).toEqual({
 		CLAUDE_CONFIG_DIR: join(dir, "b"),
 	});
 	appendFileSync(fileIn("b"), said("said on b", 2));
@@ -175,7 +178,9 @@ describe("the session of an Agent moved to another account and closed", () => {
 			},
 		]);
 		const reopened = agentId("550e8400-e29b-41d4-a716-4466554400a1");
-		expect(billing.claudeLaunchEnv(reopened, "a", SESSION)).toEqual({
+		expect(
+			billing.claudeLaunchEnv(reopened, anAgentProfileId("a"), SESSION),
+		).toEqual({
 			CLAUDE_CONFIG_DIR: join(dir, "a"),
 		});
 		expect(readFileSync(fileIn("a", again), "utf8")).toContain("said on b");

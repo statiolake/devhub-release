@@ -10,6 +10,8 @@
  * undoes it (`close`).
  */
 
+import { openAgentIds } from "./openIds.js";
+import { machineOf } from "./workspaceMachines.js";
 import { isThisMachine } from "../../model/machineId.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { Workspace } from "../../model/workspace.js";
@@ -26,7 +28,7 @@ import {
 } from "../agent/conversation/sessionArgs.js";
 import type { AgentSessions } from "../agent/sessions.js";
 import { signInReason, untilSignInStands } from "../runtime/tailscaleCheck.js";
-import { withoutLinks } from "../../model/withoutLinks.js";
+import { failureWithoutLinks } from "../../model/withoutLinks.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { AgentLaunchSays } from "./adapters.js";
 import { portRefusal } from "./agentFailure.js";
@@ -40,7 +42,6 @@ export type AgentStartsOptions = Pick<
 	| "carriedInto"
 	| "earlierRuns"
 	| "locateProfile"
-	| "machineOf"
 	| "machineRuntime"
 	| "model"
 	| "report"
@@ -110,7 +111,7 @@ export class AgentStarts {
 			entry.closed.onCancelled(() => resolve("closed")),
 		);
 		try {
-			const machine = this.#options.machineOf(workspaceId);
+			const machine = machineOf(this.#options.model(), workspaceId);
 			if (machine === undefined) {
 				throw new WorkspaceNotOpen(workspaceId, { of: "このエージェント" });
 			}
@@ -156,7 +157,7 @@ export class AgentStarts {
 		} catch (failure: unknown) {
 			if (this.#starts.get(agentId) !== entry) return { kind: "closed" };
 			console.warn(
-				`[devhub] agent ${agentId} did not start: ${withoutLinks(failureText(failure))}`,
+				`[devhub] agent ${agentId} did not start: ${failureWithoutLinks(failure)}`,
 			);
 			// The model needs to know no Agent is running, so this stays a
 			// `failed` result rather than a throw — the row has to be
@@ -315,9 +316,7 @@ export class AgentStarts {
 		agentId: AgentId,
 		session: SessionId,
 	): Promise<void> {
-		const open = new Set<string>(
-			this.#options.model().agents.map((agent) => agent.id),
-		);
+		const open = openAgentIds(this.#options.model());
 		const earlier = new Set(
 			this.#options
 				.earlierRuns?.(agentId, session)

@@ -4,12 +4,16 @@ import {
 	type Transcript,
 } from "../../../model/conversation.js";
 import { applyEvents } from "../../../model/transcriptFold.js";
-import { READY, user } from "../../../model/conversation.testKit.js";
+import {
+	READY,
+	user,
+	aSendingMessage,
+} from "../../../model/conversation.testKit.js";
 import { Silence } from "./silence.js";
 
 const WAITS: Transcript = {
 	...EMPTY_TRANSCRIPT,
-	sending: [{ id: "sent:1", text: "やって", images: [], origin: "person" }],
+	sending: [aSendingMessage({ id: "sent:1", text: "やって" })],
 };
 
 describe("since when words wait though nothing goes on", () => {

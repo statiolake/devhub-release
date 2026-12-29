@@ -5,6 +5,14 @@
  * with it. Chromium's views are stood in for.
  */
 
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import {
+	aWorkspaceId,
+	anAgentId,
+	aBrowserTabId,
+} from "../../model/ids.testKit.js";
+import { aKeptTabs } from "./browserFile.testKit.js";
+import { NO_FILES } from "./containers.testKit.js";
 import { questionsFor } from "../questions/questions.testKit.js";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
@@ -62,18 +70,10 @@ import {
 } from "../../model/browserContainer.js";
 import { linkTabAction, samePageKey } from "./tabReuse.js";
 import { pageOf } from "./types.js";
-import {
-	WorkspaceBrowserImpl,
-	type BrowserFilePorts,
-} from "./workspaceBrowser.js";
+import { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
 /** No file reaches a page in these tests. */
-const NO_FILES: BrowserFilePorts = {
-	approve: () => Promise.reject(new Error("not in this test")),
-	personChooses: () => undefined,
-};
-
 const PR = "https://github.com/acme/app/pull/12";
 
 describe("the same page", () => {
@@ -115,7 +115,7 @@ describe("the same page", () => {
 		expect(samePageKey("file:///w/other.html")).not.toBe(report);
 		expect(
 			linkTabAction(
-				[{ id: 4, url: report, container: FULL_SESSION }],
+				[{ id: aBrowserTabId(4), url: report, container: FULL_SESSION }],
 				undefined,
 				report,
 				FULL_SESSION,
@@ -127,7 +127,7 @@ describe("the same page", () => {
 describe("which tab answers a link", () => {
 	const SECRET: BrowserContainer = { kind: "secret", number: 1 };
 	const tab = (
-		id: number,
+		id: BrowserTabId,
 		url: string,
 		container: BrowserContainer = FULL_SESSION,
 	) => ({
@@ -137,11 +137,16 @@ describe("which tab answers a link", () => {
 	});
 
 	it("opens a tab when none shows the page", () => {
-		expect(linkTabAction([tab(1, `${PR}/files`)], 1, PR, FULL_SESSION)).toEqual(
-			{
-				kind: "open",
-			},
-		);
+		expect(
+			linkTabAction(
+				[tab(aBrowserTabId(1), `${PR}/files`)],
+				aBrowserTabId(1),
+				PR,
+				FULL_SESSION,
+			),
+		).toEqual({
+			kind: "open",
+		});
 		expect(linkTabAction([], undefined, PR, FULL_SESSION)).toEqual({
 			kind: "open",
 		});
@@ -150,8 +155,8 @@ describe("which tab answers a link", () => {
 	it("never matches across containers", () => {
 		expect(
 			linkTabAction(
-				[tab(1, PR, { kind: "secret", number: 2 })],
-				1,
+				[tab(aBrowserTabId(1), PR, { kind: "secret", number: 2 })],
+				aBrowserTabId(1),
 				PR,
 				FULL_SESSION,
 			),
@@ -159,7 +164,12 @@ describe("which tab answers a link", () => {
 			kind: "open",
 		});
 		expect(
-			linkTabAction([tab(1, PR), tab(2, PR, SECRET)], 1, PR, SECRET),
+			linkTabAction(
+				[tab(aBrowserTabId(1), PR), tab(aBrowserTabId(2), PR, SECRET)],
+				aBrowserTabId(1),
+				PR,
+				SECRET,
+			),
 		).toEqual({
 			kind: "activate",
 			id: 2,
@@ -167,12 +177,16 @@ describe("which tab answers a link", () => {
 	});
 
 	it("prefers the tab in front, else the first in the strip", () => {
-		const tabs = [tab(1, PR), tab(2, "https://example.com/"), tab(3, PR)];
-		expect(linkTabAction(tabs, 3, PR, FULL_SESSION)).toEqual({
+		const tabs = [
+			tab(aBrowserTabId(1), PR),
+			tab(aBrowserTabId(2), "https://example.com/"),
+			tab(aBrowserTabId(3), PR),
+		];
+		expect(linkTabAction(tabs, aBrowserTabId(3), PR, FULL_SESSION)).toEqual({
 			kind: "activate",
 			id: 3,
 		});
-		expect(linkTabAction(tabs, 2, PR, FULL_SESSION)).toEqual({
+		expect(linkTabAction(tabs, aBrowserTabId(2), PR, FULL_SESSION)).toEqual({
 			kind: "activate",
 			id: 1,
 		});
@@ -180,16 +194,37 @@ describe("which tab answers a link", () => {
 
 	it("goes to the link's fragment when it names another, and leaves the tab's place otherwise", () => {
 		const there = `${PR}#issuecomment-1`;
-		expect(linkTabAction([tab(1, PR)], 1, there, FULL_SESSION)).toEqual({
+		expect(
+			linkTabAction(
+				[tab(aBrowserTabId(1), PR)],
+				aBrowserTabId(1),
+				there,
+				FULL_SESSION,
+			),
+		).toEqual({
 			kind: "activate",
 			id: 1,
 			navigate: there,
 		});
-		expect(linkTabAction([tab(1, there)], 1, there, FULL_SESSION)).toEqual({
+		expect(
+			linkTabAction(
+				[tab(aBrowserTabId(1), there)],
+				aBrowserTabId(1),
+				there,
+				FULL_SESSION,
+			),
+		).toEqual({
 			kind: "activate",
 			id: 1,
 		});
-		expect(linkTabAction([tab(1, there)], 1, PR, FULL_SESSION)).toEqual({
+		expect(
+			linkTabAction(
+				[tab(aBrowserTabId(1), there)],
+				aBrowserTabId(1),
+				PR,
+				FULL_SESSION,
+			),
+		).toEqual({
 			kind: "activate",
 			id: 1,
 		});
@@ -208,7 +243,7 @@ function browser(attach: Attach = {}) {
 	const impl: InstanceType<typeof WorkspaceBrowserImpl> =
 		new WorkspaceBrowserImpl({
 			clearSite: () => Promise.reject(new Error("not in this test")),
-			workspaceId: "w1",
+			workspaceId: aWorkspaceId("w1"),
 			profile: {
 				session: sessions.get("persist:w1") as Electron.Session,
 				partition: "persist:w1",
@@ -236,6 +271,7 @@ function browser(attach: Attach = {}) {
 			},
 			targetUrl: () => undefined,
 			changed: () => undefined,
+			isOnScreen: () => true,
 			onScreen: () => false,
 			pageOnScreen: () => false,
 			overlay: () => undefined,
@@ -333,7 +369,9 @@ describe("a link to a tab not in the strip yet", () => {
 
 	it("is a kept tab of the last run not loaded yet, which the link loads", async () => {
 		const impl = browser();
-		impl.reopen({ urls: [PR], ids: [7], titles: ["PR 12"], front: 0 });
+		impl.reopen(
+			aKeptTabs({ urls: [PR], ids: [aBrowserTabId(7)], titles: ["PR 12"] }),
+		);
 		const opened = await impl.openOrActivate(`${PR}/`, FULL_SESSION);
 		expect(opened.id).toBe(7);
 		expect(impl.tabs()).toHaveLength(1);
@@ -348,7 +386,14 @@ describe("the tabs kept from the last run", () => {
 
 	it("are made at once, in their order under their ids with their kept titles, the one in front in front, and load nothing", () => {
 		const impl = browser();
-		impl.reopen({ urls: [A, B], ids: [3, 5], titles: ["A", "B"], front: 1 });
+		impl.reopen(
+			aKeptTabs({
+				urls: [A, B],
+				ids: [aBrowserTabId(3), aBrowserTabId(5)],
+				titles: ["A", "B"],
+				front: 1,
+			}),
+		);
 		expect(impl.tabs().map((tab) => tab.id)).toEqual([3, 5]);
 		expect(impl.activeTab()?.id).toBe(5);
 		expect(impl.tabs().map((tab) => contentsOf(tab).loads)).toEqual([[], []]);
@@ -364,12 +409,14 @@ describe("the tabs kept from the last run", () => {
 	it("are listed to an Agent as they were kept, load nothing listed, and reach its listeners once loaded by its access", async () => {
 		const impl = browser();
 		const agent = new AgentBrowser(impl, () => ["full_session"], {
-			id: "a1",
+			id: anAgentId("a1"),
 			label: "agent",
 		});
 		const added: number[] = [];
 		agent.onTabAdded((tab) => added.push(tab.id));
-		impl.reopen({ urls: [A], ids: [3], titles: ["A"], front: 0 });
+		impl.reopen(
+			aKeptTabs({ urls: [A], ids: [aBrowserTabId(3)], titles: ["A"] }),
+		);
 		const [tab] = agent.tabs();
 		expect(agent.tabs().map(pageOf)).toEqual([{ url: A, title: "A" }]);
 		expect(tab!.unloaded).toEqual({ url: A, title: "A" });
@@ -390,10 +437,12 @@ describe("the tabs kept from the last run", () => {
 	it("are refused to an Agent whose grants do not reach them, and not loaded", async () => {
 		const impl = browser();
 		const agent = new AgentBrowser(impl, () => ["private"], {
-			id: "a1",
+			id: anAgentId("a1"),
 			label: "agent",
 		});
-		impl.reopen({ urls: [A], ids: [3], titles: ["A"], front: 0 });
+		impl.reopen(
+			aKeptTabs({ urls: [A], ids: [aBrowserTabId(3)], titles: ["A"] }),
+		);
 		const tab = impl.tabs()[0]!;
 		expect(agent.tabs()).toEqual([]);
 		await expect(agent.ready(tab)).rejects.toThrow();
@@ -402,12 +451,13 @@ describe("the tabs kept from the last run", () => {
 
 	it("load their kept page once shown, or the person's address or reload in their toolbar", () => {
 		const impl = browser();
-		impl.reopen({
-			urls: [A, B, PR],
-			ids: [1, 2, 3],
-			titles: ["A", "B", "PR"],
-			front: 0,
-		});
+		impl.reopen(
+			aKeptTabs({
+				urls: [A, B, PR],
+				ids: [aBrowserTabId(1), aBrowserTabId(2), aBrowserTabId(3)],
+				titles: ["A", "B", "PR"],
+			}),
+		);
 		const [a, b, pr] = impl.tabs();
 		impl.shown(a!);
 		impl.navigate(b!, "https://example.com/elsewhere");

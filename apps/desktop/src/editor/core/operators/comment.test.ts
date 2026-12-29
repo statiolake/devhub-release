@@ -4,26 +4,12 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { defineMotion } from "../registry";
 import { fakeLanguages } from "../languageFeatures.testKit";
 import { vim as harness } from "../vim.testKit";
-import type { Mode, Pos } from "../types";
-
-const down = defineMotion({
-  id: "down",
-  keys: ["j"],
-  type: "linewise",
-  wantX: "keep",
-  run(ctx, cursor, count): Pos | undefined {
-    const lineNumber = cursor.head.lineNumber + count;
-    if (lineNumber > ctx.buffer.getLineCount()) return undefined;
-    return { lineNumber, column: 1 };
-  },
-});
+import type { Mode } from "../types";
 
 const vim = (text: string, filetype = "rust", mode?: Mode) =>
   harness(text, {
-    entries: [down],
     language: { languages: fakeLanguages },
     options: { "editor.language": filetype },
     mode,

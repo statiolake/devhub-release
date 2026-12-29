@@ -6,12 +6,11 @@
  * Agent asks the person to take a page over.
  */
 
+import { SHOWING_A_BROWSER_TAB } from "./pagePublication.js";
 import type { AppCoordinator } from "../../model/coordinator.js";
-import {
-	agentId as parseAgentId,
-	workspaceId as parseWorkspaceId,
-} from "../../model/ids.js";
+import { type WorkspaceId } from "../../model/ids.js";
 import { failureText } from "../../model/failure.js";
+import { rootHere } from "../../model/machineId.js";
 import { defaultGrants } from "../../model/grants.js";
 import { BrowserHost } from "../browser/browserHost.js";
 import type { Questions } from "../questions/questions.js";
@@ -86,12 +85,7 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 		},
 		showTab: (workspaceId, tab, focus) => {
 			pagesShown
-				.pageInPane(
-					parseWorkspaceId(workspaceId),
-					"browser",
-					String(tab),
-					focus,
-				)
+				.pageInPane(workspaceId, "browser", String(tab), focus)
 				.catch((failure: unknown) => {
 					// The tab closed before its turn came (a link's tab whose
 					// page went to another app, `handOut`): nothing is left to
@@ -102,44 +96,37 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 							.some((one) => one.id === String(tab))
 					)
 						return;
-					notices.sayFailure("ブラウザのタブの表示")(failure);
+					notices.sayFailure(SHOWING_A_BROWSER_TAB)(failure);
 				});
 		},
 		showBeside: (workspaceId, tab, agentId) => {
 			pagesShown
-				.browserShownBeside(parseWorkspaceId(workspaceId), String(tab), agentId)
-				.catch(notices.sayFailure("ブラウザのタブの表示"));
+				.browserShownBeside(workspaceId, String(tab), agentId)
+				.catch(notices.sayFailure(SHOWING_A_BROWSER_TAB));
 		},
 		tabsChanged: (workspaceId) => panes.browserTabsChanged(workspaceId),
 		tabClosed: (workspaceId, page, label) => {
-			recentlyClosed.rememberPages(parseWorkspaceId(workspaceId), [
-				{ page, label },
-			]);
+			recentlyClosed.rememberPages(workspaceId, [{ page, label }]);
 		},
-		closedPages: (workspaceId) =>
-			recentlyClosed.webPages(parseWorkspaceId(workspaceId)),
+		closedPages: (workspaceId) => recentlyClosed.webPages(workspaceId),
 		touched: (workspaceId, tab, agentId) => {
 			operations.dispatchOwn({
 				type: "page_touched",
-				workspaceId: parseWorkspaceId(workspaceId),
+				workspaceId: workspaceId,
 				of: "browser",
 				page: String(tab),
-				agentId: parseAgentId(agentId),
+				agentId: agentId,
 			});
 		},
 		handedOver: (workspaceId) => {
 			operations.dispatchOwn({
 				type: "pages_handed_over",
-				workspaceId: parseWorkspaceId(workspaceId),
+				workspaceId: workspaceId,
 				of: "browser",
 			});
 		},
 		operator: (workspaceId, tab) =>
-			coordinator.model.toucherOf(
-				parseWorkspaceId(workspaceId),
-				"browser",
-				String(tab),
-			),
+			coordinator.model.toucherOf(workspaceId, "browser", String(tab)),
 		defaultGrants: () =>
 			defaultGrants(
 				settings.config.browser.agent_access,
@@ -152,17 +139,12 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 			projection.publish();
 		},
 		workspaceExists: (workspaceId) =>
-			coordinator.model.workspace(parseWorkspaceId(workspaceId)) !== undefined,
-		agentName: (agentId) =>
-			coordinator.model.agentCalled(parseAgentId(agentId)),
+			coordinator.model.workspace(workspaceId) !== undefined,
+		agentName: (agentId) => coordinator.model.agentCalled(agentId),
 		workspaceOfAgent: (agentId) =>
-			coordinator.model.workspaceForAgent(parseAgentId(agentId))?.id,
-		workspaceFolder: (workspaceId) => {
-			const workspace = coordinator.model.workspace(
-				parseWorkspaceId(workspaceId),
-			);
-			return workspace?.location.kind === "local" ? workspace.root : undefined;
-		},
+			coordinator.model.workspaceForAgent(agentId)?.id,
+		workspaceFolder: (workspaceId) =>
+			rootHere(coordinator.model.workspace(workspaceId)),
 		questions,
 		say: (notice) => {
 			notices.report(notice);
@@ -180,7 +162,7 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 		},
 		commentTarget: (workspaceId) => {
 			const model = coordinator.model;
-			const agentId = model.agentBeside(parseWorkspaceId(workspaceId));
+			const agentId = model.agentBeside(workspaceId);
 			if (agentId === undefined) return undefined;
 			return {
 				agentId,
@@ -189,7 +171,7 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 		},
 		deliverComments: (agentId, text, pictures, done) => {
 			services.agents.adapter.queueInjection({
-				agentId: parseAgentId(agentId),
+				agentId: agentId,
 				text,
 				origin: "browser-comments",
 				pictures,
@@ -200,7 +182,7 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 	// An Agent's `browser ask` starting or ending is what a task's
 	// `browser_handover` reflects: the orchestrator looks again then
 	// (docs/orchestrator.md, "Handing the browser to the person").
-	const asks = new Map<string, string | undefined>();
+	const asks = new Map<WorkspaceId, string | undefined>();
 	browsers.onChanged((workspaceId, chrome) => {
 		if (asks.get(workspaceId) === chrome.ask?.text) return;
 		asks.set(workspaceId, chrome.ask?.text);

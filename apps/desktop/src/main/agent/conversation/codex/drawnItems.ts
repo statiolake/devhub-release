@@ -4,6 +4,9 @@
  * running, or a message left open, ends with its thread's turn.
  */
 
+import { fileDiffs } from "./items.js";
+import { timeLength } from "../../../../model/amounts.js";
+import { withTurnEnded } from "../../../../model/transcriptFold.js";
 import type { JsonValue } from "../../../../model/jsonValue.js";
 import {
 	argumentsOf,
@@ -45,7 +48,11 @@ import {
 	type ToolOutput,
 	type ToolStatus,
 	type TranscriptEntry,
+	isSpawn,
 } from "../../../../model/conversation.js";
+
+/** Which of the two notifications of an item it is. */
+export type ItemPhase = "started" | "completed";
 
 export class DrawnItems {
 	private readonly commandOutput = new Map<EntryId, string>();
@@ -92,11 +99,8 @@ export class DrawnItems {
 	/** Adds or replaces an item's entry, and remembers whether its thread's turn has to finish it. */
 	put(entry: TranscriptEntry, threadId: string): void {
 		this.writer.emit({ type: "entry", entry });
-		const open =
-			(entry.kind === "tool" && entry.status === "running") ||
-			(entry.kind === "assistant" && entry.streaming);
 		const set = this.unfinished.get(threadId) ?? new Set<EntryId>();
-		if (open) set.add(entry.id);
+		if (withTurnEnded(entry) !== entry) set.add(entry.id);
 		else set.delete(entry.id);
 		this.unfinished.set(threadId, set);
 	}
@@ -105,7 +109,7 @@ export class DrawnItems {
 	item(
 		threadId: string,
 		item: Exclude<Item, { type: "userMessage" | "unreadable" }>,
-		phase: "started" | "completed",
+		phase: ItemPhase,
 	): void {
 		const id = itemEntryId(threadId, item.id);
 		const parent = this.children.parentOf(threadId);
@@ -301,7 +305,7 @@ export class DrawnItems {
 						id,
 						parent,
 						"sleep",
-						`Sleep ${Math.round(item.durationMs / 1000)}s`,
+						`Sleep ${timeLength(item.durationMs, { language: "en" })}`,
 						{ durationMs: item.durationMs },
 						streaming ? "running" : "succeeded",
 						undefined,
@@ -366,7 +370,7 @@ export class DrawnItems {
 			`${this.writer.program} sent a \`${item.itemType}\` item DevHub cannot read (${item.reason}).`,
 			item.raw,
 			{
-				parent: this.children.parentOf(threadId) ?? null,
+				...this.children.under(threadId),
 				// Apart from the item's own entry, which a readable start or
 				// completion of the same item may draw as its kind. One with no
 				// id is told from no other, so each is said.
@@ -430,10 +434,7 @@ export class DrawnItems {
 			status,
 			undefined,
 			undefined,
-			changes.map((change) => ({
-				path: change.path,
-				unifiedDiff: change.diff,
-			})),
+			fileDiffs(changes),
 		);
 	}
 
@@ -528,7 +529,7 @@ export class DrawnItems {
 						input,
 						"succeeded",
 						undefined,
-						drawn?.kind === "tool" && drawn.spawns !== undefined
+						isSpawn(drawn)
 							? drawn.spawns
 							: {
 									label: item.agentPath,

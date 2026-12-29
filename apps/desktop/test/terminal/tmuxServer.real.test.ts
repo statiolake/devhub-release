@@ -4,6 +4,8 @@
  * left alone, and every one is told this DevHub's environment.
  */
 
+import { overriding } from "../../src/model/overriding.testKit";
+import { anAgentId } from "../../src/model/ids.testKit";
 import { needs } from "../../src/model/needs.testKit";
 import {
   realpathSync,
@@ -18,7 +20,6 @@ import { join } from "node:path";
 import { afterEach, describe, it, expect } from "vitest";
 import { PTY_SESSION } from "../../src/main/pty/tmux/names";
 import { localRuntime } from "../../src/main/runtime/registry";
-import type { Runtime } from "../../src/main/runtime/runtime";
 import { CancellationToken } from "../../src/main/terminal/ports";
 import { canonicalHome } from "../../src/main/terminal/terminalRuntimes";
 import { isMarked } from "../../src/main/terminal/tmuxSessions";
@@ -128,7 +129,7 @@ describe(
       );
       const root = realpathSync(now.home);
       const target = {
-        agentId: "00000000-0000-4000-8000-0000000000e1",
+        agentId: anAgentId("00000000-0000-4000-8000-0000000000e1"),
         workspaceId: FIRST_PTY.workspaceId,
         root,
       };
@@ -204,7 +205,7 @@ describe(
       await launchAgent(
         again.runtime,
         {
-          agentId: "00000000-0000-4000-8000-0000000000f3",
+          agentId: anAgentId("00000000-0000-4000-8000-0000000000f3"),
           workspaceId: FIRST_PTY.workspaceId,
           root: canonical,
         },
@@ -305,17 +306,12 @@ describe(
       const given = new CancellationToken();
       const here = localRuntime();
       const test = fixture("sharedup", undefined, {
-        host: new Proxy(here, {
-          get(target, property) {
-            const value = Reflect.get(target, property, target) as unknown;
-            if (property === "exec")
-              return (spec: Parameters<Runtime["exec"]>[0]) => {
-                if (spec.argv.includes("start-server")) given.cancel();
-                return target.exec(spec);
-              };
-            return typeof value === "function" ? value.bind(target) : value;
+        host: overriding(here, {
+          exec: (spec) => {
+            if (spec.argv.includes("start-server")) given.cancel();
+            return here.exec(spec);
           },
-        }) as Runtime,
+        }),
       });
       const { server } = test.runtime;
       const first = server.ensureServer(server.calls(test.socket, given));
@@ -334,20 +330,15 @@ describe(
       let ask = (): void => undefined;
       const asked = new Promise<void>((resolve) => (ask = resolve));
       const test = fixture("leftup", undefined, {
-        host: new Proxy(here, {
-          get(target, property) {
-            const value = Reflect.get(target, property, target) as unknown;
-            if (property === "exec")
-              return async (spec: Parameters<Runtime["exec"]>[0]) => {
-                if (spec.argv.includes("start-server")) {
-                  ask();
-                  await started;
-                }
-                return target.exec(spec);
-              };
-            return typeof value === "function" ? value.bind(target) : value;
+        host: overriding(here, {
+          exec: async (spec) => {
+            if (spec.argv.includes("start-server")) {
+              ask();
+              await started;
+            }
+            return here.exec(spec);
           },
-        }) as Runtime,
+        }),
       });
       const { server } = test.runtime;
       const events: string[] = [];
@@ -377,18 +368,13 @@ describe(
     it("refuses a server another program started as DevHub's was to come up", async () => {
       const here = localRuntime();
       const test = fixture("overtaken", undefined, {
-        host: new Proxy(here, {
-          get(target, property) {
-            const value = Reflect.get(target, property, target) as unknown;
-            if (property === "exec")
-              return (spec: Parameters<Runtime["exec"]>[0]) => {
-                if (spec.argv.includes("start-server"))
-                  tmuxOutside(test.socket, ["new-session", "-d", "-s", "x"]);
-                return target.exec(spec);
-              };
-            return typeof value === "function" ? value.bind(target) : value;
+        host: overriding(here, {
+          exec: (spec) => {
+            if (spec.argv.includes("start-server"))
+              tmuxOutside(test.socket, ["new-session", "-d", "-s", "x"]);
+            return here.exec(spec);
           },
-        }) as Runtime,
+        }),
       });
       await expect(serverUp(test)).rejects.toMatchObject({
         code: "conflict",
@@ -419,7 +405,7 @@ describe(
         reason: {
           message: expect.stringMatching(
             new RegExp(
-              `"${test.socket}" is not DevHub's: .* -L ${test.socket} kill-server`,
+              `"${test.socket}" is not DevHub's: .* '-L' '${test.socket}' 'kill-server'`,
               "u",
             ),
           ) as string,

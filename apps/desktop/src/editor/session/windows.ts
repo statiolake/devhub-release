@@ -16,17 +16,16 @@
  * of reach, and `!` (`--force`) drops them.
  */
 
-import { normalisePath } from "../../model/pathNames";
+import { isOneOf } from "../../model/oneOf";
+import { tidyPath } from "../../model/pathNames";
 import type { LayoutDirection } from "../../model/layoutPlaces";
 import { closeLoses, windowTold } from "../../model/editorSession";
-import { addList } from "./buffers";
+import { addList, readied } from "./buffers";
 import {
-  addEntry,
   addWindow,
   bufferOf,
   currentWindowId,
   currentWindowIfAny,
-  ensureLoaded,
   failedUnsaved,
   ok,
   pane,
@@ -41,6 +40,8 @@ import {
   type WindowId,
   isModified,
 } from "./model";
+import { Relative } from "../../model/paneCommands";
+import { DIRECTIONS } from "../../model/layoutPlaces";
 
 /** Where a window goes beside the one it is split from: `:sp` is below, `:vs` right. */
 export type SplitSide = "above" | "below" | "left" | "right";
@@ -57,27 +58,6 @@ export function sideOf(direction: LayoutDirection): SplitSide {
     : direction === "down"
       ? "below"
       : direction;
-}
-
-/**
- * The buffer a new window shows, made ready: `buffer` (`"new"`: a new
- * empty untitled one), listed and loaded.
- */
-function readied(
-  session: Session,
-  buffer: BufferNumber | "new",
-  effects: SessionEffect[],
-): { readonly session: Session; readonly buffer: BufferNumber } {
-  let s = session;
-  let number: BufferNumber;
-  if (buffer === "new") {
-    const added = addEntry(s, { kind: "untitled" });
-    s = added.session;
-    number = added.buffer;
-  } else number = buffer;
-  const entry = bufferOf(s, number);
-  if (!entry.listed) s = withBuffer(s, { ...entry, listed: true });
-  return { session: ensureLoaded(s, number, effects), buffer: number };
 }
 
 /**
@@ -226,7 +206,8 @@ export function closeWindow(
   const win = windowOf(session, window);
   const writing = bufferOf(session, win.buffer).writing === true;
   const refused = args.force === true ? undefined : closing(session, [window]);
-  if (refused !== undefined && !writing) return failedUnsaved(session, refused);
+  if (refused !== undefined && !writing)
+    return failedUnsaved(session, refused, "close");
   if (writing) {
     return ok(session, [
       {
@@ -253,7 +234,7 @@ export function closeWindow(
 export function windowsTold(
   session: Session,
 ): readonly ReturnType<typeof windowTold>[] {
-  const root = normalisePath("/", session.root);
+  const root = tidyPath(session.root);
   return [...session.windows.values()].map((win) => {
     const buffer = bufferOf(session, win.buffer);
     return windowTold(
@@ -343,21 +324,13 @@ export function goToWindow(
   );
 }
 
-/** Where `CTRL-W w W t b p` goes, as a pane selector (`pane focus`). */
-export type FocusTarget = "next" | "prev" | "first" | "last" | "back";
-
-/** `CTRL-W w W t b p`, `CTRL-W h j k l`: the keyboard to that place. */
+/** `CTRL-W w W t b p` (`pane focus`), `CTRL-W h j k l`: the keyboard to that place. */
 export function focusPane(
   session: Session,
-  target: FocusTarget | LayoutDirection,
+  target: Relative | LayoutDirection,
 ): SessionStep {
   return ok(session, [
-    target === "left" ||
-    target === "right" ||
-    target === "up" ||
-    target === "down"
-      ? pane("go", target)
-      : pane("focus", target),
+    isOneOf(DIRECTIONS, target) ? pane("go", target) : pane("focus", target),
   ]);
 }
 

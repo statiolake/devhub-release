@@ -1,3 +1,4 @@
+import { git } from "../../model/git.testKit.js";
 import { execFileSync } from "node:child_process";
 import {
 	mkdirSync,
@@ -109,8 +110,7 @@ describe("codeAbove", () => {
 	});
 
 	it("looks for opencode's as far as the `git` it runs says, and no further", async () => {
-		const git = (...args: string[]) =>
-			execFileSync("git", ["-C", at("home/work/top"), ...args]);
+		const inTop = (...args: string[]) => git(at("home/work/top"), ...args);
 		for (const each of ["home/work", "home/work/top"]) {
 			put(`${each}/.opencode/plugin/x.js`, "code");
 			put(
@@ -120,7 +120,7 @@ describe("codeAbove", () => {
 		}
 		const all = ["home/work/top/opencode.json", "home/work/opencode.json"];
 		expect(await servers("opencode")).toEqual(all);
-		git("init", "-q");
+		inTop("init", "-q");
 		expect(await servers("opencode")).toEqual(all.slice(0, 1));
 		expect(await look("opencode")).toEqual([
 			"home/work/top home/work/top/.opencode/plugin/x.js itself",

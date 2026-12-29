@@ -18,6 +18,8 @@
  * (`PaneService.run`): `VerbCard.held`.
  */
 
+import { machineRanOn } from "../../../model/taskAgents.js";
+import { workspaceHolding } from "../../../model/workspaceHolding.js";
 import {
 	gateMark,
 	taskMark,
@@ -26,22 +28,25 @@ import {
 import { openAgent } from "./agents.js";
 import {
 	type MachineId,
-	THIS_MACHINE,
 	isThisMachine,
-	machineId,
 	namesOfMachine,
 } from "../../../model/machineId.js";
 import type { AgentId } from "../../../model/ids.js";
 import { machineCalled, machineName } from "../../../model/machineName.js";
 import { Refusal } from "../../../model/refusal.js";
-import { ALLOW_ONCE, DENY } from "../../../model/requestChoices.js";
-import { cardOf, type VerbCard } from "../../../model/verbCards.js";
+import { ALLOW_ONCE } from "../../../model/requestChoices.js";
+import {
+	cardOf,
+	type VerbCard,
+	readsConversation,
+} from "../../../model/verbCards.js";
 import {
 	ASK_TIMEOUT_MS,
 	type Questions,
 	WINDOW_ONLY,
-	whyUnanswered,
+	notLet,
 	wordOf,
+	DENY_ROW,
 } from "../../questions/questions.js";
 import {
 	gateRef,
@@ -284,9 +289,7 @@ function subject(
 	const agents = agentsNamed(command);
 	for (const name of agents) {
 		const id = agentCalled(ports, call, command, name);
-		const home = ports
-			.workspaces()
-			.find((workspace) => workspace.agents.some((agent) => agent.id === id));
+		const home = workspaceHolding(ports.workspaces(), id);
 		if (home === undefined) {
 			// Stopped, and still on its task's record; one that names nobody is
 			// the verb's own to refuse.
@@ -295,7 +298,11 @@ function subject(
 			return `${on(kept.machine)}エージェント ${kept.name}`;
 		}
 		if (home.machine === machine) continue;
-		if (reads(command) && sameTask(ports, call.caller?.agentId, id)) continue;
+		if (
+			readsConversation(command.verb) &&
+			sameTask(ports, call.caller?.agentId, id)
+		)
+			continue;
 		return `${on(home.machine)}エージェント ${home.agents.find((agent) => agent.id === id)!.name}`;
 	}
 	if (command.verb === "agent-resume") {
@@ -320,7 +327,7 @@ function subject(
 function keptAgent(
 	ports: Ports,
 	command: TellCommand,
-	id: string | undefined,
+	id: AgentId | undefined,
 ): { readonly name: string; readonly machine: MachineId } | undefined {
 	const { tasks } = commandSubjects(command);
 	const kept = ports.taskStore
@@ -331,13 +338,9 @@ function keptAgent(
 	return (
 		kept && {
 			name: kept.name,
-			machine: machineId(kept.record.machine ?? THIS_MACHINE),
+			machine: machineRanOn(kept.record),
 		}
 	);
-}
-
-function reads(command: TellCommand): boolean {
-	return cardOf(command.verb)?.class === "transcript";
 }
 
 /** Whether both work on one open task: its members read each other. */
@@ -382,7 +385,7 @@ export class HostConsents {
 			(plans.length > 0 && plans.every((plan) => this.#let.has(plan)))
 		)
 			return;
-		const host = machineName(namesOfMachine(machineId(asked.machine)));
+		const host = machineName(namesOfMachine(asked.machine));
 		const who =
 			asked.agent === undefined
 				? `${host} のプログラム`
@@ -407,7 +410,7 @@ export class HostConsents {
 					word: "host",
 					label: `DevHub を終了するまで、${host} からの操作をすべて許可`,
 				},
-				{ word: "deny", label: DENY.label, refuses: true },
+				DENY_ROW,
 			],
 			cliRefusal: WINDOW_ONLY,
 			timeoutMs: ASK_TIMEOUT_MS,
@@ -419,9 +422,10 @@ export class HostConsents {
 		if (word === "once" || word === "tasks" || word === "host") return;
 		const act = `${asked.command}: ${asked.about}`;
 		throw new Refusal(
-			answer.kind === "unanswered"
-				? `${whyUnanswered(answer)}ので、何もしていません (${act})。${host} からその外へ及ぶ操作は、DevHub のウインドウでマスターに確かめます。断られたのではありません。会話の中でマスターに、これをしてよいか聞き、答えてもらえるときにもう一度実行してください。`
-				: `マスターは許しませんでした (${act})。${host} からその外へ及ぶ操作は、マスターが許したときだけできます。${host} の中のことは、これまでどおりできます。繰り返し聞かず、会話の中でマスターに聞いてください。`,
+			notLet(answer, act, {
+				asked: `${host} からその外へ及ぶ操作は、DevHub のウインドウでマスターに確かめます。`,
+				limits: `${host} からその外へ及ぶ操作は、マスターが許したときだけできます。${host} の中のことは、これまでどおりできます。`,
+			}),
 		);
 	};
 }

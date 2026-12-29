@@ -2,6 +2,8 @@
  * `K` through the fake port and the fake float.
  */
 
+import { nextMoment } from "../../../model/waiting.testKit";
+import { aDiagnostic } from "../../../model/languageRequests.testKit";
 import { describe, expect, it } from "vitest";
 import type { Diagnostic, Feature } from "../../../model/languageRequests";
 import {
@@ -21,8 +23,6 @@ function setup(notation: string, provided: Feature[]) {
   return { v, features, floats };
 }
 
-const flush = () => new Promise<void>((r) => setTimeout(r, 0));
-
 describe("K", () => {
   it("asks for the hover at the cursor and opens the float there", async () => {
     const { v, features, floats } = setup("a\nfo|o", ["hover"]);
@@ -31,7 +31,7 @@ describe("K", () => {
       ["hover", { pos: { lineNumber: 2, column: 3 } }],
     ]);
     features.requests[0].resolve({ markdown: "```rust\nfn foo()\n```" });
-    await flush();
+    await nextMoment();
     expect(floats.opened).toEqual([
       {
         at: { lineNumber: 2, column: 3 },
@@ -46,7 +46,7 @@ describe("K", () => {
     const { v, features, floats } = setup("fo|o", ["hover"]);
     v.keys("K");
     features.requests[0].resolve({ markdown: "docs" });
-    await flush();
+    await nextMoment();
     v.keys("K");
     expect(floats.focused).toBe(true);
     expect(features.requests).toHaveLength(1);
@@ -56,7 +56,7 @@ describe("K", () => {
     const { v, features, floats } = setup("fo|o", ["hover"]);
     v.keys("K");
     features.requests[0].resolve(null);
-    await flush();
+    await nextMoment();
     expect(v.engine.message?.text).toBe("情報はありません");
     // At the cursor, as a key that cannot do what it asks (`feedback.ts`).
     expect(v.engine.message?.error).toBe(true);
@@ -65,23 +65,15 @@ describe("K", () => {
 
   it("on a diagnostic says it at once, and the hover under it", async () => {
     const { v, features, floats } = setup("a\nfo|o", ["hover"]);
-    const on = (startColumn: number, message: string): Diagnostic => ({
-      range: {
-        startLineNumber: 2,
-        startColumn,
-        endLineNumber: 2,
-        endColumn: startColumn + 1,
-      },
-      severity: "error",
-      message,
-    });
+    const on = (startColumn: number, message: string): Diagnostic =>
+      aDiagnostic(2, startColumn, "error", message);
     features.diagnosticList = [on(1, "elsewhere"), on(3, "here")];
     v.keys("K");
     expect(floats.opened.map((one) => one.markdown)).toEqual([
       "**エラー**\n\nhere",
     ]);
     features.requests[0].resolve({ markdown: "docs" });
-    await flush();
+    await nextMoment();
     expect(floats.opened[1]?.markdown).toBe(
       "**エラー**\n\nhere\n\n---\n\ndocs",
     );
@@ -102,7 +94,7 @@ describe("K", () => {
     asked.features.diagnosticList = [one];
     asked.v.keys("K");
     asked.features.requests[0].resolve(null);
-    await flush();
+    await nextMoment();
     expect(asked.v.engine.message).toBeUndefined();
     const none = setup("|foo", []);
     none.features.diagnosticList = [one];
@@ -115,7 +107,7 @@ describe("K", () => {
     const { v, features } = setup("fo|o", ["hover"]);
     v.keys("K");
     features.requests[0].reject(new Error("boom"));
-    await flush();
+    await nextMoment();
     expect(v.engine.message?.text).toBe("E: fake-ls: boom");
   });
 

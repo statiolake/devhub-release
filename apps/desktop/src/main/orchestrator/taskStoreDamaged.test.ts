@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { taskId } from "../../model/orchestrationIds.js";
 import { releaseFolders } from "./personPictures.js";
-import { TASKS_FILE, TaskStore } from "./taskStore.js";
+import { TaskStore } from "./taskStore.js";
+import { TASKS_FILE } from "../../model/tasksFile.js";
 import { folder } from "./taskStore.testKit.js";
 
 const BAD = [0, -1, 1.5];
@@ -87,8 +88,15 @@ describe("a damaged file of an old version", () => {
 			expect(migrated?.at(-1)).toContain(`is kept as ${copy}.`);
 			expect(JSON.parse(readFileSync(copy, "utf8"))).toEqual(file);
 			expect(existsSync(join(dir, `${TASKS_FILE}.corrupt`))).toBe(false);
-			// Read again, there is nothing left to say.
-			expect(TaskStore.load(dir).refused).toBeUndefined();
+			// Read again, it is still said, until the person lets go of it.
+			const again = TaskStore.load(dir);
+			expect(again.refused).toEqual(refused);
+			expect(again.store.lost).toBe(true);
+			again.store.letGoUnread();
+			again.store.flush();
+			const last = TaskStore.load(dir);
+			expect(last.refused).toBeUndefined();
+			expect(last.store.lost).toBe(false);
 		},
 	);
 
@@ -135,7 +143,13 @@ describe("a damaged file of an old version", () => {
 						...task(4),
 						rev: 1,
 						escalationAnswers: [
-							{ escalation: 7, at: 5, title: "kept", answers: [{ text: "A" }] },
+							{
+								escalation: 7,
+								at: 5,
+								title: "kept",
+								answers: [{ text: "A" }],
+								contact: "no agent",
+							},
 							{
 								escalation: -7,
 								at: 5,
@@ -188,6 +202,7 @@ describe("a damaged file of an old version", () => {
 				"タスク「two again」（番号 2）",
 				"タスク「a word」（番号 3）",
 				"%4 の、リーダーに届く前の回答「lost」",
+				"%4 の回答「kept」の連絡先のエージェント",
 				"エスカレーション「minus」（番号 -2）",
 				"エスカレーション「no task」（番号 3）",
 				"エスカレーション「on the word」（番号 4）",
@@ -332,15 +347,30 @@ describe("what is on disk of a record that did not read", () => {
 		).toEqual([4]);
 		expect(there("escalations/3")).toBe(true);
 		start(dir, (store) => {
-			store.complete(taskId(2), undefined, 10);
+			store.close(taskId(2), { how: "完了" }, 10);
 		});
 		start(dir);
 		expect(there("escalations/3")).toBe(true);
 		expect(there("escalations/4")).toBe(true);
 		expect(there("tasks/1")).toBe(true);
-		expect(TaskStore.load(dir).store.lost).toBe(true);
-		// A task known to be done takes its own with it.
+		// Nothing is removed while it is not known what there was, at any start.
+		expect(there("tasks/2")).toBe(true);
+		expect(TaskStore.load(dir).store.unread()).toEqual([
+			{
+				shown: "エスカレーション「question 3」（番号 3）",
+				file: TASKS_FILE,
+				copy: join(dir, `${TASKS_FILE}.v11.migrated`),
+				record: escalation(3, 1.5),
+			},
+		]);
+		start(dir, (store) => {
+			store.letGoUnread();
+		});
+		// A task known to be done takes its own with it; what was let go of is
+		// not known to be over, and its folder stays.
 		expect(there("tasks/2")).toBe(false);
+		expect(there("tasks/1")).toBe(true);
+		expect(there("escalations/3")).toBe(true);
 	});
 
 	it("is kept when the whole file did not read, and nothing made since is given its number", () => {
@@ -348,10 +378,17 @@ describe("what is on disk of a record that did not read", () => {
 		start(dir, (store) => {
 			const made = store.createTask({ title: "new" }, 10);
 			expect(made.id).toBe(3);
-			store.complete(made.id, undefined, 11);
+			store.close(made.id, { how: "完了" }, 11);
 			expect(store.nextEscalationId).toBe(4);
 		});
-		start(dir);
+		const again = start(dir);
+		expect(again.lost).toBe(true);
+		expect(TaskStore.load(dir).refused?.detail).toContain(
+			`${join(dir, `${TASKS_FILE}.corrupt`)} に移し`,
+		);
+		again.letGoUnread();
+		again.flush();
+		expect(start(dir).lost).toBe(false);
 		expect(existsSync(join(dir, "escalations/3/answer-1.png"))).toBe(true);
 		expect(existsSync(join(dir, "tasks/2/answer-1.png"))).toBe(true);
 	});

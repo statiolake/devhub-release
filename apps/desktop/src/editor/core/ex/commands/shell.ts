@@ -34,6 +34,8 @@
  * `writeToShell` when its argument is a command.
  */
 
+import { lineWithin } from "../../buffer";
+import { programEnded } from "../../../../model/endedWords";
 import type { LineSpan } from "../../lineSpans";
 import type { ShellRequest, ShellResult } from "../../../../model/shellRequest";
 import { vimError } from "../../../../model/vimErrors";
@@ -93,7 +95,7 @@ export function expandShellBang(
     }
     if (c === "!") {
       if (previous === undefined)
-        return { error: "E34: 以前のシェルコマンドがありません" };
+        return { error: vimError.noPreviousShellCommand };
       out += previous;
       continue;
     }
@@ -263,11 +265,7 @@ function textOf(ctx: CommandContext, span: LineSpan): string {
 function report(command: string, result: ShellResult): string {
   const lines = [`:!${command}`, ...splitLines(result.output)];
   if (result.code !== 0) {
-    lines.push(
-      result.code === null
-        ? `シェルが ${result.signal ?? "シグナル"} で終了しました`
-        : `シェルが ${result.code} を返しました`,
-    );
+    lines.push(programEnded("シェル", result));
   }
   return lines.join("\n");
 }
@@ -275,7 +273,7 @@ function report(command: string, result: ShellResult): string {
 /** A cursor on a line of the text after the change, at its first non-blank. */
 function onLine(line: number): Placement {
   return (after: AfterEdits): AfterChange => {
-    const n = Math.min(Math.max(line, 1), after.buffer.getLineCount());
+    const n = lineWithin(after.buffer, line);
     return firstNonBlankOf(after.buffer, n);
   };
 }
@@ -365,10 +363,7 @@ export function readShellCommand(command: ExCommand): string | undefined {
  * file (`:w! file` is a forced write: only a `!` after a blank is a pipe).
  */
 export function writeShellCommand(command: ExCommand): string | undefined {
-  if (command.bang) return undefined;
-  return command.args.startsWith("!")
-    ? command.args.slice(1).trimStart()
-    : undefined;
+  return command.bang ? undefined : readShellCommand(command);
 }
 
 /** `:r !cmd`: its output below the last line of each span (the cursor's line by default), the cursor on its last line. */

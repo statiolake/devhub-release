@@ -4,16 +4,15 @@
  * `STATE_SCHEMA_VERSION`'s to say (`stateRecord.ts`).
  */
 
-import { isRecord } from "./record.js";
+import { isRecord, recordsIn, listIn } from "./record.js";
 import {
   AGENT_PROFILE_KINDS,
   programOf,
   GUI_AGENT_KINDS,
   type AgentProfile,
 } from "./agentProfile.js";
-import { readLayout } from "./layoutRead.js";
 import { devhubRef, isSecretName, DEFAULT_NAMESPACE } from "./secretRef.js";
-import { recordsOf } from "./stateReading.js";
+
 import { locationKey } from "./location.js";
 import { terminalZoomFromOffset } from "./terminalZoom.js";
 
@@ -45,8 +44,8 @@ function migrateToVersion10(object: Record<string, unknown>): void {
 function terminalAgentsNote(
   object: Record<string, unknown>,
 ): string | undefined {
-  const names = recordsOf(object["workspaces"])
-    .flatMap((workspace) => recordsOf(workspace["agents"]))
+  const names = recordsIn(object["workspaces"])
+    .flatMap((workspace) => recordsIn(workspace["agents"]))
     .filter(
       (agent) =>
         agent["presentation"] === "tui" &&
@@ -129,7 +128,7 @@ function migrateToVersion12(object: Record<string, unknown>): string[] {
       kept.push(record);
       continue;
     }
-    const agents = Array.isArray(record["agents"]) ? record["agents"] : [];
+    const agents = listIn(record["agents"]);
     for (const agent of agents) {
       if (isRecord(agent) && typeof agent["agent_id"] === "string") {
         removedAgents.set(agent["agent_id"], id);
@@ -201,7 +200,7 @@ function migrateToVersion12(object: Record<string, unknown>): string[] {
  */
 function smartButtonsNote(object: Record<string, unknown>): string | undefined {
   const table = object["smart_buttons"];
-  if (typeof table !== "object" || table === null) return undefined;
+  if (!isRecord(table)) return undefined;
   const unread = Object.keys(table).filter((key) => key !== "gui");
   const unknown = unread.filter((key) => key !== "tui");
   const notes = [
@@ -242,10 +241,10 @@ function migrateToVersion13(object: Record<string, unknown>): void {
  * that is not a name is left as it is, for the profile to refuse.
  */
 function migrateToVersion15(object: Record<string, unknown>): void {
-  for (const workspace of recordsOf(object["workspaces"])) {
-    for (const agent of recordsOf(workspace["agents"])) {
+  for (const workspace of recordsIn(object["workspaces"])) {
+    for (const agent of recordsIn(workspace["agents"])) {
       const secrets = agent["profile_secrets"];
-      if (typeof secrets !== "object" || secrets === null) continue;
+      if (!isRecord(secrets)) continue;
       agent["profile_secret_env"] = Object.fromEntries(
         Object.entries(secrets).map(([variable, name]) => [
           variable,
@@ -340,9 +339,9 @@ function migrateToVersion23(
   object: Record<string, unknown>,
   profiles: readonly AgentProfile[],
 ): string | undefined {
-  const sessions = recordsOf(object["session_names"]);
+  const sessions = recordsIn(object["session_names"]);
   const untold: string[] = [];
-  for (const workspace of recordsOf(object["workspaces"])) {
+  for (const workspace of recordsIn(object["workspaces"])) {
     workspace["location"] ??= { kind: "local" };
     const lifecycle = workspace["lifecycle"];
     if (
@@ -354,7 +353,7 @@ function migrateToVersion23(
             lifecycle["reason"] === "editor_unavailable")))
     )
       workspace["lifecycle"] = { kind: "available" };
-    const agents = recordsOf(workspace["agents"]);
+    const agents = recordsIn(workspace["agents"]);
     if (agents.some((agent) => agent["managed"] === true))
       workspace["managed"] = true;
     workspace["pinned"] ??= workspace["managed"] !== true;
@@ -380,13 +379,6 @@ function migrateToVersion23(
 }
 
 /**
- * What the person is told, once, when a saved arrangement did not read:
- * what was running is back, each in a tab of its own (`takeIn`).
- */
-export const LAYOUT_RESET_NOTICE =
-  "保存されていたペーンの並びを読めなかったため、開いていたものをそれぞれ 1 つのタブに並べ直しました。";
-
-/**
  * An older file's document moved forward to this version, in place, before it
  * is read; and what of it the person has to be told, a sentence each.
  */
@@ -398,15 +390,6 @@ export function moveForward(
 ): string[] {
   if (version < 10) migrateToVersion10(object);
   const migrationNotes = version < 12 ? migrateToVersion12(object) : [];
-  // An arrangement that does not read (one written before panes and pages
-  // had these names, a damaged one) is left out, and the person is told.
-  if (
-    recordsOf(object["workspaces"]).some(
-      ({ terminal_layout: layout }) =>
-        layout !== undefined && readLayout(layout) === undefined,
-    )
-  )
-    migrationNotes.push(LAYOUT_RESET_NOTICE);
   const terminals = version < 16 ? terminalAgentsNote(object) : undefined;
   if (terminals !== undefined) migrationNotes.push(terminals);
   const smartButtons = smartButtonsNote(object);

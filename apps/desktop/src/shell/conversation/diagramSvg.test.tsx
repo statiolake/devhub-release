@@ -10,7 +10,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConversationActionsProvider } from "./ConversationContext";
-import type { ConversationActions } from "./ConversationContext";
 import {
   MAX_SVG_SOURCE,
   errorLine,
@@ -22,7 +21,7 @@ import { rasterScale } from "./diagramCopy";
 import { COPY_THEME, resolveDiagramTheme } from "./diagramTheme";
 import { DIAGRAM_MENU } from "./Diagram";
 import { Markdown } from "./Markdown";
-import { fakeActions } from "./surface.testKit";
+import { fakeActions, type FakeActions } from "./surface.testKit";
 import { readSheet } from "../../../test/sheet";
 
 const mermaid = vi.hoisted(() => ({
@@ -46,7 +45,7 @@ const PICTURE =
 const PNG_BYTES = Uint8Array.from([0x89, 0x50, 0x4e, 0x47]);
 
 /** The picture the first copy was given, once it is drawn. */
-function copiedImage(actions: ConversationActions) {
+function copiedImage(actions: FakeActions) {
   return vi.mocked(actions.writeClipboardImage).mock.calls[0]![0];
 }
 
@@ -68,7 +67,7 @@ afterEach(cleanup);
 function draw(
   source: string,
   streaming = false,
-  actions: ConversationActions = fakeActions(),
+  actions: FakeActions = fakeActions(),
 ) {
   const view = render(
     <ConversationActionsProvider value={actions}>

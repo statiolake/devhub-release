@@ -3,12 +3,15 @@
  * the answer `agent answer` makes of a line's words.
  */
 
+import { optionLine } from "../../../../model/optionLine.js";
 import { openAgent } from "../agents.js";
 import type {
 	PendingRequest,
 	Question,
 	RequestAnswer,
 	RequestSubject,
+	QuestionOption,
+	RequestId,
 } from "../../../../model/conversation.js";
 import { isPermission } from "../../../../model/conversationReadings.js";
 import type { AnswerPart } from "../command.js";
@@ -31,33 +34,28 @@ export function requestKind(asked: {
 
 /** A request as a line names it: `質問 req-1`. */
 export function requestName(request: {
-	readonly id: string;
+	readonly id: RequestId;
 	readonly kind: RequestSubject["kind"];
 }): string {
 	return `${requestKind(request)} ${request.id}`;
 }
 
 /** A request as `agent requests` shows it. Permission prompts are listed, not offered. */
-export function requestView(request: PendingRequest): {
-	readonly id: string;
+export interface RequestView {
+	readonly id: RequestId;
 	readonly kind: RequestSubject["kind"];
 	readonly answerable: boolean;
-	readonly questions?: readonly {
+	readonly questions?: readonly (Omit<Question, "options"> & {
 		/** 1-based: what `--q` takes, as does `id` and `header`. */
 		readonly index: number;
-		readonly id: string;
-		readonly header: string;
-		readonly text: string;
-		readonly multiSelect: boolean;
-		readonly allowsOther: boolean;
-		readonly options: readonly {
+		readonly options: readonly (Omit<QuestionOption, "preview"> & {
 			readonly n: number;
-			readonly label: string;
-			readonly description: string;
-		}[];
-	}[];
+		})[];
+	})[];
 	readonly text: string;
-} {
+}
+
+export function requestView(request: PendingRequest): RequestView {
 	const subject = request.subject;
 	if (subject.kind !== "question") {
 		const what =
@@ -75,7 +73,7 @@ export function requestView(request: PendingRequest): {
 			text:
 				subject.kind === "elicitation"
 					? `${request.id}  ${requestKind(subject)} (${subject.server}): ${clip(what)}\n  (DevHub で答えるもの)`
-					: `${request.id}  ${requestKind(subject)}: ${clip(what)}\n  choices: ${request.choices.map((one, index) => `${String(index + 1)}. ${one.label}`).join("  ")}\n  (マスターが答えるもの: そのエスカレーションに答えがあれば、リーダーが --option <n> で渡します)`,
+					: `${request.id}  ${requestKind(subject)}: ${clip(what)}\n  choices: ${numberedChoices(request.choices).join("  ")}\n  (マスターが答えるもの: そのエスカレーションに答えがあれば、リーダーが --option <n> で渡します)`,
 		};
 	}
 	const questions = subject.questions.map((question, index) => ({
@@ -101,8 +99,7 @@ export function requestView(request: PendingRequest): {
 			...questions.flatMap((question) => [
 				`  --q ${String(question.index)}  ${question.header}: ${question.text}  [${question.multiSelect ? "multiSelect: --option を複数" : "答えは 1 つ"}${question.allowsOther ? "、または --text" : ""}]`,
 				...question.options.map(
-					(option) =>
-						`    ${String(option.n)}. ${option.label}${option.description ? ` — ${option.description}` : ""}`,
+					(option) => `    ${optionLine(option.n, option)}`,
 				),
 			]),
 			`  answer: agent answer <a> ${request.id} ${questions
@@ -239,4 +236,11 @@ export function tellerName(
 	return agent !== undefined
 		? `${agent.name} (${agent.id})`
 		: (caller?.agentId ?? "エージェント外のターミナル");
+}
+
+/** What `--option <n>` picks from: each choice by its number. */
+export function numberedChoices(
+	choices: readonly { readonly label: string }[],
+): readonly string[] {
+	return choices.map((one, index) => `${String(index + 1)}. ${one.label}`);
 }

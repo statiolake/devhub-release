@@ -12,9 +12,9 @@ verb navigate <web>
     did: operated, Page.navigate https://app.example.com/b
     log: cli navigate on the tab (https://app.example.com/b) ok
   full + the person has it:
-    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    refuses: マスターがブラウザを引き継いで使っている。
     did: nothing
-    log: cli navigate (https://app.example.com/b) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    log: cli navigate (https://app.example.com/b) refused: マスターがブラウザを引き継いで使っている。
 verb navigate <file>
   no grant:
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -29,9 +29,9 @@ verb navigate <file>
     did: operated
     log: cli navigate on the tab (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
   full + the person has it:
-    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    refuses: マスターがブラウザを引き継いで使っている。
     did: nothing
-    log: cli navigate (file:///etc/hosts) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    log: cli navigate (file:///etc/hosts) refused: マスターがブラウザを引き継いで使っている。
 verb snapshot
   no grant:
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -46,9 +46,9 @@ verb snapshot
     did: operated
     log: cli snapshot on the tab ok
   full + the person has it:
-    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    refuses: マスターがブラウザを引き継いで使っている。
     did: nothing
-    log: cli snapshot refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    log: cli snapshot refused: マスターがブラウザを引き継いで使っている。
 verb take-screenshot
   no grant:
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -63,9 +63,9 @@ verb take-screenshot
     did: operated, Page.captureScreenshot
     log: cli take-screenshot on the tab ok
   full + the person has it:
-    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    refuses: マスターがブラウザを引き継いで使っている。
     did: nothing
-    log: cli take-screenshot refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    log: cli take-screenshot refused: マスターがブラウザを引き継いで使っている。
   full + a secret filled in:
     refuses: このページでシークレットを入力した欄 (e5) が、いま値を伏せずに表示しているため、スクリーンショットは撮りません (画像の中の値は伏せられないため)。
     did: operated
@@ -84,9 +84,9 @@ verb evaluate
     did: operated, Runtime.evaluate
     log: cli evaluate on the tab ok
   full + the person has it:
-    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    refuses: マスターがブラウザを引き継いで使っている。
     did: nothing
-    log: cli evaluate refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    log: cli evaluate refused: マスターがブラウザを引き継いで使っている。
   full + a secret filled in:
     refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
     did: operated
@@ -105,9 +105,9 @@ verb press-key
     did: operated, a key
     log: cli press-key on the tab (a) ok
   full + the person has it:
-    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    refuses: マスターがブラウザを引き継いで使っている。
     did: nothing
-    log: cli press-key (a) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    log: cli press-key (a) refused: マスターがブラウザを引き継いで使っている。
 verb click <no such tab>
   no grant:
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -118,16 +118,16 @@ verb click <no such tab>
     did: nothing
     log: cli click (e5) failed: タブ 9 はない。
   full + the person has it:
-    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    refuses: マスターがブラウザを引き継いで使っている。
     did: nothing
-    log: cli click (e5) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    log: cli click (e5) refused: マスターがブラウザを引き継いで使っている。
 verb tabs
   no grant:
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli tabs-list refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
   private / full / full + the person has it / full + a secret filled in:
-    answers {"tabs":[{"index":0,"url":"https://app.example.com/a","title":"","current":false,"inFront":true,"inc
+    answers {"tabs":[{"index":0,"url":"https://app.example.com/a","title":"","current":false,"onScreen":true,"in
     did: nothing
     log: cli tabs-list ok
 verb tabs new <file>
@@ -144,33 +144,33 @@ verb tabs new <file>
     did: nothing
     log: cli tabs-new (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
   full + the person has it:
-    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    refuses: マスターがブラウザを引き継いで使っている。
     did: nothing
-    log: cli tabs-new (file:///etc/hosts) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    log: cli tabs-new (file:///etc/hosts) refused: マスターがブラウザを引き継いで使っている。
 verb tabs new <web>
   no grant:
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli tabs-new (https://app.example.com/b) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
   private:
-    answers {"incognito":true,"container":"1","tab":1,"url":"https://app.example.com/a","title":"","snapshot":""
+    answers {"incognito":true,"container":1,"containerName":"1","tab":1,"url":"https://app.example.com/a","title
     did: a tab opened in a secret one, operated
     log: cli tabs-new on the tab (https://app.example.com/b) ok (this run's only)
   full / full + a secret filled in:
-    answers {"incognito":false,"container":"full","tab":1,"url":"https://app.example.com/a","title":"","snapshot
+    answers {"incognito":false,"container":0,"containerName":"full","tab":1,"url":"https://app.example.com/a","t
     did: a tab opened in the full session, operated
     log: cli tabs-new on the tab (https://app.example.com/b) ok
   full + the person has it:
-    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    refuses: マスターがブラウザを引き継いで使っている。
     did: nothing
-    log: cli tabs-new (https://app.example.com/b) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    log: cli tabs-new (https://app.example.com/b) refused: マスターがブラウザを引き継いで使っている。
 verb tabs new --container x
   no grant:
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli tabs-new (https://app.example.com/b) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
   private:
-    answers {"incognito":true,"container":"x","tab":1,"url":"https://app.example.com/a","title":"","snapshot":""
+    answers {"incognito":true,"container":2,"containerName":"x","tab":1,"url":"https://app.example.com/a","title
     did: a tab opened in a secret one, operated
     log: cli tabs-new on the tab (https://app.example.com/b) ok (this run's only)
   full / full + a secret filled in:
@@ -178,9 +178,9 @@ verb tabs new --container x
     did: nothing
     log: cli tabs-new (https://app.example.com/b) refused: このエージェント（claude 1）には DevHub のブラウザの「プライベート」が許可されていません。
   full + the person has it:
-    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    refuses: マスターがブラウザを引き継いで使っている。
     did: nothing
-    log: cli tabs-new (https://app.example.com/b) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    log: cli tabs-new (https://app.example.com/b) refused: マスターがブラウザを引き継いで使っている。
 verb tabs new --container full
   no grant:
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -191,13 +191,13 @@ verb tabs new --container full
     did: nothing
     log: cli tabs-new (https://app.example.com/b) refused: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
   full / full + a secret filled in:
-    answers {"incognito":false,"container":"full","tab":1,"url":"https://app.example.com/a","title":"","snapshot
+    answers {"incognito":false,"container":0,"containerName":"full","tab":1,"url":"https://app.example.com/a","t
     did: a tab opened in the full session, operated
     log: cli tabs-new on the tab (https://app.example.com/b) ok
   full + the person has it:
-    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    refuses: マスターがブラウザを引き継いで使っている。
     did: nothing
-    log: cli tabs-new (https://app.example.com/b) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    log: cli tabs-new (https://app.example.com/b) refused: マスターがブラウザを引き継いで使っている。
 verb tabs close
   no grant:
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -212,9 +212,9 @@ verb tabs close
     did: a tab closed
     log: cli tabs-close on the tab ok
   full + the person has it:
-    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    refuses: マスターがブラウザを引き継いで使っている。
     did: nothing
-    log: cli tabs-close refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    log: cli tabs-close refused: マスターがブラウザを引き継いで使っている。
 verb console-messages
   no grant:
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。

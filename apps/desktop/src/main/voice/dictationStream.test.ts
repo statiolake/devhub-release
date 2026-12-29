@@ -6,6 +6,9 @@
  * whisper.cpp is needed.
  */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
+import { joinBytes } from "../../model/joinBytes.js";
+import { joinSpoken } from "../../model/spokenText.js";
 import { describe, expect, it } from "vitest";
 
 import type { VoiceUpdate } from "../../ipc/voice.js";
@@ -13,7 +16,6 @@ import {
 	DEFAULT_TUNING,
 	DictationStream,
 	FRAME_SAMPLES,
-	joinSpoken,
 	Segmenter,
 	thresholds,
 	type TranscribeOptions,
@@ -21,30 +23,12 @@ import {
 	type Utterance,
 	type VadTuning,
 } from "./dictationStream.js";
+import { tone } from "./tone.testKit.js";
 
 const RATE = 16_000;
 
-function tone(seconds: number, amplitude = 0.3): Uint8Array {
-	const samples = new Int16Array(Math.round(seconds * RATE));
-	for (let i = 0; i < samples.length; i++)
-		samples[i] = Math.round(
-			Math.sin((i / RATE) * 2 * Math.PI * 220) * amplitude * 32767,
-		);
-	return new Uint8Array(samples.buffer);
-}
-
 function silence(seconds: number): Uint8Array {
 	return new Uint8Array(Math.round(seconds * RATE) * 2);
-}
-
-function concat(...parts: Uint8Array[]): Uint8Array {
-	const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
-	let at = 0;
-	for (const part of parts) {
-		out.set(part, at);
-		at += part.byteLength;
-	}
-	return out;
 }
 
 /** A recogniser that answers how many tenths of a second it heard: `t10` for one second. */
@@ -79,7 +63,7 @@ class FakeTranscriber implements Transcriber {
 }
 
 const settle = async () => {
-	for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+	for (let i = 0; i < 10; i++) await nextMoment();
 };
 
 function stream(transcriber: Transcriber, tuning = DEFAULT_TUNING) {
@@ -282,7 +266,9 @@ describe("a dictation as it is spoken", () => {
 		fake.hold = true;
 		const { s } = stream(fake);
 		// All at once, as after a stall: two utterances ended, a third begun.
-		s.push(concat(tone(1), silence(0.5), tone(1), silence(0.5), tone(1.2)));
+		s.push(
+			joinBytes([tone(1), silence(0.5), tone(1), silence(0.5), tone(1.2)]),
+		);
 		await settle();
 		expect(fake.calls).toHaveLength(1);
 		const finishing = s.finish();

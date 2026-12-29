@@ -21,6 +21,7 @@
  *   line again), never what was moved.
  */
 
+import { clamp } from "../../model/clamp";
 import { WheelMomentum } from "../wheelMomentum";
 import { GLIDE_MS } from "./scrollGlide";
 
@@ -54,13 +55,33 @@ export function pixelsOf(
   return deltaMode === 2 ? delta * page * line : delta;
 }
 
+/** One movement of the wheel: the events one way, none more than `TICK_GAP_MS` after the last. */
+export class WheelMovement {
+  /** Which way it goes (`Math.sign`). */
+  dir = 0;
+  private at = -Infinity;
+
+  /** An event going `dir` at `now` (ms): whether a new movement begins with it. */
+  begins(dir: number, now: number): boolean {
+    const begins = dir !== this.dir || now - this.at > TICK_GAP_MS;
+    this.dir = dir;
+    this.at = now;
+    return begins;
+  }
+
+  /** The next event begins one, whichever way it goes. */
+  end(): void {
+    this.dir = 0;
+    this.at = -Infinity;
+  }
+}
+
 export class WheelLines {
   /** Pixels not given as lines yet (negative: a tick's line paid ahead). */
   private carry = 0;
   /** The gesture's momentum (`WheelMomentum`): its tail is blended onto a line. */
   private readonly tail = new WheelMomentum();
-  private dir = 0;
-  private at = -Infinity;
+  private readonly movement = new WheelMovement();
   private glide = GLIDE_MS;
 
   /** How long the lines last given should glide (ms): longer as a momentum dies. */
@@ -82,7 +103,8 @@ export class WheelLines {
     if (delta === 0 || !(line > 0)) return 0;
     let px = pixelsOf(delta, deltaMode, line, page);
     const dir = Math.sign(px);
-    const tick = dir !== this.dir || now - this.at > TICK_GAP_MS;
+    const before = this.movement.dir;
+    const tick = this.movement.begins(dir, now);
     // A trackpad's momentum (fine pixels, after a lift or dying away) is
     // blended onto the line it will stop on (`WheelMomentum.bias`): its last pixels
     // neither give a line of their own late, as it dies, nor are left
@@ -96,10 +118,8 @@ export class WheelLines {
       this.tail.momentum
     )
       px = this.tail.bias(this.carry, px, line, true);
-    this.at = now;
-    if (dir !== this.dir) this.carry = 0;
+    if (dir !== before) this.carry = 0;
     else if (tick) this.carry = dir * Math.max(0, dir * this.carry);
-    this.dir = dir;
     this.carry += px;
     // A momentum's lines are given a glide ahead (`GLIDE_MS`), and
     // once all but reached (`MOMENTUM_NEAR`): the last one's glide ends as
@@ -121,12 +141,10 @@ export class WheelLines {
     // the last (`glideMs`).
     this.glide =
       momentum && n !== 0
-        ? Math.min(
+        ? clamp(
+            this.tail.timeTo(Math.max(0, line - dir * this.carry)),
+            GLIDE_MS,
             MAX_GLIDE_MS,
-            Math.max(
-              GLIDE_MS,
-              this.tail.timeTo(Math.max(0, line - dir * this.carry)),
-            ),
           )
         : GLIDE_MS;
     return n;
@@ -137,7 +155,6 @@ export class WheelLines {
     this.tail.reset();
     this.glide = GLIDE_MS;
     this.carry = 0;
-    this.dir = 0;
-    this.at = -Infinity;
+    this.movement.end();
   }
 }

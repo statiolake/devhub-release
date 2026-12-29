@@ -5,20 +5,19 @@
  * it leaves behind.
  */
 
+import { scrubSecrets } from "../../model/secretShapes.js";
+import { transcriptOf } from "./agentConversations.js";
+import { tookSeconds } from "../../model/amounts.js";
+import { homeLocation } from "../runtime/machineHome.js";
 import {
 	type SessionId,
-	agentProfileId,
-	agentId as parseAgentId,
 	type WorkspaceId,
 	isSessionId,
 	type AgentId,
 } from "../../model/ids.js";
-import { workspaceLocation } from "../../model/location.js";
-import { kindTakes } from "../../model/agentProfile.js";
 import { failureText } from "../../model/failure.js";
 import type { AgentMovesPort } from "../agent/agentMoves.js";
 import { mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { IntentOutcome, UserIntent } from "../../model/intents.js";
 import type { LateServices } from "./lateServices.js";
@@ -29,13 +28,14 @@ import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfi
 import type { AskedAgents } from "./askedAgent.js";
 import { agentShellEnvironment } from "./agentEnvironment.js";
 import { profileRun, withSecretReader } from "../secrets/secretLaunch.js";
-import { Refusal, type ReasonReader } from "../../model/refusal.js";
+import { Refusal } from "../../model/refusal.js";
 import { BARE_INSTRUCTIONS } from "../agent/conversation/bare.js";
 import {
 	oneShotArgs,
 	oneShotReply,
 	type OneShotKind,
 } from "../agent/conversation/bareOneShot.js";
+import { type Answerer, quickAnswerer } from "../orchestrator/quickAnswerer.js";
 import { runOneShot } from "../orchestrator/oneShot.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import {
@@ -69,21 +69,9 @@ export interface QuickTextPorts {
 	readonly userDataPath: string;
 }
 
-/** What answers a step (`#answerer`). */
-type Answerer =
-	/** Claude's API route (its key past the plan) is given to an Agent's host only, which a one-shot run is not. */
-	| {
-			readonly kind: "one-shot";
-			readonly profile: ConfiguredAgentProfile;
-			readonly cli: OneShotKind;
-	  }
-	/** A session of its own, in the leader's Workspace. */
-	| {
-			readonly kind: "session";
-			readonly profile: ConfiguredAgentProfile;
-			readonly workspaceId: WorkspaceId;
-	  }
-	| { readonly kind: "none"; readonly reason: Refusal };
+/** What every step is told before its question: no question says it itself. */
+const FROM_THE_WORDS_ALONE =
+	"ツールは使わないでください。下の文面だけで答えてください。";
 
 export class QuickText {
 	readonly #ports: QuickTextPorts;
@@ -116,12 +104,17 @@ export class QuickText {
 		return this.#answered(prompt, step, found);
 	}
 
-	/** What `found` answers, or why it does not: within `QUICK_STEP_LONGEST_MS` either way. */
+	/**
+	 * What `found` answers `question` (under the one rule of every step,
+	 * `FROM_THE_WORDS_ALONE`, and with any secret its words carry replaced), or why it does not: within
+	 * `QUICK_STEP_LONGEST_MS` either way.
+	 */
 	#answered(
-		prompt: string,
+		question: string,
 		step: QuickStep,
 		found: Exclude<Answerer, { readonly kind: "none" }>,
 	): Promise<string> {
+		const prompt = `${FROM_THE_WORDS_ALONE}\n\n${scrubSecrets(question)}`;
 		return withinStep(() =>
 			found.kind === "one-shot"
 				? this.#oneShot(prompt, step, found.profile, found.cli)
@@ -138,15 +131,8 @@ export class QuickText {
 			{
 				start: (question) =>
 					this.#session(question, step, found.profile, found.workspaceId),
-				transcript: async (agentId) => {
-					return (
-						await (
-							await this.#ports.services.agents.conversations.of(
-								parseAgentId(agentId),
-							)
-						).snapshot()
-					).transcript;
-				},
+				transcript: (agentId) =>
+					transcriptOf(this.#ports.services.agents.conversations, agentId),
 				moves: this.#ports.moves,
 				close: (agentId) => {
 					this.#ports.ownSessions.close(agentId);
@@ -165,64 +151,16 @@ export class QuickText {
 		if (found.kind === "none") throw found.reason;
 	}
 
-	/**
-	 * What answers the step now: the first usable profile of its chain, and
-	 * how; `none`, with why, when no profile is named or usable. Throws where
-	 * the profile chosen cannot be run for it.
-	 */
+	/** What answers the step now (`quickAnswerer`). */
 	#answerer(step: QuickStep): Answerer {
-		const pick = this.#ports.usability.pickPurpose(step);
-		const where = `設定ウインドウの Orchestrator の「${purposeRow(step)}」`;
-		if (pick.kind === "exhausted") {
-			const each = (reader: ReasonReader) =>
-				pick.skipped
-					.map(
-						({ profile, unusable }) => `${profile}: ${unusable.reason[reader]}`,
-					)
-					.join("、");
-			return {
-				kind: "none",
-				reason: new Refusal(
-					`no profile of [orchestrator.purposes] ${step} is usable now (${each("message")}). Add one that is, or try again once one is`,
-					`${purposeRow(step)}が今はどれも使えません（${each("shown")}）。${where}に使えるものを足すか、使えるようになってからもう一度試してください。`,
-				),
-			};
-		}
-		const profile =
-			pick.kind === "profile"
-				? this.#ports.profiles.configured(pick.profile)
-				: undefined;
-		if (pick.kind === "unset" || profile === undefined)
-			return {
-				kind: "none",
-				reason: new Refusal(
-					`no profile is set for ${step}: name one in [orchestrator.purposes] ${step} (settings.toml, or the Orchestrator section of Settings) and try again`,
-					`${purposeRow(step)}が選ばれていません。${where}で選んでから、もう一度試してください。`,
-				),
-			};
-		if (profile.bare === true) {
-			const name = `${step} (${profile.id})`;
-			if (!kindTakes(profile.kind, "bare"))
-				throw new Refusal(
-					`${name}: a bare ${profile.kind} profile has no one-shot mode DevHub runs (Claude's -p and Codex's exec only)`,
-					`プロファイル「${profile.display_name}」は${PURPOSE_NAMES[step]}に使えません。Claude か Codex のプロファイルを選んでください。`,
-				);
-			if (pick.route === "api")
-				throw new Refusal(
-					`${name}: its plan is out and only the API key is left, which a bare profile's one-shot run does not use (it runs on the CLI's own sign-in). Add a profile with room to [orchestrator.purposes] ${step}`,
-					`プロファイル「${profile.display_name}」はプランの上限に達しています。設定ウインドウの Orchestrator で、「${purposeRow(step)}」に余裕のあるプロファイルを足してください。`,
-				);
-			return { kind: "one-shot", profile, cli: profile.kind };
-		}
 		const model = this.#ports.model();
-		const workspaceId = model.orchestratorWorkspaceId;
-		const workspace =
-			workspaceId === undefined ? undefined : model.workspace(workspaceId);
-		if (workspace === undefined)
-			throw new Refusal(
-				`リーダーのワークスペースが開いていません。${PURPOSE_NAMES[step]}のセッションはそこで動きます`,
-			);
-		return { kind: "session", profile, workspaceId: workspace.id };
+		const leaders = model.orchestratorWorkspaceId;
+		return quickAnswerer(step, {
+			pick: this.#ports.usability.pickPurpose(step),
+			configured: (id) => this.#ports.profiles.configured(id),
+			workspaceId:
+				leaders === undefined ? undefined : model.workspace(leaders)?.id,
+		});
 	}
 
 	/**
@@ -243,7 +181,7 @@ export class QuickText {
 		cli: OneShotKind,
 	): Promise<string> {
 		const name = `${step} (${configured.id})`;
-		const local = workspaceLocation({ kind: "local", path: homedir() });
+		const local = homeLocation();
 		const resolved = await this.#ports.profiles.resolvedOn(
 			local,
 			configured.id,
@@ -278,7 +216,7 @@ export class QuickText {
 			started.secrets,
 		);
 		const began = Date.now();
-		const took = () => `${((Date.now() - began) / 1000).toFixed(1)} s`;
+		const took = () => tookSeconds(Date.now() - began);
 		try {
 			const exit = await runOneShot({
 				file: file!,
@@ -337,36 +275,24 @@ export class QuickText {
 		profile: ConfiguredAgentProfile,
 		workspaceId: WorkspaceId,
 	): Promise<AgentId> {
-		return startOwnSession({
-			create: () =>
-				this.#ports.askForAgent({
-					workspaceId,
-					profileId: agentProfileId(profile.id),
-					focus: "none",
-					meta: ownSessionMeta(
-						step,
-						this.#ports.services.orchestrator.orchestratorAgentId,
-					),
-				}),
-			hold: (id) => {
-				this.#ports.ownSessions.hold(id);
+		return startOwnSession(
+			{
+				create: () =>
+					this.#ports.askForAgent({
+						workspaceId,
+						profileId: profile.id,
+						focus: "none",
+						meta: ownSessionMeta(
+							step,
+							this.#ports.services.orchestrator.orchestratorAgentId,
+						),
+					}),
+				ownSessions: this.#ports.ownSessions,
+				dispatch: this.#ports.dispatch,
+				queueInjection: (words) =>
+					this.#ports.services.agents.adapter.queueInjection(words),
 			},
-			close: (id) => {
-				this.#ports.ownSessions.close(id);
-			},
-			setup: async (created) => {
-				const id = parseAgentId(created);
-				await this.#ports.dispatch({
-					type: "rename_agent",
-					agentId: id,
-					name: step,
-				});
-				this.#ports.services.agents.adapter.queueInjection({
-					agentId: id,
-					text: prompt,
-					origin: "orchestrator",
-				});
-			},
-		});
+			{ name: step, first: () => ({ text: prompt, origin: "orchestrator" }) },
+		);
 	}
 }

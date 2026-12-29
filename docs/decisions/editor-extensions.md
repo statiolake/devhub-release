@@ -1,10 +1,7 @@
 # The Editor's extensions: decision records
 
 Why `docs/language-servers.md`, `docs/extensions.md` and `docs/copilot.md`
-are as they are. Append-only, the oldest first:
-a record is never edited to match a later change; a later decision is a new
-record that names the one it changes. They say only what is,
-and name no record.
+are as they are. How a record is kept: [README](../README.md#decision-records).
 
 ## Decisions 1–25
 

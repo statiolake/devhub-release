@@ -29,18 +29,18 @@
  * half-updated (`TranscriptWriter`, which keeps what every adapter needs).
  */
 
+import { TranscriptInvariantError } from "../../../model/transcriptFold.js";
 import type { LiveRequest } from "../../../model/tokenRequest.js";
 import type { TranscriptFold } from "../../../model/transcriptFold.js";
 import type { SessionId } from "../../../model/ids.js";
 import type {
 	ConversationEvent,
 	EntryId,
-	SentImage,
-	McpAction,
 	RequestAnswer,
 	RequestId,
-	SentOrigin,
 	SettingName,
+	McpServerRequest,
+	SendingMessage,
 } from "../../../model/conversation.js";
 import type { GoalRequest } from "../../../model/goal.js";
 
@@ -52,13 +52,9 @@ export type ConversationCommand =
 	 * `turn/steer`, Claude's message queued for the turn's next step); written
 	 * while none runs, it starts one.
 	 */
-	| {
+	| (Omit<SendingMessage, "id"> & {
 			readonly kind: "send";
-			readonly text: string;
-			/** Images attached to the words. */
-			readonly images: readonly SentImage[];
-			readonly origin: SentOrigin;
-	  }
+	  })
 	/**
 	 * The person's words to a subagent, named by the call that started it,
 	 * whose `spawns.takesMessages` is true. Taken into its turn if it has one
@@ -122,12 +118,7 @@ export type ConversationCommand =
  */
 export type AskedCommand = Exclude<ConversationCommand, { kind: "send" }>;
 
-export type McpRequest =
-	| { readonly action: "refresh" }
-	| {
-			readonly action: Exclude<McpAction, "sign-in">;
-			readonly server: string;
-	  };
+export type McpRequest = { readonly action: "refresh" } | McpServerRequest;
 
 /**
  * How a rewind is carried out. Either the protocol has a request for it,
@@ -230,6 +221,10 @@ export interface ProtocolAdapter {
 	received(line: string, at?: number): AdapterStep;
 }
 
+/** The place in a line `path` names, whichever of a list's it is: what is said once is said once for all of them. */
+export const placeKind = (path: string): string =>
+	path.replace(/\[\d+\]/gu, "[]");
+
 /**
  * A line of a known type whose shape the decoder does not accept, or a line
  * that is not JSON. The CLI and DevHub disagree about the protocol (version
@@ -257,5 +252,15 @@ export class ProtocolMismatch extends Error {
 export function neverWritten(command: ConversationCommand): never {
 	throw new Error(
 		`a ${command.kind} command came to an adapter that offers none`,
+	);
+}
+
+/** Whether DevHub refused what the CLI said (a line's shape, or what it made of the transcript), rather than broke on it. */
+export function refusedLine(
+	error: unknown,
+): error is ProtocolMismatch | TranscriptInvariantError {
+	return (
+		error instanceof ProtocolMismatch ||
+		error instanceof TranscriptInvariantError
 	);
 }

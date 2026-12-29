@@ -4,6 +4,7 @@
  * The timer is cleared on either outcome and never keeps the process alive, so
  * an open that succeeds costs one timer and nothing else.
  */
+import { asError } from "../model/failure.js";
 export function withDeadline<T>(
 	work: Promise<T>,
 	timeoutMs: number,
@@ -40,7 +41,7 @@ export function withinDeadline<T>(
 			},
 			(error: unknown) => {
 				clearTimeout(timer);
-				reject(error instanceof Error ? error : new Error(String(error)));
+				reject(asError(error));
 			},
 		);
 	});

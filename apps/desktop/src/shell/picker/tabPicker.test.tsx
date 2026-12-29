@@ -4,6 +4,7 @@
  * Go to: the order it opens in, and where each row says it is.
  */
 
+import { aTaskAgentWire } from "../../ipc/orchestratorBoard.testKit";
 import { taskId } from "../../model/orchestrationIds";
 import { aPageId, anAgentId } from "../../model/ids.testKit";
 import type { PageId } from "../../model/pageId";
@@ -145,27 +146,25 @@ describe("Go to", () => {
                 id: taskId(9),
                 title: "担当のない調査",
                 agents: [
-                  {
+                  aTaskAgentWire({
                     agentId: anAgentId("reviewer"),
                     name: "Codex 2",
                     live: false,
-                    resumable: false,
                     workspaceId: WORKSPACE_ID,
-                  },
+                  }),
                 ],
               }),
               taskWire({
                 id: taskId(8),
                 title: "lint の警告",
-                primaryAgentId: "gone",
+                memberAgentId: anAgentId("gone"),
                 agents: [
-                  {
+                  aTaskAgentWire({
                     agentId: anAgentId("gone"),
                     name: "Codex 1",
                     live: false,
-                    resumable: false,
                     workspaceId: WORKSPACE_ID,
-                  },
+                  }),
                 ],
               }),
             ],
@@ -193,20 +192,20 @@ describe("Go to", () => {
     expect(screen.getAllByRole("option")).toHaveLength(2);
     expect(row(/npm run dev/u)).toHaveTextContent("タブ 1");
     expect(
-      [...document.querySelectorAll(".picker-group")].map(
+      [...document.querySelectorAll(".mac-list-heading")].map(
         (one) => one.textContent,
       ),
     ).toEqual(expect.arrayContaining(["folderA", "Orchestrator"]));
     // A task whose member works in a Workspace stands under it.
     type("lint");
     expect(row(/lint の警告/u)).toBeInTheDocument();
-    expect(document.querySelector(".picker-group")).toHaveTextContent(
+    expect(document.querySelector(".mac-list-heading")).toHaveTextContent(
       "folderA",
     );
-    // One with no primary has no member to stand under, whoever is bound.
+    // One with no member has nobody to stand under, whoever is bound.
     type("担当のない");
     expect(row(/担当のない調査/u)).toBeInTheDocument();
-    expect(document.querySelector(".picker-group")).toHaveTextContent(
+    expect(document.querySelector(".mac-list-heading")).toHaveTextContent(
       "Orchestrator",
     );
     // A Workspace's name finds the Workspace, not each of its tabs.

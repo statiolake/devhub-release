@@ -1,20 +1,20 @@
 /** The sessions of one master: who waits, and a master that refuses one. */
 
+import { loopTurn } from "../../model/waiting.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { MuxSessions } from "./muxSessions.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { join } from "node:path";
 import {
+	fakeRuntime,
 	bin,
 	control,
-	FAKE_ENVIRONMENT,
-	FAKE_TMUX,
 	run,
 	withFakeSsh,
 } from "./sshRuntime.testKit.js";
 import { chmod, readFile, writeFile } from "node:fs/promises";
-import { FAKE_SSH_VERSION, FAKE_SSH_VERSION_LINE } from "./fakeSsh.fixture.js";
+import { FAKE_SSH_VERSION_LINE } from "./fakeSsh.fixture.js";
 import { SshRuntime } from "./ssh.js";
 import { NamedFailure } from "../../model/failure.js";
 
@@ -50,14 +50,13 @@ describe("the sessions in flight through one master", () => {
 			order.push(n);
 			later.push(release);
 		});
-		const settle = () => new Promise<void>((done) => setImmediate(done));
 		// Nothing has moved: two are held and three are waiting for one of them.
-		await settle();
+		await loopTurn();
 		expect(order).toEqual([]);
 		expect(sessions.waiting).toBe(3);
 		held[0]?.();
 		held[1]?.();
-		await settle();
+		await loopTurn();
 		// Two slots came free, so exactly the first two in the queue took them.
 		expect(order).toEqual([3, 4]);
 		expect(sessions.held).toBe(2);
@@ -90,7 +89,6 @@ describe("the sessions in flight through one master", () => {
 		// six and a half minutes for one of them to close.
 		const sessions = new MuxSessions(6);
 		const longLived = Array.from({ length: 6 }, () => sessions.take());
-		const settle = () => new Promise<void>((done) => setImmediate(done));
 		const started: number[] = [];
 		const releases: (() => void)[] = [];
 		const commands = [1, 2, 3].map(async (n) => {
@@ -98,14 +96,14 @@ describe("the sessions in flight through one master", () => {
 			started.push(n);
 			releases.push(release);
 		});
-		await settle();
+		await loopTurn();
 		// Two go however full the master is; the third waits for one of them.
 		expect(started).toEqual([1, 2]);
 		expect(sessions.waiting).toBe(1);
 		// A long-lived session closing does not let a third command past: the
 		// master is still at its limit.
 		longLived[0]?.();
-		await settle();
+		await loopTurn();
 		expect(started).toEqual([1, 2]);
 		releases[0]?.();
 		await Promise.all(commands);
@@ -118,22 +116,21 @@ describe("the sessions in flight through one master", () => {
 	it("lets a queued command through when a long-lived session closing frees a slot", async () => {
 		const sessions = new MuxSessions(3);
 		const longLived = [sessions.take(), sessions.take()];
-		const settle = () => new Promise<void>((done) => setImmediate(done));
 		const first = await Promise.all([acquire(sessions), acquire(sessions)]);
 		let third = false;
 		const queued = acquire(sessions).then((release) => {
 			third = true;
 			return release;
 		});
-		await settle();
+		await loopTurn();
 		expect(third).toBe(false);
 		// Four held of three: one closing still leaves the master at its limit.
 		longLived[0]?.();
-		await settle();
+		await loopTurn();
 		expect(third).toBe(false);
 		// The second takes it below, and the queued command goes.
 		longLived[1]?.();
-		await settle();
+		await loopTurn();
 		expect(third).toBe(true);
 		(await queued)();
 		for (const release of first) release();
@@ -163,14 +160,7 @@ describe("the sessions in flight through one master", () => {
 	});
 
 	it("answers a queued command that is given up on while those in front still run", async () => {
-		const runtime = new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
-			localEnvironment: FAKE_ENVIRONMENT,
-			tmux: FAKE_TMUX,
-		});
+		const runtime = fakeRuntime();
 		await runtime.home();
 		const marker = join(control, `ran-${String(Math.random()).slice(2)}`);
 		const gate = `${marker}.gate`;
@@ -211,7 +201,7 @@ describe("the sessions in flight through one master", () => {
 			await writeFile(gate, "");
 			await Promise.all(front);
 		}
-		await run(runtime, ["/bin/true"]);
+		await run(runtime, ["/usr/bin/true"]);
 		await expect(readFile(marker)).rejects.toThrow();
 		await runtime.dispose();
 	});
@@ -246,14 +236,7 @@ exit $status
 			{ mode: 0o700 },
 		);
 		await chmod(join(bin, name), 0o700);
-		const runtime = new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, name),
-			sshVersion: FAKE_SSH_VERSION,
-			localEnvironment: FAKE_ENVIRONMENT,
-			tmux: FAKE_TMUX,
-		});
+		const runtime = fakeRuntime({ sshPath: join(bin, name) });
 		await runtime.home();
 		await Promise.all(
 			Array.from({ length: 24 }, () =>
@@ -298,14 +281,7 @@ exec /bin/sh -c "$1"
 			{ mode: 0o700 },
 		);
 		await chmod(join(bin, name), 0o700);
-		return new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, name),
-			sshVersion: FAKE_SSH_VERSION,
-			localEnvironment: FAKE_ENVIRONMENT,
-			tmux: FAKE_TMUX,
-		});
+		return fakeRuntime({ sshPath: join(bin, name) });
 	}
 
 	it("runs the command again on a connection of its own", async () => {

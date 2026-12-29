@@ -9,21 +9,36 @@ export interface PageReading {
   readonly again: () => void;
 }
 
-/** `read`'s answer, or why it did not come, for as long as it is asked for. */
-function answered<T>(
+/**
+ * `read`'s answer, given to `take` while it is asked for: until what this
+ * returns is called, which an effect does as it returns it. An answer that
+ * comes later is dropped. A failure is `draw`n, in words, while it is asked
+ * for, and `say`s itself whenever it comes. With neither, it is the
+ * document's (`rootFailureHandler.ts`).
+ */
+export function whileAsked<T>(
   read: Promise<T>,
-  asked: () => boolean,
   take: (answer: T) => void,
-  fail: (why: string) => void,
-): void {
-  read.then(
+  failed?: {
+    readonly draw?: (why: string) => void;
+    readonly say?: (error: unknown) => void;
+  },
+): () => void {
+  let asked = true;
+  void read.then(
     (answer) => {
-      if (asked()) take(answer);
+      if (asked) take(answer);
     },
-    (error: unknown) => {
-      if (asked()) fail(failureWords(error));
-    },
+    failed === undefined
+      ? undefined
+      : (error: unknown) => {
+          if (asked) failed.draw?.(failureWords(error));
+          failed.say?.(error);
+        },
   );
+  return () => {
+    asked = false;
+  };
 }
 
 /**
@@ -39,18 +54,15 @@ export function useReading<T>(
   take: (answer: T) => void,
 ): PageReading {
   const [failure, setFailure] = useState<string>();
-  const newest = useRef<object>(undefined);
+  const stop = useRef<() => void>(undefined);
   const again = useCallback(() => {
-    const mine = {};
-    newest.current = mine;
+    stop.current?.();
     setFailure(undefined);
-    answered(read(), () => newest.current === mine, take, setFailure);
+    stop.current = whileAsked(read(), take, { draw: setFailure });
   }, [read, take]);
   useEffect(() => {
     again();
-    return () => {
-      newest.current = undefined;
-    };
+    return () => stop.current?.();
   }, [again]);
   return { failure, again };
 }
@@ -69,30 +81,27 @@ const READING = { kind: "reading" } as const;
  * `useCallback`): another of either is read at once, and what the last ones
  * answer is dropped.
  */
-export function useReadings<T>(
-  ids: readonly string[],
-  read: (id: string) => Promise<T>,
-): ReadonlyMap<string, ReadingOf<T>> {
+export function useReadings<Id extends string, T>(
+  ids: readonly Id[],
+  read: (id: Id) => Promise<T>,
+): ReadonlyMap<Id, ReadingOf<T>> {
   const [came, setCame] = useState<{
-    readonly of: readonly [readonly string[], typeof read];
-    readonly readings: ReadonlyMap<string, ReadingOf<T>>;
+    readonly of: readonly [readonly Id[], typeof read];
+    readonly readings: ReadonlyMap<Id, ReadingOf<T>>;
   }>();
   useEffect(() => {
-    let live = true;
-    const readings = new Map<string, ReadingOf<T>>();
-    const settle = (id: string, reading: ReadingOf<T>) => {
+    const readings = new Map<Id, ReadingOf<T>>();
+    const settle = (id: Id, reading: ReadingOf<T>) => {
       readings.set(id, reading);
       setCame({ of: [ids, read], readings: new Map(readings) });
     };
-    for (const id of ids)
-      answered(
-        read(id),
-        () => live,
-        (answer) => settle(id, { kind: "read", answer }),
-        (reason) => settle(id, { kind: "failed", reason }),
-      );
+    const stops = ids.map((id) =>
+      whileAsked(read(id), (answer) => settle(id, { kind: "read", answer }), {
+        draw: (reason) => settle(id, { kind: "failed", reason }),
+      }),
+    );
     return () => {
-      live = false;
+      for (const stop of stops) stop();
     };
   }, [ids, read]);
   return useMemo(() => {

@@ -1,6 +1,7 @@
+import { git } from "../../model/git.testKit.js";
 import { drawnLine } from "../../model/notice.js";
 import { execFileSync } from "node:child_process";
-import { promises as fs } from "node:fs";
+import { mkdirSync, promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -35,11 +36,7 @@ function ports(storage = new ExtensionStorage(join(root, "storage"))) {
 		storage,
 		git: (machine, folder, args) => {
 			gits.push([machine, folder, args]);
-			return Promise.resolve(
-				machine === "local"
-					? execFileSync("git", args, { cwd: folder, encoding: "utf8" })
-					: "",
-			);
+			return Promise.resolve(machine === "local" ? git(folder, ...args) : "");
 		},
 		log: (line) => logged.push(line),
 		said: (what) => said.push(`${drawnLine(what)}\n${what.technical ?? ""}`),
@@ -377,7 +374,8 @@ describe("review.json converted at startup", () => {
 describe("the snapshots' ref, once the extension has the marks", () => {
 	function repository(): string {
 		const folder = join(root, "repo");
-		execFileSync("git", ["init", "-q", folder]);
+		mkdirSync(folder);
+		git(folder, "init", "-q");
 		return folder;
 	}
 
@@ -395,7 +393,7 @@ describe("the snapshots' ref, once the extension has the marks", () => {
 		}).trim();
 		const entryKey = `local\n${folder}`;
 		const ref = reviewSnapshotRef(entryKey);
-		execFileSync("git", ["update-ref", ref, tree], { cwd: folder });
+		git(folder, "update-ref", ref, tree);
 		const { ports: given, storage, logged } = ports();
 		const key = workspaceKey({ kind: "local" }, folder);
 		const pending = {
@@ -409,12 +407,7 @@ describe("the snapshots' ref, once the extension has the marks", () => {
 		await storage.set(REPO, key, REVIEW_IMPORT_KEY, { ...pending, diffs: [] });
 		await settleReviewImports(given, key);
 		expect(await storage.get(REPO, key, REVIEW_IMPORT_KEY)).toBeUndefined();
-		expect(
-			execFileSync("git", ["for-each-ref", ref], {
-				cwd: folder,
-				encoding: "utf8",
-			}),
-		).toBe("");
+		expect(git(folder, "for-each-ref", ref)).toBe("");
 		expect(logged.at(-1)).toMatch(
 			/are deleted, as the Review extension has its marks/u,
 		);

@@ -3,10 +3,10 @@
  * its launch is for until then. Against the coordinator itself.
  */
 
+import { claude } from "../../model/agents.testKit.js";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentProfileId, sessionId } from "../../model/ids.js";
+import { sessionId } from "../../model/ids.js";
 import {
 	operationId,
 	type IntentOutcome,
@@ -18,13 +18,6 @@ import {
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
 import { AskedAgents, type AskedAgentsPorts } from "./askedAgent.js";
-
-const CLAUDE = AgentProfile.create(
-	agentProfileId("claude"),
-	"Claude",
-	"claude",
-	"claude",
-);
 
 function world(ports: Partial<AskedAgentsPorts> = {}) {
 	const model = scratchModel();
@@ -50,7 +43,7 @@ function world(ports: Partial<AskedAgentsPorts> = {}) {
 						type: "profile_resolution_completed",
 						token: event.effect.token,
 						workspaceId: workspace.id,
-						result: { kind: "resolved", profile: CLAUDE },
+						result: { kind: "resolved", profile: claude },
 					});
 			return outcome.kind === "deferred"
 				? new Promise((resolve) => ends.push(resolve))
@@ -69,7 +62,7 @@ describe("an Agent asked for", () => {
 		const { agents, model, workspace } = world();
 		const seen: string[] = [];
 		const asked = await agents.ask(
-			{ workspaceId: workspace.id, profileId: CLAUDE.id },
+			{ workspaceId: workspace.id, profileId: claude.id },
 			{ role: "router" },
 			(id) => seen.push(id),
 		);
@@ -87,7 +80,7 @@ describe("an Agent asked for", () => {
 				tried.push(id);
 			},
 		});
-		const start = { workspaceId: workspace.id, profileId: CLAUDE.id };
+		const start = { workspaceId: workspace.id, profileId: claude.id };
 		const first = await agents.ask({ ...start, resume: sessionId("s-0") });
 		const before = model.agents.length;
 		dispatched.length = 0;
@@ -124,7 +117,7 @@ describe("an Agent asked for", () => {
 		});
 		const asked = await agents.ask({
 			workspaceId: workspace.id,
-			profileId: CLAUDE.id,
+			profileId: claude.id,
 		});
 		waiting.add("another");
 		expect(agents.awaitingTrust()).toEqual([]);

@@ -9,11 +9,10 @@
 import { taskMark, type TaskId } from "./orchestrationIds.js";
 import { Refusal } from "./refusal.js";
 
-/** A task as priority reads it. */
+/** An open task as priority reads it. */
 export interface Prioritized {
   readonly id: TaskId;
   readonly priority?: number;
-  readonly done?: unknown;
 }
 
 /** Where a priority goes: a value, or just ahead of / behind an open task. */
@@ -35,13 +34,35 @@ export function priorityWords(value: number): string {
  * last, by id; equal ones (never stored) by id.
  */
 export function priorityOrder(tasks: readonly Prioritized[]): TaskId[] {
-  return tasks
-    .filter((one) => one.done === undefined)
+  return [...tasks]
     .sort(
       (a, b) =>
         (b.priority ?? -Infinity) - (a.priority ?? -Infinity) || a.id - b.id,
     )
     .map((one) => one.id);
+}
+
+/**
+ * The priorities that put the open tasks in `order`, highest first; refused
+ * unless it names each of them once.
+ */
+export function prioritiesOf(
+  tasks: readonly Prioritized[],
+  order: readonly TaskId[],
+): ReadonlyMap<TaskId, number> {
+  const open = priorityOrder(tasks);
+  const priorities = new Map(
+    order.map((id, index) => [id, order.length - index]),
+  );
+  if (
+    priorities.size !== order.length ||
+    open.length !== order.length ||
+    open.some((id) => !priorities.has(id))
+  )
+    throw new PriorityError(
+      "開いているタスクをすべて 1 回ずつ渡してください。task plan で読んでからやり直してください。",
+    );
+  return priorities;
 }
 
 /** A new task's default: below the lowest open one (0 with none open). */
@@ -55,12 +76,7 @@ function openValues(
   except: number | undefined,
 ): number[] {
   return tasks
-    .filter(
-      (one) =>
-        one.done === undefined &&
-        one.id !== except &&
-        one.priority !== undefined,
-    )
+    .filter((one) => one.id !== except && one.priority !== undefined)
     .map((one) => one.priority!);
 }
 
@@ -96,10 +112,7 @@ export function resolvePriority(
       throw new PriorityError(
         `a priority is a finite number, not ${String(value)}.`,
       );
-    const holder = tasks.find(
-      (one) =>
-        one.done === undefined && one.id !== id && one.priority === value,
-    );
+    const holder = tasks.find((one) => one.id !== id && one.priority === value);
     if (holder !== undefined) {
       const at = others.indexOf(value);
       const above = between(value, others[at + 1]);
@@ -116,11 +129,7 @@ export function resolvePriority(
       `${taskMark(anchorId)} cannot be placed next to itself.`,
     );
   const anchor = tasks.find((one) => one.id === anchorId);
-  if (
-    anchor === undefined ||
-    anchor.done !== undefined ||
-    anchor.priority === undefined
-  )
+  if (anchor === undefined || anchor.priority === undefined)
     throw new PriorityError(
       `${taskMark(anchorId)} is not an open task: there is no place next to it.`,
     );

@@ -2,8 +2,12 @@ import { taskMark } from "../../model/orchestrationIds.js";
 import { cutTo } from "../../model/cutText.js";
 import { shortId } from "../../model/idNames.js";
 import type { AgentId } from "../../model/ids.js";
-import type { WaitJudged, WaitVerdict } from "../../model/waitVerdict.js";
-import { WAIT_CHECK_MS } from "../../model/waitVerdict.js";
+import {
+	WAIT_CHECK_MS,
+	type OnlyWaits,
+	type WaitJudged,
+	type WaitVerdict,
+} from "../../model/waitVerdict.js";
 import { memberCondition } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
 import {
@@ -89,7 +93,7 @@ export class WaitChecks {
 	 * What the watch last judged of each open agent, as the task's lines say it
 	 * (`verdictOf`): a reading of its turn, never kept past DevHub's own run.
 	 */
-	readonly #verdicts = new Map<string, WaitJudged>();
+	readonly #verdicts = new Map<AgentId, WaitJudged>();
 
 	/** The last verdict on how an agent of `task` waits (`task show`, `board`, `status`); undefined: none judged. */
 	verdictOf(task: Task): WaitJudged | undefined {
@@ -100,7 +104,7 @@ export class WaitChecks {
 			>((last, one) => (last === undefined || one.at > last.at ? one : last), undefined);
 	}
 
-	readonly #waitChecking = new Set<string>();
+	readonly #waitChecking = new Set<AgentId>();
 
 	/** When each member watched is looked at next (`DuePart`); one whose look failed, at its act's time (`TaskActs`). */
 	moments(): readonly number[] {
@@ -160,7 +164,7 @@ export class WaitChecks {
 	watchWaiting(agents: readonly Agent[], now: number): void {
 		const { summarize: judge, activity: read } = this.ports.host;
 		if (this.ports.network.away) return;
-		const live = new Set<string>(agents.map((one) => one.id));
+		const live = new Set<AgentId>(agents.map((one) => one.id));
 		for (const id of [...this.#waitChecks.keys()])
 			if (!live.has(id)) this.#waitChecks.delete(id);
 		for (const id of [...this.#verdicts.keys()])
@@ -351,7 +355,7 @@ export class WaitChecks {
 	#waitAgain(
 		task: Task,
 		agent: Agent,
-		verdict: "background" | "foreground",
+		verdict: OnlyWaits,
 		excerpt: string,
 	): void {
 		const raised = this.ports.troubles().raiseByDevhub({

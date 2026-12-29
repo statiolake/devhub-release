@@ -132,6 +132,14 @@ describe("a local HTML file opened in a browser", () => {
 		expect(p.openInBuiltin).not.toHaveBeenCalled();
 	});
 
+	it("says a file that cannot be looked at as that, not as not there", async () => {
+		// A name longer than any file system takes: `stat` refuses it.
+		await expect(localKindOf(`/${"a".repeat(300)}.html`)).rejects.toThrow(
+			/読み込めませんでした/u,
+		);
+		expect(await localKindOf("/not/there.html")).toBe("absent");
+	});
+
 	it("resolves symlinks on the real file system before deciding", async () => {
 		const base = realpathSync(mkdtempSync(join(tmpdir(), "file-in-browser-")));
 		try {

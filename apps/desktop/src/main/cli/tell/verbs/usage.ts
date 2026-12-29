@@ -2,9 +2,9 @@
  * `usage`: the plans' limits, and who used how many tokens.
  */
 
+import type { TokenQuery } from "../../../../model/tokenUsage.js";
 import { usageJson, usageText } from "../usage.js";
 import { tokensJson, tokensText } from "../tokens.js";
-import type { TokenQueryWire } from "../../../../ipc/tokenUsage.js";
 import type { TellCommand } from "../command.js";
 import type { VerbTable } from "../call.js";
 import type { TellAnswer, TellClock, TellPorts } from "../ports.js";
@@ -36,7 +36,7 @@ async function tokens(
 ): Promise<TellAnswer> {
 	const now = clock.now();
 	const { since } = command;
-	const query: TokenQueryWire =
+	const query: TokenQuery =
 		"range" in since
 			? { range: since.range, by: command.by }
 			: {

@@ -21,7 +21,7 @@
 import type { ShellPalette } from "../palette.js";
 import { BUILTIN_THEME_ROWS } from "./builtinThemes.generated.js";
 import {
-  contrast,
+  clearer,
   isDark,
   mix,
   normalizeHex,
@@ -205,13 +205,9 @@ export function shellPaletteOfTheme(theme: Theme): ShellPalette {
       : shiftLightness(ground, -0.04);
   const blue = theme.palette[4] ?? theme.foreground;
   const brightBlue = theme.palette[12] ?? blue;
-  const picked =
-    contrast(blue, ground) >= contrast(brightBlue, ground) ? blue : brightBlue;
+  const picked = clearer(blue, brightBlue, ground);
   const accent = withContrast(picked, ground, TEXT_CONTRAST);
-  const accentInk =
-    contrast(ground, accent) >= contrast(theme.foreground, accent)
-      ? ground
-      : theme.foreground;
+  const accentInk = clearer(ground, theme.foreground, accent);
   // The Editor's own severity roles (`extensionRoles`), read as ink on the
   // ground: the same red in a squiggle, a notice and a failed tool. 5.1:1
   // on the ground, so it still reads at 4.5:1 on its own faint wash (an

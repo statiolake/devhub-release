@@ -5,7 +5,7 @@
  * follows its own.
  *
  * A link is followed by the function a chip is
- * (`model/devhubLinkNavigation.ts`), so it is the same explicit move from
+ * (`ipc/devhubLinkNavigation.ts`), so it is the same explicit move from
  * wherever it was clicked. One that leads nowhere is one notice,
  * `link_unavailable`, saying why.
  *
@@ -13,13 +13,13 @@
  * (`answerLinkCalls`).
  */
 
+import { putClipboardText } from "./clipboardText.js";
+import { namedFailureAt } from "../../model/failure.js";
 import { raised } from "../../model/raised.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { quotedUrl } from "../../model/outsideLinks.js";
-import { electron } from "../electron.js";
 import { closedLine, closedLink } from "../../model/archive.js";
 import {
-	notALink,
 	formatDevhubLink,
 	isDevhubLink,
 	linkToTarget,
@@ -30,19 +30,16 @@ import {
 	linkTargetName,
 	type DevhubLink,
 	type LinkPlaces,
+	isArchived,
+	linkRead,
 } from "../../model/devhubLink.js";
 import {
 	linkPlaces,
 	navigateLink,
 	type LinkNavigationPorts,
-} from "../../model/devhubLinkNavigation.js";
-import { agentId as parseAgentId, type AgentId } from "../../model/ids.js";
-import {
-	errorWireAt,
-	NamedFailure,
-	withDetail,
-	failureText,
-} from "../../model/failure.js";
+} from "../../ipc/devhubLinkNavigation.js";
+import { type AgentId, type SessionId } from "../../model/ids.js";
+import { NamedFailure, failureText } from "../../model/failure.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
 import {
 	type ItemKindWire,
@@ -52,14 +49,14 @@ import {
 import { COPIED_SHOWN_MS } from "../../model/noticeWords.js";
 import { onlyNamed } from "../../model/idNames.js";
 import { aliasedAgent, closedAgentLink } from "../../model/recentlyClosed.js";
-import { credentialsMissing, readGitHubToken } from "./ghCli.js";
+import { heldToken, readGitHubToken } from "./ghCli.js";
 import { readItemKinds } from "./github.js";
 
 import type { AppModel } from "../../model/appModel.js";
-import type { UserIntent } from "../../model/intents.js";
+import { goTo, type UserIntent } from "../../model/intents.js";
 import { type AppSnapshotWire, pageIntent } from "../../ipc/appShell.js";
 import type { BesidesModel } from "../../model/stateRecord.js";
-import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import type { BoardWire } from "../orchestrator/boardWire.js";
 import type { OrchestratorService } from "../orchestrator/orchestratorService.js";
 import type { LinkedFiles } from "./linkedFiles.js";
@@ -75,7 +72,7 @@ const LINK_COPIED_CONDITION = "link_copied";
 
 /** A link from outside that leads nowhere: one notice, and why. */
 function linkUnavailable(detail: string): NamedFailure {
-	return new NamedFailure(withDetail(errorWireAt("link_unavailable"), detail));
+	return namedFailureAt("link_unavailable", detail);
 }
 
 export interface DevhubLinksPorts {
@@ -97,8 +94,8 @@ export interface DevhubLinksPorts {
 	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
 	readonly openLinkedFile: LinkedFiles["openLinkedFile"];
 	/** The session an Agent's CLI is running now. */
-	readonly sessionNow: (agentId: AgentId) => Promise<string | undefined>;
-	readonly queueReopen: RecentlyClosed["queueReopen"];
+	readonly sessionNow: (agentId: AgentId) => Promise<SessionId | undefined>;
+	readonly reopenEntry: RecentlyClosed["reopenEntry"];
 	/** Put DevHub in front of whatever the person was looking at. */
 	readonly bringToFront: () => void;
 }
@@ -124,10 +121,9 @@ export class DevhubLinks {
 
 	/** What Copy Link (or Copy Markdown Link) puts on a clipboard for a `devhub:` link: the window's, or a phone's. */
 	devhubLinkText(text: string, markdown: boolean): string {
-		const parsed = parseDevhubLink(text);
-		if (!parsed.ok) throw notALink(text, parsed.problem);
-		const found = resolveDevhubLink(parsed.link, this.#devhubLinkPlaces());
-		const link = found.found ? linkToTarget(found.target) : parsed.link;
+		const read = linkRead(text, parseDevhubLink(text));
+		const found = resolveDevhubLink(read, this.#devhubLinkPlaces());
+		const link = found.found ? linkToTarget(found.target) : read;
 		return markdown
 			? markdownDevhubLink(
 					found.found ? linkTargetName(found.target) : "",
@@ -142,7 +138,7 @@ export class DevhubLinks {
 	 * (`shell/conversation/linkMenu.ts`), and `copyDevhubLink`'s copy.
 	 */
 	async copyText(text: string): Promise<void> {
-		await electron.clipboard.writeText(text);
+		await putClipboardText(text);
 		clearTimeout(this.#linkCopiedTimer);
 		// Copied again: a new toast, not the old one's words changed.
 		this.#ports.notices.resolve(LINK_COPIED_CONDITION);
@@ -185,7 +181,7 @@ export class DevhubLinks {
 	 * a browser, `open devhub:agent/…` (`main/shell/openFromUrl.ts`).
 	 *
 	 * The window comes to the front, then the link is followed the way a
-	 * chip in DevHub is (`model/devhubLinkNavigation.ts`): the same intents,
+	 * chip in DevHub is (`ipc/devhubLinkNavigation.ts`): the same intents,
 	 * as an explicit move, so Back returns to where the window was. A link
 	 * to an Agent that has been closed reopens it, resuming its session, when
 	 * it can be (`openClosedAgentLink`). Anything else that leads nowhere is
@@ -212,10 +208,9 @@ export class DevhubLinks {
 			return;
 		}
 		// A task or escalation that closed: what it was (the archive).
-		const closed =
-			link.kind === "task" || link.kind === "escalation"
-				? this.#ports.orchestrator().closed(link)
-				: undefined;
+		const closed = isArchived(link)
+			? this.#ports.orchestrator().closed(link)
+			: undefined;
 		throw linkUnavailable(
 			closed !== undefined
 				? `${formatDevhubLink(link)}: ${closedLine(closed)} — 閉じたものは読むだけです`
@@ -243,7 +238,7 @@ export class DevhubLinks {
 	 * (`agent_aliases`): that one is selected. One that is closed and on
 	 * Recently Closed is reopened at once, resuming its session — what the
 	 * link asks for, and undone by closing it again — through the same
-	 * reopen `Cmd+Q Shift+T` makes (`queueReopen`), which says what it could
+	 * reopen `Cmd+Q Shift+T` makes (`reopenEntry`), which says what it could
 	 * not bring back; then it is selected. One closed with its Workspace
 	 * brings the Workspace back, which is undoing that close. One that cannot
 	 * be resumed, or that DevHub no longer remembers, is said to be gone.
@@ -253,7 +248,7 @@ export class DevhubLinks {
 		places: LinkPlaces,
 	): Promise<void> {
 		const ports = this.#linkNavigationPorts();
-		const selectIfOpen = async (id: string | undefined): Promise<boolean> => {
+		const selectIfOpen = async (id: AgentId | undefined): Promise<boolean> => {
 			if (id === undefined) return false;
 			const open = resolveDevhubLink({ kind: "agent", agent: id }, places);
 			if (!open.found) return false;
@@ -263,7 +258,7 @@ export class DevhubLinks {
 		const decided = closedAgentLink(link.agent, {
 			aliases: this.#ports.state().agent_aliases,
 			stack: this.#ports.state().recently_closed,
-			isOpen: (id) => this.#ports.model().agent(parseAgentId(id)) !== undefined,
+			isOpen: (id) => this.#ports.model().agent(id) !== undefined,
 		});
 		if (decided.kind === "successor") {
 			await selectIfOpen(decided.agentId);
@@ -275,34 +270,23 @@ export class DevhubLinks {
 		if (await selectIfOpen(await this.agentRunningSession(decided.session)))
 			return;
 		const { entry, agent: closed } = decided;
-		await this.#ports.queueReopen(() =>
-			this.#ports.state().recently_closed.includes(entry) ? entry : undefined,
-		);
+		await this.#ports.reopenEntry(entry);
 		// The reopen said what went wrong, if anything did; what came back is
 		// selected, as the link asked.
 		const back = aliasedAgent(
 			this.#ports.state().agent_aliases,
 			closed.agent_id ?? link.agent,
 		);
-		if (
-			back !== undefined &&
-			this.#ports.model().agent(parseAgentId(back)) !== undefined
-		)
-			await this.#ports.dispatch({
-				type: "select_context",
-				context: { kind: "agent", agentId: parseAgentId(back) },
-				reason: "explicit",
-			});
+		if (back !== undefined && this.#ports.model().agent(back) !== undefined)
+			await this.#ports.dispatch(goTo({ kind: "agent", agentId: back }));
 	}
 
 	/**
 	 * The open Agent whose CLI is running `session` (named by its id,
 	 * `onlyNamed`), if one is: what a `devhub:session` link shows.
 	 */
-	async agentRunningSession(session: string): Promise<string | undefined> {
-		const agents = this.#ports
-			.model()
-			.workspaces.flatMap((workspace) => workspace.agents);
+	async agentRunningSession(session: SessionId): Promise<AgentId | undefined> {
+		const agents = this.#ports.model().agents;
 		const running = await Promise.all(
 			agents.map(async (agent) => ({
 				id: agent.id,
@@ -335,10 +319,7 @@ export interface LinkCallParts {
 }
 
 /** Answers `LINK_CALLS`. */
-export function answerLinkCalls(
-	ipc: Pick<PageIpc, "handle" | "on">,
-	parts: LinkCallParts,
-): void {
+export function answerLinkCalls(ipc: PageAnswers, parts: LinkCallParts): void {
 	answerCalls(ipc, LINK_CALLS, {
 		openLink: async (url, target, where) => {
 			// A `devhub:` link is a place inside DevHub, never the system's to
@@ -367,8 +348,7 @@ export function answerLinkCalls(
 			const credentials = await readGitHubToken(parts.launchEnvironment());
 			if (credentials.kind === "unauthenticated")
 				return items.map((): ItemKindWire => "unknown");
-			if (credentials.kind !== "token") throw credentialsMissing(credentials);
-			return readItemKinds(items, credentials.token);
+			return readItemKinds(items, heldToken(credentials));
 		},
 		copyDevhubLink: (link, markdown) =>
 			parts.links.copyDevhubLink(link, markdown),

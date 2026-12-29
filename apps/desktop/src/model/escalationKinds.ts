@@ -4,9 +4,18 @@
  * DevHub does by rule on one of them (`KIND_CARDS`).
  */
 
+import { sameList } from "./sameList.js";
+import { isOneOf } from "./oneOf.js";
 import type { Raised } from "./raised.js";
 import { type RowKind, isRowKind, marksOfCard } from "./condition.js";
 import { refuse } from "./escalationChecks.js";
+
+const TO_BE_MENDED = "直してほしい";
+
+const GO_AHEAD = "すすめてよい";
+
+const SHOW_EVIDENCE =
+  "証拠 (実際の出力、テストや CI の結果、スクリーンショット、PR) を見せる。";
 
 /**
  * What an agent asks (`escalation new`), named by what it carries — never
@@ -120,11 +129,7 @@ export function optionsProblem(
   const own = KIND_CARDS[kind].options;
   if (own === undefined || options === undefined || options.length === 0)
     return undefined;
-  if (
-    options.length === own.length &&
-    options.every((one, index) => one === own[index])
-  )
-    return undefined;
+  if (sameList(options, own)) return undefined;
   const flag = (ASKED_KIND_FLAG as Partial<Record<EscalationKind, string>>)[
     kind
   ];
@@ -132,7 +137,7 @@ export function optionsProblem(
 }
 
 export function isEscalationKind(kind: string): kind is EscalationKind {
-  return (ESCALATION_KINDS as readonly string[]).includes(kind);
+  return isOneOf(ESCALATION_KINDS, kind);
 }
 
 /** One thing said in both languages: Japanese for the charter and the texts DevHub injects, English for the skills, `--help` and the spec. */
@@ -265,6 +270,19 @@ export interface SuppressedEvent extends EventSuppression {
   readonly at: number;
 }
 
+/** Whether two mutes are of the same event about the same subject. */
+export function sameMute(a: EventSuppression, b: EventSuppression): boolean {
+  return a.event === b.event && a.subject === b.subject;
+}
+
+/** `mutes` with `mute`: one for each event and subject, the latest. */
+export function withMute(
+  mutes: readonly SuppressedEvent[],
+  mute: SuppressedEvent,
+): readonly SuppressedEvent[] {
+  return [...mutes.filter((one) => !sameMute(one, mute)), mute];
+}
+
 /** Whether a row of kind `kind` with marks `marks` is under mute `one`. */
 export function mutes(
   one: EventSuppression,
@@ -291,8 +309,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
     asked: "ただの問い",
     raisedBy:
       "a member or the leader (`escalation new` with neither `--step` nor `--event`); DevHub, for a member's CLI's permission prompt or question (the leader's `agent forward` too)",
-    memberNote:
-      'マスターに聞くことの基本形: `escalation new --task N --title "顧客に連絡してよいか" --body -`。ボタンは自分で付ける (`--option TEXT` を繰り返す。8 つまで)。どの答えも何も記録せず、答えはリーダーに届く。何が要るか、どこで (どのマシン、どのコマンド)、答えのあと何が進むかを書く。秘密そのものは書かない。証拠 (実際の出力、テストや CI の結果、スクリーンショット、PR) を見せる。',
+    memberNote: `マスターに聞くことの基本形: \`escalation new --task N --title "顧客に連絡してよいか" --body -\`。ボタンは自分で付ける (\`--option TEXT\` を繰り返す。8 つまで)。どの答えも何も記録せず、答えはリーダーに届く。何が要るか、どこで (どのマシン、どのコマンド)、答えのあと何が進むかを書く。秘密そのものは書かない。${SHOW_EVIDENCE}`,
   },
   approval: {
     kind: "approval",
@@ -306,17 +323,16 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
     },
     asked: "工程の承認 (`--step S`)",
     raisedBy: "a member or the leader (`escalation new … --step S`)",
-    options: ["すすめてよい", "直してほしい"],
+    options: [GO_AHEAD, TO_BE_MENDED],
     specials: [
       {
-        button: "すすめてよい",
+        button: GO_AHEAD,
         effect: "approve",
         leaderActs: true,
         does: 'records the step (`Task.approvals`), which lets the task pass the state that needs it once ("Workflows")',
       },
     ],
-    memberNote:
-      "タスクのワークフローの工程を名指す問い (`--step <工程>`: 状態の `approval` = 入るとき、`exit_approval` = 出るとき。`task show` が示す)。ワークフローにない工程は断られる。マスターの「すすめてよい」で承認が記録され、タスクはその工程を一度だけ通れる (工程を出ると使い切る)。証拠 (実際の出力、テストや CI の結果、スクリーンショット、PR) を見せる。",
+    memberNote: `タスクのワークフローの工程を名指す問い (\`--step <工程>\`: 状態の \`approval\` = 入るとき、\`exit_approval\` = 出るとき。\`task show\` が示す)。ワークフローにない工程は断られる。マスターの「${GO_AHEAD}」で承認が記録され、タスクはその工程を一度だけ通れる (工程を出ると使い切る)。${SHOW_EVIDENCE}`,
   },
   done: {
     kind: "done",
@@ -325,7 +341,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       en: "the work is finished, nothing left",
     },
     raisedBy: "`task done` (never `escalation new`)",
-    options: ["完了", "直してほしい"],
+    options: ["完了", TO_BE_MENDED],
     specials: [
       {
         button: "完了",
@@ -384,8 +400,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
         does: 'the event is no longer told (`Task.suppressed`) until its condition is read false once, or the task ends ("What an agent may ask early: `suppress_event`")',
       },
     ],
-    memberNote:
-      "DevHub の通知が誤っていると考えるとき (作業の外の原因で落ち続ける CI など)、通知が名指したとおりにイベントを書く (`--event ci_failing` など。1 つの PR についてだけなら `--pr URL`)。マスターの「通知を止めてよい」で、条件が一度偽と読まれるまで止まる。ほかの答えなら通知は続く。",
+    memberNote: `DevHub の通知が誤っていると考えるとき (作業の外の原因で落ち続ける CI など)、通知が名指したとおりにイベントを書く (\`--event ci_failing\` など。1 つの PR についてだけなら \`--pr URL\`)。マスターの「${SUPPRESS_YES}」で、条件が一度偽と読まれるまで止まる。ほかの答えなら通知は続く。`,
   },
   browser_handover: {
     kind: "browser_handover",
@@ -420,8 +435,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
     },
     raisedBy: "DevHub (its question about a secret, for a member)",
     options: [CREDENTIAL_DECLINE],
-    buttonsOnly:
-      "ここには文章を書けません（書いたものは残り、リーダーも読みます）。「断る」を押すか、DevHub のウインドウに出ている確認のフォームで答えてください。",
+    buttonsOnly: `ここには文章を書けません（書いたものは残り、リーダーも読みます）。「${CREDENTIAL_DECLINE}」を押すか、DevHub のウインドウに出ている確認のフォームで答えてください。`,
     specials: [
       {
         button: CREDENTIAL_DECLINE,

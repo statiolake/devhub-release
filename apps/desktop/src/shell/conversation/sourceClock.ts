@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { useNow } from "../useNow";
+import { createContext, useContext } from "react";
 
 /**
  * The clock every duration the conversation draws is counted by.
@@ -30,13 +31,5 @@ export function sourceClockLead(asOf: number | undefined): number {
  */
 export function useSourceNow(ticking: boolean): number {
   const { lead, shown } = useContext(SourceClock);
-  const [now, setNow] = useState(() => Date.now() + lead);
-  const counting = ticking && shown;
-  useEffect(() => {
-    if (!counting) return;
-    setNow(Date.now() + lead);
-    const timer = window.setInterval(() => setNow(Date.now() + lead), 1000);
-    return () => window.clearInterval(timer);
-  }, [counting, lead]);
-  return now;
+  return useNow(1000, ticking && shown) + lead;
 }

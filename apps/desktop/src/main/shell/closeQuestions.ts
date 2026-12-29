@@ -7,9 +7,9 @@
 import type { AppOutcomeWire } from "../../ipc/appShell.js";
 import type { AppModel } from "../../model/appModel.js";
 import {
-	agentId as parseAgentId,
-	workspaceId as parseWorkspaceId,
 	type WorkspaceId,
+	type AgentId,
+	type AgentProfileId,
 } from "../../model/ids.js";
 import { abbreviateHome } from "../../model/location.js";
 import type {
@@ -17,13 +17,14 @@ import type {
 	WorktreeDisposition,
 	UserIntent,
 } from "../../model/intents.js";
-import type { HomeOf } from "../../model/wire.js";
+import type { HomeOf } from "./snapshotWire.js";
 import type { PersonsAct } from "../questions/personsAct.js";
 import { closingFolder, worktreeRemoval } from "../../model/worktrees.js";
 import type { AgentProfiles } from "./agentProfiles.js";
 import { pagesClosed } from "./lifecycle.js";
 import type { RepositoryStatusWatcher } from "./repositoryStatus.js";
 import { shellWindow } from "./shellWindow.js";
+import type { WorktreeAnswer } from "../../ipc/picker.js";
 
 export interface CloseQuestionsPorts {
 	/** The model as it is when asked. */
@@ -94,18 +95,16 @@ export class CloseQuestions {
 	 * nothing at all, and the two-sheet case is exactly the case where two
 	 * different things were at stake.
 	 */
-	async closeWorkspaceOrWorktree(workspaceId: string): Promise<void> {
+	async closeWorkspaceOrWorktree(workspaceId: WorkspaceId): Promise<void> {
 		const act = shellWindow().modals.act();
 		// Whether there is anything to ask rests on what is in the folder now.
 		await this.#ports.repositories().checkoutLooked(workspaceId);
-		const workspace = this.#ports
-			.model()
-			.workspace(parseWorkspaceId(workspaceId));
+		const workspace = this.#ports.model().workspace(workspaceId);
 		if (!workspace) return;
 		// The orchestrator holds it too: the person only lets go of it
 		// (`Coordinator.closeWorkspace`), so there is no folder to ask about.
 		// Nor has one that is not open.
-		if ((workspace.pinned && workspace.managed) || !workspace.opened) {
+		if (workspace.heldByBoth || !workspace.opened) {
 			await this.#closeWorkspace(workspaceId, "keep", act);
 			return;
 		}
@@ -159,7 +158,7 @@ export class CloseQuestions {
 	 */
 	async answerWorktreeClose(
 		workspaceId: WorkspaceId,
-		answer: "close" | "delete",
+		answer: WorktreeAnswer,
 	): Promise<AppOutcomeWire> {
 		const act = shellWindow().modals.act();
 		const settled = await this.#ports.dispatch({
@@ -184,7 +183,7 @@ export class CloseQuestions {
 	 * unsaved editor — did nothing at all and said nothing about why.
 	 */
 	#closeWorkspace(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		worktree: WorktreeDisposition,
 		act: PersonsAct,
 	): Promise<void> {
@@ -196,7 +195,7 @@ export class CloseQuestions {
 		return this.#asked(
 			{
 				type: "request_close_workspace",
-				workspaceId: parseWorkspaceId(workspaceId),
+				workspaceId: workspaceId,
 				worktree,
 				byPerson: true,
 			},
@@ -213,13 +212,13 @@ export class CloseQuestions {
 	 * `confirm_close_agent` — the chord is another way to press the row's button
 	 * and not a second way to close an Agent.
 	 */
-	closeAgent(agentId: string): Promise<void> {
+	closeAgent(agentId: AgentId): Promise<void> {
 		const act = shellWindow().modals.act();
 		// An idle Agent is closed without a question — the model decides
 		// that, from `closingInterruptsNothing` — and then there is no
 		// confirmation in the outcome and nothing to open.
 		return this.#asked(
-			{ type: "request_close_agent", agentId: parseAgentId(agentId) },
+			{ type: "request_close_agent", agentId: agentId },
 			act,
 			agentId,
 		);
@@ -230,10 +229,10 @@ export class CloseQuestions {
 	 * Restart Session does: `/restart` and the chord cannot draw the question,
 	 * so it goes on the modal layer with the same token (`closeAgent`).
 	 */
-	async restartAgent(agentId: string): Promise<void> {
+	async restartAgent(agentId: AgentId): Promise<void> {
 		const act = shellWindow().modals.act();
 		await this.#asked(
-			{ type: "restart_agent", agentId: parseAgentId(agentId) },
+			{ type: "restart_agent", agentId: agentId },
 			act,
 			agentId,
 		);
@@ -244,13 +243,16 @@ export class CloseQuestions {
 	 * command line's `agent_profile:<id>`): asked first, on the one sheet,
 	 * when the Agent is busy, as Restart Session is.
 	 */
-	async switchProfile(agentId: string, profileId: string): Promise<void> {
+	async switchProfile(
+		agentId: AgentId,
+		profileId: AgentProfileId,
+	): Promise<void> {
 		const act = shellWindow().modals.act();
 		const { profile } = await this.#ports
 			.profiles()
 			.toSwitchTo(agentId, profileId);
 		await this.#asked(
-			{ type: "restart_agent", agentId: parseAgentId(agentId), profile },
+			{ type: "restart_agent", agentId: agentId, profile },
 			act,
 			agentId,
 		);
@@ -260,7 +262,7 @@ export class CloseQuestions {
 	async #asked(
 		intent: UserIntent,
 		act: PersonsAct,
-		agentId?: string,
+		agentId?: AgentId,
 	): Promise<void> {
 		this.raise(
 			this.#ports.outcomeOf(await this.#ports.dispatch(intent)),
@@ -284,7 +286,7 @@ export class CloseQuestions {
 	raise(
 		outcome: AppOutcomeWire,
 		act: PersonsAct,
-		agentId?: string,
+		agentId?: AgentId,
 	): AppOutcomeWire {
 		if (outcome.kind === "confirmation_required") {
 			if (pagesClosed()) {

@@ -85,10 +85,7 @@ export function formatSnapshot(
 			node.backendDOMNodeId === undefined
 				? ""
 				: ` [ref=${refOf(node.backendDOMNodeId)}]`;
-		const value =
-			node.value?.value !== undefined && String(node.value.value) !== ""
-				? String(node.value.value)
-				: undefined;
+		const value = valueOf(node);
 		const url =
 			node.backendDOMNodeId === undefined
 				? undefined
@@ -134,7 +131,7 @@ export function withoutValues(nodes: readonly AxNode[]): readonly AxNode[] {
 			(one) => one.name === "editable" && one.value.value !== "",
 		);
 		const held =
-			node.value?.value === undefined || String(node.value.value) === ""
+			valueOf(node) === undefined
 				? node
 				: { ...node, value: { value: HELD_VALUE } };
 		// A field's text is its children's too.
@@ -157,4 +154,10 @@ export function refNode(ref: string): number {
 			`${ref} は ref ではありません。ref は 'devhub --tell browser snapshot' で得る e123 のような形です。`,
 		);
 	return Number(match[1]);
+}
+
+/** What a field holds, as text; none where it is empty. */
+function valueOf(node: AxNode): string | undefined {
+	const held = String(node.value?.value ?? "");
+	return held === "" ? undefined : held;
 }

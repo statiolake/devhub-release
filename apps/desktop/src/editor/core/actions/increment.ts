@@ -6,13 +6,18 @@
  * when there is none at any cursor. Cursors on one number change it once.
  */
 
+import { rangeInLine } from "../../../model/rangeInLine";
 import type { ChangeContext, EditRef } from "../context";
 import { nrformats } from "../options/nrformats";
 import { defineAction } from "../registry";
 import { addToNumber } from "../text";
 
+/** The formats `editor.number_formats` names. */
+export const numberFormats = (ctx: ChangeContext): readonly string[] =>
+  ctx.option(nrformats).split(",");
+
 function add(ctx: ChangeContext, delta: number): void {
-  const formats = ctx.option(nrformats).split(",");
+  const formats = numberFormats(ctx);
   const done = new Map<string, EditRef>();
   let changed = false;
   ctx.cursors.cursors.forEach((cursor, index) => {
@@ -29,12 +34,7 @@ function add(ctx: ChangeContext, delta: number): void {
     let ref = done.get(id);
     if (!ref) {
       ref = ctx.edit(
-        {
-          startLineNumber: lineNumber,
-          startColumn: edit.start + 1,
-          endLineNumber: lineNumber,
-          endColumn: edit.end + 1,
-        },
+        rangeInLine(lineNumber, edit.start + 1, edit.end + 1),
         edit.text,
       );
       done.set(id, ref);

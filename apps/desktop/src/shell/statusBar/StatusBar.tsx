@@ -5,6 +5,9 @@
  * registered (`registry.ts`) and nothing of its own.
  */
 
+import { clamp } from "../../model/clamp";
+import { keysBack, isNowhere, isWithin } from "../window/focusAt";
+import { tabStops } from "../accessibility/tabStops";
 import { Segmented } from "../components/Segmented";
 import {
   useCallback,
@@ -17,10 +20,11 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import type { LayoutRect } from "../../model/geometry";
+import { type LayoutRect, placedAt } from "../../model/geometry";
 import { leavesBy } from "../components/shell/leavesBy";
 import { useDropped } from "../components/useDropped";
 import { useFloatSlot } from "../window/floats";
+import { useOutsidePress } from "../window/outsidePress";
 import { Lingers, motionMs, useLingeringOne } from "../motion";
 import { hintParts } from "./linkHint";
 import {
@@ -77,16 +81,12 @@ export function fitted(
 /** Where a card hangs (`StatusBar`): see `cardPlace` and `fittedPlace`. */
 export interface CardPlace {
   readonly id: string;
-  readonly edge: "left" | "right";
+  readonly edge: StatusItem["side"];
   /** From the bar's `edge` to the card's edge on that side. */
   readonly at: number;
   /** From the card's `edge` to its item's middle: where its tail points. */
   readonly tail: number;
 }
-
-/** What takes the keys first in a card. */
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
 
 /**
  * A card hangs from its item's edge on the side of the bar the item is on
@@ -127,7 +127,12 @@ export function fittedPlace(
   bar: number,
   inset: number,
 ): CardPlace {
-  const at = Math.max(inset, Math.min(place.at, bar - inset - width));
+  const at = clamp(
+    place.at,
+    inset,
+    // One wider than there is room for starts on the inset it hangs from.
+    Math.max(inset, bar - inset - width),
+  );
   return at === place.at
     ? place
     : { ...place, at, tail: place.tail + (place.at - at) };
@@ -194,7 +199,7 @@ export function StatusBar({
   const open = items.find((one) => one.id === card?.id && one.card);
   const cardElement = useRef<HTMLDivElement>(null);
   // Where the keys were when the card opened: where they go back.
-  const before = useRef<HTMLElement | undefined>(undefined);
+  const before = useRef<(() => void) | undefined>(undefined);
   /**
    * The card closed. By the keys or its item (`giveBack`), the keys go
    * back where they were before it opened (or to the pane); by a press or
@@ -203,10 +208,8 @@ export function StatusBar({
   const close = (giveBack: boolean) => {
     setCard(undefined);
     if (!giveBack) return;
-    const was = before.current;
+    (before.current ?? back)();
     before.current = undefined;
-    if (was?.isConnected === true) was.focus();
-    else back();
   };
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -221,12 +224,8 @@ export function StatusBar({
       return;
     }
     const active = document.activeElement;
-    if (
-      active instanceof HTMLElement &&
-      active !== document.body &&
-      cardElement.current?.contains(active) !== true
-    )
-      before.current = active;
+    if (!isNowhere(active) && cardElement.current?.contains(active) !== true)
+      before.current = keysBack(back);
     setCard(cardPlace(item.id, own, target));
   };
   const openId = open?.id;
@@ -240,7 +239,7 @@ export function StatusBar({
     if (openId === undefined) return;
     const own = cardElement.current;
     if (own === null || own.contains(document.activeElement)) return;
-    (own.querySelector<HTMLElement>(FOCUSABLE) ?? own).focus();
+    (tabStops(own)[0] ?? own).focus();
   }, [openId, slot]);
   // The card is placed again by what is drawn: by its own width, known
   // only once it is drawn (a card wider than the room on its item's side
@@ -277,42 +276,33 @@ export function StatusBar({
   useEffect(() => {
     if (!gone) return;
     setCard(undefined);
-    const active = document.activeElement;
     before.current = undefined;
-    if (active === null || active === document.body) back();
+    if (isNowhere(document.activeElement)) back();
   }, [gone, back]);
+  useOutsidePress(
+    openId !== undefined,
+    () => {
+      closeRef.current(false);
+    },
+    [cardElement],
+    (pressed) =>
+      element.current?.contains(pressed) === true &&
+      pressed.closest<HTMLElement>("[data-item]")?.dataset["item"] === openId,
+  );
   useEffect(() => {
     if (openId === undefined) return undefined;
-    const inCard = (target: EventTarget | null) =>
-      target instanceof Node && cardElement.current?.contains(target) === true;
-    // A press anywhere but the card and its own item (which closes it by
-    // its press) closes it.
-    const away = (event: PointerEvent) => {
-      if (inCard(event.target)) return;
-      if (
-        event.target instanceof Element &&
-        element.current?.contains(event.target) === true &&
-        event.target.closest<HTMLElement>("[data-item]")?.dataset["item"] ===
-          openId
-      )
-        return;
-      closeRef.current(false);
-    };
     // The keys going anywhere outside the bar and its card close it: a
     // press that no pointer event of this document hears (in a browser's
     // page, in a web frame of another pane) still moves them.
     const left = (event: FocusEvent) => {
       if (
-        event.target instanceof Node &&
-        element.current?.contains(event.target) !== true &&
-        !inCard(event.target)
+        !isWithin(element.current, event.target) &&
+        !isWithin(cardElement.current, event.target)
       )
         closeRef.current(false);
     };
-    document.addEventListener("pointerdown", away, true);
     document.addEventListener("focusin", left, true);
     return () => {
-      document.removeEventListener("pointerdown", away, true);
       document.removeEventListener("focusin", left, true);
     };
   }, [openId]);
@@ -328,12 +318,7 @@ export function StatusBar({
       role="toolbar"
       aria-label="ステータスバー"
       data-page={page}
-      style={{
-        left: `${String(rect.x)}px`,
-        top: `${String(rect.y)}px`,
-        width: `${String(rect.width)}px`,
-        height: `${String(rect.height)}px`,
-      }}
+      style={placedAt(rect)}
       onKeyDown={keys}
       // A press leaves the keys where they are (a card's text is selected
       // and its links pressed as anywhere; a popup takes them while its
@@ -351,7 +336,7 @@ export function StatusBar({
         : createPortal(
             <div
               ref={cardElement}
-              className="status-bar-card"
+              className="mac-float status-bar-card"
               role="dialog"
               aria-label={drawnCard.item.open.tooltip}
               tabIndex={-1}
@@ -438,7 +423,7 @@ function Hint({ to }: { readonly to: string }) {
 }
 
 /** Where the keys were when a popup of the bar was pressed: given back once chosen. */
-const popupKeys: { current: HTMLElement | undefined } = { current: undefined };
+const popupKeys: { back: (() => void) | undefined } = { back: undefined };
 
 function Item({
   item,
@@ -464,16 +449,13 @@ function Item({
           aria-label={item.tooltip}
           value={chosen}
           onMouseDown={() => {
-            popupKeys.current =
-              document.activeElement instanceof HTMLElement
-                ? document.activeElement
-                : undefined;
+            popupKeys.back = keysBack();
           }}
           onChange={(event) => {
             const value = event.currentTarget.value;
             event.currentTarget.blur();
-            popupKeys.current?.focus();
-            popupKeys.current = undefined;
+            popupKeys.back?.();
+            popupKeys.back = undefined;
             if (value !== chosen) choose(value);
           }}
         >
@@ -517,7 +499,6 @@ function Item({
     title: item.tooltip,
     "aria-label": item.tooltip,
     "data-item": item.id,
-    "data-tone": item.tone,
     "data-mode": item.mode === true ? "" : undefined,
   } as const;
   if (!isPressable(item))

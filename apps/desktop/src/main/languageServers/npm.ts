@@ -28,11 +28,9 @@ import { join, posix } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { NodeProgram } from "../runtime/runtime.js";
 import { readTar, writeEntries, type ArchiveEntry } from "./archive.js";
-import type { LockedArtifact } from "./lock.js";
-import { runToEnd } from "../terminal/programRun.js";
-import { cannotInstall, SERVER_INSTALL_TIMEOUT_MS } from "./registry.js";
+import { byUrl, type LockedArtifact } from "./lock.js";
+import { cannotInstall, runInstaller, installFailed } from "./registry.js";
 import type { PlaceTarget } from "./target.js";
-import { childEnvironmentMade } from "../shell/loginEnvironment.js";
 import { replaceDirectory } from "../../model/atomicFile.js";
 import { Refusal } from "../../model/refusal.js";
 import { appLacks } from "../runtime/appPrograms.js";
@@ -83,25 +81,15 @@ export function npmPlatform(place: PlaceTarget): string[] {
 	return flags;
 }
 
-/** npm, run to its end: what it printed, its errors last. */
-async function run(
-	program: NpmProgram,
-	args: readonly string[],
-	cwd: string,
-): Promise<{ code: number | null; output: string }> {
-	const { code, stdout, stderr } = await runToEnd({
+/** npm, run to its end. */
+const run = (program: NpmProgram, args: readonly string[], cwd: string) =>
+	runInstaller({
 		file: program.node.path,
 		name: "npm",
 		args: [program.cli, ...args],
 		cwd,
-		env: { ...(await childEnvironmentMade()), ...program.node.environment },
-		timeoutMs: SERVER_INSTALL_TIMEOUT_MS,
+		env: program.node.environment,
 	});
-	return {
-		code,
-		output: `${stdout.toString("utf8")}${stderr.toString("utf8")}`,
-	};
-}
 
 /** What the installed tree holds that DevHub did not run. */
 export interface Impurity {
@@ -163,7 +151,7 @@ export function npmArtifacts(directory: string): LockedArtifact[] {
 				? []
 				: [{ url: one.resolved, digest: one.integrity }],
 		)
-		.sort((a, b) => a.url.localeCompare(b.url));
+		.sort(byUrl);
 }
 
 /** `npm:<bin>`: the file `node_modules/.bin/<bin>` links to, relative to the package. */
@@ -214,13 +202,7 @@ export async function npmInstall(
 		],
 		directory,
 	);
-	if (code !== 0) {
-		const last = output.trim().split("\n").slice(-5).join(" / ");
-		throw new Refusal(
-			`npm install ${specs.join(" ")} failed (exit ${String(code)}): ${last}`,
-			`npm install ${specs.join(" ")} に失敗しました（npm: ${last}）。`,
-		);
-	}
+	if (code !== 0) throw installFailed("npm", specs, { code, output });
 	const { native, scripts } = impurity(directory);
 	if (native !== undefined) {
 		throw cannotInstall(

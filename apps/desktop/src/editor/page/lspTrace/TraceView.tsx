@@ -22,6 +22,13 @@
  *   DOM, each row's height measured once drawn.
  */
 
+import { toggled } from "../../../model/toggled";
+import { firstHolding } from "../../../model/firstHolding";
+import { useNow } from "../../../shell/useNow";
+import { grouped, timeLength, limitLength } from "../../../model/amounts";
+import { entersBy } from "../../../shell/components/shell/entersBy";
+import { onResize } from "../../../shell/onResize";
+import { timeOfDay } from "../../../model/clockTime";
 import { OverWindows } from "../OverWindows";
 import { ownBuffer } from "../../session/ownBuffers";
 import {
@@ -49,6 +56,7 @@ import {
 import type { LspTraceStore, TraceStream } from "./store";
 import { useFollowScroll } from "../../../shell/conversation/followScroll";
 import { jsonLines, transcript, versionsOf } from "./transcript";
+import { commandHeld } from "../../../model/keyPress";
 
 /** What the view asks of the page. */
 export interface TracePorts {
@@ -68,12 +76,6 @@ const KIND_LABELS: readonly [TraceKind, string][] = [
   ["system", "プロセス・stderr"],
 ];
 
-function clock(at: number): string {
-  const d = new Date(at);
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")}`;
-}
-
 /** How a request stands, as a flag beside it (`.mac-flag`): its words and its tone. */
 function stateFlag(state: RequestState | undefined): {
   text: string;
@@ -87,14 +89,14 @@ function stateFlag(state: RequestState | undefined): {
       return { text: "キャンセル", tone: "warning" };
     case "pending":
       return {
-        text: `待機中 ${String(Math.floor(state.waitedMs / 1000))} 秒`,
+        text: `待機中 ${timeLength(state.waitedMs)}`,
       };
     case "unanswered":
       return {
         text:
           state.why === "restarted"
             ? "応答なし（サーバーが再起動しました）"
-            : `応答なし（${String(TRACE_ANSWER_MS / 1000)} 秒経過）`,
+            : `応答なし（${limitLength(TRACE_ANSWER_MS)}経過）`,
         tone: "danger",
       };
   }
@@ -133,7 +135,9 @@ function Bubble({
           onPick(row, event);
         }}
       >
-        <span className="lsp-trace-time">{clock(entry.at)}</span>
+        <span className="lsp-trace-time">
+          {timeOfDay(entry.at, "milliseconds")}
+        </span>
         {named ? (
           <span className="lsp-trace-who">{row.stream.server}</span>
         ) : null}
@@ -142,7 +146,9 @@ function Bubble({
         {entry.repeats === undefined ? null : (
           <span className="lsp-trace-repeats">
             × {entry.repeats}
-            {entry.lastAt === undefined ? "" : `, last ${clock(entry.lastAt)}`}
+            {entry.lastAt === undefined
+              ? ""
+              : `, last ${timeOfDay(entry.lastAt, "milliseconds")}`}
           </span>
         )}
       </div>
@@ -196,7 +202,9 @@ function Bubble({
               {flag.text}
             </span>
           )}
-          <span className="lsp-trace-time">{clock(entry.at)}</span>
+          <span className="lsp-trace-time">
+            {timeOfDay(entry.at, "milliseconds")}
+          </span>
           {entry.payload === undefined ? null : (
             <button
               type="button"
@@ -263,22 +271,14 @@ export function TraceView({
   const [lit, setLit] = useState<string | undefined>(undefined);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [said, setSaid] = useState("");
-  const [now, setNow] = useState(() => Date.now());
+  // A request's wait is counted as it goes.
+  const now = useNow(1000);
   // `:lsp trace {name}`: that server alone, each time it is asked.
   const asked = store.asked;
   useEffect(() => {
     setOnly(asked.server);
     setHidden(new Set());
   }, [asked.at, asked.server]);
-  // A request's wait is counted as it goes.
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNow(Date.now());
-    }, 1000);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, []);
   const shown = useMemo(
     () =>
       new Set(
@@ -320,30 +320,19 @@ export function TraceView({
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el === null) return;
-    const observer = new ResizeObserver(() => {
+    const measure = () => {
       setHeight(el.clientHeight);
-    });
-    observer.observe(el);
-    setHeight(el.clientHeight);
-    return () => {
-      observer.disconnect();
     };
+    measure();
+    return onResize([el], measure);
   }, []);
   const tops = new Array<number>(rows.length + 1);
   tops[0] = 0;
   for (let i = 0; i < rows.length; i++)
     tops[i + 1] = tops[i]! + (heights.current.get(rows[i]!.key) ?? ESTIMATE);
   const total = tops[rows.length] ?? 0;
-  const firstIn = (y: number): number => {
-    let lo = 0;
-    let hi = rows.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (tops[mid + 1]! <= y) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
+  const firstIn = (y: number): number =>
+    firstHolding(0, rows.length, (at) => tops[at + 1]! > y);
   const from = firstIn(Math.max(0, scrollTop - MARGIN));
   const to = Math.min(rows.length, firstIn(scrollTop + height + MARGIN) + 1);
   const drawn = useRef<HTMLDivElement>(null);
@@ -385,20 +374,14 @@ export function TraceView({
       }
     }
     setAnchor(row.key);
-    if (event.metaKey || event.ctrlKey) {
-      const next = new Set(selected);
-      if (next.has(row.key)) next.delete(row.key);
-      else next.add(row.key);
-      setSelected(next);
+    if (commandHeld(event)) {
+      setSelected(toggled(selected, row.key));
       return;
     }
     setSelected(new Set([row.key]));
   };
   const expand = (row: TraceRow) => {
-    const next = new Set(expanded);
-    if (next.has(row.key)) next.delete(row.key);
-    else next.add(row.key);
-    setExpanded(next);
+    setExpanded(toggled(expanded, row.key));
   };
   const versions = useMemo(() => versionsOf(navigator.userAgent), []);
   const copy = (what: string, text: string, count: number) => {
@@ -517,7 +500,7 @@ export function TraceView({
             }}
             onBlur={applyFull}
             onKeyDown={(event) => {
-              if (event.key === "Enter") applyFull();
+              if (entersBy(event)) applyFull();
             }}
           />
         </div>
@@ -638,7 +621,7 @@ export function TraceView({
             data-size="small"
             onClick={jumpToLatest}
           >
-            一時停止中 · 新しい行 {String(unseen)} 件 ↓
+            一時停止中 · 新しい行 {grouped(unseen)} 件 ↓
           </button>
         </div>
       ) : null}

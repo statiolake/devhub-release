@@ -9,6 +9,8 @@
  * button carried out in main (`answerAgentFailure`). No sheet.
  */
 
+import { aWorkspaceId } from "../../../model/ids.testKit";
+import { agentRow } from "../../../ipc/appShell.testKit";
 import "@testing-library/jest-dom/vitest";
 import type { ReactNode } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -68,22 +70,19 @@ function snapshotWith(
         id: "workspace-1",
         label: "example",
         root: "/example",
+        location: { kind: "local" },
         displayRoot: "/example",
         state: { kind: "available" },
         close: { kind: "idle" },
         agents: [
-          {
-            id: "agent-1",
-            workspaceId: "workspace-1",
+          agentRow("agent-1", aWorkspaceId("workspace-1"), {
             name: "Codex 1",
             ordinal: 1,
             profile: { id: "codex", kind: "codex", chosenModel: undefined },
             presentation,
             drawn: { status: "error", unread: undefined },
-            close: { kind: "idle" },
-            activity: undefined,
             ...(failure === undefined ? {} : { failure }),
-          },
+          }),
         ],
       },
     ],

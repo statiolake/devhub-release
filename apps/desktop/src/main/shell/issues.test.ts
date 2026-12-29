@@ -8,6 +8,10 @@
  * `git worktree list` rather than from whatever the search happened to see.
  */
 
+import { command as GIT } from "./gitRepository.testKit.js";
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { aFilesystemSource } from "../../model/configTables/workspaceSources.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import type { Workspace } from "../../model/workspace.js";
 import type { RequestedLocation } from "../../model/location.js";
@@ -19,27 +23,11 @@ import {
 	makeScratchDir,
 	removeScratchDir,
 } from "../../model/scratch.testKit.js";
-import { localRuntime } from "../runtime/registry.js";
-import { runGit, type GitCommand } from "./git.js";
+import { runGit } from "./git.js";
 import { cloneForAssignment, findClones } from "./issues.js";
 import type { IssueRepository } from "../../ipc/workspaceOpening.js";
 import { CancellationToken } from "../terminal/ports.js";
 
-/**
- * The `git` on PATH, as git.test.ts and worktreeFolder.test.ts run it — not
- * `/usr/bin/git`, which on macOS is xcrun's shim: its first lookup on a fresh
- * CI runner takes seconds, which the first test here paid alone and ran out
- * of time on. A repository made in a test belongs to nobody, so it reads
- * neither the machine's identity nor its hooks.
- */
-const GIT: GitCommand = {
-	runtime: localRuntime(),
-	git: "git",
-	addedEnvironment: {
-		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_CONFIG_SYSTEM: "/dev/null",
-	},
-};
 const ISSUE = { owner: "example", repository: "widget", number: 128 };
 
 let root: string;
@@ -53,8 +41,6 @@ async function repository(name: string): Promise<string> {
 	const path = join(root, name);
 	mkdirSync(path, { recursive: true });
 	await git(path, "init", "-q", ".");
-	await git(path, "config", "user.email", "a@b.c");
-	await git(path, "config", "user.name", "t");
 	await git(path, "commit", "-q", "--allow-empty", "-m", "init");
 	await git(
 		path,
@@ -70,16 +56,13 @@ function configWith(): Config {
 	return {
 		...defaultConfig(),
 		workspace_sources: [
-			{
-				type: "filesystem",
+			aFilesystemSource({
 				id: "scratch",
 				path: root,
 				min_depth: 1,
 				max_depth: 1,
 				kinds: ["directory"],
-				include_hidden: false,
-				exclude_names: [],
-			},
+			}),
 		],
 	};
 }
@@ -377,7 +360,7 @@ describe("the clone issue assign works in", () => {
 	const cloneAmong = (
 		repositories: readonly IssueRepository[],
 		open: readonly Workspace[],
-		named: string | undefined,
+		named: WorkspaceId | undefined,
 	) =>
 		cloneForAssignment(
 			WIDGET,
@@ -426,7 +409,7 @@ describe("the clone issue assign works in", () => {
 						path: "/home/u/widget_feature_1",
 					}),
 				],
-				"w-remote",
+				aWorkspaceId("w-remote"),
 			),
 		).toEqual({ kind: "ssh", host: "devbox", path: "/home/u/widget" });
 	});
@@ -436,7 +419,7 @@ describe("the clone issue assign works in", () => {
 			cloneAmong(
 				[here("/src/widget")],
 				[open("w-x", { kind: "local", path: "/src/other" })],
-				"w-x",
+				aWorkspaceId("w-x"),
 			),
 		).toThrow(
 			"Workspace w-x (/src/other) is not in a clone of example/widget that git confirms.",

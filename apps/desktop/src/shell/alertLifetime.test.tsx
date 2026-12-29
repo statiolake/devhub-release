@@ -14,32 +14,19 @@
  * of the session.
  */
 
+import { bareSnapshot } from "./snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppAppearanceWire, AppSnapshotWire } from "../ipc/appShell";
-import type { AppErrorWire } from "../ipc/failure";
+import type { AppAppearanceWire } from "../ipc/appShell";
+import type { AppError } from "../model/appError";
 import { ShellPageProvider } from "./ShellPageContext";
 import type { ShellPageBridge } from "../ipc/contract";
 import { useShellPage } from "./ShellPageContext";
-import {
-  ON_SCRATCH,
-  SCRATCH_ID,
-  scratchWorkspace,
-} from "./components/sidebar/scratch.fixture";
-import { stands } from "./state.fixture";
+import { standing } from "../ipc/standing";
 import { fakeOf } from "../model/fake.testKit";
 
-const SNAPSHOT = {
-  schemaVersion: 1,
-  revision: 1,
-  readiness: "ready",
-  selection: { context: ON_SCRATCH },
-  sidebar: { width: 240 },
-  smartButtons: {},
-  scratchWorkspaceId: SCRATCH_ID,
-  workspaces: [scratchWorkspace()],
-} as unknown as AppSnapshotWire;
+const SNAPSHOT = bareSnapshot({ sidebar: { width: 240 } });
 
 const APPEARANCE = {} as unknown as AppAppearanceWire;
 
@@ -59,16 +46,16 @@ function Probe() {
 }
 
 function mount() {
-  const raised: AppErrorWire[] = [];
+  const raised: AppError[] = [];
   const client = fakeOf<ShellPageBridge>("ShellPageBridge", {
     dispatch: vi.fn(async () => ({ kind: "updated", snapshot: SNAPSHOT })),
-    onSnapshot: stands(SNAPSHOT),
+    onSnapshot: standing(SNAPSHOT),
     onTheme: () => () => undefined,
-    onAppearance: stands(APPEARANCE),
+    onAppearance: standing(APPEARANCE),
     onWindowTitle: () => () => undefined,
     chooseWorkspaceFolder: async () => undefined,
     openModal: async () => "",
-    raiseFailure: (error: AppErrorWire) => {
+    raiseFailure: (error: AppError) => {
       raised.push(error);
     },
   });

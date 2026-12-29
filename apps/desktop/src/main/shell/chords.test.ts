@@ -1,5 +1,14 @@
-import { workspaceRoot, workspaceLocation } from "../../model/location.js";
-import { AgentProfile } from "../../model/agentProfile.js";
+import { AppModel } from "../../model/appModel.js";
+import type { ContainerAttachment } from "../../model/container.js";
+import type { NavigationContext } from "../../model/navigationContext.js";
+import type { OrchestratorView } from "../../model/orchestratorView.js";
+import { OWN_SESSION_KEY, PARENT_KEY } from "../../model/ownSessions.js";
+import { groundOf, aKeyStroke } from "./chords.testKit.js";
+import { workspaceLocation } from "../../model/location.js";
+import {
+	AgentProfile,
+	type AgentProfileKind,
+} from "../../model/agentProfile.js";
 import {
 	agentId,
 	agentProfileId,
@@ -12,50 +21,57 @@ import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import { browserWith } from "../../model/browserChrome.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import {
+	addRunningAgent,
+	codex as codexProfile,
+} from "../../model/agents.testKit.js";
 import { COMMANDS, type CommandId } from "../../model/commands.js";
 import { MainKeymap } from "../../model/keybindings.js";
 import { readKey } from "../../model/vimKeys.js";
-import { resolveChord, type KeyStroke } from "./chords.js";
-import { scratchModel } from "../../model/workspaces.testKit.js";
-import { snapshotWire } from "../../model/wire.js";
-import type {
-	AgentWire,
-	AppSnapshotWire,
-	ContextWire,
-	WorkspaceWire,
-} from "../../ipc/appShell.js";
+import { resolveChord, type CommandGround, type KeyStroke } from "./chords.js";
+import { wireOf, scratchModel } from "../../model/workspaces.testKit.js";
+import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import { sidebarWorkspaces } from "../../model/sidebarOrder.js";
 
-function agent(
-	id: AgentId,
-	workspaceId: WorkspaceId,
-	ordinal: number,
-	extra: Partial<AgentWire> = {},
-): AgentWire {
-	return {
-		named: false,
-		meta: {},
-		managed: false,
-		failure: undefined,
-		draftEnds: undefined,
-		launch: undefined,
-		activity: undefined,
-		automaticActions: [],
-		close: { kind: "idle" },
-		name: id,
-		id,
-		ordinal,
-		profile: {
-			id: agentProfileId("profile"),
-			kind: "claude",
-			chosenModel: undefined,
-		},
-		presentation: "tui",
-		drawn: { status: "idle", unread: undefined },
-		workspaceId,
-		...extra,
-	};
+/** What a test says of an Agent; what it leaves out is a GUI Agent's that has been read. */
+interface AgentSaid {
+	readonly id: AgentId;
+	readonly kind?: AgentProfileKind;
+	readonly managed?: true;
+	readonly unread?: true;
+	/** The Agent whose conversation it is shown in: a session of DevHub's own. */
+	readonly parent?: AgentId;
+}
+
+/** What a test says of a Workspace; what it leaves out is an open one's of the person's. */
+interface WorkspaceSaid {
+	readonly id: WorkspaceId;
+	readonly agents: readonly AgentSaid[];
+	/** False: the orchestrator opened it by itself. */
+	readonly pinned?: false;
+	readonly managed?: true;
+	/** The repository it is a worktree of. */
+	readonly repository?: string;
+	readonly container?: ContainerAttachment;
+	readonly lastAgentId?: AgentId;
+	readonly state?: "closing" | "gone" | "failed" | "under_way";
+	/** Its machine does not answer. */
+	readonly silent?: true;
+}
+
+/** What a test says of the window: the Workspaces from the top, and what is selected. */
+interface Said
+	extends Partial<
+		Pick<CommandGround, "browser" | "keysInPanes" | "recentlyClosed">
+	> {
+	readonly scratch: WorkspaceSaid;
+	readonly workspaces: readonly WorkspaceSaid[];
+	readonly context: NavigationContext;
+	readonly orchestratorAgentId?: AgentId;
+	/** The Workspace at the orchestrator's root. */
+	readonly orchestratorWorkspaceId?: WorkspaceId;
+	readonly view?: OrchestratorView;
+	readonly keepAwake?: true;
 }
 
 /**
@@ -67,88 +83,137 @@ function agent(
  */
 function workspace(
 	id: WorkspaceId,
-	agentIds: readonly string[],
-	extra: Partial<WorkspaceWire> = {},
-): WorkspaceWire {
+	agentIds: readonly AgentId[],
+	extra: Partial<WorkspaceSaid> = {},
+): WorkspaceSaid {
 	return {
-		agents: agentIds.map((written, index) =>
-			written.endsWith("!")
-				? agent(anAgentId(written.slice(0, -1)), id, index, {
-						drawn: { status: "idle", unread: "idle" },
-					})
-				: agent(anAgentId(written), id, index),
-		),
-		canCreateAgent: true,
 		id,
-		label: id,
-		location: { kind: "local" },
-		root: workspaceRoot(`/workspaces/${id}`),
-		displayRoot: `/workspaces/${id}`,
-		key: `/workspaces/${id}`,
-		groupKey: `/workspaces/${id}`,
-		state: { kind: "available" },
-		pinned: true,
-		close: { kind: "idle" },
+		agents: agentIds.map((written) =>
+			written.endsWith("!")
+				? { id: anAgentId(written.slice(0, -1)), unread: true }
+				: { id: anAgentId(written) },
+		),
 		...extra,
 	};
 }
 
+const rootOf = (id: string) => `/workspaces/${id}`;
+
+function made({ id, state }: WorkspaceSaid): Workspace {
+	return new Workspace(
+		id,
+		workspaceLocation({ kind: "local", path: rootOf(id) }),
+		state === "failed" || state === "under_way" ? { stays: true } : undefined,
+	);
+}
+
+/** The model a test says, with what main's other parts know of it. */
+function groundSaid({
+	scratch,
+	workspaces,
+	context,
+	orchestratorAgentId,
+	orchestratorWorkspaceId,
+	view,
+	keepAwake,
+	browser,
+	keysInPanes = false,
+	recentlyClosed = 0,
+}: Said): CommandGround {
+	const all = [scratch, ...workspaces];
+	const model = new AppModel(made(scratch));
+	for (const one of workspaces) model.addWorkspace(made(one));
+	model.setWorkspaceOrder(all.map(({ id }) => id));
+	for (const one of all) {
+		if (one.pinned !== false) model.pinWorkspace(one.id);
+		if (one.managed) model.setWorkspaceManaged(one.id, true);
+		if (one.container) model.setWorkspaceContainer(one.id, one.container);
+		for (const { id, kind = "claude", managed, parent } of one.agents) {
+			const profile = AgentProfile.create(
+				agentProfileId(kind),
+				kind,
+				kind,
+				kind,
+			);
+			model.addAgent(
+				one.id,
+				id,
+				profile,
+				"none",
+				undefined,
+				undefined,
+				parent === undefined
+					? undefined
+					: { [OWN_SESSION_KEY]: "delivery", [PARENT_KEY]: parent },
+			);
+			model.agentLaunched(id, profile);
+			model.setAgentStatus(id, "idle");
+			if (managed) model.setAgentManaged(id, true);
+		}
+		if (one.lastAgentId) model.restoreLastAgent(one.id, one.lastAgentId);
+		if (one.state === "closing") model.beginWorkspaceClose(one.id);
+		if (one.state === "gone")
+			model.markWorkspaceUnavailable(one.id, "root_missing");
+		if (one.state === "failed")
+			model.workspaceOpeningFailed(one.id, "no such folder");
+	}
+	if (orchestratorWorkspaceId)
+		model.setOrchestratorRoot(rootOf(orchestratorWorkspaceId));
+	model.setOrchestratorAgent(orchestratorAgentId);
+	if (view) model.showOrchestratorView(view);
+	if (keepAwake) model.setKeepAwake(true);
+	model.selectContext(context, "explicit");
+	for (const { id, unread } of all.flatMap((one) => one.agents))
+		if (unread) model.markAgentUnread(id);
+	return groundOf(model, {
+		browser,
+		keysInPanes,
+		recentlyClosed,
+		repositoryOf: (id) => all.find((one) => one.id === id)?.repository,
+		silent: (id) => all.find((one) => one.id === id)?.silent === true,
+	});
+}
+
 /** Scratch: today's daily-folder Workspace, entry 0 of every sidebar. */
 const SCRATCH_ID = aWorkspaceId("0f6b1c52-7a3d-4e18-9c40-5d2e8f7a6b31");
-const SCRATCH: ContextWire = {
+const SCRATCH: NavigationContext = {
 	kind: "workspace",
 	workspaceId: SCRATCH_ID,
 };
 
-/**
- * A snapshot with Scratch in it, first, as the model always has it — with no
- * Agents unless `scratch` is given.
- */
+/** A window with Scratch in it, first, with no Agents unless `scratch` is given. */
 function snapshotOf({
 	workspaces = [],
-	scratch = workspace(SCRATCH_ID, [], { label: "Scratch" }),
+	scratch = workspace(SCRATCH_ID, []),
 	context = SCRATCH,
-}: {
-	workspaces?: readonly WorkspaceWire[];
-	scratch?: WorkspaceWire;
-	context?: ContextWire;
-} = {}): AppSnapshotWire {
-	return {
-		showing: SCRATCH_ID,
-		readiness: "ready",
-		revision: 1,
-		schemaVersion: 1,
-		selection: { context },
-		scratchWorkspaceId: scratch.id,
-		sidebar: { width: 248, collapsed: false },
-		smartButtons: {},
-		workspaces: [scratch, ...workspaces],
-	};
+}: Partial<Pick<Said, "workspaces" | "scratch" | "context">> = {}): Said {
+	return { scratch, workspaces, context };
 }
 
-const one = workspace(aWorkspaceId("one"), ["a1"]);
-const two = workspace(aWorkspaceId("two"), ["b1", "b2"]);
+// Two Agents in one tree have panes of their own, named from the hexadecimal
+// digits of their ids.
+const ORCHESTRATOR = anAgentId("0c");
+const HELPER_AGENT = anAgentId("4e");
+
+const one = workspace(aWorkspaceId("one"), [anAgentId("a1")]);
+const two = workspace(aWorkspaceId("two"), [anAgentId("b1"), anAgentId("b2")]);
 const empty = workspace(aWorkspaceId("empty"), []);
 
-function scratchOf(snapshot: AppSnapshotWire): ContextWire {
-	return { kind: "workspace", workspaceId: snapshot.scratchWorkspaceId };
+function run(commandId: CommandId, said: Said) {
+	return resolveChord(commandId, groundSaid(said));
 }
 
-function run(commandId: CommandId, snapshot: AppSnapshotWire) {
-	return resolveChord(commandId, snapshot);
-}
-
-function selects(context: ContextWire) {
+function selects(context: NavigationContext) {
 	return { kind: "select-context", context };
 }
 
 /** `Cmd+Q 0`–`9`: a jump to the place the digit names, a place in history. */
-function jumps(context: ContextWire) {
+function jumps(context: NavigationContext) {
 	return { kind: "select-context", context, reason: "explicit" };
 }
 
 /** `Cmd+Q N/P`: a selection like any other — it wakes nothing. */
-function passes(context: ContextWire) {
+function passes(context: NavigationContext) {
 	return selects(context);
 }
 
@@ -265,14 +330,14 @@ describe("the Agent cycle", () => {
 	 */
 	it("steps from an editor's own row, not from the Agent it toggles with", () => {
 		const ring = {
-			scratch: workspace(SCRATCH_ID, [anAgentId("s1")], { label: "Scratch" }),
+			scratch: workspace(SCRATCH_ID, [anAgentId("s1")]),
 			workspaces: [
 				one,
-				workspace(aWorkspaceId("two"), ["b1", "b2"], {
+				workspace(aWorkspaceId("two"), [anAgentId("b1"), anAgentId("b2")], {
 					lastAgentId: anAgentId("b2"),
 				}),
 			],
-			context: { kind: "workspace", workspaceId: "two" } as ContextWire,
+			context: { kind: "workspace", workspaceId: "two" } as NavigationContext,
 		};
 		expect(run("next_agent", snapshotOf(ring))).toEqual(
 			selects({ kind: "agent", agentId: anAgentId("b1") }),
@@ -284,9 +349,9 @@ describe("the Agent cycle", () => {
 
 	it("steps from a workspace with no Agents from where its row is", () => {
 		const ring = {
-			scratch: workspace(SCRATCH_ID, [anAgentId("s1")], { label: "Scratch" }),
+			scratch: workspace(SCRATCH_ID, [anAgentId("s1")]),
 			workspaces: [one, empty, two],
-			context: { kind: "workspace", workspaceId: "empty" } as ContextWire,
+			context: { kind: "workspace", workspaceId: "empty" } as NavigationContext,
 		};
 		expect(run("next_agent", snapshotOf(ring))).toEqual(
 			selects({ kind: "agent", agentId: anAgentId("b1") }),
@@ -306,8 +371,14 @@ describe("the Agent cycle", () => {
  */
 describe("the unread Agent cycle", () => {
 	// The ring, in order: a1, a2 (unread), b1 (unread), b2.
-	const mixedOne = workspace(aWorkspaceId("one"), ["a1", "a2!"]);
-	const mixedTwo = workspace(aWorkspaceId("two"), ["b1!", "b2"]);
+	const mixedOne = workspace(aWorkspaceId("one"), [
+		anAgentId("a1"),
+		anAgentId("a2!"),
+	]);
+	const mixedTwo = workspace(aWorkspaceId("two"), [
+		anAgentId("b1!"),
+		anAgentId("b2"),
+	]);
 	const mixed = [mixedOne, mixedTwo];
 
 	function from(agentId: AgentId, commandId: CommandId) {
@@ -415,11 +486,9 @@ describe("the tab cycle", () => {
 	it("steps past an Agent shown in another's conversation, from either side", () => {
 		const shown = workspace(aWorkspaceId("one"), [], {
 			agents: [
-				agent(anAgentId("a1"), aWorkspaceId("one"), 0),
-				agent(anAgentId("a1-fork"), aWorkspaceId("one"), 1, {
-					parent: anAgentId("a1"),
-				}),
-				agent(anAgentId("a2"), aWorkspaceId("one"), 2),
+				{ id: anAgentId("a1") },
+				{ id: anAgentId("a1-fork"), parent: anAgentId("a1") },
+				{ id: anAgentId("a2") },
 			],
 		});
 		const from = (agentId: AgentId) =>
@@ -477,7 +546,7 @@ describe("the two halves of a workspace", () => {
 				"toggle_workspace_agent",
 				snapshotOf({
 					workspaces: [
-						workspace(aWorkspaceId("two"), ["b1", "b2"], {
+						workspace(aWorkspaceId("two"), [anAgentId("b1"), anAgentId("b2")], {
 							lastAgentId: anAgentId("b2"),
 						}),
 					],
@@ -568,7 +637,7 @@ describe("the layout toggles", () => {
 
 	it("shows the Editor tab in front, where the Workspace's pages go, from an Agent, its Workspace or Scratch", () => {
 		// The Workspace's Editor at its pane, from wherever the keys are.
-		const editorOf = (workspaceId: string) => ({
+		const editorOf = (workspaceId: WorkspaceId) => ({
 			kind: "show-workspace-page",
 			workspaceId,
 			page: "editor",
@@ -581,7 +650,7 @@ describe("the layout toggles", () => {
 					context: { kind: "agent", agentId: anAgentId("b1") },
 				}),
 			),
-		).toEqual(editorOf("two"));
+		).toEqual(editorOf(aWorkspaceId("two")));
 		expect(
 			run(
 				"focus_editor",
@@ -590,7 +659,7 @@ describe("the layout toggles", () => {
 					context: { kind: "workspace", workspaceId: aWorkspaceId("two") },
 				}),
 			),
-		).toEqual(editorOf("two"));
+		).toEqual(editorOf(aWorkspaceId("two")));
 		expect(run("focus_editor", snapshotOf())).toEqual(editorOf(SCRATCH_ID));
 	});
 
@@ -643,7 +712,7 @@ describe("the commands that act on what is selected", () => {
 				"add_agent",
 				snapshotOf({
 					workspaces: [
-						workspace(aWorkspaceId("shut"), [], { canCreateAgent: false }),
+						workspace(aWorkspaceId("shut"), [], { state: "closing" }),
 					],
 					context: { kind: "workspace", workspaceId: aWorkspaceId("shut") },
 				}),
@@ -695,9 +764,7 @@ describe("the commands that act on what is selected", () => {
 			run(
 				"close_selection",
 				snapshotOf({
-					scratch: workspace(SCRATCH_ID, [anAgentId("s1")], {
-						label: "Scratch",
-					}),
+					scratch: workspace(SCRATCH_ID, [anAgentId("s1")]),
 					context: { kind: "agent", agentId: anAgentId("s1") },
 				}),
 			),
@@ -730,7 +797,10 @@ describe("Attach Container and Detach Container, from the command line", () => {
 		});
 		expect(run("attach_container", snapshotOf())).toBeUndefined();
 		expect(
-			run("attach_container", { ...onTwo, orchestratorWorkspaceId: "two" }),
+			run("attach_container", {
+				...onTwo,
+				orchestratorWorkspaceId: aWorkspaceId("two"),
+			}),
 		).toBeUndefined();
 	});
 
@@ -759,7 +829,10 @@ describe("Attach Container and Detach Container, from the command line", () => {
 		});
 		expect(run("reopen_in_container", snapshotOf())).toBeUndefined();
 		expect(
-			run("reopen_in_container", { ...onTwo, orchestratorWorkspaceId: "two" }),
+			run("reopen_in_container", {
+				...onTwo,
+				orchestratorWorkspaceId: aWorkspaceId("two"),
+			}),
 		).toBeUndefined();
 	});
 
@@ -791,15 +864,8 @@ describe("Attach Container and Detach Container, from the command line", () => {
 
 describe("Manage with Orchestrator, by the keyboard and the command line", () => {
 	it("hands the selected Agent to the Orchestrator, does nothing on a managed one, and never the Orchestrator itself or a terminal", () => {
-		const guis = {
-			...two,
-			agents: two.agents.map((agent) => ({
-				...agent,
-				presentation: "gui" as const,
-			})),
-		};
 		const onB1 = snapshotOf({
-			workspaces: [one, guis],
+			workspaces: [one, two],
 			context: { kind: "agent", agentId: anAgentId("b1") },
 		});
 		expect(run("toggle_workspace_managed", onB1)).toEqual({
@@ -810,9 +876,9 @@ describe("Manage with Orchestrator, by the keyboard and the command line", () =>
 			workspaces: [
 				one,
 				{
-					...guis,
+					...two,
 					managed: true,
-					agents: guis.agents.map((agent) =>
+					agents: two.agents.map((agent) =>
 						agent.id === "b1" ? { ...agent, managed: true as const } : agent,
 					),
 				},
@@ -832,7 +898,16 @@ describe("Manage with Orchestrator, by the keyboard and the command line", () =>
 			run(
 				"toggle_workspace_managed",
 				snapshotOf({
-					workspaces: [one, two],
+					workspaces: [
+						one,
+						{
+							...two,
+							agents: two.agents.map((agent) => ({
+								...agent,
+								kind: "custom" as const,
+							})),
+						},
+					],
 					context: { kind: "agent", agentId: anAgentId("b1") },
 				}),
 			),
@@ -853,7 +928,7 @@ describe("Manage with Orchestrator, by the keyboard and the command line", () =>
 			},
 		});
 		const managed = snapshotOf({
-			workspaces: [one, { ...two, managed: true }],
+			workspaces: [one, { ...two, managed: true as const }],
 			context: { kind: "workspace", workspaceId: aWorkspaceId("two") },
 		});
 		expect(run("toggle_workspace_managed", managed)).toBeUndefined();
@@ -864,7 +939,7 @@ describe("Manage with Orchestrator, by the keyboard and the command line", () =>
 					workspaces: [one],
 					context: { kind: "workspace", workspaceId: aWorkspaceId("one") },
 				}),
-				orchestratorWorkspaceId: "one",
+				orchestratorWorkspaceId: aWorkspaceId("one"),
 			}),
 		).toBeUndefined();
 	});
@@ -932,10 +1007,7 @@ describe("the commands that need nothing at all", () => {
 		});
 		// Back and Forward are offered only where the history has somewhere
 		// to go — which is what hides them from the command line otherwise.
-		const history = {
-			...nothing,
-			history: { canGoBack: true, canGoForward: false },
-		};
+		const history = snapshotOf({ context: { kind: "orchestrator" } });
 		expect(run("navigate_back", history)).toEqual({
 			kind: "navigate-history",
 			direction: "back",
@@ -1154,12 +1226,6 @@ describe("the default table", () => {
  * visits exactly the rows the sidebar draws, in that order.
  */
 describe("the order every cycle walks", () => {
-	const codex = AgentProfile.create(
-		agentProfileId("codex"),
-		"Codex",
-		"codex",
-		"codex",
-	);
 	const id = (last: string) =>
 		workspaceId(`550e8400-e29b-41d4-a716-446655${last}`);
 	const agentOf = (last: string) =>
@@ -1173,7 +1239,14 @@ describe("the order every cycle walks", () => {
 	const ZEBRA = id("4000a3");
 	const MIDDLE = id("4000a4");
 
-	function projected() {
+	const repositories = new Map<string, string>([
+		[ZEBRA, "/src/zebra"],
+		[ZEBRA_WT, "/src/zebra"],
+		[ALPHA, "/src/alpha"],
+	]);
+	const repositoryOf = (id: string) => repositories.get(id);
+
+	function opened() {
 		const model = scratchModel("/src/daily/20260923");
 		for (const [workspace, path] of [
 			[ZEBRA_WT, "/src/zebra_topic"],
@@ -1181,38 +1254,46 @@ describe("the order every cycle walks", () => {
 			[ZEBRA, "/src/zebra"],
 			[MIDDLE, "/src/middle"],
 		] as const) {
-			const opened = new Workspace(
-				workspace,
-				workspaceLocation({ kind: "local", path }),
+			model.addWorkspace(
+				new Workspace(workspace, workspaceLocation({ kind: "local", path })),
 			);
-			opened.setPinned(true);
-			model.addWorkspace(opened);
+			model.pinWorkspace(workspace);
 		}
-		addRunningAgent(model, ZEBRA, agentOf("4000b1"), codex);
-		addRunningAgent(model, ZEBRA_WT, agentOf("4000b2"), codex);
-		addRunningAgent(model, ALPHA, agentOf("4000b3"), codex);
+		addRunningAgent(model, ZEBRA, agentOf("4000b1"), codexProfile);
+		addRunningAgent(model, ZEBRA_WT, agentOf("4000b2"), codexProfile);
+		addRunningAgent(model, ALPHA, agentOf("4000b3"), codexProfile);
 		// MIDDLE deliberately has none: a workspace with no Agents is still a row.
-		const repositories = new Map<string, string>([
-			[ZEBRA, "/src/zebra"],
-			[ZEBRA_WT, "/src/zebra"],
-			[ALPHA, "/src/alpha"],
-		]);
-		return snapshotWire(
-			model.snapshot(),
-			"ready",
-			(workspace) => repositories.get(workspaceId(workspace)),
-			() => undefined,
-			() => false,
-		);
+		return model;
+	}
+
+	/** `commandId` pressed until each of `rows` could have been stood on, from Scratch. */
+	function walked(
+		model: AppModel,
+		commandId: CommandId,
+		rows: readonly NavigationContext[],
+	): readonly NavigationContext[] {
+		model.selectContext({
+			kind: "workspace",
+			workspaceId: model.scratchWorkspaceId,
+		});
+		return rows.map(() => {
+			const effect = resolveChord(commandId, groundOf(model, { repositoryOf }));
+			if (effect?.kind !== "select-context")
+				throw new Error(`${commandId} selects nothing`);
+			model.selectContext(effect.context);
+			return effect.context;
+		});
 	}
 
 	/** The rows the sidebar draws, top to bottom: it renders this array. */
-	function sidebarRows(snapshot: AppSnapshotWire): readonly ContextWire[] {
+	function sidebarRows(
+		snapshot: AppSnapshotWire,
+	): readonly NavigationContext[] {
 		const { scratch, rows } = sidebarWorkspaces(snapshot);
-		return [scratch, ...rows].flatMap((workspace): ContextWire[] => [
+		return [scratch, ...rows].flatMap((workspace): NavigationContext[] => [
 			{ kind: "workspace", workspaceId: workspace.id },
 			...workspace.agents.map(
-				(one): ContextWire => ({
+				(one): NavigationContext => ({
 					kind: "agent",
 					agentId: one.id,
 				}),
@@ -1222,57 +1303,37 @@ describe("the order every cycle walks", () => {
 
 	it("groups worktrees under their repository, by name", () => {
 		expect(
-			sidebarWorkspaces(projected()).rows.map((workspace) => workspace.label),
+			sidebarWorkspaces(wireOf(opened())).rows.map(
+				(workspace) => workspace.label,
+			),
 		).toEqual(["alpha", "middle", "zebra", "zebra_topic"]);
 	});
 
 	it("steps `next_tab` through the rows the sidebar draws", () => {
-		const snapshot = projected();
-		const rows = sidebarRows(snapshot);
-		const visited: ContextWire[] = [];
-		let context: ContextWire = scratchOf(snapshot);
-		for (let step = 0; step < rows.length; step += 1) {
-			const effect = run("next_tab", {
-				...snapshot,
-				selection: { context },
-			});
-			expect(effect?.kind).toBe("select-context");
-			context =
-				effect?.kind === "select-context"
-					? effect.context
-					: scratchOf(snapshot);
-			visited.push(context);
-		}
+		const model = opened();
+		const rows = sidebarRows(wireOf(model));
 		// Round the ring once, ending back where it started.
-		expect(visited).toEqual([...rows.slice(1), rows[0]]);
+		expect(walked(model, "next_tab", rows)).toEqual([
+			...rows.slice(1),
+			rows[0],
+		]);
 	});
 
 	it("steps `next_agent` through the Agents in the same order", () => {
-		const snapshot = projected();
-		const agents = sidebarRows(snapshot).filter((row) => row.kind === "agent");
-		const visited: ContextWire[] = [];
-		let context: ContextWire = scratchOf(snapshot);
-		for (let step = 0; step < agents.length; step += 1) {
-			const effect = run("next_agent", {
-				...snapshot,
-				selection: { context },
-			});
-			context =
-				effect?.kind === "select-context"
-					? effect.context
-					: scratchOf(snapshot);
-			visited.push(context);
-		}
-		expect(visited).toEqual(agents);
+		const model = opened();
+		const agents = sidebarRows(wireOf(model)).filter(
+			(row) => row.kind === "agent",
+		);
+		expect(walked(model, "next_agent", agents)).toEqual(agents);
 	});
 
 	it("names the rows a digit selects in the same order", () => {
-		const snapshot = projected();
-		expect(run("select_entry_1", snapshot)).toEqual(
+		const ground = groundOf(opened(), { repositoryOf });
+		expect(resolveChord("select_entry_1", ground)).toEqual(
 			jumps({ kind: "workspace", workspaceId: ALPHA }),
 		);
 		// The workspace with no Agents is still an entry, and still visited.
-		expect(run("select_entry_2", snapshot)).toEqual(
+		expect(resolveChord("select_entry_2", ground)).toEqual(
 			jumps({ kind: "workspace", workspaceId: MIDDLE }),
 		);
 	});
@@ -1280,21 +1341,24 @@ describe("the order every cycle walks", () => {
 
 describe("moving the row that is selected", () => {
 	/** A repository with two worktrees, between two folders it may move past. */
-	const alpha = workspace(aWorkspaceId("alpha"), ["a1", "a2"]);
+	const alpha = workspace(aWorkspaceId("alpha"), [
+		anAgentId("a1"),
+		anAgentId("a2"),
+	]);
 	const widget = workspace(aWorkspaceId("widget"), []);
 	const wtA = workspace(aWorkspaceId("widget_a"), [], {
-		groupKey: "/workspaces/widget",
+		repository: rootOf("widget"),
 	});
 	const wtB = workspace(aWorkspaceId("widget_b"), [], {
-		groupKey: "/workspaces/widget",
+		repository: rootOf("widget"),
 	});
 	const zebra = workspace(aWorkspaceId("zebra"), []);
 	const tree = [alpha, widget, wtA, wtB, zebra];
 
-	const move = (context: ContextWire, commandId: CommandId) =>
+	const move = (context: NavigationContext, commandId: CommandId) =>
 		run(commandId, snapshotOf({ workspaces: tree, context }));
 
-	const onWorkspace = (id: WorkspaceId): ContextWire => ({
+	const onWorkspace = (id: WorkspaceId): NavigationContext => ({
 		kind: "workspace",
 		workspaceId: id,
 	});
@@ -1367,22 +1431,14 @@ describe("moving the row that is selected", () => {
 		// layout for the two to differ under: a US and a JIS keyboard both report
 		// `ArrowUp`.
 		const press = (key: string) =>
-			afterPrefix({
-				key,
-				code: key,
-				command: false,
-				shift: false,
-				option: true,
-				control: false,
-				isAutoRepeat: false,
-			});
+			afterPrefix(aKeyStroke({ key, code: key, command: false, option: true }));
 		expect(press("ArrowUp")).toBe("move_entry_up");
 		expect(press("ArrowDown")).toBe("move_entry_down");
 	});
 });
 
 describe("a Workspace's pages and panes", () => {
-	const inTree: AppSnapshotWire = {
+	const inTree: Said = {
 		...snapshotOf({
 			workspaces: [one],
 			context: { kind: "workspace", workspaceId: aWorkspaceId("one") },
@@ -1558,49 +1614,37 @@ describe("reopening what was closed", () => {
 		expect(run("open_recently_closed", snapshot)).toBeUndefined();
 	});
 
-	it("is offered for main to decide when the snapshot does not say", () => {
-		expect(run("reopen_closed", snapshotOf())).toEqual({
-			kind: "reopen_closed",
-		});
-	});
-
 	it("is Cmd+Q Cmd+Shift+T", () => {
-		const stroke: KeyStroke = {
+		const stroke: KeyStroke = aKeyStroke({
 			key: "T",
 			code: "KeyT",
 			command: true,
-			control: false,
-			option: false,
 			shift: true,
-			isAutoRepeat: false,
-		};
+		});
 		expect(afterPrefix(stroke)).toBe("reopen_closed");
 	});
 });
 
 describe("the Orchestrator row's Workspace", () => {
-	const orchestrator = workspace(
-		aWorkspaceId("orch-ws"),
-		[anAgentId("orch"), anAgentId("helper")],
-		{
-			label: "Orchestrator",
-		},
-	);
-	const withOrchestrator = (context: ContextWire): AppSnapshotWire => ({
+	const orchestrator = workspace(aWorkspaceId("orch-ws"), [
+		ORCHESTRATOR,
+		HELPER_AGENT,
+	]);
+	const withOrchestrator = (context: NavigationContext): Said => ({
 		...snapshotOf({ workspaces: [orchestrator, one], context }),
-		orchestratorAgentId: anAgentId("orch"),
-		orchestratorWorkspaceId: "orch-ws",
+		orchestratorAgentId: ORCHESTRATOR,
+		orchestratorWorkspaceId: aWorkspaceId("orch-ws"),
 	});
 
 	it("walks its helpers, but neither its row nor the orchestrator agent", () => {
 		expect(
 			run(
 				"next_tab",
-				withOrchestrator({ kind: "agent", agentId: anAgentId("helper") }),
+				withOrchestrator({ kind: "agent", agentId: HELPER_AGENT }),
 			),
 		).toEqual(passes(SCRATCH));
 		expect(run("previous_tab", withOrchestrator(SCRATCH))).toEqual(
-			passes({ kind: "agent", agentId: anAgentId("helper") }),
+			passes({ kind: "agent", agentId: HELPER_AGENT }),
 		);
 	});
 
@@ -1639,7 +1683,7 @@ describe("the Orchestrator row's Workspace", () => {
 		expect(run("toggle_workspace_managed", row)).toBeUndefined();
 		expect(run("toggle_workspace_agent", row)).toEqual({
 			kind: "select-context",
-			context: { kind: "agent", agentId: "orch" },
+			context: { kind: "agent", agentId: ORCHESTRATOR },
 		});
 		expect(run("focus_editor", row)).toEqual({
 			kind: "show-workspace-page",
@@ -1655,13 +1699,13 @@ describe("the Orchestrator row's Workspace", () => {
 		expect(
 			run(
 				"next_workspace",
-				withOrchestrator({ kind: "agent", agentId: anAgentId("helper") }),
+				withOrchestrator({ kind: "agent", agentId: HELPER_AGENT }),
 			),
 		).toEqual(passes(SCRATCH));
 		expect(
 			run(
 				"previous_workspace",
-				withOrchestrator({ kind: "agent", agentId: anAgentId("helper") }),
+				withOrchestrator({ kind: "agent", agentId: HELPER_AGENT }),
 			),
 		).toEqual(passes({ kind: "workspace", workspaceId: aWorkspaceId("one") }));
 	});
@@ -1679,7 +1723,7 @@ describe("the Orchestrator row's Workspace", () => {
 		expect(
 			run(
 				"close_workspace",
-				withOrchestrator({ kind: "agent", agentId: anAgentId("helper") }),
+				withOrchestrator({ kind: "agent", agentId: HELPER_AGENT }),
 			),
 		).toBeUndefined();
 	});
@@ -1692,55 +1736,42 @@ describe("the Orchestrator row's Workspace", () => {
  * and every other button with it.
  */
 describe("a place on screen that is no row of the list walked", () => {
-	const unpinned = (made: WorkspaceWire): WorkspaceWire => {
-		const { pinned: _, ...rest } = made;
-		return rest;
-	};
 	// In the tree's order: helper, held, m1, Scratch, one, a1. The digits' and
 	// the Workspace cycle's list: Scratch, one.
-	const on = (context: ContextWire): AppSnapshotWire => ({
+	const on = (context: NavigationContext): Said => ({
 		...snapshotOf({
 			workspaces: [
-				workspace(aWorkspaceId("orch-ws"), [
-					anAgentId("orch"),
-					anAgentId("helper"),
-				]),
+				workspace(aWorkspaceId("orch-ws"), [ORCHESTRATOR, HELPER_AGENT]),
 				one,
-				unpinned(
-					workspace(aWorkspaceId("held"), [], {
-						managed: true,
-						agents: [
-							agent(anAgentId("m1"), aWorkspaceId("held"), 0, {
-								managed: true,
-							}),
-						],
-					}),
-				),
-				unpinned(workspace(aWorkspaceId("loose"), [])),
+				workspace(aWorkspaceId("held"), [], {
+					pinned: false,
+					managed: true,
+					agents: [{ id: anAgentId("m1"), managed: true }],
+				}),
+				workspace(aWorkspaceId("loose"), [], { pinned: false }),
 			],
 			context,
 		}),
-		orchestratorAgentId: anAgentId("orch"),
-		orchestratorWorkspaceId: "orch-ws",
-		history: { canGoBack: true, canGoForward: true },
+		orchestratorAgentId: ORCHESTRATOR,
+		orchestratorWorkspaceId: aWorkspaceId("orch-ws"),
 	});
-	const HELPER: ContextWire = { kind: "agent", agentId: anAgentId("helper") };
-	const ONE: ContextWire = {
+	const HELPER: NavigationContext = {
+		kind: "agent",
+		agentId: HELPER_AGENT,
+	};
+	const ONE: NavigationContext = {
 		kind: "workspace",
 		workspaceId: aWorkspaceId("one"),
 	};
-	const LAST: ContextWire = { kind: "agent", agentId: anAgentId("a1") };
-	const inWorkspace = (workspaceId: WorkspaceId): ContextWire => ({
+	const LAST: NavigationContext = { kind: "agent", agentId: anAgentId("a1") };
+	const inWorkspace = (workspaceId: WorkspaceId): NavigationContext => ({
 		kind: "workspace",
 		workspaceId,
 	});
-	const PLACES: readonly [string, ContextWire][] = [
+	const PLACES: readonly [string, NavigationContext][] = [
 		["the Orchestrator row", { kind: "orchestrator" }],
 		["another tab of its Workspace", inWorkspace(aWorkspaceId("orch-ws"))],
-		[
-			"the orchestrator agent itself",
-			{ kind: "agent", agentId: anAgentId("orch") },
-		],
+		["the orchestrator agent itself", { kind: "agent", agentId: ORCHESTRATOR }],
 		[
 			"a Workspace that is the orchestrator's alone",
 			inWorkspace(aWorkspaceId("held")),
@@ -1750,8 +1781,6 @@ describe("a place on screen that is no row of the list walked", () => {
 			"a Workspace nothing holds, drawn nowhere",
 			inWorkspace(aWorkspaceId("loose")),
 		],
-		["a Workspace that is gone", inWorkspace(aWorkspaceId("gone"))],
-		["an Agent that is gone", { kind: "agent", agentId: anAgentId("gone") }],
 	];
 
 	it.each(PLACES)("every command has an answer from %s", (_, context) => {
@@ -1836,10 +1865,7 @@ describe("Cmd+Q Y: a link to what is selected", () => {
 		expect(
 			run("copy_link", {
 				...orchestrator,
-				orchestratorView: {
-					view: { kind: "task", id: taskId(12) },
-					arrived: "open",
-				},
+				view: { kind: "task", id: taskId(12) },
 			}),
 		).toMatchObject({ link: "devhub:task/12" });
 	});
@@ -1852,29 +1878,20 @@ describe("deleting the task open over the board", () => {
 		expect(
 			run("delete_task", {
 				...orchestrator,
-				orchestratorView: {
-					view: { kind: "task", id: taskId(12) },
-					arrived: "open",
-				},
+				view: { kind: "task", id: taskId(12) },
 			}),
 		).toEqual({ kind: "delete-task", taskId: 12, worktree: false });
 		expect(
 			run("delete_task_and_worktree", {
 				...orchestrator,
-				orchestratorView: {
-					view: { kind: "graph", popover: "t7" },
-					arrived: "open",
-				},
+				view: { kind: "graph", popover: "t7" },
 			}),
 		).toEqual({ kind: "delete-task", taskId: 7, worktree: true });
 		// A gate's popover is no task.
 		expect(
 			run("delete_task", {
 				...orchestrator,
-				orchestratorView: {
-					view: { kind: "graph", popover: "g3" },
-					arrived: "open",
-				},
+				view: { kind: "graph", popover: "g3" },
 			}),
 		).toBeUndefined();
 		// Off the Orchestrator row, nothing is in view.
@@ -1884,7 +1901,12 @@ describe("deleting the task open over the board", () => {
 
 describe("the orchestrator's restarts from the command line", () => {
 	it("restart and clean restart while one runs, nothing while none does", () => {
-		const running = { ...snapshotOf(), orchestratorAgentId: anAgentId("orch") };
+		const running = {
+			...snapshotOf({
+				workspaces: [workspace(aWorkspaceId("orch-ws"), [ORCHESTRATOR])],
+			}),
+			orchestratorAgentId: ORCHESTRATOR,
+		};
 		expect(run("orchestrator_restart", running)).toEqual({
 			kind: "orchestrator-restart",
 			clean: false,
@@ -1899,41 +1921,24 @@ describe("the orchestrator's restarts from the command line", () => {
 });
 
 describe("what a button or a menu did without a command, now one", () => {
-	const onAgent = (extra: Partial<AgentWire>) =>
+	const onAgent = (extra: Partial<AgentSaid>) =>
 		snapshotOf({
 			workspaces: [
 				{
 					...one,
-					agents: [agent(anAgentId("a1"), aWorkspaceId("one"), 0, extra)],
+					agents: [{ id: anAgentId("a1"), ...extra }],
 				},
 			],
 			context: { kind: "agent", agentId: anAgentId("a1") },
 		});
 
 	it("opens an Agent's CLI in a terminal where DevHub knows how to go on with it", () => {
+		expect(run("open_cli_in_terminal", onAgent({ kind: "claude" }))).toEqual({
+			kind: "open-cli-in-terminal",
+			agentId: "a1",
+		});
 		expect(
-			run(
-				"open_cli_in_terminal",
-				onAgent({
-					profile: {
-						id: agentProfileId("claude"),
-						kind: "claude",
-						chosenModel: undefined,
-					},
-				}),
-			),
-		).toEqual({ kind: "open-cli-in-terminal", agentId: "a1" });
-		expect(
-			run(
-				"open_cli_in_terminal",
-				onAgent({
-					profile: {
-						id: agentProfileId("custom"),
-						kind: "custom",
-						chosenModel: undefined,
-					},
-				}),
-			),
+			run("open_cli_in_terminal", onAgent({ kind: "custom" })),
 		).toBeUndefined();
 	});
 
@@ -1950,7 +1955,7 @@ describe("what a button or a menu did without a command, now one", () => {
 					workspaces: [
 						{
 							...one,
-							agents: [agent(anAgentId("a1"), aWorkspaceId("one"), 0)],
+							agents: [{ id: anAgentId("a1") }],
 						},
 					],
 					context: { kind: "workspace", workspaceId: one.id },
@@ -1976,9 +1981,7 @@ describe("what a button or a menu did without a command, now one", () => {
 			run("retry_workspace", snapshotOf({ workspaces: [one], context: here })),
 		).toBeUndefined();
 		const gone = snapshotOf({
-			workspaces: [
-				{ ...one, state: { kind: "unavailable", reason: "root_missing" } },
-			],
+			workspaces: [{ ...one, state: "gone" }],
 			context: here,
 		});
 		expect(run("retry_workspace", gone)).toEqual({
@@ -1992,23 +1995,23 @@ describe("what a button or a menu did without a command, now one", () => {
 	});
 
 	it("retries, and does not locate, one that could not be opened", () => {
-		const at = (state: WorkspaceWire["state"]) =>
+		const at = (state: WorkspaceSaid["state"]) =>
 			snapshotOf({
 				workspaces: [{ ...one, state }],
 				context: { kind: "workspace", workspaceId: aWorkspaceId("one") },
 			});
-		const failed = at({ kind: "failed", detail: "no such folder" });
+		const failed = at("failed");
 		expect(run("retry_workspace", failed)).toEqual({
 			kind: "retry-workspace",
 			workspaceId: "one",
 		});
 		expect(run("locate_workspace", failed)).toBeUndefined();
-		expect(run("retry_workspace", at({ kind: "under_way" }))).toBeUndefined();
+		expect(run("retry_workspace", at("under_way"))).toBeUndefined();
 	});
 
 	it("retries, and does not locate, one whose machine does not answer", () => {
 		const silent = snapshotOf({
-			workspaces: [{ ...one, silence: { since: undefined, doing: "person" } }],
+			workspaces: [{ ...one, silent: true }],
 			context: { kind: "workspace", workspaceId: aWorkspaceId("one") },
 		});
 		expect(run("retry_workspace", silent)).toEqual({
@@ -2037,7 +2040,9 @@ describe("what a button or a menu did without a command, now one", () => {
 		expect(run("orchestrator_recheck", snapshotOf())).toBeUndefined();
 		expect(
 			run("orchestrator_recheck", {
-				...snapshotOf(),
+				...snapshotOf({
+					workspaces: [workspace(aWorkspaceId("orch-ws"), [anAgentId("o")])],
+				}),
 				orchestratorAgentId: anAgentId("o"),
 			}),
 		).toEqual({ kind: "orchestrator_recheck" });

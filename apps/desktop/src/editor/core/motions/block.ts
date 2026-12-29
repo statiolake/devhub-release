@@ -11,6 +11,7 @@ import { defineMotion } from "../registry";
 import { findSentence, TextWalk } from "../textWalk";
 import { firstNonBlankIndex, lastGraphemeStart } from "../text";
 import type { Cursor, Pos } from "../types";
+import { charwise } from "../types";
 
 interface Paragraph {
   readonly line: number;
@@ -112,7 +113,7 @@ function paragraph(forward: boolean) {
     if (!r) return undefined;
     return {
       pos: { lineNumber: r.line, column: r.col + 1 },
-      type: r.inclusive ? "inclusive" : "exclusive",
+      type: charwise(r.inclusive),
     };
   };
 }
@@ -158,7 +159,7 @@ function section(forward: boolean, what: "{" | "}") {
         : r.col;
     return {
       pos: { lineNumber: r.line, column: col + 1 },
-      type: r.inclusive ? "inclusive" : "exclusive",
+      type: charwise(r.inclusive),
     };
   };
 }

@@ -6,7 +6,8 @@
  * They are constant text. A path, a size and a version are arguments, and the
  * bytes are stdin and stdout, so nothing of a file is ever read by the shell.
  * They keep to what POSIX `sh` has and to tools that behave alike on GNU of
- * any age, BusyBox and macOS: no `stat`, `truncate`, `mv -T` or `readlink -f`.
+ * any age, BusyBox and macOS: no `truncate`, `mv -T` or `readlink -f`, and
+ * `stat`, whose options differ, only where `look` does without its answer.
  * Messages are asked for in English (`LC_ALL=C`), which is what
  * `errnoFromMessage` reads.
  *
@@ -22,7 +23,9 @@ import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import type { FileAsk, FileFound, FileSaved } from "./wholeFile.js";
 import { ANY_VERSION, versionOf } from "./wholeFile.js";
-import type { DirEntry } from "./runtime.js";
+import type { DirectoryEntry } from "../../model/directoryEntry.js";
+
+const FILE_AS_IT_WAS = "ファイルは元のままです。";
 
 /**
  * What `ls` says, as a `case` pattern, when a path may well be there and
@@ -49,22 +52,32 @@ export const REAL = [
 	`}`,
 ].join("\n");
 
+/** The shell's `sha256`: of what comes on stdin, first in its line. 127 where the machine has no program for it. */
+export const SHA256 = `sha256() {
+	if command -v sha256sum >/dev/null 2>&1; then sha256sum
+	elif command -v shasum >/dev/null 2>&1; then shasum -a 256
+	else return 127
+	fi
+}`;
+
 const COMMON = `LC_ALL=C; export LC_ALL
+${SHA256}
 say() { printf '%s\\n' "$*"; exit 0; }
 # $now: the version (sha256) of what comes on stdin.
 digest() {
-	if command -v sha256sum >/dev/null 2>&1; then now=$(sha256sum) || exit 1
-	elif command -v shasum >/dev/null 2>&1; then now=$(shasum -a 256) || exit 1
-	else say unversioned
-	fi
+	now=$(sha256) || { [ $? -eq 127 ] && say unversioned; exit 1; }
 	now=\${now%% *}
 }
 # $now: the version of the file $1.
 version() { digest < "$1" || exit 1; }
 # The file at $1 as two looks at it are compared: the same one, unwritten in
-# between. Its inode, size and time written, as finely as this ls says it.
+# between. Its inode, size and time written, as finely as the machine says it:
+# the ls of macOS and BusyBox stops at the second, in which a whole file is
+# read and written again, and their stat goes on (its options: GNU's, macOS's).
 look() {
-	ls -ldiLn --full-time -- "$1" 2>/dev/null || ls -ldiLnT -- "$1" 2>/dev/null || ls -ldiLn -- "$1"
+	ls -ldiLn --full-time -- "$1" 2>/dev/null || ls -ldiLnT -- "$1" 2>/dev/null || ls -ldiLn -- "$1" || return
+	at=$(stat -Lc %y -- "$1" 2>/dev/null) || at=$(stat -Lf %Fm -- "$1" 2>/dev/null) || at=
+	printf '%s\\n' "$at"
 }
 # Nothing is at $1: or DevHub is not allowed to look, which is a failure.
 absent() {
@@ -144,7 +157,7 @@ done
 `;
 
 /** The version of a folder whose entries are `entries`, as `VERSIONS` says it. */
-export function listingVersion(entries: readonly DirEntry[]): string {
+export function listingVersion(entries: readonly DirectoryEntry[]): string {
 	const names = entries.map(({ name, directory }) => ({
 		bytes: Buffer.from(name),
 		mark: directory ? "/\n" : "\n",
@@ -335,13 +348,12 @@ export function fileSaved(
 		case "short":
 			return {
 				kind: "refused",
-				reason:
-					"保存する内容が途中までしか届きませんでした。ファイルは元のままです。もう一度保存してください",
+				reason: `保存する内容が途中までしか届きませんでした。${FILE_AS_IT_WAS}もう一度保存してください`,
 			};
 		case "full":
 			return {
 				kind: "refused",
-				reason: `保存する内容を先に置く ${rest} に書けません。ファイルは元のままです。そのフォルダの空きと権限を確かめてから、もう一度保存してください（${said}）`,
+				reason: `保存する内容を先に置く ${rest} に書けません。${FILE_AS_IT_WAS}そのフォルダの空きと権限を確かめてから、もう一度保存してください（${said}）`,
 			};
 		default:
 			throw unexpected(what);

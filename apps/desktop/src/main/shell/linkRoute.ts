@@ -5,21 +5,16 @@
  * poll's answers, so the routing is tested without a window.
  */
 
-import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus.js";
+import { isOfRepository } from "../../model/workspaceRepository.js";
+import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import type { LinkTarget } from "../../ipc/links.js";
 import type { AppModel } from "../../model/appModel.js";
-import {
-	type AgentId,
-	agentId as parseAgentId,
-	type WorkspaceId,
-	workspaceId as parseWorkspaceId,
-} from "../../model/ids.js";
+import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import {
 	branchNamesIssue,
 	issueFromBranch,
 	parseGitHubItemUrl,
 	parseGitHubRepositoryOfPage,
-	sameRepositoryName,
 	isSameItem,
 } from "../../model/github.js";
 /** The model's answers a link's route is read from. */
@@ -48,17 +43,13 @@ export type LinkRouteModel = Pick<
  */
 export function linkWorkspace(
 	model: LinkRouteModel,
-	repositories: readonly WorkspaceRepositoryWire[],
+	repositories: readonly WorkspaceRepository[],
 	url: string,
 	origin: LinkTarget,
 ): WorkspaceId {
-	const open = (id: string | undefined): WorkspaceId | undefined => {
-		if (id === undefined) return undefined;
-		const parsed = parseWorkspaceId(id);
-		return model.workspace(parsed) === undefined ? undefined : parsed;
-	};
-	const agent =
-		origin.agentId === undefined ? undefined : parseAgentId(origin.agentId);
+	const open = (id: WorkspaceId | undefined): WorkspaceId | undefined =>
+		id === undefined || model.workspace(id) === undefined ? undefined : id;
+	const agent = origin.agentId;
 	const agentWorkspace = (id: AgentId | undefined) =>
 		id === undefined ? undefined : open(model.agent(id)?.workspaceId);
 	const orchestrator =
@@ -76,11 +67,11 @@ export function linkWorkspace(
 /** Steps 4 and 5 of `linkWorkspace`: the one open checkout a GitHub page is of. */
 function checkoutOf(
 	url: string,
-	repositories: readonly WorkspaceRepositoryWire[],
-	open: (id: string) => WorkspaceId | undefined,
+	repositories: readonly WorkspaceRepository[],
+	open: (id: WorkspaceId) => WorkspaceId | undefined,
 ): WorkspaceId | undefined {
 	const only = (
-		matches: (entry: WorkspaceRepositoryWire) => boolean,
+		matches: (entry: WorkspaceRepository) => boolean,
 	): WorkspaceId | undefined => {
 		const found = repositories.flatMap((entry) => {
 			const id = open(entry.workspaceId);
@@ -104,9 +95,5 @@ function checkoutOf(
 	}
 	const repository = parseGitHubRepositoryOfPage(url);
 	if (repository === undefined) return undefined;
-	return only(
-		(entry) =>
-			entry.issueRepository !== undefined &&
-			sameRepositoryName(entry.issueRepository, repository),
-	);
+	return only((entry) => isOfRepository(entry, repository));
 }

@@ -23,8 +23,10 @@
  *   keys (`ExtensionPage.clickView`).
  */
 
+import { firstHolding } from "../../../model/firstHolding";
+import { sameJson } from "../../../model/jsonValue";
 import { clampPos } from "../../core/cursors";
-import { oneCaret } from "../../core/types";
+import { primaryOf, oneCaret } from "../../core/types";
 import { Listeners } from "../../../model/listeners";
 import type {
   ActionItem,
@@ -71,9 +73,13 @@ import {
   type HighlightHost,
 } from "../../core/actions/highlight";
 import type { CmdlineKind } from "../../core/cmdline";
-import type { LineContext, LineNote, LineTarget } from "../CommandLine";
+import type { LineContext, LineNote } from "../CommandLine";
 import { feedbackOf, plainText } from "../feedback";
-import { previewLineSearch, scrollBack } from "../lineSearch";
+import {
+  previewLineSearch,
+  scrollBack,
+  searchLineContext,
+} from "../lineSearch";
 import { keysOf, personKeymap } from "../personKeymap";
 import type { Engine } from "../../core/engine";
 import { saysError, type EngineMessage } from "../../core/engineCore";
@@ -90,8 +96,15 @@ import type { monaco } from "../../monaco/load";
 import { listenMouse } from "../../monaco/mouse";
 import { MonacoView } from "../../monaco/view";
 import type { MergedLine } from "../../../model/lineDiff";
+import type { DiffSide } from "./diffModel";
 import type { Choice, PageKey } from "./model";
-import type { ExtensionPage, PageView, ViewStatus } from "./surface";
+import type {
+  ExtensionPage,
+  PageView,
+  ViewStatus,
+  KeyOutcome,
+} from "./surface";
+import { hasComposer } from "./model";
 
 /** The action name a composer key carries: no part's name has a NUL. */
 const COMPOSE = "\u0000compose";
@@ -140,7 +153,7 @@ const HELP: readonly (readonly [
 export interface ViewSide {
   readonly editor: monaco.editor.ICodeEditor;
   /** A side by side diff's side. */
-  readonly side?: "old" | "new";
+  readonly side?: DiffSide;
   /** An inline diff's merged lines, as drawn now. */
   readonly merged?: () => readonly MergedLine[];
 }
@@ -205,14 +218,10 @@ export class ViewKeys implements PageView {
             },
           ],
     );
-    if (node.type === "diffView" && node.composer !== undefined) {
+    if (hasComposer(node)) {
       for (const key of COMPOSE_KEYS) actions.push({ name: COMPOSE, key });
     }
-    if (
-      this.#engines.length > 0 &&
-      JSON.stringify(actions) === JSON.stringify(this.#actions)
-    )
-      return;
+    if (this.#engines.length > 0 && sameJson(actions, this.#actions)) return;
     this.#actions = actions;
     this.#changed();
     const registry = viewRegistry(builtinRegistry(hostPlatform()), actions);
@@ -234,9 +243,7 @@ export class ViewKeys implements PageView {
         readOnly: true,
         cursors: before
           ? {
-              cursors: [
-                before.engine.cursors.cursors[before.engine.cursors.primary],
-              ],
+              cursors: [primaryOf(before.engine.cursors)],
               primary: 0,
             }
           : undefined,
@@ -261,7 +268,7 @@ export class ViewKeys implements PageView {
         },
       });
       const moved = listenMouse(side.editor, buffer, (places) => {
-        const primary = places.cursors[places.primary];
+        const primary = primaryOf(places);
         this.#focused = index;
         this.#showKeys();
         engine.handleViewCursors({ cursors: [primary], primary: 0 });
@@ -293,14 +300,13 @@ export class ViewKeys implements PageView {
 
   // ---- PageView ----------------------------------------------------------------
 
-  key(key: PageKey): "done" | "beep" {
+  key(key: PageKey): KeyOutcome {
     const one = this.#engines[this.#focused] as SideEngine | undefined;
     if (one === undefined) return "beep";
     const engine = one.engine;
     // A view of two sides: `<Tab>` goes to the other one, to what is drawn
     // beside the cursor.
-    const idle = !engine.pending && engine.awaitedLine === undefined;
-    if (idle && key === "<Tab>" && this.#engines.length === 2) {
+    if (!engine.inCommand && key === "<Tab>" && this.#engines.length === 2) {
       const index = this.#focused === 0 ? 1 : 0;
       this.#across(one, this.#engines[index]);
       this.#focus(index);
@@ -312,7 +318,7 @@ export class ViewKeys implements PageView {
     });
   }
 
-  does(f: (engine: Engine) => void): "done" | "beep" {
+  does(f: (engine: Engine) => void): KeyOutcome {
     const one = this.#engines[this.#focused] as SideEngine | undefined;
     if (one === undefined) return "beep";
     const { engine } = one;
@@ -321,7 +327,7 @@ export class ViewKeys implements PageView {
     this.#lineChanged(engine.awaitedLine);
     this.#messageChanged(engine.message);
     // A command part typed (`m`, `"a`) has not failed, whatever the last did.
-    if (engine.pending || engine.awaitedLine !== undefined) return "done";
+    if (engine.inCommand) return "done";
     return engine.lastFailed ? "beep" : "done";
   }
 
@@ -330,7 +336,7 @@ export class ViewKeys implements PageView {
     const one = this.#engines[this.#focused] as SideEngine | undefined;
     if (one === undefined) return undefined;
     const { cursors } = one.engine;
-    const { head } = cursors.cursors[cursors.primary];
+    const { head } = primaryOf(cursors);
     const search =
       one.engine.awaitedLine === undefined
         ? activeSearchCount(this.#highlightHost(one), head)
@@ -368,13 +374,11 @@ export class ViewKeys implements PageView {
   /**
    * What the one command line (`CommandLine.tsx`) is opened with here: this
    * view's engine is what it runs in; `focus` gives the page its keys back.
-   * A view has no `:` line, no DevHub commands to run and nothing of the
-   * Editor's to complete.
    */
   lineContext(kind: CmdlineKind, focus: () => void): LineContext {
     const one = this.#engines[this.#focused] as SideEngine | undefined;
     if (one === undefined) throw new Error("view keys: a line with no engine");
-    const target: LineTarget = {
+    const target: Parameters<typeof searchLineContext>[0] = {
       handleLine: (text) => {
         endIncsearch(this.#highlightHost(one));
         this.#scrollBack = undefined;
@@ -394,14 +398,11 @@ export class ViewKeys implements PageView {
         this.options.page.viewMoved();
       },
       lineOpen: () => one.engine.awaitedLine !== undefined,
-      // A view gives no line its keys back: the keys going anywhere close it.
-      keepsLineAt: () => false,
       // A view's keys go to the view: none comes to it while its line is open.
       lineOpened: () => {
         this.#scrollBack = scrollBack(one.side.editor, one.view);
         return () => undefined;
       },
-      lineEdited: () => undefined,
       previewSearch: (kind, text) => {
         if (kind === ":") return;
         const set = one.engine.cursors;
@@ -413,21 +414,17 @@ export class ViewKeys implements PageView {
             },
             kind,
             text,
-            set.cursors[set.primary].head,
+            primaryOf(set).head,
           ),
         );
       },
       focus,
     };
-    return {
-      target,
-      entries: () => Promise.resolve([]),
-      editorCommands: [],
+    return searchLineContext(target, {
       history: cmdlineEnv(one.services, one.buffer).history(kind),
-      cancel: () => undefined,
       commands: this.options.page.commands,
       shared: lineServicesOf(one.services),
-    };
+    });
   }
 
   /** The node's actions as `g?` lists them, the refused with why. */
@@ -511,18 +508,18 @@ export class ViewKeys implements PageView {
   /** `to`'s cursor on its line drawn beside `from`'s: the sides are laid out line by line, so at the same height. */
   #across(from: SideEngine, to: SideEngine): void {
     const { cursors } = from.engine;
-    const { head } = cursors.cursors[cursors.primary];
+    const { head } = primaryOf(cursors);
     const top = from.side.editor.getTopForLineNumber(head.lineNumber);
-    let low = 1;
-    let high = to.buffer.getLineCount();
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2);
-      if (to.side.editor.getTopForLineNumber(middle) <= top) low = middle;
-      else high = middle - 1;
-    }
+    // The line before the first one drawn lower.
+    const lineNumber =
+      firstHolding(
+        2,
+        to.buffer.getLineCount() + 1,
+        (line) => to.side.editor.getTopForLineNumber(line) > top,
+      ) - 1;
     to.engine.handleViewCursors(
       oneCaret(
-        clampPos(to.buffer, { lineNumber: low, column: head.column }, "normal"),
+        clampPos(to.buffer, { lineNumber, column: head.column }, "normal"),
       ),
     );
   }
@@ -551,7 +548,7 @@ export class ViewKeys implements PageView {
     const version = one.buffer.getVersionId();
     if (version === one.version) return;
     one.version = version;
-    const c = one.engine.cursors.cursors[one.engine.cursors.primary];
+    const c = primaryOf(one.engine.cursors);
     one.engine.handleViewCursors(
       oneCaret(clampPos(one.buffer, c.head, "normal")),
     );
@@ -559,7 +556,7 @@ export class ViewKeys implements PageView {
 
   #selection(): BufferSelection {
     const one = this.#engines[this.#focused];
-    const c = one.engine.cursors.cursors[one.engine.cursors.primary];
+    const c = primaryOf(one.engine.cursors);
     return { cursor: c.head };
   }
 

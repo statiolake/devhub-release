@@ -23,7 +23,10 @@
  * an orchestrator DevHub did not start (Claude Desktop).
  */
 
-import { createHash } from "node:crypto";
+import { withoutFlag } from "../../model/cliDefaults.js";
+import type { MachineSkill } from "../runtime/runtime.js";
+import { sha256Hex } from "../../model/sha256.js";
+import { ORCHESTRATOR } from "../../model/configTables/orchestrator.js";
 import {
 	closeSync,
 	constants,
@@ -39,29 +42,24 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { skillFileIn } from "../../model/skillFile.js";
+import { skillFileIn, skillsArgument } from "../../model/skillFile.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import { failureText } from "../../model/failure.js";
-import { devhubSkillPaths } from "../agent/devhubSkill.js";
-import { writeFileAtomic, isMissing } from "../../model/atomicFile.js";
+import { devhubSkillPaths, type SkillAnswer } from "../agent/devhubSkill.js";
+import {
+	writeFileAtomic,
+	PRIVATE_FILE,
+	PRIVATE_FOLDER,
+} from "../../model/atomicFile.js";
+import { isMissing } from "../../model/isMissing.js";
 import { ownDirectory } from "../../model/profile.js";
 import { charterFor, type CharterRole } from "./orchestratorCharter.js";
-import { failureReason } from "../failureReason.js";
+import { unreadReason } from "../failureReason.js";
 import { Refusal } from "../../model/refusal.js";
 
 export const ORCHESTRATOR_SKILL_NAME = "devhub-orchestrator";
 
-export interface OrchestratorSkill {
-	/** The directory handed to Claude's `--add-dir`. */
-	readonly root: string;
-	/** The SKILL.md itself, for Codex's instructions and the person to read. */
-	readonly skillFile: string;
-	/**
-	 * The `devhub` launcher the skill and the charter name by its full path:
-	 * `/devhub`'s (`devhubSkillPaths(userData).cli`). Bare `devhub` is not on
-	 * an Agent's PATH on this machine.
-	 */
-	readonly cli: string;
+export interface OrchestratorSkill extends MachineSkill {
 	/** Whose charter the session gets (`charterFor`). Absent: the `fork` role's. */
 	readonly role?: CharterRole;
 	/** `[orchestrator] worker_guide`: the person's policy for choosing members. */
@@ -83,10 +81,10 @@ export function orchestratorSkillPaths(
 export function writeOrchestratorSkill(skill: OrchestratorSkill): void {
 	mkdirSync(dirname(skill.skillFile), {
 		recursive: true,
-		mode: 0o700,
+		mode: PRIVATE_FOLDER,
 	});
 	writeFileSync(skill.skillFile, orchestratorSkillText(skill.cli), {
-		mode: 0o600,
+		mode: PRIVATE_FILE,
 	});
 }
 
@@ -94,11 +92,7 @@ export function writeOrchestratorSkill(skill: OrchestratorSkill): void {
  * `devhub --tell skill --orchestrator`: the SKILL.md `writeOrchestratorSkill`
  * writes under `userDataPath`, the launcher it names, and where it is.
  */
-export function orchestratorSkillAnswer(userDataPath: string): {
-	readonly text: string;
-	readonly cli: string;
-	readonly skillFile: string;
-} {
+export function orchestratorSkillAnswer(userDataPath: string): SkillAnswer {
 	const skill = orchestratorSkillPaths(userDataPath);
 	return {
 		text: orchestratorSkillText(skill.cli),
@@ -128,25 +122,10 @@ function ownPromptFile(args: readonly string[]): {
 	readonly path: string | undefined;
 	readonly rest: readonly string[];
 } {
-	const rest: string[] = [];
-	let path: string | undefined;
-	for (let index = 0; index < args.length; index += 1) {
-		const argument = args[index]!;
-		if (argument === APPEND_SYSTEM_PROMPT_FILE) {
-			path = args[index + 1];
-			if (path === undefined) {
-				throw new Refusal(
-					`the profile's ${APPEND_SYSTEM_PROMPT_FILE} is its last argument, with no file after it`,
-					`プロファイルの args の最後が ${APPEND_SYSTEM_PROMPT_FILE} で、そのあとにファイルがありません。`,
-				);
-			}
-			index += 1;
-		} else if (argument.startsWith(`${APPEND_SYSTEM_PROMPT_FILE}=`)) {
-			path = argument.slice(APPEND_SYSTEM_PROMPT_FILE.length + 1);
-		} else {
-			rest.push(argument);
-		}
-	}
+	const { args: rest, value: path } = withoutFlag(
+		args,
+		APPEND_SYSTEM_PROMPT_FILE,
+	);
 	return { path, rest };
 }
 
@@ -174,7 +153,7 @@ export function withOrchestratorSkill<
 	T extends Pick<AgentProfile, "kind" | "args">,
 >(profile: T, skill: OrchestratorLaunchSkill | undefined): T {
 	if (skill === undefined || profile.kind !== "claude") return profile;
-	const flag = `--add-dir=${skill.root}`;
+	const flag = skillsArgument(skill.root);
 	if (profile.args.includes(flag)) return profile;
 	const charter = charterFor(
 		skill.role ?? "fork",
@@ -234,7 +213,7 @@ export function withOrchestratorSkill<
 		} catch (failure: unknown) {
 			throw new Refusal(
 				`the profile's ${APPEND_SYSTEM_PROMPT_FILE} ${own.path} could not be read, and the orchestrator's charter goes in the same file: ${failureText(failure)}`,
-				`プロファイルの ${APPEND_SYSTEM_PROMPT_FILE} の ${own.path} を読めませんでした: ${failureReason(failure, `${own.path} was not read`)}`,
+				`プロファイルの ${APPEND_SYSTEM_PROMPT_FILE} の ${own.path} を読めませんでした: ${unreadReason(failure, own.path)}`,
 				{ cause: failure },
 			);
 		}
@@ -268,10 +247,7 @@ export function charterDirectory(userDataPath: string): string {
  * that name whose text is not this one is replaced.
  */
 export function writeCharter(directory: string, text: string): string {
-	const path = join(
-		directory,
-		`${createHash("sha256").update(text).digest("hex").slice(0, 32)}.md`,
-	);
+	const path = join(directory, `${sha256Hex(text, CHARTER_HASH)}.md`);
 	let present: string | undefined;
 	try {
 		present = readFileSync(path, "utf8");
@@ -288,9 +264,14 @@ export function writeCharter(directory: string, text: string): string {
 	return path;
 }
 
-/** A charter's file name (`writeCharter`): 32 hex digits of its text's sha256, `.md`. */
-const CHARTER_NAME = /^[0-9a-f]{32}\.md$/u;
-const CHARTER_NAMES = /(?<![0-9a-f])[0-9a-f]{32}\.md(?![A-Za-z0-9])/gu;
+/** A charter's file name (`writeCharter`): this many hex digits of its text's sha256, `.md`. */
+const CHARTER_HASH = 32;
+const CHARTER = String.raw`[0-9a-f]{${String(CHARTER_HASH)}}\.md`;
+const CHARTER_NAME = new RegExp(`^${CHARTER}$`, "u");
+const CHARTER_NAMES = new RegExp(
+	`(?<![0-9a-f])${CHARTER}(?![A-Za-z0-9])`,
+	"gu",
+);
 
 /**
  * Remove the charters no running program was started with (`commandLines`:
@@ -380,7 +361,7 @@ fork やサブエージェントへの指示、ゲートの仕組み。これら
 
 1. ヒアリング: 上の「書くこと」を 2〜3 問ずつ、具体例を添えて聞く。推測で埋めない。
 2. 下書きをマスターに見せ、直してもらってから書く。
-3. 置き場所 (root は \`devhub --tell orchestrator status\`、既定 \`~/orchestrator\`):
+3. 置き場所 (root は \`devhub --tell orchestrator status\`、既定 \`${ORCHESTRATOR.keys.root.default}\`):
    - Claude: \`<root>/.claude/skills/<name>/SKILL.md\` (frontmatter の \`name\` と \`description\`)。
    - Codex: 同じ SKILL.md と、\`<root>/AGENTS.md\` に「/<name> か $<name> で始まったら .claude/skills/<name>/SKILL.md を読む」。
 4. **settings.toml は書かない** (マスターのファイル)。必要なら次の行を示して、自分で入れてもらう

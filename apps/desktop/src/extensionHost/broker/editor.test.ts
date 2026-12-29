@@ -4,6 +4,8 @@
  * in-memory port and a fake main that says which files a part reaches.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import type { WorkspaceId } from "../../model/ids.js";
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import { describe, expect, it } from "vitest";
@@ -42,7 +44,7 @@ function caller(role: PartRole, repository = "me/sample"): Caller {
   return {
     extension: { repository } as BrokerExtension,
     role,
-    workspace: role === "ui" ? null : "w1",
+    workspace: role === "ui" ? null : aWorkspaceId("w1"),
     place: "local" as never,
     label: role,
   };
@@ -87,7 +89,7 @@ function world() {
     },
   });
   /** An Editor page of `workspace`: its handlers, as `extensionEditor.ts` answers. */
-  const page = (workspace: string) => {
+  const page = (workspace: WorkspaceId) => {
     const [pageEnd, brokerEnd] = pair();
     const rpc = new RpcPeer(pageEnd, { name: "broker", anomaly });
     const brokerSide = new RpcPeer(brokerEnd, { name: "page", anomaly });
@@ -169,23 +171,23 @@ describe("a Workspace's editor", () => {
     await expect(
       w.editor.setBufferSetting(
         caller("ui"),
-        "w1",
+        aWorkspaceId("w1"),
         "/work/a.rs",
         "sample.enabled",
         false,
       ),
     ).rejects.toThrow("w1 has no Editor page");
-    const { got } = w.page("w1");
+    const { got } = w.page(aWorkspaceId("w1"));
     await w.editor.setBufferSetting(
       caller("ui"),
-      "w1",
+      aWorkspaceId("w1"),
       "/work/a.rs",
       "sample.enabled",
       false,
     );
     await w.editor.setBufferSetting(
       caller("toolchain"),
-      "w1",
+      aWorkspaceId("w1"),
       "/workspace/a.rs",
       "sample.enabled",
       null,
@@ -198,7 +200,7 @@ describe("a Workspace's editor", () => {
 
   it("lists, reads and edits through the Editor page, and refuses another version", async () => {
     const { page, call } = world();
-    const { got } = page("w1");
+    const { got } = page(aWorkspaceId("w1"));
     const machine = caller("machine");
     expect(await call(machine, "workspace.editor.documents", "w1")).toEqual([
       { file: "/work/a.rs", languageId: "rust", version: 4, modified: true },
@@ -236,7 +238,7 @@ describe("a Workspace's editor", () => {
 
   it("names a toolchain part's files in its place: mapped in, mapped out, refused off a mount", async () => {
     const { page, call } = world();
-    const { got } = page("w1");
+    const { got } = page(aWorkspaceId("w1"));
     const toolchain = caller("toolchain");
     expect(await call(toolchain, "workspace.editor.documents", "w1")).toEqual([
       {
@@ -287,7 +289,7 @@ describe("a Workspace's editor", () => {
     "reaches no buffer the person opened from outside: a %s part neither opens, reads, edits, marks nor sets one, and hears nothing of it",
     async (role) => {
       const w = world();
-      const { rpc, got } = w.page("w1");
+      const { rpc, got } = w.page(aWorkspaceId("w1"));
       const who = caller(role);
       const outside = "/elsewhere/b.rs";
       for (const [member, ...args] of [
@@ -301,7 +303,13 @@ describe("a Workspace's editor", () => {
           `${outside} is beyond this part`,
         );
       await expect(
-        w.editor.setBufferSetting(who, "w1", outside, "sample.enabled", true),
+        w.editor.setBufferSetting(
+          who,
+          aWorkspaceId("w1"),
+          outside,
+          "sample.enabled",
+          true,
+        ),
       ).rejects.toThrow(`${outside} is beyond this part`);
       expect(
         JSON.stringify(await w.call(who, "workspace.editor.documents", "w1")),
@@ -311,7 +319,7 @@ describe("a Workspace's editor", () => {
         role,
         id: "s1",
         args: ["w1"],
-        workspace: "w1",
+        workspace: aWorkspaceId("w1"),
       });
       rpc.notify("editor/changed", { file: outside, version: 2, changes: [] });
       await tick();
@@ -337,13 +345,13 @@ describe("a Workspace's editor", () => {
 
   it("asks where a buffer is once for the changes that follow each other, and again later", async () => {
     const w = world();
-    const { rpc } = w.page("w1");
+    const { rpc } = w.page(aWorkspaceId("w1"));
     w.subscriptions.push({
       repository: "me/sample",
       role: "machine",
       id: "s1",
       args: ["w1"],
-      workspace: "w1",
+      workspace: aWorkspaceId("w1"),
     });
     const change = (version: number) => {
       rpc.notify("editor/changed", {
@@ -366,7 +374,7 @@ describe("a Workspace's editor", () => {
 
   it("refuses a relative file name", async () => {
     const { page, call } = world();
-    page("w1");
+    page(aWorkspaceId("w1"));
     await expect(
       call(caller("machine"), "workspace.editor.read", "w1", "src/a.rs"),
     ).rejects.toThrow("src/a.rs is not an absolute path");
@@ -374,7 +382,7 @@ describe("a Workspace's editor", () => {
 
   it("reads a file with no buffer from the disk", async () => {
     const { page, call, mainAsked } = world();
-    page("w1");
+    page(aWorkspaceId("w1"));
     await call(caller("machine"), "workspace.editor.read", "w1", "/work/z.rs");
     expect(mainAsked).toHaveLength(1);
   });
@@ -397,7 +405,7 @@ describe("a Workspace's editor", () => {
     await call(machine, "diagnostics.set", "w1", "lint", "/work/a.rs", [
       { range: items[0].range, severity: "warning", message: "x" },
     ]);
-    const { got } = page("w1");
+    const { got } = page(aWorkspaceId("w1"));
     await tick();
     expect(got).toEqual([
       [
@@ -424,14 +432,14 @@ describe("a Workspace's editor", () => {
       ["diagnostics", expect.objectContaining({ name: "lint", items: [] })],
     ]);
     // Nothing left to give a page attached after.
-    const again = page("w1");
+    const again = page(aWorkspaceId("w1"));
     await tick();
     expect(again.got).toEqual([]);
   });
 
   it("refuses an edit, a decoration or a diagnostic that is none by its place and field, and keeps what was", async () => {
     const { page, call } = world();
-    const { got } = page("w1");
+    const { got } = page(aWorkspaceId("w1"));
     const machine = caller("machine");
     const range = {
       startLineNumber: 1,
@@ -482,24 +490,24 @@ describe("a Workspace's editor", () => {
         role: "machine",
         id: "m",
         args: ["w1"],
-        workspace: "w1",
+        workspace: aWorkspaceId("w1"),
       },
       {
         repository: "me/sample",
         role: "toolchain",
         id: "t",
         args: ["w1"],
-        workspace: "w1",
+        workspace: aWorkspaceId("w1"),
       },
       {
         repository: "me/sample",
         role: "machine",
         id: "other",
         args: ["w2"],
-        workspace: "w2",
+        workspace: aWorkspaceId("w2"),
       },
     );
-    const { rpc } = page("w1");
+    const { rpc } = page(aWorkspaceId("w1"));
     const change = {
       file: "/work/a.rs",
       version: 5,
@@ -534,7 +542,7 @@ describe("a Workspace's editor", () => {
 
   it("makes a list buffer the extension appends to and closes; another extension's is refused", async () => {
     const { page, call } = world();
-    const { got } = page("w1");
+    const { got } = page(aWorkspaceId("w1"));
     const machine = caller("machine");
     const id = await call(
       machine,

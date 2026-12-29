@@ -1,3 +1,4 @@
+import { sameJson } from "../../model/jsonValue.js";
 import { limitAhead } from "../../model/row.js";
 import type { AgentId } from "../../model/ids.js";
 import type { Ledger } from "./ledger.js";
@@ -63,7 +64,7 @@ export class Members {
 		const tasks = this.ports.store.tasks();
 		const taken = agentsByTask(tasks, agents);
 		return tasks.flatMap((task) =>
-			task.done !== undefined || task.tracking === true
+			task.tracking === true
 				? []
 				: (taken.get(task.id) ?? []).map((agent) => ({ task, agent })),
 		);
@@ -118,10 +119,8 @@ export class Members {
 	setResumeObstacles(obstacles: ReadonlyMap<AgentId, ResumeObstacle>): void {
 		const same =
 			obstacles.size === this.#resumeObstacles.size &&
-			[...obstacles].every(
-				([agentId, obstacle]) =>
-					JSON.stringify(this.#resumeObstacles.get(agentId)) ===
-					JSON.stringify(obstacle),
+			[...obstacles].every(([agentId, obstacle]) =>
+				sameJson(this.#resumeObstacles.get(agentId), obstacle),
 			);
 		if (same) return;
 		this.#resumeObstacles = new Map(obstacles);
@@ -168,7 +167,6 @@ export class Members {
 		const bound = new Set(
 			this.ports.store
 				.tasks()
-				.filter((one) => one.done === undefined)
 				.flatMap((one) => one.agents.map((agent) => agent.agentId)),
 		);
 		for (const agent of agents) {
@@ -183,7 +181,7 @@ export class Members {
 	 * The running agents' names, by id: who an event names now. Asked with who
 	 * was written down too (`TroubleRevision.by`), which may be no agent.
 	 */
-	agentNames(): ReadonlyMap<string, string> {
+	agentNames(): ReadonlyMap<AgentId, string> {
 		return new Map(this.ports.host.agents().map((one) => [one.id, one.name]));
 	}
 
@@ -250,7 +248,6 @@ export class Members {
 		const tasks = this.ports.store.tasks();
 		const taken = agentsByTask(tasks, agents);
 		for (const task of tasks) {
-			if (task.done !== undefined) continue;
 			const work = workOf((taken.get(task.id) ?? []).filter(turnReadable));
 			if (work.has("turn") || (queued && work.has("queued"))) busy.add(task.id);
 		}
@@ -289,7 +286,6 @@ export class Members {
 		const store = this.ports.store;
 		const agents = this.ports.host.agents();
 		for (const task of store.tasks()) {
-			if (task.done !== undefined) continue;
 			const holder = this.holderOf(task, agents);
 			if (holder.kind === "terminal" && holder.agent.id === agentId)
 				return { task: task.id, as: "terminal" };

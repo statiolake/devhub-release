@@ -8,8 +8,13 @@
  * task's news stands on its call.
  */
 
+import { sameList } from "../../../../model/sameList.js";
 import { foldWorkflow } from "./workflow.js";
-import type { BackgroundTaskEnd, TaskEvent } from "./taskEvents.js";
+import {
+	type BackgroundTaskEnd,
+	type TaskEvent,
+	WORKFLOW,
+} from "./taskEvents.js";
 import { toolEntryId } from "./toolCalls.js";
 import type { ClaudeLine, UserBlock } from "./decode.js";
 import type { TranscriptWriter } from "../transcriptWriter.js";
@@ -41,7 +46,7 @@ interface BackgroundRun {
 const TASK_KINDS: ReadonlyMap<string, RunningTaskKind> = new Map([
 	["local_bash", "shell"],
 	["local_agent", "subagent"],
-	["local_workflow", "workflow"],
+	[WORKFLOW, "workflow"],
 	["remote_agent", "cloud"],
 ]);
 
@@ -109,13 +114,13 @@ export class BackgroundTasks {
 		const untold = atRest ? this.untold() : [];
 		for (const task of [...this.background, ...untold]) {
 			// The CLI listing one task twice (seen with many at once) is one task.
-			if (tasks.some((each) => each.id === task.taskId)) continue;
-			const call = this.tasks.get(task.taskId);
+			if (tasks.some((each) => each.id === task.claudeTask)) continue;
+			const call = this.tasks.get(task.claudeTask);
 			const tool = call === undefined ? undefined : this.writer.tool(call);
 			if (tool?.spawns?.state === "idle") continue;
 			const ended = untold.includes(task);
 			tasks.push({
-				id: task.taskId,
+				id: task.claudeTask,
 				kind: TASK_KINDS.get(task.taskType) ?? "other",
 				title: task.description,
 				call: tool?.id,
@@ -149,7 +154,7 @@ export class BackgroundTasks {
 		return [...this.runs.values()].flatMap((run) =>
 			run.end !== undefined &&
 			run.end !== "interrupted" &&
-			!this.background.some((each) => each.taskId === run.task.taskId)
+			!this.background.some((each) => each.claudeTask === run.task.claudeTask)
 				? [run.task]
 				: [],
 		);
@@ -157,12 +162,12 @@ export class BackgroundTasks {
 
 	/** The CLI's whole list of what works in the background, as it now is. */
 	listed(tasks: readonly ListedTask[]): void {
-		const before = new Set(this.background.map((each) => each.taskId));
+		const before = new Set(this.background.map((each) => each.claudeTask));
 		for (const task of tasks) {
-			const known = before.has(task.taskId)
-				? this.runs.get(task.taskId)
+			const known = before.has(task.claudeTask)
+				? this.runs.get(task.claudeTask)
 				: undefined;
-			this.runs.set(task.taskId, { task, end: known?.end });
+			this.runs.set(task.claudeTask, { task, end: known?.end });
 		}
 		this.background = tasks;
 		this.settle();
@@ -171,7 +176,9 @@ export class BackgroundTasks {
 	/** How a background run ended, when `line` says so: before or after it leaves the list. */
 	ended(line: TaskEvent): void {
 		const run =
-			line.taskId === undefined ? undefined : this.runs.get(line.taskId);
+			line.claudeTask === undefined
+				? undefined
+				: this.runs.get(line.claudeTask);
 		if (run === undefined) return;
 		run.end = line.end ?? run.end;
 		this.settle();
@@ -190,7 +197,7 @@ export class BackgroundTasks {
 	 *   all at once there (`session_state`).
 	 */
 	settle(): void {
-		const listed = new Set(this.background.map((each) => each.taskId));
+		const listed = new Set(this.background.map((each) => each.claudeTask));
 		for (const [id, { task, end }] of this.runs) {
 			if (listed.has(id)) continue;
 			if (
@@ -207,7 +214,7 @@ export class BackgroundTasks {
 	rested(idle: boolean): void {
 		this.saysRest = true;
 		if (!idle) return;
-		const listed = new Set(this.background.map((each) => each.taskId));
+		const listed = new Set(this.background.map((each) => each.claudeTask));
 		for (const id of [...this.runs.keys()])
 			if (!listed.has(id)) this.runs.delete(id);
 	}
@@ -224,16 +231,16 @@ export class BackgroundTasks {
 		if (this.writer.running) {
 			for (const [id, call] of this.foreground) {
 				if (this.writer.tool(call)?.status !== "running") continue;
-				if (this.background.some((each) => each.taskId === id)) continue;
+				if (this.background.some((each) => each.claudeTask === id)) continue;
 				tasks.push({ id, call });
 			}
 		}
 		const before = this.writer.current.foregroundTasks;
 		if (
-			before.length === tasks.length &&
-			before.every(
-				(each, index) =>
-					each.id === tasks[index]!.id && each.call === tasks[index]!.call,
+			sameList(
+				before,
+				tasks,
+				(each, other) => each.id === other.id && each.call === other.call,
 			)
 		)
 			return;
@@ -247,21 +254,22 @@ export class BackgroundTasks {
 	 * notification its end.
 	 */
 	private noteForeground(line: TaskEvent, call: EntryId): void {
-		if (line.taskId === undefined) return;
+		if (line.claudeTask === undefined) return;
 		switch (line.subtype) {
 			case "task_started":
-				if (line.backgrounded === false) this.foreground.set(line.taskId, call);
-				else this.foreground.delete(line.taskId);
+				if (line.backgrounded === false)
+					this.foreground.set(line.claudeTask, call);
+				else this.foreground.delete(line.claudeTask);
 				return;
 			case "task_updated":
 				if (
 					line.backgrounded === true ||
 					(line.status !== undefined && line.status !== "running")
 				)
-					this.foreground.delete(line.taskId);
+					this.foreground.delete(line.claudeTask);
 				return;
 			case "task_notification":
-				this.foreground.delete(line.taskId);
+				this.foreground.delete(line.claudeTask);
 				return;
 		}
 	}
@@ -291,11 +299,7 @@ export class BackgroundTasks {
 					  block.signal.type === "teammate_terminated"
 					? "succeeded"
 					: undefined;
-		if (state === undefined || state === tool.spawns.state) return;
-		this.writer.emit({
-			type: "entry",
-			entry: { ...tool, spawns: { ...tool.spawns, state } },
-		});
+		if (state !== undefined) this.writer.spawnState(tool, state);
 	}
 
 	/**
@@ -327,7 +331,9 @@ export class BackgroundTasks {
 	 */
 	news(line: TaskEvent): void {
 		const bound =
-			line.taskId === undefined ? undefined : this.tasks.get(line.taskId);
+			line.claudeTask === undefined
+				? undefined
+				: this.tasks.get(line.claudeTask);
 		const call =
 			bound ??
 			(line.toolUseId !== undefined ? toolEntryId(line.toolUseId) : undefined);
@@ -348,7 +354,7 @@ export class BackgroundTasks {
 				line.raw,
 			);
 		}
-		if (line.taskId !== undefined) this.bind(line.taskId, tool.id);
+		if (line.claudeTask !== undefined) this.bind(line.claudeTask, tool.id);
 		this.noteForeground(line, tool.id);
 		// A workflow's phases and agents, as each event leaves them, beside
 		// the background state below.

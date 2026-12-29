@@ -7,7 +7,9 @@
  * (`by`). Pure, so the words are tested without a window.
  */
 
+import type { DownloadEnd } from "../../model/browserStates.js";
 import { basename } from "node:path";
+import { grantLabel } from "../../model/grants.js";
 import type { BoardNotice } from "../shell/noticeBoard.js";
 
 /** What the notice's buttons do, the host's. */
@@ -19,7 +21,7 @@ export interface DownloadNoticeActs {
 export function downloadNotice(
 	download: {
 		readonly path: string;
-		readonly state: "completed" | "interrupted";
+		readonly state: DownloadEnd;
 		/** The Agent whose page downloaded it without the person being asked. */
 		readonly by?: string;
 	},
@@ -33,7 +35,7 @@ export function downloadNotice(
 	const by =
 		download.by === undefined
 			? ""
-			: `${download.by} のページが、あなたに聞かずに（「ファイルを確かめずに受け取る」）`;
+			: `${download.by} のページが、あなたに聞かずに（「${grantLabel("receive_files")}」）`;
 	if (download.state === "completed")
 		return {
 			level: "info",

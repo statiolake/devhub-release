@@ -8,7 +8,7 @@ import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { TaskRowWire } from "../../ipc/taskManager.js";
-import { parseProcessTable, parseProcessTables } from "./processTable.js";
+import { parseProcessTables } from "./processTable.js";
 import {
 	buildTaskTree,
 	taskSnapshotText,
@@ -35,9 +35,13 @@ const withoutWorkbench = <T extends { readonly pid: number }>(
 		(row) => !WORKBENCH_PIDS.has(row.pid) && !AGENT_TERMINAL_PIDS.has(row.pid),
 	);
 
+const fixture = (name: string): string =>
+	readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+
 const processes = withoutWorkbench(
-	parseProcessTable(
-		readFileSync(new URL("./fixtures/ps-darwin.txt", import.meta.url), "utf8"),
+	parseProcessTables(
+		fixture("ps-darwin-numbers.txt"),
+		fixture("ps-darwin-running.txt"),
 	),
 );
 
@@ -67,7 +71,7 @@ const input: TaskTreeInput = {
 		{ pid: 102, type: "Utility", name: "Network Service" },
 		{ pid: 110, type: "Tab" },
 		{ pid: 111, type: "Tab" },
-		{ pid: 130, type: "Utility", name: "pty-host" },
+		{ pid: 130, type: "Utility", name: "DevHub Pty Host" },
 	],
 	pages: [
 		{ pid: 110, name: "ウインドウのページ" },
@@ -97,10 +101,15 @@ const input: TaskTreeInput = {
 			pty({
 				id: anAgentId("rterm0001"),
 				kind: "terminal",
-				workspaceId: "w1",
+				workspaceId: aWorkspaceId("w1"),
 				pid: 201,
 			}),
-			pty({ id: anAgentId("a1"), kind: "agent", workspaceId: "w1", pid: 210 }),
+			pty({
+				id: anAgentId("a1"),
+				kind: "agent",
+				workspaceId: aWorkspaceId("w1"),
+				pid: 210,
+			}),
 		],
 	},
 };
@@ -306,7 +315,7 @@ describe("a GUI Agent, and what is not DevHub's cost", () => {
 				pty({
 					id: anAgentId("a1"),
 					kind: "agent-host",
-					workspaceId: "w1",
+					workspaceId: aWorkspaceId("w1"),
 					pid: 210,
 				}),
 			],
@@ -375,10 +384,8 @@ describe("a GUI Agent, and what is not DevHub's cost", () => {
 		expect(tree.memoryMetric).toBe("rss");
 	});
 
-	it("says a utility's name as words", () => {
-		expect(utilityLabel("pty-host [7]")).toBe("ターミナルホスト（pty）");
-		expect(utilityLabel("agent-host")).toBe("Agent host");
-		expect(utilityLabel("some-new-thing")).toBe("Some new thing");
+	it("says DevHub's own utility by its label, and Electron's by its name", () => {
+		expect(utilityLabel("DevHub Pty Host")).toBe("ターミナルホスト（pty）");
 		expect(utilityLabel("Network Service")).toBe("Network Service");
 	});
 });

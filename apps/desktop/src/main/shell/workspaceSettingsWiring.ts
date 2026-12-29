@@ -7,7 +7,7 @@
  */
 
 import type { AppCoordinator } from "../../model/coordinator.js";
-import { workspaceId as parseWorkspaceId } from "../../model/ids.js";
+import { type WorkspaceId } from "../../model/ids.js";
 import { tomlChanges } from "../../model/settingsDiff.js";
 import { settingsCondition } from "../../model/settingsProblems.js";
 import {
@@ -73,10 +73,8 @@ export function wireWorkspaceSettings(
 		diff: tomlChanges,
 		applied: () => store.checkUser(),
 	});
-	const folderOf = (workspaceId: string): string | undefined => {
-		const workspace = coordinator.model.workspace(
-			parseWorkspaceId(workspaceId),
-		);
+	const folderOf = (workspaceId: WorkspaceId): string | undefined => {
+		const workspace = coordinator.model.workspace(workspaceId);
 		return workspace && extensionWorkspaces.info(workspace).folder;
 	};
 	const store = new WorkspaceSettings({
@@ -87,9 +85,7 @@ export function wireWorkspaceSettings(
 		// runs on from then.
 		writeUser: (text) => file.write(text),
 		place: (workspaceId) => {
-			const workspace = coordinator.model.workspace(
-				parseWorkspaceId(workspaceId),
-			);
+			const workspace = coordinator.model.workspace(workspaceId);
 			if (workspace === undefined) return Promise.resolve(undefined);
 			const folder = extensionWorkspaces.info(workspace).folder;
 			const machine = runtimeFor(workspace.location);
@@ -197,7 +193,7 @@ function knownToolchain(
 export async function askFolderTrust(
 	store: Pick<WorkspaceSettings, "untrusted">,
 	folderTrust: Pick<FolderTrust, "askFolder">,
-	workspaceId: string,
+	workspaceId: WorkspaceId,
 	folder: string | null,
 ): Promise<void> {
 	// Only what waits is asked about: a page names it, and decides nothing.

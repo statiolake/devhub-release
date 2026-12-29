@@ -5,10 +5,10 @@
  * answer does is `secrets/credentials.test.ts`'s.
  */
 
+import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, type AgentId } from "../../model/ids.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { agentId, type AgentId } from "../../model/ids.js";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import {
 	localWorkspace,
 	scratchModel,
@@ -26,7 +26,7 @@ const OTHER = agentId("550e8400-e29b-41d4-a716-4466554400b2");
 
 const question = (
 	id: string,
-	asker: string | undefined,
+	asker: AgentId | undefined,
 	card: Partial<CredentialQuestion["card"]> = {},
 ): CredentialQuestion => ({
 	id,
@@ -53,20 +53,7 @@ function world() {
 	const model = scratchModel();
 	const workspace = localWorkspace("/home/user/app");
 	model.addWorkspace(workspace);
-	const add = (id: AgentId) =>
-		addRunningAgent(
-			model,
-			workspace.id,
-			id,
-			AgentProfile.create(
-				agentProfileId("claude"),
-				"Claude",
-				"claude",
-				"claude",
-				[],
-				new Map(),
-			),
-		);
+	const add = (id: AgentId) => addRunningAgent(model, workspace.id, id, claude);
 	add(AGENT);
 	add(OTHER);
 	const standing: CredentialQuestion[] = [];
@@ -120,11 +107,9 @@ describe("a question about a secret", () => {
 			],
 		});
 		expect(cards.wire(OTHER)).toEqual({});
-		expect(cards.asks(AGENT)).toEqual({
-			credentialQuestions: [
-				{ id: "q1", title: "鍵 q1", what: "例のログイン", since: 1 },
-			],
-		});
+		expect(cards.asks(AGENT)).toMatchObject([
+			{ id: "q1", title: "鍵 q1", what: "例のログイン", since: 1 },
+		]);
 		expect(toasts()).toEqual([]);
 		expect(publishSnapshot).toHaveBeenCalledTimes(1);
 		expect(observeTasks).toHaveBeenCalledTimes(1);
@@ -151,7 +136,9 @@ describe("a question about a secret", () => {
 
 	it("takes its notice down once it stands no more", () => {
 		const { cards, standing, toasts } = world();
-		standing.push(question("q1", "550e8400-e29b-41d4-a716-4466554400ff"));
+		standing.push(
+			question("q1", anAgentId("550e8400-e29b-41d4-a716-4466554400ff")),
+		);
 		cards.questionsChanged();
 		expect(toasts()).toHaveLength(1);
 		standing.length = 0;

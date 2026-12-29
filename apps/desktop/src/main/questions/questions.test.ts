@@ -3,6 +3,8 @@
  * answered told apart from the person's no.
  */
 
+import { HandClock } from "../../model/clock.testKit.js";
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	askForPage,
@@ -29,19 +31,6 @@ const asked = {
 	act: undefined,
 };
 
-/** A clock whose waits the test ends. */
-function clock() {
-	const waits: { ms: number; end(): void }[] = [];
-	return {
-		waits,
-		now: () => 1_000,
-		after: (ms: number, end: () => void) => {
-			waits.push({ ms, end });
-			return () => undefined;
-		},
-	};
-}
-
 describe("a question", () => {
 	it("is answered with the word of the row the person picked, and the window sees no word", async () => {
 		const { questions, drawn } = questionsFor(() => Promise.resolve(1));
@@ -57,10 +46,10 @@ describe("a question", () => {
 			kind: "dismissed",
 		});
 
-		const time = clock();
+		const time = new HandClock();
 		const waiting = questionsFor(undefined, time);
 		const late = waiting.questions.put({ ...asked, timeoutMs: 90_000 });
-		time.waits[0]!.end();
+		time.advance(90_000);
 		const answer = await late.answer;
 		expect(answer).toEqual({
 			kind: "unanswered",
@@ -87,7 +76,7 @@ describe("a question", () => {
 	});
 
 	it("waits as long as it takes when no limit is said", () => {
-		const time = clock();
+		const time = new HandClock();
 		questionsFor(undefined, time).questions.put(asked);
 		expect(time.waits).toEqual([]);
 	});
@@ -144,7 +133,7 @@ describe("a question about panes", () => {
 	const close = {
 		who: THE_PERSON,
 		act: anAct(),
-		workspaceId: "w1",
+		workspaceId: aWorkspaceId("w1"),
 		about: "%1 %2",
 		what: "閉じる",
 		title: "閉じる",
@@ -173,10 +162,10 @@ describe("a question about panes", () => {
 	it("goes with the last of them, or their Workspace", async () => {
 		const { questions } = questionsFor();
 		const { answer } = questions.put(close);
-		questions.panesLeft("w1", ["%1", "%2", "%3"], ["%2", "%3"]);
-		questions.panesLeft("w2", ["%1", "%2"], []);
+		questions.panesLeft(aWorkspaceId("w1"), ["%1", "%2", "%3"], ["%2", "%3"]);
+		questions.panesLeft(aWorkspaceId("w2"), ["%1", "%2"], []);
 		expect(questions.standing()).toHaveLength(1);
-		questions.panesLeft("w1", ["%2", "%3"], ["%3"]);
+		questions.panesLeft(aWorkspaceId("w1"), ["%2", "%3"], ["%3"]);
 		expect(await answer).toEqual({ kind: "unanswered", why: "withdrawn" });
 		questions.put(close);
 		questions.workspacesAre((id) => id === "w1");
@@ -218,7 +207,7 @@ describe("a question about a secret", () => {
 			...asked,
 			question: `secrets approve ${id}`,
 			cliRefusal: "カードで答えてください。",
-			card: { agentId: "a1", place: "/w", touchId: false },
+			card: { agentId: anAgentId("a1"), place: "/w", touchId: false },
 		}));
 		expect(questions.standing()).toMatchObject([
 			{ id, question: `secrets approve ${id}`, card: { agentId: "a1" } },

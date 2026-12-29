@@ -9,6 +9,8 @@
  *   trusted (`whyNotRun`).
  */
 
+import { HELD_UNTRUSTED } from "../trust/folderTrust.js";
+import { withoutStop } from "../../model/cutText.js";
 import { climbsAboveRoot } from "../../model/pathNames.js";
 import { failureReason } from "../failureReason.js";
 
@@ -74,7 +76,7 @@ export async function whyNotRun(
 			climbsAboveRoot(targets[at]!) ? CLIMBS : why,
 		);
 	} catch (failure: unknown) {
-		const why = `場所を判断できなかったため、信頼されていないフォルダにあるものとして扱います: ${failureReason(failure, "where the programs are was not told").replace(/。$/u, "")}`;
+		const why = `場所を判断できなかったため、${HELD_UNTRUSTED}: ${withoutStop(failureReason(failure, "where the programs are was not told"))}`;
 		return targets.map(() => why);
 	}
 }

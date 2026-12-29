@@ -52,7 +52,9 @@ Shipped components
   Where: Resources/app/out/tmux (the tmux DevHub runs, and each Linux host's
   (static, musl)).
   With DevHub's patches from scripts/tmux-patches/
-  (608f3078-discard-blocks-of-an-ignored-pane.patch), built by
+  (608f3078-discard-blocks-of-an-ignored-pane.patch,
+  ef52b9e1-padding-cells-take-no-width.patch,
+  43d1445d-keep-a-line-wrapped-in-reflow.patch), built by
   scripts/build_tmux.py.
   Licence text: `app/out/tmux/licenses/tmux.txt`.
   Upstream:

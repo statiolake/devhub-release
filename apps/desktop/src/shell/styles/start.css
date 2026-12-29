@@ -21,7 +21,7 @@
 #starting svg {
   width: 64px;
   height: 64px;
-  animation: starting-said var(--motion-slower) var(--ease-standard) both;
+  animation: mac-fade-in var(--motion-slower) var(--ease-standard) both;
 }
 
 .starting-shell {
@@ -40,14 +40,8 @@
   margin: 0;
   font-size: var(--text-small);
   color: var(--secondary);
-  animation: starting-said var(--motion-fast) var(--ease-standard) both;
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard) both;
   animation-delay: calc(3 * var(--wait-after));
-}
-
-@keyframes starting-said {
-  from {
-    opacity: 0;
-  }
 }
 
 @keyframes starting-breathe {

@@ -11,7 +11,7 @@
  * on the machine's wake, as it is to them.
  */
 
-import type { SetTimer } from "./heldTimers.js";
+import type { Clock } from "../../model/clock.js";
 
 /** How often the network is looked at while it is away. */
 export const AWAY_LOOK_MS = 2_000;
@@ -23,7 +23,7 @@ export interface NetworkWatchPorts {
 	/** Whether this computer has a network now. */
 	readonly online: () => boolean;
 	readonly now: () => number;
-	readonly setTimer: SetTimer;
+	readonly after: Clock["after"];
 	/** It went, came back, or the machine woke: read again by the caller, not in this call. */
 	readonly changed: () => void;
 	readonly log: (line: string) => void;
@@ -32,7 +32,7 @@ export interface NetworkWatchPorts {
 export class NetworkWatch {
 	#away = false;
 	#backAt: number | undefined;
-	#timer: { cancel(): void } | undefined;
+	#timer: (() => void) | undefined;
 
 	constructor(private readonly ports: NetworkWatchPorts) {}
 
@@ -58,7 +58,7 @@ export class NetworkWatch {
 			this.ports.changed();
 		}
 		if (away && this.#timer === undefined)
-			this.#timer = this.ports.setTimer(AWAY_LOOK_MS, () => {
+			this.#timer = this.ports.after(AWAY_LOOK_MS, () => {
 				this.#timer = undefined;
 				this.look();
 			});

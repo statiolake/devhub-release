@@ -7,6 +7,6 @@
 
 import { defineOption } from "../registry";
 
-export const inccommand = defineOption<string>({
+export const inccommand = defineOption({
   setting: "editor.incremental_command",
 });

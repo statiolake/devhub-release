@@ -13,6 +13,7 @@
  * - It is never written to disk.
  */
 
+import { timeOfDay } from "../../model/clockTime.js";
 import {
   type ArgumentKind,
   memberNamed,
@@ -121,7 +122,7 @@ export class CallLog {
   /** A line, at the time it is now. */
   add(line: string): void {
     const kept = this.#redactions.masked(
-      `${new Date().toISOString().slice(11, 23)} ${line}`,
+      `${timeOfDay(Date.now(), "milliseconds")} ${line}`,
     );
     this.#lines.push(kept);
     this.#bytes += kept.length * 2;

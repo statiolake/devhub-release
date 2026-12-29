@@ -11,13 +11,17 @@
  * What each gesture does is its owner's: the strip only says which tab.
  */
 
+import { followDrag } from "../../window/pointerDrag";
+import { placeInGap } from "../../../model/workspaceOrder";
+import { useInnerWidth } from "../../onResize";
+import { keepFocus } from "../../window/keyboard";
+import { LineSign, CLOSE_SIGN, PLUS_SIGN } from "../signs";
+import type { Point } from "../../../model/geometry";
 import { GIT_STATE_WORDS, type GitFileState } from "../../../model/gitChanges";
 import {
-  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
-  type MouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
@@ -27,7 +31,8 @@ import { StatusMark, type SaidStatus } from "../StatusMark";
 import { useDropped } from "../useDropped";
 import { useLingering } from "../../motion";
 import "./tabStrip.css";
-import { DRAG_THRESHOLD } from "../../../model/hand";
+import { named } from "../named";
+import { STANDING_TAB } from "./standingTab";
 
 export interface StripTab {
   /** Its identity across renders. */
@@ -115,10 +120,7 @@ export interface TabStripProps {
   readonly onMove?: (from: number, to: number) => void;
   readonly onNew?: () => void;
   /** A right-click on a tab, where it was pressed: its menu. */
-  readonly onMenu?: (
-    index: number,
-    at: { readonly x: number; readonly y: number },
-  ) => void;
+  readonly onMenu?: (index: number, at: Point) => void;
   /**
    * How many times a locked tab refused a key or a press: each new
    * count emphasises the lock marks for a moment.
@@ -134,10 +136,7 @@ export interface TabStripProps {
    * A tab dragged out of the strip (below it): where the pointer is, each
    * move; undefined when it is back on the strip, which is the reorder's.
    */
-  readonly onDragOut?: (
-    from: number,
-    at: { readonly x: number; readonly y: number } | undefined,
-  ) => void;
+  readonly onDragOut?: (from: number, at: Point | undefined) => void;
   /** It was let go out of the strip. */
   readonly onDropOut?: (from: number) => void;
   /** The count of the tabs that left for want of room was pressed: the picker on the tabs. */
@@ -150,38 +149,20 @@ interface TabDrag {
   readonly slot: number;
 }
 
-/** A press on the strip that leaves the focus where it is. */
-const keepFocus = (event: MouseEvent) => {
-  event.preventDefault();
-};
-
 function LockGlyph() {
   return (
-    <svg
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
+    <LineSign>
       <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
       <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
-    </svg>
+    </LineSign>
   );
 }
 
 function CloseGlyph() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="m4.5 4.5 7 7m0-7-7 7"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinecap="round"
-      />
-    </svg>
+    <LineSign width="16" height="16" strokeWidth="1.2">
+      {CLOSE_SIGN}
+    </LineSign>
   );
 }
 
@@ -201,7 +182,6 @@ export function TabStrip({
   onOverflow,
 }: TabStripProps) {
   const [drag, setDrag] = useState<TabDrag | undefined>(undefined);
-  const dragged = useRef(false);
   // A tab that closes fades in its place and then the ones after it glide
   // over it; one that opens arrives in its place. A strip that is as long
   // as before lost no tab: one whose key changed is the same tab.
@@ -209,7 +189,11 @@ export function TabStrip({
   const count = useRef(tabs.length);
   const closed = tabs.length < count.current;
   count.current = tabs.length;
-  const drawn = useLingering(tabs, (tab) => tab.key, closed);
+  const drawn = useLingering(
+    tabs,
+    (tab) => tab.key,
+    () => closed,
+  );
   // The new-tab button closes up with the tabs once one has left. For a tab
   // that opens it steps aside at once: the arrival waits for what glides out
   // of its place.
@@ -218,9 +202,7 @@ export function TabStrip({
   drawnBefore.current = drawn.length;
   useGlide(
     strip,
-    closesUp
-      ? ".devhub-tab:not([data-leaving]), .devhub-tabs-new"
-      : ".devhub-tab:not([data-leaving])",
+    closesUp ? `${STANDING_TAB}, .devhub-tabs-new` : STANDING_TAB,
     (one) => one.dataset["tab"] ?? "+",
     drawn.map((one) => one.item.key).join("\u0000"),
     { arrival: "scale" },
@@ -229,64 +211,33 @@ export function TabStrip({
   // from the current leave into a count at the strip's end, one more each
   // time the row still does not fit; measured again when the tabs or the
   // strip's width change.
-  const [width, setWidth] = useState(0);
+  const width = useInnerWidth(strip);
   const current = tabs.findIndex((tab) => tab.current);
   const dropped = useDropped(
     () => strip.current,
     tabs.length - 1,
     `${String(width)}:${String(current)}:${tabs.map((tab) => tab.key).join("|")}`,
   );
-  useLayoutEffect(() => {
-    const own = strip.current;
-    if (own === null) return undefined;
-    setWidth(own.clientWidth);
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(() => {
-      setWidth(own.clientWidth);
-    });
-    observer.observe(own);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
   const staying = kept(tabs.length, current, dropped);
   const startDrag = (
     event: ReactPointerEvent<HTMLDivElement>,
     from: number,
   ) => {
     if (event.button !== 0 || onMove === undefined) return;
-    const strip = event.currentTarget.parentElement;
+    const tab = event.currentTarget;
+    const strip = tab.parentElement;
     if (!strip) return;
-    const startX = event.clientX;
-    const startY = event.clientY;
     let out = false;
     const outside = (e: PointerEvent) =>
       onDragOut !== undefined &&
       e.clientY > strip.getBoundingClientRect().bottom;
-    const pointer = event.pointerId;
-    dragged.current = false;
     let slot: number | undefined;
     const slotAt = (x: number) =>
-      [...strip.querySelectorAll(".devhub-tab:not([data-leaving])")].filter(
-        (tab) => {
-          const r = tab.getBoundingClientRect();
-          return r.left + r.width / 2 < x;
-        },
-      ).length;
-    // On the window: a tab pulled out of the strip in one move is still
-    // this drag's.
+      [...strip.querySelectorAll(STANDING_TAB)].filter((tab) => {
+        const r = tab.getBoundingClientRect();
+        return r.left + r.width / 2 < x;
+      }).length;
     const move = (e: PointerEvent) => {
-      if (e.pointerId !== pointer) return;
-      if (
-        !dragged.current &&
-        Math.abs(e.clientX - startX) < DRAG_THRESHOLD &&
-        Math.abs(e.clientY - startY) < DRAG_THRESHOLD
-      )
-        return;
-      if (!dragged.current) {
-        dragged.current = true;
-        strip.setPointerCapture(pointer);
-      }
       if (outside(e)) {
         // Out of the strip it is no reorder: no slot is marked.
         out = true;
@@ -305,40 +256,22 @@ export function TabStrip({
         setDrag({ from, slot: next });
       }
     };
-    const stop = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-      window.removeEventListener("keydown", escape, true);
-      if (strip.hasPointerCapture(pointer))
-        strip.releasePointerCapture(pointer);
-      setDrag(undefined);
-    };
-    // Escape gives the drag up: nothing is moved.
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !dragged.current) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      stop();
-      if (out) onDragOut?.(from, undefined);
-    };
-    const end = (e: PointerEvent) => {
-      if (e.pointerId !== pointer) return;
-      stop();
-      if (out) {
-        if (e.type === "pointerup") onDropOut?.(from);
-        else onDragOut?.(from, undefined);
-        return;
-      }
-      if (dragged.current && slot !== undefined && e.type === "pointerup") {
-        const to = slot > from ? slot - 1 : slot;
-        if (to !== from) onMove(from, to);
-      }
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
-    window.addEventListener("keydown", escape, true);
+    followDrag(event.nativeEvent, {
+      on: tab,
+      moved: move,
+      ended: (how) => {
+        setDrag(undefined);
+        if (out) {
+          if (how === "let-go") onDropOut?.(from);
+          else onDragOut?.(from, undefined);
+          return;
+        }
+        if (slot !== undefined && how === "let-go") {
+          const to = placeInGap(from, slot);
+          if (to !== from) onMove(from, to);
+        }
+      },
+    });
   };
   return (
     <div
@@ -400,10 +333,6 @@ export function TabStrip({
               startDrag(event, index);
             }}
             onClick={() => {
-              if (dragged.current) {
-                dragged.current = false;
-                return;
-              }
               onSelect(index);
             }}
             onContextMenu={(event) => {
@@ -453,8 +382,7 @@ export function TabStrip({
               <span
                 className="devhub-tab-broadcast"
                 role="img"
-                aria-label={tab.broadcast.label}
-                title={tab.broadcast.label}
+                {...named(tab.broadcast.label)}
               >
                 {tab.broadcast.glyph}
               </span>
@@ -465,8 +393,7 @@ export function TabStrip({
                 key={`lock-${String(lockRefused ?? 0)}`}
                 className="devhub-tab-lock"
                 role="img"
-                aria-label={tab.locked}
-                title={tab.locked}
+                {...named(tab.locked)}
                 data-refused={
                   lockRefused !== undefined && lockRefused > 0 ? "" : undefined
                 }
@@ -490,7 +417,7 @@ export function TabStrip({
                   onClose?.(index);
                 }}
               >
-                <span className="devhub-tab-dot" aria-hidden="true" />
+                <span className="mac-dot devhub-tab-dot" aria-hidden="true" />
                 <CloseGlyph />
               </button>
             )}
@@ -503,18 +430,10 @@ export function TabStrip({
           type="button"
           tabIndex={-1}
           className="mac-icon-button devhub-tabs-new"
-          aria-label="新しいタブ"
-          title="新しいタブ"
+          {...named("新しいタブ")}
           onClick={onNew}
         >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path
-              d="M8 3.5v9M3.5 8h9"
-              stroke="currentColor"
-              strokeWidth="1.2"
-              strokeLinecap="round"
-            />
-          </svg>
+          <LineSign strokeWidth="1.2">{PLUS_SIGN}</LineSign>
         </button>
       )}
       {dropped === 0 ? null : (
@@ -522,8 +441,7 @@ export function TabStrip({
           type="button"
           tabIndex={-1}
           className="mac-hit devhub-tabs-more"
-          aria-label={`ほかのタブ ${String(dropped)} 件`}
-          title={`ほかのタブ ${String(dropped)} 件`}
+          {...named(`ほかのタブ ${String(dropped)} 件`)}
           onClick={onOverflow}
         >
           +{dropped}

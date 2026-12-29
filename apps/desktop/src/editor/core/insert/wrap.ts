@@ -21,12 +21,16 @@
  * the insert.
  */
 
+import { graphemes } from "../../../model/graphemes";
+import { wholeLines } from "../lineSpans";
+import { toEndOf } from "../change";
 import { range } from "../types";
 import type { InsertContext, Placement, Pos } from "../context";
 import { formatSettings } from "../options/formatoptions";
 import { defineHook, defineInsertAction, defineState } from "../registry";
-import { cellsOf, graphemes } from "../text";
+import { cellsOf, isBlank } from "../text";
 import { continuationPrefix, leaderAt, wrapLine } from "../textFormat";
+import { COMMIT_KEY } from "../keys";
 
 // ---- where the insert started ------------------------------------------------------
 
@@ -70,7 +74,7 @@ export function autoWrap(ctx: InsertContext, typed: string): void {
     }));
     ctx.set(insertStart, starts);
   }
-  if (graphemes(typed).every((g) => g.text === " " || g.text === "\t")) return;
+  if (graphemes(typed).every((g) => isBlank(g.text))) return;
   const live = ctx.insert.cursors();
   const done = new Set<number>();
   const placed = new Map<number, Placement>();
@@ -105,12 +109,7 @@ export function autoWrap(ctx: InsertContext, typed: string): void {
     });
     if (wrapped.lines.length === 1) return;
     const ref = ctx.edit(
-      {
-        startLineNumber: lineNumber,
-        startColumn: 1,
-        endLineNumber: lineNumber,
-        endColumn: line.length + 1,
-      },
+      wholeLines(ctx.buffer, lineNumber, lineNumber),
       wrapped.lines.join("\n"),
     );
     placed.set(index, (after) => ({
@@ -143,7 +142,7 @@ function placeLive(
 /** An IME commit in insert mode (Monaco has typed it): wrapped as a typed character is. */
 export const insertCommit = defineInsertAction({
   id: "insertCommit",
-  keys: ["<Commit>"],
+  keys: [COMMIT_KEY],
   modes: ["insert"],
   run(ctx) {
     autoWrap(ctx, ctx.chars[0]);
@@ -194,10 +193,7 @@ function continueLeaders(
     const leader = leaders[index];
     if (leader === undefined) return;
     const ref = ctx.edit(range(head, head), leader);
-    placed.set(index, (after) => {
-      const end = after.rangeOf(ref);
-      return { lineNumber: end.endLineNumber, column: end.endColumn };
-    });
+    placed.set(index, toEndOf(ref));
   });
   placeLive(ctx, live.cursors, live.primary, placed);
 }

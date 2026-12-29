@@ -6,6 +6,8 @@
  * (`storage/keptFile.ts`).
  */
 
+import { isWhole } from "../../model/jsonValue.js";
+import { isRecord } from "../../model/record.js";
 import { ownDirectory } from "../../model/profile.js";
 import { join } from "node:path";
 import { KeptFile } from "../storage/keptFile.js";
@@ -61,18 +63,13 @@ function rectangle(value: unknown): Electron.Rectangle {
 }
 
 function whole(value: unknown, least: number): number {
-	if (
-		typeof value !== "number" ||
-		!Number.isInteger(value) ||
-		value < least ||
-		value > FARTHEST
-	)
+	if (!isWhole(value, least) || value > FARTHEST)
 		throw new JsonShapeRefused("it has a length no window has");
 	return value;
 }
 
 function fieldsOf(value: unknown): Readonly<Record<string, unknown>> {
-	if (typeof value !== "object" || value === null)
+	if (!isRecord(value))
 		throw new JsonShapeRefused("it is not a window's place");
 	return value as Readonly<Record<string, unknown>>;
 }

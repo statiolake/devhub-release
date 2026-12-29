@@ -21,9 +21,14 @@
  * and the skill notation is translated for whichever agent is being spoken to.
  */
 
-import { gitHubItemUrl, isItemOpen } from "./github.js";
-import type { AgentStatus } from "./agentStatus.js";
-import type { WorkspaceRepositoryWire } from "../ipc/repositoryStatus.js";
+import type { WorkspaceRepository } from "./workspaceRepository.js";
+import {
+  anyUnresolved,
+  gitHubItemUrl,
+  isItemOpen,
+  unresolvedCount,
+} from "./github.js";
+import { agentAtPrompt, type AgentStatus } from "./agentStatus.js";
 import type { AgentProfileKind } from "./agentProfile.js";
 import type { Config } from "./config.js";
 import type { ConfiguredAgentAction } from "./configTables/agentActions.js";
@@ -100,13 +105,13 @@ export const TRIGGER_NAMES: Readonly<Record<AgentActionTrigger, string>> = {
 /**
  * What the Smart Buttons read about a Workspace's repository.
  *
- * The Sidebar's projection (`WorkspaceRepositoryWire`), on the same two clocks:
+ * The Sidebar's projection (`WorkspaceRepository`), on the same two clocks:
  * nothing is asked of git or GitHub for a button. So a button appears within a
  * poll of the change that justifies it, and goes again on its own when the
  * next poll says the condition no longer holds.
  */
 export type SmartButtonRepository = Pick<
-  WorkspaceRepositoryWire,
+  WorkspaceRepository,
   | "branch"
   | "defaultBranch"
   | "dirty"
@@ -157,7 +162,7 @@ export function smartButtonTriggers(
   status: AgentStatus,
   repository: SmartButtonRepository | undefined,
 ): readonly AgentActionTrigger[] {
-  if (status !== "idle" && status !== "background") return [];
+  if (!agentAtPrompt(status)) return [];
   if (repository === undefined) return ["always"];
   const pullRequest = repository.pullRequest;
   const live =
@@ -167,7 +172,7 @@ export function smartButtonTriggers(
   const holds: Readonly<Record<AgentActionTrigger, boolean>> = {
     issue: false,
     commit: repository.dirty === true,
-    push: repository.ahead !== undefined && repository.ahead > 0,
+    push: (repository.ahead ?? 0) > 0,
     pull_request:
       pullRequest === undefined &&
       repository.pullRequestUnknown !== true &&
@@ -176,8 +181,7 @@ export function smartButtonTriggers(
       repository.branch !== repository.defaultBranch,
     draft_pull_request: pullRequest?.state === "draft",
     unresolved_review_comments:
-      live !== undefined &&
-      (live.conversations.unresolved > 0 || live.conversations.uncounted > 0),
+      live !== undefined && anyUnresolved(live.conversations),
     ci_failing: live?.checks?.state === "failing",
     always: true,
   };
@@ -206,11 +210,8 @@ export function smartButtonValues(
     values["PR_URL"] = gitHubItemUrl(pullRequest);
     values["PR_NO"] = String(pullRequest.number);
     const { pull } = pullRequest;
-    if (pull !== undefined) {
-      const { unresolved, uncounted } = pull.conversations;
-      values["UNRESOLVED"] =
-        uncounted > 0 ? `${String(unresolved)}+` : String(unresolved);
-    }
+    if (pull !== undefined)
+      values["UNRESOLVED"] = unresolvedCount(pull.conversations);
     if (pull?.checks !== undefined)
       values["FAILING"] = String(pull.checks.failing);
   }
@@ -375,7 +376,7 @@ export const BUILT_IN_ACTIONS: readonly {
 }[] = [
   {
     id: DEFAULT_ACTION_ID,
-    displayName: "Issue に取り組む",
+    displayName: DEFAULT_ACTION_NAME,
     template: ISSUE_ASSIGNMENT_TEMPLATE,
     trigger: "issue",
     confirmBeforeSend: true,

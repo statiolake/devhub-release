@@ -11,6 +11,7 @@
  * coming back to a question that has already been answered.
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -25,7 +26,6 @@ import { fakeOf } from "../../model/fake.testKit";
 
 /** The platform's chord for the alternate choice (`picker:alternate`): Command on the Mac, Control off it. */
 const MAC = hostPlatform() === "mac";
-const CHORD = MAC ? { metaKey: true } : { ctrlKey: true };
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
@@ -354,12 +354,19 @@ describe("assigning an Issue", () => {
     const dialog = await screen.findByRole("dialog", {
       name: /example\/widget#128 のエージェント/u,
     });
-    fireEvent.keyDown(dialog, { key: MAC ? "Meta" : "Control", ...CHORD });
+    fireEvent.keyDown(dialog, {
+      key: MAC ? "Meta" : "Control",
+      ...COMMAND_HELD,
+    });
     expect(
       screen.getByRole("option", { name: /Claude/u }),
     ).not.toHaveTextContent(/TUI|GUI/u);
     fireEvent.keyUp(dialog, { key: MAC ? "Meta" : "Control" });
-    await answer(/example\/widget#128 のエージェント/u, undefined, CHORD);
+    await answer(
+      /example\/widget#128 のエージェント/u,
+      undefined,
+      COMMAND_HELD,
+    );
 
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith(
@@ -752,9 +759,11 @@ describe("assigning an Issue", () => {
     // an existing folder was meant, and which. Each row now says whether it
     // creates or opens, and names the folder.
     mount({
-      assignmentBranch: vi
-        .fn()
-        .mockResolvedValue({ branch: "alice/fix-the-crash", reachable: true }),
+      assignmentBranch: vi.fn().mockResolvedValue({
+        branch: "alice/fix-the-crash",
+        reachable: true,
+        home: "/projects",
+      }),
     } as unknown as Partial<PickerValue>);
 
     await answer("Issue をアサイン", ISSUE);
@@ -776,19 +785,19 @@ describe("assigning an Issue", () => {
       screen.getByRole("option", {
         name: /alice\/fix-the-crash をルートのチェックアウトで開く/u,
       }),
-    ).toHaveTextContent("/projects/widget を既存のブランチに切り替える");
+    ).toHaveTextContent("~/widget を既存のブランチに切り替える");
     expect(
       screen.getByRole("option", {
         name: /feature\/128-wip をルートのチェックアウトに作成/u,
       }),
     ).toHaveTextContent(
-      "デフォルトブランチからの新しいブランチ、/projects/widget で切り替え",
+      "デフォルトブランチからの新しいブランチ、~/widget で切り替え",
     );
     expect(
       screen.getByRole("option", {
         name: /^ルートのチェックアウトをそのまま開く/u,
       }),
-    ).toHaveTextContent("/projects/widget のブランチは変更しない");
+    ).toHaveTextContent("~/widget のブランチは変更しない");
   });
 
   it("switches the root checkout to a new branch when asked to", async () => {

@@ -3,22 +3,10 @@
  * command `write` are stand-ins under their ids.
  */
 
+import { yank } from "../yank.testKit";
 import { describe, expect, it } from "vitest";
-import { defineEx, defineOperator } from "../registry";
-import { targetText } from "../targets";
+import { defineEx } from "../registry";
 import { vimWithVimKeys as harness } from "../vimKeys.testKit";
-
-const yank = defineOperator({
-  id: "yank",
-  keys: ["y"],
-  repeatable: false,
-  run(ctx, targets) {
-    ctx.registers.yank(ctx.register, {
-      type: targets[0].type,
-      values: targets.map((t) => targetText(ctx.buffer, t)),
-    });
-  },
-});
 
 const written: string[] = [];
 const write = defineEx({

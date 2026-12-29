@@ -8,19 +8,30 @@
  * alone.
  */
 
+import { onDocumentGone } from "../pageDocument.js";
+import { lineTo } from "../../model/cutText.js";
 import type { WebContents } from "electron";
-import { answerCalls, type FamilyAnswers, type PageIpc } from "../pageIpc.js";
+import {
+	answerCalls,
+	type FamilyAnswers,
+	type PageAnswers,
+} from "../pageIpc.js";
 import {
 	CONVERSATION_CALLS,
 	CONVERSATION_STREAM_CALLS,
 	PHONE_CONVERSATION_CALLS,
+	type ApiAnswer,
 } from "../../ipc/conversation.js";
 import type { EmbedFileWire } from "../../ipc/embeds.js";
 import type { SessionElsewhere } from "../../ipc/sessions.js";
-import type { HeldReceipt, SentMessage } from "../../model/conversation.js";
-import type { CliDefaults, CliSetting } from "../../model/cliDefaults.js";
+import type {
+	HeldReceipt,
+	SentMessage,
+	SettingName,
+} from "../../model/conversation.js";
+import type { CliDefaults } from "../../model/cliDefaults.js";
 import type { AgentProfileChoice } from "../../model/profileChoices.js";
-import type { AgentId } from "../../model/ids.js";
+import type { AgentId, AgentProfileId } from "../../model/ids.js";
 import type { ConversationHandle } from "../agent/conversation/handle.js";
 import type { DraftLeft } from "../../model/draft.js";
 import type { Drafts } from "../drafts/drafts.js";
@@ -31,9 +42,9 @@ import type { NoticeBoard } from "./noticeBoard.js";
 import { UNDO_LABEL } from "../../model/noticeWords.js";
 
 export interface ConversationIpcOptions {
-	readonly pageIpc: Pick<PageIpc, "handle" | "on">;
+	readonly pageIpc: PageAnswers;
 	/** Where the phone's half is answered (`phoneIpc`). */
-	readonly phoneIpc: Pick<PageIpc, "handle" | "on">;
+	readonly phoneIpc: PageAnswers;
 	readonly conversations: GuiConversations;
 	/** Each GUI Agent's unsent draft, handed out with the attachment and kept as the page reports it. */
 	readonly drafts: Drafts;
@@ -53,7 +64,7 @@ export interface ConversationIpcOptions {
 	/** The same restart, from another profile of its CLI (`ConversationApi.switchProfile`). */
 	readonly switchProfile: (
 		agentId: AgentId,
-		profileId: string,
+		profileId: AgentProfileId,
 	) => Promise<unknown>;
 	/**
 	 * `/resume` on a session of another worktree of the Agent's repository:
@@ -64,7 +75,7 @@ export interface ConversationIpcOptions {
 		session: SessionElsewhere,
 	) => Promise<unknown>;
 	/** The answer to Claude's 5-hour-limit question (`claudeBilling.ts`). */
-	readonly answerApiAsk: (agentId: AgentId, choice: "api" | "wait") => void;
+	readonly answerApiAsk: (agentId: AgentId, choice: ApiAnswer) => void;
 	/** Which of a conversation's path candidates are files on the Agent's machine (`resolvePathCandidates`). */
 	readonly resolvePaths: (
 		agentId: AgentId,
@@ -93,7 +104,7 @@ export interface ConversationIpcOptions {
 	/** Change one in DevHub's settings (`ConversationApi.setCliDefault`). */
 	readonly setCliDefault: (
 		agentId: AgentId,
-		which: CliSetting,
+		which: SettingName,
 		value: string,
 	) => Promise<void>;
 	/**
@@ -129,10 +140,8 @@ const WORDS_SHOWN = 80;
 
 /** A message as a notice about it quotes it: its first words, or how many pictures it was. */
 function wordsOf({ text, images }: SentMessage): string {
-	const words = [...text.replace(/\s+/gu, " ").trim()];
-	if (words.length === 0) return `画像 ${String(images.length)} 枚`;
-	const shown = words.slice(0, WORDS_SHOWN).join("");
-	return words.length > WORDS_SHOWN ? `「${shown}…」` : `「${shown}」`;
+	const words = lineTo(text, WORDS_SHOWN);
+	return words === "" ? `画像 ${String(images.length)} 枚` : `「${words}」`;
 }
 
 export function answerConversations(options: ConversationIpcOptions): void {
@@ -151,15 +160,10 @@ export function answerConversations(options: ConversationIpcOptions): void {
 	const watch = (page: WebContents) => {
 		if (watched.has(page)) return;
 		watched.add(page);
-		const gone = () => {
+		onDocumentGone(page, () => {
 			for (const agentId of attached) letGoOfEdits(agentId);
 			attached.clear();
 			options.pagePorts.gone(page);
-		};
-		page.once("destroyed", gone);
-		page.on("render-process-gone", gone);
-		page.on("did-start-navigation", (details) => {
-			if (details.isMainFrame && !details.isSameDocument) gone();
 		});
 	};
 

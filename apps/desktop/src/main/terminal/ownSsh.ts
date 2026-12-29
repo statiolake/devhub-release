@@ -28,6 +28,12 @@ export interface OwnSshTeller {
 	gone(): void;
 }
 
+/** One of DevHub's own ssh processes, and the host it goes to. */
+export interface OwnSsh {
+	readonly pid: number;
+	readonly host: string;
+}
+
 export class OwnSshProcesses {
 	readonly #running = new Map<
 		number,
@@ -51,7 +57,7 @@ export class OwnSshProcesses {
 	}
 
 	/** Those that run now: each one's pid, and the host it goes to. */
-	now(): readonly { readonly pid: number; readonly host: string }[] {
+	now(): readonly OwnSsh[] {
 		return [...this.#running].map(([pid, { host }]) => ({ pid, host }));
 	}
 }
@@ -81,3 +87,15 @@ export function ownSshRuns(
 		tell({ type: "own-ssh", pid, host, running: false });
 	});
 }
+
+/** The same of a child process. */
+export const ownSshChild = (
+	host: string | undefined,
+	child: {
+		readonly pid?: number | undefined;
+		once(event: "exit", heard: () => void): unknown;
+	},
+): void =>
+	ownSshRuns(host, child.pid, (ended) => {
+		child.once("exit", ended);
+	});

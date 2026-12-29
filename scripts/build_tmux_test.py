@@ -9,6 +9,7 @@ What its recipe does with them, and the tarball it makes, is
 
 from __future__ import annotations
 
+import re
 import unittest
 
 from build_recipe import Replace, Run
@@ -24,6 +25,7 @@ from build_tmux import (
 	VERSION,
 	recipe,
 )
+from product_metadata import REPO_ROOT
 
 
 class Pins(unittest.TestCase):
@@ -106,7 +108,9 @@ class TerminfoEntries(unittest.TestCase):
 		self.assertIn("screen-256color", TERMINFO_ENTRIES)
 
 	def test_ships_what_a_client_attaches_with(self) -> None:
-		self.assertIn("xterm-256color", TERMINFO_ENTRIES)
+		pty = REPO_ROOT / "apps/desktop/src/main/terminal/pty.ts"
+		(term,) = re.findall(r'^const CLIENT_TERM = "(.+)";$', pty.read_text(), re.M)
+		self.assertIn(term, TERMINFO_ENTRIES)
 
 	def test_the_build_never_installs_ncurses_own_database(self) -> None:
 		# `make install` and `install.data` empty the default terminfo directory

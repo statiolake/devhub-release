@@ -11,13 +11,14 @@
  * Pure: the question, the answer as read, the report on a failed check.
  */
 
+import { openingOf, onlyWordOf } from "./replyWord.js";
+import { DEVHUB_SUBJECT } from "./subject.js";
 import { cutTo } from "./cutText.js";
 import { type TroubleId } from "./orchestrationIds.js";
 import { dateTime } from "./clockTime.js";
-import { scrubSecrets } from "./secretShapes.js";
 import { injected } from "./injectedTexts.js";
 import type { Reason } from "./refusal.js";
-import type { Trouble } from "./troubles.js";
+import type { Trouble, TroubleChanges } from "./troubles.js";
 
 /** The most open reports the question carries (the newest). */
 export const SAME_CANDIDATES = 30;
@@ -29,11 +30,7 @@ export const SAME_BODY_CHARS = 400;
 export const SAME_REPORT_CHARS = 3_000;
 
 /** A report as the check reads it. */
-export interface SameCandidate {
-  readonly id: TroubleId;
-  readonly title: string;
-  readonly markdown: string;
-}
+export type SameCandidate = Pick<Trouble, "id" | "title" | "markdown">;
 
 /**
  * The open reports the question carries: the newest `SAME_CANDIDATES`,
@@ -48,11 +45,10 @@ export function sameCandidates<T extends SameCandidate>(
 /**
  * The question (`trouble_same`): the new report's title and body (cut to
  * `SAME_REPORT_CHARS`) and each candidate's number, title and the start
- * of its body (`SAME_BODY_CHARS`), the whole question with any secret
- * replaced (`scrubSecrets`).
+ * of its body (`SAME_BODY_CHARS`).
  */
 export function samePrompt(
-  report: { readonly title: string; readonly markdown: string },
+  report: Required<TroubleChanges>,
   candidates: readonly SameCandidate[],
 ): string {
   const open = candidates
@@ -63,15 +59,10 @@ export function samePrompt(
       ].join("\n"),
     )
     .join("\n\n");
-  return scrubSecrets(
-    injected("trouble_same", {
-      REPORT: cutTo(
-        `# ${report.title}\n\n${report.markdown}`,
-        SAME_REPORT_CHARS,
-      ),
-      OPEN: open,
-    }),
-  );
+  return injected("trouble_same", {
+    REPORT: cutTo(`# ${report.title}\n\n${report.markdown}`, SAME_REPORT_CHARS),
+    OPEN: open,
+  });
 }
 
 /** What the check's answer says. */
@@ -88,14 +79,13 @@ export function sameVerdictOf(
   reply: string,
   candidates: readonly SameCandidate[],
 ): SameVerdict | undefined {
-  const said = reply
-    .trim()
-    .replace(/[.。]$/u, "")
-    .trim();
-  if (/^NONE$/iu.test(said)) return { kind: "new" };
-  const named = /^(?:trouble\s*)?(\d+)$/iu.exec(said);
-  if (named === null) return undefined;
-  const id = Number(named[1]);
+  const opening = openingOf(reply);
+  const said =
+    opening?.word.toLowerCase() === "trouble"
+      ? onlyWordOf(opening.rest)
+      : onlyWordOf(reply);
+  if (said?.toUpperCase() === "NONE") return { kind: "new" };
+  const id = Number(said);
   const same = candidates.find((one) => one.id === id);
   return same && { kind: "same", id: same.id };
 }
@@ -110,6 +100,16 @@ export const QUICK_TEXT_TITLES: Readonly<Record<SameCheckCause, string>> = {
   failed: "短い問いが失敗した",
 };
 
+/** Why the check for the same trouble gave no answer. */
+export interface SameCheckFailure {
+  readonly cause: SameCheckCause;
+  readonly reason: Reason;
+}
+
+/** What a report of a failed check ends in: one stands per cause, `what` failing the same way is only logged. */
+export const oneStandsPerCause = (what: string): string =>
+  `この困りごとが開いている間は、同じ理由で確かめられなかった${what}は DevHub のログに残すだけで、困りごとを新しく立てません。理由を取り除いたら閉じてください。`;
+
 /**
  * The report DevHub raises when the check gave no verdict and the
  * agent's report was filed unchecked: one stands per cause (its condition), so
@@ -117,17 +117,14 @@ export const QUICK_TEXT_TITLES: Readonly<Record<SameCheckCause, string>> = {
  * open, the checks failing the same way are logged only.
  */
 export function sameCheckReport(
-  failure: {
-    readonly cause: SameCheckCause;
-    readonly reason: Reason;
-  },
+  failure: SameCheckFailure,
   report: { readonly id: TroubleId; readonly title: string },
   now: number,
 ): Pick<Trouble, "title" | "markdown" | "reason" | "condition"> {
   return {
     reason: failure.reason,
     condition: {
-      subject: "devhub",
+      subject: DEVHUB_SUBJECT,
       kind: "trouble_same",
       marks: failure.cause,
     },
@@ -136,7 +133,7 @@ export function sameCheckReport(
       `DevHub は、困りごと trouble ${String(report.id)}「${report.title}」が開いている困りごとと同じものかを確かめられなかったので、確かめずに上げました。理由: ${failure.reason.shown}`,
       "同じ困りごとが重ねて上がっているかもしれません。",
       `- 時刻: ${dateTime(now)}`,
-      "この困りごとが開いている間は、同じ理由で確かめられなかったものは DevHub のログに残すだけで、困りごとを新しく立てません。理由を取り除いたら閉じてください。",
+      oneStandsPerCause("もの"),
     ].join("\n\n"),
   };
 }

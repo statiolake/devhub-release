@@ -1,3 +1,4 @@
+import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { sendAccountOf } from "../../model/sendLedger.js";
 import { ConversationFake } from "./conversationFake.testKit.js";
@@ -8,7 +9,7 @@ const sending = (fake: ConversationFake) =>
 
 describe("the conversation fake", () => {
 	it("takes what waits when a turn starts, and answers it when the turn ends", () => {
-		const fake = new ConversationFake("a");
+		const fake = new ConversationFake(anAgentId("a"));
 		const first = fake.write("go");
 		expect(sending(fake)).toEqual([first]);
 		fake.status("working");
@@ -23,7 +24,7 @@ describe("the conversation fake", () => {
 	});
 
 	it("answers nothing in a maintenance turn, and leaves the words waiting", () => {
-		const fake = new ConversationFake("a");
+		const fake = new ConversationFake(anAgentId("a"));
 		const words = fake.write("go");
 		fake.status("working", true);
 		fake.status("idle");
@@ -33,7 +34,7 @@ describe("the conversation fake", () => {
 	});
 
 	it("ends a turn at error as failed, answering what it took", () => {
-		const fake = new ConversationFake("a");
+		const fake = new ConversationFake(anAgentId("a"));
 		const words = fake.write("go");
 		fake.status("working");
 		fake.status("error");
@@ -45,7 +46,7 @@ describe("the conversation fake", () => {
 	});
 
 	it("does not end a turn that waits on the person", () => {
-		const fake = new ConversationFake("a");
+		const fake = new ConversationFake(anAgentId("a"));
 		fake.write("go");
 		fake.status("working");
 		fake.status("waiting");
@@ -54,7 +55,7 @@ describe("the conversation fake", () => {
 	});
 
 	it("names what a restart drops, and keeps every send in exactly one place", () => {
-		const fake = new ConversationFake("a");
+		const fake = new ConversationFake(anAgentId("a"));
 		const taken = fake.write("go");
 		fake.status("working");
 		const waiting = fake.write("then");
@@ -73,7 +74,7 @@ describe("the conversation fake", () => {
 			return seed / 2_147_483_648;
 		};
 		for (let walk = 0; walk < 50; walk += 1) {
-			const fake = new ConversationFake("a");
+			const fake = new ConversationFake(anAgentId("a"));
 			for (let step = 0; step < 40; step += 1) {
 				const pick = random();
 				if (pick < 0.35) fake.write(`w${String(step)}`);

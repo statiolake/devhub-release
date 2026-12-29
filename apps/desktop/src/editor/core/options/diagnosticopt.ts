@@ -18,6 +18,7 @@
  * per buffer (`page/diagnosticsDrawn.ts`, `page/markers.ts`).
  */
 
+import type { EditorSettingValue } from "../../../model/editorSettings";
 import { defineOption } from "../registry";
 
 /** What `editor.diagnostics.*` ask to be drawn. */
@@ -25,17 +26,17 @@ export interface DiagnosticDrawing {
   readonly underline: boolean;
   readonly signs: boolean;
   /** No virtual text, on every line with diagnostics, or on the cursor's line alone. */
-  readonly virtualText: "off" | "all" | "current_line";
+  readonly virtualText: EditorSettingValue<"editor.diagnostics.virtual_text">;
 }
 
-export const diagnosticUnderline = defineOption<boolean>({
+export const diagnosticUnderline = defineOption({
   setting: "editor.diagnostics.underline",
 });
 
-export const diagnosticSigns = defineOption<boolean>({
+export const diagnosticSigns = defineOption({
   setting: "editor.diagnostics.signs",
 });
 
-export const diagnosticVirtualText = defineOption<string>({
+export const diagnosticVirtualText = defineOption({
   setting: "editor.diagnostics.virtual_text",
 });

@@ -17,7 +17,7 @@
  *   (`SAVING_MAX_RUNNING`). Every interval, every retry and every delivery
  *   is full's. It cuts new work, never what the master waits on: the
  *   person's words and a member's escalation to screen get full's leader turns
- *   (`LeaderTurns.forkCap`).
+ *   (`leaderTurnCap`).
  * - **off** sends **what the person did** (their answers, their direct
  *   words to an agent, their requests, an agent handed over: `isPersonInput`)
  *   at once, as in full — the person is right there, and acted — and
@@ -60,6 +60,7 @@
  * Pure: the readout and the time come in, the decision goes out.
  */
 
+import { usageShareWords } from "../../model/usage.js";
 import type { Wording } from "../../model/notice.js";
 import { clockTime } from "../../model/clockTime.js";
 import type { OrchestratorMode } from "../../model/orchestratorModes.js";
@@ -179,7 +180,7 @@ export function savingNotice(
 	if (change.by !== "usage" || change.over === undefined) return undefined;
 	const { over } = change;
 	return {
-		summary: `${planWindowWords(over)}が ${String(Math.round(over.usedPercent))}% になったため、Orchestrator を Saving に切り替えました。`,
+		summary: `${planWindowWords(over)}が ${usageShareWords(over.usedPercent)} になったため、Orchestrator を Saving に切り替えました。`,
 		detail: `同時に動かすリーダーとタスクを減らします。止める仕事や、伝えずに捨てるものはありません。${over.resetsAt === undefined ? "枠がリセットされると" : `${clockTime(over.resetsAt, now)} に枠がリセットされると`}、Full に戻ります。`,
 		level: "info",
 	};

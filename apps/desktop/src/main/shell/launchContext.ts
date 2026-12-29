@@ -6,7 +6,7 @@
  */
 
 import type { AppModel } from "../../model/appModel.js";
-import { agentId as parseAgentId, type AgentId } from "../../model/ids.js";
+import { type AgentId } from "../../model/ids.js";
 import {
 	formatContext,
 	memberContext,
@@ -33,7 +33,7 @@ export function launchContext(
 	if (home.isOrchestratorAgent(agentId))
 		return formatContext({ role: "router" });
 	const asked =
-		model().agent(parseAgentId(agentId))?.launch === undefined
+		model().agent(agentId)?.launch === undefined
 			? undefined
 			: parts.asked.contextOf(agentId);
 	if (forks.isFork(agentId)) {

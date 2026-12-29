@@ -21,32 +21,26 @@
  * always its source, see `Markdown.tsx`).
  */
 
+import {
+  hasExtension,
+  type FigureKindId,
+  type FigureKind,
+  hasText,
+} from "../../model/figures";
 import { fenceWord } from "../../model/markdownCode";
-import { baseName } from "../../model/pathNames";
+import { baseName, cutExtension } from "../../model/pathNames";
 import { FIGURE_KINDS } from "../../model/figures";
 import { isPatch } from "./patch";
 
 export type PreviewKindId =
+  | FigureKindId
   | "diff"
   | "html"
-  | "image"
   | "marp"
-  | "markdown"
-  | "mermaid"
-  | "svg"
-  | "vega-lite";
+  | "markdown";
 
-export interface PreviewKind {
+export interface PreviewKind extends Omit<FigureKind, "id" | "shows"> {
   readonly id: PreviewKindId;
-  /** Fence info words that may be this kind (lower case). */
-  readonly languages: readonly string[];
-  /** File extensions that may be this kind (lower case, with the dot). */
-  readonly extensions: readonly string[];
-  /**
-   * Whether `code` is this kind, given the info word it came under
-   * (`undefined` for a file, whose extension has already matched).
-   */
-  readonly accepts: (code: string, word: string | undefined) => boolean;
   /** What the toggle back from the source says: "Show diagram". */
   readonly showLabel: string;
   /** Which of the two a settled block is drawn as first. */
@@ -70,6 +64,9 @@ export interface PreviewKind {
  */
 export const MAX_PREVIEW_DEPTH = 2;
 
+/** What a Markdown file's name ends in. */
+const MARKDOWN_FILES = [".md", ".markdown"];
+
 const FRONT_MATTER =
   /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/u;
 
@@ -85,19 +82,20 @@ export function isMarpDeck(markdown: string): boolean {
   );
 }
 
-const hasText = (code: string) => code.trim() !== "";
+const SHOWN_AS_PICTURE = {
+  showLabel: "画像を表示",
+  defaultView: "preview",
+} as const;
 
 export const PREVIEW_KINDS: readonly PreviewKind[] = [
   {
     ...FIGURE_KINDS.image,
-    showLabel: "画像を表示",
-    defaultView: "preview",
+    ...SHOWN_AS_PICTURE,
     binary: true,
   },
   {
     ...FIGURE_KINDS.svg,
-    showLabel: "画像を表示",
-    defaultView: "preview",
+    ...SHOWN_AS_PICTURE,
   },
   {
     ...FIGURE_KINDS.mermaid,
@@ -128,7 +126,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
   {
     id: "marp",
     languages: ["marp", "markdown", "md"],
-    extensions: [".md", ".markdown"],
+    extensions: MARKDOWN_FILES,
     // Under ```marp it is a deck whatever its front matter says; under
     // ```markdown, or as a file, only when it says so itself.
     accepts: (code, word) =>
@@ -139,7 +137,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
   {
     id: "markdown",
     languages: ["markdown", "md"],
-    extensions: [".md", ".markdown"],
+    extensions: MARKDOWN_FILES,
     accepts: hasText,
     showLabel: "プレビューを表示",
     defaultView: "preview",
@@ -160,30 +158,24 @@ export function previewKindOfFence(
   return PREVIEW_KINDS.find(
     (kind) =>
       kind.languages.includes(word) &&
-      !(kind.nests === true && depth >= MAX_PREVIEW_DEPTH) &&
+      nestsAt(kind, depth) &&
       kind.accepts(code, word),
   );
 }
 
-/** A path's extension, lower case with its dot: `a/Chart.SVG` → `.svg`. */
-export function extensionOf(path: string): string {
-  const name = baseName(path);
-  const dot = name.lastIndexOf(".");
-  return dot <= 0 ? "" : name.slice(dot).toLowerCase();
+/** Whether a preview of `kind` may be drawn `depth` previews in. */
+function nestsAt(kind: PreviewKind, depth: number): boolean {
+  return kind.nests !== true || depth < MAX_PREVIEW_DEPTH;
 }
 
-/**
- * The kinds a file may be by its name, in the order they are tried. An
- * extension may have two dots (`.vl.json`); the name before it may not be
- * empty.
- */
+/** A path's extension, lower case with its dot: `a/Chart.SVG` → `.svg`. */
+export function extensionOf(path: string): string {
+  return cutExtension(baseName(path))[1].toLowerCase();
+}
+
+/** The kinds a file may be by its name, in the order they are tried. */
 export function previewKindsOfPath(path: string): readonly PreviewKind[] {
-  const name = baseName(path).toLowerCase();
-  return PREVIEW_KINDS.filter((kind) =>
-    kind.extensions.some(
-      (extension) => name.endsWith(extension) && name.length > extension.length,
-    ),
-  );
+  return PREVIEW_KINDS.filter((kind) => hasExtension(path, kind.extensions));
 }
 
 /** The kind a file's contents are drawn as, or `undefined` when none fits. */
@@ -193,8 +185,6 @@ export function previewKindOfFile(
   depth = 0,
 ): PreviewKind | undefined {
   return previewKindsOfPath(path).find(
-    (kind) =>
-      !(kind.nests === true && depth >= MAX_PREVIEW_DEPTH) &&
-      kind.accepts(text, undefined),
+    (kind) => nestsAt(kind, depth) && kind.accepts(text, undefined),
   );
 }

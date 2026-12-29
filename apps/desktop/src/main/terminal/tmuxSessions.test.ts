@@ -44,9 +44,9 @@ describe("ownership", () => {
 		const session = {
 			name: `ag-${agentId}`,
 			context: "agent",
-			workspaceId,
+			workspaceMark: workspaceId,
 			root,
-			agentId,
+			agentMark: agentId,
 		};
 		expect(isMarked(session, "/workspaces")).toBe(true);
 		// The name is the id. A session claiming to be this Agent under another
@@ -56,7 +56,7 @@ describe("ownership", () => {
 		);
 		// An Agent context with no Agent id is a half-written marker, not an
 		// Agent whose id happens to be missing.
-		expect(isMarked({ ...session, agentId: "none" }, "/workspaces")).toBe(
+		expect(isMarked({ ...session, agentMark: "none" }, "/workspaces")).toBe(
 			false,
 		);
 		// A workspace terminal that has picked up an Agent id is not a terminal
@@ -66,9 +66,9 @@ describe("ownership", () => {
 				{
 					name: `ws-${workspaceDigest(root).slice(0, 20)}`,
 					context: "workspace",
-					workspaceId,
+					workspaceMark: workspaceId,
 					root,
-					agentId,
+					agentMark: agentId,
 				},
 				"/workspaces",
 			),
@@ -79,9 +79,9 @@ describe("ownership", () => {
 		const session = {
 			name: "scratch",
 			context: "other",
-			workspaceId: "secret",
+			workspaceMark: "secret",
 			root: "/elsewhere/secret",
-			agentId: "none",
+			agentMark: "none",
 		};
 		expect(isMarked(session, "/workspaces")).toBe(false);
 	});
@@ -94,9 +94,9 @@ describe("ownership", () => {
 				{
 					name,
 					context: "workspace",
-					workspaceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+					workspaceMark: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 					root,
-					agentId: "none",
+					agentMark: "none",
 				},
 				"/workspaces",
 			),
@@ -107,9 +107,9 @@ describe("ownership", () => {
 				{
 					name,
 					context: "workspace",
-					workspaceId: "not-a-uuid",
+					workspaceMark: "not-a-uuid",
 					root,
-					agentId: "none",
+					agentMark: "none",
 				},
 				"/workspaces",
 			),
@@ -121,9 +121,9 @@ describe("ownership", () => {
 				{
 					name: "scratch",
 					context: "global",
-					workspaceId: "global",
+					workspaceMark: "global",
 					root: "/elsewhere",
-					agentId: "none",
+					agentMark: "none",
 				},
 				"/workspaces",
 			),

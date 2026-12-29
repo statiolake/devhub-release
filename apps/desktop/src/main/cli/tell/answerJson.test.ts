@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { KnownItem, NamedItem } from "../../../model/github.js";
+import type { NamedItem } from "../../../model/github.js";
+import { knownItem, pullState } from "../../../model/github.testKit.js";
 import { answerJson } from "./answerJson.js";
 
 const ISSUE: NamedItem = {
@@ -9,16 +10,10 @@ const ISSUE: NamedItem = {
 	kind: "issue",
 };
 
-const PULL: KnownItem = {
-	owner: "acme",
-	repository: "app",
-	number: 9,
-	kind: "pull",
+const PULL = knownItem("https://github.com/acme/app/pull/9", {
 	nodeId: "PR_9",
 	title: "Fix login",
-	state: "open",
-	boards: [],
-	pull: { conversations: { unresolved: 0, uncounted: 0 } },
+	pull: pullState(),
 	assignees: [],
 	assignedToMe: false,
 	updatedAt: "2026-01-01T00:00:00Z",
@@ -26,7 +21,7 @@ const PULL: KnownItem = {
 	related: [],
 	conflict: false,
 	asked: null,
-};
+});
 
 describe("an answer's data as --json prints it", () => {
 	it("gives an item its page and says what is not read of it", () => {

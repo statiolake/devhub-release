@@ -21,12 +21,21 @@
  *   and orders the entries (the listing is main's; E7 asks for it).
  */
 
+import { isHiddenFrom } from "../../model/hiddenName";
+import { byCodeUnit } from "../../model/nameOrder";
 import { type LineSpan, partOf } from "./lineSpans";
-import { baseName, normalisePath, parentPath } from "../../model/pathNames";
+import {
+  baseName,
+  cutExtension,
+  normalisePath,
+  tidyPath,
+  parentPath,
+} from "../../model/pathNames";
 import { vimError } from "../../model/vimErrors";
 import { defineState } from "./registry";
-import { pathBelow } from "../../model/pathWithin";
+import { pathFrom } from "../../model/pathWithin";
 import { abbreviateHome } from "../../model/location";
+import type { DirectoryEntry } from "../../model/directoryEntry";
 
 /** The Workspace machine's home directory, told by the page (`~`). */
 export const machineHome = defineState<string | undefined>({
@@ -52,7 +61,7 @@ export type NamedFile = { readonly text: string } | { readonly error: string };
 
 /** A path as `%` shows it: relative to the root when under it. */
 export function relativeTo(root: string, path: string): string {
-  return pathBelow(path, normalisePath("/", root)) || path;
+  return pathFrom(path, tidyPath(root));
 }
 
 /**
@@ -65,7 +74,7 @@ function modify(
   env: NameEnv,
 ): string | undefined {
   const tail = baseName(value);
-  const dot = tail.lastIndexOf(".");
+  const [, extension] = cutExtension(tail);
   switch (letter) {
     case "p":
       return normalisePath(env.root, value);
@@ -73,8 +82,7 @@ function modify(
       return relativeTo(env.root, normalisePath(env.root, value));
     case "~": {
       const full = normalisePath(env.root, value);
-      const home =
-        env.home === undefined ? undefined : normalisePath("/", env.home);
+      const home = env.home === undefined ? undefined : tidyPath(env.home);
       return home === undefined ? value : abbreviateHome(full, home);
     }
     case "h":
@@ -82,11 +90,9 @@ function modify(
     case "t":
       return tail;
     case "r":
-      return dot > 0
-        ? value.slice(0, value.length - (tail.length - dot))
-        : value;
+      return value.slice(0, value.length - extension.length);
     case "e":
-      return dot > 0 ? tail.slice(dot + 1) : "";
+      return extension.slice(1);
     default:
       return undefined;
   }
@@ -268,12 +274,17 @@ export function completionTarget(
       expanded.text === "" ? "." : expanded.text,
     ),
     typedDirectory,
-    prefix: prefix.replace(/\\(.)/gu, "$1"),
+    prefix: unescapeName(prefix),
   };
 }
 
+/** A name typed in an argument, its escapes taken off. */
+export function unescapeName(typed: string): string {
+  return typed.replace(/\\(.)/gu, "$1");
+}
+
 /** `name` as typed in an argument: blanks and `%` `#` escaped. */
-function escapeName(name: string): string {
+export function escapeName(name: string): string {
   return name.replace(/[ %#]/gu, (c) => `\\${c}`);
 }
 
@@ -285,15 +296,15 @@ function escapeName(name: string): string {
  */
 export function completeNames(
   target: CompletionTarget,
-  entries: readonly { readonly name: string; readonly directory: boolean }[],
+  entries: readonly DirectoryEntry[],
 ): string[] {
   return entries
     .filter(
       (e) =>
         e.name.startsWith(target.prefix) &&
-        (!e.name.startsWith(".") || target.prefix.startsWith(".")),
+        !isHiddenFrom(e.name, target.prefix),
     )
     .map((e) => e.name + (e.directory ? "/" : ""))
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    .sort(byCodeUnit)
     .map((name) => target.typedDirectory + escapeName(name));
 }

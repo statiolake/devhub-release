@@ -111,7 +111,7 @@ backend, so the frame after the key shows it and the motion starts there
   a browser tab) is made without that reading. The
   PTY is then one look at the server (whose it is, its sessions, its
   windows) and one queue that makes the window, marks it and reads it
-  back (`TmuxRuntime.ptySpawn`).
+  back (`TmuxTerminalRuntime.ptySpawn`).
 - **A key typed after the keyboard moved is the new place's.** Main places
   the keyboard and the document's focus follows a little later; a key in
   between would be the pane's the person left. Main takes it

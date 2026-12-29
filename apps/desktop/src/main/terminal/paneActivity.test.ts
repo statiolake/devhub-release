@@ -1,16 +1,17 @@
+import { aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	commandName,
 	programRunning,
 	PaneActivityTracker,
 } from "./paneActivity.js";
-import type { PtyInfo } from "../pty/ptyServer.js";
+import type { TerminalPty } from "../pty/ptyServer.js";
 import { isMarked } from "./tmuxSessions.js";
 import { terminalSessionName } from "../pty/tmux/legacySessions.js";
 import { TerminalPanes } from "../../model/terminalActivity.js";
 import { terminalObservations } from "../shell/terminalActivityLoop.js";
 
-const WS = "550e8400-e29b-41d4-a716-446655440000";
+const WS = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
 const ROOT = "/Users/me/projects/widget";
 
 describe("which program runs in a terminal", () => {
@@ -58,7 +59,7 @@ interface Sample {
 }
 
 /** A terminal's PTY as the listing gives it. */
-function sample(overrides: Sample = {}): PtyInfo {
+function sample(overrides: Sample = {}): TerminalPty {
 	const command = overrides.command ?? "zsh";
 	const exited = overrides.dead === true ? { exited: { status: 0 } } : {};
 	const jobs =
@@ -66,7 +67,7 @@ function sample(overrides: Sample = {}): PtyInfo {
 			? undefined
 			: { argv: command, stopped: overrides.stopped };
 	return {
-		id: "rterm0001",
+		id: aPageId("rterm0001"),
 		kind: "terminal",
 		workspaceId: WS,
 		pid: 4242,
@@ -197,7 +198,7 @@ describe("from tmux to the row", () => {
 			const [observation] = terminalObservations(verdicts, [WS]);
 			panes.observe(
 				observation?.panes ?? [],
-				new Set(visible ? ["rterm0001"] : []),
+				new Set(visible ? [aPageId("rterm0001")] : []),
 			);
 			return panes.activity;
 		};
@@ -222,7 +223,13 @@ describe("from tmux to the row", () => {
 	it("leaves an empty reading for a Workspace with no terminal, and drops strangers", () => {
 		expect(
 			terminalObservations(
-				[{ workspaceId: "other", id: "rother001", running: true }],
+				[
+					{
+						workspaceId: aWorkspaceId("other"),
+						id: aPageId("rother001"),
+						running: true,
+					},
+				],
 				[WS],
 			),
 		).toEqual([{ workspaceId: WS, panes: [] }]);
@@ -237,13 +244,15 @@ describe("a legacy Agent terminal's session", () => {
 		const marking = {
 			name: terminalSessionName(TERMINAL),
 			context: "terminal",
-			workspaceId: WS,
-			agentId: "none",
+			workspaceMark: WS,
+			agentMark: "none",
 			root: ROOT,
 		};
 		expect(isMarked(marking, "/Users/me")).toBe(true);
 		expect(isMarked({ ...marking, name: "tm-nope" }, "/Users/me")).toBe(false);
-		expect(isMarked({ ...marking, agentId: AGENT }, "/Users/me")).toBe(false);
-		expect(isMarked({ ...marking, workspaceId: "w" }, "/Users/me")).toBe(false);
+		expect(isMarked({ ...marking, agentMark: AGENT }, "/Users/me")).toBe(false);
+		expect(isMarked({ ...marking, workspaceMark: "w" }, "/Users/me")).toBe(
+			false,
+		);
 	});
 });

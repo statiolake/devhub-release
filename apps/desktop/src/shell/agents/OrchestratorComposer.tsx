@@ -29,13 +29,23 @@
  * into the task's Workspace, or attached as pictures.
  */
 
+import { useVoiceHere } from "../conversation/FieldDictation";
+import type { WorkspaceId } from "../../model/ids";
+import { agentById } from "../../ipc/snapshotReading";
+import { Answers } from "../components/shell/Answers";
 import { escalationRef } from "../../model/raised";
 import { taskMark, type TaskId } from "../../model/orchestrationIds";
-import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import type { CredentialQuestionWire } from "../../ipc/appShell";
 import type { EscalationWire, TaskWire } from "../../ipc/orchestratorBoard";
 import type { PictureUpload } from "../../ipc/orchestrator";
-import { draftKey, draftOf, type BoardDraftFor } from "../../model/draft";
+import {
+  unlessSent,
+  draftKey,
+  draftOf,
+  type BoardDraftFor,
+  saysNothing,
+} from "../../model/draft";
 import { draftHere, wordsWritten } from "../draftBook";
 import { KIND_CARDS } from "../../model/escalationKinds";
 import { picturesUnread } from "../../model/escalations";
@@ -43,7 +53,6 @@ import {
   withoutPictureReference,
   withPictureReferences,
 } from "../../model/escalationVisuals";
-import type { VoiceApi } from "../../ipc/voice";
 import { MessageBox } from "../conversation/MessageBox";
 import { pressFocusesField } from "../conversation/fieldClick";
 import { failureWords } from "../failure";
@@ -56,7 +65,6 @@ import { memory, type AnswerGone } from "./orchestratorMemory";
 import type { SpecialAction } from "./OrchestratorReport";
 import { ThreadActions } from "./orchestratorRichText";
 import { QuickReplies, quickReplyCount } from "./QuickReplies";
-import { Answers } from "../components/shell/Answers";
 import { uploadOf, usePictures } from "./messagePictures";
 import { keptClear } from "../toasts/clearPlaces";
 
@@ -111,10 +119,9 @@ function useCredentialQuestion(
   return useModel(["snapshot"], ({ snapshot }) =>
     id === undefined
       ? undefined
-      : snapshot?.workspaces
-          .flatMap((workspace) => workspace.agents)
-          .find((one) => one.id === agent)
-          ?.credentialQuestions?.find((one) => one.id === id),
+      : agentById(snapshot, agent)?.credentialQuestions?.find(
+          (one) => one.id === id,
+        ),
   );
 }
 
@@ -144,41 +151,44 @@ function CredentialAnswer({
   );
 }
 
+/** The composer that answers a question. */
+interface AnsweringProps {
+  readonly question: EscalationWire;
+  /** The task's extensions' entries (`taskEntryButtons`), in the row of its quick replies. */
+  readonly entries?: readonly ReactElement[];
+  /**
+   * Why the question cannot take the answer now (`answerSubject`):
+   * the words stay, and the composer says so; undefined, it can.
+   */
+  readonly gone?: AnswerGone;
+  /** The answer was sent (at the click, not its round trip): its task's id. */
+  readonly onAnswered?: (taskId: TaskId) => void;
+  /**
+   * The person sent, discarded or put aside the answer: what the
+   * task's composer answers may move (`answerSubject`).
+   */
+  readonly onSettled?: () => void;
+}
+
+/** The composer that writes to a task. */
+interface WritingProps {
+  readonly question?: undefined;
+  readonly task: TaskWire;
+  readonly actions?: readonly SpecialAction[];
+  /** The task's extensions' entries (`taskEntryButtons`), in the row of its quick replies. */
+  readonly entries?: readonly ReactElement[];
+}
+
 type TaskComposerProps = {
   /**
    * The task's Workspace on this Mac (`taskLinkTarget`): where files
    * dropped on the box are copied when the person chooses so. None:
    * that choice says why it cannot be made.
    */
-  readonly workspaceId?: string;
+  readonly workspaceId?: WorkspaceId;
   /** Its field has the keys of what it is drawn in (`data-focus-home`). */
   readonly home?: true;
-} & (
-  | {
-      readonly question: EscalationWire;
-      /** The task's extensions' entries (`taskEntryButtons`), in the row of its quick replies. */
-      readonly entries?: readonly ReactElement[];
-      /**
-       * Why the question cannot take the answer now (`answerSubject`):
-       * the words stay, and the composer says so; undefined, it can.
-       */
-      readonly gone?: AnswerGone;
-      /** The answer was sent (at the click, not its round trip): its task's id. */
-      readonly onAnswered?: (taskId: TaskId) => void;
-      /**
-       * The person sent, discarded or put aside the answer: what the
-       * task's composer answers may move (`answerSubject`).
-       */
-      readonly onSettled?: () => void;
-    }
-  | {
-      readonly question?: undefined;
-      readonly task: TaskWire;
-      readonly actions?: readonly SpecialAction[];
-      /** The task's extensions' entries (`taskEntryButtons`), in the row of its quick replies. */
-      readonly entries?: readonly ReactElement[];
-    }
-);
+} & (AnsweringProps | WritingProps);
 
 function ComposerOfTask(props: TaskComposerProps) {
   const question = props.question;
@@ -190,7 +200,7 @@ function ComposerOfTask(props: TaskComposerProps) {
   const gone = props.question === undefined ? undefined : props.gone;
   const onSettled = props.question === undefined ? undefined : props.onSettled;
   const reportFailure = useAgentsPart("reportFailure");
-  const voice = useMemo(() => shellBridge().voice as VoiceApi | undefined, []);
+  const voice = useVoiceHere();
   // Main keeps the unsent words over a restart, and the page's book has them
   // for the pane's return (`draftBook.ts`).
   const draft: BoardDraftFor =
@@ -252,9 +262,10 @@ function ComposerOfTask(props: TaskComposerProps) {
     question === undefined ? undefined : KIND_CARDS[question.kind].buttonsOnly;
   const canSend = asks
     ? text.trim() !== "" && !sending && gone === undefined
-    : (text.trim() !== "" || pictures.images.length > 0) && !sending;
+    : !saysNothing(text, pictures.images) && !sending;
+  const held = sending || gone !== undefined;
   const send = (words: string, choice?: string) => {
-    if (sending || gone !== undefined) return;
+    if (held) return;
     if (asks ? words.trim() === "" : !canSend) return;
     setSending(true);
     setFailed(undefined);
@@ -296,7 +307,7 @@ function ComposerOfTask(props: TaskComposerProps) {
         () => {
           // Another may have been begun in a composer opened since.
           if (draftHere(draft).words === "") over();
-          setText((now) => (now === text ? "" : now));
+          setText(unlessSent(text));
           setSent(true);
           pictures.sent(going);
         },
@@ -337,7 +348,7 @@ function ComposerOfTask(props: TaskComposerProps) {
         question={question}
         actions={actions}
         entries={entries}
-        held={sending || gone !== undefined}
+        held={held}
         refusal={(option) =>
           question === undefined
             ? undefined
@@ -355,26 +366,31 @@ function ComposerOfTask(props: TaskComposerProps) {
       {question === undefined || gone === undefined ? null : (
         <div className="orchestrator-composer-gone" role="status">
           <p>{goneWords(question, gone)}</p>
-          <div className="orchestrator-composer-gone-actions">
-            {gone === "held" ? (
-              <button
-                type="button"
-                className="mac-button"
-                data-size="small"
-                onClick={park}
-              >
-                あとで続ける
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="mac-button"
-              data-size="small"
-              onClick={discard}
-            >
-              書きかけの回答を破棄
-            </button>
-          </div>
+          <Answers
+            by={{
+              alternative:
+                gone === "held" ? (
+                  <button
+                    type="button"
+                    className="mac-button"
+                    data-size="small"
+                    onClick={park}
+                  >
+                    あとで続ける
+                  </button>
+                ) : undefined,
+              destructive: (
+                <button
+                  type="button"
+                  className="mac-button"
+                  data-size="small"
+                  onClick={discard}
+                >
+                  書きかけの回答を破棄
+                </button>
+              ),
+            }}
+          />
         </div>
       )}
       {failed === undefined ? null : (
@@ -469,31 +485,12 @@ export function PopoverFoot({
   onAnswered,
   onSettled,
   workspaceId,
-}: {
-  readonly task: TaskWire;
-  /** The task's Workspace on this Mac: where dropped files are copied (`TaskComposer`). */
-  readonly workspaceId?: string;
-  readonly question: EscalationWire | undefined;
-  /** Why `question` cannot take the answer now (`answerSubject`). */
-  readonly gone?: AnswerGone;
-  /** The person sent, discarded or put aside the answer. */
-  readonly onSettled?: () => void;
-  /** The trouble the popover is about: its special actions, as quick replies. */
-  readonly actions?: readonly SpecialAction[];
-  /** The task's extensions' entries (`taskEntryButtons`), beside its quick replies. */
-  readonly entries?: readonly ReactElement[];
-  readonly onAnswered: (taskId: TaskId) => void;
-}) {
-  // A done task takes no words: its entries are the row alone.
-  if (question === undefined && task.done !== undefined)
-    return entries === undefined || entries.length === 0 ? null : (
-      <div className="orchestrator-popover-foot">
-        <Answers
-          className="orchestrator-options"
-          by={{ contribution: entries }}
-        />
-      </div>
-    );
+}: Pick<TaskComposerProps, "workspaceId"> &
+  Omit<AnsweringProps, "question" | "onAnswered"> &
+  Pick<WritingProps, "task" | "actions"> & {
+    readonly question: EscalationWire | undefined;
+    readonly onAnswered: (taskId: TaskId) => void;
+  }) {
   return (
     <div className="orchestrator-popover-foot">
       {question !== undefined ? (

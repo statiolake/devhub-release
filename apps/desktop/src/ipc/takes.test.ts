@@ -218,14 +218,14 @@ const MEMBERS: readonly (readonly [
 			[
 				{
 					kind: "close-confirmation",
-					confirmationId: "c",
+					confirmationId: AGENT,
 					purpose: { kind: "agent_close", agentId: AGENT },
 				},
 			],
 			[
 				{
 					kind: "close-confirmation",
-					confirmationId: "c",
+					confirmationId: AGENT,
 					purpose: {
 						kind: "workspace_close",
 						worktree: "keep",
@@ -343,8 +343,8 @@ const MEMBERS: readonly (readonly [
 		LINK_CALLS.openLink,
 		[
 			["https://example.com"],
-			["https://example.com", { page: "side:w" }, "system"],
-			["https://example.com", { workspaceId: "w", agentId: "a" }],
+			["https://example.com", { page: AGENT }, "system"],
+			["https://example.com", { workspaceId: AGENT, agentId: AGENT }],
 		],
 		[
 			[3],

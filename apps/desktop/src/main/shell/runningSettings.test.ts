@@ -7,6 +7,8 @@
  * accepted settings after.
  */
 
+import { until } from "../../model/waiting.testKit.js";
+import { anAgentProfileId } from "../../model/ids.testKit.js";
 import {
 	lstatSync,
 	mkdirSync,
@@ -19,7 +21,7 @@ import {
 import { setTo } from "../../model/settingsChange.js";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppErrorWire } from "../../ipc/failure.js";
+import type { AppError } from "../../model/appError.js";
 import { CONFIG_SCHEMA_VERSION } from "../../model/configTables/index.js";
 import { ConfigError } from "../../model/configError.js";
 import { ConfigStore } from "../../model/configStore.js";
@@ -44,6 +46,7 @@ import {
 	settingsPaths,
 } from "./runningSettings.js";
 import { spelled } from "../../model/tomlPath.js";
+import { settingsIn } from "./runningSettings.testKit.js";
 
 const VERSION = `version = ${String(CONFIG_SCHEMA_VERSION)}`;
 const GOOD = `${VERSION}\n[appearance]\nterminal_font_size = 15\n`;
@@ -80,23 +83,18 @@ function write(text: string): void {
 	writeFileSync(file, text, "utf8");
 }
 
-async function opened(): Promise<RunningSettings> {
-	return RunningSettings.load(
-		new ConfigStore({ file }),
-		profileLocations(DEFAULT_PROFILE, directory),
-	);
-}
+const opened = () => settingsIn(directory);
 
 /** What a subscriber is told, in order. */
 function heard(settings: RunningSettings): {
 	readonly accepted: Config[];
-	readonly refused: AppErrorWire[];
+	readonly refused: AppError[];
 	/** The paths of the entries said to be left out, each time they are said. */
 	readonly leftOut: (string | undefined)[][];
 	readonly pending: (PendingChange | undefined)[];
 } {
 	const accepted: Config[] = [];
-	const refused: AppErrorWire[] = [];
+	const refused: AppError[] = [];
 	const leftOut: string[][] = [];
 	const pending: (PendingChange | undefined)[] = [];
 	settings.subscribe({
@@ -814,7 +812,9 @@ describe("a profile the file gives the orchestrator's own id", () => {
 		await settings.change(() => ({
 			...loaded.config,
 			agent_profiles: loaded.config.agent_profiles.map((one) =>
-				one.id === ORCHESTRATOR_LAUNCH_ID ? { ...one, id: "mine" } : one,
+				one.id === ORCHESTRATOR_LAUNCH_ID
+					? { ...one, id: anAgentProfileId("mine") }
+					: one,
 			),
 		}));
 		expect(settings.setAside).toBeUndefined();
@@ -826,18 +826,6 @@ describe("a profile the file gives the orchestrator's own id", () => {
 });
 
 describe("an edit made outside the app", () => {
-	/** Until `heard` has `count` entries, or fail after a while. */
-	async function until(
-		heard: readonly unknown[],
-		count: number,
-	): Promise<void> {
-		for (let waited = 0; heard.length < count; waited += 20) {
-			if (waited > 5_000)
-				throw new Error(`heard ${String(heard.length)} of ${String(count)}`);
-			await new Promise((resolve) => setTimeout(resolve, 20));
-		}
-	}
-
 	it("is heard from the folder, saved in place or renamed over the file", async () => {
 		write(GOOD);
 		const settings = await opened();
@@ -845,7 +833,7 @@ describe("an edit made outside the app", () => {
 		const stop = settings.watch();
 		try {
 			write(GOOD.replace("15", "16"));
-			await until(pending, 1);
+			await until("1 heard", () => pending.length >= 1);
 			// Heard, and asked: not what DevHub runs on.
 			expect(pending[0]?.lines).toEqual([
 				"appearance.terminal_font_size: 15 → 16",
@@ -855,7 +843,7 @@ describe("an edit made outside the app", () => {
 			// question is of the file as it is now, from what DevHub runs on.
 			writeFileSync(`${file}.tmp`, GOOD.replace("15", "17"), "utf8");
 			renameSync(`${file}.tmp`, file);
-			await until(pending, 2);
+			await until("2 heard", () => pending.length >= 2);
 			expect(pending[1]?.lines).toEqual([
 				"appearance.terminal_font_size: 15 → 17",
 			]);
@@ -883,7 +871,7 @@ describe("an edit made outside the app", () => {
 		try {
 			writeFileSync(`${target}.tmp`, GOOD.replace("15", "19"), "utf8");
 			renameSync(`${target}.tmp`, target);
-			await until(pending, 1);
+			await until("1 heard", () => pending.length >= 1);
 			expect(pending[0]?.lines).toEqual([
 				"appearance.terminal_font_size: 15 → 19",
 			]);

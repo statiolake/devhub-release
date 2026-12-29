@@ -64,14 +64,24 @@
  * DevHub's bug, not Codex's, and the caller's root reports it.
  */
 
-import { emptyCounts } from "../../../../model/tokenTranscripts.js";
+import { dataUrl } from "../../../../model/bytes.js";
+import {
+	emptyCounts,
+	codexCounts,
+	codexRequestKey,
+	CODEX_MODEL_UNSAID,
+} from "../../../../model/tokenTranscripts.js";
 import { ASIDE_NOTHING_YET } from "../aside.js";
 import type { JsonValue } from "../../../../model/jsonValue.js";
 import { AsideThreads } from "./asideThreads.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { CodexSession, type TurnStart } from "./session.js";
 import { unservedError } from "../unserved.js";
-import { CodexSentMessages, USER_MESSAGE_ID } from "./sentMessages.js";
+import {
+	CodexSentMessages,
+	USER_MESSAGE_ID,
+	inputText,
+} from "./sentMessages.js";
 import {
 	commandCard,
 	elicitationCard,
@@ -100,7 +110,7 @@ import { codexInitialize, INITIALIZED } from "./initialize.js";
 import type { InitializeParams } from "./protocol/InitializeParams.js";
 import { modeOf, workspaceOf, type WorkspaceWrite } from "./modes.js";
 import { codexMcpServer } from "./mcp.js";
-import { DrawnItems } from "./drawnItems.js";
+import { DrawnItems, type ItemPhase } from "./drawnItems.js";
 import { turnEndEntry } from "./entryIds.js";
 import {
 	accountResponse,
@@ -130,6 +140,7 @@ import {
 	reviewStarted,
 	skillsListResponse,
 	summaryNotice,
+	summaryWords,
 	summaryPartAdded,
 	textDelta,
 	threadClosed,
@@ -150,7 +161,7 @@ import {
 import { Reader } from "./reader.js";
 import type { Item } from "./items.js";
 import { ChildThreads, itemEntryId } from "./childThreads.js";
-import { TranscriptWriter } from "../transcriptWriter.js";
+import { TranscriptWriter, type ReadWhen } from "../transcriptWriter.js";
 import type { TranscriptFold } from "../../../../model/transcriptFold.js";
 import { markOf, RESTART_MARK, resumeMark } from "../journalMarks.js";
 import {
@@ -161,6 +172,7 @@ import {
 	type McpRequest,
 	type ProtocolAdapter,
 	type RewindPlan,
+	placeKind,
 } from "../protocolAdapter.js";
 import { OpenRequests } from "../openRequests.js";
 import { McpReport } from "../mcpReport.js";
@@ -188,7 +200,6 @@ import {
 } from "../../../../model/conversation.js";
 import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
 import type { SessionId } from "../../../../model/ids.js";
-import { rewindTargets } from "../../../../model/conversationReadings.js";
 import { NO_USAGE, type Usage } from "../../../../model/usage.js";
 import { signInHow } from "../../../../model/providerWords.js";
 
@@ -393,7 +404,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	 * the new server opens instead if it refuses the other.
 	 */
 	private resuming:
-		| { readonly to: string; readonly from: string | undefined }
+		| { readonly to: string; readonly from: SessionId | undefined }
 		| undefined;
 
 	// What DevHub said (from `sent`), and the counters `encode` draws ids from.
@@ -619,11 +630,7 @@ export class CodexAdapter implements ProtocolAdapter {
 					`${this.codexName} cannot take back a turn of this thread: only a paginated thread can be reverted`,
 				);
 			}
-			if (!rewindTargets(this.writer.current).has(message)) {
-				throw new Error(
-					`${message} is not a message the conversation can be rewound to now`,
-				);
-			}
+			this.writer.refuseUnlessRewindable(message);
 			const turn = [...this.turnMessages].find(([, id]) => id === message);
 			if (turn === undefined) {
 				throw new Error(
@@ -708,18 +715,12 @@ export class CodexAdapter implements ProtocolAdapter {
 		const { model } = this.writer.current.session;
 		const { lineAt } = this.writer;
 		if (this.mainThread === undefined || lineAt === undefined) return;
-		const counts = {
-			input: Math.max(0, last.inputTokens - last.cachedInputTokens),
-			output: last.outputTokens,
-			cacheRead: last.cachedInputTokens,
-			cacheWrite5m: 0,
-			cacheWrite1h: 0,
-		};
+		const counts = codexCounts(last);
 		if (emptyCounts(counts)) return;
 		this.writer.used({
-			key: `${threadId}:${String(total.totalTokens)}`,
+			key: codexRequestKey(threadId, total.totalTokens),
 			at: lineAt,
-			model: model.current ?? "codex",
+			model: model.current ?? CODEX_MODEL_UNSAID,
 			session: this.mainThread,
 			counts,
 		});
@@ -751,7 +752,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	private get reader(): Reader {
 		return new Reader(this.version, (path, detail) =>
 			this.writer.noticeOnce(
-				`drift/${path.replace(/\[\d+\]/gu, "[]")}`,
+				`drift/${placeKind(path)}`,
 				"info",
 				NOTICE_WORDS.unread(AGENT),
 				`${this.codexName} sent something DevHub does not know at \`${path}\` (expected ${detail}); DevHub read past it.`,
@@ -842,10 +843,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				});
 			return;
 		}
-		const threadOpen =
-			this.server.sentMethods.has("thread/start") ||
-			this.server.sentMethods.has("thread/resume") ||
-			this.server.sentMethods.has("thread/fork");
+		const threadOpen = this.threadAsked;
 		this.server.sentMethods.add(message.method);
 		if (message.id === undefined) return;
 		// Not a switch: the thread drawn, opened again on a server that
@@ -1016,7 +1014,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	 * or — `thread`, a `/resume` — the other thread, which is drawn in place
 	 * of this one once the new server hands it back.
 	 */
-	private takeRestart(thread: string | undefined): void {
+	private takeRestart(thread: SessionId | undefined): void {
 		this.writer.programReplaced(
 			thread === undefined ? "restart" : "resume",
 			() => this.newServer(),
@@ -1167,6 +1165,17 @@ export class CodexAdapter implements ProtocolAdapter {
 		}
 	}
 
+	private threadNotContinued(message: string, raw: JsonValue): void {
+		this.writer.notice(
+			"error",
+			openElsewhere(message) === ""
+				? NOTICE_WORDS.threadNotContinued(AGENT, message)
+				: NOTICE_WORDS.threadOpenElsewhere(AGENT),
+			`${this.codexName} did not go on with the thread: ${message}`,
+			raw,
+		);
+	}
+
 	private onErrorResponse(
 		method: ClientMethod,
 		id: RpcId | null,
@@ -1179,14 +1188,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			method === "thread/resume" &&
 			this.server.switches.delete(rpcKey(id!))
 		) {
-			this.writer.notice(
-				"error",
-				openElsewhere(message) === ""
-					? NOTICE_WORDS.threadNotContinued(AGENT, message)
-					: NOTICE_WORDS.threadOpenElsewhere(AGENT),
-				`${this.codexName} did not go on with the thread: ${message}`,
-				raw,
-			);
+			this.threadNotContinued(message, raw);
 			return this.turnNow();
 		}
 		if (method === "thread/resume" && this.resuming !== undefined) {
@@ -1194,14 +1196,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			// with the thread already drawn, as a restart's would.
 			const from = this.resumable(this.resuming.from);
 			this.resuming = undefined;
-			this.writer.notice(
-				"error",
-				openElsewhere(message) === ""
-					? NOTICE_WORDS.threadNotContinued(AGENT, message)
-					: NOTICE_WORDS.threadOpenElsewhere(AGENT),
-				`${this.codexName} did not go on with the thread: ${message}`,
-				raw,
-			);
+			this.threadNotContinued(message, raw);
 			this.reopening = true;
 			// The thread drawn had no turn (`resumable`): one of the server's
 			// own takes its place, as a restart's would.
@@ -1330,6 +1325,15 @@ export class CodexAdapter implements ProtocolAdapter {
 		} satisfies ThreadResumeParams);
 	}
 
+	/** Whether this server was asked for the thread: started, resumed or forked. */
+	private get threadAsked(): boolean {
+		return (
+			this.server.sentMethods.has("thread/start") ||
+			this.server.sentMethods.has("thread/resume") ||
+			this.server.sentMethods.has("thread/fork")
+		);
+	}
+
 	private openThread(): void {
 		// A server started again goes on with the thread already open, or
 		// the one a `/resume` started it for.
@@ -1338,12 +1342,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			(this.mainThread === undefined
 				? this.options.resumeThreadId
 				: this.resumable(this.mainThread));
-		if (
-			this.server.sentMethods.has("thread/start") ||
-			this.server.sentMethods.has("thread/resume") ||
-			this.server.sentMethods.has("thread/fork")
-		)
-			return;
+		if (this.threadAsked) return;
 		const forkThreadId = this.options.forkThreadId;
 		if (resumeThreadId === undefined && forkThreadId !== undefined) {
 			// The parent's history comes back in the response, drawn as this
@@ -1392,8 +1391,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.publishSession();
 		// A thread opened has no goal until Codex says (a resumed one's comes
 		// right after, as `thread/goal/updated`).
-		if (this.writer.current.goal !== undefined)
-			this.writer.emit({ type: "goal", goal: undefined });
+		this.writer.goalGone();
 		// The thread a restarted server resumes is the one drawn already.
 		if (!this.reopening)
 			for (const turn of thread.turns) this.replayTurn(thread.id, turn);
@@ -1478,7 +1476,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			words,
 			`${this.codexName} automatic approval review: ${review.status}`,
 			params as JsonValue,
-			{ parent: this.children.parentOf(review.threadId) ?? null },
+			this.children.under(review.threadId),
 		);
 	}
 
@@ -1491,8 +1489,7 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	private onGoalCleared(params: unknown): void {
 		if (goalCleared(this.reader, params) !== this.mainThread) return;
-		if (this.writer.current.goal !== undefined)
-			this.writer.emit({ type: "goal", goal: undefined });
+		this.writer.goalGone();
 	}
 
 	private onTurnStarted(params: unknown): void {
@@ -1572,7 +1569,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		threadId: string,
 		turn: TurnFacts,
 		usage: Usage | undefined,
-		when: "live" | "history",
+		when: ReadWhen,
 	): void {
 		this.items.turnEnded(threadId);
 		// Codex ends what a turn asked with the turn: an answer now would
@@ -1634,7 +1631,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		threadId: string,
 		turnId: string,
 		item: Item,
-		phase: "started" | "completed",
+		phase: ItemPhase,
 		past = false,
 	): void {
 		if (item.type === "userMessage")
@@ -1671,9 +1668,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				kind: "user",
 				id,
 				parent,
-				text: item.content
-					.flatMap((input) => (input.type === "text" ? [input.text] : []))
-					.join("\n"),
+				text: inputText(item.content),
 				images: item.content.flatMap((input) =>
 					input.type === "image" ? [input.image] : [],
 				),
@@ -1704,10 +1699,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.items.plan(plan);
 	}
 
-	private onItemNotification(
-		params: unknown,
-		phase: "started" | "completed",
-	): void {
+	private onItemNotification(params: unknown, phase: ItemPhase): void {
 		const { threadId, turnId, item, startedAtMs } = itemNotification(
 			this.reader,
 			params,
@@ -1821,7 +1813,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			...this.session.skillsIn(text),
 			...images.map((image) => ({
 				type: "image" as const,
-				url: `data:${image.mediaType};base64,${image.source.base64}`,
+				url: dataUrl(image.mediaType, image.source.base64),
 			})),
 		];
 	}
@@ -1940,7 +1932,7 @@ export class CodexAdapter implements ProtocolAdapter {
 					: NOTICE_WORDS.agentError(AGENT, error.message),
 				`${this.codexName} reported an error${error.willRetry ? " it will retry" : ""}`,
 				params as JsonValue,
-				{ parent: this.children.parentOf(error.threadId) ?? null },
+				this.children.under(error.threadId),
 			);
 			if (!error.willRetry) this.onTurnError(error);
 		},
@@ -2096,7 +2088,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				NOTICE_WORDS.modelSwitched(reroute.fromModel, reroute.toModel),
 				`rerouted: ${reroute.reason}`,
 				params as JsonValue,
-				{ parent: this.children.parentOf(reroute.threadId) ?? null },
+				this.children.under(reroute.threadId),
 			);
 		},
 		"model/verification": unused("model verification is not drawn in v1"),
@@ -2117,12 +2109,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				NOTICE_WORDS.agentWarning(AGENT, note.message),
 				`${this.codexName} sent a warning`,
 				params as JsonValue,
-				{
-					parent:
-						note.threadId === null
-							? null
-							: (this.children.parentOf(note.threadId) ?? null),
-				},
+				this.children.under(note.threadId),
 			);
 		},
 		// A review's own verdict comes while it is under way and its
@@ -2136,12 +2123,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				NOTICE_WORDS.approvalTurnStopped(AGENT, note.message),
 				`${this.codexName} stopped the turn on automatic approval review`,
 				params as JsonValue,
-				{
-					parent:
-						note.threadId === null
-							? null
-							: (this.children.parentOf(note.threadId) ?? null),
-				},
+				this.children.under(note.threadId),
 			);
 		},
 		deprecationNotice: (params) => {
@@ -2154,9 +2136,7 @@ export class CodexAdapter implements ProtocolAdapter {
 					: "warning",
 				// Addressed to whoever drives Codex, not to the person.
 				NOTICE_WORDS.agentNote(AGENT),
-				note.details === null
-					? note.summary
-					: `${note.summary}\n${note.details}`,
+				summaryWords(note),
 				params as JsonValue,
 			);
 		},
@@ -2164,12 +2144,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			const note = summaryNotice(this.reader, params);
 			this.writer.notice(
 				"warning",
-				NOTICE_WORDS.agentWarning(
-					AGENT,
-					note.details === null
-						? note.summary
-						: `${note.summary}\n${note.details}`,
-				),
+				NOTICE_WORDS.agentWarning(AGENT, summaryWords(note)),
 				undefined,
 				params as JsonValue,
 			);

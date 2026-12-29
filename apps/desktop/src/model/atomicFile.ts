@@ -7,6 +7,7 @@
  * (`sweepStaged`).
  */
 
+import { isMissing } from "./isMissing.js";
 import { randomBytes } from "node:crypto";
 import {
   closeSync,
@@ -26,6 +27,8 @@ import { failureText } from "./failure.js";
 export const PRIVATE_FILE = 0o600;
 /** The mode of a folder DevHub makes for one. */
 export const PRIVATE_FOLDER = 0o700;
+/** Whether another login can do anything with what has this mode. */
+export const isOpenToOthers = (mode: number): boolean => (mode & 0o077) !== 0;
 
 /**
  * Where a write of `path` is staged: a name of its own for every write, so
@@ -224,9 +227,4 @@ export async function fillDurably(staged: string, text: string): Promise<void> {
   } finally {
     await file.close();
   }
-}
-
-/** Whether a call failed because the file is not there. */
-export function isMissing(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
 }

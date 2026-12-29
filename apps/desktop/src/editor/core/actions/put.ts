@@ -28,6 +28,7 @@
  * after its last line).
  */
 
+import { rangeInLine } from "../../../model/rangeInLine";
 import { vimError } from "../../../model/vimErrors";
 import type { ChangeContext, EditRef, Pos, RegisterValue } from "../context";
 import { shownAsOne } from "../closedFold";
@@ -41,6 +42,7 @@ import {
   previousGrapheme,
   vcolOf,
   indentOf,
+  blanksTo,
 } from "../text";
 import { editLines, firstNonBlankOf } from "../targets";
 import { indentOfCells } from "../textFormat";
@@ -124,15 +126,7 @@ function putChars(
       ? at.column
       : nextGrapheme(line, at.column - 1) + 1;
   const text = lines.join("\n").repeat(count);
-  const edit = ctx.edit(
-    {
-      startLineNumber: lineNumber,
-      startColumn: column,
-      endLineNumber: lineNumber,
-      endColumn: column,
-    },
-    text,
-  );
+  const edit = ctx.edit(rangeInLine(lineNumber, column, column), text);
   placeAtPut(ctx, cursor, edit, lines, text, kind.cursorEnd);
 }
 
@@ -193,7 +187,7 @@ export function putBlock(
       : vcolOf(here, nextGrapheme(here, at.column - 1), size);
   }
   const piece = (row: string, follows: boolean): string => {
-    const padded = row + " ".repeat(width - cellsOf(row, size));
+    const padded = row + blanksTo(width, row, size);
     return padded.repeat(count - 1) + (follows ? padded : row);
   };
   const lineCount = ctx.buffer.getLineCount();
@@ -210,7 +204,7 @@ export function putBlock(
       const before = ctx.buffer
         .getLineContent(range.startLineNumber)
         .slice(0, range.startColumn - 1);
-      const lead = " ".repeat(Math.max(0, column - cellsOf(before, size)));
+      const lead = blanksTo(column, before, size);
       const follows =
         range.endColumn < ctx.buffer.getLineMaxColumn(range.endLineNumber);
       const edit = ctx.edit(range, lead + piece(row, follows));
@@ -229,7 +223,7 @@ export function putBlock(
     let lead = "";
     let tail = "";
     if (total < column) {
-      lead = " ".repeat(column - total);
+      lead = blanksTo(column, text, size);
     } else if (total > column) {
       const found = colOfVcol(text, column, size);
       from = to = found.col;
@@ -243,12 +237,7 @@ export function putBlock(
       }
     }
     const edit = ctx.edit(
-      {
-        startLineNumber: lineNumber,
-        startColumn: from + 1,
-        endLineNumber: lineNumber,
-        endColumn: to + 1,
-      },
+      rangeInLine(lineNumber, from + 1, to + 1),
       lead + piece(row, to < text.length || tail !== "") + tail,
     );
     put.push({ edit, lead: lead.length, tail: tail.length });
@@ -277,12 +266,19 @@ export function putBlock(
   });
 }
 
+/** What the command's register holds, to put; undefined once it is said that it holds nothing. */
+export function valueToPut(
+  ctx: ChangeContext,
+  register = ctx.register,
+): RegisterValue | undefined {
+  const value = ctx.registers.get(register);
+  if (!value) ctx.error(vimError.nothingInRegister(register));
+  return value;
+}
+
 function put(ctx: ChangeContext, count: number, kind: PutKind): void {
-  const value: RegisterValue | undefined = ctx.registers.get(ctx.register);
-  if (!value) {
-    ctx.error(vimError.nothingInRegister(ctx.register ?? '"'));
-    return;
-  }
+  const value = valueToPut(ctx);
+  if (!value) return;
   const each = ctx.registers.forPut(value, ctx.cursors.cursors.length);
   ctx.cursors.cursors.forEach((cursor, index) => {
     const lines = each[index].values[0];

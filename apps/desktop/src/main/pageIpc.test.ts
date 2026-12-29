@@ -1,21 +1,21 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import {
+	cancelledFailure,
 	drawnFailure,
 	NamedFailure,
 	namedFailureAt,
+	wireIn,
 } from "../model/failure.js";
+import { cancelledIn } from "../ipc/cancelledAnswer.js";
 import { maskOf } from "../model/redactions.js";
 import { Refusal } from "../model/refusal.js";
 import { handedOut } from "./secrets/handedOut.js";
 import { ConfigError } from "../model/configError.js";
 import { ruleMessage } from "../model/diagnosticReason.js";
 import { RegionGone } from "./shell/regionInstances.js";
-import { isTestSupport } from "../model/testSupport.testKit.js";
 import { APP_ERROR_SUMMARY } from "../model/failureCatalogue.js";
+import { shippedSources } from "../model/sourceImports.testKit.js";
 
 vi.mock("./electron.js", () => ({
 	electron: { session: { defaultSession: "default-session" } },
@@ -27,6 +27,7 @@ const {
 	pageIpcHandler,
 	phoneIpc,
 	refusedSenderMessage,
+	reportMessageFailures,
 	requestFailure,
 } = await import("./pageIpc.js");
 
@@ -227,7 +228,10 @@ describe("the guard every handler is registered through", () => {
 			() => undefined,
 			() => undefined,
 			() => undefined,
-			() => lettingGo,
+			(ended) => {
+				if (lettingGo) console.log(`[devhub] quit: ${ended}`);
+				return lettingGo;
+			},
 		);
 		guard.handle("devhub:pane:shown", () => {
 			throw new Error("tmux could not be started: DevHub is quitting");
@@ -249,6 +253,37 @@ describe("the guard every handler is registered through", () => {
 		);
 		said.mockRestore();
 		quiet.mockRestore();
+	});
+
+	it("answers a cancelled request as that, neither rejected (Electron logs it), logged nor told; the phone's way in throws it", async () => {
+		const logged = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
+		const fake = fakeIpc();
+		const handlers = new Map<string, (...args: never[]) => unknown>();
+		const guard = guardIpc(
+			fake.ipc as never,
+			trusted as never,
+			() => undefined,
+			handlers as never,
+		);
+		const told = vi.fn();
+		reportMessageFailures(told);
+		const stopped = cancelledFailure("検索はキャンセルされました。");
+		guard.handle("devhub:lookup", () => Promise.reject(stopped));
+		guard.on("devhub:said", () => {
+			throw stopped;
+		});
+		const page = event("devhub-app://shell/index.html");
+		const answer = await fake.handlers.get("devhub:lookup")!(page);
+		expect(wireIn(new Error(cancelledIn(answer)))).toEqual(stopped.wire);
+		fake.listeners.get("devhub:said")![0]!(page);
+		await expect(
+			Promise.resolve(handlers.get("devhub:lookup")!(page as never)),
+		).rejects.toBe(stopped);
+		expect(told).not.toHaveBeenCalled();
+		expect(logged).not.toHaveBeenCalled();
+		logged.mockRestore();
 	});
 
 	it("names every failure of a handler, carrying its cause", async () => {
@@ -569,22 +604,12 @@ function namesIpcMain(path: string, text: string): boolean {
  * registered on it unguarded — fails here.
  */
 describe("no handler outside the guard", () => {
-	const root = fileURLToPath(new URL(".", import.meta.url));
-	function sources(directory: string): string[] {
-		return readdirSync(directory).flatMap((name) => {
-			const path = join(directory, name);
-			if (statSync(path).isDirectory()) return sources(path);
-			return /\.(c|m)?ts$/u.test(name) && !isTestSupport(name) ? [path] : [];
-		});
-	}
-	const files = sources(root).map((path) => ({
-		path: relative(root, path),
-		text: readFileSync(path, "utf8"),
-	}));
+	const files = shippedSources().filter(({ path }) => path.startsWith("main/"));
 
 	it("reaches ipcMain only in pageIpc.ts", () => {
 		const raw = files.filter(
-			({ path, text }) => path !== "pageIpc.ts" && namesIpcMain(path, text),
+			({ path, text }) =>
+				path !== "main/pageIpc.ts" && namesIpcMain(path, text),
 		);
 		expect(raw.map(({ path }) => path)).toEqual([]);
 	});

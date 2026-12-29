@@ -3,6 +3,14 @@
  * One of them running again is `agent resume` (`agentResume.ts`).
  */
 
+import { metaShown } from "../words/meta.js";
+import { carriesMeta, pairsWords } from "../words/agent.js";
+import type { AgentProfileId } from "../../../../model/ids.js";
+import {
+	branchOfSession,
+	sessionsOfProfiles,
+	type PastSession,
+} from "../../../../model/pastSession.js";
 import { namesOfMachine } from "../../../../model/machineId.js";
 import { machineCalled } from "../../../../model/machineName.js";
 import { failureText } from "../../../../model/failure.js";
@@ -12,13 +20,15 @@ import type {
 	TellWorkspace,
 	TellAnswer,
 } from "../ports.js";
-import { type PastSession } from "../../../agent/conversation/sessionReading.js";
 import { type VerbTable, TellCall } from "../call.js";
 import {
 	type SessionsWhere,
 	sessionFolder,
 	sessionLine,
 	matchSession,
+	noSuchSession,
+	type SessionOfProfile,
+	rootOf,
 } from "../words/session.js";
 import { isFollowedKind } from "../../../../model/agentProfile.js";
 import { Refusal } from "../../../../model/refusal.js";
@@ -46,6 +56,12 @@ export function sessionVerbs(
 	};
 }
 
+/** A profile whose sessions could not be listed, and why. */
+interface UnreadProfile {
+	readonly profile: AgentProfileId;
+	readonly reason: string;
+}
+
 /**
  * The agent picker's earlier sessions where `where` says: every resumable
  * profile's (or `profileId`'s), newest first, one row per session of a
@@ -55,29 +71,23 @@ export async function pastSessions(
 	ports: Ports,
 	call: TellCall,
 	where: TellWorkspace | SessionsWhere,
-	profileId: string | undefined,
+	named: string | undefined,
 ): Promise<{
-	readonly sessions: readonly {
-		readonly profile: string;
-		readonly session: PastSession;
-	}[];
-	readonly failures: readonly {
-		readonly profile: string;
-		readonly reason: string;
-	}[];
+	readonly sessions: readonly SessionOfProfile[];
+	readonly failures: readonly UnreadProfile[];
 }> {
 	const place: SessionsWhere =
 		"kind" in where ? where : { kind: "workspace", workspace: where };
 	const profiles = ports
 		.profiles()
-		.filter((profile) => profileId === undefined || profile.id === profileId);
-	if (profileId !== undefined) call.profile(profileId);
+		.filter((profile) => named === undefined || profile.id === named);
+	if (named !== undefined) call.profile(named);
 	const resumable = profiles.filter((profile) => isFollowedKind(profile.kind));
 	if (resumable.length === 0)
 		throw new Refusal(
-			profileId === undefined
+			named === undefined
 				? "DevHub がセッションを再開できる Claude や Codex のプロファイルがありません。"
-				: `プロファイル '${profileId}' は ${profiles[0]?.kind ?? "?"} CLI で、DevHub はそのセッションを再開できません。`,
+				: `プロファイル '${named}' は ${profiles[0]?.kind ?? "?"} CLI で、DevHub はそのセッションを再開できません。`,
 		);
 	const listed = await Promise.allSettled(
 		resumable.map((profile) =>
@@ -91,9 +101,11 @@ export async function pastSessions(
 					),
 		),
 	);
-	const offered = new Set<string>();
-	const sessions: { profile: string; session: PastSession }[] = [];
-	const failures: { profile: string; reason: string }[] = [];
+	const read: {
+		readonly profile: (typeof resumable)[number];
+		readonly sessions: readonly PastSession[];
+	}[] = [];
+	const failures: UnreadProfile[] = [];
 	listed.forEach((result, index) => {
 		const profile = resumable[index]!;
 		if (result.status === "rejected") {
@@ -103,23 +115,18 @@ export async function pastSessions(
 			});
 			return;
 		}
-		for (const session of result.value) {
-			const same = `${profile.kind}\u0000${session.id}`;
-			if (offered.has(same)) continue;
-			offered.add(same);
-			sessions.push({ profile: profile.id, session });
-		}
+		read.push({ profile, sessions: result.value });
 	});
+	const sessions = sessionsOfProfiles(read).map(
+		({ profile, session }): SessionOfProfile => ({
+			profile: profile.id,
+			session,
+		}),
+	);
 	if (sessions.length === 0 && failures.length > 0)
 		throw new Refusal(
 			failures.map((one) => `${one.profile}: ${one.reason}`).join("; "),
 		);
-	// Newest first across profiles; stable, so a CLI's own order stays.
-	sessions.sort(
-		(a, b) =>
-			(b.session.updatedAt ?? Number.NEGATIVE_INFINITY) -
-				(a.session.updatedAt ?? Number.NEGATIVE_INFINITY) || 0,
-	);
 	return { sessions, failures };
 }
 
@@ -173,7 +180,7 @@ async function sessions(
 	const failures = listed.failures;
 	const meta = command.meta ?? [];
 	const sessions = listed.sessions.filter(({ session }) =>
-		meta.every((pair) => session.meta?.[pair.key] === pair.value),
+		carriesMeta(session.meta, meta),
 	);
 	const shown = sessions.slice(0, command.limit);
 	const now = clock.now();
@@ -183,8 +190,7 @@ async function sessions(
 			: where.kind === "folder"
 				? where.root
 				: undefined;
-	const machine =
-		where.kind === "workspace" ? where.workspace.machine : where.machine;
+	const { machine } = rootOf(where);
 	const rows = shown.map(({ profile, session }) => {
 		const folder = sessionFolder(where, session);
 		const open =
@@ -200,7 +206,7 @@ async function sessions(
 			...(shown.length === 0
 				? [
 						meta.length > 0
-							? `${named} に ${meta.map((pair) => `${pair.key}=${pair.value}`).join(" ")} を持つ以前のセッションはありません。`
+							? `${named} に ${pairsWords(meta)} を持つ以前のセッションはありません。`
 							: `${named} に以前のセッションはありません。`,
 					]
 				: rows.map((row) =>
@@ -235,7 +241,7 @@ async function sessions(
 				cwd: session.cwd ?? null,
 				folder: folder ?? null,
 				openWorkspaceId: open?.id ?? null,
-				branch: session.worktree?.branch ?? session.branch ?? null,
+				branch: branchOfSession(session) ?? null,
 				worktree: session.worktree ?? null,
 				resumable: folder !== undefined,
 			})),
@@ -273,12 +279,8 @@ async function sessionMeta(
 					command.key,
 					command.op === "set" ? command.value : undefined,
 				);
-	const entries = Object.entries(meta);
 	return {
-		message:
-			entries.length === 0
-				? `セッション ${session.id} にはメタデータがありません。`
-				: entries.map(([key, value]) => `${key}=${value}`).join("\n"),
+		message: metaShown(`セッション ${session.id}`, meta),
 		data: {
 			session: session.id,
 			profile,
@@ -294,13 +296,17 @@ async function findSession(
 	call: TellCall,
 	workspace: TellWorkspace,
 	id: string,
-	profileId: string | undefined,
-): Promise<{ readonly profile: string; readonly session: PastSession }> {
-	const { sessions } = await pastSessions(ports, call, workspace, profileId);
+	named: string | undefined,
+): Promise<SessionOfProfile> {
+	const { sessions } = await pastSessions(ports, call, workspace, named);
 	const found = matchSession(sessions, id);
 	if (found === undefined)
 		throw new Refusal(
-			`${workspace.root} に以前のセッション ${JSON.stringify(id)} はありません。devhub --tell session list --workspace ${workspace.id} で確かめてください。`,
+			noSuchSession(
+				id,
+				[workspace.root],
+				`devhub --tell session list --workspace ${workspace.id}`,
+			),
 		);
 	return found;
 }

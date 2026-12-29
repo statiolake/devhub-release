@@ -143,16 +143,7 @@ describe("editor.language_servers", () => {
     '[editor.language_servers.rust-analyzer]\ncommand = ["rust-analyzer"]\nlanguages = ["rust"]\nroot_markers = ["Cargo.toml", ".git"]\ninit_options_section = "rust-analyzer"\n',
   );
   const code = (text: string) => codeOf(() => parseConfig(text));
-  const pathOf = (text: string): string | undefined => {
-    try {
-      parseConfig(text);
-    } catch (error) {
-      return error instanceof ConfigError
-        ? asSaid(error.diagnostic).path
-        : undefined;
-    }
-    return undefined;
-  };
+  const pathOf = (text: string) => refusalOf(text)?.path;
 
   it("has none by default", () => {
     expect(defaultConfig().editor.language_servers).toEqual({});
@@ -334,7 +325,7 @@ describe("editor.language_servers", () => {
       path: "editor.language_servers.gopls.settings",
     });
     expect((error as ConfigError).message).toMatch(
-      /サーバーの設定は、このファイルの隣の `editor-settings\.toml` に/u,
+      /サーバーのオプションは設定ツリー、DevHub の設定ファイルの隣の `editor-settings\.toml`/u,
     );
   });
 
@@ -395,6 +386,16 @@ describe("editor.language_servers", () => {
       version: "3.19.2",
     });
     const head = settings('[editor.language_servers.ls]\nlanguages = ["a"]\n');
+    // Its version names a folder: a `/` may be in it, a way out may not.
+    for (const version of ["..", "../../x", "/x", "a/../../b"])
+      expect(
+        code(`${head}package = "p"\nversion = "${version}"\n`),
+        version,
+      ).toBe("invalid_language_server");
+    expect(
+      parseConfig(`${head}package = "p"\nversion = "p/v1.2"\n`).editor
+        .language_servers["ls"]?.version,
+    ).toBe("p/v1.2");
     expect(code(`${head}version = "1"\ncommand = ["x"]\n`)).toBe(
       "invalid_language_server",
     );

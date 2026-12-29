@@ -1,45 +1,9 @@
+import { HandClock } from "../../model/clock.testKit.js";
 import { type AgentSaid, SaidAgents } from "../../model/agents.testKit.js";
 import {
 	OrchestratorService,
 	type OrchestratorServicePorts,
 } from "./orchestratorService.js";
-
-/** A clock the test moves (`pass`), and the timers on it. */
-export class FakeClock {
-	readonly #timers = new Set<{
-		readonly at: number;
-		readonly run: () => void;
-	}>();
-
-	constructor(public now = 1_000_000) {}
-
-	readonly setTimer = (ms: number, run: () => void): { cancel: () => void } => {
-		const timer = { at: this.now + ms, run };
-		this.#timers.add(timer);
-		return { cancel: () => void this.#timers.delete(timer) };
-	};
-
-	/** `ms` go by: each timer due runs at its time, the ones it sets too. */
-	pass(ms: number): void {
-		const until = this.now + ms;
-		for (;;) {
-			const [next] = [...this.#timers]
-				.filter((one) => one.at <= until)
-				.sort((a, b) => a.at - b.at);
-			if (next === undefined) break;
-			this.#timers.delete(next);
-			this.now = Math.max(this.now, next.at);
-			next.run();
-		}
-		this.now = until;
-	}
-
-	/** The machine slept for `ms`: the timers that came due meanwhile run now, once. */
-	sleep(ms: number): void {
-		this.now += ms;
-		this.pass(0);
-	}
-}
 
 /**
  * The service on `clock`, with every port as in a DevHub where nothing is
@@ -49,7 +13,7 @@ export class FakeClock {
  * itself (a fork, a start, a wait command) fails, saying so.
  */
 export function serviceWith(
-	clock: FakeClock,
+	clock: HandClock,
 	given: Pick<OrchestratorServicePorts, "store" | "settings"> & {
 		/** The open Agents, as the test says them now (`SaidAgents`). */
 		readonly agents: () => readonly AgentSaid[];
@@ -90,7 +54,7 @@ export function serviceWith(
 		readCard: () => Promise.resolve(undefined),
 		writeBlockedBy: () => Promise.resolve([]),
 		blockedByProblem: nothing,
-		deliver: () => ({}),
+		deliver: () => ({ kind: "written", written: 0 }),
 		keepPictures: () => {
 			throw new Error("this test gives no keepPictures");
 		},
@@ -116,8 +80,8 @@ export function serviceWith(
 			close: nothing,
 		},
 		branchHeads: () => Promise.resolve({}),
-		now: () => clock.now,
-		setTimer: clock.setTimer,
+		now: clock.now,
+		after: clock.after,
 		log: nothing,
 		report: nothing,
 		resolve: nothing,

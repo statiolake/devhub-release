@@ -1,12 +1,11 @@
 import { sessionId, type SessionId, type AgentId } from "./ids.js";
 import type { Agent } from "./agent.js";
-import { anAgentId } from "./ids.testKit.js";
+import { anAgentId, aSessionId } from "./ids.testKit.js";
 import { agentAs } from "./agents.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   adoption,
   isWorkAgent,
-  openWorkRecords,
   terminalRelease,
   workTie,
 } from "./workAgents.js";
@@ -25,22 +24,16 @@ const agent = (
   });
 
 const RECORDS = [
-  { agentId: anAgentId("bound"), sessions: ["s0", "s1"] },
-  { agentId: anAgentId("gone"), sessions: ["s2"] },
+  {
+    agentId: anAgentId("bound"),
+    sessions: [aSessionId("s0"), aSessionId("s1")],
+  },
+  { agentId: anAgentId("gone"), sessions: [aSessionId("s2")] },
 ];
 
 describe("which open agents are a task's work", () => {
-  it("reads only open tasks' records", () => {
-    expect(
-      openWorkRecords([
-        { agents: [RECORDS[0]!] },
-        { done: { at: 1 }, agents: [RECORDS[1]!] },
-      ]),
-    ).toEqual([RECORDS[0]]);
-  });
-
   it("is bound by a record's id, or continues the session a record resumes while the agent it names is not open", () => {
-    const open = new Set(["bound"]);
+    const open = new Set([anAgentId("bound")]);
     const table: [Agent, ReturnType<typeof workTie>][] = [
       [agent(anAgentId("bound"), "gui", false), "bound"],
       [agent(anAgentId("other"), "gui", false, sessionId("s2")), "continues"],
@@ -71,7 +64,10 @@ describe("which open agents are a task's work", () => {
       agent(anAgentId("done"), "gui", true, sessionId("s2")),
     ];
     const ids = (list: readonly Agent[]) => list.map((one) => one.id);
-    expect(ids(adoption(agents, RECORDS, "orch"))).toEqual(["bound", "cont"]);
+    expect(ids(adoption(agents, RECORDS, anAgentId("orch")))).toEqual([
+      "bound",
+      "cont",
+    ]);
   });
 
   it("takes out of management a managed terminal no task holds, and leaves one a task holds", () => {

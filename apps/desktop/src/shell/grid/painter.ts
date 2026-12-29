@@ -19,9 +19,13 @@
  * draws its glyphs on their ground for the same reason).
  */
 
-import type { Grid, GridChanges, GridView, HlAttr } from "./state";
+import { clamp } from "../../model/clamp";
+import type { MonospaceFont } from "../../model/fontFamily";
+import type { PreeditLayout } from "./preeditLayout";
+import type { Grid, GridChanges, GridView, HlAttr, GridState } from "./state";
 import { isTail, isWide, type CellSpan } from "./cursorInk";
 import { over, parseCssColor, type Rgb } from "../../model/themes/color";
+import { devicePixels, onPixel, cssZoom } from "../cssZoom";
 import { reducedMotion } from "../reducedMotion";
 import { strokeKinds, strokesFor, type Stroke } from "./strokes";
 import {
@@ -43,17 +47,11 @@ import {
   toRow,
   stepGlide,
   type ScrollView,
+  clampTo,
 } from "./scrollGlide";
 
-export interface FontSpec {
-  /** A CSS stack that ends in a generic (`terminalFontStack`). */
-  readonly family: string;
-  readonly size: number;
-  /**
-   * The row as a multiple of the font's line box (`terminal_line_height`),
-   * worked out on device pixels as xterm.js does (`cellMetrics`).
-   */
-  readonly lineHeight: number;
+/** The font a grid is drawn in: its family a CSS stack that ends in a generic (`terminalFontStack`), its row worked out on device pixels as xterm.js does (`cellMetrics`). */
+export interface FontSpec extends MonospaceFont {
   /**
    * Glyphs drawn bolder (`[appearance] terminal_font_thicken`, Ghostty's
    * `font-thicken`): each run of text is stroked in its own colour over its
@@ -133,16 +131,24 @@ export function iconBox(
   };
 }
 
+/** The `transform` of what is drawn `off` pixels over its place. */
+export const movedUp = (off: number): string =>
+  off === 0 ? "" : `translateY(${String(-off)}px)`;
+
 /** An opaque CSS colour (a theme token's value) as 24-bit RGB, or `undefined`. */
 export function rgbOfCss(value: string): number | undefined {
   const color = parseCssColor(value);
   return color === undefined || color.a < 1 ? undefined : numberOf(color);
 }
 
+/** Three channels of 0–255 as one 24-bit number. */
+export const rgbNumber = (r: number, g: number, b: number): number =>
+  (r << 16) | (g << 8) | b;
+
 /** A cell's colour is one 24-bit number, as a program's SGR gives it. */
 function numberOf({ r, g, b }: Rgb): number {
   const part = (channel: number) => Math.round(channel * 255);
-  return (part(r) << 16) | (part(g) << 8) | part(b);
+  return rgbNumber(part(r), part(g), part(b));
 }
 
 function channelsOf(rgb: number): Rgb {
@@ -161,14 +167,14 @@ export function cssColor(rgb: number, alpha = 1): string {
 
 /** `rgb` faded `percent` of the way into `under`, the ground it is on. */
 export function fadedInto(rgb: number, under: number, percent: number): number {
-  const a = 1 - Math.max(0, Math.min(100, percent)) / 100;
+  const a = 1 - clamp(percent, 0, 100) / 100;
   return numberOf(over({ ...channelsOf(rgb), a }, channelsOf(under)));
 }
 
 /** A style's colours on the default ones, `reverse` applied. */
 export function resolveColors(
   attr: HlAttr | undefined,
-  defaults: { foreground: number; background: number; special: number },
+  defaults: GridState["defaults"],
 ): { fg: number; bg: number; sp: number } {
   let fg = attr?.foreground ?? defaults.foreground;
   let bg = attr?.background ?? defaults.background;
@@ -320,20 +326,6 @@ interface Scroll {
   spare?: HTMLCanvasElement;
 }
 
-/**
- * Device pixels per CSS pixel of `element`: the screen's, times the zoom the
- * element is drawn at (`currentCSSZoom`: the Agent panes' zoom is CSS `zoom`
- * on their region), so a zoomed grid is drawn at its own density rather than
- * scaled up from the screen's.
- */
-export function devicePixels(element: Element): number {
-  const zoom = (element as { currentCSSZoom?: number }).currentCSSZoom;
-  return (
-    (window.devicePixelRatio || 1) *
-    (zoom !== undefined && Number.isFinite(zoom) && zoom > 0 ? zoom : 1)
-  );
-}
-
 /** One face of the font, and what was measured in it. */
 interface Face {
   /** As the canvas takes it (`fontOf`). */
@@ -406,6 +398,11 @@ export class GridPainter {
 
   cell(): Metrics {
     return this.metrics;
+  }
+
+  /** The window's pixels one of the grid's own is (`cssZoom`). */
+  zoom(): number {
+    return cssZoom(this.root);
   }
 
   setFont(font: FontSpec): boolean {
@@ -585,9 +582,9 @@ export class GridPainter {
     const { height: ch } = this.metrics;
     // On whole device pixels, as every frame after it is (`stepGlide`): the
     // frame a shift lands in is placed from the glide as it is, between.
-    const snap = (v: number) => Math.round(v * this.dpr) / this.dpr;
+    const snap = (v: number) => onPixel(v, this.dpr);
     const range = drawnRange(view, this.view.below * ch);
-    const off = snap(Math.min(range.hi, Math.max(range.lo, view.off)));
+    const off = snap(clampTo(view.off, range));
     let { port } = scroll;
     if (!port) {
       port = scroll.port = document.createElement("div");
@@ -598,7 +595,7 @@ export class GridPainter {
     port.style.width = canvas.style.width;
     port.style.height = `${String(this.view.rows * ch)}px`;
     canvas.style.clipPath = "";
-    canvas.style.transform = off === 0 ? "" : `translateY(${String(-off)}px)`;
+    canvas.style.transform = movedUp(off);
     if (!ghost) return;
     if (ghost.parentElement !== port) port.append(ghost);
     if (view.ghost === undefined) {
@@ -690,10 +687,7 @@ export class GridPainter {
    */
   paintPreedit(
     canvas: HTMLCanvasElement,
-    layout: {
-      readonly chars: readonly { ch: string; col: number; cells: number }[];
-      readonly cells: number;
-    },
+    layout: PreeditLayout,
     fg: number,
     bg: number,
   ): void {
@@ -1003,7 +997,8 @@ export class GridPainter {
     // A run is one string; the gap between the font's advance and the
     // cell's (whole device pixels) is spread between its letters, so every
     // glyph still starts on its cell.
-    ctx.letterSpacing = `${String(cw - this.metrics.advance)}px`;
+    const spread = `${String(cw - this.metrics.advance)}px`;
+    ctx.letterSpacing = spread;
     // A symbol followed by a blank cell of the same background gets both
     // cells, as Ghostty, kitty and WezTerm give it: prompts and TUIs put a
     // space after their icons, and one squeezed into one cell is half the
@@ -1071,7 +1066,7 @@ export class GridPainter {
             cells,
             wide ? undefined : symbolRoom(roomAt(col, cells), cw),
           );
-          ctx.letterSpacing = `${String(cw - this.metrics.advance)}px`;
+          ctx.letterSpacing = spread;
         }
         textStart = col + 1;
       }

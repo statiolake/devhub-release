@@ -8,65 +8,11 @@
  * that puts it away.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { eachWithNoWindow, FakeWindow } from "./pageWindow.testKit.js";
 
-class FakeWindow {
-	static made: FakeWindow[] = [];
-	destroyed = false;
-	focused = false;
-	shown = 0;
-	focuses = 0;
-	closes = 0;
-	readonly isMinimized = (): boolean => false;
-	readonly webContents = {
-		send: vi.fn(),
-		isDestroyed: () => false,
-		on: vi.fn(),
-		once: vi.fn(),
-		getURL: () => "",
-	};
-	private readonly handlers = new Map<string, () => void>();
-
-	constructor() {
-		FakeWindow.made.push(this);
-	}
-	isDestroyed(): boolean {
-		return this.destroyed;
-	}
-	isFocused(): boolean {
-		return this.focused;
-	}
-	show(): void {
-		this.shown += 1;
-	}
-	focus(): void {
-		this.focuses += 1;
-	}
-	close(): void {
-		this.closes += 1;
-		this.destroyed = true;
-		this.handlers.get("closed")?.();
-	}
-	setBackgroundColor = vi.fn();
-	loadURL(): Promise<void> {
-		return Promise.resolve();
-	}
-	on(event: string, handler: () => void): void {
-		this.handlers.set(event, handler);
-	}
-	once(event: string, handler: () => void): void {
-		this.handlers.set(event, handler);
-	}
-}
-
-vi.mock("../electron.js", async () => ({
-	electron: {
-		BrowserWindow: FakeWindow,
-		screen: (await import("./displays.testKit.js")).screen,
-		ipcMain: { handle: () => undefined, on: () => undefined },
-	},
-}));
+vi.mock("../electron.js", async () => import("./pageWindow.testKit.js"));
 
 const { installSettingsWindow, openSettingsWindow, settingsWindow } =
 	await import("./settingsWindow.js");
@@ -83,12 +29,7 @@ installSettingsWindow(
 	}),
 );
 
-beforeEach(() => {
-	// Every case starts from no window, which is where the app starts.
-	const open = FakeWindow.made.find((one) => !one.destroyed);
-	open?.close();
-	FakeWindow.made = [];
-});
+eachWithNoWindow();
 
 describe("the Settings chord", () => {
 	it("makes the window the first time", () => {
@@ -104,9 +45,9 @@ describe("the Settings chord", () => {
 
 		openSettingsWindow();
 		expect(FakeWindow.made).toHaveLength(1);
-		expect(window.shown).toBe(1);
-		expect(window.focuses).toBe(1);
-		expect(window.closes).toBe(0);
+		expect(window.show).toHaveBeenCalledTimes(1);
+		expect(window.focus).toHaveBeenCalledTimes(1);
+		expect(window.destroyed).toBe(false);
 	});
 
 	it("closes the window when the window is the one in front", () => {
@@ -115,7 +56,7 @@ describe("the Settings chord", () => {
 		window.focused = true;
 
 		openSettingsWindow();
-		expect(window.closes).toBe(1);
+		expect(window.destroyed).toBe(true);
 		expect(settingsWindow.isFocused()).toBe(false);
 	});
 

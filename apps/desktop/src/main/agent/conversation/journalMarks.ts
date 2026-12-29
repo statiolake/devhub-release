@@ -7,6 +7,7 @@
  * is `hostOver.ts`.)
  */
 
+import { quotedStart } from "../../../model/programSaid.js";
 import { devhubLine, lineTypeOf } from "./devhubLines.js";
 import { type SessionId, sessionId } from "../../../model/ids.js";
 import { entryId, type EntryId } from "../../../model/conversation.js";
@@ -65,7 +66,7 @@ export function markOf(line: string): JournalMark | undefined {
 		const value = raw[key];
 		if (typeof value !== "string")
 			throw new UnreadableMark(
-				`the journal's ${type} line has no ${key}: ${line.slice(0, 200)}`,
+				`the journal's ${type} line has no ${key}: ${quotedStart(line)}`,
 			);
 		return value;
 	};

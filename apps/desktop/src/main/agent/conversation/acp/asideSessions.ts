@@ -32,7 +32,7 @@ import {
 	stopReason,
 	stringField,
 } from "./wire.js";
-import { asideFailed, ASIDE_NEEDS_TOOLS } from "../aside.js";
+import { asideFailed, ASIDE_NEEDS_TOOLS, ASK_ASIDE_AGAIN } from "../aside.js";
 import {
 	AsideForks,
 	type AsideCall,
@@ -111,7 +111,7 @@ export class AsideSessions extends AsideForks<AsidePrompt> {
 	protected refused(step: "fork" | "turn", said: string): string {
 		const { agent } = this;
 		return step === "fork"
-			? `${agent} が会話を分岐できませんでした（${agent}: ${said}）。番の途中なら、終わってからもう一度聞くか、メインの会話で聞いてください。`
+			? `${agent} が会話を分岐できませんでした（${agent}: ${said}）。番の途中なら、終わってから${ASK_ASIDE_AGAIN}`
 			: asideFailed(agent, said);
 	}
 

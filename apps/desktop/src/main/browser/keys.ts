@@ -1,5 +1,6 @@
 /** A key as Playwright names one (`Enter`, `Control+a`), as Chromium's Input domain takes it. */
 
+import { isFunctionKey } from "../../model/keyPress.js";
 import type { Modifier } from "../../model/browserVerbCards.js";
 import { Refusal } from "../../model/refusal.js";
 
@@ -81,7 +82,7 @@ export function parseKey(spec: string): {
 			modifiers,
 		};
 	}
-	if (/^F\d{1,2}$/u.test(last)) {
+	if (isFunctionKey(last)) {
 		return {
 			key: { key: last, code: last, keyCode: 111 + Number(last.slice(1)) },
 			modifiers,

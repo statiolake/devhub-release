@@ -26,8 +26,10 @@
  */
 
 import { slashArgs } from "./slashLine.js";
-import { timeLength, tokenCount } from "./amounts.js";
+import { timeLength, tokenCount, tokenWords } from "./amounts.js";
 import { clockTime } from "./clockTime.js";
+
+const WITHOUT_BUDGET = "--budget を外して送り直してください。";
 
 /**
  * A goal's status, one vocabulary for all: Codex's `ThreadGoalStatus`, and
@@ -184,8 +186,8 @@ export function goalRefused(
     !controls.budget
   )
     return controls.by === "devhub"
-      ? "このエージェントは使ったトークン数を報告していないため、トークンの上限を守れません。--budget を外して送り直してください。"
-      : "このエージェントの目標にはトークンの上限を付けられません。--budget を外して送り直してください。";
+      ? `このエージェントは使ったトークン数を報告していないため、トークンの上限を守れません。${WITHOUT_BUDGET}`
+      : `このエージェントの目標にはトークンの上限を付けられません。${WITHOUT_BUDGET}`;
   return undefined;
 }
 
@@ -235,8 +237,7 @@ export function goalOver(status: GoalStatus): boolean {
 /** Whether the Agent goes on toward a goal in this status by itself, now or once what holds it is over. */
 export function goalGoesOn(status: GoalStatus): boolean {
   return (
-    status === "active" ||
-    status === "checking" ||
+    goalAtWork(status) ||
     status === "check-waiting" ||
     status === "usage-limited"
   );
@@ -279,8 +280,8 @@ export function goalFacts(
   if (goal.tokensUsed !== undefined)
     parts.push(
       goal.tokenBudget === undefined
-        ? `${tokenCount(goal.tokensUsed)} トークン`
-        : `${tokenCount(goal.tokensUsed)} / ${tokenCount(goal.tokenBudget)} トークン`,
+        ? tokenWords(goal.tokensUsed)
+        : `${tokenCount(goal.tokensUsed)} / ${tokenWords(goal.tokenBudget)}`,
     );
   if (goal.timeUsedSeconds !== undefined)
     parts.push(timeLength(goal.timeUsedSeconds * 1000));
@@ -295,4 +296,9 @@ export function goalFacts(
     );
   else if (unmet) parts.push(`${String(goal.checks)} 回の確認で未達`);
   return parts.length === 0 ? undefined : parts.join(" · ");
+}
+
+/** Whether a request of a goal, or of a loop, has the Agent at work for it from here on. */
+export function hasItWork(request: { readonly action: string }): boolean {
+  return request.action === "set" || request.action === "resume";
 }

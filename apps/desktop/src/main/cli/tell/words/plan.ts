@@ -1,3 +1,10 @@
+import { byCodeUnit } from "../../../../model/nameOrder.js";
+import { limitLength } from "../../../../model/amounts.js";
+import {
+	GATE_OVERDUE,
+	joinedShort,
+	gateUrls,
+} from "../../../../model/gateTerms.js";
 import {
 	taskMark,
 	gateMark,
@@ -28,8 +35,10 @@ import type {
 	OrchestratorBoardWire,
 	TaskWire,
 } from "../../../../ipc/orchestratorBoard.js";
-import { pendingBefore } from "../../../../model/boardReading.js";
+import { pendingBefore } from "../../../../ipc/boardReading.js";
 import { whenWords } from "./time.js";
+
+export const NO_OPEN_TASKS = "開いているタスクはありません";
 
 /**
  * The header of `task plan` and `orchestrator status`: `run_background`'s
@@ -43,7 +52,7 @@ export function countsWords(board: OrchestratorBoardWire): string {
 	return [
 		...(board.plan.run === undefined ? [] : [runWords(board.plan.run)]),
 		...(filed.length === 0
-			? [board.off ?? "開いているタスクはありません"]
+			? [board.off ?? NO_OPEN_TASKS]
 			: filed.map(
 					({ state, tasks }) =>
 						`${TASK_STATE_WORDS[state]} ${String(tasks.length)}`,
@@ -84,11 +93,9 @@ export function planLines(task: TaskWire, now: number): string[] {
 					`after: ${plan.after.map((one) => `${one.words}${one.kind === "task" && one.title !== undefined ? `「${one.title}」` : ""}${one.urls === undefined ? "" : ` ${one.urls.join(" ")}`}${one.by === undefined ? "" : ` (by ${one.by})`}${one.satisfied ? " [satisfied]" : ""}`).join("; ")}`,
 				]),
 		...(plan.before.length === 0 ? [] : [`before: ${plan.before.join(" ")}`]),
-		...(task.state.kind === "done"
-			? []
-			: [
-					`plan: ${pending.length > 0 ? `${waitWords({ kind: "gated" })} (${pending.map((one) => one.words).join(", ")})` : "待つものなし"}${plan.priority === undefined ? "" : `, priority ${priorityWords(plan.priority)}`}${plan.estimate === undefined ? "" : `, estimate ${plan.estimate}`}${plan.scope === undefined ? "" : `, scope ${plan.scope.join(" ")}`}`,
-				]),
+		...[
+			`plan: ${pending.length > 0 ? `${waitWords({ kind: "gated" })} (${pending.map((one) => one.words).join(", ")})` : "待つものなし"}${plan.priority === undefined ? "" : `, priority ${priorityWords(plan.priority)}`}${plan.estimate === undefined ? "" : `, estimate ${plan.estimate}`}${plan.scope === undefined ? "" : `, scope ${plan.scope.join(" ")}`}`,
+		],
 		...(task.pinned === true
 			? [
 					"ピン留め (マスター): モードによらず full と同じに配信・開始し、上限を越えても進む (上限には数える) — 最後までやり切ってください",
@@ -112,9 +119,7 @@ export function planLines(task: TaskWire, now: number): string[] {
 		...(plan.deadline === undefined
 			? []
 			: [`deadline: ${whenWords(plan.deadline.at, now)}`]),
-		...(plan.latestFinish === undefined ||
-		plan.latestFinish.from === task.id ||
-		task.state.kind === "done"
+		...(plan.latestFinish === undefined || plan.latestFinish.from === task.id
 			? []
 			: [
 					`latest finish: ${whenWords(plan.latestFinish.at, now)} (${taskMark(plan.latestFinish.from)} の期限から)`,
@@ -130,14 +135,14 @@ export function gateLine(gate: GateWire): string {
 	const check =
 		gate.check === undefined
 			? ""
-			: ` — ${String(Math.round(gate.check.everyMs / 60_000))} 分ごとに確認${gate.check.last === undefined ? "、まだ一度もなし" : `、最後は ${dateTime(gate.check.last.at)}`}`;
-	return `${gateMark(gate.id)} ${gate.state} (${gate.conditions.map((one) => one.words).join(" | ")}) by ${gate.by}${gate.before.length === 0 ? "" : ` → ${gate.before.join(" ")}`}${check}${gate.stalled === true ? " — 予定超過" : ""}`;
+			: ` — ${limitLength(gate.check.everyMs)}ごとに確認${gate.check.last === undefined ? "、まだ一度もなし" : `、最後は ${dateTime(gate.check.last.at)}`}`;
+	return `${gateMark(gate.id)} ${gate.state} (${gate.conditions.map((one) => one.words).join(" | ")}) by ${gate.by}${gate.before.length === 0 ? "" : ` → ${gate.before.join(" ")}`}${check}${gate.stalled === true ? ` — ${GATE_OVERDUE}` : ""}`;
 }
 
 /**
  * `task plan`: the DAG as text — each tree from its goals (a node with no
  * open successor) down through what it comes after, one node a line,
- * marked ▶ runnable, ⏸ waiting, ◇ gate (◆ met), ✓ done, with deadlines,
+ * marked ▶ runnable, ⏸ waiting, ◇ gate (◆ met), with deadlines,
  * risk and stalls; a node reached twice (a join) is named again with ↑.
  * Then the deadlines at risk, the scope conflicts and the stalled roots.
  */
@@ -150,7 +155,6 @@ export function planText(
 	const byRef = new Map<NodeRef, TaskWire>();
 	for (const task of tasks) byRef.set(taskRef(task.id), task);
 	const gates = new Map(board.plan.gates.map((one) => [one.ref, one]));
-	const open = tasks.filter((one) => one.state.kind !== "done");
 	const shown = new Set<NodeRef>();
 	const lines: string[] = [];
 	const preds = (ref: NodeRef): readonly NodeRef[] => {
@@ -164,24 +168,16 @@ export function planText(
 		return [...(gates.get(ref)?.before ?? [])];
 	};
 	const visible = (ref: NodeRef) => {
-		const task = byRef.get(ref);
-		if (task !== undefined) return task.state.kind !== "done";
-		const gate = gates.get(ref);
-		return gate !== undefined;
+		return byRef.has(ref) || gates.has(ref);
 	};
 	const nodeLine = (ref: NodeRef): string => {
 		const task = byRef.get(ref);
 		if (task !== undefined) {
-			const mark =
-				task.state.kind === "done"
-					? "✓"
-					: pendingBefore(task).length > 0
-						? "⏸"
-						: "▶";
+			const mark = pendingBefore(task).length > 0 ? "⏸" : "▶";
 			const deadline =
 				task.plan.deadline !== undefined
 					? ` ⏰ ${whenWords(task.plan.deadline.at, now)}`
-					: task.plan.latestFinish !== undefined && task.state.kind !== "done"
+					: task.plan.latestFinish !== undefined
 						? ` (遅くとも ${whenWords(task.plan.latestFinish.at, now)})`
 						: "";
 			const risk =
@@ -190,8 +186,8 @@ export function planText(
 		}
 		const gate = gates.get(ref);
 		if (gate === undefined) return `◇ ${ref}`;
-		const urls = gate.conditions.flatMap((one) => one.urls ?? []);
-		return `◇ ${gateMark(gate.id)} ${gate.state} 「${gate.conditions.map((one) => one.short).join(" / ")}」${urls.length === 0 ? "" : ` ${urls.join(" ")}`} by ${gate.by}${gate.expectAt === undefined ? "" : ` (予定 ${whenWords(gate.expectAt, now)})`}${gate.check === undefined ? "" : ` (確認 ${gate.check.last === undefined ? "まだ" : whenWords(gate.check.last.at, now)}${gate.check.nextAt === undefined ? "" : ` → 次 ${whenWords(gate.check.nextAt, now)}`})`}${gate.stalled === true ? " ⚠ 予定超過" : ""}`;
+		const urls = gateUrls(gate);
+		return `◇ ${gateMark(gate.id)} ${gate.state} 「${joinedShort(gate.conditions.map((one) => one.short))}」${urls.length === 0 ? "" : ` ${urls.join(" ")}`} by ${gate.by}${gate.expectAt === undefined ? "" : ` (予定 ${whenWords(gate.expectAt, now)})`}${gate.check === undefined ? "" : ` (確認 ${gate.check.last === undefined ? "まだ" : whenWords(gate.check.last.at, now)}${gate.check.nextAt === undefined ? "" : ` → 次 ${whenWords(gate.check.nextAt, now)}`})`}${gate.stalled === true ? ` ⚠ ${GATE_OVERDUE}` : ""}`;
 	};
 	const walk = (ref: NodeRef, depth: number) => {
 		const indent = "  ".repeat(depth);
@@ -204,7 +200,7 @@ export function planText(
 		for (const pred of preds(ref)) if (visible(pred)) walk(pred, depth + 1);
 	};
 	const goals = [
-		...open.map((one) => taskRef(one.id)),
+		...tasks.map((one) => taskRef(one.id)),
 		...[...gates.keys()].filter(visible),
 	].filter((ref) => !succs(ref).some(visible));
 	// The roots in the plan order (highest priority first), then the gates.
@@ -213,7 +209,7 @@ export function planText(
 	);
 	const rank = (ref: NodeRef) => rankOf.get(ref) ?? Infinity;
 	for (const goal of goals.sort(
-		(a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0),
+		(a, b) => rank(a) - rank(b) || byCodeUnit(a, b),
 	))
 		walk(goal, 0);
 	const section = (head: string, items: readonly { line: string }[]) =>
@@ -222,7 +218,7 @@ export function planText(
 			: ["", head, ...items.map((one) => `  ${one.line}`)];
 	const task = (id: TaskId) => byRef.get(taskRef(id));
 	const risky = (risk: PlanRisk) =>
-		open
+		tasks
 			.filter((one) => one.plan.risk === risk)
 			.map((one) => ({ line: taskTag(one) }));
 	const run = board.plan.run;
@@ -255,4 +251,16 @@ export function planText(
 			? []
 			: ["", `次の確認: ${whenWords(nextAt, now)}`]),
 	].join("\n");
+}
+
+/** The answer to a gate made or edited (`did`) whose conditions hold already: nothing waits on it. */
+export function metAtOnce(
+	did: string,
+	gate: GateWire,
+	met: string,
+): { readonly message: string; readonly data: object } {
+	return {
+		message: `${did}: ${gateLine(gate)}\nすぐに満たされました: ${met}。待つものはなく、あとのタスクを進めてかまいません。`,
+		data: { ...gate, met },
+	};
 }

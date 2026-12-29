@@ -1,13 +1,11 @@
 /**
  * The orchestrator's work in the Sidebar, as it is drawn: which lane each item
- * is in is the rule of `model/orchestratorLanes.ts`;
+ * is in is the rule of `ipc/orchestratorLanes.ts`;
  * what is here is how a change of lane is held back and settled.
  */
 
-import type {
-  LaneId,
-  OrchestratorItem,
-} from "../../../model/orchestratorLanes";
+import { sameMap } from "../../../model/sameMap";
+import type { LaneId, OrchestratorItem } from "../../../ipc/orchestratorLanes";
 
 export {
   groupByLane,
@@ -16,7 +14,7 @@ export {
   type LaneGroup,
   type LaneId,
   type OrchestratorItem,
-} from "../../../model/orchestratorLanes";
+} from "../../../ipc/orchestratorLanes";
 
 /** Where each item stands, by key: what the Sidebar has drawn. */
 export type Arrangement = ReadonlyMap<string, LaneId>;
@@ -27,9 +25,7 @@ export function arrangementOf(items: readonly OrchestratorItem[]): Arrangement {
 
 /** Whether two arrangements draw the same rows in the same lanes. */
 export function sameArrangement(a: Arrangement, b: Arrangement): boolean {
-  if (a.size !== b.size) return false;
-  for (const [key, lane] of a) if (b.get(key) !== lane) return false;
-  return true;
+  return sameMap(a, b);
 }
 
 /**

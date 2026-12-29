@@ -8,6 +8,7 @@
  * naming it. A value that is absent is `""`, as mason's is.
  */
 
+import { isRecord } from "../../model/record.js";
 import { targetHolds, type PlaceTarget } from "./target.js";
 
 export type ExprContext = { readonly [key: string]: unknown };
@@ -28,6 +29,11 @@ function lookup(path: string, context: ExprContext): unknown {
 	return value;
 }
 
+const notRead = (expression: string) =>
+	new Error(
+		`the registry's expression {{${expression}}} is not one DevHub reads`,
+	);
+
 function applyFilter(
 	filter: string,
 	value: string | undefined,
@@ -38,9 +44,7 @@ function applyFilter(
 	const name = call?.[1];
 	const argument = (call?.[2] ?? call?.[3] ?? "").trim();
 	const refuse = (): never => {
-		throw new Error(
-			`the registry's expression {{${whole}}} is not one DevHub reads`,
-		);
+		throw notRead(whole);
 	};
 	if (name === undefined) return refuse();
 	if (value === undefined) return undefined;
@@ -108,9 +112,7 @@ export function interpolate(
 						? String(found)
 						: undefined;
 		} else {
-			throw new Error(
-				`the registry's expression {{${inner}}} is not one DevHub reads`,
-			);
+			throw notRead(inner);
 		}
 		for (const filter of filters) {
 			value = applyFilter(filter, value, place, inner);
@@ -130,7 +132,7 @@ export function interpolateAll<T>(
 		return value.map((one: unknown) =>
 			interpolateAll(one, context, place),
 		) as T;
-	if (value !== null && typeof value === "object") {
+	if (isRecord(value)) {
 		return Object.fromEntries(
 			Object.entries(value).map(([key, one]) => [
 				interpolate(key, context, place),

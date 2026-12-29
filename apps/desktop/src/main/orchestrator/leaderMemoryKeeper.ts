@@ -5,6 +5,10 @@
  * person's own edits.
  */
 
+import { noPurposeProfile } from "../../model/orchestratorPurposes.js";
+import { OneByOne } from "./oneByOne.js";
+import { sameJson } from "../../model/jsonValue.js";
+import { leaderLeftAlone } from "./leaderRoom.js";
 import { shortId } from "../../model/idNames.js";
 import type { AgentId } from "../../model/ids.js";
 import { escalationRef } from "../../model/raised.js";
@@ -16,9 +20,10 @@ import { EscalationError } from "../../model/escalationChecks.js";
 import type { Escalation } from "../../model/escalations.js";
 import { NetworkWatch } from "./networkWatch.js";
 import type { TaskStore } from "./taskStore.js";
-import type { RouterSend } from "./eventDispatcher.js";
+import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import { OrchestratorModeControl } from "./mode.js";
 import type { RouterMessage } from "./forks.js";
+import { contextOfKey } from "../../model/contextKey.js";
 import {
 	lessonPrompt,
 	lessonReplyOf,
@@ -77,7 +82,7 @@ export class LeaderMemory {
 		agentId: AgentId,
 		message: string | RouterMessage,
 		pictures: readonly string[] = [],
-	): RouterSend {
+	): WordsOutcome | Promise<WordsOutcome> {
 		// Words alone are DevHub's events; anything else comes with its
 		// origin (`RouterMessage`).
 		const { text, origin } =
@@ -93,7 +98,7 @@ export class LeaderMemory {
 				`[devhub] agent=${shortId(agentId)} is in direct talk: a message to it held back`,
 			);
 			// Never sent: a router turn on it is lost (`ForkPool`).
-			return Promise.resolve(false);
+			return Promise.resolve({ kind: "failed" });
 		}
 		const memory =
 			origin === "person-words" ? undefined : this.#memoryFor(agentId);
@@ -104,6 +109,15 @@ export class LeaderMemory {
 				: this.ports.host.deliver(agentId, sent, pictures, origin);
 		if (memory !== undefined) this.#memoryGivenOnce(memory.next, taken);
 		return taken;
+	}
+
+	/** The lessons, and whether the context `leader` has now lacks them. */
+	#checked(leader: AgentId) {
+		const { store, host } = this.ports;
+		const lessons = store.lessons();
+		const key = host.agent(leader)?.reading.contextKey;
+		const check = memoryCheck(store.memoryGiven(), leader, key, lessons);
+		return { lessons, key, check };
 	}
 
 	/**
@@ -118,15 +132,9 @@ export class LeaderMemory {
 		agentId: AgentId,
 	): { readonly text: string; readonly next: MemoryGiven } | undefined {
 		if (agentId !== this.ports.leader()) return undefined;
-		const store = this.ports.store;
-		const lessons = store.lessons();
-		const key = this.ports.host.agent(agentId)?.reading.contextKey;
-		const check = memoryCheck(store.memoryGiven(), agentId, key, lessons);
-		if (
-			check.due === undefined ||
-			(lessons.length === 0 && check.due !== "changed")
-		) {
-			store.setMemoryGiven(check.next);
+		const { lessons, key, check } = this.#checked(agentId);
+		if (check.due === undefined) {
+			this.ports.store.setMemoryGiven(check.next);
 			return undefined;
 		}
 		this.ports.host.log(
@@ -152,22 +160,20 @@ export class LeaderMemory {
 		const router = this.ports.leader();
 		if (
 			router === undefined ||
-			this.ports.network.away ||
 			this.#memoryGiving ||
-			this.ports.mode.mode === "off" ||
-			this.ports.directTalk().isDirectTalk(router)
+			leaderLeftAlone(this.ports, router)
 		)
 			return;
 		const key = agents.find((one) => one.id === router)?.reading.contextKey;
-		if (key === undefined || key.startsWith("-:")) return;
+		if (key === undefined || contextOfKey(key).session === undefined) return;
 		const store = this.ports.store;
 		const lessons = store.lessons();
 		const check = memoryCheck(store.memoryGiven(), router, key, lessons);
-		if (check.due === undefined || check.due === "context") return;
-		if (lessons.length === 0 && check.due === "compaction") {
+		if (check.due === undefined) {
 			store.setMemoryGiven(check.next);
 			return;
 		}
+		if (check.due === "context") return;
 		const attempt = `${key} ${memoryDigest(lessons)}`;
 		if (this.#memoryRefused === attempt) return;
 		this.ports.host.log(
@@ -201,15 +207,8 @@ export class LeaderMemory {
 	withForkMemory(text: string): string {
 		const router = this.ports.leader();
 		if (router === undefined) return text;
-		const store = this.ports.store;
-		const lessons = store.lessons();
-		const key = this.ports.host.agent(router)?.reading.contextKey;
-		const check = memoryCheck(store.memoryGiven(), router, key, lessons);
-		if (
-			check.due === undefined ||
-			(lessons.length === 0 && check.due !== "changed")
-		)
-			return text;
+		const { lessons, check } = this.#checked(router);
+		if (check.due === undefined) return text;
 		// A fork starts from the main leader's conversation: what that holds.
 		return withAdded(text, memoryGiving(lessons, { ...check, due: check.due }));
 	}
@@ -221,7 +220,7 @@ export class LeaderMemory {
 	 */
 	#memoryGivenOnce(
 		next: MemoryGiven,
-		taken: RouterSend,
+		taken: WordsOutcome | Promise<WordsOutcome>,
 		refused?: () => void,
 	): void {
 		const store = this.ports.store;
@@ -230,7 +229,7 @@ export class LeaderMemory {
 		if (!(taken instanceof Promise)) return;
 		const notTaken = (): void => {
 			refused?.();
-			if (JSON.stringify(store.memoryGiven()) !== JSON.stringify(next)) return;
+			if (!sameJson(store.memoryGiven(), next)) return;
 			store.setMemoryGiven(before);
 			this.ports.host.log(
 				"[memory] the message the leader's memory went with was not taken: it goes again in the next context or change",
@@ -238,8 +237,8 @@ export class LeaderMemory {
 		};
 		// A failed send is the caller's to say (it has the same promise);
 		// here it only means the memory was not given.
-		void taken.then((result) => {
-			if (result === false || result === "withdrawn") notTaken();
+		void taken.then(({ kind }) => {
+			if (kind !== "written") notTaken();
 		}, notTaken);
 	}
 
@@ -273,11 +272,8 @@ export class LeaderMemory {
 		this.ports.observe();
 	}
 
-	/** The lesson readings waiting for the one running (`learnFrom`), oldest first. */
-	readonly #lessonQueue: (() => void)[] = [];
-
-	/** Whether a lesson reading runs: one at a time, so each reads the list as the last left it. */
-	#lessonRuns = false;
+	/** The lesson readings (`learnFrom`), one at a time, so each reads the list as the last left it. */
+	readonly #lessons = new OneByOne();
 
 	/**
 	 * The master's answer to `escalation` read for a lesson for the leader's
@@ -303,7 +299,6 @@ export class LeaderMemory {
 			return;
 		}
 		const run = (): void => {
-			this.#lessonRuns = true;
 			/** The reading over: `failed`, why it failed for the person; absent, it read. */
 			const finish = (how: string, failed?: string): void => {
 				this.ports.host.log(`[memory] ${ref}: ${how}`);
@@ -315,7 +310,7 @@ export class LeaderMemory {
 						: { at: this.ports.now(), reason: failed, from: escalation.id },
 				);
 				if (had !== undefined || failed !== undefined) this.ports.observe();
-				this.#nextLesson();
+				this.#lessons.next();
 			};
 			const store = this.ports.store;
 			const asked = store.lessons();
@@ -331,7 +326,7 @@ export class LeaderMemory {
 						if (reply === undefined) {
 							finish(
 								"not read: no usable quick_text profile: nothing learned",
-								"短い問いに使えるプロファイルがありません",
+								noPurposeProfile("quick_text"),
 							);
 							return;
 						}
@@ -374,13 +369,6 @@ export class LeaderMemory {
 					},
 				);
 		};
-		this.#lessonQueue.push(run);
-		if (!this.#lessonRuns) this.#nextLesson();
-	}
-
-	/** The next lesson reading waiting, started; none: none runs. */
-	#nextLesson(): void {
-		this.#lessonRuns = false;
-		this.#lessonQueue.shift()?.();
+		this.#lessons.push(run);
 	}
 }

@@ -9,6 +9,9 @@
  * DevHub's by itself, come between them.
  */
 
+import { HandClock } from "../../../model/clock.testKit.js";
+import { anAgentId } from "../../../model/ids.testKit.js";
+import { settle } from "./conversation.testKit.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
 import { beingWritten } from "./heldMessages.js";
 import { conversationWith } from "./ports.testKit.js";
@@ -21,7 +24,7 @@ import {
 	standsHeld,
 } from "../../../model/conversation.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import { FakeClaudeHost, settle } from "./claudeHost.testKit.js";
+import { FakeClaudeHost } from "./claudeHost.testKit.js";
 import type { AgentConversation } from "./conversation.js";
 import type { ConversationHost } from "./conversationHost.js";
 import { ConversationRefused, ConversationStopped } from "./failures.js";
@@ -30,26 +33,17 @@ import { RESAY_MS } from "./heldQueue.js";
 import { HostLinkFailure } from "./hostFailure.js";
 import { HeldRecord, type WordsOutcome } from "./heldRecord.js";
 import { keepingOf, sayTo } from "./handle.testKit.js";
-import { HandClock, memoryRecords } from "./limitResume.testKit.js";
+import { memoryRecords } from "./limitResume.testKit.js";
+import { seeded } from "../../../model/random.testKit.js";
+import { hostGone } from "./fakeHost.testKit.js";
 
-const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+const AGENT = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1");
 
 const RUNS = 200;
 const STEPS = 60;
 /** What the loop asks: in none of the words given. */
 const LOOPED = "look again";
 const LOOP_MS = 60_000;
-
-/** Numbers in [0, 1), the same for the same seed. */
-function drawnFrom(seed: number): () => number {
-	let state = seed;
-	return () => {
-		state = (state + 0x6d2b79f5) | 0;
-		let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-		mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-		return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
-	};
-}
 
 /** What was given to be held, and what the test knows was done to it. */
 interface Given {
@@ -110,7 +104,7 @@ class Run {
 		return new Proxy<ConversationHost>(this.host, {
 			get: (host, name) => {
 				if (name === "write" && !alive.yes)
-					return () => Promise.reject(refused());
+					return () => Promise.reject(hostGone());
 				const member: unknown = Reflect.get(host, name, host);
 				return typeof member === "function"
 					? (member as (...args: unknown[]) => unknown).bind(host)
@@ -131,7 +125,7 @@ class Run {
 		const stopped = this.conversation.stop();
 		while (this.host.unanswered > 0)
 			if (took()) this.host.answer();
-			else this.host.fail(refused());
+			else this.host.fail(hostGone());
 		await stopped;
 		await settle();
 		if (main === "starts")
@@ -276,13 +270,11 @@ class Run {
 	}
 }
 
-const refused = () =>
-	new HostLinkFailure("host_gone", "the host has ended", undefined);
 const unanswered = () =>
 	new HostLinkFailure("write_unanswered", "no answer", undefined);
 
 async function run(seed: number): Promise<void> {
-	const draw = drawnFrom(seed);
+	const draw = seeded(seed);
 	const below = (count: number) => Math.floor(draw() * count);
 	const one = new Run();
 	const { host } = one;
@@ -309,7 +301,7 @@ async function run(seed: number): Promise<void> {
 		() => (host.unanswered > 0 ? host.answer() : undefined),
 		() => (host.unanswered > 0 ? host.answer() : undefined),
 		() => (host.unanswered > 0 ? host.answer() : undefined),
-		() => (host.unanswered > 0 ? fail(refused()) : undefined),
+		() => (host.unanswered > 0 ? fail(hostGone()) : undefined),
 		() => (host.unanswered > 0 ? fail(unanswered(), draw() < 0.5) : undefined),
 		() => (one.inTurn ? host.endTurn() : undefined),
 		() => (one.inTurn ? host.endTurn() : undefined),

@@ -22,7 +22,7 @@
  * until it is measured.
  */
 
-import type { DrawnPin } from "../../ipc/pageOverlay.js";
+import type { DrawnPin } from "../../model/pinMark.js";
 import { onPage, type BrowserComment } from "./comments.js";
 import { samePageKey } from "./tabReuse.js";
 import type { BrowserTab } from "./types.js";

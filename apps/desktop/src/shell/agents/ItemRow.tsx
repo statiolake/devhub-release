@@ -26,15 +26,12 @@ import {
   type NamedItem,
   repositoryName,
 } from "../../model/github";
-import {
-  itemGlyph,
-  itemLinkMark,
-  type ItemLinkState,
-} from "../components/itemGlyph";
+import { itemGlyph, itemLinkMark } from "../components/itemGlyph";
 import type { TaskPullWire } from "../../ipc/orchestratorBoard";
-import { raisedMark } from "../../model/raised";
+import { raisedMark, ciMutedWords } from "../../model/raised";
 import type { KeyboardEventHandler, MouseEventHandler, ReactNode } from "react";
 import { Glyph, type GlyphName } from "../components/sidebar/icons";
+import { checksBadge } from "../components/sidebar/rowDescription";
 
 export interface ItemRowMenu {
   readonly open?: () => void;
@@ -60,7 +57,7 @@ function Row({
         className="mac-hit orchestrator-pull"
         data-kind={item.kind}
         // The mark's colour is GitHub's for the state: none when unread.
-        data-tone={item.state === undefined ? undefined : glyph}
+        data-mark={item.state === undefined ? undefined : glyph}
         title={gitHubItemUrl(item)}
         onClick={menu.open}
         onContextMenu={menu.onContextMenu}
@@ -82,6 +79,12 @@ function Row({
   );
 }
 
+/** Assignees as GitHub names them; undefined: nobody, or not read. */
+const assigneeWords = (names: readonly string[] | undefined) =>
+  names === undefined || names.length === 0
+    ? undefined
+    : names.map((one) => `@${one}`).join(" ");
+
 /** An Issue: its state (closed: why, when GitHub says), lanes, assignees. */
 export function IssueRowView({
   issue,
@@ -90,6 +93,7 @@ export function IssueRowView({
   readonly issue: NamedItem;
   readonly menu?: ItemRowMenu;
 }) {
+  const assignees = assigneeWords(issue.assignees);
   return (
     <Row item={issue} menu={menu}>
       {[
@@ -115,13 +119,13 @@ export function IssueRowView({
             {laneWords(board)}
           </span>
         )),
-        issue.assignees === undefined || issue.assignees.length === 0 ? null : (
+        assignees === undefined ? null : (
           <span
             key="assignees"
             className="orchestrator-pull-size"
             title="担当者"
           >
-            {issue.assignees.map((one) => `@${one}`).join(" ")}
+            {assignees}
           </span>
         ),
       ]}
@@ -160,7 +164,7 @@ export function PullRowView({
           <span
             key="checks"
             className="orchestrator-pull-checks"
-            data-checks={checks.state}
+            data-mark={checksBadge(pull)}
           >
             CI {CHECK_WORDS[checks.state]}
           </span>
@@ -170,7 +174,7 @@ export function PullRowView({
             key="ci-muted"
             className="orchestrator-pull-ci-muted"
             data-ci-muted="muted"
-            title={`CI の失敗は通知しない（${raisedMark(pull.ciMuted.by)} で承認、失敗が一度消えるまで）`}
+            title={ciMutedWords(raisedMark(pull.ciMuted.by))}
           >
             CI 通知停止 {raisedMark(pull.ciMuted.by)}
           </span>
@@ -205,6 +209,13 @@ export function ItemRowsView({
   readonly menuFor?: (url: string) => ItemRowMenu;
 }) {
   const only = nested && issues.length === 1 ? issues[0] : undefined;
+  const pullRows = pulls.map((pull) => (
+    <PullRowView
+      key={gitHubItemUrl(pull)}
+      pull={pull}
+      menu={menuFor(gitHubItemUrl(pull))}
+    />
+  ));
   return (
     <>
       {issues.length === 0 ? null : (
@@ -222,13 +233,7 @@ export function ItemRowsView({
                 className="orchestrator-pulls orchestrator-pulls-nested"
                 aria-label={`${gitHubItemUrl(only)} のプルリクエスト`}
               >
-                {pulls.map((pull) => (
-                  <PullRowView
-                    key={gitHubItemUrl(pull)}
-                    pull={pull}
-                    menu={menuFor(gitHubItemUrl(pull))}
-                  />
-                ))}
+                {pullRows}
               </ul>
             </li>
           )}
@@ -236,13 +241,7 @@ export function ItemRowsView({
       )}
       {only !== undefined || pulls.length === 0 ? null : (
         <ul className="orchestrator-pulls" aria-label="プルリクエスト">
-          {pulls.map((pull) => (
-            <PullRowView
-              key={gitHubItemUrl(pull)}
-              pull={pull}
-              menu={menuFor(gitHubItemUrl(pull))}
-            />
-          ))}
+          {pullRows}
         </ul>
       )}
     </>
@@ -253,14 +252,14 @@ export function ItemRowsView({
  * The item link (`docs/design-language.md`, "An item link"): the row set in
  * a line of other things. Its state's glyph in the state's colour, its
  * number, its title cut at its end; no meta line. The only form an Issue
- * or a pull request reference takes outside a list of them. `state` is
- * what DevHub already knows; unknown, the glyph is quiet (nothing is asked
- * of GitHub for a link's state).
+ * or a pull request reference takes outside a list of them. `read`: DevHub
+ * knows its state; else the glyph is quiet (nothing is asked of GitHub for a
+ * link's state).
  */
 export function ItemLink({
   url,
   glyph,
-  state,
+  read,
   number,
   title,
   names,
@@ -278,7 +277,7 @@ export function ItemLink({
   readonly url: string;
   /** None while which of the two it is is not known (`issueLinks.tsx`). */
   readonly glyph: GlyphName | undefined;
-  readonly state: ItemLinkState;
+  readonly read: boolean;
   /** As the line names it: `#12`, `repo#12`, or the words written there. */
   readonly number: ReactNode;
   readonly title: string | undefined;
@@ -305,7 +304,10 @@ export function ItemLink({
       onKeyDown={menu.onKeyDown}
     >
       {glyph === undefined ? null : (
-        <span className="mac-item-link-glyph" data-state={state}>
+        <span
+          className="mac-item-link-glyph"
+          data-mark={read ? glyph : undefined}
+        >
           <Glyph name={glyph} />
         </span>
       )}
@@ -353,9 +355,7 @@ export function IssueItemLink({
           of them: "nobody" is a fact too. */}
       {issue.state === undefined ? null : (
         <span className="orchestrator-item-assignees" title="担当者">
-          {issue.assignees === undefined || issue.assignees.length === 0
-            ? "未割り当て"
-            : issue.assignees.map((one) => `@${one}`).join(" ")}
+          {assigneeWords(issue.assignees) ?? "未割り当て"}
         </span>
       )}
     </ItemLink>

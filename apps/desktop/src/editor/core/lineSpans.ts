@@ -61,6 +61,17 @@ export function spansOfLines(lines: readonly number[]): LineSpan[] {
   return mergeTouching(lines.map((line) => ({ start: line, end: line })));
 }
 
+/** Every line of `spans`, each in its order. */
+export function linesIn(spans: readonly LineSpan[]): number[] {
+  return spans.flatMap(({ start, end }) =>
+    Array.from({ length: Math.max(0, end - start + 1) }, (_, i) => start + i),
+  );
+}
+
+/** The last line a range names: the one Vim's commands of one line take. */
+export const lastOf = (spans: readonly LineSpan[]): number =>
+  spans[spans.length - 1].end;
+
 /** Lines `first`..`last` whole, without the last one's line end, as a range. */
 export function wholeLines(
   lines: Pick<Lines, "getLineContent">,
@@ -74,3 +85,7 @@ export function wholeLines(
     endColumn: lines.getLineContent(last).length + 1,
   };
 }
+
+/** Whether `line` is one of `span`'s. */
+export const spanHas = (span: LineSpan, line: number): boolean =>
+  span.start <= line && line <= span.end;

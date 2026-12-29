@@ -1,3 +1,4 @@
+import { loopTurn } from "../../model/waiting.testKit.js";
 import { describe, expect, it } from "vitest";
 import { agentId } from "../../model/ids.js";
 import { ConversationRegistry } from "../agent/conversation/registry.js";
@@ -53,7 +54,7 @@ describe("the GUI Agents' conversations", () => {
 			{ of: () => Promise.resolve(conversation) },
 		);
 		const read = conversations.readBack(id, 10_000);
-		await new Promise((resolve) => setImmediate(resolve));
+		await loopTurn();
 		facts = { journalRead: true, carries: ["line"] };
 		registry.factsChanged(id);
 		expect(await read).toEqual(facts);

@@ -28,8 +28,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { specifiersOf } from "../model/sourceImports.testKit.js";
 
 const SRC = fileURLToPath(new URL("..", import.meta.url));
 const HOST = join(SRC, "extensionHost");
@@ -54,8 +54,8 @@ const MAIN_PURE = [
   "main/runtime/dockerJson.ts",
   // How a folder is followed, main's and the root watcher's.
   "main/runtime/followedFolder.ts",
-  // Which errno says that nothing is there: no import.
-  "main/runtime/meansAbsent.ts",
+  // Whether a file can be run: `node:fs` alone.
+  "main/runtime/runnable.ts",
 ].map((file) => join(SRC, file));
 
 /** Where what every process shares is. */
@@ -71,36 +71,8 @@ function sources(directory: string): string[] {
   });
 }
 
-function imports(file: string): string[] {
-  const source = ts.createSourceFile(
-    file,
-    readFileSync(file, "utf8"),
-    ts.ScriptTarget.Latest,
-  );
-  const found: string[] = [];
-  const visit = (node: ts.Node): void => {
-    if (
-      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-      node.moduleSpecifier !== undefined &&
-      ts.isStringLiteral(node.moduleSpecifier)
-    ) {
-      found.push(node.moduleSpecifier.text);
-    }
-    if (
-      ts.isCallExpression(node) &&
-      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) &&
-          node.expression.text === "require")) &&
-      node.arguments[0] !== undefined &&
-      ts.isStringLiteral(node.arguments[0])
-    ) {
-      found.push(node.arguments[0].text);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return found;
-}
+const imports = (file: string): string[] =>
+  specifiersOf({ path: file, text: readFileSync(file, "utf8") });
 
 /** The source a relative `specifier` of `file` names. */
 function targetOf(file: string, specifier: string): string {

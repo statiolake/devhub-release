@@ -9,12 +9,13 @@
  * a form.
  */
 
+import { splitList } from "../model/argumentWords";
+import type { Config } from "../model/config";
 import type { SettingValue } from "../model/settingLayers";
 import type { ReactNode } from "react";
 import { isStructured, shown, type Schema } from "../model/schema";
 import {
   settledSetting,
-  splitList,
   type ConfigSetting,
   type ConfigTable,
   type TableKeys,
@@ -36,6 +37,12 @@ import { withEntryAt } from "./rules";
 
 /** A screen says what it changes, all of it taken or none. */
 export type ApplyEdits = (edits: readonly SettingsEdit[]) => void;
+
+/** What a part of the settings is drawn from: the settings in effect, and how it changes them. */
+export interface SettingsPartProps {
+  readonly config: Config;
+  readonly change: ApplyEdits;
+}
 
 /** What is under the label of a setting's row: its `help`, and how a list written in one field is. */
 export function helpOf({
@@ -242,13 +249,9 @@ function fieldText(value: unknown): string {
 }
 
 /** What a row says of the moment, which its declaration cannot. */
-interface RowState {
-  /** In place of the declaration's help. */
-  readonly help?: ReactNode;
-  /** In place of the declaration's: what an empty field stands for now. */
-  readonly placeholder?: string;
-  readonly disabled?: boolean;
-}
+type RowState = Partial<
+  Pick<Parameters<typeof SettingRow>[0], "help" | "placeholder" | "disabled">
+>;
 
 /** The rows of `table`'s settings over its values in `config`, each by its key; `within`: the table `config` is, in the file. */
 export function settingRows<
@@ -317,11 +320,7 @@ export function settingRows<
                   ? textProblem(setting, typed)
                   : valueProblem(
                       setting,
-                      [
-                        ...entries.slice(0, index),
-                        typedText(setting, typed),
-                        ...entries.slice(index + 1),
-                      ],
+                      withEntryAt(entries, index, typedText(setting, typed)),
                       typed,
                     )
         }

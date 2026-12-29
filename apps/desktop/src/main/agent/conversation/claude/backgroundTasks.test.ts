@@ -2,14 +2,12 @@
 
 import { rewindMark } from "../journalMarks.js";
 import { describe, expect, it, vi } from "vitest";
-import { join } from "node:path";
-import { readFileSync } from "node:fs";
 import {
+	resumed,
 	assistantLine,
 	echo,
 	entry,
 	fixture,
-	FIXTURES,
 	init,
 	inTurn,
 	json,
@@ -23,7 +21,6 @@ import {
 	toolUse,
 } from "./adapter.testKit.js";
 import { ClaudeAdapter } from "./adapter.js";
-import { claudeHistoryLines } from "./history.js";
 import { noticeAccount } from "../noticeAccount.testKit.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import {
@@ -114,23 +111,6 @@ describe("the subagent fixture", () => {
 });
 
 describe("a subagent's end", () => {
-	// `claude-session-background-agents.handwritten.jsonl` is HAND-WRITTEN,
-	// shaped from what claude 2.1.x writes (read from its binary): background
-	// Agent calls whose results only say they launched (`toolUseResult.status`
-	// "async_launched"), a foreground one whose result is its end, and the
-	// ends of two background ones as `<task-notification>`s — one a meta user
-	// message naming the call, one a queued command naming only the task.
-	// One background subagent's end is recorded nowhere.
-	function resumed(): ClaudeAdapter {
-		const adapter = new ClaudeAdapter("boot");
-		const file = readFileSync(
-			join(FIXTURES, "claude-session-background-agents.handwritten.jsonl"),
-			"utf8",
-		);
-		for (const line of claudeHistoryLines(SESSION, file))
-			adapter.received(line);
-		return adapter;
-	}
 	const states = (adapter: ClaudeAdapter) =>
 		adapter.transcript.entries.flatMap((each) =>
 			each.kind === "tool" && each.spawns !== undefined
@@ -139,7 +119,9 @@ describe("a subagent's end", () => {
 		);
 
 	it("is read back from a session file: as recorded, or unknown when nothing recorded it, never running", () => {
-		const adapter = resumed();
+		const adapter = resumed(
+			"claude-session-background-agents.handwritten.jsonl",
+		);
 		expect(states(adapter)).toEqual([
 			"tool:toolu_a succeeded",
 			"tool:toolu_b unknown",

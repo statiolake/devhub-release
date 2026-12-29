@@ -19,10 +19,10 @@
  * nothing (`main/shell/slideExport.ts`).
  */
 
-import type { SvgSize } from "./diagramSvg";
-import { errorLine } from "./diagramSvg";
+import { errorLine, SVG_NS } from "./diagramSvg";
 import { KeptDrawings } from "./kept";
 import { Library } from "./library";
+import { svgSays, type SvgSize } from "./svgSays";
 
 /** A deck past this many characters is drawn as its source, with why. */
 export const MAX_MARP_SOURCE = 200_000;
@@ -51,7 +51,6 @@ export const MARP_OPTIONS = {
 
 const library = new Library(() => import("@marp-team/marp-core"));
 
-const SVG_NS = "http://www.w3.org/2000/svg";
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
 
 /** `css` without the rules that would fetch: `@import` of a theme's fonts. */
@@ -60,15 +59,8 @@ export function offlineCss(css: string): string {
 }
 
 function sizeOf(slide: Element): SvgSize {
-  const parts = slide
-    .getAttribute("viewBox")
-    ?.trim()
-    .split(/[\s,]+/u)
-    .map(Number);
-  if (parts?.length === 4 && parts[2]! > 0 && parts[3]! > 0) {
-    return { width: parts[2]!, height: parts[3]! };
-  }
-  return { width: 1280, height: 720 };
+  const { box } = svgSays((name) => slide.getAttribute(name));
+  return box ?? { width: 1280, height: 720 };
 }
 
 /**
@@ -139,12 +131,8 @@ async function draw(source: string): Promise<MarpResult> {
     };
   }
   const { Marp } = await library.get();
-  try {
-    const { html, css } = new Marp(MARP_OPTIONS).render(source);
-    return deckOf(html, css);
-  } catch (error) {
-    return { ok: false, error: errorLine(error) };
-  }
+  const { html, css } = new Marp(MARP_OPTIONS).render(source);
+  return deckOf(html, css);
 }
 
 /** `source` drawn as slides, or the line that says why not. Never rejects. */

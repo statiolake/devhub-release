@@ -3,7 +3,7 @@
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { setModified } from "./session.testKit";
-import { oneWindow } from "../core/tree.testKit";
+import { must, oneWindow } from "../core/tree.testKit";
 import {
   bufferOf,
   cursorsFor,
@@ -16,11 +16,6 @@ import { openChosen, openPath } from "./open";
 import { goToWindow, openWindow } from "./windows";
 
 const start = (): Session => oneWindow();
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
 
 describe("session openPath", () => {
   it("the empty [No Name] buffer takes the first file: same number, reloaded", () => {

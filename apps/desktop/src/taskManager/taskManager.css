@@ -96,7 +96,9 @@ body {
 }
 
 /* The machine's memory as one bar: app, wired, compressed and cached files
-   laid end to end, what is free left as the track. */
+   laid end to end, what is free left as the track. The app's part is the
+   accent, the others the ink at three strengths: a status or a severity
+   would say something it does not mean. */
 .tm-meter {
   display: flex;
   height: var(--space-2);
@@ -123,7 +125,7 @@ body {
 }
 
 [data-part="compressedBytes"] {
-  background: var(--status-working);
+  background: var(--primary);
 }
 
 [data-part="cachedBytes"] {
@@ -132,13 +134,13 @@ body {
 
 [data-part="freeBytes"] {
   background: var(--wash);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
 }
 
 .tm-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px var(--space-3);
+  gap: var(--row-gap) var(--space-3);
   margin: 2px 0 0;
   padding: 0;
   list-style: none;
@@ -193,34 +195,27 @@ body {
   gap: var(--space-1);
 }
 
-.tm-dot {
-  display: inline-block;
-  width: var(--space-2);
-  height: var(--space-2);
-  border-radius: var(--radius-pill);
-}
-
-.tm-pressure .tm-dot {
+.tm-pressure .mac-dot {
   background: var(--secondary);
 }
 
 .tm-pressure[data-pressure="warning"] {
-  color: var(--status-working);
+  color: var(--severity-warning);
 }
 
-.tm-pressure[data-pressure="warning"] .tm-dot {
-  background: var(--status-working);
+.tm-pressure[data-pressure="warning"] .mac-dot {
+  background: var(--severity-warning);
 }
 
 .tm-pressure[data-pressure="critical"] {
   color: var(--severity-error);
 }
 
-.tm-pressure[data-pressure="critical"] .tm-dot {
+.tm-pressure[data-pressure="critical"] .mac-dot {
   background: var(--severity-error);
 }
 
-.tm-pressure[data-pressure="unknown"] .tm-dot {
+.tm-pressure[data-pressure="unknown"] .mac-dot {
   background: var(--tertiary);
 }
 
@@ -281,7 +276,15 @@ body {
   font-weight: var(--weight-semibold);
 }
 
-.tm-columns [aria-sort="descending"] {
+/* A header that sorts is pressed on its words, whose last stands over the
+   column's figures. */
+.tm-sort {
+  margin-right: calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
+}
+
+.tm-columns :is([aria-sort="ascending"], [aria-sort="descending"]) {
   color: var(--primary);
 }
 
@@ -318,7 +321,7 @@ body {
   top: 0;
   bottom: 0;
   left: 7px;
-  border-left: 1px solid var(--line-soft);
+  border-left: var(--hairline) solid var(--line-soft);
 }
 
 .tm-label {
@@ -384,10 +387,6 @@ body {
   display: flex;
   flex: 1 1 auto;
   max-width: 56px;
-  height: var(--space-1);
-  overflow: hidden;
-  border-radius: var(--radius-pill);
-  background: var(--wash);
 }
 
 .tm-bar > span {

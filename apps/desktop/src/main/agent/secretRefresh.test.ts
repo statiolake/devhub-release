@@ -1,3 +1,4 @@
+import { loopTurn } from "../../model/waiting.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	KEY_PROBE_TTL_MS,
@@ -41,23 +42,20 @@ function store() {
 	return { state, probe, changed, line };
 }
 
-/** Every answer asked for has come. */
-const settle = () => new Promise((resolve) => setImmediate(resolve));
-
 describe("a key stored or deleted is seen at once", () => {
 	it("secrets set of the API key turns the line from unavailable to available without waiting", async () => {
 		const { state, probe, line } = store();
 		line();
-		await settle();
+		await loopTurn();
 		expect(line()).toMatchObject({ kind: "no-api-key" });
 		state.key = "sk-ant-api03-x";
 		// Within the probe's window the cached "no" would stand…
-		await settle();
+		await loopTurn();
 		expect(line()).toMatchObject({ kind: "no-api-key" });
 		// …what `SecretsWiring.changed` leads to: forget it.
 		probe.invalidate();
 		line();
-		await settle();
+		await loopTurn();
 		expect(line()).toMatchObject({ kind: "spend", spendUsd: 4.1 });
 	});
 
@@ -65,12 +63,12 @@ describe("a key stored or deleted is seen at once", () => {
 		const { state, probe, line } = store();
 		state.key = "sk-ant-api03-x";
 		line();
-		await settle();
+		await loopTurn();
 		expect(line()).toMatchObject({ kind: "spend" });
 		state.key = undefined;
 		probe.invalidate();
 		line();
-		await settle();
+		await loopTurn();
 		expect(line()).toMatchObject({ kind: "no-api-key" });
 	});
 
@@ -82,10 +80,10 @@ describe("a key stored or deleted is seen at once", () => {
 		expect(probe.readable(SOURCE)).toBe(false);
 		state.now += KEY_PROBE_TTL_MS;
 		probe.state(SOURCE);
-		await settle();
+		await loopTurn();
 		expect(changed.count).toBe(2);
 		expect(probe.readable(SOURCE)).toBe(true);
-		await settle();
+		await loopTurn();
 		expect(changed.count).toBe(2);
 	});
 });
@@ -111,7 +109,7 @@ describe("a store answer that comes later never holds main up", () => {
 		expect(probe.readable(SOURCE)).toBe(false);
 		expect(asked).toBe(1);
 		answer(true);
-		await settle();
+		await loopTurn();
 		expect(changed).toBe(1);
 		expect(probe.readable(SOURCE)).toBe(true);
 		expect(asked).toBe(1);

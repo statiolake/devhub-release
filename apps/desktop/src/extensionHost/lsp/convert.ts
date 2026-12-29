@@ -1,7 +1,7 @@
 /**
  * Between the page's words and a server's (`docs/language-servers.md`, "What
  * the client does"): positions, paths, the requests' parameters and their
- * answers, and what a server's capabilities provide.
+ * answers, and what DevHub tells a server it does.
  *
  * - **Positions.** The page's are DevHub's (`Pos`: from 1, UTF-16
  *   columns); LSP's are from 0, in the `utf-16` encoding this client
@@ -11,18 +11,21 @@
  *   path in an answer is mapped back, and one outside every mount is a
  *   container file (`{ on: "toolchain" }`).
  * - **Features.** What is asked and answered is `Requests`
- *   (`model/languageRequests.ts`); each one's method, parameters and answer
- *   in LSP's words are one entry of `EXCHANGES`, and nothing of LSP goes
- *   past it.
+ *   (`model/languageRequests.ts`); each one's parameters and answer in
+ *   LSP's words are one entry of `EXCHANGES` (its method and capabilities
+ *   are `features.ts`'), and nothing of LSP goes past it.
  *
  * Pure but for `node:url` and `node:path`.
  */
 
-import { cutTo } from "../../model/cutText.js";
+import { fencedCode } from "../../model/markdownCode.js";
+import { machineFile } from "../../model/workspaceFile.js";
+import { hoverSections } from "../../model/languageRequests.js";
+import { valueShown } from "../../model/jsonValue.js";
+import type { LspClientFeature } from "../../model/languageServerTable.js";
+import { isRecord, stringsIn, listIn } from "../../model/record.js";
 import {
   type LspMessageSeverity,
-  type LspClientFeature,
-  type LspTriggers,
   RPC_ERRORS,
   RpcError,
   SEMANTIC_TOKEN_MODIFIERS,
@@ -40,8 +43,8 @@ import type {
   Completion,
   CompletionItem,
   Diagnostic,
+  DiagnosticTag,
   DocumentSymbol,
-  Feature,
   FileOperation,
   FileTextEdit,
   Hover,
@@ -54,9 +57,9 @@ import type {
   ServerCommand,
   Severity,
   SignatureHelp,
-  TriggeredFeature,
   WorkspaceEdit,
   WorkspaceEditStep,
+  Indentation,
 } from "../../model/languageRequests.js";
 import type {
   Pos,
@@ -64,8 +67,21 @@ import type {
   TextEdit,
 } from "../../../../../packages/extension-api/devhub.js";
 import { pathMapFromMounts, type PathMap } from "../../main/runtime/pathMap.js";
-import type { ClientCapabilities } from "vscode-languageserver-protocol/node";
-import { isObject, ResponseError } from "./connection.js";
+import {
+  CodeActionTriggerKind,
+  CompletionItemKind,
+  CompletionTriggerKind,
+  DiagnosticSeverity,
+  DiagnosticTag as LspDiagnosticTag,
+  InlineCompletionTriggerKind,
+  InsertTextFormat,
+  MessageType,
+  SignatureHelpTriggerKind,
+  SymbolKind,
+  type ClientCapabilities,
+} from "vscode-languageserver-protocol/node";
+import { ResponseError } from "./connection.js";
+import { methodOf } from "./features.js";
 
 export interface LspPosition {
   readonly line: number;
@@ -93,23 +109,19 @@ export function toLspRange(range: Range): LspRange {
 
 /** Throws on a range that is not LSP's: an answer that cannot be read. */
 export function fromLspRange(range: unknown): Range {
-  if (
-    !isObject(range) ||
-    !isPosition(range["start"]) ||
-    !isPosition(range["end"])
-  )
-    throw new AnswerError(`a range that is not LSP's: ${show(range)}`);
+  if (!isRange(range))
+    throw new AnswerError(`a range that is not LSP's: ${valueShown(range)}`);
   return {
-    startLineNumber: range["start"].line + 1,
-    startColumn: range["start"].character + 1,
-    endLineNumber: range["end"].line + 1,
-    endColumn: range["end"].character + 1,
+    startLineNumber: range.start.line + 1,
+    startColumn: range.start.character + 1,
+    endLineNumber: range.end.line + 1,
+    endColumn: range.end.character + 1,
   };
 }
 
 function isPosition(value: unknown): value is LspPosition {
   return (
-    isObject(value) &&
+    isRecord(value) &&
     typeof value["line"] === "number" &&
     typeof value["character"] === "number"
   );
@@ -136,11 +148,6 @@ export function rpcErrorOf(failure: unknown): RpcError {
   });
 }
 
-function show(value: unknown): string {
-  const text = JSON.stringify(value) ?? String(value);
-  return cutTo(text, 200);
-}
-
 // ---- paths -------------------------------------------------------------------
 
 /**
@@ -161,7 +168,7 @@ export function pathsOf(mounts: readonly PathMountWire[] | null): Paths {
   if (mounts === null) {
     return {
       toServer: (file) => file.path,
-      fromServer: (path) => ({ on: "machine", path }),
+      fromServer: machineFile,
       machineToServer: (path) => path,
     };
   }
@@ -195,172 +202,20 @@ export function uriToPath(uri: string): string | undefined {
 
 function fileOfUri(uri: unknown, paths: Paths): FileRef {
   if (typeof uri !== "string")
-    throw new AnswerError(`a URI that is not a string: ${show(uri)}`);
+    throw new AnswerError(`a URI that is not a string: ${valueShown(uri)}`);
   const path = uriToPath(uri);
   if (path === undefined)
     throw new AnswerError(`a URI the Editor cannot open: ${uri}`);
   return paths.fromServer(path);
 }
 
-// ---- capabilities ------------------------------------------------------------
-
-/** A static capability's key, by feature. */
-const PROVIDERS: Readonly<Record<RequestFeature, string>> = {
-  definition: "definitionProvider",
-  declaration: "declarationProvider",
-  typeDefinition: "typeDefinitionProvider",
-  implementation: "implementationProvider",
-  references: "referencesProvider",
-  hover: "hoverProvider",
-  signatureHelp: "signatureHelpProvider",
-  rename: "renameProvider",
-  prepareRename: "renameProvider",
-  codeAction: "codeActionProvider",
-  executeCommand: "executeCommandProvider",
-  rangeFormatting: "documentRangeFormattingProvider",
-  formatting: "documentFormattingProvider",
-  documentSymbol: "documentSymbolProvider",
-  completion: "completionProvider",
-  completionResolve: "completionProvider",
-  inlineCompletion: "inlineCompletionProvider",
-  semanticTokens: "semanticTokensProvider",
-  semanticTokensRange: "semanticTokensProvider",
-};
-
-/** The method a dynamic registration names, by feature. */
-const REGISTRATIONS: Readonly<Record<string, readonly Feature[]>> = {
-  "textDocument/definition": ["definition"],
-  "textDocument/declaration": ["declaration"],
-  "textDocument/typeDefinition": ["typeDefinition"],
-  "textDocument/implementation": ["implementation"],
-  "textDocument/references": ["references"],
-  "textDocument/hover": ["hover"],
-  "textDocument/signatureHelp": ["signatureHelp"],
-  "textDocument/rename": ["rename"],
-  "textDocument/codeAction": ["codeAction"],
-  "textDocument/rangeFormatting": ["rangeFormatting"],
-  "textDocument/formatting": ["formatting"],
-  "textDocument/documentSymbol": ["documentSymbol"],
-  "textDocument/completion": ["completion"],
-  "textDocument/inlineCompletion": ["inlineCompletion"],
-  "textDocument/semanticTokens": ["semanticTokens", "semanticTokensRange"],
-};
-
-/**
- * What a server's `initialize` capabilities provide. Diagnostics are pushed
- * (`publishDiagnostics`), so every running server provides them.
- */
-export function featuresOf(capabilities: unknown): Set<Feature> {
-  const features = new Set<Feature>(["diagnostics"]);
-  if (!isObject(capabilities)) return features;
-  for (const [feature, key] of Object.entries(PROVIDERS) as [
-    Feature,
-    string,
-  ][]) {
-    const value = capabilities[key];
-    if (value === undefined || value === null || value === false) continue;
-    if (feature === "prepareRename") {
-      if (isObject(value) && value["prepareProvider"] === true)
-        features.add(feature);
-      continue;
-    }
-    if (feature === "completionResolve") {
-      if (isObject(value) && value["resolveProvider"] === true)
-        features.add(feature);
-      continue;
-    }
-    // The whole document and the viewport are each offered on their own.
-    if (feature === "semanticTokens" && !hasFull(value)) continue;
-    if (feature === "semanticTokensRange" && !hasRange(value)) continue;
-    features.add(feature);
-  }
-  return features;
-}
-
-function hasFull(options: unknown): boolean {
-  if (!isObject(options)) return false;
-  const full = options["full"];
-  return full === true || isObject(full);
-}
-
-function hasRange(options: unknown): boolean {
-  if (!isObject(options)) return false;
-  const range = options["range"];
-  return range === true || isObject(range);
-}
-
-/** The features whose capability and registration carry trigger characters. */
-const TRIGGERED: readonly TriggeredFeature[] = ["completion", "signatureHelp"];
-
-function triggerList(options: unknown): string[] | undefined {
-  if (!isObject(options)) return undefined;
-  // Signature help's `retriggerCharacters` (`,` `)`) ask again while it shows: one list here.
-  const list = [
-    ...new Set(
-      ["triggerCharacters", "retriggerCharacters"].flatMap((key) => {
-        const value = options[key];
-        return Array.isArray(value)
-          ? value.filter(
-              (one): one is string => typeof one === "string" && one !== "",
-            )
-          : [];
-      }),
-    ),
-  ];
-  return list.length > 0 ? list : undefined;
-}
-
-/** The trigger characters of a server's `initialize` capabilities, by feature. */
-export function triggersOf(capabilities: unknown): LspTriggers {
-  const triggers: Partial<Record<TriggeredFeature, string[]>> = {};
-  if (!isObject(capabilities)) return triggers;
-  for (const feature of TRIGGERED) {
-    const list = triggerList(capabilities[PROVIDERS[feature]]);
-    if (list) triggers[feature] = list;
-  }
-  return triggers;
-}
-
-/** The trigger characters a `client/registerCapability` registration adds. */
-export function triggersOfRegistration(
-  method: string,
-  options: unknown,
-): LspTriggers {
-  const triggers: Partial<Record<TriggeredFeature, string[]>> = {};
-  for (const feature of TRIGGERED) {
-    if (REGISTRATIONS[method]?.includes(feature) !== true) continue;
-    const list = triggerList(options);
-    if (list) triggers[feature] = list;
-  }
-  return triggers;
-}
-
-/** The features a `client/registerCapability` registration adds. */
-export function featuresOfRegistration(
-  method: string,
-  options: unknown,
-): readonly Feature[] {
-  const features = REGISTRATIONS[method] ?? [];
-  if (method === "textDocument/semanticTokens")
-    return features.filter((one) =>
-      one === "semanticTokens" ? hasFull(options) : hasRange(options),
-    );
-  if (
-    method === "textDocument/rename" &&
-    isObject(options) &&
-    options["prepareProvider"] === true
-  )
-    return [...features, "prepareRename"];
-  if (
-    method === "textDocument/completion" &&
-    isObject(options) &&
-    options["resolveProvider"] === true
-  )
-    return [...features, "completionResolve"];
-  return features;
-}
-
 // ---- the client's capabilities ----------------------------------------------------
+
+/** The tags a diagnostic may have, as the Editor names them. */
+const TAGS: Readonly<Record<LspDiagnosticTag, DiagnosticTag>> = {
+  [LspDiagnosticTag.Unnecessary]: "unnecessary",
+  [LspDiagnosticTag.Deprecated]: "deprecated",
+};
 
 /**
  * What this client tells a server it does: `utf-16` alone, no snippets
@@ -392,8 +247,9 @@ export const CLIENT_CAPABILITIES: ClientCapabilities = {
     publishDiagnostics: {
       relatedInformation: false,
       codeDescriptionSupport: false,
-      // Unnecessary (1) is faded, Deprecated (2) struck through.
-      tagSupport: { valueSet: [1, 2] },
+      tagSupport: {
+        valueSet: Object.keys(TAGS).map(Number) as LspDiagnosticTag[],
+      },
     },
     completion: {
       dynamicRegistration: true,
@@ -472,38 +328,6 @@ export const CLIENT_CAPABILITIES: ClientCapabilities = {
   },
 } as const;
 
-/** The features DevHub asks of a server, by the client capability a server's `disable` names. */
-const CLIENT_FEATURES: Readonly<
-  Partial<Record<LspClientFeature, readonly Feature[]>>
-> = {
-  codeAction: ["codeAction"],
-  completion: ["completion", "completionResolve"],
-  declaration: ["declaration"],
-  definition: ["definition"],
-  documentSymbol: ["documentSymbol"],
-  formatting: ["formatting"],
-  hover: ["hover"],
-  implementation: ["implementation"],
-  inlineCompletion: ["inlineCompletion"],
-  rangeFormatting: ["rangeFormatting"],
-  references: ["references"],
-  rename: ["rename", "prepareRename"],
-  semanticTokens: ["semanticTokens", "semanticTokensRange"],
-  signatureHelp: ["signatureHelp"],
-  typeDefinition: ["typeDefinition"],
-};
-
-/**
- * The features a server's `disable` switches off (`[editor.language_servers.*]`):
- * never asked of it, whatever it says it provides. A name DevHub asks no
- * server yet (`inlayHint`, `codeLens`, …) switches off none of today's.
- */
-export function disabledFeatures(
-  disable: readonly LspClientFeature[],
-): ReadonlySet<Feature> {
-  return new Set(disable.flatMap((name) => CLIENT_FEATURES[name] ?? []));
-}
-
 /**
  * `CLIENT_CAPABILITIES` without the `textDocument` capabilities a server's
  * `disable` names, which it is then told DevHub does not have.
@@ -553,6 +377,8 @@ export interface Asking {
 type Exchange<F extends RequestFeature> = (
   at: RequestAt<F>,
   by: Asking,
+  /** Its request, sent with these params: the server's own answer. */
+  ask: (params: unknown) => Promise<unknown>,
 ) => Promise<FeatureAnswer<F>>;
 
 /** At a position of the document. */
@@ -560,80 +386,78 @@ function atPos(at: { readonly pos: Pos }, { uri }: Asking) {
   return { textDocument: { uri }, position: toLspPosition(at.pos) };
 }
 
-function locationsAt(method: string) {
-  return async (at: { readonly pos: Pos }, by: Asking) =>
-    locationsOf(await by.ask(method, atPos(at, by)), by.paths);
+async function locationsAt(
+  at: { readonly pos: Pos },
+  by: Asking,
+  ask: (params: unknown) => Promise<unknown>,
+): Promise<Location[]> {
+  return locationsOf(await ask(atPos(at, by)), by.paths);
 }
 
 /** Formatting's options, as the page sends them (the buffer's 'shiftwidth' and 'expandtab'). */
-function formatting(at: {
-  readonly tabSize: number;
-  readonly insertSpaces: boolean;
-}) {
+function formatting(at: Indentation) {
   return { tabSize: at.tabSize, insertSpaces: at.insertSpaces };
 }
 
 const EXCHANGES: { readonly [F in RequestFeature]: Exchange<F> } = {
-  definition: locationsAt("textDocument/definition"),
-  declaration: locationsAt("textDocument/declaration"),
-  typeDefinition: locationsAt("textDocument/typeDefinition"),
-  implementation: locationsAt("textDocument/implementation"),
-  references: async (at, by) =>
+  definition: locationsAt,
+  declaration: locationsAt,
+  typeDefinition: locationsAt,
+  implementation: locationsAt,
+  references: async (at, by, ask) =>
     locationsOf(
-      await by.ask("textDocument/references", {
+      await ask({
         ...atPos(at, by),
         context: { includeDeclaration: at.includeDeclaration !== false },
       }),
       by.paths,
     ),
-  hover: async (at, by) =>
-    hoverOf(await by.ask("textDocument/hover", atPos(at, by))),
-  signatureHelp: async (at, by) =>
+  hover: async (at, by, ask) => hoverOf(await ask(atPos(at, by))),
+  signatureHelp: async (at, by, ask) =>
     signatureHelpOf(
-      await by.ask("textDocument/signatureHelp", {
+      await ask({
         ...atPos(at, by),
         context: {
-          triggerKind: at.trigger === undefined ? 1 : 2,
+          triggerKind:
+            at.trigger === undefined
+              ? SignatureHelpTriggerKind.Invoked
+              : SignatureHelpTriggerKind.TriggerCharacter,
           ...(at.trigger === undefined ? {} : { triggerCharacter: at.trigger }),
           isRetrigger: false,
         },
       }),
     ),
-  rename: async (at, by) => {
+  rename: async (at, by, ask) => {
     const asked = by.versions();
-    const result = await by.ask("textDocument/rename", {
+    const result = await ask({
       ...atPos(at, by),
       newName: at.newName,
     });
     return result === null ? [] : workspaceEditOf(result, by.paths, asked);
   },
-  prepareRename: async (at, by) =>
-    prepareRenameOf(
-      await by.ask("textDocument/prepareRename", atPos(at, by)),
-      at.pos,
-      by,
-    ),
-  codeAction: async (at, by) => {
+  prepareRename: async (at, by, ask) =>
+    prepareRenameOf(await ask(atPos(at, by)), at.pos, by),
+  codeAction: async (at, by, ask) => {
     const range = toLspRange(at.range);
     const asked = by.versions();
     return codeActionsOf(
-      await by.ask("textDocument/codeAction", {
+      await ask({
         textDocument: { uri: by.uri },
         range,
         context: {
           diagnostics: by.diagnostics.filter((one) =>
-            overlaps(isObject(one) ? one["range"] : undefined, range),
+            overlaps(isRecord(one) ? one["range"] : undefined, range),
           ),
-          triggerKind: 1,
+          triggerKind: CodeActionTriggerKind.Invoked,
         },
       }),
       by.paths,
       asked,
     );
   },
-  executeCommand: async ({ command }, by) => {
+  executeCommand: async ({ command }, _, ask) => {
     // The command's own result is for the server's edits, which arrive as `workspace/applyEdit`.
-    await by.ask("workspace/executeCommand", {
+    await ask({
       command: command.command,
       ...(command.arguments === undefined
         ? {}
@@ -641,55 +465,62 @@ const EXCHANGES: { readonly [F in RequestFeature]: Exchange<F> } = {
     });
     return null;
   },
-  rangeFormatting: async (at, by) =>
+  rangeFormatting: async (at, by, ask) =>
     editsOrNone(
-      await by.ask("textDocument/rangeFormatting", {
+      await ask({
         textDocument: { uri: by.uri },
         range: toLspRange(at.range),
         options: formatting(at),
       }),
     ),
-  formatting: async (at, by) =>
+  formatting: async (at, by, ask) =>
     editsOrNone(
-      await by.ask("textDocument/formatting", {
+      await ask({
         textDocument: { uri: by.uri },
         options: formatting(at),
       }),
     ),
-  documentSymbol: async (_, by) =>
+  documentSymbol: async (_, by, ask) =>
     documentSymbolsOf(
-      await by.ask("textDocument/documentSymbol", {
+      await ask({
         textDocument: { uri: by.uri },
       }),
     ),
-  completion: async (at, by) =>
+  completion: async (at, by, ask) =>
     completionOf(
-      await by.ask("textDocument/completion", {
+      await ask({
         ...atPos(at, by),
         context:
           at.trigger === undefined
-            ? { triggerKind: 1 }
-            : { triggerKind: 2, triggerCharacter: at.trigger },
+            ? { triggerKind: CompletionTriggerKind.Invoked }
+            : {
+                triggerKind: CompletionTriggerKind.TriggerCharacter,
+                triggerCharacter: at.trigger,
+              },
       }),
     ),
   // The item as the server sent it (`CompletionItem.source`).
-  completionResolve: async ({ item }, by) =>
-    completionItemOf(await by.ask("completionItem/resolve", item)),
-  inlineCompletion: async (at, by) =>
+  completionResolve: async ({ item }, _, ask) =>
+    completionItemOf(await ask(item)),
+  inlineCompletion: async (at, by, ask) =>
     // LSP 3.18's, with what Copilot's server reads too: the version and
     // the buffer's indent (`formattingOptions`).
     inlineCompletionsOf(
-      await by.ask("textDocument/inlineCompletion", {
+      await ask({
         textDocument: { uri: by.uri, version: by.version },
         position: toLspPosition(at.pos),
-        context: { triggerKind: at.invoked ? 1 : 2 },
+        context: {
+          triggerKind: at.invoked
+            ? InlineCompletionTriggerKind.Invoked
+            : InlineCompletionTriggerKind.Automatic,
+        },
         formattingOptions: formatting(at),
       }),
     ),
   semanticTokens: (at, by) => by.tokens(at.previousResultId),
-  semanticTokensRange: async (at, by) =>
+  semanticTokensRange: async (at, by, ask) =>
     semanticTokensOf(
-      await by.ask("textDocument/semanticTokens/range", {
+      await ask({
         textDocument: { uri: by.uri },
         range: toLspRange(at.range),
       }),
@@ -703,21 +534,16 @@ export function exchange<F extends RequestFeature>(
   at: RequestAt<F>,
   by: Asking,
 ): Promise<FeatureAnswer<F>> {
-  return EXCHANGES[feature](at, by);
+  return EXCHANGES[feature](at, by, (params) =>
+    by.ask(methodOf(feature), params),
+  );
 }
 
 function overlaps(value: unknown, range: LspRange): boolean {
-  if (
-    !isObject(value) ||
-    !isPosition(value["start"]) ||
-    !isPosition(value["end"])
-  )
-    return false;
+  if (!isRange(value)) return false;
   const before = (a: LspPosition, b: LspPosition): boolean =>
     a.line < b.line || (a.line === b.line && a.character < b.character);
-  return (
-    !before(value["end"], range.start) && !before(range.end, value["start"])
-  );
+  return !before(value.end, range.start) && !before(range.end, value.start);
 }
 
 // ---- answers -------------------------------------------------------------------
@@ -732,35 +558,35 @@ function overlaps(value: unknown, range: LspRange): boolean {
 function inlineCompletionsOf(result: unknown): InlineCompletions {
   const items = Array.isArray(result)
     ? result
-    : isObject(result)
+    : isRecord(result)
       ? list(result["items"], "inline completion items")
       : [];
   return {
     items: items.map((item) => {
-      if (!isObject(item))
+      if (!isRecord(item))
         throw new AnswerError(
-          `an inline completion item that is not LSP's: ${show(item)}`,
+          `an inline completion item that is not LSP's: ${valueShown(item)}`,
         );
       const given = item["insertText"];
       const text =
         typeof given === "string"
           ? given
-          : isObject(given) &&
+          : isRecord(given) &&
               given["kind"] === "snippet" &&
               typeof given["value"] === "string"
             ? snippetText(given["value"])
             : undefined;
       if (text === undefined)
         throw new AnswerError(
-          `an inline completion whose text is neither a string nor a snippet: ${show(given)}`,
+          `an inline completion whose text is neither a string nor a snippet: ${valueShown(given)}`,
         );
       const command = item["command"];
       return {
         insertText: text,
-        ...(isObject(item["range"])
+        ...(isRecord(item["range"])
           ? { range: fromLspRange(item["range"]) }
           : {}),
-        ...(isObject(command) && typeof command["command"] === "string"
+        ...(isRecord(command) && typeof command["command"] === "string"
           ? {
               command: {
                 title:
@@ -789,11 +615,8 @@ export interface SemanticLegend {
 
 /** A legend from a server's capability or registration options; none when it gives none. */
 export function legendOf(options: unknown): SemanticLegend | undefined {
-  if (!isObject(options) || !isObject(options["legend"])) return undefined;
-  const names = (value: unknown): string[] =>
-    Array.isArray(value)
-      ? value.filter((one): one is string => typeof one === "string")
-      : [];
+  if (!isRecord(options) || !isRecord(options["legend"])) return undefined;
+  const names = (value: unknown): string[] => stringsIn(value);
   return {
     tokenTypes: names(options["legend"]["tokenTypes"]),
     tokenModifiers: names(options["legend"]["tokenModifiers"]),
@@ -812,9 +635,9 @@ export function semanticTokensOf(
   legend: SemanticLegend | undefined,
 ): { readonly data: number[] } {
   if (result === null) return { data: [] };
-  if (!isObject(result) || !Array.isArray(result["data"]))
+  if (!isRecord(result) || !Array.isArray(result["data"]))
     throw new AnswerError(
-      `semantic tokens that are not LSP's: ${show(result)}`,
+      `semantic tokens that are not LSP's: ${valueShown(result)}`,
     );
   const raw = result["data"];
   if (raw.length % 5 !== 0 || raw.some((n) => typeof n !== "number"))
@@ -862,15 +685,15 @@ export function semanticTokensOf(
 function list(value: unknown, what: string): readonly unknown[] {
   if (value === null || value === undefined) return [];
   if (!Array.isArray(value))
-    throw new AnswerError(`${what} that is not a list: ${show(value)}`);
+    throw new AnswerError(`${what} that is not a list: ${valueShown(value)}`);
   return value;
 }
 
 function locationsOf(result: unknown, paths: Paths): Location[] {
   const many = result === null ? [] : Array.isArray(result) ? result : [result];
   return many.map((one) => {
-    if (!isObject(one))
-      throw new AnswerError(`a location that is not one: ${show(one)}`);
+    if (!isRecord(one))
+      throw new AnswerError(`a location that is not one: ${valueShown(one)}`);
     // A LocationLink: its target, the selection within it.
     if ("targetUri" in one)
       return {
@@ -888,11 +711,10 @@ function locationsOf(result: unknown, paths: Paths): Location[] {
 export function markdownOf(contents: unknown): string {
   if (typeof contents === "string") return contents;
   if (Array.isArray(contents))
-    return contents
-      .map((one) => markdownOf(one))
-      .filter((text) => text !== "")
-      .join("\n\n---\n\n");
-  if (isObject(contents)) {
+    return hoverSections(
+      contents.map((one) => markdownOf(one)).filter((text) => text !== ""),
+    );
+  if (isRecord(contents)) {
     if (
       typeof contents["kind"] === "string" &&
       typeof contents["value"] === "string"
@@ -904,9 +726,11 @@ export function markdownOf(contents: unknown): string {
       typeof contents["language"] === "string" &&
       typeof contents["value"] === "string"
     )
-      return `\`\`\`${contents["language"]}\n${contents["value"]}\n\`\`\``;
+      return fencedCode(contents["value"], contents["language"]);
   }
-  throw new AnswerError(`hover contents that are not LSP's: ${show(contents)}`);
+  throw new AnswerError(
+    `hover contents that are not LSP's: ${valueShown(contents)}`,
+  );
 }
 
 function plainAsMarkdown(text: string): string {
@@ -920,8 +744,8 @@ function documentationOf(value: unknown): string | undefined {
 
 function hoverOf(result: unknown): Hover | null {
   if (result === null) return null;
-  if (!isObject(result))
-    throw new AnswerError(`a hover that is not one: ${show(result)}`);
+  if (!isRecord(result))
+    throw new AnswerError(`a hover that is not one: ${valueShown(result)}`);
   const markdown = markdownOf(result["contents"]);
   return {
     markdown,
@@ -933,11 +757,15 @@ function hoverOf(result: unknown): Hover | null {
 
 function signatureHelpOf(result: unknown): SignatureHelp | null {
   if (result === null) return null;
-  if (!isObject(result))
-    throw new AnswerError(`signature help that is not LSP's: ${show(result)}`);
+  if (!isRecord(result))
+    throw new AnswerError(
+      `signature help that is not LSP's: ${valueShown(result)}`,
+    );
   const signatures = list(result["signatures"], "signatures").map((one) => {
-    if (!isObject(one) || typeof one["label"] !== "string")
-      throw new AnswerError(`a signature that is not LSP's: ${show(one)}`);
+    if (!isRecord(one) || typeof one["label"] !== "string")
+      throw new AnswerError(
+        `a signature that is not LSP's: ${valueShown(one)}`,
+      );
     const documentation = documentationOf(one["documentation"]);
     return {
       label: one["label"],
@@ -946,15 +774,15 @@ function signatureHelpOf(result: unknown): SignatureHelp | null {
         ? { activeParameter: one["activeParameter"] }
         : {}),
       parameters: list(one["parameters"], "parameters").map((parameter) => {
-        if (!isObject(parameter))
+        if (!isRecord(parameter))
           throw new AnswerError(
-            `a parameter that is not LSP's: ${show(parameter)}`,
+            `a parameter that is not LSP's: ${valueShown(parameter)}`,
           );
         const doc = documentationOf(parameter["documentation"]);
         const label = parameter["label"];
         if (typeof label !== "string" && !isOffsets(label))
           throw new AnswerError(
-            `a parameter whose label is not LSP's: ${show(label)}`,
+            `a parameter whose label is not LSP's: ${valueShown(label)}`,
           );
         return {
           label,
@@ -998,8 +826,8 @@ function editsOrNone(result: unknown): TextEdit[] {
 
 function textEditsOf(value: unknown): TextEdit[] {
   return list(value, "edits").map((edit) => {
-    if (!isObject(edit) || typeof edit["newText"] !== "string")
-      throw new AnswerError(`an edit that is not LSP's: ${show(edit)}`);
+    if (!isRecord(edit) || typeof edit["newText"] !== "string")
+      throw new AnswerError(`an edit that is not LSP's: ${valueShown(edit)}`);
     return { range: fromLspRange(edit["range"]), text: edit["newText"] };
   });
 }
@@ -1016,8 +844,10 @@ export function workspaceEditOf(
   paths: Paths,
   had: VersionOf,
 ): WorkspaceEdit {
-  if (!isObject(value))
-    throw new AnswerError(`a workspace edit that is not one: ${show(value)}`);
+  if (!isRecord(value))
+    throw new AnswerError(
+      `a workspace edit that is not one: ${valueShown(value)}`,
+    );
   const out: WorkspaceEditStep[] = [];
   const textEdits = (
     uri: unknown,
@@ -1034,24 +864,24 @@ export function workspaceEditOf(
   };
   if (Array.isArray(value["documentChanges"])) {
     for (const change of value["documentChanges"]) {
-      if (!isObject(change))
+      if (!isRecord(change))
         throw new AnswerError(
-          `a document change that is not one: ${show(change)}`,
+          `a document change that is not one: ${valueShown(change)}`,
         );
       if (typeof change["kind"] === "string") {
         out.push(fileOperationOf(change, paths));
         continue;
       }
       const doc = change["textDocument"];
-      if (!isObject(doc))
+      if (!isRecord(doc))
         throw new AnswerError(
-          `a document change with no document: ${show(change)}`,
+          `a document change with no document: ${valueShown(change)}`,
         );
       out.push(textEdits(doc["uri"], change["edits"], doc["version"]));
     }
     return out;
   }
-  if (isObject(value["changes"])) {
+  if (isRecord(value["changes"])) {
     for (const [uri, edits] of Object.entries(value["changes"]))
       out.push(textEdits(uri, edits));
   }
@@ -1063,7 +893,7 @@ function fileOperationOf(
   change: { [key: string]: unknown },
   paths: Paths,
 ): FileOperation {
-  const options = isObject(change["options"]) ? change["options"] : {};
+  const options = isRecord(change["options"]) ? change["options"] : {};
   const flags = <K extends string>(...names: K[]): { [N in K]?: boolean } => {
     const given: { [N in K]?: boolean } = {};
     for (const name of names) {
@@ -1094,7 +924,7 @@ function fileOperationOf(
       };
     default:
       throw new AnswerError(
-        `a file operation that is not LSP's: ${show(change)}`,
+        `a file operation that is not LSP's: ${valueShown(change)}`,
       );
   }
 }
@@ -1105,8 +935,10 @@ function prepareRenameOf(
   { textIn, wordAt }: Asking,
 ): PrepareRename {
   if (result === null) return null;
-  if (!isObject(result))
-    throw new AnswerError(`a prepareRename that is not LSP's: ${show(result)}`);
+  if (!isRecord(result))
+    throw new AnswerError(
+      `a prepareRename that is not LSP's: ${valueShown(result)}`,
+    );
   if (result["defaultBehavior"] === true) {
     const word = wordAt(at);
     return word === null ? null : { range: word.range, placeholder: word.text };
@@ -1131,12 +963,14 @@ function codeActionsOf(
   had: VersionOf,
 ): CodeAction[] {
   return list(result, "code actions").map((one) => {
-    if (!isObject(one) || typeof one["title"] !== "string")
-      throw new AnswerError(`a code action that is not LSP's: ${show(one)}`);
+    if (!isRecord(one) || typeof one["title"] !== "string")
+      throw new AnswerError(
+        `a code action that is not LSP's: ${valueShown(one)}`,
+      );
     // A bare Command.
     if (typeof one["command"] === "string")
       return { title: one["title"], command: commandOf(one) };
-    const disabled = isObject(one["disabled"])
+    const disabled = isRecord(one["disabled"])
       ? one["disabled"]["reason"]
       : undefined;
     return {
@@ -1144,10 +978,10 @@ function codeActionsOf(
       ...(typeof one["kind"] === "string" ? { kind: one["kind"] } : {}),
       ...(one["isPreferred"] === true ? { preferred: true } : {}),
       ...(typeof disabled === "string" ? { disabled } : {}),
-      ...(isObject(one["edit"])
+      ...(isRecord(one["edit"])
         ? { edit: workspaceEditOf(one["edit"], paths, had) }
         : {}),
-      ...(isObject(one["command"])
+      ...(isRecord(one["command"])
         ? { command: commandOf(one["command"]) }
         : {}),
     };
@@ -1156,7 +990,7 @@ function codeActionsOf(
 
 function commandOf(value: Record<string, unknown>): ServerCommand {
   if (typeof value["command"] !== "string")
-    throw new AnswerError(`a command that is not LSP's: ${show(value)}`);
+    throw new AnswerError(`a command that is not LSP's: ${valueShown(value)}`);
   return {
     title:
       typeof value["title"] === "string" ? value["title"] : value["command"],
@@ -1167,76 +1001,23 @@ function commandOf(value: Record<string, unknown>): ServerCommand {
   };
 }
 
-/** LSP's `SymbolKind`, from 1. */
-const SYMBOL_KINDS = [
-  "file",
-  "module",
-  "namespace",
-  "package",
-  "class",
-  "method",
-  "property",
-  "field",
-  "constructor",
-  "enum",
-  "interface",
-  "function",
-  "variable",
-  "constant",
-  "string",
-  "number",
-  "boolean",
-  "array",
-  "object",
-  "key",
-  "null",
-  "enumMember",
-  "struct",
-  "event",
-  "operator",
-  "typeParameter",
-];
-
-/** LSP's `CompletionItemKind`, from 1. */
-const COMPLETION_KINDS = [
-  "text",
-  "method",
-  "function",
-  "constructor",
-  "field",
-  "variable",
-  "class",
-  "interface",
-  "module",
-  "property",
-  "unit",
-  "value",
-  "enum",
-  "keyword",
-  "snippet",
-  "color",
-  "file",
-  "reference",
-  "folder",
-  "enumMember",
-  "constant",
-  "struct",
-  "event",
-  "operator",
-  "typeParameter",
-];
-
-function kindName(names: readonly string[], kind: unknown): string | undefined {
-  return typeof kind === "number" ? names[kind - 1]?.toLowerCase() : undefined;
+/** The name of `kind` in one of the protocol's enumerations, in lower case. */
+function kindName(
+  names: Readonly<Record<string, number>>,
+  kind: unknown,
+): string | undefined {
+  return Object.keys(names)
+    .find((name) => names[name] === kind)
+    ?.toLowerCase();
 }
 
 function documentSymbolsOf(result: unknown): DocumentSymbol[] {
   const symbol = (one: unknown): DocumentSymbol => {
-    if (!isObject(one) || typeof one["name"] !== "string")
-      throw new AnswerError(`a symbol that is not LSP's: ${show(one)}`);
-    const kind = kindName(SYMBOL_KINDS, one["kind"]) ?? "null";
+    if (!isRecord(one) || typeof one["name"] !== "string")
+      throw new AnswerError(`a symbol that is not LSP's: ${valueShown(one)}`);
+    const kind = kindName(SymbolKind, one["kind"]) ?? "null";
     // SymbolInformation: a location, no selection of its own.
-    if (isObject(one["location"])) {
+    if (isRecord(one["location"])) {
       const range = fromLspRange(one["location"]["range"]);
       return { name: one["name"], kind, range, selectionRange: range };
     }
@@ -1258,10 +1039,10 @@ function documentSymbolsOf(result: unknown): DocumentSymbol[] {
 function completionOf(result: unknown): Completion {
   const items = Array.isArray(result)
     ? result
-    : isObject(result)
+    : isRecord(result)
       ? list(result["items"], "completion items")
       : [];
-  const incomplete = isObject(result) && result["isIncomplete"] === true;
+  const incomplete = isRecord(result) && result["isIncomplete"] === true;
   return { incomplete, items: items.map(completionItemOf) };
 }
 
@@ -1273,12 +1054,14 @@ function completionOf(result: unknown): Completion {
  * plain text (`snippetText`).
  */
 function completionItemOf(item: unknown): CompletionItem {
-  if (!isObject(item) || typeof item["label"] !== "string")
-    throw new AnswerError(`a completion item that is not LSP's: ${show(item)}`);
-  const edit = isObject(item["textEdit"]) ? item["textEdit"] : undefined;
+  if (!isRecord(item) || typeof item["label"] !== "string")
+    throw new AnswerError(
+      `a completion item that is not LSP's: ${valueShown(item)}`,
+    );
+  const edit = isRecord(item["textEdit"]) ? item["textEdit"] : undefined;
   const editRange =
     edit === undefined ? undefined : (edit["range"] ?? edit["insert"]);
-  const kind = kindName(COMPLETION_KINDS, item["kind"]);
+  const kind = kindName(CompletionItemKind, item["kind"]);
   const documentation = documentationOf(item["documentation"]);
   const additional = item["additionalTextEdits"];
   const text =
@@ -1292,7 +1075,10 @@ function completionItemOf(item: unknown): CompletionItem {
     ...(kind === undefined ? {} : { kind }),
     ...(typeof item["detail"] === "string" ? { detail: item["detail"] } : {}),
     ...(documentation === undefined ? {} : { documentation }),
-    insertText: item["insertTextFormat"] === 2 ? snippetText(text) : text,
+    insertText:
+      item["insertTextFormat"] === InsertTextFormat.Snippet
+        ? snippetText(text)
+        : text,
     ...(editRange === undefined ? {} : { range: fromLspRange(editRange) }),
     ...(Array.isArray(additional) && additional.length > 0
       ? { additionalTextEdits: textEditsOf(additional) }
@@ -1446,26 +1232,29 @@ export function snippetText(snippet: string): string {
 
 // ---- diagnostics -------------------------------------------------------------------
 
-/** LSP's `DiagnosticSeverity`, from 1. */
-const SEVERITIES: readonly Severity[] = ["error", "warning", "info", "hint"];
+const SEVERITIES: Readonly<Record<DiagnosticSeverity, Severity>> = {
+  [DiagnosticSeverity.Error]: "error",
+  [DiagnosticSeverity.Warning]: "warning",
+  [DiagnosticSeverity.Information]: "info",
+  [DiagnosticSeverity.Hint]: "hint",
+};
+
+/** A diagnostic's `severity`; `undefined`: it names none that LSP has. */
+export function severityOf(severity: unknown): Severity | undefined {
+  return SEVERITIES[severity as DiagnosticSeverity];
+}
 
 /** `publishDiagnostics`' diagnostics as the page's. */
 export function diagnosticsOf(value: unknown): Diagnostic[] {
   return list(value, "diagnostics").map((one) => {
-    if (!isObject(one) || typeof one["message"] !== "string")
-      throw new AnswerError(`a diagnostic that is not LSP's: ${show(one)}`);
-    const severity =
-      typeof one["severity"] === "number"
-        ? (SEVERITIES[one["severity"] - 1] ?? "error")
-        : "error";
+    if (!isRecord(one) || typeof one["message"] !== "string")
+      throw new AnswerError(
+        `a diagnostic that is not LSP's: ${valueShown(one)}`,
+      );
+    const severity = severityOf(one["severity"]) ?? "error";
     const code = one["code"];
-    const tags = (Array.isArray(one["tags"]) ? one["tags"] : []).flatMap(
-      (tag) =>
-        tag === 1
-          ? (["unnecessary"] as const)
-          : tag === 2
-            ? (["deprecated"] as const)
-            : [],
+    const tags = listIn(one["tags"]).flatMap(
+      (tag) => TAGS[tag as LspDiagnosticTag] ?? [],
     );
     return {
       range: fromLspRange(one["range"]),
@@ -1480,13 +1269,31 @@ export function diagnosticsOf(value: unknown): Diagnostic[] {
   });
 }
 
-/** `window/showMessage`'s `MessageType`. */
+const MESSAGE_TYPES: Readonly<
+  Record<MessageType, LspMessageSeverity | "debug">
+> = {
+  [MessageType.Error]: "error",
+  [MessageType.Warning]: "warning",
+  [MessageType.Info]: "info",
+  [MessageType.Log]: "log",
+  [MessageType.Debug]: "debug",
+};
+
+/** A message's `MessageType` (`window/showMessage`, `window/logMessage`); `undefined`: none that LSP has. */
+export function messageTypeOf(
+  type: unknown,
+): LspMessageSeverity | "debug" | undefined {
+  return MESSAGE_TYPES[type as MessageType];
+}
+
+/** How a message of `type` is said to the person. */
 export function severityOfMessage(type: unknown): LspMessageSeverity {
-  return type === 1
-    ? "error"
-    : type === 2
-      ? "warning"
-      : type === 3
-        ? "info"
-        : "log";
+  const named = messageTypeOf(type);
+  return named === undefined || named === "debug" ? "log" : named;
+}
+
+function isRange(value: unknown): value is LspRange {
+  return (
+    isRecord(value) && isPosition(value["start"]) && isPosition(value["end"])
+  );
 }

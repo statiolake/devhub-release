@@ -11,6 +11,12 @@
  *   (`Transcript.limitResume`), with the one thing that can be done about it.
  */
 
+import {
+  NO_KEY_REGISTERED,
+  WAIT_FOR_RESET_LABEL,
+  GO_ON_BY_API_LABEL,
+} from "../../model/apiKey";
+import type { ApiAsk } from "../../model/apiKey";
 import type { AgentWire } from "../../ipc/appShell";
 import { clockTime } from "../../model/clockTime";
 import type { LimitResume } from "../../model/conversation";
@@ -18,6 +24,7 @@ import { RETRY_LABEL } from "../../model/noticeWords";
 import { REGISTER_SECRET } from "../../model/secretRef";
 import type { PageNotice } from "../pageNotices/registry";
 import type { NoticeLevel } from "../../model/notice";
+import type { ApiAnswer } from "../../ipc/conversation";
 
 /** The session billed to an API key, and why. */
 export function apiBillingNotice(
@@ -51,8 +58,8 @@ export function apiBillingNotice(
  * which the question offers the key.
  */
 export function apiAskNotice(
-  ask: NonNullable<AgentWire["apiAsk"]>,
-  answer: (choice: "api" | "wait") => void,
+  ask: ApiAsk,
+  answer: (choice: ApiAnswer) => void,
   register: (ref: string) => void,
   readAgain: () => void,
 ): PageNotice {
@@ -61,13 +68,13 @@ export function apiAskNotice(
       ? "リセット"
       : clockTime(ask.resetsAt, Date.now());
   const others = ask.agents.length - 1;
-  const wait = { label: "待つ", run: () => answer("wait") };
+  const wait = { label: WAIT_FOR_RESET_LABEL, run: () => answer("wait") };
   const missing = ask.noKey?.register;
   const noKey =
     ask.noKey === undefined
       ? undefined
       : (ask.noKey.hint ??
-        "API キーが登録されていません。登録すると API キーで続け、登録しなければリセットを待ちます。");
+        `${NO_KEY_REGISTERED}。登録すると API キーで続け、登録しなければリセットを待ちます。`);
   return {
     key: "api-ask",
     level: "info",
@@ -82,7 +89,7 @@ export function apiAskNotice(
       .join("\n"),
     actions:
       ask.noKey === undefined
-        ? [{ label: "API で続ける", run: () => answer("api") }, wait]
+        ? [{ label: GO_ON_BY_API_LABEL, run: () => answer("api") }, wait]
         : missing === undefined
           ? [{ label: RETRY_LABEL, run: readAgain }, wait]
           : [{ label: REGISTER_SECRET, run: () => register(missing) }, wait],

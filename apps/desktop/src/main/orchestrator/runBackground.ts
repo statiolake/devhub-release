@@ -108,11 +108,7 @@ export class MemberRuns {
 		label: string,
 		start: () => Promise<boolean | WriteAt>,
 		kind: MemberRunKind = "send",
-		carries: {
-			readonly field?: MemberRunField;
-			readonly pastLimit?: boolean;
-			readonly workspace?: WorkspaceId;
-		} = {},
+		carries: Partial<Pick<Run, "field" | "pastLimit" | "workspace">> = {},
 	): boolean {
 		if (kind === "start") {
 			const other = this.inFlightStart(task);

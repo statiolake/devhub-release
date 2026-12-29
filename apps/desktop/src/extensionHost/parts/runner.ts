@@ -21,7 +21,6 @@
  * `~/package.json` saying `"module"` made a CommonJS bundle fail).
  */
 
-import type { JsonValue } from "../../model/jsonValue.js";
 import { readFileSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
 import { resolve } from "node:path";
@@ -38,7 +37,7 @@ import {
 } from "../../ipc/extensionBroker.js";
 import { RpcPeer } from "../../ipc/extensionHost.js";
 import * as api from "./api.js";
-import { PartContext } from "./context.js";
+import { servePart } from "./serve.js";
 import { frameBase64, readConfined } from "../frames.js";
 import { ownFormat } from "./format.js";
 import {
@@ -142,61 +141,19 @@ export function runPart(): void {
   });
   // The host let go, or died: nothing is left to serve.
   rpc.onClose(() => process.exit(0));
-  let context: PartContext | undefined;
-  let module: Partial<PartModule> | undefined;
-  rpc.handle("part/activate", async (given) => {
-    if (context !== undefined)
-      throw new Error("this part is activated already");
-    init = given;
-    const extension = init.extension.repository;
-    const role = init.role;
-    context = new PartContext(
-      init,
-      {
-        call: (member, args, subscription) =>
-          rpc.request("ext/call", {
-            extension,
-            role,
-            member,
-            args,
-            ...(subscription === undefined ? {} : { subscription }),
-          }),
-        notify: (member, args) =>
-          rpc.notify("ext/notify", { extension, role, member, args }),
-        unsubscribe: (subscription) =>
-          rpc.notify("ext/unsubscribe", { extension, role, subscription }),
-        callPart: (to, method, args, workspace) =>
-          rpc.request("part/call", {
-            extension,
-            from: role,
-            to,
-            method,
-            args,
-            ...(workspace === undefined ? {} : { workspace }),
-          }),
-      },
-      // A served directory is the part's own (its folder is its cwd), read
-      // under its `--permission`.
-      async (directory, path) =>
-        frameBase64(await readConfined(resolve(directory), path)),
-    );
-    module = await loadPart(init.main);
-    if (typeof module.activate !== "function") {
-      throw new Error(`${init.main} exports no activate(ctx)`);
-    }
-    await module.activate(context.ctx);
-    return null;
-  });
-  rpc.handle("part/call", (params): Promise<JsonValue> => {
-    if (context === undefined) throw new Error("the part is not activated");
-    return context.callHandler(params.method, params.args);
-  });
-  rpc.handle("part/event", (params): Promise<JsonValue> => {
-    if (context === undefined) throw new Error("the part is not activated");
-    return context.event(params.message, params.subscription, params.args);
-  });
+  const deactivate = servePart(
+    rpc,
+    (given) => {
+      init = given;
+      return loadPart(given.main);
+    },
+    // A served directory is the part's own (its folder is its cwd), read
+    // under its `--permission`.
+    async (directory, path) =>
+      frameBase64(await readConfined(resolve(directory), path)),
+  );
   rpc.handle("part/deactivate", async () => {
-    await module?.deactivate?.();
+    await deactivate();
     return null;
   });
 }

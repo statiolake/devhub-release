@@ -6,7 +6,7 @@
  */
 
 import { reachLines } from "../../model/reachLines.js";
-import type { TrustBecauseWire } from "../../ipc/trust.js";
+import type { TrustBecause } from "../../model/trust.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppModel } from "../../model/appModel.js";
 import { containerAttachment } from "../../model/container.js";
@@ -75,7 +75,7 @@ function world(
 	const asking = questionsFor(answer);
 	const askedTrust: {
 		folder: string;
-		because: TrustBecauseWire | undefined;
+		because: TrustBecause | undefined;
 	}[] = [];
 	const model: AppModel = scratchModel();
 	const workspace = localWorkspace("/home/user/app");

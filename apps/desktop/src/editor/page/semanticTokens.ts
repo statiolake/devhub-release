@@ -28,6 +28,7 @@ import {
   SEMANTIC_TOKEN_TYPES,
 } from "../../ipc/extensionHost";
 import { monaco } from "../monaco/load";
+import { plainRange } from "../monaco/buffer";
 
 export interface SemanticTokensProvider extends monaco.IDisposable {
   /** Ask again for the models whose servers now provide tokens, or no longer do. */
@@ -91,12 +92,7 @@ export function registerSemanticTokens(
           model,
           "semanticTokensRange",
           {
-            range: {
-              startLineNumber: viewport.startLineNumber,
-              startColumn: viewport.startColumn,
-              endLineNumber: viewport.endLineNumber,
-              endColumn: viewport.endColumn,
-            },
+            range: plainRange(viewport),
           },
           token,
         );

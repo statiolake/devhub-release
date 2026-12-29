@@ -4,10 +4,11 @@
  * that names it once it is read.
  */
 
+import type { PtyId } from "../../model/ptyId.js";
 import { posix } from "node:path";
 import { type PageFacts, pageLabel } from "../../model/pageLabel.js";
 import type { PtyInfo } from "../pty/ptyServer.js";
-import type { NewTerminal } from "./ports.js";
+import { givenTitle, type NewTerminal } from "./ports.js";
 import type { MachineId } from "../../model/machineId.js";
 
 /**
@@ -21,9 +22,9 @@ export class TerminalNames {
 	/** The shell a machine's first terminal starts with, by its path; undefined: not known. */
 	readonly #shellOf: (machine: MachineId) => string | undefined;
 	/** The shell the terminals of each machine were started with, as last read. */
-	readonly #shells = new Map<string, string>();
+	readonly #shells = new Map<MachineId, string>();
 	/** The terminals whose shell was not seen in front yet, and which shell it is. */
-	readonly #starting = new Map<string, string>();
+	readonly #starting = new Map<PtyId, string>();
 
 	constructor(shellOf: (machine: MachineId) => string | undefined) {
 		this.#shellOf = shellOf;
@@ -52,7 +53,7 @@ export class TerminalNames {
 		terminal: NewTerminal,
 		cwd: string,
 	): string | undefined {
-		const title = terminal.title ?? terminal.command.join(" ");
+		const title = givenTitle(terminal);
 		const shell = this.#shell(machine);
 		if (title === "" && (terminal.container === true || shell === undefined))
 			return undefined;
@@ -60,13 +61,13 @@ export class TerminalNames {
 	}
 
 	/** The person's shell is started in terminal `id`. */
-	started(machine: MachineId, id: string): void {
+	started(machine: MachineId, id: PtyId): void {
 		const shell = this.#shell(machine);
 		if (shell !== undefined) this.#starting.set(id, shell);
 	}
 
 	/** What terminal `id` is called, as it says itself now. */
-	label(id: string, facts: PageFacts): string {
+	label(id: PtyId, facts: PageFacts): string {
 		const shell = this.#starting.get(id);
 		if (shell === undefined) return pageLabel(facts);
 		if (LAUNCHER.test(facts.command))
@@ -76,7 +77,7 @@ export class TerminalNames {
 	}
 
 	/** Terminal `id` ended. */
-	ended(id: string): void {
+	ended(id: PtyId): void {
 		this.#starting.delete(id);
 	}
 }

@@ -55,12 +55,15 @@ export class RegionInstance implements StateOutbox {
 		private readonly contents: () => RegionDocument | undefined,
 	) {}
 
+	/** The document, while this instance is in it. */
+	private shown(): RegionDocument | undefined {
+		const contents = this.ended ? undefined : this.contents();
+		return contents?.isDestroyed() === false ? contents : undefined;
+	}
+
 	/** A push to this instance alone: its id first, then the payload. */
 	send(channel: string, ...args: unknown[]): void {
-		if (this.ended) return;
-		const contents = this.contents();
-		if (contents === undefined || contents.isDestroyed()) return;
-		contents.send(channel, this.id, ...args);
+		this.shown()?.send(channel, this.id, ...args);
 	}
 
 	/** What its family pushes (`ipc/calls.ts`), to this instance alone. */
@@ -70,16 +73,16 @@ export class RegionInstance implements StateOutbox {
 
 	/** A state of its family (`pageStates.ts`), as this instance's stands when the turn ends. */
 	state(channel: string, read: () => unknown): void {
-		if (this.ended) return;
-		this.contents()?.state(channel, read, this.id);
+		this.shown()?.state(channel, read, this.id);
 	}
 
 	/** Its end of the extension hosts' mesh (`ExtensionHostEndWire`). */
 	postPort(end: unknown, port: Electron.MessagePortMain): void {
-		if (this.ended) return;
-		const contents = this.contents();
-		if (contents === undefined || contents.isDestroyed()) return;
-		contents.postMessage(EXTENSION_HOST_PORT_CHANNEL, [this.id, end], [port]);
+		this.shown()?.postMessage(
+			EXTENSION_HOST_PORT_CHANNEL,
+			[this.id, end],
+			[port],
+		);
 	}
 
 	isDestroyed(): boolean {
@@ -170,7 +173,7 @@ export class RegionInstances {
 		throw new Error(`there is no ${kind} region ${String(id)} in the window`);
 	}
 
-	of(kind: RegionKind, workspaceId: string): RegionInstance | undefined {
+	of(kind: RegionKind, workspaceId: WorkspaceId): RegionInstance | undefined {
 		for (const one of this.all.values()) {
 			if (one.kind === kind && one.workspaceId === workspaceId) return one;
 		}

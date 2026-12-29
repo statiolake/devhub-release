@@ -6,7 +6,12 @@
 
 import { ConfigError } from "./configError.js";
 import { RETIRED_ACTION_KEYS } from "./configTables/agentActions.js";
-import { retiredKeysOf, type RefusedKey } from "./configTables/declare.js";
+import {
+  retiredKeysOf,
+  type RefusedKey,
+  ANY_NAME,
+  shownSteps,
+} from "./configTables/declare.js";
 import { SETTINGS_FILE } from "./configTables/index.js";
 import { RETIRED_KEYBINDINGS } from "./configTables/keybindings.js";
 import { RETIRED_WORDS } from "./retiredWords.js";
@@ -30,7 +35,9 @@ function keyMatches(pattern: string, path: TomlPath): boolean {
   const wanted = pattern.split(".");
   return (
     wanted.length === path.length &&
-    wanted.every((one, index) => one === "*" || one === String(path[index]))
+    wanted.every(
+      (one, index) => one === ANY_NAME || one === String(path[index]),
+    )
   );
 }
 
@@ -99,11 +106,16 @@ export function retiredKeysSentences(
     .join("");
 }
 
-/** What is said of `pattern` of `REFUSED_KEYS` alone, quoted as code, a `*` read `<name>`. */
-export function retiredKeySentences(pattern: string): string {
+function refusedKey(pattern: string) {
   const refused = REFUSED_KEYS[pattern];
   if (refused === undefined) throw new Error(`${pattern} is not refused`);
-  const path = pattern.split(".").map((one) => (one === "*" ? "<name>" : one));
+  return refused;
+}
+
+/** What is said of `pattern` of `REFUSED_KEYS` alone, quoted as code, a `*` read `<name>`. */
+export function retiredKeySentences(pattern: string): string {
+  const refused = refusedKey(pattern);
+  const path = shownSteps(pattern.split("."));
   return retiredKeysSentences([
     { keys: [`\`${path.join(".")}\``], refused, path },
   ]);
@@ -143,8 +155,7 @@ export function refusal(found: readonly RefusedFound[]): ConfigError {
     hint: retiredKeysSentences(
       byKind(found).map((ones) => {
         const [{ pattern, segments } = first] = ones;
-        const refused = REFUSED_KEYS[pattern];
-        if (refused === undefined) throw new Error(`${pattern} is not refused`);
+        const refused = refusedKey(pattern);
         return { keys: ones.map(named), refused, path: segments.map(String) };
       }),
     ),

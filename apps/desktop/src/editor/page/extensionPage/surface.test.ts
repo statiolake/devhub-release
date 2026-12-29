@@ -168,12 +168,12 @@ describe("a page that could not be opened", () => {
     const failed = { message: "the host is down", refused: true };
     const page = surface.open("review", "review");
     await Promise.resolve();
-    say("page/failed", { pageId: page.id, ...failed });
+    say("page/failed", { surfacePage: page.id, ...failed });
     expect(page.status).toEqual({ kind: "failed", detail: "the host is down" });
     page.openAgain();
     await Promise.resolve();
-    say("page/render", { pageId: page.id, regions: [] });
-    say("page/failed", { pageId: page.id, ...failed });
+    say("page/render", { surfacePage: page.id, regions: [] });
+    say("page/failed", { surfacePage: page.id, ...failed });
     expect(page.status.kind).not.toBe("failed");
   });
 });

@@ -6,7 +6,7 @@
  * page is given are its.
  */
 
-import { aWorkspaceId } from "../../../model/ids.testKit";
+import { aWorkspaceId, aPageId } from "../../../model/ids.testKit";
 import { act, cleanup, render } from "@testing-library/react";
 import {
   afterEach,
@@ -28,14 +28,6 @@ import type { ExtensionPage } from "./surface";
 import { fakeOf } from "../../../model/fake.testKit";
 
 beforeAll(() => {
-  // jsdom has no pointer events: one is a mouse event with a pointer's id.
-  globalThis.PointerEvent ??= class extends MouseEvent {
-    readonly pointerId: number;
-    constructor(type: string, init: PointerEventInit = {}) {
-      super(type, init);
-      this.pointerId = init.pointerId ?? 0;
-    }
-  } as unknown as typeof PointerEvent;
   Element.prototype.checkVisibility ??= () => true;
 });
 afterEach(() => {
@@ -268,7 +260,7 @@ describe("an extension's frame", () => {
       workspaceId: aWorkspaceId("w"),
       of: "page",
       page: "me/review",
-      pane: "1",
+      pane: aPageId("1"),
     } as const;
     registerRegion(identity, container);
     const iframe = container.querySelector("iframe")!;
@@ -328,7 +320,7 @@ describe("an extension's frame", () => {
       workspaceId: aWorkspaceId("w"),
       of: "page",
       page: "me/other",
-      pane: "2",
+      pane: aPageId("2"),
     } as const;
     registerRegion(identity, other);
     place({ identity, sequence: 2 });

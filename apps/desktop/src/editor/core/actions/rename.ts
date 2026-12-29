@@ -10,9 +10,10 @@
  * command's undo step (`ctx.edits`). A server's error is the command's.
  */
 
+import { primaryOf } from "../types";
 import { nameAt } from "../../../model/nameAt";
 import type { ChangeContext } from "../context";
-import { noLanguageServer } from "../languageFeatures";
+import { serves } from "../languageFeatures";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
 import type { Pos } from "../types";
@@ -51,11 +52,8 @@ export const rename = defineAction({
   english: "Rename Symbol",
   keys: ["gR"],
   run(ctx) {
-    if (!ctx.features.provides("rename")) {
-      ctx.error(noLanguageServer(ctx, "rename"));
-      return;
-    }
-    const pos = ctx.cursors.cursors[ctx.cursors.primary].head;
+    if (!serves(ctx, "rename")) return;
+    const pos = primaryOf(ctx.cursors).head;
     if (!ctx.features.provides("prepareRename")) {
       const word = nameAt(
         ctx.buffer.getLineContent(pos.lineNumber),

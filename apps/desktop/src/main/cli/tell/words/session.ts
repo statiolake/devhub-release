@@ -2,10 +2,12 @@
  * A session of a CLI's in an answer, and how one is named.
  */
 
+import type { WorkspaceId, AgentProfileId } from "../../../../model/ids.js";
+import { joined } from "../../../../model/japaneseSpacing.js";
+import type { PastSession } from "../../../../model/pastSession.js";
 import { named } from "../../../../model/idNames.js";
 import { agoWords } from "../../../../model/clockTime.js";
 import type { TellWorkspace } from "../ports.js";
-import { type PastSession } from "../../../agent/conversation/sessionReading.js";
 import { metaWords } from "./agent.js";
 import { clip } from "./conversation.js";
 import type { WorkspacePlace } from "./workspace.js";
@@ -24,6 +26,13 @@ export type SessionsWhere =
 			readonly base: TellWorkspace;
 	  };
 
+/** The folder and the machine that `where` is. */
+export function rootOf(where: SessionsWhere) {
+	const { root, machine } =
+		where.kind === "workspace" ? where.workspace : where;
+	return { root, machine };
+}
+
 /**
  * The folder a listed session is gone on with in: its worktree's, the
  * listed folder's when its CLI resumes it there, else the one it ran in.
@@ -33,19 +42,21 @@ export function sessionFolder(
 	session: PastSession,
 ): string | undefined {
 	if (session.worktree !== undefined) return session.worktree.root;
-	if (session.resumableHere)
-		return where.kind === "workspace" ? where.workspace.root : where.root;
+	if (session.resumableHere) return rootOf(where).root;
 	return session.cwd === undefined ? undefined : stripSlashes(session.cwd);
+}
+
+/** A past session, and the profile it is listed under. */
+export interface SessionOfProfile {
+	readonly profile: AgentProfileId;
+	readonly session: PastSession;
 }
 
 /** The one session `id` names (`named`); undefined for none. */
 export function matchSession(
-	sessions: readonly {
-		readonly profile: string;
-		readonly session: PastSession;
-	}[],
+	sessions: readonly SessionOfProfile[],
 	id: string,
-): { readonly profile: string; readonly session: PastSession } | undefined {
+): SessionOfProfile | undefined {
 	const matches = named(sessions, id, ({ session }) => session.id);
 	if (new Set(matches.map(({ session }) => session.id)).size > 1)
 		throw new Refusal(
@@ -54,13 +65,25 @@ export function matchSession(
 	return matches[0];
 }
 
-/** A session's name in a line: its title, or the agent's name it ran under. */
-export function sessionTitle(session: PastSession): string {
-	return session.title.length > 0 ? session.title : (session.agentName ?? "");
+/**
+ * That no earlier session is `id` in any of `places`, a place as a person
+ * reads it, and `find`, the command that shows which there are.
+ */
+export function noSuchSession(
+	id: string,
+	places: readonly string[],
+	find: string,
+	orElse = "確かめてください",
+): string {
+	const where =
+		places.length === 1
+			? joined(places[0]!, "に")
+			: places.map((place) => joined(place, "にも、")).join("");
+	return `${where}以前のセッション ${JSON.stringify(id)} はありません。${find} で${orElse}。`;
 }
 
 export function sessionLine(
-	profile: string,
+	profile: AgentProfileId,
 	session: PastSession,
 	now: number,
 	place: {
@@ -68,7 +91,7 @@ export function sessionLine(
 		readonly listedRoot: string | undefined;
 		readonly folder: string | undefined;
 		/** The open workspace that has `folder`, if one does. */
-		readonly open: string | undefined;
+		readonly open: WorkspaceId | undefined;
 	},
 ): string {
 	const worktree = session.worktree;

@@ -12,6 +12,11 @@
  * is another thing: a folder of the repository's.
  */
 
+import {
+	workspaceLocation,
+	type WorkspaceLocation,
+} from "../../model/location.js";
+import { homedir } from "node:os";
 import type { HostTool } from "./toolDelivery.js";
 
 const LIVE = ".devhub";
@@ -45,3 +50,7 @@ type DeliveredPart =
 export function deliveredDirectory(what: HostTool | DeliveredPart): string {
 	return `${DELIVERED}/${what}`;
 }
+
+/** This machine's home, as a Workspace is said to be somewhere: where what no Workspace asks for runs. */
+export const homeLocation = (): WorkspaceLocation =>
+	workspaceLocation({ kind: "local", path: homedir() });

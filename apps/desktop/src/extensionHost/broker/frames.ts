@@ -19,25 +19,27 @@
  *   the extension's `page/`, `{ page }`).
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
+import type { PlacedPart } from "../../ipc/extensionBroker.js";
+import { refused, partOf } from "../../ipc/extensionHost.js";
 import { failureText } from "../../model/failure.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
-import { refused, type Caller } from "../../ipc/extensionAccess.js";
+import type { Caller } from "../../ipc/extensionAccess.js";
 import type { Service } from "./access.js";
 import type { Subscriptions } from "./subscriptions.js";
+import { placedPartKey } from "./placedPart.js";
 
 /** What the served directories need of the broker. */
 export interface FramesBroker extends Pick<Subscriptions, "ask"> {
   serve(member: ApiMemberName, service: Service): void;
   /** Whether `workspace` is inactive and its parts stopped. */
-  suspended(workspace: string): boolean;
+  suspended(workspace: WorkspaceId): boolean;
 }
 
-interface Served {
-  readonly repository: string;
+interface Served extends Omit<PlacedPart, "workspace"> {
   readonly name: string;
-  readonly role: string;
-  readonly workspace: string;
+  readonly workspace: WorkspaceId;
   readonly directory: string;
   /** The part's subscription of its latest `frames.serve`. */
   subscription: string | undefined;
@@ -61,7 +63,7 @@ export class BrokerFrames {
     subscription: string | undefined,
   ): JsonValue {
     const directory = args[0];
-    if (caller.workspace === null || caller.role === "ui") {
+    if (caller.workspace === null) {
       throw refused(
         `frames.serve is a machine or toolchain part's: a ui part has no files (a frame of its own is { page } in the extension's page/ directory)`,
       );
@@ -97,7 +99,7 @@ export class BrokerFrames {
   /** A file of served directory `id` for a page of `repository` in `workspace`: base64. */
   async read(
     repository: string,
-    workspace: string,
+    workspace: WorkspaceId,
     id: string,
     path: string,
   ): Promise<string> {
@@ -113,7 +115,7 @@ export class BrokerFrames {
     }
     if (this.#broker.suspended(workspace)) {
       throw refused(
-        `the ${served.role} part of ${served.name} that serves this frame is stopped while its Workspace is inactive`,
+        `${partOf(served.role, served.name)} that serves this frame is stopped while its Workspace is inactive`,
       );
     }
     const answer = await this.#broker
@@ -122,11 +124,9 @@ export class BrokerFrames {
         "frames.read",
         [path],
         (s) =>
-          s.repository === served.repository &&
-          s.role === served.role &&
-          s.workspace === served.workspace &&
+          placedPartKey(s) === placedPartKey(served) &&
           s.id === served.subscription,
-        `the ${served.role} part of ${served.name} serving ${served.directory}`,
+        `${partOf(served.role, served.name)} serving ${served.directory}`,
       )
       .catch((failure: unknown) => {
         throw refused(
@@ -135,7 +135,7 @@ export class BrokerFrames {
       });
     if (typeof answer !== "string") {
       throw refused(
-        `the ${served.role} part of ${served.name} answered no bytes for ${path}`,
+        `${partOf(served.role, served.name)} answered no bytes for ${path}`,
       );
     }
     return answer;

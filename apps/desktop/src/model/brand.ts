@@ -6,10 +6,3 @@
 
 declare const brand: unique symbol;
 export type Brand<T, B extends string> = T & { readonly [brand]: B };
-
-/** A value as it is before anything has checked it: an id is plain text, or a number. */
-export type Unbranded<T> = T extends string & { readonly [brand]: string }
-  ? string
-  : T extends number & { readonly [brand]: string }
-    ? number
-    : T;

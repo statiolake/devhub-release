@@ -29,6 +29,10 @@
  * Return does nothing.
  */
 
+import { ringPlace } from "../../model/ringPlace";
+import { isAnswerDigit } from "../components/shell/Answers";
+import { leavesBy } from "../components/shell/leavesBy";
+import { isChord } from "../../model/keyPress";
 import type { KeyboardEvent } from "react";
 import { submitsField } from "../../editor/page/personKeymap";
 import { isImeComposing } from "../../model/ime";
@@ -51,9 +55,14 @@ export function cardHome(card: HTMLElement): HTMLElement {
   return card.querySelector<HTMLElement>(HOME) ?? card;
 }
 
+/** What picks an option, in any form of a card. */
+const CONTROL = ".conversation-question-control";
+
 /** An option of a question (`QuestionForm.tsx`), whose digits are its question's. */
-export const OPTION =
-  ".conversation-request-questions .conversation-question-control";
+export const OPTION = `.conversation-request-questions ${CONTROL}`;
+
+/** What an arrow goes over in a question: its options, then the field for words of the person's own. */
+const ROWS = `${CONTROL}, .conversation-question-other`;
 
 /**
  * Whether `key` is the start of words: a character that is no answer (1–9)
@@ -77,12 +86,7 @@ function goOn(card: HTMLElement, option: HTMLInputElement): void {
     .slice(here + 1)
     .find((one) => one.querySelector(":checked, [data-filled]") === null);
   if (open === undefined) primary(card)?.click();
-  else
-    open
-      .querySelector<HTMLElement>(
-        ".conversation-question-control, .conversation-question-other",
-      )
-      ?.focus();
+  else open.querySelector<HTMLElement>(ROWS)?.focus();
 }
 
 function primary(card: HTMLElement): HTMLButtonElement | null {
@@ -90,9 +94,6 @@ function primary(card: HTMLElement): HTMLButtonElement | null {
     '[data-kind="primary"]:not(:disabled)',
   );
 }
-
-/** What an arrow goes over in a question: its options, then the field for words of the person's own. */
-const ROWS = ".conversation-question-control, .conversation-question-other";
 
 /**
  * The key `event`, pressed with `target` of `card` having the keys. One that
@@ -108,11 +109,7 @@ function cardKey(
 ): void {
   const { key } = event;
   if (event.isDefaultPrevented() || isImeComposing(event.nativeEvent)) return;
-  if (key === "Escape") {
-    // Back to the composer, and not an interrupt: the surface would
-    // read the same key as "stop the turn".
-    event.preventDefault();
-    event.stopPropagation();
+  if (leavesBy(event)) {
     focusComposer();
     return;
   }
@@ -136,13 +133,13 @@ function cardKey(
     return;
   }
   if (typesText(target)) return;
-  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (isChord(event)) return;
   if (startsWords(key)) {
     // Moved as the key goes down, so the character is typed there.
     handover.write();
     return;
   }
-  if (!/^[1-9]$/u.test(key)) return;
+  if (!isAnswerDigit(key)) return;
   if (handover.early()) {
     if (event.repeat || !handover.write()) event.preventDefault();
     return;
@@ -216,7 +213,7 @@ function browserKey(
   at: HTMLElement,
   hold: CardHold,
 ): void {
-  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (isChord(event)) return;
   const option = at instanceof HTMLInputElement ? at : undefined;
   const { key } = event;
   if (key === "Tab") {
@@ -257,7 +254,8 @@ function browserKey(
       .closest(".conversation-question")
       ?.querySelectorAll<HTMLElement>(ROWS) ?? []),
   ];
-  const next = rows.at((rows.indexOf(option) + (up ? -1 : 1)) % rows.length);
+  const next =
+    rows[ringPlace(rows.indexOf(option) + (up ? -1 : 1), rows.length)];
   if (next === undefined || next === option) return;
   next.focus();
   // One answer is taken: going to an option is picking it, as with any radio.

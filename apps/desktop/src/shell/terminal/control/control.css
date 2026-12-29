@@ -130,10 +130,7 @@
   transform: translateY(calc(var(--history-top) * -1 * var(--space-3)));
 }
 
-/* That it is, and the way back to where the program writes. */
-.control-latest {
-  position: absolute;
-  right: var(--gutter);
-  bottom: var(--gutter);
+/* The way back to where the program writes (`BackToEnd`), in this order. */
+.control-terminal-shell > .mac-back-to-end {
   z-index: var(--control-z-notice);
 }

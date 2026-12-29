@@ -15,7 +15,7 @@ import { whoConnected, settledCaller } from "../../cli/whoConnected.js";
 import { OWN_SSH } from "../../terminal/ownSsh.js";
 import { cliBinaryPath } from "../appRoot.js";
 import { checkOrigin } from "../../cli/originOnRoad.js";
-import { agentId as parseAgentId, type AgentId } from "../../../model/ids.js";
+import { type AgentId } from "../../../model/ids.js";
 import type { ControlHandlers } from "../../cli/controlServer.js";
 import type { StartCommand } from "../../cli/tell/call.js";
 import type { MemberResume } from "../../orchestrator/memberWords.js";
@@ -145,8 +145,7 @@ export class CliTell implements Pick<ControlHandlers, "tell"> {
 		return settledCaller(
 			claimed,
 			connected,
-			(agentId) =>
-				this.#ports.model().workspaceForAgent(parseAgentId(agentId))?.id,
+			(agentId) => this.#ports.model().workspaceForAgent(agentId)?.id,
 		);
 	}
 

@@ -10,7 +10,6 @@ import { type GitHubItem, gitHubItemUrl, repositoryName } from "./github.js";
 import type { TaskCommandContext } from "../../../../packages/extension-api/devhub.js";
 import type { TaskId } from "./orchestrationIds.js";
 import type { WorkspaceId } from "./ids.js";
-import type { TaskCommandsWire } from "../ipc/extensionCommands.js";
 import type { TaskEntryManifest } from "./extensions/manifest.js";
 
 /** An entry offered on a task: its extension's, run with `context`. */
@@ -69,7 +68,7 @@ export function taskEntryLacks(
  * greyed). DevHub's own actions come before them, drawn by the caller.
  */
 export function taskCommandOffers(
-  extensions: readonly TaskCommandsWire[],
+  extensions: readonly ExtensionTaskEntries[],
   context: TaskCommandContext,
 ): readonly TaskCommandOffer[] {
   return extensions.flatMap((extension) =>
@@ -77,4 +76,10 @@ export function taskCommandOffers(
       .filter((entry) => taskEntryLacks(entry, context) === undefined)
       .map((entry) => ({ repository: extension.repository, entry })),
   );
+}
+
+/** One enabled extension's task entries, as the shell offers them. */
+export interface ExtensionTaskEntries {
+  readonly repository: string;
+  readonly entries: readonly TaskEntryManifest[];
 }

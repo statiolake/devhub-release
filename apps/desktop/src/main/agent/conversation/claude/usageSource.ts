@@ -1,12 +1,11 @@
 /** Claude's plan limits, asked of `claude -p`. */
 
-import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
+import { programJson } from "../../../../model/programSaid.js";
+import { usageRefused } from "../usageSource.js";
 import type { UsageReading } from "../../../../model/usage.js";
-import { Refusal } from "../../../../model/refusal.js";
 import {
 	type LineProcess,
 	PendingRequests,
-	saidBy,
 } from "../../../process/lineProcess.js";
 import type { UsageSource } from "../usageSource.js";
 import { decodeReceived } from "./decode.js";
@@ -63,30 +62,20 @@ export class ClaudeUsageSource implements UsageSource {
 		});
 		const outcome = await answer;
 		if (!outcome.ok) {
-			throw new Refusal(
-				`claude refused ${subtype}: ${outcome.error}`,
-				`Claude が使用量の問い合わせを断りました${saidBy(AGENT_KIND_NAMES.claude, outcome.error)}。`,
-			);
+			throw usageRefused("claude", subtype, outcome.error);
 		}
 		return outcome.payload;
 	}
 
 	#line(line: string): void {
 		try {
-			let type: unknown;
-			try {
-				type = (JSON.parse(line) as { type?: unknown }).type;
-			} catch {
-				throw new Error(
-					`claude wrote a line that is not JSON: ${line.slice(0, 200)}`,
-				);
-			}
+			const { type } = programJson("claude", line) as { type?: unknown };
 			if (type !== "control_response") return;
 			const decoded = decodeReceived(line, undefined);
 			if (decoded.type !== "control_response") {
 				throw new Error(`a control response decoded as ${decoded.type}`);
 			}
-			this.#pending.answer(decoded.requestId, decoded.outcome);
+			this.#pending.answer(decoded.controlId, decoded.outcome);
 		} catch (failure) {
 			// Read where it arrived, said where it is waited on: the reader
 			// stops on it.

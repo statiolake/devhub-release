@@ -16,8 +16,14 @@
  * it as `<tag>-<sha256>.tgz`: it is what is delivered to hosts.
  */
 
-import { parseRepositoryName } from "../../model/github.js";
-import { createHash } from "node:crypto";
+import type { ProgramSaid } from "../../model/endedWords.js";
+import { sha256Hex } from "../../model/sha256.js";
+import { isRecord } from "../../model/record.js";
+import {
+	parseRepositoryName,
+	notRepositoryName,
+	sameGitHubName,
+} from "../../model/github.js";
 import {
 	existsSync,
 	mkdirSync,
@@ -42,11 +48,12 @@ import {
 	type InstalledVersion,
 } from "./installed.js";
 import type { ExtensionLock } from "./lock.js";
-import { readTgz, writeFiles, type TarFile } from "./tgz.js";
+import { readTgz, writeFiles } from "./tgz.js";
 import { credentialsMissing, runGh } from "../shell/ghCli.js";
 import { replaceDirectory, writeFileAtomic } from "../../model/atomicFile.js";
 import { Refusal } from "../../model/refusal.js";
 import { programWhy } from "../../model/programSaid.js";
+import type { TarFile } from "../tar.js";
 
 export const EXTENSION_ASSET = "devhub-extension.tgz";
 
@@ -56,14 +63,8 @@ const RELEASE_PREDICATE = "https://in-toto.io/attestation/release/";
 /** A tag is an argument to `gh`: never one that could be read as a flag. */
 const TAG = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/u;
 
-export interface GhResult {
-	readonly code: number | null;
-	readonly stdout: string;
-	readonly stderr: string;
-}
-
 /** Runs the person's `gh`. */
-export type RunGh = (args: readonly string[]) => Promise<GhResult>;
+export type RunGh = (args: readonly string[]) => Promise<ProgramSaid>;
 
 const GH_TIMEOUT_MS = 120_000;
 
@@ -119,10 +120,6 @@ export interface InstallEnvironment {
 	readonly now?: () => Date;
 }
 
-export function sha256Of(bytes: Uint8Array): string {
-	return createHash("sha256").update(bytes).digest("hex");
-}
-
 /**
  * What an asset must be to be an extension, checked before anything is
  * unpacked or locked. Throws `InstallRefused`.
@@ -171,10 +168,7 @@ export async function installExtension(
 	tag: string,
 ): Promise<InstalledVersion> {
 	if (parseRepositoryName(repository) === undefined) {
-		throw new InstallRefused(
-			`"${repository}" は owner/repo の形式ではありません`,
-			"invalid",
-		);
+		throw new InstallRefused(notRepositoryName(repository), "invalid");
 	}
 	if (!TAG.test(tag)) {
 		throw new InstallRefused(
@@ -211,7 +205,7 @@ export async function installExtension(
 			repository,
 			tag,
 			assetPath,
-			sha256Of(bytes),
+			sha256Hex(bytes),
 		);
 		return await install(environment, repository, tag, bytes);
 	} finally {
@@ -247,8 +241,7 @@ async function requireImmutable(
 		);
 	}
 	if (
-		typeof release !== "object" ||
-		release === null ||
+		!isRecord(release) ||
 		(release as { immutable?: unknown }).immutable !== true
 	) {
 		throw new InstallRefused(
@@ -336,7 +329,7 @@ async function verifyAttestation(
 	const attestedRepository = statement.predicate?.repository;
 	if (
 		typeof attestedRepository !== "string" ||
-		attestedRepository.toLowerCase() !== repository.toLowerCase()
+		!sameGitHubName(attestedRepository, repository)
 	) {
 		throw refuse(
 			`アテステーションは ${String(attestedRepository)} 向けで、${repository} 向けではありません`,
@@ -366,7 +359,7 @@ async function install(
 	tag: string,
 	bytes: Uint8Array,
 ): Promise<InstalledVersion> {
-	const sha256 = sha256Of(bytes);
+	const sha256 = sha256Hex(bytes);
 	const checked = environment.lock.check(repository, tag, sha256);
 	if (checked.kind === "moved") {
 		throw new InstallRefused(checked.message, "moved");

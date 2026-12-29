@@ -4,6 +4,7 @@
  * again; a page asked for with the keys has them, the Workspace in view.
  */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
 import { aPageId } from "../../model/ids.testKit.js";
 import type { PageId } from "../../model/pageId.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,11 +18,9 @@ import type { TreeLayout } from "../pane/treeLayout.js";
 import type { EnabledExtensions } from "./enabledExtensions.js";
 import type { KeyboardPlace } from "./keyboardPlace.js";
 import type { BoardNotice } from "./noticeBoard.js";
-import { noticesInto } from "./notices.testKit.js";
+import { retried, noticesInto } from "./notices.testKit.js";
 import { PagesShown, type PagesShownPorts } from "./pagesShown.js";
 import { fakeOf } from "../../model/fake.testKit.js";
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function world() {
 	const model = scratchModel();
@@ -41,7 +40,7 @@ function world() {
 		}),
 		extensions: fakeOf<EnabledExtensions>("EnabledExtensions", {
 			pointToSettings: () => false,
-			withPage: [],
+			pages: [],
 		}),
 		layout: () => fakeOf<TreeLayout>("TreeLayout", { show }),
 		dispatch: (intent) => {
@@ -54,15 +53,6 @@ function world() {
 		...{ pages, model, workspace, noted, cameForward },
 		...{ dispatched, show, placed },
 	};
-}
-
-/** The one 「再試行」 on `notice`, run. */
-function retried(notice: BoardNotice | undefined): unknown {
-	const actions = (notice?.actions ?? []).filter(
-		(action) => action.label === "再試行",
-	);
-	expect(actions).toHaveLength(1);
-	return actions[0]?.run();
 }
 
 beforeEach(() => {
@@ -196,10 +186,10 @@ describe("a page that did not open", () => {
 			workspaceId: workspace.id,
 			page: "browser",
 		});
-		await settle();
+		await nextMoment();
 		expect(cameForward).toHaveBeenCalledTimes(1);
 		retried(noted[0]);
-		await settle();
+		await nextMoment();
 		expect(shown.mock.calls).toEqual([
 			[workspace.id, "browser", { focus: true }],
 			[workspace.id, "browser", { focus: true }],
@@ -218,7 +208,7 @@ describe("a page that did not open", () => {
 			workspaceId: row.id,
 			page: "group",
 		});
-		await settle();
+		await nextMoment();
 		expect(inPane).not.toHaveBeenCalled();
 		expect(noted).toEqual([
 			expect.objectContaining({
@@ -235,7 +225,7 @@ describe("a page that did not open", () => {
 			workspaceId: workspace.id,
 			page: "group",
 		});
-		await settle();
+		await nextMoment();
 		expect(inPane).toHaveBeenCalledTimes(1);
 		expect(noted).toHaveLength(1);
 	});
@@ -247,9 +237,9 @@ describe("a page that did not open", () => {
 			.mockRejectedValueOnce(new Error("its frame did not load"))
 			.mockResolvedValue(undefined);
 		pages.showPage(workspace.id, "acme/charts");
-		await settle();
+		await nextMoment();
 		retried(noted[0]);
-		await settle();
+		await nextMoment();
 		expect(shown.mock.calls).toEqual([
 			[workspace.id, "acme/charts"],
 			[workspace.id, "acme/charts"],

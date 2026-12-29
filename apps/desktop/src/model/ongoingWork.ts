@@ -13,11 +13,15 @@
  * (`Agent.draftEnds`).
  */
 
+import { RECENTLY_CLOSED_LABEL } from "./recentlyClosed.js";
 import { cutTo } from "./cutText.js";
 import { isFollowedKind, type AgentProfile } from "./agentProfile.js";
 import type { Agent } from "./agent.js";
 import { goalGoesOn, type AgentGoal } from "./goal.js";
 import { loopGoesOn, type ShownLoop } from "./agentLoop.js";
+
+/** Lets a paused goal or loop go on (`StandingBar.tsx`). */
+export const RESUME_LABEL = "再開";
 
 /** Each by its first words; absent while there is none that goes on. */
 export interface OngoingWork {
@@ -52,10 +56,14 @@ export function ongoingWork(of: {
   };
 }
 
+/** What ends with an Agent, to an Agent (`said`) and to the person (`shown`). */
+export interface LossWords {
+  readonly said: string;
+  readonly shown: string;
+}
+
 /** What ends with it, said to each reader (`EndLoss`); undefined: nothing goes on. */
-export function ongoingLoss(
-  of: OngoingWork,
-): { readonly said: string; readonly shown: string } | undefined {
+export function ongoingLoss(of: OngoingWork): LossWords | undefined {
   const { loop, goal, undelivered, draftEnds } = of;
   const each = (
     say: (what: "loop" | "goal", name: string) => string,
@@ -117,7 +125,7 @@ export function agentsComeBack(agents: readonly ClosingAgent[]): string {
   const stays =
     back.length === 0
       ? ""
-      : `${back.length === agents.length ? "" : "開き直せる"}会話は残り、「最近閉じた項目」から開き直せます。`;
+      : `${back.length === agents.length ? "" : "開き直せる"}会話は残り、「${RECENTLY_CLOSED_LABEL}」から開き直せます。`;
   return `${stays}${ongoingReturns(agents)}`;
 }
 
@@ -144,7 +152,7 @@ export function ongoingReturns(agents: readonly ClosingAgent[]): string {
   return [
     paused === ""
       ? ""
-      : `開き直すと、${paused}は一時停止していて、「再開」を押すと続きます。`,
+      : `開き直すと、${paused}は一時停止していて、「${RESUME_LABEL}」を押すと続きます。`,
     claudes
       ? "Claude Code の目標は、開き直して次のメッセージを送ると続きます。"
       : "",

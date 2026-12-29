@@ -138,9 +138,7 @@ export function partsForEvent(
   manifest: ExtensionManifest,
   event: ActivationEvent,
 ): readonly PartRole[] {
-  const present = PART_ROLES.filter(
-    (role) => manifest.parts[role] !== undefined,
-  );
+  const present = rolesOf(manifest);
   if (event === "page") return manifest.page && manifest.parts.ui ? ["ui"] : [];
   if (event === "command")
     return manifest.command ? [manifest.command.part] : [];
@@ -176,4 +174,11 @@ export function runsFolderCode(part: PartManifest, root: string): boolean {
   return (
     given && (node.exec.length > 0 || part.capabilities.includes("terminal"))
   );
+}
+
+/** The parts `manifest` has, by their roles, in the roles' order. */
+export function rolesOf(
+  manifest: Pick<ExtensionManifest, "parts">,
+): readonly PartRole[] {
+  return PART_ROLES.filter((role) => manifest.parts[role] !== undefined);
 }

@@ -1,4 +1,4 @@
-import { isHomeOrAbsolutePath } from "../homePath.js";
+import { isHomeOrAbsolutePath, HOME_OR_ABSOLUTE_WORDS } from "../homePath.js";
 import { setting, type ConfigTable } from "./declare.js";
 
 /** `[projects]`: where new projects go. */
@@ -24,7 +24,7 @@ export const PROJECTS = {
         row: {
           label: "フォルダ",
           name: "プロジェクトのフォルダ",
-          help: "絶対パス、または ~/ で始まるパス。",
+          help: `${HOME_OR_ABSOLUTE_WORDS}。`,
           placeholder: "最初のフォルダソースから",
           mono: true,
         },

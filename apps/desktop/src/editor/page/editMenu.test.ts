@@ -1,3 +1,4 @@
+import { anEditorBinding } from "../../model/keybindings.testKit";
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "../core/builtins";
 import { parseKeys } from "../core/keys";
@@ -25,13 +26,13 @@ const facts = (
 const byId = (f: EditMenuFacts) =>
   Object.fromEntries(editMenu(f).map((item) => [item.id, item]));
 
-const bind = (keys: string, command: string): EditorBinding => ({
-  place: "normal",
-  keys: parseKeys(keys),
-  command,
-  args: [],
-  source: ["keybindings", 0],
-});
+const bind = (keys: string, command: string): EditorBinding =>
+  anEditorBinding({
+    place: "normal",
+    keys: parseKeys(keys),
+    command,
+    source: ["keybindings", 0],
+  });
 
 describe("the right-click menu", () => {
   it("lists the clipboard's items, then the language server's, then the diagnostics', each by its act's title and keys", () => {

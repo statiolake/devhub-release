@@ -3,6 +3,9 @@
  * by the DevHub of tomorrow, and written by the one of yesterday.
  */
 
+import { agentIdWritten } from "../../model/ids.js";
+import { anAgentId } from "../../model/ids.testKit.js";
+import { aLoginEntry } from "../secrets/logins.testKit.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -16,7 +19,9 @@ import { WebSessions } from "../web/webSessions.js";
 
 const NOTES = {
 	key: "notes",
+	called: "",
 	lost: "メモは空から始めます",
+	id: agentIdWritten,
 	decode: (value: unknown) => value,
 };
 const LOCKED = {
@@ -38,23 +43,32 @@ const FILES: Record<
 > = {
 	"notes.json": {
 		write: (path) => {
-			AgentRecords.load(path, NOTES, () => new Set(["a1"])).records.set("a1", {
+			AgentRecords.load(
+				path,
+				NOTES,
+				() => new Set([anAgentId("a1")]),
+			).records.set(anAgentId("a1"), {
 				text: "x",
 			});
 		},
 		read: (path) =>
-			AgentRecords.load(path, NOTES, () => new Set(["a1"])).records.get("a1"),
+			AgentRecords.load(
+				path,
+				NOTES,
+				() => new Set([anAgentId("a1")]),
+			).records.get(anAgentId("a1")),
 		holds: { version: 1, notes: { a1: { text: "x" } } },
 		gives: { text: "x" },
 	},
 	"logins.json": {
 		write: (path) => {
-			new LoginBook(path).add({
-				ref: "devhub://local/example",
-				origins: ["https://example.com"],
-				user: "alice",
-				hints: [],
-			});
+			new LoginBook(path).add(
+				aLoginEntry({
+					ref: "devhub://local/example",
+					origins: ["https://example.com"],
+					user: "alice",
+				}),
+			);
 		},
 		read: (path) => new LoginBook(path).list().map((one) => one.user),
 		holds: {

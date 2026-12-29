@@ -93,13 +93,13 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   // an Agent's grants put back to the settings (`agent_access_reset`).
   { source: "shell/components/CheckMenu.tsx", presses: { primitive: 2 } },
   // A row of a list walked from a field takes what its list hands it.
+  { source: "shell/components/BackToEnd.tsx", presses: { primitive: 1 } },
   { source: "shell/components/ListRow.tsx", presses: { primitive: 1 } },
   { source: "shell/components/PlaceChip.tsx", presses: { primitive: 1 } },
+  { source: "shell/components/Segmented.tsx", presses: { primitive: 1 } },
   // A row marked, a row's fold.
-  { source: "shell/components/TreeTable.tsx", presses: { view: 2 } },
+  { source: "shell/components/TreeTable.tsx", presses: { view: 3 } },
   { source: "shell/components/shell/Dialog.tsx", presses: { answer: 1 } },
-  // Where it looks (its scope); its rows are the list's row.
-  { source: "shell/components/shell/Picker.tsx", presses: { view: 1 } },
   {
     source: "shell/components/shell/SurfaceState.tsx",
     presses: { primitive: 1 },
@@ -124,7 +124,7 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   { source: "shell/conversation/Confirm.tsx", presses: { answer: 2 } },
   {
     source: "shell/conversation/ConversationSurface.tsx",
-    presses: { view: 2 },
+    presses: { view: 1 },
   },
   { source: "shell/conversation/CopyButton.tsx", presses: { content: 1 } },
   { source: "shell/conversation/CopyDetail.tsx", presses: { content: 1 } },
@@ -133,7 +133,6 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
     presses: { answer: 1 },
   },
   { source: "shell/conversation/Diagram.tsx", presses: { content: 1 } },
-  { source: "shell/conversation/DiffPreview.tsx", presses: { view: 1 } },
   { source: "shell/conversation/EntryParts.tsx", presses: { view: 1 } },
   { source: "shell/conversation/FieldDictation.tsx", presses: { answer: 3 } },
   { source: "shell/conversation/FileEmbed.tsx", presses: { content: 1 } },
@@ -152,8 +151,10 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   },
   { source: "shell/conversation/MessageBox.tsx", presses: { answer: 2 } },
   { source: "shell/conversation/Picture.tsx", presses: { primitive: 2 } },
-  { source: "shell/conversation/Preview.tsx", presses: { view: 1 } },
-  { source: "shell/conversation/PreviewFigure.tsx", presses: { content: 2 } },
+  {
+    source: "shell/conversation/PreviewFigure.tsx",
+    presses: { view: 1, content: 2 },
+  },
   {
     source: "shell/conversation/QueuedMessages.tsx",
     presses: { row: 3, answer: 2 },
@@ -180,7 +181,7 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
     source: "shell/conversation/UserView.tsx",
     presses: { view: 1, answer: 1 },
   },
-  { source: "shell/conversation/pathLinks.tsx", presses: { content: 2 } },
+  { source: "shell/conversation/pathLinks.tsx", presses: { content: 1 } },
   // A comment's send and its removal.
   {
     source: "shell/pageHost/BrowserComments.tsx",
@@ -195,11 +196,11 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   { source: "shell/pageHost/BrowserTabs.tsx", presses: { row: 3, view: 1 } },
   {
     // Its acts on its page are its commands (`browser_*`, and 引き継ぐ /
-    // 返す `browser_take_over`); what is left is the + menu, and its icon
-    // button.
+    // 返す `browser_take_over`); what is left is the + menu, the field for
+    // words with the hand-back, and its icon button.
     source: "shell/pageHost/BrowserToolbar.tsx",
     runs: ["run", "then", "press"],
-    presses: { view: 1, primitive: 1 },
+    presses: { view: 2, primitive: 1 },
   },
   { source: "shell/pageHost/GroupPage.tsx", presses: { row: 3, answer: 3 } },
   // A pane's presses are `pane` lines (`act`, `paneCommands.ts`).
@@ -211,14 +212,6 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   // (`browser_access_*`; a terminal's, its `pane access` line), and its
   // press.
   { source: "shell/statusBar/StatusBar.tsx", presses: { primitive: 1 } },
-  {
-    source: "shell/statusBar/StatusItemParts.tsx",
-    presses: { primitive: 1 },
-  },
-  {
-    source: "shell/terminal/control/ControlTerminalSurface.tsx",
-    presses: { view: 1 },
-  },
   { source: "shell/toasts/NoticeParts.tsx", presses: { row: 2 } },
   // Its links and its path's copy; and, beside a meter, the key that line is
   // about registered or read again (`register_secret` opens the page with no
@@ -263,7 +256,7 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   // The search's ways to a found row and to a found screen are views.
   {
     source: "settings/controls.tsx",
-    presses: { setting: 2, view: 4, settings: 1 },
+    presses: { setting: 2, view: 3, settings: 1 },
   },
   { source: "settings/ActionsSection.tsx", presses: { view: 1 } },
   {
@@ -280,16 +273,15 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   // process's own act on its row.
   {
     source: "taskManager/TaskManagerApp.tsx",
-    presses: { view: 4, row: 1, content: 1 },
+    presses: { row: 1, content: 1 },
   },
-  { source: "tokenManager/TokensView.tsx", presses: { view: 2, content: 1 } },
+  { source: "tokenManager/TokensView.tsx", presses: { content: 1 } },
   // 引き継ぐ over the one page an Agent operates: it takes that page's
   // browser over, as the pane's toolbar does; `browser_take_over` toggles
   // the selected Workspace's, and would hand it back on a second press.
   { source: "pageOverlay/PageOverlayApp.tsx", presses: { row: 1 } },
   // The phone's own page (its shared pages' presses are counted above).
   { source: "web/SignIn.tsx", presses: { phone: 1 } },
-  { source: "web/Sheet.tsx", presses: { primitive: 1 } },
   { source: "web/StatusSheet.tsx", presses: { view: 2, primitive: 1 } },
   { source: "web/WebApp.tsx", presses: { phone: 2 } },
   { source: "web/phoneUi.tsx", presses: { phone: 1, answer: 4 } },

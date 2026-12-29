@@ -14,7 +14,7 @@ import {
   resolveLanguage,
 } from "./languageConfig";
 import { monaco } from "./load";
-import { LARGE_MODEL_LINES } from "./options";
+import { LARGE_MODEL_LINES } from "./largeModel";
 
 beforeAll(monacoUnderJsdom);
 

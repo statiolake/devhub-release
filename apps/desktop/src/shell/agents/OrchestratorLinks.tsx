@@ -4,7 +4,7 @@
  * Issue or a pull request do.
  */
 
-import { parseGitHubItemUrl } from "../../model/github";
+import { parseGitHubItemUrl, ITEM_KIND_WORDS } from "../../model/github";
 import type { LinkTarget } from "../../ipc/links";
 import { textParts } from "../../model/textParts";
 import { findUrls } from "../../model/urlText";
@@ -77,7 +77,7 @@ export function TargetChips({
 /** A row's click, Enter and right-click menu: the item in DevHub's browser. */
 export function useItemMenus(
   target?: LinkTarget,
-): (url: string) => ItemRowMenu {
+): (url: string) => Required<ItemRowMenu> {
   const reportFailure = useAgentsPart("reportFailure");
   const bridge = shellBridge();
   return (url) => ({
@@ -107,21 +107,12 @@ export function LinkChip({
   /** Its task's Workspace, whose browser it opens in (`taskLinkTarget`). */
   readonly target?: LinkTarget | undefined;
 }) {
-  const reportFailure = useAgentsPart("reportFailure");
+  const menuOf = useItemMenus(target);
   const read = useBoardTitles().item(link)?.title;
   if (isDevhubLink(link)) return <DevhubLink href={link} />;
   const label = given ?? read;
-  const bridge = shellBridge();
   // The conversation's link menu: the two browsers, Copy Link (`linkMenu.ts`).
-  const menu = linkMenuHandlers(
-    () =>
-      urlMenu(link, {
-        openLink: (url, where) => bridge.openLink(url, target, where),
-        copyText: (text) => bridge.copyText(text),
-      }),
-    (request) => bridge.showContextMenu(request),
-    reportFailure,
-  );
+  const menu = menuOf(link);
   return (
     <a
       href={link}
@@ -131,7 +122,7 @@ export function LinkChip({
       title={label === undefined ? link : `${linkLabel(link)} — ${link}`}
       onClick={(event) => {
         event.preventDefault();
-        void bridge.openLink(link, target).catch(reportFailure);
+        menu.open();
       }}
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.onKeyDown}
@@ -144,7 +135,7 @@ export function LinkChip({
 function linkLabel(link: string): string {
   const item = parseGitHubItemUrl(link);
   if (item !== undefined)
-    return `${item.kind === "pull" ? "PR" : "Issue"} ${item.repository}#${String(item.number)}`;
+    return `${ITEM_KIND_WORDS[item.kind]} ${item.repository}#${String(item.number)}`;
   try {
     return new URL(link).hostname;
   } catch {

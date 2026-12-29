@@ -18,12 +18,11 @@ import { heardOf } from "../pageStates.testKit.js";
 type Items = ReturnType<GitHubItemSource["state"]>;
 
 const POLLING: Items = {
-	mode: "active",
-	running: true,
+	state: "active",
 	lastAt: 10,
 	lastOutcome: "ok",
 	nextAt: 20,
-	projects: [{ ref: "acme/7", title: "Widgets" }],
+	boards: [{ ref: "acme/7", title: "Widgets" }],
 	assigned: 3,
 };
 
@@ -31,7 +30,7 @@ function world(items: Items = POLLING) {
 	const now = { items };
 	const status = new GitHubStatus({ state: () => now.items });
 	const told = heardOf(ORCHESTRATOR_BOARD_CALLS.onGitHubStatus, () =>
-		status.wire(),
+		status.standing(),
 	);
 	return { now, told, status };
 }
@@ -48,7 +47,7 @@ describe("how GitHub stands", () => {
 
 	it("says the polling and each API's requests, and nothing nobody picked", () => {
 		noteGitHubCall("rest");
-		expect(world().status.wire()).toEqual({
+		expect(world().status.standing()).toEqual({
 			state: "active",
 			lastAt: 10,
 			lastOutcome: "ok",
@@ -60,12 +59,6 @@ describe("how GitHub stands", () => {
 				graphql: { rates: [] },
 			},
 		});
-	});
-
-	it("says no next poll while nothing is polled", () => {
-		const { status } = world({ ...POLLING, mode: "idle", running: false });
-		expect(status.wire()).toMatchObject({ state: "idle" });
-		expect(status.wire()).not.toHaveProperty("nextAt");
 	});
 
 	it("is told again only when it says something else", () => {

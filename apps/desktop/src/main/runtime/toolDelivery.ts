@@ -32,13 +32,11 @@
  * host on the next desk.
  */
 
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Reason, Refusal } from "../../model/refusal.js";
 import { type HostBuiltTool, programInTool } from "../shell/appRoot.js";
-import { appCopyDamaged, appLacks, appLacksFor } from "./appPrograms.js";
+import { appLacks, appLacksFor, appCopy } from "./appPrograms.js";
 
 /** What DevHub delivers: the bundled tools for hosts, and its own command. */
 export type HostTool = HostBuiltTool | "devhub";
@@ -106,8 +104,12 @@ export function toolVersionArgument(tool: HostTool): string {
 	}
 }
 
+const HOST_TOOLS_MANIFEST = "manifest.json";
+
 /** `out/host-tools/manifest.json`, as `fetch-binaries.mjs` writes it. */
 export interface HostToolsManifest {
+	/** The key `scripts/build_tools.py` names the bundled OpenSSH by. */
+	readonly opensshKey?: string;
 	readonly tools: Readonly<
 		Partial<
 			Record<
@@ -131,6 +133,17 @@ export interface HostToolsManifest {
 	>;
 }
 
+/** The manifest in the host tools' directory `root`; undefined when this build made none. */
+export function hostToolsManifest(root: string): HostToolsManifest | undefined {
+	try {
+		return JSON.parse(
+			readFileSync(join(root, HOST_TOOLS_MANIFEST), "utf8"),
+		) as HostToolsManifest;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * One tool from the app's `out/host-tools`.
  *
@@ -150,13 +163,8 @@ export class BundledArchiveDelivery implements ToolDelivery {
 		this.tool = tool;
 		this.directory = directory;
 		this.#root = root;
-		const path = join(root, "manifest.json");
-		let manifest: HostToolsManifest | undefined;
-		try {
-			manifest = JSON.parse(readFileSync(path, "utf8")) as HostToolsManifest;
-		} catch {
-			manifest = undefined;
-		}
+		const path = join(root, HOST_TOOLS_MANIFEST);
+		const manifest = hostToolsManifest(root);
 		this.#entry = manifest?.tools[tool];
 		this.version = this.#entry?.version ?? "";
 		this.#missing =
@@ -187,11 +195,7 @@ export class BundledArchiveDelivery implements ToolDelivery {
 			);
 		}
 		const path = join(this.#root, bundled.file);
-		const bytes = new Uint8Array(await readFile(path));
-		const digest = createHash("sha256").update(bytes).digest("hex");
-		if (digest !== bundled.sha256) {
-			throw appCopyDamaged(this.tool, path, digest, bundled.sha256);
-		}
+		const bytes = await appCopy(this.tool, path, bundled.sha256);
 		return {
 			bytes,
 			topLevelDirectory: bundled.topLevelDirectory,

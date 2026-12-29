@@ -8,15 +8,17 @@
 import type { SlashCommand } from "./conversation.js";
 import { GOAL_COMMAND, goalHint, type GoalControls } from "./goal.js";
 
+const MODE_IS = "確認なしでできることを選ぶ";
+
 const COMMANDS = {
   model: { route: "model", description: "モデルを選ぶ" },
   effort: { route: "effort", description: "推論の強さを選ぶ" },
   // The one setting each CLI has a word of its own for.
   permissions: {
     route: "mode",
-    description: "確認なしでできることを選ぶ",
+    description: MODE_IS,
   },
-  approvals: { route: "mode", description: "確認なしでできることを選ぶ" },
+  approvals: { route: "mode", description: MODE_IS },
   resume: {
     route: "resume",
     description: "このワークスペースの以前のセッションを続ける",

@@ -6,11 +6,10 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { AgentFailure } from "../../model/agentFailure.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
-import { AgentProfile } from "../../model/agentProfile.js";
+import { agentId, workspaceId } from "../../model/ids.js";
 import { Workspace, type WorkspaceState } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import type { UserIntent } from "../../model/intents.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import type { CliTerminals } from "./agentCliTerminal.js";
@@ -49,18 +48,7 @@ function world({
 	if (state?.kind === "failed") model.workspaceOpeningFailed(WS, state.detail);
 	if (state?.kind === "unavailable")
 		model.markWorkspaceUnavailable(WS, state.reason);
-	if (agent)
-		addRunningAgent(
-			model,
-			WS,
-			AGENT,
-			AgentProfile.create(
-				agentProfileId("claude"),
-				"Claude",
-				"claude",
-				"claude",
-			),
-		);
+	if (agent) addRunningAgent(model, WS, AGENT, claude);
 	if (failure !== undefined) model.agent(AGENT)?.fail(failure);
 	const followAgain = vi.fn(() => Promise.resolve());
 	const restartAgent = vi.fn(() => Promise.resolve());

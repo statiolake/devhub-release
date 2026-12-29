@@ -11,7 +11,9 @@
  * attaches it again.
  */
 
-import type { AgentId } from "../../model/ids";
+import { RESUME_SESSION_LABEL } from "../../model/noticeWords";
+import { repositoryOf } from "../../model/workspaceRepository";
+import type { AgentId, WorkspaceId } from "../../model/ids";
 import type { CredentialAnswer } from "../../ipc/secretQuestions";
 import { STOPPED_WORD } from "../../model/stoppedAgent";
 import { useStatusItems } from "../statusBar/registry";
@@ -32,7 +34,11 @@ import {
 import type { AgentWire } from "../../ipc/appShell";
 import type { AgentFailureNotice } from "../../model/agentFailureNotice";
 import type { Stopped } from "../components/shell/AgentStopped";
-import { DIRECT_TALK_MODE, DIRECT_TALK_STATE } from "../../model/directTalk";
+import {
+  DIRECT_TALK_MODE,
+  DIRECT_TALK_STATE,
+  HOLDS_THE_REST,
+} from "../../model/directTalk";
 import { ComposerFooterExtra } from "../conversation/BackgroundTasks";
 import { CredentialQuestions } from "../conversation/CredentialQuestionCard";
 import { StatusMark } from "../components/StatusMark";
@@ -65,7 +71,7 @@ import { useConversation } from "./useConversation";
  * window's status bar and the phone's status sheet: its name, and what it
  * does on and off.
  */
-const DIRECT_TALK_ON_TITLE = `${DIRECT_TALK_MODE}: Orchestrator からの指示を保留中。オフにすると、入力欄の文があればそれを先に送り、保留していた指示を送る。`;
+const DIRECT_TALK_ON_TITLE = `${DIRECT_TALK_MODE}: ${HOLDS_THE_REST}。オフにすると、入力欄の文があればそれを先に送り、保留していた指示を送る。`;
 const DIRECT_TALK_OFF_TITLE = `${DIRECT_TALK_MODE}: 直接入力すると自動でオンになり、Orchestrator からの指示を保留する。`;
 
 /**
@@ -77,7 +83,7 @@ const DIRECT_TALK_LINE = (
   <div className="conversation-footer-row conversation-direct">
     <StatusMark
       status="direct"
-      word={`${DIRECT_TALK_STATE}: Orchestrator からの指示を保留中`}
+      word={`${DIRECT_TALK_STATE}: ${HOLDS_THE_REST}`}
       worded
     />
   </div>
@@ -102,7 +108,7 @@ export function ConversationPane({
 }: {
   readonly agentId: AgentId;
   /** The Agent's Workspace: whose GitHub repository a bare `#12` is in. */
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   readonly label: string;
   /** The CLI's name, for what `/resume` says about its sessions. */
   readonly cli: string;
@@ -156,9 +162,7 @@ export function ConversationPane({
   // A page with no board (a pane drawn alone): none.
   const orchestration = board?.agentStates[agentId];
   const reportFailure = useLiveFailure(reportAppFailure);
-  const row = repositoryStatus.workspaces.find(
-    (entry) => entry.workspaceId === workspaceId,
-  );
+  const row = repositoryOf(repositoryStatus, workspaceId);
   const issues = useMemo(
     () => issuePlaceOf(row, repositoryStatus.workspaces),
     [row, repositoryStatus.workspaces],
@@ -365,10 +369,10 @@ export function ConversationPane({
   // the right, quiet at rest, lit while on. The Workspace's terminal and
   // browser access stand where those surfaces have the keys, not here
   // (`statusBar/agentAccess.tsx`).
-  const orchestrated = orchestration?.orchestrated === true;
+  const canDirectTalk = orchestration?.canDirectTalk === true;
   const direct = orchestration?.direct === true;
   useStatusItems(`conversation:${agentId}`, [
-    ...(orchestrated && !hidden
+    ...(canDirectTalk && !hidden
       ? [
           {
             id: "conversation.direct",
@@ -460,7 +464,7 @@ export function ConversationPane({
     <>
       <CredentialQuestions.Provider value={credentialCards}>
         <ComposerFooterExtra.Provider
-          value={orchestrated && direct ? DIRECT_TALK_LINE : null}
+          value={canDirectTalk && direct ? DIRECT_TALK_LINE : null}
         >
           {surface}
         </ComposerFooterExtra.Provider>
@@ -479,7 +483,7 @@ export function ConversationPane({
           Agent then goes on with in place of the one it is in. */}
       {resuming && !hidden ? (
         <SessionPicker
-          title="セッションを再開"
+          title={RESUME_SESSION_LABEL}
           question={`${label} はどの以前のセッションを続けますか？ 現在のセッションはそのまま残ります。`}
           cli={cli}
           source={sessions}

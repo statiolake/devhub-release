@@ -20,12 +20,16 @@
 import type { ReactNode } from "react";
 import { agoWords } from "../../model/clockTime";
 import { type Raised, raisedMark } from "../../model/raised";
+import { recommendedWords } from "../../model/screener";
 
 /** A special action: a button main carries out by rule (`run`). */
 export interface SpecialAction {
   readonly label: string;
   readonly run: () => Promise<void>;
 }
+
+/** Where a report is shown: the graph's popover, or the task's page. */
+export type ReportPlace = "popover" | "page";
 
 export function ReportCard({
   raised,
@@ -43,7 +47,7 @@ export function ReportCard({
   readonly raised: Raised;
   readonly title: string;
   /** The graph's popover, or the task's page. */
-  readonly place: "popover" | "page";
+  readonly place: ReportPlace;
   /** When it was raised. */
   readonly at: number;
   readonly now: number;
@@ -80,7 +84,7 @@ export function ReportCard({
       <p className="orchestrator-popover-recommend">
         {/* No reversible mark: an escalation has no such flag, its kind
             says what the answer does (docs/orchestrator.md, "The kinds"). */}
-        推奨: {recommendation}
+        {recommendedWords(recommendation)}
       </p>
     );
   const className = `orchestrator-report ${kind === "trouble" ? "orchestrator-trouble" : "orchestrator-question"}`;

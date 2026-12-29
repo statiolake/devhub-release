@@ -22,6 +22,7 @@
  * lost, and the next one is opened at once: that DevHub is there is known.
  */
 
+import { sameJson } from "../model/jsonValue";
 import { KeyedListeners, Listeners } from "../model/listeners";
 import { LINK_CUT } from "./linkWords";
 import { HeardState } from "../ipc/heardState";
@@ -196,6 +197,11 @@ export class Link implements PushStream {
     this.#phase = "ended";
   }
 
+  /** The stream is open, and nothing doubts it. */
+  #isHeard(): boolean {
+    return this.#phase === "open" && this.#question === undefined;
+  }
+
   /**
    * DevHub takes nothing from this page, being of another build: nothing more
    * is opened, and what waits to be asked is, to be told so.
@@ -210,8 +216,7 @@ export class Link implements PushStream {
 
   /** Something gives reason to think the stream is gone: ask it now. One that is known to be is tried again in its time. */
   readonly doubt = (): void => {
-    if (this.#phase === "open" && this.#question === undefined)
-      void this.#ask();
+    if (this.#isHeard()) void this.#ask();
   };
 
   /** DevHub answered something the page asked it: it is there again, and nothing is to be waited for. */
@@ -230,8 +235,7 @@ export class Link implements PushStream {
    * well when none will be, DevHub being of another build: it answers so.
    */
   open(): Promise<void> {
-    return this.#anotherBuild ||
-      (this.#phase === "open" && this.#question === undefined)
+    return this.#anotherBuild || this.#isHeard()
       ? Promise.resolve()
       : new Promise((resolve) => this.#openWaiters.push(resolve));
   }
@@ -459,7 +463,7 @@ export class Link implements PushStream {
                 ? { reason: this.#why }
                 : {}),
             };
-    if (JSON.stringify(next) === JSON.stringify(this.#state)) return;
+    if (sameJson(next, this.#state)) return;
     this.#state = next;
     this.#watchers.tell();
   }

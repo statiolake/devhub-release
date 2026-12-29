@@ -4,6 +4,8 @@
  * writes to `.devhub/editor-settings.toml`, in place.
  */
 
+import { command as GIT } from "../shell/gitRepository.testKit.js";
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import {
 	chmod,
 	mkdir,
@@ -14,6 +16,7 @@ import {
 	symlink,
 	writeFile,
 } from "node:fs/promises";
+import { settingsFileHas } from "../../model/configTables/index.js";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,9 +40,8 @@ import {
 import { settingsProgram } from "../../extensionHost/lsp/interpreters.js";
 import { LocalRuntime } from "../runtime/local.js";
 import type { FileAsk } from "../runtime/wholeFile.js";
-import { localRuntime } from "../runtime/registry.js";
 import { pathMapFromMounts } from "../runtime/pathMap.js";
-import { runGit, type GitCommand } from "../shell/git.js";
+import { runGit } from "../shell/git.js";
 import { readFolderIdentity, readWorkTree } from "../trust/folderIdentity.js";
 import { type TrustOf, FolderTrust } from "../trust/folderTrust.js";
 import type { McpProbe } from "../trust/mcpIdentity.js";
@@ -55,7 +57,11 @@ import { parseTomlValue } from "../../model/tomlSource.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 
 /** The Agent that asks, where which it is does not matter. */
-const ASKER = { waits: "agent" as const, agentId: "agent-1", name: "Reviewer" };
+const ASKER = {
+	waits: "agent" as const,
+	agentId: anAgentId("agent-1"),
+	name: "Reviewer",
+};
 
 const UNIT = {
 	kind: "folder",
@@ -100,19 +106,6 @@ const VSCODE = `{
 
 const VSCODE_LAYER = fileLayer(".vscode/settings.json");
 
-const GIT: GitCommand = {
-	runtime: localRuntime(),
-	git: "git",
-	addedEnvironment: {
-		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_CONFIG_SYSTEM: "/dev/null",
-		GIT_AUTHOR_NAME: "DevHub Test",
-		GIT_AUTHOR_EMAIL: "test@example.com",
-		GIT_COMMITTER_NAME: "DevHub Test",
-		GIT_COMMITTER_EMAIL: "test@example.com",
-	},
-};
-
 /** Every program may run: what is judged is `FolderTrust.programsCovered`'s (`programsCovered.test.ts`). */
 function allowed(
 	_place: unknown,
@@ -143,7 +136,7 @@ describe("the settings tree", () => {
 				},
 			},
 			problems,
-			{ declared: [] },
+			{ declared: [], own: settingsFileHas },
 		);
 		expect(tree).toEqual({
 			python: {
@@ -189,7 +182,7 @@ describe("the settings tree", () => {
 				devhub: { gopls: { staticcheck: true }, "[go]": {} },
 			},
 			problems,
-			{ declared: [] },
+			{ declared: [], own: settingsFileHas },
 		);
 		expect(tree).toEqual({
 			"rust-analyzer": { check: { command: "clippy" }, checkOnSave: true },
@@ -198,6 +191,56 @@ describe("the settings tree", () => {
 		});
 		expect(problems.map(settingsProblemText)).toEqual([
 			".devhub/editor-settings.toml: [go] は言語ごとの上書きです。DevHub は読み込みません",
+		]);
+	});
+
+	it("leaves out and says what is settings.toml's own, but not VS Code's, a server's, or an extension's of the name", () => {
+		const problems: SettingsProblem[] = [];
+		const tree = workspaceSettings(
+			{
+				person: {
+					editor: { tab_width: 2, tabSize: 2, completion: { auto: true } },
+					version: 4,
+					web: { port: 1 },
+					gopls: { staticcheck: true },
+				},
+				vscode: { "editor.tabSize": 2 },
+				devhub: { editor: { fontSize: 20 }, appearance: { mode: "dark" } },
+			},
+			problems,
+			{
+				own: settingsFileHas,
+				declared: [
+					{
+						key: "web.port",
+						schema: { type: "number", description: "" },
+						scopes: ["global"],
+					},
+				],
+			},
+		);
+		expect(tree).toEqual({
+			web: { port: 1 },
+			gopls: { staticcheck: true },
+			// A server may ask for VS Code's own.
+			editor: { tabSize: 2, fontSize: 20 },
+		});
+		expect(
+			problems.map(({ file, kind, message }) => [
+				file,
+				kind,
+				message.split(" は ")[0],
+			]),
+		).toEqual([
+			[
+				"editor-settings.toml",
+				"key",
+				"editor.tab_width、editor.completion.auto",
+			],
+			["editor-settings.toml", "unhonoured", "editor.tabSize"],
+			["editor-settings.toml", "key", "version"],
+			[".devhub/editor-settings.toml", "unhonoured", "editor.fontSize"],
+			[".devhub/editor-settings.toml", "key", "appearance.mode"],
 		]);
 	});
 
@@ -219,6 +262,7 @@ describe("the settings tree", () => {
 			},
 			problems,
 			{
+				own: settingsFileHas,
 				declared: [
 					{
 						key: "copilot.enabled",
@@ -441,12 +485,12 @@ describe("a folder nobody has trusted", () => {
 				place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
 				log: () => undefined,
 			});
-			await serve(await store.read("w1"));
+			await serve(await store.read(aWorkspaceId("w1")));
 			expect(existsSync(marker), file).toBe(false);
 			// Trusted, it has: what the server above does is what is tested.
 			trusted = true;
 			await store.trustChanged();
-			await serve(await store.read("w1"));
+			await serve(await store.read(aWorkspaceId("w1")));
 			expect(existsSync(marker), file).toBe(true);
 		}
 	});
@@ -467,16 +511,19 @@ describe("a Workspace's settings on its machine", () => {
 			log: () => undefined,
 			said: (_scope, problems) => said.push(problems.map((one) => one.file)),
 		});
-		await store.read("w1");
+		await store.read(aWorkspaceId("w1"));
 		expect(said).toEqual([]);
 		await writeFile(file, "not toml [\n");
 		// Another file of the folder is nothing to them.
-		await store.fileChanged("w1", join(folder, "editor-settings.toml"));
+		await store.fileChanged(
+			aWorkspaceId("w1"),
+			join(folder, "editor-settings.toml"),
+		);
 		expect(said).toEqual([]);
-		await store.fileChanged("w1", file);
+		await store.fileChanged(aWorkspaceId("w1"), file);
 		expect(said).toEqual([[".devhub/editor-settings.toml"]]);
 		await writeFile(file, "gopls.staticcheck = false\n");
-		await store.fileChanged("w1", file);
+		await store.fileChanged(aWorkspaceId("w1"), file);
 		expect(said).toEqual([[".devhub/editor-settings.toml"], []]);
 	});
 
@@ -512,14 +559,14 @@ describe("a Workspace's settings on its machine", () => {
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
 			log: (line) => log.push(line),
 		});
-		expect(await store.read("w1")).toEqual({
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({
 			ruff: { path: ["./mine"] },
 			gopls: { staticcheck: true },
 		});
 		// Relocated (the same id, another folder): trust is asked again, and
 		// the other folder's unreadable file has nothing standing for it.
 		folder = otherFolder;
-		const { settings, problems } = await store.state("w1");
+		const { settings, problems } = await store.state(aWorkspaceId("w1"));
 		expect(settings).toEqual({});
 		expect(asked).toEqual([trustedFolder, otherFolder]);
 		expect(problems.map(settingsProblemText)).toEqual([
@@ -533,9 +580,9 @@ describe("a Workspace's settings on its machine", () => {
 			`w1 is found at ${otherFolder} now, so what its other folder's files last gave is dropped`,
 		);
 		// A write is held to the folder written to.
-		await expect(store.set("w1", "ruff.path", ["./x"])).rejects.toThrow(
-			/ruff\.path を .* に書き込みませんでした/u,
-		);
+		await expect(
+			store.set(aWorkspaceId("w1"), "ruff.path", ["./x"]),
+		).rejects.toThrow(/ruff\.path を .* に書き込みませんでした/u);
 	});
 
 	it("takes a program setting naming a program in an untrusted folder or repository from no layer, the person's too, and says so for the Workspace", async () => {
@@ -588,7 +635,7 @@ describe("a Workspace's settings on its machine", () => {
 		});
 		const taken = async (line: string) => {
 			user = line;
-			return store.state("w1");
+			return store.state(aWorkspaceId("w1"));
 		};
 		for (const [line, where] of [
 			[
@@ -684,7 +731,7 @@ describe("a Workspace's settings on its machine", () => {
 		store.onDidChange((_workspace, settings, restart) =>
 			told.push([settings, restart]),
 		);
-		expect(await store.read("w1")).toEqual({
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({
 			ruff: { path: ["/opt/ruff"] },
 			gopls: { staticcheck: true },
 		});
@@ -703,7 +750,10 @@ describe("a Workspace's settings on its machine", () => {
 			join(folder, ".vscode", "settings.json"),
 			'{ "ruff.path": ["/opt/ruff"] }',
 		);
-		await store.fileChanged("w1", join(folder, ".vscode", "settings.json"));
+		await store.fileChanged(
+			aWorkspaceId("w1"),
+			join(folder, ".vscode", "settings.json"),
+		);
 		expect(told.at(-1)).toEqual([{ ruff: { path: ["/opt/ruff"] } }, false]);
 	});
 
@@ -737,13 +787,13 @@ describe("a Workspace's settings on its machine", () => {
 			told.push([settings, restart]),
 		);
 		const taken = { python: { defaultInterpreterPath: ".venv/bin/python" } };
-		expect(await store.read("w1")).toEqual(taken);
-		expect(await store.read("w1")).toEqual(taken);
+		expect(await store.read(aWorkspaceId("w1"))).toEqual(taken);
+		expect(await store.read(aWorkspaceId("w1"))).toEqual(taken);
 		expect(asked).toBe(2);
 		// Trust gone with nothing told of it (its repository changed under
 		// it, say): the next read takes what it is, and restarts.
 		trusted = false;
-		expect(await store.read("w1")).toEqual({});
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({});
 		expect(told).toEqual([[{}, true]]);
 		// Back, by Settings ▸ Trust: told, nothing to restart.
 		trusted = true;
@@ -776,7 +826,7 @@ describe("a Workspace's settings on its machine", () => {
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
 			log: () => undefined,
 		});
-		const reading = store.read("w1");
+		const reading = store.read(aWorkspaceId("w1"));
 		await expect.poll(() => first).toBeDefined();
 		trusted = false;
 		const changed = store.trustChanged();
@@ -784,7 +834,7 @@ describe("a Workspace's settings on its machine", () => {
 		// What it gives is of the trust now, not of the answer it waited on.
 		expect(await reading).toEqual({});
 		await changed;
-		expect(await store.read("w1")).toEqual({});
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({});
 		expect(asked).toBeGreaterThanOrEqual(3);
 	});
 
@@ -817,14 +867,14 @@ describe("a Workspace's settings on its machine", () => {
 				]),
 		});
 		// The folder's file is not read, nor is the person's own program taken.
-		expect(await store.read("w1")).toEqual({});
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({});
 		expect(asked).toBe(3);
 		expect(said[0]?.[1]).toContain(
 			"信頼: 確かめるたびに、信頼するフォルダが変わりました（3 回）。そのため設定は信頼されていないものとして読み、プログラムは指定しません",
 		);
 		// The reads that follow the last change tell what it is.
 		await expect
-			.poll(() => store.read("w1"))
+			.poll(() => store.read(aWorkspaceId("w1")))
 			.toEqual({
 				ruff: {
 					path: ["/opt/ruff"],
@@ -853,13 +903,13 @@ describe("a Workspace's settings on its machine", () => {
 			said: (scope, problems) =>
 				said.push([scope?.workspace, problems.map(settingsProblemText)]),
 		});
-		const { settings, problems } = await store.state("w1");
+		const { settings, problems } = await store.state(aWorkspaceId("w1"));
 		expect(settings).toEqual({ gopls: { staticcheck: true } });
 		expect(problems.map(settingsProblemText)).toEqual([
 			"インストールされた拡張機能: 宣言する設定を読めませんでした。前回読んだ内容を使います: lock.json is not JSON",
 		]);
 		// Said once, as the person's; a read again says nothing new.
-		await store.state("w1");
+		await store.state(aWorkspaceId("w1"));
 		expect(said.filter(([scope]) => scope === undefined)).toEqual([
 			[
 				undefined,
@@ -889,9 +939,9 @@ describe("a Workspace's settings on its machine", () => {
 			log: () => undefined,
 		});
 		await Promise.all([
-			store.state("w1"),
-			store.state("w1"),
-			store.state("w1"),
+			store.state(aWorkspaceId("w1")),
+			store.state(aWorkspaceId("w1")),
+			store.state(aWorkspaceId("w1")),
 		]);
 		expect(most).toBe(1);
 	});
@@ -926,15 +976,15 @@ describe("a Workspace's settings on its machine", () => {
 		store.onDidChange((workspace, settings) =>
 			told.push([workspace, settings]),
 		);
-		expect(await store.get("w1", "python.analysis.typeCheckingMode")).toBe(
-			"basic",
-		);
+		expect(
+			await store.get(aWorkspaceId("w1"), "python.analysis.typeCheckingMode"),
+		).toBe("basic");
 		expect(log).toEqual([
 			`the settings of w1 (${folder}): .vscode/settings.json: [python] は言語ごとの上書きです。DevHub は読み込みません`,
 		]);
 		// The first write makes the directory and the file.
 		const after = await store.set(
-			"w1",
+			aWorkspaceId("w1"),
 			"python.analysis.typeCheckingMode",
 			"strict",
 		);
@@ -951,19 +1001,19 @@ describe("a Workspace's settings on its machine", () => {
 			path,
 			`# mine\n"x.y" = 1 # ?\nwhen = 2020-01-01\nruff.path = ["/x/ruff"]\n\n${await readFile(path, "utf8")}`,
 		);
-		await store.set("w1", "ruff.path", ["/y/ruff"]);
-		await store.set("w1", "ruff.lint.select", ["E", "F"]);
+		await store.set(aWorkspaceId("w1"), "ruff.path", ["/y/ruff"]);
+		await store.set(aWorkspaceId("w1"), "ruff.lint.select", ["E", "F"]);
 		const text = await readFile(path, "utf8");
 		expect(text).toMatch(
 			/^# mine\n"x\.y" = 1 # \?\nwhen = 2020-01-01\nruff\.path = \["\/y\/ruff"\]\nruff\.lint\.select = \[ "E", "F" \]\n\n/u,
 		);
-		expect(await store.get("w1", "ruff")).toEqual({
+		expect(await store.get(aWorkspaceId("w1"), "ruff")).toEqual({
 			path: ["/y/ruff"],
 			lint: { select: ["E", "F"] },
 		});
-		await store.set("w1", "ruff.lint.select", undefined);
-		expect(await store.get("w1", "ruff.lint")).toBeNull();
-		await expect(store.set("w1", "x", null)).rejects.toThrow(
+		await store.set(aWorkspaceId("w1"), "ruff.lint.select", undefined);
+		expect(await store.get(aWorkspaceId("w1"), "ruff.lint")).toBeNull();
+		await expect(store.set(aWorkspaceId("w1"), "x", null)).rejects.toThrow(
 			/TOML には null がありません/u,
 		);
 		// .vscode/settings.json is never written.
@@ -973,9 +1023,9 @@ describe("a Workspace's settings on its machine", () => {
 		// An edit by hand is seen at the next read, and told.
 		const count = told.length;
 		await writeFile(path, 'python.analysis.typeCheckingMode = "off"\n');
-		expect(await store.get("w1", "python.analysis.typeCheckingMode")).toBe(
-			"off",
-		);
+		expect(
+			await store.get(aWorkspaceId("w1"), "python.analysis.typeCheckingMode"),
+		).toBe("off");
 		expect(told).toHaveLength(count + 1);
 	});
 
@@ -1007,7 +1057,7 @@ describe("a Workspace's settings on its machine", () => {
 		store.onDidChange((workspace, settings) =>
 			told.push([workspace, settings]),
 		);
-		expect(await store.get("w1", "gopls")).toEqual({
+		expect(await store.get(aWorkspaceId("w1"), "gopls")).toEqual({
 			usePlaceholders: false,
 			staticcheck: true,
 		});
@@ -1032,7 +1082,7 @@ describe("a Workspace's settings on its machine", () => {
 		expect(said[0]?.[1][0]).toMatch(
 			/^editor-settings\.toml: 読み込みません: /u,
 		);
-		const state = await store.state("w1");
+		const state = await store.state(aWorkspaceId("w1"));
 		expect(state.settings).toEqual({
 			gopls: { usePlaceholders: false, staticcheck: false },
 		});
@@ -1071,11 +1121,11 @@ describe("a Workspace's settings on its machine", () => {
 				]),
 		});
 		// A language override in VS Code's file is not said to the person.
-		expect(await store.read("w1")).toEqual({ a: 1, b: 2 });
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({ a: 1, b: 2 });
 		expect(said).toEqual([]);
 		await writeFile(join(folder, ".devhub", "editor-settings.toml"), "a = \n");
-		expect(await store.read("w1")).toEqual({ a: 1, b: 2 });
-		expect(await store.read("w1")).toEqual({ a: 1, b: 2 });
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({ a: 1, b: 2 });
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({ a: 1, b: 2 });
 		expect(said).toHaveLength(1);
 		expect(said[0]?.[0]).toBe("w1");
 		expect(said[0]?.[1]).toHaveLength(1);
@@ -1084,28 +1134,28 @@ describe("a Workspace's settings on its machine", () => {
 		);
 		// Mended: taken down; broken again: said again.
 		await writeFile(join(folder, ".devhub", "editor-settings.toml"), "a = 3\n");
-		expect(await store.read("w1")).toEqual({ a: 3, b: 2 });
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({ a: 3, b: 2 });
 		expect(said[1]).toEqual(["w1", []]);
 		await writeFile(join(folder, ".devhub", "editor-settings.toml"), "a = \n");
-		expect(await store.read("w1")).toEqual({ a: 3, b: 2 });
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({ a: 3, b: 2 });
 		expect(said).toHaveLength(3);
 		// VS Code's file not JSON, then not an object: what it gave stands.
 		await writeFile(join(folder, ".vscode", "settings.json"), "{ nope");
-		expect(await store.read("w1")).toEqual({ a: 3, b: 2 });
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({ a: 3, b: 2 });
 		expect(said.at(-1)?.[1]).toContainEqual(
 			expect.stringMatching(
 				/^\.vscode\/settings\.json: 読み込みません: コメント付きの JSON として読めません.*。読めるまでは、前回読んだ内容を使います$/u,
 			),
 		);
 		await writeFile(join(folder, ".vscode", "settings.json"), "[1]");
-		expect(await store.read("w1")).toEqual({ a: 3, b: 2 });
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({ a: 3, b: 2 });
 		expect(said.at(-1)?.[1]).toContainEqual(
 			".vscode/settings.json: 読み込みません: 中身がテーブルではありません。読めるまでは、前回読んだ内容を使います",
 		);
 		// Gone: nothing stands for it.
 		await rm(join(folder, ".vscode", "settings.json"));
 		await writeFile(join(folder, ".devhub", "editor-settings.toml"), "a = 4\n");
-		expect(await store.read("w1")).toEqual({ a: 4 });
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({ a: 4 });
 		expect(said.at(-1)).toEqual(["w1", []]);
 	});
 
@@ -1135,7 +1185,9 @@ describe("a Workspace's settings on its machine", () => {
 		it("not over one longer than it reads, which loses nothing of its end", async () => {
 			const long = `a = 1\n${"# a line of the person's\n".repeat(50_000)}b = 2\n`;
 			const { path, store, said } = await written("too-long", long);
-			await expect(store.set("w1", "a", 3)).rejects.toThrow(/大きすぎる/u);
+			await expect(store.set(aWorkspaceId("w1"), "a", 3)).rejects.toThrow(
+				/大きすぎる/u,
+			);
 			expect(await readFile(path, "utf8")).toBe(long);
 			expect(said.at(-1)?.join("")).toMatch(/大きすぎる/u);
 		});
@@ -1159,16 +1211,16 @@ describe("a Workspace's settings on its machine", () => {
 					saveFile: local.saveFile.bind(local),
 				}),
 			);
-			await store.read("w1");
+			await store.read(aWorkspaceId("w1"));
 			after = async () => {
 				after = undefined;
 				await writeFile(path, "a = 1\nmine = true\n");
 			};
-			await expect(store.set("w1", "a", 3)).rejects.toThrow(
+			await expect(store.set(aWorkspaceId("w1"), "a", 3)).rejects.toThrow(
 				/読んだあとに変更された/u,
 			);
 			expect(await readFile(path, "utf8")).toBe("a = 1\nmine = true\n");
-			await store.set("w1", "a", 3);
+			await store.set(aWorkspaceId("w1"), "a", 3);
 			expect(await readFile(path, "utf8")).toBe("a = 3\nmine = true\n");
 		});
 
@@ -1179,7 +1231,9 @@ describe("a Workspace's settings on its machine", () => {
 				Buffer.from("\n"),
 			]);
 			const { path, store } = await written("no-text", bytes);
-			await expect(store.set("w1", "a", 3)).rejects.toThrow(/UTF-8/u);
+			await expect(store.set(aWorkspaceId("w1"), "a", 3)).rejects.toThrow(
+				/UTF-8/u,
+			);
 			expect(await readFile(path)).toEqual(bytes);
 		});
 	});
@@ -1217,9 +1271,9 @@ describe("a Workspace's settings on its machine", () => {
 					problems.map(settingsProblemText),
 				]),
 		});
-		expect(await store.read("w1")).toEqual({ a: 1 });
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({ a: 1 });
 		failing = "read";
-		expect(await store.read("w1")).toEqual({ a: 1 });
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({ a: 1 });
 		expect(said.at(-1)).toEqual([
 			"w1",
 			[
@@ -1228,12 +1282,12 @@ describe("a Workspace's settings on its machine", () => {
 			],
 		]);
 		failing = "place";
-		expect(await store.read("w1")).toEqual({ a: 1 });
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({ a: 1 });
 		expect(said.at(-1)?.[1]).toContain(
 			".devhub/editor-settings.toml: 読めませんでした: フォルダが見つかりませんでした: the machine is not answering。読めるまでは、前回読んだ内容を使います",
 		);
 		failing = undefined;
-		expect(await store.read("w1")).toEqual({ a: 1 });
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({ a: 1 });
 		expect(said.at(-1)).toEqual(["w1", []]);
 	});
 
@@ -1256,10 +1310,10 @@ describe("a Workspace's settings on its machine", () => {
 		store.onDidChangePerson((settings) => person.push(settings));
 		store.onDidChange((workspace) => told.push(workspace));
 		await store.personState();
-		await store.state("w1");
-		await store.state("w2");
+		await store.state(aWorkspaceId("w1"));
+		await store.state(aWorkspaceId("w2"));
 		user = "[gopls]\nstaticcheck = false\n";
-		await store.state("w2");
+		await store.state(aWorkspaceId("w2"));
 		await store.checkUser();
 		expect(person).toEqual([{ gopls: { staticcheck: false } }]);
 		expect(told.sort()).toEqual(["w1", "w2"]);
@@ -1289,19 +1343,23 @@ describe("a Workspace's settings on its machine", () => {
 				]),
 		});
 		store.onDidChange((workspace) => told.push(workspace));
-		await store.read("w1");
+		await store.read(aWorkspaceId("w1"));
 		await writeFile(join(folder, ".devhub", "editor-settings.toml"), "a = \n");
-		const inspected = await store.inspect("w1");
+		const inspected = await store.inspect(aWorkspaceId("w1"));
 		expect(inspected.settings).toEqual({ a: 1 });
 		expect(inspected.problems).toHaveLength(1);
 		expect([said, told, logged]).toEqual([[], [], []]);
-		await store.read("w1");
+		await store.read(aWorkspaceId("w1"));
 		expect(said).toHaveLength(1);
 		store.keepOnly([]);
 		expect(said.at(-1)).toEqual(["w1", []]);
 		open = false;
-		await expect(store.read("w1")).rejects.toThrow(/もう開いてい/u);
-		await expect(store.set("w1", "a", 2)).rejects.toThrow(/もう開いてい/u);
+		await expect(store.read(aWorkspaceId("w1"))).rejects.toThrow(
+			/もう開いてい/u,
+		);
+		await expect(store.set(aWorkspaceId("w1"), "a", 2)).rejects.toThrow(
+			/もう開いてい/u,
+		);
 	});
 
 	it("says a file left at a layer's old name, and does not read it", async () => {
@@ -1321,7 +1379,7 @@ describe("a Workspace's settings on its machine", () => {
 					problems.map(settingsProblemText),
 				]),
 		});
-		expect(await store.read("w1")).toEqual({});
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({});
 		expect(said).toEqual([
 			[
 				"w1",
@@ -1332,7 +1390,7 @@ describe("a Workspace's settings on its machine", () => {
 		]);
 		await rm(join(folder, ".devhub", "settings.toml"));
 		await writeFile(join(folder, ".devhub", "editor-settings.toml"), "a = 1\n");
-		expect(await store.read("w1")).toEqual({ a: 1 });
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({ a: 1 });
 		expect(said.at(-1)).toEqual(["w1", []]);
 	});
 
@@ -1350,7 +1408,11 @@ describe("a Workspace's settings on its machine", () => {
 			log: () => undefined,
 		});
 		expect(
-			await store.programsCovered("w1", ["/workspaces/w/ruff"], "toolchain"),
+			await store.programsCovered(
+				aWorkspaceId("w1"),
+				["/workspaces/w/ruff"],
+				"toolchain",
+			),
 		).toEqual([
 			"場所を判断できません（w1 のサーバーはコンテナで動きますが、そのコンテナがわかりません）",
 		]);
@@ -1374,15 +1436,24 @@ describe("a Workspace's settings on its machine", () => {
 		const said: unknown[] = [];
 		const told: unknown[] = [];
 		store.onDidChangeUntrusted((workspace, one) => told.push([workspace, one]));
-		await store.state("w1");
+		await store.state(aWorkspaceId("w1"));
 		// Nothing there wanted to run, and it has no files: nothing to say.
 		expect(store.untrusted()).toEqual([]);
-		expect((await store.whyUntrusted("w1"))?.reason).toMatch(
-			/\/home\/user\/w を信頼していないため、起動していません。.*「未信頼」.*信頼/u,
-		);
-		store.waitsForTrust("w1", { servers: ["taplo"] });
-		store.waitsForTrust("w1", { servers: ["gopls"], extensions: ["Tasks"] });
-		store.waitsForTrust("w1", { servers: ["gopls"] });
+		const reason = (await store.whyUntrusted(aWorkspaceId("w1")))?.reason;
+		for (const said of [reason?.message, reason?.shown])
+			expect(said).toMatch(
+				/\/home\/user\/w を信頼していないため、起動していません。.*「未信頼」.*信頼/u,
+			);
+		// An Agent is told whom to ask, the person what to press.
+		expect(reason?.message).toContain("マスターが");
+		expect(reason?.shown).toContain("「未信頼」を押すか");
+		expect(reason?.shown).not.toContain("マスター");
+		store.waitsForTrust(aWorkspaceId("w1"), { servers: ["taplo"] });
+		store.waitsForTrust(aWorkspaceId("w1"), {
+			servers: ["gopls"],
+			extensions: ["Tasks"],
+		});
+		store.waitsForTrust(aWorkspaceId("w1"), { servers: ["gopls"] });
 		expect(told).toHaveLength(2);
 		expect(store.untrusted()).toMatchObject([
 			{
@@ -1398,7 +1469,7 @@ describe("a Workspace's settings on its machine", () => {
 		expect(said).toEqual([]);
 		trusted = true;
 		await store.trustChanged();
-		expect(await store.whyUntrusted("w1")).toBeUndefined();
+		expect(await store.whyUntrusted(aWorkspaceId("w1"))).toBeUndefined();
 		expect(told.at(-1)).toEqual(["w1", undefined]);
 		expect(said).toEqual([["w1", 1]]);
 	});
@@ -1427,7 +1498,9 @@ describe("a Workspace's settings on its machine", () => {
 			],
 			[{ place: () => Promise.resolve(undefined) }, /もう開いていません/u],
 		] as const)
-			expect((await store(ports).whyUntrusted("w1"))?.reason).toMatch(why);
+			expect(
+				(await store(ports).whyUntrusted(aWorkspaceId("w1")))?.reason.shown,
+			).toMatch(why);
 	});
 
 	it("says each other folder a server waits for by itself, beside the Workspace's own, until it is trusted", async () => {
@@ -1459,12 +1532,20 @@ describe("a Workspace's settings on its machine", () => {
 		});
 		const told: unknown[] = [];
 		store.onDidChangeUntrusted((workspace, one) => told.push([workspace, one]));
-		await store.state("w1");
+		await store.state(aWorkspaceId("w1"));
 		const wait = async (root: string, where: "machine" | "toolchain") => {
-			const waits = await store.whyUntrusted("w1", { root, where });
-			expect(waits?.reason).toMatch(/信頼していないため、起動していません/u);
+			const waits = await store.whyUntrusted(aWorkspaceId("w1"), {
+				root,
+				where,
+			});
+			expect(waits?.reason.shown).toMatch(
+				/信頼していないため、起動していません/u,
+			);
 			if (waits?.other === undefined) throw new Error("no other folder");
-			store.waitsForTrust("w1", { servers: ["gopls"], other: waits.other });
+			store.waitsForTrust(aWorkspaceId("w1"), {
+				servers: ["gopls"],
+				other: waits.other,
+			});
 			return waits.other.folder;
 		};
 		// A container's folder is the machine's, where it is mounted from.
@@ -1489,7 +1570,7 @@ describe("a Workspace's settings on its machine", () => {
 		// The Workspace's own folder is what waits first.
 		trusted.delete("w");
 		expect(
-			await store.whyUntrusted("w1", {
+			await store.whyUntrusted(aWorkspaceId("w1"), {
 				root: "/home/user/dep",
 				where: "machine",
 			}),
@@ -1516,7 +1597,7 @@ describe("a Workspace's settings on its machine", () => {
 			place: () => Promise.resolve({ folder, machine: new LocalRuntime() }),
 			log: () => undefined,
 		});
-		const { settings, problems } = await store.state("w1");
+		const { settings, problems } = await store.state(aWorkspaceId("w1"));
 		expect(settings).toEqual({});
 		expect(store.untrusted()).toMatchObject([
 			{ trust: { unknown: "git did not answer" } },
@@ -1526,19 +1607,19 @@ describe("a Workspace's settings on its machine", () => {
 				/^\.vscode\/settings\.json: 読んでいません。フォルダを信頼しているか判断できなかったため（git did not answer）です/u,
 			),
 		]);
-		await expect(store.set("w1", "ruff.path", ["./x"])).rejects.toThrow(
-			/git did not answer/u,
-		);
+		await expect(
+			store.set(aWorkspaceId("w1"), "ruff.path", ["./x"]),
+		).rejects.toThrow(/git did not answer/u);
 		// Told once, then not: a git that fails for a moment changes nothing.
 		told = true;
-		const taken = await store.read("w1");
+		const taken = await store.read(aWorkspaceId("w1"));
 		expect(taken).toEqual({ ruff: { path: ["./x"] } });
 		told = false;
-		expect(await store.read("w1")).toEqual(taken);
+		expect(await store.read(aWorkspaceId("w1"))).toEqual(taken);
 		expect(store.untrusted()).toEqual([]);
 		// A trust that changed since is another matter.
 		await store.trustChanged();
-		expect(await store.read("w1")).toEqual({});
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({});
 	});
 
 	it("says a broken editor-settings.toml when its watch fires, with no Workspace reading it", async () => {
@@ -1624,7 +1705,7 @@ describe("a Workspace's settings on its machine", () => {
 		store.onDidChangeUntrusted((workspace, one) =>
 			unread.push([workspace, one?.files]),
 		);
-		const { settings: tree, problems } = await store.state("w1");
+		const { settings: tree, problems } = await store.state(aWorkspaceId("w1"));
 		// The person's own stays; of the repository's, nothing.
 		expect(tree).toEqual({ ruff: { interpreter: ["/usr/bin/python3"] } });
 		expect(settingsProgram(["ruff", "server"], tree, folder)).toEqual({
@@ -1643,7 +1724,9 @@ describe("a Workspace's settings on its machine", () => {
 			{ workspace: "w1", folder, trust: { unit: { path: "/home/user/w" } } },
 		]);
 		for (const value of [["E"], undefined])
-			await expect(store.set("w1", "ruff.lint.select", value)).rejects.toThrow(
+			await expect(
+				store.set(aWorkspaceId("w1"), "ruff.lint.select", value),
+			).rejects.toThrow(
 				/^ruff\.lint\.select を \.devhub\/editor-settings\.toml に書き込みませんでした: .*\/home\/user\/w を信頼していないためです.*信頼/u,
 			);
 		// Trusted now: its own files may name the program, and its servers are told.
@@ -1651,7 +1734,11 @@ describe("a Workspace's settings on its machine", () => {
 		await store.trustChanged();
 		expect(unread.at(-1)).toEqual(["w1", undefined]);
 		expect(store.untrusted()).toEqual([]);
-		await store.set("w1", "python.defaultInterpreterPath", undefined);
+		await store.set(
+			aWorkspaceId("w1"),
+			"python.defaultInterpreterPath",
+			undefined,
+		);
 		expect(told.at(-1)).toEqual([
 			"w1",
 			{
@@ -1663,7 +1750,11 @@ describe("a Workspace's settings on its machine", () => {
 			},
 		]);
 		expect(
-			settingsProgram(["ruff", "server"], await store.read("w1"), folder),
+			settingsProgram(
+				["ruff", "server"],
+				await store.read(aWorkspaceId("w1")),
+				folder,
+			),
 		).toEqual({ kind: "program", path: join(folder, "x"), why: "ruff.path" });
 	});
 
@@ -1693,7 +1784,7 @@ describe("a Workspace's settings on its machine", () => {
 		});
 		store.onDidChange((_workspace, settings) => told.push(settings));
 		// Nothing declared yet (no extension loaded): the repository's file wins.
-		expect(await store.read("w1")).toEqual({
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({
 			copilot: { proxy: 1 },
 			docker: { interval: 1.5, log_tail: 50 },
 		});
@@ -1733,7 +1824,7 @@ describe("a Workspace's settings on its machine", () => {
 		// stands, and it is said.
 		unreadable = true;
 		await store.rulesChanged();
-		expect(await store.read("w1")).toEqual({
+		expect(await store.read(aWorkspaceId("w1"))).toEqual({
 			copilot: { proxy: "http://mine:3128" },
 			docker: { log_tail: 50 },
 		});

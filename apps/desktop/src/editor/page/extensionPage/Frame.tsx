@@ -31,9 +31,10 @@
  * that comes again counted, until the person dismisses them.
  */
 
+import { cssZoom } from "../../../shell/cssZoom";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { APPEARANCE_PROPERTIES, frameProperties } from "../../../model/palette";
-import { FRAME_SCHEME, type FrameTheme } from "../../../ipc/webFrames";
+import { frameOrigin, type FrameTheme } from "../../../ipc/webFrames";
 import { observeColorScheme } from "../../../shell/appearance";
 import { failureWords } from "../../../shell/failure";
 import type {
@@ -129,7 +130,7 @@ export function FrameView({
     let ready = false;
     // Only to the frame's own document: if it ever held another, that
     // document hears nothing meant for the extension.
-    const origin = `${FRAME_SCHEME}://${token}`;
+    const origin = frameOrigin(token);
     const tell = (devhubFrame: Json): void => {
       iframe.current?.contentWindow?.postMessage({ devhubFrame }, origin);
     };
@@ -206,16 +207,20 @@ export function FrameView({
         // The window hears no pointer over a frame: where it is in the
         // frame is said as a move over the frame's element, so what reads
         // the window's pointer (a pane's handle, `PaneApp.tsx`) reads it
-        // here too.
-        const box = iframe.current?.getBoundingClientRect();
-        if (box !== undefined)
-          iframe.current?.dispatchEvent(
+        // here too. The frame says it in its own pixels, the event is in the
+        // window's.
+        const element = iframe.current;
+        if (element !== null) {
+          const box = element.getBoundingClientRect();
+          const zoom = cssZoom(element);
+          element.dispatchEvent(
             new PointerEvent("pointermove", {
               bubbles: true,
-              clientX: box.left + Number(data.x),
-              clientY: box.top + Number(data.y),
+              clientX: box.left + Number(data.x) * zoom,
+              clientY: box.top + Number(data.y) * zoom,
             }),
           );
+        }
       } else if (data.kind === "error") {
         const text = String(data.text);
         setThrown((before) =>
@@ -284,7 +289,7 @@ export function FrameView({
           sandbox="allow-scripts allow-same-origin allow-forms"
           allow=""
           referrerPolicy="no-referrer"
-          src={`${FRAME_SCHEME}://${token}/${entryOf(node)}`}
+          src={`${frameOrigin(token)}/${entryOf(node)}`}
         />
       )}
     </div>

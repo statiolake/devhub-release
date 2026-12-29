@@ -3,6 +3,9 @@
  * "Packaging, versions, updates"), against a fake `gh` and a fake host.
  */
 
+import { sha256Hex } from "../../model/sha256.js";
+import { machineId } from "../../model/machineId.js";
+import { anExecResult } from "../runtime/runtime.testKit.js";
 import { spawn } from "node:child_process";
 import {
 	mkdirSync,
@@ -29,7 +32,6 @@ import { deliverExtension, type DeliveryPlace } from "./deliver.js";
 import {
 	installExtension,
 	InstallRefused,
-	sha256Of,
 	type RunGh,
 	runGhProgram,
 } from "./install.js";
@@ -126,7 +128,7 @@ function fakeGh(
 					{
 						name: attested.name ?? "devhub-extension.tgz",
 						digest: {
-							sha256: attested.sha256 ?? sha256Of(readFileSync(file)),
+							sha256: attested.sha256 ?? sha256Hex(readFileSync(file)),
 						},
 					},
 				],
@@ -221,9 +223,14 @@ describe("install", () => {
 		expect(calls[2]).toEqual(
 			expect.arrayContaining(["-R", "me/sample.devhub", "--format", "json"]),
 		);
-		expect(installed.entry.sha256).toBe(sha256Of(asset));
+		expect(installed.entry.sha256).toBe(sha256Hex(asset));
 		expect(installed.directory).toBe(
-			versionDirectory(env.root, "me/sample.devhub", "v1.0.0", sha256Of(asset)),
+			versionDirectory(
+				env.root,
+				"me/sample.devhub",
+				"v1.0.0",
+				sha256Hex(asset),
+			),
 		);
 		expect(
 			readFileSync(join(installed.directory, "dist/machine.js"), "utf8"),
@@ -495,7 +502,7 @@ describe("checks against the manifest", () => {
 			extensionConflict("o/review", withTask("d"), holds("o/x", "e")),
 		).toBeUndefined();
 		expect(extensionConflict("o/other", withTask("d"), review)).toBe(
-			`"${manifest.name}" のタスク項目 open はキー d を使いますが、インストール済みの "${manifest.name}"（o/review）がすでに open に使っています。1 つのキーで実行できるタスク項目は 1 つだけです`,
+			`"${manifest.name}" のタスク項目 open はキー d を使いますが、インストール済みの "${manifest.name}"（o/review）がすでに open に使っています。1 つのキーで実行できるタスク項目は 1 つだけです。使うには、どちらかをオフにしてください`,
 		);
 	});
 });
@@ -644,12 +651,15 @@ function fakeHost(home: string): DeliveryPlace & { runs: number } {
 				child.stdout.on("data", (c: Buffer) => out.push(c));
 				child.stderr.on("data", (c: Buffer) => err.push(c));
 				child.on("close", (code) =>
-					resolve({
-						code,
-						signal: null,
-						stdout: Buffer.concat(out),
-						stderr: Buffer.concat(err),
-					}),
+					resolve(
+						anExecResult(
+							anExecResult({
+								code,
+								stdout: Buffer.concat(out),
+								stderr: Buffer.concat(err),
+							}),
+						),
+					),
 				);
 				// A child that stops reading early (a bad archive) is its exit code's to say.
 				child.stdin.on("error", () => undefined);
@@ -666,7 +676,7 @@ describe("delivery", () => {
 		mkdirSync(home);
 		const host = fakeHost(home);
 		const asset = extensionAsset();
-		const sha = sha256Of(asset);
+		const sha = sha256Hex(asset);
 		const [a, b] = await Promise.all([
 			deliverExtension(host, sha, asset),
 			deliverExtension(host, sha, asset),
@@ -695,10 +705,10 @@ describe("delivery", () => {
 		mkdirSync(home);
 		const bad = Buffer.from("not a tarball");
 		await expect(
-			deliverExtension(fakeHost(home), sha256Of(bad), bad),
+			deliverExtension(fakeHost(home), sha256Hex(bad), bad),
 		).rejects.toThrow(/could not deliver/u);
 		expect(
-			existsSync(join(home, ".devhub-server/extensions", sha256Of(bad))),
+			existsSync(join(home, ".devhub-server/extensions", sha256Hex(bad))),
 		).toBe(false);
 	});
 });
@@ -764,7 +774,7 @@ describe("the service the settings window asks", () => {
 			root,
 			lock: () => lock,
 			config: () => declared(),
-			localId: "local",
+			localId: machineId("local"),
 			log: () => undefined,
 			said: () => undefined,
 		});
@@ -985,7 +995,7 @@ describe("an installed extension that does not run", () => {
 			root,
 			"me/sample.devhub",
 			"v1.0.0",
-			sha256Of(asset),
+			sha256Hex(asset),
 		);
 		const path = join(directory, "manifest.json");
 		const written = readFileSync(path, "utf8");
@@ -1005,7 +1015,7 @@ describe("an installed extension that does not run", () => {
 			root,
 			lock: () => lock,
 			config,
-			localId: "local",
+			localId: machineId("local"),
 			log: (line) => logged.push(line),
 			said: (repository, why) => said.push([repository, why]),
 		});
@@ -1068,7 +1078,7 @@ describe("an extension that takes what another has", () => {
 			root,
 			lock: () => lock,
 			config,
-			localId: "local",
+			localId: machineId("local"),
 			log: () => undefined,
 			said: (repository, why) => said.push([repository, why]),
 		});

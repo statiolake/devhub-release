@@ -19,6 +19,7 @@ import { posix } from "node:path";
 import { portFailure, type CancellationToken } from "../terminal/ports.js";
 import type { TerminalJobs } from "../terminal/machineProcesses.js";
 import { programRunning } from "../terminal/paneActivity.js";
+import type { TextRange } from "../../model/paneCommands.js";
 
 interface FakePty {
 	/** What it runs: its last respawn's. */
@@ -153,15 +154,11 @@ export class FakePtyServer implements PtyServer {
 
 	readonly read: {
 		readonly id: string;
-		readonly range: "screen" | "all" | { readonly lines: number };
+		readonly range: TextRange;
 		readonly styled: boolean;
 	}[] = [];
 
-	async text(
-		id: string,
-		range: "screen" | "all" | { readonly lines: number },
-		styled = false,
-	): Promise<PtyText> {
+	async text(id: string, range: TextRange, styled = false): Promise<PtyText> {
 		this.read.push({ id, range, styled });
 		return this.one(id).screen;
 	}

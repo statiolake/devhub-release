@@ -7,7 +7,7 @@
  * whether a key goes anywhere (`docs/design-language.md`, "Out of date").
  */
 
-import type { Sent } from "../ipc/sent.js";
+import type { Sent } from "./sent.js";
 import { clockTime } from "./clockTime.js";
 import type { Workspace } from "./workspace.js";
 

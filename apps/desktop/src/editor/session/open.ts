@@ -7,6 +7,7 @@
  * main's opens) comes to `openChosen`.
  */
 
+import { isWrittenKind } from "../../model/editorSessionFile";
 import { oneCaret } from "../core/types";
 import type { EditorFileAt } from "../../model/editorFileAt";
 import type { Pos } from "../core/types";
@@ -19,6 +20,7 @@ import {
   noteCursors,
 } from "./buffers";
 import {
+  windowShowing,
   bufferOf,
   ok,
   andThen,
@@ -26,12 +28,11 @@ import {
   windowsShowing,
   withBuffer,
   withWindow,
-  type BufferEntry,
   type SessionEffect,
   type Session,
   type SessionStep,
   type WindowId,
-  isModified,
+  isBlankUntitled,
   withCursorsIn,
 } from "./model";
 import { goToWindow, splitWindow, tabWindow, type SplitSide } from "./windows";
@@ -85,8 +86,7 @@ export function openPath(
     existing === undefined &&
     args.split === undefined &&
     args.tab !== true &&
-    here.kind === "untitled" &&
-    !isModified(here) &&
+    isBlankUntitled(here) &&
     windowsShowing(session, here.number).length === 1
   ) {
     const effects: SessionEffect[] = here.loaded
@@ -167,16 +167,12 @@ export function windowShowingFile(
   session: Session,
   file: FileRef,
 ): WindowId | undefined {
-  const buffer = bufferOfFile(session, file);
-  return buffer === undefined ? undefined : windowsShowing(session, buffer)[0];
+  return windowShowing(session, bufferOfFile(session, file));
 }
 
-/** The buffers an Editor window edits (not the tree, a list, a preview or the LSP trace). */
-const EDITING: ReadonlySet<BufferEntry["kind"]> = new Set(["file", "untitled"]);
-
 /**
- * `window`, when it is an Editor window: one there that shows a file or an
- * untitled buffer — not the file tree's, a result list's, a preview's or
+ * `window`, when it is an Editor window: one there that shows a buffer
+ * that holds text — not the file tree's, a result list's, a preview's or
  * the LSP trace's, which are pages of their own.
  */
 export function editorWindowOf(
@@ -185,7 +181,7 @@ export function editorWindowOf(
 ): WindowId | undefined {
   return window !== undefined &&
     session.windows.has(window) &&
-    EDITING.has(bufferOf(session, windowOf(session, window).buffer).kind)
+    isWrittenKind(bufferOf(session, windowOf(session, window).buffer).kind)
     ? window
     : undefined;
 }
@@ -196,6 +192,19 @@ export function editorWindowOf(
  * switches the buffer it shows; a side in a new window there.
  */
 export type OpenWay = "edit" | SplitSide;
+
+/** A file opened from outside a window's own commands (`openChosen`). */
+export interface FileOpening {
+  readonly file: FileRef;
+  readonly at?: Pos;
+  readonly to?: Pos;
+  readonly way?: OpenWay;
+  /** With no Editor window: the new one goes on `side` (right) of this one. */
+  readonly beside?: WindowId;
+  readonly side?: SplitSide;
+  /** False: the keys stay where they are (a click in the tree, an Agent's open). */
+  readonly focus?: boolean;
+}
 
 /**
  * Open `file` from outside a window's own commands — the file
@@ -223,16 +232,7 @@ export type OpenWay = "edit" | SplitSide;
  */
 export function openChosen(
   session: Session,
-  args: {
-    readonly file: FileRef;
-    readonly at?: Pos;
-    readonly to?: Pos;
-    readonly way?: OpenWay;
-    readonly window: WindowId | undefined;
-    readonly beside?: WindowId;
-    readonly side?: SplitSide;
-    readonly focus?: boolean;
-  },
+  args: FileOpening & { readonly window: WindowId | undefined },
 ): SessionStep {
   const opened = {
     file: args.file,

@@ -29,6 +29,7 @@ import {
 } from "./stateReading.js";
 import { folderKey } from "./location.js";
 import type { MachineId } from "./machineId.js";
+import type { WorktreeOnBranch } from "./worktrees.js";
 
 const removedWorktree = record({
   machine: storedMachineId,
@@ -62,7 +63,7 @@ export function removedWorktreesOf(
   list: readonly RemovedWorktreeRecord[],
   machine: MachineId,
   repository: string,
-): readonly { readonly path: string; readonly branch?: string }[] {
+): readonly WorktreeOnBranch[] {
   const key = folderKey(machine, repository);
   return list
     .filter((one) => folderKey(one.machine, one.repository) === key)

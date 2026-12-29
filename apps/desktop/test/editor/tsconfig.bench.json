@@ -20,6 +20,7 @@
     "../../src/ipc/editorGit.ts",
     "../../src/ipc/extensionHostPages.ts",
     "../../src/ipc/panes.ts",
+    "../../src/ipc/said.ts",
     "../../src/ipc/window.ts",
     "../../src/model/themes/monacoTheme.ts",
     "../../src/model/themes/devhubThemes.ts",

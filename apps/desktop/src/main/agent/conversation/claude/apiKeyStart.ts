@@ -18,6 +18,16 @@ import { withSecretReader } from "../../../secrets/secretLaunch.js";
 /** The variable Claude Code bills its requests to the key of. */
 export const API_KEY_VARIABLE = "ANTHROPIC_API_KEY";
 
+/** The variable of a bearer token (a gateway's, say), which Claude Code uses before the key. */
+export const AUTH_TOKEN_VARIABLE = "ANTHROPIC_AUTH_TOKEN";
+
+/**
+ * The other credentials a Claude Code takes from its environment. A start on
+ * the key has none of them, whether a profile, the login shell or the machine
+ * set it: what DevHub counts as the key's must be billed to the key.
+ */
+const OTHER_CREDENTIALS = [AUTH_TOKEN_VARIABLE, "CLAUDE_CODE_OAUTH_TOKEN"];
+
 /** One start of a CLI on the API key. */
 export interface ApiKeyStart {
 	/**
@@ -27,13 +37,18 @@ export interface ApiKeyStart {
 	readonly keyFile: string;
 }
 
-/** `cli` started on the key `start` placed: read, deleted, exported, then the CLI. */
+/**
+ * `cli` started on the key `start` placed, and on no other credential: read,
+ * deleted, exported, then the CLI.
+ */
 export function onApiKey(
 	cli: AgentSessionCommand,
 	start: ApiKeyStart,
 ): AgentSessionCommand {
-	const [file, ...args] = withSecretReader([cli.file, ...cli.args], {
-		[API_KEY_VARIABLE]: start.keyFile,
-	});
+	const [file, ...args] = withSecretReader(
+		[cli.file, ...cli.args],
+		{ [API_KEY_VARIABLE]: start.keyFile },
+		OTHER_CREDENTIALS,
+	);
 	return { ...cli, file: file!, args };
 }

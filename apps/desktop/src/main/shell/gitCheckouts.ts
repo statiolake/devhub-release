@@ -8,9 +8,10 @@
  * before anything is run.
  */
 
+import { failureSaying, isCancellation } from "../../model/failure.js";
 import { whileOnMachine } from "../runtime/machineHolds.js";
 import type { Runtime } from "../runtime/runtime.js";
-import { CancellationToken, PortFailure } from "../terminal/ports.js";
+import { CancellationToken } from "../terminal/ports.js";
 import {
 	inRepositoryTurn,
 	repositoryBusy,
@@ -19,10 +20,8 @@ import {
 } from "./repositoryTurns.js";
 import type { WorktreeStep } from "../../model/workspace.js";
 import {
-	errorWireAt,
 	failureText,
 	NamedFailure,
-	withSummary,
 	workspaceFailure,
 } from "../../model/failure.js";
 import { baseName } from "../../model/pathNames.js";
@@ -40,6 +39,7 @@ import {
 	readDirty,
 	WORKTREE_LOCK_REASON,
 	ORCHESTRATOR_LOCK_REASON,
+	readCommit,
 	readRepository,
 	originDefault,
 	commonDirectory,
@@ -50,7 +50,9 @@ import {
 	findBranch,
 	remoteNames,
 	worktreeForBranch,
+	branchRef,
 } from "./gitReadings.js";
+import { numbersAtLeast } from "../../model/versions.js";
 
 /**
  * The fetch before a new branch did not work.
@@ -61,11 +63,9 @@ import {
  * call. The reason is in its title, which is what the question quotes.
  */
 function fetchFailure(reason: string): NamedFailure {
-	return new NamedFailure(
-		withSummary(
-			errorWireAt("git_fetch_failed"),
-			`最新の変更を取得できませんでした: ${reason}`,
-		),
+	return failureSaying(
+		"git_fetch_failed",
+		`最新の変更を取得できませんでした: ${reason}`,
 	);
 }
 
@@ -211,8 +211,7 @@ async function fetchInTurn(
  * failure of the step but the person stopping all of it, and goes on up.
  */
 function bestEffortFailed(step: string, failure: unknown): void {
-	if (failure instanceof PortFailure && failure.code === "cancelled")
-		throw failure;
+	if (isCancellation(failure)) throw failure;
 	console.warn(`[devhub] git: ${step} did not happen: ${failureText(failure)}`);
 }
 
@@ -492,7 +491,7 @@ async function takeBack(
 	stays: WorktreeOptions["stays"],
 ): Promise<void> {
 	try {
-		await runGit(command, ["worktree", "remove", target], { cwd: directory });
+		await removeWorktree(command, directory, target, false);
 	} catch (failure: unknown) {
 		bestEffortFailed(`taking away the worktree ${target}`, failure);
 		stays?.(target, failureText(failure));
@@ -727,9 +726,7 @@ export function gitVersionAtLeast(
 ): boolean {
 	const found = /(\d+)\.(\d+)/u.exec(answer);
 	if (!found) return false;
-	const have = Number(found[1]);
-	const haveMinor = Number(found[2]);
-	return have > major || (have === major && haveMinor >= minor);
+	return numbersAtLeast(found.slice(1).map(Number), [major, minor]);
 }
 
 /**
@@ -788,7 +785,7 @@ async function baseRef(
 			if (
 				named !== "" &&
 				named !== "(unknown)" &&
-				(await refExists(command, directory, `origin/${named}`))
+				(await readCommit(command, directory, `origin/${named}`)) !== undefined
 			) {
 				// Keep the clone's own idea of the default in step with it.
 				await runGit(command, ["remote", "set-head", "origin", named], {
@@ -804,25 +801,9 @@ async function baseRef(
 	}
 	const local = await readBranch(command, directory);
 	// By its whole name: a tag of the same name would be taken for it.
-	if (local !== undefined) return `refs/heads/${local}`;
+	if (local !== undefined) return branchRef(local);
 	throw workspaceFailure(
 		"新しいブランチの起点がわかりません: このリポジトリには origin もチェックアウト中のブランチもありません。",
-	);
-}
-
-/** Whether `ref` names a commit in this repository. */
-async function refExists(
-	command: GitCommand,
-	directory: string,
-	ref: string,
-): Promise<boolean> {
-	return runGit(
-		command,
-		["rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
-		{ cwd: directory },
-	).then(
-		() => true,
-		() => false,
 	);
 }
 

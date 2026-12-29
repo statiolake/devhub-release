@@ -38,8 +38,11 @@
  * value.
  */
 
+import { answerPart, resultPart } from "../cli/answerPart.js";
+import type { AgentId } from "../../model/ids.js";
+import type { SecretOutcome } from "../browser/audit.js";
 import type { OutputStream } from "../terminal/childRun.js";
-import { type ProgramEnded, endedWords } from "../../model/endedWords.js";
+import { endedWords, type ProgramRan } from "../../model/endedWords.js";
 import { failureText } from "../../model/failure.js";
 import {
 	SECRET_NOT_HANDED,
@@ -59,6 +62,8 @@ import {
 	type ApprovedVia,
 	type Credentials,
 	type ProgramRequest,
+	type AskedVariable,
+	approvedBy,
 } from "./credentials.js";
 import {
 	freshSlot,
@@ -79,24 +84,16 @@ export const EXEC_STDERR_BYTES = 256 * 1024;
  * Once each is known to be one an Agent may use, it is the `ProgramRequest`
  * everything after goes by.
  */
-export interface ExecAsk {
-	/** The asking Agent; undefined: a terminal that is not an Agent's. */
-	readonly agentId: string | undefined;
-	/** Its name, or what a terminal that is not an Agent's is called. */
-	readonly agentName: string;
-	/** Where it asks from; undefined: no Workspace of DevHub's. */
-	readonly workspaceId: string | undefined;
-	readonly env: readonly { readonly name: string; readonly ref: string }[];
+export interface ExecAsk
+	extends Omit<ProgramRequest, "env" | "stdin" | "machine"> {
+	readonly env: readonly AskedVariable[];
 	readonly stdin?: string;
-	readonly argv: readonly string[];
-	readonly cwd: string;
-	readonly gone?: AbortSignal;
 }
 
 export interface ExecPorts {
 	readonly credentials: Credentials;
 	/** The Agent's grants now (`BrowserAgents.grants`). */
-	grants(agentId: string): readonly AgentGrant[];
+	grants(agentId: AgentId): readonly AgentGrant[];
 	/** How the person checks a grant, as the command line labels it. */
 	toggle(grant: AgentGrant): string;
 	/** The machine the caller runs on. */
@@ -104,12 +101,10 @@ export interface ExecPorts {
 }
 
 /** What the program did. */
-export interface ExecOutcome extends ProgramEnded {
+export interface ExecOutcome extends ProgramRan {
 	readonly command: string;
 	readonly directory: string;
 	readonly via: ApprovedVia;
-	readonly stdout: string;
-	readonly stderr: string;
 	/** Which output was cut at its cap. */
 	readonly cut: readonly OutputStream[];
 }
@@ -124,9 +119,6 @@ export function argvReferenceRefusal(word: string): string {
 	return `コマンドの引数 ${JSON.stringify(word)} にシークレットの参照があるため、実行しませんでした。DevHub は引数の中の参照を値に置き換えません: 引数はマシンのどのプロセスからも見える (ps) ため、シークレットは引数には入れません。値は --env <VAR>=<参照> で環境変数として、または --stdin <参照> で標準入力として渡し、プログラムにはそこから読ませてください (curl なら、ヘッダーの行全体を保存した参照を --stdin で渡し -H @- で読む)。引数でしか受け取れないプログラムには、secrets exec では渡せません。`;
 }
 
-/** `ok` on the log, or why not. */
-type Outcome = "ok" | "refused" | "failed";
-
 /**
  * Run `ask.argv` with its secrets, after the checks and the person's
  * approval above. Throws a `CredentialRefused` for every refusal; a program
@@ -138,7 +130,7 @@ export async function execWithSecrets(
 ): Promise<ExecOutcome> {
 	const { credentials } = ports;
 	const { command, directory, given } = programWords(ask, ports.runtime.names);
-	const log = (outcome: Outcome, detail: string) => {
+	const log = (outcome: SecretOutcome, detail: string) => {
 		credentials.record({
 			by:
 				ask.agentId === undefined
@@ -191,8 +183,7 @@ export async function execWithSecrets(
 					`${request.agentName} の secrets exec (${request.argv[0] ?? ""})`,
 					"実行していません",
 				);
-			const values: { readonly name: string; readonly value: SecretValue }[] =
-				[];
+			const values: GivenVariable[] = [];
 			let stdin: SecretValue | undefined;
 			try {
 				for (const one of request.env)
@@ -202,7 +193,7 @@ export async function execWithSecrets(
 				refused(failure);
 				throw failure;
 			}
-			const approved = `承認: ${viaWords(via)}`;
+			const approved = approvedBy(via);
 			try {
 				const outcome = await run(ports.runtime, request, values, stdin);
 				log("ok", `${approved}、${endedWords(outcome)}`);
@@ -218,11 +209,17 @@ export async function execWithSecrets(
 	});
 }
 
+/** A variable the program is given, with its secret. */
+interface GivenVariable {
+	readonly name: string;
+	readonly value: SecretValue;
+}
+
 /** The program itself: delivered, run, its delivery files gone after. */
 async function run(
 	runtime: Pick<Runtime, "exec" | "names">,
 	request: ProgramRequest,
-	values: readonly { readonly name: string; readonly value: SecretValue }[],
+	values: readonly GivenVariable[],
 	stdin: SecretValue | undefined,
 ): Promise<Omit<ExecOutcome, "command" | "directory" | "via">> {
 	const slot = freshSlot();
@@ -284,11 +281,13 @@ export function execAnswer(outcome: ExecOutcome): {
 } {
 	const section = (name: string, text: string) =>
 		text === ""
-			? `### ${name}\n(なし)`
-			: `### ${name}\n${text.replace(/\n$/u, "")}`;
+			? answerPart(name, `(なし)`)
+			: answerPart(name, text.replace(/\n$/u, ""));
 	return {
 		message: [
-			`### Result\n${outcome.command} を ${outcome.directory} でシークレットを渡して実行しました (${viaWords(outcome.via)})。${endedWords(outcome)} で終了しました。出力の中のシークレットの値は ●●●● (n 文字) に置き換えています。`,
+			resultPart(
+				`${outcome.command} を ${outcome.directory} でシークレットを渡して実行しました (${viaWords(outcome.via)})。${endedWords(outcome)} で終了しました。出力の中のシークレットの値は ●●●● (n 文字) に置き換えています。`,
+			),
 			section("stdout", outcome.stdout),
 			section("stderr", outcome.stderr),
 		].join("\n"),

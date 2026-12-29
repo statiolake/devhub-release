@@ -56,6 +56,10 @@ function renderNumber(value: number): string {
   return String(value);
 }
 
+/** `key` given `value`, as a line or a table's own braces hold it. */
+export const renderPair = (key: string, value: TomlValue): string =>
+  `${renderKey(key)} = ${renderValue(value)}`;
+
 /** One value, inline. Arrays and tables stay on one line, as the file had them. */
 export function renderValue(value: TomlValue): string {
   if (typeof value === "string") return renderString(value);
@@ -69,12 +73,13 @@ export function renderValue(value: TomlValue): string {
   const entries = Object.entries(value as Record<string, TomlValue>);
   return entries.length === 0
     ? "{}"
-    : `{ ${entries
-        .map(([key, item]) => `${renderKey(key)} = ${renderValue(item)}`)
-        .join(", ")} }`;
+    : `{ ${entries.map(([key, item]) => renderPair(key, item)).join(", ")} }`;
 }
 
-export function isTable(value: unknown): value is Record<string, TomlValue> {
+/** A TOML table. */
+export type TomlTable = Record<string, TomlValue>;
+
+export function isTable(value: unknown): value is TomlTable {
   return isRecord(value) && !(value instanceof Date);
 }
 

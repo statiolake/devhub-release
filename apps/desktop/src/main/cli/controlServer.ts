@@ -21,7 +21,8 @@
 
 import { megabytes } from "../../model/amounts.js";
 import type { MachineId } from "../../model/machineId.js";
-import { isMissing } from "../../model/atomicFile.js";
+import { PRIVATE_FILE } from "../../model/atomicFile.js";
+import { isMissing } from "../../model/isMissing.js";
 import { chmodSync, unlinkSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
@@ -197,7 +198,7 @@ export async function startControlServer(
 	});
 	// Per-user, and only this user: the directory is 0700, made or found
 	// (`claimSocketPath`), and the socket 0600.
-	chmodSync(socketPath, 0o600);
+	chmodSync(socketPath, PRIVATE_FILE);
 	console.log(
 		`[devhub] control socket of ${machine} listening on ${socketPath}`,
 	);

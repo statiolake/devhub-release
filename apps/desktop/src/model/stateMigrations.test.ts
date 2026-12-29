@@ -1,7 +1,8 @@
+import { aWorkspaceId } from "./ids.testKit.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { addRunningAgent } from "./agents.testKit.js";
+import { codex, addRunningAgent } from "./agents.testKit.js";
 import { AppModel } from "./appModel.js";
 import { AgentProfile } from "./agentProfile.js";
 import { Workspace } from "./workspace.js";
@@ -23,7 +24,6 @@ import {
   WS_B,
   AG_A,
   AG_B,
-  codex,
   populatedModel,
   stateFromSnapshot,
 } from "./state.testKit.js";
@@ -715,7 +715,7 @@ describe("the order a person put the rows in, across a restart", () => {
 
   it("refuses an order entry that is not an identity", () => {
     const state = freshState();
-    state.sidebar.order = ["not-a-uuid"];
+    state.sidebar.order = [aWorkspaceId("not-a-uuid")];
     expect(() => {
       validateState(state);
     }).toThrow();

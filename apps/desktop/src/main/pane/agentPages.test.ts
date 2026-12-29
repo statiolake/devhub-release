@@ -1,7 +1,12 @@
 import { sessionId, type AgentId } from "../../model/ids.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
 import type { Agent } from "../../model/agent.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	aWorkspaceId,
+	anAgentProfileId,
+	aPageId,
+} from "../../model/ids.testKit.js";
 import type { OngoingWork } from "../../model/ongoingWork.js";
 import { agentAs } from "../../model/agents.testKit.js";
 import { variantWord } from "./ports.js";
@@ -9,14 +14,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import { agentPages } from "./agentPages.js";
 
-const WS = "ws-1";
+const WS = aWorkspaceId("ws-1");
 
 function port(agents: readonly Agent[], open: readonly string[] = []) {
 	const stop = vi.fn();
-	const start = vi.fn(() => Promise.resolve("a-new"));
+	const start = vi.fn(() => Promise.resolve(anAgentId("a-new")));
 	const row = {
 		place: { kind: "local" as const, path: "/w" },
-		profileId: "codex",
+		profileId: anAgentProfileId("codex"),
 		cli: "Codex",
 		session: sessionId("0199-thread"),
 		cwd: "/w",
@@ -32,14 +37,18 @@ function port(agents: readonly Agent[], open: readonly string[] = []) {
 			askStop: stop,
 			profiles: () =>
 				Promise.resolve([
-					{ id: "claude", label: "Claude" },
-					{ id: "codex", label: "Codex", problem: "コマンドが見つからない" },
+					{ id: anAgentProfileId("claude"), label: "Claude" },
+					{
+						id: anAgentProfileId("codex"),
+						label: "Codex",
+						problem: "コマンドが見つからない",
+					},
 				]),
 			sessions: () =>
 				Promise.resolve({
 					sessions: [
 						{
-							profile: "codex",
+							profile: anAgentProfileId("codex"),
 							title: "Fix the reconciler",
 							detail: "Codex · main",
 							row,
@@ -47,9 +56,17 @@ function port(agents: readonly Agent[], open: readonly string[] = []) {
 						},
 					],
 					unread: [
-						{ profile: "claude", cli: "Claude", reason: "a bad record" },
+						{
+							profile: anAgentProfileId("claude"),
+							cli: "Claude",
+							reason: "a bad record",
+						},
 						// Its row of the new Agents says why already.
-						{ profile: "codex", cli: "Codex", reason: "not installed" },
+						{
+							profile: anAgentProfileId("codex"),
+							cli: "Codex",
+							reason: "not installed",
+						},
 					],
 				}),
 			goTo: (session) => open.includes(session),
@@ -124,7 +141,11 @@ describe("an Agent as a page", () => {
 				id: "claude",
 				label: "新しいエージェント: Claude",
 				english: "New Agent: Claude",
-				what: { kind: "new", of: "agent", agent: { profile: "claude" } },
+				what: {
+					kind: "new",
+					of: "agent",
+					agent: { profile: anAgentProfileId("claude") },
+				},
 			},
 			{
 				of: "agent",
@@ -132,7 +153,11 @@ describe("an Agent as a page", () => {
 				label: "新しいエージェント: Codex",
 				english: "New Agent: Codex",
 				unavailable: "コマンドが見つからない",
-				what: { kind: "new", of: "agent", agent: { profile: "codex" } },
+				what: {
+					kind: "new",
+					of: "agent",
+					agent: { profile: anAgentProfileId("codex") },
+				},
 			},
 		]);
 		expect(variants.map(variantWord)).toEqual([
@@ -156,7 +181,7 @@ describe("an Agent as a page", () => {
 				what: {
 					kind: "new",
 					of: "agent",
-					agent: { profile: "codex", resume: "0199-thread" },
+					agent: { profile: anAgentProfileId("codex"), resume: "0199-thread" },
 				},
 				goes: expect.any(Function) as unknown,
 			},
@@ -166,7 +191,11 @@ describe("an Agent as a page", () => {
 				label: "以前のセッション: Claude",
 				english: "Earlier Sessions: Claude",
 				unavailable: "a bad record",
-				what: { kind: "new", of: "agent", agent: { profile: "claude" } },
+				what: {
+					kind: "new",
+					of: "agent",
+					agent: { profile: anAgentProfileId("claude") },
+				},
 			},
 		]);
 		expect(before.map(variantWord)).toEqual([
@@ -189,17 +218,17 @@ describe("an Agent as a page", () => {
 		const place = { kind: "tab", focus: true } as const;
 		expect(
 			await agents.make!(WS, {
-				pane: "r1",
+				pane: aPageId("r1"),
 				size,
 				place,
-				agent: { profile: "codex", name: "fix" },
+				agent: { profile: anAgentProfileId("codex"), name: "fix" },
 			}),
 		).toBe("a-new");
 		expect(start.mock.calls).toEqual([
-			[WS, { profile: "codex", name: "fix" }, place],
+			[WS, { profile: anAgentProfileId("codex"), name: "fix" }, place],
 		]);
-		await expect(agents.make!(WS, { pane: "r2", size, place })).rejects.toThrow(
-			/プロファイルが必要です/,
-		);
+		await expect(
+			agents.make!(WS, { pane: aPageId("r2"), size, place }),
+		).rejects.toThrow(/プロファイルが必要です/);
 	});
 });

@@ -18,6 +18,11 @@
  *   are the sentence's own.
  */
 
+import { hasJapanese } from "../../../model/japaneseText.js";
+import { treeOf } from "../../../model/sourceImports.testKit.js";
+import { blankText } from "../../../model/blankText.js";
+import { isOneOf } from "../../../model/oneOf.js";
+import { PROXY_ANSWER } from "../../../model/ruleCards.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
 import type { TaskId } from "../../../model/orchestrationIds.js";
 import ts from "typescript";
@@ -42,7 +47,10 @@ import { THIS_MACHINE } from "../../../model/machineId.js";
 
 /** What the source puts in a text as it runs (`${…}`): a placeholder too. */
 const PUT_IN = "\u0001";
-const JAPANESE = /[\u3040-\u30ff\u3400-\u9fff]/u;
+/** The parts of a line several texts share, by the constant that says them. */
+const PARTS: ReadonlyMap<string, string> = new Map(
+	Object.entries({ PROXY_ANSWER }),
+);
 /** What a line DevHub writes begins with where it is whole. */
 const TYPED = "devhub --tell ";
 
@@ -71,6 +79,7 @@ export interface WrittenLine {
 /** The text an expression makes, `PUT_IN` where only running it says. */
 function madeText(node: ts.Expression): string | undefined {
 	if (ts.isStringLiteralLike(node)) return node.text;
+	if (ts.isIdentifier(node)) return PARTS.get(node.text);
 	if (ts.isParenthesizedExpression(node)) return madeText(node.expression);
 	if (ts.isTemplateExpression(node))
 		return node.templateSpans.reduce(
@@ -106,13 +115,7 @@ export function textsOf(
 ): { readonly at: number; readonly text: string }[] {
 	BEGINS.lastIndex = 0;
 	if (!BEGINS.test(text)) return [];
-	const tree = ts.createSourceFile(
-		path,
-		text,
-		ts.ScriptTarget.Latest,
-		true,
-		path.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-	);
+	const tree = treeOf({ path, text });
 	const found: { at: number; text: string }[] = [];
 	const look = (node: ts.Node): void => {
 		const made = ts.isExpression(node) ? madeText(node) : undefined;
@@ -161,7 +164,7 @@ export function documentTexts(
 						at: from + held.slice(0, command.index).split("\n").length - 1,
 						text: `\`${TYPED}${one.trim()}\``,
 					});
-			return block.replace(/[^\n]/gu, " ");
+			return blankText(block);
 		},
 	);
 	for (const span of prose.matchAll(/`[^`]+`/gu))
@@ -194,7 +197,7 @@ const PIECE = new RegExp(
 		`\\([^()\\n]*\\|[^()\\n]*\\)`,
 		`…`,
 		PUT_IN,
-		`\\{[A-Z]+\\}`,
+		`\\{[A-Z_]+\\}`,
 		`,?\\.\\.\\.`,
 		// A sentence's own end is none of the line; a path's, or a time's, is.
 		`(?<= )\\.|[.:,](?=[\\w~/%#@<"'$-]|${PUT_IN})`,
@@ -212,7 +215,7 @@ const UNREAD = new RegExp(`^(?:\\[[^\\]]*\\] )*(?:<|…|${PUT_IN})`, "u");
 /** Every line `text` writes. */
 export function writtenLines(text: string): WrittenLine[] {
 	const lines: WrittenLine[] = [];
-	const english = !JAPANESE.test(text);
+	const english = !hasJapanese(text);
 	for (let from = 0; ; ) {
 		BEGINS.lastIndex = from;
 		const begins = BEGINS.exec(text);
@@ -309,6 +312,8 @@ const STANDS_FOR: readonly ((n: number) => string)[] = [
 	() => "time:2026-11-10T09:00Z",
 	() => "3d",
 	() => "x=y",
+	// The options it goes on with (`{GO_ON}`).
+	() => "--resume=x",
 	() => "agent=x",
 	() => "answer",
 	() => "release",
@@ -323,7 +328,7 @@ const STANDS_FOR: readonly ((n: number) => string)[] = [
 
 /** A placeholder in a word: `<…>`, a text left open, capitals, a snapshot's `eN`. */
 const PLACEHOLDER = new RegExp(
-	`<[^>]*>|…|${PUT_IN}|\\{[A-Z]+\\}|(?<![\\w-])(?:eN|[A-Z][A-Z_]*\\d?)(?![\\w-])`,
+	`<[^>]*>|…|${PUT_IN}|\\{[A-Z_]+\\}|(?<![\\w-])(?:eN|[A-Z][A-Z_]*\\d?)(?![\\w-])`,
 	"gu",
 );
 
@@ -434,7 +439,7 @@ const STARTING = [
 type Starting = Extract<TellCommand, { verb: (typeof STARTING)[number] }>;
 
 function isStarting(command: TellCommand): command is Starting {
-	return (STARTING as readonly string[]).includes(command.verb);
+	return isOneOf(STARTING, command.verb);
 }
 
 /** What a command names of the world it is given in, as far as it says. */

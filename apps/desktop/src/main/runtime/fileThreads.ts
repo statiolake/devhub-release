@@ -43,17 +43,10 @@ export function beforeDeadline<T>(
 	answer: Promise<T>,
 ): Promise<T> {
 	return new Promise<T>((resolve, reject) => {
-		// Asked again when it rings: the limit may have moved (`allow`).
-		const ring = () => {
-			if (deadline.remaining > 0) timer = setTimeout(ring, deadline.remaining);
-			else reject(portFailure("timed_out"));
-		};
-		let timer = setTimeout(ring, Math.max(0, deadline.remaining));
-		answer
-			.finally(() => {
-				clearTimeout(timer);
-			})
-			.then(resolve, reject);
+		const off = deadline.onPassed(() => {
+			reject(portFailure("timed_out"));
+		});
+		answer.finally(off).then(resolve, reject);
 	});
 }
 

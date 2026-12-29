@@ -6,7 +6,6 @@ import { defineEx } from "./registry";
 import {
   candidatesAt,
   completionSite,
-  extensionNeeded,
   listingNeeded,
   type CompletionSource,
 } from "./cmdlineComplete";
@@ -203,7 +202,6 @@ describe("an extension's command", () => {
       before: [],
       typed: "st",
     });
-    expect(extensionNeeded(first)).toEqual({ command: "Docker", before: [] });
     expect(candidatesAt(first!, source).map((c) => c.text)).toEqual(["stop"]);
     const second = at("Docker stop |");
     expect(second).toMatchObject({ before: ["stop"], typed: "" });

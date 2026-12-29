@@ -5,10 +5,10 @@
  * through `dispatch` (`select_context`, `reason: "explicit"`).
  */
 
-import type { ClosedLink } from "../model/archive.js";
+import type { ClosedLink, ClosedKind } from "../model/archive.js";
 import { type BrowserOpener, isBrowserOpener } from "../model/fileOpeners.js";
 import type { IssueReference, GitHubItemKind } from "../model/github.js";
-import type { WorkspaceId } from "../model/ids.js";
+import { SessionId, type WorkspaceId, type AgentId } from "../model/ids.js";
 import { spelledAsGitHub } from "../model/issueReferences.js";
 import { call, family } from "./calls.js";
 import type { CopyMaking } from "./clipboard.js";
@@ -29,15 +29,17 @@ import {
 	count,
 	whole,
 	workspace,
+	agent,
+	session,
 } from "./takes.js";
 
 const opener = by(isBrowserOpener, "a browser to open it in");
 
 const linkTarget = such(
 	record({
-		workspaceId: optional(text),
-		agentId: optional(text),
-		page: optional(text),
+		workspaceId: optional(workspace),
+		agentId: optional(agent),
+		page: optional(workspace),
 	}),
 	(target) => Object.keys(target).length > 0,
 	"a Workspace, an Agent or a region",
@@ -108,8 +110,11 @@ export const LINK_CALLS = family("links", {
 	 * Rejects, with the reason, when the file is gone or not in it.
 	 */
 	openLinkedFile: call<
-		(workspaceId: string, path: string, range: FileRange | undefined) => void,
-		[workspaceId: WorkspaceId, path: string, range: FileRange | undefined]
+		(
+			workspaceId: WorkspaceId,
+			path: string,
+			range: FileRange | undefined,
+		) => void
 	>({
 		heard: takes(
 			["workspaceId", workspace],
@@ -129,17 +134,15 @@ export const LINK_CALLS = family("links", {
 		phone: "acts",
 	}),
 	/** The open Agent running `session` (`onlyNamed`), or `null`. */
-	devhubSessionAgent: call<(session: string) => string | null>({
-		heard: takes(["session", text]),
+	devhubSessionAgent: call<(session: SessionId) => AgentId | null>({
+		heard: takes(["session", session]),
 		phone: "reads",
 	}),
 	/**
 	 * Task or escalation `id`, closed: what a link to it shows instead of
 	 * nothing. `null`: it is open, or there never was one.
 	 */
-	devhubClosed: call<
-		(kind: "task" | "escalation", id: number) => ClosedLink | null
-	>({
+	devhubClosed: call<(kind: ClosedKind, id: number) => ClosedLink | null>({
 		heard: takes(["kind", oneOf("task", "escalation")], ["id", count]),
 		phone: "reads",
 	}),

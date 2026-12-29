@@ -21,6 +21,7 @@
  *   and no settle of its own.
  */
 
+import { clamp } from "../model/clamp";
 import { FRAME_MS } from "./landing";
 
 /** How long the speed is read over (ms). */
@@ -102,7 +103,7 @@ export function tailBias(
   if (dir * (to - from) < 0) return 1;
   // This event reaches it: onto it exactly, never past.
   if (dir * (to - from) <= dir * dy) return (to - from) / dy;
-  return Math.min(TAIL_BIAS.hi, Math.max(TAIL_BIAS.lo, (to - from) / travel));
+  return clamp((to - from) / travel, TAIL_BIAS.lo, TAIL_BIAS.hi);
 }
 
 export class WheelMomentum {
@@ -183,7 +184,7 @@ export class WheelMomentum {
     }
     const slope = den > 0 ? num / den : 0;
     if (slope >= 0) return TAU.hi;
-    return Math.min(TAU.hi, Math.max(TAU.lo, -1 / slope));
+    return clamp(-1 / slope, TAU.lo, TAU.hi);
   }
 
   /** How many more pixels the momentum is predicted to move (unsigned). */

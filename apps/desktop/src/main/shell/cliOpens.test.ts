@@ -6,6 +6,7 @@
  * `cli/waitReturn.test.ts`'s, the panes' `pane/*.test.ts`'s.
  */
 
+import { codex } from "../../model/agents.testKit.js";
 import { aPageId } from "../../model/ids.testKit.js";
 import type { PageId } from "../../model/pageId.js";
 import { Refusal } from "../../model/refusal.js";
@@ -17,8 +18,7 @@ import type { LinkTarget } from "../../ipc/links.js";
 import { agentSurfaceKey, pageSurfaceKey } from "../../ipc/terminal.js";
 import { TERMINAL_SURFACE_CALLS } from "../../ipc/terminalSurface.js";
 import type { NavigationSelection } from "../../model/appModel.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, type WorkspaceId } from "../../model/ids.js";
+import { agentId, type WorkspaceId, type AgentId } from "../../model/ids.js";
 import type { NavigationContext } from "../../model/navigationContext.js";
 import {
 	makeScratchDir,
@@ -39,8 +39,8 @@ import {
 import type { PaneWait } from "../pane/paneWaits.js";
 import { checkLinkedFile } from "./fileGone.js";
 import { quietNotices } from "./notices.testKit.js";
-import { fakeOf } from "../../model/fake.testKit.js";
 import { machineOfHost, THIS_MACHINE } from "../../model/machineId.js";
+import { heardIpc } from "../pageIpc.testKit.js";
 
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400b1");
 const TTY = "/dev/ttys001";
@@ -84,7 +84,7 @@ function world(ports: Partial<CliOpensPorts> = {}) {
 	const workspace = localWorkspace(app);
 	model.addWorkspace(workspace);
 	const pages: {
-		workspaceId: string;
+		workspaceId: WorkspaceId;
 		of: PageKind;
 		pane: PageId;
 		page: PageEntry;
@@ -93,13 +93,13 @@ function world(ports: Partial<CliOpensPorts> = {}) {
 	const shown: { workspaceId: WorkspaceId; focus: boolean; asker?: string }[] =
 		[];
 	const edited: {
-		workspaceId: string;
+		workspaceId: WorkspaceId;
 		open: EditorOpenWire;
 		marker?: PaneWait;
 	}[] = [];
 	const folders: string[] = [];
 	const links: { url: string; target: LinkTarget | undefined }[] = [];
-	const told: { agentId: string; path: string; over: boolean }[] = [];
+	const told: { agentId: AgentId; path: string; over: boolean }[] = [];
 	const bringToFront = vi.fn();
 	const opens = new CliOpens({
 		model: () => model,
@@ -157,18 +157,7 @@ function world(ports: Partial<CliOpensPorts> = {}) {
 	};
 	const selection = (): NavigationSelection => model.selection;
 	const agent = () => {
-		model.addAgent(
-			workspace.id,
-			AGENT,
-			AgentProfile.create(
-				agentProfileId("codex"),
-				"Codex",
-				"codex",
-				"codex",
-				[],
-				new Map(),
-			),
-		);
+		model.addAgent(workspace.id, AGENT, codex);
 	};
 	/** A terminal of the Workspace's, in its pane. */
 	const terminal = (ran: PaneProgram, id = PAGE, pane = "pane-1") => {
@@ -532,18 +521,9 @@ describe("an Issue reference in a terminal's output", () => {
 		terminal(program(app));
 		const own = { owner: "alice", repository: "app" };
 		const other = { owner: "alice", repository: "tools" };
-		const heard = new Map<string, (...given: unknown[]) => unknown>();
-		const hear = (
-			channel: string,
-			answer: (...given: never[]) => unknown,
-		): void => {
-			heard.set(channel, answer as (...given: unknown[]) => unknown);
-		};
+		const heard = heardIpc();
 		answerTerminalLinks(
-			fakeOf<Parameters<typeof answerTerminalLinks>[0]>("PageIpc", {
-				handle: hear,
-				on: hear,
-			}),
+			heard.ipc,
 			opens,
 			() =>
 				({
@@ -554,10 +534,7 @@ describe("an Issue reference in a terminal's output", () => {
 				}) as unknown as ReturnType<Parameters<typeof answerTerminalLinks>[2]>,
 		);
 		const asked = (surface: string) =>
-			heard.get(TERMINAL_SURFACE_CALLS.terminalIssueContext.channel)!(
-				{},
-				surface,
-			);
+			heard.ask({}, TERMINAL_SURFACE_CALLS.terminalIssueContext, surface);
 		expect(await asked(pageSurfaceKey(workspace.id, PAGE))).toEqual({
 			current: own,
 			known: [own, other],

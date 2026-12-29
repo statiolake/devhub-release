@@ -47,8 +47,16 @@ function withHost() {
 			machine: machineOfHost("box"),
 			selected: false,
 			agents: [
-				agent({ id: THERE, name: "far-one", workspaceId: "w-box" }),
-				agent({ id: THERE_TOO, name: "far-two", workspaceId: "w-box" }),
+				agent({
+					id: THERE,
+					name: "far-one",
+					workspaceId: aWorkspaceId("w-box"),
+				}),
+				agent({
+					id: THERE_TOO,
+					name: "far-two",
+					workspaceId: aWorkspaceId("w-box"),
+				}),
 			],
 		}),
 	];
@@ -224,8 +232,16 @@ describe("what an ssh host asks past itself", () => {
 			ports.service.leaderTurns.assign(ORCHESTRATOR);
 			const task = tasks.newTask({ title: "t" });
 			tasks.newTask({ title: "u" });
-			ports.store.bind(task.id, { agentId: THERE, name: "b" }, ports.clock.now);
-			ports.store.bind(task.id, { agentId: HERE, name: "a" }, ports.clock.now);
+			ports.store.bind(
+				task.id,
+				{ agentId: THERE, name: "b" },
+				ports.clock.now(),
+			);
+			ports.store.bind(
+				task.id,
+				{ agentId: HERE, name: "a" },
+				ports.clock.now(),
+			);
 			const gate = waitingGate(ports);
 			const reporter = tellCaller(`local\tw1\t${HERE}`, THIS_MACHINE);
 			await viaSocket(
@@ -258,8 +274,8 @@ describe("what an ssh host asks past itself", () => {
 			// What was checked of a gate is a word on it: the rest stands.
 			const { checked: _checked, ...stands } = ports.store.gate(gate.id) ?? {};
 			expect(stands, line).toEqual(gate);
-			const { agents, primary } = ports.store.task(task.id)!;
-			expect([agents.map((one) => one.agentId), primary], line).toEqual([
+			const { agents, member } = ports.store.task(task.id)!;
+			expect([agents.map((one) => one.agentId), member], line).toEqual([
 				[THERE, HERE],
 				HERE,
 			]);
@@ -398,7 +414,7 @@ describe("what an ssh host asks past itself", () => {
 			ports.service.tasks.bindTask(taskId(2), THERE);
 			expect(await ask(["task", "unbind", "%2", THERE])).toEqual([]);
 			expect(await ask(["task", "gate", "remove", "g1"])).toHaveLength(1);
-			ports.store.unbind(taskId(1), HERE, ports.clock.now);
+			ports.store.unbind(taskId(1), HERE, ports.clock.now());
 			ports.service.tasks.bindTask(taskId(1), THERE);
 			// A terminal there is no Agent of the task.
 			expect(
@@ -486,7 +502,7 @@ describe("the question about a host", () => {
 			},
 		});
 		await expect(new HostConsents(questions).ask(about)).rejects.toThrow(
-			/断られたのではありません/u,
+			/マスターが断ったのではありません/u,
 		);
 	});
 });

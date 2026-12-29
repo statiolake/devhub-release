@@ -1,5 +1,6 @@
 /** `agent child`: an Agent's own helper, asked for with nothing but words. */
 
+import { anAgentId } from "../../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { ownSessionMeta } from "../../../../model/ownSessions.js";
 import { setup, viaSocket } from "../service.testKit.js";
@@ -63,7 +64,7 @@ describe("agent child", () => {
 	it("is no child's, nor anybody's who is no Agent", async () => {
 		const { ports, service, parent, by } = family();
 		for (const [key, value] of Object.entries(
-			ownSessionMeta("child", "someone"),
+			ownSessionMeta("child", anAgentId("someone")),
 		))
 			parent.setMeta(key, value);
 		await expect(

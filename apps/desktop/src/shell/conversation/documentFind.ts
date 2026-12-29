@@ -9,6 +9,7 @@
  * the current match stays where it is.
  */
 
+import { oncePerFrame } from "../oncePerFrame";
 import type { FindOptions, FindStatus } from "../../model/find";
 import type { FindEngine, FindHears } from "../find/engine";
 import { SKIPPED_EVENT } from "./chunkElements";
@@ -24,7 +25,6 @@ export class DocumentFind implements FindEngine {
   readonly #scroller: Element;
   readonly #shown: FindHears["shown"];
   readonly #resized: ResizeObserver;
-  #frame = 0;
   /** What was painted: the band around the view, and where the document was then. */
   #band: { top: number; bottom: number; at: number } | undefined;
   /** How many moves of the current match were brought into view (`SearchStatus.moves`). */
@@ -85,7 +85,7 @@ export class DocumentFind implements FindEngine {
 
   dispose(): void {
     this.#search.dispose();
-    cancelAnimationFrame(this.#frame);
+    this.#repainting.stop();
     this.#scroller.removeEventListener("scroll", this.#scrolled);
     this.#search.root.removeEventListener(SKIPPED_EVENT, this.#repaint, {
       capture: true,
@@ -96,25 +96,23 @@ export class DocumentFind implements FindEngine {
 
   // The matches on view are painted — however many there are, only those —
   // again as the document scrolls, changes size, or more are found.
-  readonly #repaint = (): void => {
-    this.#frame ||= requestAnimationFrame(() => {
-      this.#frame = 0;
-      this.#search.refresh();
-      const view = this.#scroller.getBoundingClientRect();
-      const top = view.top - view.height;
-      const bottom = view.bottom + view.height;
-      paintMatches(
-        this,
-        this.#search.rangesWithin(top, bottom),
-        this.#search.currentRange(),
-      );
-      this.#band = {
-        top,
-        bottom,
-        at: this.#search.root.getBoundingClientRect().top,
-      };
-    });
-  };
+  readonly #repainting = oncePerFrame(() => {
+    this.#search.refresh();
+    const view = this.#scroller.getBoundingClientRect();
+    const top = view.top - view.height;
+    const bottom = view.bottom + view.height;
+    paintMatches(
+      this,
+      this.#search.rangesWithin(top, bottom),
+      this.#search.currentRange(),
+    );
+    this.#band = {
+      top,
+      bottom,
+      at: this.#search.root.getBoundingClientRect().top,
+    };
+  });
+  readonly #repaint = this.#repainting.ask;
 
   readonly #scrolled = (): void => {
     const band = this.#band;

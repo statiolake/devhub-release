@@ -19,6 +19,7 @@
  *   (Alpine 3.16): older musl has no `pthread_getname_np`.
  */
 
+import { numbersAtLeast } from "../../model/versions.js";
 import type { Reason } from "../../model/refusal.js";
 
 /** What a host's C library is, as `HOST_LIBC_PROBE` reads it. */
@@ -89,17 +90,6 @@ const GLIBC_OFFICIAL: readonly [number, number] = [2, 28];
 const GLIBC_OLDEST: readonly [number, number] = [2, 17];
 const MUSL_OLDEST: readonly [number, number, number] = [1, 2, 3];
 
-function atLeast(
-	version: readonly number[],
-	floor: readonly number[],
-): boolean {
-	for (const [index, part] of floor.entries()) {
-		const have = version[index] ?? 0;
-		if (have !== part) return have > part;
-	}
-	return true;
-}
-
 /** The build every glibc host of `architecture` is given: the manifest's key. */
 export function glibcBuild(architecture: string): string {
 	return `linux-${architecture}${architecture === "x64" ? "-glibc-217" : ""}`;
@@ -117,12 +107,14 @@ export function nodeBuildFor(architecture: string, libc: HostLibc): NodeBuild {
 		case "glibc": {
 			const [major, minor] = libc.version;
 			const said = `glibc ${String(major)}.${String(minor)}`;
-			if (!atLeast(libc.version, GLIBC_OLDEST)) {
+			const tooOld = (machine: string, needed: readonly number[]) =>
+				`${machine}の ${said} では Node.js が動きません（glibc ${needed.join(".")} 以降が必要です）。`;
+			if (!numbersAtLeast(libc.version, GLIBC_OLDEST)) {
 				return {
 					kind: "unavailable",
 					reason: {
-						message: `Node needs glibc 2.17 or later, and this host has ${said}`,
-						shown: `このマシンの ${said} では Node.js が動きません（glibc 2.17 以降が必要です）。`,
+						message: `Node needs glibc ${GLIBC_OLDEST.join(".")} or later, and this host has ${said}`,
+						shown: tooOld("このマシン", GLIBC_OLDEST),
 					},
 				};
 			}
@@ -134,14 +126,14 @@ export function nodeBuildFor(architecture: string, libc: HostLibc): NodeBuild {
 					libraryDirectory: undefined,
 				};
 			}
-			if (!atLeast(libc.version, GLIBC_OFFICIAL)) {
+			if (!numbersAtLeast(libc.version, GLIBC_OFFICIAL)) {
 				return {
 					kind: "unavailable",
 					reason: {
 						message:
-							`Node.js publishes no ${base} build for a glibc older than 2.28 ` +
-							`(only linux-x64 has one, for glibc 2.17), and this host has ${said}`,
-						shown: `このマシン（${base}）の ${said} では Node.js が動きません（glibc 2.28 以降が必要です）。`,
+							`Node.js publishes no ${base} build for a glibc older than ${GLIBC_OFFICIAL.join(".")} ` +
+							`(only linux-x64 has one, for glibc ${GLIBC_OLDEST.join(".")}), and this host has ${said}`,
+						shown: tooOld(`このマシン（${base}）`, GLIBC_OFFICIAL),
 					},
 				};
 			}
@@ -153,14 +145,17 @@ export function nodeBuildFor(architecture: string, libc: HostLibc): NodeBuild {
 			};
 		}
 		case "musl": {
-			if (libc.version !== undefined && !atLeast(libc.version, MUSL_OLDEST)) {
+			if (
+				libc.version !== undefined &&
+				!numbersAtLeast(libc.version, MUSL_OLDEST)
+			) {
 				return {
 					kind: "unavailable",
 					reason: {
 						message:
-							"Node's musl build needs musl 1.2.3 or later (Alpine 3.16), and " +
+							`Node's musl build needs musl ${MUSL_OLDEST.join(".")} or later (Alpine 3.16), and ` +
 							`this host has musl ${libc.version.join(".")}`,
-						shown: `このマシンの musl ${libc.version.join(".")} では Node.js が動きません（musl 1.2.3 以降、Alpine なら 3.16 以降が必要です）。`,
+						shown: `このマシンの musl ${libc.version.join(".")} では Node.js が動きません（musl ${MUSL_OLDEST.join(".")} 以降、Alpine なら 3.16 以降が必要です）。`,
 					},
 				};
 			}

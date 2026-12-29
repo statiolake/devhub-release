@@ -22,14 +22,11 @@ import { draftHere, picturesAttached } from "../draftBook";
 import { readImages } from "../conversation/attachedImages";
 import { uniquePictureName } from "../../model/escalationVisuals";
 import { failureWords } from "../failure";
+import { fromBase64 } from "../../model/base64";
 
 /** A picture's bytes, for the wire (`PictureUpload`). */
 export function uploadOf(image: SentImage): PictureUpload {
-  const binary = atob(image.source.base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let at = 0; at < binary.length; at += 1)
-    bytes[at] = binary.charCodeAt(at);
-  return { name: image.label, bytes };
+  return { name: image.label, bytes: fromBase64(image.source.base64) };
 }
 
 /**

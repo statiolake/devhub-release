@@ -4,18 +4,16 @@
  * each member over the part of DevHub that has it.
  */
 
+import { extensionOf } from "../../ipc/extensionBroker.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { join } from "node:path";
 import type { AppCoordinator } from "../../model/coordinator.js";
-import {
-	agentId as parseAgentId,
-	workspaceId as parseWorkspaceId,
-} from "../../model/ids.js";
 import type { BrowserHost } from "../browser/browserHost.js";
 import { electron } from "../electron.js";
 import type { WorkspaceSettings } from "../extensionHosts/workspaceSettings.js";
 import {
+	REVIEW_FILE,
 	convertReviewFile,
 	REVIEW_EXTENSION,
 	REVIEW_IMPORT_KEY,
@@ -111,7 +109,7 @@ function keptByExtensions(
 		(failure: unknown) =>
 			reviewMigration.said({
 				summary: "以前のレビューを Review 拡張に移せませんでした。",
-				detail: `${join(stateFolder, "review.json")} はそのまま残し、次の起動でもう一度移します。`,
+				detail: `${join(stateFolder, REVIEW_FILE)} はそのまま残し、次の起動でもう一度移します。`,
 				technical: failureText(failure),
 			}),
 	);
@@ -164,11 +162,9 @@ export function wireExtensionServices(
 		theme: () => themePublicationIfInstalled()?.current(),
 		font: () => windowLook.editorFont(),
 		extension: (repository) =>
-			extensions.running
-				.config()
-				.extensions.find((one) => one.repository === repository),
+			extensionOf(extensions.running.config(), repository),
 		showPage: (workspaceId, repository) =>
-			pagesShown.pageShown(parseWorkspaceId(workspaceId), repository),
+			pagesShown.pageShown(workspaceId, repository),
 		// What an extension says is an event of its own: drawn, and gone
 		// with its toast.
 		notify: (_repository, name, kind, text) => {
@@ -184,31 +180,23 @@ export function wireExtensionServices(
 		agentBeside: (workspaceId) => extensionWorkspaces.agentBeside(workspaceId),
 		agentsOf: (workspaceId) => extensionWorkspaces.agentsOf(workspaceId),
 		workspaceOfAgent: (agentId) => {
-			const id = parseAgentId(agentId);
-			if (orchestratorHome.isOrchestratorAgent(id)) return undefined;
-			return coordinator.model.workspaceForAgent(id)?.id;
+			if (orchestratorHome.isOrchestratorAgent(agentId)) return undefined;
+			return coordinator.model.workspaceForAgent(agentId)?.id;
 		},
 		sendToAgent: (named, text) => {
-			const agentId = parseAgentId(named);
 			// A task's agent: the task's member, by the master's
 			// words' one path (`sendFromExtension`), whichever agent of it
 			// the page had beside it.
-			if (services.orchestrator.memberWords.sendFromExtension(agentId, text))
+			if (services.orchestrator.memberWords.sendFromExtension(named, text))
 				return;
 			services.agents.adapter.queueInjection({
-				agentId,
+				agentId: named,
 				text,
 				origin: "extension",
 			});
 		},
 		openInEditor: (workspaceId, path, at, reveal, split) =>
-			linkedFiles.openForExtension(
-				parseWorkspaceId(workspaceId),
-				path,
-				at,
-				reveal,
-				split,
-			),
+			linkedFiles.openForExtension(workspaceId, path, at, reveal, split),
 		writeClipboard: (text) => electron.clipboard.writeText(text),
 		readClipboard: () => electron.clipboard.readText(),
 		openExternal: (url) => openOutside(url, "an extension's browser.open"),

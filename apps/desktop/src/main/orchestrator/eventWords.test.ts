@@ -1,3 +1,4 @@
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { gateCheck } from "./events.testKit.js";
 import { escalationId, taskId, gateId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
@@ -193,8 +194,8 @@ describe("an event's line", () => {
 	});
 
 	it("names ids the way --tell takes them", () => {
-		expect(workspaceToken("api", "w-1")).toBe("api");
-		expect(workspaceToken("my app", "w-1")).toBe("w-1");
+		expect(workspaceToken("api", aWorkspaceId("w-1"))).toBe("api");
+		expect(workspaceToken("my app", aWorkspaceId("w-1"))).toBe("w-1");
 	});
 });
 

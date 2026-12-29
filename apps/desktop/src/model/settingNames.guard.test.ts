@@ -9,12 +9,12 @@
  * they refuse, and hold whole pieces of the file.
  */
 
+import { hasJapanese } from "./japaneseText.js";
 import { describe, expect, it } from "vitest";
 import { declaredAt } from "./configTables/declare.js";
 import { SETTINGS_FILE } from "./configTables/index.js";
 import { shippedSources, type Source } from "./sourceImports.testKit.js";
 
-const JAPANESE = /[\u3040-\u30ff\u3400-\u9fff]/u;
 const TABLE = /(?<![\w$)\]."'\\])(\[\[?)([a-z_]+(?:\.[a-z_]+)*)\]\]?/u;
 
 /** Whether brackets around a name no table has can only be a table's: by its first name, or a key after them. */
@@ -54,7 +54,7 @@ function undeclaredIn(sentence: string): string[] {
 /** Of one source: comments are not sentences for the person. */
 const undeclared = ({ path, text }: Source): string[] =>
   text.split("\n").flatMap((line, at) =>
-    JAPANESE.test(line) && !/^\s*(?:\/?\*|\/\/)/u.test(line)
+    hasJapanese(line) && !/^\s*(?:\/?\*|\/\/)/u.test(line)
       ? line
           .split("。")
           .flatMap(undeclaredIn)

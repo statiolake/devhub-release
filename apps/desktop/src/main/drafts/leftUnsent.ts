@@ -5,7 +5,8 @@
  * they were pasted, in files for `UNSENT_KEPT_DAYS`.
  */
 
-import type { AppErrorWire } from "../../ipc/failure.js";
+import { bytesOf } from "./draftPictures.js";
+import type { AppError } from "../../model/appError.js";
 import type { PictureUpload } from "../../ipc/orchestrator.js";
 import { draftKey, type BoardDraft } from "../../model/draft.js";
 import {
@@ -29,7 +30,7 @@ export interface LeftUnsentPorts {
 		pictures: readonly PictureUpload[],
 	) => readonly string[];
 	/** Tell the person, on every page there is; `key`: in place of what was said of the same draft. */
-	readonly say: (said: AppErrorWire, key: string) => void;
+	readonly say: (said: AppError, key: string) => void;
 }
 
 /** The board's tasks, or a draft of one, may have moved: what is left for a task that ended is said. */
@@ -77,11 +78,9 @@ function picturesLeft(
 		const paths = keepPictures(
 			task,
 			pictures.map(({ image }) => {
-				if (image.source.kind !== "data")
-					throw new Error(`${image.label} has no bytes of its own`);
 				return {
 					name: image.label,
-					bytes: new Uint8Array(Buffer.from(image.source.base64, "base64")),
+					bytes: new Uint8Array(bytesOf(image)),
 				};
 			}),
 		);

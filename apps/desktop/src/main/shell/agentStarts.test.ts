@@ -1,4 +1,3 @@
-import { THIS_MACHINE } from "../../model/machineId.js";
 import { describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../model/workspace.js";
 import type { Agent } from "../../model/agent.js";
@@ -32,8 +31,11 @@ function starting(
 	const removeTree = vi.fn(() => Promise.resolve());
 	const starts = new AgentStarts(
 		{
-			model: () => fakeOf("AppModel", { agent: () => agent }),
-			machineOf: () => THIS_MACHINE,
+			model: () =>
+				fakeOf("AppModel", {
+					agent: () => agent,
+					workspace: () => fakeOf<Workspace>("Workspace", { machine: "local" }),
+				}),
 			machineRuntime: () =>
 				fakeOf("Runtime", {
 					removeTree,

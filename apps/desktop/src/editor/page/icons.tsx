@@ -4,58 +4,44 @@
  * type: the name says what a file is.
  */
 
-const svg = {
-  width: 16,
-  height: 16,
-  viewBox: "0 0 16 16",
-  fill: "none",
-  stroke: "currentColor",
-  strokeWidth: 1,
-  strokeLinejoin: "round" as const,
-  strokeLinecap: "round" as const,
-  "aria-hidden": true,
-};
+import {
+  LineSign,
+  FILE_SIGN,
+  FOLDER_SIGN,
+  CHEVRON_SIGN,
+} from "../../shell/components/signs";
+
+const size = { width: 16, height: 16, strokeWidth: 1 };
 
 export function Chevron({ open }: { readonly open: boolean }) {
   return (
-    <svg {...svg} strokeWidth={1.2}>
-      {open ? (
-        <path d="M4.5 6.25 8 9.75l3.5-3.5" />
-      ) : (
-        <path d="M6.25 4.5 9.75 8l-3.5 3.5" />
-      )}
-    </svg>
+    <LineSign {...size} strokeWidth={1.2}>
+      {open ? CHEVRON_SIGN.down : CHEVRON_SIGN.right}
+    </LineSign>
   );
 }
 
 export function FolderGlyph({ open }: { readonly open: boolean }) {
   return open ? (
-    <svg {...svg}>
+    <LineSign {...size}>
       <path d="M1.5 12.5v-9h4l1.5 1.5h5.5v2" />
       <path d="M1.5 12.5 3.5 7.5h11l-2 5z" />
-    </svg>
+    </LineSign>
   ) : (
-    <svg {...svg}>
-      <path d="M1.5 3.5h4L7 5h7.5v7.5h-13z" />
-    </svg>
+    <LineSign {...size}>{FOLDER_SIGN}</LineSign>
   );
 }
 
 export function FileGlyph() {
-  return (
-    <svg {...svg}>
-      <path d="M3.5 1.5h6l3 3v10h-9z" />
-      <path d="M9.5 1.5v3h3" />
-    </svg>
-  );
+  return <LineSign {...size}>{FILE_SIGN}</LineSign>;
 }
 
 /** A symbol: a cube, in the line of the codicon for a symbol. */
 export function SymbolGlyph() {
   return (
-    <svg {...svg}>
+    <LineSign {...size}>
       <path d="M8 1.5 13.5 4.5v7L8 14.5l-5.5-3v-7z" />
       <path d="M2.5 4.5 8 7.5l5.5-3M8 7.5v7" />
-    </svg>
+    </LineSign>
   );
 }

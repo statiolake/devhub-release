@@ -6,7 +6,7 @@
 
 import { setChangeMarks } from "../actions/marks";
 import { defineOperator } from "../registry";
-import { targetText } from "../targets";
+import { targetsValue } from "../targets";
 
 export const yankOperator = defineOperator({
   id: "yank",
@@ -14,10 +14,7 @@ export const yankOperator = defineOperator({
   // A yank changes nothing: `.` repeats the change before it (`xyl.`).
   repeatable: false,
   run(ctx, targets) {
-    ctx.registers.yank(ctx.register, {
-      type: targets[0].type,
-      values: targets.map((t) => targetText(ctx.buffer, t)),
-    });
+    ctx.registers.yank(ctx.register, targetsValue(ctx.buffer, targets));
     setChangeMarks(ctx, targets);
     for (const { cursor, start } of targets) ctx.placeCursor(cursor, start);
   },

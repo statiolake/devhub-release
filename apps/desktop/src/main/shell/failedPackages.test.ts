@@ -1,3 +1,4 @@
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { SettingsProblem } from "../../model/settingsProblems.js";
 import { FailedPackages } from "./failedPackages.js";
@@ -38,8 +39,8 @@ function setup(installAgain: (packages: FailedPackages) => void) {
 describe("a language server's package that could not be installed", () => {
 	it("is one alert with its cause, however many Workspaces want it, and goes with the last", () => {
 		const { packages, standing } = setup(() => undefined);
-		packages.of("w1", [failed("rust-analyzer")]);
-		packages.of("w2", [failed("rust-analyzer")]);
+		packages.of(aWorkspaceId("w1"), [failed("rust-analyzer")]);
+		packages.of(aWorkspaceId("w2"), [failed("rust-analyzer")]);
 		expect([...standing.values()]).toMatchObject([
 			{
 				summary: "言語サーバー rust-analyzer が動いていません。",
@@ -48,21 +49,24 @@ describe("a language server's package that could not be installed", () => {
 				actions: [{ label: "再試行" }],
 			},
 		]);
-		packages.of("w2", [failed("rust-analyzer"), failed("gopls", "go なし。")]);
+		packages.of(aWorkspaceId("w2"), [
+			failed("rust-analyzer"),
+			failed("gopls", "go なし。"),
+		]);
 		expect(standing.size).toBe(1);
 		expect([...standing.values()][0]!.summary).toBe(
 			"言語サーバー rust-analyzer、gopls が動いていません。",
 		);
-		packages.of("w2", []);
+		packages.of(aWorkspaceId("w2"), []);
 		expect(standing.size).toBe(1);
-		packages.of("w1", []);
+		packages.of(aWorkspaceId("w1"), []);
 		expect(standing.size).toBe(0);
 	});
 
 	it("is installed again from its button: gone at the press, back only when it failed again", async () => {
 		// The same failure is not said twice by whoever says it.
 		const again = setup(() => undefined);
-		again.packages.of("w1", [failed("gopls")]);
+		again.packages.of(aWorkspaceId("w1"), [failed("gopls")]);
 		await again.retry();
 		expect(again.log).toEqual([
 			"down",
@@ -71,9 +75,9 @@ describe("a language server's package that could not be installed", () => {
 		]);
 
 		const mended = setup((packages) => {
-			packages.of("w1", []);
+			packages.of(aWorkspaceId("w1"), []);
 		});
-		mended.packages.of("w1", [failed("gopls")]);
+		mended.packages.of(aWorkspaceId("w1"), [failed("gopls")]);
 		await mended.retry();
 		expect(mended.standing.size).toBe(0);
 	});

@@ -26,10 +26,11 @@
  * Pure.
  */
 
+import { fencedCode } from "./markdownCode.js";
 import type { CommandDeclaration, Signature } from "./commandLine.js";
-import { describeSchema, shown, type Schema } from "./schema.js";
+import { describeSchema, shown } from "./schema.js";
 import {
-  FILE_SCOPES,
+  isFileScope,
   type SettingDeclaration,
   type SettingScope,
 } from "./settingLayers.js";
@@ -114,7 +115,7 @@ export function settingCommands(
         ],
         flags: [
           { name: "unset", title: "Drop the value at this scope" },
-          ...(FILE_SCOPES.includes(written) && setting.scopes.includes(written)
+          ...(isFileScope(written) && setting.scopes.includes(written)
             ? [
                 {
                   name: "persist",
@@ -260,18 +261,13 @@ export function editorSettingSaid(key: string, now: SettingInEffect): string {
  * and the value in effect and where it comes from (what `:set key` says).
  */
 export function settingMarkdown(
-  setting: {
-    readonly key: string;
-    readonly schema: Schema;
-    readonly default: unknown;
-    readonly description: string;
-  },
+  setting: Pick<
+    SettingDeclaration,
+    "key" | "schema" | "default" | "description"
+  >,
   now: SettingInEffect | undefined,
 ): string {
-  const fence = "```";
-  return [
-    `${setting.description}\n`,
-    `${fence}text`,
+  const facts = [
     `型: ${describeSchema(setting.schema)}`,
     `デフォルト: ${shown(setting.default)}`,
     ...(now === undefined
@@ -279,6 +275,6 @@ export function settingMarkdown(
       : [
           `値: ${shown(now.value)}（${settingSourceLabel(now.source, setting.key, now.language)}）`,
         ]),
-    fence,
-  ].join("\n");
+  ];
+  return `${setting.description}\n\n${fencedCode(facts.join("\n"), "text")}`;
 }

@@ -6,6 +6,7 @@
  * is no wider than that, and a page's own tabs end an inset short of it. So no tab reaches the handle's box.
  */
 
+import { aPageId } from "../../model/ids.testKit";
 import { cleanup, render } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,7 +26,7 @@ describe("the handle's span", () => {
   it("holds the handle at its widest", () => {
     const drawn = render(
       <PaneHandle
-        pane="p1"
+        pane={aPageId("p1")}
         style={{}}
         near
         beneath="terminal"
@@ -65,7 +66,7 @@ describe("the handle's span", () => {
     const said: (readonly string[])[] = [];
     const drawn = render(
       <PaneHandle
-        pane="p1"
+        pane={aPageId("p1")}
         style={{}}
         near
         beneath="terminal"

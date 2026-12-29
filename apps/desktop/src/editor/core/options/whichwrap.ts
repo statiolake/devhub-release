@@ -8,7 +8,7 @@
 import type { CommandContext } from "../context";
 import { defineOption } from "../registry";
 
-export const whichwrap = defineOption<string>({
+export const whichwrap = defineOption({
   setting: "editor.which_wrap",
 });
 

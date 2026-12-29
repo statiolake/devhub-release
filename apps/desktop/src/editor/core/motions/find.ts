@@ -6,10 +6,13 @@
  * or fewer than `count` of them) fails the command.
  */
 
+import { graphemeAtColumn } from "../text";
+import { graphemes } from "../../../model/graphemes";
 import type { MotionContext, MotionResult } from "../context";
 import { defineMotion, defineState } from "../registry";
-import { graphemes } from "../text";
+
 import type { Cursor, Pos } from "../types";
+import { charwise } from "../types";
 
 interface Find {
   /** The character searched for (a grapheme, or an IME commit's text). */
@@ -28,7 +31,7 @@ export const lastFind = defineState<Find | undefined>({
 
 /** `f` and `t` include the character they stop on; `F` and `T` do not (`:help exclusive`). */
 function result(pos: Pos, forward: boolean): MotionResult {
-  return { pos, type: forward ? "inclusive" : "exclusive" };
+  return { pos, type: charwise(forward) };
 }
 
 /**
@@ -47,8 +50,8 @@ function search(
   const { lineNumber, column } = cursor.head;
   const text = ctx.buffer.getLineContent(lineNumber);
   const units = graphemes(text);
-  const here = units.findIndex((g) => g.index >= column - 1);
-  if (here < 0) return undefined;
+  const here = graphemeAtColumn(units, column);
+  if (here === units.length) return undefined;
   const at = units[here].index === column - 1 ? here : here - 1;
   const { char, forward, till } = find;
 
@@ -85,7 +88,7 @@ function defineFind(id: string, key: string, forward: boolean, till: boolean) {
   return defineMotion({
     id,
     keys: [key],
-    type: forward ? "inclusive" : "exclusive",
+    type: charwise(forward),
     chars: 1,
     run(ctx, cursor, count): MotionResult | undefined {
       const char = typed(ctx);

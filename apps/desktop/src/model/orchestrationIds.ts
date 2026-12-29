@@ -5,6 +5,7 @@
  * taken for another's.
  */
 
+import { isWhole } from "./jsonValue.js";
 import type { Brand } from "./brand.js";
 
 export type TaskId = Brand<number, "TaskId">;
@@ -22,7 +23,7 @@ export function taskIdOf(id: TaskIdOrNone): TaskId | undefined {
 
 /** Whether a number is one of a row: they count from 1. */
 export function isNumbered(raw: unknown): raw is number {
-  return Number.isSafeInteger(raw) && (raw as number) >= 1;
+  return isWhole(raw, 1);
 }
 
 /** The number typed as `digits`; undefined: 0, or more than nine digits, which none has. */
@@ -46,11 +47,15 @@ export const gateId = (raw: number): GateId => numbered(raw, "a gate");
 /** `%12`: task `id` as an agent, the command line, the log and the person read it. */
 export const taskMark = (id: TaskIdOrNone): string => `%${String(id)}`;
 
-/** `%12「title」`: a task by its number and its title. */
-export const taskTag = (task: {
+/** A task, as a line names it. */
+export interface TitledTask {
   readonly id: TaskId;
   readonly title: string;
-}): string => `${taskMark(task.id)}「${task.title}」`;
+}
+
+/** `%12「title」`: a task by its number and its title. */
+export const taskTag = (task: TitledTask): string =>
+  `${taskMark(task.id)}「${task.title}」`;
 
 /** `gate=3`: gate `id`, for the same readers. */
 export const gateMark = (id: GateId): string => `gate=${String(id)}`;

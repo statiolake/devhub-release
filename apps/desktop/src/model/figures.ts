@@ -12,7 +12,7 @@
  * picture of the situation.
  */
 
-import { PICTURE_TYPES } from "./pictures.js";
+import { PICTURE_TYPES, beginsWithSvg } from "./pictures.js";
 
 import { baseName } from "./pathNames.js";
 
@@ -37,15 +37,13 @@ export interface FigureKind {
   readonly shows: boolean;
 }
 
-const SVG_ROOT =
-  /^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE[^>]*>\s*)?<svg[\s>]/i;
-
 /** Whether `code` is one whole `<svg>` (a prologue and comments before it allowed). */
 export function isWholeSvg(code: string): boolean {
-  return SVG_ROOT.test(code) && /<\/svg>\s*$/i.test(code);
+  return beginsWithSvg(code) && /<\/svg>\s*$/i.test(code);
 }
 
-const hasText = (code: string) => code.trim() !== "";
+/** Whether `code` says anything: all a kind without a form of its own asks. */
+export const hasText = (code: string) => code.trim() !== "";
 
 export const FIGURE_KINDS: Readonly<Record<FigureKindId, FigureKind>> = {
   image: {
@@ -101,12 +99,23 @@ export function figureOfFence(
   )?.id;
 }
 
+/**
+ * Whether a file is one of `extensions` (`.vl.json`: one may have two dots)
+ * by its name; the name before it may not be empty.
+ */
+export function hasExtension(
+  path: string,
+  extensions: readonly string[],
+): boolean {
+  const name = baseName(path).toLowerCase();
+  return extensions.some(
+    (extension) => name.endsWith(extension) && name.length > extension.length,
+  );
+}
+
 /** The figure a picture file is by its name: an image or an SVG, or `undefined`. */
 export function pictureFileKind(path: string): FigureKindId | undefined {
-  const name = baseName(path).toLowerCase();
   return (["image", "svg"] as const).find((id) =>
-    FIGURE_KINDS[id].extensions.some(
-      (extension) => name.endsWith(extension) && name.length > extension.length,
-    ),
+    hasExtension(path, FIGURE_KINDS[id].extensions),
   );
 }

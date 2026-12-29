@@ -49,12 +49,13 @@
  * at once.
  */
 
+import { leavesBy } from "../components/shell/leavesBy";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { NoticeTypedWire, ToastWire } from "../../ipc/notices";
 import { drawnText, isOneLine } from "../../model/notice";
 import type { PlacedChild } from "../../model/windowLayout";
-import { isImeComposing } from "../../model/ime";
+import { platformChord } from "../../model/keyPress";
 import { useGlide } from "../glide";
 import { useLeave, useLingering, useNudge } from "../motion";
 import { useAutoHide } from "./autoHide";
@@ -118,7 +119,8 @@ function Toast({
         node.current = element;
         clock.ref(element);
       }}
-      className="toast notice"
+      className="mac-float toast notice"
+      data-shape="panel"
       data-toast={toast.id}
       data-level={noticeLevelOf(toast)}
       data-quiet={isOneLine(toast) ? "" : undefined}
@@ -145,30 +147,21 @@ function Toast({
       tabIndex={0}
       {...guard}
       // A press on the words focuses the notice natively (it is the nearest
-      // focusable ancestor), so Cmd+C here answers the selection made there.
+      // focusable ancestor), so Copy here answers the selection made there.
       // Not focused from script: that matches :focus-visible and draws the
       // keyboard ring around the notice on every mouse click.
       onKeyDown={(event) => {
-        if (isImeComposing(event.nativeEvent)) return;
-        // Cmd+C copies the selected words, or the whole notice when nothing
+        // The platform's Copy copies the selected words, or the whole notice when nothing
         // is selected. Through main's clipboard: this view is not always the
         // one the menu's Copy reaches, and the page's own is refused without
         // the focus.
-        if (
-          event.metaKey &&
-          !event.shiftKey &&
-          !event.altKey &&
-          event.key.toLowerCase() === "c"
-        ) {
+        if (platformChord(event.nativeEvent, "c")) {
           event.preventDefault();
           const selected = window.getSelection()?.toString() ?? "";
           void onCopy(selected === "" ? drawnText(toast) : selected);
           return;
         }
-        if (event.key === "Escape") {
-          event.preventDefault();
-          dismiss.current();
-        }
+        if (leavesBy(event)) dismiss.current();
       }}
     >
       <NoticeParts
@@ -263,7 +256,8 @@ export function ToastStack({
         />
       ))}
       <div
-        className="toast-counted"
+        className="mac-float toast-counted"
+        data-shape="panel"
         role="status"
         data-waiting={counted === 0 ? "" : undefined}
       >

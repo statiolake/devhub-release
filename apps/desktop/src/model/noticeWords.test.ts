@@ -16,7 +16,7 @@ const ARGUMENT = "【内容】";
  * What a sentence may say in Latin letters: products and DevHub's own
  * features, and what the person types in the composer.
  */
-const NAMES = ["DevHub", "API", "CLI", "Compact", "/goal", "/loop"];
+const NAMES = ["DevHub", "API", "CLI", "Context", "Compact", "/goal", "/loop"];
 
 /** What the provider said, as a kind that carries it is given it. */
 const PROVIDER =

@@ -18,7 +18,7 @@ export interface AgentMovesPort {
 export class AgentMoves implements AgentMovesPort {
 	#count = 0;
 	/** The count at each Agent's last move. */
-	readonly #last = new Map<string, number>();
+	readonly #last = new Map<AgentId, number>();
 	#statuses: ReadonlyMap<AgentId, string> = new Map();
 	readonly #waiting = new Set<() => void>();
 

@@ -2,18 +2,6 @@
 
 import { vi } from "vitest";
 
-/** GitHub's answer, as the one round trip returns it. */
-export function answers(body: unknown, headers: Record<string, string> = {}) {
-	const fetchMock = vi.fn().mockResolvedValue({
-		ok: true,
-		status: 200,
-		headers: new Headers(headers),
-		json: () => Promise.resolve(body),
-	});
-	vi.stubGlobal("fetch", fetchMock);
-	return fetchMock;
-}
-
 /** One answer, for a `fetch` that gives several. */
 export function reply(
 	status: number,
@@ -26,4 +14,11 @@ export function reply(
 		headers: new Headers(headers),
 		json: () => Promise.resolve(body),
 	};
+}
+
+/** The one answer of a GitHub asked once or more: `fetch` in the test gives it. */
+export function answers(body: unknown, headers: Record<string, string> = {}) {
+	const fetchMock = vi.fn().mockResolvedValue(reply(200, body, headers));
+	vi.stubGlobal("fetch", fetchMock);
+	return fetchMock;
 }

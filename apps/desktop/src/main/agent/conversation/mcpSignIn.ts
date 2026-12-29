@@ -39,6 +39,9 @@
  * Agent on that machine: the container is never in the way.
  */
 
+import { withoutEscapes } from "../../../model/terminalEscapes.js";
+import { exitCodeWords } from "../../../model/endedWords.js";
+import { joined } from "../../../model/japaneseSpacing.js";
 import {
 	withSecretReader,
 	type SecretLocations,
@@ -49,6 +52,7 @@ import { findUrls } from "../../../model/urlText.js";
 import type { LoopbackForward, Runtime } from "../../runtime/runtime.js";
 import type { Pty } from "../../terminal/pty.js";
 import { failureReason } from "../../failureReason.js";
+import { isLoopbackHost } from "../../../model/webHost.js";
 
 /** What a sign-in needs of the Agent's machine. */
 export type SignInMachine = Pick<
@@ -83,10 +87,6 @@ export interface SignInPlan {
  */
 const COLUMNS = 4096;
 
-/** Escape sequences a terminal program writes: CSI, OSC, and the two-byte ones. */
-const ESCAPES =
-	// eslint-disable-next-line no-control-regex -- terminal escapes are control characters
-	/\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/gu;
 // eslint-disable-next-line no-control-regex -- the control characters a text view drops
 const CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu;
 
@@ -96,8 +96,7 @@ const CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu;
  * what was written over it last.
  */
 export function terminalText(printed: string): string {
-	return printed
-		.replace(ESCAPES, "")
+	return withoutEscapes(printed)
 		.replace(/\r\n/gu, "\n")
 		.split("\n")
 		.map((line) => {
@@ -107,8 +106,6 @@ export function terminalText(printed: string): string {
 		})
 		.join("\n");
 }
-
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
  * The port an authorization URL in `text` has the browser come back to: the
@@ -123,7 +120,7 @@ export function callbackPort(text: string): number | undefined {
 		const uri = new URL(found).searchParams.get("redirect_uri");
 		if (uri === null || !URL.canParse(uri)) continue;
 		const redirect = new URL(uri);
-		if (!LOOPBACK.has(redirect.hostname) || redirect.port === "") continue;
+		if (!isLoopbackHost(redirect.hostname) || redirect.port === "") continue;
 		return Number(redirect.port);
 	}
 	return undefined;
@@ -215,7 +212,11 @@ export class McpSignInRun {
 			failures.push(
 				this.#cancelled
 					? "サインインは取り消されました。"
-					: `\`${plan.program} mcp login ${plan.server}\` が${exitCode === undefined ? "終了コードなしで" : `終了コード ${String(exitCode)} で`}終了しました。`,
+					: joined(
+							`\`${plan.program} mcp login ${plan.server}\` が`,
+							exitCodeWords(exitCode),
+							"で終了しました。",
+						),
 			);
 		}
 		if (failures.length > 0) {
@@ -263,8 +264,10 @@ export class McpSignInRun {
 		const exited = new Promise<number | undefined>((resolve) => {
 			pty.onExit(resolve);
 		});
+		// A character may be cut by a read: its first bytes wait for the rest.
+		const decoder = new TextDecoder();
 		pty.onData((bytes) => {
-			this.#printed += Buffer.from(bytes).toString("utf8");
+			this.#printed += decoder.decode(bytes, { stream: true });
 			this.#show({ output: terminalText(this.#printed) });
 			this.#forwardOnce();
 		});

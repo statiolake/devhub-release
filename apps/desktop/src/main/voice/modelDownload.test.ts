@@ -31,6 +31,7 @@ import {
 	voiceModelPins,
 	type VoiceModelPin,
 } from "./voiceModels.js";
+import { sha256Hex } from "../../model/sha256.js";
 
 const MODEL = new Uint8Array(Array.from({ length: 1000 }, (_, i) => i % 251));
 
@@ -41,7 +42,7 @@ function pinFor(bytes: Uint8Array, overrides: Partial<VoiceModelPin> = {}) {
 		file: "ggml-small.bin",
 		url: "https://models.example/ggml-small.bin",
 		sha1: createHash("sha1").update(bytes).digest("hex"),
-		sha256: createHash("sha256").update(bytes).digest("hex"),
+		sha256: sha256Hex(bytes),
 		size: "1 KB",
 		minBytes: 100,
 		...overrides,

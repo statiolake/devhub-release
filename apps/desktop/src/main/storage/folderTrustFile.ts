@@ -18,52 +18,51 @@
  * next open, the safe direction.
  */
 
-import { namesOfMachine } from "../../model/machineId.js";
+import { sameJson } from "../../model/jsonValue.js";
+import { isRecord } from "../../model/record.js";
+import { namesOfMachine, isMachineId } from "../../model/machineId.js";
 import type { MachineId } from "../../model/machineId.js";
 import { randomBytes } from "node:crypto";
+import type {
+	HiddenValue,
+	McpFile,
+	McpIdentity,
+	McpPackage,
+	McpResolution,
+	ProjectMcpServer,
+} from "../../model/mcpIdentity.js";
 import {
+	type TrustGrant,
+	type TrustUnit,
 	canBeParent,
-	type MachineGrantWire,
-	mcpServer,
-	type McpServerWire,
-	trustUnit,
-	type TrustUnitWire,
-} from "../../ipc/trust.js";
+	serverId,
+	unitKey,
+} from "../../model/trust.js";
+import { trustUnit } from "../../ipc/trust.js";
+import {
+	either,
+	flag,
+	kindsOf,
+	listOf,
+	oneOf,
+	optional,
+	record,
+	recordOf,
+	text,
+} from "../../ipc/takes.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import { identityKey, masked } from "../trust/mcpIdentity.js";
 import type { FileSaid } from "./fileSaid.js";
 import { JsonShapeRefused, readJsonFile, refuseNewer } from "./jsonFile.js";
-import { isMachineId } from "../../model/machineId.js";
 import { machineWhere } from "../../model/machineName.js";
 
 const VERSION = 4;
 
 /** What the file holds. */
 export interface TrustRemembered {
-	readonly grants: readonly MachineGrantWire[];
+	readonly grants: readonly TrustGrant[];
 	/** What hidden values are hashed with: this file's own, never leaving it. */
 	readonly salt: string;
-}
-
-/**
- * What a unit is remembered by. Its path is the real one, as the machine told
- * it (`folderIdentity.ts`), and is compared as it is: settled as text
- * (`folderKey`), a path nobody was asked about could be found trusted.
- */
-export function unitKey(unit: TrustUnitWire): string {
-	switch (unit.kind) {
-		case "repository":
-			return `repository\0${unit.machine}\0${unit.commonDir}`;
-		case "folder":
-			return `folder\0${unit.machine}\0${unit.path}`;
-		case "parent":
-			return `parent\0${unit.machine}\0${unit.path}`;
-	}
-}
-
-/** What a server is remembered by: `key` is its identity's (`mcpIdentity.ts`). */
-export function serverId(machine: MachineId, key: string): string {
-	return `server\0${machine}\0${key}`;
 }
 
 function nothingRemembered(): TrustRemembered {
@@ -132,6 +131,52 @@ export function writeFolderTrust(
 	writeFileAtomic(path, `${JSON.stringify(body, null, 2)}\n`);
 }
 
+const hiddenValue = recordOf<HiddenValue>({
+	hidden: oneOf(true),
+	hash: text,
+	shown: optional(text),
+});
+
+const maybeHidden = either("text or a hidden value", text, hiddenValue);
+
+const mcpFile = kindsOf<McpFile, "kind">("kind", {
+	hashed: { path: text, sha256: text },
+	unresolved: { path: text, reason: text },
+});
+
+const namedValues = listOf(record({ name: text, value: maybeHidden }));
+
+/** One server as the file holds it: every field its identity has is read, or it does not compile. */
+const projectServer = recordOf<ProjectMcpServer>({
+	name: text,
+	file: text,
+	identity: recordOf<McpIdentity>({
+		transport: oneOf("stdio", "http"),
+		command: optional(maybeHidden),
+		args: optional(listOf(maybeHidden)),
+		cwd: optional(maybeHidden),
+		env: optional(namedValues),
+		url: optional(maybeHidden),
+		headers: optional(listOf(record({ name: text, value: hiddenValue }))),
+		package: optional(
+			recordOf<McpPackage>({
+				launcher: text,
+				ecosystem: oneOf("npm", "pypi", "docker"),
+				spec: text,
+				name: text,
+				pinned: flag,
+				resolved: kindsOf<McpResolution, "kind">("kind", {
+					resolved: { version: text, digest: text, from: text },
+					unresolved: { reason: text },
+				}),
+			}),
+		),
+		binary: optional(mcpFile),
+		also: optional(namedValues),
+		files: optional(listOf(mcpFile)),
+	}),
+});
+
 interface Decoded extends TrustRemembered {
 	/** A line for each grant of an earlier version that is dropped. */
 	readonly dropped: readonly string[];
@@ -140,8 +185,7 @@ interface Decoded extends TrustRemembered {
 }
 
 function decode(value: unknown): Decoded {
-	if (typeof value !== "object" || value === null)
-		throw new JsonShapeRefused("it is not an object");
+	if (!isRecord(value)) throw new JsonShapeRefused("it is not an object");
 	refuseNewer(value, VERSION);
 	const body = value as Record<string, unknown>;
 	if (body["version"] === 1) {
@@ -201,7 +245,7 @@ function decode(value: unknown): Decoded {
 /** A version-1 file's grants, each one a line: none of them is kept. */
 function version1Grants(body: Record<string, unknown>): string[] {
 	const folders = body["folders"];
-	if (typeof folders !== "object" || folders === null) {
+	if (!isRecord(folders)) {
 		throw new JsonShapeRefused("it is a version 1 file with no folders");
 	}
 	const dropped: string[] = [];
@@ -214,8 +258,7 @@ function version1Grants(body: Record<string, unknown>): string[] {
 			split <= 0 ||
 			!isMachineId(machine) ||
 			!path.startsWith("/") ||
-			typeof value !== "object" ||
-			value === null ||
+			!isRecord(value) ||
 			!(config === undefined || typeof config === "string")
 		) {
 			throw new JsonShapeRefused(
@@ -246,8 +289,7 @@ function withoutGrantedBefore(entries: readonly unknown[]): {
 	for (const entry of entries) {
 		const unit = (entry as { unit?: Record<string, unknown> } | null)?.unit;
 		if (
-			typeof unit === "object" &&
-			unit !== null &&
+			isRecord(unit) &&
 			unit["kind"] === "folder" &&
 			unit["reason"] === "granted-before" &&
 			isMachineId(unit["machine"]) &&
@@ -265,8 +307,7 @@ function withoutGrantedBefore(entries: readonly unknown[]): {
 function droppedApproval(entry: unknown): string {
 	const grant = entry as Record<string, unknown> | null;
 	if (
-		typeof grant !== "object" ||
-		grant === null ||
+		!isRecord(grant) ||
 		!isMachineId(grant["machine"]) ||
 		!isString(grant["folder"])
 	) {
@@ -287,20 +328,22 @@ function grantedAtOf(value: unknown): string | null {
 	throw new JsonShapeRefused(`${JSON.stringify(value)} is not a time`);
 }
 
-function unitGrant(entry: unknown): MachineGrantWire {
+const noGrant = (entry: unknown) =>
+	new JsonShapeRefused(`${JSON.stringify(entry)} is not a trust grant`);
+
+function unitGrant(entry: unknown): TrustGrant {
 	const grant = entry as Record<string, unknown> | null;
-	let unit: TrustUnitWire;
+	let unit: TrustUnit;
 	try {
 		unit = trustUnit(grant?.["unit"], "the unit");
 	} catch {
-		throw new JsonShapeRefused(`${JSON.stringify(entry)} is not a trust grant`);
+		throw noGrant(entry);
 	}
 	// A parent holds what is under a folder, never a whole machine.
-	if (unit.kind === "parent" && !canBeParent(unit.path))
-		throw new JsonShapeRefused(`${JSON.stringify(entry)} is not a trust grant`);
+	if (unit.kind === "parent" && !canBeParent(unit.path)) throw noGrant(entry);
 	const told = grant?.["told"];
 	if (told !== undefined && !(Array.isArray(told) && told.every(isString)))
-		throw new JsonShapeRefused(`${JSON.stringify(entry)} is not a trust grant`);
+		throw noGrant(entry);
 	return {
 		kind: "unit",
 		id: unitKey(unit),
@@ -316,7 +359,7 @@ function serverGrant(
 	index: number,
 	salt: string,
 	keyedAnew: boolean,
-): { readonly grant: MachineGrantWire; readonly rewrite: boolean } {
+): { readonly grant: TrustGrant; readonly rewrite: boolean } {
 	const grant = entry as Record<string, unknown> | null;
 	// Which it is, never what it says: it may hold a value nobody masked.
 	const refused = () =>
@@ -324,15 +367,14 @@ function serverGrant(
 			`the entry ${String(index + 1)} of its servers is not an MCP server grant`,
 		);
 	if (
-		typeof grant !== "object" ||
-		grant === null ||
+		!isRecord(grant) ||
 		!isMachineId(grant["machine"]) ||
 		!isString(grant["key"])
 	)
 		throw refused();
-	let server: McpServerWire;
+	let server: ProjectMcpServer;
 	try {
-		server = mcpServer(grant["server"], "the server");
+		server = projectServer(grant["server"], "the server");
 	} catch {
 		throw refused();
 	}
@@ -349,6 +391,6 @@ function serverGrant(
 			server: { ...server, identity },
 			grantedAt: grantedAtOf(grant["grantedAt"]),
 		},
-		rewrite: JSON.stringify(identity) !== JSON.stringify(server.identity),
+		rewrite: !sameJson(identity, server.identity),
 	};
 }

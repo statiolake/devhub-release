@@ -43,6 +43,7 @@
  * new line and ⌘Return answers.
  */
 
+import { onOneLine } from "../../model/cutText";
 import { withKeys } from "../../model/keyNotation";
 import { shownPath } from "../../model/toolCallWords";
 import {
@@ -56,6 +57,7 @@ import type {
   PendingRequest,
   RequestAnswer,
   RequestChoice,
+  RequestId,
 } from "../../model/conversation";
 import {
   useAgentCwd,
@@ -70,13 +72,18 @@ import { useMessageKeys } from "./messageKeys";
 import { RequestEyebrow } from "./RequestEyebrow";
 import { cardHome, useRequestKeys } from "./requestKeys";
 import { placeShortcuts, submitKeys } from "../../editor/page/personKeymap";
-import { Answers, answerRole } from "../components/shell/Answers";
+import {
+  answerDigit,
+  answerKind,
+  Answers,
+  answersByRole,
+} from "../components/shell/Answers";
 import { onceQuiet, usePressGuard } from "../window/byItself";
 import { mayTakeFocus } from "../window/keyboard";
 import { QuestionForm, rowCount } from "./QuestionForm";
 import { ElicitationForm } from "./ElicitationForm";
 import { usePartDraft } from "./partDraft";
-import { draftOf } from "../../model/draft";
+import { brought } from "../../model/draft";
 
 /**
  * What a request acts on, in a band that scrolls rather than grow past 40%
@@ -116,7 +123,7 @@ const LABEL_TAIL = 24;
  * `undefined` when the label is shown as it is.
  */
 export function shownLabel(label: string): string | undefined {
-  const flat = label.replace(/\s+/gu, " ").trim();
+  const flat = onOneLine(label);
   const characters = [...flat];
   if (characters.length <= LABEL_HEAD + LABEL_TAIL + 3) {
     return flat === label ? undefined : flat;
@@ -175,7 +182,7 @@ function Permission({
   return (
     <>
       {title === undefined ? null : (
-        <div className="conversation-request-title">{title}</div>
+        <code className="conversation-request-title">{title}</code>
       )}
       {heading === undefined ? null : (
         <div className="conversation-request-heading">{heading}</div>
@@ -244,7 +251,7 @@ function Subject({ request }: { readonly request: PendingRequest }) {
       // Its fields are the form below.
       return (
         <>
-          <div className="conversation-request-title">{subject.server}</div>
+          <code className="conversation-request-title">{subject.server}</code>
           <p className="conversation-request-reason">{subject.message}</p>
           {subject.url === undefined ? null : (
             <p className="conversation-request-url">
@@ -275,7 +282,7 @@ function Choices({
   busy,
   send,
 }: {
-  readonly requestId: string;
+  readonly requestId: RequestId;
   /**
    * The first digit that is an answer's: 1, or the one after a question's
    * rows, the most any question of the card has. Those are its rows' in the
@@ -297,7 +304,7 @@ function Choices({
     { kind: "reason", request: requestId },
     text,
     (kept, instead) => {
-      setText((now) => draftOf([kept, instead ? "" : now]));
+      setText(brought(kept, instead));
       if (kept !== "")
         setWriting((now) => now ?? choices.find((choice) => choice.takesText));
     },
@@ -373,7 +380,7 @@ function Choices({
   const first = submit === undefined ? 0 : 1;
   /** The digit of the answer at `index`, while there is one. */
   const digitOf = (index: number): number | undefined =>
-    from + index <= 9 ? from + index : undefined;
+    answerDigit(from - 1 + index);
   // Each answer by its role, ordered by the one place that orders answers
   // (`Answers`): the one that goes on last, a refusal directly before it,
   // the other choices before those in the Agent's order. The digit that
@@ -396,23 +403,18 @@ function Choices({
         <span className="conversation-request-label">{submit.label}</span>
       </button>
     );
-  const buttons = choices.map((choice, at) => {
-    const index = first + at;
-    const digit = digitOf(from > 1 ? at : index);
-    const role = answerRole(
-      choice.tone === "deny" ? { refuses: true } : {},
-      index,
-    );
-    const primary = role === "default";
-    return {
-      role,
-      element: (
+  const buttons = answersByRole(
+    choices,
+    (choice) => choice.tone === "deny",
+    (choice, role, index) => {
+      const digit = digitOf(from > 1 ? index - first : index);
+      return (
         <button
           key={choice.id}
           type="button"
           className="mac-button conversation-request-choice"
           data-tone={choice.tone}
-          data-kind={primary ? "primary" : undefined}
+          data-kind={answerKind(role)}
           data-digit={digit}
           data-key={digit}
           aria-keyshortcuts={digit === undefined ? undefined : `${digit}`}
@@ -432,18 +434,16 @@ function Choices({
             label={choice.takesText ? `${choice.label}…` : choice.label}
           />
         </button>
-      ),
-    };
-  });
-  const of = (role: "default" | "alternative" | "cancel") =>
-    buttons.filter((one) => one.role === role).map((one) => one.element);
+      );
+    },
+    first,
+  );
   return (
     <Answers
       className="conversation-request-choices"
       by={{
-        default: submitButton ?? of("default"),
-        alternative: of("alternative"),
-        cancel: of("cancel"),
+        ...buttons,
+        default: submitButton ?? buttons.default,
       }}
     />
   );

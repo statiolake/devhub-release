@@ -5,9 +5,9 @@
  */
 
 import { type AgentId } from "../../model/ids.js";
-import { sameCondition, type Condition } from "../../model/condition.js";
+import { type Condition } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
-import { escalationState } from "../../model/escalations.js";
+import { isScreened } from "../../model/escalations.js";
 import { raisedFor } from "../../model/forMaster.js";
 import { judge } from "../../model/loop.js";
 import { ROW_RULES, rowsOf } from "../../model/row.js";
@@ -25,7 +25,7 @@ export interface EventStandsPorts {
 	readonly agent: (id: AgentId) => Agent | undefined;
 	readonly store: Pick<
 		TaskStore,
-		"rows" | "task" | "escalation" | "escalations" | "troubles"
+		"rows" | "rowStands" | "task" | "escalation" | "escalations" | "troubles"
 	>;
 	readonly states: Pick<TaskStates, "momentOf">;
 	readonly directTalk: Pick<DirectTalk, "directTalkTasks">;
@@ -35,9 +35,7 @@ export function eventStands(
 	event: OrchestratorEvent,
 	{ agent, store, states, directTalk }: EventStandsPorts,
 ): boolean {
-	/** Its row of the ledger, still there. */
-	const stands = (given: Condition) =>
-		store.rows().some((one) => sameCondition(one, given));
+	const stands = (given: Condition) => store.rowStands(given);
 	switch (event.type) {
 		// Handed over, and still so (it waited while off).
 		case "person.manage_agent":
@@ -56,8 +54,7 @@ export function eventStands(
 			// only the task they are about.
 			if (event.left === true) return true;
 			const task = store.task(event.task.id);
-			if (event.conditions.length === 0)
-				return task !== undefined && task.done === undefined;
+			if (event.conditions.length === 0) return task !== undefined;
 			if (task === undefined) return false;
 			const moment = states.momentOf(task);
 			if (judge(moment, "leader") !== "quiescent") return false;
@@ -85,7 +82,7 @@ export function eventStands(
 			const one = store.escalation(event.escalationId);
 			return (
 				one !== undefined &&
-				escalationState(one) === "screening" &&
+				isScreened(one) &&
 				!directTalk.directTalkTasks().has(one.taskId)
 			);
 		}

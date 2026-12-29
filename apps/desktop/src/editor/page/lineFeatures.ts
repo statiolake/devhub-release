@@ -6,6 +6,7 @@
  * Editor's own (`windowMenu`, `<C-x><C-o>`, `editor.completion.auto`).
  */
 
+import { rangeInLine } from "../../model/rangeInLine";
 import type { Completions } from "../../model/commandLine";
 import type { CompletionItem } from "../../model/languageRequests";
 import type { LanguageFeatures } from "../core/languageFeatures";
@@ -39,12 +40,11 @@ export function lineFeatures(
       const settled = Promise.resolve(completer(text, caret)).then(
         (completions) => {
           if (cancelled) return { items: [], incomplete: false };
-          const range = {
-            startLineNumber: pos.lineNumber,
-            startColumn: completions.from + 1,
-            endLineNumber: pos.lineNumber,
-            endColumn: completions.to + 1,
-          };
+          const range = rangeInLine(
+            pos.lineNumber,
+            completions.from + 1,
+            completions.to + 1,
+          );
           // What matches and in what order is the line's answer, asked again
           // at each key: Monaco is told every item matches all that is
           // typed, so it neither drops one (`src/` for the row `lib/`) nor

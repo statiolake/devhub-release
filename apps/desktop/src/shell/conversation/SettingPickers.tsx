@@ -18,29 +18,23 @@
  * `ProfilePicker.tsx`.
  */
 
+import { whileAsked } from "../useReading";
 import { type RefObject, useEffect, useState } from "react";
-import type { CliDefaults, CliSetting } from "../../model/cliDefaults";
-import type {
-  SessionFacts,
-  AgentSetting,
-  SettingName,
-  Transcript,
+import type { CliDefaults } from "../../model/cliDefaults";
+import {
+  SETTING_NAMES,
+  type SessionFacts,
+  type AgentSetting,
+  type SettingName,
+  type Transcript,
 } from "../../model/conversation";
 import { useConversationActions } from "./ConversationContext";
 import {
   type DefaultOffer,
-  type PickerName,
   SettingPicker,
   type SettingPickerHandle,
 } from "./SettingPicker";
 import { ProfilePicker } from "./ProfilePicker";
-
-const SETTING_NAMES = ["model", "effort", "mode"] as const;
-
-/** The settings that have a default for new sessions: every setting. */
-function hasDefault(name: PickerName): name is CliSetting {
-  return name !== "profile";
-}
 
 /** Whether a setting has anything to show: its value, or something to choose. */
 function shown({ current, choices }: AgentSetting): boolean {
@@ -69,17 +63,12 @@ export function SettingPickers({
   // Asked for by the pages that draw them, as the settings they are read from
   // move: told with the snapshot, every Agent's would be read at each change.
   const [defaults, setDefaults] = useState<CliDefaults | undefined>(undefined);
-  useEffect(() => {
-    let current = true;
-    cliDefaults().then((read) => {
-      if (current) setDefaults(read);
-    }, reportFailure);
-    return () => {
-      current = false;
-    };
-  }, [cliDefaults, reportFailure, settingsRevision]);
+  useEffect(
+    () => whileAsked(cliDefaults(), setDefaults, { say: reportFailure }),
+    [cliDefaults, reportFailure, settingsRevision],
+  );
   const offer = (name: SettingName): DefaultOffer | undefined => {
-    if (!hasDefault(name) || defaults === undefined) return undefined;
+    if (defaults === undefined) return undefined;
     const known = defaults[name];
     if (name !== "model" && known.source === "profile")
       return { defaults, known };

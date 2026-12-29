@@ -294,9 +294,6 @@
 }
 
 .devhub-editor-page .monaco-editor .suggest-details .docs :is(code, pre) {
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
   font-size: var(--text-small);
 }
 

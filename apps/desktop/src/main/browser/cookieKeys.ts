@@ -30,6 +30,7 @@ import {
 	MAC_ITERATIONS,
 } from "./cookieCrypto.js";
 import { Refusal } from "../../model/refusal.js";
+import { SECURITY } from "../secrets/secretStore.js";
 
 /** A tool's answer: its exit, and what it wrote. */
 export interface ToolResult {
@@ -86,7 +87,7 @@ export async function cookieKeys(
 ): Promise<ObtainedKeys> {
 	if (platform === "darwin") {
 		const service = safeStorageOf(browser, platform);
-		const answer = await run("/usr/bin/security", [
+		const answer = await run(SECURITY, [
 			"find-generic-password",
 			"-w",
 			"-a",

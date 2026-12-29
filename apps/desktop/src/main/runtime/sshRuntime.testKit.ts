@@ -6,18 +6,17 @@
 
 import { deliveredDirectory } from "./machineHome.js";
 import {
-	FAKE_SSH,
 	FAKE_SSH_VERSION,
 	FAKE_SSH_VERSION_LINE,
+	fakeSshFolder,
 } from "./fakeSsh.fixture.js";
 import type { ToolDelivery } from "./toolDelivery.js";
-import { SshRuntime } from "./ssh.js";
+import { SshRuntime, type SshRuntimeOptions } from "./ssh.js";
 import { join } from "node:path";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, rm, writeFile } from "node:fs/promises";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { afterAll, beforeAll } from "vitest";
-import { tmpdir } from "node:os";
 import { makeSocketDir } from "../../model/scratch.testKit.js";
 
 /** The one directory a bundled tool's tarball holds: DevHub's builds name it
@@ -73,14 +72,18 @@ export const FAKE_TMUX: ToolDelivery = {
 	tarball: () => Promise.reject(new Error("no tmux is installed in this test")),
 };
 
-export function fakeRuntime(): SshRuntime {
+/** A host reached by the fake ssh: `given` in place of what the test is about. */
+export function fakeRuntime(
+	given: Partial<SshRuntimeOptions> = {},
+): SshRuntime {
 	return new SshRuntime({
 		host: "build-box.example.com",
-		controlDirectory: control,
-		sshPath: join(bin, "ssh"),
+		controlDirectory: given.controlDirectory ?? control,
+		sshPath: given.sshPath ?? join(bin, "ssh"),
 		sshVersion: FAKE_SSH_VERSION,
 		localEnvironment: FAKE_ENVIRONMENT,
 		tmux: FAKE_TMUX,
+		...given,
 	});
 }
 
@@ -88,14 +91,7 @@ export async function refusing(stderr: string): Promise<SshRuntime> {
 	const name = `ssh-refuse-${String(Math.random()).slice(2)}`;
 	await writeFile(join(bin, name), REFUSING_SSH(stderr), { mode: 0o700 });
 	await chmod(join(bin, name), 0o700);
-	return new SshRuntime({
-		host: "build-box.example.com",
-		controlDirectory: control,
-		sshPath: join(bin, name),
-		sshVersion: FAKE_SSH_VERSION,
-		localEnvironment: FAKE_ENVIRONMENT,
-		tmux: FAKE_TMUX,
-	});
+	return fakeRuntime({ sshPath: join(bin, name) });
 }
 
 export function run(runtime: SshRuntime, argv: readonly string[]) {
@@ -114,14 +110,11 @@ export function run(runtime: SshRuntime, argv: readonly string[]) {
 /** The fake ssh and the directories it needs, for the file that calls this. */
 export function withFakeSsh(): void {
 	beforeAll(async () => {
-		bin = await mkdtemp(join(tmpdir(), "devhub-fake-ssh-"));
+		bin = fakeSshFolder();
 		sockets = makeSocketDir("ssh");
 		control = join(sockets, "c");
-		await writeFile(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
-		await chmod(join(bin, "ssh"), 0o700);
 	});
 	afterAll(async () => {
-		await rm(bin, { recursive: true, force: true });
 		await rm(sockets, { recursive: true, force: true });
 	});
 }

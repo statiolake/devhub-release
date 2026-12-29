@@ -33,6 +33,19 @@ import { useLeave } from "../motion";
 import { regionShown, regionShows, registerRegion } from "./keyboard";
 import { regionKey } from "../../model/windowLayout";
 
+export interface RegionProps {
+  readonly child: PlacedChild;
+  readonly zoom?: number;
+  /** The floating Sidebar, over the content: the pages are stills while it is. */
+  readonly lifted?: boolean;
+  /**
+   * No longer in the layout and drawn for its leaving only (a glance's
+   * page): over the page that was under it, fading, taking no input.
+   */
+  readonly leaving?: boolean;
+  readonly children: ReactNode;
+}
+
 /**
  * One positioned region: laid at its rectangle, registered for the keyboard.
  * Its tests: `region.test.tsx`, and in Electron
@@ -44,18 +57,7 @@ export function Region({
   lifted = false,
   leaving = false,
   children,
-}: {
-  readonly child: PlacedChild;
-  readonly zoom?: number;
-  /** The floating Sidebar, over the content: the pages are stills while it is. */
-  readonly lifted?: boolean;
-  /**
-   * No longer in the layout and drawn for its leaving only (a glance's
-   * page): over the page that was under it, fading, taking no input.
-   */
-  readonly leaving?: boolean;
-  readonly children: ReactNode;
-}) {
+}: RegionProps) {
   const element = useRef<HTMLDivElement>(null);
   const { identity } = child;
   const key = regionKey(identity);

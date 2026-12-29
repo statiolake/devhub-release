@@ -5,7 +5,7 @@
  * (`observe`) and each board (`wire`) takes, summed up every 10 s on the
  * log. Off (the default): `timed` runs its work and nothing else.
  */
-import { monitorEventLoopDelay, type IntervalHistogram } from "node:perf_hooks";
+import { LoopDelay } from "../loopDelay.js";
 
 const ON = process.env["DEVHUB_ORCH_PERF"] === "1";
 const EVERY_MS = 10_000;
@@ -17,7 +17,6 @@ interface Tally {
 }
 
 const tallies = new Map<string, Tally>();
-let lag: IntervalHistogram | undefined;
 let timer: ReturnType<typeof setInterval> | undefined;
 
 /** Run `work`, timed under `name` while the probe is on. */
@@ -39,18 +38,17 @@ export function timed<T>(name: string, work: () => T): T {
 /** Start the probe's summaries on `log` (once; nothing while it is off). */
 export function startPerfProbe(log: (line: string) => void): void {
 	if (!ON || timer !== undefined) return;
-	lag = monitorEventLoopDelay({ resolution: 10 });
-	lag.enable();
+	const delay = new LoopDelay();
 	timer = setInterval(() => {
-		const ms = (ns: number) => (ns / 1e6).toFixed(1);
+		const lag = delay.read() ?? { p50: 0, p99: 0, max: 0 };
 		const parts = [...tallies].map(
 			([name, one]) =>
 				`${name} ×${String(one.count)} avg ${(one.total / one.count).toFixed(2)} max ${one.max.toFixed(2)} ms`,
 		);
 		log(
-			`[perf] event-loop lag p50 ${ms(lag!.percentile(50))} p99 ${ms(lag!.percentile(99))} max ${ms(lag!.max)} ms; ${parts.join("; ") || "no projections"}`,
+			`[perf] event-loop lag p50 ${lag.p50.toFixed(1)} p99 ${lag.p99.toFixed(1)} max ${lag.max.toFixed(1)} ms; ${parts.join("; ") || "no projections"}`,
 		);
-		lag!.reset();
+		delay.reset();
 		tallies.clear();
 	}, EVERY_MS);
 	timer.unref();

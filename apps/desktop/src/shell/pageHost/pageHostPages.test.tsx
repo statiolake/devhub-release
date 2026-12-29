@@ -6,7 +6,8 @@
  * place is on screen.
  */
 
-import { aWorkspaceId } from "../../model/ids.testKit";
+import type { PageId } from "../../model/pageId";
+import { aWorkspaceId, aPageId } from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act as react,
@@ -72,11 +73,7 @@ function draw(ui: ReactNode) {
 
 beforeAll(() => {
   (window as unknown as { devhub: unknown }).devhub = {};
-  globalThis.ResizeObserver ??= class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  } as unknown as typeof ResizeObserver;
+
   Element.prototype.scrollIntoView ??= () => undefined;
 });
 afterEach(cleanup);
@@ -212,7 +209,7 @@ describe("an extension's page in a pane", () => {
     const other = document.createElement("div");
     other.append(field);
     document.body.append(other);
-    const pane = (page: string) =>
+    const pane = (page: PageId) =>
       ({
         kind: "page",
         workspaceId: aWorkspaceId("w"),
@@ -227,14 +224,14 @@ describe("an extension's page in a pane", () => {
         visible={false}
       />,
     );
-    registerRegion(pane("1"), other);
-    registerRegion(pane("2"), drawn.container);
-    place({ identity: pane("1"), sequence: 1 });
+    registerRegion(pane(aPageId("1")), other);
+    registerRegion(pane(aPageId("2")), drawn.container);
+    place({ identity: pane(aPageId("1")), sequence: 1 });
     drawn.rerender(
       <ExtensionPageFrame repository="me/pager" title="Pager" visible />,
     );
     expect(field).toHaveFocus();
-    place({ identity: pane("2"), sequence: 2 });
+    place({ identity: pane(aPageId("2")), sequence: 2 });
     expect(document.querySelector(".page-host-page")).toHaveFocus();
     resetKeyboardForTests();
     other.remove();
@@ -323,8 +320,11 @@ describe("an extension's page in a pane", () => {
     const events: unknown[] = [];
     const surface = pageHostSurface(AREA) as unknown as {
       event: (page: unknown, event: unknown) => void;
+      hears: () => boolean;
     };
     surface.event = (_page, event) => events.push(event);
+    // There is no UI host here: the part at the other end hears all the same.
+    surface.hears = () => true;
     draw(<ExtensionPageFrame repository="me/pager" title="Pager" visible />);
     const page = pageHostSurface(AREA).pages.get("me/pager")!;
     react(() => {

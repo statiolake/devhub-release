@@ -21,7 +21,7 @@ export function sourceWith(
 	given: Pick<GitHubSourcePorts, "settings" | "post"> &
 		Partial<GitHubSourcePorts>,
 ): GitHubItemSource {
-	const setTimer = given.setTimer ?? (() => ({ cancel: () => undefined }));
+	const after = given.after ?? (() => () => undefined);
 	const now = given.now ?? Date.now;
 	// What `postGraphQl` keeps of each answer's body.
 	let rate: GitHubRate | undefined;
@@ -31,7 +31,7 @@ export function sourceWith(
 		linked: () => [],
 		token: () => Promise.resolve({ token: "t" }),
 		rest: UNANSWERED,
-		pace: { after: setTimer },
+		pace: { after },
 		polled: () => undefined,
 		learned: () => undefined,
 		changed: () => undefined,
@@ -44,13 +44,13 @@ export function sourceWith(
 			rate = bodyRate(answer.data, now()) ?? rate;
 			return answer;
 		},
-		setTimer,
+		after,
 	});
 }
 
 /** The change detection on `given`'s REST and clock. */
 export function freshnessWith(
-	given: Pick<FreshnessPorts, "rest" | "tracked" | "setTimer" | "now"> &
+	given: Pick<FreshnessPorts, "rest" | "tracked" | "after" | "now"> &
 		Partial<FreshnessPorts>,
 ): GitHubFreshness {
 	return new GitHubFreshness({
@@ -59,7 +59,7 @@ export function freshnessWith(
 		boards: () => [],
 		refresh: () => Promise.resolve(),
 		wake: () => undefined,
-		pace: { after: given.setTimer },
+		pace: { after: given.after },
 		changed: () => undefined,
 		log: () => undefined,
 		...given,

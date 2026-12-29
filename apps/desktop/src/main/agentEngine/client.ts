@@ -25,6 +25,8 @@
  * (`docs/decisions/helper-processes.md`).
  */
 
+import { GIVEN_UP_WORDS } from "../../model/restartBudget.js";
+import { HELPERS } from "../process/helpers.js";
 import type { CodexNow } from "../agent/conversation/agentAdapter.js";
 import { isDeepStrictEqual } from "node:util";
 import type { SessionId, AgentId } from "../../model/ids.js";
@@ -58,10 +60,7 @@ import type { ConversationHost } from "../agent/conversation/conversationHost.js
 import { ConversationStopped } from "../agent/conversation/failures.js";
 import type { AgentRecordStore } from "../agent/conversation/agentRecords.js";
 import { HeldRecord } from "../agent/conversation/heldRecord.js";
-import type {
-	ConversationHandle,
-	ConversationSnapshot,
-} from "../agent/conversation/handle.js";
+import type { ConversationHandle } from "../agent/conversation/handle.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { StreamSink } from "../terminal/streamRun.js";
 import {
@@ -74,6 +73,7 @@ import {
 	type ToEngine,
 } from "./protocol.js";
 import { bothRead } from "../../model/refusal.js";
+import type { ConversationSnapshot } from "../../ipc/conversation.js";
 
 /** The engine as its client talks to it. */
 export type EngineProcess = HelperProcess<ToEngine, FromEngine>;
@@ -85,14 +85,13 @@ export const ENGINE_ENTRY = helperEntry("agentEngine");
 /** The conversation engine as an Electron utility process. */
 export const electronEngineLauncher: EngineLauncher = utilityProcess(
 	ENGINE_ENTRY,
-	"DevHub Conversation Engine",
+	HELPERS.agentEngine.serviceName,
 );
 
 /** What the person is told once it is given up on. */
 export const ENGINE_GIVEN_UP = {
 	summary: "DevHub の会話エンジンが停止しました。",
-	detail:
-		"エージェントの会話を動かすプロセスが続けて何度か終了したため、再起動していません。会話は DevHub 本体で続くので、エージェントはそのまま使えますが、キー入力への反応が遅くなることがあります。DevHub を再起動すると元に戻ります。再起動の間もエージェントは動き続けます。",
+	detail: `エージェントの会話を動かすプロセスが${GIVEN_UP_WORDS}会話は DevHub 本体で続くので、エージェントはそのまま使えますが、キー入力への反応が遅くなることがあります。DevHub を再起動すると元に戻ります。再起動の間もエージェントは動き続けます。`,
 } as const;
 
 /** Why nobody follows a conversation now: the engine that did is gone. */
@@ -131,7 +130,7 @@ interface Proxy {
 	/** Why no engine follows it, until one says something of it again. */
 	unfollowed: string | undefined;
 	/** The session last told of (`onSession`): a replay to it is not told again. */
-	named: string | undefined;
+	named: SessionId | undefined;
 	codex: CodexNow | undefined;
 	host: ConversationHost | undefined;
 }
@@ -530,13 +529,18 @@ export class EngineClient {
 		return (proxy.host ??= proxy.services.host());
 	}
 
+	/** Tell `engine`, as long as it is the one that runs. */
+	#sayingTo(engine: EngineProcess): (answer: ToEngine) => void {
+		return (answer) => {
+			if (engine === this.#engine.running) engine.postMessage(answer);
+		};
+	}
+
 	async #answer(
 		engine: EngineProcess,
 		message: Extract<FromEngine, { type: "ask" }>,
 	): Promise<void> {
-		const reply = (answer: ToEngine) => {
-			if (engine === this.#engine.running) engine.postMessage(answer);
-		};
+		const reply = this.#sayingTo(engine);
 		try {
 			const proxy = this.#asking(message.agentId);
 			const { question } = message;
@@ -571,9 +575,7 @@ export class EngineClient {
 		const { stream } = message;
 		const token = new CancellationToken();
 		this.#streams.set(stream, token);
-		const send = (answer: ToEngine) => {
-			if (engine === this.#engine.running) engine.postMessage(answer);
-		};
+		const send = this.#sayingTo(engine);
 		try {
 			const proxy = this.#asking(message.agentId);
 			const { runtime } = await proxy.services.journal();

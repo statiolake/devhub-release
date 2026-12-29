@@ -15,35 +15,35 @@
  * folder.
  */
 
+import type { NewTerminalTab } from "./pagesShown.js";
 import { randomUUID } from "node:crypto";
 import {
 	containerAttachment,
 	type ContainerAttachment,
+	shortId,
+	type RequestedContainerAttachment,
 } from "../../model/container.js";
 import { abbreviateHome } from "../../model/location.js";
 import type { Reason } from "../../model/refusal.js";
 import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
 import {
+	inspectContainers,
 	canonicalMounts,
 	ContainerToolchain,
 	containerFilters,
-	dockerFailure,
 	labelledRefs,
 	locateContainer,
 	refNames,
 	type DockerOnMachine,
+	listedContainers,
 } from "../runtime/container.js";
-import {
-	parseInspectedContainer,
-	parsePs,
-	PS_FORMAT,
-	type InspectedContainer,
-} from "../runtime/dockerJson.js";
+import { type InspectedContainer } from "../runtime/dockerJson.js";
 import { pathMapFromMounts } from "../runtime/pathMap.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import {
 	type ContainerTerminal,
 	containerTerminalArgv,
+	asUser,
 } from "../terminal/containerTerminal.js";
 import { portFailure } from "../terminal/ports.js";
 
@@ -83,11 +83,9 @@ export async function listAttachable(
 		readonly current: ContainerAttachment | undefined;
 	},
 ): Promise<ContainerChoice[]> {
-	const listed = await docker.run(["ps", "--no-trunc", "--format", PS_FORMAT]);
-	if (listed.code !== 0) throw dockerFailure(docker, listed);
-	const ids = parsePs(listed.stdout.toString("utf8")).map((row) => row.id);
+	const ids = (await listedContainers(docker)).map((row) => row.id);
 	if (ids.length === 0) return [];
-	const inspected = await inspectAll(docker, ids);
+	const inspected = await inspectContainers(docker, ids);
 	const choices = await Promise.all(
 		inspected.map(async (container): Promise<ContainerChoice> => {
 			const mounts = await canonicalMounts(docker.machine, container.mounts);
@@ -137,16 +135,7 @@ async function namesOnly(
 	choice: ContainerChoice,
 	folder: string,
 ): Promise<boolean> {
-	const found = await docker.run([
-		"ps",
-		"--all",
-		"--no-trunc",
-		...containerFilters(ref, folder),
-		"--format",
-		PS_FORMAT,
-	]);
-	if (found.code !== 0) throw dockerFailure(docker, found);
-	const only = parsePs(found.stdout.toString("utf8"));
+	const only = await listedContainers(docker, containerFilters(ref, folder));
 	return only.length === 1 && only[0]?.id === choice.id;
 }
 
@@ -158,13 +147,9 @@ async function namesOnly(
  */
 export async function verifiedAttachment(
 	docker: DockerOnMachine,
-	input: {
+	input: RequestedContainerAttachment & {
 		readonly folder: string;
 		readonly home: string | undefined;
-		readonly ref: ContainerRef;
-		readonly user?: string | undefined;
-		/** The id DevHub started, for `shutdownAction` (`devcontainer.ts`). */
-		readonly startedId?: string | undefined;
 	},
 ): Promise<{
 	readonly attachment: ContainerAttachment;
@@ -220,6 +205,12 @@ function notMounted(
 	});
 }
 
+/** What a terminal in the container goes without where nothing is mounted. */
+const NO_TERMINAL_FOLDER: Reason = {
+	message: "there is no folder to open its terminal in.",
+	shown: "ターミナルを開くフォルダがありません。",
+};
+
 /**
  * The window `terminal.run` opens in a Workspace's container: `argv`
  * itself, as the container's user in the Workspace's folder, never through
@@ -236,10 +227,12 @@ export function containerRunWindow(input: {
 	const toolchain = containerOf(input.toolchain);
 	const folder = toolchain.paths.toToolchain(input.folder);
 	if (folder === undefined) {
-		throw notMounted(input.docker, toolchain.containerName, input, {
-			message: "there is no folder to open its terminal in.",
-			shown: "ターミナルを開くフォルダがありません。",
-		});
+		throw notMounted(
+			input.docker,
+			toolchain.containerName,
+			input,
+			NO_TERMINAL_FOLDER,
+		);
 	}
 	return {
 		env: dockerEnvironment(input.environment),
@@ -248,7 +241,7 @@ export function containerRunWindow(input: {
 			input.docker.program,
 			"exec",
 			"-it",
-			...(toolchain.user === undefined ? [] : ["-u", toolchain.user]),
+			...asUser(toolchain),
 			"-w",
 			folder,
 			toolchain.containerId,
@@ -258,12 +251,7 @@ export function containerRunWindow(input: {
 }
 
 /** A window to open in a Workspace's terminal: its name and what it runs. */
-export interface ContainerWindow {
-	readonly name: string;
-	readonly argv: readonly string[];
-	/** What `docker` reads of the person's environment, for the window (`dockerEnvironment`). */
-	readonly env: Readonly<Record<string, string>>;
-}
+export type ContainerWindow = Required<Omit<NewTerminalTab, "cwd">>;
 
 /** The window of a container terminal, and what the terminal is. */
 export interface ContainerTerminalWindow extends ContainerWindow {
@@ -309,10 +297,12 @@ export function containerTerminalWindow(input: {
 	const toolchain = containerOf(input.toolchain);
 	const folder = input.inContainer ?? toolchain.paths.toToolchain(input.folder);
 	if (folder === undefined) {
-		throw notMounted(input.docker, toolchain.containerName, input, {
-			message: "there is no folder to open its terminal in.",
-			shown: "ターミナルを開くフォルダがありません。",
-		});
+		throw notMounted(
+			input.docker,
+			toolchain.containerName,
+			input,
+			NO_TERMINAL_FOLDER,
+		);
 	}
 	const terminal: ContainerTerminal = {
 		docker: input.docker.program,
@@ -337,36 +327,8 @@ export function choiceDetail(choice: ContainerChoice): string {
 				? `Compose ${ref.project}/${ref.service}`
 				: "dev container",
 		),
-		choice.id.slice(0, 12),
+		shortId(choice.id),
 	]
 		.filter((part) => part !== undefined)
 		.join(" · ");
-}
-
-async function inspectAll(
-	docker: DockerOnMachine,
-	ids: readonly string[],
-): Promise<InspectedContainer[]> {
-	const inspected = await docker.run([
-		"inspect",
-		"--type",
-		"container",
-		...ids,
-	]);
-	if (inspected.code !== 0) throw dockerFailure(docker, inspected);
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(inspected.stdout.toString("utf8"));
-	} catch (failure: unknown) {
-		throw new Error(
-			`docker inspect on ${docker.machineLabel} answered something that is not JSON`,
-			{ cause: failure },
-		);
-	}
-	if (!Array.isArray(parsed) || parsed.length !== ids.length) {
-		throw new Error(
-			`docker inspect on ${docker.machineLabel} answered ${Array.isArray(parsed) ? String(parsed.length) : "no"} containers for ${String(ids.length)} asked`,
-		);
-	}
-	return parsed.map(parseInspectedContainer);
 }

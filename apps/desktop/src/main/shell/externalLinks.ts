@@ -23,8 +23,9 @@
  * person instead of disappearing into a handler nobody is awaiting.
  */
 
+import { isFileUrl } from "../../model/outsideLinks.js";
 import { failureStack } from "../../model/failure.js";
-import { DIAGRAMS_PAGE, PAGE_SCHEME } from "../../ipc/origins.js";
+import { DIAGRAMS_PAGE, PAGE_SCHEME } from "../../model/origins.js";
 import { isFrameOf } from "./framesProtocol.js";
 
 /** Where a link a page let go of opens; set once the app runs. */
@@ -85,13 +86,13 @@ function leavesTheApp(url: string): boolean {
 	return (
 		!url.startsWith(`${PAGE_SCHEME}:`) &&
 		!url.startsWith("about:") &&
-		!/^file:/iu.test(url)
+		!isFileUrl(url)
 	);
 }
 
 /**
  * Whether a frame inside a page may load this: only its own document, or
- * the diagrams frame's page (`ipc/origins.ts`), DevHub's own. The address
+ * the diagrams frame's page (`model/origins.ts`), DevHub's own. The address
  * as given, with no query or fragment: nothing else at that origin is
  * framed.
  */

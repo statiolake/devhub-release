@@ -14,6 +14,8 @@
  * (`extensionHost/parts/processes.ts`).
  */
 
+import { limitLength } from "../model/amounts.js";
+import { partOf } from "../ipc/extensionHost.js";
 import type { JsonValue } from "../model/jsonValue.js";
 import {
   DEACTIVATE_MS,
@@ -40,7 +42,7 @@ class PartProcess {
     this.#start = start;
     this.#port = port;
     this.#worker = new Worker(new URL("./worker.js", window.location.href), {
-      name: `ui part of ${start.repository}`,
+      name: partOf("ui", start.repository),
     });
     this.#send({ kind: "start", start });
     this.#worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
@@ -70,7 +72,7 @@ class PartProcess {
         this.#stopping ??= setTimeout(
           () =>
             this.end(
-              `was terminated: its deactivate had not ended ${String(DEACTIVATE_MS / 1000)} s after it was asked to stop`,
+              `was terminated: its deactivate had not ended ${limitLength(DEACTIVATE_MS, "en")} after it was asked to stop`,
             ),
           DEACTIVATE_MS,
         );
@@ -84,7 +86,7 @@ class PartProcess {
       () => {
         if (Date.now() - this.#answered > start.hangMs) {
           this.end(
-            `was terminated: it did not answer for ${String(start.hangMs / 1000)} s`,
+            `was terminated: it did not answer for ${limitLength(start.hangMs, "en")}`,
           );
           return;
         }
@@ -107,7 +109,7 @@ class PartProcess {
     clearTimeout(this.#stopping);
     this.#worker.terminate();
     if (reason !== undefined) {
-      console.error(`the ui part of ${this.#start.repository} ${reason}`);
+      console.error(`${partOf("ui", this.#start.repository)} ${reason}`);
     }
     if (reason !== undefined && this.#stopping === undefined) {
       const params: PartExitedParams = {
@@ -148,7 +150,7 @@ window.addEventListener(
       const port = event.ports[0];
       if (port === undefined) {
         console.error(
-          `the ui part of ${message.start.repository} came with no port`,
+          `${partOf("ui", message.start.repository)} came with no port`,
         );
         return;
       }

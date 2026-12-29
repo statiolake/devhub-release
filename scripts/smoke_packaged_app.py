@@ -19,7 +19,7 @@ seconds later.
 It also reads a bundle before starting it, for the faults a reply cannot rule
 out: a dependency, a native helper or the libghostty wasm missing from
 `Resources/app` takes one feature down and leaves the rest of the app
-answering. See `check_app_layout`; `exercise_tmux` runs the bundled tmux and
+answering. See `check_app_layout`; `exercise_tools` runs the bundled tmux and
 asks it its version. Once the folder is open, `check_tmux_server` asks the tmux server
 the app started whether it is that tmux — the executable, not one from the
 PATH — and that its panes do not find a DevHub tmux first on theirs.
@@ -60,7 +60,6 @@ import argparse
 import hashlib
 import json
 import os
-import platform
 import re
 import shutil
 import socket
@@ -75,6 +74,9 @@ from built_app import (  # noqa: E402
 	CONTROL_SOCKET_VARIABLE,
 	HOST_TOOLS,
 	LAUNCH_COMMAND_VARIABLE,
+	OWN_TOOLS,
+	built_outputs,
+	bundled_app,
 	cli_binary,
 	cli_directory,
 	host_tools_directory,
@@ -83,9 +85,11 @@ from built_app import (  # noqa: E402
 	ssh_pkcs11_helper,
 	tool_directory,
 	tool_program,
+	version_problem,
 )
+from log_tail import log_tail  # noqa: E402
 from owned_process import Session  # noqa: E402
-from product_metadata import HOST_TARGETS, PRODUCT, TARGETS  # noqa: E402
+from product_metadata import HOST_TARGETS, PRODUCT, TARGETS, host_target, npm_electron  # noqa: E402
 import third_party  # noqa: E402
 
 
@@ -223,13 +227,6 @@ def check_appearance(at: dict[str, Path], schema: int, log_path: Path, timeout: 
 	return None
 
 
-def log_tail(log_path: Path, lines: int = 40) -> str:
-	try:
-		return "\n".join(log_path.read_text(errors="replace").splitlines()[-lines:])
-	except OSError:
-		return "(no output)"
-
-
 def check_app_layout(app_dir: Path, platform_name: str) -> list[str]:
 	"""Faults in `Resources/app` that a running app would not report.
 
@@ -243,9 +240,9 @@ def check_app_layout(app_dir: Path, platform_name: str) -> list[str]:
 	main = app_dir / json.loads(manifest.read_text()).get("main", "")
 	if not main.is_file():
 		faults.append(f"package.json's main, {main}, is missing")
-	for required in ("out/vt/ghostty-vt.wasm", "dist/shell/index.html"):
-		if not (app_dir / required).is_file():
-			faults.append(f"{required} is missing")
+	for required in built_outputs(app_dir):
+		if not required.is_file():
+			faults.append(f"{required.relative_to(app_dir)} is missing")
 	faults.extend(cli_faults(app_dir))
 	faults.extend(host_tools_faults(app_dir))
 	prebuild = app_dir / "node_modules" / "node-pty" / "prebuilds" / platform_name
@@ -256,7 +253,7 @@ def check_app_layout(app_dir: Path, platform_name: str) -> list[str]:
 		if not os.access(helper, os.X_OK):
 			faults.append("node-pty's spawn-helper is missing or not executable: no terminal can start")
 		faults += missing_program(
-			app_dir, native_helper(app_dir, "devhub-input-source"), "a chord cannot switch the input source"
+			app_dir, native_helper(app_dir, "inputSource"), "a chord cannot switch the input source"
 		)
 	for program, consequence in (
 		(tool_program(app_dir, "bash"), "no Claude Agent can start"),
@@ -367,96 +364,15 @@ const output = await new Promise((resolve, reject) => {
 });
 if (!output.includes("pty-ok")) throw new Error("the PTY printed " + JSON.stringify(output));
 const { LibGhosttyVt } = await import(root + "/out/main/ptyHost/vt/libghosttyVt.js");
-const vt = await LibGhosttyVt.load(readFileSync(root + "/out/vt/ghostty-vt.wasm"));
+const { builtPath } = await import(root + "/out/main/shell/appRoot.js");
+const vt = await LibGhosttyVt.load(readFileSync(builtPath("terminalEngine")));
 console.log("node-pty from " + where.slice(root.length + 1) + " ran a PTY; libghostty-vt " + vt.version + " instantiated");
 """
 
 
-def exercise_bash(app_dir: Path) -> str | None:
-	"""Run the bundled `bash -c` with nothing inherited; None, or what was wrong.
-
-	The shell every Claude Agent runs in (`docs/bundled-binaries.md`): it must
-	be the pinned bash, and run from inside the app with no PATH at all."""
-	bash = tool_program(app_dir, "bash")
-	pinned = json.loads((app_dir / "product.json").read_text()).get("bashVersion")
-	try:
-		result = subprocess.run(
-			[str(bash), "--norc", "--noprofile", "-c", 'printf %s "$BASH_VERSION"'],
-			env={},
-			stdin=subprocess.DEVNULL,
-			capture_output=True,
-			text=True,
-			timeout=30,
-		)
-	except (OSError, subprocess.TimeoutExpired) as error:
-		return f"the bundled bash did not run: {error}"
-	if result.returncode != 0 or not result.stdout.startswith(f"{pinned}("):
-		return f"the bundled bash answered {result.stdout!r} (exit {result.returncode}); product.json pins {pinned}"
-	print(f"    the bundled bash {result.stdout} ran")
-	return None
-
-
-def exercise_rg(app_dir: Path) -> str | None:
-	"""Run the bundled `rg --version`; None, or what was wrong.
-
-	The ripgrep the Editor's search runs (`main/runtime/bundledRg.ts`): the
-	pinned release, running from inside the app."""
-	pinned = json.loads((app_dir / "product.json").read_text()).get("rgVersion")
-	try:
-		result = subprocess.run(
-			[str(tool_program(app_dir, "rg")), "--version"],
-			env={},
-			stdin=subprocess.DEVNULL,
-			capture_output=True,
-			text=True,
-			timeout=30,
-		)
-	except (OSError, subprocess.TimeoutExpired) as error:
-		return f"the bundled rg did not run: {error}"
-	if result.returncode != 0 or not result.stdout.startswith(f"ripgrep {pinned}"):
-		return f"the bundled rg answered {result.stdout.strip() or result.stderr.strip()!r}, and product.json pins ripgrep {pinned}"
-	print(f"    the bundled {result.stdout.splitlines()[0]} ran")
-	return None
-
-
-def exercise_ssh(app_dir: Path) -> str | None:
-	"""Run the bundled `ssh -V` with nothing inherited; None, or what was wrong.
-
-	The ssh every SSH Workspace runs (`main/runtime/bundledSsh.ts`): the
-	pinned OpenSSH, which answers on stderr, running from inside the app."""
-	product = json.loads((app_dir / "product.json").read_text())
-	pinned = product.get("opensshVersion")
-	try:
-		result = subprocess.run(
-			[str(tool_program(app_dir, "openssh")), "-V"],
-			env={},
-			stdin=subprocess.DEVNULL,
-			capture_output=True,
-			text=True,
-			timeout=30,
-		)
-	except (OSError, subprocess.TimeoutExpired) as error:
-		return f"the bundled ssh did not run: {error}"
-	said = result.stderr.strip().split("\n", 1)[0]
-	if result.returncode != 0 or not said.startswith(f"OpenSSH_{pinned},"):
-		return f"the bundled ssh answered {said!r} (exit {result.returncode}); product.json pins OpenSSH_{pinned}"
-	print(f"    the bundled {said} ran")
-	return None
-
-
-def exercise_tmux(app_dir: Path) -> str | None:
-	"""Run the bundled `tmux -V`; None, or what was wrong."""
-	pinned = json.loads((app_dir / "product.json").read_text()).get("tmuxVersion")
-	try:
-		result = subprocess.run(
-			[str(tool_program(app_dir, "tmux")), "-V"], capture_output=True, text=True, timeout=30
-		)
-	except (OSError, subprocess.TimeoutExpired) as error:
-		return f"the bundled tmux did not run: {error}"
-	if result.returncode != 0 or result.stdout.strip() != f"tmux {pinned}":
-		return f"the bundled tmux answered {result.stdout.strip() or result.stderr.strip()!r}, and product.json pins tmux {pinned}"
-	print(f"    the bundled {result.stdout.strip()} ran")
-	return None
+def exercise_tools(app_dir: Path) -> str | None:
+	"""Each tool the app runs on this machine, run from inside the app; None, or what was wrong."""
+	return next(filter(None, (version_problem(app_dir, tool) for tool in OWN_TOOLS)), None)
 
 
 def server_executable(pid: int) -> Path | None:
@@ -642,36 +558,25 @@ def source_launch_command(
 	return argv, isolated_environment(state, base_environment)
 
 
-def source_electron(repo: Path) -> Path:
-	"""npm's Electron, as apps/desktop/scripts/electron-path.sh names it."""
-	return Path(
-		subprocess.run(
-			[str(repo / "apps" / "desktop" / "scripts" / "electron-path.sh")],
-			check=True,
-			capture_output=True,
-			text=True,
-		).stdout.strip()
-	)
+class SmokeFailed(Exception):
+	"""Why the app is not one to ship."""
+
+
+def refuse(problem: str | None) -> None:
+	if problem is not None:
+		raise SmokeFailed(problem)
 
 
 def smoke_source(repo: Path, timeout: float, settle: float, electron_args: list[str]) -> int:
-	if not (repo / "apps" / "desktop" / "out" / "main" / "main.js").is_file():
+	app_dir = repo / "apps" / "desktop"
+	if not (app_dir / "out" / "main" / "main.js").is_file():
 		print("apps/desktop is not built: run 'pnpm --filter @devhub/desktop build'", file=sys.stderr)
 		return 1
 	state = throwaway_state()
 	argv, environment = source_launch_command(repo, state, electron_args)
-	for directory in ("HOME", "XDG_CONFIG_HOME", "TMUX_TMPDIR"):
-		Path(environment[directory]).mkdir(parents=True, exist_ok=True)
 	print(f"    a source run (apps/desktop/scripts/dev.sh) under the {SMOKE_PROFILE} profile")
-	cli = cli_binary(repo / "apps" / "desktop", host_platform())
-	app_dir = repo / "apps" / "desktop"
+	cli = cli_binary(app_dir, host_target())
 	return run_and_probe(cli, argv, environment, state, places(app_dir, environment), timeout, settle, tool_program(app_dir, "tmux"), app_dir)
-
-
-def host_platform() -> str:
-	"""This machine as DevHub names a platform: `darwin-arm64`, `linux-x64`."""
-	arch = "arm64" if platform.machine() in ("arm64", "aarch64") else "x64"
-	return f"{sys.platform}-{arch}"
 
 
 def smoke(app: Path, timeout: float, settle: float = 5.0) -> int:
@@ -679,63 +584,40 @@ def smoke(app: Path, timeout: float, settle: float = 5.0) -> int:
 	if not executable.is_file():
 		print(f"not a DevHub bundle: {executable} does not exist", file=sys.stderr)
 		return 1
-	arch = "arm64" if platform.machine() == "arm64" else "x64"
-	faults = check_app_layout(app / "Contents" / "Resources" / "app", f"darwin-{arch}")
+	app_dir = bundled_app(app)
+	faults = check_app_layout(app_dir, host_target())
 	# What it redistributes without a notice entry or a licence text
 	# (scripts/third_party.py), read from the bundle itself.
 	faults += third_party.bundle_faults(app / "Contents" / "Resources")
 	if faults:
-		for fault in faults:
-			print(f"    {fault}", file=sys.stderr)
-		return 1
+		raise SmokeFailed("\n    ".join(faults))
 	print(
 		"    Resources/app has its entry, its dependencies, its helpers, its wasm, its bash and its tmux,"
 		" and Resources/licenses a notice and a licence text for each"
 	)
-	app_dir = app / "Contents" / "Resources" / "app"
-	problem = (
-		exercise_bash(app_dir) or exercise_rg(app_dir) or exercise_tmux(app_dir) or exercise_ssh(app_dir)
-	)
-	if problem is not None:
-		print(f"    {problem}", file=sys.stderr)
-		return 1
+	refuse(exercise_tools(app_dir))
 	state = throwaway_state()
 	argv, environment = bundle_launch_command(executable, state)
-	for directory in ("XDG_CONFIG_HOME", "TMUX_TMPDIR"):
-		Path(environment[directory]).mkdir(parents=True, exist_ok=True)
-	cli = cli_binary(app / "Contents" / "Resources" / "app", host_platform())
-	tmux = tool_program(app / "Contents" / "Resources" / "app", "tmux")
+	cli = cli_binary(app_dir, host_target())
+	tmux = tool_program(app_dir, "tmux")
 	return run_and_probe(cli, argv, environment, state, places(app_dir, environment, user_data_directory(state)), timeout, settle, tmux, app_dir)
 
 
 def smoke_layout(repo: Path, app_dir: Path, timeout: float, settle: float, electron_args: list[str]) -> int:
 	"""A `Resources/app` laid out by `package-nightly.py --layout-only`, run by
 	npm's Electron: the packaged app's tree, on any platform."""
-	arch = "arm64" if platform.machine() in ("arm64", "aarch64") else "x64"
-	faults = check_app_layout(app_dir, f"{sys.platform}-{arch}")
+	faults = check_app_layout(app_dir, host_target())
 	if faults:
-		for fault in faults:
-			print(f"    {fault}", file=sys.stderr)
-		return 1
+		raise SmokeFailed("\n    ".join(faults))
 	print("    the layout has its entry, its dependencies, its wasm, its bash and its tmux")
-	problem = (
-		exercise_bash(app_dir) or exercise_rg(app_dir) or exercise_tmux(app_dir) or exercise_ssh(app_dir)
-	)
-	if problem is not None:
-		print(f"    {problem}", file=sys.stderr)
-		return 1
-	electron = source_electron(repo)
-	problem = exercise_app(electron, app_dir)
-	if problem is not None:
-		print(f"    {problem}", file=sys.stderr)
-		return 1
+	refuse(exercise_tools(app_dir))
+	electron = npm_electron(repo / "apps" / "desktop")
+	refuse(exercise_app(electron, app_dir))
 	state = throwaway_state()
 	argv, environment = launch_command(electron, state)
 	argv = [argv[0], str(app_dir), *argv[1:], *electron_args]
-	for directory in ("HOME", "XDG_CONFIG_HOME", "TMUX_TMPDIR"):
-		Path(environment[directory]).mkdir(parents=True, exist_ok=True)
 	print(f"    {app_dir} under npm's Electron, the {SMOKE_PROFILE} profile")
-	cli = cli_binary(app_dir, host_platform())
+	cli = cli_binary(app_dir, host_target())
 	return run_and_probe(cli, argv, environment, state, places(app_dir, environment, user_data_directory(state)), timeout, settle, tool_program(app_dir, "tmux"), app_dir)
 
 
@@ -753,6 +635,8 @@ def run_and_probe(
 	"""Start the app, require a reply on its control socket, the appearance its
 	settings name, an opened folder it outlives and a tmux server that is its
 	own, and take it and its state down again whatever happened."""
+	for directory in ("HOME", "XDG_CONFIG_HOME", "TMUX_TMPDIR"):
+		Path(environment[directory]).mkdir(parents=True, exist_ok=True)
 	socket_name = at["DEVHUB_TMUX_SOCKET_NAME"].name
 	schema = config_schema_version(app_dir)
 	write_appearance(at["DEVHUB_SETTINGS_FILE"], schema, "dark")
@@ -775,75 +659,51 @@ def run_and_probe(
 		try:
 			reply = probe(at[CONTROL_SOCKET_VARIABLE], started + timeout)
 		except TimeoutError as error:
-			print(f"    the app never answered within {timeout:.0f}s ({error})", file=sys.stderr)
-			print(
+			raise SmokeFailed(
+				f"the app never answered within {timeout:.0f}s ({error})\n"
 				"    the main process is up but its event loop is not running:\n"
-				"    the packaged app answers no IPC at all in this state.",
-				file=sys.stderr,
-			)
-			print(log_tail(log_path), file=sys.stderr)
-			return 1
+				"    the packaged app answers no IPC at all in this state."
+			) from None
 		if not reply.get("ok"):
-			print(f"    the app answered, but with a failure: {reply}", file=sys.stderr)
-			return 1
+			raise SmokeFailed(f"the app answered, but with a failure: {reply}")
 		first_line = str(reply.get("message", "")).splitlines()[0:1]
 		print(f"    the control socket answered: {first_line[0] if first_line else reply}")
 
 		socket_path = at[CONTROL_SOCKET_VARIABLE]
-		remaining = max(started + timeout - time.monotonic(), 10.0)
-		version = run_cli(cli, socket_path, ["--version"], state, remaining)
+
+		def cli_says(*args: str) -> subprocess.CompletedProcess:
+			return run_cli(cli, socket_path, list(args), state, max(started + timeout - time.monotonic(), 10.0))
+
+		version = cli_says("--version")
 		if version.returncode != 0 or version.stdout.strip() != str(reply.get("message", "")).strip():
-			print(f"    devhub --version: status {version.returncode}, {version.stdout!r} {version.stderr!r}", file=sys.stderr)
-			return 1
+			raise SmokeFailed(f"devhub --version: status {version.returncode}, {version.stdout!r} {version.stderr!r}")
 		print(f"    {cli.relative_to(cli.parents[3])} --version answered the same")
-		problem = check_appearance(at, schema, log_path)
-		if problem is not None:
-			print(f"    {problem}", file=sys.stderr)
-			print(log_tail(log_path), file=sys.stderr)
-			return 1
+		refuse(check_appearance(at, schema, log_path))
 		print(f"    it wore {SMOKE_THEME_DARK} in dark mode, and asked before taking settings changed outside it")
 		(state / "smoke").mkdir()
 		(state / "smoke" / "smoke.txt").write_text("DevHub smoke test\n")
-		opened = run_cli(cli, socket_path, ["smoke"], state, max(started + timeout - time.monotonic(), 10.0))
+		opened = cli_says("smoke")
 		if opened.returncode != 0:
-			print(f"    devhub smoke failed ({opened.returncode}): {opened.stderr.strip()}", file=sys.stderr)
-			print(log_tail(log_path), file=sys.stderr)
-			return 1
+			raise SmokeFailed(f"devhub smoke failed ({opened.returncode}): {opened.stderr.strip()}")
 		print(f"    devhub smoke opened it: {opened.stdout.strip()}")
 		# A file of that Workspace, which has no Agent: its Editor is one of
 		# the Workspace's panes — never refused for want of an Agent. The
 		# CLI says where it opened (`cliOpens.ts`, 「…のワークスペースのエディタで開きました」).
-		edited = run_cli(cli, socket_path, ["smoke/smoke.txt"], state, max(started + timeout - time.monotonic(), 10.0))
+		edited = cli_says("smoke/smoke.txt")
 		if edited.returncode != 0 or "のワークスペースのエディタで開きました" not in edited.stdout:
-			print(f"    devhub smoke/smoke.txt ({edited.returncode}): {edited.stdout.strip()} {edited.stderr.strip()}", file=sys.stderr)
-			print(log_tail(log_path), file=sys.stderr)
-			return 1
+			raise SmokeFailed(f"devhub smoke/smoke.txt ({edited.returncode}): {edited.stdout.strip()} {edited.stderr.strip()}")
 		print(f"    devhub smoke/smoke.txt opened it: {edited.stdout.strip()}")
 		# A Workspace starts with nothing: its terminal, as the person starts
 		# one, whose tmux server is the one asked about next.
-		started_terminal = run_cli(
-			cli,
-			socket_path,
-			["--tell", "pane", "tab", "new", "--workspace", str(state / "smoke")],
-			state,
-			max(started + timeout - time.monotonic(), 10.0),
-		)
+		started_terminal = cli_says("--tell", "pane", "tab", "new", "--workspace", str(state / "smoke"))
 		if started_terminal.returncode != 0:
-			print(f"    devhub --tell pane tab new ({started_terminal.returncode}): {started_terminal.stdout.strip()} {started_terminal.stderr.strip()}", file=sys.stderr)
-			print(log_tail(log_path), file=sys.stderr)
-			return 1
-		problem = check_tmux_server(tmux, socket_name, environment, started + timeout)
-		if problem is not None:
-			print(f"    {problem}", file=sys.stderr)
-			print(log_tail(log_path), file=sys.stderr)
-			return 1
-		problem = outlives(app, settle)
-		if problem is not None:
-			print(f"    {problem}", file=sys.stderr)
-			print(log_tail(log_path), file=sys.stderr)
-			return 1
+			raise SmokeFailed(f"devhub --tell pane tab new ({started_terminal.returncode}): {started_terminal.stdout.strip()} {started_terminal.stderr.strip()}")
+		refuse(check_tmux_server(tmux, socket_name, environment, started + timeout))
+		refuse(outlives(app, settle))
 		print(f"    and the app was still running {settle:.0f}s later")
 		return 0
+	except SmokeFailed as failed:
+		raise SmokeFailed(f"{failed}\n{log_tail(log_path)}") from None
 	finally:
 		# A stalled app cannot run its own SIGTERM handler — that needs the very
 		# event loop that is gone — so there is nothing gentler than SIGKILL to
@@ -908,4 +768,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-	raise SystemExit(main())
+	try:
+		raise SystemExit(main())
+	except SmokeFailed as failed:
+		print(f"    {failed}", file=sys.stderr)
+		raise SystemExit(1)

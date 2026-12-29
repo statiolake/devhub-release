@@ -1,3 +1,4 @@
+import { clamp } from "./clamp.js";
 /** How wide the Sidebar may be, and is until it is dragged, in CSS pixels. */
 export const SIDEBAR_MIN_WIDTH = 200;
 export const SIDEBAR_MAX_WIDTH = 400;
@@ -10,8 +11,5 @@ export function isSidebarWidth(width: number): boolean {
 
 /** Keep pointer updates bounded before they cross the intent seam. */
 export function clampSidebarWidth(width: number): number {
-  return Math.max(
-    SIDEBAR_MIN_WIDTH,
-    Math.min(SIDEBAR_MAX_WIDTH, Math.round(width)),
-  );
+  return clamp(Math.round(width), SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
 }

@@ -18,7 +18,6 @@ import { countArgument } from "../dispatch";
 import { vimError } from "../../../../model/vimErrors";
 import {
   deleteBuffers,
-  edgeBuffer,
   findBuffer,
   formatBufferLine,
   listBuffers,
@@ -26,8 +25,9 @@ import {
 } from "../../../session/buffers";
 import { andThen, failed, ok, type SessionStep } from "../../../session/model";
 import type { ExContext } from "../../context";
-import { editFound } from "../../actions/tabsBuffers";
-import { defineEx } from "../../registry";
+import { editEdge, editFound } from "../../actions/tabsBuffers";
+import { defineEx, defineExAs } from "../../registry";
+import { lineWords } from "../../../../model/commandLineEntries";
 
 export const buffer = defineEx({
   name: "buffer",
@@ -94,21 +94,7 @@ export const bprevious = defineEx({
   run: (ctx, command) => step(ctx, -1, command.args),
 });
 
-export const bNext = defineEx({
-  name: "bNext",
-  title: "前のバッファ（:bprevious と同じ）",
-  english: "Previous buffer (same as :bprevious)",
-  abbreviation: "bN",
-  bang: true,
-  apart: true,
-  bar: true,
-  args: "raw",
-  run: (ctx, command) => step(ctx, -1, command.args),
-});
-
-function edge(ctx: ExContext, last: boolean): void {
-  editFound(ctx, edgeBuffer(ctx.session.state, last));
-}
+export const bNext = defineExAs(bprevious, "bNext", "bN");
 
 export const bfirst = defineEx({
   name: "bfirst",
@@ -119,20 +105,10 @@ export const bfirst = defineEx({
   apart: true,
   bar: true,
   args: "none",
-  run: (ctx) => edge(ctx, false),
+  run: (ctx) => editEdge(ctx, false),
 });
 
-export const brewind = defineEx({
-  name: "brewind",
-  title: "最初のバッファ（:bfirst と同じ）",
-  english: "First buffer (same as :bfirst)",
-  abbreviation: "br",
-  bang: true,
-  apart: true,
-  bar: true,
-  args: "none",
-  run: (ctx) => edge(ctx, false),
-});
+export const brewind = defineExAs(bfirst, "brewind", "br");
 
 export const blast = defineEx({
   name: "blast",
@@ -143,7 +119,7 @@ export const blast = defineEx({
   apart: true,
   bar: true,
   args: "none",
-  run: (ctx) => edge(ctx, true),
+  run: (ctx) => editEdge(ctx, true),
 });
 
 /** `:ls[!] [flags]` and its names: the buffer list as its output (one line: the message line). */
@@ -171,27 +147,8 @@ export const ls = defineEx({
   run: (ctx) => list(ctx),
 });
 
-export const files = defineEx({
-  name: "files",
-  title: "バッファの一覧（:ls と同じ）",
-  english: "List buffers (same as :ls)",
-  bang: true,
-  apart: true,
-  bar: true,
-  args: "raw",
-  run: (ctx) => list(ctx),
-});
-
-export const buffers = defineEx({
-  name: "buffers",
-  title: "バッファの一覧（:ls と同じ）",
-  english: "List buffers (same as :ls)",
-  bang: true,
-  apart: true,
-  bar: true,
-  args: "raw",
-  run: (ctx) => list(ctx),
-});
+export const files = defineExAs(ls, "files");
+export const buffers = defineExAs(ls, "buffers");
 
 /**
  * `:bd[!] [N|name …]` (`wipe`: `:bw`), the current buffer without an
@@ -200,7 +157,7 @@ export const buffers = defineEx({
  */
 function remove(ctx: ExContext, wipe: boolean): void {
   const { state } = ctx.session;
-  const names = ctx.command.args.trim().split(/\s+/u).filter(Boolean);
+  const names = lineWords(ctx.command.args);
   const span = ctx.command.spans?.[0];
   if (span !== undefined && names.length > 0) {
     ctx.error(vimError.trailing(names.join(" ")));
@@ -216,11 +173,7 @@ function remove(ctx: ExContext, wipe: boolean): void {
       .sort((a, b) => a.number - b.number)
       .map((b) => String(b.number));
     if (targets.length === 0) {
-      ctx.error(
-        wipe
-          ? "E517: 破棄するバッファがありません"
-          : "E516: 削除するバッファがありません",
-      );
+      ctx.error(vimError.noBufferToClose(wipe));
       return;
     }
   }

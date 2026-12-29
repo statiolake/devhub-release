@@ -8,6 +8,7 @@
  */
 
 import type { Wording } from "./notice.js";
+import { baseName } from "./pathNames.js";
 
 /**
  * A change waiting for the person's answer: the file, the revision of the
@@ -18,6 +19,54 @@ export interface PendingChange {
   readonly file: string;
   readonly revision: string;
   readonly lines: readonly string[];
+}
+
+/**
+ * The change to one file that waits for the person, with what was read of
+ * it (`Read`), until they answer or the file is put back. It is said once
+ * per revision, and that nothing waits any more, if something did.
+ */
+export class WaitingChange<Read> {
+  #waiting: { readonly change: PendingChange; readonly read: Read } | undefined;
+
+  constructor(
+    private readonly said: (change: PendingChange | undefined) => void,
+  ) {}
+
+  get change(): PendingChange | undefined {
+    return this.#waiting?.change;
+  }
+
+  /** `change` waits from now on, in place of any other. */
+  ask(change: PendingChange, read: Read): void {
+    if (this.change?.revision === change.revision) return;
+    this.#waiting = { change, read };
+    this.said(change);
+  }
+
+  /** Nothing waits any more. */
+  withdraw(): void {
+    if (this.#waiting === undefined) return;
+    this.#waiting = undefined;
+    this.said(undefined);
+  }
+
+  /**
+   * The person said to take the change they were shown, of `revision`: it is
+   * given to `take`. `false`: what waits is not that one, and nothing is
+   * taken by an answer to something else.
+   */
+  accept(revision: string, take: (read: Read) => void): boolean {
+    if (this.#waiting?.change.revision !== revision) return false;
+    take(this.#waiting.read);
+    this.withdraw();
+    return true;
+  }
+}
+
+/** The refusal of a write of DevHub's own while a change made to `file` outside DevHub is not applied: with what to do. */
+export function changedOutsideWords(file: string): string {
+  return `${baseName(file)} が DevHub の外で変更されていて、その変更がまだ適用されていないため、書き込みませんでした。通知の「${RELOAD_LABEL}」でその変更を適用するか、ファイルを元に戻してから、もう一度行ってください。`;
 }
 
 /**

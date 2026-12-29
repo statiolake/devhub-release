@@ -57,9 +57,12 @@ export const IRREVERSIBLE_WORDS = [
   "send-external",
 ];
 
+/** An entry's words: how many spaces are between them says nothing. */
+const wordsOf = (entry: string): string[] => entry.trim().split(/\s+/);
+
 /** Why an entry cannot be granted; undefined when it can. */
 export function permissionProblem(entry: string): string | undefined {
-  const words = entry.trim().split(/\s+/);
+  const words = wordsOf(entry);
   if (
     entry.trim() === "" ||
     !words.every((word) => /^[a-z][a-z-]*$/.test(word))
@@ -67,7 +70,7 @@ export function permissionProblem(entry: string): string | undefined {
     return `"${entry}" は devhub --tell のコマンドではありません。小文字の語で書いてください（例: "agent stop"）。`;
   const bad = words.find((word) => IRREVERSIBLE_WORDS.includes(word));
   if (bad !== undefined)
-    return `"${entry}" は取り消せないか、ほかの人に届く操作（"${bad}"）なので、前もって許可できません。そのつどマスターが確かめます。`;
+    return `"${entry}" は取り消せないか、ほかの人に届く操作（"${bad}"）なので、前もって許可できません。必要になるたびに、エージェントがエスカレーションで確認します。`;
   return undefined;
 }
 
@@ -77,7 +80,7 @@ export function grantedPermissions(
 ): readonly string[] {
   const kept: string[] = [];
   for (const entry of permissions) {
-    const one = entry.trim().split(/\s+/).join(" ");
+    const one = wordsOf(entry).join(" ");
     if (permissionProblem(one) === undefined && !kept.includes(one))
       kept.push(one);
   }

@@ -47,13 +47,18 @@ export function outsideCookie(cookie: Electron.Cookie): OutsideCookie {
 	};
 }
 
+/** The host a cookie of `domain` is of: a cookie for its subdomains too is written with a leading dot. */
+export function cookieHost(domain: string | undefined): string {
+	return (domain ?? "").replace(/^\./u, "");
+}
+
 /** The URL a cookie of `domain` (its leading dot or none) is set at. */
 export function cookieUrl(
 	secure: boolean,
 	domain: string,
 	path: string | undefined,
 ): string {
-	return `${secure ? "https" : "http"}://${domain.replace(/^\./u, "")}${path?.startsWith("/") === true ? path : "/"}`;
+	return `${secure ? "https" : "http"}://${cookieHost(domain)}${path?.startsWith("/") === true ? path : "/"}`;
 }
 
 /** A CDP `CookieParam`, as Electron sets one. */

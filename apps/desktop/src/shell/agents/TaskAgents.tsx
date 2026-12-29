@@ -3,16 +3,19 @@
  * a chip each, and the end of a direct talk beside its Agent's.
  */
 
+import { busyMarks } from "../components/busyMarks";
+import type { AgentId, WorkspaceId } from "../../model/ids";
 import { TASK_WORKSPACE_KEY } from "../../model/extensions/manifest";
 import type { TaskAgentWire, TaskWire } from "../../ipc/orchestratorBoard";
 import { useAgentsPart } from "./AgentsContext";
-import { shownAgents } from "../../model/taskPlaces";
+import { shownAgents } from "../../ipc/taskPlaces";
 import type { TaskWorkspace } from "./taskPlaces";
 import { createContext, Fragment, useContext, useState } from "react";
 import {
   DIRECT_TALK,
   DIRECT_TALK_END,
   DIRECT_TALK_STATE,
+  HOLDS_THE_REST,
 } from "../../model/directTalk";
 import { shellBridge } from "../window/bridge";
 import { BusyGlyph } from "../components/BusyGlyph";
@@ -20,6 +23,18 @@ import { agentStatusWord } from "../../model/agentStatus";
 import { TASK_MEMBER } from "../../model/taskMember";
 import { PlaceChip, PlaceChipFacts } from "../components/PlaceChip";
 import { CLOSING_WORD, stoppedSaid } from "../../model/stoppedAgent";
+
+export interface TaskPlaceChipsProps {
+  readonly task: TaskWire;
+  /** `useTaskWorkspaces`. */
+  readonly workspaces: readonly TaskWorkspace[];
+  /** An open question's agent. */
+  readonly contact: AgentId | undefined;
+  /** `TASK_WORKSPACE_KEY` selects the first Workspace (the task's popover's own key). */
+  readonly shortcut?: boolean;
+  readonly onFocusAgent: (agentId: AgentId) => void;
+  readonly onFocusWorkspace: (workspaceId: WorkspaceId) => void;
+}
 
 /**
  * Where a task is worked, as chips for its page and its popover: its agents
@@ -34,17 +49,7 @@ export function TaskPlaceChips({
   shortcut = false,
   onFocusAgent,
   onFocusWorkspace,
-}: {
-  readonly task: TaskWire;
-  /** `useTaskWorkspaces`. */
-  readonly workspaces: readonly TaskWorkspace[];
-  /** An open question's agent. */
-  readonly contact: string | undefined;
-  /** `TASK_WORKSPACE_KEY` selects the first Workspace (the task's popover's own key). */
-  readonly shortcut?: boolean;
-  readonly onFocusAgent: (agentId: string) => void;
-  readonly onFocusWorkspace: (workspaceId: string) => void;
-}) {
+}: TaskPlaceChipsProps) {
   const workspaceChip = (workspace: TaskWorkspace) => {
     const key =
       shortcut && workspace === workspaces[0]
@@ -72,7 +77,7 @@ export function TaskPlaceChips({
         <Fragment key={agent.agentId}>
           <AgentPill
             agent={agent}
-            primary={agent.agentId === task.primaryAgentId}
+            member={agent.agentId === task.memberAgentId}
             onFocusAgent={onFocusAgent}
           />
           {agent.directTalk === undefined ? null : (
@@ -104,9 +109,8 @@ function EndDirectTalk({ agent }: { readonly agent: TaskAgentWire }) {
       className="mac-button"
       data-size="small"
       disabled={ending}
-      data-busy={ending ? "" : undefined}
-      aria-busy={ending || undefined}
-      title={`${agent.name} と${DIRECT_TALK_STATE}: Orchestrator からの指示を保留中。終了しても入力欄の文は送らない。`}
+      {...busyMarks(ending)}
+      title={`${agent.name} と${DIRECT_TALK_STATE}: ${HOLDS_THE_REST}。終了しても入力欄の文は送らない。`}
       onClick={() => {
         setEnding(true);
         shellBridge()
@@ -195,24 +199,24 @@ export const OpenEnded = createContext<(agent: TaskAgentWire) => void>(() => {
  */
 export function AgentPill({
   agent,
-  primary,
+  member,
   onFocusAgent,
 }: {
   readonly agent: TaskAgentWire;
-  /** The task's member (`TaskWire.primaryAgentId`): marked 担当. */
-  readonly primary: boolean;
-  readonly onFocusAgent: (agentId: string) => void;
+  /** The task's member (`TaskWire.memberAgentId`): marked 担当. */
+  readonly member: boolean;
+  readonly onFocusAgent: (agentId: AgentId) => void;
 }) {
   const openEnded = useContext(OpenEnded);
   const stopped = agent.live ? undefined : stoppedSaid(agent.name, agent);
-  const sub = [primary ? TASK_MEMBER : undefined, endWord(agent)]
+  const sub = [member ? TASK_MEMBER : undefined, endWord(agent)]
     .filter((part) => part !== undefined)
     .join(" · ");
   return (
     <PlaceChip
       kind="agent"
       status={agent.status}
-      title={`${primary ? `${TASK_MEMBER}: ` : ""}${
+      title={`${member ? `${TASK_MEMBER}: ` : ""}${
         stopped === undefined
           ? `${agent.name} を表示 — ${DIRECT_TALK}する`
           : `会話を表示 — ${stopped.sentence}`
@@ -227,7 +231,7 @@ export function AgentPill({
       {sub === "" ? null : (
         <span
           className="mac-place-chip-sub"
-          data-primary={primary ? "" : undefined}
+          data-member={member ? "" : undefined}
         >
           {sub}
         </span>

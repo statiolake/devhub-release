@@ -2,7 +2,10 @@
  * `board` and `status`: everything as it is now, or one thing of it.
  */
 
+import { NO_OPEN_TASKS } from "../words/plan.js";
+import { workspaceHolding } from "../../../../model/workspaceHolding.js";
 import { parseIssueName } from "../../../../model/github.js";
+import { isWebUrl } from "../../../../model/outsideLinks.js";
 import { parseMarkedTaskId } from "../../../../model/orchestrationIds.js";
 import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
 import { tellReview } from "../words/workspace.js";
@@ -15,6 +18,7 @@ import {
 	subjectText,
 	subjectJson,
 	githubPollingLine,
+	modeJson,
 } from "../words/orchestrator.js";
 import { Refusal } from "../../../../model/refusal.js";
 
@@ -44,7 +48,7 @@ function board(ports: Ports, clock: TellClock): TellAnswer {
 	const filed = byState(board.tasks);
 	const lines = [
 		`orchestrator: ${board.orchestratorAgentId ?? "none"}  (mode ${board.mode})`,
-		...(filed.length === 0 ? ["開いているタスクはありません。"] : []),
+		...(filed.length === 0 ? [`${NO_OPEN_TASKS}。`] : []),
 		...filed.flatMap(({ state, tasks }) =>
 			section(
 				`${TASK_STATE_WORDS[state]} ${state}${state === "answer" ? " — マスターの答え待ち" : ""}`,
@@ -57,8 +61,7 @@ function board(ports: Ports, clock: TellClock): TellAnswer {
 		message: lines.join("\n"),
 		data: {
 			orchestratorAgentId: board.orchestratorAgentId ?? null,
-			paused: board.mode === "off",
-			mode: board.mode,
+			...modeJson(board.mode),
 			tasks: board.tasks,
 			needsAction: board.needsAction,
 			planReview: {
@@ -95,8 +98,7 @@ function subjectStatus(
 			data: subjectJson(found!, undefined),
 		};
 	}
-	const isItem =
-		/^https?:\/\//iu.test(typed) || parseIssueName(typed) !== undefined;
+	const isItem = isWebUrl(typed) || parseIssueName(typed) !== undefined;
 	if (isItem) {
 		const found = ports.orchestrator.board.status({ item: ref });
 		if (found === undefined) {
@@ -123,9 +125,7 @@ function subjectStatus(
 		throw new Refusal(
 			`${agent.name} (${agent.id}) は Orchestrator の不変条件で読んでいません (リーダー自身は読まず、DevHub の起動前は何も読みません)。`,
 		);
-	const workspace = ports
-		.workspaces()
-		.find((one) => one.agents.some((each) => each.id === agent.id));
+	const workspace = workspaceHolding(ports.workspaces(), agent.id);
 	const review = workspace && tellReview(workspace);
 	return {
 		message: subjectText(found, review, now),

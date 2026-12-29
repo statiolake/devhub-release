@@ -253,12 +253,7 @@ class SystemOnly:
 	phase: str = "check"
 
 	def perform(self, build: Build) -> None:
-		listed = build.ask("otool", "-L", str(build.place(self.file))).splitlines()[1:]
-		foreign = [
-			line.strip()
-			for line in listed
-			if line.strip() and not line.strip().startswith(("/usr/lib/", "/System/"))
-		]
+		foreign = libraries_outside_macos(build.ask("otool", "-L", str(build.place(self.file))))
 		if foreign:
 			raise BuildFailed(
 				f"{self.file} loads libraries from outside macOS:\n  "
@@ -639,6 +634,16 @@ def foreign_libraries(ldd_output: str, allowed: tuple[str, ...]) -> list[str]:
 		if name and not any(re.fullmatch(pattern, name) for pattern in allowed):
 			foreign.append(line.strip())
 	return foreign
+
+
+def libraries_outside_macos(otool_output: str) -> list[str]:
+	"""The dylibs `otool -L` lists that a stock macOS does not have.
+
+	`/System/Library`, not `/System`: the person's own files are under
+	`/System/Volumes/Data`, too.
+	"""
+	listed = [line.strip().split(" ", 1)[0] for line in otool_output.splitlines()[1:]]
+	return [name for name in listed if name and not name.startswith(("/usr/lib/", "/System/Library/"))]
 
 
 # x86-64: any instruction on a ymm/zmm register or an AVX-512 mask register;

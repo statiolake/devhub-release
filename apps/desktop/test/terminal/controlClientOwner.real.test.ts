@@ -24,6 +24,8 @@
  * says how it ended.
  */
 
+import { tmuxServerLog } from "../tmuxServer";
+import { until, untilIs } from "../../src/model/waiting.testKit";
 import { lacksCompiler, needs } from "../../src/model/needs.testKit";
 import {
   execFileSync,
@@ -31,13 +33,7 @@ import {
   spawnSync,
   type ChildProcess,
 } from "node:child_process";
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -89,19 +85,6 @@ process.stdin.on("data", (chunk) => {
 setInterval(() => undefined, 60_000);
 `;
 
-/**
- * The last `count` lines of a tmux log, but for its record of the busy
- * pane's output (`input_*`, `screen_write_*`, `grid_*`), which would bury
- * how the server ended.
- */
-function tail(file: string, count: number): string {
-  if (!existsSync(file)) return `(no ${file})`;
-  const lines = readFileSync(file, "utf8")
-    .split("\n")
-    .filter((line) => !/^\S+ (?:input_|screen_write_|grid_)/u.test(line));
-  return lines.slice(-count - 1).join("\n");
-}
-
 /** What the run's harness signalled since `since` (an ISO time), from its kill log. */
 function signalledSince(since: string): string {
   const file = process.env.DEVHUB_KILL_LOG;
@@ -114,18 +97,6 @@ function signalledSince(since: string): string {
   return lines.length === 0
     ? `(nothing signalled since ${since}, by ${file})`
     : lines.join("\n");
-}
-
-async function until(
-  test: () => boolean,
-  ms: number,
-  what: string,
-): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!test()) {
-    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
 }
 
 describe(
@@ -153,17 +124,11 @@ describe(
           : now.start === server.owned?.start
             ? "ended, not yet reaped"
             : "gone (another process has that pid now)";
-      const logs = readdirSync(directory)
-        .filter((name) => name.startsWith(`tmux-server-${String(server?.pid)}`))
-        .map((name) => join(directory, name));
       return new Error(
         [
           said,
           `the tmux server (pid ${String(server.pid)}, started ${server.since}) is ${state}; its exit status is not this test's to know (a daemon, not its child)`,
-          ...logs.map(
-            (log) =>
-              `--- the end of the server's log (${log}, kept):\n${tail(log, 60)}`,
-          ),
+          `--- the end of the server's log (${directory}, kept):\n${tmuxServerLog(directory, 60)}`,
           `--- what the harness signalled since the server started:\n${signalledSince(server.since)}`,
         ].join("\n"),
         { cause: error },
@@ -247,12 +212,12 @@ describe(
       const client = identify(pid);
       if (client !== undefined) clients.push(client);
       await until(
+        "the client attached",
         () =>
           tmux("list-clients", "-F", "#{client_pid}")
             .split("\n")
             .includes(String(pid)),
         5_000,
-        "the client attached",
       );
       return { owner, client };
     }
@@ -284,13 +249,14 @@ describe(
       // Long enough for the unread pipe to fill and the server to queue.
       await new Promise((resolve) => setTimeout(resolve, 500));
       for (const { owner } of started) owner.kill("SIGKILL");
-      await until(
-        () => started.every(({ client }) => !isRunning(client)),
+      await untilIs(
+        "every control client goes with its owner",
+        () =>
+          started
+            .filter(({ client }) => isRunning(client))
+            .map(({ client }) => client?.pid),
+        (left) => left.length === 0,
         BOUND_MS,
-        `a control client outlived its owner by ${String(BOUND_MS)} ms: ${started
-          .filter(({ client }) => isRunning(client))
-          .map(({ client }) => String(client?.pid))
-          .join(", ")}`,
       );
       expect(tmux("list-clients", "-F", "#{client_pid}").trim()).toBe("");
     }, 20_000);

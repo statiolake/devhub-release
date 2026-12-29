@@ -9,9 +9,7 @@ import {
 } from "./sshOptions.js";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { SshRuntime } from "./ssh.js";
-import { bin, withFakeSsh } from "./sshRuntime.testKit.js";
-import { FAKE_SSH_VERSION } from "./fakeSsh.fixture.js";
+import { withFakeSsh, fakeRuntime } from "./sshRuntime.testKit.js";
 import { socketPathMost } from "./socketDirectory.js";
 
 withFakeSsh();
@@ -138,14 +136,8 @@ describe("the ssh DevHub runs", () => {
 	});
 
 	it("refuses a control directory of its own that cannot hold a socket", () => {
-		expect(
-			() =>
-				new SshRuntime({
-					host: "h.example.com",
-					controlDirectory: `/${"d".repeat(80)}`,
-					sshPath: join(bin, "ssh"),
-					sshVersion: FAKE_SSH_VERSION,
-				}),
+		expect(() =>
+			fakeRuntime({ controlDirectory: `/${"d".repeat(80)}` }),
 		).toThrow(/unix socket/u);
 	});
 });

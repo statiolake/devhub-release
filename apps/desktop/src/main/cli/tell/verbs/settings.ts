@@ -3,7 +3,7 @@
  */
 
 import { failureText } from "../../../../model/failure.js";
-import { isMissing } from "../../../../model/atomicFile.js";
+import { isMissing } from "../../../../model/isMissing.js";
 import { readFile } from "node:fs/promises";
 import {
 	checkSettingsText,
@@ -16,6 +16,7 @@ import {
 import {
 	fileLayer,
 	USER_SETTINGS,
+	READ_WHEN_TRUSTED,
 } from "../../../../model/workspaceSettings.js";
 import {
 	layerFileProblems,
@@ -107,7 +108,7 @@ async function settingsCheck(
 		// Whose folder the file is in is not known here.
 		if (kind.layer.owner === "repository")
 			lines.push(
-				`${only}: DevHub がこのファイルを読むのは、マスターがそのフォルダを信頼しているときだけです。読んでいるかどうかは settings check --workspace W で確かめてください。`,
+				`${only}: ${READ_WHEN_TRUSTED}。読んでいるかどうかは settings check --workspace W で確かめてください。`,
 			);
 		const message = lines.join("\n");
 		if (failed) throw new Refusal(message);

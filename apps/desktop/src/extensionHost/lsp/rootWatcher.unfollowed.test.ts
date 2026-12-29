@@ -6,6 +6,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  watch,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,6 +64,27 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const until = (what: () => void) => vi.waitFor(what, { timeout: 10_000 });
+
+/**
+ * Until the system has told of everything done under `root` so far: FSEvents
+ * (macOS) hands a watch what was written shortly before it began, too.
+ */
+async function settled() {
+  const told = new Set<string | null>();
+  const watcher = watch(root, { recursive: true }, (_event, name) =>
+    told.add(name),
+  );
+  try {
+    await until(() => {
+      writeFileSync(join(root, "settled"), "");
+      expect(told).toContain("settled");
+    });
+  } finally {
+    watcher.close();
+  }
+}
+
 async function watched(at: string, mode: "tree" | "native") {
   const seen: WatchedChange[] = [];
   const said: (string | undefined)[] = [];
@@ -73,12 +95,11 @@ async function watched(at: string, mode: "tree" | "native") {
     log: () => undefined,
     unfollowed: (words) => said.push(words),
   };
+  await settled();
   close = watchRoot(at, subscriber, { mode }).close;
   await rootWatcherOf(at)!.ready;
   return { seen, said };
 }
-
-const until = (what: () => void) => vi.waitFor(what, { timeout: 10_000 });
 
 it("tells what is in a directory made after the watch of the one it is in ended, and nothing of those that were there", async () => {
   const src = join(root, "src");

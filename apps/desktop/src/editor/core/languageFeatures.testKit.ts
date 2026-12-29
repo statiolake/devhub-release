@@ -1,3 +1,5 @@
+import type { PickRow } from "../../model/pickRow";
+import { vim } from "./vim.testKit";
 /**
  * Fakes of the language ports (`languageFeatures.ts`), for `vim(…, {
  * language })`: a table of language facts, a `LanguageFeatures` whose
@@ -29,7 +31,6 @@ import type {
   PickerPort,
   PickerKind,
   Prompts,
-  PromptRow,
   SignaturePopup,
   WorkspaceEdits,
 } from "./languageFeatures";
@@ -307,7 +308,7 @@ export class FakePrompts implements Prompts {
         readonly kind: "choose";
         readonly title: string;
         readonly question: string;
-        readonly rows: readonly PromptRow[];
+        readonly rows: readonly PickRow[];
         answer(index: number | undefined): void;
       }
     | {
@@ -362,4 +363,18 @@ export class FakeSignature implements SignaturePopup {
     this.done.push("close");
     this.shown = false;
   }
+}
+
+export function withEdits(
+  notation: string,
+  provided: Feature[] = ["codeAction", "executeCommand"],
+) {
+  const features = new FakeLanguageFeatures(new Set(provided), "fake-ls");
+  const prompts = new FakePrompts();
+  const edits = new FakeWorkspaceEdits("/w/a.rs");
+  const v = vim(notation, {
+    language: { languages: fakeLanguages, features, prompts, edits },
+    options: { "editor.language": "rust" },
+  });
+  return { v, features, prompts, edits };
 }

@@ -36,14 +36,14 @@ import { machineOfHost, type MachineId } from "../../../../model/machineId.js";
 
 /** An Agent of `profile` in `workspaceId` whose start waits on the person's trust answer. */
 function heldAgent(
-	workspaceId: string,
+	workspaceId: WorkspaceId,
 	profile: string,
 	name: string | undefined,
 ) {
 	return {
 		agent: fakeOf<Agent>("Agent", {
 			id: "held-agent" as Agent["id"],
-			workspaceId: workspaceId as WorkspaceId,
+			workspaceId: workspaceId,
 			profile: fakeOf<Agent["profile"]>("AgentProfile", {
 				id: profile as Agent["profile"]["id"],
 			}),
@@ -139,7 +139,7 @@ describe("agent new", () => {
 	it("makes every agent the orchestrator's side starts the orchestrator's, and the person's own theirs", async () => {
 		const { service, ports } = setup();
 		// A managed agent (the orchestrator's side) asking.
-		await ports.manageAgent("bbbb2222-0000");
+		await ports.manageAgent(anAgentId("bbbb2222-0000"));
 		const side = parsePaneOrigin("local\tscratch-id\tbbbb2222-0000");
 		const task = ports.service.tasks.newTask({ title: "作業" });
 		const start = (managed: boolean, caller: typeof side | null = side) =>
@@ -169,7 +169,7 @@ describe("agent new", () => {
 
 	it("does not start again what waits on the person's trust answer: a retry is refused, naming the agent it will be", async () => {
 		const { service, ports } = setup();
-		ports.awaitingTrust = [heldAgent("w1", "codex", "API")];
+		ports.awaitingTrust = [heldAgent(aWorkspaceId("w1"), "codex", "API")];
 		const task = ports.service.tasks.newTask({ title: "API" });
 		const again = {
 			verb: "agent-new" as const,
@@ -179,7 +179,6 @@ describe("agent new", () => {
 			presentation: "gui" as const,
 			managed: true,
 			task: task.id,
-			role: "primary" as const,
 		};
 		await expect(service.run(again, coordinator)).rejects.toThrow(
 			/DevHub でマスターの信頼の答えを待っています \(エージェント held-agent\)/u,
@@ -193,7 +192,7 @@ describe("agent new", () => {
 			"meta new-agent parent bbbb2222-0000",
 		]);
 		// An unnamed start is a retry of an unnamed one of its profile.
-		ports.awaitingTrust = [heldAgent("w1", "codex", undefined)];
+		ports.awaitingTrust = [heldAgent(aWorkspaceId("w1"), "codex", undefined)];
 		const { name: _name, ...unnamed } = again;
 		await expect(service.run(unnamed, coordinator)).rejects.toThrow(
 			/\/src\/app での codex エージェントの開始が、DevHub でマスターの信頼の答えを待っています/u,
@@ -642,7 +641,7 @@ describe("the orchestrator's side starts GUI agents only", () => {
 
 	it("refuses a profile with no GUI from a managed agent too", async () => {
 		const { ports, service } = world();
-		await ports.manageAgent("aaaa1111-0000");
+		await ports.manageAgent(anAgentId("aaaa1111-0000"));
 		ports.calls.length = 0;
 		await expect(
 			viaSocket(service, start("--profile", "cursor"), self),
@@ -721,7 +720,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		override assignIssue(request: IssueAssignRequest) {
 			void super.assignIssue(request);
 			return Promise.resolve({
-				workspaceId: "w1",
+				workspaceId: aWorkspaceId("w1"),
 				agentId: anAgentId("issue-agent"),
 			});
 		}
@@ -1315,7 +1314,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			ports.paths.set("/home/u/notes", "directory");
 			const task = ports.service.tasks.newTask({ title: "Investigate" });
 			// The first start opened it and waits on the person's trust answer.
-			ports.awaitingTrust = [heldAgent("w9", "claude", "worker")];
+			ports.awaitingTrust = [heldAgent(aWorkspaceId("w9"), "claude", "worker")];
 			await expect(
 				viaSocket(service, start(task.id, "/home/u/notes"), coordinator),
 			).rejects.toThrow(

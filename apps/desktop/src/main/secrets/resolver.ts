@@ -27,6 +27,7 @@
  * 1Password's prompts down to one per reference per run.
  */
 
+import { hasWords } from "../../model/hasWords.js";
 import { failureText } from "../../model/failure.js";
 import {
 	SECRETS_PAGE,
@@ -36,8 +37,8 @@ import {
 import type { SecretStore, StoreLabel } from "./secretStore.js";
 import { SecretValue } from "./secretValue.js";
 import type { OpSource } from "./sources/op.js";
-import { Refusal } from "../../model/refusal.js";
-import { failureReason } from "../failureReason.js";
+import { type Reason, reasonIn, Refusal } from "../../model/refusal.js";
+import { unreadReason } from "../failureReason.js";
 
 /** A reference that could not be resolved: the message is complete on its own. */
 export class SecretRefused extends Refusal {
@@ -63,12 +64,16 @@ export class SecretMissing extends SecretRefused {
 }
 
 /**
- * Why a `devhub://` reference has no value, and whom to ask for one: the one
- * sentence every program and Agent that needed it reads. The person reads
- * their own, with the button that opens the page (`SecretDesk.missing`).
+ * Why a `devhub://` reference has no value, and whom to ask for one: what
+ * every program and Agent that needed it reads, and the person. The person is
+ * told by a notice too, with the button that opens the page (`SecretDesk.missing`).
  */
-export function notStored(ref: SecretRef, label: StoreLabel): string {
-	return `${ref.uri} の値が DevHub の保存先 (${label}) に登録されていないため、使えませんでした。登録は、マスターが${SECRETS_PAGE}で行います (値はその画面で入力します)。エージェントは、そこで ${ref.uri} を登録してもらうようマスターに頼んでください: 値を聞いたり受け取ったりする必要はありません。登録したあと、もう一度試してください。`;
+export function notStored(ref: SecretRef, label: StoreLabel): Reason {
+	const why = `${ref.uri} の値が DevHub の保存先 (${label}) に登録されていないため、使えませんでした。`;
+	return {
+		message: `${why}登録は、マスターが${SECRETS_PAGE}で行います (値はその画面で入力します)。エージェントは、そこで ${ref.uri} を登録してもらうようマスターに頼んでください: 値を聞いたり受け取ったりする必要はありません。登録したあと、もう一度試してください。`,
+		shown: `${why}${SECRETS_PAGE}で登録してから、もう一度試してください。`,
+	};
 }
 
 export interface SecretResolverOptions {
@@ -129,7 +134,7 @@ export class SecretResolver {
 				this.#failed.set(ref.uri, failure);
 				throw new SecretRefused(
 					`${why}: ${message}`,
-					`${why}: ${failureReason(failure, `${ref.uri} was not read`)}`,
+					`${why}: ${unreadReason(failure, ref.uri)}`,
 					{ cause: failure },
 				);
 			}
@@ -142,16 +147,20 @@ export class SecretResolver {
 		} catch (failure: unknown) {
 			throw this.#unread(ref, why, failure);
 		}
-		if (text === undefined || text.trim() === "") {
-			let known: string | undefined;
+		if (!hasWords(text)) {
+			let known: Reason | undefined;
 			try {
 				known = await this.#options.store.whyAbsent(ref);
 			} catch (failure: unknown) {
 				throw this.#unread(ref, why, failure);
 			}
-			if (known !== undefined) throw new SecretRefused(`${why}: ${known}`);
+			const { message, shown } = reasonIn(
+				known ?? notStored(ref, this.label),
+				(said) => `${why}: ${said}`,
+			);
+			if (known !== undefined) throw new SecretRefused(message, shown);
 			this.#options.missing?.(ref.uri);
-			throw new SecretMissing(ref.uri, `${why}: ${notStored(ref, this.label)}`);
+			throw new SecretMissing(ref.uri, message, shown);
 		}
 		return this.#keep(ref, new SecretValue(text.trim()));
 	}
@@ -188,7 +197,7 @@ export class SecretResolver {
 	#unread(ref: SecretRef, why: string, failure: unknown): SecretRefused {
 		return new SecretRefused(
 			`${why}: ${ref.uri} を DevHub の保存先 (${this.label}) から読めませんでした (${failureText(failure)})。直すのはマスターです。エージェントは、この理由をそのまま伝えて頼んでください。`,
-			`${why}: ${ref.uri} を DevHub の保存先 (${this.label}) から読めませんでした: ${failureReason(failure, `${ref.uri} was not read`)}`,
+			`${why}: ${ref.uri} を DevHub の保存先 (${this.label}) から読めませんでした: ${unreadReason(failure, ref.uri)}`,
 			{ cause: failure },
 		);
 	}

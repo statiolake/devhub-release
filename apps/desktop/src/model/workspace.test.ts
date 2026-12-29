@@ -1,7 +1,7 @@
+import { codex } from "./agents.testKit.js";
 import { describe, expect, it } from "vitest";
 import { Agent } from "./agent.js";
-import { AgentProfile } from "./agentProfile.js";
-import { agentProfileId, agentId, workspaceId } from "./ids.js";
+import { agentId, workspaceId } from "./ids.js";
 import { DomainErrorCode } from "./domainError.js";
 import { Workspace } from "./workspace.js";
 import { workspaceLocation } from "./location.js";
@@ -12,12 +12,7 @@ const UUID_B = "550e8400-e29b-41d4-a716-446655440001";
 const UUID_C = "550e8400-e29b-41d4-a716-446655440002";
 
 describe("workspace lifecycle", () => {
-  const profile = AgentProfile.create(
-    agentProfileId("codex"),
-    "Codex",
-    "codex",
-    "codex",
-  );
+  const profile = codex;
 
   it("can be closed while its folder is missing", () => {
     // A workspace whose folder is gone is exactly the one a person closes,

@@ -169,7 +169,7 @@ const execute: Executor = (command: Command, core) => {
       }
     case "insert":
       core.view.insert.type(command.chars[0]);
-      core.setCursors(core.placesToSet(core.view.insert.cursors()));
+      core.takeInsertCursors();
       return { failed: false };
     case "textObject":
       return { failed: false };

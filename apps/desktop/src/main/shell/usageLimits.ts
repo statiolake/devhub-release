@@ -70,8 +70,8 @@
  * A CLI nothing has reported for is said to be unknown rather than zero.
  */
 
+import type { KeyState } from "../../model/apiKey.js";
 import { isDeepStrictEqual } from "node:util";
-import type { KeyStateWire } from "../../ipc/appShell.js";
 import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
 import type { ConversationEvent } from "../../model/conversation.js";
 import {
@@ -79,7 +79,6 @@ import {
 	supersedes,
 	type ExtraUsage,
 	type UsageWindow,
-	type SeenUsageWindow,
 	type UsageReading,
 } from "../../model/usage.js";
 import type { AgentId } from "../../model/ids.js";
@@ -88,7 +87,9 @@ import {
 	type CliLimits,
 	LIMITED_CLIS,
 	type LimitedCli,
+	limitedCliOf,
 	type ReadExtraUsage,
+	type SeenCliLimits,
 } from "../../model/usageClis.js";
 
 /**
@@ -113,10 +114,8 @@ export interface UsageReport {
 	 * `[claude] api_switch` on: what is known of its API key, never the key;
 	 * absent: the switch is off, or nothing is known yet.
 	 */
-	readonly claudeApiKey?: KeyStateWire;
-	readonly clis: readonly (Omit<CliLimits, "windows"> & {
-		readonly windows?: readonly SeenUsageWindow[];
-	})[];
+	readonly claudeApiKey?: KeyState;
+	readonly clis: readonly SeenCliLimits[];
 }
 
 export class UsageLimits {
@@ -151,7 +150,7 @@ export class UsageLimits {
 	 * report that moved the readout (see the top of this file). A reader's
 	 * reading also takes back its problem. Always a change: the time moved.
 	 */
-	read(cli: LimitedCli, by: "reader" | "agent"): void {
+	read(cli: LimitedCli, by: NonNullable<CliLimits["read"]>["by"]): void {
 		const at = this.now();
 		this.#read.set(cli, { at, by });
 		if (by === "agent") this.#agentAt.set(cli, at);
@@ -275,6 +274,11 @@ export class UsageLimits {
 		});
 	}
 
+	/** What is known of `cli`, as in `report`; undefined: nothing. */
+	of(cli: LimitedCli): UsageReport["clis"][number] | undefined {
+		return this.report().clis.find((one) => one.cli === cli);
+	}
+
 	wire(): UsageLimitsWire {
 		return { clis: this.clis() };
 	}
@@ -287,8 +291,8 @@ export class UsageLimits {
  * model no longer has is one whose row has already gone while its
  * conversation was being closed: its last word cannot be attributed, and is
  * not a limit anybody is looking at, so it is not taken. A GUI Agent of any
- * other kind is a broken rule — only Claude and Codex have a GUI — and says
- * so. `drawn`: whether the Agent's report is of the account the readout is of
+ * other kind is a broken rule — DevHub keeps no plan limits for it
+ * (`limitedCliOf`) — and says so. `drawn`: whether the Agent's report is of the account the readout is of
  * (`AgentBilling.reported`); another account's says nothing of its windows.
  */
 export function usageLimitsListener(
@@ -304,19 +308,20 @@ export function usageLimitsListener(
 		if (readings === undefined || readings.length === 0) return;
 		const kind = kindOf(agentId);
 		if (kind === undefined) return;
-		if (kind !== "claude" && kind !== "codex") {
+		const cli = limitedCliOf(kind);
+		if (cli === undefined) {
 			throw new Error(
-				`a ${kind} Agent reported a rate limit, but only Claude and Codex have a GUI`,
+				`a ${kind} Agent reported a rate limit, but DevHub keeps none for that kind`,
 			);
 		}
 		if (!drawn(agentId, readings)) return;
 		// Every window is observed, whether or not an earlier one changed.
 		const changed = readings
-			.map((reading) => limits.observe(kind, reading))
+			.map((reading) => limits.observe(cli, reading))
 			.includes(true);
 		if (!changed) return;
 		// Moved to a newer reading: read now, by a live Agent.
-		limits.read(kind, "agent");
+		limits.read(cli, "agent");
 		publish(limits.wire());
 	};
 }

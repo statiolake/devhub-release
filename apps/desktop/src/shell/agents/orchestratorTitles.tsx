@@ -6,6 +6,7 @@
  * last read them, and each gate condition's item, `GateWire`), built once
  * for that board and shared by every place that names something.
  */
+import type { TaskId, EscalationId } from "../../model/orchestrationIds";
 import { linkKey, gitHubItemKey, type NamedItem } from "../../model/github";
 import type { ReactNode } from "react";
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
@@ -14,8 +15,8 @@ import { sigilSpans } from "../conversation/textLinks";
 import { useAgentsPartIfAny } from "./AgentsContext";
 
 export interface BoardTitles {
-  task(id: number): string | undefined;
-  escalation(id: number): string | undefined;
+  task(id: TaskId): string | undefined;
+  escalation(id: EscalationId): string | undefined;
   item(url: string): NamedItem | undefined;
 }
 
@@ -33,8 +34,8 @@ export function boardTitles(
   if (board === undefined) return NONE;
   const known = built.get(board);
   if (known !== undefined) return known;
-  const tasks = new Map<number, string>();
-  const escalations = new Map<number, string>();
+  const tasks = new Map<TaskId, string>();
+  const escalations = new Map<EscalationId, string>();
   const items = new Map<string, NamedItem>();
   for (const gate of board.plan.gates)
     for (const { item } of gate.conditions)

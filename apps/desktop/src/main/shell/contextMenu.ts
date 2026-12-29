@@ -17,6 +17,7 @@
 
 import { electron } from "../electron.js";
 import type { ContextMenuItem, ContextMenu } from "../../ipc/contextMenu.js";
+import type { Point } from "../../model/geometry.js";
 
 /**
  * The template for a request: one item per entry, in order, each choosing
@@ -58,10 +59,7 @@ export function contextMenuTemplate(
  * Where the menu goes: the point the page asked at, in the window's
  * coordinates — the document is the whole window — in whole pixels.
  */
-export function contextMenuPoint(at: ContextMenu["at"]): {
-	readonly x: number;
-	readonly y: number;
-} {
+export function contextMenuPoint(at: ContextMenu["at"]): Point {
 	return { x: Math.round(at.x), y: Math.round(at.y) };
 }
 

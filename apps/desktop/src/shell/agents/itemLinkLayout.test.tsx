@@ -41,7 +41,7 @@ const LINKS = {
     <ItemLink
       url={gitHubItemUrl(ISSUE)}
       glyph="issueOpen"
-      state={undefined}
+      read={false}
       number="#5"
       title={ISSUE.title}
       menu={MENU}
@@ -51,7 +51,7 @@ const LINKS = {
     <ItemLink
       url={gitHubItemUrl(ISSUE)}
       glyph="issueOpen"
-      state={undefined}
+      read={false}
       number="acme/app#9"
       title={undefined}
       menu={MENU}

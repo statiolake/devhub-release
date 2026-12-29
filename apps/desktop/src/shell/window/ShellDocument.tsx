@@ -31,9 +31,10 @@
  * every element and its state.
  */
 
+import { isNowhere } from "./focusAt";
 import type { RegionInstanceWire } from "../../ipc/window";
 import type { WorkspaceId } from "../../model/ids";
-import { pageKey } from "../../model/pageKinds";
+import { pageKey, browserTabOfPage } from "../../model/pageKinds";
 import {
   memo,
   useEffect,
@@ -73,7 +74,7 @@ import { listenPageDrops } from "../pageDrops/router";
 import { followCommandHistory } from "../../editor/page/commandHistory";
 import { inCommandLine, openCommandLine } from "../../editor/page/lineLayer";
 import { DocumentCommandLine } from "./DocumentCommandLine";
-import { Region } from "./Region";
+import { Region, type RegionProps } from "./Region";
 import { StatusBar } from "../statusBar/StatusBar";
 import { StatusPage } from "../statusBar/registry";
 import { regionKey, statusBarRect, statusPage } from "../../model/windowLayout";
@@ -100,7 +101,7 @@ function usePaneZoom(): number {
 /** Which instance each Workspace's pages are in, by the Workspace. */
 function instancesOf(
   sides: readonly RegionInstanceWire[] = [],
-): ReadonlyMap<string, number> {
+): ReadonlyMap<WorkspaceId, number> {
   return new Map(sides.map((one) => [one.workspaceId, one.instance]));
 }
 
@@ -126,13 +127,7 @@ function ShellRegion() {
  * Workspace's tree from the projection, newest revision only, and its
  * windows' slots (`slots.ts`).
  */
-function EditorRegion({
-  instance,
-  workspaceId,
-}: {
-  readonly instance: number;
-  readonly workspaceId: WorkspaceId;
-}) {
+function EditorRegion({ instance, workspaceId }: RegionInstanceWire) {
   const element = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const own = element.current;
@@ -262,7 +257,7 @@ function useBrowserPlaces(): BrowserPlaces | undefined {
     setBrowserPages((workspaceId, tab) => made.page(workspaceId, tab));
     // A browser tab's page is laid over its pane's slot (`slots.ts`).
     const off = watchSlots("browser", (workspaceId, tab, element) => {
-      made.slot(workspaceId, Number(tab), element);
+      made.slot(workspaceId, browserTabOfPage(tab), element);
     });
     setPlaces(made);
     return () => {
@@ -287,11 +282,7 @@ const LaidRegion = memo(function LaidRegion({
   zoom,
   workspaceId,
   instance,
-}: {
-  readonly child: PlacedChild;
-  readonly leaving: boolean;
-  readonly lifted: boolean;
-  readonly zoom: number;
+}: Required<Omit<RegionProps, "children">> & {
   /** A tree's, a page's or an Editor's Workspace. */
   readonly workspaceId: WorkspaceId | undefined;
   /** A page's port to the UI host, or an Editor's instance. */
@@ -377,7 +368,7 @@ function withTheKeys(): Element | null {
     );
     if (focused !== null) return focused;
   }
-  if (active !== null && active !== document.body) return active;
+  if (!isNowhere(active)) return active;
   return placed ?? null;
 }
 
@@ -454,10 +445,11 @@ export function ShellDocument() {
   // over the page that was under it, and then goes. Any other region that
   // goes is gone at once; so is a browser's page, whose picture is a native
   // view that follows its slot and cannot be kept (`docs/pane-motion.md`).
+  const glanceLeft = useGlanceLeft(layout.input);
   const drawn = useLingering(
     regions,
     (child) => regionKey(child.identity),
-    useGlanceLeft(layout.input),
+    () => glanceLeft,
   ).filter(
     ({ item, leaving }) =>
       !leaving ||

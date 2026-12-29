@@ -1,3 +1,5 @@
+import { nextMoment } from "../model/waiting.testKit";
+import { anAgentId } from "../model/ids.testKit";
 import { describe, expect, it, vi } from "vitest";
 import type {
   ConversationAttachment,
@@ -8,8 +10,6 @@ import type { ConversationEvent, TranscriptEntry } from "../model/conversation";
 import type { Transport } from "./calls";
 import { BREAKS_BEFORE_SAID, followConversations } from "./conversations";
 import type { PushStream } from "./link";
-
-const turn = () => new Promise((resolve) => setTimeout(resolve));
 const event = (name: string) =>
   ({ type: name }) as unknown as ConversationEvent;
 const entry = (id: string) => ({ id }) as unknown as TranscriptEntry;
@@ -91,7 +91,7 @@ function devhub() {
 /** A pane of `agentId`, as `ConversationPane` attaches. */
 function pane(
   { conversations }: Pick<ReturnType<typeof devhub>, "conversations">,
-  agentId = "A1",
+  agentId = anAgentId("A1"),
 ) {
   const heard: number[] = [];
   const attachments: (ConversationAttachment | Error)[] = [];
@@ -152,19 +152,22 @@ describe("a pane that opens", () => {
       "S1",
     ]);
     // Said before the answer: after what it answers.
-    main.push(["A1", 2, event("a")]);
+    main.push([anAgentId("A1"), 2, event("a")]);
     expect(heard).toEqual([]);
     answer(anew(1, ["a"]));
-    await turn();
+    await nextMoment();
     expect(drawn()).toEqual(["a"]);
-    main.push(["A1", 3, event("b")], ["A9", 4, event("c")]);
+    main.push(
+      [anAgentId("A1"), 3, event("b")],
+      [anAgentId("A9"), 4, event("c")],
+    );
     expect(heard).toEqual([2, 3]);
     expect(attachments).toHaveLength(1);
   });
 
   it("says the entry it opens on when that is not the end", async () => {
     const { conversations, asked } = devhub();
-    void conversations.attach("A1", vi.fn(), vi.fn(), "e9");
+    void conversations.attach(anAgentId("A1"), vi.fn(), vi.fn(), "e9");
     expect((await asked(1)).args).toEqual(["A1", { opensAt: "e9" }]);
   });
 
@@ -184,15 +187,15 @@ describe("a pane that opens", () => {
     expect(attachments).toMatchObject([
       { partial: true, transcript: { entries: [{ id: "y" }, { id: "z" }] } },
     ]);
-    main.push(["A1", 6, event("a")]);
+    main.push([anAgentId("A1"), 6, event("a")]);
     second.answer([entry("w")]);
     const third = await main.asked(4);
     expect(third.args).toEqual(["E1", 2]);
     third.answer([entry("x")]);
-    await turn();
+    await nextMoment();
     expect(attachments).toHaveLength(1);
     first!.answer([entry("u"), entry("v")]);
-    await turn();
+    await nextMoment();
     expect(drawn()).toEqual(["u", "v", "w", "x", "y", "z"]);
     expect(attachments).toMatchObject([
       {},
@@ -203,7 +206,7 @@ describe("a pane that opens", () => {
     expect(whole!.transcript.entries.at(-1)).toBe(
       end.transcript.entries.at(-1),
     );
-    main.push(["A1", 7, event("b")]);
+    main.push([anAgentId("A1"), 7, event("b")]);
     expect(heard).toEqual([6, 7]);
     expect(main.calls).toHaveLength(4);
   });
@@ -213,12 +216,12 @@ describe("a pane that opens", () => {
     const { attachments, drawn, attach } = pane(main);
     (await main.asked(1)).answer(anew(5, ["z"], earlier(1)));
     (await main.asked(2)).fail(new Error("gone"));
-    await turn();
+    await nextMoment();
     expect(attachments.at(-1)).toEqual(new Error("gone"));
     expect(main.left).toEqual([]);
     attach();
     (await main.asked(3)).answer(anew(6, ["y", "z"]));
-    await turn();
+    await nextMoment();
     expect(drawn()).toEqual(["y", "z"]);
   });
 
@@ -227,7 +230,7 @@ describe("a pane that opens", () => {
     const { heard, attachments, drawn } = pane(main);
     (await main.asked(1)).answer(anew(5, ["y"], earlier(1)));
     const gone = await main.asked(2);
-    main.push(["A1", 6, event("a")]);
+    main.push([anAgentId("A1"), 6, event("a")]);
     gone.answer(null);
     const again = await main.asked(3);
     expect([again.name, again.args]).toEqual([
@@ -238,7 +241,7 @@ describe("a pane that opens", () => {
     const part = await main.asked(4);
     expect(part.args).toEqual(["E2", 0]);
     part.answer([entry("x")]);
-    await turn();
+    await nextMoment();
     expect(drawn()).toEqual(["x", "y", "z"]);
     expect(attachments).toHaveLength(2);
     expect(heard).toEqual([]);
@@ -251,8 +254,8 @@ describe("a pane whose stream is lost while the parts are read", () => {
     const shown = pane(main);
     (await main.asked(1)).answer(anew(5, ["z"], earlier(2)));
     (await main.asked(3)).answer([entry("y")]);
-    main.push(["A1", 6, event("a")]);
-    await turn();
+    main.push([anAgentId("A1"), 6, event("a")]);
+    await nextMoment();
     return { ...shown, first: main.calls[1]! };
   }
 
@@ -266,14 +269,14 @@ describe("a pane whose stream is lost while the parts are read", () => {
       ["A1", { held: { run: "R1", revision: 6 } }],
       "S2",
     ]);
-    main.push(["A1", 8, event("c")]);
+    main.push([anAgentId("A1"), 8, event("c")]);
     since.answer({ kind: "rest", events: [["A1", 7, event("b")]] });
-    await turn();
+    await nextMoment();
     expect([attachments.length, heard]).toEqual([1, []]);
     expect(current).not.toHaveBeenCalled();
     // `calls.ts` asks for a part again until it is there.
     first.answer([entry("x")]);
-    await turn();
+    await nextMoment();
     expect(drawn()).toEqual(["x", "y", "z"]);
     expect(attachments).toHaveLength(2);
     expect(heard).toEqual([6, 7, 8]);
@@ -288,12 +291,12 @@ describe("a pane whose stream is lost while the parts are read", () => {
     void main.reopen().then(current);
     const since = await main.asked(4);
     first.answer([entry("x")]);
-    await turn();
+    await nextMoment();
     expect(drawn()).toEqual(["x", "y", "z"]);
     expect(heard).toEqual([6]);
     expect(current).not.toHaveBeenCalled();
     since.answer({ kind: "rest", events: [["A1", 7, event("b")]] });
-    await turn();
+    await nextMoment();
     expect(heard).toEqual([6, 7]);
     expect(current).toHaveBeenCalled();
   });
@@ -307,11 +310,11 @@ describe("a pane whose stream is lost while the parts are read", () => {
     );
     const other = await main.asked(5);
     first.answer([entry("x")]);
-    main.push(["A1", 2, event("d")]);
-    await turn();
+    main.push([anAgentId("A1"), 2, event("d")]);
+    await nextMoment();
     expect(drawn()).toEqual(["z"]);
     other.answer([entry("m")]);
-    await turn();
+    await nextMoment();
     expect(drawn()).toEqual(["m", "n"]);
     expect(heard).toEqual([2]);
   });
@@ -323,13 +326,13 @@ describe("a pane whose stream is lost while the parts are read", () => {
       expect(main.said.size).toBe(0);
       void main.reopen();
       (await main.asked(3 + breaks)).answer({ kind: "rest", events: [] });
-      await turn();
+      await nextMoment();
     }
     expect([...main.said]).toEqual([
       expect.stringContaining("通信が何度も途切れているため"),
     ]);
     first.answer([entry("x")]);
-    await turn();
+    await nextMoment();
     expect(main.said.size).toBe(0);
   });
 });
@@ -339,8 +342,8 @@ describe("a pane whose stream was lost", () => {
   async function open(main: ReturnType<typeof devhub>) {
     const shown = pane(main);
     (await main.asked(1)).answer(anew(4, ["a"]));
-    await turn();
-    main.push(["A1", 5, event("a")]);
+    await nextMoment();
+    main.push([anAgentId("A1"), 5, event("a")]);
     return shown;
   }
 
@@ -355,10 +358,10 @@ describe("a pane whose stream was lost", () => {
       "S2",
     ]);
     // On the new stream already, and after what the answer has.
-    main.push(["A1", 7, event("c")]);
+    main.push([anAgentId("A1"), 7, event("c")]);
     expect(current).not.toHaveBeenCalled();
     answer({ kind: "rest", events: [["A1", 6, event("b")]] });
-    await turn();
+    await nextMoment();
     expect(current).toHaveBeenCalled();
     expect(heard).toEqual([5, 6, 7]);
     expect(attachments).toHaveLength(1);
@@ -380,9 +383,9 @@ describe("a pane whose stream was lost", () => {
     const rest = await main.asked(3);
     expect(attachments).toHaveLength(1);
     expect(current).not.toHaveBeenCalled();
-    main.push(["A1", 3, event("d")]);
+    main.push([anAgentId("A1"), 3, event("d")]);
     rest.answer([entry("x")]);
-    await turn();
+    await nextMoment();
     expect(drawn()).toEqual(["x", "y", "z"]);
     expect(heard).toEqual([5, 3]);
     expect(current).toHaveBeenCalled();
@@ -400,10 +403,10 @@ describe("a pane whose stream was lost", () => {
     void main.reopen();
     const asked = await main.asked(3);
     lost.answer({ kind: "rest", events: [["A1", 6, event("b")]] });
-    await turn();
+    await nextMoment();
     expect(heard).toEqual([5]);
     asked.answer({ kind: "rest", events: [["A1", 6, event("b")]] });
-    await turn();
+    await nextMoment();
     expect(heard).toEqual([5, 6]);
     expect(attachments).toHaveLength(1);
   });
@@ -411,7 +414,7 @@ describe("a pane whose stream was lost", () => {
   it("attaches afresh when an event was missing: it claims nothing after it", async () => {
     const main = devhub();
     const { heard } = await open(main);
-    main.push(["A1", 9, event("x")]);
+    main.push([anAgentId("A1"), 9, event("x")]);
     expect(heard).toEqual([5, 9]);
     void main.reopen();
     expect((await main.asked(2)).args).toEqual(["A1", {}]);
@@ -423,7 +426,7 @@ describe("a pane whose stream was lost", () => {
     const current = main.reopen();
     (await main.asked(2)).fail(new Error("no such Agent"));
     await current;
-    await turn();
+    await nextMoment();
     expect(attachments.at(-1)).toEqual(new Error("no such Agent"));
     // Another stream may be all it takes.
     void main.reopen();
@@ -434,15 +437,15 @@ describe("a pane whose stream was lost", () => {
 describe("a pane that lets go", () => {
   it("is waited for no more", async () => {
     const main = devhub();
-    const first = pane(main, "A1");
-    const second = pane(main, "A2");
+    const first = pane(main, anAgentId("A1"));
+    const second = pane(main, anAgentId("A2"));
     (await main.asked(2)).answer(anew(1, []));
     main.calls[0]!.answer(anew(1, []));
-    await turn();
+    await nextMoment();
     let current = false;
     void main.reopen().then(() => (current = true));
     (await main.asked(4)).answer({ kind: "rest", events: [] });
-    await turn();
+    await nextMoment();
     expect(current).toBe(false);
     void (main.calls[2]!.args[0] === "A1" ? first : second).leave();
     await vi.waitFor(() => expect(current).toBe(true));
@@ -452,12 +455,12 @@ describe("a pane that lets go", () => {
     const main = devhub();
     const { leave, attach } = pane(main);
     (await main.asked(1)).answer(anew(1, []));
-    await turn();
+    await nextMoment();
     const left = leave();
     attach();
     await left;
     (await main.asked(2)).answer(anew(1, []));
-    await turn();
+    await nextMoment();
     expect(main.calls.map(({ name }) => name)).toEqual([
       PHONE_STREAM_CALLS.attach.channel,
       PHONE_STREAM_CALLS.attach.channel,
@@ -473,11 +476,11 @@ describe("a pane that lets go", () => {
     pane(main);
     const first = await main.asked(1);
     // Waits for the one before it, and then its stream is another.
-    void main.conversations.attach("A1", vi.fn(), vi.fn());
-    await turn();
+    void main.conversations.attach(anAgentId("A1"), vi.fn(), vi.fn());
+    await nextMoment();
     void main.reopen();
     first.answer(anew(1, []));
-    await turn();
+    await nextMoment();
     expect(main.calls).toHaveLength(1);
   });
 });

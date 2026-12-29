@@ -32,7 +32,7 @@ it("a member's conversation, each way it stands, is read as", async () => {
 		const router = (minutes: number) =>
 			routerTurnNow(
 				{
-					sends: [{ at: START, taken: true, written: 1 }],
+					sends: [{ at: START, outcome: { kind: "written", written: 1 } }],
 					listed: true,
 					startedAt: START,
 				},

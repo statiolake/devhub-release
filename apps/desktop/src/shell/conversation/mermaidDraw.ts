@@ -13,8 +13,14 @@
  * back is drawn as an image (`diagramSvg.ts`), never put in a page as markup.
  */
 
+import { oneAtATime } from "../../model/inTurn";
 import type { Mermaid, MermaidConfig } from "mermaid";
-import { MAX_MERMAID_SOURCE, MAX_SVG_OUTPUT, errorLine } from "./diagramSvg";
+import {
+  MAX_MERMAID_SOURCE,
+  MAX_SVG_OUTPUT,
+  errorLine,
+  tooLargeToDraw,
+} from "./diagramSvg";
 import { paintedOn } from "../../model/themes/color";
 import type { DiagramTheme } from "./diagramTheme";
 import { Library } from "./library";
@@ -37,7 +43,7 @@ const library = new Library(() =>
 export function mermaidConfig(theme: DiagramTheme): MermaidConfig {
   const node = paintedOn(theme.accent, theme.background, 0.14);
   const nodeBorder = paintedOn(theme.accent, theme.background, 0.6);
-  const note = paintedOn(theme.waiting, theme.background, 0.14);
+  const note = paintedOn(theme.note, theme.background, 0.14);
   return {
     startOnLoad: false,
     securityLevel: "strict",
@@ -72,7 +78,7 @@ export function mermaidConfig(theme: DiagramTheme): MermaidConfig {
       edgeLabelBackground: theme.background,
       noteBkgColor: note,
       noteTextColor: theme.ink,
-      noteBorderColor: paintedOn(theme.waiting, theme.background, 0.5),
+      noteBorderColor: paintedOn(theme.note, theme.background, 0.5),
       actorBkg: node,
       actorBorder: nodeBorder,
       actorTextColor: theme.ink,
@@ -91,7 +97,7 @@ export function mermaidConfig(theme: DiagramTheme): MermaidConfig {
 }
 
 /** One drawing at a time: Mermaid's configuration is one global. */
-let queue: Promise<unknown> = Promise.resolve();
+const inTurn = oneAtATime();
 let configured: string | undefined;
 let drawn = 0;
 
@@ -103,15 +109,10 @@ export function drawMermaidSvg(
   source: string,
   theme: DiagramTheme,
 ): Promise<MermaidSvg> {
-  const result = queue.then(
-    () => draw(source, theme),
-    () => draw(source, theme),
-  );
-  const settled = result.catch(
-    (error: unknown): MermaidSvg => ({ ok: false, error: errorLine(error) }),
-  );
-  queue = settled;
-  return settled;
+  return inTurn(() => draw(source, theme)).catch((error: unknown) => ({
+    ok: false,
+    error: errorLine(error),
+  }));
 }
 
 async function draw(source: string, theme: DiagramTheme): Promise<MermaidSvg> {
@@ -133,7 +134,7 @@ async function draw(source: string, theme: DiagramTheme): Promise<MermaidSvg> {
     if (svg.length > MAX_SVG_OUTPUT)
       return {
         ok: false,
-        error: `図が大きすぎて描画できません（${svg.length} 文字の SVG）。`,
+        error: tooLargeToDraw(`${svg.length} 文字の SVG`),
       };
     return { ok: true, svg };
   } catch (error) {

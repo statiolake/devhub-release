@@ -6,10 +6,13 @@
  * (its keys, its screen, how it ends) is the real one's alone.
  */
 
+import type { PtyId } from "../../model/ptyId.js";
+import { anAgentId, aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
+import { aPtySpec } from "./ptyServer.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { PtyServer, PtySpec } from "./ptyServer.js";
 
-const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaf1";
+const AGENT = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaf1");
 
 export function describePtyServer(
 	name: string,
@@ -19,15 +22,14 @@ export function describePtyServer(
 	describe(name, () => {
 		const made = () => {
 			const { server, root } = make();
-			const agent: PtySpec = {
+			const agent: PtySpec = aPtySpec({
 				id: AGENT,
 				owner: { kind: "agent", agentId: AGENT },
-				workspaceId: "00000000-0000-4000-8000-0000000000f1",
+				workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000f1"),
 				root,
 				command: { file: "/bin/cat", args: [], env: {} },
-				keepAfterExit: false,
-			};
-			const terminal = (id: string, command?: PtySpec["command"]): PtySpec => ({
+			});
+			const terminal = (id: PtyId, command?: PtySpec["command"]): PtySpec => ({
 				id,
 				owner: { kind: "terminal" },
 				workspaceId: agent.workspaceId,
@@ -84,7 +86,7 @@ export function describePtyServer(
 			await expect(
 				server.respawn({
 					...agent,
-					workspaceId: "00000000-0000-4000-8000-0000000000f2",
+					workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000f2"),
 				}),
 			).rejects.toMatchObject({ code: "conflict" });
 			expect((await of(AGENT))?.pid).toBe(again[0]?.pid);
@@ -103,7 +105,7 @@ export function describePtyServer(
 			// Another runs, so the server itself is there to ask.
 			await server.spawn({
 				...agent,
-				id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaf2",
+				id: anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaf2"),
 			});
 			for (const ask of [
 				() => server.respawn(agent),
@@ -118,8 +120,8 @@ export function describePtyServer(
 
 		it("says the shell of a terminal started as the login shell, and of no other", async () => {
 			const { server, agent, terminal, of } = made();
-			await server.spawn(terminal("rshell001"));
-			await server.spawn(terminal("rcmd00001", agent.command));
+			await server.spawn(terminal(aPageId("rshell001")));
+			await server.spawn(terminal(aPageId("rcmd00001"), agent.command));
 			await server.spawn(agent);
 			expect((await of("rshell001"))?.shell).toMatch(/^[a-z]+$/u);
 			expect((await of("rcmd00001"))?.shell).toBeUndefined();

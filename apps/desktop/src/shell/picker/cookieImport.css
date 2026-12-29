@@ -61,5 +61,5 @@
 }
 
 .cookie-import-row > .trust-review-text {
-  gap: 2px;
+  gap: var(--row-gap);
 }

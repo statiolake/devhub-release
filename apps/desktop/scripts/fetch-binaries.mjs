@@ -71,6 +71,11 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
+import {
+  answersVersion,
+  versionAnswer,
+} from "../src/main/shell/toolVersion.ts";
+import { TAR_END, tarEnd, tarFile, tarRecords } from "../src/main/tar.ts";
 import { download } from "./download.mjs";
 import { HOSTS, layout, product, TARGETS, toolsFor } from "./targets.mjs";
 
@@ -91,6 +96,12 @@ const cache = join(
   "devhub",
   "downloads",
 );
+/** `bytes` at `path`, whole or not at all. */
+function writeWhole(path, bytes) {
+  writeFileSync(`${path}.part`, bytes);
+  renameSync(`${path}.part`, path);
+}
+
 function fail(message) {
   console.error(`${LABEL}: ${message}`);
   process.exit(1);
@@ -167,24 +178,15 @@ function ownToolArchives(platforms) {
   return built;
 }
 
-/**
- * One upstream asset (`rg`, `node`) for `platform` (for node, one build's
- * key), verified, from the cache or downloaded.
- */
-async function upstreamAsset(tool, platform) {
-  const url = product[`${tool}DownloadUrls`]?.[platform];
-  const pin = product[`${tool}DownloadSha256`]?.[platform];
-  if (url === undefined) fail(`product.json states no ${tool} for ${platform}`);
+/** The file at `url`, held to `pin`: from the cache as `name`, or downloaded. */
+async function pinnedFile(url, pin, name) {
   if (!/^[0-9a-f]{64}$/u.test(pin ?? "")) {
     fail(
-      `product.json pins no sha256 for ${tool} ${platform} (${url}). ` +
+      `product.json pins no sha256 for ${url}. ` +
         "Pin the sha256 the upstream release states.",
     );
   }
-  const path = join(
-    cache,
-    `${tool}-${product[`${tool}Version`]}-${platform}-${basename(url)}`,
-  );
+  const path = join(cache, name);
   if (existsSync(path) && sha256(readFileSync(path)) === pin) return path;
   console.log(`${LABEL}: ${url}`);
   const bytes = await download(LABEL, url);
@@ -192,27 +194,19 @@ async function upstreamAsset(tool, platform) {
     fail(`${url} hashes to ${sha256(bytes)}; product.json pins ${pin}`);
   }
   mkdirSync(cache, { recursive: true });
-  writeFileSync(`${path}.part`, bytes);
-  renameSync(`${path}.part`, path);
+  writeWhole(path, bytes);
   return path;
 }
 
-/** One pinned file that is not a tool's own asset (an Alpine package), verified. */
-async function pinnedFile(url, pin) {
-  if (!/^[0-9a-f]{64}$/u.test(pin ?? "")) {
-    fail(`product.json pins no sha256 for ${url}`);
-  }
-  const path = join(cache, `${pin.slice(0, 16)}-${basename(url)}`);
-  if (existsSync(path) && sha256(readFileSync(path)) === pin) return path;
-  console.log(`${LABEL}: ${url}`);
-  const bytes = await download(LABEL, url);
-  if (sha256(bytes) !== pin) {
-    fail(`${url} hashes to ${sha256(bytes)}; product.json pins ${pin}`);
-  }
-  mkdirSync(cache, { recursive: true });
-  writeFileSync(`${path}.part`, bytes);
-  renameSync(`${path}.part`, path);
-  return path;
+/** One upstream asset (`rg`, `node`) for `platform` (for node, one build's key). */
+function upstreamAsset(tool, platform) {
+  const url = product[`${tool}DownloadUrls`]?.[platform];
+  if (url === undefined) fail(`product.json states no ${tool} for ${platform}`);
+  return pinnedFile(
+    url,
+    product[`${tool}DownloadSha256`]?.[platform],
+    `${tool}-${product[`${tool}Version`]}-${platform}-${basename(url)}`,
+  );
 }
 
 // --- a musl Node's tarball ---------------------------------------------------
@@ -221,128 +215,24 @@ async function pinnedFile(url, pin) {
 // Alpine does not have. The tarball a musl host is given is Node.js's, with
 // those added under `<top>/lib/`, where the runtime points LD_LIBRARY_PATH
 // (`runtime/nodeBuild.ts`). They are taken from Alpine's own packages,
-// pinned in `nodeMuslLibraries`. Both are tar, read and written here in a
-// few lines rather than by the build machine's `tar`, whose flags differ
-// between GNU and BSD: the new entries are appended where Node.js's archive
-// ends, and nothing of Node.js's is rewritten.
-
-const BLOCK = 512;
-
-/** A NUL-terminated string field of a tar header. */
-const tarString = (bytes) => {
-  const end = bytes.indexOf(0);
-  return bytes.subarray(0, end === -1 ? bytes.length : end).toString("utf8");
-};
-
-/** A numeric field of a tar header: octal, or base-256 when its top bit is set. */
-function tarNumber(bytes) {
-  if (bytes[0] & 0x80) {
-    let value = bytes[0] & 0x7f;
-    for (const byte of bytes.subarray(1)) value = value * 256 + byte;
-    return value;
-  }
-  const text = tarString(bytes).trim();
-  return text.length === 0 ? 0 : Number.parseInt(text, 8);
-}
-
-/** A pax extended header's records (`<length> <key>=<value>\n`). */
-function paxRecords(data) {
-  const records = {};
-  let at = 0;
-  while (at < data.length) {
-    const space = data.indexOf(0x20, at);
-    if (space === -1) break;
-    const length = Number.parseInt(data.subarray(at, space).toString(), 10);
-    if (!(length > 0)) break;
-    const record = data.subarray(space + 1, at + length - 1).toString("utf8");
-    const equals = record.indexOf("=");
-    records[record.slice(0, equals)] = record.slice(equals + 1);
-    at += length;
-  }
-  return records;
-}
-
-/**
- * The entries of an uncompressed tar, long names (pax, GNU) applied, and
- * where its end-of-archive blocks start (its length when it has none, as an
- * Alpine package's segments have none).
- */
-function tarEntries(tar) {
-  const entries = [];
-  let at = 0;
-  let pax = {};
-  let longName;
-  let longLink;
-  while (at + BLOCK <= tar.length) {
-    const header = tar.subarray(at, at + BLOCK);
-    if (header.every((byte) => byte === 0)) return { entries, end: at };
-    const size = tarNumber(header.subarray(124, 136));
-    const type = header[156] === 0 ? "0" : String.fromCharCode(header[156]);
-    const data = tar.subarray(at + BLOCK, at + BLOCK + size);
-    at += BLOCK + Math.ceil(size / BLOCK) * BLOCK;
-    if (type === "x") pax = paxRecords(data);
-    else if (type === "L") longName = tarString(data);
-    else if (type === "K") longLink = tarString(data);
-    else if (type !== "g") {
-      const ustar = tarString(header.subarray(257, 263)) === "ustar";
-      const prefix = ustar ? tarString(header.subarray(345, 500)) : "";
-      const short = tarString(header.subarray(0, 100));
-      entries.push({
-        name: pax.path ?? longName ?? (prefix ? `${prefix}/${short}` : short),
-        type,
-        linkname:
-          pax.linkpath ?? longLink ?? tarString(header.subarray(157, 257)),
-        mode: tarNumber(header.subarray(100, 108)),
-        mtime: tarNumber(header.subarray(136, 148)),
-        data,
-      });
-      pax = {};
-      longName = undefined;
-      longLink = undefined;
-    }
-  }
-  return { entries, end: at };
-}
-
-/** A ustar header for one regular file. */
-function tarFileHeader(name, size, mode, mtime) {
-  if (Buffer.byteLength(name) > 100)
-    fail(`${name} is too long for a tar header`);
-  const header = Buffer.alloc(BLOCK);
-  const octal = (value, offset, length) =>
-    header.write(
-      `${value.toString(8).padStart(length - 1, "0")}\0`,
-      offset,
-      "latin1",
-    );
-  header.write(name, 0, "utf8");
-  octal(mode & 0o7777, 100, 8);
-  octal(0, 108, 8);
-  octal(0, 116, 8);
-  octal(size, 124, 12);
-  octal(mtime, 136, 12);
-  header.fill(0x20, 148, 156);
-  header[156] = 0x30;
-  header.write("ustar\0" + "00", 257, "latin1");
-  let sum = 0;
-  for (const byte of header) sum += byte;
-  header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
-  return header;
-}
+// pinned in `nodeMuslLibraries`. Both are tar, read and written as the app
+// does (`src/main/tar.ts`) rather than by the build machine's `tar`, whose
+// flags differ between GNU and BSD: the new entries are appended where
+// Node.js's archive ends, and nothing of Node.js's is rewritten.
 
 /** One file out of an Alpine package (`.apk`: gzip members of tar), symlinks followed. */
 function packageFile(apk, wanted) {
-  const { entries } = tarEntries(gunzipSync(readFileSync(apk)));
+  const entries = [...tarRecords(gunzipSync(readFileSync(apk)))];
   let name = wanted;
   for (let hops = 0; hops < 8; hops += 1) {
     const entry = entries.find((candidate) => candidate.name === name);
     if (entry === undefined) fail(`${apk} has no ${name}`);
-    if (entry.type === "0") return entry;
+    if (entry.type === "0" || entry.type === "\0") return entry;
     if (entry.type !== "2") fail(`${apk}: ${name} is not a file or a symlink`);
     name = posix.normalize(
-      entry.linkname.startsWith("/")
-        ? entry.linkname.slice(1)
-        : posix.join(posix.dirname(name), entry.linkname),
+      entry.link.startsWith("/")
+        ? entry.link.slice(1)
+        : posix.join(posix.dirname(name), entry.link),
     );
   }
   return fail(`${apk}: ${wanted} is a chain of symlinks`);
@@ -359,7 +249,7 @@ async function muslNodeTarball(build, upstream) {
     fail(`product.json states no nodeMuslLibraries for ${build}`);
   }
   const inputs = sha256(
-    JSON.stringify([1, product.nodeDownloadSha256[build], libraries]),
+    JSON.stringify([2, product.nodeDownloadSha256[build], libraries]),
   ).slice(0, 16);
   const path = join(
     cache,
@@ -368,21 +258,28 @@ async function muslNodeTarball(build, upstream) {
   if (existsSync(path)) return path;
   const top = topLevel(upstream, binaryPath("node"));
   const tar = gunzipSync(readFileSync(upstream));
-  const { end } = tarEntries(tar);
   const added = [];
   for (const { url, sha256: pin, file } of libraries) {
-    const entry = packageFile(await pinnedFile(url, pin), file);
-    const name = `${top}/lib/${posix.basename(file)}`;
-    added.push(tarFileHeader(name, entry.data.length, entry.mode, entry.mtime));
-    added.push(entry.data);
-    const padding = (BLOCK - (entry.data.length % BLOCK)) % BLOCK;
-    added.push(Buffer.alloc(padding));
+    const apk = await pinnedFile(
+      url,
+      pin,
+      `${pin.slice(0, 16)}-${basename(url)}`,
+    );
+    added.push(
+      ...tarFile(
+        `${top}/lib/${posix.basename(file)}`,
+        packageFile(apk, file).body,
+        true,
+      ),
+    );
   }
-  added.push(Buffer.alloc(2 * BLOCK));
-  const composed = Buffer.concat([tar.subarray(0, end), ...added]);
+  const composed = Buffer.concat([
+    tar.subarray(0, tarEnd(tar)),
+    ...added,
+    TAR_END,
+  ]);
   mkdirSync(cache, { recursive: true });
-  writeFileSync(`${path}.part`, gzipSync(composed, { level: 9 }));
-  renameSync(`${path}.part`, path);
+  writeWhole(path, gzipSync(composed, { level: 9 }));
   return path;
 }
 
@@ -486,29 +383,22 @@ for (const tool of OWN_TOOLS) {
   )[here];
   if (unpackInto(tool, path, digest)) unpacked.push(tool);
 }
-const reported = execFileSync(join(root, ownBinary("tmux")), ["-V"], {
-  encoding: "utf8",
-}).trim();
-if (reported !== `tmux ${product.tmuxVersion}`) {
-  fail(
-    `${ownBinary("tmux")} says ${JSON.stringify(reported)}; product.json pins tmux ${product.tmuxVersion}`,
-  );
-}
-// `ssh -V` answers on stderr, and with an empty environment: what the app
-// checks at its first ssh (`sshClient.ts`), checked here first.
-const sshSaid = spawnSync(join(root, ownBinary("openssh")), ["-V"], {
-  encoding: "utf8",
-  env: {},
-});
-const sshFirst = (sshSaid.stderr ?? "").trim().split("\n", 1)[0];
-if (
-  sshSaid.status !== 0 ||
-  !sshFirst.startsWith(`OpenSSH_${product.opensshVersion},`)
-) {
-  fail(
-    `${ownBinary("openssh")} says ${JSON.stringify(sshFirst)} (exit ${sshSaid.status}); ` +
-      `product.json pins OpenSSH_${product.opensshVersion}`,
-  );
+// Each answers the version it is pinned at, with an empty environment: what
+// the app checks at its first ssh (`sshClient.ts`), checked here first.
+for (const tool of OWN_TOOLS) {
+  const { flag, says } = versionAnswer(tool, product[`${tool}Version`]);
+  const ran = spawnSync(join(root, ownBinary(tool)), [flag], {
+    encoding: "utf8",
+    env: {},
+  });
+  // `ssh -V` answers on stderr.
+  const said = `${ran.stdout ?? ""}${ran.stderr ?? ""}`.trim();
+  if (ran.status !== 0 || !answersVersion(said, says)) {
+    fail(
+      `${ownBinary(tool)} says ${JSON.stringify(said.split("\n", 1)[0])} (exit ${ran.status}); ` +
+        `product.json pins ${says}`,
+    );
+  }
 }
 
 // --- every host's -----------------------------------------------------------

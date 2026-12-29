@@ -26,9 +26,9 @@
  * (`auth_required`), as an agent not signed in does.
  */
 
+import { setTimeout as sleep } from "node:timers/promises";
 import process from "node:process";
 import { Readable, Writable } from "node:stream";
-import { setTimeout } from "node:timers";
 import {
   agent,
   methods,
@@ -207,7 +207,7 @@ const app = agent({ name: "fake-acp-agent" })
           kind: "execute",
           status: "in_progress",
         });
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        await sleep(300);
         await update(client, sessionId, {
           sessionUpdate: "tool_call_update",
           toolCallId,

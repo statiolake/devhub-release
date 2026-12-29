@@ -5,6 +5,10 @@
  * the programs DevHub runs (`bundledBinaries.test.ts`) skips it.
  */
 
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { makeTempDir } from "../../model/temp.testKit.js";
+
 /**
  * The OpenSSH version every fake ssh here says it is, and what a runtime over
  * one is told to expect (`SshRuntimeOptions.sshVersion`): `-V` is asked once
@@ -306,3 +310,10 @@ fi
 [ -z "$link" ] || [ "$control" = none ] || exec python3 -c '${FAKE_LINK}' "$link" "$marker" "$1"
 exec /bin/sh -c "$1"
 `;
+
+/** A folder with the fake ssh in it, for a runtime's `sshPath` or a PATH: removed when the test file ends. */
+export function fakeSshFolder(): string {
+	const folder = makeTempDir("devhub-fake-ssh-");
+	writeFileSync(join(folder, "ssh"), FAKE_SSH, { mode: 0o700 });
+	return folder;
+}

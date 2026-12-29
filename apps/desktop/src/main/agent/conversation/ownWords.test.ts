@@ -5,6 +5,9 @@
  * they are due.
  */
 
+import { recordedLines } from "./recorded.testKit.js";
+import { HandClock } from "../../../model/clock.testKit.js";
+import { aPendingMessage } from "../../../model/conversation.testKit.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
 import { conversationWith } from "./ports.testKit.js";
 import { readFileSync } from "node:fs";
@@ -22,7 +25,6 @@ import {
 import { FakeHost } from "./fakeHost.testKit.js";
 import { SLEEP_MARK } from "./conversationHost.js";
 import type { GoalJudge } from "./goalKeeper.js";
-import { HandClock } from "./limitResume.testKit.js";
 import type { ProtocolAdapter } from "./protocolAdapter.js";
 
 const MINUTE = 60_000;
@@ -147,12 +149,13 @@ describe("a loop's words that come due during a turn", () => {
 		await conversation.loop(every(10), { kind: "person" });
 		await settle();
 		host.refuseWrite = true;
-		await conversation.given({
-			id: newPendingId(),
-			text: "lost",
-			images: [],
-			state: { kind: "waiting" },
-		});
+		await conversation.given(
+			aPendingMessage({
+				id: newPendingId(),
+				text: "lost",
+				state: { kind: "waiting" },
+			}),
+		);
 		await settle();
 		const [stands] = conversation.reading().transcript.pending;
 		expect(stands?.state.kind).toBe("stands");
@@ -208,10 +211,6 @@ describe("a loop's words for an Agent asleep", () => {
 	});
 });
 
-interface Crossed {
-	readonly dir: "in" | "out";
-	readonly line: string;
-}
 interface Call {
 	readonly id?: number;
 	readonly method?: string;
@@ -220,21 +219,20 @@ interface Call {
 
 /** An ACP agent answering as OpenCode did, each prompt's turn ended by the test. */
 function acpAgent(host: FakeHost) {
-	const captured = readFileSync(
-		new URL("./opencode/fixtures/turn.capture.ndjson", import.meta.url),
-		"utf8",
-	)
-		.split("\n")
-		.filter((line) => line.trim().length > 0)
-		.map((line) => JSON.parse(line) as Crossed);
+	const captured = recordedLines(
+		readFileSync(
+			new URL("./opencode/fixtures/turn.capture.ndjson", import.meta.url),
+			"utf8",
+		),
+	);
 	const answers = new Map<string, object>();
-	for (const { dir, line } of captured) {
+	for (const { side, line } of captured) {
 		const call = JSON.parse(line) as Call;
-		if (dir !== "in" || call.method === undefined || call.id === undefined)
+		if (side !== "sent" || call.method === undefined || call.id === undefined)
 			continue;
 		const answer = captured.find(
 			(each) =>
-				each.dir === "out" &&
+				each.side === "received" &&
 				(JSON.parse(each.line) as Call).id === call.id &&
 				(JSON.parse(each.line) as Call).method === undefined,
 		);

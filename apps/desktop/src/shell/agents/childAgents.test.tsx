@@ -6,15 +6,13 @@
  * background tasks.
  */
 
+import { taskId } from "../../model/orchestrationIds";
+import type { Fork } from "../../model/forkWait";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Standing } from "../../model/conversationStanding";
-import {
-  EMPTY_BOARD,
-  type OrchestratorForkWire,
-  type TaskWire,
-} from "../../ipc/orchestratorBoard";
+import { EMPTY_BOARD, type TaskWire } from "../../ipc/orchestratorBoard";
 import {
   childAgent,
   childRow,
@@ -52,14 +50,12 @@ function agent(over: Partial<ShownAgent> = {}): ShownAgent {
   };
 }
 
-function delivery(
-  over: Partial<OrchestratorForkWire> = {},
-): OrchestratorForkWire {
+function delivery(over: Partial<Fork> = {}): Fork {
   return {
     key: "fork-1",
     label: "%7 の対応",
     state: "queued",
-    tasks: [7],
+    tasks: [taskId(7)],
     queuedAt: 1_000,
     ...over,
   };
@@ -107,11 +103,11 @@ describe("what is shown in a conversation", () => {
   });
 
   it("leaves the deliveries to the main leader's own, and is nothing where there is nothing", () => {
-    expect(shownIn("another", [seen()], board)).toEqual({
+    expect(shownIn(anAgentId("another"), [seen()], board)).toEqual({
       agents: [{ agent: agent(), fork: undefined }],
       deliveries: [],
     });
-    expect(shownIn("another", [], board)).toBeUndefined();
+    expect(shownIn(anAgentId("another"), [], board)).toBeUndefined();
     expect(shownIn(LEADER, [], undefined)).toBeUndefined();
   });
 });
@@ -166,7 +162,7 @@ describe("an Agent as a subagent", () => {
 });
 
 describe("its line among the background tasks", () => {
-  const line = (of: ShownAgent, fork?: OrchestratorForkWire) =>
+  const line = (of: ShownAgent, fork?: Fork) =>
     childRow({ agent: of, fork }, child(of));
 
   it("opens it, says what it is doing, and stops its turn", async () => {

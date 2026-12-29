@@ -114,18 +114,9 @@ persists across a restart of DevHub.
 ### GitHub: the fake
 
 For anything that reads GitHub (discovery, lanes, events, pull requests),
-use `test/fakeGitHub/` (its README has the control actions). Wiring, all
-through `launch.mjs`:
-
-- `--env PATH=<fakeGitHub>/bin:$PATH` for the `gh` and `git` shims (agents
-  inherit it, so their `gh api …` writes land in the fake);
-- `--env NODE_OPTIONS=--require <fakeGitHub>/redirect.cjs` and
-  `--env FAKE_GITHUB_URL=http://127.0.0.1:<port>` for DevHub's own REST and
-  GraphQL;
-- a clone whose `origin` is `https://github.com/<owner>/<repo>.git`, with
-  `url.<local bare repo>.insteadOf` in the scratch HOME's `.gitconfig`;
-- `[orchestrator.github] projects = ["<owner>/<n>"]` and the workflow
-  tables in the settings tail.
+use `test/fakeGitHub/`: its README has the control actions, and what points
+an isolated DevHub at it. Pass its variables with `launch.mjs`'s `--env`, and
+its settings, with the workflow tables, in the settings tail.
 
 Events are made with `POST /_sim/<action>` (a comment, a review thread, a
 push, a lane move). A request the fake answers `unhandled` is a thing DevHub

@@ -5,11 +5,9 @@
  * itself stop, restart and close by the same.
  */
 
+import { goTo } from "../../../model/intents.js";
 import type { NavigationContext } from "../../../model/navigationContext.js";
-import {
-	agentId as parseAgentId,
-	workspaceId as parseWorkspaceId,
-} from "../../../model/ids.js";
+import { type AgentId, type WorkspaceId } from "../../../model/ids.js";
 import { openWorkspace } from "../openNamed.js";
 import type { RepositoryStatusWatcher } from "../repositoryStatus.js";
 import {
@@ -28,26 +26,26 @@ export interface TellActsPorts extends AnsweredClosesPorts {
 }
 
 export interface TellActs extends AnsweredCloses {
-	renameAgent(agentId: string, name: string): Promise<void>;
+	renameAgent(agentId: AgentId, name: string): Promise<void>;
 	/** Back to the label DevHub gives it (`reset_agent_name`). */
-	resetAgentName(agentId: string): Promise<void>;
+	resetAgentName(agentId: AgentId): Promise<void>;
 	/**
 	 * Put an agent under the orchestrator's management; its workspace is too
 	 * (`AppModel.setAgentManaged`).
 	 */
-	manageAgent(agentId: string): Promise<void>;
+	manageAgent(agentId: AgentId): Promise<void>;
 	/** Put a workspace under the orchestrator's management (`AppModel.setWorkspaceManaged`). */
-	manageWorkspace(workspaceId: string): Promise<void>;
+	manageWorkspace(workspaceId: WorkspaceId): Promise<void>;
 	/** What is old of the Workspace's branch, Issue and pull request, read again. */
-	lookAtWorkspace(workspaceId: string): Promise<void>;
+	lookAtWorkspace(workspaceId: WorkspaceId): Promise<void>;
 	/** Set (or, with undefined, remove) one of an agent's own pairs. */
 	setAgentMeta(
-		agentId: string,
+		agentId: AgentId,
 		key: string,
 		value: string | undefined,
 	): Promise<void>;
-	focusWorkspace(workspaceId: string): Promise<void>;
-	focusAgent(agentId: string): Promise<void>;
+	focusWorkspace(workspaceId: WorkspaceId): Promise<void>;
+	focusAgent(agentId: AgentId): Promise<void>;
 	/** The Orchestrator row, and DevHub in front. */
 	focusOrchestrator(): Promise<void>;
 }
@@ -59,7 +57,7 @@ export function tellActs(ports: TellActsPorts): TellActs {
 	 * Forward's history at once (`NavigationReason`).
 	 */
 	const focus = async (context: NavigationContext): Promise<void> => {
-		await dispatch({ type: "select_context", context, reason: "explicit" });
+		await dispatch(goTo(context));
 		ports.bringToFront();
 	};
 	return {
@@ -68,20 +66,20 @@ export function tellActs(ports: TellActsPorts): TellActs {
 		renameAgent: async (agentId, name) => {
 			await dispatch({
 				type: "rename_agent",
-				agentId: parseAgentId(agentId),
+				agentId: agentId,
 				name: name,
 			});
 		},
 		resetAgentName: async (agentId) => {
 			await dispatch({
 				type: "reset_agent_name",
-				agentId: parseAgentId(agentId),
+				agentId: agentId,
 			});
 		},
 		manageAgent: async (agentId) => {
 			await dispatch({
 				type: "set_agent_managed",
-				agentId: parseAgentId(agentId),
+				agentId: agentId,
 				managed: true,
 			});
 		},
@@ -98,15 +96,14 @@ export function tellActs(ports: TellActsPorts): TellActs {
 		setAgentMeta: async (agentId, key, value) => {
 			await dispatch({
 				type: "set_agent_meta",
-				agentId: parseAgentId(agentId),
+				agentId: agentId,
 				key,
 				...(value === undefined ? {} : { value }),
 			});
 		},
 		focusWorkspace: (workspaceId) =>
-			focus({ kind: "workspace", workspaceId: parseWorkspaceId(workspaceId) }),
-		focusAgent: (agentId) =>
-			focus({ kind: "agent", agentId: parseAgentId(agentId) }),
+			focus({ kind: "workspace", workspaceId: workspaceId }),
+		focusAgent: (agentId) => focus({ kind: "agent", agentId: agentId }),
 		focusOrchestrator: () => focus({ kind: "orchestrator" }),
 	};
 }

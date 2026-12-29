@@ -30,6 +30,8 @@
  * the new swap at once: a disk that fills half way leaves half a file.
  */
 
+import { meansAbsent } from "../../model/meansAbsent.js";
+import { sha256Hex } from "../../model/sha256.js";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
@@ -43,7 +45,6 @@ import {
 } from "node:fs/promises";
 import { failureText } from "../../model/failure.js";
 import type { UnderWay } from "./fileThreads.js";
-import { meansAbsent } from "./meansAbsent.js";
 
 /**
  * How long a file's machine may take over a look at it before it answers: a
@@ -123,7 +124,7 @@ export type FileSaved =
 
 /** The version a file of these bytes has. */
 export function versionOf(bytes: Uint8Array): string {
-	return createHash("sha256").update(bytes).digest("hex");
+	return sha256Hex(bytes);
 }
 
 /** How much of a file is hashed at a time: main's thread carries the keys. */

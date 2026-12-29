@@ -14,7 +14,8 @@
  * whoever asked is told more than the person (what failed the host's link).
  */
 
-import type { AppErrorCodeWire } from "../../../ipc/failure.js";
+import { listed } from "../../../model/cutText.js";
+import type { AppErrorCode } from "../../../model/appError.js";
 import {
 	errorWireAt,
 	NamedFailure,
@@ -23,7 +24,7 @@ import {
 import { bothRead, type Reason } from "../../../model/refusal.js";
 
 type ConversationAppErrorCode = Extract<
-	AppErrorCodeWire,
+	AppErrorCode,
 	| "conversation_refused"
 	| "conversation_stopped"
 	| "conversation_not_resumable"
@@ -34,7 +35,7 @@ type ConversationAppErrorCode = Extract<
  * How a failure is made: its cause, and — for one made again on the far side
  * of a wire (`agentEngine/protocol.ts`) — the moment the first was made, which
  * is when it happened. Without one it happened now. `reported`: the
- * conversation shows it itself (`AppErrorWire.reported`).
+ * conversation shows it itself (`AppError.reported`).
  */
 export interface ConversationFailureOptions extends ErrorOptions {
 	readonly timestampMs?: number;
@@ -92,6 +93,12 @@ export class SessionNotResumable extends ConversationAppError {
 		this.name = "SessionNotResumable";
 	}
 }
+
+/** Why a pane may hold no process of its CLI, and which processes were looked at. */
+export const ENDED_OR_NOT_YET =
+	"終了したか、まだ始まっていないのかもしれません。";
+export const processesLooked = (processes: readonly string[]): string =>
+	`調べたプロセス: ${listed(processes)}。`;
 
 /**
  * What a CLI keeps of its sessions could not be read on the Workspace's

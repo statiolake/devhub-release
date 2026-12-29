@@ -2,16 +2,17 @@
  * What a gate's popover holds.
  */
 
+import { gateUrls } from "../../model/gateTerms";
 import { refWords, type NodeRef } from "../../model/plan";
 import { gitHubItemUrl } from "../../model/github";
 import type { GraphNode } from "./planGraph";
 import { Titled } from "./orchestratorTitles";
-import { checkWords, nodeFlags, nodeStateWords } from "./NodeState";
+import { checkWords, nodeFlags, nodeStateWords, byWords } from "./NodeState";
 import { Fragment } from "react";
 import type { GateWire } from "../../ipc/orchestratorBoard";
 import { LinkChip, LinkedWords, useItemMenus } from "./OrchestratorLinks";
 import { ItemRowsView } from "./ItemRow";
-import { dateTime } from "../../model/clockTime";
+import { gateWords } from "./planGraph";
 
 /**
  * A node named in a popover (a gate's or a task's before and after): a
@@ -93,9 +94,7 @@ export function GateDetails({
     item?.state === undefined ? [] : [item],
   );
   const rowUrls = new Set(rows.map(gitHubItemUrl));
-  const links = [
-    ...new Set(gate.conditions.flatMap((one) => one.urls ?? [])),
-  ].filter((link) => !rowUrls.has(link));
+  const links = gateUrls(gate).filter((link) => !rowUrls.has(link));
   // Each condition is said once, in the heading; the row says in full only
   // those the heading names by their item's title.
   const detailed = gate.conditions.filter(
@@ -104,7 +103,7 @@ export function GateDetails({
   return (
     <div className="orchestrator-popover-body">
       <header className="orchestrator-task-head">
-        <span className="orchestrator-node-id">ゲート {gate.id}</span>
+        <span className="orchestrator-node-id">{gateWords(gate.id)}</span>
         <h3 className="orchestrator-task-title">
           {/* Its URLs linked here, where the condition is said. */}
           {gate.conditions.map((one, at) => (
@@ -131,10 +130,10 @@ export function GateDetails({
       )}
       {/* Who satisfies it, and for one DevHub cannot check itself, when it
           was last checked and when it will be next: said as words. */}
-      <p className="orchestrator-popover-line">担当: {gate.by}</p>
+      <p className="orchestrator-popover-line">{byWords(gate.by)}</p>
       {gate.check === undefined ? null : (
         <p className="orchestrator-popover-line" data-check="">
-          {checkWords(gate.check, now, dateTime, true)}
+          {checkWords(gate.check, now, "whole")}
         </p>
       )}
       {gate.after.length === 0 ? null : (

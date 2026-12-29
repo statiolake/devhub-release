@@ -10,6 +10,10 @@
  * has the bar just beneath it instead (`clearOf`), until the next one is
  * somewhere else.
  *
+ * It opens with the words last searched for, selected (`lastSearch.ts`).
+ * They are searched once the person asks for them (a step, a switch, the
+ * field changed): until then the page stays where it is read.
+ *
  * The count is what is found so far, and grows while the search runs on
  * (`…`). Keys, from the field: Return and Shift+Return go to the next and
  * the previous match, and Esc closes the bar and gives the keyboard back to
@@ -19,8 +23,12 @@
  * `find_in_page_next`, `find_in_page_previous`), heard by `useFind`.
  */
 
+import { grouped } from "../../model/amounts";
+import { leavesBy } from "../components/shell/leavesBy";
+import { ownBox } from "../cssZoom";
 import {
   forwardRef,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -37,7 +45,11 @@ import { isImeComposing } from "../../model/ime";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon } from "../conversation/icons";
 import { useKeysHere } from "../model/keysByLine";
 import type { FindEngine, StartFind } from "./engine";
+import { lastSearch, searchedFor } from "./lastSearch";
 import "./find.css";
+import { named } from "../components/named";
+
+const WHOLE_WORD = "単語単位で検索";
 
 export interface FindBarHandle {
   /** Put the keyboard in the field, its words selected. */
@@ -45,8 +57,6 @@ export interface FindBarHandle {
   /** Go to the next match (1) or the previous (-1), around the ends. */
   step(delta: 1 | -1): void;
 }
-
-const number = new Intl.NumberFormat("en-US");
 
 /**
  * Which match is current of how many: `3 / 2,596,112`, with `…` after it
@@ -56,20 +66,21 @@ export function countText(query: string, status: FindStatus): string {
   if (query === "") return "";
   if (status.total === 0) return status.complete ? "一致なし" : "検索中…";
   const which =
-    status.current === undefined ? "–" : number.format(status.current + 1);
-  return `${which} / ${number.format(status.total)}${status.complete ? "" : "…"}`;
+    status.current === undefined ? "–" : grouped(status.current + 1);
+  return `${which} / ${grouped(status.total)}${status.complete ? "" : "…"}`;
 }
 
 /**
- * How far down the bar goes to leave `match` seen: not at all, unless it
+ * How far down the bar goes to leave the match `at` seen: not at all, unless it
  * would be under the bar where that belongs; else to just beneath it. A
  * page with no room there keeps the bar in its place.
  */
-function clearOf(bar: HTMLElement, match: DOMRect): number {
+function clearOf(bar: HTMLElement, at: DOMRect): number {
   const page = bar.offsetParent;
   if (page === null) return 0;
   // Where the bar belongs, whatever moves it now.
-  const within = page.getBoundingClientRect();
+  const within = ownBox(page);
+  const match = ownBox(bar, at);
   const left = within.left + bar.offsetLeft;
   const top = within.top + bar.offsetTop;
   const covered =
@@ -103,21 +114,30 @@ export const FindBar = forwardRef<
   const field = useRef<HTMLInputElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const [down, setDown] = useState(0);
-  const [query, setQuery] = useState("");
-  const [options, setOptions] = useState<FindOptions>({
-    caseSensitive: false,
-    word: false,
-  });
+  const [{ query, caseSensitive, word }, setSearch] = useState(lastSearch);
+  /** The person has asked for them since the bar opened. */
+  const [asked, setAsked] = useState(false);
+  const searched = asked ? query : "";
   const [engine, setEngine] = useState<FindEngine | undefined>();
   const [status, setStatus] = useState<FindStatus>(NOTHING_FOUND);
+
+  /** The next or the previous match; of words not searched yet, the first. */
+  const step = (delta: 1 | -1) => {
+    if (asked) engine?.step(delta);
+    else setAsked(true);
+  };
 
   useImperativeHandle(handle, () => ({
     focus: () => {
       field.current?.focus();
       field.current?.select();
     },
-    step: (delta) => engine?.step(delta),
+    step,
   }));
+
+  useEffect(() => {
+    searchedFor({ query, caseSensitive, word });
+  }, [query, caseSensitive, word]);
 
   // One search per thing searched: another scope is another search.
   useLayoutEffect(() => {
@@ -140,15 +160,14 @@ export const FindBar = forwardRef<
   }, [start, scope.key]);
 
   useLayoutEffect(() => {
-    engine?.setQuery(query, options);
-  }, [engine, query, options]);
+    engine?.setQuery(searched, { caseSensitive, word });
+  }, [engine, searched, caseSensitive, word]);
 
   // What React drew since is taken in before the page paints it.
   useLayoutEffect(() => {
     engine?.refresh?.();
   }, [engine, revision]);
 
-  const step = (delta: 1 | -1) => engine?.step(delta);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (isImeComposing(event.nativeEvent)) return;
     if (
@@ -157,14 +176,11 @@ export const FindBar = forwardRef<
     ) {
       event.preventDefault();
       step(event.shiftKey ? -1 : 1);
-    } else if (event.key === "Escape") {
-      // Closes the bar; the page under it is not told of the same key.
-      event.preventDefault();
-      event.stopPropagation();
+    } else if (leavesBy(event)) {
       onClose();
     }
   };
-  const none = status.total === 0;
+  const none = asked ? status.total === 0 : query === "";
   /** A step's name, with the bar's own keys for it (`onKeyDown`) and those bound to it. */
   const bound = useKeysHere();
   const keyed = (name: string, own: readonly string[], command: string) =>
@@ -176,8 +192,10 @@ export const FindBar = forwardRef<
         ),
       ].join(" · "),
     );
-  const toggle = (option: keyof FindOptions) => () =>
-    setOptions((was) => ({ ...was, [option]: !was[option] }));
+  const toggle = (option: keyof FindOptions) => () => {
+    setAsked(true);
+    setSearch((was) => ({ ...was, [option]: !was[option] }));
+  };
   return (
     <div
       ref={bar}
@@ -200,22 +218,25 @@ export const FindBar = forwardRef<
           placeholder="検索"
           spellCheck={false}
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            const { value } = event.target;
+            setAsked(true);
+            setSearch((was) => ({ ...was, query: value }));
+          }}
         />
         <span
           className="find-bar-count"
-          data-none={(query !== "" && none && status.complete) || undefined}
+          data-none={(searched !== "" && none && status.complete) || undefined}
           aria-live="polite"
         >
-          {countText(query, status)}
+          {countText(searched, status)}
         </span>
         <button
           type="button"
           className="mac-icon-button find-bar-switch"
           data-size="small"
-          aria-label="大文字と小文字を区別"
-          title="大文字と小文字を区別"
-          aria-pressed={options.caseSensitive}
+          {...named("大文字と小文字を区別")}
+          aria-pressed={caseSensitive}
           onClick={toggle("caseSensitive")}
         >
           Aa
@@ -224,9 +245,9 @@ export const FindBar = forwardRef<
           type="button"
           className="mac-icon-button find-bar-switch"
           data-size="small"
-          aria-label="単語単位で検索"
-          title={noWord ?? "単語単位で検索"}
-          aria-pressed={options.word}
+          aria-label={WHOLE_WORD}
+          title={noWord ?? WHOLE_WORD}
+          aria-pressed={word && noWord === undefined}
           disabled={noWord !== undefined}
           onClick={toggle("word")}
         >

@@ -25,8 +25,8 @@
  */
 
 import type { ReactNode } from "react";
-import { failureHeadline, spokenFailure } from "../../failure";
-import type { PickerChoice, PickerItem } from "./Picker";
+import { failureWords, spokenFailure } from "../../failure";
+import type { PickerChoice, PickerProps } from "./Picker";
 
 /** Escape: this step is done with, and the one before it is asked again. */
 export const WIZARD_BACK = Symbol("wizard:back");
@@ -49,8 +49,19 @@ export const WIZARD_CANCELLED = Symbol("wizard:cancelled");
 export const WIZARD_ABANDONED = Symbol("wizard:abandoned");
 
 /** One question, in the terms the picker draws it. */
-export interface WizardPrompt {
-  readonly title: string;
+export interface WizardPrompt
+  extends Pick<
+    PickerProps,
+    | "title"
+    | "placeholder"
+    | "initialQuery"
+    | "items"
+    | "pinned"
+    | "note"
+    | "problem"
+    | "emptyNoMatch"
+    | "emptyNoItems"
+  > {
   /**
    * What this step is asking, and why it is being asked now.
    *
@@ -61,16 +72,6 @@ export interface WizardPrompt {
    * cannot say what it wants has not decided what it wants.
    */
   readonly question: string;
-  /** An example of the shape of an answer, where one is worth showing. */
-  readonly placeholder?: string;
-  readonly initialQuery?: string;
-  readonly items: readonly PickerItem[];
-  readonly pinned?: readonly PickerItem[];
-  readonly note?: ReactNode;
-  /** What was wrong with the last answer, which the step itself refused. */
-  readonly problem?: string;
-  readonly emptyNoMatch?: string;
-  readonly emptyNoItems?: string;
 }
 
 /**
@@ -227,7 +228,7 @@ export async function runWizard(
       // No words means nothing to answer: it is not this person's mistake, and
       // pretending otherwise would leave them retyping a URL that was fine.
       if (!spoken) throw error;
-      failure = failureHeadline(spoken);
+      failure = failureWords(spoken);
       // A step that failed before asking anything has no question to show the
       // reason under, and re-running it would fail the same way again. The
       // reason goes under the question before it instead.

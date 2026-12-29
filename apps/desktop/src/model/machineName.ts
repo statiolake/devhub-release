@@ -65,12 +65,12 @@ export function machineCalled(names: MachineNames, after = ""): string {
 /**
  * A machine, put before what is there in a Japanese sentence: `""` for this
  * Mac, else its name (`machineName`) and `の ` (`で ` for where something was
- * done). So a sentence reads `test-host の ~/.devhub/secrets に置けませんでした`.
+ * done, `に ` for where something is). So a sentence reads `test-host の ~/.devhub/secrets に置けませんでした`.
  * Before a word in Japanese the two are put together by `joined`.
  */
 export function machinePrefix(
   names: MachineNames,
-  particle: "の" | "で" = "の",
+  particle: "の" | "で" | "に" = "の",
 ): string {
   const name = machineName(names);
   return name === "" ? "" : `${name} ${particle} `;

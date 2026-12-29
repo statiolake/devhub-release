@@ -21,18 +21,11 @@
 }
 
 /* A dot that breathes while the card waits. */
-.conversation-request-eyebrow::before,
 .conversation-waiting-mark,
 .conversation-activity-waiting {
-  width: var(--space-2);
-  height: var(--space-2);
-  flex: none;
-  border-radius: var(--radius-pill);
   background: var(--status-waiting);
-  content: "";
 }
 
-.conversation-request-eyebrow::before,
 .conversation-waiting-mark {
   animation: conversation-breathe calc(1.6s * var(--motion-travel))
     var(--ease-standard) infinite;
@@ -52,9 +45,7 @@
 }
 
 .conversation-request-title {
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
+  display: block;
   font-size: var(--text-small);
   font-weight: var(--weight-medium);
 }
@@ -89,7 +80,13 @@
    the transcript (a long URL or base64 token breaks anywhere): a command is read, not scrolled along.
    It takes the keyboard, so the arrow and page keys scroll it. */
 .conversation-request-scroll {
-  max-height: max(3lh, min(40vh, 100vh - 320px));
+  max-height: max(
+    3lh,
+    min(
+      var(--window-share) * var(--window-height),
+      var(--window-height) - 320px
+    )
+  );
   overflow: auto;
   /* Scrolled to its end, a wheel stops there: the transcript behind it does
      not take the rest of the gesture. */
@@ -154,11 +151,7 @@
    pick in, the first until the keyboard is in another. Its room is there all
    along: nothing moves as the keyboard comes and goes. */
 .conversation-question .mac-list-row::after {
-  flex: none;
   margin-left: var(--space-1);
-  content: attr(data-key) / "";
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
 }
 
 .conversation-request:not(:has([data-held])):not(:focus-within, [data-held])
@@ -297,7 +290,7 @@
   > .conversation-question
   + .conversation-question {
   padding-top: var(--space-3);
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
   margin-top: var(--space-3);
 }
 
@@ -375,7 +368,7 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--line);
+  border: var(--hairline) solid var(--line);
   border-radius: var(--radius-pill);
   color: var(--accent-ink);
 }
@@ -413,8 +406,6 @@
 .conversation-question-other {
   flex: 1;
   min-width: 0;
-  field-sizing: content;
-  resize: none;
 }
 
 .conversation-question-note {
@@ -439,21 +430,14 @@
   }
 }
 
-/* A preview is Markdown in a monospace box: an ASCII mockup keeps its columns
+/* A preview is Markdown in a monospace well: an ASCII mockup keeps its columns
    (no line is wrapped or its spaces folded), and a long one scrolls inside
    the box rather than growing the card. */
 .conversation-question-preview {
-  min-width: 0;
   max-height: 22lh;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-medium);
-  background: var(--sunken);
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
-  font-size: var(--text-small);
-  line-height: var(--leading-code);
-  overflow: auto;
 }
 
 .conversation-question-preview .conversation-markdown * {

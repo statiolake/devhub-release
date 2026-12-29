@@ -27,8 +27,12 @@
  * One sentence per obstacle, in one place.
  */
 
+import { isFollowedKind, type SessionNameKind } from "./agentProfile.js";
+import type { TaskAgent } from "./taskAgents.js";
+import type { SessionId } from "./ids.js";
 import { Refusal } from "./refusal.js";
 import { baseName } from "./pathNames.js";
+import { lastSession } from "./taskAgents.js";
 
 export type ResumeObstacle =
   | {
@@ -122,7 +126,8 @@ export class ResumeRefused extends Refusal {
 }
 
 /** What the person can do instead, when going on is not possible. */
-const START_ANEW = "新しいエージェントで始めてください。";
+/** What to do where a conversation cannot go on. */
+export const START_ANEW = "新しいエージェントを始めてください";
 
 /**
  * The obstacle, as the row and the notice say it: what is in the way, then
@@ -131,23 +136,23 @@ const START_ANEW = "新しいエージェントで始めてください。";
 export function obstacleSaid(obstacle: ResumeObstacle): string {
   switch (obstacle.kind) {
     case "session_gone":
-      return `${obstacle.cli} にこのセッションの記録が残っていないため（${obstacle.folder}）、会話を続けられません。${START_ANEW}`;
+      return `${obstacle.cli} にこのセッションの記録が残っていないため（${obstacle.folder}）、会話を続けられません。${START_ANEW}。`;
     case "no_session":
-      return `「${obstacle.agent}」は CLI がセッションを作る前に止まったため、続ける会話がありません。${START_ANEW}`;
+      return `「${obstacle.agent}」は CLI がセッションを作る前に止まったため、続ける会話がありません。${START_ANEW}。`;
     case "place_unknown":
-      return `「${obstacle.agent}」はどのフォルダとプロファイルで動いていたかが記録されていないため、会話を続けられません。${START_ANEW}`;
+      return `「${obstacle.agent}」はどのフォルダとプロファイルで動いていたかが記録されていないため、会話を続けられません。${START_ANEW}。`;
     case "cli_unresumable":
-      return `${obstacle.cli} のセッションは DevHub から再開できません。${START_ANEW}`;
+      return `${obstacle.cli} のセッションは DevHub から再開できません。${START_ANEW}。`;
     case "profile_cli_mismatch":
       return `この会話は ${obstacle.ran} のものですが、プロファイル「${obstacle.profile}」は ${obstacle.runs} を起動します。会話は別の CLI では続けられないため、${obstacle.runs} で始めるには新しいエージェントが必要です。${obstacle.ran} のプロファイルなら切り替えられます。`;
     case "folder_file":
-      return `セッションを実行していた ${obstacle.folder} は、いまはフォルダではなくファイルです。フォルダに戻すと再開できます。そうでなければ${START_ANEW}`;
+      return `セッションを実行していた ${obstacle.folder} は、いまはフォルダではなくファイルです。フォルダに戻すと再開できます。そうでなければ${START_ANEW}。`;
     case "clone_unknown":
       return obstacle.clones.length === 0
         ? `ワークツリー ${baseName(obstacle.folder)} は削除済みで、作り直す元のリポジトリが見つかりません。元のリポジトリをワークスペースとして開くと再開できます。`
-        : `ワークツリー ${baseName(obstacle.folder)} は削除済みで、作り直す元になりうるリポジトリが複数あります（${obstacle.clones.join("、")}）。どれから作り直すか決められないため、${START_ANEW}`;
+        : `ワークツリー ${baseName(obstacle.folder)} は削除済みで、作り直す元になりうるリポジトリが複数あります（${obstacle.clones.join("、")}）。どれから作り直すか決められないため、${START_ANEW}。`;
     case "profile_gone":
-      return `プロファイル「${obstacle.profile}」はもう DevHub の設定にありません。設定に戻すと再開できます。そうでなければ${START_ANEW}`;
+      return `プロファイル「${obstacle.profile}」はもう DevHub の設定にありません。設定に戻すと再開できます。そうでなければ${START_ANEW}。`;
   }
 }
 
@@ -194,4 +199,33 @@ export function obstacleInEnglish(obstacle: ResumeObstacle): string {
     case "profile_gone":
       return `the profile '${obstacle.profile}' is no longer configured.`;
   }
+}
+
+/** What a stopped task Agent's record says it went on in: all a resume starts from. */
+export interface RecordedRun
+  extends Required<Pick<TaskAgent, "folder" | "machine" | "profileId">> {
+  readonly session: SessionId;
+  readonly kind: SessionNameKind;
+}
+
+/** What `agent` can go on from as its record has it, or what of it is missing. */
+export function recordedRun(agent: TaskAgent):
+  | { readonly run: RecordedRun; readonly obstacle?: undefined }
+  | {
+      readonly run?: undefined;
+      readonly obstacle: ResumeObstacle & {
+        readonly kind: "no_session" | "place_unknown" | "cli_unresumable";
+      };
+    } {
+  const { folder, machine, profileId, kind } = agent;
+  const session = lastSession(agent);
+  if (session === undefined)
+    return { obstacle: { kind: "no_session", agent: agent.name } };
+  if (folder === undefined || machine === undefined || profileId === undefined)
+    return { obstacle: { kind: "place_unknown", agent: agent.name } };
+  if (!isFollowedKind(kind))
+    return {
+      obstacle: { kind: "cli_unresumable", cli: kind ?? "この CLI" },
+    };
+  return { run: { session, folder, machine, profileId, kind } };
 }

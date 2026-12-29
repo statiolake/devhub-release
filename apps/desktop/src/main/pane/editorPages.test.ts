@@ -1,11 +1,11 @@
+import { aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
 import { variantWord } from "./ports.js";
 import { describe, expect, it } from "vitest";
 import { OWNED } from "../../model/pageKinds.js";
-import type { EditorWindowWire } from "../../ipc/editor.js";
-import { unsavedWords } from "../../model/editorSession.js";
+import { unsavedWords, type EditorWindow } from "../../model/editorSession.js";
 import { editorPages } from "./editorPages.js";
 
-function port(windows: EditorWindowWire[]) {
+function port(windows: EditorWindow[]) {
 	const asked: unknown[] = [];
 	const made = editorPages({
 		windows: () => windows,
@@ -33,7 +33,7 @@ describe("an Editor window as a page", () => {
 		]);
 		expect(made.of).toBe("editor");
 		expect(OWNED.editor).toBe(true);
-		expect(await made.pages("w1")).toEqual([
+		expect(await made.pages(aWorkspaceId("w1"))).toEqual([
 			{ id: "1", label: "a.ts" },
 			{ id: "2", label: "b.ts" },
 		]);
@@ -44,16 +44,20 @@ describe("an Editor window as a page", () => {
 		const size = { cols: 80, rows: 24 };
 		const place = { kind: "tab", focus: true } as const;
 		expect(
-			await made.make!("w1", {
-				pane: "rabcdefgh",
+			await made.make!(aWorkspaceId("w1"), {
+				pane: aPageId("rabcdefgh"),
 				size,
 				place,
 				editor: { buffer: 3, from: "1" },
 			}),
 		).toBe("9");
-		expect(await made.make!("w1", { pane: "rabcdefgi", size, place })).toBe(
-			"9",
-		);
+		expect(
+			await made.make!(aWorkspaceId("w1"), {
+				pane: aPageId("rabcdefgi"),
+				size,
+				place,
+			}),
+		).toBe("9");
 		expect(asked).toEqual([
 			{ open: "w1", buffer: 3, from: "1" },
 			{ open: "w1" },
@@ -68,14 +72,16 @@ describe("an Editor window as a page", () => {
 		]);
 		const page = (id: string) => ({ id, label: "" });
 		// Another window still shows it: nothing is lost.
-		expect(made.refusal("w1", page("1"), ["1"])).toBeUndefined();
+		expect(made.refusal(aWorkspaceId("w1"), page("1"), ["1"])).toBeUndefined();
 		// Both close together: its changes would be out of reach.
-		expect(made.refusal("w1", page("1"), ["1", "2"])).toEqual({
+		expect(made.refusal(aWorkspaceId("w1"), page("1"), ["1", "2"])).toEqual({
 			said: unsavedWords("a.ts"),
 			shown: "保存していない変更",
 			unsaved: {},
 		});
-		expect(made.refusal("w1", page("3"), ["1", "2", "3"])).toBeUndefined();
+		expect(
+			made.refusal(aWorkspaceId("w1"), page("3"), ["1", "2", "3"]),
+		).toBeUndefined();
 	});
 
 	it("can keep what a close would lose where the buffer has a file", async () => {
@@ -90,7 +96,7 @@ describe("an Editor window as a page", () => {
 			{ id: "2", label: "[無名]", buffer: 2, modified: true },
 		]);
 		const save = (id: string) =>
-			made.refusal("w1", { id, label: "" }, [id])!.unsaved?.save;
+			made.refusal(aWorkspaceId("w1"), { id, label: "" }, [id])!.unsaved?.save;
 		expect(save("2")).toBeUndefined();
 		await save("1")!();
 		expect(asked).toEqual([{ save: "w1", ids: ["1"] }]);
@@ -104,11 +110,10 @@ describe("an Editor window as a page", () => {
 			// The tree shown already: its row is the tree's own, not its buffer's.
 			{ id: "4", label: "ファイル", buffer: 3, files: true },
 		]);
-		expect(["1", "4"].map((id) => made.lookOf!("w1", id))).toEqual([
-			undefined,
-			"fileTree",
-		]);
-		const variants = await made.variants!("w1");
+		expect(
+			["1", "4"].map((id) => made.lookOf!(aWorkspaceId("w1"), id)),
+		).toEqual([undefined, "fileTree"]);
+		const variants = await made.variants!(aWorkspaceId("w1"));
 		expect(variants.map(variantWord)).toEqual([
 			"new:editor",
 			"new:editor:files",
@@ -157,18 +162,20 @@ describe("an Editor window as a page", () => {
 			{ id: "3", label: "[No Name]", buffer: 3 },
 		]);
 		const page = (id: string) => ({ id, label: "" });
-		expect(made.context?.("w1", page("1"))).toEqual({ cwd: "/work/src" });
-		expect(made.context?.("w1", page("2"))).toEqual({
+		expect(made.context?.(aWorkspaceId("w1"), page("1"))).toEqual({
+			cwd: "/work/src",
+		});
+		expect(made.context?.(aWorkspaceId("w1"), page("2"))).toEqual({
 			container: true,
 			cwd: "/workspace/src",
 		});
 		// A buffer of no file: the Workspace's default.
-		expect(made.context?.("w1", page("3"))).toBeUndefined();
+		expect(made.context?.(aWorkspaceId("w1"), page("3"))).toBeUndefined();
 	});
 
 	it("lets the page drop what only the closed window held", async () => {
 		const { made, asked } = port([]);
-		await made.end("w1", "2");
+		await made.end(aWorkspaceId("w1"), "2");
 		expect(asked).toEqual([{ close: "w1", ids: ["2"], force: true }]);
 	});
 });

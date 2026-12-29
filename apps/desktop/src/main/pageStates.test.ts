@@ -1,5 +1,6 @@
 /** A state's change is told by reading it again, once a turn, to who listens (`pageStates.ts`). */
 
+import { loopTurn } from "../model/waiting.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { state } from "../ipc/calls.js";
 import {
@@ -193,7 +194,6 @@ describe("a state main tells its pages", () => {
 		);
 		return { readings, failed, made };
 	}
-	const ends = () => new Promise((resolve) => setImmediate(resolve));
 
 	it("that is waited for is read one at a time, and what a change overtook is never told", async () => {
 		const { readings, made } = aReadState();
@@ -202,20 +202,20 @@ describe("a state main tells its pages", () => {
 		expect(sent).toEqual([]);
 		changed(STATE);
 		changed(STATE);
-		await ends();
+		await loopTurn();
 		expect(readings).toHaveLength(1);
 		readings[0]!.resolve("before the change");
-		await ends();
+		await loopTurn();
 		expect(sent).toEqual([]);
 		expect(readings).toHaveLength(2);
 		readings[1]!.resolve("after it");
-		await ends();
+		await loopTurn();
 		expect(sent).toEqual(["after it"]);
 		// The same again is not told, and nothing more is read.
 		changed(STATE);
-		await ends();
+		await loopTurn();
 		readings[2]!.resolve("after it");
-		await ends();
+		await loopTurn();
 		expect(sent).toEqual(["after it"]);
 		expect(readings).toHaveLength(3);
 	});
@@ -225,14 +225,14 @@ describe("a state main tells its pages", () => {
 		const { page, sent, ends: gone } = aPage();
 		made.listen(page, undefined);
 		readings[0]!.reject(new Error("no"));
-		await ends();
+		await loopTurn();
 		expect(failed).toHaveBeenCalledWith(STATE.channel, new Error("no"));
 		expect(readings).toHaveLength(1);
 		changed(STATE);
-		await ends();
+		await loopTurn();
 		gone.get("destroyed")!();
 		readings[1]!.resolve("late");
-		await ends();
+		await loopTurn();
 		expect(sent).toEqual([]);
 	});
 });

@@ -285,7 +285,9 @@ async function world(given: { readonly grants: readonly string[] }) {
 			name: "far",
 			root: workspaceRoot("/srv/far"),
 			machine: machineOfHost("box"),
-			agents: [agent({ id: FAR, name: "Far", workspaceId: "h1" })],
+			agents: [
+				agent({ id: FAR, name: "Far", workspaceId: aWorkspaceId("h1") }),
+			],
 		}),
 	];
 	ports.conversations.get(TARGET)!.pending = [question];

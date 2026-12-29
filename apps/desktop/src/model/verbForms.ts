@@ -11,6 +11,7 @@
  * Pure.
  */
 
+import { onOneLine } from "./cutText.js";
 import type {
   TellFlag,
   TellPositional,
@@ -196,6 +197,6 @@ export function synopsisOf(
 export function typed(synopsis: string): string {
   return synopsis
     .split(/\n(?!\s)/u)
-    .map((one) => `devhub --tell ${one.replaceAll(/\s+/gu, " ")}`)
+    .map((one) => `devhub --tell ${onOneLine(one)}`)
     .join(" か ");
 }

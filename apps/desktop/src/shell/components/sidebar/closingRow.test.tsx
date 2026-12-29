@@ -8,19 +8,22 @@
  * are about that: what a closing row will not let you do, and how it leaves.
  */
 
-import { aWorkspaceId } from "../../../model/ids.testKit";
+import { bareSnapshot } from "../../snapshot.fixture";
+import type { WorkspaceRepositories } from "../../../model/workspaceRepository";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire, CloseWire } from "../../../ipc/appShell";
-import type { RepositoryStatusWire } from "../../../ipc/repositoryStatus";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
 import { motionMs } from "../../motion";
 import { shedMotion, wearMotion } from "../../motion.testKit";
-import { mergeExitingRows, rowsThatLeft } from "./closingExit";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import {
+  workspaceRow,
+  SCRATCH_ID,
+  scratchWorkspace,
+} from "../../../ipc/appShell.testKit";
 import { fakeOf } from "../../../model/fake.testKit";
 
 window.devhub = {
@@ -45,51 +48,24 @@ const IDLE: CloseWire = { kind: "idle" };
 const CLOSING: CloseWire = { kind: "running" };
 
 function workspace(close: CloseWire) {
-  return {
-    id: "w-1",
-    label: "widget",
-    location: { kind: "local" },
-    root: "/projects/widget",
-    displayRoot: "/projects/widget",
-    key: "/projects/widget",
-    state: { kind: "available" },
-    pinned: true,
+  return workspaceRow("w-1", "widget", {
     close,
     // The model says a Workspace whose close is running cannot take a new
     // Agent. The row is given the truthful projection so the test exercises
     // the real pairing.
     canCreateAgent: close.kind !== "running",
-    agents: [],
-  };
+  });
 }
 
 function snapshotWith(state: CloseWire): AppSnapshotWire {
-  return {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
-    selection: { context: ON_SCRATCH },
-    sidebar: { width: 248 },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
-    workspaces: [scratchWorkspace(), workspace(state)],
-  } as unknown as AppSnapshotWire;
+  return bareSnapshot({ workspaces: [scratchWorkspace(), workspace(state)] });
 }
 
-const EMPTY: AppSnapshotWire = {
-  schemaVersion: 1,
-  revision: 2,
-  readiness: "ready",
-  selection: { context: ON_SCRATCH },
-  sidebar: { width: 248 },
-  smartButtons: {},
-  scratchWorkspaceId: SCRATCH_ID,
-  workspaces: [scratchWorkspace()],
-} as unknown as AppSnapshotWire;
+const EMPTY: AppSnapshotWire = bareSnapshot({ revision: 2 });
 
 // A worktree, so the row offers the destructive control that a closing row
 // most needs to withdraw.
-const WORKTREE: RepositoryStatusWire = {
+const WORKTREE: WorkspaceRepositories = {
   scratchWorkspaceId: SCRATCH_ID,
   workspaces: [
     scratchWorkspace(),
@@ -99,7 +75,7 @@ const WORKTREE: RepositoryStatusWire = {
       worktree: "/projects/widget",
     },
   ],
-} as unknown as RepositoryStatusWire;
+} as unknown as WorkspaceRepositories;
 
 function mount(snapshot: AppSnapshotWire) {
   const value = fakeOf<SidebarValue>("SidebarValue", {
@@ -230,37 +206,5 @@ describe("the row's exit", () => {
       vi.advanceTimersByTime(motionMs("--motion-exit"));
     });
     expect(document.querySelector(".is-exiting")).toBeNull();
-  });
-});
-
-describe("where a ghost stands", () => {
-  it("goes back into the place it held", () => {
-    const rows = mergeExitingRows([{ id: "a" }, { id: "c" }] as never, [
-      { id: aWorkspaceId("b"), label: "b", index: 1 },
-    ]);
-    expect(
-      rows.map((entry) =>
-        entry.kind === "exiting" ? entry.row.id : entry.workspace.id,
-      ),
-    ).toEqual(["a", "b", "c"]);
-  });
-
-  it("lands at the end when the list it left has shrunk past it", () => {
-    const rows = mergeExitingRows(
-      [],
-      [{ id: aWorkspaceId("b"), label: "b", index: 4 }],
-    );
-    expect(rows).toHaveLength(1);
-  });
-
-  it("counts only the rows that were closing", () => {
-    const left = rowsThatLeft(
-      [
-        { id: aWorkspaceId("a"), label: "a", closing: true },
-        { id: aWorkspaceId("b"), label: "b", closing: false },
-      ],
-      [],
-    );
-    expect(left.map((row) => row.id)).toEqual(["a"]);
   });
 });

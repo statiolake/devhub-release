@@ -1,76 +1,40 @@
+import { OWNER } from "../terminal/tmux.testKit.js";
+import { nextMoment } from "../../model/waiting.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import type { AgentId } from "../../model/ids.js";
 import type { MachineId } from "../../model/machineId.js";
 import { describe, expect, it, vi } from "vitest";
 import { heldMachines } from "../runtime/machineHolds.js";
-import { SessionSweeper, sweepAccounting, sweepPlan } from "./sessionSweep.js";
-import { freshState } from "../../model/stateRecord.js";
+import {
+	sweepAccounting,
+	type SweepAccounting,
+} from "../terminal/sessionAccounting.js";
+import { SessionSweeper } from "./sessionSweep.js";
 import { heldAgentIds } from "../../model/snapshotKeys.js";
 import { refuseEnding, toAdopt } from "../terminal/owner.js";
 import { portFailure } from "../terminal/ports.js";
-import type {
-	AgentHostFiles,
-	SessionSweepWorld,
-	SweepAccounting,
-	SweepAdapter,
-} from "./sessionSweep.js";
+import type { SessionSweepWorld, SweepAdapter } from "./sessionSweep.js";
 import type { MarkedSession, OwnedSessionRecord } from "../terminal/ports.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
-
-const WORKSPACE_ONE = "11111111-1111-4111-8111-111111111111";
-const WORKSPACE_TWO = "22222222-2222-4222-8222-222222222222";
-const AGENT_ONE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const AGENT_TWO = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-/** This DevHub's owner id, and another's (a second Mac on the same host). */
-const ME = "0123456789abcdef0123456789abcdef";
-const OTHER_MAC = "fedcba9876543210fedcba9876543210";
-
-/** The sessions of `records` this DevHub would close, all made by it. */
-function unaccountedSessions(
-	records: readonly OwnedSessionRecord[],
-	accounted: SweepAccounting,
-): readonly OwnedSessionRecord[] {
-	return sweepPlan(
-		records.map((record) => ({ record, owner: ME })),
-		accounted,
-		ME,
-	).close;
-}
-
-function workspaceSession(workspaceId: string): OwnedSessionRecord {
-	return {
-		kind: "workspace",
-		workspaceId,
-		sessionName: `ws-${workspaceId.slice(0, 20)}`,
-	};
-}
-
-function agentSession(
-	agentId: string,
-	workspaceId: string,
-): OwnedSessionRecord {
-	return {
-		kind: "agent",
-		agentId,
-		workspaceId,
-		sessionName: `ag-${agentId}`,
-	};
-}
+import type { AgentHostFiles } from "../agent/conversation/hostCommand.js";
+import {
+	heldState,
+	before,
+	theirs,
+	mine,
+	accounting,
+	agentSession,
+	workspaceSession,
+	AGENT_TWO,
+	AGENT_ONE,
+	WORKSPACE_ONE,
+} from "../terminal/sessionAccounting.testKit.js";
+const WORKSPACE_TWO = aWorkspaceId("22222222-2222-4222-8222-222222222222");
 
 const SCRATCH: OwnedSessionRecord = {
 	kind: "scratch",
 	sessionName: "devhub-scratch",
 };
-
-function accounting(
-	workspaces: readonly string[],
-	agents: readonly string[],
-	whole = true,
-): SweepAccounting {
-	return {
-		whole,
-		workspaces: new Set(workspaces),
-		agents: new Set(agents),
-	};
-}
 
 /**
  * One machine's tmux, as a sweep sees it.
@@ -84,7 +48,7 @@ class FakeMachine implements SweepAdapter {
 	readonly killed: string[] = [];
 	readonly adopted: string[] = [];
 	listings = 0;
-	owner = ME;
+	owner = OWNER;
 	marked: MarkedSession[];
 
 	personCommand(args: readonly string[]): string {
@@ -93,7 +57,7 @@ class FakeMachine implements SweepAdapter {
 
 	/** `records` are this DevHub's own; `marked` says otherwise. */
 	constructor(records: OwnedSessionRecord[]) {
-		this.marked = records.map((record) => ({ record, owner: ME }));
+		this.marked = records.map((record) => ({ record, owner: OWNER }));
 	}
 
 	get sessions(): OwnedSessionRecord[] {
@@ -101,7 +65,7 @@ class FakeMachine implements SweepAdapter {
 	}
 
 	set sessions(records: OwnedSessionRecord[]) {
-		this.marked = records.map((record) => ({ record, owner: ME }));
+		this.marked = records.map((record) => ({ record, owner: OWNER }));
 	}
 
 	async markedSessions(): Promise<readonly MarkedSession[]> {
@@ -144,13 +108,13 @@ class FakeMachine implements SweepAdapter {
 /** One machine's GUI Agent host directories, by Agent id. */
 class FakeHostFiles implements AgentHostFiles {
 	readonly removed: string[] = [];
-	constructor(public directories: string[] = []) {}
+	constructor(public directories: AgentId[] = []) {}
 
-	async list(): Promise<readonly string[]> {
+	async list(): Promise<readonly AgentId[]> {
 		return [...this.directories];
 	}
 
-	async remove(agentId: string): Promise<void> {
+	async remove(agentId: AgentId): Promise<void> {
 		this.removed.push(agentId);
 		this.directories = this.directories.filter((one) => one !== agentId);
 	}
@@ -226,60 +190,15 @@ class FakeWorld implements SessionSweepWorld {
 }
 
 describe("an Agent held for a key its snapshot gives that could not be moved", () => {
-	/** A state whose second Agent's snapshot still gives a key as plain text. */
-	function heldState() {
-		const state = freshState();
-		const agent = (agent_id: string, env: Record<string, string>) => ({
-			agent_id,
-			workspace_id: WORKSPACE_ONE,
-			profile_id: "codex",
-			profile_env: env,
-			presentation: "tui" as const,
-			ordinal: 1,
-			temporary_name: "Codex",
-			status: "waiting" as const,
-			unread: { kind: "none" as const },
-		});
-		state.workspaces = [
-			{
-				workspace_id: WORKSPACE_ONE,
-				canonical_path: "/w",
-				pinned: false,
-				lifecycle: { kind: "available" },
-				agents: [
-					agent(AGENT_ONE, {}),
-					agent(AGENT_TWO, { OPENAI_API_KEY: "sk-held" }),
-				],
-			} as unknown as (typeof state.workspaces)[number],
-		];
-		return state;
-	}
-
-	const sessions = [
-		agentSession(AGENT_ONE, WORKSPACE_ONE),
-		agentSession(AGENT_TWO, WORKSPACE_ONE),
-	];
 	const model = [{ id: WORKSPACE_ONE, agents: [{ id: AGENT_ONE }] }];
-
-	it("is accounted for by its record in the state, so its session is kept", () => {
-		const held = heldAgentIds(heldState());
-		expect(held).toEqual([AGENT_TWO]);
-		expect(
-			unaccountedSessions(sessions, sweepAccounting(model, held, true)),
-		).toEqual([]);
-		// Without it, its session is one nothing accounts for.
-		expect(
-			unaccountedSessions(sessions, sweepAccounting(model, [], true)).map(
-				(session) => session.sessionName,
-			),
-		).toEqual([`ag-${AGENT_TWO}`]);
-	});
 
 	it("keeps its session and host files through a sweep", async () => {
 		const world = new FakeWorld();
 		world.adapters.set(
 			THIS_MACHINE,
-			new FakeMachine([agentSession(AGENT_TWO, WORKSPACE_ONE)]),
+			new FakeMachine([
+				agentSession(anAgentId(AGENT_TWO), aWorkspaceId(WORKSPACE_ONE)),
+			]),
 		);
 		world.hostFiles.set(THIS_MACHINE, new FakeHostFiles([AGENT_TWO]));
 		// What `appController` accounts with: the model's, and the held ones of
@@ -296,7 +215,10 @@ describe("an Agent held for a key its snapshot gives that could not be moved", (
 		world.workspaceMachines_ = [];
 		world.adapters.set(
 			THIS_MACHINE,
-			new FakeMachine([SCRATCH, agentSession(AGENT_TWO, WORKSPACE_TWO)]),
+			new FakeMachine([
+				SCRATCH,
+				agentSession(anAgentId(AGENT_TWO), WORKSPACE_TWO),
+			]),
 		);
 		world.hostFiles.set(THIS_MACHINE, new FakeHostFiles([AGENT_TWO]));
 		world.accounted_ = accounting([], [], false);
@@ -312,134 +234,15 @@ describe("an Agent held for a key its snapshot gives that could not be moved", (
 		expect(world.hostFiles.get(THIS_MACHINE)!.removed).toEqual([AGENT_TWO]);
 		vi.restoreAllMocks();
 	});
-
-	it("takes every terminal session", () => {
-		const accounted = sweepAccounting(model, [], true);
-		expect([...accounted.agents]).toEqual([AGENT_ONE]);
-		expect([...accounted.workspaces]).toEqual([WORKSPACE_ONE]);
-		const terminal: OwnedSessionRecord = {
-			kind: "terminal",
-			terminalId: AGENT_ONE,
-			workspaceId: WORKSPACE_ONE,
-			sessionName: `tm-${AGENT_ONE}`,
-		};
-		expect(
-			unaccountedSessions(
-				[workspaceSession(WORKSPACE_ONE), terminal],
-				accounted,
-			),
-		).toEqual([terminal]);
-	});
-});
-
-describe("which owned sessions nothing accounts for", () => {
-	it("keeps the ones the model still has, and reaps the old scratch anchor", () => {
-		const stray = unaccountedSessions(
-			[
-				SCRATCH,
-				workspaceSession(WORKSPACE_ONE),
-				agentSession(AGENT_ONE, WORKSPACE_ONE),
-			],
-			accounting([WORKSPACE_ONE], [AGENT_ONE]),
-		);
-		// Scratch is a Workspace now; the `scratch` session is accounted for
-		// by nothing.
-		expect(stray).toEqual([SCRATCH]);
-	});
-
-	it("names a terminal session whose Workspace is gone and an Agent's whose Agent is", () => {
-		const stray = unaccountedSessions(
-			[
-				SCRATCH,
-				workspaceSession(WORKSPACE_ONE),
-				workspaceSession(WORKSPACE_TWO),
-				agentSession(AGENT_ONE, WORKSPACE_ONE),
-				agentSession(AGENT_TWO, WORKSPACE_TWO),
-			],
-			accounting([WORKSPACE_ONE], [AGENT_ONE]),
-		);
-		expect(stray.map((session) => session.sessionName)).toEqual([
-			"devhub-scratch",
-			`ws-${WORKSPACE_TWO.slice(0, 20)}`,
-			`ag-${AGENT_TWO}`,
-		]);
-	});
 });
 
 describe("whose sessions a sweep may close", () => {
-	const mine = (record: OwnedSessionRecord): MarkedSession => ({
-		record,
-		owner: ME,
-	});
-	const theirs = (record: OwnedSessionRecord): MarkedSession => ({
-		record,
-		owner: OTHER_MAC,
-	});
-	const before = (record: OwnedSessionRecord): MarkedSession => ({
-		record,
-		owner: undefined,
-	});
-
-	it("closes only its own that its model no longer names", () => {
-		const plan = sweepPlan(
-			[
-				mine(agentSession(AGENT_ONE, WORKSPACE_ONE)),
-				mine(agentSession(AGENT_TWO, WORKSPACE_ONE)),
-			],
-			accounting([WORKSPACE_ONE], [AGENT_ONE]),
-			ME,
-		);
-		expect(plan.close.map((one) => one.sessionName)).toEqual([
-			`ag-${AGENT_TWO}`,
-		]);
-		expect(plan.strays).toEqual([]);
-	});
-
-	it("never closes another DevHub's on a host two Macs reach, and says it is there", () => {
-		const plan = sweepPlan(
-			[
-				theirs(SCRATCH),
-				theirs(workspaceSession(WORKSPACE_TWO)),
-				theirs(agentSession(AGENT_TWO, WORKSPACE_TWO)),
-				mine(agentSession(AGENT_ONE, WORKSPACE_ONE)),
-			],
-			// This Mac's model names none of the other Mac's.
-			accounting([WORKSPACE_ONE], [AGENT_ONE]),
-			ME,
-		);
-		expect(plan.close).toEqual([]);
-		expect(plan.adopt).toEqual([]);
-		expect(plan.strays.map((one) => one.record.sessionName)).toEqual([
-			"devhub-scratch",
-			`ws-${WORKSPACE_TWO.slice(0, 20)}`,
-			`ag-${AGENT_TWO}`,
-		]);
-	});
-
-	it("adopts one from before owners that its model names, and leaves one it does not", () => {
-		const plan = sweepPlan(
-			[
-				before(agentSession(AGENT_ONE, WORKSPACE_ONE)),
-				before(agentSession(AGENT_TWO, WORKSPACE_ONE)),
-			],
-			accounting([WORKSPACE_ONE], [AGENT_ONE]),
-			ME,
-		);
-		expect(plan.adopt.map((one) => one.sessionName)).toEqual([
-			`ag-${AGENT_ONE}`,
-		]);
-		expect(plan.close).toEqual([]);
-		expect(plan.strays.map((one) => one.record.sessionName)).toEqual([
-			`ag-${AGENT_TWO}`,
-		]);
-	});
-
 	it("two profiles of one Mac on one host keep apart: each closes only its own", async () => {
 		const world = new FakeWorld();
 		const host = new FakeMachine([]);
 		host.marked = [
-			mine(agentSession(AGENT_ONE, WORKSPACE_ONE)),
-			theirs(agentSession(AGENT_TWO, WORKSPACE_TWO)),
+			mine(agentSession(anAgentId(AGENT_ONE), aWorkspaceId(WORKSPACE_ONE))),
+			theirs(agentSession(anAgentId(AGENT_TWO), WORKSPACE_TWO)),
 		];
 		world.adapters.set(machineOfHost("example"), host);
 		world.workspaceMachines_ = [THIS_MACHINE, machineOfHost("example")];
@@ -456,7 +259,9 @@ describe("whose sessions a sweep may close", () => {
 	it("adopts before it closes, so an Agent from before owners runs on", async () => {
 		const world = new FakeWorld();
 		const local = new FakeMachine([]);
-		local.marked = [before(agentSession(AGENT_ONE, WORKSPACE_ONE))];
+		local.marked = [
+			before(agentSession(anAgentId(AGENT_ONE), aWorkspaceId(WORKSPACE_ONE))),
+		];
 		world.adapters.set(THIS_MACHINE, local);
 		world.accounted_ = accounting([WORKSPACE_ONE], [AGENT_ONE]);
 		const sweeper = new SessionSweeper(world);
@@ -475,7 +280,7 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 		const world = new FakeWorld();
 		const host = new FakeMachine([
 			workspaceSession(WORKSPACE_TWO),
-			agentSession(AGENT_TWO, WORKSPACE_TWO),
+			agentSession(anAgentId(AGENT_TWO), WORKSPACE_TWO),
 		]);
 		world.adapters.set(machineOfHost("example"), host);
 		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
@@ -497,8 +302,8 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 	it("touches nothing on a machine whose sessions the model still accounts for", async () => {
 		const world = new FakeWorld();
 		const host = new FakeMachine([
-			workspaceSession(WORKSPACE_ONE),
-			agentSession(AGENT_ONE, WORKSPACE_ONE),
+			workspaceSession(aWorkspaceId(WORKSPACE_ONE)),
+			agentSession(anAgentId(AGENT_ONE), aWorkspaceId(WORKSPACE_ONE)),
 		]);
 		world.adapters.set(machineOfHost("example"), host);
 		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
@@ -719,7 +524,9 @@ describe("sweeping the GUI Agents' host files", () => {
 		const world = new FakeWorld();
 		world.adapters.set(
 			THIS_MACHINE,
-			new FakeMachine([agentSession(AGENT_TWO, WORKSPACE_ONE)]),
+			new FakeMachine([
+				agentSession(anAgentId(AGENT_TWO), aWorkspaceId(WORKSPACE_ONE)),
+			]),
 		);
 		world.hostFiles.set(
 			THIS_MACHINE,
@@ -803,7 +610,7 @@ describe("sweeping the GUI Agents' host files", () => {
 		const said = vi.spyOn(console, "info").mockImplementation(() => undefined);
 		const sweeper = new SessionSweeper(world);
 		const sweeping = sweeper.sweep(THIS_MACHINE);
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		await nextMoment();
 
 		// The quit stops the sweep; what it was waiting on then fails under it.
 		sweeper.stop();
@@ -832,7 +639,7 @@ describe("sweeping the GUI Agents' host files", () => {
 		const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
 		const sweeper = new SessionSweeper(world);
 		const sweeping = sweeper.sweep(THIS_MACHINE);
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		await nextMoment();
 
 		// Stopped, but what failed is not the stop: the pages are still served
 		// and the runtimes still there, so it is the machine's failure.

@@ -15,16 +15,16 @@
  * conversation, is run so.
  */
 
-import { KILL_GRACE_MS, STDERR_TAIL } from "../process/lineProcess.js";
+import { stderrEnd } from "../../model/programSaid.js";
+import { limitLength } from "../../model/amounts.js";
+import type { ProgramRan } from "../../model/endedWords.js";
+import { KILL_GRACE_MS } from "../process/lineProcess.js";
 import { failureText } from "../../model/failure.js";
-import type { OneShotExit } from "../agent/conversation/bare.js";
 import { endGroup, spawnWithOwner } from "../terminal/endsWithOwner.js";
+import type { MachineCommand } from "../runtime/runtime.js";
 
 /** One one-shot run: the whole command, where it runs, and its stdin. */
-export interface OneShotRun {
-	readonly file: string;
-	readonly args: readonly string[];
-	readonly env: Readonly<Record<string, string>>;
+export interface OneShotRun extends MachineCommand {
 	readonly cwd: string;
 	/** Written to stdin, which is then closed (a CLI reads it to its end). */
 	readonly input: string;
@@ -40,7 +40,7 @@ export const ONE_SHOT_STDOUT_MAX = 4 * 1024 * 1024;
  * started, did not end within `run.timeoutMs` (it is stopped), or wrote more
  * than `ONE_SHOT_STDOUT_MAX` (it is stopped).
  */
-export function runOneShot(run: OneShotRun): Promise<OneShotExit> {
+export function runOneShot(run: OneShotRun): Promise<ProgramRan> {
 	return new Promise((resolve, reject) => {
 		const child = spawnWithOwner({ ...run, what: "group" }, "pipe");
 		let stdout = "";
@@ -76,7 +76,7 @@ export function runOneShot(run: OneShotRun): Promise<OneShotExit> {
 		const deadline = setTimeout(() => {
 			stop(
 				new Error(
-					`${run.file} did not answer within ${String(run.timeoutMs / 1000)} s`,
+					`${run.file} did not answer within ${limitLength(run.timeoutMs, "en")}`,
 				),
 			);
 		}, run.timeoutMs);
@@ -100,7 +100,7 @@ export function runOneShot(run: OneShotRun): Promise<OneShotExit> {
 		});
 		child.stderr?.setEncoding("utf8");
 		child.stderr?.on("data", (chunk: string) => {
-			stderr = (stderr + chunk).slice(-STDERR_TAIL);
+			stderr = stderrEnd(stderr, chunk);
 		});
 		child.on("close", (code, signal) => {
 			settle(() => {
@@ -114,10 +114,10 @@ export function runOneShot(run: OneShotRun): Promise<OneShotExit> {
 		child.stdin?.on("error", (error) => {
 			// It stopped reading (most often: it already ended). Its exit is
 			// what is judged; this is said with its last words.
-			stderr =
-				`${stderr}\n(${run.file} stopped reading its stdin: ${failureText(error)})`.slice(
-					-STDERR_TAIL,
-				);
+			stderr = stderrEnd(
+				stderr,
+				`\n(${run.file} stopped reading its stdin: ${failureText(error)})`,
+			);
 		});
 		child.stdin?.end(run.input);
 	});

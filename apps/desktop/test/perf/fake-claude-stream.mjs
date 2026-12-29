@@ -5,14 +5,14 @@
 // paragraph grown by a text delta every STEP ms (about 50 a second), a tool
 // call with its input streamed, the whole assistant message, the tool's
 // result, and every few rounds a turn's result — then again.
+import { spoken, STEP } from "./streamPace.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { claudeWire, usageOf } from "../harness/claudeWire.mjs";
 
 const wire = claudeWire({
   session: `00000000-0000-4000-8000-${String(process.pid).padStart(12, "0")}`,
   model: "fake",
 });
-const STEP = Number(process.env.FAKE_STEP_MS ?? "20");
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const WORDS =
   "the workspace has three folders under src and each one holds six modules that double and shift a value before returning it to the caller".split(
     " ",
@@ -26,9 +26,8 @@ async function stream() {
     wire.opened(id, usageOf(10, 100, 20000, 1));
     wire.blockOpened({ type: "text", text: "" });
     let text = "";
-    for (let i = 0; i < 60; i++) {
-      await sleep(STEP);
-      const piece = `${WORDS[(round + i) % WORDS.length]}${i % 12 === 11 ? ".\n\n" : " "}`;
+    const from = round;
+    for await (const piece of spoken((i) => WORDS[(from + i) % WORDS.length])) {
       text += piece;
       wire.blockGrown({ type: "text_delta", text: piece });
     }

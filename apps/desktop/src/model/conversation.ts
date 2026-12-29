@@ -9,6 +9,7 @@
  * The page draws what is here without asking which adapter produced it.
  */
 
+import { isOneOf } from "./oneOf.js";
 import { randomHex } from "./randomHex.js";
 import type { SessionId } from "./ids.js";
 import type { Brand } from "./brand.js";
@@ -163,7 +164,7 @@ export const SENT_ORIGINS = [
 export type SentOrigin = (typeof SENT_ORIGINS)[number];
 
 export function isSentOrigin(value: unknown): value is SentOrigin {
-  return (SENT_ORIGINS as readonly unknown[]).includes(value);
+  return isOneOf(SENT_ORIGINS, value);
 }
 
 /**
@@ -277,6 +278,40 @@ export function answerTo(
   };
 }
 
+/** An answer as it reads, drawn and copied alike. */
+export interface AnswerSaid {
+  /** What was chosen, then what was `written` instead or beside. */
+  readonly given: readonly {
+    readonly text: string;
+    readonly written: boolean;
+  }[];
+  /** Said in place of what was given, where there is none to say. */
+  readonly none: string | undefined;
+  readonly note: string | undefined;
+}
+
+export function answerSaid(answer: QuestionAnswer): AnswerSaid {
+  if (answer.secret)
+    return { given: [], none: "回答は非表示", note: undefined };
+  const given = [
+    ...answer.chosen.map((text) => ({ text, written: false })),
+    ...(answer.written === undefined
+      ? []
+      : [{ text: answer.written, written: true }]),
+  ];
+  return {
+    given,
+    none: given.length === 0 ? "回答なし" : undefined,
+    note: answer.notes === undefined ? undefined : `メモ: ${answer.notes}`,
+  };
+}
+
+/** An answer on a line: the question, and what was given, or that nothing is to say. */
+export function answerLine(answer: QuestionAnswer): string {
+  const { given, none } = answerSaid(answer);
+  return `${answer.question} → ${none ?? given.map((one) => one.text).join(" / ")}`;
+}
+
 /**
  * A command the CLI ran itself rather than the model — a slash command
  * (`/model sonnet`), a shell-mode line (`! ls`) — and what it printed.
@@ -304,6 +339,38 @@ export interface AssistantEntry {
   readonly streaming: boolean;
 }
 
+/**
+ * What the Agent said in `entry`, word for word, its thinking and its plans
+ * left out; "" when it said nothing.
+ */
+export function saidIn(entry: AssistantEntry): string {
+  return entry.blocks
+    .flatMap((block) => (block.kind === "text" ? [block.markdown] : []))
+    .filter((each) => each.trim() !== "")
+    .join("\n");
+}
+
+/** The Agent's own words in `entry`, trimmed; undefined for a subagent's, an entry without any and one of another kind. */
+export function ownWords(entry: TranscriptEntry): string | undefined {
+  if (entry.kind !== "assistant" || entry.parent !== null) return undefined;
+  return saidIn(entry).trim() || undefined;
+}
+
+/** Whether `entry` is a message the Agent itself was told, not one a subagent was. */
+export function isTold(entry: TranscriptEntry): entry is UserEntry {
+  return entry.kind === "user" && entry.parent === null;
+}
+
+/** What the person said to the Agent itself in `entry`; undefined for anything DevHub, a template or another Agent said, or a subagent was told. */
+export function personText(entry: TranscriptEntry): string | undefined {
+  return isTold(entry) && entry.origin === "person" ? entry.text : undefined;
+}
+
+/** Whether `entry` is the conversation's own, not a subagent's. */
+export function isOwnEntry(entry: TranscriptEntry): boolean {
+  return !("parent" in entry) || entry.parent === null;
+}
+
 export const TOOL_STATUSES = [
   "running",
   "succeeded",
@@ -323,6 +390,25 @@ export interface CallTarget {
   readonly as: "text" | "command" | "path" | "document";
   /** The call asks for its command to run in the background. */
   readonly background?: true;
+}
+
+/** Whether `entry` is a call still running. */
+export function isRunning(entry: TranscriptEntry): entry is ToolEntry {
+  return entry.kind === "tool" && entry.status === "running";
+}
+
+/** A tool call that started a subagent, whose entries are drawn under it. */
+export function isSpawn(
+  entry: TranscriptEntry | undefined,
+): entry is ToolEntry & { readonly spawns: object } {
+  return entry?.kind === "tool" && entry.spawns !== undefined;
+}
+
+/** Whether `entry`'s work goes on beside the turn: the turn does not wait for it. */
+export function ranInBackground(
+  entry: Pick<ToolEntry, "background" | "target">,
+): boolean {
+  return entry.background !== undefined || entry.target?.background === true;
 }
 
 export interface ToolEntry {
@@ -440,7 +526,8 @@ export interface WorkflowAgent {
     | "failed"
     | "skipped"
     | "unknown";
-  readonly agentId: string | undefined;
+  /** Claude's own id of it (a subagent's), never one of DevHub's Agents'. */
+  readonly subagentId: string | undefined;
   readonly model: string | undefined;
   readonly tokens: number | undefined;
   readonly toolCalls: number | undefined;
@@ -611,11 +698,14 @@ export interface ForegroundTask {
   readonly call: EntryId;
 }
 
+/** How grave what a notice of the conversation says is; a notice of DevHub's own has `NoticeLevel`. */
+export type EntryLevel = "info" | "warning" | "error";
+
 export interface NoticeEntry {
   readonly kind: "notice";
   readonly id: EntryId;
   readonly parent: EntryId | null;
-  readonly level: "info" | "warning" | "error";
+  readonly level: EntryLevel;
   /** A sentence for the person, one of `NOTICE_WORDS` (`noticeWords.ts`). */
   readonly text: string;
   /**
@@ -784,12 +874,18 @@ export interface RequestNote {
   readonly warning?: boolean;
 }
 
+/** What a server asks the person: its words, and a page to open or fields to fill. */
+export interface ElicitationAsked {
+  readonly server: string;
+  readonly message: string;
+  /** The page to visit, for a URL elicitation; its form then has no fields. */
+  readonly url: string | undefined;
+  readonly fields: readonly FormField[];
+}
+
 export type RequestSubject =
-  | ({
+  | (Pick<ToolEntry, "tool" | "title" | "input"> & {
       readonly kind: "tool";
-      readonly tool: string;
-      readonly title: string;
-      readonly input: JsonValue;
       /** Absent: the adapter knows no more of the call than its input, which is shown whole. */
       readonly target?: CallTarget;
     } & RequestWords)
@@ -812,14 +908,7 @@ export type RequestSubject =
    * decline and cancel. Both CLIs' follow one rule
    * (`main/agent/conversation/elicitation.ts`).
    */
-  | {
-      readonly kind: "elicitation";
-      readonly server: string;
-      readonly message: string;
-      /** The page the server asks the person to visit, for a URL elicitation. */
-      readonly url: string | undefined;
-      readonly fields: readonly FormField[];
-    };
+  | ({ readonly kind: "elicitation" } & ElicitationAsked);
 
 /** One question of an AskUserQuestion / requestUserInput. */
 export interface Question {
@@ -944,8 +1033,10 @@ export function modelSettings(
   };
 }
 
-/** The three settings a session offers choices for, as `SessionFacts` names them. */
-export type SettingName = "model" | "effort" | "mode";
+/** The settings a session offers choices for, as `SessionFacts` names them, in the order they are drawn. */
+export const SETTING_NAMES = ["model", "effort", "mode"] as const;
+
+export type SettingName = (typeof SETTING_NAMES)[number];
 
 /** What the running session is asked with: Stop, and each of its settings. */
 export type SessionControl = "stop" | SettingName;
@@ -1000,12 +1091,17 @@ export interface AgentSetting {
  * Agent's pill say the same word. Undefined while the session has said none.
  */
 export function agentSettingLabel(setting: AgentSetting): string | undefined {
-  const current = setting.current;
-  if (current === undefined) return undefined;
-  return (
-    setting.choices.find((choice) => choice.id === current)?.label ?? current
-  );
+  const { current } = setting;
+  return current === undefined
+    ? undefined
+    : choiceLabel(setting.choices, current);
 }
+
+/** How the choice `id` of `choices` reads: its label, or `id` as it is. */
+export const choiceLabel = (
+  choices: AgentSetting["choices"],
+  id: string,
+): string => choices.find((choice) => choice.id === id)?.label ?? id;
 
 /**
  * The model and the effort a session runs on, as its pickers say them
@@ -1070,6 +1166,13 @@ export interface SlashCommand {
     | "mode";
 }
 
+/** The word a command is typed as: `/compact`, `$skill`. */
+export function commandWord(
+  command: Pick<SlashCommand, "trigger" | "name">,
+): string {
+  return `${command.trigger}${command.name}`;
+}
+
 /** Whether a command's name may stand inside a message, and so is offered and marked there; DevHub's own are read only as its first word. */
 export function mayStandInside(command: SlashCommand): boolean {
   return command.route === "message" && command.firstOnly !== true;
@@ -1100,6 +1203,10 @@ export type McpServerStatus =
   | "disabled"
   | "unknown";
 
+/** What the panel lists, and its button that reaches a server again: the words a refusal of either is told in, too. */
+export const MCP_LIST = "MCP サーバーの一覧";
+export const MCP_RECONNECT = "再接続";
+
 /**
  * What can be done about one MCP server from the panel, each the CLI's own
  * documented request: `reconnect` (Claude's `mcp_reconnect`, Codex's
@@ -1125,6 +1232,18 @@ export interface McpServer {
   readonly actions: readonly McpAction[];
 }
 
+/** A plugin the CLI said did not load, and why. */
+export interface PluginLoadError {
+  readonly plugin: string;
+  readonly message: string;
+}
+
+/** What the person asks of one MCP server. */
+export interface McpServerRequest {
+  readonly server: string;
+  readonly action: Exclude<McpAction, "sign-in">;
+}
+
 /**
  * The Agent's MCP servers as its CLI last reported them, and DevHub's
  * requests about them. The adapter's, replaced whole (`mcp` events).
@@ -1133,15 +1252,9 @@ export interface McpState {
   /** Undefined until the CLI has said which servers it has. */
   readonly servers: readonly McpServer[] | undefined;
   /** Plugins the CLI said did not load, and why. */
-  readonly pluginErrors: readonly {
-    readonly plugin: string;
-    readonly message: string;
-  }[];
+  readonly pluginErrors: readonly PluginLoadError[];
   /** The person's MCP requests the CLI has not answered yet. */
-  readonly working: readonly {
-    readonly server: string;
-    readonly action: Exclude<McpAction, "sign-in">;
-  }[];
+  readonly working: readonly McpServerRequest[];
   /**
    * The last of the person's MCP requests the CLI refused, in its words. It
    * stands until the person makes the next one, whose own outcome replaces it.
@@ -1199,6 +1312,11 @@ export interface ConversationFailure {
   readonly code: ConversationFailureCode;
   /** The failing side's own words: the decoder path and CLI version, the CLI's stderr. */
   readonly detail: string;
+}
+
+/** `failure` as a line says it: its code, and its own words. */
+export function brokenWords({ code, detail }: ConversationFailure): string {
+  return `${code}: ${detail}`;
 }
 
 export type ConversationState =
@@ -1450,6 +1568,13 @@ export interface PendingMessage {
   readonly devhub?: DevhubWords;
 }
 
+/** Whose a held message is: the person's where it is none of DevHub's. */
+export function originOf({
+  devhub,
+}: Pick<PendingMessage, "devhub">): DevhubWords["origin"] | "person" {
+  return devhub?.origin ?? "person";
+}
+
 /** What a held message waits for, while nobody is at it. */
 export type WaitingState =
   /** Its turn. */
@@ -1546,6 +1671,13 @@ export function heldBack({
  */
 export function underReview({ state }: PendingMessage): boolean {
   return state.kind === "review";
+}
+
+/** The first of `pending` that is a word for the Agent: none under review. */
+export function firstAgreed(
+  pending: readonly PendingMessage[],
+): PendingMessage | undefined {
+  return pending.find((each) => !underReview(each));
 }
 
 /** Whether the person can have `message` written now, not waiting for the Agent's turn to end. */

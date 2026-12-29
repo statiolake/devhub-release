@@ -21,14 +21,13 @@
 import { Dialog } from "../components/shell/Dialog";
 import { closeHeading } from "../../model/closing";
 import { usePicker } from "./PickerContext";
+import type { ModalRequest } from "../../ipc/modals";
 
-export interface WorktreeCloseProps {
-  readonly workspaceId: string;
-  readonly label: string;
-  readonly root: string;
-  readonly branch?: string;
-  /** Nothing when DevHub could not read the working tree at all. */
-  readonly dirty?: boolean;
+export interface WorktreeCloseProps
+  extends Omit<
+    Extract<ModalRequest, { readonly kind: "worktree-close" }>,
+    "kind"
+  > {
   readonly onDismiss: () => void;
 }
 
@@ -46,12 +45,14 @@ export function WorktreeClose({
     <Dialog
       title={closeHeading(label)}
       question={
-        dirty === true
-          ? `未コミットの変更があるワークツリーです。削除すると、${root} と${branch ? ` ${branch} の` : "その中の"}未コミットの変更がすべて消えます。`
-          : // Not knowing is not clean, and saying which of the two it is
-            // matters: "there are changes" and "DevHub could not tell" lead to
-            // different decisions.
-            `ワークツリーですが、未コミットの変更があるかどうか確認できませんでした。削除すると、${root} とその中の変更がすべて消えます。`
+        // Not knowing is not clean, and saying which of the two it is
+        // matters: "there are changes" and "DevHub could not tell" lead to
+        // different decisions.
+        `${
+          dirty === true
+            ? "未コミットの変更があるワークツリーです"
+            : "ワークツリーですが、未コミットの変更があるかどうか確認できませんでした"
+        }。削除すると、${root} と${branch ? ` ${branch} の` : "その中の"}未コミットの変更がすべて消えます。`
       }
       answers={{
         alternative: { id: "close", label: "閉じるだけ" },

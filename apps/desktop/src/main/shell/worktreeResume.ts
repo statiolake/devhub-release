@@ -12,12 +12,14 @@
  * selected.
  */
 
+import { resumeRefusedNotice } from "../../model/resumeRefusedNotice.js";
+import type { PastSession } from "../../model/pastSession.js";
 import type { Workspace } from "../../model/workspace.js";
 import {
 	type SessionId,
-	agentProfileId,
 	type AgentId,
 	type WorkspaceId,
+	type AgentProfileId,
 } from "../../model/ids.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import {
@@ -34,14 +36,12 @@ import {
 	type IntentOutcome,
 } from "../../model/intents.js";
 import { whileOnMachine } from "../runtime/machineHolds.js";
-import { errorWireAt } from "../../model/failure.js";
 import { runtimeFor } from "../runtime/registry.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { carryClaudeSession } from "../agent/conversation/claude/sessions.js";
 import { sessionPresent } from "../agent/conversation/resume.js";
-import type { PastSession } from "../agent/conversation/sessionReading.js";
 import { sessionWorktree } from "./sessionWorktree.js";
-import { obstacleSaid, ResumeRefused } from "../../model/resumeObstacle.js";
+import { ResumeRefused } from "../../model/resumeObstacle.js";
 import type { WorktreeWanted } from "../../model/worktrees.js";
 import type { StartModel } from "../../model/agentModel.js";
 import type { AppModel } from "../../model/appModel.js";
@@ -58,7 +58,7 @@ export interface WorktreeResumePorts {
 	/** A profile resolved on a place's machine, to ask its CLI about a session. */
 	readonly sessionsProfile: (
 		place: RequestedLocation,
-		profileId: string,
+		profileId: AgentProfileId,
 	) => Promise<{ readonly runtime: Runtime; readonly profile: AgentProfile }>;
 	/**
 	 * A worktree found or made and opened under the selection's Workspace,
@@ -134,7 +134,7 @@ export class WorktreeResume {
 			return this.#ports.askForAgent(
 				{
 					workspaceId,
-					profileId: agentProfileId(request.profileId),
+					profileId: request.profileId,
 					resume: request.session,
 					...(focus === undefined ? {} : { focus }),
 					...(model === undefined ? {} : { model }),
@@ -155,7 +155,7 @@ export class WorktreeResume {
 	async resumeUnfocused(
 		place: RequestedLocation,
 		here: () => Promise<WorkspaceId>,
-		profileId: string,
+		profileId: AgentProfileId,
 		session: PastSession,
 		model: StartModel | undefined,
 		context: SessionContext | undefined,
@@ -177,7 +177,7 @@ export class WorktreeResume {
 				: await this.#ports.askForAgent(
 						{
 							workspaceId: await here(),
-							profileId: agentProfileId(profileId),
+							profileId: profileId,
 							resume: session.id,
 							focus: "none",
 							...(model === undefined ? {} : { model }),
@@ -224,11 +224,12 @@ export class WorktreeResume {
 			return this.#ports.outcomeOf(await started);
 		} catch (error: unknown) {
 			if (!(error instanceof ResumeRefused)) throw error;
-			this.#ports.notices.report({
-				summary: errorWireAt("conversation_not_resumable").summary,
-				detail: obstacleSaid(error.obstacle),
-				technical: `session ${request.session} (${request.profileId}) ran in ${request.cwd ?? request.worktree.root}; worktree ${request.worktree.root}, branch ${request.worktree.branch ?? "(none recorded)"}; refused: ${error.obstacle.kind}: ${error.message}`,
-			});
+			this.#ports.notices.report(
+				resumeRefusedNotice(
+					error,
+					`session ${request.session} (${request.profileId}) ran in ${request.cwd ?? request.worktree.root}; worktree ${request.worktree.root}, branch ${request.worktree.branch ?? "(none recorded)"}; refused: ${error.obstacle.kind}: ${error.message}`,
+				),
+			);
 			return undefined;
 		}
 	}
@@ -238,14 +239,11 @@ export class WorktreeResume {
 		agentId: AgentId,
 		session: SessionElsewhere,
 	): Promise<void> {
-		const agent = this.#ports.model().agent(agentId);
-		const workspace = this.#ports.model().workspaceForAgent(agentId);
-		if (agent === undefined || workspace === undefined) {
-			throw new AgentNotOpen(agentId);
-		}
+		const at = this.#ports.model().agentPlace(agentId);
+		if (at === undefined) throw new AgentNotOpen(agentId);
 		await this.resumeElsewhereAnswered({
-			place: workspace.location,
-			profileId: agent.profile.id,
+			place: at.workspace.location,
+			profileId: at.agent.profile.id,
 			session: session.id,
 			worktree: session.worktree,
 			...(session.cwd === undefined ? {} : { cwd: session.cwd }),

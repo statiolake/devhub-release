@@ -32,8 +32,29 @@ export function isSettingValue(value: unknown): value is SettingValue {
  */
 export type SettingScope = "global" | "language" | "window" | "buffer";
 
+/** Where a buffer's setting may be held, widest first. */
+export const BUFFER_SCOPES = [
+  "global",
+  "language",
+  "buffer",
+] as const satisfies readonly SettingScope[];
+
+/** No layer sets anything. */
+export const NO_VALUES: LayerValues = { global: {}, languages: {} };
+
 /** The scopes a file holds a value at: the plain key, and its language sections. */
-export const FILE_SCOPES: readonly SettingScope[] = ["global", "language"];
+export const FILE_SCOPES = [
+  "global",
+  "language",
+] as const satisfies readonly SettingScope[];
+export type FileScope = (typeof FILE_SCOPES)[number];
+
+/** The scopes a value is held at while DevHub runs, by no file. */
+export type LocalScope = Exclude<SettingScope, FileScope>;
+
+export function isFileScope(scope: SettingScope): scope is FileScope {
+  return (FILE_SCOPES as readonly SettingScope[]).includes(scope);
+}
 
 /**
  * The values a file layer holds: the plain keys' (global) and each

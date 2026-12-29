@@ -17,6 +17,7 @@
  *   `editor.scroll_off` rows from the window's edges (`windowLine`).
  */
 
+import { clamp } from "../../../model/clamp";
 import type { MotionContext, MotionResult } from "../context";
 import { wantedX } from "../change";
 import { defineMotion } from "../registry";
@@ -47,7 +48,7 @@ function rowDelta(
   rows: number,
 ): Pos | MotionResult | undefined {
   const from = rowOf(ctx.view, cursor);
-  const to = Math.min(Math.max(from + rows, 1), ctx.view.viewLineCount());
+  const to = clamp(from + rows, 1, ctx.view.viewLineCount());
   if (to === from) return undefined;
   const pos = ctx.view.positionAtX(to, wantedX(cursor.wantX));
   return to === from + rows ? pos : { pos, partial: true };
@@ -135,7 +136,7 @@ function windowLine(ctx: MotionContext, viewLine: number): number {
   const shown = view.visibleViewLines();
   const lineAt = (row: number, from: number, to: number) =>
     view.viewToModel({
-      viewLine: Math.min(Math.max(row, from), to),
+      viewLine: clamp(row, from, to),
       column: 1,
     }).lineNumber;
   if (ctx.operator !== undefined) {

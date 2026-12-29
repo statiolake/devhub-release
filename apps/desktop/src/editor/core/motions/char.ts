@@ -19,26 +19,14 @@
  * for every linewise target (`commandTargets.ts`).
  */
 
+import { lineEnd } from "../buffer";
 import type { MotionContext, MotionResult } from "../context";
 import { positionAtWantX } from "../change";
 import { shownAsOne } from "../closedFold";
 import { defineMotion } from "../registry";
 import { wraps } from "../options/whichwrap";
-import { graphemeStart, lastGraphemeStart, nextGrapheme } from "../text";
-import { isVisual, type Cursor, type Pos } from "../types";
-
-/** The column of the grapheme before `column` on the line (1-based), or `undefined` at its start. */
-function columnBefore(text: string, column: number): number | undefined {
-  if (column <= 1 || text.length === 0) return undefined;
-  return graphemeStart(text, Math.min(column - 2, text.length - 1)) + 1;
-}
-
-/** The column of the grapheme after the one at `column` (1-based), or `undefined` past the last. */
-function columnAfter(text: string, column: number): number | undefined {
-  if (column - 1 >= text.length) return undefined;
-  const next = nextGrapheme(text, column - 1);
-  return next < text.length ? next + 1 : undefined;
-}
+import { columnAfter, columnBefore, lastGraphemeStart } from "../text";
+import { isVisual, type Cursor, type Pos, takesText } from "../types";
 
 /** `d` and `c` are waiting (`d<BS>` at a line start). */
 function deletes(ctx: MotionContext): boolean {
@@ -98,7 +86,7 @@ export function stepRight(
   wrap: boolean,
 ): Pos | undefined {
   let { lineNumber, column } = cursor.head;
-  const lineEndStops = ctx.operator !== undefined || isVisual(ctx.mode);
+  const lineEndStops = takesText(ctx);
   let moved = false;
   for (let n = 0; n < count; n++) {
     const text = ctx.buffer.getLineContent(lineNumber);
@@ -127,7 +115,7 @@ export function positionOnLine(
   wantX: number | "eol",
 ): Pos {
   if (wantX === "eol") {
-    return { lineNumber, column: ctx.buffer.getLineMaxColumn(lineNumber) };
+    return lineEnd(ctx.buffer, lineNumber);
   }
   return positionAtWantX(ctx.view, lineNumber, wantX);
 }

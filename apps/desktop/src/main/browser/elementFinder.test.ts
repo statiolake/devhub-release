@@ -6,6 +6,7 @@
  * Chromium 158) — a node known only to its own document's worlds, every box
  * in the page's viewport, an iframe of another site with no document to see.
  */
+import { nextMoment } from "../../model/waiting.testKit.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
 	findElements,
@@ -188,8 +189,6 @@ function fakePage() {
 const at = (from: Document, selector: string) => from.querySelector(selector)!;
 const inside = (iframe: Element) =>
 	(iframe as HTMLIFrameElement).contentDocument!;
-/** What is let go is let go after the answer. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** The page: a button, and an iframe with one of the same id, and one in an iframe in it. */
 function pageWithFrames() {
@@ -234,7 +233,7 @@ describe("an element picked in an iframe", () => {
 			box: { x: 230, y: 250, width: 400, height: 60 },
 			shown: { x: 230, y: 250, width: 190, height: 30 },
 		});
-		await settle();
+		await nextMoment();
 		expect(page.held()).toBe(0);
 	});
 
@@ -275,7 +274,7 @@ describe("finding elements again", () => {
 			{ x: 230, y: 250, width: 190, height: 30 },
 			"gone",
 		]);
-		await settle();
+		await nextMoment();
 		expect(page.held()).toBe(0);
 	});
 

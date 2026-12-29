@@ -1,3 +1,4 @@
+import { command } from "../shell/gitRepository.testKit.js";
 import {
 	link,
 	mkdir,
@@ -11,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { localRuntime } from "../runtime/registry.js";
-import { runGit, type GitCommand } from "../shell/git.js";
+import { runGit } from "../shell/git.js";
 import {
 	placeFrom,
 	readFolderIdentity,
@@ -20,19 +21,6 @@ import {
 import type { Runtime } from "../runtime/runtime.js";
 import { trustUnitOf } from "./folderTrust.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
-
-const command: GitCommand = {
-	runtime: localRuntime(),
-	git: "git",
-	addedEnvironment: {
-		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_CONFIG_SYSTEM: "/dev/null",
-		GIT_AUTHOR_NAME: "DevHub Test",
-		GIT_AUTHOR_EMAIL: "test@example.com",
-		GIT_COMMITTER_NAME: "DevHub Test",
-		GIT_COMMITTER_EMAIL: "test@example.com",
-	},
-};
 
 describe("readFolderIdentity, against a real git", () => {
 	let parent: string;
@@ -296,7 +284,11 @@ describe("readFolderIdentity, against a real git", () => {
 
 	it("refuses an answer that is not four absolute lines (a git older than 2.31)", () => {
 		expect(() =>
-			placeFrom("--path-format=absolute\n\n.git\n.git\n/x\n", "/x"),
+			placeFrom(
+				"--path-format=absolute\n\n.git\n.git\n/x\n",
+				localRuntime(),
+				"/x",
+			),
 		).toThrow(/git 2\.31 or newer/);
 	});
 });

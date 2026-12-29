@@ -5,9 +5,9 @@
  * Nothing it says has a value.
  */
 
+import { aLoginEntry } from "./logins.testKit.js";
 import { handedOut } from "./handedOut.js";
 import { SecretValue } from "./secretValue.js";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +24,7 @@ import type { BoardNotice } from "../shell/noticeBoard.js";
 import { addLogin, LoginBook } from "./logins.js";
 import { SecretDesk, type NamedSecret } from "./secretDesk.js";
 import { PassphraseBook } from "./ssh/passphrases.js";
-import { opensshKeyText } from "./ssh/sshKeys.js";
+import { writeKey } from "./ssh/sshKeys.testKit.js";
 
 /** Test values: no secret. */
 const VALUE = "value-for-tests-only";
@@ -106,8 +106,13 @@ function setup(
 		},
 		home: state,
 		notices: {
-			report: (notice) => notices.set(notice.key ?? "", notice),
-			again: (key) => again.push(key),
+			report: (notice) => {
+				notices.set(notice.key ?? "", notice);
+				return notices.size;
+			},
+			again: (key) => {
+				again.push(String(key));
+			},
 			resolve: (key) => {
 				notices.delete(key);
 			},
@@ -155,10 +160,7 @@ function setup(
 /** A key file, with `passphrase` when given one. */
 function keyFile(passphrase?: string): string {
 	const path = join(state, "id_ed25519");
-	const { privateKey } = generateKeyPairSync("ed25519");
-	writeFileSync(path, opensshKeyText(privateKey, "laptop", passphrase), {
-		mode: 0o600,
-	});
+	writeKey(path, "laptop", passphrase);
 	return path;
 }
 
@@ -256,12 +258,11 @@ describe("while a record of what is kept cannot be read", () => {
 		await addLogin(
 			logins,
 			store,
-			{
+			aLoginEntry({
 				ref: WEB,
 				origins: ["https://console.example.com"],
 				user: "alice",
-				hints: [],
-			},
+			}),
 			new SecretValue(VALUE),
 		);
 		await desk.save({
@@ -404,12 +405,11 @@ describe("what the page lists", () => {
 		await addLogin(
 			logins,
 			store,
-			{
+			aLoginEntry({
 				ref: "devhub://web/console",
 				origins: ["https://console.example.com"],
 				user: "alice",
-				hints: [],
-			},
+			}),
 			new SecretValue(VALUE),
 		);
 		const found = await row("devhub://web/console");
@@ -539,12 +539,11 @@ describe("removing", () => {
 		await addLogin(
 			logins,
 			store,
-			{
+			aLoginEntry({
 				ref: "devhub://web/console",
 				origins: ["https://console.example.com"],
 				user: "alice",
-				hints: [],
-			},
+			}),
 			new SecretValue(VALUE),
 		);
 		used.set("devhub://web/console", 1_000);

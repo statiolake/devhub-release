@@ -8,9 +8,15 @@
  * ex line is one undo step however many cursors there are.
  */
 
+import { byCodeUnit } from "../../../../model/nameOrder";
+import { valueToPut } from "../../actions/put";
+import { lineWithin } from "../../buffer";
+import { primaryOf } from "../../types";
 import { parseAddress } from "../parse";
 import { keysOfText } from "../../keys";
 import {
+  wholeLines,
+  linesIn,
   fromEnds,
   type LineSpan,
   mergeSharing,
@@ -20,19 +26,28 @@ import { LineReader, mayDelimit } from "../../../../model/lineHead";
 import { vimError } from "../../../../model/vimErrors";
 import { failureText } from "../../../../model/failure";
 import type { ExCommand, ExContext, AfterEdits } from "../../context";
+import { joinRun } from "../../actions/join";
 import { onEachLine } from "../../eachLine";
 import { setIndent, shiftLines } from "../../indents";
 import { expandtab, shiftwidth, tabstop } from "../../options/indent";
-import { startOfLine } from "../../options/startofline";
+import { onLine, startOfLine } from "../../options/startofline";
 import { textwidth } from "../../options/textwidth";
 import { formatSettings } from "../../options/formatoptions";
-import { indentOfCells, joinRules, joinStep } from "../../textFormat";
-import { defineEx, type ExEntry } from "../../registry";
+import { indentOfCells, joinRules } from "../../textFormat";
+import { defineEx, defineExAs, type ExEntry } from "../../registry";
 import { compiled, patternOf, matchCaseFor } from "../../search";
-import { vcolOf, indentOf } from "../../text";
+import { vcolOf, indentOf, withoutTrailingBlanks, isBlank } from "../../text";
 import type { Key } from "../../types";
 import { exSpans, primarySpan, resolveCommand } from "../dispatch";
-import { editLines, firstNonBlankOf } from "../../targets";
+import { editLines, firstNonBlankOf, linesBetween } from "../../targets";
+
+/** The whole lines of `spans` as a register holds them, one value for each. */
+function linesOfSpans(ctx: ExContext, spans: readonly LineSpan[]) {
+  return {
+    type: "line" as const,
+    values: spans.map((s) => linesBetween(ctx.buffer, s.start, s.end)),
+  };
+}
 
 /** `:{n}`: a line that is only a range goes to its last line (`startOfLine`). */
 export const gotoLine = defineEx({
@@ -43,23 +58,13 @@ export const gotoLine = defineEx({
   run(ctx, command) {
     const spans = command.spans ?? [];
     const last = spans[spans.length - 1]?.end ?? 1;
-    const line = Math.min(Math.max(last, 1), ctx.buffer.getLineCount());
-    const primary = ctx.cursors.cursors[ctx.cursors.primary];
+    const line = lineWithin(ctx.buffer, last);
     ctx.markJump();
-    ctx.placeCursors([{ lineNumber: line, x: startOfLine(ctx, primary) }], 0);
+    ctx.placeCursors([onLine(ctx, ctx.cursors.primary, line)], 0);
   },
 });
 
 // ---- helpers ---------------------------------------------------------------------
-
-/** The lines `start`..`end` of the buffer. */
-function linesOf(ctx: ExContext, span: LineSpan): string[] {
-  const out: string[] = [];
-  for (let l = span.start; l <= span.end; l++) {
-    out.push(ctx.buffer.getLineContent(l));
-  }
-  return out;
-}
 
 /** The register a command was given: `undefined` for none, else a name that may be written. */
 function writableRegister(
@@ -91,10 +96,7 @@ export const del = defineEx({
     const register = writableRegister(ctx, command);
     if (!register) return;
     const spans = exSpans(ctx, command, ".");
-    ctx.registers.delete(register.name, {
-      type: "line",
-      values: spans.map((s) => linesOf(ctx, s)),
-    });
+    ctx.registers.delete(register.name, linesOfSpans(ctx, spans));
     const groups = mergeTouching(spans);
     for (const group of groups) editLines(ctx, group.start, group.end, []);
     // The cursor goes to the line that is now where the lines were, at its
@@ -126,10 +128,7 @@ export const yank = defineEx({
     const register = writableRegister(ctx, command);
     if (!register) return;
     const spans = exSpans(ctx, command, ".");
-    ctx.registers.yank(register.name, {
-      type: "line",
-      values: spans.map((s) => linesOf(ctx, s)),
-    });
+    ctx.registers.yank(register.name, linesOfSpans(ctx, spans));
   },
 });
 
@@ -190,7 +189,12 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
   const inserted = pairs.map(({ span, dest }) => {
     const noop = move && (dest === span.start - 1 || dest === span.end);
     if (noop) return undefined;
-    return editLines(ctx, dest + 1, dest, linesOf(ctx, span));
+    return editLines(
+      ctx,
+      dest + 1,
+      dest,
+      linesBetween(ctx.buffer, span.start, span.end),
+    );
   });
   if (move) {
     // Only what was moved is cut out; a span moved next to itself stays.
@@ -201,7 +205,7 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
     for (const group of mergeTouching(moved))
       editLines(ctx, group.start, group.end, []);
   }
-  const x = startOfLine(ctx, ctx.cursors.cursors[ctx.cursors.primary]);
+  const x = startOfLine(ctx, primaryOf(ctx.cursors));
   const places = pairs.map(({ span, dest }, i) => {
     const edit = inserted[i];
     return (after: AfterEdits) => {
@@ -252,16 +256,7 @@ export const move = moveEntry;
 export const copy = copyEntry;
 
 /** `:t` is `:copy` under its other name. */
-export const copyT = defineEx({
-  name: "t",
-  title: "行を指定した行の下に複製する（:copy と同じ）",
-  english: "Copy lines below the given line (same as :copy)",
-  range: true,
-  zero: true,
-  bar: true,
-  args: "required",
-  run: (ctx, command) => copyOrMove(ctx, command, false),
-});
+export const copyT = defineExAs(copyEntry, "t");
 
 // ---- :j --------------------------------------------------------------------------
 
@@ -291,28 +286,7 @@ export const join = defineEx({
       return;
     }
     const rules = joinRules(formatSettings(ctx), !command.bang);
-    for (const run of runs) {
-      let joined = ctx.buffer.getLineContent(run.start);
-      for (let line = run.start; line < run.end; line++) {
-        const next = ctx.buffer.getLineContent(line + 1);
-        const { drop, separator } = joinStep(
-          joined,
-          ctx.buffer.getLineContent(line),
-          next,
-          rules,
-        );
-        ctx.edit(
-          {
-            startLineNumber: line,
-            startColumn: ctx.buffer.getLineMaxColumn(line),
-            endLineNumber: line + 1,
-            endColumn: drop + 1,
-          },
-          separator,
-        );
-        joined += separator + next.slice(drop);
-      }
-    }
+    for (const run of runs) joinRun(ctx, run.start, run.end, rules);
     let removed = 0;
     ctx.placeCursors(
       runs.map((run) => {
@@ -403,11 +377,8 @@ export const put = defineEx({
       ctx.error(vimError.registerName(name));
       return;
     }
-    const value = ctx.registers.get(name);
-    if (!value) {
-      ctx.error(vimError.nothingInRegister(name ?? '"'));
-      return;
-    }
+    const value = valueToPut(ctx, name);
+    if (!value) return;
     const spans = exSpans(ctx, command, ".");
     const each = ctx.registers.forPut(value, spans.length);
     const last = ctx.buffer.getLineCount();
@@ -460,11 +431,7 @@ export const normal = defineEx({
       if (!run()) ctx.fail();
       return;
     }
-    const lines: number[] = [];
-    for (const span of command.spans) {
-      for (let l = span.start; l <= span.end; l++) lines.push(l);
-    }
-    onEachLine(ctx, lines, run);
+    onEachLine(ctx, linesIn(command.spans), run);
   },
 });
 
@@ -499,7 +466,7 @@ function parseSortArgs(args: string): SortOptions | string {
   let pattern: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const c = args[i];
-    if (c === " " || c === "\t") continue;
+    if (isBlank(c)) continue;
     if (c === "i") ignoreCase = true;
     else if (c === "l") continue;
     else if (c === "u") unique = true;
@@ -558,7 +525,7 @@ export const sort = defineEx({
     const spans = exSpans(ctx, command, "%");
     let first: number | undefined;
     for (const span of spans) {
-      const original = linesOf(ctx, span);
+      const original = linesBetween(ctx.buffer, span.start, span.end);
       const items: SortLine[] = original.map((text, index) => {
         let key = text;
         let unmatched = false;
@@ -600,9 +567,7 @@ export const sort = defineEx({
                   : 1;
           } else result = a.value < b.value ? -1 : a.value > b.value ? 1 : 0;
         } else {
-          const x = fold(a.key);
-          const y = fold(b.key);
-          result = x < y ? -1 : x > y ? 1 : 0;
+          result = byCodeUnit(fold(a.key), fold(b.key));
         }
         return result || a.index - b.index;
       };
@@ -625,15 +590,7 @@ export const sort = defineEx({
       first ??= span.start;
       const next = ordered.map((i) => i.text);
       if (next.join("\n") === original.join("\n")) continue;
-      ctx.edit(
-        {
-          startLineNumber: span.start,
-          startColumn: 1,
-          endLineNumber: span.end,
-          endColumn: ctx.buffer.getLineMaxColumn(span.end),
-        },
-        next.join("\n"),
-      );
+      ctx.edit(wholeLines(ctx.buffer, span.start, span.end), next.join("\n"));
     }
     ctx.placeCursors(
       spans.map((span) => (after) => firstNonBlankOf(after.buffer, span.start)),
@@ -692,15 +649,7 @@ export const retab = defineEx({
         }
         out += text.slice(from);
         if (out === text) continue;
-        ctx.edit(
-          {
-            startLineNumber: l,
-            startColumn: 1,
-            endLineNumber: l,
-            endColumn: text.length + 1,
-          },
-          out,
-        );
+        ctx.edit(wholeLines(ctx.buffer, l, l), out);
       }
     }
   },
@@ -711,7 +660,7 @@ export const retab = defineEx({
 /** The cells of a line's text after its indent, trailing blanks left out. */
 function textCells(ctx: ExContext, text: string): number {
   const indent = indentOf(text);
-  const body = text.slice(indent.length).replace(/[ \t]+$/u, "");
+  const body = withoutTrailingBlanks(text.slice(indent.length));
   if (body === "") return 0;
   return (
     vcolOf(text, indent.length + body.length, ctx.option(tabstop)) -

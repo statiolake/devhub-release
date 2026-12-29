@@ -178,6 +178,14 @@ export class MuxSessions {
 	}
 }
 
+/** Whether the master, itself connected, refused one more session (`stderr`). */
+export function isSessionRefused(stderr: Uint8Array): boolean {
+	return Buffer.from(stderr)
+		.toString("utf8")
+		.toLowerCase()
+		.includes("session open refused");
+}
+
 /**
  * Whether ssh's own multiplexing is what refused, rather than the host.
  *
@@ -194,7 +202,7 @@ export function isMuxFailure(result: ExecResult): boolean {
 		said.includes("mux_client") ||
 		said.includes("control socket connect") ||
 		said.includes("multiplexing") ||
-		said.includes("session open refused")
+		isSessionRefused(result.stderr)
 	);
 }
 

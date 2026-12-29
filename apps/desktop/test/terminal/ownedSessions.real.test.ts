@@ -5,6 +5,13 @@
  * earlier DevHub left is taken in with its programs running on.
  */
 
+import {
+  aTmuxRuntime,
+  marking,
+  OWNER,
+  OTHER_OWNER,
+} from "../../src/main/terminal/tmux.testKit";
+import { anAgentId, aWorkspaceId } from "../../src/model/ids.testKit";
 import { needs } from "../../src/model/needs.testKit";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +23,6 @@ import {
 } from "../../src/main/pty/tmux/legacySessions";
 import { PTY_SESSION } from "../../src/main/pty/tmux/names";
 import { tmuxPtyServers } from "../../src/main/pty/tmux/tmuxPtyServer";
-import { TmuxTerminalRuntime } from "../../src/main/terminal/tmux";
 import { isMarked } from "../../src/main/terminal/tmuxSessions";
 import {
   stopFixtures,
@@ -24,8 +30,6 @@ import {
   serverUp,
   deadline,
   localAdapter,
-  OWNER,
-  OTHER_OWNER,
   listAgents,
   FIRST_PTY,
   tmuxOutside,
@@ -117,8 +121,8 @@ describe(
       const test = fixture("quitkeeps");
       mkdirSync(join(test.home, "workspace"), { recursive: true });
       const root = realpathSync(join(test.home, "workspace"));
-      const workspaceId = "00000000-0000-4000-8000-000000000046";
-      const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab0";
+      const workspaceId = aWorkspaceId("00000000-0000-4000-8000-000000000046");
+      const agentId = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab0");
 
       const sessions = new AgentSessions(
         tmuxPtyServers(localAdapter(test.runtime)),
@@ -136,22 +140,10 @@ describe(
       // adopts what is there rather than rebuilding it, which is only true if
       // quitting left it there.
       const relaunched = fixture("quitkeeps2");
-      const adopted = new TmuxTerminalRuntime({
-        owner: OWNER,
-        historyLines: () => 2000,
-        named: () => ({ workspaces: new Set(), agents: new Set() }),
-        context: { home: test.home, environment: { ...process.env } },
-        tmux: {
-          kind: "resolved",
-          path: TMUX as string,
-          environment: {},
-        },
-        shell: () => "",
-        tmuxArgs: [],
-        effectiveSocketName: test.socket,
-        timeoutMs: 10_000,
-        scratchDirectory: relaunched.home,
-      });
+      const adopted = aTmuxRuntime(
+        { home: test.home, socket: test.socket, tmux: TMUX as string },
+        { scratchDirectory: relaunched.home },
+      );
 
       const { sessions: after } = await adopted.server.look(
         adopted.server.calls(test.socket, test.cancel),
@@ -172,22 +164,10 @@ describe(
       await serverUp(test);
       // A second Mac's DevHub on the same host: the same socket and home,
       // another owner id.
-      const other = new TmuxTerminalRuntime({
-        owner: OTHER_OWNER,
-        historyLines: () => 2000,
-        named: () => ({ workspaces: new Set(), agents: new Set() }),
-        context: { home: test.home, environment: { ...process.env } },
-        tmux: {
-          kind: "resolved",
-          path: TMUX as string,
-          environment: {},
-        },
-        shell: () => "",
-        tmuxArgs: [],
-        effectiveSocketName: test.socket,
-        timeoutMs: 10_000,
-        scratchDirectory: fixture("owners2").home,
-      });
+      const other = aTmuxRuntime(
+        { home: test.home, socket: test.socket, tmux: TMUX as string },
+        { owner: OTHER_OWNER, scratchDirectory: fixture("owners2").home },
+      );
       const listed = await other.owned.markedSessions();
       const pty = listed.find((one) => one.record.kind === "pty");
       // Whose it is, said: the first DevHub's.
@@ -218,13 +198,15 @@ describe(
       // the owner.
       const name = `ws-${workspaceDigest(root).slice(0, 20)}`;
       tmuxOutside(test.socket, ["new-session", "-d", "-s", name, "-c", root]);
-      for (const [option, value] of [
-        ["@devhub-context", "workspace"],
-        ["@devhub-workspace-id", workspaceId],
-        ["@devhub-root", root],
-        ["@devhub-agent-id", "none"],
-      ] as const)
-        tmuxOutside(test.socket, ["set-option", "-t", name, option, value]);
+      tmuxOutside(
+        test.socket,
+        marking(name, {
+          context: "workspace",
+          workspaceId,
+          root,
+          agentId: "none",
+        }),
+      );
       const before = (await test.runtime.owned.markedSessions()).find(
         (one) => one.record.sessionName === name,
       )!;
@@ -246,15 +228,18 @@ describe(
     });
 
     it("takes in, on its first listing, what a build from before owners left in its Workspaces, programs running on", async () => {
-      const workspaceId = "00000000-0000-4000-8000-000000000081";
+      const workspaceId = aWorkspaceId("00000000-0000-4000-8000-000000000081");
       const strangers = "00000000-0000-4000-8000-000000000082";
-      const named = "00000000-0000-4000-8000-0000000000a1";
+      const named = anAgentId("00000000-0000-4000-8000-0000000000a1");
       const dropped = "00000000-0000-4000-8000-0000000000a2";
       const other = "00000000-0000-4000-8000-0000000000a3";
       const test = fixture("pre-owner-upgrade", undefined, {
         // The state: its Workspace, and one of its two Agents (the other's
         // row was dropped by a build that read it as ended).
-        named: { workspaces: new Set([workspaceId]), agents: new Set([named]) },
+        named: () => ({
+          workspaces: new Set([workspaceId]),
+          agents: new Set([named]),
+        }),
       });
       mkdirSync(join(test.home, "workspace"), { recursive: true });
       const root = realpathSync(join(test.home, "workspace"));
@@ -285,13 +270,15 @@ describe(
           root,
           "sleep 300",
         ]);
-        for (const [option, value] of [
-          ["@devhub-context", context],
-          ["@devhub-workspace-id", workspace],
-          ["@devhub-root", root],
-          ["@devhub-agent-id", agent],
-        ] as const)
-          tmuxOutside(test.socket, ["set-option", "-t", name, option, value]);
+        tmuxOutside(
+          test.socket,
+          marking(name, {
+            context,
+            workspaceId: workspace,
+            root,
+            agentId: agent,
+          }),
+        );
         return Number(
           tmuxRead(test.socket, [
             "display-message",
@@ -375,7 +362,7 @@ describe(
       await launchAgent(
         test.runtime,
         {
-          agentId: "00000000-0000-4000-8000-0000000000f8",
+          agentId: anAgentId("00000000-0000-4000-8000-0000000000f8"),
           workspaceId: FIRST_PTY.workspaceId,
           root: realpathSync(test.home),
         },
@@ -402,8 +389,8 @@ describe(
      */
     it("adopts its own sessions from before the agent-id marker existed", async () => {
       const test = fixture("premarker");
-      const workspaceId = "cccccccc-cccc-4ccc-8ccc-ccccccccccc1";
-      const agentId = "dddddddd-dddd-4ddd-8ddd-ddddddddddd1";
+      const workspaceId = aWorkspaceId("cccccccc-cccc-4ccc-8ccc-ccccccccccc1");
+      const agentId = anAgentId("dddddddd-dddd-4ddd-8ddd-ddddddddddd1");
       const digest = workspaceDigest(test.home);
 
       // Built from outside, exactly as the older DevHub wrote it: the server
@@ -418,19 +405,14 @@ describe(
         test.home,
       ]);
       tmuxOutside(test.socket, ["set-option", "-g", "@devhub-protocol", "1"]);
-      for (const [option, value] of [
-        ["@devhub-context", "global"],
-        ["@devhub-workspace-id", "global"],
-        ["@devhub-root", test.home],
-      ]) {
-        tmuxOutside(test.socket, [
-          "set-option",
-          "-t",
-          SCRATCH_SESSION,
-          option,
-          value,
-        ]);
-      }
+      tmuxOutside(
+        test.socket,
+        marking(SCRATCH_SESSION, {
+          context: "global",
+          workspaceId: "global",
+          root: test.home,
+        }),
+      );
       const workspaceSession = `ws-${digest.slice(0, 20)}`;
       tmuxOutside(test.socket, [
         "new-session",
@@ -440,19 +422,14 @@ describe(
         "-c",
         test.home,
       ]);
-      for (const [option, value] of [
-        ["@devhub-context", "workspace"],
-        ["@devhub-workspace-id", workspaceId],
-        ["@devhub-root", test.home],
-      ]) {
-        tmuxOutside(test.socket, [
-          "set-option",
-          "-t",
-          workspaceSession,
-          option,
-          value,
-        ]);
-      }
+      tmuxOutside(
+        test.socket,
+        marking(workspaceSession, {
+          context: "workspace",
+          workspaceId,
+          root: test.home,
+        }),
+      );
 
       // An absent agent-id marker reads as `none`, so these are DevHub's own
       // sessions and the tuple matches.

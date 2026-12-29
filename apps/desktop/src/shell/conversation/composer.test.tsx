@@ -13,8 +13,19 @@
  * every call that fails is handed to the page's root.
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import type { PageId } from "../../model/pageId";
+import { aUsage } from "../../model/usage.testKit";
+import { anAgentGoal } from "../../model/goal.testKit";
+import {
+  aSlashCommand,
+  aPendingMessage,
+  aSubagentInfo,
+  aTurnEndEntry,
+  aPendingRequest,
+} from "../../model/conversation.testKit";
 import { sessionId } from "../../model/ids";
-import { aWorkspaceId } from "../../model/ids.testKit";
+import { aWorkspaceId, aPageId } from "../../model/ids.testKit";
 import type { ShownLoop } from "../../model/agentLoop";
 import { displayKeys, hostPlatform } from "../../model/keyNotation";
 import { submitKeys } from "../../editor/page/personKeymap";
@@ -75,7 +86,6 @@ import {
   draw,
   entry,
   fakeActions,
-  installResizeObserver,
   NOT_YET,
   openSetting,
   settingPicker,
@@ -92,8 +102,11 @@ import {
 } from "./transcripts.fixture";
 import { readSheet } from "../../../test/sheet";
 
+/** The bytes every PNG begins with: what a picture is told by. */
+const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+const PNG_SIGNATURE_BASE64 = "iVBORw0KGgo=";
+
 beforeAll(() => {
-  installResizeObserver();
   // Nor any layout to scroll.
   Element.prototype.scrollIntoView = vi.fn();
 });
@@ -108,20 +121,18 @@ const COMMANDS: readonly SlashCommand[] = [
     argumentHint: "[path]",
     route: "message",
   },
-  {
+  aSlashCommand({
     trigger: "/",
     name: "compact",
     description: "Summarize the conversation so far",
-    argumentHint: undefined,
     route: "message",
-  },
-  {
+  }),
+  aSlashCommand({
     trigger: "/",
     name: "model",
     description: "Choose the model",
-    argumentHint: undefined,
     route: "model",
-  },
+  }),
 ];
 
 const SESSION: SessionFacts = {
@@ -145,12 +156,7 @@ const SESSION: SessionFacts = {
 const waitingFor = (id: string, text: string): ConversationEvent => ({
   type: "pending",
   pending: [
-    {
-      id: pendingId(id),
-      text,
-      images: [],
-      state: { kind: "waiting" },
-    },
+    aPendingMessage({ id: pendingId(id), text, state: { kind: "waiting" } }),
   ],
 });
 
@@ -180,10 +186,6 @@ function press(key: string, init: KeyboardEventInit = {}) {
 }
 
 /** The modifiers of the send key (`field:submit`): ⌘Return on the Mac, Ctrl+Enter off it. */
-const SEND =
-  hostPlatform() === "mac"
-    ? ({ metaKey: true } as const)
-    : ({ ctrlKey: true } as const);
 /** The other platform's chord, which sends nothing here. */
 const OTHER = hostPlatform() === "mac" ? { ctrlKey: true } : { metaKey: true };
 
@@ -230,7 +232,7 @@ describe("sending", () => {
   it("sends on ⌘Return and empties the field in the same frame, answered or not", () => {
     const { actions } = draw(withSession(), silent());
     type("fix the build");
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(actions.send).toHaveBeenCalledWith("fix the build", [], {
       words: "",
     });
@@ -241,14 +243,14 @@ describe("sending", () => {
   it("sends each message typed while DevHub has not answered, in order, and none twice", () => {
     const { actions } = draw(withSession(), silent());
     type("first");
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     // Pressed again on the field the send has emptied: still that send.
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     type("second");
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     // The same words again are a new message.
     type("second");
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(vi.mocked(actions.send).mock.calls).toEqual([
       ["first", [], { words: "" }],
       ["second", [], { words: "" }],
@@ -263,9 +265,9 @@ describe("sending", () => {
       silent(),
     );
     type("only once");
-    press("Enter", SEND);
-    press("Enter", { ...SEND, repeat: true });
-    press("Enter", { ...SEND, repeat: true });
+    press("Enter", COMMAND_HELD);
+    press("Enter", { ...COMMAND_HELD, repeat: true });
+    press("Enter", { ...COMMAND_HELD, repeat: true });
     expect(actions.send).toHaveBeenCalledOnce();
     expect(actions.sendPendingNow).not.toHaveBeenCalled();
   });
@@ -287,20 +289,20 @@ describe("sending", () => {
     type("not yet");
     press("Enter", OTHER);
     press("Enter", { altKey: true });
-    press("Enter", { ...SEND, shiftKey: true });
+    press("Enter", { ...COMMAND_HELD, shiftKey: true });
     expect(actions.send).not.toHaveBeenCalled();
   });
 
   it("sends nothing while an input method is composing", () => {
     const { actions } = draw(withSession());
     type("にほんご");
-    press("Enter", { ...SEND, isComposing: true });
-    press("Enter", { ...SEND, keyCode: 229 });
+    press("Enter", { ...COMMAND_HELD, isComposing: true });
+    press("Enter", { ...COMMAND_HELD, keyCode: 229 });
     fireEvent.compositionStart(composer());
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(actions.send).not.toHaveBeenCalled();
     fireEvent.compositionEnd(composer());
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(actions.send).toHaveBeenCalledOnce();
   });
 
@@ -319,7 +321,7 @@ describe("sending", () => {
   it("sends nothing that is only whitespace", () => {
     const { actions } = draw(withSession());
     type("   \n ");
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(actions.send).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "送信" })).toBeDisabled();
   });
@@ -337,7 +339,7 @@ describe("sending", () => {
     });
     draw(withSession(), actions);
     type("do not lose this");
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     composer().focus();
     type("typed since");
     composer().setSelectionRange(5, 5);
@@ -363,7 +365,7 @@ describe("sending", () => {
     });
     draw(withSession(), actions);
     type("first");
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     // The very words sent, typed again: they are not the ones sent.
     type("first");
     await act(async () => {
@@ -375,7 +377,7 @@ describe("sending", () => {
   it("sends mid-turn too: the CLI decides what a message during a turn means", () => {
     const { actions } = draw(withSession([RUNNING]));
     type("also check the tests");
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(actions.send).toHaveBeenCalledWith("also check the tests", [], {
       words: "",
     });
@@ -392,13 +394,11 @@ describe("a goal", () => {
         goals: { by: "cli", pause: true, budget: true },
         commands: [
           ...base.session.commands,
-          {
+          aSlashCommand({
             trigger: "/" as const,
             name: "goal",
-            description: "",
-            argumentHint: undefined,
             route: "goal" as const,
-          },
+          }),
         ],
       },
     } as Transcript;
@@ -416,7 +416,7 @@ describe("a goal", () => {
     });
     draw(withGoal(), actions);
     type("/goal ship it");
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(actions.goal).toHaveBeenCalledWith(
       { action: "set", objective: "ship it", tokenBudget: undefined },
       "typed",
@@ -434,7 +434,7 @@ describe("a goal", () => {
   it("the CLI's goal does not take stays in the field, with why", async () => {
     const { actions } = draw(withGoal());
     type("/goal");
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     await waitFor(() => expect(actions.reportFailure).toHaveBeenCalledOnce());
     expect(actions.goal).not.toHaveBeenCalled();
     expect(composer()).toHaveValue("/goal");
@@ -450,15 +450,12 @@ describe("a goal over the composer", () => {
         ...base.session,
         goals: { by: "devhub", pause: true, budget: false },
       },
-      goal: {
+      goal: anAgentGoal({
         objective: "ship it",
         status: "check-failed",
-        tokensUsed: undefined,
-        tokenBudget: undefined,
-        timeUsedSeconds: undefined,
         checks: 2,
         lastReason: "no answer came",
-      },
+      }),
     });
     const row = screen.getByRole("status", { name: /^目標 \(確認に失敗\)/ });
     expect(row).toHaveTextContent("DevHub が 2 回確認して未達");
@@ -476,15 +473,12 @@ describe("a goal over the composer", () => {
         ...base.session,
         goals: { by: "devhub", pause: true, budget: false },
       },
-      goal: {
+      goal: anAgentGoal({
         objective: "ship it",
         status: "complete",
-        tokensUsed: undefined,
-        tokenBudget: undefined,
-        timeUsedSeconds: undefined,
         checks: 2,
         lastReason: "every test passes",
-      },
+      }),
     });
     const row = screen.getByRole("status", { name: /^目標 \(達成\)/ });
     expect(row).toHaveTextContent("DevHub が確認");
@@ -499,16 +493,13 @@ describe("a goal over the composer", () => {
         ...base.session,
         goals: { by: "devhub", pause: true, budget: false },
       },
-      goal: {
+      goal: anAgentGoal({
         objective: "ship it",
         status: "check-waiting",
-        tokensUsed: undefined,
-        tokenBudget: undefined,
-        timeUsedSeconds: undefined,
         checks: 0,
         lastReason: "no answer came",
         retryAt: Date.now() + 60_000,
-      },
+      }),
     });
     const row = screen.getByRole("status", { name: /再試行待ち/ });
     expect(row).toHaveTextContent(/次回 .*DevHub が確認/);
@@ -537,7 +528,7 @@ describe("a loop", () => {
   it("is asked for by its line, whatever the Agent's own commands are", () => {
     const { actions } = draw(withSession());
     type("/loop 10m look at the build");
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(actions.loop).toHaveBeenCalledWith({
       action: "set",
       instruction: "look at the build",
@@ -673,7 +664,7 @@ describe("when the conversation takes no input", () => {
       // The settings are the CLI's: they wait for it.
       expect(screen.getByRole("combobox", { name: "モデル" })).toBeDisabled();
       type("later");
-      press("Enter", SEND);
+      press("Enter", COMMAND_HELD);
       expect(actions.send).toHaveBeenCalledWith("later", [], { words: "" });
     }
   });
@@ -781,7 +772,7 @@ describe("slash commands", () => {
     type("/rev");
     press("Enter", { isComposing: true });
     expect(composer()).toHaveValue("/rev");
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(actions.send).toHaveBeenCalledWith("/rev", [], { words: "" });
   });
 
@@ -812,7 +803,7 @@ describe("slash commands", () => {
     const { actions } = draw(withSession());
     type("/zzz");
     expect(screen.queryByRole("listbox")).toBeNull();
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(actions.send).toHaveBeenCalledWith("/zzz", [], { words: "" });
   });
 });
@@ -820,20 +811,18 @@ describe("slash commands", () => {
 describe("skills", () => {
   const SKILLS: readonly SlashCommand[] = [
     ...COMMANDS,
-    {
+    aSlashCommand({
       trigger: "$",
       name: "release-notes",
       description: "Write release notes",
-      argumentHint: undefined,
       route: "message",
-    },
-    {
+    }),
+    aSlashCommand({
       trigger: "$",
       name: "skill-creator",
       description: "Create a skill",
-      argumentHint: undefined,
       route: "message",
-    },
+    }),
   ];
   const withSkills = () => withSession([], { ...SESSION, commands: SKILLS });
 
@@ -884,13 +873,11 @@ describe("history", () => {
     entryEvent(user("u4", "second thing")),
     entryEvent(
       tool("task", "タスク", {
-        spawns: {
+        spawns: aSubagentInfo({
           label: "Explore",
           prompt: "",
-          model: undefined,
           state: "succeeded",
-          takesMessages: false,
-        },
+        }),
       }),
     ),
     entryEvent(user("sub", "a subagent's prompt", "person", "task")),
@@ -1015,7 +1002,7 @@ describe("focus", () => {
   });
 
   describe("beside another pane of the window", () => {
-    const pane = (page: string): ChildIdentity => ({
+    const pane = (page: PageId): ChildIdentity => ({
       kind: "page",
       workspaceId: aWorkspaceId("w"),
       of: page === "1" ? "terminal" : "agent",
@@ -1038,8 +1025,8 @@ describe("focus", () => {
       const other = document.createElement("div");
       other.append(terminal);
       document.body.append(other);
-      registerRegion(pane("1"), other);
-      registerRegion(pane("2"), drawn.container);
+      registerRegion(pane(aPageId("1")), other);
+      registerRegion(pane(aPageId("2")), drawn.container);
       return { ...drawn, terminal };
     };
     afterEach(() => {
@@ -1050,7 +1037,7 @@ describe("focus", () => {
     it("leaves the keyboard with someone typing there when the conversation becomes able to take input", () => {
       const { redraw, terminal } = beside(BROKEN);
       expect(composer()).toBeDisabled();
-      place({ identity: pane("1"), sequence: 1 });
+      place({ identity: pane(aPageId("1")), sequence: 1 });
       expect(terminal).toHaveFocus();
       redraw(withSession());
       expect(composer()).toBeEnabled();
@@ -1059,7 +1046,7 @@ describe("focus", () => {
 
     it("takes the keyboard once it can when the person opened it before then", () => {
       const { redraw, container } = beside(BROKEN);
-      place({ identity: pane("2"), sequence: 1 });
+      place({ identity: pane(aPageId("2")), sequence: 1 });
       expect(container).toHaveFocus();
       redraw(withSession());
       expect(composer()).toHaveFocus();
@@ -1164,10 +1151,9 @@ describe("the header", () => {
       withSession([
         {
           type: "usage",
-          usage: {
+          usage: aUsage({
             inputTokens: 10,
             outputTokens: 930,
-            cachedInputTokens: undefined,
             contextTokens: 170_000,
             contextWindow: 200_000,
             costUsd: 1.234,
@@ -1179,7 +1165,7 @@ describe("the header", () => {
                 resetsAt: undefined,
               },
             ],
-          },
+          }),
         },
       ]),
     );
@@ -1209,13 +1195,12 @@ describe("/resume", () => {
     ...SESSION,
     commands: [
       ...COMMANDS,
-      {
+      aSlashCommand({
         trigger: "/",
         name: "resume",
         description: "Go on with an earlier session in this Workspace",
-        argumentHint: undefined,
         route: "resume",
-      },
+      }),
     ],
   });
 
@@ -1224,7 +1209,7 @@ describe("/resume", () => {
     draw(resumable, actions);
     fireEvent.change(composer(), { target: { value: "/resume" } });
     fireEvent.keyDown(composer(), { key: "Escape" });
-    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.openResume).toHaveBeenCalledOnce();
     expect(actions.send).not.toHaveBeenCalled();
     expect(composer()).toHaveValue("");
@@ -1248,20 +1233,19 @@ describe("/mcp", () => {
         ...SESSION,
         commands: [
           ...COMMANDS,
-          {
+          aSlashCommand({
             trigger: "/",
             name: "mcp",
             description: "MCP サーバー",
-            argumentHint: undefined,
             route: "mcp",
-          },
+          }),
         ],
       }),
       actions,
     );
     fireEvent.change(composer(), { target: { value: "/mcp" } });
     fireEvent.keyDown(composer(), { key: "Escape" });
-    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.openMcp).toHaveBeenCalledOnce();
     expect(actions.send).not.toHaveBeenCalled();
   });
@@ -1272,14 +1256,13 @@ describe("/restart", () => {
     ...SESSION,
     commands: [
       ...COMMANDS,
-      {
+      aSlashCommand({
         trigger: "/",
         name: "restart",
         description:
           "Restart the session: start the CLI again, reconnecting its MCP servers",
-        argumentHint: undefined,
         route: "restart",
-      },
+      }),
     ],
   });
 
@@ -1288,7 +1271,7 @@ describe("/restart", () => {
     draw(restartable, actions);
     fireEvent.change(composer(), { target: { value: "/restart" } });
     fireEvent.keyDown(composer(), { key: "Escape" });
-    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.restart).toHaveBeenCalledOnce();
     expect(actions.send).not.toHaveBeenCalled();
     expect(composer()).toHaveValue("");
@@ -1302,7 +1285,7 @@ describe("/restart", () => {
     draw(restartable, actions);
     fireEvent.change(composer(), { target: { value: "/restart" } });
     fireEvent.keyDown(composer(), { key: "Escape" });
-    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
     await waitFor(() =>
       expect(actions.reportFailure).toHaveBeenCalledWith(refused),
     );
@@ -1478,18 +1461,16 @@ describe("messages waiting to be sent", () => {
   const HELD: ConversationEvent = {
     type: "pending",
     pending: [
-      {
+      aPendingMessage({
         id: pendingId("held:1"),
         text: "look at the tests",
-        images: [],
         state: { kind: "waiting" },
-      },
-      {
+      }),
+      aPendingMessage({
         id: pendingId("held:2"),
         text: "and the docs",
-        images: [],
         state: { kind: "stands", failure: "the host is gone" },
-      },
+      }),
     ],
   };
   function waiting() {
@@ -1512,13 +1493,13 @@ describe("messages waiting to be sent", () => {
 
   it("sends the oldest now on ⌘Return in an empty composer, and leaves a typed message to be queued", async () => {
     const { actions } = draw(withSession([RUNNING, HELD]));
-    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.sendPendingNow).toHaveBeenCalledTimes(1);
     expect(actions.sendPendingNow).toHaveBeenCalledWith(pendingId("held:1"));
     expect(actions.send).not.toHaveBeenCalled();
     await act(async () => {});
     type("one more");
-    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.sendPendingNow).toHaveBeenCalledTimes(1);
     expect(actions.send).toHaveBeenCalledWith("one more", [], { words: "" });
   });
@@ -1542,12 +1523,11 @@ describe("messages waiting to be sent", () => {
         {
           type: "pending",
           pending: [
-            {
+            aPendingMessage({
               id: pendingId("held:1"),
               text: long,
-              images: [],
               state: { kind: "waiting" },
-            },
+            }),
           ],
         },
       ]),
@@ -1577,16 +1557,16 @@ describe("messages waiting to be sent", () => {
     vi.mocked(actions.sendPendingNow).mockImplementation(
       () => new Promise<void>(() => undefined),
     );
-    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.sendPendingNow).toHaveBeenCalledWith(pendingId("held:1"));
     type("one more");
-    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.send).toHaveBeenCalledWith("one more", [], { words: "" });
   });
 
   it("does nothing on ⌘Return in an empty composer with nothing waiting", () => {
     const { actions } = draw(withSession([RUNNING]));
-    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    fireEvent.keyDown(composer(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.sendPendingNow).not.toHaveBeenCalled();
     expect(actions.send).not.toHaveBeenCalled();
   });
@@ -1650,12 +1630,11 @@ describe("messages waiting to be sent", () => {
         {
           type: "pending",
           pending: [
-            {
+            aPendingMessage({
               id: pendingId("held:1"),
               text: "first",
-              images: [],
               state: { kind: "waiting" },
-            },
+            }),
           ],
         },
       ]),
@@ -1671,13 +1650,8 @@ describe("messages waiting to be sent", () => {
       text: string,
       origin: InjectedOrigin,
       state: PendingMessage["state"] = { kind: "waiting" },
-    ): PendingMessage => ({
-      id: pendingId(id),
-      text,
-      images: [],
-      state,
-      devhub: { origin },
-    });
+    ): PendingMessage =>
+      aPendingMessage({ id: pendingId(id), text, state, devhub: { origin } });
     const events = (last: readonly ConversationEvent[]) =>
       withSession([
         ...last,
@@ -1715,16 +1689,11 @@ describe("messages waiting to be sent", () => {
       events([
         {
           type: "entry",
-          entry: {
-            kind: "turn-end",
+          entry: aTurnEndEntry({
             id: entryId("turn:failed"),
             outcome: "failed",
             detail: "overloaded",
-            usage: undefined,
-            durationMs: undefined,
-            stopped: undefined,
-            answers: [],
-          },
+          }),
         },
       ]),
     );
@@ -1784,7 +1753,7 @@ describe("messages waiting to be sent", () => {
     });
     fireEvent.keyDown(screen.getByLabelText("送信待ちのメッセージ"), {
       key: "Enter",
-      ...SEND,
+      ...COMMAND_HELD,
     });
     expect(actions.editPending).toHaveBeenCalledWith(
       pendingId("held:1"),
@@ -1826,12 +1795,16 @@ describe("messages waiting to be sent", () => {
     for (const init of [{}, { shiftKey: true }]) {
       expect(fireEvent.keyDown(field, { key: "Enter", ...init })).toBe(true);
     }
-    fireEvent.keyDown(field, { key: "Enter", ...SEND, isComposing: true });
+    fireEvent.keyDown(field, {
+      key: "Enter",
+      ...COMMAND_HELD,
+      isComposing: true,
+    });
     fireEvent.compositionStart(field);
-    fireEvent.keyDown(field, { key: "Enter", ...SEND });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     expect(actions.editPending).not.toHaveBeenCalled();
     fireEvent.compositionEnd(field);
-    fireEvent.keyDown(field, { key: "Enter", ...SEND });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     expect(actions.editPending).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "保存" })).toHaveAttribute(
       "title",
@@ -1853,13 +1826,12 @@ describe("messages waiting to be sent", () => {
         css,
       )?.[1] ?? "";
     const pending = rule(".conversation-pending-input");
-    expect(pending).toMatch(/field-sizing:\s*content/);
     expect(pending).toMatch(/min-height:\s*calc\(3lh/);
-    expect(pending).toMatch(/resize:\s*none/);
-    // No taller than the composer's field may grow.
-    const composer = rule(".conversation-composer-input");
-    expect(pending).toMatch(/max-height:\s*40vh/);
-    expect(composer).toMatch(/max-height:\s*40vh/);
+    // It grows as the composer's field does, to the same limit.
+    expect(field).toHaveClass("mac-field-grows");
+    expect(screen.getByLabelText("エージェントへのメッセージ")).toHaveClass(
+      "mac-field-grows",
+    );
   });
 
   it("lets main go of an edit left open when the composer goes away", async () => {
@@ -1922,13 +1894,12 @@ describe("a message to a subagent", () => {
       entryEvent(
         tool("task", "spawnAgent: list src/", {
           status: "running",
-          spawns: {
+          spawns: aSubagentInfo({
             label: "Explorer",
             prompt: "list src/",
-            model: undefined,
             state: "running",
             takesMessages,
-          },
+          }),
         }),
       ),
     ]);
@@ -1937,7 +1908,7 @@ describe("a message to a subagent", () => {
     const { actions } = draw(spawned(true));
     const field = screen.getByLabelText("Explorer へのメッセージ");
     fireEvent.change(field, { target: { value: "look in lib/ too" } });
-    fireEvent.keyDown(field, { key: "Enter", ...SEND });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     expect(actions.instruct).toHaveBeenCalledWith(
       entryId("task"),
       "look in lib/ too",
@@ -1952,10 +1923,10 @@ describe("a message to a subagent", () => {
     fireEvent.change(field, { target: { value: "look in lib/ too" } });
     expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(true);
     fireEvent.compositionStart(field);
-    fireEvent.keyDown(field, { key: "Enter", ...SEND });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     expect(actions.instruct).not.toHaveBeenCalled();
     fireEvent.compositionEnd(field);
-    fireEvent.keyDown(field, { key: "Enter", ...SEND });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     expect(actions.instruct).toHaveBeenCalledOnce();
     expect(
       screen.getByRole("button", { name: "Explorer に送信" }),
@@ -1989,24 +1960,26 @@ describe("an answer typed into a request", () => {
     opened(toolRequest("r1", "t1")),
   ]);
   const ASKING = withSession([
-    opened({
-      id: "q1" as never,
-      entry: undefined,
-      subject: {
-        kind: "question",
-        questions: [
-          {
-            id: "targets",
-            header: "Targets",
-            text: "Where should it run?",
-            options: [{ label: "macOS", description: "", preview: undefined }],
-            multiSelect: true,
-            allowsOther: true,
-          },
-        ],
-      },
-      choices: [],
-    }),
+    opened(
+      aPendingRequest({
+        id: "q1" as never,
+        subject: {
+          kind: "question",
+          questions: [
+            {
+              id: "targets",
+              header: "Targets",
+              text: "Where should it run?",
+              options: [
+                { label: "macOS", description: "", preview: undefined },
+              ],
+              multiSelect: true,
+              allowsOther: true,
+            },
+          ],
+        },
+      }),
+    ),
   ]);
 
   it("is written under the composer's keys in a choice that takes text: Return is a new line, ⌘Return answers", async () => {
@@ -2016,10 +1989,10 @@ describe("an answer typed into a request", () => {
     fireEvent.change(field, { target: { value: "use the clean script" } });
     expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(true);
     fireEvent.compositionStart(field);
-    fireEvent.keyDown(field, { key: "Enter", ...SEND });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     expect(actions.answer).not.toHaveBeenCalled();
     fireEvent.compositionEnd(field);
-    fireEvent.keyDown(field, { key: "Enter", ...SEND });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("r1", {
         kind: "choice",
@@ -2035,9 +2008,13 @@ describe("an answer typed into a request", () => {
     expect(field.tagName).toBe("TEXTAREA");
     fireEvent.change(field, { target: { value: "FreeBSD" } });
     expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(true);
-    fireEvent.keyDown(field, { key: "Enter", ...SEND, isComposing: true });
+    fireEvent.keyDown(field, {
+      key: "Enter",
+      ...COMMAND_HELD,
+      isComposing: true,
+    });
     expect(actions.answer).not.toHaveBeenCalled();
-    fireEvent.keyDown(field, { key: "Enter", ...SEND });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("q1", {
         kind: "answers",
@@ -2092,7 +2069,7 @@ describe("an answer typed into a request", () => {
 
 describe("images", () => {
   const png = (name: string) =>
-    new File([new Uint8Array([137, 80, 78, 71, 13, 10])], name, {
+    new File([new Uint8Array(PNG_SIGNATURE)], name, {
       type: "image/png",
     });
   const box = () =>
@@ -2113,13 +2090,13 @@ describe("images", () => {
     fireEvent.click(screen.getByRole("button", { name: "one.png を削除" }));
     expect(screen.queryByRole("button", { name: "one.png を削除" })).toBeNull();
     type("what is this?");
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(actions.send).toHaveBeenCalledWith(
       "what is this?",
       [
         {
           mediaType: "image/png",
-          source: { kind: "data", base64: "iVBORw0K" },
+          source: { kind: "data", base64: PNG_SIGNATURE_BASE64 },
           label: "two.png",
         },
       ],
@@ -2149,7 +2126,7 @@ describe("images", () => {
       ).toBeInTheDocument(),
     );
     expect(screen.getByRole("button", { name: "送信" })).toBeEnabled();
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(actions.send).toHaveBeenCalledWith(
       "",
       [expect.objectContaining({ label: "drop.png" })],
@@ -2178,13 +2155,13 @@ describe("images", () => {
         screen.getByRole("button", { name: "IMG_0001.png を削除" }),
       ).toBeInTheDocument(),
     );
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(actions.send).toHaveBeenCalledWith(
       "",
       [
         {
           mediaType: "image/png",
-          source: { kind: "data", base64: "iVBORw0K" },
+          source: { kind: "data", base64: PNG_SIGNATURE_BASE64 },
           label: "IMG_0001.png",
         },
       ],
@@ -2212,7 +2189,7 @@ describe("images", () => {
     const { actions } = draw(withSession());
     const made = vi
       .spyOn(diagramCopy, "pngOf")
-      .mockResolvedValue(new Uint8Array([137, 80, 78, 71, 13, 10]));
+      .mockResolvedValue(new Uint8Array(PNG_SIGNATURE));
     onTestFinished(() => made.mockRestore());
     const svg = () => new File(["<svg/>"], "logo.jpg", { type: "image/jpeg" });
     fireEvent.paste(composer(), { clipboardData: { files: [svg()] } });
@@ -2220,13 +2197,13 @@ describe("images", () => {
     expect(made).toHaveBeenCalledWith(
       `data:image/svg+xml;base64,${btoa("<svg/>")}`,
     );
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(actions.send).toHaveBeenCalledWith(
       "",
       [
         {
           mediaType: "image/png",
-          source: { kind: "data", base64: "iVBORw0K" },
+          source: { kind: "data", base64: PNG_SIGNATURE_BASE64 },
           label: "logo.png",
         },
       ],
@@ -2339,7 +2316,7 @@ describe("the unsent draft", () => {
   it("has its pictures again, and says by name which attached one is not kept and why", async () => {
     const image = {
       mediaType: "image/png",
-      source: { kind: "data", base64: "iVBORw0K" },
+      source: { kind: "data", base64: PNG_SIGNATURE_BASE64 },
       label: "kept.png",
     } as const;
     const add = vi.fn(() => Promise.resolve("上限です。"));
@@ -2365,7 +2342,7 @@ describe("the unsent draft", () => {
     fireEvent.paste(composer(), {
       clipboardData: {
         files: [
-          new File([new Uint8Array([137, 80, 78, 71, 13, 10])], "new.png", {
+          new File([new Uint8Array(PNG_SIGNATURE)], "new.png", {
             type: "image/png",
           }),
         ],
@@ -2470,7 +2447,7 @@ describe("the unsent draft", () => {
         expect(actions.send).toHaveBeenCalledWith("kept", [], { words: "" });
       return Promise.resolve();
     });
-    press("Enter", SEND);
+    press("Enter", COMMAND_HELD);
     expect(composer()).toHaveValue("");
     expect(actions.saveDraft).toHaveBeenCalledTimes(1);
     expect(actions.saveDraft).toHaveBeenLastCalledWith("");
@@ -2486,12 +2463,11 @@ describe("the unsent draft", () => {
     const HELD: ConversationEvent = {
       type: "pending",
       pending: [
-        {
+        aPendingMessage({
           id: pendingId("held:1"),
           text: "look at the tests",
-          images: [],
           state: { kind: "waiting" },
-        },
+        }),
       ],
     };
     const { actions } = draw(withSession([RUNNING, HELD]));
@@ -2517,12 +2493,11 @@ describe("the unsent draft", () => {
     const HELD: ConversationEvent = {
       type: "pending",
       pending: [
-        {
+        aPendingMessage({
           id: pendingId("held:1"),
           text: "look at the tests",
-          images: [],
           state: { kind: "waiting" },
-        },
+        }),
       ],
     };
     const { actions } = draw(withSession([RUNNING, HELD]));

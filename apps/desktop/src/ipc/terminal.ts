@@ -12,6 +12,8 @@
  * the main process, the preload, and the page alike.
  */
 
+import type { Brand } from "../model/brand.js";
+import { closeDiagnosticLabel } from "../model/closeFailureWords.js";
 import { type Bridge, call, family, nothing, push } from "./calls.js";
 import {
 	between,
@@ -27,17 +29,23 @@ import {
 import type { ViewRequest } from "./terminalControl.js";
 import { truncateDetail } from "../model/failure.js";
 import { Refusal } from "../model/refusal.js";
-import { isCanonicalUuid } from "../model/ids.js";
+import {
+	type AgentId,
+	type WorkspaceId,
+	isWorkspaceId,
+	isAgentId,
+} from "../model/ids.js";
 import { isPageId, type PageId } from "../model/pageId.js";
+import { hexText } from "../model/hexText.js";
 
 export const TERMINAL_PROTOCOL_VERSION = 1 as const;
 const MAX_SURFACE_KEY_BYTES = 256;
 /** The most columns, and rows, a terminal has: at its attach and after it. */
 export const MAX_CELLS = 500;
+/** The cells `room`, told in cells, holds whole: never under two, which a terminal can draw in. */
+export const cellsHeld = (room: number): number =>
+	Math.max(2, Math.floor(room));
 const MAX_PIXEL = 10_000;
-/** Generations travel as a Number: the exact safe-integer ceiling. */
-export const MAX_TARGET_GENERATION = 9_007_199_254_740_991;
-
 export type TerminalErrorCode =
 	| "invalid_request"
 	| "invalid_surface"
@@ -80,8 +88,8 @@ const ERROR_SUMMARIES: Readonly<Record<TerminalErrorCode, string>> = {
 	runtime_timed_out: "ターミナルのランタイムが時間内に応答しませんでした。",
 	runtime_incompatible: "このバージョンの tmux には対応していません。",
 	workspace_closing: "このワークスペースは閉じる処理中です。",
-	workspace_root_missing: "ワークスペースのフォルダがもう存在しません。",
-	workspace_root_inaccessible: "ワークスペースのフォルダを読み取れません。",
+	workspace_root_missing: closeDiagnosticLabel("root_missing"),
+	workspace_root_inaccessible: closeDiagnosticLabel("root_inaccessible"),
 	host_restarted: "ターミナルのホストが再起動しました。再接続しています。",
 	internal: "ターミナルのランタイムがリクエストを完了できませんでした。",
 };
@@ -142,20 +150,15 @@ export interface TerminalAttachRequest extends TerminalSize {
 	readonly targetGeneration: 0;
 }
 
-export interface TerminalAttachReceipt {
-	readonly schemaVersion: 1;
-	readonly attachmentId: string;
+/** A page's attachment to a surface: which, and the exact client it was handed. */
+export interface AttachedView {
 	readonly surfaceKey: string;
+	readonly attachmentId: AttachmentId;
 	readonly targetGeneration: number;
 }
 
-export type TerminalReceipt = TerminalAttachReceipt;
-
-export interface TerminalDetachRequest {
+export interface TerminalAttachReceipt extends AttachedView {
 	readonly schemaVersion: 1;
-	readonly surfaceKey: string;
-	readonly attachmentId: string;
-	readonly targetGeneration: number;
 }
 
 /**
@@ -189,7 +192,7 @@ export type TerminalResult<T> =
  * resolves it: a key it does not know is refused, so a new kind of surface has
  * to be admitted here on purpose and cannot arrive by accident.
  */
-export const AGENT_SURFACE_PREFIX = "agent:";
+const AGENT_SURFACE_PREFIX = "agent:";
 
 /**
  * A terminal page's surface (`model/layoutTree.ts`): a pane of a
@@ -198,14 +201,14 @@ export const AGENT_SURFACE_PREFIX = "agent:";
 export const PAGE_SURFACE_PREFIX = "page:";
 
 /** The surface key for a Workspace's pane. */
-export function pageSurfaceKey(workspaceId: string, id: string): string {
+export function pageSurfaceKey(workspaceId: WorkspaceId, id: string): string {
 	return `${PAGE_SURFACE_PREFIX}${workspaceId}:${id}`;
 }
 
 /** The Workspace and pane a page's surface key names; undefined for another key. */
 export function pageOfSurface(
 	surfaceKey: string,
-): { readonly workspaceId: string; readonly id: PageId } | undefined {
+): { readonly workspaceId: WorkspaceId; readonly id: PageId } | undefined {
 	if (!surfaceKey.startsWith(PAGE_SURFACE_PREFIX)) return undefined;
 	const [workspaceId, id, ...rest] = surfaceKey
 		.slice(PAGE_SURFACE_PREFIX.length)
@@ -214,11 +217,19 @@ export function pageOfSurface(
 		workspaceId === undefined ||
 		id === undefined ||
 		rest.length > 0 ||
-		!isCanonicalUuid(workspaceId) ||
+		workspaceId === undefined ||
+		!isWorkspaceId(workspaceId) ||
 		!isPageId(id)
 	)
 		return undefined;
 	return { workspaceId, id };
+}
+
+/** The Agent whose surface a key names; undefined for another key. */
+export function agentOfSurface(surfaceKey: string): AgentId | undefined {
+	if (!surfaceKey.startsWith(AGENT_SURFACE_PREFIX)) return undefined;
+	const id = surfaceKey.slice(AGENT_SURFACE_PREFIX.length);
+	return isAgentId(id) ? id : undefined;
 }
 
 /**
@@ -227,15 +238,18 @@ export function pageOfSurface(
  */
 export function linkTargetOfSurface(
 	surfaceKey: string,
-): { readonly workspaceId: string } | { readonly agentId: string } | undefined {
-	if (surfaceKey.startsWith(AGENT_SURFACE_PREFIX))
-		return { agentId: surfaceKey.slice(AGENT_SURFACE_PREFIX.length) };
+):
+	| { readonly workspaceId: WorkspaceId }
+	| { readonly agentId: AgentId }
+	| undefined {
+	const agentId = agentOfSurface(surfaceKey);
+	if (agentId !== undefined) return { agentId };
 	const page = pageOfSurface(surfaceKey);
 	return page === undefined ? undefined : { workspaceId: page.workspaceId };
 }
 
 /** The surface key for an Agent, from its Agent id. */
-export function agentSurfaceKey(agentId: string): string {
+export function agentSurfaceKey(agentId: AgentId): string {
 	return `${AGENT_SURFACE_PREFIX}${agentId}`;
 }
 
@@ -246,9 +260,7 @@ export const terminalSurface = such(
 	text,
 	(key) =>
 		new TextEncoder().encode(key).byteLength <= MAX_SURFACE_KEY_BYTES &&
-		(pageOfSurface(key) !== undefined ||
-			(key.startsWith(AGENT_SURFACE_PREFIX) &&
-				isCanonicalUuid(key.slice(AGENT_SURFACE_PREFIX.length)))),
+		(pageOfSurface(key) !== undefined || agentOfSurface(key) !== undefined),
 	"a terminal's surface",
 );
 
@@ -268,18 +280,27 @@ const attachRequest: Take<TerminalAttachRequest> = exactly({
 	pixelHeight: pixels,
 });
 
+const ATTACHMENT_ID_BYTES = 16;
+
+/** One attachment of a page to a surface: hex, of `random` bytes. */
+export type AttachmentId = Brand<string, "AttachmentId">;
+
+const isAttachmentId = (raw: string): raw is AttachmentId =>
+	/^[0-9a-f]+$/u.test(raw) && raw.length === ATTACHMENT_ID_BYTES * 2;
+
+/** A new one; `attachmentIdentity` takes no other. */
+export const newAttachmentId = (
+	random: (size: number) => Iterable<number>,
+): AttachmentId => hexText(random(ATTACHMENT_ID_BYTES)) as AttachmentId;
+
 /** Whose client it is: what every request but an attach names. */
 export const attachmentIdentity = {
 	surfaceKey: terminalSurface,
-	attachmentId: such(
-		text,
-		(id) => /^[0-9a-f]{32}$/u.test(id),
-		"an attachment's id",
-	),
+	attachmentId: such(text, isAttachmentId, "an attachment's id"),
 	targetGeneration: count,
 };
 
-const detachRequest: Take<TerminalDetachRequest> = exactly({
+const detachRequest: Take<TerminalAttachReceipt> = exactly({
 	schemaVersion,
 	...attachmentIdentity,
 });
@@ -305,7 +326,7 @@ export const TERMINAL_CALLS = family(
 		detach: call<
 			(
 				channelId: string,
-				request: TerminalDetachRequest,
+				request: TerminalAttachReceipt,
 			) => TerminalResult<void>
 		>({
 			heard: takes(["channelId", named], ["request", detachRequest]),
@@ -362,7 +383,7 @@ export interface DevhubTerminalApi
 	): Promise<TerminalResult<void>>;
 	detach(
 		channelId: string,
-		request: TerminalDetachRequest,
+		request: TerminalAttachReceipt,
 	): Promise<TerminalResult<void>>;
 }
 

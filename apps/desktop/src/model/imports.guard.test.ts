@@ -1,9 +1,14 @@
 /**
  * `model/` is what every process shares: main, the pages, the Editor's pure
- * core. A module of it imports only `model/` and `ipc/`, so none of them
- * loads another's code by way of it; and the published API's types
- * (`@devhub/api`'s `devhub.d.ts`), which are DevHub's own: a shape an
- * extension sees too is declared there alone, and it is no code to load.
+ * core. A module of it imports only `model/`, so none of them loads another's
+ * code by way of it; and the published API's types (`@devhub/api`'s
+ * `devhub.d.ts`), which are DevHub's own: a shape an extension sees too is
+ * declared there alone, and it is no code to load.
+ *
+ * `ipc/` is above it: what the processes say to each other is made of the
+ * model's shapes. What the model decides by is declared in `model/`; what is
+ * read off a message stands beside the message, in `ipc/`; and main makes the
+ * messages (`main/shell/snapshotWire.ts`).
  *
  * A page has no Node: a module that names a part of it (`node:net`) is built
  * with nothing in its place, and the page ends as it loads, with nothing
@@ -38,7 +43,7 @@ describe("model/", () => {
     expect(
       modules.flatMap((path) =>
         relativeImports(path)
-          .filter((target) => !/^(?:model|ipc)\//u.test(target))
+          .filter((target) => !target.startsWith("model/"))
           .filter((target) => target !== API_TYPES)
           .map((target) => `${path} imports ${target}`),
       ),

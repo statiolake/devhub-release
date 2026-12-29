@@ -23,29 +23,19 @@
  * read here.
  */
 
+import { isRecord } from "./record.js";
 import { joined } from "./japaneseSpacing.js";
 import { posix } from "node:path";
+import {
+  PRIVACY_PANE_NAMES,
+  PRIVACY_SETTINGS,
+  type PrivacyPane,
+} from "./privacyPanes.js";
 import { isWithin, pathBelow } from "./pathWithin.js";
 import { abbreviateHome } from "./location.js";
 import type { Wording } from "./notice.js";
-import { normalisePath } from "./pathNames.js";
-
-/** The System Settings pane that holds the switch: Files and Folders, or Full Disk Access. */
-export type PrivacyPane = "files_and_folders" | "full_disk_access";
-
-/** The address of each pane in System Settings (`shell.openExternal`). */
-export const PRIVACY_PANE_URLS: Readonly<Record<PrivacyPane, string>> = {
-  files_and_folders:
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
-  full_disk_access:
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
-};
-
-/** Each pane's name as System Settings shows it, under プライバシーとセキュリティ. */
-export const PRIVACY_PANE_NAMES: Readonly<Record<PrivacyPane, string>> = {
-  files_and_folders: "ファイルとフォルダ",
-  full_disk_access: "フルディスクアクセス",
-};
+import { tidyPath } from "./pathNames.js";
+import { causesOf } from "./causesOf.js";
 
 /** What DevHub was doing for the person when it was refused, by name. */
 export const PRIVACY_FEATURES = {
@@ -143,32 +133,26 @@ const VOLUMES = "/Volumes";
  * permitted`, macOS's strerror of EPERM). EACCES is not.
  */
 export function isOperationNotPermitted(failure: unknown): boolean {
-  for (let at = failure, depth = 0; depth < 8; depth++) {
+  for (const at of causesOf(failure)) {
     if (typeof at === "string") return at.includes("Operation not permitted");
-    if (typeof at !== "object" || at === null) return false;
-    const { code, message, cause } = at as {
-      code?: unknown;
-      message?: unknown;
-      cause?: unknown;
-    };
+    if (!isRecord(at)) return false;
+    const { code, message } = at as { code?: unknown; message?: unknown };
     if (code === "EPERM") return true;
     if (
       typeof message === "string" &&
       message.includes("Operation not permitted")
     )
       return true;
-    at = cause;
   }
   return false;
 }
 
 /** The path a failure names (an errno's `path`, a runtime's file error), if any. */
 export function pathOfFailure(failure: unknown): string | undefined {
-  for (let at = failure, depth = 0; depth < 8; depth++) {
-    if (typeof at !== "object" || at === null) return undefined;
-    const { path, cause } = at as { path?: unknown; cause?: unknown };
+  for (const at of causesOf(failure)) {
+    if (!isRecord(at)) return undefined;
+    const { path } = at as { path?: unknown };
     if (typeof path === "string" && path !== "") return path;
-    at = cause;
   }
   return undefined;
 }
@@ -179,8 +163,8 @@ export function guardedPlace(
   home: string,
 ): PrivacyRefusal | undefined {
   if (!posix.isAbsolute(path) || !posix.isAbsolute(home)) return undefined;
-  const at = normalisePath("/", path);
-  const homeAt = normalisePath("/", home);
+  const at = tidyPath(path);
+  const homeAt = tidyPath(home);
   for (const one of GUARDED_IN_HOME) {
     const place = posix.join(homeAt, one.under);
     if (!isWithin(at, place)) continue;
@@ -247,8 +231,8 @@ export function privacyNoticeWords(
   const pane = PRIVACY_PANE_NAMES[refusal.pane];
   const how =
     refusal.pane === "files_and_folders"
-      ? `システム設定 ▸ プライバシーとセキュリティ ▸ ${pane} で、DevHub の「${refusal.toggle ?? refusal.name}」をオンにしてください。`
-      : `システム設定 ▸ プライバシーとセキュリティ ▸ ${pane} で DevHub をオンにしてください。変更を反映するには DevHub の再起動が必要なことがあります。`;
+      ? `${PRIVACY_SETTINGS} ▸ ${pane} で、DevHub の「${refusal.toggle ?? refusal.name}」をオンにしてください。`
+      : `${PRIVACY_SETTINGS} ▸ ${pane} で DevHub をオンにしてください。変更を反映するには DevHub の再起動が必要なことがあります。`;
   return {
     summary: joined(
       `${PRIVACY_FEATURES[feature]}が`,

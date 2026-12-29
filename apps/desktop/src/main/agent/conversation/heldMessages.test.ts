@@ -3,6 +3,8 @@
  * it does not read as held messages.
  */
 
+import { anAgentId } from "../../../model/ids.testKit.js";
+import { aPendingMessage } from "../../../model/conversation.testKit.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +20,7 @@ import {
 import { AgentRecords } from "./agentRecords.js";
 import { HELD_RECORDS, MAYBE_SENT, survives } from "./heldMessages.js";
 
-const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+const AGENT = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1");
 
 describe("the held messages' file", () => {
 	let scratch: string;
@@ -49,12 +51,11 @@ describe("the held messages' file", () => {
 				images: [image],
 				state: { kind: "going", writing: true, from: { kind: "waiting" } },
 			},
-			{
+			aPendingMessage({
 				id: pendingId("held:b"),
 				text: "second",
-				images: [],
 				state: { kind: "stands", failure: "the host has ended" },
-			},
+			}),
 		];
 		load().records.set(AGENT, pending);
 		const { records, refused } = load();
@@ -145,12 +146,11 @@ describe("the held messages' file", () => {
 	});
 
 	it("is not where words their owner says again, or still under review, are kept", () => {
-		const record: PendingMessage = {
+		const record: PendingMessage = aPendingMessage({
 			id: pendingId("held:e"),
 			text: "words",
-			images: [],
 			state: { kind: "waiting" },
-		};
+		});
 		const origin = "orchestrator";
 		expect(survives(record)).toBe(true);
 		expect(survives({ ...record, devhub: { origin } })).toBe(true);
@@ -162,7 +162,7 @@ describe("the held messages' file", () => {
 		).toBe(false);
 	});
 
-	it("is moved aside, saying so, when a message in it is not one, and the log says which", () => {
+	it("goes on without a message that is not one, saying so, and the log says which", () => {
 		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
 		const path = join(scratch, "held-messages.json");
 		writeFileSync(
@@ -173,15 +173,13 @@ describe("the held messages' file", () => {
 			}),
 		);
 		const { records, refused } = load();
-		expect(refused?.summary).toContain(
-			"中身が DevHub の書いた形ではありません",
-		);
+		expect(refused?.summary).toContain("のうち 1 件を読めませんでした");
 		expect(warned).toHaveBeenCalledExactlyOnceWith(
 			expect.stringMatching(
 				/held message 0 of .*: attached images are not a list/u,
 			),
 		);
 		expect(existsSync(`${path}.corrupt`)).toBe(true);
-		expect(records.get(AGENT)).toBeUndefined();
+		expect(records.get(AGENT)).toEqual([]);
 	});
 });

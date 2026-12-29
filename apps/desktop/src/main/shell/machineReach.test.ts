@@ -4,11 +4,10 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { machineOfHost } from "../../model/machineId.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { agentId, workspaceId } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
 import { fakeOf } from "../../model/fake.testKit.js";
@@ -34,13 +33,6 @@ import { tailscaleSignInKey } from "./tailscaleSignInNotice.js";
 const HOST = machineOfHost("example.com");
 const ON_HOST = workspaceId("550e8400-e29b-41d4-a716-4466554400c0");
 const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400e0");
-const claude = AgentProfile.create(
-	agentProfileId("claude"),
-	"Claude",
-	"claude",
-	"claude",
-);
-
 /** A model with a Workspace on the host. */
 function withHost() {
 	const model = scratchModel();
@@ -70,6 +62,7 @@ vi.mock("../runtime/registry.js", async (original) => ({
 	...(await original<typeof import("../runtime/registry.js")>()),
 	runtimeById: () => machine,
 	runtimeForRequested: () => machine,
+	liveRuntime: () => (live.machine ? machine : undefined),
 	liveRuntimes: () => [
 		{ id: "local", tailscaleSignIn: () => undefined },
 		...(live.machine ? [machine] : []),

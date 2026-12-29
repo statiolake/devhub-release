@@ -6,6 +6,9 @@
  * the answer, is `main/shell/usageReaders.ts`'s.
  */
 
+import { saidBy } from "../../process/lineProcess.js";
+import { Refusal } from "../../../model/refusal.js";
+import { AGENT_KIND_NAMES } from "../../../model/agentProfile.js";
 import type { UsageReading } from "../../../model/usage.js";
 
 /** One CLI's account, asked over its process. */
@@ -16,4 +19,17 @@ export interface UsageSource {
 	read(): Promise<UsageReading | undefined>;
 	/** Stop its process. Idempotent. */
 	close(): void;
+}
+
+/** `kind`'s CLI answered the asking of `asked` with a refusal, in its own `words`. */
+export function usageRefused(
+	kind: "claude" | "codex",
+	asked: string,
+	words: string,
+): Refusal {
+	const name = AGENT_KIND_NAMES[kind];
+	return new Refusal(
+		`${kind} refused ${asked}: ${words}`,
+		`${name} が使用量の問い合わせを断りました${saidBy(name, words)}。`,
+	);
 }

@@ -17,18 +17,19 @@
  * they were about.
  */
 
+import { agentRefusal } from "../../model/requestRefusals.js";
 import type { MachineId } from "../../model/machineId.js";
 import { SessionNotResumable } from "../agent/conversation/failures.js";
-import type { AppErrorCodeWire, AppErrorWire } from "../../ipc/failure.js";
+import type { AppErrorCode, AppError } from "../../model/appError.js";
 import type { AgentFailureCode } from "../../model/agentFailure.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import type { DiagnosticCode } from "../../model/close.js";
 import { agentFailureSummary } from "../../model/agentFailureWords.js";
 import { errorWireAt, reasonOf, withReason } from "../../model/failure.js";
-import { agentRefusal } from "../../model/wire.js";
 import { SecretMissing, SecretRefused } from "../secrets/resolver.js";
 import { PortFailure } from "../terminal/ports.js";
 import { bothRead, type Reason, Refusal } from "../../model/refusal.js";
+import type { PortRefusal } from "../../model/intents.js";
 
 /**
  * A refused operation, and the thing it is about.
@@ -42,7 +43,7 @@ import { bothRead, type Reason, Refusal } from "../../model/refusal.js";
  * Each subject carries its own vocabulary, because they are drawn by different
  * surfaces: an Agent's pane speaks `AgentFailureCode`, a workspace's speaks
  * the same `DiagnosticCode` its `unavailable` state already does, and only the
- * app-wide alert speaks `AppErrorCodeWire`. The subject is the discriminant,
+ * app-wide alert speaks `AppErrorCode`. The subject is the discriminant,
  * so a code that does not belong to the surface it is being sent to is a type
  * error rather than a sentence nobody can draw.
  */
@@ -76,7 +77,7 @@ export type RefusedOperation =
 	  }
 	| {
 			readonly subject: "app";
-			readonly code: AppErrorCodeWire;
+			readonly code: AppErrorCode;
 			readonly reason?: Reason;
 	  };
 
@@ -94,11 +95,7 @@ export type RefusedOperation =
  * (`Reason`). A failure whose program's words are all there is
  * (`PortFailure.technical`) is, to the person, what its code says.
  */
-export function portRefusal(error: unknown): {
-	readonly code: AgentFailureCode;
-	readonly reason?: Reason;
-	readonly secret?: string;
-} {
+export function portRefusal(error: unknown): PortRefusal {
 	// The secret a profile names could not be read: which, and what to do.
 	if (error instanceof SecretRefused) {
 		return {
@@ -201,7 +198,7 @@ export type OperationRefusal = Exclude<
  * subject, so there is one account of it wherever it is read. An Agent's or a
  * machine's refusal is the Agent port's, named as `agentRefusal` names it.
  */
-export function refusalWire(failure: OperationRefusal): AppErrorWire {
+export function refusalWire(failure: OperationRefusal): AppError {
 	return failure.subject === "app"
 		? withReason(errorWireAt(failure.code), failure.reason)
 		: agentRefusal(failure.code, failure.reason).wire;

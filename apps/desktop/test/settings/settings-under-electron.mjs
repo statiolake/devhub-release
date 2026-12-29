@@ -13,6 +13,7 @@
  * claims to.
  */
 
+import { runMain } from "../harness/suite.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -152,54 +153,44 @@ async function main() {
     show: true,
     useContentSize: true,
   });
-  let failed = false;
-  try {
-    await noticesCoverNothing(window);
-    console.log(
-      "ok - a notice covers and moves nothing, at each width, as it comes and goes",
-    );
-    window.setContentSize(960, 1600);
+  await noticesCoverNothing(window);
+  console.log(
+    "ok - a notice covers and moves nothing, at each width, as it comes and goes",
+  );
+  window.setContentSize(960, 1600);
 
-    const seen = { lines: 0, whole: 0, nameless: 0, facts: 0 };
-    const broken = [];
-    for (const section of SECTIONS) {
-      const page = await measured(window, section);
-      seen.lines += page.lines;
-      seen.whole += page.whole;
-      seen.nameless += page.nameless;
-      seen.facts += page.facts.length;
-      for (const fact of off(page.facts))
-        broken.push(`${section}: “${fact.row}”: ${fact.rule}: ${fact.off}px`);
-    }
-    assert.ok(
-      seen.lines > 60,
-      `only ${seen.lines} rows of a name and a control were found`,
-    );
-    assert.ok(seen.whole > 0, "no row with a field of many lines was found");
-    assert.ok(seen.nameless > 0, "no row with no name was found");
-    assert.deepEqual(broken, [], "rows that are not the stated row");
-    console.log(
-      `ok - ${seen.lines} lines, ${seen.whole} fields of many lines and ${seen.nameless} rows with no name keep ${seen.facts} facts of the stated row within ${TOLERANCE}px`,
-    );
-
-    const before = [];
-    for (const section of SECTIONS)
-      before.push(...off((await measured(window, section, BEFORE)).facts));
-    for (const rule of BEFORE_RULES)
-      assert.ok(
-        before.some((fact) => fact.rule === rule),
-        `the measurement did not find the rows as they were before off “${rule}”`,
-      );
-    console.log("ok - the rows as they were before are found off each rule");
-  } catch (error) {
-    failed = true;
-    console.error(error);
-  } finally {
-    app.exit(failed ? 1 : 0);
+  const seen = { lines: 0, whole: 0, nameless: 0, facts: 0 };
+  const broken = [];
+  for (const section of SECTIONS) {
+    const page = await measured(window, section);
+    seen.lines += page.lines;
+    seen.whole += page.whole;
+    seen.nameless += page.nameless;
+    seen.facts += page.facts.length;
+    for (const fact of off(page.facts))
+      broken.push(`${section}: “${fact.row}”: ${fact.rule}: ${fact.off}px`);
   }
+  assert.ok(
+    seen.lines > 60,
+    `only ${seen.lines} rows of a name and a control were found`,
+  );
+  assert.ok(seen.whole > 0, "no row with a field of many lines was found");
+  assert.ok(seen.nameless > 0, "no row with no name was found");
+  assert.deepEqual(broken, [], "rows that are not the stated row");
+  console.log(
+    `ok - ${seen.lines} lines, ${seen.whole} fields of many lines and ${seen.nameless} rows with no name keep ${seen.facts} facts of the stated row within ${TOLERANCE}px`,
+  );
+
+  const before = [];
+  for (const section of SECTIONS)
+    before.push(...off((await measured(window, section, BEFORE)).facts));
+  for (const rule of BEFORE_RULES)
+    assert.ok(
+      before.some((fact) => fact.rule === rule),
+      `the measurement did not find the rows as they were before off “${rule}”`,
+    );
+  console.log("ok - the rows as they were before are found off each rule");
 }
 
 app.commandLine.appendSwitch("force-device-scale-factor", "2");
-// Not a top-level await: Electron fires `ready` only once the main module
-// has been evaluated.
-void app.whenReady().then(main);
+runMain(main);

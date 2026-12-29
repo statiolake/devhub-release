@@ -21,7 +21,10 @@
  * for now, not over, and following it again is what recovers.
  */
 
-import { exitOf, machineScript } from "../../runtime/machineScript.js";
+import { isWhole } from "../../../model/jsonValue.js";
+import { failureWithoutLinks } from "../../../model/withoutLinks.js";
+import { endedWords } from "../../../model/endedWords.js";
+import { machineScript } from "../../runtime/machineScript.js";
 import { Turnstile } from "./turnstile.js";
 import type {
 	ExecLimits,
@@ -35,7 +38,7 @@ import {
 	STATE_GONE,
 	linkFailure,
 	machineFailure,
-	hostFailureWords,
+	type LinkCommandFailure,
 } from "./hostFailure.js";
 import { Buffer } from "node:buffer";
 import { programSaid, programWhy } from "../../../model/programSaid.js";
@@ -183,7 +186,7 @@ function limits(what: string, path: string): ExecLimits {
 }
 
 function saidIn(stderr: Buffer): string {
-	return programWhy(stderr.toString("utf8"));
+	return programWhy(stderr);
 }
 
 /**
@@ -278,6 +281,11 @@ export class HostLink {
 	/** The writes, one after another: the failure of one is its asker's. */
 	readonly #writes = new Turnstile();
 
+	/** The host as a failure names it: its machine and its directory. */
+	get #host(): string {
+		return `エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory})`;
+	}
+
 	constructor(
 		runtime: HostRuntime,
 		stateDirectory: string,
@@ -291,7 +299,7 @@ export class HostLink {
 		this.#directory = stateDirectory;
 		this.#writeTimeoutMs = options.writeTimeoutMs ?? HOST_WRITE_TIMEOUT_MS;
 		this.#pollTenths = options.pollTenths ?? STREAM_POLL_TENTHS;
-		if (!Number.isSafeInteger(this.#pollTenths) || this.#pollTenths < 1) {
+		if (!isWhole(this.#pollTenths, 1)) {
 			throw new Error(
 				`${String(this.#pollTenths)} is not a poll interval in tenths`,
 			);
@@ -324,9 +332,7 @@ export class HostLink {
 		cancel: CancellationToken,
 		following?: () => void,
 	): AsyncGenerator<JournalLine> {
-		if (!Number.isSafeInteger(fromOffset) || fromOffset < 0) {
-			throw new Error(`${String(fromOffset)} is not a journal offset`);
-		}
+		journalOffset(fromOffset);
 		const stream = this.#runtime.spawnStream({
 			argv: machineScript(
 				STREAM_SCRIPT,
@@ -377,7 +383,7 @@ export class HostLink {
 			stream.ended.catch(() => undefined);
 			throw new HostLinkFailure(
 				"journal_truncated",
-				`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) のジャーナルが、DevHub が読み終えた ${String(fromOffset)} バイト目で行を終えていません。切り詰められたか置き換えられました`,
+				`${this.#host} のジャーナルが、DevHub が読み終えた ${String(fromOffset)} バイト目で行を終えていません。切り詰められたか置き換えられました`,
 				fromOffset,
 			);
 		}
@@ -469,9 +475,7 @@ export class HostLink {
 				"a line written to an Agent host must not contain a newline",
 			);
 		}
-		if (!Number.isSafeInteger(afterOffset) || afterOffset < 0) {
-			throw new Error(`${String(afterOffset)} is not a journal offset`);
-		}
+		journalOffset(afterOffset);
 		return this.#writes.run(() => log(writtenRecord(line, afterOffset, at)));
 	}
 
@@ -534,7 +538,7 @@ export class HostLink {
 				return said;
 			throw new HostLinkFailure(
 				"unreadable",
-				`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) は、記録した pid が誰のプロセスかを答えませんでした: ${JSON.stringify(said)}`,
+				`${this.#host} は、記録した pid が誰のプロセスかを答えませんでした: ${JSON.stringify(said)}`,
 				undefined,
 			);
 		});
@@ -575,7 +579,7 @@ export class HostLink {
 				limits: limits("書き込み", this.#directory),
 			},
 			unanswered.code,
-			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) は${unanswered.said}`,
+			`${this.#host} は${unanswered.said}`,
 		);
 		if (result.code === 0) return result.stdout;
 		const said = `${saidIn(result.stderr)}${machineNote(this.#runtime.names)}`;
@@ -593,19 +597,11 @@ export class HostLink {
 			throw new HostLinkFailure("not_in_place", said, undefined);
 		}
 		if (result.code === WRITE_EXIT.stateMissing) {
-			throw new HostLinkFailure(
-				"state_missing",
-				stateMissing(
-					this.#directory,
-					this.#runtime.names,
-					saidIn(result.stderr),
-				),
-				undefined,
-			);
+			throw this.#stateMissing(result.stderr);
 		}
 		throw new HostLinkFailure(
 			"write_failed",
-			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) は${refused} (${exitOf(result)}): ${saidIn(result.stderr)}`,
+			`${this.#host} は${refused} (${endedWords(result)}): ${saidIn(result.stderr)}`,
 			undefined,
 		);
 	}
@@ -615,16 +611,13 @@ export class HostLink {
 	 * far a DevHub attaching again has to replay before it is following live.
 	 */
 	async journalSize(): Promise<number> {
-		const result = await this.#read(
+		const result = await this.#readOf(
 			JOURNAL_SIZE_SCRIPT,
 			LINK_COMMAND.journalSize,
-			[],
-			limits("ジャーナルの大きさ", this.#directory),
-			"ジャーナルの大きさの読み取り",
+			"ジャーナルの大きさ",
 		);
-		this.#answered(result, "ジャーナルの大きさ");
 		const size = Number(result.stdout.toString("utf8").trim());
-		return Number.isSafeInteger(size) && size >= 0 ? size : 0;
+		return isWhole(size, 0) ? size : 0;
 	}
 
 	/**
@@ -633,14 +626,11 @@ export class HostLink {
 	 * matter); undefined when there is no journal yet.
 	 */
 	async lastActivity(): Promise<LastActivity | undefined> {
-		const result = await this.#read(
+		const result = await this.#readOf(
 			LAST_ACTIVITY_SCRIPT,
 			LINK_COMMAND.lastActivity,
-			[],
-			limits("ジャーナルの経過時間", this.#directory),
-			"ジャーナルの経過時間の読み取り",
+			"ジャーナルの経過時間",
 		);
-		this.#answered(result, "ジャーナルの経過時間");
 		const text = result.stdout.toString("utf8").trim();
 		if (text === "") return undefined;
 		const [journal, idle, ...rest] = text.split("\n");
@@ -684,38 +674,39 @@ export class HostLink {
 		if (result.code === 0) return;
 		throw new HostLinkFailure(
 			"write_failed",
-			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) に、エージェントが待機に入った時刻を記録できませんでした: ${saidIn(result.stderr)}`,
+			`${this.#host} に、エージェントが待機に入った時刻を記録できませんでした: ${saidIn(result.stderr)}`,
+			undefined,
+		);
+	}
+
+	#stateMissing(stderr: Buffer): HostLinkFailure {
+		return new HostLinkFailure(
+			"state_missing",
+			stateMissing(this.#directory, this.#runtime.names, saidIn(stderr)),
 			undefined,
 		);
 	}
 
 	/** Every line DevHub has written to this host, in order, each with the offset it followed. */
 	async sentLog(): Promise<readonly SentRecord[]> {
-		const result = await this.#read(
+		const result = await this.#readOf(
 			SENT_LOG_SCRIPT,
 			LINK_COMMAND.sentLog,
-			[],
-			limits("入力ログ", this.#directory),
-			"入力ログの読み取り",
+			"入力ログ",
+			{
+				refused: (result) => {
+					if (result.code === WRITE_EXIT.stateMissing) {
+						throw this.#stateMissing(result.stderr);
+					}
+				},
+			},
 		);
-		if (result.code === WRITE_EXIT.stateMissing) {
-			throw new HostLinkFailure(
-				"state_missing",
-				stateMissing(
-					this.#directory,
-					this.#runtime.names,
-					saidIn(result.stderr),
-				),
-				undefined,
-			);
-		}
-		this.#answered(result, "入力ログ");
 		const text = result.stdout.toString("utf8");
 		if (text.length === 0) return [];
 		if (!text.endsWith("\n")) {
 			throw new HostLinkFailure(
 				"unreadable",
-				`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) の入力ログが行の途中で終わっています`,
+				`${this.#host} の入力ログが行の途中で終わっています`,
 				undefined,
 			);
 		}
@@ -727,7 +718,7 @@ export class HostLink {
 				if (written === undefined) {
 					throw new HostLinkFailure(
 						"unreadable",
-						`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) の入力ログの ${String(index + 1)} 行目にジャーナルの位置がありません`,
+						`${this.#host} の入力ログの ${String(index + 1)} 行目にジャーナルの位置がありません`,
 						undefined,
 					);
 				}
@@ -762,14 +753,11 @@ export class HostLink {
 
 	/** How the host ended (`ENDING_SCRIPT`); undefined for one that has not. */
 	async ending(): Promise<HostEnding | undefined> {
-		const result = await this.#read(
+		const result = await this.#readOf(
 			ENDING_SCRIPT,
 			LINK_COMMAND.ending,
-			[],
-			limits("終わり方", this.#directory),
-			"終わり方の読み取り",
+			"終わり方",
 		);
-		this.#answered(result, "終わり方");
 		const text = result.stdout.toString("utf8");
 		const newline = text.indexOf("\n");
 		const verdict = newline === -1 ? text : text.slice(0, newline);
@@ -793,21 +781,22 @@ export class HostLink {
 		}
 		throw new HostLinkFailure(
 			"unreadable",
-			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) が DevHub の読めない終わり方を書きました: ${JSON.stringify(verdict)}`,
+			`${this.#host} が DevHub の読めない終わり方を書きました: ${JSON.stringify(verdict)}`,
 			undefined,
 		);
 	}
 
 	/** The journal from a byte offset to its end, for a host that is over. */
 	async #readFrom(offset: number): Promise<Buffer> {
-		const result = await this.#read(
+		const result = await this.#readOf(
 			JOURNAL_END_SCRIPT,
 			LINK_COMMAND.journalEnd,
-			[String(offset + 1)],
-			limits("ジャーナル", posix.join(this.#directory, HOST_FILE.out)),
-			"ジャーナルの末尾の読み取り",
+			"ジャーナルの末尾",
+			{
+				extra: [String(offset + 1)],
+				path: posix.join(this.#directory, HOST_FILE.out),
+			},
 		);
-		this.#answered(result, "ジャーナル");
 		return result.stdout;
 	}
 
@@ -832,14 +821,14 @@ export class HostLink {
 				limits: bounds,
 			},
 			code,
-			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) で${doing}ができませんでした`,
+			`${this.#host} で${doing}ができませんでした`,
 		);
 	}
 
 	/** Every command a link runs on its machine: the machine's failure is the link's (`linkFailure`). */
 	async #exec(
 		request: ExecRequest,
-		code: "read_failed" | "write_failed" | "write_unanswered",
+		code: LinkCommandFailure,
 		said: string,
 	): Promise<ExecResult> {
 		try {
@@ -849,12 +838,43 @@ export class HostLink {
 		}
 	}
 
+	/**
+	 * Read `what` of the host's files, called so wherever the read fails: past
+	 * its limit, not done, or done and not answered. `refused` says first what
+	 * an answer of its own means.
+	 */
+	async #readOf(
+		script: string,
+		name: (typeof LINK_COMMAND)[keyof typeof LINK_COMMAND],
+		what: string,
+		{
+			extra = [],
+			path = this.#directory,
+			refused,
+		}: {
+			readonly extra?: readonly string[];
+			readonly path?: string;
+			readonly refused?: (result: ExecResult) => void;
+		} = {},
+	): Promise<ExecResult> {
+		const result = await this.#read(
+			script,
+			name,
+			extra,
+			limits(what, path),
+			`${what}の読み取り`,
+		);
+		refused?.(result);
+		this.#answered(result, what);
+		return result;
+	}
+
 	/** A read that did not answer is a failure in the machine's own words. */
 	#answered(result: ExecResult, what: string): void {
 		if (result.code === 0) return;
 		throw new HostLinkFailure(
 			"unreadable",
-			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) の${what}を読めませんでした: ${saidIn(result.stderr)}`,
+			`${this.#host} の${what}を読めませんでした: ${saidIn(result.stderr)}`,
 			undefined,
 		);
 	}
@@ -866,7 +886,7 @@ export class HostLink {
 	#streamLost(failure: unknown, offset: number): HostLinkFailure {
 		return new HostLinkFailure(
 			machineFailure(failure) === "sign_in" ? "sign_in_failed" : "stream_lost",
-			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) のジャーナルを見失いました: ${hostFailureWords(failure)}`,
+			`${this.#host} のジャーナルを見失いました: ${failureWithoutLinks(failure)}`,
 			offset,
 			{ cause: failure },
 		);
@@ -902,10 +922,16 @@ export class HostLink {
 				const why = saidIn(stderr);
 				return new HostLinkFailure(
 					"stream_lost",
-					`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) のジャーナルが止まりました (${code === null ? `signal ${String(signal)}` : `exit ${String(code)}`})${why.length === 0 ? "" : `: ${why}`}`,
+					`${this.#host} のジャーナルが止まりました (${endedWords({ code, signal })})${why.length === 0 ? "" : `: ${why}`}`,
 					offset,
 				);
 			}
 		}
 	}
+}
+
+/** Refuses what is no place in an Agent host's journal. */
+function journalOffset(offset: number): void {
+	if (!isWhole(offset, 0))
+		throw new Error(`${String(offset)} is not a journal offset`);
 }

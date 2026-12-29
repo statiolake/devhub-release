@@ -9,7 +9,8 @@
  * that name and never through the temporary place, which may hold very much.
  */
 
-import { createHash } from "node:crypto";
+import { PRIVATE_FILE, PRIVATE_FOLDER } from "../../model/atomicFile.js";
+import { sha256Hex } from "../../model/sha256.js";
 import { lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,7 +23,7 @@ export class RunPictures {
 
 	/** `profile`: DevHub's own folder, which one DevHub has at a time. */
 	constructor(profile: string, place = tmpdir()) {
-		const key = createHash("sha256").update(profile).digest("hex").slice(0, 16);
+		const key = sha256Hex(profile, 16);
 		this.folder = join(place, `devhub-page-pictures-${key}`);
 		const stat = lstatSync(this.folder, { throwIfNoEntry: false });
 		// The place may be everyone's: only a folder of this person's.
@@ -34,10 +35,10 @@ export class RunPictures {
 	write(name: string, bytes: Buffer, container: BrowserContainer): string {
 		// Made here or not at all: one that is there is somebody else's, or a
 		// link to elsewhere, and nothing is written in it.
-		if (!this.made) mkdirSync(this.folder, { mode: 0o700 });
+		if (!this.made) mkdirSync(this.folder, { mode: PRIVATE_FOLDER });
 		this.made = true;
 		const path = join(this.folder, name);
-		writeFileSync(path, bytes, { mode: 0o600 });
+		writeFileSync(path, bytes, { mode: PRIVATE_FILE });
 		this.held.set(path, container);
 		return path;
 	}

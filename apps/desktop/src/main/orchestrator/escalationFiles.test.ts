@@ -1,4 +1,3 @@
-import { escalationId } from "../../model/orchestrationIds.js";
 import {
 	mkdirSync,
 	readFileSync,
@@ -34,7 +33,7 @@ function world() {
 		store,
 		place: {
 			storeRoot: store,
-			id: escalationId(7),
+			folder: join(store, "7"),
 			baseDir: worktree,
 			allowedRoots: [worktree, orchestrator],
 		},

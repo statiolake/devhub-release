@@ -8,7 +8,7 @@ describe("a subject", () => {
   it("is written by one function and read back whole", () => {
     const subjects: Subject[] = [
       { kind: "task", id: taskId(12) },
-      { kind: "agent", id: "a1b2c3d4-0000-4000-8000-000000000000" },
+      { kind: "agent", id: anAgentId("a1b2c3d4-0000-4000-8000-000000000000") },
       { kind: "gate", id: gateId(4) },
       { kind: "item", key: "acme/app#7" },
       { kind: "devhub" },

@@ -5,11 +5,15 @@
  * ssh refused the configuration.
  */
 
+import { whyFailed } from "./machineScript.js";
 import type { MachineId } from "../../model/machineId.js";
-import { failureText, type NamedFailure } from "../../model/failure.js";
-import { programWhy } from "../../model/programSaid.js";
+import {
+	failureText,
+	type NamedFailure,
+	isCancellation,
+} from "../../model/failure.js";
 import type { ExecResult } from "./runtime.js";
-import { configRejectedFailure, isLetGo } from "./sshFailures.js";
+import { configRejectedFailure } from "./sshFailures.js";
 import { sayUnsupportedOptions } from "./sshClient.js";
 
 /**
@@ -156,13 +160,13 @@ export class SshHostConfig {
 				}
 				console.error(
 					`[devhub] ${this.#ports.id}: DevHub's ssh, asked with -G, did not name the control socket ` +
-						`(${programWhy(stderr) || `exit ${String(result.code)}`}), ` +
+						`(${whyFailed(result)}), ` +
 						`which its own OpenSSH always does; a master that goes away is ` +
 						`found by the command that needed it`,
 				);
 			},
 			(failure: unknown) => {
-				if (isLetGo(failure)) return;
+				if (isCancellation(failure)) return;
 				console.error(
 					`[devhub] ${this.#ports.id}: asking DevHub's ssh with -G failed (${failureText(failure)}); ` +
 						`a master that goes away is found by the command that needed it`,

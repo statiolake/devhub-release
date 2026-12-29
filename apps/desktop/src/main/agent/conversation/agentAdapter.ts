@@ -10,20 +10,19 @@ import { claudeAside } from "./claude/asideFork.js";
 import {
 	claudeStarted,
 	type AcpStartModes,
-	type ClaudeStarted,
 } from "../../../model/cliDefaults.js";
 import type {
 	AgentProfile,
 	GuiAgentKind,
 } from "../../../model/agentProfile.js";
-import type { SessionId } from "../../../model/ids.js";
-import { AcpAdapter } from "./acp/adapter.js";
+import { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import { CodexAdapter } from "./codex/adapter.js";
+import { CodexAdapter, type CodexAdapterOptions } from "./codex/adapter.js";
 import type { WorkspaceWrite } from "./codex/modes.js";
 import type { ProtocolAdapter } from "./protocolAdapter.js";
 import { codexStructuredArgs } from "./codex/sessionArgs.js";
 import { resumedSession } from "./sessionArgs.js";
+import type { SessionRuns } from "../../../model/conversation.js";
 
 type AcpKind = Exclude<GuiAgentKind, "claude" | "codex">;
 
@@ -34,27 +33,18 @@ export type AdapterSpec =
 			/** Names this boot of DevHub in the adapter's control requests. */
 			readonly bootId: string;
 			/** The model and effort its command line names (`claudeStarted`). */
-			readonly started: ClaudeStarted;
+			readonly started: SessionRuns;
 	  }
-	| {
-			readonly kind: "codex";
-			readonly cwd: string;
-			readonly clientVersion: string;
-			/** The thread the profile's arguments resume, or fork (`codexForkArgs`). */
-			readonly resumeThreadId: string | undefined;
-			readonly forkThreadId: string | undefined;
-			/** A bare profile's thread (`codexBareThread`). */
-			readonly bare: boolean;
-	  }
-	| {
-			readonly kind: AcpKind;
-			readonly cwd: string;
-			readonly clientVersion: string;
-			/** The session the profile's arguments resume: OpenCode's alone. */
-			readonly resumeSessionId: SessionId | undefined;
-			/** The mode each agent's sessions start in (`AcpAdapterOptions.startModes`). */
-			readonly startModes: AcpStartModes;
-	  };
+	| ({ readonly kind: "codex" } & Pick<
+			CodexAdapterOptions,
+			"cwd" | "clientVersion" | "resumeThreadId" | "forkThreadId" | "bare"
+	  >)
+	| ({ readonly kind: AcpKind } & Required<
+			Pick<
+				AcpAdapterOptions,
+				"cwd" | "clientVersion" | "resumeSessionId" | "startModes"
+			>
+	  >);
 
 /** The adapter's spec of an Agent of `kind` launched as `profile`. */
 export function adapterSpec(

@@ -4,25 +4,40 @@
  * and a test can hand them a real one without the window.
  */
 
-import type { DownloadState } from "../../model/browserStates.js";
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import { type AgentRoad, type AuditLog } from "./audit.js";
 import type { BrowserContainer } from "../../model/browserContainer.js";
 import type { BrowserTrail } from "../../model/browserTrail.js";
-import type { BrowserPageProblemWire } from "../../ipc/pageHost.js";
+import type { PageProblem } from "../../model/browserStates.js";
 import type { AgentControl } from "./control.js";
 import type { DebuggerMux } from "./debuggerMux.js";
 import type { PageFile } from "./pageFile.js";
 import type { PageDialog } from "./pageDialogs.js";
 import type { TabDisposition } from "./pagePolicy.js";
+import type { BrowserDownloadWire } from "../../ipc/pageHost.js";
+
+/**
+ * Chromium's ERR_ABORTED: a load superseded by another, stopped by the
+ * person, or turned into a download. Nothing failed.
+ */
+export const LOAD_ABORTED = -3;
+
+/** A page as it is kept: its address, title, and Back and Forward. */
+export interface KeptPage {
+	readonly url: string;
+	readonly title: string;
+	readonly trail?: BrowserTrail | undefined;
+}
 
 /** One tab: a page in DevHub's profile (or a secret one): a view main lays over the window (`tabViews.ts`), or a popup's own window. */
 export interface BrowserTab {
 	/** DevHub's id for it, stable while it is open (the strip's order is not). */
-	readonly id: number;
+	readonly id: BrowserTabId;
 	readonly contents: Electron.WebContents;
 	readonly mux: DebuggerMux;
 	/** The tab that opened it, for a popup. */
-	readonly openerId?: number;
+	readonly openerId?: BrowserTabId;
 	/**
 	 * A popup with features (`pagePolicy.ts`, rule f): its page is in a small
 	 * window of its own over DevHub's, not a view in DevHub's. It is
@@ -49,18 +64,30 @@ export interface BrowserTab {
 	 * sad tab): the pane says it, with a reload, in the page's place. Cleared
 	 * when the next navigation starts.
 	 */
-	problem?: BrowserPageProblemWire;
+	problem?: PageProblem;
 	/**
 	 * A tab kept from the last run, or put to sleep (`tabSleep.ts`), not loaded yet: its page's
 	 * address, title and Back and Forward as they were kept, and nothing
 	 * loaded in its contents. It loads once it is shown (the tab on screen in a pane) or
 	 * an Agent reaches it (`WorkspaceBrowser.ready`). Until then a list says it as it was kept (`pageOf`).
 	 */
-	unloaded?: {
-		readonly url: string;
-		readonly title: string;
-		readonly trail?: BrowserTrail | undefined;
-	};
+	unloaded?: KeptPage;
+}
+
+/** A page, as a list says it. */
+export interface PageAddress {
+	readonly url: string;
+	readonly title: string;
+}
+
+/** Whether a tab has its page to show: loaded, and no problem to say in its place. */
+export function hasPage(tab: BrowserTab): boolean {
+	return tab.problem === undefined && tab.unloaded === undefined;
+}
+
+/** What a page's script came to, as an Agent reads it. */
+export function resultShown(value: unknown): string {
+	return value === undefined ? "undefined" : JSON.stringify(value, null, 2);
 }
 
 /**
@@ -68,36 +95,29 @@ export interface BrowserTab {
  * kept ones while it is not loaded yet (`BrowserTab.unloaded`). Reading it
  * loads nothing.
  */
-export function pageOf(tab: BrowserTab): {
-	readonly url: string;
-	readonly title: string;
-} {
+export function pageOf(tab: BrowserTab): PageAddress {
 	if (tab.unloaded !== undefined)
 		return { url: tab.unloaded.url, title: tab.unloaded.title };
 	if (tab.contents.isDestroyed()) return { url: "", title: "" };
 	return { url: tab.contents.getURL(), title: tab.contents.getTitle() };
 }
 
-export interface BrowserDownload {
-	readonly id: number;
+/** The page in front of the person: of no tab, no page. */
+export function pageInFront(tab: BrowserTab | undefined): PageAddress {
+	return tab === undefined ? { url: "", title: "" } : pageOf(tab);
+}
+
+export interface BrowserDownload extends Omit<BrowserDownloadWire, "name"> {
 	readonly url: string;
 	readonly path: string;
-	readonly state: DownloadState;
-	readonly received: number;
-	readonly total: number;
 	/**
 	 * The Agent whose act began it (`WorkspaceBrowserImpl.agentOf`), or in
 	 * whose container it began: saved in the Workspace's folder, and that
 	 * Agent's `browser downloads` lists it. The person's own have none.
 	 */
-	readonly agentId?: string;
+	readonly agentId?: AgentId;
 	/** Why it did not start, when it could not be saved at all. */
 	readonly failure?: string;
-	/**
-	 * Paused while the person is asked whether its site may download
-	 * (`DOWNLOAD_PERMISSION`): nothing is saved until they allow it.
-	 */
-	readonly waiting?: true;
 }
 
 /**
@@ -109,7 +129,7 @@ export interface BrowserFileChooser {
 	/** The input it is for. */
 	readonly backendNodeId: number;
 	/** The frame's session, when the input is in a frame of another process. */
-	readonly sessionId?: string;
+	readonly cdpSession?: string;
 	readonly multiple: boolean;
 }
 
@@ -122,21 +142,35 @@ export interface FileInputRequest {
 	 * `objectId`); absent: the file chooser the page holds open.
 	 */
 	readonly node?: Readonly<Record<string, unknown>>;
-	readonly sessionId?: string;
+	readonly cdpSession?: string;
 	/** The asking command went away: the person's question is withdrawn. */
 	readonly gone?: AbortSignal;
 }
 
+/** How an Agent opens a tab. */
+export interface OpenTabOptions {
+	readonly disposition?: TabDisposition;
+	readonly incognito?: boolean;
+	/** A container of the Agent's own by name, or `full`. */
+	readonly named?: string;
+	/** Told before anything can refuse it, when it is to open where nothing is kept. */
+	readonly unkept?: () => void;
+}
+
 /** One Workspace's browser, as an Agent's roads in see it (`AgentBrowser`). */
 export interface WorkspaceBrowser {
-	readonly workspaceId: string;
+	readonly workspaceId: WorkspaceId;
 	/** The Agent's view of the browser's control: its own grants, the browser's holder. */
 	readonly control: AgentControl;
 	readonly audit: AuditLog;
 	/** In the strip's order. */
 	tabs(): readonly BrowserTab[];
-	/** The tab in front, the one the person sees. */
+	/** The tab with this number, a popup's window too; undefined: it is closed. */
+	tab(id: BrowserTabId): BrowserTab | undefined;
+	/** The tab in front of the browser: the last one opened or chosen in it, whether or not a pane shows it (`isOnScreen`). */
 	activeTab(): BrowserTab | undefined;
+	/** Whether the person has the tab's page on screen now: in a pane, or in a popup's own window. */
+	isOnScreen(tab: BrowserTab): boolean;
 	/**
 	 * The one gate of every Agent's road to a tab's page (a verb, a
 	 * screenshot, a script's page): a tab not loaded yet
@@ -146,19 +180,9 @@ export interface WorkspaceBrowser {
 	 */
 	ready(tab: BrowserTab): Promise<void>;
 	/** Open a tab loading `url`, in front unless its disposition says behind. */
-	openTab(
-		url: string,
-		options?: {
-			readonly disposition?: TabDisposition;
-			readonly incognito?: boolean;
-			/** A container of the Agent's own by name, or `full`. */
-			readonly named?: string;
-			/** Told before anything can refuse it, when it is to open where nothing is kept. */
-			readonly unkept?: () => void;
-		},
-	): Promise<BrowserTab>;
-	activate(id: number): void;
-	closeTab(id: number): void;
+	openTab(url: string, options?: OpenTabOptions): Promise<BrowserTab>;
+	activate(id: BrowserTabId): void;
+	closeTab(id: BrowserTabId): void;
 	/** Hear a tab arriving — a popup, a `newPage`, the person's own. */
 	onTabAdded(listener: (tab: BrowserTab) => void): () => void;
 	onTabClosed(listener: (tab: BrowserTab) => void): () => void;
@@ -214,7 +238,7 @@ export interface WorkspaceBrowser {
 	 * Agent `agentId` acts on `tab`: it operates the page from now until its
 	 * turn ends (`model/appModel.ts` `touches`).
 	 */
-	touch(tab: BrowserTab, agentId: string): void;
+	touch(tab: BrowserTab, agentId: AgentId): void;
 }
 
 /** Chromium's own id for a tab, which Playwright keys its main frame by. */

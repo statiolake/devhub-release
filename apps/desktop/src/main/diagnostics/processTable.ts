@@ -11,17 +11,22 @@
  * and the command line starts. A process that retitles itself (its `args`
  * no longer begin with its executable) is named by its executable all the
  * same.
- *
- * `parseProcessTable` reads the older single run, `comm` and `args` side by
- * side, split by a heuristic (`splitCommand`); fixtures written in it stay
- * readable.
  */
 
-import type { ProgramEnded } from "../../model/endedWords.js";
+import { procBytes } from "./procKib.js";
+import {
+	endedAs,
+	type ProgramRan,
+	programEnded,
+} from "../../model/endedWords.js";
 import { programSaid } from "../../model/programSaid.js";
 import type { RunningProcess } from "../../ipc/taskManager.js";
+import { runnerOf } from "../../model/packageRunners.js";
 import { baseName } from "../../model/pathNames.js";
 import { Refusal } from "../../model/refusal.js";
+
+/** The system's own `ps`, by its path: none from the PATH. */
+export const PS = "/bin/ps";
 
 /**
  * The two runs `parseProcessTables` joins: the numbers with the executable
@@ -85,6 +90,20 @@ export interface ProcessRow extends RunningProcess {
 	readonly exited?: boolean;
 }
 
+/** Each process's children, by its pid; one that is its own parent (pid 0) is nobody's. */
+export function childrenByParent(
+	rows: readonly ProcessRow[],
+): ReadonlyMap<number, readonly ProcessRow[]> {
+	const children = new Map<number, ProcessRow[]>();
+	for (const row of rows) {
+		if (row.ppid === row.pid) continue;
+		const siblings = children.get(row.ppid);
+		if (siblings === undefined) children.set(row.ppid, [row]);
+		else siblings.push(row);
+	}
+	return children;
+}
+
 /**
  * The pids of the commands `parents` ran, each command as `ps` prints it or
  * a word only it has. One that ended before the second run saw it has only
@@ -108,29 +127,6 @@ export function runBy(
 			)
 			.map((row) => row.pid),
 	);
-}
-
-const ROW = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([\d.,]+)\s+(.*)$/u;
-
-/** Every row `ps` printed; a line that is not one is skipped. */
-export function parseProcessTable(stdout: string): ProcessRow[] {
-	const rows: ProcessRow[] = [];
-	for (const line of stdout.split("\n")) {
-		const match = ROW.exec(line);
-		if (!match) continue;
-		const [, pid, ppid, rss, cpu, rest] = match;
-		const { comm, args } = splitCommand(rest!.trimEnd());
-		rows.push({
-			pid: Number(pid),
-			ppid: Number(ppid),
-			rssKb: Number(rss),
-			// Some locales print a decimal comma.
-			cpuPercent: Number(cpu!.replace(",", ".")) || 0,
-			comm,
-			args,
-		});
-	}
-	return rows;
 }
 
 const STAT_ROW = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([\d.,]+)\s+(\S+)\s(.*)$/u;
@@ -168,10 +164,6 @@ export function parseRunning(stdout: string): Map<number, RunningProcess> {
 }
 
 /** What one `ps` came to. */
-export interface PsRun extends ProgramEnded {
-	readonly stdout: string;
-	readonly stderr: string;
-}
 
 /**
  * The process `pid` is, from what `ps` (`runningArguments`) came to; nothing
@@ -181,7 +173,7 @@ export interface PsRun extends ProgramEnded {
  */
 export function processRead(
 	pid: number,
-	ps: PsRun,
+	ps: ProgramRan,
 ): RunningProcess | undefined {
 	if (ps.code === 1 && ps.stdout.trim() === "" && ps.stderr.trim() === "")
 		return undefined;
@@ -202,18 +194,10 @@ export function processRead(
 }
 
 /** Why `ps` gave no answer, in English and in Japanese. */
-function psFailed(ps: PsRun): readonly [string, string] {
+function psFailed(ps: ProgramRan): readonly [string, string] {
 	const said = programSaid(ps.stderr);
-	const [ended, end] =
-		ps.signal === null
-			? [
-					`ps ended with ${String(ps.code)}`,
-					`ps が ${String(ps.code)} で終わりました`,
-				]
-			: [
-					`ps was stopped by ${ps.signal}`,
-					`ps が ${ps.signal} で止められました`,
-				];
+	const ended = `ps ended (${endedAs(ps)})`;
+	const end = programEnded("ps", ps);
 	return said === ""
 		? [ended, end]
 		: [`${ended}: ${said}`, `${end}（${said}）`];
@@ -252,46 +236,8 @@ export function parseProcessTables(
 	return rows;
 }
 
-/**
- * `comm` and `args`, from the two printed side by side.
- *
- * The first split whose right side begins with its left side (`/bin/zsh
- * /bin/zsh -l`), else the one whose right side's first word ends with it
- * (Linux's `node` before `/usr/bin/node x.js`), else the first space.
- */
-export function splitCommand(text: string): {
-	comm: string;
-	args: string;
-} {
-	const spaces: number[] = [];
-	for (let index = 0; index < text.length; index += 1) {
-		if (text[index] === " ") spaces.push(index);
-	}
-	for (const at of spaces) {
-		const comm = text.slice(0, at);
-		const args = text.slice(at + 1).trimStart();
-		if (args === comm || args.startsWith(`${comm} `)) return { comm, args };
-	}
-	for (const at of spaces) {
-		const comm = text.slice(0, at);
-		const args = text.slice(at + 1).trimStart();
-		const first = args.split(" ")[0] ?? "";
-		if (baseName(first).replace(/^-/u, "").startsWith(baseName(comm))) {
-			return { comm, args };
-		}
-	}
-	const at = spaces[0];
-	return at === undefined
-		? { comm: text, args: text }
-		: { comm: text.slice(0, at), args: text.slice(at + 1).trimStart() };
-}
-
 /** Interpreters whose script is the better name for what they run. */
 const INTERPRETERS = /^(node|nodejs|bun|deno|python[\d.]*|ruby|perl|java)$/u;
-
-/** Package runners: what they run is the word after them (and `exec`). */
-const RUNNERS = new Set(["npx", "npm", "pnpm", "pnpx", "yarn", "bunx", "uvx"]);
-const RUNNER_VERBS = new Set(["exec", "dlx", "x", "run"]);
 
 /** A script name that says nothing of what it is: its package says more. */
 const GENERIC_SCRIPT =
@@ -364,15 +310,12 @@ export function processName(row: Pick<ProcessRow, "comm" | "args">): string {
 		.trim()
 		.split(/\s+/u)
 		.filter((one) => one.length > 0 && !one.startsWith("-"));
-	let at = 0;
 	// argv[0] when the command line did not start with the path: `node`.
 	const first = baseName(words[0] ?? "");
-	if (first === executable || INTERPRETERS.test(first)) at += 1;
-	if (RUNNERS.has(baseName(words[at] ?? ""))) {
-		at += 1;
-		if (RUNNER_VERBS.has(words[at] ?? "")) at += 1;
-	}
-	const word = words[at];
+	const called =
+		first === executable || INTERPRETERS.test(first) ? words.slice(1) : words;
+	const [word] =
+		runnerOf([executable, ...called])?.rest ?? runnerOf(called)?.rest ?? called;
 	if (word === undefined) return executable;
 	return word.startsWith("@") ? word : baseName(word);
 }
@@ -413,14 +356,10 @@ export function parseFootprints(stdout: string): Map<number, ProcessMemory> {
  * thread, which has neither line, is nothing.
  */
 export function parseProcStatus(text: string): ProcessMemory | undefined {
-	const kib = (name: string): number | undefined => {
-		const match = new RegExp(`^${name}:\\s+(\\d+) kB`, "mu").exec(text);
-		return match ? Number(match[1]) * 1024 : undefined;
-	};
-	const resident = kib("VmRSS");
+	const resident = procBytes(text, "VmRSS");
 	if (resident === undefined) return undefined;
 	return {
-		footprintBytes: resident + (kib("VmSwap") ?? 0),
+		footprintBytes: resident + (procBytes(text, "VmSwap") ?? 0),
 		residentBytes: resident,
 	};
 }

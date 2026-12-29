@@ -6,7 +6,7 @@
  * which containers a close stops.
  */
 
-import { execFileSync } from "node:child_process";
+import { git } from "../../model/git.testKit.js";
 import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -469,21 +469,11 @@ describe("Reopen in Container", () => {
 	it("mounts a linked worktree's repository, writing its .git file once", async () => {
 		const main = join(state, "repo");
 		await mkdir(main);
-		const git = (...args: string[]) =>
-			execFileSync("git", args, {
-				cwd: main,
-				env: {
-					...process.env,
-					GIT_AUTHOR_NAME: "t",
-					GIT_AUTHOR_EMAIL: "t@t",
-					GIT_COMMITTER_NAME: "t",
-					GIT_COMMITTER_EMAIL: "t@t",
-				},
-			});
-		git("init", "-q");
-		git("commit", "-q", "--allow-empty", "-m", "first");
+
+		git(main, "init", "-q");
+		git(main, "commit", "-q", "--allow-empty", "-m", "first");
 		const worktree = join(state, "repo_2");
-		git("worktree", "add", "-q", worktree);
+		git(main, "worktree", "add", "-q", worktree);
 		await mkdir(join(worktree, ".devcontainer"));
 		const config = join(worktree, ".devcontainer", "devcontainer.json");
 		await writeFile(config, '{ "image": "debian", // a comment\n }\n');

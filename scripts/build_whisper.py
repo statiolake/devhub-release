@@ -117,9 +117,11 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from build_recipe import libraries_outside_macos  # noqa: E402
 from built_app import LAYOUT  # noqa: E402
-from product_metadata import DARWIN_MINIMUM_VERSION, PRODUCT, REPO_ROOT  # noqa: E402
-DEFAULT_OUT_DIR = REPO_ROOT / "dist" / "whisper"
+from product_metadata import DARWIN_MINIMUM_VERSION, DESKTOP_DIR, PRODUCT, devhub_cache, pinned_clone  # noqa: E402
+# Where the app of a checkout looks (`layout.json`).
+DEFAULT_OUT_DIR = Path(os.path.normpath(DESKTOP_DIR / LAYOUT["speechIn"]["checkout"]))
 
 WHISPER_CPP_REPOSITORY = "https://github.com/ggml-org/whisper.cpp"
 WHISPER_CPP_VERSION = "v1.9.4"
@@ -149,7 +151,7 @@ def pinned_models(product: dict | None = None) -> dict[str, Model]:
 
 MODELS: dict[str, Model] = pinned_models()
 # What the app downloads unless told otherwise (`[voice] model = "small"`).
-DEFAULT_MODEL = "ggml-small.bin"
+DEFAULT_MODEL = PRODUCT["whisperModels"]["small"]["file"]
 MODEL_ENV = "DEVHUB_WHISPER_MODEL"
 
 
@@ -292,29 +294,15 @@ def bundled_files(directory: Path) -> list[Path]:
 	)
 
 
-def foreign_libraries(otool_output: str) -> list[str]:
-	"""The dylibs `otool -L` lists that a stock macOS does not have.
-
-	A Homebrew libomp or libggml linked in by accident is a binary that runs on
-	the Mac that built it and nowhere else, so packaging refuses it.
-	"""
-	found = []
-	for line in otool_output.splitlines()[1:]:
-		library = line.strip().split(" ", 1)[0]
-		if library and not library.startswith(("/usr/lib/", "/System/Library/")):
-			found.append(library)
-	return found
-
-
 # --- caches -------------------------------------------------------------------
 
 
 def cache_root() -> Path:
+	"""Where whisper.cpp and its models are kept on this machine, for a build of it and for a bench."""
 	override = os.environ.get("DEVHUB_WHISPER_CACHE")
 	if override:
 		return Path(override)
-	xdg = os.environ.get("XDG_CACHE_HOME")
-	return (Path(xdg) if xdg else Path.home() / ".cache") / "devhub" / "whisper"
+	return devhub_cache("whisper")
 
 
 def say(message: str) -> None:
@@ -324,6 +312,17 @@ def say(message: str) -> None:
 def fail(message: str) -> "None":
 	print(f"\nbuild_whisper.py: {message}", file=sys.stderr)
 	raise SystemExit(1)
+
+
+def downloaded(url: str, partial: Path) -> OSError | None:
+	"""`url`'s body put into `partial`; why not, with nothing left of it, when it could not be."""
+	try:
+		with urllib.request.urlopen(url, timeout=60) as response, partial.open("wb") as out:
+			shutil.copyfileobj(response, out, 1 << 20)
+	except OSError as error:
+		partial.unlink(missing_ok=True)
+		return error
+	return None
 
 
 def ensure_model(root: Path, *, use_cache: bool = True, model: str = DEFAULT_MODEL) -> Path:
@@ -342,12 +341,9 @@ def ensure_model(root: Path, *, use_cache: bool = True, model: str = DEFAULT_MOD
 	partial = target.with_suffix(".part")
 	url = model_url(model)
 	say(f"downloading {model} (~{MODELS[model].size}) from {url}")
-	try:
-		with urllib.request.urlopen(url, timeout=60) as response, partial.open("wb") as out:
-			shutil.copyfileobj(response, out, 1 << 20)
-	except OSError as error:
-		partial.unlink(missing_ok=True)
-		fail(f"could not download {model}: {error}")
+	failed = downloaded(url, partial)
+	if failed is not None:
+		fail(f"could not download {model}: {failed}")
 	problem = model_problem(partial, model)
 	if problem is not None:
 		partial.unlink(missing_ok=True)
@@ -370,16 +366,9 @@ def ensure_binary(root: Path, *, use_cache: bool = True) -> Path:
 			fail(f"{tool} is missing; whisper.cpp needs it to build. Install it with: brew install {tool}")
 	say(f"building whisper.cpp {WHISPER_CPP_VERSION} with Metal (a few minutes, once)")
 	with tempfile.TemporaryDirectory(prefix="devhub-whisper-") as scratch:
-		source = Path(scratch) / "whisper.cpp"
-		subprocess.run(
-			["git", "clone", "--quiet", "--depth", "1", "--branch", WHISPER_CPP_VERSION, WHISPER_CPP_REPOSITORY, str(source)],
-			check=True,
+		source = pinned_clone(
+			WHISPER_CPP_REPOSITORY, WHISPER_CPP_VERSION, WHISPER_CPP_COMMIT, Path(scratch) / "whisper.cpp"
 		)
-		head = subprocess.run(
-			["git", "-C", str(source), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
-		).stdout.strip()
-		if head != WHISPER_CPP_COMMIT:
-			fail(f"{WHISPER_CPP_VERSION} is {head} upstream, not the pinned {WHISPER_CPP_COMMIT}; refusing to build it")
 		build = source / "build"
 		subprocess.run(["cmake", "-S", str(source), "-B", str(build), *CMAKE_FLAGS], check=True)
 		subprocess.run(
@@ -392,7 +381,7 @@ def ensure_binary(root: Path, *, use_cache: bool = True) -> Path:
 			if not built.is_file():
 				fail(f"the build finished without {built}")
 			otool = subprocess.run(["otool", "-L", str(built)], check=True, capture_output=True, text=True).stdout
-			foreign = foreign_libraries(otool)
+			foreign = libraries_outside_macos(otool)
 			if foreign:
 				fail(f"{target} links libraries a stock macOS does not have: {', '.join(foreign)}")
 			partial = cached_dir / (name + ".part")

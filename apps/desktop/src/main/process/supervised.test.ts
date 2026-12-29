@@ -153,7 +153,7 @@ describe("a helper process that dies", () => {
 			"gave up",
 		]);
 		expect(w.lines.at(-1)).toBe(
-			"[devhub] helper ended with exit code 7, 3 times in 60 seconds; main does its work",
+			"[devhub] helper ended with exit code 7, 3 times in 1 min; main does its work",
 		);
 		expect(w.supervised.available).toBe(false);
 		expect(w.processes).toHaveLength(3);

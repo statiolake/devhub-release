@@ -3,9 +3,9 @@
 import {
 	APP_ERROR_ACTIONS,
 	APP_ERROR_MODULES,
-	type AppErrorCodeWire,
-	type AppErrorWire,
-} from "./failure.js";
+	type AppErrorCode,
+	type AppError,
+} from "../model/appError.js";
 import { APP_ERROR_SUMMARY } from "../model/failureCatalogue.js";
 import { family, send, state } from "./calls.js";
 import {
@@ -21,10 +21,10 @@ import {
 import type { ShellPalette } from "../model/palette.js";
 
 /** A failure as a page raises it. */
-const appError: Take<AppErrorWire> = recordOf<AppErrorWire>({
+const appError: Take<AppError> = recordOf<AppError>({
 	secret: optional(text),
 	actions: listOf(oneOf(...APP_ERROR_ACTIONS)),
-	code: oneOf(...(Object.keys(APP_ERROR_SUMMARY) as AppErrorCodeWire[])),
+	code: oneOf(...(Object.keys(APP_ERROR_SUMMARY) as AppErrorCode[])),
 	detail: (given, what) =>
 		given === null ? null : optional(text)(given, what),
 	atRow: optional(text),
@@ -54,7 +54,7 @@ export const PAGE_CALLS = family("page", {
 	 * its own rejection through the very root handler that calls this, which is
 	 * the same loop by another route. Telling main is not asking it.
 	 */
-	raiseFailure: send<(error: AppErrorWire) => void>({
+	raiseFailure: send<(error: AppError) => void>({
 		heard: takes(["error", appError]),
 	}),
 	/**

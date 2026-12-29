@@ -75,6 +75,20 @@ class Download(unittest.TestCase):
 			download("https://x/a", wait=lambda _: None, opener=opener)
 		self.assertEqual(len(calls), 1)
 
+	def test_a_server_out_of_reach_has_its_mirror_asked_in_turn(self) -> None:
+		here, there = "https://ftp.gnu.org/gnu/a/a.tar.gz", "https://ftpmirror.gnu.org/gnu/a/a.tar.gz"
+		unreachable = urllib.error.URLError("Network is unreachable")
+		opener, calls = self.answers(unreachable, self.gateway(404), unreachable, b"bytes")
+		body = download(here, wait=lambda _: None, opener=opener, say=lambda _: None)
+		self.assertEqual(body, b"bytes")
+		self.assertEqual(calls, [here, there, here, there])
+
+	def test_a_proxys_refusal_is_final(self) -> None:
+		opener, calls = self.answers(urllib.error.URLError(OSError("Tunnel connection failed: 403 Forbidden")))
+		with self.assertRaises(urllib.error.URLError):
+			download("https://ftp.gnu.org/gnu/a/a.tar.gz", wait=lambda _: None, opener=opener)
+		self.assertEqual(len(calls), 1)
+
 	def test_it_gives_up_after_six(self) -> None:
 		opener, calls = self.answers(*[self.gateway()] * 6)
 		with self.assertRaises(urllib.error.HTTPError):

@@ -1,10 +1,50 @@
 /**
- * What a delivery waiting for its leader turn waits for (`ForkPool`), and how
- * it is said: in English where `orchestrator forks` prints it, in Japanese to
- * the person, on its line among the main leader's background tasks.
+ * A fork of the main leader's session, as it is told outside the pool that
+ * runs it (`ForkPool`), and what a delivery waiting for its leader turn waits
+ * for, in words: in English where `orchestrator forks` prints it, in Japanese
+ * to the person, on its line among the main leader's background tasks.
  */
 
+import type { TaskId } from "./orchestrationIds.js";
 import { clockTime } from "./clockTime.js";
+import type { AgentId } from "./ids.js";
+import type { Reason } from "./refusal.js";
+
+/**
+ * A fork DevHub made of the orchestrator's session for one delivery
+ * (`main/orchestrator/forks.ts`). Made anew from the pool at each reading and
+ * never kept: the pool alone says how a fork stands.
+ */
+export interface Fork {
+  /** `fork-N`: what `routeOrchestratorFork` names it by. */
+  readonly key: string;
+  /** Its agent, while it has one: its transcript is shown in the leader's conversation. */
+  readonly agentId?: AgentId;
+  /** 「!12 の対応」. */
+  readonly label: string;
+  readonly state: "queued" | "starting" | "working" | "done" | "failed";
+  /** The tasks it is about. */
+  readonly tasks: readonly TaskId[];
+  readonly queuedAt: number;
+  readonly startedAt?: number;
+  readonly endedAt?: number;
+  /** Working: the tool it runs or the last line it wrote. */
+  readonly activity?: string;
+  /** Done: its summary, as the orchestrator is told it. */
+  readonly summary?: string;
+  /** Failed: why. */
+  readonly failure?: Reason;
+  /** Failed: whether the orchestrator itself has its delivery now. */
+  readonly routed?: boolean;
+  /** Failed or waiting: the person dropped it (取り消し), and it went nowhere. */
+  readonly dropped?: boolean;
+  /** The person's own words: dropped only when they confirm it. */
+  readonly person?: boolean;
+  /** The purpose it runs on, when one chose its profile (`gate_checker`). */
+  readonly model?: string;
+  /** Queued: why it does not start now (the pump's own reason). */
+  readonly held?: ForkWait;
+}
 
 export type ForkWait =
   /** No profile can run a leader before `until` (ms since the epoch). */
@@ -52,6 +92,9 @@ export function forkWaitEnglish(wait: ForkWait): string {
   }
 }
 
+/** What a turn or a task waits for while the network is away. */
+export const NETWORK_WAITED_FOR = "ネットワーク待ち";
+
 /** Under its line. `now`: ms since the epoch (`clockTime`). */
 export function forkWaitSaid(wait: ForkWait, now: number): string {
   switch (wait.kind) {
@@ -60,7 +103,7 @@ export function forkWaitSaid(wait: ForkWait, now: number): string {
     case "mode_off":
       return "Orchestrator がオフです。オンにすると始まります";
     case "no_network":
-      return "ネットワーク待ち";
+      return NETWORK_WAITED_FOR;
     case "slots_taken":
       return `リーダーの空きがありません（${String(wait.running)}/${String(wait.cap)}）`;
     case "same_subject":

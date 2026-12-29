@@ -1,3 +1,5 @@
+import { followDrag } from "../window/pointerDrag";
+import { ownPixels } from "../cssZoom";
 import { withKeys } from "../../model/keyNotation";
 import {
   placeCommandOf,
@@ -5,20 +7,19 @@ import {
   placeShortcuts,
 } from "../../editor/page/personKeymap";
 import type { TaskId } from "../../model/orchestrationIds";
-import { useRef, useState, type PointerEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 import { NODE_HEIGHT, type GraphNode } from "./planGraph";
+import { byFinger } from "../coarsePointer";
 
 type RootTask = GraphNode & { readonly taskId: TaskId };
 
 type Drop = { readonly anchor: RootTask; readonly before: boolean };
-
-interface Drag {
-  readonly task: RootTask;
-  readonly pointer: number;
-  readonly startY: number;
-  readonly offset: number;
-  moved: boolean;
-}
 
 /** Only the task roots are drawn in priority order. */
 export function useGraphPriorityDrag(
@@ -30,17 +31,34 @@ export function useGraphPriorityDrag(
   const roots = nodes.filter(
     (node): node is RootTask => node.layer === 0 && node.taskId !== undefined,
   );
-  const drag = useRef<Drag | undefined>(undefined);
-  const suppressClick = useRef<number | undefined>(undefined);
+  /** The diagram as it is drawn now: a drag outlasts its drawing. */
+  const now = useRef({ roots, fit });
+  now.current = { roots, fit };
+  const giveUp = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => giveUp.current?.(), []);
   const [preview, setPreview] = useState<
     { readonly task: TaskId; readonly drop?: Drop } | undefined
   >(undefined);
 
-  function dropAt(active: Drag, clientY: number): Drop | undefined {
-    const origin = canvas.current?.getBoundingClientRect().top;
-    const source = roots.find((root) => root.taskId === active.task.taskId);
-    if (origin === undefined || source === undefined) return undefined;
-    const y = (clientY - origin) / fit - active.offset;
+  /** How far down the diagram the pointer is, in the diagram's own pixels. */
+  function downTo(clientY: number): number | undefined {
+    const element = canvas.current;
+    if (element === null) return undefined;
+    const from = element.getBoundingClientRect().top;
+    return ownPixels(element, clientY - from) / now.current.fit;
+  }
+
+  /** Where `task`, held `offset` below its middle, would go let go at `clientY`. */
+  function dropAt(
+    task: TaskId,
+    offset: number,
+    clientY: number,
+  ): Drop | undefined {
+    const { roots } = now.current;
+    const at = downTo(clientY);
+    const source = roots.find((root) => root.taskId === task);
+    if (at === undefined || source === undefined) return undefined;
+    const y = at - offset;
     const above = roots.find(
       (root) => root.y < source.y && y < root.y + NODE_HEIGHT / 2,
     );
@@ -49,18 +67,6 @@ export function useGraphPriorityDrag(
       .filter((root) => root.y > source.y && y > root.y + NODE_HEIGHT / 2)
       .at(-1);
     return below === undefined ? undefined : { anchor: below, before: false };
-  }
-
-  function finish(event: PointerEvent<HTMLButtonElement>, commit: boolean) {
-    const active = drag.current;
-    if (active?.pointer !== event.pointerId) return;
-    drag.current = undefined;
-    setPreview(undefined);
-    if (!active.moved) return;
-    suppressClick.current = active.task.taskId;
-    const drop = commit ? dropAt(active, event.clientY) : undefined;
-    if (drop !== undefined)
-      move(active.task.taskId, drop.anchor.taskId, drop.before);
   }
 
   return {
@@ -78,10 +84,7 @@ export function useGraphPriorityDrag(
         "data-priority-drag": preview?.task === task ? "active" : "available",
         "aria-keyshortcuts": placeShortcuts("move", "up", "down"),
         title: withKeys("上下にドラッグして優先度を変更", keys.join(" / ")),
-        onClick(event: React.MouseEvent<HTMLButtonElement>) {
-          if (event.detail === 0 || suppressClick.current !== task) toggle();
-          suppressClick.current = undefined;
-        },
+        onClick: toggle,
         onKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
           const way = placeCommandOf("move", event.nativeEvent);
           if (way !== "up" && way !== "down") return;
@@ -91,11 +94,11 @@ export function useGraphPriorityDrag(
           if (anchor !== undefined) move(task, anchor.taskId, before);
         },
         onPointerDown(event: PointerEvent<HTMLButtonElement>) {
-          const origin = canvas.current?.getBoundingClientRect().top;
+          const pressed = downTo(event.clientY);
           if (
-            origin === undefined ||
+            pressed === undefined ||
             !event.isPrimary ||
-            (event.pointerType === "touch" &&
+            (byFinger(event) &&
               !(
                 event.target instanceof Element &&
                 event.target.closest(".orchestrator-priority-grip")
@@ -103,39 +106,28 @@ export function useGraphPriorityDrag(
             event.button !== 0 ||
             // Ctrl-click on a Mac is the right-click: the menu, not a drag.
             event.ctrlKey ||
-            (drag.current !== undefined &&
-              roots.some(
-                (candidate) => candidate.taskId === drag.current?.task.taskId,
-              ))
+            giveUp.current !== undefined
           )
             return;
-          suppressClick.current = undefined;
-          drag.current = {
-            task: root,
-            pointer: event.pointerId,
-            startY: event.clientY,
-            offset: (event.clientY - origin) / fit - (root.y + NODE_HEIGHT / 2),
-            moved: false,
-          };
-          event.currentTarget.setPointerCapture(event.pointerId);
-        },
-        onPointerMove(event: PointerEvent<HTMLButtonElement>) {
-          const active = drag.current;
-          if (active?.pointer !== event.pointerId) return;
-          if (!active.moved && Math.abs(event.clientY - active.startY) < 5)
-            return;
-          active.moved = true;
-          const drop = dropAt(active, event.clientY);
-          setPreview(drop === undefined ? { task } : { task, drop });
-        },
-        onPointerUp: (event: PointerEvent<HTMLButtonElement>) => {
-          finish(event, true);
-        },
-        onPointerCancel: (event: PointerEvent<HTMLButtonElement>) => {
-          finish(event, false);
-        },
-        onLostPointerCapture: (event: PointerEvent<HTMLButtonElement>) => {
-          finish(event, false);
+          const offset = pressed - (root.y + NODE_HEIGHT / 2);
+          let at = event.clientY;
+          giveUp.current = followDrag(event.nativeEvent, {
+            on: event.currentTarget,
+            moved: ({ clientY }) => {
+              at = clientY;
+              const drop = dropAt(task, offset, at);
+              setPreview(drop === undefined ? { task } : { task, drop });
+            },
+            ended: (how, moved) => {
+              giveUp.current = undefined;
+              setPreview(undefined);
+              if (!moved) return;
+              const drop =
+                how === "let-go" ? dropAt(task, offset, at) : undefined;
+              if (drop !== undefined)
+                move(task, drop.anchor.taskId, drop.before);
+            },
+          });
         },
       };
     },

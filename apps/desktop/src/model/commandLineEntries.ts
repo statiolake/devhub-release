@@ -19,7 +19,9 @@
  * Pure, so what is offered and how it reads are tested without a window.
  */
 
+import type { AgentProfileId } from "./ids.js";
 import { PANE_DECLARATIONS, PANE_EX } from "./paneCommands.js";
+import { taskMark, type TaskId } from "./orchestrationIds.js";
 import { settingsPath } from "./menuPath.js";
 import type { CommandDeclaration, CommandTable } from "./commandLine.js";
 import {
@@ -56,6 +58,12 @@ const NOT_ON_THE_LINE: ReadonlySet<string> = new Set<string>([
 // What the person can do that is not a command at all, and why, is one
 // list of its own (`actsOutsideCommands.ts`), which a test holds every
 // button and menu item to: every other act is one of the entries above.
+
+/** A configured, enabled extension that does not run, and why. */
+export interface NotRunningExtension {
+  readonly repository: string;
+  readonly reason: string;
+}
 
 /**
  * The line's entries, in the order its completion lists them when nothing
@@ -94,10 +102,7 @@ export function commandLineEntries(input: {
    * extension the settings name is never silently missing from the line.
    * Running it says why with the way to Settings ▸ Extensions.
    */
-  readonly notRunning?: readonly {
-    readonly repository: string;
-    readonly reason: string;
-  }[];
+  readonly notRunning?: readonly NotRunningExtension[];
   /**
    * The commands the person's `commands.ts` registers: each a `user:`
    * entry, titled when its `register` gave one (`CommandOptions.title`).
@@ -108,12 +113,12 @@ export function commandLineEntries(input: {
    * (`AgentProfiles.choicesFor`): each an `agent_profile:` entry.
    */
   readonly profiles?: readonly {
-    readonly id: string;
+    readonly id: AgentProfileId;
     readonly label: string;
   }[];
   /** The task entries offered on the task in view (`taskCommandOffers`). */
   readonly task?: {
-    readonly id: number;
+    readonly id: TaskId;
     readonly offers: readonly {
       readonly repository: string;
       readonly entry: { readonly id: string; readonly title: string };
@@ -165,10 +170,11 @@ export function commandLineEntries(input: {
     );
   for (const page of input.pages ?? [])
     add(showPageCommand(page.repository), "ページ", page.title);
-  for (const offer of input.task?.offers ?? []) {
+  const { task } = input;
+  for (const offer of task?.offers ?? []) {
     add(
       extensionRowId(offer.repository, { kind: "task", id: offer.entry.id }),
-      `タスク #${String(input.task?.id)}`,
+      `タスク ${taskMark(task!.id)}`,
       offer.entry.title,
     );
   }
@@ -239,20 +245,27 @@ export function commandLineTable(
  * Editor; where there is none it would do nothing (`whoRuns` refuses it,
  * saying so), but one that is every pane's (`PANE_EX`) does it there too.
  */
+/**
+ * What names an Ex command: the full name (`"substitute"`; `""` is the
+ * command of a line that is only a range, `:5`), the shortest abbreviation
+ * (`"s"`; without one, the full name), what it does in one line as DevHub's
+ * commands' titles say it (`行を並べ替える`) and the same in English, both
+ * shown in its help and matched as they are, and the lines it takes.
+ */
+export interface ExNaming
+  extends Required<Pick<CommandDeclaration, "title" | "english">>,
+    Pick<CommandDeclaration, "name" | "abbreviation"> {
+  /**
+   * It takes a range: of lines (`true`), or a number that is not a line
+   * (`"number"`, Vim's address types of buffers, tab pages and counts: `:3b`,
+   * `:2,4bd`, `:0tabnew`, `:3sp`), which is not resolved against the buffer
+   * (`ExCommand.spans`).
+   */
+  readonly range?: boolean | "number";
+}
+
 export function exCommand(
-  {
-    name,
-    title,
-    english,
-    abbreviation,
-    range,
-  }: {
-    readonly name: string;
-    readonly title: string;
-    readonly english: string;
-    readonly abbreviation?: string;
-    readonly range?: boolean | "number";
-  },
+  { name, title, english, abbreviation, range }: ExNaming,
   here: boolean,
 ): CommandDeclaration {
   const pane = PANE_EX[name];
@@ -280,7 +293,7 @@ export function extensionCommandEnglish(extension: string): string {
   return `Run a subcommand of the extension ${extension} (no argument: open its page)`;
 }
 
-/** The words an `ownLine` entry is given: the line after its name, split at blanks. */
+/** The words an entry is given: the line after its name, split at blanks. */
 export function lineWords(text: string): readonly string[] {
   const trimmed = text.trim();
   return trimmed === "" ? [] : trimmed.split(/\s+/u);

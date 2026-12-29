@@ -15,9 +15,14 @@
  * port it came in on, so a page can only reach the clients it was given.
  */
 
+import type { EventPort } from "../../ipc/eventPort.js";
 import { failureText } from "../../model/failure.js";
 import { hostKeyTrace } from "./keyTrace.js";
-import { TerminalFailure, type TerminalResult } from "../../ipc/terminal.js";
+import {
+	TerminalFailure,
+	type TerminalResult,
+	type AttachmentId,
+} from "../../ipc/terminal.js";
 import type { PtyLaunch } from "../terminal/pty.js";
 import {
 	validateControlRequest,
@@ -38,16 +43,12 @@ import type {
 	ToPtyHost,
 } from "./protocol.js";
 
+const PAGE_GONE = "the page is gone";
+
 const ptyKey = (pty: PtyViewSpec): string => `${pty.stream}\u0000${pty.id}`;
 
 /** A page's end of its port, as this process holds it (`MessagePortMain`). */
-export interface HostPort {
-	postMessage(message: PtyHostToPage): void;
-	on(event: "message", listener: (event: { data: unknown }) => void): void;
-	on(event: "close", listener: () => void): void;
-	start(): void;
-	close(): void;
-}
+export type HostPort = EventPort<PtyHostToPage>;
 
 interface Page {
 	readonly port: HostPort;
@@ -77,14 +78,10 @@ export interface HostStream extends PtyStream {
 }
 
 /** Which page a client is drawn on now, and the attachment it was given as. */
-interface Binding {
-	readonly id: string;
-	readonly page: number;
-	readonly channelId: string;
-	readonly surfaceKey: string;
-	readonly viewLabel: string;
-	readonly targetGeneration: number;
-}
+type Binding = Pick<
+	ViewOpenSpec,
+	"id" | "page" | "channelId" | "surfaceKey" | "viewLabel" | "targetGeneration"
+>;
 
 interface Control {
 	readonly client: PtyView;
@@ -109,7 +106,7 @@ export class PtyHost {
 	readonly #options: PtyHostOptions;
 	readonly #pages = new Map<number, Page>();
 	/** By the attachment each is bound as. */
-	readonly #controls = new Map<string, Control>();
+	readonly #controls = new Map<AttachmentId, Control>();
 	/** Every pooled client, bound or not, by its pool key. */
 	readonly #pool = new Map<string, Control>();
 	/** Each machine's PTY stream, and the views reading it. */
@@ -218,7 +215,7 @@ export class PtyHost {
 		const page = this.#pages.get(spec.page);
 		const fail = (message: string) =>
 			this.#options.post({ type: "open-failed", rid, message });
-		if (page === undefined || page.closed) return fail("the page is gone");
+		if (page === undefined || page.closed) return fail(PAGE_GONE);
 		const binding: Binding = {
 			id: spec.id,
 			page: spec.page,
@@ -249,7 +246,7 @@ export class PtyHost {
 			return fail("another page took it first");
 		if (page.closed) {
 			if (pool === undefined) control.client.stop();
-			return fail("the page is gone");
+			return fail(PAGE_GONE);
 		}
 		// One this open did not start — another open's, while the engine
 		// loaded — is a pooled view with no page like any other: handed over
@@ -264,13 +261,11 @@ export class PtyHost {
 	 * view another open started while both waited on the engine, which may
 	 * have a page by now or none.
 	 */
-	async #start(spec: {
-		readonly surfaceKey: string;
-		readonly size: ViewOpenSpec["size"];
-		readonly launch: ViewOpenSpec["launch"];
-		readonly pty: ViewOpenSpec["pty"];
-		readonly pool: string | undefined;
-	}): Promise<{ readonly control: Control; readonly fresh: boolean } | string> {
+	async #start(
+		spec: Pick<ViewOpenSpec, "surfaceKey" | "size" | "launch" | "pty"> & {
+			readonly pool: string | undefined;
+		},
+	): Promise<{ readonly control: Control; readonly fresh: boolean } | string> {
 		let vt: LibGhosttyVt;
 		try {
 			this.#vt ??= this.#options.loadVt();

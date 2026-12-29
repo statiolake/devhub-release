@@ -3,6 +3,9 @@
  * can be started with.
  */
 
+import { issueLinksIn } from "../words/agent.js";
+import type { WorkspaceId } from "../../../../model/ids.js";
+import { noIssueAction } from "../../../../model/configTables/agentActions.js";
 import { checkGivenMeta } from "../words/agent.js";
 import { mustName } from "../words/start.js";
 import { unnamed } from "../../../../model/startRules.js";
@@ -17,7 +20,7 @@ import {
 	startInBackground,
 	starting,
 	startRecord,
-	tag,
+	takeUp,
 } from "../starts.js";
 import {
 	parseGitHubItemUrl,
@@ -33,9 +36,10 @@ import {
 	crossRepository,
 	trackerNote,
 	promptSummary,
+	NO_ACTION_DOES,
 } from "../words/issue.js";
 import { worktreeNameProblems } from "../words/workspace.js";
-import { waitingWords, memberProblem, taskLine } from "../words/task.js";
+import { memberProblem, taskLine, waitSaid } from "../words/task.js";
 import { taskMark, type TaskId } from "../../../../model/orchestrationIds.js";
 import { isCardOf } from "../../../../model/cardTree.js";
 import { ISSUE_LINK_KEY } from "../../../orchestrator/invariant.js";
@@ -48,6 +52,7 @@ import {
 	modelFits,
 	requiredFollowed,
 } from "../startProfile.js";
+import { codeRepositoryOf } from "../ports.js";
 
 type Ports = Pick<
 	TellPorts,
@@ -84,7 +89,7 @@ function listIssueActions(ports: Ports): TellAnswer {
 	return {
 		message: [
 			...rows.map((row) => `${row.id}  ${row.label}  — ${row.summary}`),
-			`${NO_ACTION}  (エージェントを始めて何も伝えない)`,
+			`${NO_ACTION}  (${NO_ACTION_DOES})`,
 		].join("\n"),
 		data: { actions: rows, none: NO_ACTION },
 	};
@@ -101,8 +106,7 @@ async function assignIssue(
 	for (const pair of command.meta ?? []) checkGivenMeta(pair.key, pair.value);
 	const missing: string[] = [];
 	const side = call.startSide();
-	const managed =
-		!command.editorOnly && (command.managed === true || side === "leader");
+	const managed = !command.editorOnly && call.startsManaged(command);
 	// The code repository: `--repo`, else the one of the task's Workspace
 	// (`--task`, never the caller's own filled in), else the Issue's own.
 	const item = parseGitHubItemUrl(command.url);
@@ -188,7 +192,7 @@ async function assignIssue(
 			!actions.some((one) => one.id === command.action)
 		)
 			missing.push(
-				`'${command.action}' という Issue のアクションはありません。--action は次から選んでください: ${choices}`,
+				`${noIssueAction(command.action)}--action は次から選んでください: ${choices}`,
 			);
 		else if (command.action !== NO_ACTION) action = command.action;
 		const told = [
@@ -229,18 +233,9 @@ async function assignIssue(
 	// A task waiting in the plan is assigned all the same: its wait is said
 	// with the answer, never a refusal (as
 	// `agent resume`). Said when typed, once.
-	const waits =
-		given === undefined || call.background
-			? ""
-			: waitingWords(ports.orchestrator.tasks.plan(), given);
+	const waits = waitSaid(ports, call, given);
 	if (given !== undefined) {
-		memberProblem(
-			given,
-			ports.orchestrator.members.agentsOf(given),
-			command.name,
-			ports.orchestrator.members.starting(given.id),
-			missing,
-		);
+		memberProblem(ports.orchestrator.members, given, command.name, missing);
 		// A task's Issue is set when it is made: assign only what it is
 		// for — its Issue, or one of that Issue's pull requests.
 		if (
@@ -268,12 +263,7 @@ async function assignIssue(
 	if (!command.editorOnly)
 		refuseSecondAgent(
 			ports,
-			[
-				command.url,
-				...(command.meta ?? [])
-					.filter((pair) => pair.key === ISSUE_LINK_KEY)
-					.map((pair) => pair.value),
-			],
+			[command.url, ...issueLinksIn(command.meta)],
 			missing,
 		);
 	refuseMissing(missing);
@@ -316,12 +306,11 @@ async function assignIssue(
 				: ports.orchestrator.board.taskRef(
 						ports.orchestrator.tasks.bindTask(target.id, assigned.agentId),
 					);
-		if (assigned.agentId !== undefined && managed)
-			await ports.manageAgent(assigned.agentId);
 		if (assigned.agentId !== undefined)
-			await tag(
+			await takeUp(
 				ports,
 				assigned.agentId,
+				managed,
 				command.meta ?? [],
 				startRecord(ports, call, "started"),
 			);
@@ -380,17 +369,12 @@ async function assignIssue(
 function taskRepository(ports: Ports, id: TaskId): string | undefined {
 	const task = ports.taskStore.task(id);
 	if (task === undefined) return undefined;
-	const ids = new Set<string | undefined>(
+	const ids = new Set<WorkspaceId | undefined>(
 		ports.orchestrator.members.agentsOf(task).map((one) => one.workspaceId),
 	);
-	const space = ports
+	return ports
 		.workspaces()
-		.find(
-			(one) =>
-				!one.scratch &&
-				one.orchestrator !== true &&
-				one.repository?.repositoryUrl !== undefined &&
-				ids.has(one.id),
-		);
-	return space?.repository?.repositoryUrl;
+		.filter((one) => ids.has(one.id))
+		.map(codeRepositoryOf)
+		.find((url) => url !== undefined);
 }

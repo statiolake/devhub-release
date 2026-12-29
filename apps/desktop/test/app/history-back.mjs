@@ -11,27 +11,19 @@
 // does not end where it began.
 //
 //   scripts/with-xvfb.sh node test/app/history-back.mjs   (after the build)
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  isShellDocument,
-  startApp,
-  freePort,
-  trustUnder,
-} from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import { trustUnder } from "../harness/app.mjs";
+import { key, newRun, pointAt, until, windowOf } from "../harness/drive.mjs";
+import { treeShown } from "../harness/onScreen.mjs";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// Short: the control socket's path has to fit a socket address.
-const root = mkdtempSync(join(tmpdir(), "dh-back-"));
-const paths = makeProfile(root);
-const port = await freePort();
-const app = await startApp(paths, {
-  port,
-  logPath: join(root, "app.log"),
+const run = await newRun("dh-back-");
+const { root, paths, port } = run;
+const { check } = run;
+const { inDocument } = windowOf(port);
+const app = await run.start({
   size: [1200, 800],
   // Everything under the run's root trusted, as Settings ▸ Trust would
   // have it: the Agent starts without asking (as `quit-fuzz.mjs` does).
@@ -39,107 +31,6 @@ const app = await startApp(paths, {
     trustUnder(userData, root);
   },
 });
-
-/** X input, as a person's keyboard gives it. */
-const xdotool = (...args) =>
-  execFileSync("xdotool", args, { env: process.env }).toString();
-const key = (...keys) => xdotool("key", "--delay", "60", ...keys);
-
-/** A CDP session on one target. */
-async function cdp(url) {
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  let id = 0;
-  const pending = new Map();
-  ws.onmessage = (event) => {
-    const m = JSON.parse(event.data);
-    const waiting = pending.get(m.id);
-    if (waiting === undefined) return;
-    pending.delete(m.id);
-    if (m.error) waiting.reject(new Error(JSON.stringify(m.error)));
-    else waiting.resolve(m.result);
-  };
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      id += 1;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return {
-    async evaluate(expression) {
-      const r = await send("Runtime.evaluate", {
-        expression,
-        awaitPromise: true,
-        returnByValue: true,
-      });
-      if (r.exceptionDetails)
-        throw new Error(JSON.stringify(r.exceptionDetails));
-      return r.result.value;
-    },
-    close: () => ws.close(),
-  };
-}
-
-/**
- * Whether the window's one document answers `test` truthily: it draws the
- * Agents, the terminals and the Editor, each in its region
- * (`[data-region]`).
- */
-async function inDocument(test) {
-  return Boolean(await fromDocument(test));
-}
-
-/** What the window's one document answers to `expression`. */
-async function fromDocument(expression) {
-  const targets = await (
-    await fetch(`http://127.0.0.1:${String(port)}/json/list`)
-  ).json();
-  const document = targets.find(isShellDocument);
-  if (document === undefined) return undefined;
-  const session = await cdp(document.webSocketDebuggerUrl).catch(
-    () => undefined,
-  );
-  if (session === undefined) return undefined;
-  const value = await session.evaluate(expression).catch(() => undefined);
-  session.close();
-  return value;
-}
-
-async function until(what, check, timeout = 30_000) {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
-    await sleep(250);
-  }
-}
-
-const failures = [];
-const check = async (name, fn) => {
-  try {
-    await fn();
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    failures.push(name);
-    console.log(
-      `not ok - ${name}\n${String(error.message).replace(/^/gm, "  ")}`,
-    );
-  }
-};
-
-/** The pointer pressed at a point of the window's document. */
-const click = (x, y) =>
-  xdotool(
-    "mousemove",
-    String(Math.round(x)),
-    String(Math.round(y)),
-    "click",
-    "1",
-  );
 
 /**
  * The place on screen, as the document draws it: the areas that are shown
@@ -153,8 +44,8 @@ const READ = `(() => {
     const box = button.getBoundingClientRect();
     return {
       enabled: !button.disabled,
-      x: window.screenX + box.x + box.width / 2,
-      y: window.screenY + box.y + box.height / 2,
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
     };
   };
   return {
@@ -171,10 +62,10 @@ const READ = `(() => {
 
 /** The screen once it has stopped moving: two readings alike. */
 async function settled() {
-  let last = await fromDocument(READ);
+  let last = await inDocument(READ);
   for (let tries = 0; tries < 40; tries += 1) {
     await sleep(300);
-    const now = await fromDocument(READ);
+    const now = await inDocument(READ);
     if (
       now !== undefined &&
       last !== undefined &&
@@ -201,7 +92,7 @@ async function walk(direction) {
     const before = await settled();
     const arrow = before[direction];
     if (!arrow.enabled) return places;
-    click(arrow.x, arrow.y);
+    pointAt(arrow.x, arrow.y, "click", "1");
     await sleep(600);
     const after = await settled();
     assert.notEqual(
@@ -234,8 +125,6 @@ const shows = (selector) =>
     `[...document.querySelectorAll(${JSON.stringify(selector)})].some((el) => el.getBoundingClientRect().width > 0)`,
   );
 const TERMINAL = ".region[data-of='terminal']:not([data-hidden])";
-const treeOf = (folder) =>
-  `.region[data-region-key=${JSON.stringify(`tree:${folder}`)}]:not([data-hidden])`;
 const pages = async () =>
   (await settled()).place.split(" ").filter((key) => key.startsWith("page:"))
     .length;
@@ -250,8 +139,8 @@ try {
 
   // A folder opened, and its terminal started: one place, not two.
   app.cli([A], root);
-  await until("A's tree", () => shows(treeOf(A)));
-  app.cli(["--tell", "pane", "tab", "new", "--workspace", A], root);
+  await until("A's tree", () => shows(treeShown(A)));
+  app.newTab(A);
   await until("A's terminal", () => shows(TERMINAL));
   await backAndForward("a folder just opened: one press of Back leaves it", 1);
 
@@ -277,8 +166,8 @@ try {
 
   // Another Workspace, and back through both tabs of the first, twice.
   app.cli([B], root);
-  await until("B's tree", () => shows(treeOf(B)));
-  app.cli(["--tell", "pane", "tab", "new", "--workspace", B], root);
+  await until("B's tree", () => shows(treeShown(B)));
+  app.newTab(B);
   await until("B's terminal", () => shows(TERMINAL));
   await backAndForward("from another Workspace", 3);
 
@@ -289,10 +178,10 @@ try {
     "after a tab is closed: every enabled press still moves",
     async () => {
       const from = await settled();
-      click(from.back.x, from.back.y);
+      pointAt(from.back.x, from.back.y, "click", "1");
       await until(
         "A's second tab",
-        async () => shows(treeOf(A)) && (await pages()) === 1,
+        async () => shows(treeShown(A)) && (await pages()) === 1,
       );
       key("super+q");
       key("x");
@@ -304,24 +193,7 @@ try {
     },
   );
 } catch (error) {
-  failures.push(String(error));
-  console.log(`not ok - ${String(error.stack ?? error)}`);
+  await run.threw(error);
 } finally {
-  app.stop();
-  if (failures.length === 0) {
-    try {
-      rmSync(root, {
-        recursive: true,
-        force: true,
-        maxRetries: 10,
-        retryDelay: 200,
-      });
-    } catch {
-      // What the app's last processes still write: the run's own, in tmp.
-    }
-  } else console.log(`the run's files: ${root}`);
-}
-if (failures.length > 0) {
-  console.log(`${String(failures.length)} failed`);
-  process.exit(1);
+  run.end();
 }

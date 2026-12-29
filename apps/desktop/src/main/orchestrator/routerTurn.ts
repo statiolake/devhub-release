@@ -5,23 +5,34 @@
  * (`forks.ts`).
  */
 
+import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import type { Reason } from "../../model/refusal.js";
 import { silentTooLong, type NetworkRead } from "../../model/memberState.js";
+import { readBack } from "../../model/agentReading.js";
 import { agentAtTurn } from "../../model/agentStatus.js";
 import type { Agent } from "../../model/agent.js";
 import { beingClosed } from "../../model/close.js";
 
-/**
- * One send of a turn the router carries: on its way, taken by its CLI at a
- * receipt (`written`; none for a terminal's), or never (`why`).
- */
+/** One send of a turn the router carries: on its way until its `outcome` is known. */
 export interface RouterReceipt {
 	/** When it was handed to the router. */
 	readonly at: number;
-	taken?: boolean;
-	written?: number;
+	outcome?: WordsOutcome;
+	/** Why, of one that failed. */
 	reason?: Reason;
 }
+
+/** Nothing of it is waited for to go out: written, or taken back by the person. */
+const arrived = ({ outcome }: RouterReceipt): boolean =>
+	outcome !== undefined && outcome.kind !== "failed";
+
+/** What was written of it is in what the router (`agent`) is read as. */
+const isRead = (
+	{ outcome }: RouterReceipt,
+	agent: Agent | undefined,
+): boolean =>
+	outcome?.kind !== "written" ||
+	readBack(agent?.reading.injection.written, outcome.written);
 
 /** How a turn the router carries stands (`routerTurnNow`); undefined: it is at it, or not known yet. */
 export type RouterTurnNow =
@@ -32,6 +43,14 @@ export type RouterTurnNow =
 	| { readonly how: "lost"; readonly reason: Reason | undefined }
 	/** The router has been silent on its words for `ms`. */
 	| { readonly how: "silent"; readonly ms: number };
+
+/** What a turn of the router's is read by, while it runs. */
+export interface RouterTurnFacts {
+	readonly sends: readonly RouterReceipt[];
+	/** The router was listed during the turn. */
+	readonly listed: boolean;
+	readonly startedAt: number;
+}
 
 /**
  * A turn the router carries, read off the router as it stands (`agent`,
@@ -44,35 +63,23 @@ export type RouterTurnNow =
  * whatever the mode, while the network is there.
  */
 export function routerTurnNow(
-	{
-		sends,
-		listed,
-		startedAt,
-	}: {
-		readonly sends: readonly RouterReceipt[];
-		/** The router was listed during the turn. */
-		readonly listed: boolean;
-		readonly startedAt: number;
-	},
+	{ sends, listed, startedAt }: RouterTurnFacts,
 	agent: Agent | undefined,
 	replaced: boolean,
 	network: NetworkRead,
 	now: number,
 ): RouterTurnNow | undefined {
-	const lost = sends.find((one) => one.taken === false);
+	const lost = sends.find((one) => one.outcome?.kind === "failed");
 	// Not listed: gone once it was during the turn, or its words came
 	// back untaken — not while it is still launching.
 	const gone =
 		replaced ||
 		(agent === undefined && (listed || lost !== undefined)) ||
 		(agent !== undefined && beingClosed(agent));
-	if (gone)
-		return { how: "gone", taken: sends.every((one) => one.taken === true) };
-	const receipt = Math.max(0, ...sends.map((one) => one.written ?? 0));
+	if (gone) return { how: "gone", taken: sends.every(arrived) };
 	if (
 		agent !== undefined &&
-		sends.every((one) => one.taken === true) &&
-		(agent.reading.injection.written ?? 0) >= receipt &&
+		sends.every((one) => arrived(one) && isRead(one, agent)) &&
 		!agentAtTurn(agent.workStatus) &&
 		!agent.sending
 	)
@@ -86,11 +93,7 @@ export function routerTurnNow(
 	// has that long of its own: a router silent since before it began (on
 	// the turn before, told again in this one) is waited for afresh.
 	const untaken = sends
-		.filter(
-			(one) =>
-				one.taken !== true ||
-				(agent?.reading.injection.written ?? 0) < (one.written ?? 0),
-		)
+		.filter((one) => !arrived(one) || !isRead(one, agent))
 		.map((one) => one.at);
 	const silent =
 		agent === undefined ? startedAt : agent.reading.injection.silentSince;

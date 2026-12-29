@@ -21,13 +21,16 @@
  */
 
 import { align } from "./listAlignment.js";
-import { isTable, valuesEqual, type TomlValue } from "./tomlValue.js";
-import { itemAt, samePath, startsWith, type TomlPath } from "./tomlPath.js";
-
-type Table = Record<string, TomlValue>;
+import {
+  isTable,
+  valuesEqual,
+  type TomlValue,
+  type TomlTable,
+} from "./tomlValue.js";
+import { holderIn, samePath, startsWith, type TomlPath } from "./tomlPath.js";
 
 /** Whether `value` is a list of things, or one with nothing in it. */
-function isTables(value: unknown): value is readonly Table[] {
+function isTables(value: unknown): value is readonly TomlTable[] {
   return Array.isArray(value) && value.every(isTable);
 }
 
@@ -42,11 +45,11 @@ export function keptEntries({
   /** The part of it that is used: without what is left out, a permission that cannot be read at its strictest. */
   readonly used: Readonly<Record<string, unknown>>;
   /** What that part is to be. */
-  readonly wanted: Readonly<Table>;
+  readonly wanted: Readonly<TomlTable>;
   /** Where in `written` what is not used is. */
   readonly leftOut: readonly TomlPath[];
 }): {
-  readonly document: Table;
+  readonly document: TomlTable;
   /** Where in `document` what was left out is now. */
   readonly kept: readonly TomlPath[];
   /** Those of `leftOut` that have the value asked for in their place. */
@@ -91,11 +94,11 @@ export function keptEntries({
   const table = (
     is: Readonly<Record<string, unknown>>,
     was: Readonly<Record<string, unknown>>,
-    want: Readonly<Table>,
+    want: Readonly<TomlTable>,
     from: TomlPath,
     to: TomlPath,
-  ): Table => {
-    const out: Table = {};
+  ): TomlTable => {
+    const out: TomlTable = {};
     for (const key of new Set([...Object.keys(is), ...Object.keys(want)])) {
       const [at, now] = [
         [...from, key],
@@ -117,9 +120,9 @@ export function keptEntries({
   };
 
   const list = (
-    is: readonly Table[],
-    was: readonly Table[],
-    want: readonly Table[],
+    is: readonly TomlTable[],
+    was: readonly TomlTable[],
+    want: readonly TomlTable[],
     from: TomlPath,
     to: TomlPath,
   ): TomlValue[] => {
@@ -173,11 +176,10 @@ export function takeOut(
   // The last first, and what is in an entry before the entry: none moves
   // another that is still to go.
   for (const path of [...paths].sort(lastFirst)) {
-    const holder = itemAt(document, path.slice(0, -1));
+    const holder = holderIn(document, path);
     const last = path[path.length - 1];
     if (Array.isArray(holder)) holder.splice(last as number, 1);
-    else if (holder !== undefined)
-      delete (holder as Record<string, unknown>)[last as string];
+    else if (holder !== undefined) delete holder[last];
   }
 }
 

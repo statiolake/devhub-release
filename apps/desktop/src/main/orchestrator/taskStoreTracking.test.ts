@@ -6,7 +6,8 @@ import {
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { TASKS_FILE, TaskStore } from "./taskStore.js";
+import { TaskStore } from "./taskStore.js";
+import { TASKS_FILE } from "../../model/tasksFile.js";
 import { EMPTY_TASKS } from "../../model/tasksFile.js";
 import { TASK_CLOSED_NOTE, type Escalation } from "../../model/escalations.js";
 import { folder } from "./taskStore.testKit.js";
@@ -66,8 +67,8 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 			},
 			2,
 		);
-		store.complete(done.id, undefined, 3);
-		store.drop([dropped.id], 4);
+		store.close(done.id, { how: "完了" }, 3);
+		store.close(dropped.id, { how: "外す" }, 4);
 		expect(store.escalation(shown.id)?.withdrawn).toEqual({
 			at: 3,
 			note: TASK_CLOSED_NOTE,

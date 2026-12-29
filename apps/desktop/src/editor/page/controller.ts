@@ -44,12 +44,19 @@
  *   is `editorPersistence.ts`, told after every change (`changed`).
  */
 
+import { posKey } from "../core/types";
+import { emitJump } from "../core/run";
+import { NOT_ALL_APPLIED } from "../../model/editorSettings";
+import type { WorkspaceId } from "../../model/ids";
+import type { EditorWindow } from "../../model/editorSession";
+import { selectionTarget, targetHolds } from "../core/targets";
+import { isLargeModel } from "../monaco/options";
 import { withOwnBuffer } from "../session/ownBuffers";
 import type { Decoding } from "../../model/textEncoding";
 import { failureStack, failureText } from "../../model/failure";
 import type { ShellOutcome, ShellRequest } from "../../model/shellRequest";
 import { machineFile, type FileRef } from "../../model/workspaceFile";
-import { ESCAPE_KEYS, keyChar } from "../core/keys";
+import { ESCAPE_KEYS, keyChar, typedText } from "../core/keys";
 import { acceptCompletion } from "../core/insert/completion";
 import type { KeyedEntry } from "../core/keymapTables";
 import { Listeners } from "../../model/listeners";
@@ -70,6 +77,7 @@ import { commandHistory } from "./commandHistory";
 import {
   EditorWindows,
   type EditorWindowsTarget,
+  type EngineParts,
   type Mounted,
   type WindowEditor,
 } from "./editorWindows";
@@ -85,7 +93,6 @@ import {
   type UnopenedFile,
 } from "./files";
 import { BufferTexts, type BufferTextsTarget } from "./bufferTexts";
-import { isLargeModel } from "./loaded";
 import {
   EditorPersistence,
   type EditorPersistenceTarget,
@@ -116,18 +123,19 @@ import {
   type HighlightHost,
 } from "../core/actions/highlight";
 import { OptionStore } from "../core/optionStore";
-import type { EngineClock } from "../core/pending";
+import { type EngineClock, askLater } from "../core/pending";
 import { SYSTEM_CLOCK } from "../../model/clock";
 import { RegisterStore } from "../core/registers";
 import { lastSearch } from "../core/search";
 import {
+  primaryOf,
   isTyping,
   comparePos,
   type CursorPlaces,
   type Key,
   type Pos,
+  isVisual,
   oneCaret,
-  order,
   placesOf,
 } from "../core/types";
 import type { Disposable } from "../core/buffer";
@@ -160,7 +168,7 @@ import {
   unsavedAt,
 } from "../session/buffers";
 import { SessionStore } from "../session/host";
-import type { LayoutRect } from "../../model/geometry";
+import type { LayoutRect, Point } from "../../model/geometry";
 import {
   bufferName,
   bufferOf,
@@ -194,20 +202,19 @@ import type {
   EditorStartWire,
   EditorSettingsWire,
   EditorThemeWire,
-  EditorWindowWire,
+  NewEditorWindow,
+  EditorShowExtensionWire,
 } from "../../ipc/editor";
-import type { EditorFileAt } from "../../model/editorFileAt";
 import type { ContextMenu } from "../../ipc/contextMenu";
 import { inCommandLine } from "./lineLayer";
-import { graphemes } from "../core/text";
 import { MessageCenter, type CommandOutput } from "./messages";
 import { outputBuffer, refreshOutput, showOutput } from "../session/output";
 import { LSP_INFO, lspInfoText } from "../core/lspInfo";
 import { EditorNotices, errorNotice } from "./notices";
 import type { Notice } from "../../model/notice";
-import { feedbackOf } from "./feedback";
+import { feedbackOf, plainText } from "./feedback";
 import { ServerFailures } from "./serverFailures";
-import { asFileText, PageHosts } from "./hosts";
+import { PageHosts } from "./hosts";
 import { HostDocuments, type HostDocumentsTarget } from "./hostDocuments";
 import { EditApplier, type EditTarget } from "./workspaceEdit";
 import type { FileTreeCommandId } from "../../model/fileTreeCommands";
@@ -216,6 +223,7 @@ import {
   lspHost,
   pageServerPorts,
   type ServersTarget,
+  rowChosen,
 } from "./languageServers";
 import { ExtensionDiagnostics } from "./diagnostics";
 import {
@@ -252,6 +260,7 @@ import { hasKeys, watchFocus } from "../../shell/window/paneKeys";
 import type { PageNotice } from "../../shell/pageNotices/registry";
 import { mayTakeFocus } from "../../shell/window/keyboard";
 import { Refusal } from "../../model/refusal";
+import { vimError } from "../../model/vimErrors";
 
 /** The notice of the person's bindings the Editor cannot use (`setKeybindings`). */
 const KEYBINDINGS_NOTICE = "keybindings";
@@ -357,7 +366,7 @@ export interface EditorPagePorts {
    */
   runPane(words: readonly string[], byKey: boolean): Promise<void>;
   /** The windows, for the tree's port (`EditorBridge.tellEditorWindows`), whenever they change. */
-  tellWindows(windows: readonly EditorWindowWire[]): void;
+  tellWindows(windows: readonly EditorWindow[]): void;
   /**
    * Hear the keys, pastes and compositions on a window's frame, as on the
    * page (`listenInput`): a window is drawn at its place, outside the page.
@@ -479,7 +488,7 @@ export class EditorController {
   /** What this Workspace goes without for want of its folder's trust, and why (`EditorSettingsWire.untrusted`). */
   private untrusted: string | undefined;
   /** This page's Workspace (`EditorSettingsWire.workspaces`). */
-  private readonly workspace: string;
+  private readonly workspace: WorkspaceId;
 
   constructor(
     private readonly windowsEl: HTMLElement,
@@ -521,12 +530,14 @@ export class EditorController {
     this.extensionCommands = new Map(
       start.commands.map((one) => [one.ex, one.repository]),
     );
-    // Semantic tokens: the servers of the buffer a window shows in
-    // that model, never one in Monaco's large-file mode.
+    // Of a model: its buffer's servers', where a window shows it.
+    const featuresOf = (model: monaco.editor.ITextModel) =>
+      this.windows.showing(model)?.services.language?.features;
+    // Semantic tokens: never of one in Monaco's large-file mode.
     this.semantic = registerSemanticTokens({
       features: (model) => {
         if (isLargeModel(model)) return undefined;
-        return this.windows.showing(model)?.services.language?.features;
+        return featuresOf(model);
       },
       failures: this.serverFailures,
     });
@@ -571,18 +582,15 @@ export class EditorController {
     });
     this.edits = new EditApplier(this.editTarget());
     this.extensionEditor = new ExtensionEditor(this.extensionEditorTarget());
-    // The one completion provider: the servers of the buffer a
-    // window shows in that model.
+    // The one completion provider.
     registerCompletion({
-      features: (model) =>
-        this.windows.showing(model)?.services.language?.features,
+      features: featuresOf,
       failures: this.serverFailures,
     });
-    // The one inline completions provider: the servers of the buffer
-    // a window shows in that model, their items' events back to them.
+    // The one inline completions provider, its items' events back to their
+    // servers.
     registerInline({
-      features: (model) =>
-        this.windows.showing(model)?.services.language?.features,
+      features: featuresOf,
       indent: (model) => {
         const options = model.getOptions();
         return {
@@ -606,7 +614,9 @@ export class EditorController {
     watchFocus(windowsEl.ownerDocument, () => {
       this.windows.syncActive();
     });
-    this.clipboard = new PageClipboard(this.ports);
+    this.clipboard = new PageClipboard(this.ports, (notice) => {
+      this.report(notice);
+    });
     const state = new StateStore();
     state.set(machineHome, 0, start.home);
     const hub = new EditorHub();
@@ -741,7 +751,7 @@ export class EditorController {
           return;
         }
         if (this.windows.asking()) return;
-        if (this.line.toLine(graphemes(text).map((g) => g.text))) return;
+        if (this.line.toLine(typedText(text))) return;
         if (this.held.typed({ commit: text })) return;
         this.commits += 1;
         const m = current();
@@ -1164,7 +1174,7 @@ export class EditorController {
    * while a command, a question or a line has the keys.
    */
   act(entry: KeyedEntry): void {
-    if (this.windows.waiting() || this.windows.asking()) return;
+    if (this.waitsForKey()) return;
     const m = this.current();
     this.run(m, () => {
       m.engine.act(entry);
@@ -1176,12 +1186,9 @@ export class EditorController {
    * on `buffer`, else `from`'s, else a new empty one. Its number is the
    * place's subject.
    */
-  openWindowFor(args: {
-    readonly buffer?: BufferNumber | "new" | "files";
-    readonly from?: WindowId;
-    /** A file: its buffer, the cursor where asked. */
-    readonly file?: EditorFileAt;
-  }): WindowId {
+  openWindowFor(
+    args: Omit<NewEditorWindow, "from"> & { readonly from?: WindowId },
+  ): WindowId {
     // The file tree's buffer: the session's one, made when first asked for.
     // A file's: the one it has, else a new one, the cursor where asked.
     const files: ReturnType<typeof fileBufferAt> | undefined =
@@ -1193,7 +1200,7 @@ export class EditorController {
     const s = files?.session ?? this.store.state;
     const buffer = files?.buffer ?? (args.buffer as BufferNumber | "new");
     if (buffer !== undefined && buffer !== "new" && !s.buffers.has(buffer))
-      throw new Refusal(`バッファ ${String(buffer)} はありません`);
+      throw new Refusal(plainText(vimError.noBufferNumbered(buffer)));
     if (args.from !== undefined && !s.windows.has(args.from))
       throw new Refusal(`ペーン ${String(args.from)} はありません`);
     const made = openWindow(s, {
@@ -1391,12 +1398,13 @@ export class EditorController {
   private engineOn(
     on: WindowEditor,
     now: () => Mounted | undefined,
-  ): Pick<Mounted, "engine" | "services" | "disposables"> {
+  ): EngineParts {
     const { window, buffer, editor, view, lines, model } = on;
     const cursors = this.startCursors(window, lines);
     // Monaco's suggest widget: a press on a row takes it.
     const menu = windowMenu(
       editor,
+      on.floats,
       () => {
         this.act(acceptCompletion);
       },
@@ -1420,23 +1428,21 @@ export class EditorController {
     // Ghost text: an accepted item's command goes back to its server.
     const inline = windowInline(editor, {
       command: (_model, item) => {
-        if (item.server === undefined || item.command === undefined) return;
-        try {
-          const pending = this.hosts.request(buffer, "executeCommand", {
-            server: item.server,
-            command: item.command,
-          });
-          pending.settled.catch((error: unknown) => {
-            this.report({
-              summary: `言語サーバー ${pending.server} のコマンドを実行できませんでした。`,
-              technical: failureText(error),
-            });
-          });
-        } catch (error) {
+        const { server } = item;
+        if (server === undefined || item.command === undefined) return;
+        const notRun = (error: unknown) =>
           this.report({
-            summary: `言語サーバー ${item.server} のコマンドを実行できませんでした。`,
+            summary: `言語サーバー ${server} のコマンドを実行できませんでした。`,
             technical: failureText(error),
           });
+        try {
+          const pending = this.hosts.request(buffer, "executeCommand", {
+            server,
+            command: item.command,
+          });
+          pending.settled.catch(notRun);
+        } catch (error) {
+          notRun(error);
         }
       },
     });
@@ -1473,7 +1479,7 @@ export class EditorController {
       cursor: () => {
         const set = now()?.engine.cursors;
         if (!set) throw new Error("signature help asked before the window");
-        return set.cursors[set.primary].head;
+        return primaryOf(set).head;
       },
       // An answer to the key ("no signature help here"), not a failure.
       report: (text) => {
@@ -1577,9 +1583,8 @@ export class EditorController {
         // While a question waits no other window becomes current.
         if (this.windows.asking()) return;
         // The tree hears the press on its place (`PageApp`).
-        if (this.store.state.current !== window && !this.line.giveBackFocus()) {
-          this.apply(goToWindow(this.store.state, window, { place: false }));
-        }
+        if (this.store.state.current !== window && !this.line.giveBackFocus())
+          this.toWindow(window);
       }),
       listenMouse(editor, lines, (reported, unit) => {
         // A click while a line is typed moves nothing.
@@ -1594,7 +1599,7 @@ export class EditorController {
       // A right-click: the edit menu (`editMenu.ts`), Vim's 'mousemodel'
       // `popup_setpos`: outside the selection the cursor goes there first.
       editor.onContextMenu((e) => {
-        if (this.windows.asking() || this.line.giveBackFocus()) return;
+        if (this.pressTaken()) return;
         const at = {
           x: e.event.browserEvent.clientX,
           y: e.event.browserEvent.clientY,
@@ -1665,9 +1670,9 @@ export class EditorController {
       place === undefined ||
       cursors === undefined ||
       (place.window !== undefined && place.window !== window) ||
-      this.texts.models.get(lines.id)?.file?.status === "loading" ||
+      this.beingRead(lines.id) ||
       comparePos(
-        cursors.cursors[cursors.primary].head,
+        primaryOf(cursors).head,
         clampPos(lines, place.at, "normal"),
       ) !== 0
     )
@@ -1687,7 +1692,7 @@ export class EditorController {
     if (!m) return;
     const set = m.engine.cursors;
     this.run(m, () => {
-      m.engine.emit({ type: "jump", from: set.cursors[set.primary].head });
+      emitJump(m.engine, set);
     });
   }
 
@@ -1702,11 +1707,7 @@ export class EditorController {
       head: clampPos(lines, c.head, "normal"),
       anchor: clampPos(lines, c.anchor, "normal"),
     }));
-    const heads = new Set(
-      cursors.map(
-        (c) => `${String(c.head.lineNumber)}:${String(c.head.column)}`,
-      ),
-    );
+    const heads = new Set(cursors.map((c) => posKey(c.head)));
     // Clamped onto each other: the primary alone.
     return heads.size === cursors.length
       ? { cursors, primary: kept.primary }
@@ -1758,17 +1759,17 @@ export class EditorController {
   /** DevHub's quick pick as the core's `Prompts` (`rename`'s name, `codeAction`'s actions): a cancel answers `undefined`. */
   private readonly prompts: Prompts = {
     choose: (request) =>
-      this.prompt("quick pick", async () => {
+      askLater("quick pick", async () => {
         const answer = await this.ports.ask({
           title: request.title,
           question: request.question,
           rows: request.rows,
           own: true,
         });
-        return typeof answer === "number" && answer >= 0 ? answer : undefined;
+        return rowChosen(answer, request.rows);
       }),
     input: (request) =>
-      this.prompt("quick pick", async () => {
+      askLater("quick pick", async () => {
         const answer = await this.ports.ask({
           title: request.title,
           question: request.question,
@@ -1779,20 +1780,6 @@ export class EditorController {
         return typeof answer === "string" ? answer : undefined;
       }),
   };
-
-  /** A question to the person as a `PendingAnswer`: it starts when waited on, and cannot be taken back. */
-  private prompt<T>(what: string, ask: () => Promise<T>): PendingAnswer<T> {
-    let asked: Promise<T> | undefined;
-    return {
-      server: "DevHub",
-      what,
-      get settled() {
-        asked ??= ask();
-        return asked;
-      },
-      cancel: () => undefined,
-    };
-  }
 
   /** What the LSP client's page side needs of the controller (`languageServers.ts`). */
   private serversTarget(): ServersTarget {
@@ -2236,7 +2223,10 @@ export class EditorController {
    * command's output buffer (`extension_info:`, `extension_log:`), the
    * focus where it was; a failure is said.
    */
-  async showExtension(repository: string, what: "info" | "log"): Promise<void> {
+  async showExtension(
+    repository: string,
+    what: EditorShowExtensionWire["what"],
+  ): Promise<void> {
     try {
       if (what === "info") {
         const text = extensionInfoText(await this.extensions.info(repository));
@@ -2429,7 +2419,7 @@ export class EditorController {
         const loaded = this.texts.models.get(buffer);
         if (!loaded || loaded.file?.status !== "ready") return undefined;
         return {
-          text: asFileText(new MonacoBuffer(buffer, loaded.model)).getValue(),
+          text: this.files.written(loaded, loaded.file),
           languageId: loaded.model.getLanguageId(),
         };
       },
@@ -2558,17 +2548,21 @@ export class EditorController {
   private async openEditMenu(
     window: WindowId,
     pos: Pos | undefined,
-    at: { readonly x: number; readonly y: number },
+    at: Point,
   ): Promise<void> {
     const m = this.windows.mounted.get(window);
     if (!m) return;
-    const set = m.engine.cursors;
+    const { mode } = m.engine;
     if (
       pos !== undefined &&
-      !set.cursors.some((c) => {
-        const [from, to] = order(c.anchor, c.head);
-        return comparePos(from, pos) <= 0 && comparePos(pos, to) <= 0;
-      })
+      !m.engine.cursors.cursors.some((c) =>
+        isVisual(mode)
+          ? targetHolds(
+              selectionTarget(m.model, c, mode, m.model.getOptions().tabSize),
+              pos,
+            )
+          : comparePos(c.head, pos) === 0,
+      )
     ) {
       this.run(m, () => {
         m.engine.handleViewCursors(oneCaret(pos));
@@ -2600,8 +2594,7 @@ export class EditorController {
     // A paste reads the system clipboard first: the page's copy can lag it.
     if (item.id === guiPaste.id) await this.clipboard.refresh();
     // The buffer has the keys only when nothing else has them by now.
-    if (this.windows.waiting() || this.windows.asking() || this.line.lineOpen())
-      return;
+    if (this.waitsForKey() || this.line.lineOpen()) return;
     // Read again since the menu opened: its model is an empty stand-in.
     if (this.beingRead(m.buffer)) {
       this.say(
@@ -2614,16 +2607,23 @@ export class EditorController {
     });
   }
 
+  /** Whether a press here only answers what is asked, or gives the line the keys back. */
+  private pressTaken(): boolean {
+    return this.windows.asking() !== undefined || this.line.giveBackFocus();
+  }
+
+  private toWindow(window: WindowId): void {
+    this.apply(goToWindow(this.store.state, window, { place: false }));
+  }
+
   /**
    * A window chosen by the pointer (its edit menu, a press on a preview):
    * it is current, as a click into its text makes it. The tree hears the
    * press on its place (`PageApp`).
    */
   goToWindowOf(window: WindowId): void {
-    if (this.windows.asking() || this.line.giveBackFocus()) return;
-    if (this.store.state.current !== window) {
-      this.apply(goToWindow(this.store.state, window, { place: false }));
-    }
+    if (this.pressTaken()) return;
+    if (this.store.state.current !== window) this.toWindow(window);
     this.focus();
   }
 
@@ -2655,7 +2655,7 @@ export class EditorController {
     else
       this.report({
         key,
-        summary: "エディタの設定の一部を適用できませんでした",
+        summary: NOT_ALL_APPLIED,
         detail: refused.join("\n"),
       });
     this.changed();

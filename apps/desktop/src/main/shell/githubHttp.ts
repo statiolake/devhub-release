@@ -9,6 +9,8 @@
  * other.
  */
 
+import { byName } from "../../model/nameOrder.js";
+import { withoutStop } from "../../model/cutText.js";
 import { programSaid } from "../../model/programSaid.js";
 import {
 	type GitHubApi,
@@ -25,7 +27,20 @@ import {
 	NamedFailure,
 	withReason,
 } from "../../model/failure.js";
-import type { Reason } from "../../model/refusal.js";
+import { type Reason, Refusal } from "../../model/refusal.js";
+
+const LATER_AGAIN = "時間をおいて、もう一度試してください。";
+
+/** The token GitHub is asked with, or why there is none. */
+export type GitHubToken =
+	| { readonly token: string }
+	| { readonly problem: string };
+
+/** The token to ask with; a refusal that says why, where there is none. */
+export function tokenOf(answer: GitHubToken): string {
+	if ("problem" in answer) throw new Refusal(answer.problem);
+	return answer.token;
+}
 
 /**
  * A failure with words, never carrying the token: GitHub's own, or DevHub's
@@ -63,10 +78,21 @@ export class GitHubUnavailable extends NamedFailure {
 	}
 }
 
+/** GitHub has nothing at what was asked for, or nothing this account may read; 410: an Issue deleted since. */
+export function isNotThere(error: unknown): error is GitHubUnavailable {
+	return (
+		error instanceof GitHubUnavailable &&
+		(error.status === 404 || error.status === 410)
+	);
+}
+
 /** Whether `failure` is a rate limit's: a wait, and nothing wrong. */
 export function isRateLimited(failure: unknown): boolean {
 	return failure instanceof GitHubUnavailable && failure.limited;
 }
+
+/** How the person signs in to GitHub, or signs in again. */
+export const RUN_GH_LOGIN = "ターミナルで `gh auth login` を実行してください。";
 
 /** GitHub does not take the token `gh` holds. */
 export function credentialsRefused(status?: number): GitHubUnavailable {
@@ -74,8 +100,7 @@ export function credentialsRefused(status?: number): GitHubUnavailable {
 		{
 			message:
 				"GitHub refused DevHub's credentials. Run `gh auth login` and try again.",
-			shown:
-				"GitHub がサインイン情報を受け付けませんでした。ターミナルで `gh auth login` を実行して、サインインし直してください。",
+			shown: `GitHub がサインイン情報を受け付けませんでした。${RUN_GH_LOGIN}`,
 		},
 		{ status },
 	);
@@ -94,7 +119,7 @@ export function notReached(failure: unknown): GitHubUnavailable {
 export function answerUnreadable(failure: unknown): GitHubUnavailable {
 	return new GitHubUnavailable({
 		message: `GitHub's answer could not be read: ${failureText(failure)}`,
-		shown: "GitHub の応答を読み込めませんでした。",
+		shown: `GitHub の応答を読み込めませんでした。${LATER_AGAIN}`,
 	});
 }
 
@@ -113,8 +138,10 @@ export function answeredWith(
 			message: `GitHub answered ${String(status)}${where === undefined ? "" : ` to ${where}`}${said === undefined ? "" : `: ${said}`}.`,
 			shown:
 				status >= 500
-					? "GitHub 側でエラーが起きています。"
-					: `${gitHubRefused(said)}。`,
+					? `GitHub 側でエラーが起きています。${LATER_AGAIN}`
+					: status === 404
+						? "見つからないか、サインインしているアカウントに見る権限がありません。URL と、ターミナルの `gh auth status` に出るアカウントを確認してください。"
+						: `${gitHubRefused(said)}。`,
 		},
 		{ status },
 	);
@@ -283,7 +310,7 @@ export function noteRate(rate: GitHubRate): void {
 		rates: [
 			...rates.filter((one) => one.resource !== rate.resource),
 			{ ...rate, ...(cost === undefined ? {} : { cost }) },
-		].sort((a, b) => a.resource.localeCompare(b.resource)),
+		].sort((a, b) => byName(a.resource, b.resource)),
 	};
 }
 
@@ -326,7 +353,7 @@ export async function refusalSentence(
 	try {
 		const body = (await response.json()) as { message?: unknown } | null;
 		return typeof body?.message === "string"
-			? body.message.replace(/\.$/u, "")
+			? withoutStop(body.message)
 			: undefined;
 	} catch {
 		return undefined;
@@ -336,4 +363,16 @@ export async function refusalSentence(
 /** GitHub answered with an error: `said`, its own words, when it had any. */
 export function gitHubRefused(said: string | undefined): string {
 	return `GitHub が要求を断りました${said === undefined ? "" : `: ${said}`}`;
+}
+
+/** What every request to GitHub's REST API says of itself. */
+export const GITHUB_API_HEADERS = {
+	accept: "application/vnd.github+json",
+	"x-github-api-version": "2022-11-28",
+	"user-agent": "DevHub",
+} as const;
+
+/** The same, asked as whoever `token` is. */
+export function gitHubHeaders(token: string) {
+	return { ...GITHUB_API_HEADERS, authorization: `bearer ${token}` };
 }

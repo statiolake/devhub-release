@@ -4,7 +4,11 @@
  * DevHub may come to the front.
  */
 
-import { aPageId, aWorkspaceId } from "../../model/ids.testKit.js";
+import {
+	aPageId,
+	aWorkspaceId,
+	aBrowserTabId,
+} from "../../model/ids.testKit.js";
 import { type PageId } from "../../model/pageId.js";
 import { anAct } from "../questions/questions.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -635,10 +639,12 @@ describe("what the document is told the window holds", () => {
 			surface: { kind: "editor", editorKey: "/a" },
 			keyboard: "editor",
 		});
-		expect(shell.browserInView(W, 3)).toBe(true);
+		expect(shell.browserInView(W, aBrowserTabId(3))).toBe(true);
 		// The tab behind, and another Workspace's tab of that number.
-		expect(shell.browserInView(W, 4)).toBe(false);
-		expect(shell.browserInView("other", 3)).toBe(false);
+		expect(shell.browserInView(W, aBrowserTabId(4))).toBe(false);
+		expect(shell.browserInView(aWorkspaceId("other"), aBrowserTabId(3))).toBe(
+			false,
+		);
 	});
 });
 

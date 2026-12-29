@@ -21,6 +21,8 @@
  * unchecked too: DevHub's may be the newer one, and is gone once replaced.
  */
 
+import { grouped } from "./amounts.js";
+import { grantLabel } from "./grants.js";
 import { LOGINS_NAMESPACE } from "./configTables/credentials.js";
 import type { Reason } from "./refusal.js";
 
@@ -48,14 +50,13 @@ export interface PasswordsKeptOut {
  * notice after it: the kept profile is what an Agent's grant Full Session
  * gives (`model/grants.ts`).
  */
-export const FULL_MODE_NOTE =
-  "ブラウザの「Full Session」を許可したエージェントは、これらの Cookie（ログイン状態）も使えます。";
+export const FULL_MODE_NOTE = `ブラウザの「${grantLabel("full_session")}」を許可したエージェントは、これらの Cookie（ログイン状態）も使えます。`;
 
 /**
  * What an import means for passwords: where they go, and that an Agent
  * never reads one (`docs/secrets.md`, "Logins in the browser").
  */
-export const PASSWORD_NOTE = `パスワードは DevHub のログイン情報 (devhub://${LOGINS_NAMESPACE}) になります。エージェントはその値を読めません。「ログイン情報を入力する」を許可したエージェントが頼んだときに、あなたの承認を得て DevHub が入力します。`;
+export const PASSWORD_NOTE = `パスワードは DevHub のログイン情報 (devhub://${LOGINS_NAMESPACE}) になります。エージェントはその値を読めません。「${grantLabel("fill_logins")}」を許可したエージェントが頼んだときに、あなたの承認を得て DevHub が入力します。`;
 
 /**
  * A login DevHub has with another password than the browser's for the same
@@ -185,15 +186,24 @@ export function sensitiveKindOf(site: string): SensitiveKind | undefined {
 }
 
 /** What an import brings in: a site's cookies, its saved passwords, or both. */
-export type ImportKind = "cookies" | "passwords";
+export const IMPORT_KINDS = ["cookies", "passwords"] as const;
 
-export const IMPORT_KINDS: readonly ImportKind[] = ["cookies", "passwords"];
+export type ImportKind = (typeof IMPORT_KINDS)[number];
 
 /** What the sheet calls each kind. */
 export const IMPORT_KIND_LABELS: Readonly<Record<ImportKind, string>> = {
   cookies: "Cookie",
   passwords: "パスワード",
 };
+
+/** How much of a kind an import brings in, and from how many sites; `more`: what else is said of it. */
+export const broughtWords = (
+  kind: ImportKind,
+  count: number,
+  sites: number,
+  more = "",
+): string =>
+  `${IMPORT_KIND_LABELS[kind]} ${grouped(count)} 件（${grouped(sites)} サイト${more}）`;
 
 /**
  * What was chosen: the sites, for each kind apart, and the entries of

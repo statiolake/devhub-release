@@ -10,6 +10,7 @@
  * - `thread/unsubscribe` once the turn is over.
  */
 
+import { ASK_IN_THE_CONVERSATION } from "../aside.js";
 import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
 import type { ThreadForkParams } from "./protocol/v2/ThreadForkParams.js";
 import type { TurnStartParams } from "./protocol/v2/TurnStartParams.js";
@@ -87,7 +88,7 @@ export class AsideThreads extends AsideForks<AsideTurn> {
 	}
 
 	protected refused(_step: "fork" | "turn", said: string): string {
-		return `Codex が横の質問を受け付けませんでした（Codex: ${said}）。メインの会話で聞いてください。`;
+		return `Codex が横の質問を受け付けませんでした（Codex: ${said}）。${ASK_IN_THE_CONVERSATION}`;
 	}
 
 	/** What app-server says unasked; whether it was of a question's thread. Throws `ProtocolMismatch`. */

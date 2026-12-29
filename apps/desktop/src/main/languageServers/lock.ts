@@ -12,6 +12,8 @@
  * also says which registry release's recipe installed it (`registry`).
  */
 
+import { byCodeUnit } from "../../model/nameOrder.js";
+import { isRecord } from "../../model/record.js";
 import { JsonShapeRefused } from "../storage/jsonFile.js";
 import { PinnedFile } from "../storage/pinnedFile.js";
 import { Refusal } from "../../model/refusal.js";
@@ -22,6 +24,10 @@ export interface LockedArtifact {
 	/** sha256, hex; or an npm `integrity` (`sha512-…`). */
 	readonly digest: string;
 }
+
+/** By URL, as the lock lists them. */
+export const byUrl = (a: LockedArtifact, b: LockedArtifact): number =>
+	byCodeUnit(a.url, b.url);
 
 export interface PackageLockEntry {
 	readonly package: string;
@@ -43,7 +49,7 @@ export class PackageLock {
 			nameOf: (entry) => entry.package,
 			decode: decodeEntries,
 			text: (entries) =>
-				`${JSON.stringify({ packages: entries.toSorted((a, b) => a.package.localeCompare(b.package)) }, null, 2)}\n`,
+				`${JSON.stringify({ packages: entries.toSorted((a, b) => byCodeUnit(a.package, b.package)) }, null, 2)}\n`,
 			refuse: ({ why, shown, todo, shownTodo }) =>
 				new Refusal(
 					`${path} cannot be read (${why}): ${todo}; until then DevHub installs no language server over it`,
@@ -108,8 +114,7 @@ function decodeEntries(value: unknown): readonly PackageLockEntry[] {
 		if (
 			typeof entry?.package !== "string" ||
 			typeof entry.version !== "string" ||
-			typeof entry.targets !== "object" ||
-			entry.targets === null ||
+			!isRecord(entry.targets) ||
 			!Object.values(entry.targets).every(isArtifacts)
 		)
 			throw new JsonShapeRefused(`packages[${String(index)}] is malformed`);

@@ -7,10 +7,13 @@
  * git's to say (`main/shell/finishedWork.ts`).
  */
 
+import { ON_PERSONS_SIDEBAR } from "./doneWorkspace.js";
+import type { AgentId } from "./ids.js";
+import type { OwnPlaces } from "./sidebarOrder.js";
 import { taskMark } from "./orchestrationIds.js";
 import { folderKey } from "./location.js";
 import type { MachineId } from "./machineId.js";
-import { ordinaryWorkspace, type OwnPlaces } from "./rowOffers.js";
+import { ordinaryWorkspace } from "./rowOffers.js";
 import { machineRanOn, ranIn } from "./taskAgents.js";
 import type { Task } from "./tasks.js";
 import type { Workspace } from "./workspace.js";
@@ -88,8 +91,8 @@ function heldByWorkspace(
 ): string | undefined {
   if (!workspace.managed) return "マスターのワークスペース";
   if (!ordinaryWorkspace(workspace.id, own)) return "DevHub のワークスペース";
-  if (workspace.pinned) return "マスターのサイドバーにある";
-  const ours = new Set<string>(agents.map((one) => one.agentId));
+  if (workspace.pinned) return ON_PERSONS_SIDEBAR;
+  const ours = new Set<AgentId>(agents.map((one) => one.agentId));
   return workspace.agents.every((one) => ours.has(one.id))
     ? undefined
     : "ほかのエージェントもいる";
@@ -102,9 +105,7 @@ function heldByTask(
 ): string | undefined {
   const other = tasks.find(
     (one) =>
-      one.id !== id &&
-      one.done === undefined &&
-      one.agents.some((agent) => ranIn(agent, machine, root)),
+      one.id !== id && one.agents.some((agent) => ranIn(agent, machine, root)),
   );
   return other === undefined
     ? undefined

@@ -5,7 +5,9 @@
  * start reads and deletes (`apiKeyStart.ts`); nothing here holds it.
  */
 
-import type { KeyRemedyWire, KeyStateWire } from "../../ipc/appShell.js";
+import { withoutStop } from "../../model/cutText.js";
+import { SETTINGS_HEADINGS } from "../../model/settingsSections.js";
+import type { KeyState, KeyRemedy } from "../../model/apiKey.js";
 import { failureText } from "../../model/failure.js";
 import { RETRY_LABEL } from "../../model/noticeWords.js";
 import {
@@ -47,24 +49,21 @@ export type KeyReadable = (source: ApiKeySource) => Promise<boolean>;
  * it is shown. DevHub does not do it by itself where that asks the person
  * (1Password).
  */
-export function unreadKey(why: string): KeyStateWire {
+export function unreadKey(why: string): KeyState {
 	return {
-		unread: `${why.trim().replace(/[。.]$/u, "")}。「${RETRY_LABEL}」（DevHub の設定の「API キー」にもあります）を押すと、もう一度読みます。`,
+		unread: `${withoutStop(why.trim())}。「${RETRY_LABEL}」（DevHub の設定の「${SETTINGS_HEADINGS.apiKeys}」にもあります）を押すと、もう一度読みます。`,
 	};
 }
 
 /** What is known of one source. */
 interface Probed {
 	/** The last answer, and when it came: what is said until the next one. */
-	last?: { readonly state: KeyStateWire; readonly at: number };
+	last?: { readonly state: KeyState; readonly at: number };
 	/** The question being asked now. */
-	asking?: Promise<KeyStateWire> | undefined;
+	asking?: Promise<KeyState> | undefined;
 }
 
-const sameState = (
-	one: KeyStateWire | undefined,
-	other: KeyStateWire,
-): boolean =>
+const sameState = (one: KeyState | undefined, other: KeyState): boolean =>
 	typeof one === "object" && typeof other === "object"
 		? one.unread === other.unread
 		: one === other;
@@ -98,7 +97,7 @@ export class KeyProbe {
 	}
 
 	/** What is known of `source`; undefined: nothing yet, the first answer is still to come. */
-	state(source: ApiKeySource): KeyStateWire | undefined {
+	state(source: ApiKeySource): KeyState | undefined {
 		void this.known(source);
 		return this.#of(source).last?.state;
 	}
@@ -109,7 +108,7 @@ export class KeyProbe {
 	}
 
 	/** What `source` is, waited for when nothing is known of it, or nothing lately enough. */
-	known(source: ApiKeySource): Promise<KeyStateWire> {
+	known(source: ApiKeySource): Promise<KeyState> {
 		const { asking, last } = this.#of(source);
 		if (asking !== undefined) return asking;
 		return last !== undefined && this.now() - last.at < KEY_PROBE_TTL_MS
@@ -118,16 +117,16 @@ export class KeyProbe {
 	}
 
 	/** What `source` is now, asked anew and waited for: a key was just stored. */
-	settled(source: ApiKeySource): Promise<KeyStateWire> {
+	settled(source: ApiKeySource): Promise<KeyState> {
 		const one = this.#of(source);
-		const answered = (state: KeyStateWire) => {
+		const answered = (state: KeyState) => {
 			// Asked again meanwhile, told (`learned`) or forgotten: what that
 			// comes to is the answer to this one too.
 			if (one.asking !== asking) return this.known(source);
 			this.#know(one, state);
 			return state;
 		};
-		const asking: Promise<KeyStateWire> = this.probe(source).then(
+		const asking: Promise<KeyState> = this.probe(source).then(
 			(there) => answered(there ? "registered" : "missing"),
 			(failure: unknown) => answered(unreadKey(failureText(failure))),
 		);
@@ -135,7 +134,7 @@ export class KeyProbe {
 		return asking;
 	}
 
-	#know(one: Probed, state: KeyStateWire): void {
+	#know(one: Probed, state: KeyState): void {
 		const before = one.last?.state;
 		one.last = { state, at: this.now() };
 		one.asking = undefined;
@@ -146,7 +145,7 @@ export class KeyProbe {
 	 * What reading `source` for use came to, which is more than the probe can
 	 * tell: a locked Keychain says that the item is there, and refuses its value.
 	 */
-	learned(source: ApiKeySource, state: KeyStateWire): void {
+	learned(source: ApiKeySource, state: KeyState): void {
 		this.#know(this.#of(source), state);
 	}
 
@@ -172,8 +171,8 @@ export const CONSOLE_KEYS_URL = "https://platform.claude.com/settings/keys";
  */
 export function keyRemedy(
 	source: ApiKeySource | undefined,
-	state: KeyStateWire | undefined,
-): KeyRemedyWire | undefined {
+	state: KeyState | undefined,
+): KeyRemedy | undefined {
 	if (source === undefined) return { register: DEFAULT_API_KEY };
 	if (state === undefined || state === "registered") return undefined;
 	return state === "missing"

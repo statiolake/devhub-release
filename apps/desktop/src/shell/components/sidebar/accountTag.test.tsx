@@ -5,13 +5,17 @@
  * is what is lost first: the account and API tags go before the model.
  */
 
+import { bareSnapshot } from "../../snapshot.fixture";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../../ipc/appShell";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import {
+  agentRow,
+  SCRATCH_ID,
+  scratchWorkspace,
+} from "../../../ipc/appShell.testKit";
 import { fakeOf } from "../../../model/fake.testKit";
 
 window.devhub = {
@@ -31,21 +35,12 @@ afterEach(cleanup);
 describe("an Agent moved to another account, on API billing", () => {
   it("has both tags before its model on its row", () => {
     const scratch = scratchWorkspace();
-    const snapshot = {
-      schemaVersion: 1,
-      revision: 1,
-      readiness: "ready",
-      selection: { context: ON_SCRATCH },
-      sidebar: { width: 248 },
-      smartButtons: {},
-      scratchWorkspaceId: SCRATCH_ID,
+    const snapshot = bareSnapshot({
       workspaces: [
         {
           ...scratch,
           agents: [
-            {
-              id: "a-1",
-              workspaceId: SCRATCH_ID,
+            agentRow("a-1", SCRATCH_ID, {
               profile: { id: "claude", kind: "claude", chosenModel: "opus" },
               name: "Fixer",
               named: true,
@@ -53,13 +48,11 @@ describe("an Agent moved to another account, on API billing", () => {
               model: "opus",
               billing: "api",
               account: "Claude (B)",
-              drawn: { status: "idle", unread: undefined },
-              close: { kind: "idle" },
-            },
+            }),
           ],
         },
       ],
-    } as unknown as AppSnapshotWire;
+    });
     const value = fakeOf<SidebarValue>("SidebarValue", {
       dispatch: vi.fn(),
       repositoryStatus: { workspaces: [] },
@@ -84,33 +77,21 @@ describe("an Agent moved to another account, on API billing", () => {
 
   it("has no model badge where its start chose none: DevHub's default is not a choice", () => {
     const scratch = scratchWorkspace();
-    const snapshot = {
-      schemaVersion: 1,
-      revision: 1,
-      readiness: "ready",
-      selection: { context: ON_SCRATCH },
-      sidebar: { width: 248 },
-      smartButtons: {},
-      scratchWorkspaceId: SCRATCH_ID,
+    const snapshot = bareSnapshot({
       workspaces: [
         {
           ...scratch,
           agents: [
-            {
-              id: "a-1",
-              workspaceId: SCRATCH_ID,
-              profile: { id: "claude", kind: "claude", chosenModel: undefined },
+            agentRow("a-1", SCRATCH_ID, {
               name: "Claude 1",
               ordinal: 1,
               // `[agents.claude] model` put it on its command line.
               model: "opus",
-              drawn: { status: "idle", unread: undefined },
-              close: { kind: "idle" },
-            },
+            }),
           ],
         },
       ],
-    } as unknown as AppSnapshotWire;
+    });
     const value = fakeOf<SidebarValue>("SidebarValue", {
       dispatch: vi.fn(),
       repositoryStatus: { workspaces: [] },

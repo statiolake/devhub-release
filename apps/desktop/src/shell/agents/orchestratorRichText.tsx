@@ -9,10 +9,13 @@
  * row's Workspace.
  */
 
+import { useSameShape } from "../useSameShape";
+import { sameJson } from "../../model/jsonValue";
+import type { WorkspaceId } from "../../model/ids";
+import type { WorkspaceRepository } from "../../model/workspaceRepository";
 import { noAgentActions } from "../conversation/agentAsks";
 import { pageActions } from "../conversation/pageActions";
 import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
-import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus";
 import type { LinkTarget } from "../../ipc/links";
 import { knownRepositories } from "../../model/issueReferences";
 import { Markdown } from "../conversation/Markdown";
@@ -42,7 +45,7 @@ export interface ThreadPlaces {
   readonly bases: readonly string[];
   /** The open Workspaces on this Mac: a file under one opens in its editor. */
   readonly workspaces: readonly {
-    readonly id: string;
+    readonly id: WorkspaceId;
     readonly root: string;
   }[];
   /**
@@ -59,7 +62,7 @@ const NO_PLACES: ThreadPlaces = { bases: [], workspaces: [] };
 export function workspaceHolding(
   workspaces: ThreadPlaces["workspaces"],
   path: string,
-): string | undefined {
+): WorkspaceId | undefined {
   return nearestHolding(
     path,
     workspaces.filter((one) => stripSlashes(one.root) !== path),
@@ -164,7 +167,7 @@ export const RichText = memo(function RichText({
   linkTarget,
 }: RichTextProps) {
   const reportFailure = useAgentsPart("reportFailure");
-  const same = useSamePlaces(places);
+  const same = useSameShape(places);
   const actions = useThreadActions(same, reportFailure, linkTarget);
   // The clones DevHub knows (empty until the first round).
   const rows = useAgentsPart("repositoryStatus").workspaces;
@@ -199,8 +202,7 @@ function sameRichText(before: RichTextProps, after: RichTextProps): boolean {
   return (
     before.source === after.source &&
     before.cwd === after.cwd &&
-    (before.places === after.places ||
-      JSON.stringify(before.places) === JSON.stringify(after.places))
+    (before.places === after.places || sameJson(before.places, after.places))
   );
 }
 
@@ -210,7 +212,7 @@ function sameRichText(before: RichTextProps, after: RichTextProps): boolean {
  */
 function issuePlaceOf(
   repository: string | undefined,
-  rows: readonly WorkspaceRepositoryWire[],
+  rows: readonly WorkspaceRepository[],
 ): IssuePlace {
   const [owner, name, ...rest] = (repository ?? "").split("/");
   const current =
@@ -222,23 +224,4 @@ function issuePlaceOf(
       ? undefined
       : { owner, repository: name };
   return { current, known: knownRepositories(rows), items: new Map() };
-}
-
-/**
- * `places` as long as it says the same: the board's every update builds it
- * again (`taskPlaces`), and a new object here made new actions and a new
- * path reader, which asked about every path again from nothing — each link
- * in an open popover drawn as plain text until main answered, then as a
- * link: the flicker on every update (the person: 「オーケストレーター側で
- * 更新があるたびにポップアップのリンクがちらつく」).
- */
-function useSamePlaces(places: ThreadPlaces): ThreadPlaces {
-  const kept = useRef(places);
-  const key = JSON.stringify(places);
-  const keptKey = useRef(key);
-  if (keptKey.current !== key) {
-    kept.current = places;
-    keptKey.current = key;
-  }
-  return kept.current;
 }

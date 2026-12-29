@@ -2,6 +2,7 @@
  * `devhub --tell pane …` and `term …`: handed to the pane service.
  */
 
+import { anAgentId } from "../../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { tellCaller } from "../caller.js";
 import { parsePaneOrigin } from "../../../../model/paneOrigin.js";
@@ -70,7 +71,7 @@ describe("pane and term", () => {
 		});
 		expect((await record(fromTerminal))("started")).toEqual({});
 		const asked = await record(fromAgent);
-		await ports.manageAgent("aaaa1111-0000");
+		await ports.manageAgent(anAgentId("aaaa1111-0000"));
 		expect(() => asked("started")).toThrow(
 			/devhub --tell agent new --managed --task <t> … で始めてください/u,
 		);

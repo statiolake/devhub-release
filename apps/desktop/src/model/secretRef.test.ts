@@ -40,9 +40,7 @@ describe("a secret reference", () => {
     ["anthropic-api-key", "シークレットの参照ではありません"],
     ["", "シークレットの参照ではありません"],
     ["DEVHUB://work/k", "シークレットの参照ではありません"],
-    ["devhub://work", "<名前空間>/<名前> の 2 つだけ"],
     ["devhub://work/a/b", "<名前空間>/<名前> の 2 つだけ"],
-    ["devhub:///k", "名前空間と名前は英小文字"],
     ["devhub://Work/k", "名前空間と名前は英小文字"],
     ["devhub://work/K", "名前空間と名前は英小文字"],
     ["devhub://work/../k", "<名前空間>/<名前> の 2 つだけ"],
@@ -50,9 +48,6 @@ describe("a secret reference", () => {
     ["devhub://work/k?x=1", "名前空間と名前は英小文字"],
     ["devhub://work/k#f", "名前空間と名前は英小文字"],
     [`devhub://work/${"k".repeat(65)}`, "名前空間と名前は英小文字"],
-    ["op://Private", "<保管庫>/<項目>/<フィールド>"],
-    ["op://Private/Item", "<保管庫>/<項目>/<フィールド>"],
-    ["op://Private//field", "どれも空にはできません"],
     ["op://a/b/c/d/e", "<保管庫>/<項目>/<フィールド>"],
     ["op://Private/Item/fi\neld", "制御文字は書けません"],
   ])("refuses %j, saying why and both forms", (text, why) => {
@@ -62,6 +57,25 @@ describe("a secret reference", () => {
     expect(problem).toContain(why);
     expect(problem).toContain("devhub://<名前空間>/<名前>");
     expect(problem).toContain("op://<保管庫>/<項目>/<フィールド>");
+  });
+
+  it.each([
+    ["devhub://local", "名前", "devhub://local/<名前>"],
+    ["devhub://local/", "名前", "devhub://local/<名前>"],
+    ["devhub:///k", "名前空間", "devhub://<名前空間>/k"],
+    ["devhub://", "名前空間と名前", "devhub://<名前空間>/<名前>"],
+    ["op://work", "項目とフィールド", "op://work/<項目>/<フィールド>"],
+    ["op://work/Item", "フィールド", "op://work/Item/<フィールド>"],
+    ["op://work//field", "項目", "op://work/<項目>/field"],
+    [
+      "op://work/Item//field",
+      "セクション",
+      "op://work/Item/<セクション>/field",
+    ],
+  ])("says what %j lacks, and it written whole", (text, lacks, whole) => {
+    expect(secretRefProblem(text)).toBe(
+      `${JSON.stringify(text)} には${lacks}がありません。${whole} の形で書いてください。`,
+    );
   });
 
   it("is built from parts only through the parser", () => {

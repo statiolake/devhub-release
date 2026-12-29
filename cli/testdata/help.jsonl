@@ -1,0 +1,10 @@
+{"words":[],"help":false}
+{"words":["--help"],"help":true}
+{"words":["-h"],"help":true}
+{"words":["help"],"help":false}
+{"words":["src/a.ts","--help"],"help":true}
+{"words":["--help=x"],"help":false}
+{"words":["-hv"],"help":false}
+{"words":["--","--help"],"help":false}
+{"words":["--agent","claude","--","-h"],"help":false}
+{"words":["-h","--"],"help":true}

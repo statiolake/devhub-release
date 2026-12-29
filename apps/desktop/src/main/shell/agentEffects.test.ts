@@ -4,10 +4,10 @@
  * where its subject is.
  */
 
+import { claude } from "../../model/agents.testKit.js";
 import { machineOfHost } from "../../model/machineId.js";
 import { describe, expect, it, vi } from "vitest";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { agentId, workspaceId } from "../../model/ids.js";
 import {
 	operationId,
 	operationToken,
@@ -32,13 +32,6 @@ const TOKEN = operationToken(
 	operationId("550e8400-e29b-41d4-a716-000000000001"),
 	1,
 );
-const PROFILE = AgentProfile.create(
-	agentProfileId("claude"),
-	"Claude",
-	"claude",
-	"claude",
-);
-
 /** One Agent that has started, over an adapter that is `adapter`. */
 function world(
 	adapter?: object,
@@ -122,7 +115,7 @@ describe("a launch", () => {
 			token: TOKEN,
 			workspaceId: WS,
 			agentId: AGENT,
-			profile: PROFILE,
+			profile: claude,
 		});
 		expect(did).toEqual(["saved", "started", "agent_launch_completed"]);
 	});
@@ -134,7 +127,7 @@ describe("a launch", () => {
 			token: TOKEN,
 			workspaceId: WS,
 			agentId: AGENT,
-			profile: PROFILE,
+			profile: claude,
 		});
 		expect(accepted).toEqual([
 			expect.objectContaining({

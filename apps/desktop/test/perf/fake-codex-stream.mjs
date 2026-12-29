@@ -5,6 +5,8 @@
 // `turn/start` begins work that never ends: an agent message grown by a delta
 // every STEP ms, a command run, token usage, and every few rounds the turn
 // completed and the next one started, as the person would.
+import { spoken, STEP } from "./streamPace.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -15,7 +17,6 @@ const capture = fileURLToPath(
     import.meta.url,
   ),
 );
-const STEP = Number(process.env.FAKE_STEP_MS ?? "20");
 const methods = new Map();
 const results = new Map();
 const notices = new Map();
@@ -34,7 +35,6 @@ for (const line of readFileSync(capture, "utf8").split("\n")) {
 }
 void lastMethod;
 const out = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const thread = results.get("thread/start").thread.id;
 let n = 0;
 const id = () => `00000000-0000-7000-9000-${String(++n).padStart(12, "0")}`;
@@ -42,6 +42,12 @@ const note = (method, params) =>
   out({ method, params, emittedAtMs: Date.now() });
 
 let turn;
+/** The turn under way, as Codex says it. */
+const turnNow = (status) => ({ id: turn, items: [], status, error: null });
+const saysStarted = () => {
+  note("turn/started", { threadId: thread, turn: turnNow("inProgress") });
+};
+
 async function work() {
   for (let round = 1; ; round++) {
     const msg = `msg_${process.pid}_${round}`;
@@ -51,9 +57,7 @@ async function work() {
       turnId: turn,
     });
     let text = "";
-    for (let i = 0; i < 60; i++) {
-      await sleep(STEP);
-      const delta = `word${i}${i % 12 === 11 ? ".\n\n" : " "}`;
+    for await (const delta of spoken((i) => `word${i}`)) {
       text += delta;
       note("item/agentMessage/delta", {
         threadId: thread,
@@ -125,13 +129,10 @@ async function work() {
     if (round % 5 === 0) {
       note("turn/completed", {
         threadId: thread,
-        turn: { id: turn, items: [], status: "completed", error: null },
+        turn: turnNow("completed"),
       });
       turn = id();
-      note("turn/started", {
-        threadId: thread,
-        turn: { id: turn, items: [], status: "inProgress", error: null },
-      });
+      saysStarted();
     }
   }
 }
@@ -150,17 +151,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     out({
       id: v.id,
       result: {
-        turn: { id: turn, items: [], status: "inProgress", error: null },
+        turn: turnNow("inProgress"),
       },
     });
     note("thread/status/changed", {
       threadId: thread,
       status: { type: "active", activeFlags: [] },
     });
-    note("turn/started", {
-      threadId: thread,
-      turn: { id: turn, items: [], status: "inProgress", error: null },
-    });
+    saysStarted();
     if (!working) {
       working = true;
       void work();

@@ -7,6 +7,7 @@
 import {
   MIGRATE_SECRETS,
   DEFAULT_NAMESPACE,
+  holdsReference,
   namedRefProblem,
   secretSourceProblem,
 } from "../secretRef.js";
@@ -18,20 +19,23 @@ export const SOURCES = "of sources (devhub://<名前空間> か op://<保管庫>
 
 /**
  * Why `value` is not a secret reference in a field that takes one, `path`
- * the field: the parser's sentence, and, since a value of the store before
- * references was a bare name, how `secrets migrate` rewrites it.
+ * the field: the parser's sentence, and, for one that begins as no reference
+ * (a value of the store before references was a bare name), how `secrets
+ * migrate` rewrites it.
  */
 function referenceRefusal(
   path: TomlPath,
   value: string,
 ): ValueRefusal | undefined {
   const problem = namedRefProblem(value);
-  return problem === undefined
-    ? undefined
-    : {
-        code: "invalid_secret_reference",
-        hint: `${spelled(path)} はシークレットの参照を取ります: ${problem} 以前の形（保存先の名前だけ）で書いたものなら、コマンドラインの「${MIGRATE_SECRETS}」が保存先の項目を ${DEFAULT_NAMESPACE} の名前空間（devhub://${DEFAULT_NAMESPACE}/<名前>）に移し、この設定を参照に書き換えます。`,
-      };
+  if (problem === undefined) return undefined;
+  const before = holdsReference(value)
+    ? ""
+    : `以前の形（保存先の名前だけ）で書いたものなら、コマンドラインの「${MIGRATE_SECRETS}」が保存先の項目を ${DEFAULT_NAMESPACE} の名前空間（devhub://${DEFAULT_NAMESPACE}/<名前>）に移し、この設定を参照に書き換えます。`;
+  return {
+    code: "invalid_secret_reference",
+    hint: `${spelled(path)} はシークレットの参照を取ります: ${problem}${before}`,
+  };
 }
 
 /** The first refusal of `value`, a reference or a list of them, at `path`. */

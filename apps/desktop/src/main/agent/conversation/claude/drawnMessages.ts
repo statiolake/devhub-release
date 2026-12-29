@@ -13,7 +13,7 @@ import {
 	type ContentBlock,
 	type StreamEvent,
 } from "./decode.js";
-import type { TranscriptWriter } from "../transcriptWriter.js";
+import type { TranscriptWriter, ReadWhen } from "../transcriptWriter.js";
 import { claudeToolTitle } from "./tools.js";
 import { toolTarget } from "./toolRequests.js";
 import {
@@ -44,6 +44,12 @@ type Slot =
 	| { readonly kind: "unsaid" }
 	| { readonly kind: "ignored" };
 
+type ProseSlot = Extract<Slot, { readonly kind: "text" | "thinking" }>;
+
+/** Whether `slot` is words drawn: what one entry's blocks are. */
+const isProse = (slot: Slot): slot is ProseSlot =>
+	slot.kind === "text" || slot.kind === "thinking";
+
 interface MessageState {
 	readonly id: string;
 	readonly parent: EntryId | null;
@@ -53,6 +59,14 @@ interface MessageState {
 }
 
 const NOTHING_GONE = { gone: [], messages: new Set<string>() } as const;
+
+/** A block of text or of thinking, as the transcript keeps it. */
+const drawnBlock = (
+	block: Extract<ContentBlock, { readonly kind: "text" | "thinking" }>,
+): AssistantBlock =>
+	block.kind === "text"
+		? { kind: "text", markdown: block.text }
+		: { kind: "thinking", text: block.text };
 
 export class DrawnMessages {
 	private readonly messages = new Map<string, MessageState>();
@@ -295,15 +309,9 @@ export class DrawnMessages {
 		switch (block.kind) {
 			case "text":
 			case "thinking": {
-				const content: AssistantBlock =
-					block.kind === "text"
-						? { kind: "text", markdown: block.text }
-						: { kind: "thinking", text: block.text };
+				const content: AssistantBlock = drawnBlock(block);
 				const previous = message.slots.get(index - 1);
-				if (
-					previous !== undefined &&
-					(previous.kind === "text" || previous.kind === "thinking")
-				) {
+				if (previous !== undefined && isProse(previous)) {
 					const segment = this.writer.entry(previous.entry) as AssistantEntry;
 					const slot = {
 						kind: block.kind,
@@ -406,10 +414,7 @@ export class DrawnMessages {
 				slot.final = true;
 				const segment = this.writer.entry(slot.entry) as AssistantEntry;
 				const blocks = [...segment.blocks];
-				blocks[slot.block] =
-					block.kind === "text"
-						? { kind: "text", markdown: block.text }
-						: { kind: "thinking", text: block.text };
+				blocks[slot.block] = drawnBlock(block);
 				return this.writer.emit({
 					type: "entry",
 					entry: {
@@ -462,12 +467,7 @@ export class DrawnMessages {
 
 	private segmentStreaming(message: MessageState, segment: EntryId): boolean {
 		for (const slot of message.slots.values()) {
-			if (
-				(slot.kind === "text" || slot.kind === "thinking") &&
-				slot.entry === segment &&
-				!slot.final
-			)
-				return true;
+			if (isProse(slot) && slot.entry === segment && !slot.final) return true;
 		}
 		return false;
 	}
@@ -479,7 +479,7 @@ export class DrawnMessages {
 	complete(
 		line: Extract<ClaudeLine, { type: "assistant" }>,
 		parent: EntryId | null,
-		when: "live" | "history",
+		when: ReadWhen,
 	): void {
 		let message = this.messages.get(line.messageId);
 		if (message === undefined) {

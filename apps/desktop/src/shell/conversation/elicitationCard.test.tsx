@@ -6,22 +6,25 @@
  * cancelled with the adapter's choices.
  */
 
+import { aFormField } from "../../model/elicitationForm.testKit";
+import {
+  aRequestChoice,
+  aPendingRequest,
+} from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { submitKeys } from "../../editor/page/personKeymap";
 import { requestId, type RequestChoice } from "../../model/conversation";
 import type { FormField } from "../../model/elicitationForm";
-import { aMomentLater, draw, installResizeObserver } from "./surface.testKit";
+import { aMomentLater, draw } from "./surface.testKit";
 import { opened, foldedTranscript } from "./transcripts.fixture";
-
-beforeAll(installResizeObserver);
 
 afterEach(cleanup);
 
 const CHOICES: readonly RequestChoice[] = [
-  { id: "decline", label: "拒否", tone: "deny", takesText: false },
-  { id: "cancel", label: "キャンセル", tone: "neutral", takesText: false },
+  aRequestChoice({ id: "decline", label: "拒否", tone: "deny" }),
+  aRequestChoice({ id: "cancel", label: "キャンセル", tone: "neutral" }),
 ];
 
 function elicitation(
@@ -30,18 +33,19 @@ function elicitation(
   choices: readonly RequestChoice[] = CHOICES,
 ) {
   return foldedTranscript([
-    opened({
-      id: requestId("e1"),
-      entry: undefined,
-      subject: {
-        kind: "elicitation",
-        server: "desktop",
-        message: 'Allow Computer Use to use "Notes"?',
-        url,
-        fields,
-      },
-      choices,
-    }),
+    opened(
+      aPendingRequest({
+        id: requestId("e1"),
+        subject: {
+          kind: "elicitation",
+          server: "desktop",
+          message: 'Allow Computer Use to use "Notes"?',
+          url,
+          fields,
+        },
+        choices,
+      }),
+    ),
   ]);
 }
 
@@ -65,10 +69,9 @@ const TITLE: FormField = {
   },
 };
 
-const COUNT: FormField = {
+const COUNT: FormField = aFormField({
   key: "count",
   label: "Count",
-  description: undefined,
   required: false,
   input: {
     kind: "number",
@@ -77,7 +80,7 @@ const COUNT: FormField = {
     maximum: undefined,
     default: undefined,
   },
-};
+});
 
 describe("an elicitation with no fields", () => {
   it("is a confirmation: Accept at the row's end, each with the digit of the Agent's order, and no schema", () => {
@@ -144,18 +147,8 @@ describe("an elicitation with no fields", () => {
 
 describe("a confirmation that offers to remember its acceptance", () => {
   const REMEMBERING: readonly RequestChoice[] = [
-    {
-      id: "remember:session",
-      label: "このセッションで承認",
-      tone: "allow",
-      takesText: false,
-    },
-    {
-      id: "remember:always",
-      label: "いつも承認",
-      tone: "allow",
-      takesText: false,
-    },
+    aRequestChoice({ id: "remember:session", label: "このセッションで承認" }),
+    aRequestChoice({ id: "remember:always", label: "いつも承認" }),
     ...CHOICES,
   ];
 
@@ -221,17 +214,14 @@ describe("an elicitation with fields", () => {
   it("fills a yes/no and a choice", async () => {
     const { actions } = draw(
       elicitation([
-        {
+        aFormField({
           key: "notify",
           label: "Notify",
-          description: undefined,
           required: false,
           input: { kind: "boolean", default: undefined },
-        },
-        {
+        }),
+        aFormField({
           key: "list",
-          label: "List",
-          description: undefined,
           required: true,
           input: {
             kind: "choice",
@@ -244,7 +234,7 @@ describe("an elicitation with fields", () => {
             maxItems: undefined,
             default: [],
           },
-        },
+        }),
       ]),
     );
     fireEvent.click(screen.getByRole("checkbox", { name: "Notify" }));

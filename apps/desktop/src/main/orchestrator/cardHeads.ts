@@ -40,11 +40,7 @@ export class CardHeads {
 	/** The HEAD of each open task's member read a first time (`#localHeads`). */
 	readHeads(): void {
 		for (const task of this.ports.store.tasks())
-			if (
-				task.done === undefined &&
-				this.headNotRead(task) &&
-				!this.#headReads.has(task.id)
-			)
+			if (this.headNotRead(task) && !this.#headReads.has(task.id))
 				this.readHead(task.id);
 	}
 

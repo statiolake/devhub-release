@@ -34,6 +34,7 @@
  * part with the microphone.
  */
 
+import { clamp } from "../../model/clamp";
 import { VOICE_SAMPLE_RATE } from "../../ipc/voice";
 import {
   DEFAULT_VOICE_LANGUAGE,
@@ -41,8 +42,11 @@ import {
   type VoiceLanguage,
 } from "../../model/voiceInput";
 import { needsSpace } from "../../model/spokenText";
-import type { AppErrorWire } from "../../ipc/failure";
+import type { AppError } from "../../model/appError";
 import { failureWords, operationFailed } from "../failure";
+import type { CaretText } from "../../model/draft";
+import { sharedEnds } from "../../model/lineDiff";
+import { PRIVACY_SETTINGS } from "../../model/privacyPanes";
 
 export const MICROPHONE_DENIED_TITLE = "マイクへのアクセスが拒否されています。";
 export const VOICE_FAILED_TITLE = "音声入力に失敗しました。";
@@ -60,7 +64,7 @@ export const VOICE_FAILED_TITLE = "音声入力に失敗しました。";
 export function dictationFailure(
   stage: "permission" | "open" | "transcribe",
   error: unknown,
-): AppErrorWire {
+): AppError {
   const denied =
     stage === "permission" ||
     (stage === "open" &&
@@ -69,7 +73,7 @@ export function dictationFailure(
   if (denied) {
     return operationFailed(
       MICROPHONE_DENIED_TITLE,
-      "マイクを開けませんでした。システム設定 → プライバシーとセキュリティ → マイク で DevHub を許可してから再試行してください。",
+      `マイクを開けませんでした。${PRIVACY_SETTINGS} ▸ マイク で DevHub を許可してから再試行してください。`,
       { actions: ["open_microphone_settings"], cause: error },
     );
   }
@@ -80,6 +84,11 @@ export function dictationFailure(
       : failureWords(error),
     { cause: error },
   );
+}
+
+function neverUpsampled(fromRate: number, toRate: number): void {
+  if (fromRate < toRate)
+    throw new Error(`cannot upsample from ${fromRate} Hz to ${toRate} Hz`);
 }
 
 /**
@@ -97,8 +106,7 @@ export function downsample(
   toRate: number = VOICE_SAMPLE_RATE,
 ): Float32Array {
   if (fromRate === toRate) return samples;
-  if (fromRate < toRate)
-    throw new Error(`cannot upsample from ${fromRate} Hz to ${toRate} Hz`);
+  neverUpsampled(fromRate, toRate);
   const ratio = fromRate / toRate;
   const length = Math.floor(samples.length / ratio);
   const out = new Float32Array(length);
@@ -117,7 +125,7 @@ export function pcm16(samples: Float32Array): Uint8Array {
   const bytes = new Uint8Array(samples.length * 2);
   const view = new DataView(bytes.buffer);
   for (let i = 0; i < samples.length; i++) {
-    const clipped = Math.max(-1, Math.min(1, samples[i]!));
+    const clipped = clamp(samples[i]!, -1, 1);
     view.setInt16(
       i * 2,
       Math.round(clipped < 0 ? clipped * 0x8000 : clipped * 0x7fff),
@@ -143,8 +151,7 @@ export class StreamingDownsampler {
     private readonly fromRate: number,
     private readonly toRate: number = VOICE_SAMPLE_RATE,
   ) {
-    if (fromRate < toRate)
-      throw new Error(`cannot upsample from ${fromRate} Hz to ${toRate} Hz`);
+    neverUpsampled(fromRate, toRate);
   }
 
   push(samples: Float32Array): Float32Array {
@@ -176,15 +183,7 @@ export class StreamingDownsampler {
  */
 export function shiftAnchor(before: string, after: string, at: number): number {
   if (before === after) return at;
-  let prefix = 0;
-  const shortest = Math.min(before.length, after.length);
-  while (prefix < shortest && before[prefix] === after[prefix]) prefix++;
-  let suffix = 0;
-  while (
-    suffix < shortest - prefix &&
-    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
-  )
-    suffix++;
+  const { head: prefix, tail: suffix } = sharedEnds(before, after);
   if (at <= prefix) return at;
   if (at >= before.length - suffix) return at + after.length - before.length;
   return after.length - suffix;
@@ -215,9 +214,10 @@ export function placeDictation(
     text.length,
     shiftAnchor(anchor.text, text, anchor.start),
   );
-  const end = Math.max(
+  const end = clamp(
+    shiftAnchor(anchor.text, text, anchor.end),
     start,
-    Math.min(text.length, shiftAnchor(anchor.text, text, anchor.end)),
+    text.length,
   );
   const next = insertDictation(text, start, end, words);
   return {
@@ -249,7 +249,7 @@ export function insertDictation(
   start: number,
   end: number,
   words: string,
-): { readonly text: string; readonly caret: number } {
+): CaretText {
   if (words === "") return { text, caret: end };
   const before = text.slice(0, start);
   const after = text.slice(end);
@@ -304,7 +304,7 @@ export function saveLanguage(
 export const DICTATION_UNAVAILABLE_TITLE = "音声入力は使えません。";
 
 /** Pressing the microphone where there is no recogniser: why, said aloud. */
-export function dictationUnavailable(reason: string): AppErrorWire {
+export function dictationUnavailable(reason: string): AppError {
   return operationFailed(DICTATION_UNAVAILABLE_TITLE, reason);
 }
 

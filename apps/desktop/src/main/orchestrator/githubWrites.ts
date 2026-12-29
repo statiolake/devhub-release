@@ -7,7 +7,8 @@
  * what was written is the reader's (`githubItems.ts`).
  */
 
-import { asRecord } from "../../model/record.js";
+import { loginKey } from "../../model/github.js";
+import { asRecord, listIn } from "../../model/record.js";
 import { reasonOf } from "../../model/failure.js";
 import { parseProjectRef } from "../../model/projectRef.js";
 import { STATUS_FIELD } from "../../model/projectStatus.js";
@@ -16,11 +17,12 @@ import { type Reason, Refusal } from "../../model/refusal.js";
 import {
 	type ProjectOwnerKind,
 	projectPath,
-	repoPath,
+	itemPath,
 } from "../shell/githubRest.js";
 import type { GitHubSourcePorts } from "./githubItems.js";
-import { githubRefused, issueOfUrl, nodes, str } from "./githubReading.js";
-import { saysRateLimit } from "../shell/githubGraphQl.js";
+import { issueOfUrl, login, nodes, str } from "./githubReading.js";
+import { graphQlRefusal } from "../shell/githubGraphQl.js";
+import { tokenOf } from "../shell/githubHttp.js";
 
 /** What a write goes through: the token, REST, and one GraphQL read before it. */
 export type GitHubWritePorts = Pick<
@@ -38,6 +40,12 @@ export interface BlockedByWrite {
 	readonly blocker: string;
 }
 
+/** A write GitHub refused: which of those asked, and why. */
+export interface RefusedWrite {
+	readonly at: number;
+	readonly reason: Reason;
+}
+
 /**
  * GitHub's "blocked by" relations written, with REST (`POST` / `DELETE
  * /repos/{o}/{r}/issues/{n}/dependencies/blocked_by`), one request a
@@ -50,19 +58,16 @@ export interface BlockedByWrite {
 export async function writeBlockedBy(
 	ports: GitHubWritePorts,
 	changes: readonly BlockedByWrite[],
-): Promise<readonly { readonly at: number; readonly reason: Reason }[]> {
+): Promise<readonly RefusedWrite[]> {
 	if (changes.length === 0) return [];
 	const rest = ports.rest;
-	const credentials = await ports.token();
-	if ("problem" in credentials) throw new Refusal(credentials.problem);
-	const token = credentials.token;
-	const refused: { at: number; reason: Reason }[] = [];
+	const token = tokenOf(await ports.token());
+	const refused: RefusedWrite[] = [];
 	for (const [at, change] of changes.entries()) {
 		try {
 			const blocked = issueOfUrl(change.blocked);
-			const blocker = issueOfUrl(change.blocker);
 			const read = await rest.get(
-				`${repoPath(blocker.owner, blocker.repository)}/issues/${String(blocker.number)}`,
+				itemPath("issues", issueOfUrl(change.blocker)),
 				token,
 			);
 			const id = asRecord(read.body)?.["id"];
@@ -71,7 +76,7 @@ export async function writeBlockedBy(
 					`GitHub gave no id for ${change.blocker}.`,
 					`GitHub が ${change.blocker} の ID を返しませんでした。`,
 				);
-			const path = `${repoPath(blocked.owner, blocked.repository)}/issues/${String(blocked.number)}/dependencies/blocked_by`;
+			const path = `${itemPath("issues", blocked)}/dependencies/blocked_by`;
 			if (change.kind === "add")
 				await rest.write("POST", path, token, { issue_id: id });
 			else await rest.write("DELETE", `${path}/${String(id)}`, token);
@@ -80,6 +85,16 @@ export async function writeBlockedBy(
 		}
 	}
 	return refused;
+}
+
+/** The logins of `accounts`, each by the key two spellings of one share. */
+function byLoginKey(accounts: readonly unknown[]): Map<string, string> {
+	return new Map(
+		accounts.flatMap((one) => {
+			const name = login(one);
+			return name === undefined ? [] : [[loginKey(name), name] as const];
+		}),
+	);
 }
 
 /** Reconcile a Project entry point without replacing another person's assignment. */
@@ -97,9 +112,7 @@ export async function placeWorkflow(
 		);
 	const target = issueOfUrl(url);
 	const rest = ports.rest;
-	const credentials = await ports.token();
-	if ("problem" in credentials) throw new Refusal(credentials.problem);
-	const token = credentials.token;
+	const token = tokenOf(await ports.token());
 	// The verification is one GraphQL read: REST cannot list an Issue's
 	// Project items (only a Project's), nor say a Project owner's kind
 	// without a 404 to tell it.
@@ -122,15 +135,11 @@ export async function placeWorkflow(
 		},
 		token,
 	);
-	if ((answer.errors?.length ?? 0) > 0)
-		throw githubRefused(
-			(answer.errors ?? []).map((one) => one.message ?? ""),
-			(answer.errors ?? []).some(saysRateLimit),
-		);
+	if (answer.errors?.length) throw graphQlRefusal(answer.errors);
 	const initial = asRecord(answer.data);
 	const viewerRecord = asRecord(initial?.["viewer"]);
 	const viewer = str(viewerRecord?.["id"]);
-	const login = str(viewerRecord?.["login"]);
+	const me = login(viewerRecord);
 	const issue = asRecord(initial?.["issue"]);
 	const issueId = str(issue?.["id"]);
 	const owner = asRecord(initial?.["owner"]);
@@ -154,10 +163,12 @@ export async function placeWorkflow(
 		);
 	const assignees = asRecord(issue["assignees"]);
 	const assigned = nodes(assignees);
+	const byLogin = byLoginKey(assigned);
 	if (
 		viewer === undefined ||
-		login === undefined ||
-		assignees?.["totalCount"] !== assigned.length
+		me === undefined ||
+		assignees?.["totalCount"] !== assigned.length ||
+		byLogin.size !== assigned.length
 	)
 		throw new Refusal(
 			"The Issue's assignees could not be verified.",
@@ -177,22 +188,11 @@ export async function placeWorkflow(
 		);
 	const status = asRecord(existing?.["status"]);
 	const lane = str(status?.["name"]) ?? null;
-	const byLogin = new Map(
-		assigned.flatMap((one) => {
-			const name = str(one["login"]);
-			return name === undefined ? [] : [[name.toLowerCase(), name] as const];
-		}),
-	);
-	if (byLogin.size !== assigned.length)
-		throw new Refusal(
-			"The Issue's assignees could not be verified.",
-			"Issue の担当者を確認できませんでした。",
-		);
 	if (
 		(existing !== undefined) !== change.onProject ||
 		lane !== change.expected.lane ||
 		change.expected.assignees.length !== byLogin.size ||
-		change.expected.assignees.some((one) => !byLogin.has(one.toLowerCase()))
+		change.expected.assignees.some((one) => !byLogin.has(loginKey(one)))
 	)
 		throw new Refusal(
 			"The Issue placement changed before the workflow update.",
@@ -206,8 +206,8 @@ export async function placeWorkflow(
 	}
 	const wantedLane = change.entry.lane;
 	const wanted =
-		change.entry.assign_to_me === true ? [login] : [...byLogin.values()];
-	const additions = wanted.filter((name) => !byLogin.has(name.toLowerCase()));
+		change.entry.assign_to_me === true ? [me] : [...byLogin.values()];
+	const additions = wanted.filter((name) => !byLogin.has(loginKey(name)));
 	const boardPath = projectPath(ownerKind, ref);
 	// The Status field and its option, as REST numbers them: REST's own
 	// ids for REST's own write.
@@ -215,7 +215,7 @@ export async function placeWorkflow(
 	let optionId: string | undefined;
 	if (wantedLane !== undefined && wantedLane !== lane) {
 		const fields = await rest.get(`${boardPath}/fields?per_page=100`, token);
-		const field = (Array.isArray(fields.body) ? fields.body : [])
+		const field = listIn(fields.body)
 			.map(asRecord)
 			.find(
 				(one) =>
@@ -240,7 +240,6 @@ export async function placeWorkflow(
 				`${project} の Status に「${String(wantedLane)}」がないか、2 つ以上あります。`,
 			);
 	}
-	const issuePath = `${repoPath(target.owner, target.repository)}/issues/${String(target.number)}`;
 	let item: number | undefined =
 		existing === undefined
 			? undefined
@@ -255,13 +254,11 @@ export async function placeWorkflow(
 			}),
 		);
 		item = typeof added?.["id"] === "number" ? added["id"] : undefined;
-		if (item === undefined)
-			throw new Refusal(
-				"GitHub did not return a Project item id.",
-				"GitHub が Project の項目の ID を返しませんでした。",
-			);
 	}
-	if (fieldId !== undefined && !Number.isSafeInteger(item))
+	if (
+		item === undefined ||
+		(fieldId !== undefined && !Number.isSafeInteger(item))
+	)
 		throw new Refusal(
 			"GitHub did not give the Project item's id.",
 			"GitHub が Project の項目の ID を返しませんでした。",
@@ -286,19 +283,19 @@ export async function placeWorkflow(
 	// assign: its answer is checked, never trusted.
 	if (additions.length > 0) {
 		const after = asRecord(
-			await rest.write("POST", `${issuePath}/assignees`, token, {
-				assignees: additions,
-			}),
-		);
-		const now = new Set(
-			(Array.isArray(after?.["assignees"]) ? after["assignees"] : []).flatMap(
-				(one) => {
-					const name = str(asRecord(one)?.["login"]);
-					return name === undefined ? [] : [name.toLowerCase()];
+			await rest.write(
+				"POST",
+				`${itemPath("issues", target)}/assignees`,
+				token,
+				{
+					assignees: additions,
 				},
 			),
 		);
-		const missed = additions.filter((name) => !now.has(name.toLowerCase()));
+		const now = byLoginKey(
+			Array.isArray(after?.["assignees"]) ? after["assignees"] : [],
+		);
+		const missed = additions.filter((name) => !now.has(loginKey(name)));
 		if (missed.length > 0)
 			throw new Refusal(
 				`GitHub did not assign ${missed.join(", ")} (no access to the repository?).`,

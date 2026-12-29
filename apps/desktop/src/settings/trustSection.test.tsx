@@ -7,6 +7,8 @@
  * that applies at once and says so when it did not.
  */
 
+import { aWorkspaceId } from "../model/ids.testKit";
+import { anUntrustedFolder } from "../model/trust.testKit";
 import {
   THIS_MACHINE,
   machineOfHost,
@@ -24,31 +26,20 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { UntrustedFolder } from "../model/trust";
 import type {
   GitFolderWire,
   TrustGrantWire,
   TrustSettingsApi,
-  UntrustedFolderWire,
 } from "../ipc/trust";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig } from "./settings.testKit";
+import { keyInList, testClient, testConfig } from "./settings.testKit";
 import { TrustSection } from "./TrustSection";
 import { Refusal } from "../model/refusal";
 import { installRoleKeys } from "../shell/accessibility/roleKeys";
 
 // As the page's document has them.
 installRoleKeys(document);
-
-/** A key with the keyboard on the list's selected entry. */
-function keyInList(key: string): void {
-  const entry = within(screen.getByRole("listbox")).getByRole("option", {
-    selected: true,
-  });
-  act(() => {
-    entry.focus();
-  });
-  fireEvent.keyDown(entry, { key });
-}
 
 afterEach(cleanup);
 
@@ -133,11 +124,11 @@ const GRANTS: readonly TrustGrantWire[] = [
 
 function fakeTrust(
   initial: readonly TrustGrantWire[],
-  untrusted: readonly UntrustedFolderWire[] = [],
+  untrusted: readonly UntrustedFolder[] = [],
   git: readonly GitFolderWire[] = [],
 ) {
   let untrustedListener:
-    | ((next: readonly UntrustedFolderWire[]) => void)
+    | ((next: readonly UntrustedFolder[]) => void)
     | undefined;
   let grants = initial;
   let listener: ((next: readonly TrustGrantWire[]) => void) | undefined;
@@ -252,24 +243,20 @@ describe("Settings ▸ Trust", () => {
       worktree: "/Users/me/new",
     } as const;
     const { api } = fakeTrust(GRANTS, [
-      {
-        workspace: "w1",
+      anUntrustedFolder({
+        workspace: aWorkspaceId("w1"),
         folder: "/Users/me/new",
         own: true,
         files: [".vscode/settings.json"],
-        servers: [],
-        extensions: [],
         trust: { unit, realFolder: "/Users/me/new" },
-      },
-      {
-        workspace: "w2",
+      }),
+      anUntrustedFolder({
+        workspace: aWorkspaceId("w2"),
         folder: "/Users/me/other",
         own: true,
         files: [".devhub/editor-settings.toml"],
-        servers: [],
-        extensions: [],
         trust: { unknown: "git did not answer" },
-      },
+      }),
     ]);
     render(<TrustSection trust={api} />);
     await waitFor(() => {
@@ -342,8 +329,8 @@ describe("Settings ▸ Trust", () => {
       "MCP サーバー",
       "フォルダ",
     ]);
-    expect(options()[1]).toHaveAttribute("data-depth", "1");
-    expect(options()[0]).not.toHaveAttribute("data-depth");
+    expect(options()[1]!.style.getPropertyValue("--depth")).toBe("1");
+    expect(options()[0]!.style.getPropertyValue("--depth")).toBe("0");
     expect(
       screen.getAllByRole("presentation").map((heading) => heading.textContent),
     ).toEqual(["このマシン", "MCP サーバー · このマシン", "box（SSH）"]);

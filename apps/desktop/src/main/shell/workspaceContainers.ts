@@ -18,10 +18,7 @@ import {
 	abbreviateHome,
 	type WorkspaceLocation,
 } from "../../model/location.js";
-import {
-	workspaceId as parseWorkspaceId,
-	type WorkspaceId,
-} from "../../model/ids.js";
+import { type WorkspaceId } from "../../model/ids.js";
 import {
 	containerAttachment,
 	sameContainerRef,
@@ -45,7 +42,7 @@ import {
 	type HostReach,
 	reopenInContainer,
 } from "../runtime/devcontainer.js";
-import type { FactWire, ReachWire } from "../../ipc/facts.js";
+import type { QuestionFact, UsedOfMachine } from "../../model/facts.js";
 import { reachLines } from "../../model/reachLines.js";
 import { containerBuildLogPath } from "../runtime/buildLog.js";
 import { PortFailure, portFailure } from "../terminal/ports.js";
@@ -60,13 +57,14 @@ import {
 } from "./containers.js";
 import type { FolderTrust } from "../trust/folderTrust.js";
 import { errorWireAt, reasonOf, withReason } from "../../model/failure.js";
-import type { Questions } from "../questions/questions.js";
+import { type Questions, CANCEL_ROW } from "../questions/questions.js";
 import { dockerFor, runtimeFor, toolchainFor } from "../runtime/registry.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import { machineCalled } from "../../model/machineName.js";
 import { noticeOf, type Notices } from "./notices.js";
 import type { AppModel } from "../../model/appModel.js";
 import { bothRead, Refusal } from "../../model/refusal.js";
+import { fewOf } from "../../model/cutText.js";
 
 export interface ContainersPorts {
 	/** The model as it is when asked. */
@@ -87,7 +85,7 @@ export interface ContainersPorts {
  * rest.
  */
 const REACH_WORDS: Readonly<
-	Record<HostReach["what"], Pick<FactWire, "label" | "note">>
+	Record<HostReach["what"], Pick<QuestionFact, "label" | "note">>
 > = {
 	command: { label: "先に実行するコマンド" },
 	mount: { label: "コンテナに入れるもの" },
@@ -110,7 +108,7 @@ const REACH_WORDS: Readonly<
 function reachSaid(
 	reach: DefinitionReach,
 	{ machine }: DockerOnMachine,
-): ReachWire {
+): UsedOfMachine {
 	const where = machineCalled(machine.names, "");
 	if (reach.kind === "unread")
 		return {
@@ -133,12 +131,8 @@ function reachSaid(
 	};
 }
 
-/** The first of `values`, and how many more there are. */
-function someOf(values: readonly string[], most = 10): string[] {
-	return values.length <= most
-		? [...values]
-		: [...values.slice(0, most), `ほか ${String(values.length - most)} 件`];
-}
+/** How many of a container's facts of one kind are named before the rest are counted. */
+const NAMED = 10;
 
 /** The Workspaces' containers. */
 export class Containers {
@@ -163,7 +157,7 @@ export class Containers {
 	 * (`main/shell/containers.ts`). A failure to list or attach is said, never
 	 * an empty pick.
 	 */
-	async chooseWorkspaceContainer(workspaceId: string): Promise<void> {
+	async chooseWorkspaceContainer(workspaceId: WorkspaceId): Promise<void> {
 		const act = this.#ports.questions.act();
 		const workspace = this.#containerWorkspace(workspaceId);
 		if (workspace === undefined) return;
@@ -219,7 +213,7 @@ export class Containers {
 	 * (`#trustToBuild`); then attached through
 	 * the one path every attachment takes (`verifiedAttachment`).
 	 */
-	async reopenWorkspaceInContainer(workspaceId: string): Promise<void> {
+	async reopenWorkspaceInContainer(workspaceId: WorkspaceId): Promise<void> {
 		const act = this.#ports.questions.act();
 		const workspace = this.#containerWorkspace(workspaceId);
 		if (workspace === undefined) return;
@@ -234,7 +228,7 @@ export class Containers {
 			if (configs.length === 0) {
 				throw portFailure("unavailable", {
 					reason: bothRead(
-						`${folder} には devcontainer.json（${DEV_CONTAINER_PLACES}）がありません。代わりに「コンテナをアタッチ…」で実行中のコンテナを選んでください。`,
+						`${folder} には devcontainer.json（${DEV_CONTAINER_PLACES}）がありません。代わりに「${commandTitle("attach_container")}」で実行中のコンテナを選んでください。`,
 					),
 				});
 			}
@@ -290,10 +284,11 @@ export class Containers {
 											{
 												label: "中身を確かめられないファイル",
 												note: "大きすぎるか読めないため、ビルドまでに変わっても、サイズが同じなら気づけません",
-												values: someOf(
+												values: fewOf(
 													build.unread.map((path) =>
 														abbreviateHome(path, home),
 													),
+													NAMED,
 												),
 											},
 										]),
@@ -305,12 +300,7 @@ export class Containers {
 								label: "Dev Container をビルド",
 								english: "Build Dev Container",
 							},
-							{
-								word: "cancel",
-								label: "キャンセル",
-								english: "Cancel",
-								refuses: true,
-							},
+							CANCEL_ROW,
 						],
 					});
 					return answer === "build";
@@ -351,7 +341,7 @@ export class Containers {
 		machine: Runtime,
 		folder: string,
 		definition: string,
-		reach: ReachWire,
+		reach: UsedOfMachine,
 	): Promise<void> {
 		const trust = this.#ports.folderTrust();
 		const asked = await trust.trustOf(machine, machine.id, folder);
@@ -366,7 +356,7 @@ export class Containers {
 		throw portFailure("unavailable", {
 			reason: {
 				message: `${definition} is in ${folder}, which is not trusted, and a dev container is built in a trusted folder only, so nothing was built. Reopen in Container again and trust the folder, or trust it in Settings ▸ Trust.\n${reachLines(reach).join("\n")}`,
-				shown: `フォルダ ${folder} を信頼していないため、${definition} の Dev Container をビルドしませんでした。中身を確かめて問題がなければ、「コンテナで開き直す」をもう一度実行してフォルダを信頼してください。\n${reachLines(reach).join("\n")}`,
+				shown: `フォルダ ${folder} を信頼していないため、${definition} の Dev Container をビルドしませんでした。中身を確かめて問題がなければ、「${commandTitle("reopen_in_container")}」をもう一度実行してフォルダを信頼してください。\n${reachLines(reach).join("\n")}`,
 			},
 		});
 	}
@@ -461,7 +451,7 @@ export class Containers {
 	 * the Workspace's folder as the container mounts it.
 	 */
 	async containerShell(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		folder: string | undefined,
 	): Promise<ContainerTerminalWindow> {
 		const workspace = this.#containerWorkspace(workspaceId);
@@ -490,7 +480,7 @@ export class Containers {
 	 * one already. False: they did not agree, and nothing is attached.
 	 */
 	async attachContainerRef(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		ref: ContainerRef,
 		agreed: (question: string) => Promise<boolean>,
 	): Promise<boolean> {
@@ -552,11 +542,10 @@ export class Containers {
 	}
 
 	/** The Workspace a container may be attached to: not Scratch, not the Orchestrator's. */
-	#containerWorkspace(workspaceId: string): Workspace | undefined {
-		const id = parseWorkspaceId(workspaceId);
+	#containerWorkspace(workspaceId: WorkspaceId): Workspace | undefined {
 		const model = this.#ports.model();
-		if (!ordinaryWorkspace(id, model)) return undefined;
-		return model.workspace(id);
+		if (!ordinaryWorkspace(workspaceId, model)) return undefined;
+		return model.workspace(workspaceId);
 	}
 
 	publishContainerFailure(error: unknown): void {

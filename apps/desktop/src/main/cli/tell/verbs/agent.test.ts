@@ -2,6 +2,7 @@
  * `devhub --tell agent list|show|stop|restart|rename|meta|manage`.
  */
 
+import { aUsage } from "../../../../model/usage.testKit.js";
 import { aWorkspaceId } from "../../../../model/ids.testKit.js";
 import type { TaskId } from "../../../../model/orchestrationIds.js";
 import { dateTime } from "../../../../model/clockTime.js";
@@ -15,6 +16,7 @@ import {
 	setup,
 	viaSocket,
 	withAgent,
+	withWorkProfile,
 	self,
 } from "../service.testKit.js";
 import { machineOfHost } from "../../../../model/machineId.js";
@@ -170,6 +172,7 @@ describe("agent stop and agent restart", () => {
 
 	it("switch its profile the window's way: the same restart, from the profile", async () => {
 		const { service, ports } = setup();
+		withWorkProfile(ports);
 		ports.restarted = { busy: true };
 		ports.switched = {
 			conversation: "carried",
@@ -263,15 +266,10 @@ describe("agent stop and agent restart", () => {
 describe("agent show", () => {
 	it("gives one agent's state in one call, with a stable --json shape", async () => {
 		const { service, ports, conversation, advance } = setup();
-		conversation.reported = {
-			inputTokens: undefined,
-			outputTokens: undefined,
-			cachedInputTokens: undefined,
+		conversation.reported = aUsage({
 			contextTokens: 50_000,
 			contextWindow: 200_000,
-			costUsd: undefined,
-			rateLimits: undefined,
-		};
+		});
 		withAgent(ports, "aaaa1111-0000", {
 			activity: "Running tests",
 			promptCache: {
@@ -295,7 +293,7 @@ describe("agent show", () => {
 			coordinator,
 		);
 		expect(answer.data).toEqual({
-			agentId: "aaaa1111-0000",
+			id: "aaaa1111-0000",
 			name: "Claude 1",
 			kind: "claude",
 			profile: "claude",
@@ -307,6 +305,7 @@ describe("agent show", () => {
 			profileModel: null,
 			workspace: { id: "w1", name: "app", root: "/src/app" },
 			status: "waiting",
+			unreadReason: null,
 			statusSince: "1970-01-01T00:01:30.000Z",
 			lastActivityAt: "1970-01-01T00:01:30.000Z",
 			task: null,
@@ -382,21 +381,20 @@ describe("agent show", () => {
 		});
 	});
 
-	it("is each row's state in agent list --json", async () => {
+	it("is each row of agent list --json", async () => {
 		const { service } = setup();
 		const answer = await viaSocket(
 			service,
 			["--json", "agent", "list"],
 			undefined,
 		);
-		const rows = (answer.data as { agents: { id: string; state: unknown }[] })
-			.agents;
+		const rows = (answer.data as { agents: { id: string }[] }).agents;
 		expect(rows.map((row) => row.id)).toEqual([
 			"aaaa1111-0000",
 			"bbbb2222-0000",
 			"cccc3333-0000",
 		]);
-		expect(rows[0]!.state).toEqual(
+		expect(rows[0]).toEqual(
 			(await viaSocket(service, ["agent", "show", "aaaa"], undefined)).data,
 		);
 	});
@@ -459,11 +457,10 @@ describe("agent rename and agent meta", () => {
 			["--json", "agent", "list", "--meta", "ticket=123"],
 			coordinator,
 		);
-		const rows = (
-			filtered.data as { agents: { id: string; state: { meta: object } }[] }
-		).agents;
+		const rows = (filtered.data as { agents: { id: string; meta: object }[] })
+			.agents;
 		expect(rows.map((row) => row.id)).toEqual(["aaaa1111-0000"]);
-		expect(rows[0]!.state.meta).toEqual({
+		expect(rows[0]!.meta).toEqual({
 			role: "code reviewer",
 			ticket: "123",
 		});

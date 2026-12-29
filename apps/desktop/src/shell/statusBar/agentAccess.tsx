@@ -29,6 +29,13 @@
  * Each item carries its holder's glyph, so the two read apart.
  */
 
+import type { PageId } from "../../model/pageId";
+import type { AgentId, WorkspaceId } from "../../model/ids";
+import {
+  workspaceById,
+  workspaceOfAgent,
+  agentById,
+} from "../../ipc/snapshotReading";
 import {
   AGENT_GRANTS,
   GRANT_GROUPS,
@@ -50,30 +57,38 @@ import { CheckMenu } from "../components/CheckMenu";
 import { useModel } from "../model/documentModel";
 import { PageKindGlyph } from "../pane/PaneHandle";
 import { shellBridge } from "../window/bridge";
-import { toAppError } from "../failure";
+import { raise } from "../failure";
 import { runCommandLine } from "../window/runCommandLine";
-import type { StatusItem } from "./registry";
+import type { StatusItem, StatusChoice } from "./registry";
+
+/** The hover of a grants item: what `whom` may do, where that was set, and how long a change made here lasts. */
+function grantsTip<G extends Grant>(
+  whom: string,
+  held: HeldGrants<G>,
+  only: string,
+  now = "",
+): string {
+  return `${whom}許可していること: ${grantsLine(held.on)}（${grantsOrigin(held)}）。${now}押してチェックを付け外しする（${only}だけ、DevHub を終えるまで）。`;
+}
 
 /**
  * A holder's grants, as one item: its glyph and how many are on
  * (`grantsSummary`: as short with all of them on as with one), its card
  * the checks of the groups that have a grant among `offered`.
  */
-function grantsItem<G extends Grant>(item: {
-  readonly id: string;
-  readonly order: number;
-  readonly of: "browser" | "terminal";
-  readonly held: HeldGrants<G>;
-  readonly offered: readonly G[];
-  readonly tooltip: string;
-  /** The card's name. */
-  readonly label: string;
-  /** What a group of the card is of: its heading follows. */
-  readonly intro: string;
-  readonly toggle: (grant: G, on: boolean) => void;
-  /** Puts every grant set here back to the settings, where this surface does. */
-  readonly reset: (() => void) | undefined;
-}): StatusItem {
+function grantsItem<G extends Grant>(
+  item: Required<StatusChoice> & {
+    readonly order: number;
+    readonly of: "browser" | "terminal";
+    readonly held: HeldGrants<G>;
+    readonly offered: readonly G[];
+    /** What a group of the card is of: its heading follows. */
+    readonly intro: string;
+    readonly toggle: (grant: G, on: boolean) => void;
+    /** Puts every grant set here back to the settings, where this surface does. */
+    readonly reset: (() => void) | undefined;
+  },
+): StatusItem {
   const { held, reset } = item;
   const offered: readonly Grant[] = item.offered;
   return {
@@ -139,9 +154,12 @@ export function agentGrantsItem(
     of: "browser",
     held,
     offered,
-    tooltip: `${agent} に許可していること: ${grantsLine(held.on)}（${grantsOrigin(held)}）。${
-      using ? "いまブラウザのページを操作しています。" : ""
-    }押してチェックを付け外しする（このエージェントだけ、DevHub を終えるまで）。`,
+    tooltip: grantsTip(
+      `${agent} に`,
+      held,
+      "このエージェント",
+      using ? "いまブラウザのページを操作しています。" : "",
+    ),
     label: `${agent} の許可`,
     intro: `${agent} に許可すること`,
     toggle,
@@ -166,7 +184,11 @@ export function terminalGrantsItem(
     of: "terminal",
     held,
     offered: TERMINAL_GRANTS,
-    tooltip: `このターミナル（${name}）でエージェントに許可していること: ${grantsLine(held.on)}（${grantsOrigin(held)}）。押してチェックを付け外しする（このターミナルだけ、DevHub を終えるまで）。`,
+    tooltip: grantsTip(
+      `このターミナル（${name}）でエージェントに`,
+      held,
+      "このターミナル",
+    ),
     label: `${name} でエージェントに許可すること`,
     intro: "このターミナルでエージェントに許可すること",
     toggle,
@@ -180,8 +202,8 @@ export function terminalGrantsItem(
  * line.
  */
 export function useTerminalGrantsItems(
-  workspaceId: string,
-  pane: string,
+  workspaceId: WorkspaceId,
+  pane: PageId,
   name: string,
   toggle: (grant: TerminalGrant, on: boolean) => void,
   reset: () => void,
@@ -190,8 +212,7 @@ export function useTerminalGrantsItems(
   const held = useModel(
     ["snapshot"],
     ({ snapshot }) =>
-      snapshot?.workspaces.find((one) => one.id === workspaceId)
-        ?.terminalAccess?.[pane],
+      workspaceById(snapshot, workspaceId)?.terminalAccess?.[pane],
   );
   if (held === undefined) return [];
   return [terminalGrantsItem(name, held, toggle, order, reset)];
@@ -203,24 +224,22 @@ export function useTerminalGrantsItems(
  * page this is; on the phone it is set on this Agent.
  */
 export function useAgentGrantsItems(
-  agentId: string,
+  agentId: AgentId,
   order: number,
   choosing: "command" | "agent" = "command",
 ): readonly StatusItem[] {
   const found = useModel(["snapshot"], ({ snapshot }) => {
-    for (const workspace of snapshot?.workspaces ?? []) {
-      const agent = workspace.agents.find((one) => one.id === agentId);
-      if (agent !== undefined)
-        return {
-          workspaceId: workspace.id,
-          name: agent.name,
-          grants: agent.grants,
-          using: pagesTouched(workspace.touches, "browser").some(
-            ([, toucher]) => toucher === agentId,
-          ),
-        };
-    }
-    return undefined;
+    const workspace = workspaceOfAgent(snapshot, agentId);
+    const agent = agentById(snapshot, agentId);
+    if (workspace === undefined || agent === undefined) return undefined;
+    return {
+      workspaceId: workspace.id,
+      name: agent.name,
+      grants: agent.grants,
+      using: pagesTouched(workspace.touches, "browser").some(
+        ([, toucher]) => toucher === agentId,
+      ),
+    };
   });
   if (found === undefined || found.grants === undefined) return [];
   const { workspaceId } = found;
@@ -246,11 +265,11 @@ export function useAgentGrantsItems(
 }
 
 function setAccess(
-  workspaceId: string,
+  workspaceId: WorkspaceId,
   change: Parameters<ReturnType<typeof shellBridge>["setAgentAccess"]>[1],
 ): void {
   const bridge = shellBridge();
   bridge
     .setAgentAccess(workspaceId, change)
-    .catch((error: unknown) => bridge.raiseFailure(toAppError(error)));
+    .catch((error: unknown) => raise(bridge, error));
 }

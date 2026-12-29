@@ -8,8 +8,8 @@
  * more often than necessary costs a string.
  */
 
+import type { WorkspaceRepositories } from "../../model/workspaceRepository.js";
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard.js";
-import type { RepositoryStatusWire } from "../../ipc/repositoryStatus.js";
 import { WINDOW_CALLS } from "../../ipc/window.js";
 import type { AppCoordinator } from "../../model/coordinator.js";
 import { pagesClosed } from "./lifecycle.js";
@@ -21,7 +21,7 @@ export interface WindowTitlePorts {
 	readonly snapshot: () => ReturnType<AppCoordinator["snapshot"]>;
 	/** The board last published. */
 	readonly board: () => OrchestratorBoardWire | undefined;
-	readonly repositories: () => RepositoryStatusWire;
+	readonly repositories: () => WorkspaceRepositories;
 }
 
 export class WindowTitle {

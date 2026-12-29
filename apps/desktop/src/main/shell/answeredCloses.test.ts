@@ -1,5 +1,6 @@
 /** Stop, restart and close with every answer given with the request. */
 
+import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import { describe, expect, it } from "vitest";
 import {
 	busy,
@@ -16,7 +17,6 @@ import {
 	localWorkspace,
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
-import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus.js";
 import type { TellCaller } from "../cli/tell/caller.js";
 import {
 	answeredCloses,
@@ -49,7 +49,7 @@ const worktree = (dirty: boolean | undefined) =>
 		worktree: ROOT,
 		branch: "12-fix",
 		dirty,
-	}) as WorkspaceRepositoryWire;
+	}) as WorkspaceRepository;
 
 function answers(given: {
 	folder?: CloseAnswers["folder"];
@@ -79,7 +79,7 @@ function world(
 		readonly reads?: CloseInspectionInputs;
 		/** What the coordinator reads, where something came up in between. */
 		readonly later?: CloseInspectionInputs;
-		readonly repository?: WorkspaceRepositoryWire;
+		readonly repository?: WorkspaceRepository;
 		readonly status?: AgentStatus;
 		readonly stops?: "worktree";
 	} = {},

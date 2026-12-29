@@ -15,13 +15,15 @@
  * replaced it has no such position.
  */
 
+import { anAgentProfileId } from "../model/ids.testKit";
+import { aConfiguredAgentProfile } from "../model/configTables/agentProfiles.testKit";
+import { aFilesystemSource } from "../model/configTables/workspaceSources.testKit";
 import { withDefault } from "../model/settingsReset";
 import { defaultConfig } from "../model/config";
 import { ACTION_TRIGGERS } from "../model/agentActions";
 import { BUILT_IN_CLI_DEFAULTS } from "../model/cliDefaults";
 import "@testing-library/jest-dom/vitest";
 import {
-  act,
   cleanup,
   fireEvent,
   render,
@@ -32,22 +34,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../model/config";
 import { MATCH_CHOICES } from "./rules";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig, TEST_SAVE_QUIET_MS } from "./settings.testKit";
+import {
+  keyInList,
+  testClient,
+  testConfig,
+  TEST_SAVE_QUIET_MS,
+} from "./settings.testKit";
 import { installRoleKeys } from "../shell/accessibility/roleKeys";
 
 // As the page's document has them.
 installRoleKeys(document);
-
-/** A key with the keyboard on the list's selected entry. */
-function keyInList(key: string): void {
-  const entry = within(screen.getByRole("listbox")).getByRole("option", {
-    selected: true,
-  });
-  act(() => {
-    entry.focus();
-  });
-  fireEvent.keyDown(entry, { key });
-}
 
 afterEach(cleanup);
 
@@ -56,16 +52,12 @@ afterEach(cleanup);
 Element.prototype.scrollIntoView = vi.fn();
 
 const SOURCES: Config["workspace_sources"] = [
-  {
-    type: "filesystem",
+  aFilesystemSource({
     id: "personal",
-    path: "~/dev",
     min_depth: 1,
     max_depth: 2,
     kinds: ["git_repository"],
-    include_hidden: false,
-    exclude_names: [],
-  },
+  }),
   {
     type: "command",
     id: "ghq",
@@ -351,16 +343,14 @@ describe("a collection of workspace sources", () => {
 
 describe("a collection of agent profiles", () => {
   const PROFILES: Config["agent_profiles"] = [
-    {
-      id: "codex",
+    aConfiguredAgentProfile({
+      id: anAgentProfileId("codex"),
       display_name: "Codex",
       kind: "codex",
       command: "codex",
-      args: [],
-      env: {},
-    },
+    }),
     {
-      id: "claude",
+      id: anAgentProfileId("claude"),
       display_name: "Claude",
       kind: "claude",
       command: "claude",
@@ -463,14 +453,13 @@ describe("a collection of agent profiles", () => {
       "エージェント",
       testConfig({
         agent_profiles: [
-          {
-            id: "codex",
+          aConfiguredAgentProfile({
+            id: anAgentProfileId("codex"),
             display_name: "Codex",
             kind: "codex",
             command: "codex",
-            args: [],
             env: { FIRST: "1", SECOND: "2" },
-          },
+          }),
         ],
       }),
     );
@@ -550,7 +539,7 @@ describe("a collection of agent profiles", () => {
       kind: "claude" | "codex",
       args: string[],
     ) => ({
-      id: display_name.toLowerCase(),
+      id: anAgentProfileId(display_name.toLowerCase()),
       display_name,
       kind,
       command: kind,
@@ -712,7 +701,17 @@ describe("the boards the Orchestrator watches", () => {
   const github = {
     projects: ["my-org/7"],
     interval: "90s",
-    workflows: { "my-org/7": [] },
+    workflows: {
+      "my-org/7": [
+        {
+          name: "work",
+          work: "active" as const,
+          primary_entry_point: true as const,
+          entry: { assign_to_me: true as const },
+          when: [{ fact: "issue.state" as const, equals: "open" as const }],
+        },
+      ],
+    },
     default_workflow: "my-org/7",
   };
 

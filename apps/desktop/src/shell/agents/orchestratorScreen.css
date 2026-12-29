@@ -30,7 +30,7 @@
    Start (`AgentsApp`): most of the area, a hairline between the two. */
 .orchestrator-board:not(:only-child) {
   width: round(clamp(380px, 72%, calc(100% - 320px)), 1px);
-  border-right: 1px solid var(--line);
+  border-right: var(--hairline) solid var(--line);
 }
 
 /* ------------------------------------------------------------- the stack */
@@ -83,7 +83,7 @@
 
 /* The page that comes in has the soft line at the side it covers from. */
 .orchestrator-stage[data-nav] > [data-layer="over"] {
-  box-shadow: -1px 0 0 var(--line-soft);
+  box-shadow: calc(-1 * var(--hairline)) 0 0 var(--line-soft);
 }
 
 /*
@@ -122,7 +122,7 @@
 
 .orchestrator-stage[data-arrived="back"][data-nav] > [data-layer="over"],
 .orchestrator-stage[data-arrived="forward"][data-nav] > [data-layer="over"] {
-  box-shadow: 1px 0 0 var(--line-soft);
+  box-shadow: var(--hairline) 0 0 var(--line-soft);
 }
 
 @keyframes orchestrator-board-out-back {

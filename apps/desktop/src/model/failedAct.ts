@@ -20,9 +20,15 @@
  * Pure.
  */
 
-import { passedOn } from "./passTimes.js";
+import { clamp } from "./clamp.js";
+import { withoutStop } from "./cutText.js";
+import { MINUTE_MS } from "./clock.js";
+import { passedOn, SWEEP_INTERVAL_MS } from "./passTimes.js";
 import { clockTime } from "./clockTime.js";
 import type { Reason, ReasonReader } from "./refusal.js";
+
+export const IT_TAKES_WORDS =
+  "入力を受け付けるか（サインイン、使用上限、固まっていないか）を確かめてください。";
 
 export type TaskAct =
   /** Its close or drop carried out: agents, worktrees, Workspaces. */
@@ -79,9 +85,6 @@ export function needsNetwork(act: TaskAct): boolean {
   return act !== "words" && act !== "cleanup";
 }
 
-const SECOND = 1_000;
-const MINUTE = 60 * SECOND;
-
 /**
  * How long after its nth failure in a row an act is tried again; from the
  * last on, always that long. The passes come every 30 seconds
@@ -89,12 +92,12 @@ const MINUTE = 60 * SECOND;
  * and what stays broken costs a try every half hour.
  */
 export const RETRY_AFTER_MS: readonly number[] = [
-  30 * SECOND,
-  MINUTE,
-  2 * MINUTE,
-  5 * MINUTE,
-  10 * MINUTE,
-  30 * MINUTE,
+  SWEEP_INTERVAL_MS,
+  MINUTE_MS,
+  2 * MINUTE_MS,
+  5 * MINUTE_MS,
+  10 * MINUTE_MS,
+  30 * MINUTE_MS,
 ];
 
 /**
@@ -107,7 +110,7 @@ export const REPORT_AFTER_TRIES = 3;
  * And after how long, when it failed again: an act that takes minutes to fail
  * (a leader that never takes its turn up) is told of on its second failure.
  */
-export const REPORT_AFTER_MS = 10 * MINUTE;
+export const REPORT_AFTER_MS = 10 * MINUTE_MS;
 
 /** What each act is called to the person. */
 export const ACT_WORDS: Readonly<Record<TaskAct, string>> = {
@@ -144,8 +147,7 @@ export function withFailure(
 ): readonly FailedAct[] {
   const was = failedAct(failed, act);
   const tries = (was?.tries ?? 0) + (counted ? 1 : 0);
-  const after =
-    RETRY_AFTER_MS[Math.max(1, Math.min(tries, RETRY_AFTER_MS.length)) - 1]!;
+  const after = RETRY_AFTER_MS[clamp(tries, 1, RETRY_AFTER_MS.length) - 1]!;
   return [
     ...(failed ?? []).filter((one) => one.act !== act),
     {
@@ -236,8 +238,7 @@ export function stillFailing(
 export const HELD_UNTIL_ON = "オンにすると、また伝えます";
 
 /** What the person can do about a leader that does not take its turns. */
-export const LEADER_CAN =
-  "Orchestrator を開いて、リーダーが入力を受け付けるか（サインイン、使用上限、固まっていないか）を確かめてください。止まっているなら起動し直してください。";
+export const LEADER_CAN = `Orchestrator を開いて、リーダーが${IT_TAKES_WORDS}止まっているなら起動し直してください。`;
 
 /**
  * The mark of a task with a failed act, beside its state: `再試行 05:18`;
@@ -258,7 +259,7 @@ export function retryWords(
   const what = `${ACT_WORDS[one.act]}が${one.tries === 0 ? "、ネットワークが切れていたあいだにできませんでした" : ` ${String(one.tries)} 回続けて失敗しました`}`;
   const why = one.reason[reader].replaceAll("\n", " ");
   return one.held === true
-    ? `${what}。${HELD_UNTIL_ON}: ${why.replace(/。$/u, "")}。${LEADER_CAN}`
+    ? `${what}。${HELD_UNTIL_ON}: ${withoutStop(why)}。${LEADER_CAN}`
     : `${what}。${one.next > now ? `${clockTime(one.next, now)} に` : "次の巡回で"}また試します: ${why}`;
 }
 

@@ -8,6 +8,7 @@
  * keeps a model's marks (`InvisibleMarks`).
  */
 
+import { codeLabel } from "../../model/hexText";
 import type { EditorSettingKey } from "../../model/editorSettings";
 import type { OptionValue } from "../core/context";
 import { monaco } from "./load";
@@ -87,11 +88,6 @@ export function scanLine(
     marks.push({ from: i, to: i + 1, kind, codePoint: cp });
   }
   return marks;
-}
-
-/** `U+200B`'s label: the code point in hex, at least four digits. */
-export function codeLabel(cp: number): string {
-  return cp.toString(16).toUpperCase().padStart(4, "0");
 }
 
 /** A text of more than this is not scanned (Monaco's large-file mode is far past it). */

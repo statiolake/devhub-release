@@ -26,6 +26,7 @@ import {
   NOTIFICATION_HISTORY,
   NOTIFICATION_HISTORY_CLEAR,
   type NotificationHistoryEntry,
+  type HistoryPress,
 } from "../../model/notificationHistory";
 import { agoWords } from "../../model/clockTime";
 import { runCommandLine } from "../window/runCommandLine";
@@ -42,7 +43,7 @@ export interface NotificationHistoryProps {
    */
   readonly onDismiss: (pressed?: number) => void;
   /** The button just pressed that left its entry as it was: it says so. */
-  readonly confirmed?: { readonly row: number; readonly action: number };
+  readonly confirmed?: HistoryPress;
 }
 
 export function NotificationHistory({

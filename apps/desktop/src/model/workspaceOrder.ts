@@ -57,7 +57,10 @@
  * written before this existed loads as.
  */
 
-import type { Sent } from "../ipc/sent.js";
+import { moved } from "./moved.js";
+import type { AgentId, WorkspaceId } from "./ids.js";
+import { byName } from "./nameOrder.js";
+import type { Sent } from "./sent.js";
 import type { WorkspaceSnapshot } from "./appModel.js";
 
 /**
@@ -72,22 +75,8 @@ export type OrderableWorkspace = Sent<
   Record<"id" | "label" | "key", true>
 >;
 
-/**
- * Names sort the way the reader's language sorts them, digits included.
- *
- * One collator for every comparison: `localeCompare` with options builds a
- * collator per call, and the order is worked out for every snapshot main
- * projects (`model/wire.ts`), so with 33 Workspaces that was 14 ms of main's
- * thread per Workspace switch, and more each time an Agent's status moved.
- */
-const NAMES = new Intl.Collator(undefined, {
-  numeric: true,
-  sensitivity: "base",
-});
-
-function byName(left: string, right: string): number {
-  return NAMES.compare(left, right);
-}
+/** What moving one among rows already in order asks: which it is, and its group. */
+type GroupedWorkspace = Omit<OrderableWorkspace, "label">;
 
 /**
  * The order a person put the rows in: workspace ids, top to bottom.
@@ -97,7 +86,10 @@ function byName(left: string, right: string): number {
  * workspace closed and reopened should come back where it was, and a state file
  * that outlives a folder is the ordinary case, not a corruption.
  */
-export type EntryOrder = readonly string[];
+export type EntryOrder = readonly WorkspaceId[];
+
+/** A row that is moved among its like: a Workspace's, or an Agent's in one. */
+export type RowId = AgentId | WorkspaceId;
 
 /**
  * Which group a workspace is in, as one string.
@@ -167,11 +159,11 @@ function mergeOrder<T extends OrderableWorkspace>(
   automatic: readonly T[],
   explicit: EntryOrder,
 ): readonly T[] {
-  const byId = new Map<string, T>(
+  const byId = new Map<WorkspaceId, T>(
     automatic.map((workspace) => [workspace.id, workspace]),
   );
   const merged: T[] = [];
-  const placed = new Set<string>();
+  const placed = new Set<WorkspaceId>();
   for (const id of explicit) {
     const workspace = byId.get(id);
     if (!workspace || placed.has(id)) continue;
@@ -232,8 +224,7 @@ export function orderWorkspaces<T extends OrderableWorkspace>(
   /** What the person arranged, if they have. See `EntryOrder`. */
   explicit: EntryOrder = [],
 ): readonly T[] {
-  const groupKeyOf = (workspace: T) =>
-    groupKeyFor(workspace.key, mainWorktreeOf(workspace));
+  const groupKeyOf = groupKeyBy(mainWorktreeOf);
   const automatic = automaticOrder(workspaces, groupKeyOf);
   if (explicit.length === 0) return automatic;
   return regroup(mergeOrder(automatic, explicit), groupKeyOf);
@@ -243,7 +234,7 @@ export function orderWorkspaces<T extends OrderableWorkspace>(
 export type MoveDirection = -1 | 1;
 
 /** A group of rows as they are drawn: contiguous, repository first. */
-function groupsOf<T extends OrderableWorkspace>(
+function groupsOf<T extends GroupedWorkspace>(
   ordered: readonly T[],
   groupKeyOf: (workspace: T) => string,
 ): T[][] {
@@ -276,18 +267,18 @@ function groupsOf<T extends OrderableWorkspace>(
  * what one press of `Alt+↑` steps through — the same sentence, so a drop nobody
  * is allowed to make is a step the keyboard cannot take either.
  */
-export function siblingsOf<T extends OrderableWorkspace>(
+export function siblingsOf<T extends GroupedWorkspace>(
   /** The rows exactly as they are drawn — what `orderWorkspaces` returned. */
   ordered: readonly T[],
   mainWorktreeOf: (workspace: T) => string | undefined,
-  workspaceId: string,
+  workspaceId: WorkspaceId,
 ): readonly T[] {
-  const groupKeyOf = (workspace: T) =>
-    groupKeyFor(workspace.key, mainWorktreeOf(workspace));
-  const groups = groupsOf(ordered, groupKeyOf);
-  const group = groups.find((one) =>
-    one.some((member) => member.id === workspaceId),
+  const { groupKeyOf, groups, at } = groupedWith(
+    ordered,
+    mainWorktreeOf,
+    workspaceId,
   );
+  const group = groups[at];
   if (!group) return [];
   if (group[0].id === workspaceId) return groups.map((one) => one[0]);
   // The head slot is the repository's, when the repository is open. With no
@@ -315,18 +306,17 @@ export function siblingsOf<T extends OrderableWorkspace>(
  * partial order would leave the rest to be merged against an automatic list
  * that has just been contradicted.
  */
-export function placeWorkspace<T extends OrderableWorkspace>(
+export function placeWorkspace<T extends GroupedWorkspace>(
   ordered: readonly T[],
   mainWorktreeOf: (workspace: T) => string | undefined,
-  workspaceId: string,
-  before: string | undefined,
+  workspaceId: WorkspaceId,
+  before: RowId | undefined,
 ): EntryOrder | undefined {
   if (before === workspaceId) return undefined;
-  const groupKeyOf = (workspace: T) =>
-    groupKeyFor(workspace.key, mainWorktreeOf(workspace));
-  const groups = groupsOf(ordered, groupKeyOf);
-  const at = groups.findIndex((group) =>
-    group.some((member) => member.id === workspaceId),
+  const { groupKeyOf, groups, at } = groupedWith(
+    ordered,
+    mainWorktreeOf,
+    workspaceId,
   );
   if (at < 0) return undefined;
   const group = groups[at];
@@ -336,23 +326,19 @@ export function placeWorkspace<T extends OrderableWorkspace>(
   // out, work out where the gap it named now is, and put it back there.
   const lane = leads ? groups : group;
   const laneAt = leads ? at : group.findIndex((one) => one.id === workspaceId);
-  const idOf = (entry: T[] | T): string =>
+  const idOf = (entry: T[] | T): WorkspaceId =>
     Array.isArray(entry) ? entry[0].id : entry.id;
   const floor = leads || groupKeyOf(group[0]) !== group[0].key ? 0 : 1;
 
-  let target: number;
-  if (before === undefined) {
-    target = lane.length - 1;
-  } else {
-    const found = lane.findIndex((entry) => idOf(entry) === before);
-    if (found < floor) return undefined;
-    target = found > laneAt ? found - 1 : found;
-  }
-  if (target < floor || target === laneAt) return undefined;
-
-  const moved = [...lane] as (T[] | T)[];
-  moved.splice(laneAt, 1);
-  moved.splice(target, 0, lane[laneAt]);
+  const moved = movedBefore(
+    lane as readonly (T[] | T)[],
+    laneAt,
+    before === undefined
+      ? lane.length
+      : lane.findIndex((entry) => idOf(entry) === before),
+    floor,
+  );
+  if (moved === undefined) return undefined;
   if (leads) return (moved as T[][]).flat().map((one) => one.id);
   const regrouped = [...groups];
   regrouped[at] = moved as T[];
@@ -380,21 +366,16 @@ export function placeWorkspace<T extends OrderableWorkspace>(
  * of `ordered`, the row is the anchor, or it is already where this would put
  * it. The result, like every placement's, is the whole order.
  */
-export function placeWorkspaceBelow<T extends OrderableWorkspace>(
+export function placeWorkspaceBelow<T extends GroupedWorkspace>(
   /** The rows exactly as they are drawn, the new one among them. */
   ordered: readonly T[],
   mainWorktreeOf: (workspace: T) => string | undefined,
-  workspaceId: string,
-  anchorId: string,
+  workspaceId: WorkspaceId,
+  anchorId: WorkspaceId,
 ): EntryOrder | undefined {
   if (workspaceId === anchorId) return undefined;
   if (!ordered.some((one) => one.id === anchorId)) return undefined;
-  const groupKeyOf = (workspace: T) =>
-    groupKeyFor(workspace.key, mainWorktreeOf(workspace));
-  const groups = groupsOf(ordered, groupKeyOf);
-  const own = groups.findIndex((group) =>
-    group.some((member) => member.id === workspaceId),
-  );
+  const { groups, at: own } = groupedWith(ordered, mainWorktreeOf, workspaceId);
   if (own < 0) return undefined;
   const group = groups[own];
   if (group[0].id === workspaceId) {
@@ -431,10 +412,10 @@ export function placeWorkspaceBelow<T extends OrderableWorkspace>(
  * `undefined` at either edge: there is nowhere for the top row to go, and
  * wrapping would make one keystroke jump the length of the sidebar.
  */
-export function moveWorkspace<T extends OrderableWorkspace>(
+export function moveWorkspace<T extends GroupedWorkspace>(
   ordered: readonly T[],
   mainWorktreeOf: (workspace: T) => string | undefined,
-  workspaceId: string,
+  workspaceId: WorkspaceId,
   direction: MoveDirection,
 ): EntryOrder | undefined {
   const siblings = siblingsOf(ordered, mainWorktreeOf, workspaceId);
@@ -456,11 +437,11 @@ export function moveWorkspace<T extends OrderableWorkspace>(
  * something else: `undefined` already means the gap at the bottom, and the two
  * are not the same answer.
  */
-function stepTarget(
-  ids: readonly string[],
+function stepTarget<Id extends string>(
+  ids: readonly Id[],
   at: number,
   direction: MoveDirection,
-): string | undefined | "none" {
+): Id | undefined | "none" {
   if (direction === -1) return at === 0 ? "none" : ids[at - 1];
   if (at >= ids.length - 1) return "none";
   // Past the neighbour below: the gap after it, which the row two down names,
@@ -482,36 +463,73 @@ function stepTarget(
  * order the Agents were created in, which is what it has always meant.
  */
 export function placeAgent(
-  agentIds: readonly string[],
-  agentId: string,
-  before: string | undefined,
-): readonly string[] | undefined {
+  agentIds: readonly AgentId[],
+  agentId: AgentId,
+  before: RowId | undefined,
+): readonly AgentId[] | undefined {
   if (before === agentId) return undefined;
   const at = agentIds.indexOf(agentId);
   if (at < 0) return undefined;
-  let target: number;
-  if (before === undefined) {
-    target = agentIds.length - 1;
-  } else {
-    const found = agentIds.indexOf(before);
-    if (found < 0) return undefined;
-    target = found > at ? found - 1 : found;
-  }
-  if (target === at) return undefined;
-  const moved = [...agentIds];
-  moved.splice(at, 1);
-  moved.splice(target, 0, agentId);
-  return moved;
+  return movedBefore(
+    agentIds,
+    at,
+    before === undefined
+      ? agentIds.length
+      : agentIds.findIndex((one) => one === before),
+  );
 }
 
 export function moveAgent(
-  agentIds: readonly string[],
-  agentId: string,
+  agentIds: readonly AgentId[],
+  agentId: AgentId,
   direction: MoveDirection,
-): readonly string[] | undefined {
+): readonly AgentId[] | undefined {
   const at = agentIds.indexOf(agentId);
   if (at < 0) return undefined;
   const before = stepTarget(agentIds, at, direction);
   if (before === "none") return undefined;
   return placeAgent(agentIds, agentId, before);
+}
+
+/** The group a workspace is in, its main worktree told by `mainWorktreeOf`. */
+const groupKeyBy =
+  <T extends GroupedWorkspace>(
+    mainWorktreeOf: (workspace: T) => string | undefined,
+  ) =>
+  (workspace: T): string =>
+    groupKeyFor(workspace.key, mainWorktreeOf(workspace));
+
+/** The rows by their groups, and the group `workspaceId` is in (-1: none). */
+function groupedWith<T extends GroupedWorkspace>(
+  ordered: readonly T[],
+  mainWorktreeOf: (workspace: T) => string | undefined,
+  workspaceId: WorkspaceId,
+) {
+  const groupKeyOf = groupKeyBy(mainWorktreeOf);
+  const groups = groupsOf(ordered, groupKeyOf);
+  const at = groups.findIndex((group) =>
+    group.some((member) => member.id === workspaceId),
+  );
+  return { groupKeyOf, groups, at };
+}
+
+/** Where what stands at `at` of a list comes to, put in the gap before the one at `gap` (the list's length: after the last). */
+export function placeInGap(at: number, gap: number): number {
+  return gap > at ? gap - 1 : gap;
+}
+
+/**
+ * `lane` with the row at `at` taken out and put back in the gap before the
+ * one at `gap` (its length: after the last). Undefined where that is where it
+ * already stands, or a place above `floor`, which no row may take.
+ */
+function movedBefore<T>(
+  lane: readonly T[],
+  at: number,
+  gap: number,
+  floor = 0,
+): T[] | undefined {
+  const target = placeInGap(at, gap);
+  if (gap < floor || target < floor || target === at) return undefined;
+  return moved(lane, at, target);
 }

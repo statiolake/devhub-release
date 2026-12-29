@@ -47,7 +47,7 @@
  *     {element} — {workspace} PR #130 — DevHub           a pull request, no Issue
  *     {workspace} #123 · {subject} — Orchestrator — DevHub
  *
- * It is what the Sidebar's row knows (`WorkspaceRepositoryWire`, the branch's
+ * It is what the Sidebar's row knows (`WorkspaceRepository`, the branch's
  * Issue and pull request), read off the same projection, so a row and a title
  * can never disagree about which Issue a Workspace is on — and the title moves
  * when the branch does, because the projection does.
@@ -55,6 +55,10 @@
  * Only titles and names: never what anyone wrote in a thread.
  */
 
+import { onOneLine } from "../../model/cutText.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import { workspaceHolding } from "../../model/workspaceHolding.js";
+import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import { type KnownItem, repositoryElsewhere } from "../../model/github.js";
 import type {
 	AgentSnapshot,
@@ -67,7 +71,7 @@ import {
 	type ShellTitleParts,
 } from "../../model/windowTitles.js";
 import type { TaskAgentWire, TaskWire } from "../../ipc/orchestratorBoard.js";
-import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus.js";
+import { repositoryOf } from "../../model/workspaceRepository.js";
 
 /** Everything the title is a function of. */
 export interface ShellTitleFacts {
@@ -76,7 +80,7 @@ export interface ShellTitleFacts {
 	/** The file the editor on screen has in front, if it says one. */
 	readonly editorElement: string | undefined;
 	/** The Orchestrator row's Workspace (`AppSnapshot.orchestratorWorkspaceId`). */
-	readonly orchestratorWorkspaceId?: string | undefined;
+	readonly orchestratorWorkspaceId?: WorkspaceId | undefined;
 	/**
 	 * The board's tasks (`OrchestratorBoardWire.tasks`), in the plan order:
 	 * the first `processing` one is the Orchestrator's title.
@@ -84,10 +88,10 @@ export interface ShellTitleFacts {
 	readonly orchestratorTasks?: readonly OrchestratorTitleTask[] | undefined;
 	/**
 	 * What each Workspace is working on, as the Sidebar's rows have it
-	 * (`RepositoryStatusWire.workspaces`). A Workspace with no row here is one
+	 * (`WorkspaceRepositories.workspaces`). A Workspace with no row here is one
 	 * with no Issue known, and is named as that.
 	 */
-	readonly repositories?: readonly WorkspaceRepositoryWire[] | undefined;
+	readonly repositories?: readonly WorkspaceRepository[] | undefined;
 }
 
 /** A board task, as far as the title is concerned: never its questions. */
@@ -121,7 +125,7 @@ export const PULL_REQUEST_PREFIX = "PR ";
  * — the case the Sidebar's tooltip says as _Issue in `owner/name`_.
  */
 export function workReference(
-	row: WorkspaceRepositoryWire | undefined,
+	row: WorkspaceRepository | undefined,
 ): string | undefined {
 	if (row === undefined) return undefined;
 	const elsewhere = (item: KnownItem) =>
@@ -143,7 +147,7 @@ export function workReference(
 export function titleText(text: string, limit = TITLE_TEXT_LIMIT): string {
 	// eslint-disable-next-line no-control-regex
 	const flat = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, " ");
-	const one = flat.replace(/\s+/gu, " ").trim();
+	const one = onOneLine(flat);
 	const characters = Array.from(one);
 	if (characters.length <= limit) return one;
 	const cut = characters.slice(0, limit - 1).join("");
@@ -207,7 +211,7 @@ function workspaceName(
 	workspace: WorkspaceSnapshot,
 ): string {
 	const reference = workReference(
-		facts.repositories?.find((row) => row.workspaceId === workspace.id),
+		repositoryOf({ workspaces: facts.repositories ?? [] }, workspace.id),
 	);
 	return reference === undefined
 		? workspace.label
@@ -244,11 +248,7 @@ function taskWorkspace(
 ): WorkspaceSnapshot | undefined {
 	const found = [...task.agents]
 		.reverse()
-		.map(({ agentId }) =>
-			facts.workspaces.find((one) =>
-				one.agents.some((agent) => agent.id === agentId),
-			),
-		)
+		.map(({ agentId }) => workspaceHolding(facts.workspaces, agentId))
 		.find((one) => one !== undefined);
 	return found === undefined || found.id === facts.orchestratorWorkspaceId
 		? undefined
@@ -257,7 +257,7 @@ function taskWorkspace(
 
 function requireWorkspace(
 	facts: ShellTitleFacts,
-	workspaceId: string,
+	workspaceId: WorkspaceId,
 ): WorkspaceSnapshot {
 	const workspace = facts.workspaces.find((one) => one.id === workspaceId);
 	// The selection is the model's own, and the model does not allow a
@@ -271,7 +271,7 @@ function requireWorkspace(
 
 function findAgent(
 	facts: ShellTitleFacts,
-	agentId: string,
+	agentId: AgentId,
 ): { readonly workspace: WorkspaceSnapshot; readonly agent: AgentSnapshot } {
 	for (const workspace of facts.workspaces) {
 		for (const agent of workspace.agents) {

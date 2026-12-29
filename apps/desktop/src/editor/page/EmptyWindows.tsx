@@ -7,7 +7,7 @@
 import { OverWindows } from "./OverWindows";
 import { useSyncExternalStore } from "react";
 import { KeyHints } from "../../shell/components/shell/KeyHints";
-import { bufferOf, isModified } from "../session/model";
+import { bufferOf, isBlankUntitled } from "../session/model";
 import { pickFiles, pickGrep } from "../core/actions/pickers";
 import type { EditorController } from "./controller";
 import { onPersonBindings, personGeneration } from "./personKeymap";
@@ -23,8 +23,7 @@ export function EmptyWindows({
       {(m) => {
         const buffer = bufferOf(controller.session, m.buffer);
         if (
-          buffer.kind !== "untitled" ||
-          isModified(buffer) ||
+          !isBlankUntitled(buffer) ||
           m.editor.getModel()?.getValueLength() !== 0
         )
           return null;

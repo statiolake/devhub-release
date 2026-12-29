@@ -1,9 +1,11 @@
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import { anAgentId, aBrowserTabId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { applyHolds, heldPageCount, keepAppAwakeWith } from "./agentHold.js";
 import type { BrowserTab } from "./types.js";
 
 /** A tab `clients` Agents operate (one or none), and what was done to it. */
-function tab(id: number, clients: number) {
+function tab(id: BrowserTabId, clients: number) {
 	const done = { throttled: true };
 	const one = {
 		id,
@@ -25,7 +27,7 @@ const operated = (tabs: readonly BrowserTab[]) =>
 	new Map(
 		tabs
 			.filter((one) => (one as unknown as { clients: number }).clients > 0)
-			.map((one) => [one, "agent"]),
+			.map((one) => [one, anAgentId("agent")]),
 	);
 /** `applyHolds` as the browser calls it: the operated tabs held. */
 const hold = (tabs: readonly BrowserTab[], gone: readonly BrowserTab[] = []) =>
@@ -33,8 +35,8 @@ const hold = (tabs: readonly BrowserTab[], gone: readonly BrowserTab[] = []) =>
 
 describe("a page an Agent works on", () => {
 	it("is unthrottled while held, and throttled again when the hold ends", () => {
-		const driven = tab(1, 1);
-		const own = tab(2, 0);
+		const driven = tab(aBrowserTabId(1), 1);
+		const own = tab(aBrowserTabId(2), 0);
 		const tabs = asTabs([driven, own]);
 		hold(tabs);
 		expect(driven.done).toEqual({ throttled: false });
@@ -58,8 +60,8 @@ describe("a page an Agent works on", () => {
 			stop: (id) => stopped.push(id),
 		});
 		try {
-			const a = tab(1, 1);
-			const b = tab(2, 1);
+			const a = tab(aBrowserTabId(1), 1);
+			const b = tab(aBrowserTabId(2), 1);
 			hold(asTabs([a]));
 			hold(asTabs([b]));
 			expect(started).toEqual([1]);

@@ -4,7 +4,10 @@
  * one start in its own way.
  */
 
-import { asRecord } from "../../model/record.js";
+import { jsonIn } from "../../model/jsonValue.js";
+import type { AgentProfile } from "../../model/agentProfile.js";
+import { trusting } from "./conversation/codex/workspaceWrite.js";
+import { asRecord, stringsIn } from "../../model/record.js";
 import { Refusal } from "../../model/refusal.js";
 import { overrideValue, withoutOverride } from "../../model/cliDefaults.js";
 import type { TrustOutcome } from "../trust/folderTrust.js";
@@ -18,13 +21,8 @@ import {
 const SANDBOX_MODE = "sandbox_mode";
 
 /** The profile shape the start's arguments are made from. */
-interface StartProfile {
-	readonly kind: string;
-	readonly args: readonly string[];
-	readonly env: ReadonlyMap<string, string>;
-	readonly secretEnv?: ReadonlyMap<string, string>;
-	readonly bare?: boolean;
-}
+type StartProfile = Pick<AgentProfile, "kind" | "args" | "env"> &
+	Partial<Pick<AgentProfile, "secretEnv" | "bare">>;
 
 const OPENCODE_CONFIG = "OPENCODE_CONFIG_CONTENT";
 
@@ -59,12 +57,7 @@ function claudeSettings(
 }
 
 function jsonObject(text: string): Record<string, unknown> | undefined {
-	try {
-		const parsed = JSON.parse(text) as unknown;
-		return asRecord(parsed);
-	} catch {
-		return undefined;
-	}
+	return asRecord(jsonIn(text));
 }
 
 /** The object `key` of `from` is, an empty one for anything else. */
@@ -72,10 +65,7 @@ function objectAt(
 	from: Record<string, unknown>,
 	key: string,
 ): Record<string, unknown> {
-	const at = Object.hasOwn(from, key) ? from[key] : undefined;
-	return typeof at === "object" && at !== null
-		? (at as Record<string, unknown>)
-		: {};
+	return (Object.hasOwn(from, key) ? asRecord(from[key]) : undefined) ?? {};
 }
 
 /**
@@ -190,8 +180,7 @@ export function withProjectTrust<T extends StartProfile>(
 					...(workspace === undefined
 						? profile.args
 						: onWorkspaceProfile(profile.args, outcome.keepOut, workspace)),
-					"-c",
-					`projects={${JSON.stringify(outcome.projectRoot)}={trust_level="trusted"}}`,
+					...trusting(outcome.projectRoot),
 					...(names.length === 0
 						? []
 						: [
@@ -217,11 +206,7 @@ export function withProjectTrust<T extends StartProfile>(
 				throw new Refusal(
 					"--settings がファイルの Claude エージェントは、サーバーの一部を外して始めることはできません",
 				);
-			const disabled = Array.isArray(before["disabledMcpjsonServers"])
-				? (before["disabledMcpjsonServers"] as unknown[]).filter(
-						(name): name is string => typeof name === "string",
-					)
-				: [];
+			const disabled = stringsIn(before["disabledMcpjsonServers"]);
 			const value = JSON.stringify({
 				...before,
 				disabledMcpjsonServers: [...new Set([...disabled, ...names])],

@@ -1,5 +1,7 @@
 /** A page place's one key, as a page reads it and says it (`personKeymap.ts`). */
 
+import { aBinding } from "../../model/keybindings.testKit";
+import { aKeyInput } from "../../model/vimKeys.testKit";
 import { afterEach, describe, expect, it } from "vitest";
 import type { KeyInput } from "../../model/vimKeys";
 import { hostPlatform } from "../../model/keyNotation";
@@ -14,15 +16,7 @@ import {
 
 const MAC = hostPlatform() === "mac";
 
-const press = (init: Partial<KeyInput>): KeyInput => ({
-  key: "",
-  code: "",
-  ctrlKey: false,
-  altKey: false,
-  metaKey: false,
-  shiftKey: false,
-  ...init,
-});
+const press = (init: Partial<KeyInput>): KeyInput => aKeyInput({ ...init });
 
 const own = (init: Partial<KeyInput>) =>
   press({ metaKey: MAC, ctrlKey: !MAC, ...init });
@@ -72,13 +66,12 @@ describe("a page place's key", () => {
       taken: [],
       places: placeTables({
         move: [
-          {
+          aBinding({
             keys: ["<C-k>"],
             place: "move",
             command: "move:up",
-            args: [],
             source: ["keybindings", 0],
-          },
+          }),
         ],
       }),
     });

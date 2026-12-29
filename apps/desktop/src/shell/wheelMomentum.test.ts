@@ -1,3 +1,4 @@
+import { seeded } from "../model/random.testKit";
 import { describe, expect, it } from "vitest";
 import {
   TAIL_BIAS,
@@ -56,7 +57,7 @@ describe("a tail's bias", () => {
 describe("a momentum's stop", () => {
   for (const tau of [150, 220, 300])
     it(`is predicted from its decay (τ ${String(tau)} ms)`, () => {
-      const events = macFlick({ tau, seed: 3 });
+      const events = macFlick(seeded(3), { tau });
       const m = new WheelMomentum();
       let moved = 0;
       const total = events.reduce((s, [d]) => s + d, 0);

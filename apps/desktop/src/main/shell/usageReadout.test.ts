@@ -4,6 +4,7 @@
  * left of a plan is `usageLimits.test.ts`'s, a reader `usageReaders.test.ts`'s.
  */
 
+import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { PollCadence } from "./pollCadence.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { USAGE_LIMIT_CALLS } from "../../ipc/usageLimits.js";
@@ -114,13 +115,13 @@ describe("Claude's API part", () => {
 });
 
 describe("a change of the readout", () => {
-	it("reaches the orchestrator, as it is told", () => {
+	it("reaches the orchestrator, by CLI", () => {
 		const observeUsage = vi.fn();
 		const { usage } = world(settings(), {
 			services: servicesWith({ orchestrator: { modes: { observeUsage } } }),
 		});
 		usage.changed({ clis: [] });
-		expect(observeUsage).toHaveBeenCalledWith({ clis: [] });
+		expect(observeUsage).toHaveBeenCalledWith([]);
 	});
 });
 
@@ -143,8 +144,8 @@ describe("the background readers", () => {
 	const CONFIG: Config = {
 		...settings({ accounts: ["work", "home"] }),
 		agent_profiles: [
-			{ ...PROFILE, id: "work", display_name: "Work" },
-			{ ...PROFILE, id: "home", display_name: "Home" },
+			{ ...PROFILE, id: anAgentProfileId("work"), display_name: "Work" },
+			{ ...PROFILE, id: anAgentProfileId("home"), display_name: "Home" },
 		],
 	};
 

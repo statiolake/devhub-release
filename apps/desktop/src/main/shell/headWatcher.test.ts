@@ -8,7 +8,9 @@
  * and closes its watchers afterwards.
  */
 
-import { execFileSync } from "node:child_process";
+import { git } from "../../model/git.testKit.js";
+import { until } from "../../model/waiting.testKit.js";
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,22 +25,6 @@ const cleanups: (() => void)[] = [];
 afterEach(() => {
 	while (cleanups.length > 0) cleanups.pop()?.();
 });
-
-function git(directory: string, ...args: string[]): string {
-	return execFileSync("git", args, {
-		cwd: directory,
-		encoding: "utf8",
-		env: {
-			...process.env,
-			GIT_CONFIG_GLOBAL: "/dev/null",
-			GIT_CONFIG_SYSTEM: "/dev/null",
-			GIT_AUTHOR_NAME: "Test",
-			GIT_AUTHOR_EMAIL: "test@example.com",
-			GIT_COMMITTER_NAME: "Test",
-			GIT_COMMITTER_EMAIL: "test@example.com",
-		},
-	});
-}
 
 /** A repository with one commit on `main`, removed when the case ends. */
 function repository(): string {
@@ -90,20 +76,6 @@ async function settled(changes: () => number): Promise<() => number> {
 	return () => changes() - before;
 }
 
-/** Wait for a condition the filesystem will reach, or say it never did. */
-async function until(
-	what: string,
-	condition: () => boolean,
-	budgetMs = HEAD_DEBOUNCE_CEILING_MS * 5,
-): Promise<void> {
-	const deadline = Date.now() + budgetMs;
-	while (Date.now() < deadline) {
-		if (condition()) return;
-		await new Promise((resolve) => setTimeout(resolve, 20));
-	}
-	throw new Error(`${what} did not happen within ${String(budgetMs)}ms`);
-}
-
 /**
  * How long one case may take.
  *
@@ -127,7 +99,7 @@ describe("watching for a checkout", () => {
 			const root = repository();
 			const { watcher, changes } = watching();
 			await watcher.arm([
-				{ key: "w-1", worktree: root, runtime: localRuntime() },
+				{ key: aWorkspaceId("w-1"), worktree: root, runtime: localRuntime() },
 			]);
 			expect(watcher.failures()).toEqual([]);
 			expect(watcher.armedCount).toBe(1);
@@ -151,7 +123,7 @@ describe("watching for a checkout", () => {
 
 			const { watcher, changes } = watching();
 			await watcher.arm([
-				{ key: "w-1", worktree: linked, runtime: localRuntime() },
+				{ key: aWorkspaceId("w-1"), worktree: linked, runtime: localRuntime() },
 			]);
 			expect(watcher.failures()).toEqual([]);
 			const since = await settled(changes);
@@ -174,7 +146,7 @@ describe("watching for a checkout", () => {
 			const root = repository();
 			const { watcher, changes } = watching();
 			await watcher.arm([
-				{ key: "w-1", worktree: root, runtime: localRuntime() },
+				{ key: aWorkspaceId("w-1"), worktree: root, runtime: localRuntime() },
 			]);
 			const since = await settled(changes);
 
@@ -194,7 +166,7 @@ describe("watching for a checkout", () => {
 			const root = repository();
 			const { watcher, changes } = watching();
 			await watcher.arm([
-				{ key: "w-1", worktree: root, runtime: localRuntime() },
+				{ key: aWorkspaceId("w-1"), worktree: root, runtime: localRuntime() },
 			]);
 			await settled(changes);
 
@@ -225,7 +197,7 @@ describe("watching for a checkout", () => {
 			});
 			const { watcher } = watching();
 			await watcher.arm([
-				{ key: "w-1", worktree: plain, runtime: localRuntime() },
+				{ key: aWorkspaceId("w-1"), worktree: plain, runtime: localRuntime() },
 			]);
 
 			expect(watcher.armedCount).toBe(0);
@@ -244,13 +216,13 @@ describe("watching for a checkout", () => {
 			const second = repository();
 			const { watcher, changes } = watching();
 			await watcher.arm([
-				{ key: "w-1", worktree: first, runtime: localRuntime() },
-				{ key: "w-2", worktree: second, runtime: localRuntime() },
+				{ key: aWorkspaceId("w-1"), worktree: first, runtime: localRuntime() },
+				{ key: aWorkspaceId("w-2"), worktree: second, runtime: localRuntime() },
 			]);
 			expect(watcher.armedCount).toBe(2);
 
 			await watcher.arm([
-				{ key: "w-1", worktree: first, runtime: localRuntime() },
+				{ key: aWorkspaceId("w-1"), worktree: first, runtime: localRuntime() },
 			]);
 			expect(watcher.armedCount).toBe(1);
 			const since = await settled(changes);

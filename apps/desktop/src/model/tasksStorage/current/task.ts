@@ -1,20 +1,20 @@
 /** A stored task read back, with its agents and what waits on it. */
 
+import { finiteNumber } from "../../jsonValue.js";
+import { isOneOf } from "../../oneOf.js";
+import { refuse, checkNumbered } from "../../escalationChecks.js";
+import { isRecord, isStringList, stringsIn, listIn } from "../../record.js";
 import { agentIdWritten, isSessionId } from "../../ids.js";
 import type { OtherEscalation, PersonWords } from "../../escalations.js";
 import { raisedFrom } from "./raised.js";
 import { isRowKind } from "../../condition.js";
 import { isNumbered, taskId, escalationId } from "../../orchestrationIds.js";
-import {
-  checkTitle,
-  finiteTime,
-  isRecord,
-  strings,
-} from "../../escalationChecks.js";
+import { checkTitle, finiteTime, strings } from "../../escalationChecks.js";
 import type { SuppressedEvent } from "../../escalationKinds.js";
-import { type Estimate, ESTIMATES } from "../../plan.js";
+import { ESTIMATES } from "../../plan.js";
 import type { FolderObstacle } from "../../resumeObstacle.js";
 import { TASK_SESSIONS_MAX, type TaskAgent } from "../../taskAgents.js";
+import { isAgentPresentation } from "../../agentProfile.js";
 import {
   checkIssueUrl,
   checkPullUrl,
@@ -22,7 +22,8 @@ import {
   type CleanupHold,
   type Leftover,
   type AnswerDelivery,
-  refuse,
+  isTaskEnd,
+  isWordsFrom,
   type Task,
   type TaskPlacement,
   type TaskWords,
@@ -35,32 +36,23 @@ export function taskFrom(value: unknown, index: number): Task {
   const where = `task ${String(index + 1)}`;
   if (!isRecord(value)) refuse(`${where} is not a task.`);
   const id = value["id"];
-  if (!isNumbered(id)) refuse(`${where}'s id is not a positive whole number.`);
+  checkNumbered(id, where);
   if (typeof value["title"] !== "string") refuse(`${where} has no title.`);
-  const agents = Array.isArray(value["agents"]) ? value["agents"] : [];
+  const agents = listIn(value["agents"]);
   const request = value["request"];
-  const done = value["done"];
   const rev = value["rev"];
   const premiseRev = value["premiseRev"];
   const estimate = value["estimate"];
   const deadline = value["deadline"];
   const scope = strings(value["scope"], `${where}'s scope`);
+  const priority = finiteNumber(value["priority"]);
   return {
     id: taskId(id),
     title: checkTitle(value["title"], "a task"),
-    rev: typeof rev === "number" && Number.isInteger(rev) && rev >= 1 ? rev : 1,
+    rev: isNumbered(rev) ? rev : 1,
     // Kept before the split: its rev.
-    premiseRev:
-      typeof premiseRev === "number" &&
-      Number.isInteger(premiseRev) &&
-      premiseRev >= 1
-        ? premiseRev
-        : typeof rev === "number" && Number.isInteger(rev) && rev >= 1
-          ? rev
-          : 1,
-    ...((ESTIMATES as readonly unknown[]).includes(estimate)
-      ? { estimate: estimate as Estimate }
-      : {}),
+    premiseRev: isNumbered(premiseRev) ? premiseRev : isNumbered(rev) ? rev : 1,
+    ...(isOneOf(ESTIMATES, estimate) ? { estimate } : {}),
     ...(scope.length === 0 ? {} : { scope: checkScopes(scope) }),
     ...(value["ephemeral"] === true ? { ephemeral: true as const } : {}),
     ...(value["tracking"] === true ? { tracking: true as const } : {}),
@@ -73,8 +65,8 @@ export function taskFrom(value: unknown, index: number): Task {
             at: deadline["at"],
             setAt: deadline["setAt"],
             weight0: deadline["weight0"],
-            ...(typeof deadline["escalated"] === "number"
-              ? { escalated: deadline["escalated"] }
+            ...(isNumbered(deadline["escalated"])
+              ? { escalated: escalationId(deadline["escalated"]) }
               : {}),
           },
         }
@@ -91,7 +83,7 @@ export function taskFrom(value: unknown, index: number): Task {
     agents: agents.map((one: unknown, at: number) =>
       agentFrom(one, `${where}'s agent ${String(at + 1)}`),
     ),
-    ...primaryFrom(value["primary"], agents, where),
+    ...memberFrom(value["primary"], agents, where),
     ...(isRecord(request) && typeof request["text"] === "string"
       ? {
           request: {
@@ -105,44 +97,24 @@ export function taskFrom(value: unknown, index: number): Task {
       : {}),
     createdAt: finiteTime(value["createdAt"], `${where}'s creation`),
     updatedAt: finiteTime(value["updatedAt"], `${where}'s update`),
-    ...(isRecord(done)
-      ? {
-          done: {
-            at: finiteTime(done["at"], `${where}'s completion`),
-            ...(typeof done["note"] === "string" && done["note"] !== ""
-              ? { note: done["note"] }
-              : {}),
-          },
-        }
-      : {}),
     // `lastReview` (the retired 完了 review) is the loader's to drop, said
     // (`../old/leftovers.ts`, `withoutLeftovers`).
-    ...(isRecord(done) ? {} : approvalsFrom(value["approvals"])),
-    ...(isRecord(done) ? {} : placedFrom(value["placed"])),
-    ...(isRecord(done) ? {} : suppressedFrom(value["suppressed"])),
+    ...approvalsFrom(value["approvals"]),
+    ...placedFrom(value["placed"]),
+    ...suppressedFrom(value["suppressed"]),
     ...(Array.isArray(value["metWaits"])
       ? {
-          metWaits: value["metWaits"].filter(
-            (one): one is string => typeof one === "string",
-          ),
+          metWaits: stringsIn(value["metWaits"]),
         }
       : {}),
     // The loop's fields (`queuedStart`, `lastNeedsHandling`: the retired
     // run queue's and reminder's) are the loader's to drop, said.
-    ...(isRecord(done) ? {} : failedActsFrom(value["failedActs"])),
-    ...(isRecord(done) ? {} : cleanupHoldFrom(value["cleanupHold"])),
-    ...(isRecord(done) ? {} : wordsFrom(value["instruction"])),
-    ...(isRecord(done)
-      ? {}
-      : escalationAnswersFrom(value["escalationAnswers"], where)),
-    ...(!isRecord(done) && value["pinned"] === true
-      ? { pinned: true as const }
-      : {}),
-    ...(!isRecord(done) &&
-    typeof value["priority"] === "number" &&
-    Number.isFinite(value["priority"])
-      ? { priority: value["priority"] }
-      : {}),
+    ...failedActsFrom(value["failedActs"]),
+    ...cleanupHoldFrom(value["cleanupHold"]),
+    ...wordsFrom(value["instruction"]),
+    ...escalationAnswersFrom(value["escalationAnswers"], where),
+    ...(value["pinned"] === true ? { pinned: true as const } : {}),
+    ...(priority === undefined ? {} : { priority }),
   };
 }
 
@@ -174,9 +146,7 @@ function agentFrom(value: unknown, where: string): TaskAgent {
         },
       };
     })(),
-    ...(presentation === "gui" || presentation === "tui"
-      ? { presentation }
-      : {}),
+    ...(isAgentPresentation(presentation) ? { presentation } : {}),
     ...(value["machine"] === undefined
       ? {}
       : { machine: machineOfAgent(value["machine"], where) }),
@@ -220,37 +190,38 @@ function folderGoneFrom(
   if (value["kind"] === "folder_file")
     return { folderGone: { kind: "folder_file", folder } };
   const clones = value["clones"];
-  if (
-    value["kind"] === "clone_unknown" &&
-    Array.isArray(clones) &&
-    clones.every((one) => typeof one === "string")
-  )
+  if (value["kind"] === "clone_unknown" && isStringList(clones))
     return {
       folderGone: { kind: "clone_unknown", folder, clones: clones as string[] },
     };
   return {};
 }
 
+/** `task` as it is stored: its member under `primary` (`memberFrom` reads it back). */
+export function taskJson({ member, ...task }: Task): Record<string, unknown> {
+  return { ...task, ...(member === undefined ? {} : { primary: member }) };
+}
+
 /**
- * A task's `primary`, read back: one of its agents' ids, or refused — a
- * primary that names no agent of the task is a corrupt file, not a task
- * with no primary.
+ * A task's member, stored as `primary`: one of its agents' ids, or refused —
+ * a stored one that names no agent of the task is a corrupt file, not a task
+ * with no member.
  */
-function primaryFrom(
+function memberFrom(
   value: unknown,
   agents: readonly unknown[],
   where: string,
-): Pick<Task, "primary"> {
+): Pick<Task, "member"> {
   if (value === undefined) return {};
-  const primary = agentIdWritten(value);
+  const member = agentIdWritten(value);
   if (
-    primary === undefined ||
-    !agents.some((one) => isRecord(one) && one["agentId"] === primary)
+    member === undefined ||
+    !agents.some((one) => isRecord(one) && one["agentId"] === member)
   )
     refuse(
       `${where}'s primary ${JSON.stringify(value)} is not one of its agents.`,
     );
-  return { primary };
+  return { member };
 }
 
 /** A task's `suppressed`, read back; one that does not read is left out. */
@@ -290,8 +261,7 @@ function placedFrom(value: unknown): { placed?: TaskPlacement } {
     typeof state !== "string" ||
     state === "" ||
     (lane !== null && typeof lane !== "string") ||
-    !Array.isArray(assignees) ||
-    !assignees.every((one) => typeof one === "string") ||
+    !isStringList(assignees) ||
     typeof at !== "number"
   )
     return {};
@@ -329,10 +299,7 @@ function approvalsFrom(value: unknown): { approvals?: Task["approvals"] } {
 function picturesFrom(value: unknown): {
   readonly pictures?: readonly string[];
 } {
-  if (!Array.isArray(value)) return {};
-  const paths = value.filter(
-    (one): one is string => typeof one === "string" && one !== "",
-  );
+  const paths = stringsIn(value).filter((one) => one !== "");
   return paths.length === 0 ? {} : { pictures: paths };
 }
 
@@ -340,9 +307,7 @@ function wordsFrom(value: unknown): Pick<Task, "instruction"> {
   if (!Array.isArray(value)) return {};
   const words = value.flatMap((one): TaskWords[] =>
     isRecord(one) &&
-    (one["from"] === "person" ||
-      one["from"] === "leader" ||
-      one["from"] === "devhub") &&
+    isWordsFrom(one["from"]) &&
     typeof one["text"] === "string" &&
     typeof one["at"] === "number"
       ? [
@@ -419,13 +384,12 @@ export function answerFrom(value: unknown): AnswerDelivery | undefined {
     }
   }
   const accepted = value["accepted"];
+  const contact = agentIdWritten(value["contact"]);
   return {
     escalation: escalationId(value["escalation"]),
     at: value["at"],
     title: value["title"],
-    ...(typeof value["contact"] === "string"
-      ? { contact: value["contact"] }
-      : {}),
+    ...(contact === undefined ? {} : { contact }),
     answers,
     ...(isRecord(accepted) && typeof accepted["recommendation"] === "string"
       ? { accepted: { recommendation: accepted["recommendation"] } }
@@ -450,7 +414,7 @@ function cleanupHoldFrom(value: unknown): { cleanupHold?: CleanupHold } {
   if (!isRecord(value)) return {};
   const { what, why, note, leftovers, at, keepWorktrees, worktrees } = value;
   if (
-    (what !== "完了" && what !== "外す") ||
+    !isTaskEnd(what) ||
     typeof why !== "string" ||
     typeof at !== "number" ||
     !(keepWorktrees === undefined || keepWorktrees === true) ||

@@ -205,7 +205,7 @@ the speech model, below.
     stays in the cache, and the next run builds only what failed.
   - **Downloads do not hold it up.** bash's 21 files (its release and a file
     per patch) are fetched six at a time, a server that says nothing for a
-    minute is asked again, and a file already there is only checked against
+    minute is asked again, GNU's by turns with its mirrors, and a file already there is only checked against
     its sha256.
   - **On a Mac, list the build's app under Developer Tools.** macOS assesses
     every program before it first runs it (syspolicyd, XProtect), and each
@@ -373,8 +373,7 @@ instead, and nothing is downloaded; packaging never bundles one.
 ### The second exception: an extension the person named
 
 Installing an extension (`docs/extensions.md`, "Packaging, versions,
-updates") downloads while DevHub runs: `gh release download <tag> -R
-owner/repo -p devhub-extension.tgz`, with the person's own `gh` and GitHub
+updates") downloads its release while DevHub runs, with the person's own `gh` and GitHub
 sign-in, for a repository and a tag they wrote in `[extensions."owner/repo"]`.
 It is held to the rules above where they apply: nothing is fetched until the
 person names it and presses Install or Update in Settings ▸ 拡張機能

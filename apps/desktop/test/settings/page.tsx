@@ -6,6 +6,7 @@
  * state through `window.tellSettings`.
  */
 
+import { standing } from "../../src/ipc/standing";
 import { createRoot } from "react-dom/client";
 import type { SecretsWire } from "../../src/ipc/secrets";
 import type { TrustGrantWire } from "../../src/ipc/trust";
@@ -47,24 +48,15 @@ const onSnapshot: typeof client.onSnapshot = (listener) => {
     listener(told);
   });
 };
-/** A state that stays as it is. */
-const stands =
-  <T,>(value: T) =>
-  (listener: (value: T) => void) => {
-    queueMicrotask(() => {
-      listener(value);
-    });
-    return () => undefined;
-  };
 const trust = {
-  onGrants: stands(GRANTS),
+  onGrants: standing(GRANTS),
   revoke: () => Promise.resolve(),
   machines: () => Promise.resolve([{ id: THIS_MACHINE, label: "This Mac" }]),
   browse: () => Promise.resolve({ path: "/", parent: null, folders: [] }),
   trustParent: () => Promise.resolve(),
-  onUntrusted: stands([]),
+  onUntrusted: standing([]),
   trustWaiting: () => Promise.resolve(),
-  onGitFolders: stands([]),
+  onGitFolders: standing([]),
   askGitFolder: () => Promise.resolve(),
 };
 const SECRETS: SecretsWire = {
@@ -86,7 +78,7 @@ const SECRETS: SecretsWire = {
   ],
 };
 const secrets = {
-  onSecrets: stands({ value: SECRETS }),
+  onSecrets: standing({ value: SECRETS }),
   readAgain: () => Promise.resolve(),
   save: () => Promise.resolve("devhub://local/anthropic-api-key"),
   remove: () => Promise.resolve(),

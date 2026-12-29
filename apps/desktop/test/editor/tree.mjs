@@ -24,6 +24,7 @@ export async function answerTheTree(ipcMain, mainOut) {
   const { EDITOR_CALLS } = await load("ipc/editor.js");
   const { PROJECTION_CALLS } = await load("ipc/appShell.js");
   const { PANE_CALLS } = await load("ipc/panes.js");
+  const { SAID_CALLS } = await load("ipc/said.js");
   const { WINDOW_CALLS } = await load("ipc/window.js");
   const { TreeLayout } = await load("main/pane/treeLayout.js");
   const { PaneService } = await load("main/pane/paneService.js");
@@ -32,7 +33,7 @@ export async function answerTheTree(ipcMain, mainOut) {
   const { editorPages } = await load("main/pane/editorPages.js");
   const { EditorPanes } = await load("main/editorHost/panes.js");
   const { PANE_COMMAND } = await load("model/paneCommands.js");
-  const { leaves } = await load("model/layoutShape.js");
+  const { allPanes } = await load("model/layoutShape.js");
 
   const state = {
     /** Every pane command the page sent, as its words, and whether a key sent it. */
@@ -86,6 +87,8 @@ export async function answerTheTree(ipcMain, mainOut) {
   });
   const layout = new TreeLayout(
     {
+      // No page here is a program: none waits for the login shell.
+      started: () => Promise.resolve(),
       layout: () => state.layout,
       opened: () => true,
       setLayout: (_workspaceId, next) => {
@@ -97,7 +100,7 @@ export async function answerTheTree(ipcMain, mainOut) {
         state.labels = Object.fromEntries(labels);
         publish();
       },
-      anomaly: (message) => state.anomalies.push(message),
+      notAnew: (failure) => state.anomalies.push(String(failure)),
       tell: (message) => state.told.push(message),
     },
     [
@@ -110,6 +113,13 @@ export async function answerTheTree(ipcMain, mainOut) {
           });
           if ("error" in answer) throw new Error(answer.error);
           return answer.window;
+        },
+        save: async (workspaceId, windows) => {
+          const answer = await places.ask(workspaceId, {
+            kind: "save",
+            windows,
+          });
+          if ("error" in answer) throw new Error(answer.error);
         },
         close: async (workspaceId, windows, force) => {
           const answer = await places.ask(workspaceId, {
@@ -145,7 +155,11 @@ export async function answerTheTree(ipcMain, mainOut) {
   const panes = new PaneService({
     layout,
     ptys: () => Promise.reject(new Error("no terminals in this test")),
-    owners: new PaneOwners(),
+    // Kept for the run alone: there is no file of them here.
+    owners: new PaneOwners({
+      value: new Map(),
+      changedAtOnce: () => undefined,
+    }),
     workspaces: () => [
       {
         id: WORKSPACE,
@@ -158,6 +172,7 @@ export async function answerTheTree(ipcMain, mainOut) {
     canonicalPath: (path) => Promise.resolve(path),
     viewedWorkspace: () => WORKSPACE,
     agentName: () => undefined,
+    agentIsOf: () => false,
     touched: () => undefined,
     anomaly: (message) => state.anomalies.push(message),
     // No terminal in the tree, so none holds or is given a grant.
@@ -177,7 +192,10 @@ export async function answerTheTree(ipcMain, mainOut) {
   /** The Editor on screen, as main shows it: its window's place, or a new one. */
   const showEditor = async () => {
     const now = layout.current(WORKSPACE);
-    if (now !== undefined && leaves(now).some((place) => place.of === "editor"))
+    if (
+      now !== undefined &&
+      allPanes(now).some((place) => place.of === "editor")
+    )
       return;
     const what = { kind: "new", of: "editor", editor: {} };
     await layout.newTab(WORKSPACE, { focus: true, what });
@@ -190,6 +208,9 @@ export async function answerTheTree(ipcMain, mainOut) {
   ipcMain.on(WINDOW_CALLS.onWindowArrangement.channel, (event) => {
     state.page = event.sender;
     event.sender.send(WINDOW_CALLS.onWindowArrangement.channel, arrangement());
+  });
+  ipcMain.on(SAID_CALLS.askSaid.channel, (event) => {
+    event.sender.send(SAID_CALLS.onSaid.channel, null);
   });
   // A press on a place (the page's `.editor-test-place`), as the window's
   // region sends it for a page (`PageApp`).

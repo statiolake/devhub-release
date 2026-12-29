@@ -3,6 +3,7 @@
  * given by the column (`Sidebar.tsx`), and what selecting a row means.
  */
 
+import type { AgentId, WorkspaceId } from "../../../model/ids";
 import type { Point } from "../../../model/geometry";
 import { createContext, useCallback, useContext } from "react";
 import type {
@@ -29,9 +30,9 @@ import type { Reorder } from "./useReorder";
 export interface RowContextValue {
   readonly selectRow: SelectRow;
   readonly dispatch: (intent: AppIntentWire) => void;
-  readonly openLink: (url: string, workspaceId: string) => void;
+  readonly openLink: (url: string, workspaceId: WorkspaceId) => void;
   /** Get rid of a Workspace, whatever kind it is (`closeWorkspace`). */
-  readonly closeWorkspace: (workspaceId: string) => void;
+  readonly closeWorkspace: (workspaceId: WorkspaceId) => void;
   /** A right-click on an Agent's row. */
   readonly openAgentMenu: (agent: AgentWire, at: Point) => void;
   /**
@@ -49,7 +50,7 @@ export interface RowContextValue {
   /** The rail: the rows' words taken off. */
   readonly collapsed: boolean;
   /** The Orchestrator's own agent, drawn on its own row and no other. */
-  readonly orchestratorAgentId: string | undefined;
+  readonly orchestratorAgentId: AgentId | undefined;
   /** The profiles an Agent can be started with, and whether they are there. */
   readonly agentProfiles: AgentProfilesWire;
   /** What the rows need while something is being dragged. */

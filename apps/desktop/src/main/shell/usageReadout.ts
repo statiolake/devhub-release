@@ -6,13 +6,13 @@
  * Which of them an Agent runs on is `agentBilling.ts`'s.
  */
 
+import type { KeyState } from "../../model/apiKey.js";
 import { settingsProfile } from "../../model/configuredProfiles.js";
 import { type Notices } from "./notices.js";
 import {
 	USAGE_LIMIT_CALLS,
 	type UsageLimitsWire,
 } from "../../ipc/usageLimits.js";
-import type { KeyStateWire } from "../../ipc/appShell.js";
 import type { LateServices } from "./lateServices.js";
 import type { Config } from "../../model/config.js";
 import { apiKeySource } from "../agent/claudeBilling.js";
@@ -114,7 +114,7 @@ export class UsageReadout {
 	 * Settings, the readout and `devhub --tell usage`; undefined: none is
 	 * named, or nothing is known yet.
 	 */
-	keyState(): KeyStateWire | undefined {
+	keyState(): KeyState | undefined {
 		const source = apiKeySource(this.#ports.config().claude.api_keys);
 		return source === undefined ? undefined : this.keys.state(source);
 	}
@@ -123,7 +123,7 @@ export class UsageReadout {
 	changed(limits: UsageLimitsWire): void {
 		changed(USAGE_LIMIT_CALLS.onUsageLimits);
 		// Full switches to saving over `saving_threshold`, and back.
-		this.#ports.services.orchestrator.modes.observeUsage(limits);
+		this.#ports.services.orchestrator.modes.observeUsage(limits.clis);
 	}
 
 	/** The Usage readout's API part, and Settings, redraw: a key came or went. */
@@ -153,13 +153,16 @@ export class UsageReadout {
 		const config = this.#ports.config();
 		const { presence } = this.#ports;
 		const quiet = () => nobodyLooking(presence.presence);
-		this.#readers = startUsageReaders({
-			profiles: config.agent_profiles,
+		const run = {
 			runtime: localRuntime(),
 			searchPath: this.#ports.searchPath(),
 			clientVersion: this.#ports.clientVersion(),
 			spawn: spawnLineProcess,
 			quiet,
+		};
+		this.#readers = startUsageReaders({
+			...run,
+			profiles: config.agent_profiles,
 			agentReadAt: (cli) => this.limits.agentReadAt(cli),
 			...usageReadingListener(this.limits, (limits) => this.changed(limits)),
 			report: (failure) => {
@@ -176,12 +179,8 @@ export class UsageReadout {
 				if (profile === undefined) return [];
 				return [
 					startUsageReaders({
+						...run,
 						profiles: [profile],
-						runtime: localRuntime(),
-						searchPath: this.#ports.searchPath(),
-						clientVersion: this.#ports.clientVersion(),
-						spawn: spawnLineProcess,
-						quiet,
 						deliver: (_cli, reading) => {
 							if (reading.kind === "windows")
 								accounts.reading(id, reading.windows);

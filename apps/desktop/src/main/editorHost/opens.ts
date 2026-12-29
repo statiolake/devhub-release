@@ -18,23 +18,24 @@
  *   it held: nothing waits on an editor that is not there.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
 import type { PaneWait } from "../pane/paneWaits.js";
 import type { EditorOpenWire, EditorOpensWire } from "../../ipc/editor.js";
 
 export class EditorOpens {
 	/** Opens not taken yet, by Workspace. */
-	private readonly pending = new Map<string, EditorOpenWire[]>();
+	private readonly pending = new Map<WorkspaceId, EditorOpenWire[]>();
 	/** The Workspaces whose page has taken its opens and hears new ones. */
-	private readonly listening = new Set<string>();
+	private readonly listening = new Set<WorkspaceId>();
 	/** Each Workspace's waited files: path → who waits on it. */
-	private readonly waits = new Map<string, Map<string, PaneWait[]>>();
+	private readonly waits = new Map<WorkspaceId, Map<string, PaneWait[]>>();
 
 	/**
 	 * An open for `workspaceId`'s page. Answers whether it is to be sent now
 	 * (the page listens); otherwise it is held for `take`.
 	 */
 	open(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		open: EditorOpenWire,
 		wait: PaneWait | undefined,
 	): boolean {
@@ -55,7 +56,7 @@ export class EditorOpens {
 	 * The page is ready: every held open, and every file still waited on
 	 * (a page loaded again follows them anew). From now on it listens.
 	 */
-	take(workspaceId: string): EditorOpensWire {
+	take(workspaceId: WorkspaceId): EditorOpensWire {
 		const opens = this.pending.get(workspaceId) ?? [];
 		this.pending.delete(workspaceId);
 		this.listening.add(workspaceId);
@@ -66,7 +67,7 @@ export class EditorOpens {
 	}
 
 	/** The page says a waited file is closed: who waited for it. */
-	closed(workspaceId: string, path: string): readonly PaneWait[] {
+	closed(workspaceId: WorkspaceId, path: string): readonly PaneWait[] {
 		const byPath = this.waits.get(workspaceId);
 		const markers = byPath?.get(path) ?? [];
 		byPath?.delete(path);
@@ -79,12 +80,12 @@ export class EditorOpens {
 	 * (`main/shell/livePages.ts`): opens are held for it again, and its
 	 * waits go on — the page made again follows them (`take`).
 	 */
-	pageRetired(workspaceId: string): void {
+	pageRetired(workspaceId: WorkspaceId): void {
 		this.listening.delete(workspaceId);
 	}
 
 	/** The page went: it hears nothing more, and every marker it held is to be removed. */
-	pageGone(workspaceId: string): readonly PaneWait[] {
+	pageGone(workspaceId: WorkspaceId): readonly PaneWait[] {
 		this.listening.delete(workspaceId);
 		const markers = [...(this.waits.get(workspaceId)?.values() ?? [])].flat();
 		this.waits.delete(workspaceId);

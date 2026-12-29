@@ -4,9 +4,13 @@
  * `GateDetails.tsx`).
  */
 
+import { isNowhere } from "../window/focusAt";
+import { onResize } from "../onResize";
+import { ownBox } from "../cssZoom";
+import { isChord } from "../../model/keyPress";
 import { escalationRef } from "../../model/raised";
 import { placeCommandOf, placeKeys } from "../../editor/page/personKeymap";
-import type { Edges } from "../../model/geometry";
+import type { Edges, Size, Point } from "../../model/geometry";
 import {
   type GraphNode,
   NODE_HEIGHT,
@@ -17,19 +21,19 @@ import type { EscalationWire } from "../../ipc/orchestratorBoard";
 import {
   type KeyboardEvent,
   type ReactNode,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { leavesBy } from "../components/shell/leavesBy";
 import { BackButton } from "./BackButton";
-import { barFoot } from "./revealNode";
-import { withinLightbox } from "../conversation/Lightbox";
-import { historyDirectionOfButton } from "../historyButtons";
+import { shownBox } from "./revealNode";
+import { useOutsidePress } from "../window/outsidePress";
 import { isImeComposing } from "../../model/ime";
 import { raisesKeyboard } from "../window/keyboard";
 import { Glyph } from "../components/sidebar/icons";
+import { SVG_NS } from "../conversation/diagramSvg";
+import { barsOf } from "../scrollRoom";
 
 /** Each popover's scroll, by history entry and node (`GraphPopover`). */
 const popoverScroll = new Map<string, number>();
@@ -54,7 +58,7 @@ const POPOVER_MIN_HEIGHT = 160;
 function placeBeside(
   node: GraphNode,
   graph: PlanGraph,
-  size: { readonly width: number; readonly height: number },
+  size: Size,
   view: Edges,
   scale = 1,
 ): { readonly left: number; readonly top: number } {
@@ -86,9 +90,9 @@ function placeBeside(
     one.top < y + h &&
     one.top + size.height > y;
   // Points along every line, as drawn: a line is in the way where one is.
-  const points: { x: number; y: number }[] = [];
+  const points: Point[] = [];
   for (const edge of graph.edges) {
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    const path = document.createElementNS(SVG_NS, "path");
     path.setAttribute("d", edge.path);
     if (typeof path.getTotalLength !== "function") continue;
     const length = path.getTotalLength();
@@ -138,9 +142,7 @@ function scrolls(event: KeyboardEvent, box: HTMLElement): boolean {
     event.defaultPrevented ||
     isImeComposing(event.nativeEvent) ||
     event.shiftKey ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.altKey ||
+    isChord(event) ||
     !(event.target instanceof HTMLTextAreaElement) ||
     event.target.value !== ""
   )
@@ -230,7 +232,7 @@ export function GraphPopover({
   useLayoutEffect(() => {
     if (
       held.current &&
-      document.activeElement === document.body &&
+      isNowhere(document.activeElement) &&
       box.current !== null
     )
       enter(box.current);
@@ -271,21 +273,18 @@ export function GraphPopover({
     };
     const lay = (focus: boolean) => {
       // What the pane shows, in the diagram's own coordinates.
-      const shown = pane.getBoundingClientRect();
+      const shown = ownBox(pane);
       // A pane not laid out (its page hidden, or not yet sized) shows nothing to
       // place by: measured now the popover would be a sliver, kept after the
       // page comes back. The pane's resize places it again.
       if (placed.current && (shown.width <= 16 || shown.height <= 16)) return;
       placed.current = true;
-      const origin = canvas.getBoundingClientRect();
+      const origin = ownBox(canvas);
       // What the counts bar covers is not shown: the popover goes below it.
-      const foot = barFoot(pane);
+      const foot = shownBox(pane).top;
       // The area left to it, edge to edge: what the pane shows under the bar,
       // without its scrollbar.
-      const gutter = {
-        x: Math.max(0, pane.offsetWidth - pane.clientWidth),
-        y: Math.max(0, pane.offsetHeight - pane.clientHeight),
-      };
+      const gutter = barsOf(pane);
       const area = {
         left: shown.left - origin.left,
         right: shown.right - origin.left - gutter.x,
@@ -360,39 +359,20 @@ export function GraphPopover({
     // So is what it holds growing after it opened (a question's text drawn,
     // a picture loaded, the composer taking lines): placed by the height it
     // had, it would run past the pane's foot, where nothing scrolls to it.
-    const watch = new ResizeObserver(() => {
+    return onResize([pane, element], () => {
       lay(false);
     });
-    watch.observe(pane);
-    watch.observe(element);
-    return () => {
-      watch.disconnect();
-    };
   }, [node, graph, fit]);
-  useEffect(() => {
-    const away = (event: MouseEvent) => {
-      const target = event.target as Node | null;
-      if (target === null || box.current?.contains(target)) return;
-      // A press in a picture opened large is the lightbox's own.
-      if (withinLightbox(target)) return;
-      // The mouse's side buttons are Back and Forward, answered on their
-      // release (`historyButtons.ts`); Back closes the popover itself. A
-      // press closing it first made one press two steps: the close, then
-      // the Back from the diagram it left.
-      if (historyDirectionOfButton(event.button) !== undefined) return;
-      // A node's own click decides: its own closes it, another's moves it
-      // there. A press closing it first would be a second word to the model
-      // for one gesture, whose answer comes back after the click and
-      // closes the popover the click opened.
-      if (target instanceof Element && target.closest("[data-ref]") !== null)
-        return;
+  useOutsidePress(
+    true,
+    () => {
       onClose(false);
-    };
-    document.addEventListener("mousedown", away);
-    return () => {
-      document.removeEventListener("mousedown", away);
-    };
-  }, [node.ref, onClose]);
+    },
+    [box],
+    // A node's own click decides: its own closes it, another's moves it
+    // there.
+    (pressed) => pressed.closest("[data-ref]") !== null,
+  );
   return (
     <div
       ref={box}

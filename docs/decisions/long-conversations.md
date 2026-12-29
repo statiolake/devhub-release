@@ -1,10 +1,8 @@
 # A long conversation: decision records
 
 Why a conversation of any length opens on its end at once, with all of it in
-the document. Append-only, the oldest first: a record is never edited to match
-a later change; a later decision is a new record that names the one it
-changes. How the transcript is drawn is in `entryChunks.tsx` and
-`chunkFilling.ts` (`apps/desktop/src/shell/conversation/`).
+the document. How the transcript is drawn is in `entryChunks.tsx` and
+`chunkFilling.ts` (`apps/desktop/src/shell/conversation/`). How a record is kept: [README](../README.md#decision-records).
 
 ## 1. The end first, the rest behind it (2026-12)
 

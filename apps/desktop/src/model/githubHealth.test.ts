@@ -1,3 +1,4 @@
+import { aGitHubRate } from "./githubBudget.testKit.js";
 import { describe, expect, it } from "vitest";
 import { githubHealth } from "./githubHealth.js";
 import { projectUrl } from "./projectRef.js";
@@ -61,14 +62,13 @@ describe("GitHub polling's health", () => {
                 rateLimited: true,
               },
               rates: [
-                {
-                  resource: "core",
+                aGitHubRate({
                   limit: 5000,
                   remaining: 4999,
                   used: 1,
                   resetAt: now + 60_000,
                   readAt: now - 10_000,
-                },
+                }),
               ],
             },
           },

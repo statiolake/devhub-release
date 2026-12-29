@@ -6,6 +6,8 @@
  * files may import); anything else is a mistake and throws.
  */
 
+import { byCodeUnit } from "../../model/nameOrder";
+import { isRecord } from "../../model/record";
 import type { Platform } from "../../model/keyNotation";
 import { isEntry, Registry, type Entry } from "./registry";
 
@@ -29,7 +31,7 @@ export function entriesOf(
 ): Entry[] {
   const out: Entry[] = [];
   for (const [path, exports] of Object.entries(files).sort(([a], [b]) =>
-    a.localeCompare(b),
+    byCodeUnit(a, b),
   )) {
     let found = 0;
     for (const [name, value] of Object.entries(exports)) {
@@ -38,9 +40,7 @@ export function entriesOf(
         found++;
       } else if (
         typeof value === "function" ||
-        (typeof value === "object" &&
-          value !== null &&
-          (value as { kind?: unknown }).kind === "state")
+        (isRecord(value) && (value as { kind?: unknown }).kind === "state")
       ) {
         continue;
       } else {

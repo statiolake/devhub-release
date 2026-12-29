@@ -16,5 +16,8 @@ export const DIRECT_TALK_MODE = `${DIRECT_TALK}モード`;
 /** A task's state while it holds (`TaskStateKind` `direct`). */
 export const DIRECT_TALK_STATE = `${DIRECT_TALK}中`;
 
+/** What it does to the Orchestrator's words meanwhile. */
+export const HOLDS_THE_REST = "Orchestrator からの指示を保留中";
+
 /** The board's button that ends it. */
 export const DIRECT_TALK_END = `${DIRECT_TALK}を終了`;

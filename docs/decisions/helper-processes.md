@@ -1,8 +1,6 @@
 # The helper processes: decision records
 
-Why `docs/process-model.md`, "When a helper process dies", says what it says.
-Append-only, the oldest first: a record is never edited to match a later
-change; a later decision is a new record that names the one it changes.
+Why `docs/process-model.md`, "When a helper process dies", says what it says. How a record is kept: [README](../README.md#decision-records).
 
 ## 1. One supervisor, and a process given up on is said (2026-12)
 

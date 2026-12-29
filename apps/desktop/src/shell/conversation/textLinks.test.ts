@@ -256,6 +256,7 @@ describe("pathOfHref", () => {
 
   it("leaves a URL and an anchor to the browser", () => {
     expect(pathOfHref("https://example.com/a.ts")).toBeUndefined();
+    expect(pathOfHref("//example.com/a.ts")).toBeUndefined();
     expect(pathOfHref("mailto:a@example.com")).toBeUndefined();
     expect(pathOfHref("#usage")).toBeUndefined();
     expect(pathOfHref("")).toBeUndefined();

@@ -7,18 +7,13 @@
 
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import { oneWindow } from "../core/tree.testKit";
+import { must, oneWindow } from "../core/tree.testKit";
 import { updateBuffer } from "./buffers";
 import { setModified } from "./session.testKit";
-import { type Session, type SessionStep } from "./model";
+import { type Session } from "./model";
 import { openPath } from "./open";
 import { quitAll } from "./quit";
 import { goToWindow, openWindow } from "./windows";
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
 
 /** Windows 1 (a.ts) and 3 (c.ts, current), 2 (b.ts); d.ts hidden. */
 function workspace(): Session {

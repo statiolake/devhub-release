@@ -31,7 +31,11 @@ import {
   type ReactNode,
 } from "react";
 import { timeLength } from "../../model/amounts";
-import { runningTaskWords } from "../../model/conversationReadings";
+import {
+  runningTaskWords,
+  BACKGROUND_TASKS,
+  backgroundTasksCounted,
+} from "../../model/conversationReadings";
 import {
   WORK_STATE_WORDS,
   type EntryId,
@@ -139,7 +143,7 @@ export function backgroundSentence(
   ].flatMap(([word, count]) => (count === 0 ? [] : [`${word} ${count}`]));
   const tasks = rows.length - of("done");
   if (tasks === 0) return undefined;
-  return `バックグラウンドタスク ${tasks} 件${apart.length === 0 ? "" : `（${apart.join("・")}）`}`;
+  return `${backgroundTasksCounted(tasks)}${apart.length === 0 ? "" : `（${apart.join("・")}）`}`;
 }
 
 export function ComposerFooter({
@@ -180,7 +184,7 @@ export function ComposerFooter({
             {sentence === undefined ? null : (
               <>
                 <span
-                  className="conversation-background-mark"
+                  className="mac-dot conversation-background-mark"
                   aria-hidden="true"
                 />
                 <span className="conversation-background-count">
@@ -210,7 +214,7 @@ export function ComposerFooter({
         <ul
           id={list}
           className="conversation-background-list"
-          aria-label="バックグラウンドタスク"
+          aria-label={BACKGROUND_TASKS}
         >
           {rows.map((row) => (
             <li key={row.id} className="conversation-background-task">
@@ -247,15 +251,13 @@ export const TASK_KINDS: Readonly<
   other: { word: "タスク", stop: STOP },
 };
 
-function RowLine({
-  row,
-  openTask,
-  now,
-}: {
+interface RowProps {
   readonly row: BackgroundRow;
   readonly openTask: (call: EntryId) => void;
   readonly now: number;
-}) {
+}
+
+function RowLine({ row, openTask, now }: RowProps) {
   const { reportFailure } = useConversationActions();
   const [confirming, setConfirming] = useState(false);
   const { stop } = row;
@@ -316,15 +318,7 @@ function RowLine({
   );
 }
 
-function RowWords({
-  row,
-  openTask,
-  now,
-}: {
-  readonly row: BackgroundRow;
-  readonly openTask: (call: EntryId) => void;
-  readonly now: number;
-}) {
+function RowWords({ row, openTask, now }: RowProps) {
   const words = (
     <>
       <StatusMark {...row.mark} />

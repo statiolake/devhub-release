@@ -1,5 +1,6 @@
 /** What a browser pane draws around its page: the toolbar, the strip, the address (`BrowserChromeWire`). */
 
+import type { AgentId } from "../../model/ids.js";
 import type { FindStatus } from "../../model/find.js";
 import { ownerOf } from "../../model/browserContainer.js";
 import { isBlankTab } from "../../model/browserAddress.js";
@@ -42,7 +43,7 @@ export function chromeOf(
 		readonly comments: BrowserChromeWire["comments"];
 		/** What the pane asks the person, in the order asked: the first is on screen. */
 		readonly prompts: readonly BrowserPromptWire[];
-		agentName(agentId: string): string;
+		agentName(agentId: AgentId): string;
 		/** What the find bar found on a tab's page, while it searches it. */
 		foundOn(tab: BrowserTab): FindStatus | undefined;
 	},

@@ -11,23 +11,21 @@
  * are the tests that say both are true.
  */
 
+import type { WorkspaceId } from "../../../model/ids";
+import { bareSnapshot } from "../../snapshot.fixture";
 import { aWorkspaceId, anAgentId } from "../../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire } from "../../../ipc/appShell";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
-import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
-import { fakeOf } from "../../../model/fake.testKit";
+import {
+  agentRow,
+  workspaceRow,
+  ON_SCRATCH,
+  scratchWorkspace,
+} from "../../../ipc/appShell.testKit";
 import { installRoleKeys } from "../../accessibility/roleKeys";
+import { mount } from "./mount.testKit";
 
 // As the page's document has them.
 installRoleKeys(document);
@@ -67,66 +65,24 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function agent(id: string, workspaceId: string, ordinal: number) {
-  return {
-    id,
-    workspaceId,
+function agent(id: string, workspaceId: WorkspaceId, ordinal: number) {
+  return agentRow(id, workspaceId, {
     ordinal,
-    name: id,
-    profile: { id: "p", kind: "claude", chosenModel: undefined },
-    drawn: { status: "idle", unread: undefined },
-    close: { kind: "idle" },
-    activity: undefined,
-  };
+  });
 }
 
 function snapshotOn(
   context: AppSnapshotWire["selection"]["context"],
 ): AppSnapshotWire {
-  return {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
+  return bareSnapshot({
     selection: { context },
-    sidebar: { width: 248 },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
     workspaces: [
       scratchWorkspace(),
-      {
-        id: "w-1",
-        label: "widget",
-        location: { kind: "local" },
-        root: "/projects/widget",
-        displayRoot: "/projects/widget",
-        key: "/projects/widget",
-        state: { kind: "available" },
-        pinned: true,
-        close: { kind: "idle" },
-        canCreateAgent: true,
-        agents: [agent("a-1", "w-1", 0)],
-      },
+      workspaceRow("w-1", "widget", {
+        agents: [agent("a-1", aWorkspaceId("w-1"), 0)],
+      }),
     ],
-  } as unknown as AppSnapshotWire;
-}
-
-function mount(snapshot: AppSnapshotWire) {
-  const value = fakeOf<SidebarValue>("SidebarValue", {
-    dispatch: vi.fn().mockResolvedValue(undefined),
-    openLink: vi.fn(),
-    closeWorkspace: vi.fn(),
-    reportFailure: vi.fn(),
-    agentProfiles: { availability: "available", profiles: [] },
-    usageLimits: { clis: [] },
-    repositoryStatus: { workspaces: [] },
-    appearance: undefined,
-    board: undefined,
   });
-  render(
-    <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot} />
-    </SidebarContext.Provider>,
-  );
 }
 
 describe("focus_sidebar", () => {

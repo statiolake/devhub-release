@@ -12,13 +12,13 @@
  * nothing: `No more valid diagnostics to move to`.
  */
 
-import { diagnosticsMarkdown } from "../actions/diagnostic";
-import type { MotionContext, MotionResult } from "../context";
+import { openDiagnostics } from "../actions/diagnostic";
+import type { MotionContext } from "../context";
 import { clampPos } from "../cursors";
 import type { Diagnostic } from "../../../model/languageRequests";
-import { noLanguageServer } from "../languageFeatures";
+import { serves } from "../languageFeatures";
 import { defineMotion } from "../registry";
-import { comparePos } from "../types";
+import { comparePos, rangeStart } from "../types";
 import { stopFrom } from "../stops";
 import type { Pos } from "../types";
 
@@ -28,10 +28,7 @@ import type { Pos } from "../types";
  * jump from there goes on to the next, not to the same again.
  */
 function placeOf(ctx: MotionContext, d: Diagnostic): Pos {
-  const start = {
-    lineNumber: d.range.startLineNumber,
-    column: d.range.startColumn,
-  };
+  const start = rangeStart(d.range);
   return ctx.operator === undefined
     ? clampPos(ctx.buffer, start, ctx.mode)
     : start;
@@ -39,10 +36,7 @@ function placeOf(ctx: MotionContext, d: Diagnostic): Pos {
 
 /** The distinct places the buffer's diagnostics start at, in order. */
 function stops(ctx: MotionContext): Pos[] | undefined {
-  if (!ctx.features.provides("diagnostics")) {
-    ctx.error(noLanguageServer(ctx, "diagnostics"));
-    return undefined;
-  }
+  if (!serves(ctx, "diagnostics")) return undefined;
   const out: Pos[] = [];
   for (const d of ctx.features.diagnostics()) {
     const at = placeOf(ctx, d);
@@ -56,21 +50,12 @@ function stops(ctx: MotionContext): Pos[] | undefined {
   return out;
 }
 
-function jumpTo(pos: Pos): MotionResult {
-  return { pos, type: "exclusive" };
-}
-
 /** The jump landed: the diagnostics that start where the primary now stands. */
 function showLanded(ctx: MotionContext, at: Pos): void {
   const here = ctx.features
     .diagnostics()
     .filter((d) => comparePos(placeOf(ctx, d), at) === 0);
-  ctx.floats.open({
-    at,
-    markdown: diagnosticsMarkdown(here),
-    about: "diagnostic",
-    prefer: "below",
-  });
+  openDiagnostics(ctx, at, here);
 }
 
 function relative(id: string, keys: readonly string[], direction: 1 | -1) {
@@ -83,7 +68,7 @@ function relative(id: string, keys: readonly string[], direction: 1 | -1) {
     run(ctx, cursor, count) {
       const list = stops(ctx);
       if (list === undefined) return undefined;
-      return jumpTo(stopFrom(list, cursor.head, direction, count, comparePos));
+      return stopFrom(list, cursor.head, direction, count, comparePos);
     },
   });
 }
@@ -98,7 +83,7 @@ function end(id: string, key: string, last: boolean) {
     run(ctx) {
       const list = stops(ctx);
       if (list === undefined) return undefined;
-      return jumpTo(last ? list[list.length - 1] : list[0]);
+      return last ? list[list.length - 1] : list[0];
     },
   });
 }

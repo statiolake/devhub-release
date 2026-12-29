@@ -13,4 +13,9 @@ cd "$APP_DIR"
 # The first call downloads when the binary is missing, and says so on stdout;
 # that goes to stderr here so that stdout is the path and nothing else.
 node -e 'require("electron")' </dev/null >&2
-node -e 'process.stdout.write(require("electron"))' </dev/null
+electron="$(node -e 'process.stdout.write(require("electron"))' </dev/null)"
+if [ ! -x "$electron" ]; then
+	echo "no Electron at $electron — run 'pnpm install'" >&2
+	exit 1
+fi
+printf '%s' "$electron"

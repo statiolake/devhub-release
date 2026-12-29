@@ -18,9 +18,12 @@
  * - **The user agent** is Chromium's own, without `Electron/…`.
  */
 
-import { isWebAddress } from "../../model/outsideLinks.js";
+import { COPY_PERMISSION } from "../shell/defaultPermissions.js";
+import { onOneLine } from "../../model/cutText.js";
+import { isTaken } from "../whereReally.js";
+import { webAddress } from "../../model/outsideLinks.js";
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
@@ -40,9 +43,6 @@ import { refuseFiles } from "./localFiles.js";
 export const ASKED_PREFIX = ".devhub-asked-";
 
 export const BROWSER_PARTITION = "persist:devhub-browser";
-
-/** A page's `navigator.clipboard.write`: granted, but on a page a secret was filled into (`BrowserHost`). */
-export const COPY_PERMISSION = "clipboard-sanitized-write";
 
 /**
  * Granted without asking, unless it is held back of the page as it is
@@ -196,15 +196,7 @@ export function downloadSite(
 	pageUrl: string,
 	fileUrl: string,
 ): string | undefined {
-	for (const url of [pageUrl, fileUrl]) {
-		try {
-			const parsed = new URL(url);
-			if (isWebAddress(parsed)) return parsed.origin;
-		} catch {
-			// Not a URL: the next one, or none.
-		}
-	}
-	return undefined;
+	return (webAddress(pageUrl) ?? webAddress(fileUrl))?.origin;
 }
 
 /** Why a download did not start because the person did not allow it. */
@@ -278,12 +270,12 @@ export function saveDownloads(
 			hooks.started(
 				contents,
 				item,
-				item.getFilename() || "download",
+				downloadName(item),
 				`保存先のフォルダを用意できなかった: ${failureText(failure)}`,
 			);
 			return;
 		}
-		const path = uniquePath(folder, item.getFilename() || "download");
+		const path = uniquePath(folder, downloadName(item));
 		const refusal = downloadRefusal(
 			downloadSite(contents.getURL(), item.getURL()),
 		);
@@ -313,7 +305,7 @@ export function saveDownloads(
 		/** The file whole and allowed: it takes its name, never over a file. */
 		const named = (): string | undefined => {
 			try {
-				if (taken(path)) throw new Refusal("同じ名前のファイルができた");
+				if (isTaken(path)) throw new Refusal("同じ名前のファイルができた");
 				renameSync(asked, path);
 				return undefined;
 			} catch (failure: unknown) {
@@ -380,11 +372,11 @@ export function browserSession(hooks: BrowserSessionHooks): Electron.Session {
 
 /** Chromium's user agent: Electron's, less the tokens that say Electron and the app. */
 export function chromiumUserAgent(userAgent: string): string {
-	return userAgent
-		.replace(/ Electron\/\S+/u, "")
-		.replace(/ (?:DevHub|devhub|@devhub\/desktop)\/\S+/u, "")
-		.replace(/\s+/gu, " ")
-		.trim();
+	return onOneLine(
+		userAgent
+			.replace(/ Electron\/\S+/u, "")
+			.replace(/ (?:DevHub|devhub|@devhub\/desktop)\/\S+/u, ""),
+	);
 }
 
 export function originOf(url: string): string {
@@ -395,11 +387,6 @@ export function originOf(url: string): string {
 	}
 }
 
-/** Whether a name is taken: by a link that leads nowhere too, which a write would follow. */
-function taken(path: string): boolean {
-	return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-}
-
 /** A path in `directory` for `name` that nothing has yet: `name (2).ext`, … */
 export function uniquePath(directory: string, name: string): string {
 	const safe =
@@ -408,8 +395,13 @@ export function uniquePath(directory: string, name: string): string {
 	const extension = extname(safe);
 	const stem = safe.slice(0, safe.length - extension.length);
 	let candidate = join(directory, safe);
-	for (let index = 2; taken(candidate); index += 1) {
+	for (let index = 2; isTaken(candidate); index += 1) {
 		candidate = join(directory, `${stem} (${String(index)})${extension}`);
 	}
 	return candidate;
+}
+
+/** What a download is called: Chromium may know no name for it. */
+export function downloadName(item: Electron.DownloadItem): string {
+	return item.getFilename() || "download";
 }

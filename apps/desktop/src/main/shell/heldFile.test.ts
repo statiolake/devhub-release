@@ -172,7 +172,7 @@ describe("a held file", () => {
 
 		writeFileSync(file, "a = 6\n");
 		await expect(one.write("a = 7\n")).rejects.toThrow(
-			/DevHub の外で変更されているため、書き込みませんでした/,
+			/DevHub の外で変更されていて、その変更がまだ適用されていないため、書き込みませんでした/,
 		);
 		expect(readFileSync(file, "utf8")).toBe("a = 6\n");
 		expect(pending[0]?.lines).toEqual(["a: 5 → 6"]);

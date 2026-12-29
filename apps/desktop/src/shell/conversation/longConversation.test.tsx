@@ -7,6 +7,10 @@
  * says it is not done. A hidden conversation does none of it.
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { HandFrames } from "../frames.testKit";
+import { nextMoment } from "../../model/waiting.testKit";
+import { aSubagentInfo } from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -26,7 +30,7 @@ import {
   it,
   vi,
 } from "vitest";
-import type { ConversationEvent } from "../../model/conversation";
+import { entryId, type ConversationEvent } from "../../model/conversation";
 import {
   CHUNK_CLASS,
   CHUNKS_CLASS,
@@ -34,18 +38,14 @@ import {
   drawEntry,
   UNFILLED,
 } from "./chunkElements";
+import { NOTHING_SEARCHED, searchedFor } from "../find/lastSearch";
 import { ConversationSurface } from "./ConversationSurface";
 import { CHUNK_SIZE } from "./entryChunks";
 import { NO_ISSUE_PLACE } from "./issueLinks";
 import { markdownToHast } from "./render/markdownHast";
 import { MarkdownDocument } from "./Markdown";
 import { RenderContext, type RenderService } from "./render/renderService";
-import {
-  draw,
-  entry,
-  fakeActions,
-  installResizeObserver,
-} from "./surface.testKit";
+import { draw, entry, fakeActions } from "./surface.testKit";
 import {
   assistant,
   opened,
@@ -64,12 +64,12 @@ const CSS_TEXT = readSheet("src/shell/conversation/conversation.css").replace(
 );
 
 /** The frames the filling waits for, run by hand. */
-let frames: FrameRequestCallback[] = [];
+let frames: HandFrames;
 
 /** One turn at filling: the frame, the task after it, and what it draws. */
 async function turn() {
   await act(async () => {
-    for (const frame of frames.splice(0)) frame(performance.now());
+    frames.run();
     await new Promise((resolve) => setTimeout(resolve, 10));
   });
 }
@@ -83,7 +83,6 @@ async function allTurns() {
 }
 
 beforeAll(() => {
-  installResizeObserver();
   const box = () => DOMRect.fromRect({ x: 0, y: 0, width: 10, height: 10 });
   // A request's card is out of view: the line that leads to it stands.
   Element.prototype.getBoundingClientRect = function (this: Element) {
@@ -102,17 +101,15 @@ beforeAll(() => {
   });
 });
 beforeEach(() => {
+  searchedFor(NOTHING_SEARCHED);
   document.documentElement.style.setProperty("--wait-after", "320ms");
-  frames = [];
-  vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
-    frames.push(frame),
-  );
+  frames = new HandFrames();
 });
 afterEach(async () => {
   cleanup();
   // The document has one queue for its turns: one asked for and never served
   // would hold up every later one.
-  while (frames.length > 0) await turn();
+  while (frames.asked > 0) await turn();
   document.documentElement.style.removeProperty("--wait-after");
   vi.unstubAllGlobals();
 });
@@ -171,7 +168,7 @@ describe("a long conversation opening", () => {
     expect(unfilled()).toEqual([]);
     // The last chunk's own frame, in which it stops being filled just now.
     await turn();
-    expect(frames).toEqual([]);
+    expect(frames.asked).toBe(0);
   });
 
   it("draws nothing while it is hidden, and its end in the first draw it is shown in", async () => {
@@ -224,7 +221,7 @@ describe("a long conversation opening", () => {
     expect(near).toContainElement(waits()[0] as HTMLElement);
     fireEvent.keyDown(screen.getByRole("textbox", { name: /メッセージ/ }), {
       key: "f",
-      metaKey: true,
+      ...COMMAND_HELD,
     });
     fireEvent.change(screen.getByRole("textbox", { name: "検索" }), {
       target: { value: "読み込み中" },
@@ -262,8 +259,8 @@ describe("what needs an entry that is not drawn yet", () => {
   it("a jump has its chunk drawn, and only that one", async () => {
     draw(foldedTranscript(long(5)));
     expect(document.querySelector('[data-entry-id="a30"]')).toBeNull();
-    await act(() => drawEntry(transcript(), ["a30"])!);
-    expect(drawEntry(transcript(), ["a30"])).toBeUndefined();
+    await act(() => drawEntry(transcript(), [entryId("a30")])!);
+    expect(drawEntry(transcript(), [entryId("a30")])).toBeUndefined();
     expect(entry("a30")).toHaveTextContent("answer 30");
     expect(chunksDrawn()).toEqual([false, true, false, true, true]);
     await allTurns();
@@ -278,7 +275,7 @@ describe("what needs an entry that is not drawn yet", () => {
     inside.firstElementChild!.addEventListener(DRAW_EVENT, asked);
     const around = transcript().closest(".conversation-surface")!;
     around.append(inside);
-    await act(() => drawEntry(around, ["a5"])!);
+    await act(() => drawEntry(around, [entryId("a5")])!);
     expect(entry("a5")).toHaveTextContent("answer 5");
     expect(asked).not.toHaveBeenCalled();
     inside.remove();
@@ -308,7 +305,7 @@ describe("what needs an entry that is not drawn yet", () => {
     const count = () => document.querySelector(".find-bar-count")!.textContent;
     fireEvent.keyDown(screen.getByRole("textbox", { name: /メッセージ/ }), {
       key: "f",
-      metaKey: true,
+      ...COMMAND_HELD,
     });
     fireEvent.change(screen.getByRole("textbox", { name: "検索" }), {
       target: { value: "needle" },
@@ -333,13 +330,11 @@ describe("a long subagent filling the pane", () => {
       tool("a", "Task: Alpha", {
         name: "タスク",
         status: "running",
-        spawns: {
+        spawns: aSubagentInfo({
           label: "Alpha",
           prompt: "do Alpha",
-          model: undefined,
           state: "running",
-          takesMessages: false,
-        },
+        }),
       }),
     ),
     ...Array.from({ length: 4 * CHUNK_SIZE }, (_, index) =>
@@ -368,7 +363,7 @@ describe("a long subagent filling the pane", () => {
       fireEvent.click(
         screen.getByRole("button", { name: "回答待ちのリクエスト 1 件" }),
       );
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await nextMoment();
     });
     expect(filled()).toEqual([true, false, true, true]);
     expect(pane().querySelector(".conversation-request")).not.toBeNull();
@@ -404,7 +399,7 @@ function slowService() {
           made.set(source, root);
           answer(root);
         }
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await nextMoment();
       });
     },
   };
@@ -484,7 +479,7 @@ describe("an answer in a conversation opening", () => {
     open(slow.service, long(4));
     await slow.answerAll();
     const drawn = vi.fn();
-    act(() => void drawEntry(transcript(), ["a30"])!.then(drawn));
+    act(() => void drawEntry(transcript(), [entryId("a30")])!.then(drawn));
     await act(() => Promise.resolve());
     expect(drawn).not.toHaveBeenCalled();
     expect(document.querySelector('[data-entry-id="a30"]')).toBeNull();
@@ -642,7 +637,7 @@ describe("the room of a chunk that is not filled", () => {
     const chunk = unfilled()[1]!;
     const filledNow = () => chunk.hasAttribute("data-filled-now");
     expect(filledNow()).toBe(false);
-    await act(() => drawEntry(transcript(), ["a30"])!);
+    await act(() => drawEntry(transcript(), [entryId("a30")])!);
     expect(filledNow()).toBe(true);
     // The frame that lays it out is over.
     await turn();

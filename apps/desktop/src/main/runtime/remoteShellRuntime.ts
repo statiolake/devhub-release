@@ -42,7 +42,9 @@
  * content instead of echoing it.
  */
 
-import { machineScript } from "./machineScript.js";
+import { failureSaying } from "../../model/failure.js";
+import type { ConfiguredProgram } from "../../model/configuredProgram.js";
+import { machineScript, unknownAnswer } from "./machineScript.js";
 import { LIVE_DIRECTORY } from "./machineHome.js";
 import { privateDirectoryLines } from "./privateDirectory.js";
 import { IDENTITY_PATH_MAP } from "./pathMap.js";
@@ -52,12 +54,10 @@ import {
 	failureText,
 	NamedFailure,
 	withDetail,
-	withSummary,
 } from "../../model/failure.js";
 import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken, portFailure } from "../terminal/ports.js";
+import { CancellationToken, untilCancelled } from "../terminal/ports.js";
 import type { MachineNames } from "../../model/machineName.js";
-import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import { onRuntimeConnected } from "./connectivity.js";
 import { Following, goneFailure, type FollowFailed } from "./followedFolder.js";
 import { gitDirectoryOf } from "./gitDirectory.js";
@@ -65,7 +65,6 @@ import { openByteStream, type StreamLaunch } from "./byteStream.js";
 import {
 	type ByteStream,
 	type DeepestExisting,
-	type DirEntry,
 	type ExecRequest,
 	type ExecResult,
 	type FileKind,
@@ -89,6 +88,7 @@ import {
 import { KIND_AT, NOT_ALLOWED, REAL } from "./wholeFileScripts.js";
 import {
 	PROBE_LIMITS,
+	wholeAnswer,
 	PROBE_TIMEOUT_MS,
 	remoteScript,
 	saidFileError,
@@ -97,6 +97,7 @@ import {
 import { listBy, readFileBy, saveFileBy } from "./filesByCommand.js";
 import { DeliveredTools } from "./deliveredTools.js";
 import { isEnvironmentName } from "../../model/agentProfile.js";
+import type { DirectoryEntry } from "../../model/directoryEntry.js";
 
 /**
  * How much of a login environment DevHub will read.
@@ -207,29 +208,14 @@ export function architectureName(uname: string): string {
 	return uname;
 }
 
-/** `work`, or the caller giving up on it first. */
-export function untilCancelled<T>(
-	work: Promise<T>,
-	cancel: CancellationToken,
-): Promise<T> {
-	return new Promise<T>((resolve, reject) => {
-		cancel.onCancelled(() => {
-			reject(portFailure("cancelled"));
-		});
-		work.then(resolve, reject);
-	});
-}
-
 export function unsupportedPlatformFailure(
 	machine: string,
 	uname: string,
 ): NamedFailure {
-	return new NamedFailure(
-		withSummary(
-			errorWireAt("workspace_unavailable"),
-			`DevHub が対応しているのは Linux と macOS のホストですが、${machine} の報告は ` +
-				`${uname.length === 0 ? "空" : uname} でした。`,
-		),
+	return failureSaying(
+		"workspace_unavailable",
+		`DevHub が対応しているのは Linux と macOS のホストですが、${machine} の報告は ` +
+			`${uname.length === 0 ? "空" : uname} でした。`,
 	);
 }
 
@@ -535,7 +521,7 @@ export abstract class RemoteShellRuntime {
 		// This machine's PATH, which is not this question's answer: the search
 		// happens over there, under the environment read from over there.
 		_searchPath?: string,
-	): Promise<SettingsResolvedRuntimeWire> {
+	): Promise<ConfiguredProgram> {
 		const { login } = await this.describeRemote();
 		const path = login["PATH"] ?? "";
 		const result = await this.run({
@@ -604,10 +590,7 @@ export abstract class RemoteShellRuntime {
 	async scratchDirectory(): Promise<string> {
 		const { home } = await this.describeRemote();
 		const path = posix.join(home, LIVE_DIRECTORY.scratch);
-		const result = await this.sh(privateDirectoryLines('"$1"').join("\n"), {
-			args: [path],
-		});
-		if (result.code !== 0) throw this.fileError(path, result);
+		await this.#onFile(path, privateDirectoryLines('"$1"').join("\n"));
 		return path;
 	}
 
@@ -624,12 +607,11 @@ export abstract class RemoteShellRuntime {
 	 * asks once more, and only then.
 	 */
 	async stat(path: string): Promise<FileKind> {
-		const result = await this.sh(KIND_AT, { args: [path] });
-		if (result.code !== 0) throw this.fileError(path, result);
+		const result = await this.#onFile(path, KIND_AT);
 		const kind = result.stdout.toString("utf8").trim();
 		if (kind === "directory" || kind === "file" || kind === "absent")
 			return kind;
-		throw new Error(`the machine answered "${kind}" about ${path}`);
+		throw unknownAnswer(kind, path);
 	}
 
 	/**
@@ -669,19 +651,17 @@ export abstract class RemoteShellRuntime {
 	 * two; that is the known limit of a line-oriented listing, and no format
 	 * `ls` has avoids it.
 	 */
-	readdir(path: string): Promise<readonly DirEntry[]> {
+	readdir(path: string): Promise<readonly DirectoryEntry[]> {
 		return listBy((request) => this.run(request), path);
 	}
 
 	/** `rm -rf`, on a path the caller has already validated — as locally. */
 	async removeTree(path: string): Promise<void> {
-		const result = await this.sh('exec rm -rf -- "$1"', { args: [path] });
-		if (result.code !== 0) throw this.fileError(path, result);
+		await this.#onFile(path, 'exec rm -rf -- "$1"');
 	}
 
 	async makeDirectory(path: string): Promise<void> {
-		const result = await this.sh('exec mkdir -p -- "$1"', { args: [path] });
-		if (result.code !== 0) throw this.fileError(path, result);
+		await this.#onFile(path, 'exec mkdir -p -- "$1"');
 	}
 
 	/**
@@ -695,23 +675,22 @@ export abstract class RemoteShellRuntime {
 	 * that is itself a link (`REAL`).
 	 */
 	async realpath(path: string): Promise<string> {
-		const result = await this.sh(
+		const result = await this.#onFile(
+			path,
 			[
 				REAL,
 				`if [ ! -e "$1" ]; then echo "realpath: $1: No such file or directory" >&2; exit 1; fi`,
 				`real "$1"`,
 			].join("\n"),
-			{ args: [path] },
 		);
-		if (result.code !== 0) throw this.fileError(path, result);
 		return result.stdout.toString("utf8").trim();
 	}
 
 	async linkAt(path: string): Promise<string | undefined> {
-		const result = await this.sh(`if [ -L "$1" ]; then readlink -- "$1"; fi`, {
-			args: [path],
-		});
-		if (result.code !== 0) throw this.fileError(path, result);
+		const result = await this.#onFile(
+			path,
+			`if [ -L "$1" ]; then readlink -- "$1"; fi`,
+		);
 		return result.stdout.toString("utf8").replace(/\n+$/u, "") || undefined;
 	}
 
@@ -829,7 +808,8 @@ export abstract class RemoteShellRuntime {
 	}
 
 	async #refsDigest(gitDirectory: string): Promise<string> {
-		const result = await this.sh(
+		const result = await this.#onFile(
+			gitDirectory,
 			[
 				`cd -- "$1" 2>/dev/null || { echo gone; exit 0; }`,
 				`{ printf 'HEAD '; cat HEAD 2>/dev/null; printf '\\npacked-refs ';`,
@@ -837,9 +817,7 @@ export abstract class RemoteShellRuntime {
 				`  find refs -type f -exec /bin/sh -c 'for f do printf "%s " "$f"; cat -- "$f"; done' sh {} + 2>/dev/null;`,
 				`} | cksum`,
 			].join("\n"),
-			{ args: [gitDirectory] },
 		);
-		if (result.code !== 0) throw this.fileError(gitDirectory, result);
 		const digest = result.stdout.toString("utf8").trim();
 		if (digest === "gone") throw goneFailure(gitDirectory, "does not exist");
 		return digest;
@@ -863,9 +841,16 @@ export abstract class RemoteShellRuntime {
 			limits:
 				extra.stdoutBytes === undefined
 					? PROBE_LIMITS
-					: { ...PROBE_LIMITS, stdoutBytes: extra.stdoutBytes },
+					: wholeAnswer(extra.stdoutBytes),
 			stdin: extra.stdin,
 		});
+	}
+
+	/** `script` on the file at `path`, its `$1`: what it did, or the failure of that file. */
+	async #onFile(path: string, script: string): Promise<ExecResult> {
+		const result = await this.sh(script, { args: [path] });
+		if (result.code !== 0) throw this.fileError(path, result);
+		return result;
 	}
 
 	protected fileError(path: string, result: ExecResult): RuntimeFileError {

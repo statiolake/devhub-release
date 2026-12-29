@@ -23,10 +23,15 @@
  * go on (`docs/browser.md`, "What an Agent may do").
  */
 
-import type { BrowserHolder } from "../../model/browserStates.js";
+import { CANNOT_DO_LABEL, HAND_BACK_LABEL } from "../../model/noticeWords.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import type { BrowserHolder, BrowserHold } from "../../model/browserStates.js";
 import { KeyedListeners } from "../../model/listeners.js";
 import type { GivenAnswer, Questions } from "../questions/questions.js";
 import { NotAllowed } from "./policy.js";
+
+const UNTIL_HANDED_BACK =
+	"'devhub --tell browser wait-for --handed-back' で、返されるまで待てる。";
 
 /** What `pane answer` says of a question a browser pane draws. */
 export const ANSWERED_IN_PANE =
@@ -40,20 +45,15 @@ export interface BrowserAsk {
 	 * is raised to the person as a `browser_handover` escalation on its task
 	 * (`docs/orchestrator.md`, "Handing the browser to the person").
 	 */
-	readonly agentId: string;
+	readonly agentId: AgentId;
 }
 
 /** The state the pane draws, and `browser status` says. */
-export interface BrowserControlState {
-	readonly holder: BrowserHolder;
+export interface BrowserControlState extends BrowserHold {
 	/** An Agent waiting for the person, with what it asked. */
 	readonly ask?: BrowserAsk;
 	/** This Agent may not act (no container grant): an Agent's view only. */
 	readonly off: boolean;
-	/** What the Agent did last, in its words: `clicked button "Sign in"`. */
-	readonly lastAction?: string;
-	/** CDP connections open for this Agent. */
-	readonly connections: number;
 }
 
 /** How the person ends an `ask`: they hand the browser back, or say why they cannot. */
@@ -61,13 +61,13 @@ export type HandoverWord = "handed-back" | "declined";
 
 /** What a browser's control asks the person with (`BrowserHost`). */
 export interface ControlHandoverPorts {
-	readonly workspaceId: string;
+	readonly workspaceId: WorkspaceId;
 	/** Every question DevHub puts to the person: an `ask` stands there. */
 	readonly questions: Pick<
 		Questions,
 		"put" | "standing" | "answer" | "withdraw"
 	>;
-	agentName(agentId: string): string;
+	agentName(agentId: AgentId): string;
 }
 
 /** The Agent may not act now, and why: said to it as is. */
@@ -85,7 +85,7 @@ export const CLOSED_MESSAGE =
 export class BrowserControl {
 	private holder: BrowserHolder = "agent";
 	/** The last `ask`: it waits while its question stands (`waiting`). */
-	private asked: { readonly id: string; readonly agentId: string } | undefined;
+	private asked: { readonly id: string; readonly agentId: AgentId } | undefined;
 	/** The Workspace closed: no Agent acts again. */
 	private ended = false;
 	private lastActionValue: string | undefined;
@@ -94,7 +94,7 @@ export class BrowserControl {
 	/** What the person said with their hand-backs, no Agent told of it yet. */
 	private words: string[] = [];
 	/** Who hears an Agent switched off, by Agent. */
-	private readonly offListeners = new KeyedListeners<string, () => void>();
+	private readonly offListeners = new KeyedListeners<AgentId, () => void>();
 
 	constructor(
 		private readonly changed: () => void,
@@ -131,7 +131,7 @@ export class BrowserControl {
 	 * Agent `agentId`'s view: it may act while `refused` says nothing (its
 	 * grants, read as it acts) and the Workspace is open.
 	 */
-	forAgent(agentId: string, refused: () => string | undefined): AgentControl {
+	forAgent(agentId: AgentId, refused: () => string | undefined): AgentControl {
 		return new AgentControl(this, agentId, () =>
 			this.ended ? CLOSED_MESSAGE : refused(),
 		);
@@ -141,8 +141,8 @@ export class BrowserControl {
 	personRefusal(): string | undefined {
 		if (this.holder === "person")
 			return this.waiting() === undefined
-				? "the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits until they hand it back."
-				: "the person has the browser: you asked them. 'devhub --tell browser wait-for --handed-back' waits until they hand it back.";
+				? `マスターがブラウザを引き継いで使っている。${UNTIL_HANDED_BACK}`
+				: `あなたの頼みで、マスターがブラウザを使っている。${UNTIL_HANDED_BACK}`;
 		return undefined;
 	}
 
@@ -215,7 +215,7 @@ export class BrowserControl {
 	 * the person's 「できない」 on its `browser_handover` escalation, which
 	 * must never answer a later ask. Answers whether it did.
 	 */
-	declineAsk(agentId: string, since: number, words: string): boolean {
+	declineAsk(agentId: AgentId, since: number, words: string): boolean {
 		const ask = this.waiting();
 		if (ask?.agentId !== agentId || ask.since !== since) return false;
 		this.decline(words);
@@ -227,11 +227,11 @@ export class BrowserControl {
 	 * when they hand back or decline. One ask at a time per browser: a second
 	 * is refused rather than queued, since the first is on screen.
 	 */
-	ask(text: string, agentId: string): Promise<GivenAnswer<HandoverWord>> {
+	ask(text: string, agentId: AgentId): Promise<GivenAnswer<HandoverWord>> {
 		if (this.ended) throw new NotTheAgentsTurn(CLOSED_MESSAGE);
 		if (this.waiting() !== undefined)
 			throw new NotTheAgentsTurn(
-				"you are already waiting for the person in this browser.",
+				"このブラウザでのマスターへの頼みが、まだ答えを待っている。答えを受けてから次を頼む。",
 			);
 		const { id, answer } = this.ports.questions.put<HandoverWord>({
 			who: this.ports.agentName(agentId),
@@ -241,8 +241,8 @@ export class BrowserControl {
 			title: "ブラウザの操作の依頼",
 			question: text,
 			rows: [
-				{ word: "handed-back", label: "返す" },
-				{ word: "declined", label: "できない…", refuses: true },
+				{ word: "handed-back", label: HAND_BACK_LABEL },
+				{ word: "declined", label: CANNOT_DO_LABEL, refuses: true },
 			],
 			cliRefusal: ANSWERED_IN_PANE,
 			act: undefined,
@@ -260,11 +260,17 @@ export class BrowserControl {
 	 * answered. Only `agentId`'s own ask. The person keeps the browser —
 	 * they may be in the middle of something — and hands it back when done.
 	 */
-	withdrawAsk(agentId: string): void {
+	withdrawAsk(agentId: AgentId): void {
 		const ask = this.waiting();
 		if (ask?.agentId !== agentId) return;
 		this.ports.questions.withdraw(ask.id, "gone");
 		this.changed();
+	}
+
+	/** The question whether the person has it goes unanswered: the Agent's again. */
+	private withdraw(ask: { readonly id: string }): void {
+		this.ports.questions.withdraw(ask.id, "withdrawn");
+		this.holder = "agent";
 	}
 
 	/**
@@ -275,8 +281,7 @@ export class BrowserControl {
 	paneClosed(): void {
 		const ask = this.waiting();
 		if (ask === undefined) return;
-		this.ports.questions.withdraw(ask.id, "withdrawn");
-		this.holder = "agent";
+		this.withdraw(ask);
 		this.release();
 		this.changed();
 	}
@@ -288,11 +293,10 @@ export class BrowserControl {
 	 * Another Agent's ask, the person's take-over and the pages are not
 	 * touched.
 	 */
-	switchOff(agentId: string): void {
+	switchOff(agentId: AgentId): void {
 		const ask = this.waiting();
 		if (ask?.agentId === agentId) {
-			this.ports.questions.withdraw(ask.id, "withdrawn");
-			this.holder = "agent";
+			this.withdraw(ask);
 		}
 		this.release();
 		this.offListeners.tell(agentId);
@@ -316,7 +320,7 @@ export class BrowserControl {
 	}
 
 	/** Hear Agent `agentId` switched off: a script of its running stops at once. */
-	onSwitchedOff(agentId: string, listener: () => void): () => void {
+	onSwitchedOff(agentId: AgentId, listener: () => void): () => void {
 		return this.offListeners.add(agentId, listener);
 	}
 
@@ -361,7 +365,7 @@ export class BrowserControl {
 export class AgentControl {
 	constructor(
 		private readonly control: BrowserControl,
-		readonly agentId: string,
+		readonly agentId: AgentId,
 		private readonly refused: () => string | undefined,
 	) {}
 

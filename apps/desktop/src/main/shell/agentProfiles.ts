@@ -5,11 +5,12 @@
  * switching are the controller's.
  */
 
+import type { MissingProgram } from "../../model/configuredProgram.js";
 import type {
 	AgentProfileWire,
 	AgentProfilesWire,
 } from "../../ipc/appShell.js";
-import type { SessionId, AgentId } from "../../model/ids.js";
+import type { SessionId, AgentId, AgentProfileId } from "../../model/ids.js";
 import {
 	type AgentProfile,
 	ORCHESTRATOR_LAUNCH_ID,
@@ -33,18 +34,21 @@ import {
 	namedFailureAt,
 	withReason,
 } from "../../model/failure.js";
-import { agentProfilesWire } from "../../model/wire.js";
+import { agentProfilesWire } from "./snapshotWire.js";
 import { offeredProfiles } from "../../model/purposeUsability.js";
 import { bothRead, type Reason, Refusal } from "../../model/refusal.js";
 import { runtimeFor } from "../runtime/registry.js";
 import { resolveAgentProfile } from "./agentProfileCommand.js";
 import { sessionPresent } from "../agent/conversation/resume.js";
 import { resumeArgs, withSession } from "../agent/conversation/sessionArgs.js";
-import { obstacleSaid } from "../../model/resumeObstacle.js";
+import { obstacleSaid, START_ANEW } from "../../model/resumeObstacle.js";
 import { type AgentProfileChoice } from "../../model/profileChoices.js";
-import { isCliName, withCliDefaults } from "../../model/cliDefaults.js";
+import {
+	flagWithoutValue,
+	isCliName,
+	withCliDefaults,
+} from "../../model/cliDefaults.js";
 import { withCommandAsks } from "../../model/commandAsk.js";
-import type { SettingsUnavailableRuntimeWire } from "../../ipc/settings.js";
 import { agentCliMissing } from "../../model/runtimeMissing.js";
 import { resolveAgentPrograms } from "./runtimes.js";
 import {
@@ -59,7 +63,11 @@ import {
 	switchChoices,
 	switchProblem,
 } from "../../model/configuredProfiles.js";
-import { type Purpose, PURPOSES } from "../../model/orchestratorPurposes.js";
+import {
+	profilesFor,
+	type Purpose,
+	PURPOSES,
+} from "../../model/orchestratorPurposes.js";
 import {
 	modelKindProblem,
 	switchedModel,
@@ -68,6 +76,7 @@ import {
 	claudeModel,
 } from "../../model/agentModel.js";
 import { AgentNotOpen } from "../../model/notOpen.js";
+import type { OfferedProfile } from "../pane/agentPages.js";
 
 /**
  * A profile as a command reads it: the agent picker's own row, with what the
@@ -110,11 +119,11 @@ export interface AgentProfilesPorts {
 	/** The model a Claude session was given over its profile's. */
 	readonly sessionModel: (session: SessionId) => string | undefined;
 	/** What the profile's plan has left, as last read. */
-	readonly left: (profileId: string, kind: string) => ProfileLeft;
+	readonly left: (profileId: AgentProfileId, kind: string) => ProfileLeft;
 	/** The PATH this Mac looks a command up in. */
 	readonly searchPath: () => string;
 	/** Why a command was not found. */
-	readonly missing: (resolved: SettingsUnavailableRuntimeWire) => Reason;
+	readonly missing: (resolved: MissingProgram) => Reason;
 	/** The Tailscale sign-in a machine is held for, while one stands. */
 	readonly signInOf: (machine: MachineId) => TailscaleSignIn | undefined;
 }
@@ -126,9 +135,15 @@ export interface ProfileSaid {
 	readonly reason: Reason;
 }
 
+const noLaunch = (why: string): ProfileSaid => ({
+	kind: "failed",
+	code: "agent_profile_unavailable",
+	reason: bothRead(why),
+});
+
 /** No profile of the settings has the id. */
-export function noSuchProfile(profileId: string): Refusal {
-	return new Refusal(noSuchProfileWords(profileId));
+export function noSuchProfile(named: string): Refusal {
+	return new Refusal(noSuchProfileWords(named));
 }
 
 export class AgentProfiles {
@@ -179,14 +194,10 @@ export class AgentProfiles {
 	 * machine is looked up there as it starts: a list does not wait for a
 	 * network.
 	 */
-	async offeredIn(location: WorkspaceLocation | undefined): Promise<
-		readonly {
-			readonly id: string;
-			readonly label: string;
-			readonly problem?: string;
-		}[]
-	> {
-		const missing: Readonly<Record<string, string>> =
+	async offeredIn(
+		location: WorkspaceLocation | undefined,
+	): Promise<readonly OfferedProfile[]> {
+		const missing: Readonly<Record<AgentProfileId, string>> =
 			location?.kind === "local" ? await this.missingHere() : {};
 		return this.wire().profiles.map(({ id, displayName }) => {
 			const problem = missing[id];
@@ -209,7 +220,7 @@ export class AgentProfiles {
 			const { description, hidden, bare } =
 				settingsProfile(config, profile.id) ?? {};
 			const purposes = PURPOSES.filter((purpose) =>
-				(config.orchestrator.purposes[purpose] ?? []).includes(profile.id),
+				profilesFor(config.orchestrator.purposes, purpose).includes(profile.id),
 			);
 			return {
 				...profile,
@@ -225,14 +236,14 @@ export class AgentProfiles {
 	/** Why no session of `profileId` could start at `location`, to an Agent that asked; undefined: one could. */
 	async problemAt(
 		location: WorkspaceLocation,
-		profileId: string,
+		profileId: AgentProfileId,
 	): Promise<string | undefined> {
 		const resolved = await this.resolvedOn(location, profileId, [], undefined);
 		return resolved.kind === "failed" ? resolved.reason.message : undefined;
 	}
 
 	/** The model a switch to `profileId` starts on (`switchedModel`). */
-	switchedModel(profileId: string): string | undefined {
+	switchedModel(profileId: AgentProfileId): string | undefined {
 		const configured = this.configured(profileId);
 		return configured === undefined
 			? undefined
@@ -244,8 +255,8 @@ export class AgentProfiles {
 	}
 
 	/** A profile by id, as a launch reads it (`launchProfile`). */
-	configured(profileId: string): ConfiguredAgentProfile | undefined {
-		return launchProfile(this.#ports.config(), profileId);
+	configured(named: string): ConfiguredAgentProfile | undefined {
+		return launchProfile(this.#ports.config(), named);
 	}
 
 	/**
@@ -253,7 +264,7 @@ export class AgentProfiles {
 	 * with its arguments, session and model, its command not looked up.
 	 */
 	forLaunch(
-		profileId: string,
+		profileId: AgentProfileId,
 		extraArgs: readonly string[],
 		resume: SessionId | undefined,
 		started: StartModel | undefined,
@@ -266,20 +277,12 @@ export class AgentProfiles {
 		| ProfileSaid {
 		const configured = this.configured(profileId);
 		if (!configured) {
-			return {
-				kind: "failed",
-				code: "agent_profile_unavailable",
-				reason: bothRead(noSuchProfileWords(profileId)),
-			};
+			return noLaunch(noSuchProfileWords(profileId));
 		}
 		if (resume !== undefined && !isFollowedKind(configured.kind)) {
-			return {
-				kind: "failed",
-				code: "agent_profile_unavailable",
-				reason: bothRead(
-					`「${configured.display_name}」は ${configured.kind} プロファイルで、再開できるセッションがありません。`,
-				),
-			};
+			return noLaunch(
+				`「${configured.display_name}」は ${configured.kind} プロファイルで、再開できるセッションがありません。`,
+			);
 		}
 		let model = started?.name;
 		const kindProblem =
@@ -300,12 +303,15 @@ export class AgentProfiles {
 		)
 			model = this.#ports.sessionModel(resume);
 		if (kindProblem !== undefined) {
-			return {
-				kind: "failed",
-				code: "agent_profile_unavailable",
-				reason: bothRead(kindProblem),
-			};
+			return noLaunch(kindProblem);
 		}
+		const flag = isCliName(configured.kind)
+			? flagWithoutValue(configured.kind, configured.args)
+			: undefined;
+		if (flag !== undefined)
+			return noLaunch(
+				`エージェントプロファイル「${configured.display_name}」の引数の最後の ${flag} に値がないため、始められません。設定で、続けて値を書くか ${flag} を消してください。`,
+			);
 		// A resumed launch picks its session in place of any the profile's own
 		// arguments pick (`withSession`), so its record says exactly one; a
 		// launch that chose a model, its model in place of the profile's
@@ -367,7 +373,7 @@ export class AgentProfiles {
 	 */
 	async resolvedOn(
 		location: WorkspaceLocation,
-		profileId: string,
+		profileId: AgentProfileId,
 		extraArgs: readonly string[],
 		resume: SessionId | undefined,
 		started?: StartModel,
@@ -411,7 +417,7 @@ export class AgentProfiles {
 	 * is, but as what was asked for: nothing was started, the sessions were
 	 * not read.
 	 */
-	async forSessions(place: RequestedLocation, profileId: string) {
+	async forSessions(place: RequestedLocation, profileId: AgentProfileId) {
 		const location = workspaceLocation(place);
 		const resolution = await this.resolvedOn(
 			location,
@@ -464,9 +470,8 @@ export class AgentProfiles {
 	 * nothing new.
 	 */
 	argsOf(agentId: AgentId): readonly string[] | undefined {
-		const agent = this.#ports.model().agent(agentId);
-		if (agent === undefined) throw new AgentNotOpen(agentId);
-		return this.configured(agent.profile.id)?.args;
+		return this.configured(openAgent(this.#ports.model(), agentId).profile.id)
+			?.args;
 	}
 
 	/**
@@ -476,7 +481,7 @@ export class AgentProfiles {
 	 * `profile list` says it; nothing is asked for this). Another CLI's are
 	 * not offered: a session goes on only under the CLI that keeps it.
 	 */
-	choicesFor(agentId: string): readonly AgentProfileChoice[] {
+	choicesFor(agentId: AgentId): readonly AgentProfileChoice[] {
 		const agent = openAgent(this.#ports.model(), agentId);
 		// The Orchestrator runs from `[orchestrator]`, not from a profile.
 		if (agent.profile.id === ORCHESTRATOR_LAUNCH_ID) return [];
@@ -505,8 +510,8 @@ export class AgentProfiles {
 	 * its id, never on a draw.
 	 */
 	async toSwitchTo(
-		agentId: string,
-		profileId: string,
+		agentId: AgentId,
+		profileId: AgentProfileId,
 	): Promise<{ readonly profile: AgentProfile } & TellSwitchedProfile> {
 		const agent = openAgent(this.#ports.model(), agentId);
 		const name = agent.name;
@@ -536,8 +541,8 @@ export class AgentProfiles {
 			throw namedFailureAt(
 				"agent_profile_unavailable",
 				configured.bare === true
-					? `「${configured.display_name}」はツールのない素のセッションのプロファイルで、「${name}」の会話はツールを使うため切り替えられません。新しいエージェントを始めてください。`
-					: `「${name}」はツールのない素のセッションで、「${configured.display_name}」はツールを使うプロファイルのため切り替えられません。新しいエージェントを始めてください。`,
+					? `「${configured.display_name}」はツールのない素のセッションのプロファイルで、「${name}」の会話はツールを使うため切り替えられません。${START_ANEW}。`
+					: `「${name}」はツールのない素のセッションで、「${configured.display_name}」はツールを使うプロファイルのため切り替えられません。${START_ANEW}。`,
 			);
 		const workspace = this.#ports.model().workspaceForAgent(agent.id);
 		if (workspace === undefined) throw new AgentNotOpen(agent.id);
@@ -580,7 +585,7 @@ export class AgentProfiles {
 			)
 				throw namedFailureAt(
 					"agent_profile_unavailable",
-					`「${configured.display_name}」の ${configured.kind} はセッションを別の場所に保存していて、「${name}」の会話がそこにないため切り替えられません。そのプロファイルで始めるには新しいエージェントを始めてください。`,
+					`「${configured.display_name}」の ${configured.kind} はセッションを別の場所に保存していて、「${name}」の会話がそこにないため切り替えられません。そのプロファイルで始めるには${START_ANEW}。`,
 				);
 		}
 		const dropped = agent.profile.chosenModel;
@@ -604,7 +609,7 @@ export class AgentProfiles {
 	}
 
 	/** The model profile `profileId`'s arguments name as configured now (`--tell agent list`, to say where an Agent's came from). */
-	profileModel(profileId: string): string | undefined {
+	profileModel(profileId: AgentProfileId): string | undefined {
 		const configured = this.configured(profileId);
 		return configured && claudeModel(configured);
 	}

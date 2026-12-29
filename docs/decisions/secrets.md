@@ -1,13 +1,10 @@
 # Secrets and credentials: decision records
 
-Why DevHub's secrets and site credentials are as they are. Append-only, the
-oldest first: a record is never edited to match a later change; a later
-decision is a new record that names the one it changes.
+Why DevHub's secrets and site credentials are as they are. How a record is kept: [README](../README.md#decision-records).
 
 Record 1 was written before any of it was built: there is no specification
 yet. It is the design; `docs/secrets.md` is written with its first step
-(see "The steps") and says only what is. Paths without a prefix are under
-`apps/desktop/src/`. Facts from outside this repository are cited by URL
+(see "The steps") and says only what is. Facts from outside this repository are cited by URL
 in "Sources". None of those pages was read in full: each fact was taken
 from a search engine's summary of it, so every one is to be checked before
 it is built on; the ones the design leans on are listed again under "What
@@ -2209,7 +2206,7 @@ answer, a yes or a no, and a failure was a no.
    language of macOS. The words are passed on, and only the lines of the
    Keychain's own calls: a line `security` could not take is printed whole, and
    a value may be in it.
-2. **What is known of a key has three states** (`KeyStateWire`): registered,
+2. **What is known of a key has three states** (`KeyState`): registered,
    missing, or not told, with why. Everything that offers to register a key goes
    by it, so none has a check of its own.
 3. **A failed read counts over the probe.** The probe asks for the attributes,

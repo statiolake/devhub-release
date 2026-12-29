@@ -9,10 +9,30 @@
  * they stay on their text whatever the view does.
  */
 
+import { clamp } from "./clamp.js";
+
+/** Cells `x0`…`x1` (inclusive) of row `y` of the terminal. */
+export interface CopySpan {
+  readonly y: number;
+  readonly x0: number;
+  readonly x1: number;
+}
+
 /** A cell of the terminal, from its top left. */
 export interface Cell {
   readonly x: number;
   readonly y: number;
+}
+
+/** `cell`, or the nearest one of a grid that size. */
+export function cellIn(
+  cell: Cell,
+  { width, height }: { readonly width: number; readonly height: number },
+): Cell {
+  return {
+    x: Math.max(0, Math.min(width - 1, cell.x)),
+    y: Math.max(0, Math.min(height - 1, cell.y)),
+  };
 }
 
 /** What a gesture selects by: a drag's cells, a double-click's words, a triple-click's lines. */
@@ -59,14 +79,21 @@ export function textAt(rows: Rows, x: number, y: number): string {
 /** Characters that end a word, besides blanks: Ghostty's `selection-word-chars`. */
 const BOUNDARY = new Set([..."\t'\"│`|:;,()[]{}<>$"]);
 
+/** Whether a cell's text shows nothing: a blank, a tab's, or the right half of a wide character. */
+export function isBlankCell(text: string): boolean {
+  return text === " " || text === "" || text === "\t";
+}
+
 type Kind = "blank" | "boundary" | "word";
 
 function kindOf(text: string): Kind {
-  if (text === " " || text === "" || text === "\t") return "blank";
+  if (isBlankCell(text)) return "blank";
   return BOUNDARY.has(text) ? "boundary" : "word";
 }
 
-const before = (a: Cell, b: Cell) => a.y < b.y || (a.y === b.y && a.x < b.x);
+/** Whether `a` comes before `b`, as text is read. */
+export const before = (a: Cell, b: Cell) =>
+  a.y < b.y || (a.y === b.y && a.x < b.x);
 
 /** The cell a wide character's right half belongs to: its left half. */
 function head(rows: Rows, at: Cell): Cell {
@@ -78,7 +105,7 @@ function head(rows: Rows, at: Cell): Cell {
 }
 
 /** The last cell of the character at `at`: a wide character's right half. */
-function tail(rows: Rows, at: Cell): Cell {
+export function lastCell(rows: Rows, at: Cell): Cell {
   return at.x + 1 < rows.width &&
     rows.cell(at.x, at.y) !== "" &&
     rows.cell(at.x + 1, at.y) === ""
@@ -110,7 +137,8 @@ function previous(rows: Rows, at: Cell): Cell | undefined {
 export function wordAt(rows: Rows, at: Cell): { start: Cell; end: Cell } {
   const start0 = head(rows, at);
   const kind = kindOf(rows.cell(start0.x, start0.y));
-  if (kind === "boundary") return { start: start0, end: tail(rows, start0) };
+  if (kind === "boundary")
+    return { start: start0, end: lastCell(rows, start0) };
   const same = (c: Cell) => {
     const text = rows.cell(c.x, c.y);
     // A right half goes with its left half.
@@ -125,10 +153,10 @@ export function wordAt(rows: Rows, at: Cell): { start: Cell; end: Cell } {
     p = previous(rows, p)
   )
     start = p;
-  let end = tail(rows, start0);
+  let end = lastCell(rows, start0);
   for (let n = next(rows, end); n !== undefined && same(n); n = next(rows, n))
     end = n;
-  return { start: head(rows, start), end: tail(rows, end) };
+  return { start: head(rows, start), end: lastCell(rows, end) };
 }
 
 /** The first row of the line row `y` is in: a soft wrap goes on with the row above. */
@@ -168,7 +196,7 @@ export function selectionRange(
   let b = selection.head;
   if (before(b, a)) [a, b] = [b, a];
   if (b.y < 0 || a.y >= rows.height || rows.width <= 0) return undefined;
-  const x = (c: Cell) => Math.max(0, Math.min(rows.width - 1, c.x));
+  const x = (c: Cell) => clamp(c.x, 0, rows.width - 1);
   a = a.y < 0 ? { x: 0, y: 0 } : { x: x(a), y: a.y };
   b =
     b.y >= rows.height
@@ -176,12 +204,26 @@ export function selectionRange(
       : { x: x(b), y: b.y };
   switch (selection.unit) {
     case "cell":
-      return { start: head(rows, a), end: tail(rows, b) };
+      return { start: head(rows, a), end: lastCell(rows, b) };
     case "word":
       return { start: wordAt(rows, a).start, end: wordAt(rows, b).end };
     case "line":
       return { start: lineAt(rows, a.y).start, end: lineAt(rows, b.y).end };
   }
+}
+
+/** A range's cells row by row: on each row, from `x0` to `x1`, both inclusive. */
+export function* rowsOfRange(
+  range: { readonly start: Cell; readonly end: Cell },
+  width: number,
+): Generator<CopySpan> {
+  const { start, end } = range;
+  for (let y = start.y; y <= end.y; y++)
+    yield {
+      y,
+      x0: y === start.y ? start.x : 0,
+      x1: y === end.y ? end.x : width - 1,
+    };
 }
 
 /**
@@ -192,17 +234,14 @@ export function selectionRange(
 export function selectedText(selection: Selection, rows: Rows): string {
   const range = selectionRange(selection, rows);
   if (range === undefined) return "";
-  const { start, end } = range;
   let text = "";
   /** The line so far: the rows a wrap joined. */
   let line = "";
-  for (let y = start.y; y <= end.y; y++) {
-    const x0 = y === start.y ? start.x : 0;
-    const x1 = y === end.y ? end.x : rows.width - 1;
+  for (const { y, x0, x1 } of rowsOfRange(range, rows.width)) {
     for (let x = x0; x <= x1; x++) line += textAt(rows, x, y);
-    if (y < end.y && rows.wrapped(y)) continue;
+    if (y < range.end.y && rows.wrapped(y)) continue;
     text += line.replace(/[ \t]+$/, "");
-    if (y < end.y) text += "\n";
+    if (y < range.end.y) text += "\n";
     line = "";
   }
   return text;

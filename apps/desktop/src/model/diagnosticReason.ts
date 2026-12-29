@@ -5,6 +5,7 @@
  * name for the rule, which is for a bug report.
  */
 
+import { HOME_OR_ABSOLUTE_WORDS } from "./homePath.js";
 import type { ConfigDiagnostic, ValidationCode } from "./configError.js";
 import { AGENT_PROFILES } from "./configTables/agentProfiles.js";
 import { AGENTS } from "./configTables/agents.js";
@@ -27,12 +28,12 @@ import { SLUG_WORDS } from "./ids.js";
 import { FONT_FAMILY_RULE } from "./fontFamily.js";
 import { PURPOSES } from "./orchestratorPurposes.js";
 import { PLAINTEXT_KEPT, secretRuleSentence } from "./profileSecrets.js";
-import { MIGRATE_SECRETS, SECRET_NAME_WORDS } from "./secretRef.js";
+import { MIGRATE_SECRETS, REFERENCE_FORMS } from "./secretRef.js";
 import { SSH_KEYS_RULE } from "./sshKeys.js";
 import type { Wording } from "./notice.js";
 import { joined } from "./japaneseSpacing.js";
 import { spelled } from "./tomlPath.js";
-import { SETTINGS_SECTION_NAMES } from "./settingsSections.js";
+import { SETTINGS_SECTION_NAMES, PHONE_PAGE } from "./settingsSections.js";
 
 /**
  * A diagnostic whole: where in the file it is (the key, else the line), and
@@ -118,13 +119,13 @@ export function ruleMessage(code: ValidationCode): string {
     case "reserved_profile_id":
       return `${reservedProfileIdRule()} このプロファイルに別の ID を付けてください。`;
     case "invalid_workspace_path":
-      return "フォルダは絶対パス、または ~/ で始まるパス（または ~ だけ）で書いてください。";
+      return `フォルダは${HOME_OR_ABSOLUTE_WORDS}で書いてください。`;
     case "invalid_date_template":
       return "日付のパスの角括弧は開きと閉じが対になるようにしてください。括弧内の文字列はそのまま使います。";
     case "invalid_scratch_daily":
       return `日付トークン（YYYY、MM、DD、…。[text] はそのままの文字列）で 1 日 1 フォルダを指す絶対パスか ~/ のパス（例: ~/junk/YYYYMMDD）です。`;
     case "invalid_project_directory":
-      return "絶対パス、または ~/ で始まるパス（または ~ だけ）で書いてください。書いたとおりに使います。";
+      return `${HOME_OR_ABSOLUTE_WORDS}で書いてください。書いたとおりに使います。`;
     case "invalid_resume_message":
       return "使用上限のリセット後に送るメッセージは空にできず、ヌル文字も使えません。";
     case "invalid_orchestrator":
@@ -150,7 +151,7 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_ssh":
       return SSH_KEYS_RULE;
     case "invalid_secret_reference":
-      return `シークレットの参照は devhub://<名前空間>/<名前>（DevHub の保存先。名前空間と名前は${SECRET_NAME_WORDS}）か op://<保管庫>/<項目>/<フィールド>（1Password）で書いてください。以前の形（名前だけ）は、コマンドラインの「${MIGRATE_SECRETS}」で参照に書き換えられます。`;
+      return `シークレットの${REFERENCE_FORMS}以前の形（名前だけ）は、コマンドラインの「${MIGRATE_SECRETS}」で参照に書き換えられます。`;
 
     // Rules no single field owns.
     case "invalid_command":
@@ -178,7 +179,7 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_voice_model":
       return takenSentence(VOICE, code);
     case "invalid_web_host":
-      return "スマートフォン用ページは、そのアドレスでは待ち受けられません。";
+      return `${PHONE_PAGE}は、そのアドレスでは待ち受けられません。`;
     case "invalid_claude":
       return takenSentence(CLAUDE, code);
     case "invalid_cli_default":

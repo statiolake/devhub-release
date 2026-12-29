@@ -4,6 +4,8 @@
  * line, the selection, and the amount `.` repeats.
  */
 
+import { graphemes } from "../../model/graphemes";
+import { lineEnd } from "./buffer";
 import type { MotionResult, OperatorTarget, TypedRange } from "./context";
 import type { EngineCore } from "./engineCore";
 import type { Command, Forced, Target } from "./parser";
@@ -18,14 +20,32 @@ import {
   motionTarget,
   selectionTarget,
   startOf,
+  charRange,
 } from "./targets";
-import { graphemes, nextGrapheme, vcolOf } from "./text";
-import { isVisual, order, type Pos, range } from "./types";
+import { nextGrapheme, vcolOf } from "./text";
+import {
+  primaryOf,
+  isVisual,
+  order,
+  type Pos,
+  rangeStart,
+  rangeEnd,
+} from "./types";
 import type { ExecutorServices } from "./services";
 import { Run } from "./run";
 
 export function normaliseResult(result: Pos | MotionResult): MotionResult {
   return "pos" in result ? result : { pos: result };
+}
+
+/** Whether what the motion did is a jump: its own kind, or what this run of it says. */
+export function hasJumped(entry: MotionEntry, run: Run): boolean {
+  return entry.jump === true || run.jumped;
+}
+
+/** Whether a motion's result is in another buffer than the engine's. */
+export function leavesBuffer(result: MotionResult, core: EngineCore): boolean {
+  return result.buffer !== undefined && result.buffer !== core.buffer.id;
 }
 
 export function isAbsolute(
@@ -132,7 +152,7 @@ export function targetsOf(
             `execute: motion ${entry.id} deferred after the operator ${command.id}`,
           );
         }
-        if (result.buffer !== undefined && result.buffer !== core.buffer.id) {
+        if (leavesBuffer(result, core)) {
           throw new Error(
             `execute: motion ${entry.id} went to another buffer after the operator ${command.id}`,
           );
@@ -161,7 +181,7 @@ export function targetsOf(
         );
       }
       if (motionRun.failed) run.failed = true;
-      if (motionRun.jumped || entry.jump) run.markJump();
+      if (hasJumped(entry, motionRun)) run.markJump();
       break;
     }
     case "textObject": {
@@ -196,7 +216,7 @@ export function amountOf(
   const mode = core.mode;
   if (!isVisual(mode))
     throw new Error("execute: an amount is a visual selection's");
-  const c = core.cursors.cursors[core.cursors.primary];
+  const c = primaryOf(core.cursors);
   const [start, end] = order(c.anchor, c.head);
   const lines = end.lineNumber - start.lineNumber;
   let columns: number;
@@ -299,20 +319,11 @@ function forceObject(
   const start: Pos =
     found.type === "line"
       ? { lineNumber: found.startLine, column: 1 }
-      : {
-          lineNumber: found.range.startLineNumber,
-          column: found.range.startColumn,
-        };
+      : rangeStart(found.range);
   const end: Pos =
     found.type === "line"
-      ? afterGrapheme(core.buffer, {
-          lineNumber: found.endLine,
-          column: core.buffer.getLineMaxColumn(found.endLine),
-        })
-      : {
-          lineNumber: found.range.endLineNumber,
-          column: found.range.endColumn,
-        };
+      ? afterGrapheme(core.buffer, lineEnd(core.buffer, found.endLine))
+      : rangeEnd(found.range);
   if (forced === "<C-v>")
     return blockBetween(
       core.buffer,
@@ -320,10 +331,5 @@ function forceObject(
       lastCovered(core.buffer, start, end),
       tabSize,
     );
-  return found.type === "line"
-    ? {
-        type: "char",
-        range: range(start, end),
-      }
-    : found;
+  return found.type === "line" ? charRange(start, end) : found;
 }

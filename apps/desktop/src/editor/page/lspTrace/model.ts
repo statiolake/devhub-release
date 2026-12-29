@@ -20,7 +20,9 @@ export interface TraceRow {
 }
 
 /** The view's kinds, as its toggles name them. */
-export type TraceKind = "request" | "response" | "notification" | "system";
+export type TraceKind = (typeof KINDS)[number];
+
+const KINDS = ["request", "response", "notification", "system"] as const;
 
 export function kindOf(entry: LspTraceEntry): TraceKind {
   switch (entry.kind) {
@@ -48,12 +50,7 @@ export interface TraceFilter {
   readonly doc: string;
 }
 
-export const ALL_KINDS: ReadonlySet<TraceKind> = new Set([
-  "request",
-  "response",
-  "notification",
-  "system",
-]);
+export const ALL_KINDS: ReadonlySet<TraceKind> = new Set(KINDS);
 
 /** The key of `stream`'s line `seq`. */
 export function rowKey(stream: TraceStream, seq: number): string {

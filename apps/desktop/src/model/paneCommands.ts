@@ -16,6 +16,8 @@
  * Pure: the declarations, and an invocation read into a request.
  */
 
+import { isOneOf } from "./oneOf.js";
+import type { MoveTo } from "./layoutTree.js";
 import type { SessionId } from "./ids.js";
 import { AGENT_NAME_PROBLEMS, agentNameProblem } from "./agentName.js";
 import type { AgentMeta } from "./agentMeta.js";
@@ -33,6 +35,7 @@ import {
   type Invocation,
   type Parameter,
   type Signature,
+  type PaneLine,
 } from "./commandLine.js";
 import {
   TERMINAL_GRANTS,
@@ -41,7 +44,7 @@ import {
 } from "./grants.js";
 import type { Schema } from "./schema.js";
 import type { KeybindingSpec } from "./keybindings.js";
-import { PAGE_KINDS, type PageKind } from "./pageKinds.js";
+import { PAGE_KINDS, type PageKind, type PlacedPage } from "./pageKinds.js";
 import {
   SWITCH_WORDS,
   TAB_STEPS,
@@ -51,8 +54,21 @@ import {
 import type { PersonGives } from "./personGives.js";
 import { isPageId, type PageId } from "./pageId.js";
 
+const BESIDE = "その側に置く相手のペーン";
+
+const OR_STANDARD_INPUT = "- なら標準入力から（-- の後の - は文字）";
+
+/** The act on a tab, among the keys and on the tab's own button. */
+export const CLOSE_TAB = "タブを閉じる";
+
+/** Where a command on a question the window shows works, as its card says. */
+export const ON_A_QUESTION = "DevHub のウインドウに出ている質問";
+
 export const PANE_COMMAND = "pane";
 export const TERM_COMMAND = "term";
+/** How much of a terminal's text: its screen, all it has, or its last `lines`. */
+export type TextRange = { readonly lines: number } | "screen" | "all";
+
 export type PaneCommandName = typeof PANE_COMMAND | typeof TERM_COMMAND;
 
 export function isPaneCommandName(name: string): name is PaneCommandName {
@@ -103,11 +119,7 @@ export type PaneSelector =
   | { readonly kind: "focused" }
   | { readonly kind: "relative"; readonly which: Relative }
   /** The pane that shows a page live (`editor:3`, `browser:12`). */
-  | {
-      readonly kind: "page";
-      readonly of: PageKind;
-      readonly page: string;
-    }
+  | ({ readonly kind: "page" } & Pick<PlacedPage, "of" | "page">)
   | { readonly kind: "self" }
   | {
       readonly kind: "position";
@@ -126,10 +138,10 @@ export function readSelector(
   if (isPageId(text)) return { kind: "id", id: text };
   if (text === "focused") return { kind: "focused" };
   if (text === "self") return { kind: "self" };
-  if ((RELATIVES as readonly string[]).includes(text))
+  if (isOneOf(RELATIVES, text))
     return { kind: "relative", which: text as Relative };
   const shows = /^([a-z]+):(.+)$/u.exec(text);
-  if (shows !== null && (PAGE_KINDS as readonly string[]).includes(shows[1]!))
+  if (shows !== null && isOneOf(PAGE_KINDS, shows[1]!))
     return {
       kind: "page",
       of: shows[1] as PageKind,
@@ -137,7 +149,7 @@ export function readSelector(
     };
   const tabbed = /^t([1-9][0-9]*)\/(.+)$/u.exec(text);
   const where = tabbed === null ? text : tabbed[2];
-  if ((POSITIONS as readonly string[]).includes(where))
+  if (isOneOf(POSITIONS, where))
     return {
       kind: "position",
       where,
@@ -270,11 +282,8 @@ export type PaneRequest =
   | {
       readonly kind: "move";
       readonly pane: PaneSelector;
-      readonly to:
-        | LayoutDirection
-        | "new-tab"
-        /** Into tab N: beside its focused pane, or along a whole side of it. */
-        | { readonly tab: number; readonly side?: LayoutDirection }
+      readonly to: /** In tab N with no side: beside its focused pane; else along that whole side of it. */
+      | Exclude<MoveTo, { readonly beside: PageId }>
         /** Beside the pane `--of` names, on that side of it. */
         | { readonly beside: PaneSelector; readonly side: LayoutDirection };
     }
@@ -382,7 +391,7 @@ export type PaneRequest =
   | {
       readonly kind: "capture";
       readonly pane: PaneSelector;
-      readonly range: { readonly lines: number } | "screen" | "all";
+      readonly range: TextRange;
       readonly ansi: boolean;
     }
   | {
@@ -394,14 +403,11 @@ export type PaneRequest =
         | { readonly kind: "idle"; readonly seconds: number };
       readonly timeoutSeconds: number;
     }
-  | {
+  | ({
       readonly kind: "run";
-      readonly command: readonly string[];
-      readonly cwd?: string;
-      readonly keep: boolean;
       readonly detach: boolean;
       readonly timeoutSeconds: number;
-    }
+    } & Omit<Extract<NewPage, { kind: "terminal" }>, "kind">)
   | {
       readonly kind: "signal";
       readonly pane: PaneSelector;
@@ -436,7 +442,7 @@ export const PANE_GIVES = {
   },
   answer: {
     what: "マスターへの質問に答える",
-    where: "DevHub のウインドウに出ている質問",
+    where: ON_A_QUESTION,
     anyone: "断る答えは、どこからでもできます。",
   },
 } as const satisfies Partial<Record<PaneRequest["kind"], PersonGives>>;
@@ -660,7 +666,7 @@ export const PANE_DECLARATION: CommandDeclaration = {
         { name: "tab", schema: TAB },
         { name: "side", schema: enumOf(DIRECTIONS) },
       ],
-      flags: [flag("of", "その側に置く相手のペーン", STRING)],
+      flags: [flag("of", BESIDE, STRING)],
     },
     {
       title: "ペーンにキーボードを渡す",
@@ -687,7 +693,7 @@ export const PANE_DECLARATION: CommandDeclaration = {
         { name: "to", schema: enumOf([...DIRECTIONS, "new-tab"]) },
       ],
       flags: [
-        flag("of", "その側に置く相手のペーン", STRING),
+        flag("of", BESIDE, STRING),
         flag("tab", "端に置くタブ（1 が最初）", TAB),
       ],
     },
@@ -833,8 +839,7 @@ export const TERM_DECLARATION: CommandDeclaration = {
   needs: "nothing",
   signatures: withCommon([
     {
-      title:
-        "テキストをそのまま入力する（Return なし）。- なら標準入力から（-- の後の - は文字）",
+      title: `テキストをそのまま入力する（Return なし）。${OR_STANDARD_INPUT}`,
       positionals: [literal("type"), selector(), SENT],
     },
     {
@@ -842,8 +847,7 @@ export const TERM_DECLARATION: CommandDeclaration = {
       positionals: [literal("keys"), selector(), text("keys", "キー")],
     },
     {
-      title:
-        "テキストを貼り付ける（プログラムが求めれば bracketed）。- なら標準入力から（-- の後の - は文字）",
+      title: `テキストを貼り付ける（プログラムが求めれば bracketed）。${OR_STANDARD_INPUT}`,
       positionals: [literal("paste"), selector(), SENT],
     },
     {
@@ -1028,6 +1032,10 @@ function newPage(invocation: Invocation): NewPage | { readonly error: string } {
   if (kind === "agent") return start === undefined ? { kind } : { kind, start };
   return { kind };
 }
+
+/** How long a wait goes on: what `--timeout` said, else the standing one. */
+const waitSeconds = (given: unknown): number =>
+  (given as number | undefined) ?? DEFAULT_TERM_WAIT_SECONDS;
 
 /** An invocation of `pane` or `term`, as a request; or why it asks nothing sound. */
 export function paneRequest(invocation: Invocation): Read {
@@ -1319,8 +1327,7 @@ export function paneRequest(invocation: Invocation): Read {
         kind: "wait",
         pane,
         until,
-        timeoutSeconds:
-          (f.timeout as number | undefined) ?? DEFAULT_TERM_WAIT_SECONDS,
+        timeoutSeconds: waitSeconds(f.timeout),
       }));
     }
     case "run": {
@@ -1335,8 +1342,7 @@ export function paneRequest(invocation: Invocation): Read {
         ...(page.cwd === undefined ? {} : { cwd: page.cwd }),
         keep: page.keep || f.detach === true,
         detach: f.detach === true,
-        timeoutSeconds:
-          (f.timeout as number | undefined) ?? DEFAULT_TERM_WAIT_SECONDS,
+        timeoutSeconds: waitSeconds(f.timeout),
       };
     }
     case "signal":
@@ -1386,9 +1392,7 @@ export function paneWhere(pane: CellRect, tab: readonly CellRect[]): Position {
  * Editor has the keys, DevHub runs these `pane` words on the focused pane
  * (`CommandDeclaration.pane`, `whoRuns`). `force`: `!` adds `--force`.
  */
-export const PANE_EX: Readonly<
-  Record<string, { readonly words: readonly string[]; readonly force?: true }>
-> = {
+export const PANE_EX: Readonly<Record<string, PaneLine>> = {
   split: { words: ["split", "down", "--same", "--focus"] },
   vsplit: { words: ["split", "right", "--same", "--focus"] },
   tabnew: { words: ["tab", "new", "--same", "--focus"] },
@@ -1452,7 +1456,7 @@ const PANE_KEYS: readonly {
     pane("C", "新しいタブで同じものを開く", "tab", "new", "--same", "--focus"),
     pane("N", "タブを 1 つ後ろに動かす", "tab", "move", "next"),
     pane("P", "タブを 1 つ前に動かす", "tab", "move", "prev"),
-    pane("X", "タブを閉じる", "close", "focused", "--scope", "tab"),
+    pane("X", CLOSE_TAB, "close", "focused", "--scope", "tab"),
     ...vim.map(([key, direction]) =>
       pane(
         key.toUpperCase(),

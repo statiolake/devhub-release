@@ -21,11 +21,11 @@
  */
 
 import { electron } from "../electron.js";
-import { isDevhubLink } from "../../model/devhubLink.js";
+import { DEVHUB_SCHEME, isDevhubLink } from "../../model/devhubLink.js";
 import { EarlyOpens, type Open, type ReportFailure } from "./earlyOpens.js";
 
 /** The scheme, as Electron and `Info.plist` spell it: no colon. */
-export const DEVHUB_URL_SCHEME = "devhub";
+const DEVHUB_URL_SCHEME = DEVHUB_SCHEME.replace(/:$/u, "");
 
 /**
  * A `devhub:` link an extension follows (`links.open`), as a chip in DevHub
@@ -65,7 +65,7 @@ export function watchForDevhubUrls(argv: readonly string[]): void {
 		event.preventDefault();
 		devhubUrlOpens.offer(url);
 	});
-	for (const url of devhubUrlsIn(argv)) devhubUrlOpens.offer(url);
+	offerDevhubUrls(argv);
 }
 
 /** A second launch's command line, handed over by the single-instance lock. */

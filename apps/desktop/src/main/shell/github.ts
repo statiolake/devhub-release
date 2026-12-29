@@ -18,8 +18,9 @@ import {
 	parseGitHubItemUrl,
 	type KnownItem,
 	repositoryName,
+	sameLogin,
 } from "../../model/github.js";
-import { GitHubUnavailable } from "./githubHttp.js";
+import { GitHubUnavailable, isNotThere } from "./githubHttp.js";
 import type { ItemAsker, ItemKnown, ItemLearned } from "./githubItemKeeper.js";
 import {
 	BOARDS,
@@ -27,12 +28,20 @@ import {
 	PULL_SUMMARY,
 	pullSummaryOf,
 	restSummaryOf,
+	BOARDS_UNREAD,
 } from "./githubItemParts.js";
-import { gitHubRest, repoPath, type GitHubRest } from "./githubRest.js";
+import {
+	checkStamps,
+	gitHubRest,
+	itemPath,
+	repoPath,
+	type GitHubRest,
+} from "./githubRest.js";
 import {
 	type GraphQlError,
 	postGraphQl,
 	saysRateLimit,
+	saysScopeMissing,
 	graphQlRefusal,
 } from "./githubGraphQl.js";
 
@@ -139,7 +148,7 @@ function knownNow(
 	return {
 		...item,
 		...summary.said,
-		...(boards?.said ?? { boards: [], boardsUnread: "partial" }),
+		...(boards?.said ?? BOARDS_UNREAD),
 		...(pull === undefined ? {} : { pull: pull.said }),
 	};
 }
@@ -249,8 +258,7 @@ function chosenPullRequest(
 	// compare, and is nobody's.
 	const present = nodes.filter(
 		(node): node is RestPullRequest =>
-			!!node &&
-			node.head.repo?.owner.login.toLowerCase() === headOwner.toLowerCase(),
+			!!node && sameLogin(node.head.repo?.owner.login, headOwner),
 	);
 	return (
 		present.find((node) => node.state.toLowerCase() === "open") ?? present[0]
@@ -431,7 +439,7 @@ async function seenPull(
 			token,
 		);
 	} catch (error: unknown) {
-		if (error instanceof GitHubUnavailable && error.status === 404)
+		if (isNotThere(error))
 			throw new GitHubUnavailable(
 				{
 					message: `GitHub has no repository ${where}.`,
@@ -454,14 +462,14 @@ async function seenPull(
 	const stamps = [chosen.updated_at ?? "", chosen.head.sha];
 	// A finished pull request's CI is not watched for movement: it is read
 	// again once it is too old, which is enough for what nobody is waiting on.
-	if (chosen.state.toLowerCase() === "open") {
-		const commit = `${repo}/commits/${encodeURIComponent(chosen.head.sha)}`;
-		const [runs, status] = await Promise.all([
-			rest.get(`${commit}/check-runs?per_page=100`, token),
-			rest.get(`${commit}/status`, token),
-		]);
-		stamps.push(runs.stamp, status.stamp);
-	}
+	if (chosen.state.toLowerCase() === "open")
+		stamps.push(
+			...(await checkStamps(
+				(path) => rest.get(path, token),
+				repo,
+				chosen.head.sha,
+			)),
+		);
 	return {
 		id: chosen.node_id,
 		item: itemAt(chosen.html_url, where),
@@ -506,12 +514,11 @@ async function seenIssue(
 	let answer;
 	try {
 		answer = await rest.get(
-			`${repoPath(owner, repository)}/issues/${String(reference.issueNumber)}`,
+			itemPath("issues", { owner, repository, number: reference.issueNumber }),
 			token,
 		);
 	} catch (error: unknown) {
-		if (error instanceof GitHubUnavailable && error.status === 404)
-			throw missing();
+		if (isNotThere(error)) throw missing();
 		throw error;
 	}
 	const body = answer.body as Partial<RestIssue> | null;
@@ -721,20 +728,12 @@ async function readLanes(
 		const boards: ItemBoards = scopeMissing()
 			? { boards: [], boardsUnread: "unreadable" }
 			: errors.length > 0
-				? { boards: [], boardsUnread: "partial" }
+				? BOARDS_UNREAD
 				: boardsOf(answer?.node);
 		learned.push({ item: issue.item, at: now, stamp: issue.stamp, boards });
 	}
 	items.learn(learned);
 	return refused;
-}
-
-/** Whether one of a 200's errors is that the token may not read Projects. */
-function saysScopeMissing(error: GraphQlError): boolean {
-	return (
-		error.type === "INSUFFICIENT_SCOPES" ||
-		/read:project|required scopes/iu.test(error.message ?? "")
-	);
 }
 
 function noPullRequest(where: string): GitHubUnavailable {
@@ -769,13 +768,9 @@ export async function readPullRequestHead(
 	const where = issueName(pullRequest);
 	let answer;
 	try {
-		answer = await rest.get(
-			`${repoPath(pullRequest.owner, pullRequest.repository)}/pulls/${String(pullRequest.number)}`,
-			token,
-		);
+		answer = await rest.get(itemPath("pulls", pullRequest), token);
 	} catch (error: unknown) {
-		if (error instanceof GitHubUnavailable && error.status === 404)
-			throw noPullRequest(where);
+		if (isNotThere(error)) throw noPullRequest(where);
 		throw error;
 	}
 	const head = answer.body as Partial<RestPullRequest> | null;
@@ -820,17 +815,10 @@ export async function readItemKinds(
 		items.map(async (item): Promise<GitHubItemKind | "none"> => {
 			let answer;
 			try {
-				answer = await rest.get(
-					`${repoPath(item.owner, item.repository)}/issues/${String(item.number)}`,
-					token,
-				);
+				answer = await rest.get(itemPath("issues", item), token);
 			} catch (error: unknown) {
-				// 410: an Issue deleted since; nothing to open either way.
-				if (
-					error instanceof GitHubUnavailable &&
-					(error.status === 404 || error.status === 410)
-				)
-					return "none";
+				// Nothing to open.
+				if (isNotThere(error)) return "none";
 				throw error;
 			}
 			const body = answer.body as {
@@ -864,6 +852,13 @@ interface LinkedBranches {
 	} | null;
 }
 
+/** What `readIssueLinkedBranch` asks. */
+export const LINKED_BRANCHES_QUERY = `query($owner:String!,$name:String!,$number:Int!){
+  repository(owner:$owner,name:$name){ issue(number:$number){
+    linkedBranches(first:10){ nodes{ ref{ name } } }
+  } }
+}`;
+
 /**
  * The branch GitHub says an Issue is being worked on.
  *
@@ -886,11 +881,7 @@ export async function readIssueLinkedBranch(
 ): Promise<string | undefined> {
 	const answer = await postGraphQl<LinkedBranches>(
 		{
-			query: `query($owner:String!,$name:String!,$number:Int!){
-  repository(owner:$owner,name:$name){ issue(number:$number){
-    linkedBranches(first:10){ nodes{ ref{ name } } }
-  } }
-}`,
+			query: LINKED_BRANCHES_QUERY,
 			variables: {
 				owner: issue.owner,
 				name: issue.repository,

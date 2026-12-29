@@ -11,6 +11,8 @@
  * more becoming one, the line-end rule, and how undo groups open and close.
  */
 
+import type { Eol } from "../../model/eol";
+import { splitsPair } from "../../model/splitsPair";
 import { Listeners } from "../../model/listeners";
 import type {
   ContentChange,
@@ -18,14 +20,12 @@ import type {
   Disposable,
   IndentOptions,
   TextBuffer,
-  Eol,
 } from "./buffer";
-import { checkPlaces, checkRange } from "./buffer";
-import { rangesAfter } from "./cursors";
+import { checkPlaces, checkRange, LINE_BREAK, linesOf } from "./buffer";
+import { compareRangesUsingEnds, rangesAfter, overlapIn } from "./cursors";
 import type { BufferId, CursorPlaces, Pos, Range, TextEdit } from "./types";
 import { comparePos, rangeEnd, rangeStart, range } from "./types";
-
-const LINE_BREAK = /\r\n|\r|\n/gu;
+import { sharedEnds } from "../../model/lineDiff";
 
 const DEFAULT_OPTIONS: IndentOptions = {
   tabSize: 4,
@@ -34,13 +34,8 @@ const DEFAULT_OPTIONS: IndentOptions = {
 };
 
 /** An edit as the batch handles it (Monaco's `IValidatedEditOperation`). */
-interface Operation {
+interface Operation extends ContentRangeChange {
   readonly sortIndex: number;
-  readonly range: Range;
-  readonly rangeOffset: number;
-  readonly rangeLength: number;
-  /** In the buffer's line ends. */
-  readonly text: string;
 }
 
 interface Applied {
@@ -65,20 +60,16 @@ interface Group {
   afterAlternativeVersionId: number;
 }
 
-/** Monaco's `Range.compareRangesUsingEnds`. */
-function compareRangesUsingEnds(a: Range, b: Range): number {
-  return (
-    comparePos(rangeEnd(a), rangeEnd(b)) ||
-    comparePos(rangeStart(a), rangeStart(b))
-  );
-}
-
 /** Monaco's rule: CRLF when most of the line breaks have a CR, else LF; LF with none. */
 function detectEOL(text: string, fallback: Eol): Eol {
   const breaks = text.match(LINE_BREAK)?.length ?? 0;
   if (breaks === 0) return fallback;
   const returns = text.match(/\r/gu)?.length ?? 0;
   return returns > breaks / 2 ? "\r\n" : "\n";
+}
+
+function changesNothing(op: Operation): boolean {
+  return op.rangeLength === 0 && op.text === "";
 }
 
 export interface StringBufferOptions {
@@ -106,7 +97,7 @@ export class StringBuffer implements TextBuffer {
   constructor(text: string, init: StringBufferOptions = {}) {
     this.id = init.id ?? 1;
     this.eol = detectEOL(text, init.defaultEOL ?? "\n");
-    this.lines = text.split(LINE_BREAK);
+    this.lines = linesOf(text);
     this.options = { ...DEFAULT_OPTIONS };
     if (init.options) this.updateOptions(init.options);
   }
@@ -182,7 +173,7 @@ export class StringBuffer implements TextBuffer {
   ): void {
     checkPlaces(this, before);
     const operations = this.prepare(edits);
-    if (operations.every((op) => op.rangeLength === 0 && op.text === "")) {
+    if (operations.every(changesNothing)) {
       // Nothing changes: no version, no event and no undo group.
       const after = cursorsAfter(
         edits.map((each) => ({ range: each.range, text: "" })),
@@ -269,18 +260,11 @@ export class StringBuffer implements TextBuffer {
       (a, b) =>
         compareRangesUsingEnds(a.range, b.range) || a.sortIndex - b.sortIndex,
     );
-    for (let i = 0; i + 1 < operations.length; i++) {
-      if (
-        comparePos(
-          rangeStart(operations[i + 1].range),
-          rangeEnd(operations[i].range),
-        ) < 0
-      ) {
-        throw new Error(
-          `overlapping edits: ${JSON.stringify(operations[i].range)} and ${JSON.stringify(operations[i + 1].range)}`,
-        );
-      }
-    }
+    const overlap = overlapIn(operations.map((one) => one.range));
+    if (overlap !== undefined)
+      throw new Error(
+        `overlapping edits: ${JSON.stringify(overlap[0])} and ${JSON.stringify(overlap[1])}`,
+      );
     return operations;
   }
 
@@ -307,7 +291,7 @@ export class StringBuffer implements TextBuffer {
     let value = this.getValue();
     const changes: ContentRangeChange[] = [];
     for (const op of descending) {
-      if (op.text.length === 0 && op.rangeLength === 0) continue;
+      if (changesNothing(op)) continue;
       value =
         value.slice(0, op.rangeOffset) +
         op.text +
@@ -391,28 +375,10 @@ export class StringBuffer implements TextBuffer {
 
   /** One change from `old` to `next`: what lies between their common start and end. */
   private difference(old: string, next: string): ContentRangeChange {
-    let prefix = 0;
-    const most = Math.min(old.length, next.length);
-    while (prefix < most && old[prefix] === next[prefix]) prefix++;
-    let suffix = 0;
-    while (
-      suffix < most - prefix &&
-      old[old.length - 1 - suffix] === next[next.length - 1 - suffix]
-    ) {
-      suffix++;
-    }
+    let { head: prefix, tail: suffix } = sharedEnds(old, next);
     // Never between the halves of a CRLF or of a surrogate pair.
-    const splits = (text: string, at: number) => {
-      const before = text.charCodeAt(at - 1);
-      const after = text.charCodeAt(at);
-      return (
-        (before === 0x0d && after === 0x0a) ||
-        (before >= 0xd800 &&
-          before <= 0xdbff &&
-          after >= 0xdc00 &&
-          after <= 0xdfff)
-      );
-    };
+    const splits = (text: string, at: number) =>
+      (at > 0 && text.startsWith("\r\n", at - 1)) || splitsPair(text, at);
     while (prefix > 0 && (splits(old, prefix) || splits(next, prefix))) {
       prefix--;
     }

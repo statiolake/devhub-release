@@ -7,6 +7,7 @@
  * `reportText`.
  */
 import type { FigureLanguage } from "./amounts.js";
+import { ORCHESTRATOR_NAME } from "./windowTitles.js";
 
 type Said = string | ((...of: readonly string[]) => string);
 
@@ -37,7 +38,7 @@ const WORDS = {
   hours168: { en: "The last 7 × 24 hours", ja: "直近 7 × 24 時間" },
   asked: { en: "As asked", ja: "指定どおり" },
 
-  orchestrator: { en: "Orchestrator", ja: "Orchestrator" },
+  orchestrator: { en: ORCHESTRATOR_NAME, ja: ORCHESTRATOR_NAME },
   worker: { en: "Managed Agents", ja: "管理対象のエージェント" },
   unmanaged: { en: "Unmanaged Agents", ja: "管理対象外のエージェント" },
   outside: { en: "Outside DevHub", ja: "DevHub の外" },
@@ -60,7 +61,6 @@ const WORDS = {
     ja: (machine) => `DevHub で開いていない（${machine}）`,
   },
   noTask: { en: "No task", ja: "タスクなし" },
-  done: { en: "done", ja: "完了" },
 } as const satisfies Readonly<
   Record<string, Readonly<Record<FigureLanguage, Said>>>
 >;

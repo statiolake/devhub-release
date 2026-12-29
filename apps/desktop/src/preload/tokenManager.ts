@@ -8,17 +8,10 @@
  */
 
 import { contextBridge } from "electron";
-import { CLIPBOARD_CALLS } from "../ipc/clipboard.js";
-import { PAGE_CALLS, WINDOW_KEY_CALLS } from "../ipc/page.js";
 import { TOKEN_MANAGER_CALLS } from "../ipc/tokenManager.js";
-import { familyBridge } from "./bridge.js";
+import { familyBridge, windowPageBridge } from "./bridge.js";
 
-contextBridge.exposeInMainWorld("devhub", {
-	...familyBridge(PAGE_CALLS),
-	...familyBridge(WINDOW_KEY_CALLS),
-	// A failure's 「詳細をコピー」.
-	writeClipboard: familyBridge(CLIPBOARD_CALLS).writeClipboard,
-});
+contextBridge.exposeInMainWorld("devhub", windowPageBridge());
 contextBridge.exposeInMainWorld(
 	"devhubTokenManager",
 	familyBridge(TOKEN_MANAGER_CALLS),

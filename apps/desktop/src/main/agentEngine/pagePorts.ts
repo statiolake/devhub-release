@@ -4,6 +4,7 @@
  * and the other to the page (`CONVERSATION_PORT_CHANNEL`).
  */
 
+import type { PagePort } from "../ptyHost/client.js";
 import type { WebContents } from "electron";
 import { CONVERSATION_PORT_CHANNEL } from "../../ipc/conversation.js";
 import { electron } from "../electron.js";
@@ -11,10 +12,7 @@ import type { PagePorts } from "../shell/conversationIpc.js";
 import type { EngineClient } from "./client.js";
 
 export function enginePagePorts(engine: EngineClient): PagePorts {
-	const handed = new WeakMap<
-		WebContents,
-		{ readonly generation: number; readonly page: number }
-	>();
+	const handed = new WeakMap<WebContents, PagePort>();
 	return {
 		portFor(page) {
 			const known = handed.get(page);

@@ -5,6 +5,7 @@
  * is.
  */
 
+import { RETRIED_AFTER_SIGNUP } from "./operations.js";
 import {
 	HOST_NOT_REPLACED_ADVICE,
 	hostNotReplacedSummary,
@@ -165,7 +166,7 @@ export class AgentEffects {
 				if (failed())
 					void this.#ports.answers
 						.startAgain(agentId)
-						.catch(this.#ports.notices.sayFailure("登録したあとの再試行"));
+						.catch(this.#ports.notices.sayFailure(RETRIED_AFTER_SIGNUP));
 			});
 	}
 
@@ -198,7 +199,7 @@ export class AgentEffects {
 	 * CLI is ready. The conversation's refusal or failure, and a host that could not
 	 * start it again, are the person's news, drawn once, with the Agent's name,
 	 * and answered to whoever asked: here, unless it is said already, by the
-	 * conversation that shows it (`AppErrorWire.reported`) or where no host
+	 * conversation that shows it (`AppError.reported`) or where no host
 	 * could be started in its place (`not_replaced`). Anything else is DevHub's own trouble and goes to the root.
 	 *
 	 * The profile it is switched to is the account it runs on: an account it

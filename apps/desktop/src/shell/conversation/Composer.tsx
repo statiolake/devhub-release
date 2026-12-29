@@ -59,6 +59,11 @@
  * anything typed. See `dictation.ts`.
  */
 
+import { goOnAt } from "../fieldCaret";
+import { whileAsked } from "../useReading";
+import { leavesBy } from "../components/shell/leavesBy";
+import { busyMarks } from "../components/busyMarks";
+import { isAlone } from "../../model/keyPress";
 import { displayKeys } from "../../model/keyNotation";
 import {
   turnOf,
@@ -66,17 +71,7 @@ import {
   isGoing,
   goesNow,
   routeTakesWords,
-} from "../../model/conversation";
-import {
-  memo,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type RefObject,
-} from "react";
-import {
+  commandWord,
   isSentImage,
   type EntryId,
   type ImageRef,
@@ -86,8 +81,23 @@ import {
   type SlashCommand,
   type Transcript,
 } from "../../model/conversation";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 import { completed, completionQuery, completions } from "./commandCompletion";
-import { cameBack, draftOf, type DraftPicture } from "../../model/draft";
+import {
+  cameBack,
+  draftOf,
+  type DraftPicture,
+  saysNothing,
+} from "../../model/draft";
 import { composerCommands, composerLineOf } from "../../model/composerLine";
 import { ComposerFooter, type BackgroundRow } from "./BackgroundTasks";
 import { ContextUsage } from "./ContextUsage";
@@ -241,11 +251,8 @@ export const Composer = memo(function Composer({
 }) {
   const {
     send,
-    draftKey,
-    saveDraft,
-    beginDraft,
+    draft: draftPlace,
     draftPictures,
-    onDraftElsewhere,
     sendPendingNow,
     interrupt,
     reportFailure,
@@ -267,14 +274,15 @@ export const Composer = memo(function Composer({
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
   /** The lines of DevHub's own (`composerLineOf`) asked for and not taken yet. */
   const [linesGoing, setLinesGoing] = useState<readonly { line: string }[]>([]);
+  const keptAt = useMemo(() => draftPlace(), [draftPlace]);
   const draft = useDraftReport(
-    draftKey(),
+    keptAt.key,
     draftWords(pending, edits, linesGoing, text),
     savedDraft,
-    saveDraft,
+    keptAt.save,
     reportFailure,
     {
-      heard: onDraftElsewhere,
+      heard: keptAt.heard,
       // What waits to be sent and is being changed is in the draft too, and
       // which words are whose cannot be told from it.
       take: (words) => {
@@ -284,7 +292,7 @@ export const Composer = memo(function Composer({
         return true;
       },
     },
-    { begin: beginDraft, bring: (kept) => bringBack(kept, []) },
+    { begin: keptAt.begin, bring: (kept) => bringBack(kept, []) },
   );
   /** What was sent from here last, until it is answered. */
   const asking = useRef<Promise<void> | undefined>(undefined);
@@ -393,16 +401,18 @@ export const Composer = memo(function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restoredId]);
   // Its pictures, once: asked for as the field is drawn.
-  useEffect(() => {
-    let live = true;
-    draftPictures.get().then((pictures) => {
-      if (live) attached.bring(pictures);
-    }, reportFailure);
-    return () => {
-      live = false;
-    };
+  useEffect(
+    () =>
+      whileAsked(
+        draftPictures.get(),
+        (pictures) => {
+          attached.bring(pictures);
+        },
+        { say: reportFailure },
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    [],
+  );
   /** What the line asks of DevHub; undefined: words for the Agent. */
   const own = composerLineOf(text, session, attachments.length > 0);
   /**
@@ -416,7 +426,7 @@ export const Composer = memo(function Composer({
     const images = attachments;
     if (
       own?.kind === "command" ||
-      (line.trim() === "" && images.length === 0) ||
+      saysNothing(line, images) ||
       refusal !== undefined
     )
       return undefined;
@@ -489,16 +499,15 @@ export const Composer = memo(function Composer({
     // ⌘Return on an empty field, with messages of the person's waiting, is
     // Send now for the oldest of them that is not on its way and not open for
     // change.
-    const held =
-      text.trim() === "" && attachments.length === 0
-        ? pending.find(
-            (message) =>
-              message.devhub === undefined &&
-              !isGoing(message) &&
-              goesNow(message, state) &&
-              !edits.has(message.id),
-          )
-        : undefined;
+    const held = saysNothing(text, attachments)
+      ? pending.find(
+          (message) =>
+            message.devhub === undefined &&
+            !isGoing(message) &&
+            goesNow(message, state) &&
+            !edits.has(message.id),
+        )
+      : undefined;
     if (held !== undefined) {
       onSend?.();
       void sendPendingNow(held.id).catch(reportFailure);
@@ -523,12 +532,7 @@ export const Composer = memo(function Composer({
       const next = completed(text, query, command);
       edit(next.text);
       setPlace({ text: next.text, caret: next.caret });
-      const input = inputRef.current;
-      if (input)
-        requestAnimationFrame(() => {
-          input.focus();
-          input.setSelectionRange(next.caret, next.caret);
-        });
+      goOnAt(inputRef.current, next.caret);
       return;
     }
     edit("");
@@ -563,15 +567,11 @@ export const Composer = memo(function Composer({
       else choose(offered[highlighted]!);
       return;
     }
-    if (offered.length > 0 && event.key === "Escape") {
-      // The list closes; the turn is not interrupted by the same key.
-      event.preventDefault();
-      event.stopPropagation();
+    if (offered.length > 0 && leavesBy(event)) {
       setDismissed(text);
       return;
     }
-    const plain =
-      !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
+    const plain = isAlone(event);
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && plain) {
       if (recall(event.key === "ArrowUp" ? 1 : -1)) event.preventDefault();
     }
@@ -581,13 +581,16 @@ export const Composer = memo(function Composer({
     <div className="conversation-composer" onBlur={draft.flush}>
       <Lingers>
         {offered.length > 0 ? (
-          <div className="conversation-completions mac mac-float">
+          <div
+            className="conversation-completions mac mac-float"
+            data-over="control"
+          >
             <OptionList
               id={COMPLETIONS}
               label={offered[0]!.trigger === "$" ? "スキル" : "コマンド"}
               options={offered.map((command) => ({
-                id: `${command.trigger}${command.name}`,
-                name: `${command.trigger}${command.name}`,
+                id: commandWord(command),
+                name: commandWord(command),
                 hint: command.argumentHint,
                 description: command.description,
               }))}
@@ -623,7 +626,7 @@ export const Composer = memo(function Composer({
         }
         refused={refusal !== undefined}
         sendLabel="送信"
-        canSend={text.trim() !== "" || attachments.length > 0}
+        canSend={!saysNothing(text, attachments)}
         onSend={submit}
         onKey={ownKeys}
         voice={voice}
@@ -660,8 +663,7 @@ export const Composer = memo(function Composer({
             aria-hidden={running ? undefined : true}
             disabled={!running}
             title={`ターンを停止（${displayKeys("⎋")} または ${displayKeys("⌃C")}）`}
-            aria-busy={stopping || undefined}
-            data-busy={stopping ? "" : undefined}
+            {...busyMarks(stopping)}
             onClick={() => askSession(interrupt())}
           >
             <BusyGlyph>

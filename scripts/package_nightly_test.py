@@ -77,5 +77,13 @@ class FreshBuild(unittest.TestCase):
 		self.assertLessEqual({"out", "dist"}, set(scripts["clean"].split()[2:]))
 
 
+class OneDirectoryEach(unittest.TestCase):
+	def test_two_versions_of_a_name_are_refused(self) -> None:
+		closure = [{"name": "a", "directory": "/x/a"}, {"name": "b", "directory": "/x/b"}]
+		self.assertEqual(package_nightly.one_directory_each(closure), {"a": Path("/x/a"), "b": Path("/x/b")})
+		with self.assertRaises(SystemExit):
+			package_nightly.one_directory_each([*closure, {"name": "a", "directory": "/y/a"}])
+
+
 if __name__ == "__main__":
 	unittest.main()

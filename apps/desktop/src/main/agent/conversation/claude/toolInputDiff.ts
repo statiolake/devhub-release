@@ -13,6 +13,7 @@
  * (`splitLines`), so `"a\n"` is one line, as a file's is.
  */
 
+import { listIn } from "../../../../model/record.js";
 import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
 import type { FileDiff } from "../../../../model/conversation.js";
 import { diffHunks, type DiffHunk } from "../../../../model/lineDiff.js";
@@ -47,7 +48,7 @@ export function toolInputDiff(
 		name === "Write"
 			? diffHunks("", text(input.content))
 			: name === "MultiEdit"
-				? (Array.isArray(input.edits) ? input.edits : []).flatMap(replaced)
+				? listIn(input.edits).flatMap(replaced)
 				: replaced(input);
 	if (hunks.length === 0) return undefined;
 	return {

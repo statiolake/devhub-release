@@ -93,7 +93,7 @@ function cannotWork(agent: Agent): boolean {
  * round (its status is the last one read), and of one DevHub is about to
  * speak to between two turns.
  */
-function turnRuns(agent: Agent): boolean {
+export function agentTurnRuns(agent: Agent): boolean {
   return agent.status === "working" && !cannotWork(agent);
 }
 
@@ -105,7 +105,7 @@ function turnRuns(agent: Agent): boolean {
  * (`agentHoldsBackground`). The one per-agent definition.
  */
 export function agentWorks(agent: Agent): boolean {
-  return turnRuns(agent) || (agent.sending && !cannotWork(agent));
+  return agentTurnRuns(agent) || (agent.sending && !cannotWork(agent));
 }
 
 /**
@@ -135,7 +135,9 @@ export function agentWatched(agent: Agent): boolean {
  * DevHub's words (a turn stuck so is a blocking trouble, `OrchestratorService`).
  */
 export function agentRuns(agent: Agent): boolean {
-  return turnRuns(agent) && agent.reading.injection.silentSince === undefined;
+  return (
+    agentTurnRuns(agent) && agent.reading.injection.silentSince === undefined
+  );
 }
 
 /**
@@ -155,7 +157,7 @@ export function agentStopped(agent: Agent): boolean {
 export function workOf(agents: readonly Agent[]): Set<"turn" | "queued"> {
   const work = new Set<"turn" | "queued">();
   for (const agent of agents) {
-    if (turnRuns(agent)) work.add("turn");
+    if (agentTurnRuns(agent)) work.add("turn");
     else if (agentWorks(agent)) work.add("queued");
   }
   return work;

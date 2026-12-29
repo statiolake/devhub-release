@@ -20,15 +20,21 @@
  * Pure: main, the Settings window and the Editor all read it.
  */
 
+import { BUFFER_SCOPES } from "./settingLayers.js";
+import { isOneOf } from "./oneOf.js";
 import type { ValueOf } from "./schema.js";
 import type { SettingDeclaration } from "./settingLayers.js";
 import { FALLBACK_ENCODINGS, TEXT_ENCODING_IDS } from "./textEncoding.js";
 
+export const NOT_ALL_APPLIED = "エディタの設定の一部を適用できませんでした";
+
 const GLOBAL = ["global"] as const;
-const BUFFER = ["global", "language", "buffer"] as const;
 const WINDOW = ["global", "window"] as const;
 /** A fact of the buffer: its value starts as the file's. */
 const FACT = ["buffer"] as const;
+
+const WRAPS = "長い行を折り返して表示する";
+const LIGHTS_THE_SEARCH = "最後の検索に一致したものをすべて強調する";
 
 const bool = (description: string) =>
   ({ type: "boolean", description }) as const;
@@ -52,21 +58,21 @@ export const EDITOR_SETTINGS = [
     key: "editor.tab_width",
     schema: whole("タブの幅（桁数）。", 1),
     default: 4,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description: "タブが占める桁数（Vim の 'tabstop'）。",
   },
   {
     key: "editor.indent_width",
     schema: whole("インデント 1 段の桁数。", 1),
     default: 4,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description: "`>>` と自動インデントが使う桁数（Vim の 'shiftwidth'）。",
   },
   {
     key: "editor.insert_spaces",
     schema: bool("スペースでインデントする。"),
     default: true,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "インデントと `<Tab>` がスペースを入れる（Vim の 'expandtab'）。",
   },
@@ -74,7 +80,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.text_width",
     schema: whole("`gq` と入力で折り返す桁。0 なら折り返さない。", 0),
     default: 0,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "入力で折り返す桁（0: 折り返さない）と `gq` で整える桁（0: 79）（Vim の 'textwidth'）。",
   },
@@ -84,7 +90,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.auto_wrap_text",
     schema: bool("テキスト幅を超えて入力すると行を折る。"),
     default: true,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "`editor.text_width` を超えて入力すると行を折る（Vim の 'formatoptions' t）。",
   },
@@ -92,7 +98,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.auto_wrap_comments",
     schema: bool("コメントでテキスト幅を超えて入力すると折る。"),
     default: true,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "行コメントで `editor.text_width` を超えて入力すると折り、次の行をコメントの先頭記号で始める（Vim の 'formatoptions' c）。",
   },
@@ -100,7 +106,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.comment_leader_on_enter",
     schema: bool("コメント内の Enter でコメントを続ける。"),
     default: false,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "挿入モードで行コメント内の `<CR>` は、新しい行をその先頭記号で始める（Vim の 'formatoptions' r）。",
   },
@@ -108,7 +114,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.comment_leader_on_open",
     schema: bool("コメント上の `o` と `O` でコメントを続ける。"),
     default: false,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "行コメント上の `o` と `O` は、新しい行をその先頭記号で始める（Vim の 'formatoptions' o）。",
   },
@@ -116,7 +122,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.format_comments",
     schema: bool("`gq` でコメントを整形する。"),
     default: true,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "`gq` と `gw` は行コメントを理解する: 段落は先頭記号を保ち、先頭記号が変わるか先頭記号だけの行で段落が終わる（Vim の 'formatoptions' q）。",
   },
@@ -124,7 +130,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.format_numbered_lists",
     schema: bool("`gq` と折り返しで番号付きリストの項目を字下げする。"),
     default: false,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "番号（`1.` `2)` `3:`）で始まる行は段落を始め、折り返した行は番号のあとの文字にそろう（Vim の 'formatoptions' n）。",
   },
@@ -132,7 +138,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.format_second_line_indent",
     schema: bool("`gq` は段落を 2 行目に合わせて字下げする。"),
     default: false,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "`gq` と `gw` は段落の行に、1 行目ではなく 2 行目の字下げを与える（Vim の 'formatoptions' 2）。",
   },
@@ -140,7 +146,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.trailing_blank_continues_paragraph",
     schema: bool("空白で終わる行は段落を続ける。"),
     default: false,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "行が空白で終わる間は段落が続き、`gq` と折り返しはその空白を保つ（Vim の 'formatoptions' w）。",
   },
@@ -148,7 +154,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.auto_wrap_long_lines",
     schema: bool("もとから長すぎる行も入力で折り返す。"),
     default: true,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "挿入を始めた行が既に `editor.text_width` より長くても、入力で折り返す（オフ: Vim の 'formatoptions' l）。",
   },
@@ -156,7 +162,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.break_at_multibyte",
     schema: bool("CJK の文字の間で行を折ってよい。"),
     default: false,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "折り返しと `gq` は、CJK の文章に要るとおり U+00FF より上の文字の前後で行を折ってよい。禁則は守る（`、` `。` `」` の前、`「` `（` のあとでは折らない）（Vim の 'formatoptions' m）。",
   },
@@ -164,7 +170,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.hang_punctuation",
     schema: bool("閉じる句読点 1 つはテキスト幅からはみ出してよい。"),
     default: true,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "`editor.break_at_multibyte` のとき、行頭に置けない句読点（`。` `、`）は、手前で行を折る代わりに `editor.text_width` からはみ出してよい（オフ: Vim の 'formatoptions' ]）。",
   },
@@ -172,7 +178,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.break_after_one_letter_word",
     schema: bool("1 文字の語のあとで行を折ってよい。"),
     default: true,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "折り返しと `gq` は 1 文字の語で行を終えてよい（オフ: Vim の 'formatoptions' 1。その語の前で折る）。",
   },
@@ -180,7 +186,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.break_after_single_spaced_period",
     schema: bool("ピリオドのあとの 1 つのスペースで行を折ってよい。"),
     default: true,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "折り返しと `gq` は `.` のあとの 1 つのスペースで折ってよい（オフ: Vim の 'formatoptions' p。文の間にスペースを 2 つ置く文章のため）。",
   },
@@ -188,7 +194,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.join_removes_comment_leader",
     schema: bool("コメント行を連結すると先頭記号を消す。"),
     default: true,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "`J`、`gJ`、`:join` は、行コメントで終わる行に連結した行コメントの先頭記号を消す（Vim の 'formatoptions' j）。",
   },
@@ -199,7 +205,7 @@ export const EDITOR_SETTINGS = [
       values: ["always", "unless_both", "unless_either"],
     },
     default: "always",
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "`J` と `gq` が連結した行の間、U+00FF より上の文字が接するところに入れるスペース: `always` はいつも。`unless_both` は両方がマルチバイトか、片方が CJK の句読点なら入れない（Vim の 'formatoptions' B）。`unless_either` は片方がマルチバイトなら入れない（Vim の 'formatoptions' M）。",
   },
@@ -208,7 +214,7 @@ export const EDITOR_SETTINGS = [
     // Vim's `octal` and `unsigned` do nothing here, so they are refused rather than ignored.
     schema: words("数として扱う形式。", ["bin", "hex", "alpha"]),
     default: "bin,hex",
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "`CTRL-A` と `CTRL-X` が数として扱うもの: `bin`、`hex`、`alpha` のカンマ区切り（Vim の 'nrformats'）。",
   },
@@ -216,7 +222,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.quote_escape",
     schema: text("引用符をエスケープする文字。"),
     default: "\\",
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "`i\"` の中で引用符をエスケープする文字（Vim の 'quoteescape'）。",
   },
@@ -232,7 +238,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.fix_end_of_line",
     schema: bool("最終行を改行で終えて書く。"),
     default: true,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "`editor.end_of_line` によらず最終行を改行で終えて書く（Vim の 'fixendofline'）。",
   },
@@ -277,10 +283,10 @@ export const EDITOR_SETTINGS = [
   },
   {
     key: "editor.wrap",
-    schema: bool("長い行を折り返して表示する。"),
+    schema: bool(`${WRAPS}。`),
     default: true,
     scopes: WINDOW,
-    description: "長い行を折り返して表示する（Vim の 'wrap'）。",
+    description: `${WRAPS}（Vim の 'wrap'）。`,
   },
   {
     key: "editor.line_numbers",
@@ -358,11 +364,10 @@ export const EDITOR_SETTINGS = [
   },
   {
     key: "editor.highlight_search",
-    schema: bool("最後の検索に一致したものをすべて強調する。"),
+    schema: bool(`${LIGHTS_THE_SEARCH}。`),
     default: false,
     scopes: GLOBAL,
-    description:
-      "最後の検索に一致したものをすべて強調する（Vim の 'hlsearch'）。",
+    description: `${LIGHTS_THE_SEARCH}（Vim の 'hlsearch'）。`,
   },
   {
     key: "editor.incremental_search",
@@ -423,7 +428,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.completion.auto",
     schema: bool("入力中に補完を開く。"),
     default: false,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "挿入モードで入力すると補完メニューを開く（Neovim の 'autocomplete'）。",
   },
@@ -433,7 +438,7 @@ export const EDITOR_SETTINGS = [
     // Not Neovim's (its 'completeopt' has no `noselect`): nobody wants
     // `:w<CR>` to run the `:wall` the menu shows first (`docs/editor.md` "Settings").
     default: false,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "補完メニューを最初の項目を選んだ状態で開く。オフ（既定）なら `<C-n>` `<C-p>` `<Tab>` で選ぶまで何も選ばれず、誰も選んでいない項目を `<CR>` が確定することはない（Vim の 'completeopt' で `noselect` なしとあり）。",
   },
@@ -441,7 +446,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.completion.documentation",
     schema: bool("選んだ項目の説明をメニューの横に出す。"),
     default: true,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "選んだ補完項目の説明をメニューの横に出す（Vim の 'completeopt' `popup`）。",
   },
@@ -449,7 +454,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.diagnostics.underline",
     schema: bool("診断の範囲に下線を引く。"),
     default: true,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "診断の範囲に、その重大度の色で下線を引く（Neovim の `vim.diagnostic.config` `underline`）。",
   },
@@ -457,7 +462,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.diagnostics.signs",
     schema: bool("行のいちばん重い重大度をサインの列に出す。"),
     default: true,
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "行のいちばん重い重大度を、ウインドウの左、行番号の横の列にアイコンで出す（Neovim の `vim.diagnostic.config` `signs`）。",
   },
@@ -465,7 +470,7 @@ export const EDITOR_SETTINGS = [
     key: "editor.diagnostics.virtual_text",
     schema: { type: "enum", values: ["off", "current_line", "all"] },
     default: "off",
-    scopes: BUFFER,
+    scopes: BUFFER_SCOPES,
     description:
       "行の診断を行末のあとに出す: `off`、カーソルの行だけ（`current_line`）、すべての行（`all`）（Neovim の `vim.diagnostic.config` `virtual_text`）。",
   },
@@ -511,12 +516,8 @@ export function fileName(key: string): string {
 
 /** The settings `[editor]` in `settings.toml` takes: those admitting the global scope. */
 export const FILE_SETTINGS: readonly SettingDeclaration[] =
-  EDITOR_SETTINGS.filter((s) =>
-    (s.scopes as readonly string[]).includes("global"),
-  );
+  EDITOR_SETTINGS.filter((s) => isOneOf(s.scopes, "global"));
 
 /** The settings `[language.<id>.editor]` takes: those admitting the language scope. */
 export const LANGUAGE_FILE_SETTINGS: readonly SettingDeclaration[] =
-  EDITOR_SETTINGS.filter((s) =>
-    (s.scopes as readonly string[]).includes("language"),
-  );
+  EDITOR_SETTINGS.filter((s) => isOneOf(s.scopes, "language"));

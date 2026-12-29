@@ -1,8 +1,9 @@
 /**
- * The entries of a tar, as it says them: what DevHub unpacks here is read in
- * Node, and no `tar` is run (`docs/bundled-binaries.md`). Which kinds of entry
- * are taken is its caller's (`extensions/tgz.ts`,
- * `languageServers/archive.ts`).
+ * A tar's entries, read as it says them and written: what DevHub unpacks and
+ * packs here goes through Node, and no `tar` is run
+ * (`docs/bundled-binaries.md`). Which kinds of entry are taken is its caller's
+ * (`extensions/tgz.ts`, `languageServers/archive.ts`, and the build's
+ * `scripts/fetch-binaries.mjs`, which imports this file as it is).
  */
 
 import { posix } from "node:path";
@@ -70,15 +71,23 @@ function paxRecords(bytes: Uint8Array): Record<string, string> {
 	return records;
 }
 
+/** A regular file of an archive. */
+export interface TarFile {
+	/** Relative, `/`-separated, normalised. */
+	readonly path: string;
+	readonly bytes: Uint8Array;
+	readonly executable: boolean;
+}
+
 /**
  * Every entry of `tar`, in order, long names (GNU's, pax's) put on the entry
  * they are of. A pax header is refused with `noPax`, its sentence, where one
- * is given.
+ * is given. It returns where the entries end.
  */
 export function* tarRecords(
 	tar: Uint8Array,
 	noPax?: string,
-): Generator<TarRecord> {
+): Generator<TarRecord, number> {
 	let offset = 0;
 	let longName: string | undefined;
 	let longLink: string | undefined;
@@ -107,13 +116,13 @@ export function* tarRecords(
 		// Only ustar has a prefix there.
 		const prefix =
 			field(header, 257, 5) === "ustar" ? field(header, 345, 155) : "";
-		const short = field(header, 0, 100);
+		const short = field(header, 0, PATH_BYTES);
 		yield {
 			name:
 				pax["path"] ??
 				longName ??
 				(prefix === "" ? short : `${prefix}/${short}`),
-			link: pax["linkpath"] ?? longLink ?? field(header, 157, 100),
+			link: pax["linkpath"] ?? longLink ?? field(header, 157, PATH_BYTES),
 			type,
 			executable: (octal(header, 100, 8) & 0o111) !== 0,
 			body,
@@ -122,4 +131,80 @@ export function* tarRecords(
 		longName = undefined;
 		longLink = undefined;
 	}
+	return offset;
+}
+
+/** Where `tar`'s entries end, and what is appended to it goes. */
+export function tarEnd(tar: Uint8Array): number {
+	const records = tarRecords(tar);
+	let next = records.next();
+	while (next.done !== true) next = records.next();
+	return next.value;
+}
+
+/** What closes an archive. */
+export const TAR_END = new Uint8Array(BLOCK * 2);
+
+/** How many bytes a header has for a name, and for a link's target. */
+const PATH_BYTES = 100;
+
+/** Whether a header has room for `path` and the NUL that ends it: a longer one is a pax record. */
+export const fitsHeader = (path: string): boolean =>
+	Buffer.byteLength(path) < PATH_BYTES;
+
+/** An entry's header: owner 0, time 0, so one tree is always the same bytes. */
+export function tarHeader(
+	name: string,
+	type: string,
+	size: number,
+	mode: number,
+	link = "",
+): Uint8Array {
+	const block = new Uint8Array(BLOCK);
+	const put = (text: string, start: number, length: number): void => {
+		const bytes = new TextEncoder().encode(text);
+		if (bytes.length > length)
+			throw new Error(`"${text}" is too long for a tar header`);
+		block.set(bytes, start);
+	};
+	const number = (value: number, start: number, length: number): void => {
+		put(`${value.toString(8).padStart(length - 1, "0")}\0`, start, length);
+	};
+	put(name, 0, PATH_BYTES);
+	number(mode, 100, 8);
+	number(0, 108, 8);
+	number(0, 116, 8);
+	number(size, 124, 12);
+	number(0, 136, 12);
+	put("        ", 148, 8);
+	put(type, 156, 1);
+	put(link, 157, PATH_BYTES);
+	put("ustar\x0000", 257, 8);
+	let sum = 0;
+	for (const byte of block) sum += byte;
+	put(`${sum.toString(8).padStart(6, "0")}\0 `, 148, 8);
+	return block;
+}
+
+/** An entry's bytes, filled up to whole blocks. */
+export function padded(bytes: Uint8Array): Uint8Array[] {
+	const rest = bytes.length % BLOCK;
+	return rest === 0 ? [bytes] : [bytes, new Uint8Array(BLOCK - rest)];
+}
+
+/** The mode of a file out of an archive, or in one: of what it had, only whether it runs is kept. */
+export function fileMode(executable: boolean): number {
+	return executable ? 0o755 : 0o644;
+}
+
+/** One regular file, as an archive holds it. */
+export function tarFile(
+	name: string,
+	bytes: Uint8Array,
+	executable: boolean,
+): Uint8Array[] {
+	return [
+		tarHeader(name, "0", bytes.length, fileMode(executable)),
+		...padded(bytes),
+	];
 }

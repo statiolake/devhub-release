@@ -6,12 +6,17 @@
  * settings.
  */
 
+import { sha256Hex } from "../../model/sha256.js";
 import { isRecord } from "../../model/record.js";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { KeptFile } from "../storage/keptFile.js";
 import type { FileSaid } from "../storage/fileSaid.js";
-import { JsonShapeRefused } from "../storage/jsonFile.js";
+import {
+	eachRead,
+	JsonShapeRefused,
+	type LeaveOut,
+} from "../storage/jsonFile.js";
+import { named } from "../../model/cutText.js";
 import type { SaidStates } from "./noticeBoard.js";
 import { USER_DATA_FILES } from "../storage/recordFiles.js";
 
@@ -56,14 +61,22 @@ export class SaidNotices implements SaidStates {
 }
 
 function hashOf(state: string): string {
-	return createHash("sha256").update(state).digest("hex");
+	return sha256Hex(state);
 }
 
-function decodeSaid(value: unknown): Map<string, string> {
-	if (
-		!isRecord(value) ||
-		Object.values(value).some((one) => typeof one !== "string")
-	)
+function decodeSaid(value: unknown, leaveOut: LeaveOut): Map<string, string> {
+	if (!isRecord(value))
 		throw new JsonShapeRefused("it is not a hash for each notice said");
-	return new Map(Object.entries(value as Record<string, string>));
+	return new Map(
+		eachRead(
+			Object.entries(value),
+			leaveOut,
+			([key]) => `前に伝えた通知（${named(key)}）`,
+			([key, hash]) => {
+				if (typeof hash !== "string")
+					throw new JsonShapeRefused("its hash is not a text");
+				return [key, hash];
+			},
+		),
+	);
 }

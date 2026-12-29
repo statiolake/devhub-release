@@ -1,10 +1,12 @@
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { knownItem } from "../../model/github.testKit.js";
 import { linkKey, type KnownItem } from "../../model/github.js";
 import { describe, expect, it } from "vitest";
 import { CardGoneError } from "./cardGone.js";
-import { TASKS_FILE, TaskStore } from "./taskStore.js";
+import { TaskStore } from "./taskStore.js";
+import { TASKS_FILE } from "../../model/tasksFile.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTempDir } from "../../model/temp.testKit.js";
@@ -14,7 +16,6 @@ import {
 	assignmentWorkflows,
 	readBack,
 	ISSUE_URL,
-	tick,
 	causes,
 	world,
 	issue,
@@ -113,8 +114,8 @@ describe("a migrated task's pull requests, once GitHub is read", () => {
 		});
 		run.invariant.items = [item(I2, [], { relatedUnknown: "cut short" })];
 		run.service.githubPolled();
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect(store.task(taskId(1))).toMatchObject({ issue: I2, pulls: [P1] });
 		expect(run.logs.join("\n")).toContain(
 			`[devhub] orchestrator: %1's pull request ${P2} was detached: it is not on GitHub or not this token's to read (`,
@@ -129,7 +130,7 @@ describe("a migrated task's pull requests, once GitHub is read", () => {
 		// One that may pass (P1: a timeout) stays, and is not asked again
 		// this launch.
 		run.service.githubPolled();
-		await tick();
+		await nextMoment();
 		expect(store.task(taskId(1))).toMatchObject({ pulls: [P1] });
 		expect(run.logs.join("\n")).not.toContain(
 			`pull request ${P1} was detached`,
@@ -142,7 +143,6 @@ describe("a migrated task's pull requests, once GitHub is read", () => {
 });
 
 describe("cards read again before a refusal by state (readCards fresh)", () => {
-	const settle = () => new Promise((resolve) => setImmediate(resolve));
 	it("reads every card of the task again, read or not", async () => {
 		const reads: string[] = [];
 		const run = world({
@@ -158,7 +158,7 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 		});
 		run.later(1_000);
 		// The pass's own re-read before telling aside.
-		await settle();
+		await loopTurn();
 		const before = reads.length;
 		await run.service.cardReads.readCards({
 			operation: "task done",
@@ -193,9 +193,9 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 		// Someone else took the card on GitHub; the cache does not know yet.
 		mine = false;
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		expect(reads).toContain(ISSUE_URL);
 		// The move into the paused state is said, once, as a fact
 		// (card_held); nothing asks the leader to drive the task.
@@ -234,9 +234,9 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 			);
 		run.later(1_000);
 		expect(notices()).toEqual([]);
-		await settle();
+		await loopTurn();
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		expect(reads).toEqual([ISSUE_URL]);
 		expect(notices()).toHaveLength(1);
 		expect(notices()[0]).toContain("start_member");
@@ -257,7 +257,7 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 		});
 		run.later(1_000);
 		// The pass's own re-read before telling aside.
-		await settle();
+		await loopTurn();
 		const before = reads.length;
 		await run.service.cardReads.readCards({
 			operation: "task done",
@@ -309,8 +309,8 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 	/** A pass, and the reads on demand it started settled. */
 	const sweep = async (run: ReturnType<typeof world>, ms = 61_000) => {
 		run.later(ms);
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 	};
 
 	it("reads an unread card on demand within the pass, once while in flight, and raises nothing", async () => {
@@ -440,8 +440,8 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		// more, the same report stands.
 		const before = reads;
 		run.service.troubles.handleTrouble(raised!.id, "retry");
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect(reads).toBeGreaterThan(before);
 		await sweep(run);
 		expect(causes(run)).toEqual([["github", [task.id]]]);
@@ -451,7 +451,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		// Read at last: over at once.
 		run.invariant.items = [issueAt(OTHER)];
 		run.invariant.due = { read: [], unread: [] };
-		run.invariant.readAt.set(linkKey(OTHER), run.clock.now);
+		run.invariant.readAt.set(linkKey(OTHER), run.clock.now());
 		await sweep(run);
 		expect(causes(run)).toEqual([]);
 	});
@@ -488,15 +488,15 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		const before = reads;
 		run.invariant.due = { read: [], unread: [OTHER] };
 		notice.retry!();
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect(reads).toBe(before + 1);
 		expect(notices(run)).toEqual([key]);
 		answers = true;
 		run.invariant.due = { read: [], unread: [] };
 		notice.retry!();
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect(reads).toBe(before + 2);
 		expect(notices(run)).toEqual([]);
 	});
@@ -533,7 +533,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		const run = world({
 			items: [],
 			store: readBack(first),
-			start: first.clock.now,
+			start: first.clock.now(),
 			readCard: failing(),
 			ports: { troubleRaised: (report) => alerts.push(report.id) },
 		});
@@ -556,7 +556,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		const run = world({
 			items: [issueAt(OTHER)],
 			store: readBack(first),
-			start: first.clock.now,
+			start: first.clock.now(),
 			mode: "off",
 			readCard: failing(),
 		});
@@ -567,7 +567,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		run.invariant.readAt.set(linkKey(OTHER), raised!.at - 1);
 		await sweep(run);
 		expect(causes(run)).toEqual([["github", [task.id]]]);
-		run.invariant.readAt.set(linkKey(OTHER), run.clock.now);
+		run.invariant.readAt.set(linkKey(OTHER), run.clock.now());
 		await sweep(run);
 		expect(run.service.troubles.trouble(raised!.id)?.handled?.how).toBe("over");
 	});
@@ -694,7 +694,7 @@ describe("a line about no task, its cards read again before it goes", () => {
 		run.later(61_000);
 		expect(reads).toEqual([ISSUE_URL]);
 		expect(untracked(run)).toEqual([]);
-		await tick();
+		await nextMoment();
 		expect(untracked(run)).toEqual([]);
 		expect(
 			run.store.rows().filter((one) => one.kind === "untracked_issue"),
@@ -704,12 +704,12 @@ describe("a line about no task, its cards read again before it goes", () => {
 		run.invariant.items = [issue()];
 		run.later(61_000);
 		expect(untracked(run)).toEqual([]);
-		await tick();
+		await nextMoment();
 		expect(reads).toEqual([ISSUE_URL, ISSUE_URL]);
 		expect(untracked(run)).toEqual([expect.stringContaining(ISSUE_URL)]);
 		run.routerDone();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(reads).toHaveLength(2);
 		expect(untracked(run)).toHaveLength(1);
 	});
@@ -720,15 +720,19 @@ describe("a line about no task, its cards read again before it goes", () => {
 			{ title: "一度目", issue: ISSUE_URL },
 			Date.now(),
 		);
-		run.store.complete(first.id, "マスターの「完了」", Date.now());
+		run.store.close(
+			first.id,
+			{ how: "完了", note: "マスターの「完了」" },
+			Date.now(),
+		);
 		const task = run.store.createTask(
 			{ title: "二度目", issue: ISSUE_URL },
 			Date.now(),
 		);
-		run.store.drop([task.id], Date.now());
+		run.store.close(task.id, { how: "外す" }, Date.now());
 		run.invariant.items = [issue(), other()];
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		const [text] = untracked(run);
 		const lines = text!.split("\n");
 		const at = lines.findIndex((line) => line.startsWith(ISSUE_URL));
@@ -752,7 +756,7 @@ describe("a line about no task, its cards read again before it goes", () => {
 		run.invariant.due = { read: [], unread: [] };
 		run.invariant.items = [issue(), other()];
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(untracked(run)).toEqual([expect.stringContaining(ISSUE_URL)]);
 		expect(untracked(run)[0]).not.toContain(OTHER);
 		const key = `orchestrator:github_unread:${linkKey(OTHER)}`;
@@ -763,7 +767,7 @@ describe("a line about no task, its cards read again before it goes", () => {
 		run.routerDone();
 		answers = true;
 		run.later(SWEEP_INTERVAL_MS);
-		await tick();
+		await nextMoment();
 		expect(untracked(run)).toHaveLength(2);
 		expect(untracked(run)[1]).toContain(OTHER);
 		expect(untracked(run)[1]).not.toContain(ISSUE_URL);
@@ -786,12 +790,12 @@ describe("a line about no task, its cards read again before it goes", () => {
 		});
 		run.invariant.items = [issue()];
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(untracked(run)).toEqual([]);
 		expect(run.notices.size).toBe(0);
 		limited = false;
 		run.later(SWEEP_INTERVAL_MS);
-		await tick();
+		await nextMoment();
 		expect(untracked(run)).toHaveLength(1);
 	});
 
@@ -813,14 +817,14 @@ describe("a line about no task, its cards read again before it goes", () => {
 		);
 		run.invariant.items = urls.map((url) => issueAt(url));
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(reads).toBe(10);
 		for (const done of answer.splice(0)) done();
-		await tick();
+		await nextMoment();
 		expect(reads).toBe(12);
 		expect(untracked(run)).toEqual([]);
 		for (const done of answer.splice(0)) done();
-		await tick();
+		await nextMoment();
 		expect(untracked(run)).toHaveLength(1);
 		for (const url of urls) expect(untracked(run)[0]).toContain(url);
 	});
@@ -848,14 +852,14 @@ describe("a line about no task, its cards read again before it goes", () => {
 			run.store.rows().filter((one) => one.kind === "gate_overdue");
 		run.service.modes.setMode("off");
 		run.later(2 * H);
-		await tick();
+		await nextMoment();
 		expect(rows()).toHaveLength(1);
 		expect(reads).toEqual([]);
 		run.service.modes.setMode("full");
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(reads).toEqual(["https://github.com/acme/app/issues/9"]);
 		expect(rows()).toEqual([]);
 		expect(run.sent.join("\n")).not.toContain("[devhub.gate_overdue]");

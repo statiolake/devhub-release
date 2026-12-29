@@ -14,7 +14,7 @@
 .mac-popup {
   min-height: var(--control-height);
   padding: 0 var(--space-2);
-  border: 1px solid var(--line);
+  border: var(--hairline) solid var(--line);
   border-radius: var(--radius-medium);
   background-color: var(--field);
   color: var(--primary);
@@ -36,6 +36,7 @@
 }
 
 .mac-field:disabled,
+.mac-field:has(> input:disabled),
 .mac-popup:disabled {
   border-color: var(--line-soft);
   background-color: var(--field-disabled);
@@ -78,6 +79,15 @@
 .mac-field[data-size="panel"] {
   padding: var(--space-3);
   border-radius: var(--radius-large);
+}
+
+/* A field for a message is as tall as what is in it, up to the window's share,
+   then it scrolls. The browser does the measuring (`field-sizing`): a script
+   would measure a pooled pane, mounted hidden, before it has a width. */
+.mac-field-grows {
+  max-height: calc(var(--window-share) * var(--window-height));
+  field-sizing: content;
+  resize: none;
 }
 
 /*
@@ -137,7 +147,7 @@
   flex: none;
   margin: 0;
   appearance: none;
-  border: 1px solid var(--line);
+  border: var(--hairline) solid var(--line);
   border-radius: var(--radius-small);
   background: var(--field);
   transition:
@@ -209,8 +219,7 @@
   height: var(--space-4);
   border-radius: var(--radius-pill);
   background: var(--thumb);
-  transition: transform calc(var(--motion-fast) * var(--motion-travel))
-    var(--ease-standard);
+  transition: transform var(--motion-move);
 }
 
 .mac-switch:checked {

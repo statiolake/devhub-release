@@ -15,19 +15,15 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  running,
+  aRunningTask,
+  aSubagentInfo,
+} from "../../model/conversation.testKit";
 import { applyEvent } from "../../model/transcriptFold";
-import {
-  entryId,
-  type ConversationEvent,
-  type RunningTask,
-} from "../../model/conversation";
+import { entryId, type RunningTask } from "../../model/conversation";
 import { backgroundSentence, type BackgroundRow } from "./BackgroundTasks";
-import {
-  draw,
-  entry,
-  fakeActions,
-  installResizeObserver,
-} from "./surface.testKit";
+import { paneWidth, draw, entry, fakeActions } from "./surface.testKit";
 import { WIDE_PANE_PX } from "./subagentLayout";
 import {
   assistant,
@@ -38,31 +34,21 @@ import {
 } from "./transcripts.fixture";
 
 beforeAll(() => {
-  installResizeObserver();
   Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(cleanup);
 
-const SERVER: RunningTask = {
-  id: "b1",
-  kind: "shell",
+const SERVER: RunningTask = aRunningTask({
   title: "Start the dev server",
   call: entryId("tool:dev"),
-  startedAt: undefined,
   stoppable: true,
-};
-const RESEARCH: RunningTask = {
+});
+const RESEARCH: RunningTask = aRunningTask({
   id: "a1",
   kind: "subagent",
   title: "Research the parser",
-  call: undefined,
-  startedAt: undefined,
   stoppable: true,
-};
-
-function running(...tasks: RunningTask[]): ConversationEvent {
-  return { type: "background-tasks", tasks };
-}
+});
 
 function withTasks(...tasks: RunningTask[]) {
   return foldedTranscript([
@@ -186,26 +172,23 @@ describe("the background tasks line", () => {
 });
 
 describe("a subagent among the background tasks", () => {
-  const SURVEY: RunningTask = {
+  const SURVEY: RunningTask = aRunningTask({
     id: "a2",
     kind: "subagent",
     title: "Survey the parsers",
     call: entryId("tool:survey"),
-    startedAt: undefined,
     stoppable: true,
-  };
+  });
   const WORKING = foldedTranscript([
     entryEvent(
       tool("tool:survey", "Agent: Survey the parsers", {
         name: "エージェント",
         status: "succeeded",
-        spawns: {
+        spawns: aSubagentInfo({
           label: "survey",
           prompt: "survey them",
-          model: undefined,
           state: "running",
-          takesMessages: false,
-        },
+        }),
       }),
     ),
     entryEvent(
@@ -214,29 +197,9 @@ describe("a subagent among the background tasks", () => {
     running(SURVEY),
   ]);
 
-  /** A pane of a given width, as every ResizeObserver reports it. */
-  function paneWidth(width: number) {
-    globalThis.ResizeObserver = class {
-      constructor(private readonly callback: ResizeObserverCallback) {}
-      observe(target: Element) {
-        this.callback(
-          [
-            {
-              target,
-              contentRect: { width },
-            } as unknown as ResizeObserverEntry,
-          ],
-          this as unknown as ResizeObserver,
-        );
-      }
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
-  }
-
+  const own = globalThis.ResizeObserver;
   afterEach(() => {
-    delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
-    installResizeObserver();
+    globalThis.ResizeObserver = own;
   });
 
   it("fills the pane when opened, in a narrow pane and a wide one alike, and Back returns to the conversation", () => {
@@ -290,14 +253,12 @@ describe("how long a background task has run", () => {
 });
 
 describe("stopping a background task", () => {
-  const TEAMMATE: RunningTask = {
+  const TEAMMATE: RunningTask = aRunningTask({
     id: "teammate:reviewer",
     kind: "teammate",
     title: "reviewer",
-    call: undefined,
-    startedAt: undefined,
     stoppable: { reason: "A teammate can't be stopped from here." },
-  };
+  });
 
   function item(title: string): HTMLElement {
     const list = screen.getByRole("list", { name: "バックグラウンドタスク" });

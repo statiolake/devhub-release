@@ -1,10 +1,7 @@
 # The command line: decision records
 
 Why the command line (`docs/keybindings.md` "The command line") and the
-words of `devhub --tell` (`docs/devhub-cli.md` "Words") are as they are.
-Append-only, the oldest first: a record is never edited to match a later
-change; a later decision is a new record that names the one it changes. The
-specifications say only what is, and name no record.
+words of `devhub --tell` (`docs/devhub-cli.md` "Words") are as they are. How a record is kept: [README](../README.md#decision-records).
 
 ## What an argument is follows from its declared type, never from its text
 

@@ -14,6 +14,8 @@
  * follow this source's own readings alone.
  */
 
+import { isWebUrl } from "../../model/outsideLinks.js";
+import { projectKey, sameProject } from "../../model/projectRef.js";
 import {
 	type GitHubItem,
 	gitHubItemKey,
@@ -21,9 +23,11 @@ import {
 	type ItemBoard,
 	type KnownItem,
 	linkKey,
+	isOpenAndMine,
 } from "../../model/github.js";
 import type { ItemAsker, ItemLearned } from "../shell/githubItemKeeper.js";
 import { type GitHubReading, type PullReading } from "./githubReading.js";
+import type { RestSignals } from "./githubFreshness.js";
 import { itemAhead } from "./itemAhead.js";
 
 /**
@@ -48,7 +52,7 @@ export interface KnownItemsPorts {
 	/** Whether a complete pass has been read since `forget`. */
 	readonly passed: () => boolean;
 	/** What REST says of an item beyond its reading (`RestSignals`). */
-	readonly signals: (item: GitHubItem) => Pick<KnownItem, "conflict" | "asked">;
+	readonly signals: (item: GitHubItem) => RestSignals;
 }
 
 export class KnownItems {
@@ -126,11 +130,16 @@ export class KnownItems {
 			this.#onDemand.delete(key);
 			this.#refreshed.delete(key);
 			this.#linkedItems.set(key, item);
-			this.#linkedReadAt.set(key, at);
-			this.#itemReadAt.set(key, at);
+			this.#readByUrl(key, at);
 		}
 		this.#tell([...reading.linked.values()], reading.pulls, askedAt);
 		this.#tookDetails(reading.pulls, at);
+	}
+
+	/** The item of `key` was read by its URL at `at`. */
+	#readByUrl(key: string, at: number): void {
+		this.#linkedReadAt.set(key, at);
+		this.#itemReadAt.set(key, at);
 	}
 
 	/** A page of the search, asked at `askedAt`, gave `items` at `at`. */
@@ -172,8 +181,7 @@ export class KnownItems {
 			const key = linkKey(url);
 			this.#refreshed.set(key, item);
 			this.#onDemand.delete(key);
-			this.#linkedReadAt.set(key, at);
-			this.#itemReadAt.set(key, at);
+			this.#readByUrl(key, at);
 			if (this.#linkedItems.has(key)) this.#linkedItems.set(key, item);
 		}
 		this.#tell([...reading.linked.values()], reading.pulls, askedAt);
@@ -194,8 +202,7 @@ export class KnownItems {
 	): void {
 		this.#onDemandViewer = viewer;
 		this.#onDemand.set(key, item);
-		this.#linkedReadAt.set(key, at);
-		this.#itemReadAt.set(key, at);
+		this.#readByUrl(key, at);
 		const pulls = new Map(
 			details === undefined ? [] : [[details.nodeId, details]],
 		);
@@ -321,11 +328,12 @@ export class KnownItems {
 
 	/** The newest reading of `key` by itself, not of the search. */
 	#byItself(key: string): KnownItem | undefined {
-		return (
-			this.#onDemand.get(key) ??
-			this.#refreshed.get(key) ??
-			this.#linkedItems.get(key)
-		);
+		return this.#reread(key) ?? this.#linkedItems.get(key);
+	}
+
+	/** What a read on demand, or a refresh, found of `key`: newer than the search's. */
+	#reread(key: string): KnownItem | undefined {
+		return this.#onDemand.get(key) ?? this.#refreshed.get(key);
 	}
 
 	/**
@@ -421,10 +429,7 @@ export class KnownItems {
 				return;
 			out.set(item.nodeId, { item, boards });
 		};
-		// What a read on demand, or a refresh, found is newer than the search's.
-		const newest = (key: string, item: KnownItem) =>
-			this.#onDemand.get(key) ?? this.#refreshed.get(key) ?? item;
-		for (const item of found) add(newest(gitHubItemKey(item), item));
+		for (const item of found) add(this.#reread(gitHubItemKey(item)) ?? item);
 		const searched = this.#searchedKeys();
 		// One the search gave until it was closed is held by the reading that
 		// saw it close (`#refreshed`), not yet by a pass's.
@@ -433,7 +438,7 @@ export class KnownItems {
 			if (item !== undefined) add(item);
 		}
 		for (const item of this.beyond()?.kept ?? [])
-			add(newest(gitHubItemKey(item), item));
+			add(this.#reread(gitHubItemKey(item)) ?? item);
 		// A card an operation read on demand counts even before its link is
 		// written (`task link`, a gate's task): it was asked for.
 		for (const item of this.#onDemand.values()) add(item, true);
@@ -467,19 +472,14 @@ export class KnownItems {
 
 	/** The registered Projects as one key: which set a search was read under. */
 	projectsKey(): string {
-		return JSON.stringify(
-			this.ports
-				.boards()
-				.map((ref) => ref.trim().toLowerCase())
-				.sort(),
-		);
+		return JSON.stringify(this.ports.boards().map(projectKey).sort());
 	}
 
 	/** The items managed agents are linked to: URL key → URL. */
 	linked(): Map<string, string> {
 		const out = new Map<string, string>();
 		for (const url of this.ports.linked())
-			if (/^https?:\/\//u.test(url.trim())) out.set(linkKey(url), url.trim());
+			if (isWebUrl(url.trim())) out.set(linkKey(url), url.trim());
 		return out;
 	}
 
@@ -526,12 +526,7 @@ export class KnownItems {
 			count: count - gave.size,
 			kept: [...(this.found() ?? []), ...(this.beyond()?.kept ?? [])]
 				.map((item) => this.#itemOf(gitHubItemKey(item)) ?? item)
-				.filter(
-					(item) =>
-						!gave.has(item.nodeId) &&
-						isItemOpen(item.state) &&
-						item.assignedToMe === true,
-				),
+				.filter((item) => !gave.has(item.nodeId) && isOpenAndMine(item)),
 		};
 	}
 
@@ -541,13 +536,16 @@ export class KnownItems {
 		return new Map([...this.linked()].filter(([key]) => !searched.has(key)));
 	}
 
-	/** Open pull requests that are observed as cards in their own right. */
+	/** The open pull requests among them. */
+	openPulls(): readonly KnownItem[] {
+		return (this.relevant() ?? []).flatMap(({ item }) =>
+			item.kind === "pull" && isItemOpen(item.state) ? [item] : [],
+		);
+	}
+
+	/** Open pull requests that are observed as cards in their own right, by node id. */
 	watchedPulls(): string[] {
-		const ids = new Set<string>();
-		for (const { item } of this.relevant() ?? []) {
-			if (item.kind === "pull" && isItemOpen(item.state)) ids.add(item.nodeId);
-		}
-		return [...ids];
+		return [...new Set(this.openPulls().map((item) => item.nodeId))];
 	}
 
 	/** An item as last read (`relevant`'s newest), by URL key, read by any path. */
@@ -599,9 +597,7 @@ function registeredOf(
 	refs: readonly string[],
 ): readonly ItemBoard[] {
 	return boards.flatMap((board) => {
-		const ref = refs.find(
-			(one) => one.toLowerCase() === board.ref.toLowerCase(),
-		);
+		const ref = refs.find((one) => sameProject(one, board.ref));
 		return ref === undefined ? [] : [{ ...board, ref }];
 	});
 }

@@ -1,7 +1,15 @@
 /** The WebSocket the CDP endpoint speaks. */
 
+import type { IncomingMessage } from "node:http";
+import { Duplex } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { acceptKey, decodeFrame, encodeFrame } from "./websocket.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+import {
+	acceptKey,
+	acceptWebSocket,
+	decodeFrame,
+	encodeFrame,
+} from "./websocket.js";
 
 describe("the WebSocket the CDP endpoint speaks", () => {
 	it("answers the handshake as RFC 6455 says", () => {
@@ -54,5 +62,45 @@ describe("the WebSocket the CDP endpoint speaks", () => {
 			Buffer.from([0x81, 126, 1, 44]),
 		);
 		expect(encodeFrame(1, Buffer.alloc(70_000))[1]).toBe(127);
+	});
+
+	it("takes a message in many frames, and refuses one larger together than a frame may be", () => {
+		const written: Buffer[] = [];
+		const socket = new Duplex({
+			read: () => undefined,
+			write: (chunk: Buffer, _encoding, done) => {
+				written.push(chunk);
+				done();
+			},
+		});
+		const connection = acceptWebSocket(
+			fakeOf<IncomingMessage>("IncomingMessage", {
+				headers: { "sec-websocket-key": "k", upgrade: "websocket" },
+			}),
+			socket,
+			Buffer.alloc(0),
+		)!;
+		const said: string[] = [];
+		let closed = false;
+		connection.onMessage((text) => said.push(text));
+		connection.onClose(() => {
+			closed = true;
+		});
+		/** One frame, not the message's last: its first (text) or one after. */
+		const part = (opcode: 0 | 1, payload: Buffer) => {
+			const frame = encodeFrame(opcode, payload);
+			frame[0] = opcode;
+			return frame;
+		};
+		socket.emit("data", part(1, Buffer.from("a")));
+		socket.emit("data", encodeFrame(0, Buffer.from("b")));
+		expect(said).toEqual(["ab"]);
+		const half = Buffer.alloc(33 * 1024 * 1024);
+		socket.emit("data", part(1, half));
+		expect(closed).toBe(false);
+		socket.emit("data", part(0, half));
+		expect(closed).toBe(true);
+		expect(said).toEqual(["ab"]);
+		expect(written.at(-1)!.readUInt16BE(2)).toBe(1009);
 	});
 });

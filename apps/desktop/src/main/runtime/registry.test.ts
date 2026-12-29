@@ -2,6 +2,7 @@
  * The one switch, and the fact that it is the only one.
  */
 
+import { aPtyLaunch } from "../terminal/pty.testKit.js";
 import { deliveredDirectory } from "./machineHome.js";
 import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -262,16 +263,9 @@ describe("a host's runtime let go of", () => {
 		await letGoOfMachines();
 		for (const runtime of [there, at("later-box")])
 			expect(() =>
-				(runtime as SshRuntime).ptyPlan({
-					file: "/bin/cat",
-					args: [],
-					cwd: "/",
-					cols: 80,
-					rows: 24,
-					pixelWidth: 0,
-					pixelHeight: 0,
-					env: {},
-				}),
+				(runtime as SshRuntime).ptyPlan(
+					aPtyLaunch({ file: "/bin/cat", cwd: "/", cols: 80, rows: 24 }),
+				),
 			).toThrow("DevHub is quitting");
 	});
 });

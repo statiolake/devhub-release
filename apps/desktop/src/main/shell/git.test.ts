@@ -2,6 +2,7 @@
  * How the git DevHub runs is run, and what one that failed says.
  */
 
+import { anExecResult } from "../runtime/runtime.testKit.js";
 import { join } from "node:path";
 import { TRUSTING } from "./gitRepository.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -14,7 +15,9 @@ import { localRuntime } from "../runtime/registry.js";
 import type { ExecRequest, ExecResult, Runtime } from "../runtime/runtime.js";
 import { PortFailure } from "../terminal/ports.js";
 import { fetchOriginFirst } from "./gitCheckouts.js";
+import { notAsAsked } from "./folderInGit.js";
 import { runGit, saysNoRepository } from "./git.js";
+import { TOO_OLD } from "./gitGuard.js";
 import {
 	command,
 	repository,
@@ -54,14 +57,13 @@ describe("a git that says there is no repository", () => {
 			names: {},
 			environment: () => Promise.resolve({}),
 			exec: () =>
-				Promise.resolve({
-					stdout: Buffer.alloc(0),
-					stderr: Buffer.from(
-						"fatal: not a git repository (or any parent up to mount point /mnt)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n",
-					),
-					code: 128,
-					signal: null,
-				}),
+				Promise.resolve(
+					anExecResult({
+						code: 128,
+						stderr:
+							"fatal: not a git repository (or any parent up to mount point /mnt)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n",
+					}),
+				),
 			ptyPlan: undefined,
 			deepestExisting: undefined,
 			linkAt: () => Promise.resolve(undefined),
@@ -112,20 +114,36 @@ describe("the environment git runs in", () => {
 		return { runtime, seen };
 	}
 
-	const ok = (stdout = ""): ExecResult => ({
-		code: 0,
-		signal: null,
-		stdout: Buffer.from(stdout),
-		stderr: Buffer.from(""),
-	});
-	const refused = (stderr: string): ExecResult => ({
-		code: 128,
-		signal: null,
-		stdout: Buffer.from(""),
-		stderr: Buffer.from(stderr),
-	});
+	const ok = (stdout = ""): ExecResult =>
+		anExecResult({ stdout: stdout, stderr: "" });
+	const refused = (stderr: string): ExecResult =>
+		anExecResult({
+			code: 128,
+			stdout: "",
+			stderr: Buffer.from(stderr),
+		});
 	const NO_USERNAME =
 		"fatal: could not read Username for 'https://github.com': No such device or address";
+
+	it("is the host's in the refusal of a git too old for an untrusted folder, which names it", async () => {
+		const { runtime, seen } = host(() => ({ ...ok(), code: TOO_OLD }));
+		const untrusting = {
+			runtime,
+			git: "/usr/bin/git",
+			trust: { ...TRUSTING, trusted: () => Promise.resolve(false) },
+		};
+		const failure = await runGit(untrusting, ["status"], {
+			cwd: "/home/u/devhub",
+		}).catch((error: unknown) => error);
+		expect(errorWire(failure).summary).toMatch(
+			/^example-host の Git が古いため、/u,
+		);
+		// The reading alone was asked: the command itself never ran.
+		expect(seen).toHaveLength(1);
+		expect(notAsAsked("", runtime, "/x").wire.summary).toContain(
+			"example-host の Git を 2.31 以降に",
+		);
+	});
 
 	it("is the host's own for a host's git, even one resolved to an absolute path", async () => {
 		const { runtime, seen } = host(() => ok());
@@ -266,7 +284,7 @@ describe("the environment git runs in", () => {
 			request.argv[1] === "remote"
 				? ok("origin\n")
 				: request.argv[1] === "rev-parse"
-					? ok("/home/u/devhub/.git\n")
+					? ok("\n/home/u/devhub/.git\n/home/u/devhub/.git\nfalse\n")
 					: refused(`${NO_USERNAME}\n`),
 		);
 		const failure = await fetchOriginFirst(

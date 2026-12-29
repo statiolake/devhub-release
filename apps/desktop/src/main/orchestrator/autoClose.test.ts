@@ -1,14 +1,13 @@
+import { nextMoment } from "../../model/waiting.testKit.js";
+import { HandClock } from "../../model/clock.testKit.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
+import type { DoneWorkspace } from "../../model/doneWorkspace.js";
 import { describe, expect, it } from "vitest";
-import {
-	AutoCloser,
-	autoCloseLogLine,
-	type DoneWorkspace,
-} from "./autoClose.js";
+import { AutoCloser, autoCloseLogLine } from "./autoClose.js";
 
 function harness(initial: DoneWorkspace[]) {
 	let done = initial;
-	const timers: { ms: number; run: () => void; cancelled: boolean }[] = [];
+	const clock = new HandClock();
 	const closed: string[] = [];
 	const released: string[] = [];
 	const notes: { line: string; event: Record<string, unknown> }[] = [];
@@ -25,15 +24,7 @@ function harness(initial: DoneWorkspace[]) {
 			reasons = next;
 		},
 		note: (line, event) => notes.push({ line, event }),
-		setTimer: (ms, run) => {
-			const timer = { ms, run, cancelled: false };
-			timers.push(timer);
-			return {
-				cancel: () => {
-					timer.cancelled = true;
-				},
-			};
-		},
+		after: clock.after,
 	});
 	return {
 		closer,
@@ -41,10 +32,10 @@ function harness(initial: DoneWorkspace[]) {
 			done = next;
 		},
 		fire: async () => {
-			for (const timer of timers.splice(0)) if (!timer.cancelled) timer.run();
-			await new Promise((resolve) => setTimeout(resolve, 0));
+			clock.advance(60_000);
+			await nextMoment();
 		},
-		timers,
+		clock,
 		closed,
 		released,
 		notes,
@@ -70,12 +61,12 @@ describe("a managed Workspace whose work is done", () => {
 		const run = harness([done({ worktree: { branch: "12-fix", ahead: 2 } })]);
 		run.closer.observe();
 		expect(run.closed).toEqual([]);
-		expect(run.timers.map((one) => one.ms)).toEqual([60_000]);
+		expect(run.clock.waits).toEqual([60_000]);
 		await run.fire();
 		expect(run.closed).toEqual(["w"]);
 		// Unpushed commits and leftovers do not keep it: said in the log.
 		expect(run.notes[0]!.line).toBe(
-			"[workspace.auto_closed] app_12: 完了して 60 秒、閉じた; 未コミットの変更 2 件を破棄 (a.txt, b/c.ts); ブランチ 12-fix に未 push のコミット 2 件 (ブランチは残る)",
+			"[workspace.auto_closed] app_12: 完了して 1 分、閉じた; 未コミットの変更 2 件を破棄 (a.txt, b/c.ts); ブランチ 12-fix に未 push のコミット 2 件 (ブランチは残る)",
 		);
 		expect(run.notes[0]!.event).toMatchObject({
 			type: "workspace.auto_closed",
@@ -168,6 +159,6 @@ describe("a managed Workspace whose work is done", () => {
 
 it("says the folder it kept", () => {
 	expect(autoCloseLogLine(done(), { kept: "/projects/app" }, 60_000)).toBe(
-		"[workspace.auto_closed] app_12: 完了して 60 秒、閉じた; フォルダ /projects/app は残した",
+		"[workspace.auto_closed] app_12: 完了して 1 分、閉じた; フォルダ /projects/app は残した",
 	);
 });

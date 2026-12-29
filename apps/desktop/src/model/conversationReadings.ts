@@ -4,6 +4,10 @@
  * second time.
  */
 
+import { fencedCode } from "./markdownCode.js";
+import { sameList } from "./sameList.js";
+import type { AgentStop } from "./agentReading.js";
+import { keyOfContext } from "./contextKey.js";
 import { toolCallLine } from "./toolCallWords.js";
 import {
   type AssistantEntry,
@@ -22,11 +26,16 @@ import {
   type RequestSubject,
   type PlanStep,
   isGoing,
+  isTold,
+  originOf,
+  type RequestId,
 } from "./conversation.js";
+import { denialWithWords } from "./requestChoices.js";
 import { usageLimitSaid } from "./providerWords.js";
 import { type UsageWindow, usedUpReset } from "./usage.js";
 import type { AgentStatus } from "./agentStatus.js";
 import { clearOf, standingOf, mayStop } from "./conversationStanding.js";
+import { isRunning } from "./conversation.js";
 
 // ---------------------------------------------------------------------------
 // Readings. Pure derivations the reconcile round and the page both take from
@@ -37,18 +46,17 @@ export function sameRunningTasks(
   one: readonly RunningTask[],
   other: readonly RunningTask[],
 ): boolean {
-  return (
-    one.length === other.length &&
-    one.every(
-      (task, index) =>
-        task.id === other[index]!.id &&
-        task.kind === other[index]!.kind &&
-        task.title === other[index]!.title &&
-        task.call === other[index]!.call &&
-        task.startedAt === other[index]!.startedAt &&
-        task.ended === other[index]!.ended &&
-        sameStoppable(task.stoppable, other[index]!.stoppable),
-    )
+  return sameList(
+    one,
+    other,
+    (task, was) =>
+      task.id === was.id &&
+      task.kind === was.kind &&
+      task.title === was.title &&
+      task.call === was.call &&
+      task.startedAt === was.startedAt &&
+      task.ended === was.ended &&
+      sameStoppable(task.stoppable, was.stoppable),
   );
 }
 
@@ -123,7 +131,7 @@ export function resumeAfterStopMessage(kind: TurnStop["kind"]): string {
  * that refused to start or that DevHub could not read, which stopped no turn.
  */
 export interface TurnStop {
-  readonly kind: "sign_in" | "failed";
+  readonly kind: Exclude<AgentStop["kind"], "devhub">;
   /** What the provider or the CLI said of it. */
   readonly detail: string;
 }
@@ -217,6 +225,10 @@ export function limitOver(resetsAt: number | undefined, now: number): boolean {
   return resetsAt !== undefined && now >= limitOverAt(resetsAt);
 }
 
+/** Whether the last turn that ended failed. */
+export const endedFailed = (transcript: Transcript): boolean =>
+  lastEnd(transcript)?.outcome === "failed";
+
 /** How the last turn ended, whether another runs since or not; undefined while none has. */
 export function lastEnd(transcript: Transcript): TurnEndEntry | undefined {
   const { entries } = transcript;
@@ -228,7 +240,7 @@ export function lastEnd(transcript: Transcript): TurnEndEntry | undefined {
 }
 
 /** The end of the last turn, while the conversation stands there: no turn runs. */
-function standingEnd(transcript: Transcript): TurnEndEntry | undefined {
+export function standingEnd(transcript: Transcript): TurnEndEntry | undefined {
   return turnRuns(transcript) ? undefined : lastEnd(transcript);
 }
 
@@ -293,7 +305,7 @@ export function goesOnFrom(transcript: Transcript): EntryId | undefined {
  * the request to answer, what is asked in Markdown, and the CLI's choices.
  */
 export interface PermissionAsk {
-  readonly request: string;
+  readonly request: RequestId;
   /** What is asked: the tool, the command, the files, the CLI's reason. */
   readonly what: string;
   readonly choices: readonly RequestChoice[];
@@ -310,8 +322,7 @@ function cut(text: string): string {
 
 /** `text` as a code block, cut to what the board takes: its Markdown is not read. */
 export function fenced(text: string, lang = ""): string {
-  const ticks = /`{3,}/u.test(text) ? "~~~~" : "```";
-  return `${ticks}${lang}\n${cut(text)}\n${ticks}`;
+  return fencedCode(cut(text), lang);
 }
 
 /**
@@ -320,8 +331,13 @@ export function fenced(text: string, lang = ""): string {
  * task's leader answers it (docs/orchestrator.md, "The kinds").
  */
 export interface QuestionAsk {
-  readonly request: string;
+  readonly request: RequestId;
   readonly questions: readonly Question[];
+}
+
+/** What an Agent's question is about, in a word or two: its first question's heading. */
+export function askHeading(ask: Pick<QuestionAsk, "questions">): string {
+  return ask.questions[0]?.header ?? "質問";
 }
 
 /** The first open request that is a question (never a permission prompt). */
@@ -348,9 +364,7 @@ export function declineQuestions(
   words: string,
 ): RequestAnswer | undefined {
   if (request.subject.kind !== "question") return undefined;
-  const decline = request.choices.find(
-    (one) => one.tone === "deny" && one.takesText,
-  );
+  const decline = denialWithWords(request.choices);
   if (decline !== undefined)
     return { kind: "choice", choiceId: decline.id, text: words };
   return {
@@ -483,7 +497,7 @@ export function conversationStatus(transcript: Transcript): AgentStatus {
     case "written":
     case "background":
     case "rest":
-      if (lastEnd(transcript)?.outcome === "failed") return "error";
+      if (endedFailed(transcript)) return "error";
       return transcript.backgroundTasks.length > 0 ? "background" : "idle";
   }
 }
@@ -499,6 +513,26 @@ interface TurnStarter {
   readonly line: string | undefined;
 }
 
+/** What the Agent left running beside its turns. */
+export const BACKGROUND_TASKS = "バックグラウンドタスク";
+export const backgroundTasksCounted = (count: number): string =>
+  `${BACKGROUND_TASKS} ${String(count)} 件`;
+
+/**
+ * What has been written since the last turn ended, the newest first; with
+ * `before`, what the turn whose end is that entry wrote.
+ */
+export function* ofThisTurn(
+  { entries }: Transcript,
+  before = entries.length,
+): Generator<Exclude<TranscriptEntry, TurnEndEntry>> {
+  for (let index = before - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (entry.kind === "turn-end") return;
+    yield entry;
+  }
+}
+
 /**
  * What started the turn that runs, or is about to: the last top-level message
  * since the last turn's end. Until one is drawn, it is the oldest message
@@ -507,15 +541,13 @@ interface TurnStarter {
  * (`HeldState` `going`).
  */
 function turnStarter(transcript: Transcript): TurnStarter | undefined {
-  const { state, pending, entries, sending } = transcript;
+  const { state, pending, sending } = transcript;
   if (standingOf(transcript) === "going") {
-    const { text, devhub } = pending.find(isGoing)!;
-    return { origin: devhub?.origin ?? "person", line: text };
+    const going = pending.find(isGoing)!;
+    return { origin: originOf(going), line: going.text };
   }
   if (turnOf(state) !== "running") return undefined;
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]!;
-    if (entry.kind === "turn-end") break;
+  for (const entry of ofThisTurn(transcript)) {
     if (entry.parent !== null) continue;
     if (entry.kind === "user") return { origin: entry.origin, line: undefined };
     if (entry.kind === "answer") return { origin: undefined, line: undefined };
@@ -567,6 +599,9 @@ export function isGroupTurn(transcript: Transcript): boolean {
   return turnStarter(transcript)?.origin === "group";
 }
 
+const isOwnCompaction = (entry: TranscriptEntry): boolean =>
+  entry.kind === "compaction" && entry.parent === null;
+
 /**
  * Which context a message sent now lands in, as a key that changes exactly
  * when the model's context starts afresh: another session (a `/resume` to
@@ -581,18 +616,15 @@ export function isGroupTurn(transcript: Transcript): boolean {
 export function contextKey(transcript: Transcript): string {
   const { state, entries } = transcript;
   let compactions = 0;
-  for (const entry of entries)
-    if (entry.kind === "compaction" && entry.parent === null) compactions += 1;
-  let compacting = turnOf(state) === "running" && isMaintenanceTurn(transcript);
-  for (let index = entries.length - 1; compacting && index >= 0; index -= 1) {
-    const entry = entries[index]!;
-    if (entry.kind === "turn-end") break;
-    if (entry.kind === "compaction" && entry.parent === null)
-      compacting = false;
-  }
-  return `${transcript.session.sessionId ?? "-"}:${String(
-    compactions + (compacting ? 1 : 0),
-  )}`;
+  for (const entry of entries) if (isOwnCompaction(entry)) compactions += 1;
+  const compacting =
+    turnOf(state) === "running" &&
+    isMaintenanceTurn(transcript) &&
+    ![...ofThisTurn(transcript)].some(isOwnCompaction);
+  return keyOfContext({
+    session: transcript.session.sessionId,
+    compactions: compactions + (compacting ? 1 : 0),
+  });
 }
 
 /**
@@ -622,12 +654,11 @@ export function conversationActivity(
       return undefined;
     return backgroundTasks.length === 1
       ? runningTaskWords(backgroundTasks[0]!)
-      : `バックグラウンドタスク ${String(backgroundTasks.length)} 件`;
+      : backgroundTasksCounted(backgroundTasks.length);
   }
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
-    if (entry.kind === "tool" && entry.status === "running")
-      return toolCallLine(entry, transcript.session.cwd);
+    if (isRunning(entry)) return toolCallLine(entry, transcript.session.cwd);
   }
   const plan = latestPlan(transcript)?.steps;
   return plan?.find((step) => step.status === "in_progress")?.text;
@@ -674,8 +705,7 @@ export function turnAnswers(
     open.delete(whose);
   };
   for (const entry of entries) {
-    if (entry.kind === "turn-end" || (entry.kind === "user" && !entry.parent))
-      end(null);
+    if (entry.kind === "turn-end" || isTold(entry)) end(null);
     else if (
       entry.kind === "assistant" &&
       entry.blocks.some((block) => block.kind === "text")
@@ -702,8 +732,7 @@ export function rewindTargets(transcript: Transcript): ReadonlySet<EntryId> {
     return NO_TARGETS;
   return new Set(
     entries.flatMap((entry) =>
-      entry.kind === "user" &&
-      entry.parent === null &&
+      isTold(entry) &&
       (entry.origin === "person" ||
         entry.origin === "after-limit" ||
         entry.origin === "after-stop") &&

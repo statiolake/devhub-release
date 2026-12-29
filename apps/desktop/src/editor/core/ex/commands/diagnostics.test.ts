@@ -3,46 +3,18 @@
  * fake `LspHost`.
  */
 
+import { nextMoment } from "../../../../model/waiting.testKit";
+import { aDiagnostic } from "../../../../model/languageRequests.testKit";
 import { machineFile } from "../../../../model/workspaceFile";
-import { FakeTree, oneWindow } from "../../tree.testKit";
+import { must, FakeTree, oneWindow } from "../../tree.testKit";
 import { describe, expect, it } from "vitest";
 import type { FileDiagnostics, LspHost } from "../../context";
-import type { Diagnostic } from "../../../../model/languageRequests";
 import { editBuffer } from "../../../session/buffers";
-import {
-  currentBuffer,
-  type Session,
-  type SessionStep,
-} from "../../../session/model";
+import { currentBuffer } from "../../../session/model";
 import { openPath } from "../../../session/open";
 import { listedPlace } from "../../listLine";
 import { vim } from "../../vim.testKit";
 import { diagnostics } from "./diagnostics";
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
-
-const flush = () => new Promise<void>((r) => setTimeout(r, 0));
-
-const d = (
-  line: number,
-  column: number,
-  severity: Diagnostic["severity"],
-  message: string,
-  extra: Partial<Diagnostic> = {},
-): Diagnostic => ({
-  range: {
-    startLineNumber: line,
-    startColumn: column,
-    endLineNumber: line,
-    endColumn: column + 1,
-  },
-  severity,
-  message,
-  ...extra,
-});
 
 function setup(files: readonly FileDiagnostics[] | Error) {
   let s = must(
@@ -78,7 +50,7 @@ describe(":diagnostics", () => {
       {
         file: { on: "machine", path: "/w/a.rs" },
         diagnostics: [
-          d(1, 6, "error", "mismatched types\nexpected i32", {
+          aDiagnostic(1, 6, "error", "mismatched types\nexpected i32", {
             source: "rustc",
             code: "E0308",
           }),
@@ -86,12 +58,12 @@ describe(":diagnostics", () => {
       },
       {
         file: { on: "machine", path: "/w/b.rs" },
-        diagnostics: [d(3, 2, "warning", "unused")],
+        diagnostics: [aDiagnostic(3, 2, "warning", "unused")],
       },
     ]);
     v.keys(":diagnostics<CR>");
     expect(v.engine.waiting).toBe(true);
-    await flush();
+    await nextMoment();
     expect(asked).toEqual(["diagnostics"]);
     await tree.made();
     const list = currentBuffer(session.state).list;
@@ -112,13 +84,13 @@ describe(":diagnostics", () => {
   it("says when there are none, and a host's failure is the command's error", async () => {
     const none = setup([]);
     none.v.keys(":diagnostics<CR>");
-    await flush();
+    await nextMoment();
     expect(none.v.engine.message?.text).toBe(
       "ワークスペースに診断はありません",
     );
     const failing = setup(new Error("host gone"));
     failing.v.keys(":diagnostics<CR>");
-    await flush();
+    await nextMoment();
     expect(failing.v.engine.message).toMatchObject({
       text: "E: DevHub: host gone",
       error: true,

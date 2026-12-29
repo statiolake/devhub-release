@@ -1,8 +1,9 @@
+import { codeOf } from "./domainError.testKit.js";
 import { taskId, type TaskId } from "./orchestrationIds.js";
 import type { PageId } from "./pageId.js";
 import { aPageId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
-import { addRunningAgent } from "./agents.testKit.js";
+import { codex, mine, addRunningAgent } from "./agents.testKit.js";
 import { AppModel, wantsAttention } from "./appModel.js";
 import {
   focus as focusPane,
@@ -11,18 +12,17 @@ import {
   single,
   split,
 } from "./layoutTree.js";
-import { allPanes } from "./layoutShape.js";
+import { allPanes, paneShown } from "./layoutShape.js";
 import {
   drawn,
   localWorkspace,
   SCRATCH_PATH,
   scratchModel,
 } from "./workspaces.testKit.js";
-import { AgentProfile } from "./agentProfile.js";
 import type { AgentFailure } from "./agentFailure.js";
-import { agentId, agentProfileId, workspaceId } from "./ids.js";
+import { agentId, workspaceId } from "./ids.js";
 import { containerAttachment } from "./container.js";
-import { DomainError, DomainErrorCode } from "./domainError.js";
+import { DomainErrorCode } from "./domainError.js";
 import { NO_INJECTION } from "./agentReading.js";
 import { Workspace } from "./workspace.js";
 import { workspaceLocation } from "./location.js";
@@ -35,22 +35,6 @@ const WS_B = workspaceId("550e8400-e29b-41d4-a716-446655440001");
 const WS_C = workspaceId("550e8400-e29b-41d4-a716-4466554400c3");
 const AG_A = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 const AG_B = agentId("550e8400-e29b-41d4-a716-4466554400a1");
-
-const codex = AgentProfile.create(
-  agentProfileId("codex"),
-  "Codex",
-  "codex",
-  "codex",
-);
-
-function codeOf(run: () => unknown): DomainErrorCode | undefined {
-  try {
-    run();
-  } catch (error) {
-    return error instanceof DomainError ? error.code : undefined;
-  }
-  return undefined;
-}
 
 /** Scratch, as a context: the model's own daily-folder Workspace. */
 function scratchOf(model: AppModel): NavigationContext {
@@ -277,9 +261,10 @@ describe("selection", () => {
     model.agentExited(AG_A);
     const layout = model.terminalLayout(WS_A);
     const tab = layout?.tabs[layout.active];
-    expect(
-      allPanes(layout!).find((pane) => pane.id === tab?.focused),
-    ).toMatchObject({ of: "agent", page: AG_B });
+    expect(paneShown(layout, tab?.focused)).toMatchObject({
+      of: "agent",
+      page: AG_B,
+    });
     expect(model.selection.context).toEqual({ kind: "agent", agentId: AG_B });
     // Being there is reading it, and coming back to the Workspace is to it.
     expect(model.agent(AG_B)?.unread).toBeUndefined();
@@ -363,7 +348,7 @@ describe("ordinals", () => {
       single({ id: aPageId("rterm0001"), of: "agent", page: AG_A }),
     );
     const label = () =>
-      model.snapshot().workspaces[1].terminalLabels["rterm0001"];
+      model.snapshot().workspaces[1].terminalLabels[aPageId("rterm0001")];
     expect(label()).toBe("Codex");
     model.renameAgent(AG_A, "Investigator");
     expect(label()).toBe("Investigator");
@@ -1601,12 +1586,7 @@ describe("managed: one flag, for Agents and Workspaces", () => {
 
   it("never puts a terminal Agent under management, and keeps one kept so from before until it is taken out", () => {
     const model = modelWith([WS_A, "/dev/a"]);
-    addRunningAgent(
-      model,
-      WS_A,
-      AG_A,
-      AgentProfile.create(agentProfileId("mine"), "Mine", "custom", "my-agent"),
-    );
+    addRunningAgent(model, WS_A, AG_A, mine);
     expect(() => model.setAgentManaged(AG_A, true)).toThrow(
       "TERMINAL_AGENT_UNMANAGEABLE",
     );
@@ -2171,12 +2151,7 @@ describe("the Agent beside a Workspace's pages (`agents.beside`)", () => {
   it("is never one that takes no words, whatever was selected last", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(model, WS_A, AG_A, codex);
-    addRunningAgent(
-      model,
-      WS_A,
-      AG_B,
-      AgentProfile.create(agentProfileId("mine"), "Mine", "custom", "my-agent"),
-    );
+    addRunningAgent(model, WS_A, AG_B, mine);
     model.selectContext({ kind: "agent", agentId: AG_B });
     expect(model.agentBeside(WS_A)).toBe(AG_A);
     // It is still the one the person is with: what is about that Agent

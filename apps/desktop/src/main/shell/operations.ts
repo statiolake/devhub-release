@@ -34,6 +34,10 @@ import {
 } from "./operationDeadline.js";
 import type { SecretsWiring } from "./secretsWiring.js";
 
+const INNER_WORK = "DevHub の内部処理";
+
+export const RETRIED_AFTER_SIGNUP = "登録したあとの再試行";
+
 /**
  * How long the page waits for a deferred operation before it is a failure.
  *
@@ -106,7 +110,7 @@ export class Operations {
 		} catch (error) {
 			// Which intent is the program's word: on the log.
 			console.error(`[devhub] own intent ${intent.type} failed`);
-			this.#ports.notices.sayFailure("DevHub の内部処理")(error);
+			this.#ports.notices.sayFailure(INNER_WORK)(error);
 		}
 	}
 
@@ -349,7 +353,7 @@ export class Operations {
 							}
 							// Which effect is the program's word: on the log.
 							console.error(`[devhub] effect ${effect.kind} failed`);
-							this.#ports.notices.sayFailure("DevHub の内部処理", {
+							this.#ports.notices.sayFailure(INNER_WORK, {
 								key,
 							})(error);
 						},
@@ -463,7 +467,7 @@ export class Operations {
 			if (secret !== undefined)
 				this.#ports.secrets.desk.then(secret, () => {
 					void this.onceRegistered(request).catch(
-						this.#ports.notices.sayFailure("登録したあとの再試行"),
+						this.#ports.notices.sayFailure(RETRIED_AFTER_SIGNUP),
 					);
 				});
 			throw error;

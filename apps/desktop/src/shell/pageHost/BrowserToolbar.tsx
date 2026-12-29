@@ -3,14 +3,13 @@
  * and its new tab.
  */
 
+import { useInnerWidth } from "../onResize";
+import { HAND_BACK_LABEL, TAKE_OVER_LABEL } from "../../model/noticeWords";
+import { setApart } from "../../ipc/contextMenu";
+import type { ShownTab } from "../../model/browserStates";
 import { containerLabel, keeps } from "../../model/browserContainer";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { flushSync } from "react-dom";
-import type {
-  BrowserChromeWire,
-  BrowserTabWire,
-  PageHostAction,
-} from "../../ipc/pageHost";
+import { useRef, type ReactNode } from "react";
+import type { BrowserChromeWire, PageHostAction } from "../../ipc/pageHost";
 import { openRowMenu, type RowMenuItem } from "../components/sidebar/rowMenu";
 import { useDropped } from "../components/useDropped";
 import {
@@ -35,6 +34,8 @@ import {
   type BrowserCommandId,
 } from "../../model/browserCommands";
 import { commandLabel } from "../../model/commands";
+import { named } from "../components/named";
+import { operatedBy } from "./pageName";
 
 /**
  * What a browser pane's buttons run: its commands (`BrowserCommandId`), and
@@ -130,9 +131,7 @@ function NewTabSplit({
             run(command);
           },
         })),
-        ...left.map((item, index) =>
-          index === 0 ? { ...item, separatorBefore: true as const } : item,
-        ),
+        ...setApart(left),
       ],
       { x: box.left, y: box.bottom },
     );
@@ -182,7 +181,7 @@ export function BrowserToolbar({
 }: {
   readonly browser: BrowserChromeWire;
   /** The tab its pane shows: what its buttons act on. */
-  readonly tab: BrowserTabWire;
+  readonly tab: ShownTab;
   readonly act: (action: PageHostAction) => void;
   /**
    * The keys back to the page: what was done in the toolbar is done, and a
@@ -257,22 +256,7 @@ export function BrowserToolbar({
   const labelOf = (one: MenuCommand) =>
     named(nameOf(one), one === pick && picking ? "browser_stop" : one.command);
   const row = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const element = row.current;
-    if (element === null) return undefined;
-    setWidth(element.clientWidth);
-    // Before the paint: a pane dragged narrower never shows a cut button.
-    const observer = new ResizeObserver(() => {
-      flushSync(() => {
-        setWidth(element.clientWidth);
-      });
-    });
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
+  const width = useInnerWidth(row);
   const container = keeps(tab.container)
     ? undefined
     : containerLabel(tab.container, tab.owner);
@@ -379,7 +363,7 @@ function Driving({
   if (state === "idle") return null;
   const operated = state === "operated";
   const who = operated
-    ? `${tabInFront(browser)?.actor ?? "エージェント"} が操作中`
+    ? operatedBy(tabInFront(browser)?.actor ?? "エージェント")
     : state === "asked"
       ? "あなたの操作待ち"
       : "あなたが操作中";
@@ -390,7 +374,7 @@ function Driving({
     operated && browser.lastAction !== undefined
       ? `: ${browser.lastAction}`
       : "";
-  const name = operated ? "引き継ぐ" : "返す";
+  const name = operated ? TAKE_OVER_LABEL : HAND_BACK_LABEL;
   return (
     <>
       {gone.has("who") ? null : (
@@ -398,7 +382,7 @@ function Driving({
           className="browser-who"
           title={operated ? `${who}${last}` : undefined}
         >
-          <span className="browser-who-dot" />
+          <span className="mac-dot" />
           {said}
         </span>
       )}
@@ -440,9 +424,8 @@ function IconButton({
     <button
       type="button"
       className="mac-icon-button browser-icon"
-      aria-label={label}
+      {...named(label)}
       aria-pressed={pressed}
-      title={label}
       disabled={disabled}
       onClick={onClick}
     >

@@ -80,7 +80,9 @@
  * keeps them on disk, with their tasks, is `main/orchestrator/taskStore.ts`.
  */
 
-import { cutTo } from "./cutText.js";
+import { isOneOf } from "./oneOf.js";
+import { refuse } from "./escalationChecks.js";
+import { cutTo, onOneLine } from "./cutText.js";
 import { type AgentId } from "./ids.js";
 import { type Reported, unreleased } from "./screening.js";
 import { escalationRef } from "./raised.js";
@@ -90,6 +92,7 @@ import {
   type EscalationId,
   type TaskId,
   isNumbered,
+  taskId,
 } from "./orchestrationIds.js";
 import type { Reason } from "./refusal.js";
 import { withoutPictureReference } from "./escalationVisuals.js";
@@ -106,7 +109,6 @@ import {
   type SpecialButton,
 } from "./escalationKinds.js";
 import {
-  refuse,
   RECOMMENDATION_LIMIT,
   checkNote,
   checkOptions,
@@ -143,8 +145,8 @@ export type EscalationScreener =
       readonly reason: Reason;
     };
 
-export function isScreenerVerdict(value: string): value is ScreenerVerdict {
-  return (SCREENER_VERDICTS as readonly string[]).includes(value);
+export function isScreenerVerdict(value: unknown): value is ScreenerVerdict {
+  return isOneOf(SCREENER_VERDICTS, value);
 }
 
 /** Where one that has not ended stands: what `escalation list --state` takes. */
@@ -155,7 +157,7 @@ const ESCALATION_STATES = [...PENDING_STATES, "answered", "withdrawn"] as const;
 export type EscalationState = (typeof ESCALATION_STATES)[number];
 
 export function isEscalationState(value: unknown): value is EscalationState {
-  return (ESCALATION_STATES as readonly unknown[]).includes(value);
+  return isOneOf(ESCALATION_STATES, value);
 }
 
 /** What "yes" means: the recommendation, safe to carry out on its own. */
@@ -228,6 +230,13 @@ export interface PersonWords {
    */
   readonly pictures?: readonly string[];
 }
+
+/**
+ * Up to this many other open escalations are listed with an answer as they
+ * are: past it, listing them all costs the leader turn more than a `quick_text`
+ * run to pick from them.
+ */
+export const LISTED_WITHOUT_NARROWING = 5;
 
 /** An open escalation, as an answer names another it may settle. */
 export type OtherEscalation = Pick<Escalation, "id" | "taskId" | "title">;
@@ -411,7 +420,7 @@ export function standsForCondition(
 
 /** Whether `one` was raised by DevHub on `condition`. */
 export function raisedOn(one: Escalation, condition: Condition): boolean {
-  return one.condition !== undefined && sameCondition(one.condition, condition);
+  return sameCondition(one.condition, condition);
 }
 
 /**
@@ -421,7 +430,7 @@ export function raisedOn(one: Escalation, condition: Condition): boolean {
  * raised twice.
  */
 export function standsFor(one: Escalation, condition: Condition): boolean {
-  return (isPending(one) || isDraft(one)) && raisedOn(one, condition);
+  return isUnsettled(one) && raisedOn(one, condition);
 }
 
 /**
@@ -452,7 +461,7 @@ export const CAUSE_WORDS_LIMIT = 160;
  * sentence, and the line at `CAUSE_WORDS_LIMIT`; `…` where it was cut.
  */
 function shortCause(words: string): string {
-  const flat = words.replace(/\s+/gu, " ").trim();
+  const flat = onOneLine(words);
   const end = flat.indexOf("。");
   const first = end === -1 ? flat : flat.slice(0, end);
   const cut = cutTo(first, CAUSE_WORDS_LIMIT);
@@ -509,7 +518,7 @@ export function isPending(escalation: Escalation): boolean {
  * what 回答待ち reads).
  */
 export function escalatedOn(escalations: readonly Escalation[]): boolean {
-  return escalations.some((one) => isPending(one) || isDraft(one));
+  return escalations.some(isUnsettled);
 }
 
 /** The task's draft (`Escalation.draft`): not shown, not closed. */
@@ -525,6 +534,21 @@ export function isHeld(escalation: Escalation): boolean {
   return isDraft(escalation) && escalation.draft?.held !== undefined;
 }
 
+/** Neither answered nor withdrawn: pending, or a draft. */
+export function isUnsettled(escalation: Escalation): boolean {
+  return closedAt(escalation) === undefined;
+}
+
+/** What the person has been asked and is not over: pending, or held back since (`isHeld`). */
+export function isAsked(escalation: Escalation): boolean {
+  return isPending(escalation) || isHeld(escalation);
+}
+
+/** Whether it is read before the person sees it: by the screener, or the leader. */
+export function isScreened(escalation: Escalation): boolean {
+  return escalationState(escalation) === "screening";
+}
+
 export function isOpen(escalation: Escalation): boolean {
   return escalationState(escalation) === "open";
 }
@@ -534,40 +558,37 @@ export function closedAt(escalation: Escalation): number | undefined {
   return escalation.answer?.at ?? escalation.withdrawn?.at;
 }
 
+/** Orders answered ones, the one answered last first. */
+export function answeredLastFirst(a: Escalation, b: Escalation): number {
+  return (b.answer?.at ?? 0) - (a.answer?.at ?? 0);
+}
+
 // --- what can happen to one ---------------------------------------------------
 
-export interface NewEscalation extends Reported {
-  /** The task it is on (`Escalation.taskId`). */
-  readonly taskId: TaskId;
-  readonly title: string;
+export interface NewEscalation
+  extends Reported,
+    Pick<
+      Escalation,
+      | "taskId"
+      | "title"
+      | "linkLabels"
+      | "recommendation"
+      | "kind"
+      | "step"
+      | "suppress"
+      | "notStanding"
+      | "agentId"
+      | "cause"
+      | "draft"
+      | "checks"
+      | "returns"
+      | "noVisualAppropriate"
+    > {
   readonly markdown: string;
   readonly options?: readonly string[];
   readonly links?: readonly string[];
-  /** What each link is (`--link URL=LABEL`), by the link as given. */
-  readonly linkLabels?: Readonly<Record<string, string>>;
-  /** What "yes" does: DevHub's own kinds' (deny); absent on a member's. */
-  readonly recommendation?: Recommendation;
-  readonly kind: EscalationKind;
-  /** An `approval`'s step (a state's `approval`): required on that kind, refused on any other. */
-  readonly step?: string;
-  /** A `suppress_event`'s event and subject. */
-  readonly suppress?: EventSuppression;
-  /** A `suppress_event` whose event did not stand when raised (`Escalation.notStanding`). */
-  readonly notStanding?: true;
-  /** The contact agent (`--agent`): one of the task's. */
-  readonly agentId?: AgentId;
-  /** What it was raised in, as DevHub found it. */
-  readonly cause?: EscalationCause;
-  /** An agent's (`escalation new`, `task done`): the task's draft until its raiser stops (`Escalation.draft`). */
-  readonly draft?: EscalationDraft;
   /** DevHub's: what it raised it on (`Escalation.condition`). */
   readonly condition?: Condition;
-  /** What DevHub noticed raising it (`Escalation.checks`). */
-  readonly checks?: readonly string[];
-  /** What was sent back before, with the raiser's replies (`Escalation.returns`). */
-  readonly returns?: readonly ScreenerReturn[];
-  /** The raiser's `--no-visual-appropriate` (`Escalation.noVisualAppropriate`). */
-  readonly noVisualAppropriate?: true;
 }
 
 /** A recommendation, checked: refused when it is not one. */
@@ -611,16 +632,16 @@ function checkRecommendation(
 }
 
 /**
- * `taskId`, the task escalation `what` is on: every escalation is on one
+ * `raw`, the task escalation `what` is on: every escalation is on one
  * (`Escalation.taskId`). One with none is a DevHub bug, never the caller's
  * mistake to refuse: thrown as such, loudly.
  */
-export function requireEscalationTask(taskId: unknown, what: string): TaskId {
-  if (!isNumbered(taskId))
+export function requireEscalationTask(raw: unknown, what: string): TaskId {
+  if (!isNumbered(raw))
     throw new Error(
-      `DevHub bug: escalation ${what} is on no task (${String(taskId)}). Every escalation is on a task: what names none goes on a tracking task made for it.`,
+      `DevHub bug: escalation ${what} is on no task (${String(raw)}). Every escalation is on a task: what names none goes on a tracking task made for it.`,
     );
-  return taskId as TaskId;
+  return taskId(raw);
 }
 
 /**
@@ -805,7 +826,7 @@ export function withdrawEscalation(
   note: string | undefined,
   now: number,
 ): Escalation {
-  if (!isPending(escalation) && !isDraft(escalation))
+  if (!isUnsettled(escalation))
     refuse(
       `${escalationRef(escalation.id)} is ${escalationState(escalation)} already.`,
     );
@@ -819,6 +840,14 @@ export function withdrawEscalation(
       ...(checked === undefined ? {} : { note: checked }),
     },
   };
+}
+
+/** What of an answer the person said: a button, and words. */
+export type SaidAnswer = Pick<EscalationAnswer, "option" | "markdown">;
+
+/** What `answer` presses: its button, or the words that may be one's alone. */
+export function pressedOf(answer: SaidAnswer): string {
+  return answer.option ?? answer.markdown.trim();
 }
 
 /**
@@ -854,11 +883,11 @@ function specialButtonOf(
  */
 export function toLeader(
   kind: EscalationKind,
-  answer: { readonly option?: string; readonly markdown: string },
+  answer: SaidAnswer,
   applied: boolean,
 ): boolean {
   if (!applied) return true;
-  const special = specialButtonOf(kind, answer.option ?? answer.markdown);
+  const special = specialButtonOf(kind, pressedOf(answer));
   if (special === undefined || special.leaderActs) return true;
   const words = answer.markdown.trim();
   return words !== "" && words !== special.button;
@@ -883,14 +912,14 @@ export function wordsBesidePictures(
  */
 export function picturesUnread(
   kind: EscalationKind,
-  answer: { readonly option?: string; readonly markdown: string },
+  answer: SaidAnswer,
   names: readonly string[],
 ): string | undefined {
   if (names.length === 0) return undefined;
   const markdown = wordsBesidePictures(answer.markdown, names);
   return toLeader(kind, { ...answer, markdown }, true)
     ? undefined
-    : `「${answer.option ?? markdown.trim()}」は DevHub が決まったとおりに済ませるので、画像はだれにも読まれません。画像を外すか、ほかのボタンか言葉で答えてください。`;
+    : `「${pressedOf({ ...answer, markdown })}」は DevHub が決まったとおりに済ませるので、画像はだれにも読まれません。画像を外すか、ほかのボタンか言葉で答えてください。`;
 }
 
 /**
@@ -923,4 +952,13 @@ export function ownScreeningRefusal(
 ): string | undefined {
   if (escalation.origin !== "leader") return undefined;
   return `${escalationRef(escalation.id)} はリーダー自身が上げたもので、スクリーナーが読んでいます (マスターにしか決められないものだけがボードに出て、ほかは理由とともにあなたに返ります)。自分で答えたり出したりはしません: 返ってくるのを待つか、もう要らなければ escalation withdraw ${String(escalation.id)} で取り下げてください。`;
+}
+
+/** What the screener judged of an escalation; none where its turn failed. */
+export function screenerJudged({
+  screener,
+}: Pick<Escalation, "screener">):
+  | Exclude<EscalationScreener, { readonly verdict: "failed" }>
+  | undefined {
+  return screener?.verdict === "failed" ? undefined : screener;
 }

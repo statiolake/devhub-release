@@ -7,97 +7,32 @@
 // no pane's page is drawn over another's (`docs/pane-motion.md`).
 //
 //   scripts/with-xvfb.sh node test/app/even-panes.mjs   (after the build)
+import { laidOut } from "../harness/onScreen.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { isShellDocument, startApp, freePort } from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import {
+  newRun,
+  until,
+  windowOf,
+  windowPlace,
+  xdotool,
+  originOf,
+  sendPage,
+} from "../harness/drive.mjs";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const root = mkdtempSync(join(tmpdir(), "dh-even-"));
-const paths = makeProfile(root);
-const port = await freePort();
-
+const run = await newRun("dh-even-");
+const { paths, port } = run;
+const { check } = run;
+const { drawn, workspaceNamed, paneAct, openLink } = windowOf(port);
 const web = createServer((req, res) => {
-  res.writeHead(200, { "content-type": "text/html" });
-  res.end(`<title>page ${req.url}</title><p>page ${req.url}</p>`);
+  sendPage(res, `<title>page ${req.url}</title><p>page ${req.url}</p>`);
 });
-await new Promise((resolve) => web.listen(0, "127.0.0.1", resolve));
-const site = `http://127.0.0.1:${String(web.address().port)}`;
+const site = await originOf(web);
 
-const app = await startApp(paths, {
-  port,
-  logPath: join(root, "app.log"),
+const app = await run.start({
   size: [1600, 900],
 });
-
-/** A CDP session on one target. */
-async function cdp(url) {
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  let id = 0;
-  const pending = new Map();
-  ws.onmessage = (event) => {
-    const m = JSON.parse(event.data);
-    const waiting = pending.get(m.id);
-    if (waiting === undefined) return;
-    pending.delete(m.id);
-    if (m.error) waiting.reject(new Error(JSON.stringify(m.error)));
-    else waiting.resolve(m.result);
-  };
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      id += 1;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return {
-    async evaluate(expression) {
-      const r = await send("Runtime.evaluate", {
-        expression,
-        awaitPromise: true,
-        returnByValue: true,
-      });
-      if (r.exceptionDetails)
-        throw new Error(JSON.stringify(r.exceptionDetails));
-      return r.result.value;
-    },
-    close: () => ws.close(),
-  };
-}
-
-const targets = async () =>
-  (await fetch(`http://127.0.0.1:${String(port)}/json/list`)).json();
-
-async function until(what, check, timeout = 30_000) {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    const value = await check().catch(() => undefined);
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
-    await sleep(100);
-  }
-}
-
-const xdotool = (...args) =>
-  execFileSync("xdotool", args, { env: process.env }).toString();
-
-const failures = [];
-async function check(name, run) {
-  try {
-    await run();
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    failures.push(name);
-    console.log(`not ok - ${name}\n  ${String(error.stack ?? error)}`);
-  }
-}
 
 // Each frame, every page drawn and the part of it that is seen: its box
 // (as its transform has it now) less its clip. Read in a task after the
@@ -112,8 +47,8 @@ const SAMPLER = `(() => {
     return [b.left + left, b.top + top, b.right - right, b.bottom - bottom];
   };
   const loop = () => requestAnimationFrame(() => setTimeout(() => {
-    m.frames.push([...document.querySelectorAll(".region[data-region='page']:not([data-of='browser'])")]
-      .filter((p) => p.closest("[data-hidden]") === null && p.getClientRects().length > 0)
+    m.frames.push(${laidOut(".region[data-region='page']:not([data-of='browser'])")}
+      .filter((p) => p.closest("[data-hidden]") === null)
       .map((p) => [p.dataset.of + " " + (p.querySelector("[data-pane]")?.dataset.pane ?? ""), p.getAnimations().length > 0, ...seen(p)]));
     loop();
   }, 0));
@@ -122,30 +57,13 @@ const SAMPLER = `(() => {
 })()`;
 
 try {
-  const page = await until("the window's document", async () =>
-    (await targets()).find(isShellDocument),
-  );
-  const doc = await cdp(page.webSocketDebuggerUrl);
-  await until("the document drawn", () =>
-    doc.evaluate("document.querySelector('[data-region]') !== null"),
-  );
+  const doc = await drawn();
   app.cli([paths.workspaceA], paths.workspaceA);
-  const workspace = await until("the Workspace's row", () =>
-    doc.evaluate(
-      `[...document.querySelectorAll(".sidebar-context-button[data-workspace-id]")]
-        .find((b) => b.textContent.trim() === "alpha")?.dataset.workspaceId`,
-    ),
-  );
-  app.cli(
-    ["--tell", "pane", "tab", "new", "--workspace", paths.workspaceA],
-    paths.workspaceA,
-  );
+  const workspace = await workspaceNamed("alpha");
+  app.newTab(paths.workspaceA);
 
   /** A pane command, as the Workspace's tree runs it. */
-  const act = (...words) =>
-    doc.evaluate(
-      `window.devhub.paneAct(${JSON.stringify(workspace)}, ${JSON.stringify(words)}).then(() => true)`,
-    );
+  const act = (...words) => paneAct(workspace, words);
   /** The panes of the tab on screen, left to right then down: id and size. */
   const panes = () =>
     doc.evaluate(`[...document.querySelectorAll(".pane-edge")]
@@ -189,10 +107,7 @@ try {
       `${what}: ${sizes.join(", ")}, where they were ${wanted.join(", ")}`,
     );
   /** A page opened as a link in the Workspace is: beside the pane with the keys. */
-  const openPage = (path) =>
-    doc.evaluate(
-      `window.devhub.openLink(${JSON.stringify(`${site}${path}`)}, ${JSON.stringify({ page: workspace })}).then(() => true)`,
-    );
+  const openPage = (path) => openLink(`${site}${path}`, workspace);
   /** The seam after pane `index` dragged by `dx` with X's pointer. */
   const drag = async (index, dx) => {
     const seam = await doc.evaluate(`(() => {
@@ -204,18 +119,13 @@ try {
       const r = all[${String(index)}];
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
     })()`);
-    const geometry = Object.fromEntries(
-      xdotool("getwindowfocus", "getwindowgeometry", "--shell")
-        .trim()
-        .split("\n")
-        .map((line) => line.split("=")),
-    );
+    const at = windowPlace();
     const to = (x) =>
       xdotool(
         "mousemove",
         "--sync",
-        String(Math.round(Number(geometry.X) + x)),
-        String(Math.round(Number(geometry.Y) + seam.y)),
+        String(Math.round(at.x + x)),
+        String(Math.round(at.y + seam.y)),
       );
     to(seam.x);
     await sleep(200);
@@ -352,16 +262,7 @@ try {
   );
   doc.close();
 } catch (error) {
-  failures.push(String(error));
-  console.log(`not ok - ${String(error.stack ?? error)}`);
+  await run.threw(error);
 } finally {
-  app.stop();
-  web.close();
-  if (failures.length === 0)
-    rmSync(root, { recursive: true, force: true, maxRetries: 10 });
-  else console.log(`the run's files: ${root}`);
-}
-if (failures.length > 0) {
-  console.log(`${String(failures.length)} failed`);
-  process.exit(1);
+  run.end();
 }

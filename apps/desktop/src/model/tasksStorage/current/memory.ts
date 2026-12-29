@@ -1,8 +1,9 @@
 /** The leader's stored memory (`model/leaderMemory.ts`) read back. */
 
-import { agentIdWritten } from "../../ids.js";
+import { isWhole } from "../../jsonValue.js";
+import { isRecord, isStringList } from "../../record.js";
+import { agentIdWritten, asSessionId } from "../../ids.js";
 import { escalationId, isNumbered } from "../../orchestrationIds.js";
-import { isRecord } from "../../escalationChecks.js";
 import type {
   LessonFailure,
   MemoryGiven,
@@ -43,16 +44,14 @@ export function lessonFailureFrom(value: unknown): LessonFailure | undefined {
 /** A stored `MemoryGiven` read back; undefined: none, or it does not read. */
 export function memoryGivenFrom(value: unknown): MemoryGiven | undefined {
   if (!isRecord(value)) return undefined;
-  const { session, compactions, lines } = value;
+  const { compactions, lines } = value;
+  const session = asSessionId(value["session"]);
   const agentId = agentIdWritten(value["agentId"]);
   if (
     agentId === undefined ||
-    (session !== undefined && typeof session !== "string") ||
-    typeof compactions !== "number" ||
-    !Number.isInteger(compactions) ||
-    compactions < 0 ||
-    !Array.isArray(lines) ||
-    !lines.every((line) => typeof line === "string")
+    (value["session"] !== undefined && session === undefined) ||
+    !isWhole(compactions, 0) ||
+    !isStringList(lines)
   )
     return undefined;
   return {

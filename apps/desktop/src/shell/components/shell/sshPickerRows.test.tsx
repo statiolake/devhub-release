@@ -13,6 +13,7 @@
  * so a machine that is asleep costs a person nothing until they choose it.
  */
 
+import { nextMoment } from "../../../model/waiting.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -142,7 +143,7 @@ describe("the SSH rows in the workspace picker", () => {
       await waitFor(() => {
         expect(onDismiss).toHaveBeenCalled();
       });
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await nextMoment();
       expect(unhandled).not.toHaveBeenCalled();
     } finally {
       process.off("unhandledRejection", unhandled);

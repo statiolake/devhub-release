@@ -17,6 +17,10 @@
  * item marked `copyKey`, the one a reader most often wants: the link itself.
  */
 
+import { COPY_PATH } from "../../model/fileTreeCommands";
+import { platformChord } from "../../model/keyPress";
+import { wordsSelected } from "../selection";
+import type { Point } from "../../model/geometry";
 import { commandTitle } from "../../model/commands";
 import type { KeyboardEvent, MouseEvent } from "react";
 import type { CopyMaking } from "../../ipc/clipboard";
@@ -30,6 +34,11 @@ import {
   OPEN_IN_EDITOR_LABEL,
   type BrowserOpener,
 } from "../../model/fileOpeners";
+
+/** The row of a picture's menu, and the button of a drawn one, that copy it. */
+export const COPY_IMAGE = "画像をコピー";
+
+const COPY_LINK = commandTitle("copy_link");
 
 export interface LinkMenuItem {
   readonly id: string;
@@ -47,7 +56,7 @@ export type ShowMenu = (request: ContextMenu) => Promise<string | undefined>;
 /** Put `items` up at `at` and run the one chosen. */
 export function openLinkMenu(
   items: readonly LinkMenuItem[],
-  at: { readonly x: number; readonly y: number },
+  at: Point,
   show: ShowMenu,
   reportFailure: (error: unknown) => void,
 ): void {
@@ -58,92 +67,82 @@ export function openLinkMenu(
       ...(separatorBefore === true ? { separatorBefore } : {}),
       ...(enabled === false ? { enabled } : {}),
     })),
-    at: { x: Math.round(at.x), y: Math.round(at.y) },
+    at: { x: at.x, y: at.y },
   })
     .then((chosen) => items.find((item) => item.id === chosen)?.run())
     .catch(reportFailure);
 }
 
 /** Shift+F10, or the menu key: the keyboard's right-click. */
-export function isMenuKey(event: {
+function isMenuKey(event: {
   readonly key: string;
   readonly shiftKey: boolean;
 }): boolean {
   return event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
 }
 
-function isCopyKey(event: KeyboardEvent): boolean {
-  return (
-    (event.metaKey || event.ctrlKey) &&
-    !event.shiftKey &&
-    !event.altKey &&
-    event.key.toLowerCase() === "c"
-  );
-}
-
-function selectionIn(element: Element): boolean {
-  const selection = window.getSelection();
-  return (
-    selection !== null &&
-    !selection.isCollapsed &&
-    selection.anchorNode !== null &&
-    element.contains(selection.anchorNode)
-  );
+export interface MenuHandlers {
+  readonly onContextMenu: (event: MouseEvent<HTMLElement>) => void;
+  readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
 }
 
 /**
- * The handlers a link takes: a right-click, and the keys above. `items` is
- * asked for when the menu opens, so a link that is never right-clicked
- * builds nothing.
+ * A part's own menu, by a right-click and by the keyboard's: `open` puts it
+ * up at the pointer, or under the part.
+ */
+export function menuHandlers(open: (at: Point) => void): MenuHandlers {
+  return {
+    onContextMenu: (event) => {
+      // Text selected across the part is copied the ordinary way.
+      if (wordsSelected(event.currentTarget)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const keyboard = event.clientX === 0 && event.clientY === 0;
+      open(
+        keyboard
+          ? under(event.currentTarget)
+          : { x: event.clientX, y: event.clientY },
+      );
+    },
+    onKeyDown: (event) => {
+      if (!isMenuKey(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      open(under(event.currentTarget));
+    },
+  };
+}
+
+/**
+ * The handlers a link takes: its menu's, and ⌘C. `items` is asked for when
+ * the menu opens, so a link that is never right-clicked builds nothing.
  */
 export function linkMenuHandlers(
   items: () => readonly LinkMenuItem[],
   show: ShowMenu,
   reportFailure: (error: unknown) => void,
-): {
-  readonly onContextMenu: (event: MouseEvent<HTMLElement>) => void;
-  readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
-} {
+): MenuHandlers {
+  const menu = menuHandlers((at) => {
+    openLinkMenu(items(), at, show, reportFailure);
+  });
   return {
-    onContextMenu: (event) => {
-      // Text selected across the link is copied the ordinary way.
-      if (selectionIn(event.currentTarget)) return;
+    onContextMenu: menu.onContextMenu,
+    onKeyDown: (event) => {
+      menu.onKeyDown(event);
+      if (!platformChord(event.nativeEvent, "c") || wordsSelected()) return;
+      const copy = items().find((item) => item.copyKey === true);
+      if (copy === undefined) return;
       event.preventDefault();
       event.stopPropagation();
-      const keyboard = event.clientX === 0 && event.clientY === 0;
-      openLinkMenu(
-        items(),
-        keyboard ? under(event.currentTarget) : at(event),
-        show,
-        reportFailure,
-      );
-    },
-    onKeyDown: (event) => {
-      if (isMenuKey(event)) {
-        event.preventDefault();
-        event.stopPropagation();
-        openLinkMenu(items(), under(event.currentTarget), show, reportFailure);
-        return;
-      }
-      if (isCopyKey(event) && !selectionIn(document.body)) {
-        const copy = items().find((item) => item.copyKey === true);
-        if (copy === undefined) return;
-        event.preventDefault();
-        event.stopPropagation();
-        void Promise.resolve()
-          .then(() => copy.run())
-          .catch(reportFailure);
-      }
+      void Promise.resolve()
+        .then(() => copy.run())
+        .catch(reportFailure);
     },
   };
 }
 
-function at(event: MouseEvent): { x: number; y: number } {
-  return { x: event.clientX, y: event.clientY };
-}
-
 /** Under the element's start, where a keyboard menu opens. */
-function under(element: Element): { x: number; y: number } {
+function under(element: Element): Point {
   const box = element.getBoundingClientRect();
   return { x: box.left, y: box.bottom };
 }
@@ -177,7 +176,7 @@ export function urlMenu(
     ...browserItems(BROWSER_OPENERS, (where) => ports.openLink(url, where)),
     {
       id: "copy-link",
-      label: "リンクをコピー",
+      label: COPY_LINK,
       run: () => ports.copyText(url),
       copyKey: true,
     },
@@ -269,13 +268,13 @@ export function fileMenu(
     ),
     {
       id: "copy-path",
-      label: "パスをコピー",
+      label: COPY_PATH,
       run: () => copy((file) => file),
       copyKey: true,
     },
     {
       id: "copy-link",
-      label: "リンクをコピー",
+      label: COPY_LINK,
       run: () => copy((file) => fileDevhubLink(file, range)),
     },
   ];
@@ -323,7 +322,7 @@ export function imageMenu(ports: {
     { id: "open", label: "開く", run: ports.open },
     {
       id: "copy-image",
-      label: "画像をコピー",
+      label: COPY_IMAGE,
       run: ports.copyImage,
       copyKey: true,
     },

@@ -42,6 +42,8 @@
  * in what is thrown.
  */
 
+import { later } from "../../model/later.js";
+import { limitLength } from "../../model/amounts.js";
 import { holdOn, usedUp } from "../../model/githubBudget.js";
 import {
 	answeredWith,
@@ -59,7 +61,10 @@ import {
 	gitHubBudgets,
 	noteHold,
 	refuseWhileHeld,
+	gitHubHeaders,
 } from "./githubHttp.js";
+import type { ProjectReference } from "../../model/projectRef.js";
+import type { IssueReference } from "../../model/github.js";
 
 /** The least a secondary limit said without `retry-after` is waited out. */
 export const SECONDARY_BACKOFF_MS = 60_000;
@@ -72,11 +77,16 @@ export const WRITE_GAP_MS = 1000;
 /** How many URLs' answers are kept; the least recently used go first. */
 const MAX_ENTRIES = 4000;
 
+/** What a write is sent as. */
+type WriteMethod = "POST" | "PATCH" | "DELETE";
+
 /** One URL's last answer. */
 interface Entry {
 	readonly etag?: string;
 	readonly lastModified?: string;
 	readonly body: unknown;
+	/** `RestAnswer.stamp`, of this page: its ETag, or without one what it says. */
+	readonly stamp: string;
 	/** The `rel="next"` link of that answer. */
 	readonly next?: string;
 	/** ms since the epoch before which GitHub asked not to be polled (`X-Poll-Interval`). */
@@ -97,8 +107,8 @@ export interface RestAnswer {
 	/** Whether this request had been answered before (this process). */
 	readonly known: boolean;
 	/**
-	 * What identifies this version of the answer (its pages' ETags): equal
-	 * stamps are the same answer.
+	 * What identifies this version of the answer (its pages' ETags, or their
+	 * text where GitHub gave none): equal stamps are the same answer.
 	 */
 	readonly stamp: string;
 }
@@ -154,12 +164,7 @@ export class GitHubRest {
 		this.#base = options.base ?? GITHUB_API;
 		this.#fetch = options.fetch ?? ((...args) => fetch(...args));
 		this.#now = options.now ?? Date.now;
-		this.#sleep =
-			options.sleep ??
-			((ms) =>
-				new Promise((resolve) => {
-					setTimeout(resolve, ms);
-				}));
+		this.#sleep = options.sleep ?? later;
 		this.#maxConcurrent = options.maxConcurrent ?? 4;
 		this.#perMinute = options.perMinute ?? REST_PER_MINUTE;
 	}
@@ -194,7 +199,7 @@ export class GitHubRest {
 		token: string,
 		options: { readonly more?: (page: unknown) => boolean } = {},
 	): Promise<RestAnswer> {
-		const first = path.startsWith("http") ? path : `${this.#base}${path}`;
+		const first = this.#urlOf(path);
 		const { more } = options;
 		const bodies: unknown[] = [];
 		const stamps: string[] = [];
@@ -221,26 +226,25 @@ export class GitHubRest {
 		return { body, pages, changed, known, stamp: stamps.join(" ") };
 	}
 
+	/** A path of the API, or a whole URL GitHub gave. */
+	#urlOf(path: string): string {
+		return path.startsWith("http") ? path : `${this.#base}${path}`;
+	}
+
 	async #one(
 		url: string,
 		token: string,
-	): Promise<{
-		body: unknown;
-		changed: boolean;
-		known: boolean;
-		stamp: string;
-		next?: string;
-	}> {
+	): Promise<Omit<RestAnswer, "pages"> & Pick<Entry, "next">> {
 		const entry = this.#cache.get(url);
-		const stampOf = (one: Entry) => one.etag ?? one.lastModified ?? "";
+		const unchanged = (one: Entry) => ({
+			body: one.body,
+			changed: false,
+			known: true,
+			stamp: one.stamp,
+			...(one.next === undefined ? {} : { next: one.next }),
+		});
 		if (entry?.notBefore !== undefined && entry.notBefore > this.#now()) {
-			return {
-				body: entry.body,
-				changed: false,
-				known: true,
-				stamp: stampOf(entry),
-				...(entry.next === undefined ? {} : { next: entry.next }),
-			};
+			return unchanged(entry);
 		}
 		refuseWhileHeld("rest", this.#now());
 		await this.#slot();
@@ -261,13 +265,7 @@ export class GitHubRest {
 				};
 				this.#remember(url, kept);
 				noteGitHubCall("rest", undefined, now);
-				return {
-					body: entry.body,
-					changed: false,
-					known: true,
-					stamp: stampOf(entry),
-					...(entry.next === undefined ? {} : { next: entry.next }),
-				};
+				return unchanged(entry);
 			}
 			if (response.status !== 200) {
 				throw await this.#refusal(response, url, now, seen);
@@ -279,24 +277,19 @@ export class GitHubRest {
 			const next = nextLink(response.headers.get("link"));
 			const fresh: Entry = {
 				body,
+				stamp: etag ?? JSON.stringify(body),
 				...(etag === undefined ? {} : { etag }),
 				...(lastModified === undefined ? {} : { lastModified }),
 				...(next === undefined ? {} : { next }),
 				...(notBefore === undefined ? {} : { notBefore }),
 			};
-			const changed =
-				entry === undefined ||
-				(etag !== undefined
-					? entry.etag !== etag
-					: JSON.stringify(entry.body) !== JSON.stringify(body));
 			this.#remember(url, fresh);
 			noteGitHubCall("rest", undefined, now);
 			return {
 				body,
-				changed,
+				changed: entry?.stamp !== fresh.stamp,
 				known: entry !== undefined,
-				stamp:
-					etag ?? lastModified ?? String(JSON.stringify(body).length) + "b",
+				stamp: fresh.stamp,
 				...(next === undefined ? {} : { next }),
 			};
 		} finally {
@@ -312,7 +305,7 @@ export class GitHubRest {
 	 * words. Never retried here: a caller that wants it again asks again.
 	 */
 	write(
-		method: "POST" | "PATCH" | "DELETE",
+		method: WriteMethod,
 		path: string,
 		token: string,
 		body?: unknown,
@@ -326,12 +319,12 @@ export class GitHubRest {
 	}
 
 	async #writeOne(
-		method: "POST" | "PATCH" | "DELETE",
+		method: WriteMethod,
 		path: string,
 		token: string,
 		body: unknown,
 	): Promise<unknown> {
-		const url = path.startsWith("http") ? path : `${this.#base}${path}`;
+		const url = this.#urlOf(path);
 		refuseWhileHeld("rest", this.#now());
 		if (this.#lastWriteAt !== undefined) {
 			const wait = this.#lastWriteAt + WRITE_GAP_MS - this.#now();
@@ -381,7 +374,7 @@ export class GitHubRest {
 		token: string,
 		request: {
 			readonly entry?: Entry | undefined;
-			readonly method?: "POST" | "PATCH" | "DELETE";
+			readonly method?: WriteMethod;
 			readonly body?: unknown;
 		},
 	): Promise<Response> {
@@ -396,10 +389,7 @@ export class GitHubRest {
 			return await this.#fetch(url, {
 				method: request.method ?? "GET",
 				headers: {
-					accept: "application/vnd.github+json",
-					authorization: `bearer ${token}`,
-					"user-agent": "DevHub",
-					"x-github-api-version": "2022-11-28",
+					...gitHubHeaders(token),
 					...(entry?.etag === undefined ? {} : { "if-none-match": entry.etag }),
 					...(entry?.lastModified === undefined
 						? {}
@@ -475,7 +465,7 @@ export class GitHubRest {
 			noteHold("rest", {
 				until: now + this.#backoffMs,
 				reason: {
-					message: `GitHub's secondary rate limit: waiting ${String(Math.round(this.#backoffMs / 1000))} s`,
+					message: `GitHub's secondary rate limit: waiting ${limitLength(this.#backoffMs, "en")}`,
 					shown: "GitHub の短い時間あたりの要求数の上限に達しました",
 				},
 			});
@@ -532,6 +522,14 @@ export function repoPath(owner: string, repository: string): string {
 	return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}`;
 }
 
+/** `/repos/{owner}/{repo}/issues/{n}`, or a pull request's own under `/pulls`, encoded. */
+export function itemPath(
+	kind: "issues" | "pulls",
+	item: IssueReference,
+): string {
+	return `${repoPath(item.owner, item.repository)}/${kind}/${String(item.number)}`;
+}
+
 /** What REST files a Project's owner under: an organisation, or a user. */
 export const PROJECT_OWNER_KINDS = ["orgs", "users"] as const;
 export type ProjectOwnerKind = (typeof PROJECT_OWNER_KINDS)[number];
@@ -539,7 +537,21 @@ export type ProjectOwnerKind = (typeof PROJECT_OWNER_KINDS)[number];
 /** `/orgs/{owner}/projectsV2/{number}`, encoded; a user's under `/users`. */
 export function projectPath(
 	kind: ProjectOwnerKind,
-	project: { readonly owner: string; readonly number: number },
+	project: ProjectReference,
 ): string {
 	return `/${kind}/${encodeURIComponent(project.owner)}/projectsV2/${String(project.number)}`;
+}
+
+/** The stamps of what checks commit `sha` of `repo` (`/repos/o/n`): its check runs and its commit status, each read by `get`. */
+export async function checkStamps(
+	get: (path: string) => Promise<{ readonly stamp: string }>,
+	repo: string,
+	sha: string,
+): Promise<readonly string[]> {
+	const commit = `${repo}/commits/${encodeURIComponent(sha)}`;
+	const read = await Promise.all([
+		get(`${commit}/check-runs?per_page=100`),
+		get(`${commit}/status`),
+	]);
+	return read.map((one) => one.stamp);
 }

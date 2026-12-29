@@ -70,6 +70,7 @@
  * `linePartsOf`, and a `dispatch` where it happens. See `docs/orchestrator.md`, "What goes to the leader, and how".
  */
 
+import type { TimerView } from "./timers.js";
 import { type AgentId } from "../../model/ids.js";
 import type { Task } from "../../model/tasks.js";
 import type { NeedsActionKind } from "../../model/condition.js";
@@ -78,7 +79,6 @@ import type {
 	TaskId,
 	EscalationId,
 } from "../../model/orchestrationIds.js";
-import type { OtherEscalation, PersonWords } from "../../model/escalations.js";
 import type { Finding } from "../../model/row.js";
 import type { AnswerDelivery } from "../../model/tasks.js";
 import { parseSubject, subjectKey, taskSubject } from "../../model/subject.js";
@@ -103,7 +103,7 @@ export interface EventAgent {
 export function answeredEvent(
 	task: Task,
 	answer: AnswerDelivery,
-	names: ReadonlyMap<string, string>,
+	names: ReadonlyMap<AgentId, string>,
 ): Extract<OrchestratorEvent, { type: "person.answered" }> {
 	const contact = answer.contact;
 	return {
@@ -141,6 +141,13 @@ export interface DevHubVersionChange {
 	readonly to: string;
 }
 
+/** An open gate as the plan review asks about it: since how long, and what it waits on. */
+export interface GateToReview {
+	readonly id: GateId;
+	readonly age: string;
+	readonly words: string;
+}
+
 export type OrchestratorEvent =
 	/** The orchestrator has just been started (or restarted). */
 	| {
@@ -156,36 +163,21 @@ export type OrchestratorEvent =
 	 * The person answered an escalation: it is closed, and its task is
 	 * 処理中 — the answer is work to carry out. Their words, at once.
 	 */
-	| {
+	| ({
 			readonly type: "person.answered";
 			readonly task: EventTask;
 			readonly escalationId: EscalationId;
-			readonly title: string;
 			readonly agents: readonly EventAgent[];
-			/** The contact agent's id (`escalation new --agent`): the answer is for it. */
-			readonly contact?: string;
-			/** What they wrote. */
-			readonly answers: readonly PersonWords[];
-			/**
-			 * "Yes": the recommendation taken — `recommendation` is what to
-			 * carry out.
-			 */
-			readonly accepted?: { readonly recommendation: string };
-			/** The choice DevHub gave the CLI's permission prompt (`AnswerDelivery.passed`). */
-			readonly passed?: string;
-			/**
-			 * The other open escalations the answer may settle, for the leader turn
-			 * to answer or withdraw only where the person's words clearly
-			 * settle them: those a `quick_text` pass picked as related, or
-			 * every open one without it (`Answers.give`).
-			 */
-			readonly others?: readonly OtherEscalation[];
-			/**
-			 * There are too many to list: the related ones are being picked
-			 * and follow in a message of their own (`relatedMessage`).
-			 */
-			readonly othersFollow?: true;
-	  }
+	  } & Pick<
+			AnswerDelivery,
+			| "title"
+			| "contact"
+			| "answers"
+			| "accepted"
+			| "passed"
+			| "others"
+			| "othersFollow"
+	  >)
 	/**
 	 * The person reordered tasks in the graph (dragged a node, or
 	 * Alt+Up/Down): the net pairs that changed order, debounced
@@ -225,11 +217,7 @@ export type OrchestratorEvent =
 			 * on, by whom, before what — each to be asked whether it is still
 			 * the right wait, so none is left out.
 			 */
-			readonly gates?: readonly {
-				readonly id: GateId;
-				readonly age: string;
-				readonly words: string;
-			}[];
+			readonly gates?: readonly GateToReview[];
 			/**
 			 * The inversions of the plan order (at most six): a task that
 			 * cannot move now (待機, 回答待ち, behind an overdue gate) ranked
@@ -237,17 +225,15 @@ export type OrchestratorEvent =
 			 */
 			readonly inversions?: readonly string[];
 	  }
-	| {
+	| (Pick<TimerView, "name" | "interval"> & {
 			readonly type: "timer.elapsed";
-			readonly name: string;
-			readonly interval: string;
 			/**
 			 * One of the person's `[[orchestrator.timers]]`, always: the
 			 * orchestrator sets none (`orchestrator timer set` is gone). Sent
 			 * on time (`onTime`).
 			 */
 			readonly source?: "settings";
-	  }
+	  })
 	/**
 	 * The person's request, from the Orchestrator screen's +: a task made
 	 * with their words, not placed in the plan yet — the orchestrator places
@@ -279,18 +265,11 @@ export type OrchestratorEvent =
 	 * holds, once and once more as the retry, never while a leader turn
 	 * about the task is outstanding. Its text says each.
 	 */
-	| {
+	| (TaskConditions & {
 			readonly type: "task.notice";
-			readonly task: EventTask;
-			readonly text: string;
-			/**
-			 * The notices its text gives, by kind and marks: it needs attention
-			 * only while every one of them still stands (`eventStands`).
-			 */
-			readonly conditions: readonly Finding[];
 			/** It says the task has left the plan: true of a task no longer there. */
 			readonly left?: true;
-	  }
+	  })
 	/**
 	 * A member's escalation for the leader's screening turn
 	 * (`devhub.screening`): about its task, so the turn is that
@@ -358,7 +337,7 @@ function kindOf(event: OrchestratorEvent): {
 	return isScriptLine(event) ? {} : EVENT_KINDS[event.type];
 }
 
-function isScriptLine(event: OrchestratorEvent): event is ScriptLine {
+export function isScriptLine(event: OrchestratorEvent): event is ScriptLine {
 	return event.type.startsWith("custom.");
 }
 
@@ -371,16 +350,13 @@ function isScriptLine(event: OrchestratorEvent): event is ScriptLine {
  * `[orchestrator] events` (`eventAllowed`). A script's line is
  * `custom.*`; `orchestrator emit` cannot send one of these.
  */
-export interface DevhubLine {
+export interface DevhubLine extends Omit<ScriptLine, "type"> {
 	readonly type:
 		| "devhub.untracked_issues"
 		| "devhub.dependency_sync"
 		| "devhub.gate_removed"
 		| "devhub.workflow_reset"
 		| "devhub.links_changed";
-	readonly text: string;
-	/** The rows of the ledger it says. */
-	readonly conditions?: readonly Finding[];
 }
 
 /**
@@ -397,22 +373,21 @@ export interface GateOverdueEvent {
 }
 
 /** The line a member's question goes to its leader by (`QUESTION_EVENT`). */
-export interface QuestionEvent {
-	readonly type: typeof QUESTION_EVENT;
+/** What is told of a task's conditions: the words, and the conditions they are of. */
+interface TaskConditions {
 	readonly task: EventTask;
 	readonly text: string;
-	/** Its row of the ledger (`question`). */
 	readonly conditions: readonly Finding[];
 }
 
+export interface QuestionEvent extends TaskConditions {
+	readonly type: typeof QUESTION_EVENT;
+}
+
 /** The line a member's escalation is screened through (`SCREENING_EVENT`). */
-export interface ScreeningEvent {
+export interface ScreeningEvent extends TaskConditions {
 	readonly type: typeof SCREENING_KIND;
-	readonly task: EventTask;
 	readonly escalationId: EscalationId;
-	readonly text: string;
-	/** Its row of the ledger (`screening`). */
-	readonly conditions: readonly Finding[];
 }
 
 /**
@@ -570,6 +545,19 @@ export const QUESTION_EVENT = "devhub.member_question";
 /** Whether `event` is a member's question to its leader (`QuestionEvent`). */
 export function isQuestion(event: OrchestratorEvent): event is QuestionEvent {
 	return event.type === QUESTION_EVENT && "task" in event;
+}
+
+/** Whether a delivery is the router's init (`devhub.init`). */
+export function isInit(events: readonly OrchestratorEvent[]): boolean {
+	return events.some((event) => event.type === "devhub.init");
+}
+
+/** Whether `event` is the person's answer to escalation `id`. */
+export function answersEscalation(
+	event: OrchestratorEvent,
+	id: EscalationId,
+): boolean {
+	return event.type === "person.answered" && event.escalationId === id;
 }
 
 /** The escalation a screening line is about. */

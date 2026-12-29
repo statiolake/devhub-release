@@ -4,6 +4,7 @@
  * panes. The dragging is every divider's (`components/Divider.tsx`).
  */
 
+import { clamp } from "../../model/clamp";
 import { placedAt } from "../../model/geometry";
 import type { PixelSeam } from "../../model/layoutPlaces";
 import { Divider } from "../components/Divider";
@@ -45,10 +46,7 @@ export function PaneSeam({
         let asked = sizes;
         return {
           to: (delta) => {
-            const first = Math.min(
-              pair - floor,
-              Math.max(floor, sizes[index]! + delta),
-            );
+            const first = clamp(sizes[index]! + delta, floor, pair - floor);
             asked = sizes.map((size, i) =>
               i === index ? first : i === index + 1 ? pair - first : size,
             );

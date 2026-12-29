@@ -6,7 +6,12 @@
 import { anAgentId } from "../../model/ids.testKit";
 import { knownItem } from "../../model/github.testKit";
 import { taskId, gateId } from "../../model/orchestrationIds";
-import { regrouped, tasksIn } from "../../ipc/orchestratorBoard.testKit";
+import {
+  regrouped,
+  tasksIn,
+  aPlanNodeWire,
+  aGateWire,
+} from "../../ipc/orchestratorBoard.testKit";
 import type {
   OrchestratorBoardWire,
   TaskAgentWire,
@@ -24,20 +29,18 @@ export const PLAN: OrchestratorBoardWire = {
         state: "waiting",
         plan: {
           after: [
-            {
+            aPlanNodeWire({
               ref: "t2",
               kind: "task",
-              satisfied: false,
-              short: "#2 の後",
+              short: "%2 の後",
               words: "%2",
-            },
-            {
+            }),
+            aPlanNodeWire({
               ref: "g1",
               kind: "gate",
-              satisfied: false,
               short: "#9",
               words: "gate=1",
-            },
+            }),
           ],
           before: [],
           risk: "late",
@@ -47,7 +50,7 @@ export const PLAN: OrchestratorBoardWire = {
   }),
   plan: {
     gates: [
-      {
+      aGateWire({
         id: gateId(1),
         ref: "g1",
         state: "open",
@@ -60,15 +63,14 @@ export const PLAN: OrchestratorBoardWire = {
           },
         ],
         by: "upstream maintainer",
-        after: [],
         before: ["t3"],
         stalled: true,
-      },
+      }),
     ],
   },
 };
 
-/** PLAN with question #1's contact agent `a1`, its task's primary, in the state given, and a link. */
+/** PLAN with question #1's contact agent `a1`, its task's member, in the state given, and a link. */
 export function contactPlan(
   agent: Partial<TaskAgentWire>,
 ): OrchestratorBoardWire {
@@ -80,7 +82,7 @@ export function contactPlan(
         {
           ...task,
           agents: [{ ...task.agents[0]!, ...agent }],
-          primaryAgentId: "a1",
+          memberAgentId: anAgentId("a1"),
           escalations: [
             {
               ...task.escalations[0]!,

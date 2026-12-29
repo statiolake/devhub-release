@@ -17,16 +17,16 @@ import { type TaskId } from "./orchestrationIds.js";
 import type { AgentId } from "./ids.js";
 import { readUsageLimitMarks, type RowKind } from "./condition.js";
 import { type ResumeObstacle } from "./resumeObstacle.js";
-import { type WorkflowReading } from "./projectWorkflow.js";
+import { type WorkflowReading, stateIn } from "./projectWorkflow.js";
 import { type CardsState } from "./cardTree.js";
 import type { Agent } from "./agent.js";
 import { mutes } from "./escalationKinds.js";
 import { isChildAgent, PARENT_KEY } from "./ownSessions.js";
 import {
   escalatedOn,
-  escalationState,
   isDraft,
   type Escalation,
+  isScreened,
 } from "./escalations.js";
 import {
   failedAct,
@@ -52,9 +52,11 @@ import {
   told,
   type Row,
   limitAhead,
+  lastRungFailed,
+  isEvent,
 } from "./row.js";
 import { taskSubject } from "./subject.js";
-import { holderOf, recordOf } from "./taskPresence.js";
+import { holderOf, recordOf, type TaskHolder } from "./taskPresence.js";
 import { turnReadable } from "./turns.js";
 import {
   cleanupHeld,
@@ -73,6 +75,7 @@ import {
   cardsHold,
   unreadOn,
 } from "./wait.js";
+import { talkedWith } from "./taskAgents.js";
 
 /** What every open task of one moment is read beside, all of it read at that time. */
 export interface Moment {
@@ -86,7 +89,7 @@ export interface Moment {
   readonly sessionsRead: boolean;
   readonly plan: Plan;
   /** The agent assigned as the leader, when one is. */
-  readonly leader?: string | undefined;
+  readonly leader?: AgentId | undefined;
   /** It is not listed yet since DevHub started, or since it was assigned (`TaskTelling.leaderReach`). */
   readonly leaderStarting: boolean;
   /** The mode is off. */
@@ -243,9 +246,14 @@ export function wordsDue(moment: TaskMoment): readonly TaskWords[] {
     : [];
 }
 
+/** Whether `agent` stands stopped by a failure (`AgentStop`), of those whose turns DevHub reads. */
+export function standsStopped(agent: Agent): boolean {
+  return agent.stop !== undefined && turnReadable(agent);
+}
+
 /** The one of a task's agents `taken` that stands stopped by a failure (`AgentStop`). */
 export function stoppedAmong(taken: readonly Agent[]): Agent | undefined {
-  return taken.find((one) => one.stop !== undefined && turnReadable(one));
+  return taken.find(standsStopped);
 }
 
 /** Whether the person muted row `row` of the task. */
@@ -339,9 +347,7 @@ export function eventOf(
 export function mutedOf(moment: TaskMoment): Row | undefined {
   return moment.rows.find(
     (one) =>
-      ROW_RULES[one.kind].via === "event" &&
-      nextRung(one) !== undefined &&
-      isMuted(moment, one),
+      isEvent(one) && nextRung(one) !== undefined && isMuted(moment, one),
   );
 }
 
@@ -434,7 +440,7 @@ export function actStands(moment: TaskMoment, act: TaskAct): boolean {
   if (isEnding(moment)) return false;
   const { task, now, words, runs, rows, taken } = moment;
   const event = eventOf(moment);
-  const rung = event === undefined ? undefined : nextRung(event);
+  const rung = event && nextRung(event);
   // What only the mode's running gives: the person's words and answers go in
   // off too.
   const on = !offFor(task, now.off);
@@ -452,7 +458,7 @@ export function actStands(moment: TaskMoment, act: TaskAct): boolean {
         givenInEveryMode(moment) ||
         // Off, one sent before the turn-off that nobody took is kept, and
         // tried again on (`asShown`: held).
-        rows.some((one) => one.rungs?.at(-1)?.failed === true) ||
+        rows.some(lastRungFailed) ||
         (on &&
           (rung === "leader" ||
             rows.some((one) => {
@@ -469,10 +475,7 @@ export function actStands(moment: TaskMoment, act: TaskAct): boolean {
     case "question":
       return on && taken.some((one) => one.question !== undefined);
     case "screening":
-      return (
-        on &&
-        moment.escalations.some((one) => escalationState(one) === "screening")
-      );
+      return on && moment.escalations.some((one) => isScreened(one));
     case "wait_check":
       return on && taken.some(agentWatched);
   }
@@ -490,17 +493,21 @@ export function exhausted(moment: TaskMoment): readonly Row[] {
 
 /** The person talks with its member directly (`TaskAgent.directTalk`). */
 export function inDirectTalk(moment: TaskMoment): boolean {
-  return moment.task.agents.some((one) => one.directTalk !== undefined);
+  return talkedWith(moment.task).length > 0;
+}
+
+/** Words sent to a member that holds a task so reach it. */
+export function isReached({ kind }: TaskHolder): boolean {
+  return kind === "live" || kind === "resumable";
 }
 
 /** Words sent to its member reach it: now, or by resuming its session. */
 export function memberReached(moment: TaskMoment): boolean {
-  const { kind } = holderOf(moment.task, moment.now);
-  return kind === "live" || kind === "resumable";
+  return isReached(holderOf(moment.task, moment.now));
 }
 
 /** No member holds it, nor can be resumed. */
-function heldByNone(moment: TaskMoment): boolean {
+export function heldByNone(moment: TaskMoment): boolean {
   return holderOf(moment.task, moment.now).kind === "none";
 }
 
@@ -532,11 +539,7 @@ function ownHold(moment: TaskMoment): Hold | undefined {
   // `is_waiting()`). DevHub raises `wait_unrecorded` to the leader, and the
   // loop still drives the task: its events and instructions reach its member,
   // resumed if need be.
-  if (
-    cards.kind === "blocked" &&
-    workflow?.kind === "matched" &&
-    workflow.state.work === "waiting"
-  )
+  if (cards.kind === "blocked" && stateIn(workflow)?.work === "waiting")
     return undefined;
   return cardsHold(cards, () => unreadOn(moment.unreadFailure, now));
 }
@@ -705,7 +708,7 @@ export function nextOf(
           ? step(hold.on)
           : { on: hold.on, overdue: false };
     const event = eventOf(moment);
-    const rung = event === undefined ? undefined : nextRung(event);
+    const rung = event && nextRung(event);
     if (event !== undefined && rung !== undefined) {
       if (limited) return step({ kind: "rate_limit" });
       if (rung === "leader" && !leader) return step({ kind: "no_leader" });

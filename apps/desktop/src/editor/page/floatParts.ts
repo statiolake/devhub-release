@@ -7,9 +7,12 @@
  * applies it to the pixel scroll of its own body (`scrolled`).
  */
 
+import { fencedCode } from "../../model/markdownCode";
+import type { FloatSide } from "../core/languageFeatures";
 import type { Key } from "../core/types";
 import { fencedBlocks } from "../../model/markdownCode";
-import type { LayoutRect } from "../../model/geometry";
+import type { LayoutRect, Size } from "../../model/geometry";
+import { ESCAPE_KEYS } from "../../model/vimKeys";
 
 /** One part of a float: prose as Markdown, or code in a language. */
 export type FloatPart =
@@ -84,7 +87,7 @@ export function floatText(parts: readonly FloatPart[]): string {
     .map((part) =>
       part.kind === "markdown"
         ? part.text
-        : `\`\`\`${part.language}\n${part.text}\n\`\`\``,
+        : fencedCode(part.text, part.language),
     )
     .join("\n\n");
 }
@@ -131,8 +134,8 @@ const page = (direction: 1 | -1): FloatAction => ({
 
 /**
  * One key of the focused float. `j k <C-d> <C-u> <C-f> <C-b> gg G` scroll
- * (and the arrows, `<PageDown>`, `<PageUp>`), `y` copies, `<Esc>` `q` and
- * `<C-c>` close; any other key is the text's, a `g` typed before it too.
+ * (and the arrows, `<PageDown>`, `<PageUp>`), `y` copies, `q` and the Editor's
+ * escapes (`ESCAPE_KEYS`) close; any other key is the text's, a `g` typed before it too.
  */
 export function floatKey(
   state: FloatKeyState,
@@ -142,10 +145,11 @@ export function floatKey(
   if (state.pendingG) {
     return key === "g"
       ? to({ kind: "scroll", to: "top" })
-      : key === "<Esc>" || key === "<C-c>"
+      : ESCAPE_KEYS.includes(key)
         ? to({ kind: "close" })
         : to({ kind: "pass", keys: ["g", key] });
   }
+  if (ESCAPE_KEYS.includes(key)) return to({ kind: "close" });
   switch (key) {
     case "g":
       return { state: { pendingG: true }, action: NONE };
@@ -169,8 +173,6 @@ export function floatKey(
       return to(page(-1));
     case "y":
       return to({ kind: "copy" });
-    case "<Esc>":
-    case "<C-c>":
     case "q":
       return to({ kind: "close" });
   }
@@ -214,7 +216,7 @@ export const FLOAT_GAP = 2;
 
 export interface FloatPlacement extends LayoutRect {
   /** Which side of the position it is on. */
-  readonly side: "above" | "below";
+  readonly side: FloatSide;
 }
 
 /**
@@ -226,9 +228,9 @@ export interface FloatPlacement extends LayoutRect {
  */
 export function placeFloat(
   anchor: LayoutRect,
-  size: { readonly width: number; readonly height: number },
+  size: Size,
   area: LayoutRect,
-  prefer: "above" | "below",
+  prefer: FloatSide,
 ): FloatPlacement {
   const width = Math.min(size.width, FLOAT_MAX_WIDTH, area.width);
   const wanted = Math.min(size.height, FLOAT_MAX_HEIGHT);
@@ -254,4 +256,16 @@ export function placeFloat(
       ? anchor.y - FLOAT_GAP - height
       : anchor.y + anchor.height + FLOAT_GAP;
   return { x, y, width, height, side };
+}
+
+/** Scrolls `body` as `action` says. */
+export function scrollBody(
+  body: HTMLElement,
+  action: Extract<FloatAction, { readonly kind: "scroll" }>,
+): void {
+  body.scrollTop = scrolled(action, {
+    top: body.scrollTop,
+    viewport: body.clientHeight,
+    content: body.scrollHeight,
+  });
 }

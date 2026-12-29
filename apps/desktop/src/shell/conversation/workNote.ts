@@ -5,6 +5,7 @@
  * plain running or done is the mark alone.
  */
 
+import { exitCodeWords } from "../../model/endedWords";
 import {
   WORK_STATE_WORDS,
   workState,
@@ -32,7 +33,7 @@ export function workNote(entry: ToolEntry): string | undefined {
     notes.push("バックグラウンド");
   for (const part of entry.output ?? []) {
     if (part.kind === "command" && (part.exitCode ?? 0) !== 0)
-      notes.push(`終了コード ${part.exitCode}`);
+      notes.push(exitCodeWords(part.exitCode));
   }
   return notes.length === 0 ? undefined : notes.join(" · ");
 }

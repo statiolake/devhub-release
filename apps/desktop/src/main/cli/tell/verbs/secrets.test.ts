@@ -2,6 +2,7 @@
  * `devhub --tell secrets …`.
  */
 
+import { aLoginEntry } from "../../../secrets/logins.testKit.js";
 import { anAgentId } from "../../../../model/ids.testKit.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { mkdtempSync } from "node:fs";
@@ -128,12 +129,13 @@ describe("devhub --tell secrets", () => {
 			credentials: { book, sources: () => ["devhub://web"] },
 		});
 		const ref = "devhub://web/console";
-		book.add({
-			ref,
-			origins: ["https://console.example.com"],
-			user: "alice",
-			hints: [],
-		});
+		book.add(
+			aLoginEntry({
+				ref,
+				origins: ["https://console.example.com"],
+				user: "alice",
+			}),
+		);
 		await service.run({ verb: "secrets-set", ref, value: "abc" }, undefined);
 		expect([...kept.values()]).toEqual(["abc"]);
 	});
@@ -269,7 +271,7 @@ describe("devhub --tell secrets", () => {
 		});
 		const ref = "devhub://web/a";
 		const origins = ["https://example.com"];
-		book.add({ ref, origins, user: "alice", hints: [] });
+		book.add(aLoginEntry({ ref, origins, user: "alice" }));
 		const edit = (value: string) =>
 			service.run(
 				{
@@ -403,30 +405,34 @@ describe("devhub --tell secrets", () => {
 		expect(refs.message).toBe(`${KEY}  claude.api_keys[0]`);
 	});
 
-	it("masks every value DevHub resolved in each answer and error", async () => {
-		const { service, ports } = withStore();
-		const value = "sk-test-DEVHUB-placed-secret";
-		handedOut.add(value);
-		Object.assign(ports.secrets, {
-			references: () => [{ ref: KEY, paths: [value] }],
-			migrate: () =>
-				Promise.reject(new Refusal(`failed on ${value}`, `${value} で失敗`)),
-		});
-		const refs = await service.run({ verb: "secrets-refs" }, undefined);
-		expect(refs.message).toBe(`${KEY}  ●●●● (${String(value.length)} 文字)`);
-		expect(JSON.stringify(refs.data)).not.toContain(value);
-		const failure = await service
-			.run({ verb: "secrets-migrate" }, undefined)
-			.then(
-				() => undefined,
-				(error: unknown) => error as Refusal,
-			);
-		expect(failure).toBeInstanceOf(Refusal);
-		expect(failure?.message).toBe(
-			`failed on ●●●● (${String(value.length)} 文字)`,
-		);
-		expect(failure?.shown).toBe(`●●●● (${String(value.length)} 文字) で失敗`);
-	});
+	// A value that looks like a credential is hidden by its shape before DevHub's own list of values is asked.
+	it.each([
+		["looks like a credential", "sk-test-DEVHUB-placed-secret", "[redacted]"],
+		["looks like nothing", "words-DEVHUB-placed", "●●●● (19 文字)"],
+	])(
+		"masks a value DevHub resolved in each answer and error: one that %s",
+		async (_, value, hidden) => {
+			const { service, ports } = withStore();
+			handedOut.add(value);
+			Object.assign(ports.secrets, {
+				references: () => [{ ref: KEY, paths: [value] }],
+				migrate: () =>
+					Promise.reject(new Refusal(`failed on ${value}`, `${value} で失敗`)),
+			});
+			const refs = await service.run({ verb: "secrets-refs" }, undefined);
+			expect(refs.message).toBe(`${KEY}  ●●●● (${String(value.length)} 文字)`);
+			expect(JSON.stringify(refs.data)).not.toContain(value);
+			const failure = await service
+				.run({ verb: "secrets-migrate" }, undefined)
+				.then(
+					() => undefined,
+					(error: unknown) => error as Refusal,
+				);
+			expect(failure).toBeInstanceOf(Refusal);
+			expect(failure?.message).toBe(`failed on ${hidden}`);
+			expect(failure?.shown).toBe(`${hidden} で失敗`);
+		},
+	);
 
 	it("says what migrate moved, and that nothing is left on a second run", async () => {
 		const { service, ports } = withStore();

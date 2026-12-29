@@ -4,11 +4,12 @@
  * pace, with the engine's own words told by the test.
  */
 
-import { afterEach, describe, expect, it } from "vitest";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { until } from "../../model/waiting.testKit.js";
+import { aPtySpec } from "../pty/ptyServer.testKit.js";
+import { afterEach, describe, it } from "vitest";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import { AppModel } from "../../model/appModel.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { agentId, workspaceId } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
 import { EMPTY_TRANSCRIPT } from "../../model/conversation.js";
@@ -75,27 +76,16 @@ async function outOfSight(intervalMs: number) {
 			workspaceLocation({ kind: "local", path: "/srv/api" }),
 		),
 	);
-	addRunningAgent(
-		model,
-		WORKSPACE,
-		AGENT,
-		AgentProfile.create(
-			agentProfileId("claude"),
-			"Claude",
-			"claude",
-			"claude",
-			[],
-			new Map(),
-		),
-	);
+	addRunningAgent(model, WORKSPACE, AGENT, claude);
 	const server = new FakePtyServer();
-	await server.spawn({
-		id: AGENT,
-		owner: { kind: "agent-host", agentId: AGENT },
-		workspaceId: WORKSPACE,
-		root: "/srv/api",
-		keepAfterExit: false,
-	});
+	await server.spawn(
+		aPtySpec({
+			id: AGENT,
+			owner: { kind: "agent-host", agentId: AGENT },
+			workspaceId: WORKSPACE,
+			root: "/srv/api",
+		}),
+	);
 	let tell: (message: FromEngine) => void = () => undefined;
 	let die = () => undefined as void;
 	const engine = engineOn(
@@ -120,7 +110,6 @@ async function outOfSight(intervalMs: number) {
 	const { adapter } = wireAgents({
 		ptys: () => Promise.resolve(server),
 		model: () => model,
-		machineOf: () => THIS_MACHINE,
 		machineRuntime: () =>
 			fakeOf<Runtime>("Runtime", {
 				names: {},
@@ -187,23 +176,16 @@ async function outOfSight(intervalMs: number) {
 	};
 }
 
-/** Until `done`, or a tenth of a round's wait has passed. */
-async function soon(done: () => boolean): Promise<boolean> {
-	const until = performance.now() + 1_000;
-	while (!done() && performance.now() < until)
-		await new Promise((resolve) => setTimeout(resolve, 1));
-	return done();
-}
+const soon = (done: () => boolean) =>
+	until("it is in the model before the machine's next round", done, 1_000);
 
 describe("what a conversation says, while nobody looks at DevHub", () => {
 	it("is in the model when it is said, not at the machine's next round", async () => {
 		const { model, says } = await outOfSight(60_000);
 		says(facts("working"));
-		expect(await soon(() => model.agent(AGENT)?.status === "working")).toBe(
-			true,
-		);
+		await soon(() => model.agent(AGENT)?.status === "working");
 		says(facts("idle"));
-		expect(await soon(() => model.agent(AGENT)?.status === "idle")).toBe(true);
+		await soon(() => model.agent(AGENT)?.status === "idle");
 	});
 
 	it("is what is held for it too, and that nobody follows it when its engine ended", async () => {
@@ -211,12 +193,8 @@ describe("what a conversation says, while nobody looks at DevHub", () => {
 		says(facts("idle"));
 		await soon(() => model.agent(AGENT)?.status === "idle");
 		adapter.queueInjection({ agentId: AGENT, text: "次へ", origin: "event" });
-		expect(
-			await soon(() => model.agent(AGENT)?.reading.injection.queued === 1),
-		).toBe(true);
+		await soon(() => model.agent(AGENT)?.reading.injection.queued === 1);
 		die();
-		expect(await soon(() => model.agent(AGENT)?.status === "unknown")).toBe(
-			true,
-		);
+		await soon(() => model.agent(AGENT)?.status === "unknown");
 	});
 });

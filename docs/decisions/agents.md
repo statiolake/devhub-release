@@ -1,9 +1,6 @@
 # GUI Agents: decision records
 
-Why `docs/agent-gui.md` is as it is. Append-only, the oldest first: a record
-is never edited to match a later change; a later decision is a new record
-that names the one it changes. The specification says only what is, and names
-no record.
+Why `docs/agent-gui.md` is as it is. How a record is kept: [README](../README.md#decision-records).
 
 ## Antigravity's sessions start in Auto, asked for over ACP
 

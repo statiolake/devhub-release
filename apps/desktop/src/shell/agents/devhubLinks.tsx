@@ -3,7 +3,7 @@
  * click goes (`shell/conversation/DevhubLink.tsx` draws them).
  *
  * Resolved against the document's snapshot and board, so a chip names the
- * place as it is now. Where a click goes is `model/devhubLinkNavigation.ts`'s,
+ * place as it is now. Where a click goes is `ipc/devhubLinkNavigation.ts`'s,
  * the same function a link from outside DevHub is followed by.
  */
 
@@ -12,7 +12,7 @@ import {
   linkPlaces,
   navigateLink,
   type LinkNavigationPorts,
-} from "../../model/devhubLinkNavigation";
+} from "../../ipc/devhubLinkNavigation";
 import {
   DevhubLinksProvider,
   type DevhubLinkActs,

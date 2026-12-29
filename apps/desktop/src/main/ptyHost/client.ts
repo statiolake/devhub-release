@@ -23,6 +23,8 @@
  * host started for the surfaces to attach to again.
  */
 
+import type { DocumentTarget } from "../shell/documentOutbox.js";
+import { HELPERS } from "../process/helpers.js";
 import { Listeners } from "../../model/listeners.js";
 import type { KeyTraceEntry } from "../../model/keyTrace.js";
 import { startupTrace } from "../diagnostics/startupTrace.js";
@@ -31,6 +33,7 @@ import {
 	TERMINAL_PORT_CHANNEL,
 	TerminalFailure,
 	type ExitReason,
+	type AttachmentId,
 } from "../../ipc/terminal.js";
 import { electron } from "../electron.js";
 import {
@@ -57,15 +60,8 @@ export type PtyHostProcess = HelperProcess<ToPtyHost, FromPtyHost>;
 export type PtyHostLauncher = HelperLauncher<ToPtyHost, FromPtyHost>;
 
 /** A page as the client reaches it: Electron's `WebContents` in DevHub. */
-export interface HostedPage {
+export interface HostedPage extends DocumentTarget {
 	readonly id: number;
-	isDestroyed(): boolean;
-	postMessage(
-		channel: string,
-		message: unknown,
-		transfer: Electron.MessagePortMain[],
-	): void;
-	send(channel: string, ...args: unknown[]): void;
 }
 
 export const PTY_HOST_ENTRY = helperEntry("ptyHost");
@@ -73,7 +69,7 @@ export const PTY_HOST_ENTRY = helperEntry("ptyHost");
 /** The pty host as an Electron utility process. */
 export const electronPtyHostLauncher: PtyHostLauncher = utilityProcess(
 	PTY_HOST_ENTRY,
-	"DevHub Pty Host",
+	HELPERS.ptyHost.serviceName,
 );
 
 export interface PtyHostClientOptions {
@@ -87,7 +83,7 @@ export interface PtyHostClientOptions {
 	readonly now?: () => number;
 }
 
-interface PagePort {
+export interface PagePort {
 	readonly generation: number;
 	readonly page: number;
 }
@@ -103,8 +99,10 @@ export class PtyHostClient implements HostedPtys {
 		{ resolve: () => void; reject: (failure: TerminalFailure) => void }
 	>();
 	/** Every client the host of this generation was asked to start and has not ended. */
-	readonly #clients = new Set<string>();
-	readonly #ended = new Listeners<(id: string, reason: ExitReason) => void>();
+	readonly #clients = new Set<AttachmentId>();
+	readonly #ended = new Listeners<
+		(id: AttachmentId, reason: ExitReason) => void
+	>();
 	/** The machines watched in the host of this generation (`watchMachine`). */
 	readonly #watching = new Set<string>();
 	#broadcast: readonly BroadcastSet[] = [];
@@ -200,7 +198,9 @@ export class PtyHostClient implements HostedPtys {
 	}
 
 	/** A client the host held has ended, as the host said or because it did. */
-	onEnded(listener: (id: string, reason: ExitReason) => void): () => void {
+	onEnded(
+		listener: (id: AttachmentId, reason: ExitReason) => void,
+	): () => void {
 		return this.#ended.add(listener);
 	}
 
@@ -360,7 +360,7 @@ export class PtyHostClient implements HostedPtys {
 		});
 	}
 
-	stop(id: string, reason: ExitReason): void {
+	stop(id: AttachmentId, reason: ExitReason): void {
 		if (!this.#clients.has(id)) return;
 		this.#host.running?.postMessage({ type: "stop", id, reason });
 	}

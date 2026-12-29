@@ -6,6 +6,8 @@
  * (`profileProcess`).
  */
 
+import { anExecResult } from "../runtime/runtime.testKit.js";
+import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { spawn, spawnSync } from "node:child_process";
 import {
 	chmodSync,
@@ -137,7 +139,7 @@ describe("the reader in front of a program", () => {
 
 describe("a profile as its program's environment", () => {
 	const profile = (over: Partial<ProcessProfile> = {}): ProcessProfile => ({
-		id: "codex",
+		id: anAgentProfileId("codex"),
 		displayName: "Codex",
 		env: new Map([["OPENAI_BASE_URL", "https://example.test"]]),
 		args: [],
@@ -331,12 +333,14 @@ function hostAt(
 				child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
 				child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
 				child.on("close", (code, signal) =>
-					resolve({
-						code,
-						signal,
-						stdout: Buffer.concat(out),
-						stderr: Buffer.concat(err),
-					}),
+					resolve(
+						anExecResult({
+							code,
+							signal: signal,
+							stdout: Buffer.concat(out),
+							stderr: Buffer.concat(err),
+						}),
+					),
 				);
 				// The script may stop reading before it has all of stdin (it
 				// refused, or exited): the pipe's EPIPE is said in its stderr,

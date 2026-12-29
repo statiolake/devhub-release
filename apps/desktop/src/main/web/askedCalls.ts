@@ -10,6 +10,7 @@
  * slow machine) is answered as that within `CALL_HELD_MS`.
  */
 
+import { orLate } from "../orLate.js";
 import {
 	CALL_HELD_MS,
 	CALL_KEPT_MS,
@@ -82,14 +83,7 @@ export class AskedCalls {
 			asked = begun;
 		}
 		if (asked.reply === undefined) return state("forgotten");
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const held = new Promise<undefined>((resolve) => {
-			timer = setTimeout(() => {
-				resolve(undefined);
-			}, this.#heldMs);
-		});
-		const reply = await Promise.race([asked.reply, held]);
-		clearTimeout(timer);
+		const reply = await orLate(asked.reply, this.#heldMs, undefined);
 		if (reply === undefined) return state("working");
 		this.#handedOver(asked, reply);
 		return reply;

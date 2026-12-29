@@ -10,6 +10,7 @@
  * claims to.
  */
 
+import { runMain } from "../harness/suite.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -147,117 +148,100 @@ async function main() {
     show: true,
     useContentSize: true,
   });
-  let failed = false;
-  try {
-    const problems = [];
-    for (const width of WIDTHS) {
-      const m = await measured(window, width, COMMAND);
-      problems.push(...overlaps(m, width));
-      assert.equal(m.scroll, 0, `${width}px: the page scrolls sideways`);
-      assert.equal(
-        m.ellipsis,
-        "ellipsis",
-        `${width}px: the command is not cut with an ellipsis`,
-      );
-      assert.ok(m.cut, `${width}px: the long title was not cut`);
-      centred(m, `${width}px`);
-      assert.equal(
-        m.tail?.text,
-        SUFFIX,
-        `${width}px: the suffix is not its own part`,
-      );
-      // The command gives way first: while any of it shows, the suffix is whole.
-      // (A bar too narrow even for the suffix cuts that, never past a control.)
-      if (m.tail.headWidth > 0)
-        assert.ok(m.tail.whole, `${width}px: the suffix is cut`);
-      assert.ok(
-        m.tail.inside,
-        `${width}px: the suffix is outside the name ${JSON.stringify(m.tail.rects)}`,
-      );
-      // Cut or not, the name is the drag handle's: the whole of it is the
-      // window's own title, never a tooltip that needs the pointer.
-      assert.equal(m.tooltip, null, `${width}px: a cut name has a tooltip`);
-      assert.equal(
-        m.pointer,
-        "none",
-        `${width}px: a cut name takes the pointer`,
-      );
-      // Back and Forward are the buttons the name once ran under.
-      assert.deepEqual(m.buttons.map((b) => b.label).slice(0, 3), [
-        "サイドバーの表示切替",
-        "戻る",
-        "進む",
-      ]);
-    }
-    assert.deepEqual(problems, [], "the title reaches a control");
-    console.log(
-      `ok - a long title keeps clear of the controls at ${WIDTHS.join(", ")}px`,
-    );
-
-    // The keys of a sequence under way stand after Forward: a long title is
-    // cut for them, still centred. From the narrowest the window can be.
-    for (const width of [720, 1000, 1400]) {
-      const m = await measured(window, width, COMMAND, undefined, "1", "⌘Q");
-      const [forward, waiting] = [m.buttons[2], m.buttons.at(-1)];
-      assert.match(waiting.label, /…$/u);
-      assert.ok(!waiting.cut, `${width}px: the keys that wait are cut`);
-      assert.ok(
-        waiting.left >= forward.right,
-        `${width}px: they are over 進む`,
-      );
-      assert.deepEqual(overlaps(m, width), [], "the title reaches the keys");
-      assert.equal(m.scroll, 0, `${width}px: the page scrolls sideways`);
-      centred(m, `${width}px, keys waiting`);
-    }
-    console.log("ok - a long title keeps clear of the keys that wait");
-
-    const short = await measured(window, 1000, "index.ts — devhub — DevHub");
-    assert.equal(short.cut, false);
-    centred(short, "a short title");
-    assert.equal(short.pointer, "none");
-    assert.deepEqual(overlaps(short, 1000), []);
-    console.log(
-      "ok - a short title is whole, and leaves the bar a drag handle",
-    );
-
-    // Keep awake takes the width of its wording, the same on and off.
-    await measured(window, 1000, "t", undefined, "0");
-    const offBox = await window.webContents.executeJavaScript(MEASURE_AWAKE);
-    await measured(window, 1000, "t", undefined, "1");
-    const onBox = await window.webContents.executeJavaScript(MEASURE_AWAKE);
-    assert.equal(offBox.pressed, "false");
-    assert.equal(onBox.pressed, "true");
-    assert.equal(offBox.text, "Awake off");
-    assert.equal(onBox.text, "Awake on");
+  const problems = [];
+  for (const width of WIDTHS) {
+    const m = await measured(window, width, COMMAND);
+    problems.push(...overlaps(m, width));
+    assert.equal(m.scroll, 0, `${width}px: the page scrolls sideways`);
     assert.equal(
-      onBox.button,
-      offBox.button,
-      "the Keep awake button changes width between on and off",
+      m.ellipsis,
+      "ellipsis",
+      `${width}px: the command is not cut with an ellipsis`,
     );
-    assert.equal(onBox.label, offBox.label);
-    // The label is as wide as the longer wording's ink, not a fixed room.
+    assert.ok(m.cut, `${width}px: the long title was not cut`);
+    centred(m, `${width}px`);
+    assert.equal(
+      m.tail?.text,
+      SUFFIX,
+      `${width}px: the suffix is not its own part`,
+    );
+    // The command gives way first: while any of it shows, the suffix is whole.
+    // (A bar too narrow even for the suffix cuts that, never past a control.)
+    if (m.tail.headWidth > 0)
+      assert.ok(m.tail.whole, `${width}px: the suffix is cut`);
     assert.ok(
-      offBox.label - offBox.ink <= 1,
-      `the Keep awake label is ${offBox.label}px for ${offBox.ink}px of text`,
+      m.tail.inside,
+      `${width}px: the suffix is outside the name ${JSON.stringify(m.tail.rects)}`,
     );
-    assert.equal(offBox.height, offBox.siblingHeight);
-    console.log(
-      `ok - Keep awake is ${offBox.button}px, the same on and off, as wide as its wording`,
-    );
-
-    const before = await measured(window, 1000, COMMAND, BEFORE);
-    assert.ok(
-      overlaps(before, 1000).length > 0,
-      "the measurement did not find the name as it was before under a control",
-    );
-    console.log("ok - the name as it was before is found under a control");
-  } catch (error) {
-    failed = true;
-    console.error(error);
-  } finally {
-    app.exit(failed ? 1 : 0);
+    // Cut or not, the name is the drag handle's: the whole of it is the
+    // window's own title, never a tooltip that needs the pointer.
+    assert.equal(m.tooltip, null, `${width}px: a cut name has a tooltip`);
+    assert.equal(m.pointer, "none", `${width}px: a cut name takes the pointer`);
+    // Back and Forward are the buttons the name once ran under.
+    assert.deepEqual(m.buttons.map((b) => b.label).slice(0, 3), [
+      "サイドバーの表示切替",
+      "戻る",
+      "進む",
+    ]);
   }
+  assert.deepEqual(problems, [], "the title reaches a control");
+  console.log(
+    `ok - a long title keeps clear of the controls at ${WIDTHS.join(", ")}px`,
+  );
+
+  // The keys of a sequence under way stand after Forward: a long title is
+  // cut for them, still centred. From the narrowest the window can be.
+  for (const width of [720, 1000, 1400]) {
+    const m = await measured(window, width, COMMAND, undefined, "1", "⌘Q");
+    const [forward, waiting] = [m.buttons[2], m.buttons.at(-1)];
+    assert.match(waiting.label, /…$/u);
+    assert.ok(!waiting.cut, `${width}px: the keys that wait are cut`);
+    assert.ok(waiting.left >= forward.right, `${width}px: they are over 進む`);
+    assert.deepEqual(overlaps(m, width), [], "the title reaches the keys");
+    assert.equal(m.scroll, 0, `${width}px: the page scrolls sideways`);
+    centred(m, `${width}px, keys waiting`);
+  }
+  console.log("ok - a long title keeps clear of the keys that wait");
+
+  const short = await measured(window, 1000, "index.ts — devhub — DevHub");
+  assert.equal(short.cut, false);
+  centred(short, "a short title");
+  assert.equal(short.pointer, "none");
+  assert.deepEqual(overlaps(short, 1000), []);
+  console.log("ok - a short title is whole, and leaves the bar a drag handle");
+
+  // Keep awake takes the width of its wording, the same on and off.
+  await measured(window, 1000, "t", undefined, "0");
+  const offBox = await window.webContents.executeJavaScript(MEASURE_AWAKE);
+  await measured(window, 1000, "t", undefined, "1");
+  const onBox = await window.webContents.executeJavaScript(MEASURE_AWAKE);
+  assert.equal(offBox.pressed, "false");
+  assert.equal(onBox.pressed, "true");
+  assert.equal(offBox.text, "Awake off");
+  assert.equal(onBox.text, "Awake on");
+  assert.equal(
+    onBox.button,
+    offBox.button,
+    "the Keep awake button changes width between on and off",
+  );
+  assert.equal(onBox.label, offBox.label);
+  // The label is as wide as the longer wording's ink, not a fixed room.
+  assert.ok(
+    offBox.label - offBox.ink <= 1,
+    `the Keep awake label is ${offBox.label}px for ${offBox.ink}px of text`,
+  );
+  assert.equal(offBox.height, offBox.siblingHeight);
+  console.log(
+    `ok - Keep awake is ${offBox.button}px, the same on and off, as wide as its wording`,
+  );
+
+  const before = await measured(window, 1000, COMMAND, BEFORE);
+  assert.ok(
+    overlaps(before, 1000).length > 0,
+    "the measurement did not find the name as it was before under a control",
+  );
+  console.log("ok - the name as it was before is found under a control");
 }
 
 app.commandLine.appendSwitch("force-device-scale-factor", "2");
-void app.whenReady().then(main);
+runMain(main);

@@ -4,6 +4,7 @@
  * the `'^` mark, where insert mode last stopped.
  */
 
+import { rangeInLine } from "../../../model/rangeInLine";
 import type { ChangeContext } from "../context";
 import { defineAction } from "../registry";
 import { clampPos } from "../cursors";
@@ -169,15 +170,7 @@ export const openAbove = defineAction({
             ? leadersAt(insert, [{ lineNumber, column: text.length + 1 }])[0]
             : undefined;
           const opened = indent + (leader ?? "");
-          const ref = insert.edit(
-            {
-              startLineNumber: lineNumber,
-              startColumn: 1,
-              endLineNumber: lineNumber,
-              endColumn: 1,
-            },
-            opened + "\n",
-          );
+          const ref = insert.edit(rangeInLine(lineNumber, 1, 1), opened + "\n");
           insert.placeCursor(index, (after) => ({
             lineNumber: after.rangeOf(ref).startLineNumber,
             column: opened.length + 1,

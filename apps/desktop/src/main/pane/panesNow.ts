@@ -2,19 +2,26 @@
  * A Workspace's panes as a request reads them, and the one its words name.
  */
 
+import { nothingLaidOut } from "../../model/layoutTree.js";
+import { severalNamed } from "../../model/severalNamed.js";
+import { isFocused, panesOfTab } from "./ports.js";
 import { type PaneSelector, paneWhere } from "../../model/paneCommands.js";
-import { noTab, NothingThereRefusal } from "../../model/layoutTree.js";
+import { noTab } from "../../model/layoutTree.js";
 import { Refusal } from "../../model/refusal.js";
 import type { NamedWorkspace } from "../../model/workspaceNames.js";
 import type { PaneOwners } from "./owners.js";
 import type { PaneCaller } from "./paneCall.js";
 import type { Pane, PaneLayout } from "./ports.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import type { MachineId } from "../../model/machineId.js";
+
+const noneHasKeyboard = (): Refusal =>
+	new Refusal("キーボードを持つペーンがありません。");
 
 export interface PanesNowPorts {
 	readonly layout: Pick<PaneLayout, "list" | "known" | "held">;
 	readonly owners: Pick<PaneOwners, "keepOnly">;
-	touched(workspaceId: string, pane: Pane, agentId: string): void;
+	touched(workspaceId: WorkspaceId, pane: Pane, agentId: AgentId): void;
 }
 
 export class PanesNow {
@@ -53,10 +60,7 @@ export class PanesNow {
 	/** The Workspace's panes, for a command that acts on one: refused when there is none. */
 	async panesOf(workspace: NamedWorkspace): Promise<readonly Pane[]> {
 		const panes = await this.allPanes(workspace);
-		if (panes.length === 0)
-			throw new NothingThereRefusal(
-				`${workspace.name} には何も並んでいません。pane tab new でターミナルを始めてください。`,
-			);
+		if (panes.length === 0) nothingLaidOut(workspace.name);
 		return panes;
 	}
 
@@ -109,9 +113,8 @@ function paneNamed(
 			return pane;
 		}
 		case "focused": {
-			const pane = panes.find((one) => one.tabActive && one.active);
-			if (pane === undefined)
-				throw new Refusal("キーボードを持つペーンがありません。");
+			const pane = panes.find(isFocused);
+			if (pane === undefined) throw noneHasKeyboard();
 			return pane;
 		}
 		case "page": {
@@ -127,9 +130,9 @@ function paneNamed(
 			return pane;
 		}
 		case "relative": {
-			const tab = panes.filter((one) => one.tabActive);
+			const tab = panesOfTab(panes);
 			const at = tab.findIndex((one) => one.active);
-			if (at < 0) throw new Refusal("キーボードを持つペーンがありません。");
+			if (at < 0) throw noneHasKeyboard();
 			const count = tab.length;
 			switch (selector.which) {
 				case "next":
@@ -167,9 +170,7 @@ function paneNamed(
 			return pane;
 		}
 		case "position": {
-			const tabPanes = panes.filter((one) =>
-				selector.tab === undefined ? one.tabActive : one.tab === selector.tab,
-			);
+			const tabPanes = panesOfTab(panes, selector.tab);
 			if (tabPanes.length === 0) noTab(selector.tab!);
 			const matches = tabPanes.filter(
 				(one) => paneWhere(one, tabPanes) === selector.where,
@@ -181,7 +182,11 @@ function paneNamed(
 			throw new Refusal(
 				matches.length === 0
 					? `そこの ${selector.where} にペーンはありません: ${listed}。`
-					: `${selector.where} は ${String(matches.length)} 個のペーンに当たります。id で指定してください: ${listed}。`,
+					: severalNamed(
+							selector.where,
+							`${String(matches.length)} 個のペーン`,
+							listed,
+						),
 			);
 		}
 	}

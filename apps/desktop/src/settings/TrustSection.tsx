@@ -25,6 +25,10 @@
  * open of an Agent's host it covered asks again.
  */
 
+import { SeverityMark } from "../shell/components/SeverityMark";
+import { byName } from "../model/nameOrder";
+import { ASK_TRUST_LABEL } from "../model/noticeWords";
+import { FolderGlyph } from "./glyphs";
 import {
   isThisMachine,
   THIS_MACHINE,
@@ -34,19 +38,26 @@ import { machineLabel } from "../model/machineName";
 import { Answers } from "../shell/components/shell/Answers";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { sitePermissionWords } from "../model/sitePermissions";
+import { identityTarget } from "../model/mcpIdentity";
+import {
+  MCP_SERVER_KIND,
+  type TrustGrant,
+  type TrustUnit,
+  type UntrustedFolder,
+  coveringParents,
+  unitKind,
+  unitPath,
+  trustMachine,
+  trustsUnit,
+} from "../model/trust";
 import type {
   GitFolderWire,
-  MachineGrantWire,
   SiteDecisionWire,
   TrustFolderListingWire,
   TrustGrantWire,
   TrustMachineWire,
   TrustSettingsApi,
-  TrustUnitWire,
-  UntrustedFolderWire,
 } from "../ipc/trust";
-import { identityTarget } from "../model/mcpIdentityWords";
-import { coveringParents, unitPath } from "../model/trustUnits";
 import {
   FOLDER_TRUST_COVERS,
   GIT_WITHOUT_PROGRAMS,
@@ -55,7 +66,6 @@ import {
   identityFacts,
   shortHash,
   unitFacts,
-  unitKind,
 } from "../shell/picker/trustWords";
 import { Collection, type CollectionEntry, useSelection } from "./Collection";
 import {
@@ -66,25 +76,33 @@ import {
   Popup,
   ReadAgain,
   Row,
+  useAttempt,
 } from "./controls";
-import { useReading } from "../shell/useReading";
+import { useReading, whileAsked } from "../shell/useReading";
 import { recordedTime } from "../model/clockTime";
-import { failureWords } from "../shell/failure";
 import { Waiting } from "../shell/components/shell/SurfaceState";
 import { PathLabel } from "../shell/components/shell/PathLabel";
 import type { Wording } from "../model/notice";
 import { baseName } from "../model/pathNames";
+import { joinPath } from "../model/pathNames.js";
+
+/** A listed folder as the page says it: none asked for is the machine's home. */
+function folderNamed(path: string | undefined): string {
+  return path ?? "ホームフォルダ";
+}
+
+/** Trusting a folder and all below it. */
+const TRUST_BELOW = "フォルダ以下をすべて信頼";
 
 const UNTRUSTED_FOLDERS = "信頼していないフォルダ";
 const GIT_FOLDERS = "Git がプログラムを使っていないフォルダ";
-const MCP_SERVERS = "MCP サーバー";
 const SITES = "サイト";
 
 /** The lists of the page that have a title of their own; a machine's is its name. */
 export const TRUST_LISTS = [
   UNTRUSTED_FOLDERS,
   GIT_FOLDERS,
-  MCP_SERVERS,
+  MCP_SERVER_KIND,
   SITES,
 ] as const;
 
@@ -97,12 +115,8 @@ function siteAnswer(grant: SiteDecisionWire): string {
   return grant.allowed ? "いつも許可" : "いつも拒否";
 }
 
-function machineOf(grant: MachineGrantWire): MachineId {
-  return grant.kind === "unit" ? grant.unit.machine : grant.machine;
-}
-
 function kindOf(grant: TrustGrantWire): string {
-  if (grant.kind === "mcp-server") return MCP_SERVERS;
+  if (grant.kind === "mcp-server") return MCP_SERVER_KIND;
   if (grant.kind === "site") return SITES;
   return unitKind(grant.unit);
 }
@@ -133,8 +147,8 @@ function searchable(grant: TrustGrantWire): string {
     return `${kindOf(grant)}\n${grant.site}\n${siteNote(grant)}`.toLowerCase();
   const parts = [
     kindOf(grant),
-    machineOf(grant),
-    machineLabel(machineOf(grant)),
+    trustMachine(grant),
+    machineLabel(trustMachine(grant)),
     nameOf(grant),
   ];
   if (grant.kind === "unit" && grant.unit.kind === "repository")
@@ -154,11 +168,13 @@ function grantedAtLabel(grantedAt: string | null): string {
     : recordedTime(grantedAt);
 }
 
+/** What is trusted on a machine, of all that is remembered: what is left is the sites'. */
+function onMachines(all: readonly TrustGrantWire[]): readonly TrustGrant[] {
+  return all.filter((grant) => grant.kind !== "site");
+}
+
 /** The nearest parent grant that covers `unit`; one that is a parent itself is under none. */
-function coveringParent(
-  unit: TrustUnitWire,
-  grants: readonly TrustGrantWire[],
-) {
+function coveringParent(unit: TrustUnit, grants: readonly TrustGrant[]) {
   return unit.kind === "parent"
     ? undefined
     : coveringParents(grants, unit.machine, unitPath(unit))[0];
@@ -171,11 +187,9 @@ function coveringParent(
 function treeOf(
   all: readonly TrustGrantWire[],
 ): { readonly grant: TrustGrantWire; readonly entry: CollectionEntry }[] {
-  const grants = all.filter(
-    (grant): grant is MachineGrantWire => grant.kind !== "site",
-  );
-  const machines = [...new Set(grants.map(machineOf))].sort((a, b) =>
-    isThisMachine(a) ? -1 : isThisMachine(b) ? 1 : a.localeCompare(b),
+  const grants = onMachines(all);
+  const machines = [...new Set(grants.map(trustMachine))].sort((a, b) =>
+    isThisMachine(a) ? -1 : isThisMachine(b) ? 1 : byName(a, b),
   );
   const out: { grant: TrustGrantWire; entry: CollectionEntry }[] = [];
   const add = (grant: TrustGrantWire, group: string, depth: number) => {
@@ -196,9 +210,9 @@ function treeOf(
     });
   };
   const byPath = (a: TrustGrantWire, b: TrustGrantWire) =>
-    nameOf(a).localeCompare(nameOf(b));
+    byName(nameOf(a), nameOf(b));
   for (const machine of machines) {
-    const here = grants.filter((grant) => machineOf(grant) === machine);
+    const here = grants.filter((grant) => trustMachine(grant) === machine);
     const units = here.filter(
       (grant): grant is TrustGrantWire & { kind: "unit" } =>
         grant.kind === "unit",
@@ -226,11 +240,11 @@ function treeOf(
     for (const server of here
       .filter((grant) => grant.kind === "mcp-server")
       .sort(byPath))
-      add(server, `${MCP_SERVERS} · ${group}`, 0);
+      add(server, `${MCP_SERVER_KIND} · ${group}`, 0);
   }
   for (const site of all
     .filter((grant) => grant.kind === "site")
-    .sort((a, b) => byPath(a, b) || a.permission.localeCompare(b.permission)))
+    .sort((a, b) => byPath(a, b) || byName(a.permission, b.permission)))
     add(site, SITES, 0);
   return out;
 }
@@ -268,11 +282,7 @@ function Glyph({ grant }: { readonly grant: TrustGrantWire }) {
         <path d="M5.4 8.6a1.4 1.4 0 0 1 1.4-1.4h2.9l1.5 1.6h5.2a1.4 1.4 0 0 1 1.4 1.4v5.2a1.4 1.4 0 0 1-1.4 1.4H6.8a1.4 1.4 0 0 1-1.4-1.4z" />
       </svg>
     );
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-      <path d="M2.4 5.6a1.4 1.4 0 0 1 1.4-1.4h3.7l1.8 2h6.7a1.4 1.4 0 0 1 1.4 1.4v7a1.4 1.4 0 0 1-1.4 1.4H3.8a1.4 1.4 0 0 1-1.4-1.4z" />
-    </svg>
-  );
+  return <FolderGlyph />;
 }
 
 /** What could not be listed among the folders, in their place. */
@@ -303,7 +313,7 @@ function AddParent({
   const [machine, setMachine] = useState(THIS_MACHINE);
   const [listing, setListing] = useState<TrustFolderListingWire>();
   const [typed, setTyped] = useState("");
-  const [failure, setFailure] = useState<string>();
+  const { failure, attempt, clear } = useAttempt();
   /** The folder that could not be listed, and why. */
   const [unlisted, setUnlisted] = useState<{
     readonly path: string | undefined;
@@ -311,30 +321,27 @@ function AddParent({
   }>();
   // The folder being listed; the newest asked for is the one listed.
   const [asked, setAsked] = useState<{ readonly path: string | undefined }>();
-  const newest = useRef<object>(undefined);
+  const dropLast = useRef<() => void>(undefined);
 
   const browse = (on: MachineId, path?: string) => {
-    const mine = { path };
-    newest.current = mine;
-    setAsked(mine);
-    setFailure(undefined);
+    dropLast.current?.();
+    setAsked({ path });
+    clear();
     setUnlisted(undefined);
-    trust
-      .browse(on, path)
-      .then(
-        (next) => {
-          if (newest.current !== mine) return;
-          setListing(next);
-          setTyped(next.path);
+    dropLast.current = whileAsked(
+      trust.browse(on, path),
+      (next) => {
+        setAsked(undefined);
+        setListing(next);
+        setTyped(next.path);
+      },
+      {
+        draw: (reason) => {
+          setAsked(undefined);
+          setUnlisted({ path, reason });
         },
-        (error: unknown) => {
-          if (newest.current === mine)
-            setUnlisted({ path, reason: failureWords(error) });
-        },
-      )
-      .finally(() => {
-        if (newest.current === mine) setAsked(undefined);
-      });
+      },
+    );
   };
 
   const reading = useReading(
@@ -349,16 +356,13 @@ function AddParent({
 
   const add = () => {
     if (listing === undefined) return;
-    setFailure(undefined);
-    trust.trustParent(machine, listing.path).then(onDone, (error: unknown) => {
-      setFailure(failureWords(error));
-    });
+    attempt(trust.trustParent(machine, listing.path), onDone);
   };
 
   return (
     <>
       <Group
-        heading="フォルダ以下をすべて信頼"
+        heading={TRUST_BELOW}
         note="MCP サーバーは引き続き個別に確認する。"
       >
         <Row label="マシン">
@@ -424,10 +428,7 @@ function AddParent({
                 type="button"
                 className="mac-list-row sf-trust-folder"
                 onClick={() => {
-                  browse(
-                    machine,
-                    `${listing?.path === "/" ? "" : (listing?.path ?? "")}/${name}`,
-                  );
+                  browse(machine, joinPath(listing?.path ?? "", name));
                 }}
               >
                 {name}
@@ -449,7 +450,7 @@ function AddParent({
             )
           ) : unlisted !== undefined ? (
             <Unlisted
-              summary={`${unlisted.path ?? "ホームフォルダ"} の中を読み込めませんでした`}
+              summary={`${folderNamed(unlisted.path)} の中を読み込めませんでした`}
               detail={unlisted.reason}
               again={() => {
                 browse(machine, unlisted.path);
@@ -459,7 +460,7 @@ function AddParent({
             <Waiting
               key={asked.path}
               line
-              label={`${asked.path ?? "ホームフォルダ"} の中を読み込み中…`}
+              label={`${folderNamed(asked.path)} の中を読み込み中…`}
             />
           )}
         </WideRow>
@@ -512,32 +513,41 @@ function FactRows({
 }
 
 /** The entry of a folder a Workspace goes without something for want of the trust of. */
-function untrustedEntry(one: UntrustedFolderWire): CollectionEntry {
-  return {
-    key: `untrusted\0${one.workspace}\0${one.folder}`,
-    title: baseName(one.folder),
-    path: one.folder,
-    glyph: <span className="mac-severity mac-severity-warning" />,
-    kind: UNTRUSTED_FOLDERS,
-    group: UNTRUSTED_FOLDERS,
-  };
-}
+const untrustedEntry = ({
+  workspace,
+  folder,
+}: UntrustedFolder): CollectionEntry =>
+  folderEntry(`untrusted\0${workspace}\0${folder}`, folder, UNTRUSTED_FOLDERS);
+
+/** A folder that goes without something, in the list under `kind`. */
+const folderEntry = (
+  key: string,
+  folder: string,
+  kind: string,
+): CollectionEntry => ({
+  key,
+  title: baseName(folder),
+  path: folder,
+  glyph: <SeverityMark level="warning" />,
+  kind,
+  group: kind,
+});
 
 /** One such folder: what it goes without, why, and trusting it. */
-function UntrustedFolder({
+function UntrustedDetail({
   one,
   trust,
 }: {
-  readonly one: UntrustedFolderWire;
+  readonly one: UntrustedFolder;
   readonly trust: TrustSettingsApi;
 }) {
-  const [failure, setFailure] = useState<string>();
+  const { failure, attempt } = useAttempt();
   const waits = one.trust;
   return (
     <>
       <Group
         heading={UNTRUSTED_FOLDERS}
-        {...("unit" in waits ? { note: FOLDER_TRUST_COVERS } : {})}
+        {...("unit" in waits ? { note: FOLDER_TRUST_COVERS.note } : {})}
       >
         <Row
           label={
@@ -584,15 +594,10 @@ function UntrustedFolder({
             className="mac-button"
             data-kind="primary"
             onClick={() => {
-              setFailure(undefined);
-              trust
-                .trustWaiting(one.workspace, waits.unit)
-                .catch((error: unknown) => {
-                  setFailure(failureWords(error));
-                });
+              attempt(trust.trustWaiting(one.workspace, waits.unit));
             }}
           >
-            {`この${unitKind(waits.unit)}を信頼`}
+            {trustsUnit(waits.unit)}
           </button>
         </div>
       ) : null}
@@ -602,16 +607,8 @@ function UntrustedFolder({
 }
 
 /** The entry of a folder whose repository's own programs git does not use. */
-function gitEntry(one: GitFolderWire): CollectionEntry {
-  return {
-    key: `git\0${one.machine}\0${one.folder}`,
-    title: baseName(one.folder),
-    path: one.folder,
-    glyph: <span className="mac-severity mac-severity-warning" />,
-    kind: GIT_FOLDERS,
-    group: GIT_FOLDERS,
-  };
-}
+const gitEntry = ({ machine, folder }: GitFolderWire): CollectionEntry =>
+  folderEntry(`git\0${machine}\0${folder}`, folder, GIT_FOLDERS);
 
 /** One such folder: what is not used, what comes of it, and the question of trust. */
 function GitFolder({
@@ -621,10 +618,10 @@ function GitFolder({
   readonly one: GitFolderWire;
   readonly trust: TrustSettingsApi;
 }) {
-  const [failure, setFailure] = useState<string>();
+  const { failure, attempt } = useAttempt();
   return (
     <>
-      <Group heading={GIT_FOLDERS} note={GIT_WITHOUT_PROGRAMS}>
+      <Group heading={GIT_FOLDERS} note={GIT_WITHOUT_PROGRAMS.note}>
         <Row label="フォルダ">
           <span className="sf-fact">{one.folder}</span>
         </Row>
@@ -644,15 +641,10 @@ function GitFolder({
           className="mac-button"
           data-kind="primary"
           onClick={() => {
-            setFailure(undefined);
-            trust
-              .askGitFolder(one.machine, one.folder)
-              .catch((error: unknown) => {
-                setFailure(failureWords(error));
-              });
+            attempt(trust.askGitFolder(one.machine, one.folder));
           }}
         >
-          信頼を確認…
+          {ASK_TRUST_LABEL}
         </button>
       </div>
       <FailureNote reason={failure} />
@@ -664,13 +656,11 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
   const [grants, setGrants] = useState<readonly TrustGrantWire[]>();
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
-  const [failure, setFailure] = useState<string>();
+  const { failure, attempt, clear } = useAttempt();
 
   useEffect(() => trust.onGrants(setGrants), [trust]);
 
-  const [untrusted, setUntrusted] = useState<readonly UntrustedFolderWire[]>(
-    [],
-  );
+  const [untrusted, setUntrusted] = useState<readonly UntrustedFolder[]>([]);
   useEffect(() => trust.onUntrusted(setUntrusted), [trust]);
   const [gits, setGits] = useState<readonly GitFolderWire[]>([]);
   useEffect(() => trust.onGitFolders(setGits), [trust]);
@@ -678,20 +668,20 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
   const needle = query.trim().toLowerCase();
   const all = grants ?? [];
   const shown = treeOf(
-    all.filter((grant) => needle === "" || searchable(grant).includes(needle)),
+    all.filter((grant) => searchable(grant).includes(needle)),
   );
-  const waiting = untrusted.filter(
-    (one) => needle === "" || one.folder.toLowerCase().includes(needle),
+  const waiting = untrusted.filter((one) =>
+    one.folder.toLowerCase().includes(needle),
   );
-  const without = gits.filter(
-    (one) => needle === "" || one.folder.toLowerCase().includes(needle),
+  const without = gits.filter((one) =>
+    one.folder.toLowerCase().includes(needle),
   );
   const entries = [
     ...waiting.map(untrustedEntry),
     ...without.map(gitEntry),
     ...shown.map((each) => each.entry),
   ];
-  const { selected, form, select } = useSelection(
+  const { selected, form, select, selectFirst } = useSelection(
     entries.map((each) => each.key),
   );
   const waits = selected === undefined ? undefined : waiting[selected];
@@ -703,16 +693,13 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
       : shown[selected - waiting.length - without.length]?.grant;
 
   const revoke = (id: string) => {
-    setFailure(undefined);
-    trust.revoke(id).catch((error: unknown) => {
-      // Said where it was asked for: a revoke that did not happen must not
-      // look as though it did.
-      setFailure(failureWords(error));
-    });
+    attempt(trust.revoke(id));
   };
 
   const cover =
-    grant?.kind === "unit" ? coveringParent(grant.unit, all) : undefined;
+    grant?.kind === "unit"
+      ? coveringParent(grant.unit, onMachines(all))
+      : undefined;
 
   return (
     <Collection
@@ -724,9 +711,9 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
         setAdding(false);
         select(entries[index]?.key, index);
       }}
-      addLabel="フォルダ以下をすべて信頼…"
+      addLabel={`${TRUST_BELOW}…`}
       onAdd={() => {
-        setFailure(undefined);
+        clear();
         setAdding(true);
       }}
       removeLabel="選択した決定を取り消す"
@@ -740,8 +727,7 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
         query,
         onQuery: (next) => {
           setQuery(next);
-          // What was selected may not be among them.
-          select(undefined, 0);
+          selectFirst();
         },
       }}
       empty={{ title: "まだ何も信頼していません", message: "" }}
@@ -759,7 +745,7 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
       }
     >
       {waits !== undefined ? (
-        <UntrustedFolder one={waits} trust={trust} />
+        <UntrustedDetail one={waits} trust={trust} />
       ) : git !== undefined ? (
         <GitFolder one={git} trust={trust} />
       ) : grant === undefined ? null : (
@@ -783,9 +769,9 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
               </>
             ) : (
               /* The machine by its name; its id, as the list is searched by, small under the label. */
-              <Row label="マシン" help={<code>{machineOf(grant)}</code>}>
+              <Row label="マシン" help={<code>{trustMachine(grant)}</code>}>
                 <span className="sf-fact">
-                  {machineLabel(machineOf(grant))}
+                  {machineLabel(trustMachine(grant))}
                 </span>
               </Row>
             )}

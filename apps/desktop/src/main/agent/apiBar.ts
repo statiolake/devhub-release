@@ -10,7 +10,9 @@
  * cannot be read again just now, nor for a spend that is whole in moments.
  */
 
-import type { KeyRemedyWire, KeyStateWire } from "../../ipc/appShell.js";
+import { CLAUDE } from "../../model/configTables/claude.js";
+import { NO_KEY_REGISTERED } from "../../model/apiKey.js";
+import type { KeyState, KeyRemedy } from "../../model/apiKey.js";
 import type { Reason } from "../../model/refusal.js";
 import { keyRemedy, type ApiKeySource } from "./apiKeySource.js";
 import type { ApiAllowance } from "./apiSpend.js";
@@ -33,7 +35,7 @@ export type ApiBar = {
 				/** It could not be told, or read. */
 				| "key-unread";
 			/** What the person does about it. */
-			readonly remedy: KeyRemedyWire;
+			readonly remedy: KeyRemedy;
 	  }
 	| {
 			/** The hard monthly limit, or the credit (`apiAllowance`). */
@@ -49,7 +51,7 @@ export interface ApiFacts {
 	/** The key that would be used; undefined: none named, or none left. */
 	readonly source: ApiKeySource | undefined;
 	/** What is known of it (`KeyProbe.state`); undefined: nothing yet. */
-	readonly key: KeyStateWire | undefined;
+	readonly key: KeyState | undefined;
 	readonly allowance: ApiAllowance;
 }
 
@@ -61,8 +63,7 @@ export function apiBar(facts: ApiFacts): ApiBar | undefined {
 			kind: "off",
 			why: {
 				message: "the API backend is turned off",
-				shown:
-					"設定の「サブスクリプションが上限のとき API キーを使う」がオフです",
+				shown: `設定の「${CLAUDE.keys.api_switch.row.label}」がオフです`,
 			},
 		};
 	if (key !== "registered" || source === undefined) {
@@ -90,7 +91,7 @@ export function apiBar(facts: ApiFacts): ApiBar | undefined {
 					remedy,
 					why: {
 						message: `no API key is registered at ${source.uri}`,
-						shown: "API キーが登録されていません",
+						shown: NO_KEY_REGISTERED,
 					},
 				}
 			: {

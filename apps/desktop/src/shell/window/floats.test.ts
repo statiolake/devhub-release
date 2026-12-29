@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { stylesheets } from "../../../test/sheet";
 import { isTestSupport } from "../../model/testSupport.testKit";
 
 /*
@@ -43,20 +44,10 @@ const BESIDE = [
  * Editor's page) or is in none (the status bar, a sheet) is the window's.
  */
 const IN_FRAME = [
-  "src/shell/conversation/composer.css",
-  "src/shell/conversation/settingPicker.css",
-  "src/shell/agents/smartButtons.css",
+  "src/shell/styles/overControl.css",
   "src/shell/agents/taskPage.css",
   "src/shell/agents/taskPopover.css",
 ];
-
-function stylesheets(directory: string): string[] {
-  return readdirSync(directory).flatMap((name) => {
-    const path = join(directory, name);
-    if (statSync(path).isDirectory()) return stylesheets(path);
-    return name.endsWith(".css") ? [path] : [];
-  });
-}
 
 interface Rule {
   readonly file: string;

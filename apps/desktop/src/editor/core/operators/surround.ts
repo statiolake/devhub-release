@@ -33,9 +33,10 @@
  * one pair find it once; a pair overlapping another one found fails there).
  */
 
+import type { RegisterValue } from "../types";
+import type { ObjectKind } from "../parser";
 import { wholeLines } from "../lineSpans";
 import type {
-  AfterEdits,
   ChangeContext,
   Cursor,
   EditRef,
@@ -59,9 +60,20 @@ import { backtick, doubleQuote, singleQuote } from "../textObjects/quote";
 import { sentenceObject } from "../textObjects/sentence";
 import { tag } from "../textObjects/tag";
 import { bigWord, word } from "../textObjects/word";
-import { comparePos, range, isEmptyRange } from "../types";
-import { indentOf, isBlankLine } from "../text";
+import {
+  comparePos,
+  pos,
+  range,
+  isEmptyRange,
+  rangesOverlap,
+  rangeStart,
+} from "../types";
+import { indentOf, isBlankLine, withoutTrailingBlanks } from "../text";
 import { endOf, firstNonBlankOf, startOf } from "../targets";
+import { toStartOf } from "../change";
+
+/** A text that ends on a line of its own, nothing but blanks there yet. */
+const ON_NEW_LINE = /\n[ \t]*$/u;
 
 // ---- the characters ---------------------------------------------------------------
 
@@ -230,7 +242,7 @@ function fixIndent(text: string, padding: string, o: Indent): string {
 function wrap(
   text: string,
   d: Delimiters,
-  type: "char" | "line" | "block",
+  type: RegisterValue["type"],
   special: boolean,
   initspaces: string,
   indent: Indent,
@@ -245,10 +257,10 @@ function wrap(
     if (!keeper.endsWith("\n") && !after.startsWith("\n")) keeper += "\n";
     else if (keeper.endsWith("\n") && after.startsWith("\n"))
       after = after.slice(1);
-    if (!keeper.startsWith("\n") && !/\n[ \t]*$/u.test(before)) {
+    if (!keeper.startsWith("\n") && !ON_NEW_LINE.test(before)) {
       before += "\n";
       if (special) before += "\t";
-    } else if (keeper.startsWith("\n") && /\n[ \t]*$/u.test(before)) {
+    } else if (keeper.startsWith("\n") && ON_NEW_LINE.test(before)) {
       keeper = keeper.slice(1);
     }
     if (type === "line" && /\n[ \t]*\n$/u.test(keeper))
@@ -277,14 +289,6 @@ function wrap(
 }
 
 // ---- surrounding ------------------------------------------------------------------
-
-/** The cursor goes to the start of where `ref`'s text is now. */
-function toStartOf(ref: EditRef) {
-  return (after: AfterEdits): Pos => {
-    const r = after.rangeOf(ref);
-    return { lineNumber: r.startLineNumber, column: r.startColumn };
-  };
-}
 
 /**
  * A target with the pair around it, and the cursor at its start. `special`:
@@ -344,7 +348,7 @@ function lineText(ctx: ChangeContext, start: number, last: number): TypedRange {
   const startText = buffer.getLineContent(start);
   const lastText = buffer.getLineContent(last);
   const firstNonBlank = indentOf(startText).length;
-  const lastNonBlank = lastText.replace(/[ \t]+$/u, "").length;
+  const lastNonBlank = withoutTrailingBlanks(lastText).length;
   if (isBlankLine(startText) && last === start) {
     return {
       type: "char",
@@ -432,20 +436,19 @@ export const surroundSelectionLines = surroundOperator(
 
 // ---- finding a pair (ds, cs) ------------------------------------------------------
 
-interface Found {
-  /** The pair and what it holds, end exclusive. */
+/** From one place to another, end exclusive. */
+interface Span {
   readonly start: Pos;
   readonly end: Pos;
+}
+
+/** The pair and what it holds. */
+interface Found extends Span {
   /** What stays: the text inside (without the blanks next to an opening bracket's). */
   readonly keeper: string;
   /** The pair's own text. */
   readonly removed: string;
 }
-
-const pos = (lineNumber: number, column: number): Pos => ({
-  lineNumber,
-  column,
-});
 
 /** A text object's range at `cursor`, run as after an operator. */
 function object(
@@ -453,7 +456,7 @@ function object(
   entry: TextObjectSpec,
   cursor: Cursor,
   count: number,
-  kind: "inner" | "around",
+  kind: ObjectKind,
 ): TypedRange | undefined {
   const objectCtx = Object.create(ctx) as TextObjectContext;
   Object.defineProperty(objectCtx, "objectKind", { value: kind });
@@ -463,15 +466,12 @@ function object(
 function charBounds(
   ctx: ChangeContext,
   r: TypedRange | undefined,
-): { start: Pos; end: Pos } | undefined {
+): Span | undefined {
   return r && { start: startOf(r), end: endOf(ctx.buffer, r) };
 }
 
 /** The C comment (`/* … *\/`) the cursor is in or on, within 1000 lines. */
-function commentAround(
-  ctx: ChangeContext,
-  cur: Pos,
-): { start: Pos; end: Pos } | undefined {
+function commentAround(ctx: ChangeContext, cur: Pos): Span | undefined {
   const buffer = ctx.buffer;
   const col = cur.column - 1;
   let start: Pos | undefined;
@@ -556,8 +556,8 @@ function findPair(
     const range = object(ctx, OBJECTS[t], cursor, n, "inner");
     return range && { object: range };
   }
-  let outer: { start: Pos; end: Pos } | undefined;
-  let inner: { start: Pos; end: Pos } | undefined;
+  let outer: Span | undefined;
+  let inner: Span | undefined;
   let keeper: string | undefined;
   if (t === "/") {
     const c = commentAround(ctx, cur);
@@ -618,7 +618,7 @@ function findPair(
   keeper ??= textOf(inner.start, inner.end);
   if (keeper === "") return undefined;
   if (target.blank || t === pair?.open)
-    keeper = keeper.replace(/^[ \t]+/u, "").replace(/[ \t]+$/u, "");
+    keeper = withoutTrailingBlanks(keeper.slice(indentOf(keeper).length));
   const removed =
     t === "/"
       ? "/**/"
@@ -629,6 +629,7 @@ function findPair(
 /**
  * The pair at every cursor: each found once (cursors inside one pair), none
  * where it overlaps one found already. `objects`: the cursors on `w W s p`.
+ * With neither anywhere the command fails.
  */
 function pairsAt(
   ctx: ChangeContext,
@@ -648,13 +649,12 @@ function pairsAt(
       objects.push({ object: f.object, cursor: i });
       return;
     }
-    const clash = pairs.some(
-      (p) =>
-        comparePos(f.start, p.found.end) < 0 &&
-        comparePos(p.found.start, f.end) < 0,
+    const clash = pairs.some((p) =>
+      rangesOverlap(range(f.start, f.end), range(p.found.start, p.found.end)),
     );
     if (!clash) pairs.push({ found: f, cursor: i });
   });
+  if (pairs.length === 0 && objects.length === 0) ctx.fail();
   return { pairs, objects };
 }
 
@@ -669,10 +669,6 @@ export const deleteSurround = defineAction({
   run(ctx, count) {
     const target = targetOf(ctx.chars);
     const { pairs, objects } = pairsAt(ctx, target, count);
-    if (pairs.length === 0 && objects.length === 0) {
-      ctx.fail();
-      return;
-    }
     // `dsw` `dss` `dsp`: nothing goes; the cursor goes to the object.
     for (const { object: o, cursor } of objects) {
       const b = charBounds(ctx, o);
@@ -695,12 +691,12 @@ export const deleteSurround = defineAction({
           } else {
             start = pos(
               start.lineNumber,
-              head.replace(/[ \t]+$/u, "").length + 1,
+              withoutTrailingBlanks(head).length + 1,
             );
           }
         }
-        if (/\n[ \t]*$/u.test(text) && isBlankLine(tail)) {
-          text = text.replace(/\n[ \t]*$/u, "");
+        if (ON_NEW_LINE.test(text) && isBlankLine(tail)) {
+          text = text.replace(ON_NEW_LINE, "");
           end = pos(
             end.lineNumber,
             ctx.buffer.getLineMaxColumn(end.lineNumber),
@@ -712,7 +708,7 @@ export const deleteSurround = defineAction({
       const nextLine = text.startsWith("\n");
       ctx.placeCursor(cursor, (after) => {
         const r = after.rangeOf(ref);
-        if (!nextLine) return pos(r.startLineNumber, r.startColumn);
+        if (!nextLine) return rangeStart(r);
         const line = r.startLineNumber + 1;
         return firstNonBlankOf(after.buffer, line);
       });
@@ -739,10 +735,6 @@ function changeSurroundAction(
       const target = targetOf(ctx.chars);
       const replacement = replacementOf(ctx, ctx.chars.slice(target.length));
       const { pairs, objects } = pairsAt(ctx, target, count);
-      if (pairs.length === 0 && objects.length === 0) {
-        ctx.fail();
-        return;
-      }
       // `csw(` is `ysiw(`: nothing goes, the object is surrounded.
       if (objects.length > 0) {
         const d = delimiters(replacement, "");
@@ -764,7 +756,7 @@ function changeSurroundAction(
         // Several lines: no blank next to a line break (`cs{(` keeps the lines).
         const multi = k.includes("\n") && !special;
         const lead = multi && k.startsWith("\n");
-        const trail = multi && /\n[ \t]*$/u.test(k);
+        const trail = multi && ON_NEW_LINE.test(k);
         const dd: Delimiters = multi
           ? {
               before: lead ? d.before.replace(/ +$/u, "") : d.before,

@@ -11,6 +11,8 @@
  * on the nearest one.
  */
 
+import { clamp } from "../../model/clamp.js";
+import { sameRect } from "../../model/geometry.js";
 import { electron } from "../electron.js";
 
 export interface PlacedWindow {
@@ -65,7 +67,7 @@ export class WindowPlace {
 			return within(this.#first, electron.screen.getPrimaryDisplay().workArea);
 		const { bounds, area } = this.#placed;
 		const now = areaOf(bounds);
-		if (same(now, area)) return bounds;
+		if (sameRect(now, area)) return bounds;
 		const { width, height } = within(bounds, now);
 		return {
 			x: clamp(bounds.x, now.x, now.x + now.width - width),
@@ -118,8 +120,8 @@ export class WindowPlace {
 		if (
 			was !== undefined &&
 			was.fills === placed.fills &&
-			same(was.bounds, placed.bounds) &&
-			same(was.area, placed.area)
+			sameRect(was.bounds, placed.bounds) &&
+			sameRect(was.area, placed.area)
 		)
 			return;
 		this.#placed = placed;
@@ -140,17 +142,4 @@ function within(size: Electron.Size, area: Electron.Size): Electron.Size {
 		width: Math.min(size.width, area.width),
 		height: Math.min(size.height, area.height),
 	};
-}
-
-function clamp(value: number, from: number, to: number): number {
-	return Math.min(Math.max(value, from), to);
-}
-
-function same(one: Electron.Rectangle, other: Electron.Rectangle): boolean {
-	return (
-		one.x === other.x &&
-		one.y === other.y &&
-		one.width === other.width &&
-		one.height === other.height
-	);
 }

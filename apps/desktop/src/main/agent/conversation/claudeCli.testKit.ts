@@ -1,6 +1,7 @@
 /**
  * What Claude Code prints, as the kits' CLIs print it: each line's shape is
  * here once, and a CLI of a test says which of them it prints and when.
+ * `test/harness/claudeWire.mjs` is the one of a whole program, which streams.
  */
 
 /** The session every one of them is on. */
@@ -32,21 +33,30 @@ export const claudeEcho = (
 	...(replayed ? { isReplay: true } : {}),
 });
 
+/** The message `id` it writes, whole; `parent` is the call whose subagent wrote it. */
+export const claudeMessage = (
+	id: string,
+	content: readonly unknown[],
+	{ usage, parent = null }: { usage?: unknown; parent?: string | null } = {},
+) => ({
+	type: "assistant",
+	message: {
+		id,
+		role: "assistant",
+		content,
+		...(usage === undefined ? {} : { usage }),
+	},
+	parent_tool_use_id: parent,
+	...SESSION,
+});
+
 /** What it says, the `n`th time. */
 export const claudeSays = (
 	n: number,
 	content: readonly object[],
 	usage?: unknown,
 ) => ({
-	type: "assistant",
-	message: {
-		id: `msg_${String(n)}`,
-		role: "assistant",
-		content,
-		...(usage === undefined ? {} : { usage }),
-	},
-	parent_tool_use_id: null,
-	...SESSION,
+	...claudeMessage(`msg_${String(n)}`, content, { usage }),
 	uuid: `a${String(n)}`,
 });
 

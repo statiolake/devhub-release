@@ -8,12 +8,12 @@
  * from being reported as a broken tmux.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { mine, addRunningAgent } from "../../model/agents.testKit.js";
 import type { AppModel } from "../../model/appModel.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { agentId, workspaceId, type WorkspaceId } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
 import { pageSurfaceKey, TerminalFailure } from "../../ipc/terminal.js";
@@ -25,14 +25,7 @@ const AG = agentId("550e8400-e29b-41d4-a716-4466554400a0");
 const ROOT = "/projects/widget";
 const PANE = "rpane0001";
 /** A terminal of `workspace`'s layout, by its surface key. */
-const terminalOf = (workspace: string) => pageSurfaceKey(workspace, PANE);
-
-const mine = AgentProfile.create(
-	agentProfileId("mine"),
-	"Mine",
-	"custom",
-	"my-agent",
-);
+const terminalOf = (workspace: WorkspaceId) => pageSurfaceKey(workspace, PANE);
 
 function modelWithWorkspace(): AppModel {
 	const model = scratchModel();
@@ -102,7 +95,7 @@ describe("keys that name nothing", () => {
 
 	it("has no surface for a key that is not an identity", () => {
 		const resolve = resolverFor(modelWithWorkspace());
-		expect(resolve(terminalOf("not-a-uuid"))).toBeUndefined();
+		expect(resolve(terminalOf(aWorkspaceId("not-a-uuid")))).toBeUndefined();
 		expect(resolve(pageSurfaceKey(WS, "not-a-page"))).toBeUndefined();
 	});
 

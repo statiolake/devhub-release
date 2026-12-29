@@ -40,9 +40,11 @@
  * over everything from the first utterance to the last.
  */
 
+import { clamp } from "../../model/clamp.js";
+import { bytesOf } from "../../model/bytes.js";
 import { VOICE_SAMPLE_RATE, type VoiceUpdate } from "../../ipc/voice.js";
 import type { VoiceLanguage } from "../../model/voiceInput.js";
-import { needsSpace } from "../../model/spokenText.js";
+import { joinSpoken } from "../../model/spokenText.js";
 
 export interface TranscribeOptions {
 	readonly language: VoiceLanguage;
@@ -128,10 +130,7 @@ export function thresholds(
 	floor: number,
 	tuning: Pick<VadTuning, "startLevel" | "endLevel" | "minLevel">,
 ): { readonly start: number; readonly end: number } {
-	const start = Math.max(
-		tuning.minLevel,
-		Math.min(floor * 3, tuning.startLevel),
-	);
+	const start = clamp(floor * 3, tuning.minLevel, tuning.startLevel);
 	return { start, end: (start * tuning.endLevel) / tuning.startLevel };
 }
 
@@ -267,19 +266,6 @@ export class Segmenter {
 	}
 }
 
-/** `text` and `more` as one, with a space only where `needsSpace` says so. */
-export function joinSpoken(text: string, more: string): string {
-	if (more === "") return text;
-	if (text === "") return more;
-	return needsSpace(text.at(-1)!, more[0]!)
-		? `${text} ${more}`
-		: `${text}${more}`;
-}
-
-function bytes(samples: Int16Array): Uint8Array {
-	return new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
-}
-
 /** An utterance in samples. */
 interface Span {
 	readonly start: number;
@@ -390,7 +376,7 @@ export class DictationStream {
 	private final(span: Span): Promise<void> {
 		const audio = this.samples.slice(span.start, span.end);
 		return this.transcriber
-			.transcribe(bytes(audio), this.options(false))
+			.transcribe(bytesOf(audio), this.options(false))
 			.then((words) => {
 				// Applied even after the recording ended: `finish` transcribes
 				// only what comes after it.
@@ -434,7 +420,7 @@ export class DictationStream {
 		this.lastPartialAt = at;
 		const audio = this.samples.slice(open * FRAME_SAMPLES, at);
 		return this.transcriber
-			.transcribe(bytes(audio), this.options(true))
+			.transcribe(bytesOf(audio), this.options(true))
 			.then((words) => {
 				if (this.closed) return;
 				this.tentative = words;

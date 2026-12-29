@@ -25,11 +25,10 @@ import {
   currentWindow,
   type BufferNumber,
   type Session,
-  type SessionStep,
 } from "./model";
 import { openPath } from "./open";
 import { goToWindow, openWindow } from "./windows";
-import { oneWindow } from "../core/tree.testKit";
+import { must, oneWindow } from "../core/tree.testKit";
 
 const start = (): Session => oneWindow();
 
@@ -37,12 +36,6 @@ const start = (): Session => oneWindow();
 function windowOn(s: Session, buffer: BufferNumber | "new"): Session {
   const made = openWindow(s, { buffer, from: currentWindow(s).id });
   return must(goToWindow(must(made.step), made.window, { place: false }));
-}
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  expect(step.beep).toBeUndefined();
-  return step.session;
 }
 
 function cursorAt(s: Session, line: number): Session {

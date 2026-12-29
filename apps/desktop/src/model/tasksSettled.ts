@@ -6,21 +6,21 @@
 
 import type { TaskId } from "./orchestrationIds.js";
 import { escalationRef } from "./raised.js";
+import { rowsStanding } from "./row.js";
 import { parseSubject } from "./subject.js";
 import {
   closedAt,
-  isDraft,
-  isPending,
   TASK_CLOSED_NOTE,
   withdrawEscalation,
   type Escalation,
   requireEscalationTask,
+  isUnsettled,
 } from "./escalations.js";
-import { latestMoment, type TasksFile } from "./tasksFile.js";
+import { latestMoment, type TasksFile, type ToldTasks } from "./tasksFile.js";
 import { isTaskRef, refId, type NodeRef } from "./plan.js";
 import { CLOSED_ESCALATIONS_KEPT } from "./escalationRules.js";
 import { applyPrecedence } from "./forMaster.js";
-import { withoutEmptyGates, withTask } from "./tasksPlan.js";
+import { withGatesFreed, withoutEmptyGates, withTask } from "./tasksPlan.js";
 import {
   keptTroubles,
   onTasks,
@@ -170,7 +170,7 @@ export function withTasksClosed(
   const withdrawn: TasksFile = {
     ...file,
     escalations: file.escalations.map((one) =>
-      ids.has(one.taskId) && (isPending(one) || isDraft(one))
+      ids.has(one.taskId) && isUnsettled(one)
         ? withdrawEscalation(one, TASK_CLOSED_NOTE, now)
         : one,
     ),
@@ -186,28 +186,8 @@ export function withTasksClosed(
  * they go (`#commit`).
  */
 function withoutClosedRows(file: TasksFile): TasksFile {
-  const open = new Set(
-    file.tasks.filter((one) => one.done === undefined).map((one) => one.id),
-  );
-  const rows = file.rows.filter((one) => {
-    const subject = parseSubject(one.subject);
-    return subject?.kind !== "task" || open.has(subject.id);
-  });
+  const rows = rowsStanding(file.rows, file.tasks);
   return rows.length === file.rows.length ? file : { ...file, rows };
-}
-
-/**
- * `file` without its done tasks, at once: the store holds exactly the
- * open work, what the board shows. A done predecessor is satisfied, so
- * its edges go with it.
- */
-function withoutDone(file: TasksFile): TasksFile {
-  return withoutTasks(
-    file,
-    new Set(
-      file.tasks.filter((one) => one.done !== undefined).map((one) => one.id),
-    ),
-  );
 }
 
 /**
@@ -227,14 +207,15 @@ function precedenceMoment(file: TasksFile): number {
  * `file`, a write over `before`, as the store holds it, with the lines the
  * precedence said: a gate that holds nothing goes the
  * moment it does, whatever made it so (a task done, an edge removed, a
- * question releasing it); closed questions and done tasks leave at once,
- * with their rows of the ledger — the store holds the questions still
- * asked and the work still open, what the board shows.
+ * question releasing it; at `closedAt`, when it closed a task); closed questions leave at once, and the rows of
+ * the ledger about a task no longer held — the store holds the questions
+ * still asked and the work still open, what the board shows.
  */
 export function settled(
   file: TasksFile,
   before: TasksFile,
-): { readonly file: TasksFile; readonly said: readonly string[] } {
+  closedAt = 0,
+): ToldTasks {
   // Every escalation is on a task: one on none is DevHub's bug, thrown.
   for (const one of file.escalations)
     requireEscalationTask(one.taskId, escalationRef(one.id));
@@ -243,9 +224,15 @@ export function settled(
   // so no reader ever sees two.
   const ordered = applyPrecedence(file, precedenceMoment(file));
   file = ordered.file;
-  const next = withoutEmptyGates(file, latestMoment(file), before);
+  const now = Math.max(latestMoment(file), closedAt);
+  // What frees a gate is a task closed or a gate met: the latest of either.
+  const next = withGatesFreed(
+    withoutEmptyGates(file, now),
+    before,
+    Math.max(now, file.emptiedGates.at(-1)?.at ?? 0),
+  );
   return {
-    file: withoutClosedRows(withoutDone(withoutClosed(next).file)),
+    file: withoutClosedRows(withoutClosed(next).file),
     said: ordered.said,
   };
 }

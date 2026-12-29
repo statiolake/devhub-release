@@ -13,6 +13,8 @@
  * after each dispatch and each completion (`Operations`).
  */
 
+import { sameList } from "./sameList.js";
+import { domainRefusal, agentRefusal } from "./requestRefusals.js";
 import type { RootUnreadable } from "./close.js";
 import type { MachineId } from "./machineId.js";
 import type { SessionId, AgentId, AgentProfileId, WorkspaceId } from "./ids.js";
@@ -26,11 +28,11 @@ import {
 import { DomainError, DomainErrorCode } from "./domainError.js";
 import {
   locationKey,
-  relocatedOnSameMachine,
   workspaceLocation,
   type WorkspaceLocation,
+  requestedAtPath,
 } from "./location.js";
-import { Workspace } from "./workspace.js";
+import { Workspace, isWorkspaceAvailable } from "./workspace.js";
 import type { AgentFailureCode } from "./agentFailure.js";
 import type { AgentProfile } from "./agentProfile.js";
 import type { AgentStatus } from "./agentStatus.js";
@@ -40,12 +42,11 @@ import {
   closeInspectionProjection,
   asksBeforeClose,
   type CloseInspectionInputs,
-  type CloseInspectionProjection,
   type ResourceInspection,
 } from "./closeInspection.js";
 import { agentFailureSummary } from "./agentFailureWords.js";
 import { closeFailureLabel } from "./closeFailureWords.js";
-import type { AppErrorWire } from "../ipc/failure.js";
+import type { AppError } from "./appError.js";
 import type { StartModel } from "./agentModel.js";
 import {
   errorWireAt,
@@ -56,7 +57,6 @@ import {
   withDetail,
   withSummary,
 } from "./failure.js";
-import { agentRefusal, domainRefusal } from "./wire.js";
 import {
   AppModel,
   type AppSnapshot,
@@ -232,12 +232,9 @@ type Question =
       readonly agentId: AgentId;
       readonly act: AgentEffect;
     }
-  | {
-      readonly kind: "workspace_close";
+  | (Extract<ConfirmationOutcomePurpose, { kind: "workspace_close" }> & {
       readonly workspaceId: WorkspaceId;
-      readonly worktree: WorktreeDisposition;
-      readonly inspection: CloseInspectionProjection;
-    };
+    });
 
 /** A question the person has been asked and has not answered. */
 type OpenQuestion = Question & {
@@ -290,7 +287,7 @@ function closedUnopened(): NamedFailure {
  * screen (`AppModel.repairSelection`; an Agent's close lands inside its own
  * Workspace and needs no order). The order is git's grouping laid under the
  * person's arrangement, which the model does not know, so the projection
- * hands it in: `drawnWorkspaceOrder` in `wire.ts`, read with main's
+ * hands it in: `drawnWorkspaceOrder` in `drawnOrder.ts`, read with main's
  * repository status — the same order every page and every chord reads.
  */
 export type DrawnOrder = (snapshot: AppSnapshot) => readonly WorkspaceId[];
@@ -589,8 +586,7 @@ export class AppCoordinator {
         const before = kept();
         this.model.reconcileAgents({ observations, exited: [] });
         const after = kept();
-        if (after.every((each, index) => each === before[index]))
-          return this.unsavedOutcome(beforeRevision);
+        if (sameList(after, before)) return this.unsavedOutcome(beforeRevision);
         break;
       }
       case "agents_written":
@@ -880,7 +876,7 @@ export class AppCoordinator {
   ): IntentOutcome {
     const workspace = this.workspaceNamed(workspaceId);
     if (
-      workspace.state.kind === "available" ||
+      isWorkspaceAvailable(workspace.state) ||
       workspace.state.kind === "unavailable"
     ) {
       this.model.markWorkspaceUnavailable(workspaceId, reason);
@@ -923,7 +919,7 @@ export class AppCoordinator {
     // folder cannot move it to another computer, and a relocation resolved
     // here would be this Mac answering about a path that is a host's.
     return this.resolveFolder(
-      requestedLocation(relocatedOnSameMachine(workspace.location, path)),
+      requestedLocation(requestedAtPath(workspace.location, path)),
       undefined,
       { kind: "relocation", workspaceId },
       id,
@@ -1071,25 +1067,29 @@ export class AppCoordinator {
     return this.doAgentAct(agent, act, id);
   }
 
+  /** The question `confirmation` answers, which waits no more; refused when `isIt` says it is another's answer. */
+  private answered(
+    confirmation: ConfirmationId,
+    isIt: (pending: (typeof this.confirmations)[number]) => boolean,
+  ) {
+    const index = this.confirmations.findIndex(
+      (pending) => pending.confirmationId === confirmation && isIt(pending),
+    );
+    if (index < 0) throw namedFailureAt("invalid_intent");
+    return this.confirmations.splice(index, 1)[0];
+  }
+
   /** The answer to `askAbout`'s question: `act` is the one it asked about. */
   private confirmAgentAct(
     confirmation: ConfirmationId,
     act: AgentEffect["kind"],
     id: OperationId,
   ): IntentOutcome {
-    const index = this.confirmations.findIndex(
-      (pending) =>
-        pending.kind === "agent" &&
-        pending.act.kind === act &&
-        pending.confirmationId === confirmation,
+    const state = this.answered(
+      confirmation,
+      (pending) => pending.kind === "agent" && pending.act.kind === act,
     );
-    if (index < 0) {
-      throw namedFailureAt("invalid_intent");
-    }
-    const [state] = this.confirmations.splice(index, 1);
-    if (state.kind !== "agent") {
-      throw namedFailureAt("invalid_intent");
-    }
+    if (state.kind !== "agent") throw namedFailureAt("invalid_intent");
     return this.doAgentAct(state.agentId, state.act, id);
   }
 
@@ -1213,18 +1213,12 @@ export class AppCoordinator {
     save: boolean,
     id: OperationId,
   ): IntentOutcome {
-    const index = this.confirmations.findIndex(
-      (pending) =>
-        pending.kind === "workspace_close" &&
-        pending.confirmationId === confirmation,
+    const state = this.answered(
+      confirmation,
+      (pending) => pending.kind === "workspace_close",
     );
-    if (index < 0) {
+    if (state.kind !== "workspace_close")
       throw namedFailureAt("invalid_intent");
-    }
-    const [state] = this.confirmations.splice(index, 1);
-    if (state.kind !== "workspace_close") {
-      throw namedFailureAt("invalid_intent");
-    }
     return this.startClose(
       { workspaceId: state.workspaceId, worktree: state.worktree },
       state.inspection,
@@ -1283,7 +1277,7 @@ export class AppCoordinator {
     // orchestrator's (`managed`). The person closing it in the window lets
     // go of theirs; it is closed for real only when nothing else holds it,
     // and until then it stays under the Orchestrator row.
-    if (byPerson && workspace.pinned && workspace.managed) {
+    if (byPerson && workspace.heldByBoth) {
       const beforeRevision = this.model.snapshot().revision;
       this.model.unpinWorkspace(workspaceId);
       return this.transitionOutcome(beforeRevision, id);
@@ -1421,7 +1415,7 @@ export class AppCoordinator {
 
   private completeOperationFailed(
     token: OperationToken,
-    failure: AppErrorWire,
+    failure: AppError,
   ): IntentOutcome {
     this.operations.end(token);
     throw new NamedFailure(failure);
@@ -1456,11 +1450,8 @@ export class AppCoordinator {
     location: WorkspaceLocation,
   ): IntentOutcome {
     if (this.model.workspace(row) === undefined) throw closedUnopened();
-    const key = locationKey(location);
-    const there = this.model.rows.find(
-      (one) => one.id !== row && one.key === key,
-    );
-    if (this.isClosingAt(key) || isClosing(there)) {
+    const there = this.model.otherAt(row, location);
+    if (this.isClosingAt(locationKey(location)) || isClosing(there)) {
       const refusal = domainRefusal(DomainErrorCode.DuplicateWorkspaceRoot);
       this.refuseRow(row, refusal, failureText(refusal), token.operationId);
     }
@@ -1651,7 +1642,7 @@ export class AppCoordinator {
     code: AgentFailureCode,
     reason: Reason | undefined,
     id: OperationId,
-    /** What it was refused for the want of (`AppErrorWire.secret`). */
+    /** What it was refused for the want of (`AppError.secret`). */
     secret?: string,
   ): never {
     if (this.model.agent(agentId)?.ask?.stays === true) {
@@ -1805,8 +1796,7 @@ export class AppCoordinator {
       if (naturalExit !== agentId || this.model.workspaceForAgent(agentId)) {
         throw new StaleCompletion(token.operationId);
       }
-      this.emit({ kind: "operation_completed", token });
-      return { kind: "noop", snapshot: this.snapshot() };
+      return this.nothingChanged(token);
     }
     this.operations.take(
       token,
@@ -1827,8 +1817,7 @@ export class AppCoordinator {
     result: AgentCloseResult,
   ): IntentOutcome {
     if (this.model.agent(agentId) === undefined) {
-      this.emit({ kind: "operation_completed", token });
-      return { kind: "noop", snapshot: this.snapshot() };
+      return this.nothingChanged(token);
     }
     if (result.kind === "closed") {
       this.model.agentExited(agentId);
@@ -1866,9 +1855,7 @@ export class AppCoordinator {
     if (result.kind === "failed") {
       const { kind: _, ...why } = result;
       this.model.markWorkspaceCloseFailed(workspaceId, why);
-      const snapshot = this.snapshot();
-      this.emit({ kind: "snapshot", snapshot });
-      this.emit({ kind: "operation_completed", token });
+      const snapshot = this.published(token);
       this.emit({ kind: "error", error: closeFailedError(result) });
       // Not close bookkeeping: the steps that did run changed the model — the
       // Agents they stopped are gone from it — and that is what is saved.
@@ -1887,17 +1874,14 @@ export class AppCoordinator {
       workspaceId,
       this.drawn(),
     );
-    const snapshot = this.snapshot();
-    this.emit({ kind: "snapshot", snapshot });
-    this.emit({ kind: "operation_completed", token });
+    const snapshot = this.published(token);
     this.queuePersist(token.operationId, closed);
     return { kind: "deferred", operationId: token.operationId, snapshot };
   }
 
   private completePersist(token: OperationToken): IntentOutcome {
     this.operations.take(token, "persist_state");
-    this.emit({ kind: "operation_completed", token });
-    return { kind: "noop", snapshot: this.snapshot() };
+    return this.nothingChanged(token);
   }
 
   /**
@@ -1998,13 +1982,24 @@ export class AppCoordinator {
     return { kind: "deferred", operationId: id, snapshot: this.snapshot() };
   }
 
+  private nothingChanged(token: OperationToken): IntentOutcome {
+    this.emit({ kind: "operation_completed", token });
+    return { kind: "noop", snapshot: this.snapshot() };
+  }
+
+  /** The state as it is now told, and that `token` made it. */
+  private published(token: OperationToken) {
+    const snapshot = this.snapshot();
+    this.emit({ kind: "snapshot", snapshot });
+    this.emit({ kind: "operation_completed", token });
+    return snapshot;
+  }
+
   /** The end of `token`, which changed the model: said, and written down. */
   private changed(
     token: OperationToken,
   ): Extract<IntentOutcome, { kind: "updated" }> {
-    const snapshot = this.snapshot();
-    this.emit({ kind: "snapshot", snapshot });
-    this.emit({ kind: "operation_completed", token });
+    const snapshot = this.published(token);
     this.queuePersist(token.operationId);
     return { kind: "updated", snapshot };
   }

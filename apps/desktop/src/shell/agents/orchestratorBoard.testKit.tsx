@@ -4,6 +4,10 @@
  * after each. Importing it installs them.
  */
 
+import { QUIET } from "./quietBridge.testKit";
+import { machineWith } from "../conversation/pathLinks.testKit";
+import { fakeResizeObserver } from "../resizing.testKit";
+import { aTaskAgentWire } from "../../ipc/orchestratorBoard.testKit";
 import { anAgentId } from "../../model/ids.testKit";
 import type { NavigationDirection } from "../../model/navigationHistory";
 import { parseGitHubItemUrl } from "../../model/github";
@@ -40,11 +44,8 @@ import { askingTask, questionWire, taskWire } from "./task.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { shedMotion } from "../motion.testKit";
 import { agentsValue, mainHasSaid } from "./agents.fixture";
-import { hostPlatform } from "../../model/keyNotation";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
-export const SUBMIT =
-  hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 /** A task's cards from URLs, as the wire carries them: its Issue and pull requests. */
 export function cardsOf(
@@ -75,15 +76,7 @@ export const FILES: Record<string, Uint8Array> = {
   ),
 };
 
-export const resolveEscalationPaths = vi.fn(
-  (cwd: string | undefined, paths: readonly string[]) =>
-    Promise.resolve(
-      paths.map((path) => {
-        const absolute = path.startsWith("/") ? path : `${cwd ?? ""}/${path}`;
-        return absolute in FILES ? absolute : null;
-      }),
-    ),
-);
+export const resolveEscalationPaths = machineWith(() => Object.keys(FILES));
 
 const readEscalationEmbed = vi.fn((path: string) =>
   Promise.resolve(
@@ -118,11 +111,8 @@ export const runTaskCommand = vi.fn(() => Promise.resolve());
 export const endDirectTalk = vi.fn((_agentId: string) => Promise.resolve());
 
 window.devhub = {
-  // No projection comes: what reads it (a key's name) has none.
-  onSnapshot: () => () => undefined,
+  ...QUIET,
   saveDraft: () => Promise.resolve(true),
-  onDraftElsewhere: () => () => undefined,
-  onDraftPictures: () => () => undefined,
   getDraftPictures: () => Promise.resolve([]),
   addDraftPicture: () => Promise.resolve(null),
   dropDraftPicture: () => Promise.resolve(),
@@ -147,29 +137,11 @@ window.devhub = {
   escalationEmbedSignature: () => Promise.resolve(null),
 } as unknown as typeof window.devhub;
 
-/** The panes' resize observers, which a test fires by hand. */
-export const observed: { element: Element; run: () => void }[] = [];
-
-vi.stubGlobal(
-  "ResizeObserver",
-  class {
-    readonly #run: () => void;
-    constructor(run: () => void) {
-      this.#run = run;
-    }
-    observe(element: Element) {
-      observed.push({ element, run: this.#run });
-    }
-    disconnect() {
-      for (let at = observed.length - 1; at >= 0; at -= 1)
-        if (observed[at]!.run === this.#run) observed.splice(at, 1);
-    }
-  },
-);
+/** What says a pane was laid out at another size. */
+export const observers = fakeResizeObserver();
 
 forgetOrchestratorMemory();
 afterEach(() => {
-  observed.length = 0;
   cleanup();
   resetStatus();
   resumeAgent.mockReset();
@@ -179,21 +151,7 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.useRealTimers();
   shedMotion();
-  window.matchMedia = MATCH_MEDIA;
 });
-
-/** Every page's own (`test/sharedPage.ts`), put back after `motion`. */
-const MATCH_MEDIA = window.matchMedia;
-
-/** Whether the person asked for less motion, as `matchMedia` answers it. */
-export function motion(reduce: boolean) {
-  window.matchMedia = ((query: string) => ({
-    matches: reduce && query.includes("prefers-reduced-motion: reduce"),
-    media: query,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-  })) as unknown as typeof window.matchMedia;
-}
 
 /** The board is the plan's diagram, its task nodes buttons: there is no tab to choose. */
 export function toGraph() {
@@ -212,18 +170,17 @@ export const LOCAL = { kind: "local" } as const;
 export const BOARD: OrchestratorBoardWire = {
   ...EMPTY_BOARD,
   revision: 1,
-  orchestratorAgentId: "orch",
+  orchestratorAgentId: anAgentId("orch"),
   tasks: [
     askingTask(taskId(1), {
       title: "本番マイグレーションの実行承認",
       agents: [
-        {
+        aTaskAgentWire({
           agentId: anAgentId("a1"),
           name: "payments-migration",
           status: "idle",
           live: true,
-          resumable: false,
-        },
+        }),
       ],
       updatedAt: NOW - 120_000,
       escalations: [

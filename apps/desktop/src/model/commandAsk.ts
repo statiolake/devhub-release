@@ -16,6 +16,7 @@
  *   is set (`commandAskGap`).
  */
 
+import { jsonIn } from "./jsonValue.js";
 import { withArgument } from "./agentModel.js";
 import { argumentValue } from "./cliDefaults.js";
 import type { AgentProfileKind } from "./agentProfile.js";
@@ -49,13 +50,9 @@ type Settings = Readonly<Record<string, unknown>>;
 export function inlineSettings(args: readonly string[]): Settings | undefined {
   const given = argumentValue(args, "--settings");
   if (given === undefined) return {};
-  try {
-    const value: unknown = JSON.parse(given);
-    return isTable(value) ? value : undefined;
-  } catch {
-    // Not JSON: Claude reads it as a file's path.
-    return undefined;
-  }
+  // Not JSON: Claude reads it as a file's path.
+  const value = jsonIn(given);
+  return isTable(value) ? value : undefined;
 }
 
 /**

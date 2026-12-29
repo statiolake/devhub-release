@@ -36,6 +36,12 @@
  *
  * Pure.
  */
+import { hasLetter } from "./letters.js";
+
+/** A URL, or a link's target, without its query and fragment. */
+export function withoutQuery(url: string): string {
+  return url.replace(/[?#].*$/su, "");
+}
 
 /** A URL in a text: its characters `[start, end)`, as written and as opened. */
 export interface UrlSpan {
@@ -115,7 +121,7 @@ export function findUrls(text: string): readonly UrlSpan[] {
     }
     const url = trimmed(text.slice(start, end), prefix);
     START.lastIndex = Math.max(start + url.length, start + 1);
-    if (!/[\p{L}\p{N}]/u.test(url.slice(prefix))) continue;
+    if (!hasLetter(url.slice(prefix))) continue;
     const www = match[0].toLowerCase() === "www.";
     out.push({
       start,

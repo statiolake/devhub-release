@@ -21,6 +21,9 @@
  * text.
  */
 
+import { whileAsked } from "../../shell/useReading";
+import { onResize } from "../../shell/onResize";
+import type { FloatShown } from "./pageFloat";
 import { isImeComposing } from "../../model/ime";
 import {
   useEffect,
@@ -53,14 +56,11 @@ import {
   floatText,
   placeFloat,
   sections,
-  scrolled,
   type FloatKeyState,
-  type FloatPart,
+  scrollBody,
 } from "./floatParts";
 import { markdownActions } from "./markdownActions";
-
-/** The float's border, both sides of one axis (`.devhub-editor-float`). */
-const FLOAT_BORDER = 2;
+import { barsOf } from "../../shell/scrollRoom";
 
 /** The class the focused float carries: the page's listeners let its events through. */
 export const FLOAT_INPUT = "devhub-editor-float-input";
@@ -85,19 +85,12 @@ function Code({
   const [html, setHtml] = useState<string | undefined>(undefined);
   const { reportFailure } = ports;
   useEffect(() => {
-    let current = true;
     const id = resolveLanguage(language) ?? "plaintext";
-    monaco.editor.colorize(text, id, { tabSize: 4 }).then(
-      (coloured) => {
-        if (current) setHtml(coloured);
-      },
-      (error: unknown) => {
-        reportFailure(error);
-      },
+    return whileAsked(
+      monaco.editor.colorize(text, id, { tabSize: 4 }),
+      setHtml,
+      { say: reportFailure },
     );
-    return () => {
-      current = false;
-    };
   }, [language, text, reportFailure]);
   // Until it is coloured the text is there, plain.
   return html === undefined ? (
@@ -123,14 +116,9 @@ export function Float({
   onFocus,
   onClose,
   onPass,
-}: {
-  readonly parts: readonly FloatPart[];
-  /** The text cell it is about, in the page's pixels. */
-  readonly anchor: LayoutRect;
+}: Omit<FloatShown, "top"> & {
   /** The windows' area: it stays inside. */
   readonly area: LayoutRect;
-  readonly prefer: "above" | "below";
-  readonly focused: boolean;
   readonly ports: FloatPorts;
   readonly onFocus: () => void;
   readonly onClose: () => void;
@@ -186,20 +174,15 @@ export function Float({
       // 81.02px wide got a box of 81 and `var i int` wrapped to `var i in`
       // and `t`.
       const box = el.current;
-      const bar =
-        box === null
-          ? 0
-          : Math.max(0, box.offsetWidth - box.clientWidth - FLOAT_BORDER);
+      const bar = box === null ? 0 : barsOf(box).x;
       const drawn = inner.getBoundingClientRect();
       const width = Math.min(
         FLOAT_MAX_WIDTH,
-        Math.ceil(Math.max(drawn.width, inner.scrollWidth)) +
-          FLOAT_BORDER +
-          bar,
+        Math.ceil(Math.max(drawn.width, inner.scrollWidth)) + bar,
       );
       const height = Math.min(
         FLOAT_MAX_HEIGHT,
-        Math.ceil(Math.max(drawn.height, inner.scrollHeight)) + FLOAT_BORDER,
+        Math.ceil(Math.max(drawn.height, inner.scrollHeight)),
       );
       setSize((was) =>
         was?.width === width && was.height === height && was.bar === bar
@@ -208,13 +191,11 @@ export function Float({
       );
     };
     measure();
-    const watch = new ResizeObserver(measure);
-    watch.observe(inner);
     // And whenever a scrollbar comes into the box or leaves it.
-    if (el.current !== null) watch.observe(el.current);
-    return () => {
-      watch.disconnect();
-    };
+    return onResize(
+      el.current === null ? [inner] : [inner, el.current],
+      measure,
+    );
   }, [parts]);
 
   useEffect(() => {
@@ -237,11 +218,7 @@ export function Float({
     else if (action.kind === "copy") {
       ports.writeClipboard(floatText(parts)).catch(ports.reportFailure);
     } else if (action.kind === "scroll" && body !== null) {
-      body.scrollTop = scrolled(action, {
-        top: body.scrollTop,
-        viewport: body.clientHeight,
-        content: body.scrollHeight,
-      });
+      scrollBody(body, action);
     }
   };
 
@@ -273,10 +250,7 @@ export function Float({
         // The room it may take, never the box it was last given: a content
         // held to its box could wrap narrower, and never grow again.
         style={{
-          maxWidth:
-            Math.min(FLOAT_MAX_WIDTH, area.width) -
-            FLOAT_BORDER -
-            (size?.bar ?? 0),
+          maxWidth: Math.min(FLOAT_MAX_WIDTH, area.width) - (size?.bar ?? 0),
         }}
       >
         <ConversationActionsProvider value={actions}>

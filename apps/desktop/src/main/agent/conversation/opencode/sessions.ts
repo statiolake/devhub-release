@@ -10,16 +10,23 @@
  * (`fixtures/README.md`).
  */
 
-import { whyFailed } from "../../../runtime/machineScript.js";
+import type {
+	PastSession,
+	PreviewLine,
+} from "../../../../model/pastSession.js";
 import { isJsonObject } from "../../../../model/jsonValue.js";
 import type { SessionId } from "../../../../model/ids.js";
-import { SessionNotResumable, SessionsUnreadable } from "../failures.js";
+import {
+	SessionNotResumable,
+	ENDED_OR_NOT_YET,
+	processesLooked,
+} from "../failures.js";
 import {
 	listedId,
-	type PastSession,
-	type PreviewLine,
 	type SessionProfile,
 	askMachine,
+	previewed,
+	mustAnswer,
 } from "../sessionReading.js";
 import { isWithin } from "../../../../model/pathWithin.js";
 import { stripSlashes } from "../../../../model/pathNames.js";
@@ -27,7 +34,6 @@ import type { Runtime } from "../../../runtime/runtime.js";
 import { profileRun, withSecretReader } from "../../../secrets/secretLaunch.js";
 import { OperationDeadline } from "../../../terminal/command.js";
 import { CancellationToken } from "../../../terminal/ports.js";
-import { machineNote } from "../../../../model/machineName.js";
 
 /** One session of `opencode session list --format json`. */
 interface OpencodeListedSession {
@@ -118,10 +124,7 @@ function partsText(parts: unknown): string {
 }
 
 /** `opencode export`'s JSON, as its last `count` messages. Exported for its tests. */
-export function opencodePreview(
-	stdout: string,
-	count: number,
-): readonly PreviewLine[] {
+export function opencodePreview(stdout: string): readonly PreviewLine[] {
 	const value: unknown = JSON.parse(stdout);
 	const messages =
 		isJsonObject(value) && Array.isArray(value["messages"])
@@ -136,7 +139,7 @@ export function opencodePreview(
 		if (role === "user") lines.push({ role: "person", text: said });
 		if (role === "assistant") lines.push({ role: "agent", text: said });
 	}
-	return lines.slice(-count);
+	return previewed(lines);
 }
 
 /**
@@ -155,7 +158,7 @@ export function opencodePaneSession(
 ): SessionId {
 	if (!commands.some((command) => /opencode/iu.test(command))) {
 		throw new SessionNotResumable(
-			`このターミナルのエージェントのペーン（${where}）に OpenCode のプロセスがありません。終了したか、まだ始まっていないのかもしれません。調べたプロセス: ${commands.join(", ") || "なし"}。`,
+			`このターミナルのエージェントのペーン（${where}）に OpenCode のプロセスがありません。${ENDED_OR_NOT_YET}${processesLooked(commands)}`,
 		);
 	}
 	const [newest] = opencodePastSessions(listed, cwd, [], 1);
@@ -197,11 +200,7 @@ export async function opencodeCommand(
 			},
 		},
 	});
-	if (answer.code !== 0) {
-		throw new SessionsUnreadable(
-			`${what}${machineNote(runtime.names)}: ${whyFailed(answer)}`,
-		);
-	}
+	mustAnswer(runtime, what, answer);
 	return answer.stdout.toString("utf8");
 }
 

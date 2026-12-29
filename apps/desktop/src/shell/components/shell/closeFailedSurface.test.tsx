@@ -10,6 +10,7 @@
  * alert cannot be dismissed and the workspace cannot be closed" was.
  */
 
+import { workspaceRow } from "../../../ipc/appShell.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,17 +22,11 @@ function closeFailed(
   diagnostic: DiagnosticCode,
   step: CloseStep = "editor",
 ): WorkspaceWire {
-  return {
-    id: "workspace-1",
-    label: "example",
-    root: "/example",
-    displayRoot: "/example",
-    // Open, with a last-failure note. There is no third state: a Workspace is
-    // either in the list or gone.
-    state: { kind: "available" },
+  // Open, with a last-failure note. There is no third state: a Workspace is
+  // either in the list or gone.
+  return workspaceRow("workspace-1", "example", {
     close: { kind: "failed", step, diagnostic },
-    agents: [],
-  } as unknown as WorkspaceWire;
+  });
 }
 
 describe("a workspace whose close failed", () => {

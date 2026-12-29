@@ -39,14 +39,14 @@
  *   the selection, until its command), then back to the insert.
  */
 
-import { isVisual, range } from "../types";
+import { eachText, putAtCursors } from "../putText";
+import { isVisual } from "../types";
 import type { ChangeContext, RegisterValue } from "../context";
 import { tabstop } from "../options/indent";
 import { ACT_KEYS } from "../keys";
-import { valueText } from "../registers";
 import { offMac, onMac, type EntryKey } from "../entryKeys";
 import { defineAction, defineAlias, defineInsertAction } from "../registry";
-import { selectionTarget, targetText } from "../targets";
+import { selectionTarget, targetsValue } from "../targets";
 
 export const guiPaste = defineAlias({
   id: "guiPaste",
@@ -63,17 +63,8 @@ export const guiPasteInsert = defineInsertAction({
   run(ctx) {
     const value = ctx.registers.get("+");
     if (!value) return;
-    const each = ctx.registers.forPut(value, ctx.cursors.cursors.length);
     ctx.breakUndo("edit");
-    ctx.cursors.cursors.forEach((c, i) => {
-      const text = valueText(each[i]);
-      if (text === "") return;
-      const edit = ctx.edit(range(c.head, c.head), text);
-      ctx.placeCursor(i, (after) => {
-        const end = after.rangeOf(edit);
-        return { lineNumber: end.endLineNumber, column: end.endColumn };
-      });
-    });
+    putAtCursors(ctx, eachText(ctx, value));
     ctx.breakUndo("edit");
   },
 });
@@ -143,10 +134,7 @@ function copied(ctx: ChangeContext): RegisterValue {
   const targets = ctx.cursors.cursors.map((c) =>
     selectionTarget(ctx.buffer, c, mode, size),
   );
-  return {
-    type: targets[0].type,
-    values: targets.map((t) => targetText(ctx.buffer, t)),
-  };
+  return targetsValue(ctx.buffer, targets);
 }
 
 export const guiCopy = defineAction({

@@ -16,15 +16,21 @@
  * lost was done, or is under way, or never began, and is said to be so.
  */
 
-import { machineScript, whyFailed } from "../runtime/machineScript.js";
+import { withoutStop } from "../../model/cutText.js";
+import {
+	machineScript,
+	whyFailed,
+	unknownAnswer,
+} from "../runtime/machineScript.js";
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import type { EditorTreeOpWire } from "../../ipc/editorFiles.js";
-import { baseName, normalisePath } from "../../model/pathNames.js";
+import { baseName, tidyPath, isAbsolutePath } from "../../model/pathNames.js";
 import {
 	intoItself,
 	transferPlan,
 	type TransferWay,
+	TRANSFER_WORDS,
 } from "../../model/fileTreeCommands.js";
 import { failureText } from "../../model/failure.js";
 import { PROBE_LIMITS } from "../runtime/remoteScript.js";
@@ -42,11 +48,9 @@ import { CancellationToken } from "../terminal/ports.js";
  */
 export type FileTreeAct =
 	| Exclude<EditorTreeOpWire, { readonly kind: "trash" }>
-	| {
+	| (Omit<Extract<EditorTreeOpWire, { readonly kind: "trash" }>, "kind"> & {
 			readonly kind: "remove" | "place";
-			readonly root: string;
-			readonly paths: readonly string[];
-	  };
+	  });
 
 /** What became of one of an act's paths. A move to where it is already is none. */
 export type TreeResult =
@@ -310,13 +314,8 @@ done
 
 /** A path as the script takes one; `undefined` for one it is not given: relative, or with a `..` or a NUL. */
 function plainPath(path: string): string | undefined {
-	if (
-		!path.startsWith("/") ||
-		path.includes("\0") ||
-		path.split("/").includes("..")
-	)
-		return undefined;
-	return normalisePath("/", path);
+	if (!isAbsolutePath(path) || path.split("/").includes("..")) return undefined;
+	return tidyPath(path);
 }
 
 /** What an act is called in what is said of it. */
@@ -327,7 +326,7 @@ function nounOf(act: FileTreeAct): string {
 		case "rename":
 			return "名前の変更";
 		case "transfer":
-			return act.way === "move" ? "移動" : "コピー";
+			return TRANSFER_WORDS[act.way];
 		case "remove":
 			return "削除";
 		case "place":
@@ -487,7 +486,7 @@ function resultOf(
 				intoItself(path, act.kind === "transfer" ? act.way : "move"),
 			);
 		default:
-			throw new Error(`the machine answered "${word}" about ${path}`);
+			throw unknownAnswer(word, path);
 	}
 }
 
@@ -508,7 +507,7 @@ export function outsideTree(root: string, path: string): string {
 
 /** What is said of a path whose answer never came. */
 function unanswered(act: FileTreeAct, reason: string): string {
-	const lost = `${nounOf(act)}の結果を受け取れませんでした（${reason.replace(/。$/u, "")}）。`;
+	const lost = `${nounOf(act)}の結果を受け取れませんでした（${withoutStop(reason)}）。`;
 	return act.kind === "place"
 		? `${lost}何も変えていません。もう一度行ってください`
 		: `${lost}もう済んだか、途中か、まだ行われていないかのどれかです。フォルダの中を確かめてから、必要ならもう一度行ってください`;

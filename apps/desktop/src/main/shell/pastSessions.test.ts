@@ -4,20 +4,16 @@
  * would run, and put together for a Workspace.
  */
 
+import { aWorkspaceId, anAgentProfileId } from "../../model/ids.testKit.js";
+import { codex } from "../../model/agents.testKit.js";
+import type { PastSession } from "../../model/pastSession.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentProfile } from "../../model/agentProfile.js";
-import {
-	agentId,
-	agentProfileId,
-	type SessionId,
-	sessionId,
-} from "../../model/ids.js";
+import { agentId, type SessionId, sessionId } from "../../model/ids.js";
 import type { RequestedLocation } from "../../model/location.js";
 import {
 	localWorkspace,
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
-import type { PastSession } from "../agent/conversation/sessionReading.js";
 import { Refusal } from "../../model/refusal.js";
 import type { PastSessionsPorts } from "./pastSessions.js";
 import { fakeOf } from "../../model/fake.testKit.js";
@@ -89,7 +85,7 @@ describe("the sessions of a folder", () => {
 			path: "/srv/app",
 		} as const;
 		list.mockResolvedValue([session(sessionId("s1"))]);
-		expect(await past.listed(place, "claude")).toEqual([
+		expect(await past.listed(place, anAgentProfileId("claude"))).toEqual([
 			session(sessionId("s1")),
 		]);
 		expect(asked).toEqual([{ place, profileId: "claude" }]);
@@ -100,7 +96,7 @@ describe("the sessions of a folder", () => {
 			"here",
 			CONTEXT,
 		);
-		await past.listed(place, "claude", "everywhere");
+		await past.listed(place, anAgentProfileId("claude"), "everywhere");
 		expect(list.mock.lastCall?.[3]).toBe("everywhere");
 	});
 
@@ -111,7 +107,7 @@ describe("the sessions of a folder", () => {
 			await past.kept(
 				"/srv/app",
 				machineOfHost("example.com"),
-				"codex",
+				anAgentProfileId("codex"),
 				sessionId("s1"),
 			),
 		).toBe(true);
@@ -124,7 +120,7 @@ describe("the sessions of a folder", () => {
 		look.mockResolvedValue([]);
 		await past.preview(
 			{ kind: "local", path: "/projects/app" },
-			"claude",
+			anAgentProfileId("claude"),
 			sessionId("s1"),
 			"/projects/app/deep",
 		);
@@ -171,11 +167,7 @@ describe("the sessions of a Workspace", () => {
 	it("are one row for an open Agent whose records two profiles share: its own profile's", async () => {
 		const { past, workspace, model } = world();
 		const agent = agentId("550e8400-e29b-41d4-a716-4466554400b1");
-		model.addAgent(
-			workspace.id,
-			agent,
-			AgentProfile.create(agentProfileId("codex"), "Codex", "codex", "codex"),
-		);
+		model.addAgent(workspace.id, agent, codex);
 		list.mockResolvedValue([
 			session(sessionId("open"), { updatedAt: 2, liveAgentId: agent }),
 			session(sessionId("cleared"), { updatedAt: 1, liveAgentId: agent }),
@@ -227,7 +219,9 @@ describe("the sessions of a Workspace", () => {
 	it("are none for one that is gone", async () => {
 		const { past } = world();
 		expect(
-			await past.ofWorkspace("550e8400-e29b-41d4-a716-4466554400d9"),
+			await past.ofWorkspace(
+				aWorkspaceId("550e8400-e29b-41d4-a716-4466554400d9"),
+			),
 		).toEqual({ sessions: [], unread: [] });
 		expect(list).not.toHaveBeenCalled();
 	});

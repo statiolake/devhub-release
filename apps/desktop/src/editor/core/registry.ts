@@ -40,6 +40,9 @@
  * formats a line rather than taking the `w` motion, as in Vim.
  */
 
+import { isOneOf } from "../../model/oneOf";
+import type { ExNaming } from "../../model/commandLineEntries";
+import { isRecord } from "../../model/record";
 import { keysOfSequence } from "../../model/keySequence";
 import type { CmdlineKind } from "./cmdline";
 import type { EditorBinding } from "../../model/keybindings";
@@ -68,6 +71,7 @@ import {
   EDITOR_SETTINGS,
   editorSetting,
   type EditorSettingKey,
+  type EditorSettingValue,
 } from "../../model/editorSettings";
 import type { SettingDeclaration } from "../../model/settingLayers";
 import type { Cursor, Key, Pos } from "./types";
@@ -175,8 +179,14 @@ export interface OperatorSpec extends Keyed {
   run(ctx: ChangeContext, targets: readonly OperatorTarget[]): void;
 }
 
-/** A mode an action is bound in. */
-export type ActionMode = "normal" | "visual";
+/** The modes an action is bound in. */
+export const ACTION_MODES = ["normal", "visual"] as const;
+
+export type ActionMode = (typeof ACTION_MODES)[number];
+
+/** Whether actions are bound in `mode`, a mode or its keys' table. */
+export const takesActions = (mode: string): mode is ActionMode =>
+  isOneOf(ACTION_MODES, mode);
 
 export interface ActionSpec extends Keyed {
   /**
@@ -232,25 +242,7 @@ export interface AliasSpec extends Keyed {
   readonly to: string;
 }
 
-export interface ExSpec {
-  /** The full name (`"substitute"`); `""` is the command of a line that is only a range (`:5`). */
-  readonly name: string;
-  /**
-   * What it does, one line, as DevHub's commands' titles say it
-   * (`行を並べ替える`): its help and the completion menu's details.
-   */
-  readonly title: string;
-  /** The same in English (`Sort lines`): shown under it and matched as it is. */
-  readonly english: string;
-  /** The shortest abbreviation (`"s"`); default: the full name. */
-  readonly abbreviation?: string;
-  /**
-   * It takes a range: of lines (`true`), or a number that is not a line
-   * (`"number"`, Vim's address types of buffers, tab pages and counts:
-   * `:3b`, `:2,4bd`, `:0tabnew`, `:3sp`), which is not resolved against
-   * the buffer (`ExCommand.spans`).
-   */
-  readonly range?: boolean | "number";
+export interface ExSpec extends ExNaming {
   /**
    * Line 0 is a line of its range (`:0put`, `:0r`); otherwise a 0 is taken
    * as 1, as Vim's ranges are.
@@ -300,9 +292,14 @@ export interface ExSpec {
  * key (as `name`), schema, default and scopes. What is the Editor's own
  * stays here.
  */
-export interface OptionSpec<T extends OptionValue> {
+export interface OptionSpec<K extends EditorSettingKey>
+  extends OptionParts<EditorSettingValue<K>> {
   /** The setting it is: `editor.tab_width`. */
-  readonly setting: EditorSettingKey;
+  readonly setting: K;
+}
+
+/** The Editor's own of an option whose values are `T`. */
+interface OptionParts<T extends OptionValue> {
   /**
    * A fact of the buffer (`editor.line_ending`, `editor.bom`): the
    * buffer's value is read from it (or from what the page provides,
@@ -328,9 +325,7 @@ export type AliasEntry = AliasSpec & { readonly kind: "alias" };
 export type ExEntry = ExSpec & { readonly kind: "ex" };
 /** The setting's declaration, and the Editor's own parts of it. */
 export type OptionEntry<T extends OptionValue = OptionValue> =
-  SettingDeclaration &
-    Omit<OptionSpec<T>, "setting"> &
-    OptionRef<T> & { readonly default: T };
+  SettingDeclaration & OptionParts<T> & OptionRef<T> & { readonly default: T };
 export type HookEntry = HookSpec & { readonly kind: "hook" };
 /** An option entry of any of the three types. */
 export type AnyOptionEntry =
@@ -348,6 +343,9 @@ export type Entry =
   | ExEntry
   | AnyOptionEntry
   | HookEntry;
+
+/** An entry no key is bound to: a command of the command line, an option, a hook. */
+export type KeylessEntry = ExEntry | AnyOptionEntry | HookEntry;
 
 /** What an entry is found by among those of its kind. */
 function keyOf(entry: Entry): string {
@@ -402,9 +400,25 @@ export function defineAlias(spec: AliasSpec): AliasEntry {
 export function defineEx(spec: ExSpec): ExEntry {
   return { ...spec, kind: "ex" };
 }
-export function defineOption<T extends OptionValue>(
-  spec: OptionSpec<T>,
-): OptionEntry<T> {
+/** `entry` under another name of it (`:close` of `:quit`), which its title says. */
+export function defineExAs(
+  entry: ExEntry,
+  name: string,
+  abbreviation?: string,
+): ExEntry {
+  const { abbreviation: _own, ...same } = entry;
+  return {
+    ...same,
+    name,
+    title: `${entry.title}（:${entry.name} と同じ）`,
+    english: `${entry.english} (same as :${entry.name})`,
+    ...(abbreviation === undefined ? {} : { abbreviation }),
+  };
+}
+/** The option of a setting: the values it takes are the setting's own. */
+export function defineOption<K extends EditorSettingKey>(
+  spec: OptionSpec<K>,
+): OptionEntry<EditorSettingValue<K>> {
   const setting = editorSetting(spec.setting);
   if (setting === undefined)
     throw new Error(`defineOption: no setting ${spec.setting}`);
@@ -413,7 +427,7 @@ export function defineOption<T extends OptionValue>(
     ...setting,
     ...own,
     key,
-    default: setting.default as T,
+    default: setting.default as OptionEntry<EditorSettingValue<K>>["default"],
     kind: "option",
   };
 }
@@ -442,8 +456,7 @@ const KINDS: Readonly<Record<Entry["kind"], true>> = {
 /** Whether a value is an entry (`define*`'s result). */
 export function isEntry(value: unknown): value is Entry {
   return (
-    typeof value === "object" &&
-    value !== null &&
+    isRecord(value) &&
     Object.hasOwn(KINDS, String((value as { kind?: unknown }).kind))
   );
 }
@@ -501,13 +514,23 @@ export class Registry {
     );
   }
 
+  /** Every entry of a kind, by its id. */
+  private of<K extends Entry["kind"]>(
+    kind: K,
+  ): ReadonlyMap<string, Extract<Entry, { kind: K }>> {
+    return (this.byKind.get(kind) ?? new Map()) as ReadonlyMap<
+      string,
+      Extract<Entry, { kind: K }>
+    >;
+  }
+
   private get<K extends Entry["kind"]>(
     kind: K,
     id: string,
   ): Extract<Entry, { kind: K }> {
-    const entry = this.byKind.get(kind)?.get(id);
+    const entry = this.of(kind).get(id);
     if (!entry) throw new Error(`registry: no ${kind} ${JSON.stringify(id)}`);
-    return entry as Extract<Entry, { kind: K }>;
+    return entry;
   }
 
   motion(id: string): MotionEntry {
@@ -551,22 +574,22 @@ export class Registry {
 
   /** Every action (the command line names each, `action:<id>`). */
   actions(): readonly ActionEntry[] {
-    return [...(this.byKind.get("action")?.values() ?? [])] as ActionEntry[];
+    return [...this.of("action").values()];
   }
 
   /** Every alias (the command line names each, `alias:<id>`). */
   aliases(): readonly AliasEntry[] {
-    return [...(this.byKind.get("alias")?.values() ?? [])] as AliasEntry[];
+    return [...this.of("alias").values()];
   }
 
   /** The alias of `id`, or `undefined` (a line naming one that is not). */
   findAlias(id: string): AliasEntry | undefined {
-    return this.byKind.get("alias")?.get(id) as AliasEntry | undefined;
+    return this.of("alias").get(id);
   }
 
   /** The action of `id`, or `undefined` (a line naming one that is not). */
   findAction(id: string): ActionEntry | undefined {
-    return this.byKind.get("action")?.get(id) as ActionEntry | undefined;
+    return this.of("action").get(id);
   }
 
   /** Every ex command (completion, `:help`-like lists). */

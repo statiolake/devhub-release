@@ -5,6 +5,7 @@
  * `search.ts`.
  */
 
+import type { EditorFileAt } from "../model/editorFileAt.js";
 import type { DirectoryEntry } from "../model/directoryEntry.js";
 import type { DecodedText } from "../model/textEncoding.js";
 import type { Decoding } from "../model/textEncoding.js";
@@ -203,10 +204,8 @@ export type EditorSearchRequestWire =
 	  };
 
 /** One match of a grep: `path` relative to the Workspace's folder, 1-based line and column. */
-export interface EditorGrepMatchWire {
-	readonly path: string;
-	readonly line: number;
-	readonly column: number;
+export interface EditorGrepMatchWire
+	extends Required<Pick<EditorFileAt, "path" | "line" | "column">> {
 	readonly text: string;
 }
 

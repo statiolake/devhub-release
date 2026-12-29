@@ -3,7 +3,13 @@
  * it, and how it ends, here and on another machine.
  */
 
-import { anAgentId } from "../../src/model/ids.testKit.js";
+import { OWNER } from "../../src/main/terminal/tmux.testKit.js";
+import { overriding } from "../../src/model/overriding.testKit.js";
+import {
+  anAgentId,
+  aWorkspaceId,
+  aPageId,
+} from "../../src/model/ids.testKit.js";
 import { needs } from "../../src/model/needs.testKit.js";
 import { machineOfHost } from "../../src/model/machineId.js";
 import { execFileSync } from "node:child_process";
@@ -14,9 +20,9 @@ import { AgentSessions } from "../../src/main/agent/sessions";
 import { PTY_SESSION } from "../../src/main/pty/tmux/names";
 import { tmuxPtyServers } from "../../src/main/pty/tmux/tmuxPtyServer";
 import { localRuntime } from "../../src/main/runtime/registry";
-import type { Runtime } from "../../src/main/runtime/runtime";
 import { ptyWindowTarget } from "../../src/main/terminal/ptyWindows";
 import {
+  tmuxRead,
   stopFixtures,
   type Fixture,
   fixture,
@@ -28,20 +34,19 @@ import {
   published,
   paneWrote,
   agentPid,
-  living,
   closeAgent,
   paneId,
   respawnAgent,
   listAgents,
   launchFiles,
-  OWNER,
   untilRunning,
   untilGone,
   untilTitle,
   paneTitle,
 } from "./tmuxRuntime.testKit";
-import { lacksTmux, TMUX } from "../tmuxSockets";
+import { lacksTmux } from "../tmuxSockets";
 import { THIS_MACHINE } from "../../src/model/machineId";
+import { pidRunning } from "../../src/main/ownedProcess.testKit.js";
 
 afterEach(stopFixtures);
 
@@ -67,22 +72,10 @@ describe(
       return fixture(label, undefined, { host: machineNamed(REMOTE) });
     }
 
-    function sessionNames(socket: string): readonly string[] {
-      return execFileSync(
-        TMUX as string,
-        ["-L", socket, "list-sessions", "-F", "#{session_name}"],
-        {
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            TMUX: undefined,
-            TMUX_PANE: undefined,
-          } as never,
-        },
-      )
+    const sessionNames = (socket: string): readonly string[] =>
+      tmuxRead(socket, ["list-sessions", "-F", "#{session_name}"])
         .split("\n")
         .filter((line) => line.length > 0);
-    }
 
     // Scratch is the app's own terminal and the app runs on one machine. On a
     // host it is a session nothing will ever attach to, in a directory chosen
@@ -109,8 +102,8 @@ describe(
       const test = remoteFixture("remote-agent");
       mkdirSync(join(test.home, "api"), { recursive: true });
       const root = realpathSync(join(test.home, "api"));
-      const workspaceId = "00000000-0000-4000-8000-0000000000c2";
-      const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaac2";
+      const workspaceId = aWorkspaceId("00000000-0000-4000-8000-0000000000c2");
+      const agentId = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaac2");
       const sessions = new AgentSessions(
         tmuxPtyServers((machine) => {
           expect(machine).toBe(REMOTE);
@@ -156,11 +149,11 @@ describe(
         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa62",
         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa63",
       ];
-      const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb61";
+      const workspaceId = aWorkspaceId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb61");
       for (const agentId of agentIds) {
         await sessions.launch({
           machine: THIS_MACHINE,
-          agentId,
+          agentId: anAgentId(agentId),
           workspaceId,
           root: test.home,
           command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
@@ -182,7 +175,7 @@ describe(
       tmuxOutside(test.socket, [
         "kill-window",
         "-t",
-        ptyWindowTarget(agentIds[1] as string),
+        ptyWindowTarget(aPageId(agentIds[1] as string)),
       ]);
       expect(await live()).toEqual([agentIds[0], agentIds[2]].sort());
     });
@@ -195,8 +188,8 @@ describe(
      */
     it("gives an Agent's PTY its Workspace's window and its own id", async () => {
       const test = fixture("origin-agent");
-      const workspaceId = "00000000-0000-4000-8000-0000000000a2";
-      const agentId = "00000000-0000-4000-8000-0000000000b2";
+      const workspaceId = aWorkspaceId("00000000-0000-4000-8000-0000000000a2");
+      const agentId = anAgentId("00000000-0000-4000-8000-0000000000b2");
       const origin = join(test.home, "origin");
       // A window of the PTY session has no session environment of its own:
       // its program is given the origin, and says what it was given.
@@ -223,8 +216,8 @@ describe(
      */
     it("names the pid of an Agent's command, and only for that Agent", async () => {
       const test = fixture("agent-pane-pid");
-      const workspaceId = "00000000-0000-4000-8000-0000000000a4";
-      const agentId = "00000000-0000-4000-8000-0000000000b4";
+      const workspaceId = aWorkspaceId("00000000-0000-4000-8000-0000000000a4");
+      const agentId = anAgentId("00000000-0000-4000-8000-0000000000b4");
       const pidFile = join(test.home, "pid");
       await launchAgent(
         test.runtime,
@@ -252,7 +245,7 @@ describe(
       await expect(
         agentPid(test.runtime, {
           ...record,
-          agentId: "00000000-0000-4000-8000-0000000000b5",
+          agentId: anAgentId("00000000-0000-4000-8000-0000000000b5"),
         }),
       ).rejects.toMatchObject({ code: "conflict" });
     });
@@ -266,8 +259,8 @@ describe(
      */
     it("stops what an Agent's command started along with its session, even what ignores the hang-up and SIGTERM", async () => {
       const test = fixture("agent-tree");
-      const workspaceId = "00000000-0000-4000-8000-0000000000a6";
-      const agentId = "00000000-0000-4000-8000-0000000000b6";
+      const workspaceId = aWorkspaceId("00000000-0000-4000-8000-0000000000a6");
+      const agentId = anAgentId("00000000-0000-4000-8000-0000000000b6");
       const pidFile = join(test.home, "child");
       await launchAgent(
         test.runtime,
@@ -288,7 +281,7 @@ describe(
       );
       await expect.poll(() => existsSync(pidFile)).toBe(true);
       const child = Number(readFileSync(pidFile, "utf8").trim());
-      expect(living(child)).toBe(true);
+      expect(pidRunning(child)).toBe(true);
 
       await closeAgent(test.runtime, {
         kind: "agent",
@@ -296,7 +289,7 @@ describe(
         workspaceId,
       });
 
-      expect(living(child)).toBe(false);
+      expect(pidRunning(child)).toBe(false);
     }, 20_000);
 
     /**
@@ -312,30 +305,27 @@ describe(
         const here = localRuntime();
         let ended = false;
         const test = fixture("agent-ends", undefined, {
-          host: new Proxy(here, {
-            get(target, property) {
-              const value = Reflect.get(target, property, target) as unknown;
-              if (property === "exec")
-                return (spec: Parameters<Runtime["exec"]>[0]) => {
-                  if (!ended && spec.argv.includes(at)) {
-                    ended = true;
-                    tmuxOutside(test.socket, [
-                      "kill-window",
-                      "-t",
-                      ptyWindowTarget(agentId),
-                    ]);
-                    const pid = Number(readFileSync(programFile, "utf8"));
-                    for (let tries = 0; tries < 250 && living(pid); tries += 1)
-                      execFileSync("sleep", ["0.02"]);
-                  }
-                  return target.exec(spec);
-                };
-              return typeof value === "function" ? value.bind(target) : value;
+          host: overriding(here, {
+            exec: (spec) => {
+              if (!ended && spec.argv.includes(at)) {
+                ended = true;
+                tmuxOutside(test.socket, [
+                  "kill-window",
+                  "-t",
+                  ptyWindowTarget(agentId),
+                ]);
+                const pid = Number(readFileSync(programFile, "utf8"));
+                for (let tries = 0; tries < 250 && pidRunning(pid); tries += 1)
+                  execFileSync("sleep", ["0.02"]);
+              }
+              return here.exec(spec);
             },
-          }) as Runtime,
+          }),
         });
-        const workspaceId = "00000000-0000-4000-8000-0000000000a6";
-        const agentId = "00000000-0000-4000-8000-0000000000b6";
+        const workspaceId = aWorkspaceId(
+          "00000000-0000-4000-8000-0000000000a6",
+        );
+        const agentId = anAgentId("00000000-0000-4000-8000-0000000000b6");
         const childFile = join(test.home, "child");
         const programFile = join(test.home, "program");
         await launchAgent(
@@ -365,9 +355,9 @@ describe(
           });
           expect(ended).toBe(true);
           // Nothing leads to it once its parent ended before the reading.
-          expect(living(child)).toBe(left);
+          expect(pidRunning(child)).toBe(left);
         } finally {
-          if (living(child)) process.kill(child, "SIGKILL");
+          if (pidRunning(child)) process.kill(child, "SIGKILL");
         }
       },
       20_000,
@@ -380,8 +370,8 @@ describe(
      */
     it("respawns an Agent's command in its own pane, keeping the window", async () => {
       const test = fixture("agent-respawn");
-      const workspaceId = "00000000-0000-4000-8000-0000000000a6";
-      const agentId = "00000000-0000-4000-8000-0000000000b6";
+      const workspaceId = aWorkspaceId("00000000-0000-4000-8000-0000000000a6");
+      const agentId = anAgentId("00000000-0000-4000-8000-0000000000b6");
       const pidFile = join(test.home, "pid");
       const root = realpathSync(test.home);
       const target = { machine: THIS_MACHINE, agentId, workspaceId, root };
@@ -419,7 +409,10 @@ describe(
       await expect(
         respawnAgent(
           test.runtime,
-          { ...target, workspaceId: "00000000-0000-4000-8000-0000000000a7" },
+          {
+            ...target,
+            workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000a7"),
+          },
           { file: "/bin/sh", args: ["-c", "exec sleep 30"], env: {} },
         ),
       ).rejects.toMatchObject({ code: "conflict" });
@@ -435,8 +428,8 @@ describe(
       const test = fixture("agent-taken");
       const target = {
         machine: THIS_MACHINE,
-        agentId: "00000000-0000-4000-8000-0000000000ba",
-        workspaceId: "00000000-0000-4000-8000-0000000000aa",
+        agentId: anAgentId("00000000-0000-4000-8000-0000000000ba"),
+        workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000aa"),
         root: realpathSync(test.home),
       };
       const command = {
@@ -460,8 +453,8 @@ describe(
     /** An Agent profile's own variables sit beside the origin, never over it. */
     it("does not let an Agent profile's environment take the origin's name", async () => {
       const test = fixture("origin-agent-env");
-      const workspaceId = "00000000-0000-4000-8000-0000000000a3";
-      const agentId = "00000000-0000-4000-8000-0000000000b3";
+      const workspaceId = aWorkspaceId("00000000-0000-4000-8000-0000000000a3");
+      const agentId = anAgentId("00000000-0000-4000-8000-0000000000b3");
       const written = join(test.home, "environment");
       await launchAgent(
         test.runtime,
@@ -490,8 +483,8 @@ describe(
       const sessions = new AgentSessions(
         tmuxPtyServers(localAdapter(test.runtime)),
       );
-      const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
-      const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1";
+      const agentId = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1");
+      const workspaceId = aWorkspaceId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1");
 
       await sessions.launch({
         machine: THIS_MACHINE,
@@ -541,7 +534,7 @@ describe(
         tmuxPtyServers(localAdapter(test.runtime)),
       );
       const agentId = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2");
-      const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2";
+      const workspaceId = aWorkspaceId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2");
       const marker = join(test.home, "agent-env.txt");
 
       await sessions.launch({
@@ -571,9 +564,9 @@ describe(
       const sessions = new AgentSessions(
         tmuxPtyServers(localAdapter(test.runtime)),
       );
-      const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4";
-      const other = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5";
-      const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4";
+      const agentId = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4");
+      const other = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5");
+      const workspaceId = aWorkspaceId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4");
 
       await sessions.launch({
         machine: THIS_MACHINE,
@@ -620,8 +613,8 @@ describe(
       const sessions = new AgentSessions(
         tmuxPtyServers(localAdapter(test.runtime)),
       );
-      const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3";
-      const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3";
+      const agentId = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3");
+      const workspaceId = aWorkspaceId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3");
       await sessions.launch({
         machine: THIS_MACHINE,
         agentId,

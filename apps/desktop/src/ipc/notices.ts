@@ -51,6 +51,9 @@ export interface NoticeTypedWire {
 	readonly remember: boolean;
 }
 
+/** Why a notice left the screen: the person put it away, or its time was over. */
+export type NoticeHidden = "person" | "timeout";
+
 /** The window's own (`ShellBridge.notices`). */
 export const NOTICE_CALLS = family(
 	"notices",
@@ -77,7 +80,7 @@ export const NOTICE_CALLS = family(
 		 * Toast `id` left the screen: the person put it away (×, Escape,
 		 * `Cmd+Q Shift+D` is main's own), or its time ran out.
 		 */
-		hide: send<(id: number, reason: "person" | "timeout") => void>({
+		hide: send<(id: number, reason: NoticeHidden) => void>({
 			heard: takes(["id", whole], ["reason", oneOf("person", "timeout")]),
 		}),
 		/** The pointer or the keyboard reached toast `id`: it is read. */

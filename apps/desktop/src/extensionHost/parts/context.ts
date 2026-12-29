@@ -14,6 +14,7 @@
  * `undefined` for the members whose result may be absent.
  */
 
+import { fromBase64, toBase64 } from "../../model/base64.js";
 import { failureText } from "../../model/failure.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import type {
@@ -27,7 +28,6 @@ import type {
   PageNode,
   PageNotice,
   PartRole,
-  PickedElement,
   RevealTarget,
   ServerLaunch,
   Workspace,
@@ -35,10 +35,18 @@ import type {
 } from "../../../../../packages/extension-api/devhub.js";
 import type { PartInit } from "../../ipc/extensionBroker.js";
 import { RPC_ERRORS, RpcError } from "../../ipc/extensionHost.js";
-import { BROKER_MESSAGES } from "../../model/extensions/apiMembers.js";
+import {
+  BROKER_MESSAGES,
+  API_MEMBERS,
+  type ApiMemberName,
+} from "../../model/extensions/apiMembers.js";
 import { isCapability } from "../../model/extensions/capabilities.js";
-import type { PartSettingsWire } from "../../model/extensions/extensionSettings.js";
+import {
+  type PartSettingsWire,
+  settingNotDeclared,
+} from "../../model/extensions/extensionSettings.js";
 import { PermissionError } from "./api.js";
+import { keptUnlessFailed } from "../../model/keptUnlessFailed.js";
 
 /** How a part's context reaches the broker. */
 export interface PartTransport {
@@ -63,19 +71,6 @@ export interface PartTransport {
  * `ui` part has none (it serves nothing).
  */
 export type ServedReader = (directory: string, path: string) => Promise<string>;
-
-/** The members whose answer may be absent: `null` on the wire. */
-const MAYBE_ABSENT = new Set([
-  "storage.get",
-  "workspace.storage.get",
-  "workspace.settings.get",
-  "secrets.get",
-  "ui.ask",
-  "ui.input",
-  "ui.pick",
-  "ui.active",
-  "agents.beside",
-]);
 
 type Callback = (...args: never[]) => unknown;
 
@@ -109,23 +104,8 @@ function wire(args: readonly unknown[]): JsonValue[] {
   );
 }
 
-function toBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-
-function fromBase64(text: string): Uint8Array {
-  const binary = atob(text);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
-}
-
 /** The `BROKER_MESSAGES` that answer a member. */
-function messagesFor(member: string): string[] {
+function messagesFor(member: ApiMemberName): string[] {
   return Object.entries(BROKER_MESSAGES)
     .filter(([, entry]) => entry.for === member)
     .map(([message]) => message);
@@ -194,7 +174,10 @@ export class PartContext {
 
   // --- the members ----------------------------------------------------------
 
-  async #call(member: string, args: readonly unknown[]): Promise<JsonValue> {
+  async #call(
+    member: ApiMemberName,
+    args: readonly unknown[],
+  ): Promise<JsonValue> {
     try {
       return await this.#transport.call(member, wire(args));
     } catch (failure: unknown) {
@@ -202,14 +185,15 @@ export class PartContext {
     }
   }
 
-  async #maybe<T>(member: string, args: readonly unknown[]): Promise<T> {
+  /** A member that may have no answer (`ApiMember.maybe`). */
+  async #maybe<T>(member: ApiMemberName, args: readonly unknown[]): Promise<T> {
     const result = await this.#call(member, args);
-    return (result === null && MAYBE_ABSENT.has(member)
+    return (result === null && API_MEMBERS[member].maybe
       ? undefined
       : result) as unknown as T;
   }
 
-  #notify(member: string, args: readonly unknown[]): void {
+  #notify(member: ApiMemberName, args: readonly unknown[]): void {
     this.#transport.notify(member, wire(args));
   }
 
@@ -219,7 +203,7 @@ export class PartContext {
    * once.
    */
   #subscribe(
-    member: string,
+    member: ApiMemberName,
     args: readonly unknown[],
     callbacks: Callback | readonly (Callback | undefined)[],
   ): Disposable {
@@ -248,8 +232,8 @@ export class PartContext {
 
   #eventArgs(message: string, args: readonly JsonValue[]): unknown[] {
     if (message === "pages.open") {
-      const [pageId, workspace] = args as [string, WorkspaceInfo];
-      return [this.#page(pageId), workspace];
+      const [key, workspace] = args as [string, WorkspaceInfo];
+      return [this.#page(key), workspace];
     }
     if (message === "settings.didChange") return [];
     // No current window arrives as `null` and is `undefined` for the part.
@@ -441,7 +425,7 @@ export class PartContext {
           const { global, languages } = this.#settings;
           if (!Object.hasOwn(global, name)) {
             throw new Error(
-              `"${name}" is not a setting of ${init.extension.name}: its manifest declares ${Object.keys(global).join(", ") || "none"}`,
+              settingNotDeclared(name, init.extension.name, global),
             );
           }
           const language =
@@ -500,15 +484,11 @@ export class PartContext {
       frames: {
         // A call that holds a subscription: the broker asks it for each
         // file a frame wants (`frames.read`).
-        serve: (directory) => {
+        serve: (directory) =>
           // Idempotent per directory: a page opened again serves the same.
-          const held = this.#served.get(directory);
-          if (held !== undefined) return held;
-          const serving = this.#serve(directory);
-          this.#served.set(directory, serving);
-          serving.catch(() => this.#served.delete(directory));
-          return serving;
-        },
+          keptUnlessFailed(this.#served, directory, () =>
+            this.#serve(directory),
+          ),
       },
       agents: {
         beside: (id) => this.#maybe("agents.beside", [id]),
@@ -553,9 +533,8 @@ export class PartContext {
         open: async (url) => {
           await this.#call("browser.open", [url]);
         },
-        pickElement: async (workspace) =>
-          ((await this.#call("browser.pickElement", [workspace])) ??
-            undefined) as PickedElement | undefined,
+        pickElement: (workspace) =>
+          this.#maybe("browser.pickElement", [workspace]),
       },
       host: {
         readFile: async (path) =>

@@ -1,4 +1,25 @@
+import { isOneOf } from "./oneOf.js";
+import { ASIDES_NAME } from "./aside.js";
 import type { VerbCaller } from "./verbCards.js";
+
+/** Two grants another one's words name. */
+const TYPE_LABEL = "文字を打つ";
+const RUN_LABEL = "確かめずに実行する";
+/** What a question on the side costs, wherever it is allowed. */
+/** Whose word each login or secret typed into a page is, whatever was granted. */
+export const EACH_FILL = "入力のたびにマスターが承認する";
+
+/** What a terminal takes that is typed: none of it without `type`. */
+export const ALL_TYPING = "文字もキーもコマンドも";
+
+/** Whose screens are read without `read`. */
+export const OWN_SCREENS_READ = "自分で開いたペーンと任されたペーンは読める";
+
+export const LEADER_ASKS =
+  "リーダーが自分のメンバーに聞くのに、この許可はいらない";
+
+export const ASK_COST =
+  "答えるたびに相手の会話全体を読み直し、相手のプランか API キーを使う";
 
 /**
  * The grants: what a holder is allowed, as independent checks, each on or
@@ -97,6 +118,15 @@ import type { VerbCaller } from "./verbCards.js";
 
 import { AGENT_DOWNLOADS } from "./browserFiles.js";
 
+/** The name of the browser session that keeps the person's sign-ins. */
+export const FULL_SESSION_LABEL = "Full Session";
+
+/** The browsers an Agent brings of its own, none of which it uses for DevHub's. */
+export const OWN_BROWSERS = "Playwright・puppeteer・ヘッドレスブラウザ";
+
+/** What an Agent does not do for want of a browser: it has DevHub's. */
+export const NO_OWN_BROWSER = `${OWN_BROWSERS}を入れたり使ったり、自前のブラウザを起動するスクリプトを書いたりしない`;
+
 /** The grants, in the order the popup offers them. */
 export const BROWSER_GRANTS = [
   "full_session",
@@ -127,6 +157,12 @@ export const AGENT_GRANTS = [
   ...ASK_GRANTS,
 ] as const;
 export type AgentGrant = BrowserGrant | ProgramGrant | SshGrant | AskGrant;
+
+/** A grant turned on or off. */
+export interface AgentGrantSetting {
+  readonly grant: AgentGrant;
+  readonly on: boolean;
+}
 
 /** What a terminal lets Agents do with it, in the order its card offers them. */
 export const TERMINAL_GRANTS = ["read", "type", "run"] as const;
@@ -192,12 +228,11 @@ const WORDS: Readonly<
 > = {
   full_session: {
     group: "browser",
-    label: "Full Session",
-    english: "Full Session",
+    label: FULL_SESSION_LABEL,
+    english: FULL_SESSION_LABEL,
     short: "Full",
-    hint: "Full Session（あなたのサインインを保つプロファイル）のタブとクッキーを使える。",
-    reach:
-      "Full Session（マスターのサインインを保つプロファイル）のタブとクッキー",
+    hint: `${FULL_SESSION_LABEL}（あなたのサインインを保つプロファイル）のタブとクッキーを使える。`,
+    reach: `${FULL_SESSION_LABEL}（マスターのサインインを保つプロファイル）のタブとクッキー`,
   },
   private: {
     group: "browser",
@@ -230,8 +265,7 @@ const WORDS: Readonly<
     english: "Fill Logins",
     short: "ログイン",
     hint: "ページのログインフォームに、DevHub が登録済みのログイン情報（ID とパスワード）を入力するよう頼める。入力のたびにあなたが承認する（Touch ID か、ダイアログのボタン）。エージェントには値は渡らない。",
-    reach:
-      "ページのログインフォームへのログイン情報の入力を頼める（browser logins、fill-login、fill-secret。入力のたびにマスターが承認し、値はあなたには渡らない）",
+    reach: `ページのログインフォームへのログイン情報の入力を頼める（browser logins、fill-login、fill-secret。${EACH_FILL}。値はあなたには渡らない）`,
   },
   secrets_for_programs: {
     group: "programs",
@@ -255,10 +289,9 @@ const WORDS: Readonly<
     group: "agents",
     label: "ほかのエージェントに横で聞く",
     english: "Ask Other Agents on the Side",
-    short: "横の質問",
-    hint: "ほかのエージェントの会話について、その番を止めずに横で質問できる（/btw と同じ）。答えるたびに相手の会話全体を読み直し、相手のプランか API キーを使う。リーダーが自分のメンバーに聞くのに、この許可はいらない。",
-    reach:
-      "ほかのエージェントの会話について横で聞ける（agent ask。リーダーが自分のメンバーに聞くのに、この許可はいらない）",
+    short: ASIDES_NAME,
+    hint: `ほかのエージェントの会話について、その番を止めずに横で質問できる（/btw と同じ）。${ASK_COST}。${LEADER_ASKS}。`,
+    reach: `ほかのエージェントの会話について横で聞ける（agent ask。${LEADER_ASKS}）`,
   },
   read: {
     group: "terminal",
@@ -269,17 +302,17 @@ const WORDS: Readonly<
   },
   type: {
     group: "terminal",
-    label: "文字を打つ",
+    label: TYPE_LABEL,
     short: "入力",
-    hint: "ターミナルにエージェントが文字を打てる。実行するもの（Enter、制御キー、コマンド）は毎回あなたに確かめる。外すと何も書き込めない（文字もキーもコマンドも。「確かめずに実行する」が付いていても）。",
+    hint: `ターミナルにエージェントが文字を打てる。実行するもの（Enter、制御キー、コマンド）は毎回あなたに確かめる。外すと何も書き込めない（${ALL_TYPING}。「${RUN_LABEL}」が付いていても）。`,
     reach:
       "文字を打てる。実行するもの（Return、制御キー、コマンド）はまずマスターに確かめる（マスターが任せたペーンでは確かめない）",
   },
   run: {
     group: "terminal",
-    label: "確かめずに実行する",
+    label: RUN_LABEL,
     short: "実行",
-    hint: "エージェントが、あなたに確かめずに実行できる（Enter、制御キー、コマンド）。「文字を打つ」がなければ効かない。",
+    hint: `エージェントが、あなたに確かめずに実行できる（Enter、制御キー、コマンド）。「${TYPE_LABEL}」がなければ効かない。`,
     reach:
       "実行するもの（Return、制御キー、コマンド）もマスターに確かめずに打てる",
   },
@@ -318,24 +351,15 @@ export function grantReach(grant: Grant): string {
 }
 
 export function isTerminalGrant(value: unknown): value is TerminalGrant {
-  return (
-    typeof value === "string" &&
-    (TERMINAL_GRANTS as readonly string[]).includes(value)
-  );
+  return typeof value === "string" && isOneOf(TERMINAL_GRANTS, value);
 }
 
 export function isBrowserGrant(value: unknown): value is BrowserGrant {
-  return (
-    typeof value === "string" &&
-    (BROWSER_GRANTS as readonly string[]).includes(value)
-  );
+  return typeof value === "string" && isOneOf(BROWSER_GRANTS, value);
 }
 
 export function isProgramGrant(value: unknown): value is ProgramGrant {
-  return (
-    typeof value === "string" &&
-    (PROGRAM_GRANTS as readonly string[]).includes(value)
-  );
+  return typeof value === "string" && isOneOf(PROGRAM_GRANTS, value);
 }
 
 /** What a holder of grants holds, and which of them are the person's word on it. */
@@ -384,10 +408,7 @@ export function defaultGrants(
 }
 
 export function isAgentGrant(value: unknown): value is AgentGrant {
-  return (
-    typeof value === "string" &&
-    (AGENT_GRANTS as readonly string[]).includes(value)
-  );
+  return typeof value === "string" && isOneOf(AGENT_GRANTS, value);
 }
 
 /** Grants as one list: in `GRANTS`' order, each once. */
@@ -486,6 +507,10 @@ export function grantsLine(grants: readonly Grant[]): string {
     : grants.map((grant) => WORDS[grant].label).join("・");
 }
 
+/** A `without`: what it can go on with as `how` says, and what to report. */
+export const goesOn = (how: string): string =>
+  `${how}進められることを進め、できなかったこと`;
+
 /** What a refusal for want of a grant says of its own (`grantRefusal`). */
 export interface MissingGrant {
   /** Which grant is lacking and what was not done for it: one sentence, without its 。. */
@@ -529,7 +554,7 @@ function agentGrantWords(
     WORDS[grants[0]].group === "browser"
       ? "ブラウザの項目"
       : "許可の項目（ブラウザの印の項目）";
-  const labels = grants.map((grant) => `「${WORDS[grant].label}」`).join("か");
+  const labels = labelsOf(grants);
   return `${agent} に${allow}を許可してください: ${agent} のペーンを選び、ステータスバー右の${item}で${labels}にチェックを付けます（コマンドラインの「${toggle(grants[0])}」でも）。`;
 }
 
@@ -553,7 +578,7 @@ export function fillLoginsRefusal(
       ["fill_logins"],
       toggle,
     ),
-    without: "ログインせずに進められることを進め、できなかったこと",
+    without: goesOn("ログインせずに"),
     besides: "許可されても、入力のたびにマスターの承認が要ります。",
   });
 }
@@ -581,7 +606,7 @@ export function secretsForProgramsRefusal(
       ["secrets_for_programs"],
       toggle,
     ),
-    without: "シークレットを使わずに進められることを進め、できなかったこと",
+    without: goesOn("シークレットを使わずに"),
     besides: "許可されても、渡すたびにマスターの承認が要ります。",
   });
 }
@@ -601,7 +626,7 @@ export function sshRefusal(
     scope: PER_AGENT,
     noOther: "別の鍵やエージェントのソケットを探して代わりに使おうとせず、",
     words: agentGrantWords(agent, "SSH を使うこと", ["ssh"], toggle),
-    without: "SSH を使わずに進められることを進め、できなかったこと",
+    without: goesOn("SSH を使わずに"),
     besides: "許可されても、使うたびにマスターが承認するか入力します。",
   });
 }
@@ -668,12 +693,11 @@ export function browserRefusal(
 ): string {
   const asked: readonly [BrowserGrant, ...BrowserGrant[]] =
     needed === undefined ? ["private", "full_session"] : [needed];
-  const labels = asked.map((grant) => `「${WORDS[grant].label}」`).join("か");
+  const labels = labelsOf(asked);
   return grantRefusal({
     lacking: `このエージェント（${agent}）には DevHub のブラウザ${needed === undefined ? "" : `の${labels}`}が許可されていません`,
     scope: PER_AGENT,
-    noOther:
-      "自前のブラウザ（Playwright・puppeteer・ヘッドレス）に切り替えず、",
+    noOther: `自前のブラウザ（${OWN_BROWSERS}）に切り替えず、`,
     words: agentGrantWords(
       agent,
       `DevHub のブラウザの${labels}`,
@@ -683,4 +707,9 @@ export function browserRefusal(
     without:
       "ブラウザなしで進められることを進め、ブラウザでできなかったこと（スクリーンショットなど）",
   });
+}
+
+/** The switches of any of `grants`, by the words on them. */
+function labelsOf(grants: readonly AgentGrant[]): string {
+  return grants.map((grant) => `「${WORDS[grant].label}」`).join("か");
 }

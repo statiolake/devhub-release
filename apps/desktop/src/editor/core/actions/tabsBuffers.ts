@@ -37,6 +37,14 @@ export function editFound(
   );
 }
 
+/** Edit the first buffer of the list, or the last. */
+export function editEdge(
+  ctx: Parameters<typeof editFound>[0],
+  last: boolean,
+): void {
+  editFound(ctx, edgeBuffer(ctx.session.state, last));
+}
+
 export const nextTabPage = defineAction({
   id: "nextTabPage",
   title: "次のタブページへ",
@@ -92,7 +100,7 @@ export const lastBuffer = defineAction({
   keys: ["]B"],
   apart: true,
   run(ctx) {
-    editFound(ctx, edgeBuffer(ctx.session.state, true));
+    editEdge(ctx, true);
   },
 });
 
@@ -103,7 +111,7 @@ export const firstBuffer = defineAction({
   keys: ["[B"],
   apart: true,
   run(ctx) {
-    editFound(ctx, edgeBuffer(ctx.session.state, false));
+    editEdge(ctx, false);
   },
 });
 

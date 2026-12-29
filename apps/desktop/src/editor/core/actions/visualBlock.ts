@@ -24,12 +24,16 @@
  *   on the same amount of text.
  */
 
+import { graphemes } from "../../../model/graphemes";
+import { rangeInLine } from "../../../model/rangeInLine";
+import { toEndOf } from "../change";
+import { rangeStart } from "../types";
 import { wholeLines } from "../lineSpans";
 import type { ChangeContext, OperatorTarget, Placement, Pos } from "../context";
 import { tabstop } from "../options/indent";
 import { defineAction, defineOperator } from "../registry";
 import { linesOf, startOf } from "../targets";
-import { cellsOf, colOfVcol, graphemes, vcolOf } from "../text";
+import { blanksTo, cellsOf, colOfVcol, vcolOf } from "../text";
 
 // ---- <C-v> O -------------------------------------------------------------------
 
@@ -131,10 +135,7 @@ function blockInsert(
         const empty = range.startColumn === range.endColumn;
         // a line too short to reach the block is left out, the first one apart
         if (empty && i > 0) return;
-        places.push({
-          lineNumber: range.startLineNumber,
-          column: range.startColumn,
-        });
+        places.push(rangeStart(range));
       });
       return places;
     }
@@ -162,18 +163,10 @@ function blockInsert(
       }
       const end = text.length + 1;
       const edit = ctx.edit(
-        {
-          startLineNumber: lineNumber,
-          startColumn: end,
-          endLineNumber: lineNumber,
-          endColumn: end,
-        },
-        " ".repeat(right - total),
+        rangeInLine(lineNumber, end, end),
+        blanksTo(right, text, size),
       );
-      places.push((after) => {
-        const at = after.rangeOf(edit);
-        return { lineNumber: at.endLineNumber, column: at.endColumn };
-      });
+      places.push(toEndOf(edit));
     }
     return places;
   });

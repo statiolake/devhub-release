@@ -1,4 +1,4 @@
-/**
+import type { PtyExit } from "../ptyServer.js"; /**
  * The names both halves of the tmux PTY server agree on: the session every
  * PTY is a window of, the window option that carries DevHub's id for it,
  * the words the session's hooks say a PTY's end and its bell with, and how
@@ -35,13 +35,30 @@ export const PTY_DEAD = "#{pane_dead}";
 /** How: its exit status, and the signal that ended it; each empty where it was not that. */
 export const PTY_END = ["#{pane_dead_status}", "#{pane_dead_signal}"] as const;
 
+/** Linux's signals that have a name, from 1. */
+const LINUX_SIGNALS =
+	"HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM STKFLT CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH IO PWR SYS".split(
+		" ",
+	);
+
+/**
+ * A signal as DevHub names every one (`SIGKILL`). tmux says the name its
+ * machine's C library has for it, in small letters (`kill`, on a Mac), and
+ * the number where the library has none: on Linux, so a number is Linux's.
+ */
+function signalName(said: string): string {
+	if (!/^\d+$/u.test(said)) return `SIG${said.toUpperCase()}`;
+	const name = LINUX_SIGNALS[Number(said) - 1];
+	return name === undefined ? said : `SIG${name}`;
+}
+
 /** `PTY_END`'s answers, read. */
-export function ptyEnd(
-	status = "",
-	signal = "",
-): { readonly status?: number; readonly signal?: string } {
+export function ptyEnd(status = "", signal = ""): PtyExit {
 	return {
 		...(status === "" ? {} : { status: Number(status) }),
-		...(signal === "" ? {} : { signal }),
+		...(signal === "" ? {} : { signal: signalName(signal) }),
 	};
 }
+
+/** The buffers a paste goes through (`input.ts`): not the clipboard's. */
+export const PASTE_BUFFER_PREFIX = "devhub-paste-";

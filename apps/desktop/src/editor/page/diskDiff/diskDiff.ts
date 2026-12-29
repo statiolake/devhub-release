@@ -11,6 +11,7 @@
  * question.
  */
 
+import { stopFrom } from "../../core/stops";
 import type { KeyedEntry } from "../../core/keymapTables";
 import type {
   ActionItem,
@@ -23,12 +24,12 @@ import type { Key } from "../../core/types";
 import type { monaco } from "../../monaco/load";
 import { editBuffer } from "../../session/buffers";
 import {
+  windowShowing,
   currentWindowIfAny,
   type BufferNumber,
   type Session,
   type SessionStep,
   type WindowId,
-  windowsShowing,
 } from "../../session/model";
 import type { BufferFiles } from "../bufferFiles";
 import {
@@ -36,6 +37,10 @@ import {
   PageSurface,
   type ViewStatus,
 } from "../extensionPage/surface";
+import { lineOf } from "../../core/gitLines";
+
+/** The action of the toolbar's button for the answer at `at`. */
+const answerAction = (at: number): string => `answer:${String(at)}`;
 
 /** The diff's region, the page's own. */
 const VIEW = "diff";
@@ -45,7 +50,7 @@ export interface DiskDiffTarget {
   readonly session: Session;
   readonly files: Pick<
     BufferFiles,
-    "readFileAgain" | "overwrite" | "diskText" | "conflictOf"
+    "conflictAnswers" | "diskText" | "conflictOf"
   >;
   readonly commands: BoundCommands;
   readonly ask: PageSurface["ask"];
@@ -143,7 +148,7 @@ export class DiskDiff {
     const window =
       current?.buffer === buffer
         ? current.id
-        : (windowsShowing(controller.session, buffer)[0] ?? current?.id);
+        : (windowShowing(controller.session, buffer) ?? current?.id);
     if (window === undefined) return;
     // The view is read-only: its keys are normal mode's.
     if (window === current?.id) controller.toNormal();
@@ -238,8 +243,11 @@ export class DiskDiff {
         type: "toolbar",
         items: [
           { kind: "text", text: "左: ディスク、右: エディタ" },
-          { kind: "button", action: "reload", label: "再読み込み" },
-          { kind: "button", action: "overwrite", label: "上書き保存" },
+          ...this.answers(c).map(({ label }, i) => ({
+            kind: "button" as const,
+            action: answerAction(i),
+            label,
+          })),
           { kind: "button", action: "close", label: "閉じる", key: "q" },
         ],
       },
@@ -260,16 +268,19 @@ export class DiskDiff {
     c.page.rendered(regions);
   }
 
+  private answers(c: Compared) {
+    return this.controller.files.conflictAnswers(c.buffer);
+  }
+
   private act(name: string, item: ActionItem): void {
     const c = this.compared;
     if (c === undefined) return;
+    const answer = this.answers(c).find((_, i) => name === answerAction(i));
+    if (answer !== undefined) {
+      answer.run();
+      return;
+    }
     switch (name) {
-      case "reload":
-        this.controller.files.readFileAgain(c.buffer);
-        break;
-      case "overwrite":
-        this.controller.files.overwrite(c.buffer);
-        break;
       case "close":
         this.close();
         break;
@@ -296,12 +307,9 @@ export class DiskDiff {
     const mine = this.controller.modelOf(c.buffer)?.getValue();
     if (mine === undefined) return;
     const [here, there] = at.side === "old" ? [mine, c.disk] : [c.disk, mine];
-    const lines = lineChanges(splitLines(here), splitLines(there)).map(
-      (change) => Math.max(1, change.start),
-    );
-    if (by === -1) lines.reverse();
-    const line = lines.find((one) => (one - at.line) * by > 0) ?? lines[0];
-    if (line === undefined) return;
+    const lines = lineChanges(splitLines(here), splitLines(there)).map(lineOf);
+    if (lines.length === 0) return;
+    const line = stopFrom(lines, at.line, by, 1, (a, b) => a - b);
     c.page.inView((engine) => {
       engine.feed([...`${String(line)}Gzz`]);
     });

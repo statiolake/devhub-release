@@ -1,3 +1,4 @@
+import { anAnswerDelivery } from "./tasks.testKit.js";
 import { escalationId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { judge, loopCondition, loopStep, type LoopAction } from "./loop.js";
@@ -40,7 +41,7 @@ const PERSONS_WORDS: Said = {
   words: [{ from: "person", text: "続けて", at: 0 }],
 };
 const ANSWERED: Said = {
-  answers: [{ escalation: escalationId(3), at: 0, title: "質問", answers: [] }],
+  answers: [anAnswerDelivery({ escalation: escalationId(3) })],
 };
 const ASKED: Said = { requests: [aRow("question")] };
 const TO_SCREEN: Said = { requests: [aRow("screening")] };

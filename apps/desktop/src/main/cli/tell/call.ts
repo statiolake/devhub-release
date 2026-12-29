@@ -4,6 +4,9 @@
  * at once (`agent wait` is answered minutes later) share nothing.
  */
 
+import { isOfDevhub } from "./caller.js";
+import { severalNamed } from "../../../model/severalNamed.js";
+import { workspaceHolding } from "../../../model/workspaceHolding.js";
 import { openAgent, openAgents } from "./agents.js";
 import {
 	taskMark,
@@ -11,7 +14,11 @@ import {
 	type EscalationId,
 	type TaskId,
 } from "../../../model/orchestrationIds.js";
-import type { WorkspaceId, AgentId } from "../../../model/ids.js";
+import type {
+	WorkspaceId,
+	AgentId,
+	AgentProfileId,
+} from "../../../model/ids.js";
 import { joined } from "../../../model/japaneseSpacing.js";
 import {
 	namesOfMachine,
@@ -19,11 +26,11 @@ import {
 	type MachineId,
 } from "../../../model/machineId.js";
 import { machineCalled } from "../../../model/machineName.js";
-import { type Numbered } from "../../../model/archive.js";
+import { type Numbered, type ClosedKind } from "../../../model/archive.js";
 import { escalationRef } from "../../../model/raised.js";
 import type { Agent } from "../../../model/agent.js";
 import type { RaisedBy } from "../../../model/screening.js";
-import { primaryOf } from "../../../model/taskAgents.js";
+import { noMemberText, memberAgentOf } from "../../../model/taskAgents.js";
 import type { StartAsker, Task } from "../../../model/tasks.js";
 import { leaderTo } from "../../orchestrator/memberMessages.js";
 import type { Closed } from "../../../model/archive.js";
@@ -160,6 +167,11 @@ export class TellCall {
 		return openAgent(this.ports, id)?.managed === true ? "managed" : "person";
 	}
 
+	/** The caller's part, as a refusal is counted by it. */
+	role(): string {
+		return this.sessionContext()?.role ?? "unknown";
+	}
+
 	/** Who runs this, as the verbs' cards name them (`VerbCard.by`). */
 	who(): VerbCaller {
 		const asker = this.asker();
@@ -186,6 +198,11 @@ export class TellCall {
 	/** Whose what it starts is (`model/startRules.ts`). */
 	startSide(): StartSide {
 		return this.callerIsOrchestratorSide() ? "leader" : "person";
+	}
+
+	/** Whether an agent it starts is managed: asked to be (`--managed`), or started from the orchestrator's side. */
+	startsManaged({ managed }: { readonly managed?: boolean }): boolean {
+		return managed === true || this.callerIsOrchestratorSide();
 	}
 
 	/** `name`'s agent id, or undefined when it names none running. */
@@ -267,7 +284,7 @@ export class TellCall {
 
 	/** The closed one `ref` names, when it is not open: shown from the archive. */
 	closedShown(
-		ref: Extract<Numbered, { kind: "task" | "escalation" }>,
+		ref: Extract<Numbered, { kind: ClosedKind }>,
 	): Closed | undefined {
 		const open =
 			ref.kind === "task"
@@ -290,7 +307,7 @@ export class TellCall {
 		const caller = this.caller;
 		// The command by its name in a sentence, which is not a line to run.
 		const command = `devhub --tell ${verb.join(" ")}`;
-		if (caller === undefined || caller.paneless === true)
+		if (!isOfDevhub(caller))
 			throw new Refusal(
 				`${command} は DevHub のエージェントの中からだけ使えます（尋ねるエージェント自身についてのコマンドです）。この devhub はエージェントの中で動いていません。${instead}`,
 			);
@@ -351,16 +368,14 @@ export class TellCall {
 		const kind = await this.ports.pathKind(root, machine);
 		if (kind !== "directory")
 			throw new Refusal(
-				kind === "absent"
-					? `${root} ${joined("は", machineCalled(namesOfMachine(machine), "にありません"))}。--workspace には開いているワークスペースの id か名前、またはこの devhub が動くマシンのフォルダのパスを渡してください。`
-					: `${root} はフォルダではなくファイルです。--workspace には開いているワークスペースの id か名前、またはフォルダのパスを渡してください。`,
+				`${root} ${kind === "absent" ? joined("は", machineCalled(namesOfMachine(machine), "にありません")) : "はフォルダではなくファイルです"}。--workspace には開いているワークスペースの id か名前、またはこの devhub が動くマシンのフォルダのパスを渡してください。`,
 			);
 		return { kind: "folder", root, machine };
 	}
 
 	agent(name: string): Agent {
 		const all = openAgents(this.ports);
-		// `%T`: the task's member (`primaryOf`), open now.
+		// `%T`: the task's member (`memberAgentOf`), open now.
 		const id = parseMarkedTaskId(name);
 		if (id !== undefined) {
 			const task = this.task(id);
@@ -371,11 +386,9 @@ export class TellCall {
 					: all.find((agent) => agent.id === pick.agent.agentId);
 			if (found === undefined)
 				throw new Refusal(
-					task.agents.length === 0
-						? `${taskMark(id)} にはエージェントがいません。始めてください (agent new --task ${String(id)} …)。`
-						: primaryOf(task) === undefined
-							? `${taskMark(id)} には担当がいません。前のエージェントに続けさせる (agent resume <agent>) か、始めてください (agent new --task ${String(id)} …)。`
-							: `${taskMark(id)} の担当はいま開いていません。devhub --tell agent resume ${taskMark(id)} で戻してください。`,
+					memberAgentOf(task) === undefined
+						? noMemberText(task)
+						: `${taskMark(id)} の担当はいま開いていません。devhub --tell agent resume ${taskMark(id)} で戻してください。`,
 				);
 			return found;
 		}
@@ -388,7 +401,11 @@ export class TellCall {
 		if (found.length === 1) return found[0]!;
 		if (found.length > 1)
 			throw new Refusal(
-				`${JSON.stringify(name)} は ${String(found.length)} 人のエージェントに当たります。id で指定してください: ${found.map((agent) => agent.id).join(", ")}。`,
+				severalNamed(
+					JSON.stringify(name),
+					`${String(found.length)} 人のエージェント`,
+					found.map((agent) => agent.id).join(", "),
+				),
 			);
 		throw new Refusal(
 			`${JSON.stringify(name)} というエージェントはいません。devhub --tell agent list で確かめてください。`,
@@ -396,17 +413,15 @@ export class TellCall {
 	}
 
 	/** A profile that has to be one of `profile list`. */
-	profile(id: string): string {
+	profile(id: string): AgentProfileId {
 		const profiles = this.ports.profiles();
-		if (!profiles.some((profile) => profile.id === id))
-			throw new Refusal(noProfile(id, profiles));
-		return id;
+		const found = profiles.find((profile) => profile.id === id);
+		if (found === undefined) throw new Refusal(noProfile(id, profiles));
+		return found.id;
 	}
 
 	workspaceOf(agent: Agent): TellWorkspace {
-		const workspace = this.ports
-			.workspaces()
-			.find((each) => each.agents.some((one) => one.id === agent.id));
+		const workspace = workspaceHolding(this.ports.workspaces(), agent.id);
 		if (workspace === undefined)
 			throw new Refusal(
 				`エージェント ${agent.id} は開いているワークスペースのどれにもいません。`,
@@ -419,7 +434,7 @@ export class TellCall {
 		if (this.caller?.agentId === agent.id) throw new Refusal(said);
 	}
 
-	/** The machine a folder named by path (or `--all`) is on: the asking `devhub`'s. */
+	/** The machine the asking `devhub` is on: whose a path it names, its files and its programs are. */
 	callerMachine(): MachineId {
 		return this.caller?.machine ?? THIS_MACHINE;
 	}

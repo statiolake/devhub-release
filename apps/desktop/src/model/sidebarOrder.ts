@@ -5,6 +5,7 @@
  * pickers that walk them.
  */
 
+import { workspaceHolding } from "./workspaceHolding.js";
 import type { AgentId, WorkspaceId } from "./ids.js";
 import { sameContext, type NavigationContext } from "./navigationContext.js";
 import type { Workspace } from "./workspace.js";
@@ -24,20 +25,19 @@ export interface SidedWorkspace
   readonly agents?: readonly SidedAgent[];
 }
 
-/**
- * The Workspaces in the order the Sidebar lists them: Scratch first, as entry
- * 1, then every other Workspace in the snapshot's order.
- *
- * The one statement of "Scratch is entry 1", shared by the page that draws
- * the rows and the chord layer that counts them, so a digit and the row it
- * names cannot come to disagree. A snapshot whose Scratch is not among its
- * Workspaces is a broken snapshot, and it throws.
- */
-export function sidebarWorkspaces<W extends SidedWorkspace>(snapshot: {
+/** The Workspaces of the rows that are DevHub's own: Scratch, and the Orchestrator's while it has one. */
+export interface OwnPlaces {
+  readonly scratchWorkspaceId: WorkspaceId;
+  readonly orchestratorWorkspaceId?: WorkspaceId | undefined;
+}
+
+/** What the Sidebar's order is worked out from. */
+export interface SidebarPlaces<W> extends OwnPlaces {
   readonly workspaces: readonly W[];
-  readonly scratchWorkspaceId: string;
-  readonly orchestratorWorkspaceId?: string | undefined;
-}): {
+}
+
+/** The Sidebar's sections, each in the order it is drawn in. */
+export interface SidebarSections<W> {
   readonly scratch: W;
   /** The Orchestrator row's Workspace, drawn as that row, above Scratch. */
   readonly orchestrator: W | undefined;
@@ -57,7 +57,20 @@ export function sidebarWorkspaces<W extends SidedWorkspace>(snapshot: {
    * Workspace drawn in both places, each with its own agents.
    */
   readonly rows: readonly W[];
-} {
+}
+
+/**
+ * The Workspaces in the order the Sidebar lists them: Scratch first, as entry
+ * 1, then every other Workspace in the snapshot's order.
+ *
+ * The one statement of "Scratch is entry 1", shared by the page that draws
+ * the rows and the chord layer that counts them, so a digit and the row it
+ * names cannot come to disagree. A snapshot whose Scratch is not among its
+ * Workspaces is a broken snapshot, and it throws.
+ */
+export function sidebarWorkspaces<W extends SidedWorkspace>(
+  snapshot: SidebarPlaces<W>,
+): SidebarSections<W> {
   const scratch = snapshot.workspaces.find(
     (workspace) => workspace.id === snapshot.scratchWorkspaceId,
   );
@@ -122,8 +135,8 @@ export function unreadByPerson(
  * (`main/shell/agentNotifications.ts`).
  */
 export function orchestratorOwns(
-  snapshot: { readonly orchestratorWorkspaceId?: string | undefined },
-  workspace: { readonly id: string },
+  snapshot: Pick<OwnPlaces, "orchestratorWorkspaceId">,
+  workspace: { readonly id: WorkspaceId },
   agent: SidedAgent,
 ): boolean {
   return (
@@ -139,7 +152,7 @@ export function orchestratorOwns(
  * those agents, whoever opened it. A managed one is drawn under the
  * Orchestrator row too, with the orchestrator's agents. Being among the
  * person's rows (`sidebarWorkspaces(...).rows`) is what keeps a Workspace
- * open once its last agent has gone (`main/shell/unheldWorkspaces.ts`):
+ * open once its last agent has gone (`model/unheldWorkspaces.ts`):
  * one here only for the person's agents — the orchestrator let go of it
  * (the done sweep's `release`), or DevHub opened it for a session it
  * resumed — is closed once they have gone.
@@ -156,12 +169,7 @@ export function holdsOwnAgents(
  * list `Cmd+Q N`/`]`, the tab picker, the Task Manager and a close's landing
  * read, so none of them can leave a Workspace out.
  */
-export function sidebarOrder<W>(parts: {
-  readonly scratch: W;
-  readonly orchestrator: W | undefined;
-  readonly managed: readonly W[];
-  readonly rows: readonly W[];
-}): readonly W[] {
+export function sidebarOrder<W>(parts: SidebarSections<W>): readonly W[] {
   // A Workspace drawn in both places (`holdsOwnAgents`) is one Workspace,
   // walked once: where it first stands, under the Orchestrator row.
   return [
@@ -192,6 +200,13 @@ export type SidebarRow = Exclude<
   { readonly kind: "orchestrator" }
 >;
 
+/** The Workspaces in the order the Sidebar draws them, whatever its shape. */
+export function workspacesAsListed<W extends SidedWorkspace>(
+  places: Parameters<typeof sidebarWorkspaces<W>>[0],
+): readonly W[] {
+  return sidebarOrder(sidebarWorkspaces(places));
+}
+
 /**
  * The tab order: every row of the tree, of both kinds, each Workspace
  * followed by its Agents (`listedAgents`), over Workspaces already in the order the Sidebar
@@ -207,7 +222,7 @@ export function tabOrder(
     readonly id: WorkspaceId;
     readonly agents: readonly {
       readonly id: AgentId;
-      readonly parent?: string | undefined;
+      readonly parent?: AgentId | undefined;
     }[];
   }[],
 ): readonly SidebarRow[] {
@@ -254,9 +269,8 @@ export function landingTab(
   rows: readonly SidebarRow[],
   gone: SidebarRow,
   stands: (tab: SidebarRow) => boolean,
-  orchestrators: {
-    readonly orchestratorWorkspaceId?: string | undefined;
-    readonly orchestratorAgentId?: string | undefined;
+  orchestrators: Pick<OwnPlaces, "orchestratorWorkspaceId"> & {
+    readonly orchestratorAgentId?: AgentId | undefined;
   } = {},
 ): NavigationContext | undefined {
   // What was selected and is no row of it: the first one that stands.
@@ -265,11 +279,22 @@ export function landingTab(
     rows.slice(at + 1).find(stands) ??
     rows.slice(0, Math.max(at, 0)).reverse().find(stands);
   if (row === undefined) return undefined;
-  const isTheRow =
-    row.kind === "workspace"
-      ? row.workspaceId === orchestrators.orchestratorWorkspaceId
-      : row.agentId === orchestrators.orchestratorAgentId;
-  return isTheRow ? { kind: "orchestrator" } : row;
+  return isOrchestratorsTab(row, orchestrators)
+    ? { kind: "orchestrator" }
+    : row;
+}
+
+/** Whether a tab is the Orchestrator's own: its Workspace's, or its Agent's. */
+export function isOrchestratorsTab(
+  tab: SidebarRow,
+  of: {
+    readonly orchestratorWorkspaceId?: WorkspaceId | undefined;
+    readonly orchestratorAgentId?: AgentId | undefined;
+  },
+): boolean {
+  return tab.kind === "workspace"
+    ? tab.workspaceId === of.orchestratorWorkspaceId
+    : tab.agentId === of.orchestratorAgentId;
 }
 
 /**
@@ -290,9 +315,7 @@ export function landedIn(
   // The row is always there, whatever the mode and with no orchestrator.
   if (selected.kind === "orchestrator" || stands(selected)) return selected;
   if (selected.kind === "workspace") return undefined;
-  const owner = was.find((workspace) =>
-    workspace.agents.some((agent) => agent.id === selected.agentId),
-  );
+  const owner = workspaceHolding(was, selected.agentId);
   return owner === undefined
     ? undefined
     : landingTab(tabOrder([owner]), selected, stands, orchestrators);
@@ -310,20 +333,17 @@ export function selectedWorkspace<
     readonly agents: readonly { readonly id: string }[];
   },
 >(
-  standing: {
-    readonly workspaces: readonly One[];
-    readonly orchestratorWorkspaceId?: string | undefined;
+  standing: Omit<SidebarPlaces<One>, "scratchWorkspaceId"> & {
     readonly selection: { readonly context: NavigationContext };
   },
   /** Where, when it is not the selection (a page's own place). */
   context: NavigationContext = standing.selection.context,
 ): One | undefined {
-  return standing.workspaces.find((workspace) =>
-    context.kind === "agent"
-      ? workspace.agents.some((agent) => agent.id === context.agentId)
-      : workspace.id ===
-        (context.kind === "workspace"
-          ? context.workspaceId
-          : standing.orchestratorWorkspaceId),
-  );
+  if (context.kind === "agent")
+    return workspaceHolding(standing.workspaces, context.agentId);
+  const id =
+    context.kind === "workspace"
+      ? context.workspaceId
+      : standing.orchestratorWorkspaceId;
+  return standing.workspaces.find((workspace) => workspace.id === id);
 }

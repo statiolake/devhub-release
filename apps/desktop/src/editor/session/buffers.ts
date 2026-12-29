@@ -4,11 +4,13 @@
  * Vim computes them.
  */
 
+import { escapeRegExp } from "../../model/regExp";
+import { ringPlace } from "../../model/ringPlace";
 import { baseName, normalisePath } from "../../model/pathNames";
 import { isWithin, pathMoved } from "../../model/pathWithin";
-import { oneCaret } from "../core/types";
+import { primaryOf, oneCaret } from "../core/types";
 import { vimError } from "../../model/vimErrors";
-import { vcolOf } from "../core/text";
+import { cellsOf } from "../core/text";
 import { machineFile, sameFile, type FileRef } from "../../model/workspaceFile";
 import type { CursorPlaces, Pos } from "../core/types";
 import {
@@ -133,23 +135,12 @@ export function movedBuffers(
       entry.file?.on === "machine" &&
       isWithin(real, from)
     )
-      step = andThen(step, (s) =>
-        ok(withBuffer(s, { ...bufferOf(s, number), real: undefined })),
-      );
+      step = andThen(step, (s) => ok(fileIsNow(s, number)));
     const path = machinePath(entry);
     const moved = path === undefined ? undefined : pathMoved(path, from, to);
     if (moved === undefined) continue;
     const file = machineFile(moved);
-    // Where a link leads from its new place is told when it is read.
-    const follow = (s: Session) =>
-      ok(
-        withBuffer(s, {
-          ...bufferOf(s, number),
-          file,
-          real: undefined,
-          links: undefined,
-        }),
-      );
+    const follow = (s: Session) => ok(fileIsNow(s, number, file));
     step = andThen(step, (s) => {
       const there = bufferOfFile(s, file);
       if (there === undefined || there === number) return follow(s);
@@ -158,6 +149,25 @@ export function movedBuffers(
     });
   }
   return step;
+}
+
+/**
+ * Buffer `buffer`'s file is `file` from now on (left out: the one it has, no
+ * longer where it was read). What named the one before, a link opened or
+ * where a link led, names it no more; where this one leads is told when it is
+ * read.
+ */
+export function fileIsNow(
+  session: Session,
+  buffer: BufferNumber,
+  file?: FileRef,
+): Session {
+  return withBuffer(session, {
+    ...bufferOf(session, buffer),
+    ...(file === undefined ? {} : { kind: "file", file }),
+    real: undefined,
+    links: undefined,
+  });
 }
 
 /**
@@ -260,7 +270,7 @@ export function noteCursors(
   const seen = withCursorsIn(win, win.buffer, cursors);
   return withBuffer(withWindow(session, seen), {
     ...bufferOf(session, win.buffer),
-    lastCursor: cursors.cursors[cursors.primary].head,
+    lastCursor: primaryOf(cursors).head,
   });
 }
 
@@ -281,6 +291,27 @@ export function updateBuffer(
 // ---- showing a buffer in a window -----------------------------------------------------------
 
 /**
+ * The buffer a window shows, made ready: `buffer` (`"new"`: a new
+ * empty untitled one), listed and loaded.
+ */
+export function readied(
+  session: Session,
+  buffer: BufferNumber | "new",
+  effects: SessionEffect[],
+): { readonly session: Session; readonly buffer: BufferNumber } {
+  let s = session;
+  let number: BufferNumber;
+  if (buffer === "new") {
+    const added = addUntitled(s);
+    s = added.session;
+    number = added.buffer;
+  } else number = buffer;
+  const entry = bufferOf(s, number);
+  if (!entry.listed) s = withBuffer(s, { ...entry, listed: true });
+  return { session: ensureLoaded(s, number, effects), buffer: number };
+}
+
+/**
  * `:b N` and every other way a window comes to show `buffer`: it is listed
  * and loaded, and the buffer the window showed becomes its alternate.
  */
@@ -291,11 +322,7 @@ export function editBuffer(
   const window = args.window ?? currentWindowId(session);
   const win = windowOf(session, window);
   const effects: SessionEffect[] = [];
-  const entry = bufferOf(session, args.buffer);
-  let s = entry.listed
-    ? session
-    : withBuffer(session, { ...entry, listed: true });
-  s = ensureLoaded(s, args.buffer, effects);
+  let s = readied(session, args.buffer, effects).session;
   if (win.buffer !== args.buffer) {
     s = withWindow(s, { ...win, buffer: args.buffer, alternate: win.buffer });
   }
@@ -394,7 +421,7 @@ export function bufferFlags(session: Session, entry: BufferEntry): string {
 export function formatBufferLine(session: Session, entry: BufferEntry): string {
   const head = `${String(entry.number).padStart(3)}${bufferFlags(session, entry)} "${bufferName(session, entry)}"`;
   // Column 40 on screen: a wide character (a Japanese name) takes two.
-  const pad = Math.max(1, 40 - vcolOf(head, head.length, 8));
+  const pad = Math.max(1, 40 - cellsOf(head, 8));
   const line = entry.lastCursor?.lineNumber ?? 0;
   const current = entry.number === currentWindowIfAny(session)?.buffer;
   return `${head}${" ".repeat(pad)}行 ${String(current || entry.loaded ? Math.max(line, 1) : line)}`;
@@ -456,8 +483,8 @@ function filePatternBody(pattern: string): string {
     if (c === "*") out += ".*";
     else if (c === "?") out += ".";
     else if (c === "\\" && i + 1 < pattern.length)
-      out += pattern[++i].replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-    else out += c.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+      out += escapeRegExp(pattern[++i]);
+    else out += escapeRegExp(c);
   }
   return out;
 }
@@ -530,7 +557,7 @@ export function findBuffer(
   };
 }
 
-function listedInOrder(session: Session): BufferEntry[] {
+export function listedInOrder(session: Session): BufferEntry[] {
   return [...session.buffers.values()]
     .filter((b) => b.listed)
     .sort((a, b) => a.number - b.number);
@@ -551,8 +578,7 @@ export function stepBuffer(session: Session, by: number): FoundBuffer {
     const at = after < 0 ? listed.length : after;
     i = by > 0 ? at - 1 : at;
   }
-  const n = listed.length;
-  return { buffer: listed[(((i + by) % n) + n) % n].number };
+  return { buffer: listed[ringPlace(i + by, listed.length)].number };
 }
 
 /** `:bf` / `:bl` (`[B` `]B`): the first / last listed buffer (E85 with none). */
@@ -602,13 +628,10 @@ function deleteOne(
 ): SessionStep {
   const entry = session.buffers.get(buffer);
   if (!entry || (!wipe && !entry.listed && !entry.loaded)) {
-    return failed(
-      session,
-      `E516: ${wipe ? "破棄する" : "削除する"}バッファがありません`,
-    );
+    return failed(session, vimError.noBufferToClose(wipe));
   }
   if (isModified(entry) && !force) {
-    return failedUnsaved(session, buffer, "E89");
+    return failedUnsaved(session, buffer, "close", "E89");
   }
   // Every window that shows it shows another buffer: its place stays
   // (a place closes by the tree's close rule, `:q`).
@@ -625,12 +648,10 @@ function deleteOne(
     if (!wipe) {
       return ok(
         withBuffer(s, {
-          ...e,
+          ...bufferOf(fileIsNow(s, buffer), buffer),
           listed: false,
           loaded: false,
           text: undefined,
-          real: undefined,
-          links: undefined,
         }),
         effects,
       );

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PortFailure } from "../terminal/ports.js";
 import { onMachineSilenceChanged, onRuntimeConnected } from "./connectivity.js";
 import { MachineStanding, SILENT_AFTER_MS } from "./machineStanding.js";
+import { failureText } from "../../model/failure.js";
 import { needsPersonFailure } from "./sshFailures.js";
 import { onTailscaleSignInChanged } from "./tailscaleCheck.js";
 
@@ -120,6 +121,13 @@ describe("how a host stands", () => {
 		expect(one.refusal).toBeUndefined();
 		expect(one.attended).toBe(true);
 		expect(one.silence()?.doing).toBe("connecting");
+	});
+
+	it("tells the person what to press, and an Agent also whose press it is and not to retry", () => {
+		const needs = needsPersonFailure(HOST);
+		expect(needs.wire.summary).toContain("「接続する」を押すと");
+		expect(needs.wire.summary).not.toContain("マスター");
+		expect(failureText(needs)).toMatch(/押すのはマスターです。.*再試行しても/u);
 	});
 
 	it("keeps a sign-in that did not finish, with why, until it is begun again", () => {

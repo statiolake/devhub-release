@@ -10,6 +10,8 @@
  * is what the broker knows from its port (`Caller.place`), never what it says.
  */
 
+import { workspaceIdWritten, type WorkspaceId } from "../../model/ids.js";
+import { refused } from "../../ipc/extensionHost.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import {
   isContainerKey,
@@ -20,11 +22,7 @@ import {
   type WorkspaceSide,
 } from "../../model/workspaceFile.js";
 import type { TerminalRunArgs } from "../../ipc/extensionBroker.js";
-import {
-  capabilityRefusal,
-  refused,
-  type Caller,
-} from "../../ipc/extensionAccess.js";
+import { capabilityRefusal, type Caller } from "../../ipc/extensionAccess.js";
 import { read } from "./access.js";
 import type { ServicesBroker } from "./services.js";
 
@@ -35,6 +33,7 @@ type ProgramsBroker = Pick<
 
 /** Where a program is started: a Workspace's machine or its toolchain. */
 interface StartIn {
+  /** By its id, or as a pane line names it. */
   readonly workspace: string;
   readonly in: WorkspaceSide;
 }
@@ -55,7 +54,9 @@ async function inOwnPlace(
     return start.workspace === caller.workspace && start.in === "toolchain";
   // An ssh host's: that host, whichever of its Workspaces.
   if (start.workspace === caller.workspace) return true;
-  const { machine } = await broker.workspace(start.workspace);
+  const workspace = workspaceIdWritten(start.workspace);
+  if (workspace === undefined) return false;
+  const { machine } = await broker.workspace(workspace);
   return machine.kind === "ssh" && machine.host === place.hostKey;
 }
 
@@ -93,7 +94,7 @@ async function mayStart(
 export async function terminalRunArgs(
   broker: ProgramsBroker,
   caller: Caller,
-  workspace: string,
+  workspace: WorkspaceId,
   args: readonly JsonValue[],
 ): Promise<TerminalRunArgs> {
   const argv = read.texts(args[1], "the argv", "an argument");

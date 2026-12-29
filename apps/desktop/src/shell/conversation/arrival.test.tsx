@@ -5,7 +5,11 @@
  * and an answer is never given by a key meant for something else.
  */
 
-import { aWorkspaceId } from "../../model/ids.testKit";
+import { aPageId } from "../../model/ids.testKit";
+import {
+  aPendingRequest,
+  aRequestChoice,
+} from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -20,7 +24,6 @@ import {
   type Question,
   type Transcript,
 } from "../../model/conversation";
-import type { ChildIdentity } from "../../model/windowLayout";
 import { submitKeys } from "../../editor/page/personKeymap";
 import {
   installPageKeyboard,
@@ -33,13 +36,12 @@ import {
   keysOn,
   draw,
   fakeActions,
-  installResizeObserver,
   NOT_YET,
 } from "./surface.testKit";
 import { opened, toolRequest, foldedTranscript } from "./transcripts.fixture";
+import { agentPane } from "./windowPane.testKit";
 
 beforeAll(() => {
-  installResizeObserver();
   Element.prototype.checkVisibility ??= () => true;
 });
 
@@ -54,13 +56,6 @@ const card = () =>
   document.querySelector<HTMLElement>('[data-request-id="p1"]')!;
 const composer = () =>
   screen.getByRole<HTMLTextAreaElement>("textbox", { name: /メッセージ/u });
-const pane = (page: string): ChildIdentity => ({
-  kind: "page",
-  workspaceId: aWorkspaceId("w"),
-  of: "agent",
-  page,
-  pane: page,
-});
 
 /** Two panes side by side, the conversation's and another; the keyboard in the other. */
 function beside(transcript: Transcript, actions = fakeActions()) {
@@ -73,14 +68,16 @@ function beside(transcript: Transcript, actions = fakeActions()) {
     keyboardChecked: () => undefined,
   });
   const drawn = draw(transcript, actions);
-  registerRegion(pane("1"), drawn.container);
+  registerRegion(agentPane(aPageId("1")), drawn.container);
   const other = document.body.appendChild(document.createElement("div"));
   const field = other.appendChild(document.createElement("textarea"));
   field.dataset["focusHome"] = "";
-  registerRegion(pane("2"), other);
+  registerRegion(agentPane(aPageId("2")), other);
   let sequence = 0;
   const go = (to: "1" | "2") =>
-    act(() => place({ identity: pane(to), sequence: (sequence += 1) }));
+    act(() =>
+      place({ identity: agentPane(aPageId(to)), sequence: (sequence += 1) }),
+    );
   go("2");
   expect(field).toHaveFocus();
   return { ...drawn, go };
@@ -100,12 +97,13 @@ const question = (id: string, multiSelect = false): Question => ({
 });
 const asks = (...questions: Question[]) =>
   foldedTranscript([
-    opened({
-      id: requestId("p1"),
-      entry: undefined,
-      subject: { kind: "question", questions },
-      choices: [{ id: "deny", label: "Deny", tone: "deny", takesText: false }],
-    }),
+    opened(
+      aPendingRequest({
+        id: requestId("p1"),
+        subject: { kind: "question", questions },
+        choices: [aRequestChoice({ id: "deny", label: "Deny", tone: "deny" })],
+      }),
+    ),
   ]);
 
 describe("arriving at an Agent that waits", () => {
@@ -257,12 +255,12 @@ describe("an input method's keys while a card has the keyboard", () => {
   it("compose from an option of a question as well, clicked or come to", () => {
     draw(
       foldedTranscript([
-        opened({
-          id: requestId("p1"),
-          entry: undefined,
-          subject: { kind: "question", questions: [question("one")] },
-          choices: [],
-        }),
+        opened(
+          aPendingRequest({
+            id: requestId("p1"),
+            subject: { kind: "question", questions: [question("one")] },
+          }),
+        ),
       ]),
     );
     const option = screen.getByLabelText<HTMLInputElement>(/one-B/u);

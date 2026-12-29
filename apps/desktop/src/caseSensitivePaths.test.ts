@@ -16,9 +16,8 @@
  * Fix a specifier by spelling it exactly as the file is named.
  */
 
-import { execFileSync } from "node:child_process";
+import { trackedFiles } from "./model/documents.testKit";
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -233,18 +232,8 @@ export function checkFile(
   return out;
 }
 
-function tracked(): string[] {
-  return execFileSync("git", ["ls-files", "-z"], {
-    cwd: REPO,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  })
-    .split("\0")
-    .filter((p) => p !== "" && existsSync(join(REPO, p)));
-}
-
 describe("case-insensitive filesystems (macOS)", () => {
-  const files = tracked();
+  const files = trackedFiles();
 
   it("tracks no two paths that differ only in case", () => {
     const groups = caseCollisions(files);

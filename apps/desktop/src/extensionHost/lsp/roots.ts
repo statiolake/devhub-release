@@ -1,9 +1,13 @@
-/** Under which root a document's server runs: what its markers find on the way up. */
+/**
+ * Under which root a document's server runs (what its markers find on the way
+ * up), and the key of a server that runs at one.
+ */
 
+import { meansAbsent } from "../../model/meansAbsent.js";
+import { isRootMarkerGlob } from "../../model/languageServerTable.js";
 import { existsSync, opendirSync, type Dir } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { isRootMarkerGlob } from "../../ipc/extensionHost.js";
 import { globOf, type Glob } from "./glob.js";
 
 /**
@@ -60,10 +64,16 @@ function holdsMatch(dir: string, globs: readonly Glob[]): boolean {
 
 function unreadable(failure: unknown): boolean {
   const code = (failure as NodeJS.ErrnoException).code;
-  return (
-    code === "ENOENT" ||
-    code === "ENOTDIR" ||
-    code === "EACCES" ||
-    code === "EPERM"
-  );
+  return meansAbsent(failure) || code === "EACCES" || code === "EPERM";
+}
+
+/** A server's key: its name, and its root where one runs at each. */
+export function serverKey(name: string, root?: string): string {
+  return root === undefined ? name : `${name}\0${root}`;
+}
+
+/** The name in a `serverKey`. */
+export function nameOfServerKey(key: string): string {
+  const end = key.indexOf("\0");
+  return end < 0 ? key : key.slice(0, end);
 }

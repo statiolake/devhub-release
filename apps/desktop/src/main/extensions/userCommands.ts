@@ -24,8 +24,10 @@
  *   (`RunningExtensions` is told again).
  */
 
+import { PRIVATE_FILE, PRIVATE_FOLDER } from "../../model/atomicFile.js";
+import { sha256Hex } from "../../model/sha256.js";
+import { RELOAD_LABEL } from "../../model/pendingChange.js";
 import type { Capability } from "../../../../../packages/extension-api/devhub.js";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
@@ -94,20 +96,22 @@ export class UserCommands {
 			}
 			code = stripTypeScriptTypes(source, { mode: "strip" });
 		} catch (error) {
-			this.#options.said(`${file} を読めません: ${failureText(error)}`);
+			this.#options.said(
+				`${file} を読めません: ${failureText(error)}。直して保存し、通知の「${RELOAD_LABEL}」を押すと使えます。`,
+			);
 			return undefined;
 		}
 		const directory = this.#options.directory;
-		mkdirSync(directory, { recursive: true, mode: 0o700 });
+		mkdirSync(directory, { recursive: true, mode: PRIVATE_FOLDER });
 		const main = join(directory, "ui.js");
 		if (!existsSync(main) || readFileSync(main, "utf8") !== code)
-			writeFileSync(main, code, { mode: 0o600 });
+			writeFileSync(main, code, { mode: PRIVATE_FILE });
 		this.#options.said(undefined);
 		return {
 			repository: USER_COMMANDS_REPOSITORY,
 			manifest: USER_MANIFEST,
 			// A new tag for new code: the broker starts the part again.
-			tag: createHash("sha256").update(code).digest("hex").slice(0, 16),
+			tag: sha256Hex(code, 16),
 			approved: { ui: USER_CAPABILITIES },
 			grants: [],
 			directory,

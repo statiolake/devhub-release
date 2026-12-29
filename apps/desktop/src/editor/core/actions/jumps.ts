@@ -15,7 +15,7 @@
  * and where the move goes: one cursor is left.
  */
 
-import { isTyping } from "../types";
+import { primaryOf, isTyping } from "../types";
 import { jumpToBuffer } from "../../session/buffers";
 import type { ChangeContext, HookContext, MotionContext } from "../context";
 import {
@@ -27,8 +27,8 @@ import {
   pushJump,
   type JumpEntry,
 } from "../jumps";
-import { clampPos, mapPos, rangesAfter, sortEdits } from "../cursors";
-import { textwidth } from "../options/textwidth";
+import { clampPos, mapPos, rangesAfter, inOrder } from "../cursors";
+import { textwidth, widthOf } from "../options/textwidth";
 import { lastCharacter, ownStart } from "./marks";
 import { defineAction, defineHook, defineMotion } from "../registry";
 import type { Pos, TextEdit } from "../types";
@@ -62,7 +62,7 @@ function changedAt(
   if (after.length === 0) return undefined;
   if (!typing && ctx.cursors.cursors.length === 1)
     return ownStart(sorted[0], after[0]);
-  const head = ctx.cursors.cursors[ctx.cursors.primary].head;
+  const head = primaryOf(ctx.cursors).head;
   let best = 0;
   let bestDistance = Infinity;
   after.forEach((range, i) => {
@@ -89,10 +89,7 @@ export const followChanges = defineHook({
   id: "jumps.followChanges",
   on: "bufferChange",
   run(ctx, event) {
-    const edits: TextEdit[] = event.changes.map((c) => ({
-      range: c.range,
-      text: c.text,
-    }));
+    const edits = event.changes;
     const follow = (p: Pos) => mapPos(p, edits).pos;
     const jumps = ctx.get(jumpList);
     ctx.set(jumpList, {
@@ -102,7 +99,7 @@ export const followChanges = defineHook({
       ),
     });
     const changes = ctx.get(changeList);
-    const sorted = sortEdits(edits).map(({ edit }) => edit);
+    const sorted = inOrder(edits);
     const typing = isTyping(ctx.mode);
     const mapped = {
       ...changes,
@@ -114,7 +111,7 @@ export const followChanges = defineHook({
       changeList,
       at === undefined
         ? mapped
-        : noteChange(mapped, at, ctx.option(textwidth) || 79),
+        : noteChange(mapped, at, widthOf(ctx.option(textwidth))),
     );
   },
 });
@@ -152,7 +149,7 @@ function goTo(ctx: ChangeContext, entry: JumpEntry): void {
 }
 
 function moveJumps(ctx: ChangeContext, count: number): void {
-  const head = ctx.cursors.cursors[ctx.cursors.primary].head;
+  const head = primaryOf(ctx.cursors).head;
   const moved = moveJump(ctx.get(jumpList), count, {
     buffer: ctx.buffer.id,
     pos: head,

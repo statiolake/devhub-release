@@ -13,10 +13,10 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import {
+	fakeRuntime,
 	bin,
 	control,
 	FAKE_ENVIRONMENT,
-	FAKE_TMUX,
 	topLevelOf,
 	withFakeSsh,
 } from "./sshRuntime.testKit.js";
@@ -101,11 +101,7 @@ describe("the tmux DevHub installs on a host", () => {
 	}
 
 	function runtimeWith(tmux: ToolDelivery): SshRuntime {
-		return new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
+		return fakeRuntime({
 			localEnvironment: { ...FAKE_ENVIRONMENT, HOME: remoteHome },
 			tmux,
 		});
@@ -272,18 +268,13 @@ describe("the rg DevHub installs for the Editor's search on a host", () => {
 	}
 
 	function runtimeWith(rg: ToolDelivery | undefined): SshRuntime {
-		return new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
+		return fakeRuntime({
 			// A host with an `rg` of its own on its PATH, which is not used.
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
 				HOME: remoteHome,
 				PATH: `${join(workshop, "host-bin")}:${process.env["PATH"] ?? ""}`,
 			},
-			tmux: FAKE_TMUX,
 			...(rg === undefined ? {} : { rg }),
 		});
 	}
@@ -406,18 +397,13 @@ describe("the Node DevHub installs for the extension host on a host", () => {
 	}
 
 	function runtimeWith(node: ToolDelivery | undefined): SshRuntime {
-		return new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
+		return fakeRuntime({
 			// A host with a `node` of its own on its PATH, which is not used.
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
 				HOME: remoteHome,
 				PATH: `${join(workshop, "host-bin")}:${process.env["PATH"] ?? ""}`,
 			},
-			tmux: FAKE_TMUX,
 			...(node === undefined ? {} : { node }),
 		});
 	}
@@ -699,13 +685,9 @@ describe("the bash DevHub installs for Claude Code on a host", () => {
 	}
 
 	function bareHost(bash: ToolDelivery | undefined): SshRuntime {
-		return new SshRuntime({
+		return fakeRuntime({
 			host: "nas.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: { ...FAKE_ENVIRONMENT, HOME: remoteHome },
-			tmux: FAKE_TMUX,
 			...(bash === undefined ? {} : { bash }),
 		});
 	}

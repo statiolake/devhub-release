@@ -16,6 +16,7 @@ import {
   LANGUAGE_ID,
   type SettingDeclaration,
   type SettingScope,
+  BUFFER_SCOPES,
 } from "../settingLayers.js";
 import { EXTENSION_API_VERSION } from "./apiMembers.js";
 import { capabilityOf } from "./capabilities.js";
@@ -54,6 +55,8 @@ import {
 } from "./shape.js";
 import { SETTINGS_SECTION_NAMES } from "../settingsSections.js";
 import { isAbsoluteOrBelowHome } from "../homePath.js";
+
+const NO_LONGER_WRITTEN = "マニフェストにはもう書けません。";
 
 // ---- words and paths ---------------------------------------------------------
 
@@ -219,7 +222,7 @@ export const server = record({
    * A boolean setting of this extension's (`settings`, by its name there)
    * that gates serving: DevHub gives the server a document only while
    * that setting's value in effect for the document is `true`
-   * (`LspServerConfigWire.enabledBy`, `docs/language-servers.md`
+   * (`HostedServer.enabledBy`, `docs/language-servers.md`
    * "Serving per document").
    */
   enabledBy: optional(text()),
@@ -280,7 +283,7 @@ const parts: Shape<ShapeOf<typeof roles>> = {
  * naming the fix.
  */
 const NO_WHEN = gone(
-  "マニフェストにはもう書けません。ページは人が開いたときに表示され（show_page:<owner/repo>、専用のペーン）、パレットの項目は拡張機能が動く場所ならどこでも並びます。削除してください",
+  `${NO_LONGER_WRITTEN}ページは人が開いたときに表示され（show_page:<owner/repo>、専用のペーン）、パレットの項目は拡張機能が動く場所ならどこでも並びます。削除してください`,
 );
 
 export const page = record({
@@ -290,7 +293,7 @@ export const page = record({
   // Where a page goes is no manifest's either: it is a pane's page, one
   // placement for every extension (`docs/decisions/layout.md`).
   placement: gone(
-    "マニフェストにはもう書けません。ページの置き場所は専用のペーン 1 つだけで、show_page:<owner/repo>（または拡張機能の ex コマンド）でフォーカス中のペーンの右に開きます。削除してください",
+    `${NO_LONGER_WRITTEN}ページの置き場所は専用のペーン 1 つだけで、show_page:<owner/repo>（または拡張機能の ex コマンド）でフォーカス中のペーンの右に開きます。削除してください`,
   ),
 });
 
@@ -391,11 +394,7 @@ type SettingType = keyof typeof SETTING_TYPES;
 const TYPE_NAMES = Object.keys(SETTING_TYPES) as readonly SettingType[];
 
 /** The scopes an extension's setting may be held at, widest first (no `window`: an extension has none of its own). */
-const EXTENSION_SCOPES: readonly SettingScope[] = [
-  "global",
-  "language",
-  "buffer",
-];
+const EXTENSION_SCOPES: readonly SettingScope[] = BUFFER_SCOPES;
 
 const scopes = made(
   where(texts(text()), (names) => {

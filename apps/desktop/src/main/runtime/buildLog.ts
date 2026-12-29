@@ -16,11 +16,22 @@
  * identity that a new bring-up has begun.
  */
 
+import { sha256Hex } from "../../model/sha256.js";
 import { type MachineId } from "../../model/machineId.js";
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+/** The dev container a folder's configuration makes on a machine. */
+export interface BuiltContainer {
+	readonly machine: MachineId;
+	readonly folder: string;
+	readonly configFile: string;
+}
+
+export function builtContainerKey(container: BuiltContainer): string {
+	return [container.machine, container.folder, container.configFile].join("\0");
+}
 
 /**
  * Where a dev container's build log is, under this profile's data directory
@@ -30,18 +41,9 @@ import { dirname, join } from "node:path";
  */
 export function containerBuildLogPath(
 	userDataDirectory: string,
-	container: {
-		readonly machine: MachineId;
-		readonly folder: string;
-		readonly configFile: string;
-	},
+	container: BuiltContainer,
 ): string {
-	const name = createHash("sha256")
-		.update(
-			[container.machine, container.folder, container.configFile].join("\0"),
-		)
-		.digest("hex")
-		.slice(0, 32);
+	const name = sha256Hex(builtContainerKey(container), 32);
 	return join(userDataDirectory, "container-logs", `${name}.log`);
 }
 

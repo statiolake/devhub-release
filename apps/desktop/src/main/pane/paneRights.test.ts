@@ -1,6 +1,9 @@
+import { nextMoment } from "../../model/waiting.testKit.js";
+import type { PageId } from "../../model/pageId.js";
+import type { AgentId } from "../../model/ids.js";
 import { workspaceRoot } from "../../model/location.js";
 import type { NamedWorkspace } from "../../model/workspaceNames.js";
-import { aPageId, anAgentId } from "../../model/ids.testKit.js";
+import { aPageId, anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { PaneCaller } from "./paneCall.js";
 import type { PaneService } from "./paneService.js";
@@ -10,12 +13,12 @@ import {
 	outside,
 	pane,
 	person,
-	settle,
 	setup,
 	unproven,
 	W,
 } from "./paneService.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { settingsPath } from "../../model/menuPath.js";
 
 describe("an Agent in the person's pane", () => {
 	it("types text that is only text without asking", async () => {
@@ -133,7 +136,7 @@ describe("an Agent in the person's pane", () => {
 	it("refuses when nobody answers in time, and takes the question down", async () => {
 		const { panes, service, clock, closed, register } = setup();
 		const pressed = service.runWords("term", ["keys", "left", "<C-c>"], agent);
-		await settle();
+		await nextMoment();
 		clock.timeOut();
 		// Nobody said no: the Agent is told so, never that it was refused.
 		await expect(pressed).rejects.toThrow(
@@ -164,7 +167,7 @@ describe("an Agent in the person's pane", () => {
 	it("is answered from the CLI by the person, and the window's question goes", async () => {
 		const { panes, service, questions, closed } = setup();
 		const pressed = service.runWords("term", ["keys", "left", "<CR>"], agent);
-		await settle();
+		await nextMoment();
 		expect(questions).toHaveLength(1);
 		const asks = await service.runWords("pane", ["asks"], person);
 		expect(asks.data).toMatchObject({
@@ -192,7 +195,7 @@ describe("an Agent in the person's pane", () => {
 		register.put({
 			act: undefined,
 			who: "エージェント fix-login",
-			workspaceId: "w1",
+			workspaceId: aWorkspaceId("w1"),
 			about: "ブラウザ",
 			what: "fill a login",
 			title: "ログイン情報の入力",
@@ -203,7 +206,7 @@ describe("an Agent in the person's pane", () => {
 			],
 			cliRefusal: "ウインドウのボタンで答えてください。",
 		});
-		await settle();
+		await nextMoment();
 		expect(questions).toHaveLength(1);
 		const asks = await service.runWords("pane", ["asks"], person);
 		expect(asks.message).toContain("ウインドウのボタンで答えてください。");
@@ -230,7 +233,7 @@ describe("an Agent in the person's pane", () => {
 		});
 		const refused =
 			expect(second).rejects.toThrow(/マスターは許しませんでした/);
-		await settle();
+		await nextMoment();
 		// The second is up beside the first, and its answer is its own.
 		expect(questions).toHaveLength(2);
 		await refused;
@@ -319,7 +322,7 @@ describe("an Agent in the person's pane", () => {
 			of: "agent" as const,
 			page,
 		});
-		const asked = async (page: string, answer: number, placed = true) => {
+		const asked = async (page: AgentId, answer: number, placed = true) => {
 			const { service, questions, panes } = setup(() =>
 				Promise.resolve(answer),
 			);
@@ -335,13 +338,13 @@ describe("an Agent in the person's pane", () => {
 			return { said, questions, service, panes };
 		};
 		// `a2` is `a1`'s (the kit's `agentIsOf`).
-		const own = await asked("a2", 2);
+		const own = await asked(anAgentId("a2"), 2);
 		expect(own.said).toBe("goes");
 		await own.service.runWords("pane", ["close", "ragent001"], agent);
 		expect(own.panes.acts).toEqual(["close %9"]);
 		expect(own.questions).toEqual([]);
 
-		const refused = await asked("a3", 2);
+		const refused = await asked(anAgentId("a3"), 2);
 		expect(refused.said).toMatch(/マスターは許しませんでした.*「a3」を閉じる/u);
 		await expect(
 			refused.service.runWords("pane", ["close", "ragent001"], agent),
@@ -349,16 +352,16 @@ describe("an Agent in the person's pane", () => {
 		expect(refused.questions).toHaveLength(2);
 		expect(refused.questions[0]!.question).toBe(refused.questions[1]!.question);
 
-		expect((await asked("a3", 0)).said).toBe("goes");
+		expect((await asked(anAgentId("a3"), 0)).said).toBe("goes");
 		// Shown nowhere: asked all the same, with no pane to let.
-		const unplaced = await asked("a3", 0, false);
+		const unplaced = await asked(anAgentId("a3"), 0, false);
 		expect(unplaced.said).toBe("goes");
 		expect(unplaced.questions[0]!.rows).toHaveLength(2);
 		// The person's own word is the decision.
 		const { service, questions } = setup();
 		await service.permitOverAgents(
 			person,
-			[{ workspace: WORKSPACE, agentId: "a3" }],
+			[{ workspace: WORKSPACE, agentId: anAgentId("a3") }],
 			agentClosing,
 			"ends",
 		);
@@ -386,16 +389,16 @@ describe("an Agent in the person's pane", () => {
 				page: "a3",
 			},
 		];
-		const over = (ids: readonly string[], how: "ends" | "over") =>
+		const over = (ids: readonly AgentId[], how: "ends" | "over") =>
 			service.permitOverAgents(
 				agent,
 				ids.map((agentId) => ({ workspace: WORKSPACE, agentId })),
 				(names) => `W を閉じる (${names})`,
 				how,
 			);
-		await over(["a1", "a2"], "over");
+		await over([anAgentId("a1"), anAgentId("a2")], "over");
 		expect(questions).toEqual([]);
-		await over(["a2", "a3", "a4"], "ends");
+		await over([anAgentId("a2"), anAgentId("a3"), anAgentId("a4")], "ends");
 		expect(questions).toHaveLength(1);
 		expect(`${questions[0]!.title}${questions[0]!.question}`).toContain(
 			"W を閉じる (「a3」「a4」)",
@@ -405,9 +408,9 @@ describe("an Agent in the person's pane", () => {
 			["share", "ragent001", "--with", "a1"],
 			person,
 		);
-		await over(["a3"], "ends");
+		await over([anAgentId("a3")], "ends");
 		expect(questions).toHaveLength(1);
-		await over(["a3"], "over");
+		await over([anAgentId("a3")], "over");
 		expect(questions).toHaveLength(2);
 	});
 
@@ -446,7 +449,7 @@ describe("an Agent's own panes", () => {
 			Promise.resolve(2),
 		);
 		const made = await service.runWords("pane", ["split", "down"], agent);
-		const id = (made.data as { pane: string }).pane;
+		const id = (made.data as { pane: PageId }).pane;
 		expect(saved().get(id)).toEqual({ workspaceId: W, owner: "agent:a1" });
 		await service.runWords("term", ["keys", id, "<BS>", "x"], agent);
 		await service.runWords("term", ["type", id, "make", "test"], agent);
@@ -474,7 +477,7 @@ describe("an Agent's own panes", () => {
 			Promise.resolve(2),
 		);
 		const made = await service.runWords("pane", ["split", "down"], agent);
-		const id = (made.data as { pane: string }).pane;
+		const id = (made.data as { pane: PageId }).pane;
 		const all = panes.panes!;
 		// An Editor window over it: no pane shows the terminal, and the tree
 		// holds it under the window's.
@@ -558,7 +561,7 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 			["run", "--detach", "--", "npm", "run", "dev"],
 			agent,
 		);
-		await settle();
+		await nextMoment();
 		clock.timeOut();
 		await expect(ran).rejects.toThrow(/誰も質問に答えなかった/u);
 		expect(panes.acts).toEqual([]);
@@ -571,7 +574,7 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 			["run", "--detach", "--", "make", "check"],
 			agent,
 		);
-		await settle();
+		await nextMoment();
 		await expect(
 			service.runWords("pane", ["answer", "q1", "once"], agent),
 		).rejects.toThrow(/マスターだけです/u);
@@ -643,7 +646,7 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 			["split", "down", "--", "npm", "test"],
 			agent,
 		);
-		const id = (made.data as { pane: string }).pane;
+		const id = (made.data as { pane: PageId }).pane;
 		expect(questions).toHaveLength(1);
 		expect(saved().get(id)).toEqual({
 			workspaceId: W,
@@ -673,7 +676,7 @@ describe("what gives a permission or answers for the person (PANE_GIVES)", () =>
 	it("is refused to a caller not known to be the person, saying why, where to do it and what anyone may do", async () => {
 		const { service, access, questions } = setup();
 		const pressed = service.runWords("term", ["keys", "left", "<CR>"], agent);
-		await settle();
+		await nextMoment();
 		expect(questions).toHaveLength(1);
 		for (const [words, says] of [
 			[["answer", "q1", "once"], /DevHub のウインドウに出ている質問で行って/u],
@@ -698,7 +701,7 @@ describe("what gives a permission or answers for the person (PANE_GIVES)", () =>
 			service.runWords("pane", ["answer", "q1", "once"], unproven),
 		).rejects.toThrow(/この devhub は外で動いています/u);
 		// Nothing of a line that turns one off and another on.
-		expect(access.grants("rperson01")).toEqual(["read", "type"]);
+		expect(access.grants(aPageId("rperson01"))).toEqual(["read", "type"]);
 		await service.runWords("pane", ["answer", "q1", "deny"], person);
 		await expect(pressed).rejects.toThrow(/マスターは許しませんでした/u);
 	});
@@ -707,7 +710,7 @@ describe("what gives a permission or answers for the person (PANE_GIVES)", () =>
 		const { service, access } = setup();
 		for (const caller of [unproven, outside]) {
 			const pressed = service.runWords("term", ["keys", "left", "<CR>"], agent);
-			await settle();
+			await nextMoment();
 			const [ask] = (
 				(await service.runWords("pane", ["asks"], caller)).data as {
 					asks: { id: string }[];
@@ -724,7 +727,7 @@ describe("what gives a permission or answers for the person (PANE_GIVES)", () =>
 			["access", "rperson01", "--type", "off"],
 			unproven,
 		);
-		expect(access.grants("rperson01")).toEqual(["read"]);
+		expect(access.grants(aPageId("rperson01"))).toEqual(["read"]);
 		await expect(
 			service.runWords("pane", ["access", "rperson01", "--read", "off"], agent),
 		).rejects.toThrow(/変えられるのはマスターだけです/u);
@@ -737,7 +740,11 @@ describe("what gives a permission or answers for the person (PANE_GIVES)", () =>
 			workspaceId: W,
 			own: true,
 		});
-		expect(access.grants("rperson01")).toEqual(["read", "type", "run"]);
+		expect(access.grants(aPageId("rperson01"))).toEqual([
+			"read",
+			"type",
+			"run",
+		]);
 	});
 });
 
@@ -751,10 +758,10 @@ describe("a terminal that only the person has used", () => {
 			const { service } = setup();
 			await service.runWords("term", words, person);
 			await service.runWords("term", ["capture", "rperson01"], caller);
-			expect(service.rights.usedByOthers("rperson01")).toBe(false);
+			expect(service.rights.usedByOthers(aPageId("rperson01"))).toBe(false);
 			await service.runWords("term", words, caller);
-			expect(service.rights.usedByOthers("rperson01")).toBe(true);
-			expect(service.rights.usedByOthers("rperson02")).toBe(false);
+			expect(service.rights.usedByOthers(aPageId("rperson01"))).toBe(true);
+			expect(service.rights.usedByOthers(aPageId("rperson02"))).toBe(false);
 		}
 	});
 
@@ -772,7 +779,7 @@ describe("a terminal that only the person has used", () => {
 				const { service, panes } = setup();
 				const atStart: boolean[] = [];
 				panes.atStart = (id) => {
-					atStart.push(service.rights.usedByOthers(id));
+					atStart.push(service.rights.usedByOthers(aPageId(id)));
 				};
 				await service.runWords(name, words, caller);
 				expect(atStart, words.join(" ")).toEqual([used]);
@@ -783,7 +790,7 @@ describe("a terminal that only the person has used", () => {
 		const { service, panes } = setup();
 		const atStart: (string | undefined)[] = [];
 		panes.atStart = (id) => {
-			atStart.push(service.rights.openedBy(id));
+			atStart.push(service.rights.openedBy(aPageId(id)));
 		};
 		await service.runWords("pane", ["split", "down"], agent);
 		expect(atStart).toEqual(["a1"]);
@@ -839,7 +846,7 @@ describe("a terminal's grants decide what anyone but the person does with it", (
 		);
 		await expect(
 			service.runWords("pane", ["split", "down", "--", "make"], agent),
-		).rejects.toThrow(/エージェントの許可の既定/u);
+		).rejects.toThrow(settingsPath("General", "エージェントの許可の既定"));
 		expect(questions).toEqual([]);
 		expect(panes.acts).toHaveLength(before);
 	});
@@ -851,7 +858,7 @@ describe("a terminal's grants decide what anyone but the person does with it", (
 			["split", "down", "--", "npm", "test"],
 			agent,
 		);
-		const id = (made.data as { pane: string }).pane;
+		const id = (made.data as { pane: PageId }).pane;
 		access.set(id, "type", false);
 		access.set(id, "run", true);
 		await expect(
@@ -931,27 +938,31 @@ describe("a terminal's grants decide what anyone but the person does with it", (
 		).rejects.toThrow(
 			/ターミナルの許可を変えられるのはマスターだけです.*「確かめずに実行する」/u,
 		);
-		expect(access.grants("rperson01")).toEqual(["read", "type"]);
+		expect(access.grants(aPageId("rperson01"))).toEqual(["read", "type"]);
 		await service.runWords(
 			"pane",
 			["access", "rperson01", "--run", "on"],
 			person,
 		);
-		expect(access.grants("rperson01")).toEqual(["read", "type", "run"]);
+		expect(access.grants(aPageId("rperson01"))).toEqual([
+			"read",
+			"type",
+			"run",
+		]);
 	});
 
 	it("a terminal is put back to the settings by the person alone, as a grant is given", async () => {
 		const { service, access } = setup();
-		access.set("rperson01", "read", false);
-		access.set("rperson01", "run", true);
+		access.set(aPageId("rperson01"), "read", false);
+		access.set(aPageId("rperson01"), "run", true);
 		const back = ["access", "rperson01", "--settings"];
 		await expect(service.runWords("pane", back, agent)).rejects.toThrow(
 			/ターミナルの許可を変えられるのはマスターだけです/u,
 		);
-		expect(access.grants("rperson01")).toEqual(["type", "run"]);
+		expect(access.grants(aPageId("rperson01"))).toEqual(["type", "run"]);
 		const said = await service.runWords("pane", back, person);
 		expect(said.message).toContain("どれも設定のとおり");
-		expect(access.held("rperson01")).toEqual({
+		expect(access.held(aPageId("rperson01"))).toEqual({
 			on: ["read", "type"],
 			here: [],
 		});
@@ -959,10 +970,10 @@ describe("a terminal's grants decide what anyone but the person does with it", (
 
 	it("an allow answered after 文字を打つ was taken away runs nothing", async () => {
 		const { service, panes, access } = setup();
-		const id = await ownPane(service);
+		const id = aPageId(await ownPane(service));
 		const before = panes.acts.length;
 		const pressed = service.runWords("term", ["keys", id, "<CR>"], agent);
-		await settle();
+		await nextMoment();
 		access.set(id, "type", false);
 		await service.runWords("pane", ["answer", "q1", "once"], person);
 		await expect(pressed).rejects.toThrow(
@@ -999,7 +1010,7 @@ describe("a terminal's grants decide what anyone but the person does with it", (
 
 	it("pane list says each terminal's grants and the default, for the Agent to read before it tries", async () => {
 		const { service, access } = setup();
-		access.set("rperson01", "type", false);
+		access.set(aPageId("rperson01"), "type", false);
 		const listed = await service.runWords("pane", ["list"], agent);
 		expect(listed.message.split("\n")[0]).toContain(
 			"設定 (新しいターミナルと、マスターがそのターミナルで変えていない許可): 画面を読む・文字を打つ",

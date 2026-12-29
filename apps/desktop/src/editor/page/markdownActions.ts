@@ -4,6 +4,7 @@
  * else is asked is refused, named, `where` it was asked.
  */
 
+import { Refusal } from "../../model/refusal";
 import type { ConversationActions } from "../../shell/conversation/ConversationContext";
 import { noAgentActions } from "../../shell/conversation/agentAsks";
 
@@ -12,7 +13,7 @@ export function markdownActions(
   where: string,
 ): ConversationActions {
   const refuse = (what: string) => () =>
-    Promise.reject(new Error(`${where}では、${what}はできません`));
+    Promise.reject(new Refusal(`${where}では、${what}はできません`));
   return {
     ...noAgentActions(refuse("この操作")),
     writeClipboard: ports.writeClipboard,

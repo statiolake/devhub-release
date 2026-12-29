@@ -13,7 +13,11 @@
  */
 
 import { lacksOpenSsh, needs } from "../../model/needs.testKit.js";
-import { FAKE_TMUX } from "./sshRuntime.testKit.js";
+import {
+	fakeRuntime,
+	withFakeSsh,
+	FAKE_ENVIRONMENT,
+} from "./sshRuntime.testKit.js";
 import type { MachineId } from "../../model/machineId.js";
 import { spawn, spawnSync } from "node:child_process";
 import {
@@ -26,15 +30,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	it,
-	vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { identifyStartedBy, isRunning } from "../ownedProcess.testKit.js";
 import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { failureText } from "../../model/failure.js";
@@ -42,7 +38,6 @@ import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, refusalSettled } from "../terminal/ports.js";
 import { onRuntimeConnected } from "./connectivity.js";
 import { signInPageToOpen } from "../shell/tailscaleSignInNotice.js";
-import { FAKE_SSH, FAKE_SSH_VERSION } from "./fakeSsh.fixture.js";
 import { standsOf } from "./machineStands.testKit.js";
 import { SshRuntime } from "./ssh.js";
 import { muxFallbackWarning } from "./muxSessions.js";
@@ -55,21 +50,17 @@ import {
 	linkFailure,
 } from "../agent/conversation/hostFailure.js";
 import { errorFromWire, errorToWire } from "../agentEngine/protocol.js";
+import { until } from "../../model/waiting.testKit.js";
 
 const HOST = "tailnet-box";
 
-let bin: string;
+withFakeSsh();
+
 let scratch: string;
 let tailscale: string;
 let control: string;
 const stops: (() => void)[] = [];
 const runtimes: SshRuntime[] = [];
-
-beforeAll(async () => {
-	bin = await mkdtemp(join(tmpdir(), "devhub-fake-tailscale-ssh-"));
-	await writeFile(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
-	return () => rm(bin, { recursive: true, force: true });
-});
 
 beforeEach(async () => {
 	scratch = await mkdtemp(join(tmpdir(), "devhub-tailscale-"));
@@ -91,21 +82,17 @@ function heldRuntime(
 	openTimeoutMs?: number,
 	former?: Promise<void>,
 ): SshRuntime {
-	const runtime = new SshRuntime({
+	const runtime = fakeRuntime({
 		...(openTimeoutMs === undefined ? {} : { openTimeoutMs }),
 		former,
 		host: HOST,
 		controlDirectory: control,
-		sshPath: join(bin, "ssh"),
-		sshVersion: FAKE_SSH_VERSION,
 		localEnvironment: {
-			...process.env,
-			SHELL: "/bin/sh",
+			...FAKE_ENVIRONMENT,
 			DEVHUB_FAKE_TAILSCALE: tailscale,
 			DEVHUB_FAKE_SSH_LOG: join(scratch, "ssh.log"),
 			...environment,
 		},
-		tmux: FAKE_TMUX,
 	});
 	runtimes.push(runtime);
 	return runtime;
@@ -164,17 +151,6 @@ const TERMINAL = {
 	pixelHeight: 0,
 	env: {},
 };
-
-async function until(
-	what: string,
-	condition: () => boolean | Promise<boolean>,
-): Promise<void> {
-	const deadline = Date.now() + 10_000;
-	while (!(await condition())) {
-		if (Date.now() > deadline) throw new Error(`never: ${what}`);
-		await new Promise((resolve) => setTimeout(resolve, 20));
-	}
-}
 
 async function prompts(): Promise<string[]> {
 	const text = await readFile(join(tailscale, "prompts"), "utf8").catch(

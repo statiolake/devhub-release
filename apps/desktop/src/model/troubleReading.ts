@@ -11,6 +11,7 @@
  * Pure: the question, the answer as kept, the section the report gets.
  */
 
+import { quoted } from "./markdownQuote.js";
 import { cutTo } from "./cutText.js";
 import { scrubSecrets } from "./secretShapes.js";
 import { injected } from "./injectedTexts.js";
@@ -28,15 +29,14 @@ export const READING_HEADING =
 
 /**
  * The question report `report` is read with (`trouble_reading`): its title
- * and body (`troubleText`), cut to `READING_REPORT_CHARS`, the whole question with any
- * secret its words carry replaced (`scrubSecrets`).
+ * and body (`troubleText`), cut to `READING_REPORT_CHARS`.
  */
 export function troubleReadingPrompt(
   report: Pick<Trouble, "title" | "markdown" | "reason">,
 ): string {
   const text = `# ${report.title}\n\n${troubleText(report)}`;
   const cut = cutTo(text, READING_REPORT_CHARS);
-  return scrubSecrets(injected("trouble_reading", { REPORT: cut }));
+  return injected("trouble_reading", { REPORT: cut });
 }
 
 /**
@@ -62,7 +62,7 @@ export function troubleReadingSection(reading: string): string {
     "",
     "_DevHub の短い問いがこの報告だけを読んで書いた推測です。確かめた事実ではありません。_",
     "",
-    ...reading.split("\n").map((line) => (line === "" ? ">" : `> ${line}`)),
+    quoted(reading),
   ].join("\n");
 }
 

@@ -1,15 +1,15 @@
 /**
- * What is used of a machine (`ReachWire`), in lines.
+ * What is used of a machine (`UsedOfMachine`), in lines.
  */
 
-import type { ReachWire } from "../ipc/facts.js";
+import type { UsedOfMachine } from "./facts.js";
 
 /** `reach` in lines, for where words are all there is (a refusal). */
 export function reachLines({
   says,
   facts,
   besides,
-}: ReachWire): readonly string[] {
+}: UsedOfMachine): readonly string[] {
   return [
     says,
     ...facts.map(

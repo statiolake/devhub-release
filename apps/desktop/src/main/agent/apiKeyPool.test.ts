@@ -1,6 +1,7 @@
 import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
-import { ApiKeyPool, REFUSED_FOR_MS } from "./apiKeyPool.js";
+import { CREDIT_RECHECK_MS } from "../../model/tokenPrices.js";
+import { ApiKeyPool } from "./apiKeyPool.js";
 import type { ApiKeySource } from "./apiKeySource.js";
 
 const WORK = "devhub://work/anthropic-api-key";
@@ -77,7 +78,7 @@ describe("ApiKeyPool", () => {
 	it("tries a refused key again after a while", () => {
 		const { pool, advance } = setup([WORK, PERSONAL]);
 		pool.refused(anAgentId("a1"), WORK);
-		advance(REFUSED_FOR_MS);
+		advance(CREDIT_RECHECK_MS);
 		expect(pool.currentLabel()).toBe(WORK);
 	});
 });

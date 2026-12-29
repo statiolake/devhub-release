@@ -1,3 +1,5 @@
+import { withoutGitSuffix } from "./remoteIdentity.js";
+import { withoutQuery } from "./urlText.js";
 import {
   type GitHubLogin,
   repositoryUrl,
@@ -29,10 +31,9 @@ export function cloneDirectoryName(url: string): string | undefined {
   // `scp`-style remotes (`git@host:owner/repo.git`) have no scheme to strip and
   // a colon where a URL would have a slash; both forms end in the same thing,
   // which is all this needs.
-  const withoutQuery = trimmed.split(/[?#]/u)[0] ?? "";
-  const withoutTrailingSlashes = withoutQuery.replace(/[/\\]+$/u, "");
+  const withoutTrailingSlashes = withoutQuery(trimmed).replace(/[/\\]+$/u, "");
   const last = withoutTrailingSlashes.split(/[/\\:]/u).at(-1) ?? "";
-  const name = last.replace(/\.git$/iu, "");
+  const name = withoutGitSuffix(last);
   // A name that would escape the directory it is being put in is not a name.
   if (name.length === 0 || name === "." || name === "..") return undefined;
   return name;
@@ -77,11 +78,6 @@ export type CloneTarget =
 const HAS_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//u;
 /** `git@github.com:owner/repo.git`: scp's shape, which git takes as a remote. */
 const SCP_REMOTE = /^[^/\s@]+@[^/\s:]+:/u;
-
-/** The repository half of `owner/repo.git`, without git's suffix. */
-function withoutGitSuffix(segment: string): string {
-  return segment.replace(/\.git$/iu, "");
-}
 
 /**
  * A repository on GitHub, by its owner and name.

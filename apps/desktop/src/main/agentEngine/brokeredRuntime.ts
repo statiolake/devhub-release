@@ -12,6 +12,8 @@
  * the journal of a host that is over) is main's and answered as data.
  */
 
+import { KeptChunks } from "../terminal/keptChunks.js";
+import { bufferOf } from "../../model/bytes.js";
 import { Buffer } from "node:buffer";
 
 import type { AgentId } from "../../model/ids.js";
@@ -24,27 +26,14 @@ import type {
 	StreamRequest,
 } from "../runtime/runtime.js";
 import type { EngineQuestion, ExecAnswer, FromEngine } from "./protocol.js";
+import type { HeardPort } from "../../ipc/eventPort.js";
 import type { MachineNames } from "../../model/machineName.js";
 
-/** The engine's end of a stream's port, as both Electron's `MessagePortMain` and a test's fake are. */
-export interface StreamPort {
-	on(event: "message", listener: (event: { data: unknown }) => void): unknown;
-	on(event: "close", listener: () => void): unknown;
-	start(): void;
-	close(): void;
-}
-
 interface Flowing {
-	readonly chunks: Buffer[];
-	/** No more bytes: the port said so, or closed, or the stream failed. */
-	over: boolean;
-	wake: (() => void) | undefined;
+	/** Its bytes; they end when the port says so or closes, or the stream failed. */
+	readonly chunks: KeptChunks<Buffer>;
 	readonly settle: (end: StreamEnd) => void;
 	readonly fail: (error: Error) => void;
-}
-
-function bufferOf(bytes: Uint8Array): Buffer {
-	return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
 /** Every brokered stream of one engine, by the number it gave main. */
@@ -77,9 +66,7 @@ export class StreamBroker {
 			() => undefined,
 		);
 		const flowing: Flowing = {
-			chunks: [],
-			over: false,
-			wake: undefined,
+			chunks: new KeptChunks(),
 			settle,
 			fail,
 		};
@@ -99,24 +86,11 @@ export class StreamBroker {
 			this.#post({ type: "stream-cancel", stream });
 		};
 		request.cancel.onCancelled(kill);
-		async function* read(): AsyncGenerator<Buffer> {
-			for (;;) {
-				const chunk = flowing.chunks.shift();
-				if (chunk !== undefined) {
-					yield chunk;
-					continue;
-				}
-				if (flowing.over) return;
-				await new Promise<void>((resolve) => {
-					flowing.wake = resolve;
-				});
-			}
-		}
-		return { stdout: read(), ended, kill };
+		return { stdout: flowing.chunks.read(), ended, kill };
 	}
 
 	/** The port a stream's bytes come on, from main. */
-	port(stream: number, port: StreamPort): void {
+	port(stream: number, port: HeardPort): void {
 		const flowing = this.#streams.get(stream);
 		if (flowing === undefined) {
 			port.close();
@@ -124,15 +98,14 @@ export class StreamBroker {
 		}
 		port.on("message", ({ data }) => {
 			if (data === null) {
-				this.#over(flowing);
+				flowing.chunks.end();
 				port.close();
 				return;
 			}
-			flowing.chunks.push(bufferOf(data as Uint8Array));
-			this.#wake(flowing);
+			flowing.chunks.add(bufferOf(data as Uint8Array));
 		});
 		// A process host that ended takes its end of the port with it.
-		port.on("close", () => this.#over(flowing));
+		port.on("close", () => flowing.chunks.end());
 		port.start();
 	}
 
@@ -143,22 +116,11 @@ export class StreamBroker {
 		this.#streams.delete(stream);
 		if (outcome instanceof Error) {
 			// No more bytes will come that mean anything: the reader is told why.
-			this.#over(flowing);
+			flowing.chunks.end();
 			flowing.fail(outcome);
 		} else {
 			flowing.settle(outcome);
 		}
-	}
-
-	#over(flowing: Flowing): void {
-		flowing.over = true;
-		this.#wake(flowing);
-	}
-
-	#wake(flowing: Flowing): void {
-		const woken = flowing.wake;
-		flowing.wake = undefined;
-		woken?.();
 	}
 }
 

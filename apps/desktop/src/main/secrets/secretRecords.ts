@@ -17,6 +17,7 @@
  * - and the person is told when it is first met (`onUnread`).
  */
 
+import { isStringList } from "../../model/record.js";
 import { recordUnread, type FileSaid } from "../storage/fileSaid.js";
 import { drawnLine } from "../../model/notice.js";
 import { Refusal } from "../../model/refusal.js";
@@ -28,6 +29,8 @@ import {
 	type RecordForm,
 } from "../storage/jsonFile.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
+
+export const FILE_LEFT_ALONE = "ファイルには手を付けていません。";
 
 const FILE_VERSION = 1;
 
@@ -64,10 +67,7 @@ export class RecordFields {
 
 	texts(key: string): readonly string[] {
 		const said = this.#fields?.[key];
-		if (
-			!Array.isArray(said) ||
-			!said.every((one): one is string => typeof one === "string")
-		)
+		if (!isStringList(said))
 			throw new JsonShapeRefused(`項目の ${key} が文字列の配列ではありません`);
 		return said;
 	}

@@ -4,6 +4,8 @@
  * kept and when is `sessionMetaKeeper.test.ts`'s.
  */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
+import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -36,7 +38,7 @@ function world(
 ) {
 	const model = scratchModel();
 	const profile = {
-		id: "claude",
+		id: anAgentProfileId("claude"),
 		display_name: "Claude",
 		kind: "claude",
 		command: "claude",
@@ -103,7 +105,7 @@ describe("what a session was known by", () => {
 		keeper.resumedIn(model.agent(AGENT)!, sessionId("session-1"));
 		// After the save: each is an intent of its own.
 		expect(tried).toEqual([]);
-		await new Promise((settle) => setTimeout(settle, 0));
+		await nextMoment();
 		return { tried, said };
 	}
 

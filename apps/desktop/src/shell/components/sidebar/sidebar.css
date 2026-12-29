@@ -119,7 +119,7 @@
  * A workspace that finished closing is gone from the projection, so without
  * this the row would vanish between two frames and the list would jump. The
  * ghost is rendered for exactly as long as this animation runs
- * (`closingExit.ts` reads the same token) and holds no
+ * (`useLingering` reads the same token) and holds no
  * state of its own: it is the row's last frame, fading and collapsing out of
  * the way so the rows below arrive where the eye can follow them.
  */

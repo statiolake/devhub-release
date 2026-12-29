@@ -7,7 +7,18 @@
  * action the cursor in them with both numbers.
  */
 
+import type {
+  DiffViewNode,
+  Thread,
+} from "../../../../../../packages/extension-api/devhub";
 import { type MergedLine, splitLines } from "../../../model/lineDiff";
+
+/** Which of the two texts, as `DiffViewNode` names them. */
+export type DiffSide = Thread["side"];
+
+/** The side a mark is on; one that names none is the new text's. */
+export const sideOf = (mark: { readonly side?: DiffSide }): DiffSide =>
+  mark.side ?? "new";
 
 /**
  * The view's line (one-based) of a part's line on a side: an unchanged
@@ -16,11 +27,15 @@ import { type MergedLine, splitLines } from "../../../model/lineDiff";
 export function viewLineOf(
   lines: readonly MergedLine[],
   line: number,
-  side: "old" | "new",
+  side: DiffSide,
 ): number | undefined {
   const at = lines.findIndex((one) => one[side] === line);
   return at < 0 ? undefined : at + 1;
 }
+
+/** Whether a diff is drawn as two sides, `<Tab>` going between them. */
+export const sideBySide = (node: DiffViewNode): boolean =>
+  node.layout !== "inline";
 
 /** The gutter's label of a merged line: both numbers, each right-aligned in `width`. */
 export function bothNumbers(

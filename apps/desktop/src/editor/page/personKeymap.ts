@@ -15,14 +15,15 @@
  * (`submitsField`), and names its keys from it (`submitKeys`).
  */
 
+import { chordKey } from "../../model/keyPress";
 import { typedOf } from "../../model/keySequence";
 import { Listeners } from "../../model/listeners";
-import type { EditorKeybindingsWire } from "../../ipc/editor";
 import {
   defaultBindings,
   placeTable,
   type Binding,
   type EditorBinding,
+  type EditorKeybindings,
 } from "../../model/keybindings";
 import { displayKeys, hostPlatform } from "../../model/keyNotation";
 import {
@@ -45,7 +46,7 @@ let generation = 0;
 const listeners = new Listeners<() => void>();
 
 /** The bindings main sent (`ShellBridge.onEditorKeybindings`, heard once by the document). */
-export function setPersonBindings(wire: EditorKeybindingsWire): void {
+export function setPersonBindings(wire: EditorKeybindings): void {
   ({ bindings: person, taken, places } = wire);
   generation++;
   listeners.tell();
@@ -94,9 +95,6 @@ export function submitsField(event: KeyInput): boolean {
   return placeCommandOf("field", event) === "submit";
 }
 
-/** The physical letter keys: what a chord on one means whatever its layout types. */
-const LETTER = /^Key([A-Z])$/u;
-
 /** The command of a page place whose one key `key` is, or undefined. */
 export function placeCommandOfKey<P extends PagePlaceName>(
   place: P,
@@ -112,25 +110,19 @@ export function placeCommandOfKey<P extends PagePlaceName>(
  * The command of a page place whose one key a `keydown` is, or undefined:
  * the key is the page's own. Option is Meta but in a field, where it types.
  *
- * A Command or Control chord on a letter key that types no ASCII (a Cyrillic
- * layout, an input method's) is the letter printed there, as the
- * platform's own chords are.
+ * A Command or Control chord is on the key `chordKey` says.
  */
 export function placeCommandOf<P extends PagePlaceName>(
   place: P,
   event: KeyInput,
 ): PageCommandIds[P] | undefined {
-  const letter =
-    (event.metaKey || event.ctrlKey) &&
-    !event.altKey &&
-    !/^[\x21-\x7e]$/u.test(event.key)
-      ? LETTER.exec(event.code)?.[1]
-      : undefined;
+  const chord = (event.metaKey || event.ctrlKey) && !event.altKey;
+  const key = chord ? chordKey(event) : event.key;
   const read = readKey(
-    letter === undefined
+    key === event.key
       ? event
       : {
-          key: letter.toLowerCase(),
+          key,
           code: event.code,
           metaKey: event.metaKey,
           ctrlKey: event.ctrlKey,

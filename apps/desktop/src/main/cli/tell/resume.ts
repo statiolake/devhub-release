@@ -5,8 +5,12 @@
  * answered, and the words the Agent is then told, are theirs.
  */
 
+import { ofWorktree } from "../../agent/conversation/resume.js";
+import { keptOf } from "../../../model/pastSession.js";
+import { workspaceHolding } from "../../../model/workspaceHolding.js";
+import type { PastSession } from "../../../model/pastSession.js";
 import { taskMark } from "../../../model/orchestrationIds.js";
-import { memberInTheWay } from "../../../model/taskAgents.js";
+import { memberInTheWay, lastSession } from "../../../model/taskAgents.js";
 import { openAgent } from "./agents.js";
 import { leaderStarts } from "../../../model/startRules.js";
 import { joined } from "../../../model/japaneseSpacing.js";
@@ -16,9 +20,14 @@ import {
 	type MachineId,
 } from "../../../model/machineId.js";
 import { machineCalled } from "../../../model/machineName.js";
-import type { SessionId, AgentId } from "../../../model/ids.js";
+import type {
+	SessionId,
+	AgentId,
+	WorkspaceId,
+	AgentProfileId,
+} from "../../../model/ids.js";
 import type { Agent } from "../../../model/agent.js";
-import { isFollowedKind } from "../../../model/agentProfile.js";
+
 import {
 	modelKindProblem,
 	type StartModel,
@@ -29,17 +38,22 @@ import { Refusal } from "../../../model/refusal.js";
 import {
 	ResumeRefused,
 	isFolderObstacle,
+	recordedRun,
+	type RecordedRun,
+	START_ANEW,
 } from "../../../model/resumeObstacle.js";
-import { worktreeFolderOf } from "../../../model/worktrees.js";
+import {
+	worktreeFolderOf,
+	type WorktreeOfClone,
+} from "../../../model/worktrees.js";
 import type { Task } from "../../../model/tasks.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
 import type { ResumeTarget } from "../../orchestrator/taskPlan.js";
 import type { TellPorts } from "./ports.js";
-import { type PastSession } from "../../agent/conversation/sessionReading.js";
-import { starting, tag } from "./starts.js";
+import { starting, takeUp } from "./starts.js";
 import { brokenRow } from "./words/agent.js";
 import { noProfile, noGuiWords } from "./words/profile.js";
-import { sessionFolder, type SessionsWhere } from "./words/session.js";
+import { sessionFolder, type SessionsWhere, rootOf } from "./words/session.js";
 
 export type ResumePorts = Pick<
 	TellPorts,
@@ -89,7 +103,7 @@ export interface ResumedBy {
 /** A session as it was found listed. */
 export interface ListedSession {
 	readonly where: SessionsWhere;
-	readonly profile: string;
+	readonly profile: AgentProfileId;
 	readonly session: PastSession;
 	/** The clone that was named beside it, for a session whose folder is gone. */
 	readonly clone?: string;
@@ -109,11 +123,11 @@ export interface ResumedAgent {
 	readonly kind: "resumed";
 	readonly agentId: AgentId;
 	readonly session: PastSession;
-	readonly profile: string;
+	readonly profile: AgentProfileId;
 	readonly model: string | undefined;
 	/** The model the session ran on, when another profile's is taken over it. */
 	readonly dropped?: string;
-	readonly workspaceId: string | undefined;
+	readonly workspaceId: WorkspaceId | undefined;
 	readonly root: string;
 	readonly name: string | undefined;
 	/** The task's Agent it goes on as, and the task it is bound to. */
@@ -123,18 +137,16 @@ export interface ResumedAgent {
 export type Resumed = AlreadyRunning | ResumedAgent;
 
 /** A task's Agent that can be gone on with, and what that takes. */
-export interface StoppedTaskAgent {
+export interface StoppedTaskAgent extends Omit<RecordedRun, "kind"> {
 	readonly kind: "stopped";
 	readonly target: ResumeTarget;
 	readonly task: Task;
-	readonly session: SessionId;
-	readonly folder: string;
-	readonly machine: MachineId;
-	/** The profile it goes on under. */
-	readonly profileId: string;
 	/** Its row, broken: ended before the conversation starts afresh. */
 	readonly broken?: Agent;
 }
+
+const profileCalled = (ports: ResumePorts, id: string) =>
+	ports.profiles().find((one) => one.id === id);
 
 /** Go on with a past session, as it was found listed. */
 export async function goOnWithSession(
@@ -158,7 +170,7 @@ export async function goOnWithSession(
 	// Two profiles of one kind both list the session (the listing shows it
 	// once, under the first): which one goes on with it is the caller's.
 	if (wanted.profile === undefined) {
-		const kind = ports.profiles().find((one) => one.id === profile)?.kind;
+		const kind = profileCalled(ports, profile)?.kind;
 		const same = ports
 			.profiles()
 			.filter((one) => one.kind === kind)
@@ -190,7 +202,7 @@ async function resumeFound(
 	{ model: asked, name: called }: ResumeWanted,
 	by: ResumedBy,
 	where: SessionsWhere,
-	profile: string,
+	profile: AgentProfileId,
 	session: PastSession,
 	/** Its task's bind, done first thing once the agent is there. */
 	bind?: (agentId: AgentId) => void,
@@ -203,7 +215,7 @@ async function resumeFound(
 	// was (the CLI resumes every session in the GUI); a profile with no
 	// GUI is refused.
 	if (by.guiOnly) {
-		const one = ports.profiles().find((each) => each.id === profile);
+		const one = profileCalled(ports, profile);
 		if (one !== undefined && !leaderStarts(one))
 			throw new Refusal(
 				`${one.id} では続けられません: ${noGuiWords(one)}。GUI のあるプロファイルを --profile で指定してください (devhub --tell profile list)。`,
@@ -212,8 +224,7 @@ async function resumeFound(
 	// Its model: the one asked for, else the one it ran on (main reads
 	// that from the session's record), else the profile's.
 	if (asked !== undefined) {
-		const kind =
-			ports.profiles().find((one) => one.id === profile)?.kind ?? "?";
+		const kind = profileCalled(ports, profile)?.kind ?? "?";
 		const problem = modelKindProblem(kind, profile);
 		if (problem !== undefined) throw new Refusal(problem);
 	}
@@ -241,16 +252,14 @@ async function resumeFound(
 	const meta = session.meta ?? {};
 	// So does being under the orchestrator's management; and resumed
 	// from the orchestrator's side, it is the orchestrator's.
-	if (session.managed === true || by.manages) await ports.manageAgent(agentId);
-	await tag(
+	await takeUp(
 		ports,
 		agentId,
+		session.managed === true || by.manages,
 		Object.entries(meta).map(([key, value]) => ({ key, value })),
 		by.record,
 	);
-	const placed = ports
-		.workspaces()
-		.find((each) => each.agents.some((one) => one.id === agentId));
+	const placed = workspaceHolding(ports.workspaces(), agentId);
 	const root =
 		placed?.root ??
 		session.worktree?.root ??
@@ -277,7 +286,7 @@ async function resumeFound(
 async function resumeWhere(
 	ports: ResumePorts,
 	where: SessionsWhere,
-	profile: string,
+	profile: AgentProfileId,
 	session: PastSession,
 	model?: StartModel,
 	/** What its session is for (`starting`). */
@@ -317,8 +326,7 @@ async function resumeWhere(
 				context,
 			);
 	}
-	const machine =
-		where.kind === "workspace" ? where.workspace.machine : where.machine;
+	const { machine } = rootOf(where);
 	const folder = sessionFolder(where, session);
 	if (folder === undefined)
 		throw new Refusal(
@@ -349,18 +357,10 @@ async function resumeWhere(
 	// Made again on its branch; one it never recorded is cut anew, named
 	// after its folder (`shell/sessionWorktree.ts`).
 	return ports.resumeSessionIn(
-		from.root,
+		from.clone,
 		machine,
 		profile,
-		{
-			...session,
-			resumableHere: false,
-			worktree: {
-				root: from.worktree,
-				...(session.branch === undefined ? {} : { branch: session.branch }),
-				present: false,
-			},
-		},
+		ofWorktree(session, { path: from.worktree }, false),
 		model,
 		context,
 	);
@@ -383,7 +383,7 @@ async function goneFolderClone(
 	 * it is the one, whatever its folder is called.
 	 */
 	named?: string,
-): Promise<{ readonly root: string; readonly worktree: string }> {
+): Promise<WorktreeOfClone> {
 	if (kind === "file")
 		throw new ResumeRefused(
 			{ kind: "folder_file", folder },
@@ -391,7 +391,7 @@ async function goneFolderClone(
 		);
 	if (named !== undefined)
 		return {
-			root: stripSlashes(named),
+			clone: stripSlashes(named),
 			worktree: worktreeFolderOf(named, folder) ?? folder,
 		};
 	// Gone: a DevHub worktree of a clone is made again, as the picker does.
@@ -406,9 +406,9 @@ async function goneFolderClone(
 			{
 				kind: "clone_unknown",
 				folder,
-				clones: clones.map((clone) => clone.root),
+				clones: clones.map(({ clone }) => clone),
 			},
-			`--workspace を付けてください: セッション ${session} が動いた ${folder} はもうなく、チェックアウトし直せるクローンが複数あります:\n${clones.map((clone) => `  --workspace ${clone.root}`).join("\n")}`,
+			`--workspace を付けてください: セッション ${session} が動いた ${folder} はもうなく、チェックアウトし直せるクローンが複数あります:\n${clones.map(({ clone }) => `  --workspace ${clone}`).join("\n")}`,
 		);
 	return clones[0]!;
 }
@@ -427,7 +427,7 @@ export function taskAgentToResume(
 	const { task } = target;
 	const token = taskMark(task.id);
 	const agent = target.agent;
-	const session = agent.sessions.at(-1);
+	const session = lastSession(agent);
 	// Who runs its conversation now: its own row, or another open row
 	// known to run the session (an earlier resume, Reopen Closed).
 	const holderId =
@@ -457,29 +457,20 @@ export function taskAgentToResume(
 	// profile of that CLI and a folder that is there or made again. Each
 	// one missing is an obstacle of the one table, said in the person's
 	// words (`obstacleSaid`) and in the program's.
-	if (session === undefined)
+	const { run, obstacle } = recordedRun(agent);
+	if (run === undefined)
 		throw new ResumeRefused(
-			{ kind: "no_session", agent: agent.name },
-			`${token} のエージェント ${agent.name} (${agent.agentId}) は CLI がセッションを決める前に止まったので、続ける会話がありません。新しいエージェントを始めてください (agent new --task ${String(target.task.id)} …)。`,
-		);
-	if (
-		agent.folder === undefined ||
-		agent.machine === undefined ||
-		agent.profileId === undefined
-	)
-		throw new ResumeRefused(
-			{ kind: "place_unknown", agent: agent.name },
-			`${token} のエージェント ${agent.name} (${agent.agentId}) はフォルダかプロファイルなしで記録されたので、セッション ${session} をどこで続けるか分かりません。新しいエージェントを始めてください (agent new --task ${String(target.task.id)} …)。`,
-		);
-	if (!isFollowedKind(agent.kind))
-		throw new ResumeRefused(
-			{ kind: "cli_unresumable", cli: agent.kind ?? "この CLI" },
-			`${token} のエージェント ${agent.name} は ${agent.kind ?? "CLI"} で動いていて、DevHub はそのセッションを再開できません。新しいエージェントを始めてください。`,
+			obstacle,
+			{
+				no_session: `${token} のエージェント ${agent.name} (${agent.agentId}) は CLI がセッションを決める前に止まったので、続ける会話がありません。${START_ANEW} (agent new --task ${String(target.task.id)} …)。`,
+				place_unknown: `${token} のエージェント ${agent.name} (${agent.agentId}) はフォルダかプロファイルなしで記録されたので、セッション ${session} をどこで続けるか分かりません。${START_ANEW} (agent new --task ${String(target.task.id)} …)。`,
+				cli_unresumable: `${token} のエージェント ${agent.name} は ${agent.kind ?? "CLI"} で動いていて、DevHub はそのセッションを再開できません。${START_ANEW}。`,
+			}[obstacle.kind],
 		);
 	// --profile: the profile it goes on under, over the one it ran as.
-	let profileId = agent.profileId;
+	let { profileId } = run;
 	if (profile !== undefined) {
-		const picked = ports.profiles().find((one) => one.id === profile);
+		const picked = profileCalled(ports, profile);
 		if (picked === undefined)
 			throw new Refusal(noProfile(profile, ports.profiles()));
 		if (picked.kind !== agent.kind)
@@ -490,7 +481,7 @@ export function taskAgentToResume(
 					ran: agent.kind ?? "?",
 					runs: picked.kind,
 				},
-				`${token} のエージェント ${agent.name} は ${agent.kind ?? "CLI"} で、プロファイル '${picked.id}' は ${picked.kind} です。セッションは別の CLI では続けられません。${agent.kind ?? "同じ種類"} のプロファイルで再開するか、新しいエージェントを始めてください。`,
+				`${token} のエージェント ${agent.name} は ${agent.kind ?? "CLI"} で、プロファイル '${picked.id}' は ${picked.kind} です。セッションは別の CLI では続けられません。${agent.kind ?? "同じ種類"} のプロファイルで再開するか、${START_ANEW}。`,
 			);
 		profileId = picked.id;
 	} else if (!ports.profiles().some((one) => one.id === profileId))
@@ -502,9 +493,9 @@ export function taskAgentToResume(
 		kind: "stopped",
 		target,
 		task,
-		session,
-		folder: agent.folder,
-		machine: agent.machine,
+		session: run.session,
+		folder: run.folder,
+		machine: run.machine,
 		profileId,
 		...(holder === undefined ? {} : { broken: holder }),
 	};
@@ -551,12 +542,10 @@ export async function goOnWithTaskAgent(
 		throw new ResumeRefused(
 			{
 				kind: "session_gone",
-				cli:
-					ports.profiles().find((one) => one.id === profileId)?.displayName ??
-					profileId,
+				cli: profileCalled(ports, profileId)?.displayName ?? profileId,
 				folder: folder,
 			},
-			`${taskMark(task.id)} のエージェント ${agent.name} のセッション ${session} (${folder}${isThisMachine(machine) ? "" : `、${machineCalled(namesOfMachine(machine))}`}) は、CLI にもうありません (消されたか整理されました)。続ける会話がないので、新しいエージェントを始めてください。`,
+			`${taskMark(task.id)} のエージェント ${agent.name} のセッション ${session} (${folder}${isThisMachine(machine) ? "" : `、${machineCalled(namesOfMachine(machine))}`}) は、CLI にもうありません (消されたか整理されました)。続ける会話がないので、${START_ANEW}。`,
 		);
 	}
 	// Nothing in the way: what is left of it goes first — a broken row
@@ -596,10 +585,7 @@ export async function goOnWithTaskAgent(
 						present: false,
 					},
 				}),
-		...(known.meta === undefined || Object.keys(known.meta).length === 0
-			? {}
-			: { meta: known.meta }),
-		...(known.managed === true ? { managed: true as const } : {}),
+		...keptOf(known),
 		...(carried === undefined ? {} : { model: carried }),
 	};
 	// The same conversation is the same agent: it takes the old entry's
@@ -644,7 +630,7 @@ async function workPlace(
 ): Promise<{
 	readonly where: SessionsWhere;
 	/** The folder is gone: the clone and the worktree made again from it. */
-	readonly gone?: { readonly root: string; readonly worktree: string };
+	readonly gone?: WorktreeOfClone;
 }> {
 	const open = ports.folders.openAt(folder, machine);
 	if (open !== undefined)
@@ -652,7 +638,7 @@ async function workPlace(
 	const root = stripSlashes(folder);
 	const kind = await ports.pathKind(root, machine);
 	if (kind === "directory") return { where: { kind: "folder", root, machine } };
-	const clone = await goneFolderClone(
+	const gone = await goneFolderClone(
 		ports,
 		session,
 		root,
@@ -660,12 +646,12 @@ async function workPlace(
 		kind,
 		named,
 	);
-	const openClone = ports.folders.openAt(clone.root, machine);
+	const openClone = ports.folders.openAt(gone.clone, machine);
 	return {
 		where:
 			openClone !== undefined
 				? { kind: "workspace", workspace: openClone }
-				: { kind: "folder", root: clone.root, machine },
-		gone: clone,
+				: { kind: "folder", root: gone.clone, machine },
+		gone,
 	};
 }

@@ -28,6 +28,15 @@ def kit(*args: object, env: dict[str, str] | None = None) -> subprocess.Complete
 	return subprocess.run(["node", str(KIT), *map(str, args)], env=env, capture_output=True, text=True)
 
 
+def running(pid: int) -> bool:
+	"""Alive and not a zombie (a container's PID 1 need not reap). Linux."""
+	try:
+		stat = Path(f"/proc/{pid}/stat").read_text()
+	except OSError:
+		return False
+	return stat[stat.rindex(")") + 2] != "Z"
+
+
 def own_group(pid: int) -> str:
 	"""The group `pid` leads, ours as of now: call it before anything reaps `pid`."""
 	done = kit("group", pid)

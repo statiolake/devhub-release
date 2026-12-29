@@ -9,20 +9,25 @@
 // whatever sits over it. The page records each press it gets.
 //
 //   scripts/with-xvfb.sh node test/app/browser-clicks.mjs   (after the build)
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { isShellDocument, startApp, freePort } from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import {
+  cdp,
+  newRun,
+  pointAt,
+  until,
+  windowOf,
+  windowPlace,
+  xdotool,
+  originOf,
+} from "../harness/drive.mjs";
+import { presented } from "../harness/onScreen.mjs";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const root = mkdtempSync(join(tmpdir(), "dh-click-"));
-const paths = makeProfile(root);
-const port = await freePort();
-
+const run = await newRun("dh-click-");
+const { paths, port } = run;
+const { check } = run;
+const { targets, drawn, workspaceNamed, paneAct, openLink } = windowOf(port);
 // A page that keeps every press it gets, and says so in its title.
 const web = createServer((req, res) => {
   res.writeHead(200, { "content-type": "text/html" });
@@ -37,86 +42,12 @@ const web = createServer((req, res) => {
     <p>page ${req.url}</p>
     <script>window.presses=[];addEventListener('pointerdown',e=>presses.push([e.clientX|0,e.clientY|0]),true)</script>`);
 });
-await new Promise((resolve) => web.listen(0, "127.0.0.1", resolve));
-const site = `http://127.0.0.1:${String(web.address().port)}`;
+const site = await originOf(web);
 
-const app = await startApp(paths, {
-  port,
-  logPath: join(root, "app.log"),
-  size: [1400, 900],
-});
-
-/** A CDP session on one target. */
-async function cdp(url) {
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  let id = 0;
-  const pending = new Map();
-  ws.onmessage = (event) => {
-    const m = JSON.parse(event.data);
-    const waiting = pending.get(m.id);
-    if (waiting === undefined) return;
-    pending.delete(m.id);
-    if (m.error) waiting.reject(new Error(JSON.stringify(m.error)));
-    else waiting.resolve(m.result);
-  };
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      id += 1;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return {
-    send,
-    async evaluate(expression) {
-      const r = await send("Runtime.evaluate", {
-        expression,
-        awaitPromise: true,
-        returnByValue: true,
-      });
-      if (r.exceptionDetails)
-        throw new Error(JSON.stringify(r.exceptionDetails));
-      return r.result.value;
-    },
-    close: () => ws.close(),
-  };
-}
-
-const targets = async () =>
-  (await fetch(`http://127.0.0.1:${String(port)}/json/list`)).json();
-
-async function until(what, check, timeout = 30_000) {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    const value = await check().catch(() => undefined);
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
-    await sleep(250);
-  }
-}
-
-const failures = [];
-async function check(name, run) {
-  try {
-    await run();
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    failures.push(name);
-    console.log(`not ok - ${name}\n  ${String(error.stack ?? error)}`);
-  }
-}
+const app = await run.start();
 
 try {
-  const page = await until("the window's document", async () =>
-    (await targets()).find(isShellDocument),
-  );
-  const doc = await cdp(page.webSocketDebuggerUrl);
-  await until("the document drawn", () =>
-    doc.evaluate("document.querySelector('[data-region]') !== null"),
-  );
+  const doc = await drawn();
 
   /**
    * The page at `url` shown in the window now: the box of the page slot its
@@ -152,53 +83,13 @@ try {
       return e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") + "." + [...e.classList].join(".") + " in " + region;
     })()`);
   /**
-   * What the document drew last is on the screen: a mark added now has been
-   * presented (Element Timing's `renderTime`), not two
-   * `requestAnimationFrame`s, which can pass before the frame is
-   * (`test/browser`, `presented`).
-   */
-  const presented = () =>
-    doc.evaluate(`new Promise((done) => {
-      const mark = document.createElement("div");
-      mark.textContent = "·";
-      mark.style.cssText = "position:fixed;left:0;bottom:0;font-size:8px;line-height:8px;pointer-events:none";
-      mark.setAttribute("elementtiming", "presented");
-      const seen = new PerformanceObserver((list) => {
-        if (!list.getEntries().some((one) => one.element === mark && one.renderTime > 0)) return;
-        seen.disconnect();
-        mark.remove();
-        done(true);
-      });
-      seen.observe({ type: "element" });
-      document.body.append(mark);
-    })`);
-  /** X input, as a person's pointer and keyboard give it. */
-  const xdotool = (...args) =>
-    execFileSync("xdotool", args, { env: process.env }).toString();
-  /** Where the window's content is on the screen. */
-  const windowAt = () => {
-    const geometry = Object.fromEntries(
-      xdotool("getwindowfocus", "getwindowgeometry", "--shell")
-        .trim()
-        .split("\n")
-        .map((line) => line.split("=")),
-    );
-    return { x: Number(geometry.X), y: Number(geometry.Y) };
-  };
-  /**
    * A press and release at the window's (x, y), as the mouse gives it: the
    * pointer comes there first, and the press waits for what that move drew
    * to be on the screen, as a person presses what they see.
    */
   const press = async (x, y) => {
-    const at = windowAt();
-    xdotool(
-      "mousemove",
-      "--sync",
-      String(Math.round(at.x + x)),
-      String(Math.round(at.y + y)),
-    );
-    await presented();
+    pointAt(x, y);
+    await doc.evaluate(presented());
     xdotool("click", "1");
   };
   /** The presses the page at `url` got. */
@@ -209,6 +100,16 @@ try {
     const presses = await session.evaluate("window.presses ?? null");
     session.close();
     return presses;
+  };
+  /** What `presses` does reaches the page at `url`. */
+  const reaches = async (url, what, presses) => {
+    const before = (await pressesOf(url))?.length ?? 0;
+    await presses();
+    return until(
+      `${what}: the press reached the page`,
+      async () => ((await pressesOf(url))?.length ?? 0) > before,
+      4_000,
+    );
   };
   /** The page at `url` is shown, and a press in its middle reaches it. */
   const pressReaches = async (url, what) => {
@@ -222,39 +123,20 @@ try {
     });
     const x = Math.round(box.x + box.width / 2);
     const y = Math.round(box.y + box.height / 2);
-    const before = (await pressesOf(url))?.length ?? 0;
-    await press(x, y);
-    const got = await until(
-      `${what}: the press reached the page`,
-      async () => ((await pressesOf(url))?.length ?? 0) > before,
-      4_000,
-    ).catch(async (error) => {
-      throw new Error(
-        `${error.message}; at (${x}, ${y}) the document has ${await topAt(x, y)}, slots ${await doc.evaluate("JSON.stringify(window.__shownSlots ?? null)")}`,
-      );
-    });
+    const got = await reaches(url, what, () => press(x, y)).catch(
+      async (error) => {
+        throw new Error(
+          `${error.message}; at (${x}, ${y}) the document has ${await topAt(x, y)}, slots ${await doc.evaluate("JSON.stringify(window.__shownSlots ?? null)")}`,
+        );
+      },
+    );
     assert.ok(got);
   };
-  /**
-   * The id of the Workspace whose Sidebar row reads `name`: a link opened
-   * with no Workspace of its own goes to Scratch (`linkRoute.ts`), so a link
-   * is opened as one clicked in that Workspace's page.
-   */
-  const workspaceOf = (name) =>
-    until(`${name}'s row`, () =>
-      doc.evaluate(`[...document.querySelectorAll(".sidebar-context-button[data-workspace-id]")]
-        .find((b) => b.textContent.trim() === ${JSON.stringify(name)})?.dataset.workspaceId`),
-    );
   let workspace;
   /** A pane command, as the Workspace's tree runs it. */
-  const act = (words) =>
-    doc.evaluate(
-      `window.devhub.paneAct(${JSON.stringify(workspace)}, ${JSON.stringify(words)}).then(() => true)`,
-    );
+  const act = (words) => paneAct(workspace, words);
   const open = async (url) => {
-    await doc.evaluate(
-      `window.devhub.openLink(${JSON.stringify(url)}, ${JSON.stringify({ page: workspace })}).then(() => true)`,
-    );
+    await openLink(url, workspace);
     await until(`${url} loaded`, async () =>
       (await targets()).some((t) => t.url === url),
     );
@@ -263,7 +145,7 @@ try {
 
   await check("the first page opened in a Workspace", async () => {
     app.cli([paths.workspaceA], paths.workspaceA);
-    workspace = await workspaceOf("alpha");
+    workspace = await workspaceNamed("alpha");
     await sleep(1500);
     await open(`${site}/a`);
     await pressReaches(`${site}/a`, "first open");
@@ -276,12 +158,12 @@ try {
 
   await check("another Workspace's page, and back", async () => {
     app.cli([paths.workspaceB], paths.workspaceB);
-    workspace = await workspaceOf("beta");
+    workspace = await workspaceNamed("beta");
     await sleep(1500);
     await open(`${site}/b`);
     await pressReaches(`${site}/b`, "Workspace B");
     app.cli([paths.workspaceA], paths.workspaceA);
-    workspace = await workspaceOf("alpha");
+    workspace = await workspaceNamed("alpha");
     await sleep(1500);
     // The link again: A's tab showing it is brought forward, not opened anew.
     await open(`${site}/a2`);
@@ -364,7 +246,7 @@ try {
           );
           const presses = (await pressesOf(url)).length;
           const from = await middle(selector);
-          const at = windowAt();
+          const at = windowPlace();
           const to = (x) =>
             xdotool(
               "mousemove",
@@ -373,7 +255,7 @@ try {
               String(Math.round(at.y + from.y)),
             );
           to(from.x);
-          await presented();
+          await doc.evaluate(presented());
           const heardBefore = await doc.evaluate("window.__dragHeard.length");
           const follows = async (when) => {
             const now = await until(
@@ -508,27 +390,10 @@ try {
     escape();
     await sleep(400);
     const box = await until("the page shown", () => shownBox(`${site}/a2`));
-    const window = Object.fromEntries(
-      xdotool("getwindowfocus", "getwindowgeometry", "--shell")
-        .trim()
-        .split("\n")
-        .map((line) => line.split("=")),
-    );
     const url = `${site}/a2`;
-    const before = (await pressesOf(url))?.length ?? 0;
-    xdotool(
-      "mousemove",
-      "--sync",
-      String(Math.round(Number(window.X) + box.x + box.width / 2)),
-      String(Math.round(Number(window.Y) + box.y + box.height / 2)),
-      "click",
-      "1",
-    );
-    await until(
-      "an X press on the page after the menu reached it",
-      async () => ((await pressesOf(url))?.length ?? 0) > before,
-      4_000,
-    );
+    await reaches(url, "an X press on the page after the menu", () => {
+      pointAt(box.x + box.width / 2, box.y + box.height / 2, "click", "1");
+    });
   });
 
   await check("a popover over the page, then dismissed", async () => {
@@ -611,16 +476,7 @@ try {
   });
   doc.close();
 } catch (error) {
-  failures.push(String(error));
-  console.log(`not ok - ${String(error.stack ?? error)}`);
+  await run.threw(error);
 } finally {
-  app.stop();
-  web.close();
-  if (failures.length === 0)
-    rmSync(root, { recursive: true, force: true, maxRetries: 10 });
-  else console.log(`the run's files: ${root}`);
-}
-if (failures.length > 0) {
-  console.log(`${String(failures.length)} failed`);
-  process.exit(1);
+  run.end();
 }

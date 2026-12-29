@@ -92,14 +92,12 @@ export type TaskState =
       readonly kind: "neglected";
       readonly on: Wait;
       readonly overdue?: true;
-    }
-  | { readonly kind: "done" };
+    };
 
 export type TaskStateKind = TaskState["kind"];
 
 /**
- * The one function that decides an open task's state (one the store keeps no
- * more is 完了). Total. A terminal bound to it holds it 待機 (ターミナルのエージェント)
+ * The one function that decides a task's state. Total. A terminal bound to it holds it 待機 (ターミナルのエージェント)
  * before anything else: DevHub reads nothing of a terminal's turns, so no
  * other state could be true of it. One whose close or drop was decided is
  * 待機 on its clean-up, never 放置 — nobody has to take it up.
@@ -199,7 +197,6 @@ export const TASK_STATE_WORDS: Readonly<Record<TaskStateKind, string>> = {
   unread: "未読",
   waiting: "待機",
   neglected: "放置",
-  done: "完了",
 };
 
 /**
@@ -214,13 +211,12 @@ const LISTED: readonly TaskStateKind[] = [
   "checking",
   "unread",
   "waiting",
-  "done",
 ];
 
 /** The states an open task can be in, in words and in that order: what a help text says a list holds. */
-export const OPEN_STATES_WORDS = LISTED.filter((state) => state !== "done")
-  .map((state) => TASK_STATE_WORDS[state])
-  .join("、");
+export const OPEN_STATES_WORDS = LISTED.map(
+  (state) => TASK_STATE_WORDS[state],
+).join("、");
 
 /**
  * Tasks filed by the state each is in, for every view that lists or counts
@@ -293,20 +289,15 @@ function unreadDisplayWord(on: UnreadWait): string {
 const READING = "読込中";
 
 /**
- * The words of each state on screen. The CLI, the charter and the prompts say
- * `TASK_STATE_WORDS` (the Orchestrator reads and matches those); the UI says
- * these.
+ * The words of each state on screen: those of `TASK_STATE_WORDS`, which the
+ * CLI, the charter and the prompts say (the Orchestrator reads and matches
+ * them), but the two the screen says in its own way.
  */
 export const TASK_STATE_DISPLAY_WORDS: Readonly<Record<TaskStateKind, string>> =
   {
+    ...TASK_STATE_WORDS,
     processing: "進行中",
-    direct: DIRECT_TALK_STATE,
-    checking: "確認中",
-    answer: "回答待ち",
     unread: READING,
-    waiting: "待機",
-    done: "完了",
-    neglected: "放置",
   };
 
 /**
@@ -326,8 +317,9 @@ export const QUEUED_WORDS = "キュー待ち";
 export const CLEANUP_HELD_WORDS = `後片付け${HELD_WORD}`;
 export const CLEANUP_HELD_TITLE =
   "後片付け保留: クローズ（または破棄）は決まったが、ワークツリーに残った作業のため後片付けを止めた。何も捨てていない。リーダーが処理する（task cleanup）。";
-export const QUEUED_TITLE =
-  "キュー待ち: 進行中だが、同時に動かすタスクが設定の「実行中のタスク」の上限に達しているため、空きを待っている。メンバーはまだ実行していない";
+/** The setting that says how many tasks run at once. */
+export const MAX_RUNNING_LABEL = "実行中のタスク";
+export const QUEUED_TITLE = `キュー待ち: 進行中だが、同時に動かすタスクが設定の「${MAX_RUNNING_LABEL}」の上限に達しているため、空きを待っている。メンバーはまだ実行していない`;
 
 /**
  * A state in words for the screen: `進行中`, `待機`.

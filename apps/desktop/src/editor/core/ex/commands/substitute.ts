@@ -21,20 +21,22 @@
  *   keeps it with the replacement and flags for `:&` `&` `\&`.
  */
 
-import { range } from "../../types";
-import { fromEnds, type LineSpan, mergeSharing } from "../../lineSpans";
+import { lineEnd } from "../../buffer";
+import { primaryOf, range, rangeEnd, rangeStart } from "../../types";
+import {
+  fromEnds,
+  type LineSpan,
+  mergeSharing,
+  spanHas,
+} from "../../lineSpans";
 import { LineReader, mayDelimit } from "../../../../model/lineHead";
 import { vimError } from "../../../../model/vimErrors";
 import type { Lines } from "../../buffer";
-import type { View } from "../../view";
-import { shownLines } from "../../actions/highlight";
+import { type HighlightHost, shownLines } from "../../actions/highlight";
 import type {
   CommandContext,
   ExCommand,
   ExContext,
-  HighlightKind,
-  OptionRef,
-  OptionValue,
   Pos,
   Range,
 } from "../../context";
@@ -45,6 +47,7 @@ import {
   JoinedLines,
   lastSearch,
   mayCrossLines,
+  pastCharacter,
   matchCaseFor,
   regexError,
   takePattern,
@@ -260,6 +263,16 @@ export function expandReplacement(
   return out;
 }
 
+/** The edit that replaces each match. */
+const replacements = (
+  parts: readonly Part[],
+  matches: readonly SubstituteMatch[],
+): TextEdit[] =>
+  matches.map(({ range, groups }) => ({
+    range,
+    text: expandReplacement(parts, groups),
+  }));
+
 // ---- finding the matches ---------------------------------------------------------
 
 export interface SubstituteMatch {
@@ -313,9 +326,8 @@ export function substituteMatches(
       }
       let next = end;
       if (m[0] === "") {
-        const code = value.codePointAt(end);
-        if (code === undefined) break;
-        next = end + (code > 0xffff ? 2 : 1);
+        if (end >= value.length) break;
+        next = pastCharacter(value, end);
       }
       // the end of a line is not searched again (after a match, as Vim's)
       const l = text.lineAt(next);
@@ -369,17 +381,11 @@ function lastLines(
     return `${s}\n${lineText(to.lineNumber).slice(0, to.column - 1)}`;
   };
   for (const e of group) {
-    text += sliceTo({
-      lineNumber: e.range.startLineNumber,
-      column: e.range.startColumn,
-    });
+    text += sliceTo(rangeStart(e.range));
     text += e.text;
-    at = { lineNumber: e.range.endLineNumber, column: e.range.endColumn };
+    at = rangeEnd(e.range);
   }
-  text += sliceTo({
-    lineNumber: endLine,
-    column: ctx.buffer.getLineMaxColumn(endLine),
-  });
+  text += sliceTo(lineEnd(ctx.buffer, endLine));
   return { first: startLine + delta, lines: text.split("\n") };
 }
 
@@ -434,23 +440,18 @@ function run(ctx: ExContext, command: ExCommand, wanted: Wanted): void {
     confirmEach(ctx, parts, matches);
     return;
   }
-  const edits = matches.map((m) => ({
-    range: m.range,
-    text: expandReplacement(parts, m.groups),
-  }));
+  const edits = replacements(parts, matches);
   const refs = edits.map((e) => ctx.edit(e.range, e.text));
   // each cursor goes to the last substituted line of its span (of the
   // range, when one was typed: wherever the cursor was)
   const explicit = command.spans !== undefined;
   ctx.cursors.cursors.forEach((cursor, index) => {
     const line = cursor.head.lineNumber;
-    const span = explicit
-      ? undefined
-      : spans.find((s) => s.start <= line && line <= s.end);
+    const span = explicit ? undefined : spans.find((s) => spanHas(s, line));
     let last = -1;
     matches.forEach((m, i) => {
       const l = m.range.startLineNumber;
-      if (span === undefined || (l >= span.start && l <= span.end)) last = i;
+      if (span === undefined || spanHas(span, l)) last = i;
     });
     if (last < 0) return;
     ctx.placeCursor(index, (after) => {
@@ -515,7 +516,7 @@ function confirmEach(
   matches: readonly SubstituteMatch[],
 ): void {
   const answered: Answered = {
-    start: ctx.cursors.cursors[ctx.cursors.primary].head,
+    start: primaryOf(ctx.cursors).head,
     replaced: 0,
     lines: new Set(),
     lastLine: undefined,
@@ -535,10 +536,7 @@ function askAbout(
   answered: Answered,
 ): void {
   const here = left[0];
-  const at = {
-    lineNumber: here.range.startLineNumber,
-    column: here.range.startColumn,
-  };
+  const at = rangeStart(here.range);
   // the match's start in the coordinates after this command's edits
   ctx.placeCursors([() => at], 0);
   const asked = ctx.ask(
@@ -601,10 +599,7 @@ function replace(
   which: readonly Asked[],
   answered: Answered,
 ): { edits: TextEdit[]; answered: Answered } {
-  const edits = which.map((m) => ({
-    range: m.range,
-    text: expandReplacement(parts, m.groups),
-  }));
+  const edits = replacements(parts, which);
   for (const e of edits) ctx.edit(e.range, e.text);
   const last = edits[edits.length - 1];
   const lines = new Set(answered.lines);
@@ -615,13 +610,7 @@ function replace(
       start: answered.start,
       replaced: answered.replaced + which.length,
       lines,
-      lastLine: mapPos(
-        {
-          lineNumber: last.range.endLineNumber,
-          column: last.range.endColumn,
-        },
-        edits,
-      ).pos.lineNumber,
+      lastLine: mapPos(rangeEnd(last.range), edits).pos.lineNumber,
     },
   };
 }
@@ -629,14 +618,8 @@ function replace(
 /** The matches left, in the coordinates after `edits`. */
 function mapAsked(left: readonly Asked[], edits: readonly TextEdit[]): Asked[] {
   return left.map((m) => {
-    const start = mapPos(
-      { lineNumber: m.range.startLineNumber, column: m.range.startColumn },
-      edits,
-    ).pos;
-    const end = mapPos(
-      { lineNumber: m.range.endLineNumber, column: m.range.endColumn },
-      edits,
-    ).pos;
+    const start = mapPos(rangeStart(m.range), edits).pos;
+    const end = mapPos(rangeEnd(m.range), edits).pos;
     return {
       ...m,
       range: range(start, end),
@@ -783,16 +766,9 @@ export const repeatSubstituteAll = defineAction({
 // ---- `editor.incremental_command` --------------------------------------------------------------------
 
 /** What the preview reads and draws on (`HighlightHost`'s part of it). */
-export interface PreviewHost {
+export type PreviewHost = Pick<HighlightHost, "view" | "option"> & {
   readonly buffer: Lines;
-  readonly view: Pick<
-    View,
-    "visibleViewLines" | "viewLineCount" | "viewLineRange"
-  > & {
-    setHighlights(kind: HighlightKind, ranges: readonly Range[]): void;
-  };
-  option<T extends OptionValue>(ref: OptionRef<T>): T;
-}
+};
 
 /**
  * The matches the `:s` argument `args` typed so far would replace in

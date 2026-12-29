@@ -26,23 +26,36 @@
  * to whatever is there now.
  */
 
+import { fencedCode } from "../../model/markdownCode.js";
+import { answerPart, resultPart } from "../cli/answerPart.js";
+import { fileTime } from "../../model/clockTime.js";
+import { later } from "../../model/later.js";
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import type { AgentId } from "../../model/ids.js";
 import { type AgentRoad } from "./audit.js";
 import {
 	containerWords,
 	FULL_SESSION_NAME,
 	keeps,
 	type BrowserContainer,
+	givenContainerName,
 } from "../../model/browserContainer.js";
 import {
 	grantsLine,
 	browserReach,
 	type AgentGrant,
+	grantLabel,
+	EACH_FILL,
 } from "../../model/grants.js";
 import { timeLength } from "../../model/amounts.js";
 import { act, type Doing } from "./agentAct.js";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { type GivenAnswer, typedAnswer } from "../questions/questions.js";
+import {
+	type GivenAnswer,
+	typedAnswer,
+	NO_WORDS,
+} from "../questions/questions.js";
 import { writeAgentFile } from "./agentFile.js";
 import { type HandoverWord, NotTheAgentsTurn } from "./control.js";
 import type { MuxClient } from "./debuggerMux.js";
@@ -61,6 +74,7 @@ import {
 	fillLogin,
 	fillSecret,
 	listLogins,
+	type FillOutcome,
 	type FillContext,
 } from "./loginFill.js";
 import { chooseOptions, fillElement, setChecked } from "./pageFill.js";
@@ -78,12 +92,13 @@ import { capture, evaluate, goTo, reload } from "./pageActs.js";
 import { PageLog } from "./pageLog.js";
 import { runBrowserScript } from "./script.js";
 import { refNode } from "./snapshot.js";
-import type { Credentials } from "../secrets/credentials.js";
+import type { Credentials, AskingAgent } from "../secrets/credentials.js";
 import {
 	pageOf,
 	type BrowserDownload,
 	type BrowserTab,
 	type WorkspaceBrowser,
+	resultShown,
 } from "./types.js";
 import {
 	auditTarget,
@@ -97,6 +112,7 @@ import { verbRefusal } from "./filledPage.js";
 import { NotAllowed } from "./policy.js";
 import { Refusal } from "../../model/refusal.js";
 import { failureText } from "../../model/failure.js";
+import { spelledAddress } from "../../model/outsideLinks.js";
 
 /** What a verb answers: Playwright MCP's sections, and the data `--json` prints. */
 export interface DriverAnswer {
@@ -105,9 +121,8 @@ export interface DriverAnswer {
 }
 
 /** Where the asking Agent runs: what it may be handed back as a file. */
-export interface DriverCaller {
-	readonly agentId: string;
-	readonly agentName: string;
+export interface DriverCaller
+	extends Pick<AskingAgent, "agentId" | "agentName"> {
 	/** On this Mac: files are written and read here. On a host, never. */
 	readonly local: boolean;
 	/** Where relative paths are, on this Mac. */
@@ -127,13 +142,22 @@ const WAIT_FOR_MS = 30_000;
 // --------------------------------------------------------------- the driver
 
 /** A download as an Agent is told it: where it was saved, or why not. */
+/** What an Agent calls the element it acts on: its own words, or its ref. */
+const saidOf = ({
+	element,
+	ref,
+}: {
+	readonly element?: string | undefined;
+	readonly ref?: string | undefined;
+}): string => element ?? ref ?? "";
+
 function downloadLine(one: BrowserDownload): string {
 	switch (one.state) {
 		case "completed":
 			return `- 保存済み: ${one.path} (${String(one.received)} バイト)`;
 		case "progressing":
 			if (one.waiting === true)
-				return `- 許可待ち: ${one.path} — このサイトからのダウンロードをマスターが許可するまで何も保存されない (ブラウザのペーンで聞いている。あなたは答えられない。聞かずに受け取るには「ファイルを確かめずに受け取る」の許可が要る)。答えは 'browser downloads' が伝える`;
+				return `- 許可待ち: ${one.path} — このサイトからのダウンロードをマスターが許可するまで何も保存されない (ブラウザのペーンで聞いている。あなたは答えられない。聞かずに受け取るには「${grantLabel("receive_files")}」の許可が要る)。答えは 'browser downloads' が伝える`;
 			return `- ダウンロード中: ${one.path} (${String(one.received)}${one.total > 0 ? ` / ${String(one.total)}` : ""} バイト) — 終わったら 'browser downloads' が伝える`;
 		case "cancelled":
 			return `- 失敗: ${one.url} — ${one.failure ?? "取り消された (ブラウザのダウンロード一覧で、マスターが、またはページが)"}。何も保存されていない`;
@@ -166,6 +190,12 @@ function crashedRefusal(reason: string): Error {
 	);
 }
 
+/** Whether a tab is a popup, and the tab that opened it. */
+interface OpenedBy {
+	readonly popup?: true;
+	readonly opener?: number;
+}
+
 /**
  * One Agent's CLI driver for its Workspace's browser: its current tab (the
  * one it opened or selected last, which the person moving their tab in
@@ -173,8 +203,8 @@ function crashedRefusal(reason: string): Error {
  */
 export class BrowserDriver {
 	private readonly browser: WorkspaceBrowser;
-	private readonly logs = new Map<number, PageLog>();
-	private current: number | undefined;
+	private readonly logs = new Map<BrowserTabId, PageLog>();
+	private current: BrowserTabId | undefined;
 	/** What this Agent may do with the browser (`model/grants.ts`): `status` says it. */
 	private readonly grants: () => readonly AgentGrant[];
 	private readonly unsubscribe: () => void;
@@ -221,7 +251,7 @@ export class BrowserDriver {
 	}
 
 	/** The tab this Agent acts on, when it has one. */
-	currentTab(): number | undefined {
+	currentTab(): BrowserTabId | undefined {
 		return this.current;
 	}
 
@@ -344,7 +374,7 @@ export class BrowserDriver {
 			? answer
 			: {
 					...answer,
-					message: `${answer.message}\n\n### マスターがブラウザを返したときの言葉\n${words}`,
+					message: `${answer.message}\n\n${answerPart("マスターがブラウザを返したときの言葉", words)}`,
 					data: { ...answer.data, handBackWords: words },
 				};
 	}
@@ -384,16 +414,16 @@ export class BrowserDriver {
 			);
 		if (answer.kind === "dismissed" || answer.word === "declined")
 			throw new NotTheAgentsTurn(
-				`マスターはできなかった: ${typedAnswer(answer) || "(言葉なし)"}`,
+				`マスターはできなかった: ${typedAnswer(answer) || NO_WORDS}`,
 			);
 		const tab = this.browser.activeTab();
 		return {
-			message: `### Result\nマスターがブラウザを返した。${tab === undefined ? "" : `\n\n${pageState(tab)}`}`,
+			message: resultPart(
+				`マスターがブラウザを返した。${tab === undefined ? "" : `\n\n${pageState(tab)}`}`,
+			),
 			data: {
 				answer: "handed-back",
-				...(tab === undefined
-					? {}
-					: { url: tab.contents.getURL(), title: tab.contents.getTitle() }),
+				...(tab === undefined ? {} : pageOf(tab)),
 			},
 		};
 	}
@@ -444,16 +474,18 @@ export class BrowserDriver {
 		// A tab kept from the last run and not loaded yet is loaded first,
 		// and the verb acts on its page once it has come (the one gate).
 		await this.browser.ready(tab);
-		if (tab.problem?.kind === "crashed") {
+		const crashed = crashOf(tab);
+		if (crashed !== undefined) {
 			// No renderer to send a command to: one would wait for ever.
 			// Said, with the one verb that brings it back, by Electron's own
 			// hand: a page is followed (`log`) before it takes a command.
-			const reason = tab.problem.reason;
-			if (command.verb !== "reload") throw crashedRefusal(reason);
+			if (command.verb !== "reload") throw crashedRefusal(crashed);
 			if (!(await readAgain(tab.contents))) throw new Refusal(ANSWERS_A_FORM);
 			return {
-				message: `### Result\nクラッシュしたタブのページ (${reason}) を読み込み直している。読み込み終えたら ('wait-for') スナップショットを取り直す。`,
-				data: { reloaded: true, crashed: reason },
+				message: resultPart(
+					`クラッシュしたタブのページ (${crashed}) を読み込み直している。読み込み終えたら ('wait-for') スナップショットを取り直す。`,
+				),
+				data: { reloaded: true, crashed },
 			};
 		}
 		// A page waiting on its dialog takes nothing else: a command would
@@ -484,8 +516,12 @@ export class BrowserDriver {
 		const log = await this.log(tab);
 		const { client, arrived } = log;
 		switch (command.verb) {
-			case "logins":
-				return await listLogins(this.fillContext(tab, caller, "cli"));
+			case "logins": {
+				const { message, data } = await listLogins(
+					this.fillContext(tab, caller, "cli"),
+				);
+				return { message: resultPart(message), data };
+			}
 			case "fill-login":
 				return this.withPage(
 					tab,
@@ -541,7 +577,11 @@ export class BrowserDriver {
 				} else await reload(client);
 				return this.answer(
 					tab,
-					`${command.verb === "reload" ? "Reloaded" : "Went " + (command.verb === "navigate-back" ? "back" : "forward")}.`,
+					command.verb === "reload"
+						? "読み込み直した。"
+						: command.verb === "navigate-back"
+							? "前のページに戻った。"
+							: "次のページに進んだ。",
 					{},
 				);
 			}
@@ -551,7 +591,7 @@ export class BrowserDriver {
 				await clickElement(
 					client,
 					await nodeOf(client, command.ref),
-					command.element ?? command.ref,
+					saidOf(command),
 					{
 						button: command.button,
 						count: command.double ? 2 : 1,
@@ -563,7 +603,7 @@ export class BrowserDriver {
 				);
 				return this.answer(
 					tab,
-					`${command.element ?? command.ref} を${command.double ? "ダブル" : ""}クリックした。`,
+					`${saidOf(command)} を${command.double ? "ダブル" : ""}クリックした。`,
 					{ ref: command.ref },
 				);
 			}
@@ -571,13 +611,11 @@ export class BrowserDriver {
 				await hoverElement(
 					client,
 					await nodeOf(client, command.ref),
-					command.element ?? command.ref,
+					saidOf(command),
 				);
-				return this.answer(
-					tab,
-					`${command.element ?? command.ref} にポインタを重ねた。`,
-					{ ref: command.ref },
-				);
+				return this.answer(tab, `${saidOf(command)} にポインタを重ねた。`, {
+					ref: command.ref,
+				});
 			}
 			case "drag": {
 				await dragElement(
@@ -600,17 +638,11 @@ export class BrowserDriver {
 			case "type": {
 				const node = await nodeOf(client, command.ref);
 				if (command.slowly) await typeKeys(client, node, command.text);
-				else
-					await fillElement(
-						client,
-						node,
-						command.element ?? command.ref,
-						command.text,
-					);
+				else await fillElement(client, node, saidOf(command), command.text);
 				if (command.submit) await pressKey(client, "Enter");
 				return this.answer(
 					tab,
-					`${command.element ?? command.ref} に ${String(command.text.length)} 文字を入力した${command.submit ? "あと Enter を押した" : ""}。`,
+					`${saidOf(command)} に ${String(command.text.length)} 文字を入力した${command.submit ? "あと Enter を押した" : ""}。`,
 					{ ref: command.ref, length: command.text.length },
 				);
 			}
@@ -624,12 +656,12 @@ export class BrowserDriver {
 				await chooseOptions(
 					client,
 					node,
-					command.element ?? command.ref,
+					saidOf(command),
 					command.values.map((value) => ({ value })),
 				);
 				return this.answer(
 					tab,
-					`${command.element ?? command.ref} で ${command.values.map((one) => JSON.stringify(one)).join(", ")} を選んだ。`,
+					`${saidOf(command)} で ${command.values.map((one) => JSON.stringify(one)).join(", ")} を選んだ。`,
 					{},
 				);
 			}
@@ -655,12 +687,12 @@ export class BrowserDriver {
 				if (command.handedBack) {
 					await this.browser.control.handedBack();
 					return {
-						message: "### Result\nYou have the browser.",
+						message: resultPart("ブラウザはあなたのもの。"),
 						data: { holder: "agent" },
 					};
 				}
 				if (command.time !== undefined) {
-					await new Promise((done) => setTimeout(done, command.time! * 1000));
+					await later(command.time! * 1000);
 				}
 				const deadline = Date.now() + WAIT_FOR_MS;
 				for (;;) {
@@ -688,7 +720,7 @@ export class BrowserDriver {
 						throw new Refusal(
 							`${timeLength(WAIT_FOR_MS)}待っても${!loaded ? "ページはまだ読み込み中" : command.text !== undefined && !appeared ? ` ${JSON.stringify(command.text)} はページにない` : ` ${JSON.stringify(command.textGone)} はページに残っている`}。`,
 						);
-					await new Promise((done) => setTimeout(done, 100));
+					await later(100);
 				}
 				return this.answer(
 					tab,
@@ -713,19 +745,32 @@ export class BrowserDriver {
 						: { function: command.function, ref: command.ref },
 				);
 				return {
-					message: `### Result\n${value === undefined ? "undefined" : JSON.stringify(value, null, 2)}`,
+					message: resultPart(resultShown(value)),
 					data: { result: value ?? null },
 				};
 			}
 			case "console-messages":
 				return {
-					message: `### Result\n${log.console.length === 0 ? "(no console messages)" : log.console.join("\n")}`,
+					message: resultPart(
+						log.console.length === 0
+							? "(コンソールの出力なし)"
+							: log.console.join("\n"),
+					),
 					data: { messages: log.console },
 				};
 			case "network-requests": {
 				const requests = [...log.network.values()];
 				return {
-					message: `### Result\n${requests.length === 0 ? "(リクエストなし)" : requests.map((one) => `[${one.method}] ${one.url}${one.status === undefined ? "" : ` => [${String(one.status)}]`}`).join("\n")}`,
+					message: resultPart(
+						requests.length === 0
+							? "(リクエストなし)"
+							: requests
+									.map(
+										(one) =>
+											`[${one.method}] ${one.url}${one.status === undefined ? "" : ` => [${String(one.status)}]`}`,
+									)
+									.join("\n"),
+					),
 					data: { requests },
 				};
 			}
@@ -809,17 +854,11 @@ export class BrowserDriver {
 							loading: tab.contents.isLoading(),
 						})}`;
 			},
-			{
-				incognito: !keeps(tab.container),
-				container: keeps(tab.container)
-					? FULL_SESSION_NAME
-					: (containerFields(tab.container).containerName ?? ""),
-			},
+			containerFields(tab.container),
 		);
 	}
 
 	private tabsAnswer(lead?: string): DriverAnswer {
-		const active = this.browser.activeTab();
 		const open = this.browser.tabs();
 		const tabs = open.map((tab, index) => ({
 			index,
@@ -827,21 +866,23 @@ export class BrowserDriver {
 			...pageOf(tab),
 			...(tab.unloaded === undefined ? {} : { loaded: false as const }),
 			current: tab.id === this.current,
-			inFront: tab === active,
+			onScreen: this.browser.isOnScreen(tab),
 			...containerFields(tab.container),
 			...this.openedBy(tab),
 		}));
 		return {
-			message: `### Result\n${lead === undefined ? "" : `${lead}\n`}### Open tabs\n${
-				tabs.length === 0
-					? "(なし)"
-					: tabs
-							.map(
-								(one) =>
-									`- ${String(one.index)}:${one.current ? " (使用中)" : ""}${one.inFront ? " (前面)" : ""}${one.loaded === false ? " (未読み込み: 操作すると読み込む)" : ""}${one.incognito ? ` (${containerWords(open[one.index]!.container)})` : ""}${openedWords(one)} [${one.title}] (${one.url})`,
-							)
-							.join("\n")
-			}`,
+			message: resultPart(
+				`${lead === undefined ? "" : `${lead}\n`}### Open tabs\n${
+					tabs.length === 0
+						? "(なし)"
+						: tabs
+								.map(
+									(one) =>
+										`- ${String(one.index)}:${one.current ? " (使用中)" : ""}${one.onScreen ? " (画面に表示中)" : ""}${one.loaded === false ? " (未読み込み: 操作すると読み込む)" : ""}${one.incognito ? ` (${containerWords(open[one.index]!.container)})` : ""}${openedWords(one)} [${one.title}] (${one.url})`,
+								)
+								.join("\n")
+				}`,
+			),
 			data: { tabs },
 		};
 	}
@@ -851,10 +892,7 @@ export class BrowserDriver {
 	 * keeps its opener, `pagePolicy.ts` rule f) and the tab of its opener, by
 	 * index; a tab a page opened, by its opener's index.
 	 */
-	private openedBy(tab: BrowserTab): {
-		readonly popup?: true;
-		readonly opener?: number;
-	} {
+	private openedBy(tab: BrowserTab): OpenedBy {
 		const tabs = this.browser.tabs();
 		const opener =
 			tab.openerId === undefined
@@ -867,7 +905,7 @@ export class BrowserDriver {
 	}
 
 	/** The pages that opened while a verb ran (a popup, a link's new tab), said after its answer. */
-	private opened(before: ReadonlySet<number>): string | undefined {
+	private opened(before: ReadonlySet<BrowserTabId>): string | undefined {
 		const tabs = this.browser.tabs();
 		const lines = tabs.flatMap((tab, index) =>
 			before.has(tab.id) || tab.openerId === undefined
@@ -876,12 +914,17 @@ export class BrowserDriver {
 						`- ${String(index)}:${openedWords(this.openedBy(tab))} [${tab.contents.getTitle()}] (${tab.contents.getURL()}) — --tab ${String(index)} で操作する`,
 					],
 		);
-		return lines.length === 0 ? undefined : `### Opened\n${lines.join("\n")}`;
+		return lines.length === 0
+			? undefined
+			: answerPart("Opened", lines.join("\n"));
 	}
 
 	private async status(): Promise<DriverAnswer> {
 		const state = this.browser.control.state();
-		const tab = this.browser.activeTab();
+		const shown = this.browser
+			.tabs()
+			.filter((tab) => this.browser.isOnScreen(tab))
+			.map((tab) => `[${pageOf(tab).title}] (${pageOf(tab).url})`);
 		const grants = this.grants();
 		const holder = state.off
 			? "あなたには許可されていない"
@@ -891,7 +934,9 @@ export class BrowserDriver {
 					: `マスターが使っている。あなたの頼み: ${JSON.stringify(state.ask.text)}`
 				: "あなたのもの";
 		return {
-			message: `### Result\nワークスペースのブラウザ: ${holder}。あなたへの許可: ${grantsLine(grants)} (届くもの: ${browserReach(grants)})。ページに送るファイル: ${grants.includes("send_files") ? "確かめずに送られる (ワークスペースのフォルダの中からだけ)" : "マスターが一つずつ確かめるか、別のファイルを選ぶ"}。ページからのダウンロード: ${grants.includes("receive_files") ? "マスターに聞かずにワークスペースの .devhub/downloads に保存される" : "サイトごとにマスターが許可してから保存される"}。ログイン情報の入力: ${grants.includes("fill_logins") ? "頼める (browser logins で候補を見て fill-login。入力のたびにマスターが承認する)" : "許可されていない (頼むには「ログイン情報を入力する」の許可が要る)"}。タブ ${String(this.browser.tabs().length)} 個${tab === undefined ? "" : `、前面: [${pageOf(tab).title}] (${pageOf(tab).url})${tab.unloaded === undefined ? "" : " (未読み込み)"}`}。CDP 接続 ${String(state.connections)} 本。`,
+			message: resultPart(
+				`ワークスペースのブラウザ: ${holder}。あなたへの許可: ${grantsLine(grants)} (届くもの: ${browserReach(grants)})。ページに送るファイル: ${grants.includes("send_files") ? "確かめずに送られる (ワークスペースのフォルダの中からだけ)" : "マスターが一つずつ確かめるか、別のファイルを選ぶ"}。ページからのダウンロード: ${grants.includes("receive_files") ? "マスターに聞かずにワークスペースの .devhub/downloads に保存される" : "サイトごとにマスターが許可してから保存される"}。ログイン情報の入力: ${grants.includes("fill_logins") ? `頼める (browser logins で候補を見て fill-login。${EACH_FILL})` : `許可されていない (頼むには「${grantLabel("fill_logins")}」の許可が要る)`}。タブ ${String(this.browser.tabs().length)} 個${shown.length === 0 ? "" : `、画面に表示中: ${shown.join("、")}`}。CDP 接続 ${String(state.connections)} 本。`,
+			),
 			data: {
 				grants,
 				holder: state.off ? "off" : state.holder,
@@ -915,11 +960,13 @@ export class BrowserDriver {
 			? ""
 			: "\nこれらのファイルはあなたのホストではなく DevHub のあるマシンにある。必要なものはマスターに頼む。";
 		return {
-			message: `### Result\n${
-				all.length === 0
-					? "このワークスペースのブラウザに、エージェントのダウンロードはない。"
-					: all.map(downloadLine).join("\n")
-			}${all.length === 0 ? "" : where}`,
+			message: resultPart(
+				`${
+					all.length === 0
+						? "このワークスペースのブラウザに、エージェントのダウンロードはない。"
+						: all.map(downloadLine).join("\n")
+				}${all.length === 0 ? "" : where}`,
+			),
 			data: {
 				downloads: all.map((one) => ({
 					path: one.path,
@@ -947,10 +994,10 @@ export class BrowserDriver {
 		return news;
 	}
 
-	private auditLog(agentId: string): DriverAnswer {
+	private auditLog(agentId: AgentId): DriverAnswer {
 		const lines = this.browser.audit.lines(agentId);
 		return {
-			message: `### Result\n${
+			message: resultPart(
 				lines.length === 0
 					? "ブラウザのログはまだ空。"
 					: lines
@@ -958,8 +1005,8 @@ export class BrowserDriver {
 								(one) =>
 									`${new Date(one.at).toISOString()} ${one.road} ${one.action}${one.count === undefined ? "" : ` ×${String(one.count)}`}${one.target === undefined ? "" : ` ${one.target}`}${one.textLength === undefined ? "" : ` (${String(one.textLength)} characters)`} ${one.outcome}${one.detail === undefined ? "" : `: ${one.detail}`}`,
 							)
-							.join("\n")
-			}`,
+							.join("\n"),
+			),
 			data: { log: lines },
 		};
 	}
@@ -974,7 +1021,7 @@ export class BrowserDriver {
 	private async untilDialog(
 		work: Promise<DriverAnswer>,
 		acted: () => BrowserTab | undefined,
-		agentId: string,
+		agentId: AgentId,
 		verb: string,
 	): Promise<DriverAnswer> {
 		let off: () => void = () => undefined;
@@ -998,10 +1045,11 @@ export class BrowserDriver {
 			const { tab, dialog } = first.open;
 			return {
 				message: [
-					`### Result
-${verb} の途中で、ページがダイアログを開いた。ページはその答えを待って止まっていて、${verb} の結果はまだない。答えたあと、スナップショットで確かめる。`,
+					resultPart(
+						`${verb} の途中で、ページがダイアログを開いた。ページはその答えを待って止まっていて、${verb} の結果はまだない。答えたあと、スナップショットで確かめる。`,
+					),
 					pageState(tab),
-					`### Modal state\n${dialogModalLine(dialog)}`,
+					answerPart("Modal state", dialogModalLine(dialog)),
 				].join("\n\n"),
 				data: {
 					dialog: dialogData(dialog),
@@ -1018,16 +1066,9 @@ ${verb} の途中で、ページがダイアログを開いた。ページはそ
 	/** A fill's outcome, with the page as every acting verb's answer says it. */
 	private withPage(
 		tab: BrowserTab,
-		outcome: {
-			readonly message: string;
-			readonly data: Record<string, unknown>;
-		},
+		{ message, data }: FillOutcome,
 	): Promise<DriverAnswer> {
-		return this.answer(
-			tab,
-			outcome.message.replace(/^### Result\n/u, ""),
-			outcome.data,
-		);
+		return this.answer(tab, message, data);
 	}
 
 	/** The verb's result, then the page as it is now: Playwright MCP's answer. */
@@ -1062,14 +1103,14 @@ ${verb} の途中で、ページがダイアログを開いた。ページはそ
 			message: [
 				...(result === undefined
 					? []
-					: [
-							`### Result\n${typeof result === "function" ? result() : result}`,
-						]),
+					: [resultPart(typeof result === "function" ? result() : result)]),
 				pageState(tab, snapshot),
-				...(modal.length === 0 ? [] : [`### Modal state\n${modal.join("\n")}`]),
+				...(modal.length === 0
+					? []
+					: [answerPart("Modal state", modal.join("\n"))]),
 				...(news.length === 0
 					? []
-					: [`### Downloads\n${news.map(downloadLine).join("\n")}`]),
+					: [answerPart("Downloads", news.map(downloadLine).join("\n"))]),
 			].join("\n\n"),
 			data: {
 				...data,
@@ -1094,13 +1135,15 @@ ${verb} の途中で、ページがダイアログを開いた。ページはそ
 		const data = await capture(tab, client, command);
 		if (!caller.local) {
 			return {
-				message: `### Result\nタブ ${String(this.browser.tabs().indexOf(tab))} のスクリーンショットを撮った。あなたはホストで動いているのでファイルには書いていない。'--json' でバイト列 (base64、"image") を得る。例: devhub --tell --json browser take-screenshot | jq -r .image | base64 -d > shot.png`,
+				message: resultPart(
+					`タブ ${String(this.browser.tabs().indexOf(tab))} のスクリーンショットを撮った。あなたはホストで動いているのでファイルには書いていない。'--json' でバイト列 (base64、"image") を得る。例: devhub --tell --json browser take-screenshot | jq -r .image | base64 -d > shot.png`,
+				),
 				data: { image: data, type: command.type, url: tab.contents.getURL() },
 			};
 		}
 		const name =
 			command.filename ??
-			`page-${new Date().toISOString().replace(/[:.]/gu, "-")}.${command.type === "jpeg" ? "jpeg" : "png"}`;
+			`page-${fileTime(new Date())}.${command.type === "jpeg" ? "jpeg" : "png"}`;
 		const path = isAbsolute(name)
 			? name
 			: command.filename === undefined
@@ -1108,7 +1151,9 @@ ${verb} の途中で、ページがダイアログを開いた。ページはそ
 				: resolve(caller.cwd, name);
 		writeAgentFile(path, Buffer.from(data, "base64"), caller.folder);
 		return {
-			message: `### Result\n${command.element ?? command.ref ?? (command.fullPage ? "ページ全体" : "表示領域")} のスクリーンショットを ${path} に保存した。見るにはそのファイルを読む。`,
+			message: resultPart(
+				`${saidOf(command) || (command.fullPage ? "ページ全体" : "表示領域")} のスクリーンショットを ${path} に保存した。見るにはそのファイルを読む。`,
+			),
 			data: { path, type: command.type, url: tab.contents.getURL() },
 		};
 	}
@@ -1130,7 +1175,7 @@ export function navigatedWords(now: {
 }): string {
 	const where = !now.arrived
 		? `${now.asked} を開いている途中で、ページはまだ切り替わっていない。`
-		: spelled(now.url) === spelled(now.asked)
+		: spelledAddress(now.url) === spelledAddress(now.asked)
 			? `${now.url} に移動した。`
 			: `${now.asked} を開いたら ${now.url} に移った。`;
 	return now.arrived && !now.loading
@@ -1139,9 +1184,6 @@ export function navigatedWords(now: {
 }
 
 /** A URL as a page has it (`http://host` is `http://host/`), so that one page's two spellings are one. */
-function spelled(url: string): string {
-	return URL.canParse(url) ? new URL(url).href : url;
-}
 
 /** Playwright MCP's page section. */
 export function pageState(tab: BrowserTab, snapshot?: string): string {
@@ -1151,7 +1193,7 @@ export function pageState(tab: BrowserTab, snapshot?: string): string {
 		`- Page Title: ${tab.contents.getTitle()}`,
 		...(snapshot === undefined
 			? []
-			: ["- Page Snapshot:", "```yaml", snapshot, "```"]),
+			: ["- Page Snapshot:", fencedCode(snapshot, "yaml")]),
 	].join("\n");
 }
 
@@ -1162,20 +1204,19 @@ function containerFields(container: BrowserContainer): {
 	readonly containerName?: string;
 	readonly folder?: string;
 } {
+	const name = keeps(container)
+		? FULL_SESSION_NAME
+		: givenContainerName(container);
 	return {
 		incognito: !keeps(container),
 		container: container.number,
-		...(container.kind === "secret" && container.of !== undefined
-			? { containerName: container.of.name }
-			: {}),
+		// What `--container` takes for it.
+		...(name === undefined ? {} : { containerName: name }),
 		...(container.kind === "local" ? { folder: container.folder } : {}),
 	};
 }
 
-function openedWords(one: {
-	readonly popup?: true;
-	readonly opener?: number;
-}): string {
+function openedWords(one: OpenedBy): string {
 	if (one.popup === true)
 		return one.opener === undefined
 			? " (ポップアップ)"

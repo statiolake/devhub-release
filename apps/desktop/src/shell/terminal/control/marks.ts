@@ -6,13 +6,14 @@
  * (`pointedLinks.ts`). Never a DOM selection.
  */
 
+import { rowsOfRange } from "../../../model/terminalSelection";
 import type { ControlToPage } from "../../../ipc/terminalControl";
 import { foundOnRows, type FoundAt } from "../../../model/terminalFind";
 import type { FindOptions } from "../../../model/find";
 import type { FindHears } from "../../find/engine";
 import { surfaceBridge } from "../surfaceBridge";
 import type { TerminalDisplay } from "./display";
-import { spanRows, type CellLink } from "./links";
+import { type CellLink } from "./links";
 import {
   scrollModeKey,
   scrollModeSelection,
@@ -141,7 +142,7 @@ export class TerminalMarks {
           : [],
       underline:
         this.#hover !== undefined && r !== undefined
-          ? spanRows(this.#hover, r.width)
+          ? [...rowsOfRange(this.#hover, r.width)]
           : [],
     });
   }

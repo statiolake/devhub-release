@@ -28,7 +28,7 @@
 
 import { range } from "../core/types";
 import { askServers, type ServersAsked } from "./serverFailures";
-import type { InlineItem } from "../../model/languageRequests";
+import type { InlineItem, Indentation } from "../../model/languageRequests";
 import type { AcceptedItem, InlineSuggestions } from "../core/languageFeatures";
 import { inlineInternals, monaco } from "../monaco/load";
 
@@ -48,10 +48,7 @@ export type InlineEvent =
 
 export interface InlineOptions extends ServersAsked {
   /** The buffer's `editor.indent_width` and `editor.insert_spaces`, for the server's formatting options. */
-  indent(model: monaco.editor.ITextModel): {
-    readonly tabSize: number;
-    readonly insertSpaces: boolean;
-  };
+  indent(model: monaco.editor.ITextModel): Indentation;
   /** Tell `item`'s server what happened to it. */
   event(
     model: monaco.editor.ITextModel,

@@ -23,8 +23,10 @@
  *   only cycle or dismiss are logged as nothing.
  */
 
+import { primaryOf, posEquals, leavesInsert } from "../types";
+import type { InlinePart } from "../languageFeatures";
 import type { HookContext, InsertContext, Pos } from "../context";
-import { noLanguageServer } from "../languageFeatures";
+import { serves } from "../languageFeatures";
 import { onMac } from "../entryKeys";
 import { defineHook, defineInsertAction, defineState } from "../registry";
 import { acceptedLog } from "./completion";
@@ -41,14 +43,17 @@ export const inlineAt = defineState<Pos | "accepted" | null>({
 });
 
 function primary(ctx: HookContext | InsertContext): Pos {
-  return ctx.cursors.cursors[ctx.cursors.primary]!.head;
+  return primaryOf(ctx.cursors).head;
+}
+
+/** The ghost text goes, and what was asked for of it. */
+function dismiss(ctx: HookContext | InsertContext): void {
+  ctx.inline.dismiss();
+  ctx.set(inlineAt, null);
 }
 
 /** Accept `part` of the ghost text and log what it typed; `false` when none is shown. */
-export function acceptInline(
-  ctx: InsertContext,
-  part: "all" | "word" | "line",
-): boolean {
+export function acceptInline(ctx: InsertContext, part: InlinePart): boolean {
   if (!ctx.inline.shown()) return false;
   const item = ctx.inline.accept(part);
   if (item === undefined) return false;
@@ -68,10 +73,7 @@ export const inlineAcceptWord = defineInsertAction({
 
 function cycle(ctx: InsertContext, by: 1 | -1): void {
   ctx.logAs([]);
-  if (!ctx.features.provides("inlineCompletion")) {
-    ctx.error(noLanguageServer(ctx, "inlineCompletion"));
-    return;
-  }
+  if (!serves(ctx, "inlineCompletion")) return;
   if (ctx.cursors.cursors.length > 1) return;
   ctx.set(inlineAt, primary(ctx));
   ctx.inline.cycle(by);
@@ -101,13 +103,9 @@ export const inlineDismiss = defineInsertAction({
   modes: ["insert"],
   run(ctx) {
     ctx.logAs([]);
-    ctx.inline.dismiss();
-    ctx.set(inlineAt, null);
+    dismiss(ctx);
   },
 });
-
-const same = (a: Pos, b: Pos): boolean =>
-  a.lineNumber === b.lineNumber && a.column === b.column;
 
 export const inlineTyped = defineHook({
   id: "inline.typed",
@@ -133,9 +131,8 @@ export const inlineTyped = defineHook({
       return;
     }
     // A move: what was shown, or asked for, is for another place.
-    if (ctx.cursors.cursors.length > 1 || !same(at, primary(ctx))) {
-      ctx.inline.dismiss();
-      ctx.set(inlineAt, null);
+    if (ctx.cursors.cursors.length > 1 || !posEquals(at, primary(ctx))) {
+      dismiss(ctx);
     }
   },
 });
@@ -144,7 +141,7 @@ export const inlineCloseOnLeaving = defineHook({
   id: "inline.closeOnLeaving",
   on: "mode",
   run(ctx, event) {
-    if (event.from !== "insert" || event.to === "insert") return;
+    if (!leavesInsert(event)) return;
     if (ctx.get(inlineAt) !== null || ctx.inline.shown()) ctx.inline.dismiss();
     ctx.set(inlineAt, null);
   },

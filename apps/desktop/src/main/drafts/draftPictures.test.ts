@@ -1,5 +1,6 @@
 /** The pictures attached to what was not sent: kept with it, and gone with it. */
 
+import { anAgentId } from "../../model/ids.testKit.js";
 import { sessionId } from "../../model/ids.js";
 import {
 	existsSync,
@@ -24,8 +25,8 @@ let folder: string;
 let agents: Set<string>;
 const session = { cli: "claude", session: sessionId("s-1") };
 let sessions: Map<string, typeof session>;
-const one: DraftFor = { kind: "agent", agentId: "agent-1" };
-const two: DraftFor = { kind: "agent", agentId: "agent-2" };
+const one: DraftFor = { kind: "agent", agentId: anAgentId("agent-1") };
+const two: DraftFor = { kind: "agent", agentId: anAgentId("agent-2") };
 
 beforeEach(() => {
 	folder = makeScratchDir("draft-pictures");
@@ -145,7 +146,7 @@ describe("a draft's pictures", () => {
 		// Read by its page as it was closed.
 		expect(drafts.addPicture(one, given("late"))).toBeUndefined();
 		drafts.addPicture(two, given("b"));
-		expect(drafts.reopened("agent-2", session)).toEqual({
+		expect(drafts.reopened(anAgentId("agent-2"), session)).toEqual({
 			words: "",
 			pictures: [given("a"), given("late")],
 		});
@@ -164,6 +165,16 @@ describe("a draft's pictures", () => {
 			expect(files()).toEqual([]);
 			expect(readdirSync(join(folder, `${pictures}.corrupt`))).toEqual([file]);
 		}
+	});
+
+	it("go when no draft names them, and a file DevHub did not put there stays", () => {
+		const drafts = started();
+		drafts.addPicture(one, given("a"));
+		writeFileSync(join(folder, pictures, "notes.txt"), "x");
+		drafts.set(one, "");
+		started();
+		drafts.kept(one, pendingId("m-0"));
+		expect(files()).toContain("notes.txt");
 	});
 
 	it("are removed with a conversation that is gone, and with a draft past the closed ones kept", () => {
@@ -188,7 +199,7 @@ describe("a draft's pictures", () => {
 
 	it("leave no file no draft names, one left by an earlier run neither", () => {
 		started().addPicture(one, given("a"));
-		writeFileSync(join(folder, pictures, "left"), "");
+		writeFileSync(join(folder, pictures, "a".repeat(64)), "");
 		started();
 		expect(files()).toHaveLength(1);
 	});

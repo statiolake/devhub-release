@@ -6,9 +6,8 @@
  * (`main/pane/editorPages.ts`).
  */
 
-import type { EditorWindowWire } from "../ipc/editor.js";
 import { readStored, type StoredBuffer } from "./editorSessionFile.js";
-import { pathBelow } from "./pathWithin.js";
+import { pathFrom } from "./pathWithin.js";
 import { machineFile, type FileRef } from "./workspaceFile.js";
 
 /**
@@ -58,7 +57,7 @@ export function bufferTitle(entry: TitledBuffer, root: string): string {
   const { file } = entry;
   if (file === undefined) return NO_NAME;
   if (file.on === "toolchain") return writtenFile(file);
-  return pathBelow(file.path, root) || file.path;
+  return pathFrom(file.path, root);
 }
 
 /** What a close, a re-read or `:bd` would lose: the one sentence for all of them. */
@@ -88,7 +87,7 @@ export function windowTold(
     readonly modified: boolean;
   },
   root: string,
-): EditorWindowWire {
+): EditorWindow {
   const { file } = buffer;
   return {
     id: String(id),
@@ -109,10 +108,10 @@ export function windowTold(
  * Undefined: it may close. The one rule, for the page and for the tree.
  */
 export function closeLoses(
-  windows: readonly EditorWindowWire[],
+  windows: readonly EditorWindow[],
   window: string,
   closing: readonly string[],
-): EditorWindowWire | undefined {
+): EditorWindow | undefined {
   const one = windows.find((w) => w.id === window);
   if (one?.modified !== true) return undefined;
   const left = windows.some(
@@ -130,7 +129,7 @@ export function keptWindows(
   raw: string | undefined,
   root: string,
   modified: ReadonlySet<number>,
-): readonly EditorWindowWire[] {
+): readonly EditorWindow[] {
   const stored = readStored(raw);
   if (stored === undefined) return [];
   const buffers = new Map(stored.buffers.map((one) => [one.number, one]));
@@ -141,4 +140,23 @@ export function keptWindows(
       root,
     ),
   );
+}
+
+/**
+ * One window of an Editor page, as the page says its windows
+ * (`tellEditorWindows`): the subject of its place in the Workspace's tree
+ * (`main/pane/editorPages.ts`), what the place is called (its buffer's
+ * name), and its buffer, by number, with whether it is modified: closing
+ * the last windows on a modified buffer is refused.
+ */
+export interface EditorWindow {
+  /** The window's number, as the subject id its place shows. */
+  readonly id: string;
+  readonly label: string;
+  readonly buffer: number;
+  readonly modified?: true;
+  /** Its buffer's file, on the machine or in the container; absent for a buffer of no file. */
+  readonly file?: FileRef;
+  /** It shows the file tree (`session/ownBuffers.ts`). */
+  readonly files?: true;
 }

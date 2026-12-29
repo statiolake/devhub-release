@@ -5,7 +5,7 @@
  * `devhub --tell perf`.
  */
 
-import { monitorEventLoopDelay } from "node:perf_hooks";
+import { LoopDelay } from "./loopDelay.js";
 import {
 	Ring,
 	type MainPerf,
@@ -19,19 +19,15 @@ const KEPT_REQUEST_MS = 4;
 const LAG_TICK_MS = 100;
 const KEPT_LAG_MS = 30;
 
-/** The loop delay histogram's sampling: what it reads beyond this is lateness. */
-const DELAY_RESOLUTION_MS = 20;
-
 const requests = new Ring<PerfRequest>(400);
 const lags = new Ring<PerfLag>(200);
-let delay: ReturnType<typeof monitorEventLoopDelay> | undefined;
+let delay: LoopDelay | undefined;
 let ticking: ReturnType<typeof setInterval> | undefined;
 
 /** Start watching main's event loop (once; it never keeps the process up). */
 export function startMainPerf(): void {
 	if (ticking !== undefined) return;
-	delay = monitorEventLoopDelay({ resolution: DELAY_RESOLUTION_MS });
-	delay.enable();
+	delay = new LoopDelay();
 	let last = Date.now();
 	ticking = setInterval(() => {
 		const now = Date.now();
@@ -47,21 +43,9 @@ export function requestAnswered(channel: string, at: number, ms: number): void {
 	if (ms >= KEPT_REQUEST_MS) requests.add({ at, channel, ms });
 }
 
-/** A sample of the histogram (ns, the sampling's own interval in it) as lateness in ms. */
-function late(ns: number): number {
-	return Math.max(0, ns / 1e6 - DELAY_RESOLUTION_MS);
-}
-
 /** Main's rings as they stand. */
 export function mainPerf(): MainPerf {
-	const loop =
-		delay === undefined || delay.count === 0
-			? undefined
-			: {
-					p50: late(delay.percentile(50)),
-					p99: late(delay.percentile(99)),
-					max: late(delay.max),
-				};
+	const loop = delay?.read();
 	return {
 		requests: requests.entries(),
 		lags: lags.entries(),

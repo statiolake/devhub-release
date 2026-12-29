@@ -1,5 +1,7 @@
 /** The person's comments on a page, under its toolbar. */
 
+import { leavesBy } from "../components/shell/leavesBy";
+import { CHOOSE_COMMENTS_TO, NO_COMMENTS_TO } from "../../ipc/pageHost";
 import { withKeys } from "../../model/keyNotation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
@@ -13,6 +15,9 @@ import { useKeysByLine } from "../model/keysByLine";
 import { submitKeys, submitsField } from "../../editor/page/personKeymap";
 import type { BrowserCommandId } from "../../model/browserCommands";
 import { Cross, Give, Pick } from "./browserIcons";
+import { pageName } from "./pageName";
+
+const COMMENT_AS_CHOSEN = "コメントは選んだときの内容で送信できます。";
 
 /**
  * What a comment with no pin on the page in front says of itself, and the
@@ -25,13 +30,13 @@ function commentWhere(
     case "here":
       return undefined;
     case "elsewhere": {
-      const label = `場所: ${item.title === "" ? item.url : item.title}`;
+      const label = `場所: ${pageName(item)}`;
       return { label, why: label };
     }
     case "gone":
       return {
         label: "現在はページ上にない",
-        why: "選んだあとにページが変わり、この要素は見つかりません。コメントは選んだときの内容で送信できます。",
+        why: `選んだあとにページが変わり、この要素は見つかりません。${COMMENT_AS_CHOSEN}`,
       };
     case "undrawn":
       return {
@@ -41,7 +46,7 @@ function commentWhere(
     case "unreachable":
       return {
         label: "枠の中が見えない",
-        why: "この要素があった枠（iframe）は、今は別のサイトのページか sandbox の付いたページを表示しています。DevHub からは中が見えないので、要素を探せません。コメントは選んだときの内容で送信できます。",
+        why: `この要素があった枠（iframe）は、今は別のサイトのページか sandbox の付いたページを表示しています。DevHub からは中が見えないので、要素を探せません。${COMMENT_AS_CHOSEN}`,
       };
   }
 }
@@ -161,10 +166,7 @@ export function Comments({
       onKeyDown={(event) => {
         // The drawer's own Esc while picking, as a picker's: picking stops
         // (`browser_stop`, what `Esc` over the page runs).
-        if (event.key === "Escape" && comments.picking) {
-          event.preventDefault();
-          run("browser_stop");
-        }
+        if (comments.picking && leavesBy(event)) run("browser_stop");
       }}
     >
       {comments.picking ? (
@@ -252,7 +254,7 @@ export function Comments({
           <div className="browser-comments-actions">
             <span className="browser-comments-to">
               {comments.to === undefined
-                ? "送信先が決まりません。会話のできるエージェントを始めるか、送る相手を一度選んでください"
+                ? `${NO_COMMENTS_TO}${CHOOSE_COMMENTS_TO}`
                 : `${String(items.length)} 件を ${comments.to} へ`}
             </span>
             <button

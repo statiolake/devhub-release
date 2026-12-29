@@ -33,16 +33,10 @@ import {
  */
 export type TurnStart = TurnStartParams & { readonly permissions?: string };
 
-interface Chosen {
-	model: string | undefined;
-	effort: string | undefined;
-	mode: string | undefined;
-}
+type Chosen = Record<SettingName, string | undefined>;
 
-interface ThreadDefaults {
+interface ThreadDefaults extends Readonly<Chosen> {
 	readonly model: string;
-	readonly effort: string | undefined;
-	readonly mode: string | undefined;
 	readonly cwd: string;
 	/** What its workspace-write sandbox gives, where it opened on one. */
 	readonly workspace: WorkspaceWrite | undefined;

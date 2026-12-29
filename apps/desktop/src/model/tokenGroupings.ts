@@ -3,6 +3,8 @@
  * The Token Manager window and `devhub --tell usage` offer the same. Pure.
  */
 
+import { isOneOf } from "./oneOf.js";
+
 /** What a report's rows are. */
 export const TOKEN_GROUPINGS = [
   "agent",
@@ -18,9 +20,9 @@ export const TOKEN_VIEWS = ["raw", "weighted"] as const;
 export type TokenView = (typeof TOKEN_VIEWS)[number];
 
 export function isTokenGrouping(text: string): text is TokenGrouping {
-  return (TOKEN_GROUPINGS as readonly string[]).includes(text);
+  return isOneOf(TOKEN_GROUPINGS, text);
 }
 
 export function isTokenView(text: string): text is TokenView {
-  return (TOKEN_VIEWS as readonly string[]).includes(text);
+  return isOneOf(TOKEN_VIEWS, text);
 }

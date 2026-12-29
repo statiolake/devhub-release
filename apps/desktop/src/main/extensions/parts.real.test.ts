@@ -7,6 +7,9 @@
  * (here the same program's core in this process), and is in its log.
  */
 
+import { git } from "../../model/git.testKit.js";
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import { execFileSync } from "node:child_process";
 import {
@@ -26,34 +29,24 @@ import {
 	type OwnedProcess,
 } from "../ownedProcess.testKit.js";
 import { Broker } from "../../extensionHost/broker/broker.js";
-import { ExtensionHost } from "../../extensionHost/host.js";
 import { PartContext } from "../../extensionHost/parts/context.js";
 import type { BrokerExtension } from "../../ipc/extensionBroker.js";
-import {
-	channelOfPort,
-	RpcPeer,
-	type ExtensionHostEndWire,
-	type ExtensionHostStateWire,
-} from "../../ipc/extensionHost.js";
+import { channelOfPort, RpcPeer } from "../../ipc/extensionHost.js";
 import { EXTENSION_API_VERSION } from "../../model/extensions/apiMembers.js";
 import { parseManifest } from "../../model/extensions/manifestCheck.js";
 import { deliverHostScript } from "../extensionHosts/delivery.js";
-import {
-	ExtensionHosts,
-	type MeshChannel,
-	type MeshPort,
-	type PageEnds,
-	type UiHostProcess,
-} from "../extensionHosts/hosts.js";
+import { ExtensionHosts, type MeshPort } from "../extensionHosts/hosts.js";
 import {
 	realHosts,
 	type RealHosts,
+	inProcessUiHost,
+	TestPage,
 } from "../extensionHosts/realHosts.fixture.js";
 import { LocalRuntime } from "../runtime/local.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import { asked } from "./approval.js";
 import { deliverExtension } from "./deliver.js";
-import { sha256Of } from "./install.js";
+import { sha256Hex } from "../../model/sha256.js";
 import { makeTgz } from "./tgz.fixture.js";
 
 const FAKE_SERVER = fileURLToPath(
@@ -179,18 +172,9 @@ beforeAll(async () => {
 	// The Workspace's folder is a linked worktree of a repository beside it.
 	const checkout = join(scratch, "checkout");
 	mkdirSync(checkout);
-	const git = (...args: string[]) =>
-		execFileSync(
-			"git",
-			["-c", "user.name=t", "-c", "user.email=t@t", ...args],
-			{
-				cwd: checkout,
-				stdio: "ignore",
-			},
-		);
-	git("init", "-q", "-b", "main");
-	git("commit", "-q", "--allow-empty", "-m", "one");
-	git("worktree", "add", "-q", "-b", "work", folder);
+	git(checkout, "init", "-q", "-b", "main");
+	git(checkout, "commit", "-q", "--allow-empty", "-m", "one");
+	git(checkout, "worktree", "add", "-q", "-b", "work", folder);
 	// A package.json above the extension saying "module" is outside a
 	// part's read grant: it does not make the CommonJS part ESM.
 	writeFileSync(join(scratch, "package.json"), '{ "type": "module" }\n');
@@ -212,31 +196,6 @@ afterAll(async () => {
 	await fixture.dispose();
 	rmSync(scratch, { recursive: true, force: true });
 });
-
-class TestPage implements PageEnds {
-	readonly peers = new Map<string, RpcPeer>();
-	readonly states: ExtensionHostStateWire[] = [];
-
-	deliver(end: ExtensionHostEndWire, port: MeshChannel["port1"]): void {
-		const key = end.peer.kind === "ui" ? "ui" : end.peer.roles.join("+");
-		this.peers.get(key)?.close();
-		this.peers.set(
-			key,
-			new RpcPeer(channelOfPort(port), { name: key, anomaly: () => undefined }),
-		);
-	}
-	state(state: ExtensionHostStateWire): void {
-		this.states.push(state);
-	}
-	stateOf(roles: string): ExtensionHostStateWire["state"] | undefined {
-		return this.states.filter((s) => s.roles.join("+") === roles).at(-1)?.state;
-	}
-	ui(): RpcPeer {
-		const found = this.peers.get("ui");
-		if (found === undefined) throw new Error("the page has no end to ui");
-		return found;
-	}
-}
 
 interface Run {
 	readonly hosts: ExtensionHosts;
@@ -265,44 +224,25 @@ function run(
 	let extension: BrokerExtension;
 	const manifest = parseManifest(JSON.stringify(MANIFEST));
 	if (!manifest.ok) throw new Error("the sample's manifest is refused");
-	extension = {
+	extension = aBrokerExtension({
 		repository: REPOSITORY,
 		manifest: manifest.manifest,
-		tag: "v1.0.0",
-		// Allowed in Settings ▸ Extensions: only an allowed one is configured.
+		tag: "v1.0.0", // Allowed in Settings ▸ Extensions: only an allowed one is configured.
 		approved: asked(manifest.manifest),
-		grants: [],
 		directory: extensionDirectory,
-		secrets: {},
-	};
+	});
 	const broker = new Broker({
 		now: () => performance.now(),
 		log: () => undefined,
 	});
 	broker.serve("clipboard.read", () => "clipboard text");
 	broker.redactions.add("SECRET-123");
-	let uiHost: ExtensionHost | undefined;
 	let resolveUi!: (context: PartContext) => void;
 	const ui = new Promise<PartContext>((resolve) => (resolveUi = resolve));
-	const launchUiHost = (): UiHostProcess => {
-		uiHost = new ExtensionHost({
-			roles: ["ui"],
-			pid: process.pid,
-			node: process.version,
-			digest: fixture.script.sha256,
-			now: () => performance.now(),
-			stderr: () => undefined,
-			attach: (peer, rpc, place) => broker.attach(peer, rpc, place),
-		});
-		const host = uiHost;
-		return {
-			connect: (message, port) =>
-				host.connect(message.peer, channelOfPort(port), message.place),
-			onExit: () => undefined,
-			kill: () => host.closeAll(),
-			lastStderr: () => "",
-		};
-	};
+	const launchUiHost = () =>
+		inProcessUiHost(fixture.script.sha256, (peer, rpc, place) =>
+			broker.attach(peer, rpc, place),
+		);
 	/** The runner's Worker for the ui part (the runner's), here in this process. */
 	const runUi = (repository: string, port: MeshPort): Promise<void> => {
 		const rpc = new RpcPeer(channelOfPort(port), {
@@ -359,7 +299,7 @@ function run(
 			deliver: async (_repository, place) =>
 				place.id === local
 					? extensionDirectory
-					: (await deliverExtension(place, sha256Of(tgz), tgz)).directory,
+					: (await deliverExtension(place, sha256Hex(tgz), tgz)).directory,
 			runUi,
 			service: () => Promise.resolve(null),
 			files: () => Promise.resolve([]),
@@ -367,7 +307,7 @@ function run(
 		},
 		places: () =>
 			Promise.resolve({
-				info: { id: "w1", label: "w1", folder, machine: where },
+				info: { id: aWorkspaceId("w1"), label: "w1", folder, machine: where },
 				machine,
 				toolchain,
 			}),
@@ -396,7 +336,7 @@ function run(
 	hosts.start();
 	running = hosts;
 	const page = new TestPage();
-	hosts.attachPage("w1", page);
+	hosts.attachPage(aWorkspaceId("w1"), page);
 	return {
 		hosts,
 		broker,
@@ -470,7 +410,7 @@ describe.each([
 		// `startup` from the page: the ui part with the others (already
 		// started by their hosts' startup); nothing asks the person.
 		const { activated } = await page
-			.ui()
+			.peer("ui")
 			.request("ext/activate", { event: "startup" }, 60_000);
 		expect(activated.map((part) => part.role).sort()).toEqual([
 			"machine",
@@ -522,7 +462,7 @@ describe.each([
 				timeout: STARTS_MS,
 			})
 			.not.toBe(pid);
-		const info = await page.ui().request("ext/info", { name: "sample" });
+		const info = await page.peer("ui").request("ext/info", { name: "sample" });
 		const machineInfo = info.parts.find((part) => part.role === "machine");
 		expect(machineInfo?.instances).toEqual([
 			{ workspace: "w1", place: machinePlace, state: "running" },
@@ -530,7 +470,9 @@ describe.each([
 
 		// The log: every call, no secret, no text body.
 		await call(ui, "machine", "secret");
-		const { lines } = await page.ui().request("ext/log", { name: "sample" });
+		const { lines } = await page
+			.peer("ui")
+			.request("ext/log", { name: "sample" });
 		const text = lines.join("\n");
 		expect(text).toContain("ui@local - part.call(machine.hello");
 		expect(text).toContain(
@@ -542,7 +484,7 @@ describe.each([
 		expect(text).toContain(
 			`machine@${machinePlace} clipboard.read clipboard.read() done`,
 		);
-		expect(text).toContain("exited with code 3");
+		expect(text).toContain("ended with exit code 3");
 		expect(text).toContain("the token is ●●●● (10 文字)");
 		expect(text).not.toContain("SECRET-123");
 		expect(text).not.toContain("clipboard text");
@@ -599,10 +541,10 @@ describe("a part's own server (decision 14)", () => {
 		await expect
 			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })
 			.toBe("running");
-		await page.ui().request("ext/activate", { event: "startup" }, 60_000);
+		await page.peer("ui").request("ext/activate", { event: "startup" }, 60_000);
 		const ui = await setup.ui;
 		// A document of its language starts it.
-		page.peers.get("machine+toolchain")!.notify("doc/open", {
+		page.peer("machine+toolchain").notify("doc/open", {
 			doc: 1,
 			file: { on: "machine", path: join(folder, "main.rs") },
 			language: "rust",
@@ -613,7 +555,7 @@ describe("a part's own server (decision 14)", () => {
 		await expect
 			.poll(
 				async () =>
-					(await page.peers.get("machine+toolchain")!.request("lsp/info", null))
+					(await page.peer("machine+toolchain").request("lsp/info", null))
 						.instances[0]?.state,
 				{ timeout: STARTS_MS },
 			)

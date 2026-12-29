@@ -26,6 +26,7 @@
  * is neither has no entry.
  */
 
+import type { Agent } from "./agent.js";
 import { isRecord } from "./record.js";
 import { isSessionId, type SessionId } from "./ids.js";
 import { FOLLOWED, type SessionNameKind } from "./agentProfile.js";
@@ -52,6 +53,7 @@ import {
   type Read,
   type ReadBy,
 } from "./stateReading.js";
+import { DAY_MS } from "./clock.js";
 
 /** A session's id, checked as the one a CLI is started on is. */
 export const cliSession = checked(text, isSessionId, "a session's id");
@@ -65,8 +67,7 @@ export const SESSION_NAMES_LIMIT = 1000;
 export const SESSION_META_LIMIT = 500;
 /** A session's entry nothing has written for this long is forgotten. */
 export const SESSION_META_MAX_AGE_DAYS = 180;
-export const SESSION_META_MAX_AGE_MS =
-  SESSION_META_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+export const SESSION_META_MAX_AGE_MS = SESSION_META_MAX_AGE_DAYS * DAY_MS;
 /**
  * The file's version. 2: a session may have a name alone, which a DevHub of
  * version 1 would leave out at its next write. Version 1 reads as it is.
@@ -180,11 +181,16 @@ export function rememberSessionMeta(
 }
 
 /** What an Agent that goes on with a session is given back of it. */
-export interface GivenBack {
-  /** The name a person gave the Agent before it; absent: this one keeps what it is called. */
-  readonly name?: string;
+export interface GivenBack extends Pick<SessionMetaRecord, "name" | "meta"> {
+  readonly managed: boolean;
+}
+
+/** Whether `agent` has neither pairs nor the managed flag: only then is it given back a session's (`givenBack`). */
+export function hasNoneOfItsOwn(agent: {
   readonly meta: AgentMeta;
   readonly managed: boolean;
+}): boolean {
+  return Object.keys(agent.meta).length === 0 && !agent.managed;
 }
 
 /**
@@ -195,15 +201,11 @@ export interface GivenBack {
  */
 export function givenBack(
   record: SessionMetaRecord | undefined,
-  agent: {
-    readonly named: boolean;
-    readonly meta: AgentMeta;
-    readonly managed: boolean;
-  },
+  agent: Pick<Agent, "named" | "meta" | "managed">,
 ): GivenBack | undefined {
   if (record === undefined) return undefined;
   const name = record.named === true && !agent.named ? record.name : undefined;
-  const bare = Object.keys(agent.meta).length === 0 && !agent.managed;
+  const bare = hasNoneOfItsOwn(agent);
   if (name === undefined && !bare) return undefined;
   return {
     ...(name === undefined ? {} : { name }),

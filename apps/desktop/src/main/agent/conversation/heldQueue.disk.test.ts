@@ -1,11 +1,13 @@
 /** A disk that refuses what became of a held message, once its line is written. */
 
+import { HandClock } from "../../../model/clock.testKit.js";
+import { agentIdWritten } from "../../../model/ids.js";
+import { anAgentId } from "../../../model/ids.testKit.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { pendingId } from "../../../model/conversation.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import {
 	answeringCli,
-	AwakeClock,
 	heldFile,
 	openedAgain,
 	settle,
@@ -36,7 +38,7 @@ const said = (host: FakeHost) =>
 async function onAFullDisk() {
 	vi.spyOn(console, "error").mockImplementation(() => undefined);
 	const file = heldFile();
-	const clock = new AwakeClock(1_800_000_000_000);
+	const clock = new HandClock(1_800_000_000_000);
 	const disk = { full: true };
 	const held: HeldKeeping = {
 		get kept() {
@@ -103,18 +105,28 @@ it("a DevHub opened again before it was kept holds the message, and does not wri
 it("a record that could not be written is not taken for kept: set again, it is written", () => {
 	const folder = makeTempDir("records-");
 	const path = join(folder, "held.json");
-	const kind = { key: "held", lost: "", decode: (value: unknown) => value };
-	const { records } = AgentRecords.load(path, kind, () => new Set(["a"]));
-	records.set("a", [pendingId("one")]);
+	const kind = {
+		key: "held",
+		called: "",
+		lost: "",
+		id: agentIdWritten,
+		decode: (value: unknown) => value,
+	};
+	const { records } = AgentRecords.load(
+		path,
+		kind,
+		() => new Set([anAgentId("a")]),
+	);
+	records.set(anAgentId("a"), [pendingId("one")]);
 	rmSync(folder, { recursive: true });
 	writeFileSync(folder, "no folder any more");
 	expect(() => {
-		records.set("a", []);
+		records.set(anAgentId("a"), []);
 	}).toThrow();
-	expect(records.get("a")).toEqual(["one"]);
+	expect(records.get(anAgentId("a"))).toEqual(["one"]);
 	rmSync(folder);
 	mkdirSync(folder);
-	records.set("a", []);
+	records.set(anAgentId("a"), []);
 	expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({
 		held: { a: [] },
 	});

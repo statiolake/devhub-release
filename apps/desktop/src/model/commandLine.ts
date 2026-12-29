@@ -75,6 +75,9 @@ import { commandNameRefusal, namedBy, readLineHead } from "./lineHead.js";
 import { noSuchCommand } from "./noSuchCommand.js";
 import { bestFirst, matching, movedTo, type ListReader } from "./picker.js";
 
+/** What a line with no command in it is refused with. */
+const NO_COMMAND = "コマンドがありません";
+
 export type { CandidateSource } from "./schema.js";
 
 export interface Parameter {
@@ -242,7 +245,7 @@ export function readHead(table: CommandTable, line: string): Head {
     refused:
       error ??
       (word === ""
-        ? "コマンドがありません"
+        ? NO_COMMAND
         : commandNameRefusal(
             matches.length > 1 ? typed : word,
             matches.length,
@@ -430,6 +433,10 @@ function lineAsksForHelp(line: string, from: number): boolean {
   return asksForHelp(words);
 }
 
+const unclosed = (quote: string | undefined) => ({
+  error: `${quote ?? ""} が閉じていません`,
+});
+
 /** The value at `i` of the line, written as `schema` is. */
 function valueAt(line: string, i: number, schema: Schema): Value {
   if (isStructured(schema) && (line[i] === "{" || line[i] === "[")) {
@@ -448,7 +455,7 @@ function valueAt(line: string, i: number, schema: Schema): Value {
   return {
     read:
       word.open !== undefined
-        ? { error: `${word.open} が閉じていません` }
+        ? unclosed(word.open)
         : word.quoted
           ? coerceString(schema, word.text)
           : coerceWord(schema, word.text),
@@ -473,7 +480,7 @@ function jsonEnd(line: string, i: number): number | { error: string } {
       if (depth === 0) return j + 1;
     }
   }
-  return { error: `${line[i]} が閉じていません` };
+  return unclosed(line[i]);
 }
 
 interface Word {
@@ -1008,7 +1015,7 @@ export function whoRuns(
   }
   if (command !== undefined)
     return { kind: "refused", message: needsAnEditor(command.name) };
-  return { kind: "refused", message: head.refused ?? "コマンドがありません" };
+  return { kind: "refused", message: head.refused ?? NO_COMMAND };
 }
 
 /**
@@ -1216,6 +1223,13 @@ export interface Completions {
   readonly to: number;
   readonly items: readonly LineCompletion[];
 }
+
+/** Nothing to offer at `caret`. */
+export const noCompletions = (caret: number): Completions => ({
+  from: caret,
+  to: caret,
+  items: [],
+});
 
 /** The values a dynamic set has now (files, buffers, …), given what is typed. */
 export type CandidateLookup = (
@@ -1434,7 +1448,7 @@ export function complete(
     };
   const command = head.command;
   if (command === undefined || command.ownLine === true)
-    return { from: caret, to: caret, items: [] };
+    return noCompletions(caret);
   const offers = signaturesOf(command).flatMap((signature) => {
     const parts = new LineParts(before, head.nameEnd);
     const { given, place } = walk(signature, parts, true);
@@ -1455,13 +1469,19 @@ export function complete(
   };
 }
 
+/** What the text from `from` on may be completed to. */
+interface LineOffer {
+  readonly from: number;
+  readonly items: readonly LineCompletion[];
+}
+
 /** What one signature expects where it stands, and what of the line that replaces. */
 function offered(
   signature: Signature,
   place: Place,
   before: string,
   candidates: CandidateLookup,
-): { readonly from: number; readonly items: readonly LineCompletion[] } {
+): LineOffer {
   const typed = before.slice(place.start);
   if (typed.startsWith("-") && place.flagValue === undefined) {
     const equals = typed.indexOf("=");
@@ -1501,7 +1521,7 @@ function valueOffered(
   before: string,
   start: number,
   candidates: CandidateLookup,
-): { readonly from: number; readonly items: readonly LineCompletion[] } {
+): LineOffer {
   const typed = before.slice(start);
   if (schema === undefined) return { from: start, items: [] };
   if (schema.type === "object" && typed.startsWith("{")) {

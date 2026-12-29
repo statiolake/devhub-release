@@ -19,7 +19,6 @@ import {
   unbindAgent,
 } from "./taskAgents.js";
 import {
-  completeTask,
   editTask,
   checkIssueUrl,
   linkPull,
@@ -52,7 +51,6 @@ describe("a task's record", () => {
         2,
       ).rev,
     ).toBe(2);
-    expect(completeTask(task, undefined, 2).rev).toBe(2);
     expect(() => checkEstimate("XL")).toThrow(
       /--estimate には S、M、L を渡してください/u,
     );

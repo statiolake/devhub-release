@@ -21,6 +21,8 @@
  * CSS pixels out — so the geometry is tested without a canvas.
  */
 
+import { inRanges } from "../../model/terminalCells";
+
 export type GlyphKind = "box" | "block" | "powerline" | "icon";
 
 /**
@@ -91,7 +93,7 @@ export const NERD_ICONS: readonly (readonly [number, number])[] = [
 ];
 
 function isNerdIcon(cp: number): boolean {
-  return NERD_ICONS.some(([first, last]) => cp >= first && cp <= last);
+  return inRanges(NERD_ICONS, cp);
 }
 
 /** What kind of character the painter treats specially, if any. */
@@ -245,14 +247,10 @@ function armShapes(arms: Arms, dashes: number, g: Grid): GlyphShape[] {
   const hWeights = [arms.e, arms.w].filter((w) => w > 0);
   const vDouble = vWeights.includes(3);
   const hDouble = hWeights.includes(3);
-  const vT = Math.max(
-    0,
-    ...vWeights.map((w) => (w === 3 ? band : thickness(w, L))),
-  );
-  const hT = Math.max(
-    0,
-    ...hWeights.map((w) => (w === 3 ? band : thickness(w, L))),
-  );
+  const across = (weights: readonly number[]) =>
+    Math.max(0, ...weights.map((w) => (w === 3 ? band : thickness(w, L))));
+  const vT = across(vWeights);
+  const hT = across(hWeights);
   // The vertical lines' x (band start for doubles), the horizontal ones' y.
   const xa = g.vStart(band);
   const xb = xa + 2 * L;
@@ -392,12 +390,7 @@ function pathShapes(cp: number, g: Grid): GlyphShape[] {
     });
     return g.out;
   }
-  const [l, t, r, b] = [g.x0, g.y0, g.x1, g.y1].map((v) => g.css(v)) as [
-    number,
-    number,
-    number,
-    number,
-  ];
+  const [l, t, r, b] = cssEdges(g);
   const path: PathOp[] = [];
   if (cp === 0x2571 || cp === 0x2573) path.push(["M", r, t], ["L", l, b]);
   if (cp === 0x2572 || cp === 0x2573) path.push(["M", l, t], ["L", r, b]);
@@ -449,18 +442,18 @@ function blockShapes(cp: number, g: Grid): GlyphShape[] {
   return g.out;
 }
 
+/** The cell's left, top, right and bottom in CSS pixels. */
+function cssEdges(g: Grid) {
+  return [g.css(g.x0), g.css(g.y0), g.css(g.x1), g.css(g.y1)] as const;
+}
+
 /**
  * U+E0B0–E0BF, Powerline's separators, from edge to edge of the cell:
  * E0B0–E0B3 the triangles and thin arrows, E0B4–E0B7 the half circles,
  * E0B8–E0BF the slants.
  */
 function powerlineShapes(cp: number, g: Grid): GlyphShape[] {
-  const [l, t, r, b] = [g.x0, g.y0, g.x1, g.y1].map((v) => g.css(v)) as [
-    number,
-    number,
-    number,
-    number,
-  ];
+  const [l, t, r, b] = cssEdges(g);
   const my = (t + b) / 2;
   const lw = g.css(g.light);
   const inset = lw / 2;

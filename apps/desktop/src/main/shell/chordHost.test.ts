@@ -8,16 +8,11 @@
 
 import { anAgentId } from "../../model/ids.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import { browserWith } from "../../model/browserChrome.testKit.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import {
-	agentId,
-	agentProfileId,
-	workspaceId as idOf,
-} from "../../model/ids.js";
-import { scratchModel, wireOf } from "../../model/workspaces.testKit.js";
+import { codex, addRunningAgent } from "../../model/agents.testKit.js";
+import { agentId } from "../../model/ids.js";
+import type { AppModel } from "../../model/appModel.js";
+import { scratchModel } from "../../model/workspaces.testKit.js";
 import type { ChordHostParts } from "./chordHost.js";
 import { servicesWith } from "./lateServices.testKit.js";
 import type { BoardNotice } from "./noticeBoard.js";
@@ -36,28 +31,21 @@ const { chordHost } = await import("./chordHost.js");
 
 const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 /** Scratch alone, and selected. */
-const SNAPSHOT = wireOf(scratchModel());
-const W = SNAPSHOT.scratchWorkspaceId;
+const ON_SCRATCH = scratchModel();
+const W = ON_SCRATCH.scratchWorkspaceId;
 /** The same with an Agent in it, on screen. */
 const ON_AGENT = (() => {
 	const model = scratchModel();
-	addRunningAgent(
-		model,
-		idOf(model.snapshot().scratchWorkspaceId),
-		agentId(AGENT),
-		AgentProfile.create(agentProfileId("codex"), "Codex", "codex", "codex"),
-	);
-	return {
-		...wireOf(model),
-		selection: { context: { kind: "agent" as const, agentId: AGENT } },
-	};
+	addRunningAgent(model, model.scratchWorkspaceId, agentId(AGENT), codex);
+	model.selectContext({ kind: "agent", agentId: AGENT });
+	return model;
 })();
 const BROWSER = browserWith();
 
 /** The host over parts that write down what is asked of them, in order. */
 function world(
 	given: { readonly orchestrator?: object } = {},
-	standing: AppSnapshotWire = SNAPSHOT,
+	model: AppModel = ON_SCRATCH,
 ) {
 	const did: string[] = [];
 	const said: BoardNotice[] = [];
@@ -83,7 +71,10 @@ function world(
 			secrets: rows,
 			containers: rows,
 			failureAnswers: rows,
-			projection: { snapshot: () => standing },
+			model: () => model,
+			directOf: () => false,
+			machines: { silenceOf: () => ({}) },
+			repositoryStatus: { repositoryOf: () => undefined },
 			saved: { current: { recently_closed: [{}, {}] } },
 			browsers: {
 				chrome: (id: string) => (id === W ? BROWSER : undefined),
@@ -112,8 +103,10 @@ beforeEach(() => {
 });
 
 describe("what a command is resolved by", () => {
-	it("is the page's snapshot, with the browser's page and what can be reopened", () => {
-		expect(world().host.snapshot()).toMatchObject({
+	it("is the model, with the browser's page and what can be reopened", () => {
+		const { model, ...known } = world().host.ground();
+		expect(model).toBe(ON_SCRATCH);
+		expect(known).toMatchObject({
 			recentlyClosed: 2,
 			browser: BROWSER,
 			keysInPanes: true,
@@ -122,9 +115,9 @@ describe("what a command is resolved by", () => {
 
 	it("says the keys are in the panes only while they are not in the Sidebar, with an Agent on screen too", () => {
 		const { host, keyboard } = world({}, ON_AGENT);
-		expect(host.snapshot()).toMatchObject({ keysInPanes: true });
+		expect(host.ground().keysInPanes).toBe(true);
 		keyboard.inSidebar = true;
-		expect(host.snapshot()).not.toHaveProperty("keysInPanes");
+		expect(host.ground().keysInPanes).toBe(false);
 	});
 });
 

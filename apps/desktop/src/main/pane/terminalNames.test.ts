@@ -1,3 +1,4 @@
+import { aPageId } from "../../model/ids.testKit.js";
 import { machineOfHost, THIS_MACHINE } from "../../model/machineId.js";
 import { describe, expect, it } from "vitest";
 import type { PtyInfo } from "../pty/ptyServer.js";
@@ -14,12 +15,12 @@ describe("what a terminal is called while it starts", () => {
 		expect(names.called(THIS_MACHINE, SHELL, "/w/api")).toBe("bash · api");
 		names.read(THIS_MACHINE, [fakeOf<PtyInfo>("PtyInfo", { shell: "zsh" })]);
 		expect(names.called(THIS_MACHINE, SHELL, "/w/api")).toBe("zsh · api");
-		names.started(THIS_MACHINE, "t1");
+		names.started(THIS_MACHINE, aPageId("t1"));
 		for (const launcher of ["tmux: server", "sh"])
-			expect(names.label("t1", facts(launcher))).toBe("zsh · api");
-		expect(names.label("t1", facts("zsh"))).toBe("zsh · api");
+			expect(names.label(aPageId("t1"), facts(launcher))).toBe("zsh · api");
+		expect(names.label(aPageId("t1"), facts("zsh"))).toBe("zsh · api");
 		// From here a `sh` is one that the person runs.
-		expect(names.label("t1", facts("sh"))).toBe("sh · api");
+		expect(names.label(aPageId("t1"), facts("sh"))).toBe("sh · api");
 	});
 
 	it("is not known of a container's shell, nor on a machine whose shell nothing said", () => {

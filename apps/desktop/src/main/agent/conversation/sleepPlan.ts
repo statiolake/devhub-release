@@ -36,7 +36,7 @@
  */
 
 import { standingOf, clearOf } from "../../../model/conversationStanding.js";
-import { type Transcript } from "../../../model/conversation.js";
+import { type Transcript, isOwnEntry } from "../../../model/conversation.js";
 
 export interface SleepSettings {
 	/** `[agents] auto_compact_before_cache_expiry`. */
@@ -66,7 +66,8 @@ export const SLEEP_OFF: SleepSettings = {
 /** With less than this left, a compaction would not start in time to read the cache. */
 export const MIN_REMAINING_MS = 15_000;
 
-export const AUTO_COMPACT_COMMAND = "/compact";
+/** What a CLI is sent to compact its conversation. */
+export const COMPACT_COMMAND = "/compact";
 
 /** What the watcher does when it fires, and when that is. */
 export interface SleepPlan {
@@ -161,7 +162,7 @@ function idleForCompaction(transcript: Transcript): boolean {
 function compactedLast(transcript: Transcript): boolean {
 	for (let i = transcript.entries.length - 1; i >= 0; i -= 1) {
 		const entry = transcript.entries[i]!;
-		if ("parent" in entry && entry.parent !== null) continue;
+		if (!isOwnEntry(entry)) continue;
 		if (entry.kind === "compaction") return true;
 		if (entry.kind === "user" || entry.kind === "assistant") return false;
 	}

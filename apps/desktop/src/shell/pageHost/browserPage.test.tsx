@@ -8,6 +8,12 @@
  * the new tab's page was never shown.
  */
 
+import type { BrowserTabId } from "../../model/browserTabId";
+import { aWorkspaceId, aPageId, aBrowserTabId } from "../../model/ids.testKit";
+import { aShownTab } from "../../model/browserStates.testKit";
+import type { ShownTab } from "../../model/browserStates";
+import { GIVE_WITH_WORDS } from "./BrowserToolbar";
+import { NOTHING_SEARCHED, searchedFor } from "../find/lastSearch";
 import { FULL_SESSION } from "../../model/browserContainer";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
@@ -17,7 +23,6 @@ import type {
   PageHostAction,
   PageHostWire,
   BrowserChromeWire,
-  BrowserTabWire,
 } from "../../ipc/pageHost";
 import { BrowserPage } from "./BrowserPage";
 import { runFind } from "../find/finds";
@@ -32,32 +37,26 @@ import {
 import { installQuestions } from "../window/questionHere";
 import { KeysHere } from "../model/keysByLine";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  searchedFor(NOTHING_SEARCHED);
+});
 
 beforeAll(() => {
   // The window's own bridge, which the page's overlay listens on.
   window.devhub = quietBridge({});
-  // What floats is drawn in the float layer over its origin
-  // (`window/floats.ts`): jsdom lays nothing out and observes no size.
-  globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
+
   Element.prototype.checkVisibility = () => true;
   Element.prototype.scrollIntoView ??= () => undefined;
 });
 
-function tabOf(id: number): BrowserTabWire {
-  return {
+function tabOf(id: BrowserTabId): ShownTab {
+  return aShownTab({
     id,
     title: `page ${String(id)}`,
     url: `https://example.test/${String(id)}`,
-    loading: false,
-    canGoBack: false,
-    canGoForward: false,
     container: FULL_SESSION,
-  } as BrowserTabWire;
+  }) as ShownTab;
 }
 
 function pageHostWith(
@@ -67,11 +66,11 @@ function pageHostWith(
   const browser = {
     holder: "person",
     connections: 0,
-    tabs: tabs.map(tabOf),
+    tabs: tabs.map((id) => tabOf(aBrowserTabId(id))),
     activeTab,
     downloads: [],
   } as unknown as BrowserChromeWire;
-  return { workspaceId: "w1", browser };
+  return { workspaceId: aWorkspaceId("w1"), browser };
 }
 
 /** What main says of a page host is drawn with the next frame (`atFrame`). */
@@ -127,12 +126,12 @@ function asked(id: string): PageHostWire {
   };
 }
 
-function draw(bridge: PageHostBridge, tab: number, focused: boolean) {
+function draw(bridge: PageHostBridge, tab: BrowserTabId, focused: boolean) {
   return (
     <PageHostProvider instance={1} bridge={bridge}>
       <BrowserPage
         tab={tab}
-        pane="p1"
+        pane={aPageId("p1")}
         focused={focused}
         slot={() => undefined}
       />
@@ -153,7 +152,7 @@ describe("a browser view's strip", () => {
         return Promise.resolve();
       },
     });
-    const drawn = render(draw(bridge, 1, false));
+    const drawn = render(draw(bridge, aBrowserTabId(1), false));
     await nextFrame();
     const tabs = drawn.getAllByRole("tab");
     expect(tabs.map((one) => one.textContent)).toEqual(["page 1", "page 2"]);
@@ -172,7 +171,7 @@ describe("a browser view's strip", () => {
 
   it("a middle click on a tab closes it, as its cross does, and no other button's click does", async () => {
     const { bridge, acts } = port(pageHostWith([1, 2], 1));
-    const drawn = render(draw(bridge, 1, false));
+    const drawn = render(draw(bridge, aBrowserTabId(1), false));
     await nextFrame();
     const closes = () => acts.filter((one) => one.kind === "close-tab");
     const click = (button: number) =>
@@ -191,17 +190,17 @@ describe("a browser view's strip", () => {
 describe("a browser tab's pane and the tab in front", () => {
   it("puts its tab in front as the keys come to its pane", async () => {
     const { bridge, acts } = port(pageHostWith([1, 2], 2));
-    const drawn = render(draw(bridge, 1, false));
+    const drawn = render(draw(bridge, aBrowserTabId(1), false));
     await nextFrame();
     expect(selects(acts)).toEqual([]);
-    drawn.rerender(draw(bridge, 1, true));
+    drawn.rerender(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     expect(selects(acts)).toEqual([{ kind: "select-tab", id: 1 }]);
   });
 
   it("leaves a tab brought to the front elsewhere in front while it keeps the keys", async () => {
     const { bridge, acts, push } = port(pageHostWith([1], 1));
-    render(draw(bridge, 1, true));
+    render(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     expect(selects(acts)).toEqual([]);
     // A link opened in a new tab: in front before its pane has the keys.
@@ -216,7 +215,7 @@ describe("a browser tab's pane and the tab in front", () => {
 describe("a tab closed under its pane", () => {
   it("keeps drawing the pane's chrome until the arrangement it follows is drawn with it", async () => {
     const { bridge, push } = port(pageHostWith([1, 2], 1));
-    const drawn = render(draw(bridge, 1, true));
+    const drawn = render(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     expect(drawn.container.querySelector(".browser-chrome")).not.toBeNull();
     // Main says the tab is gone after the arrangement that moves this pane
@@ -226,7 +225,7 @@ describe("a tab closed under its pane", () => {
       push(pageHostWith([2], 2));
     });
     expect(drawn.container.querySelector(".browser-chrome")).not.toBeNull();
-    drawn.rerender(draw(bridge, 2, true));
+    drawn.rerender(draw(bridge, aBrowserTabId(2), true));
     await act(() => new Promise((done) => setTimeout(done, 150)));
     expect(drawn.container.querySelector(".browser-chrome")).not.toBeNull();
     expect(drawn.getAllByRole("tab").map((one) => one.textContent)).toEqual([
@@ -258,7 +257,7 @@ describe("a tab group", () => {
       ...first,
       browser: { ...first.browser, tabs } as BrowserChromeWire,
     });
-    const drawn = render(draw(bridge, 2, true));
+    const drawn = render(draw(bridge, aBrowserTabId(2), true));
     await nextFrame();
     expect(drawn.container.textContent).toContain("shop");
     const said = [...drawn.container.querySelectorAll("*")].flatMap((one) =>
@@ -277,7 +276,7 @@ describe("a page an Agent operates", () => {
     const browser = {
       ...wire.browser,
       holder: "agent",
-      tabs: [{ ...tabOf(1), canGoBack: true, actor: "s2" }],
+      tabs: [{ ...tabOf(aBrowserTabId(1)), canGoBack: true, actor: "s2" }],
     } as unknown as BrowserChromeWire;
     const { bridge } = port({ ...wire, browser });
     // Its press runs its command (`browser_take_over`), as its key does.
@@ -288,7 +287,7 @@ describe("a page an Agent operates", () => {
         return Promise.resolve(null);
       },
     });
-    const drawn = render(draw(bridge, 1, false));
+    const drawn = render(draw(bridge, aBrowserTabId(1), false));
     await nextFrame();
     const toolbar = drawn.container.querySelector(".browser-toolbar")!;
     for (const label of ["戻る", "再読み込み", "要素にコメント"])
@@ -325,7 +324,7 @@ describe("a question about a link to another app", () => {
         },
       } as BrowserChromeWire,
     });
-    const drawn = render(draw(bridge, 1, true));
+    const drawn = render(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     const question = drawn.getByRole("alert");
     const link = question.querySelector(".browser-question-url");
@@ -368,7 +367,7 @@ describe("a question about a site's download", () => {
         },
       } as BrowserChromeWire,
     });
-    const drawn = render(draw(bridge, 1, true));
+    const drawn = render(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     const question = drawn.getByRole("alert");
     expect(question.textContent).toContain(
@@ -407,7 +406,7 @@ describe("a question about a site's download", () => {
         },
       } as BrowserChromeWire,
     });
-    const drawn = render(draw(bridge, 1, true));
+    const drawn = render(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     expect(drawn.getByRole("alert").textContent).toContain(
       "このページにファイルのダウンロードを許可しますか？",
@@ -439,7 +438,7 @@ describe("a question about a site's permission", () => {
         },
       } as BrowserChromeWire,
     });
-    const drawn = render(draw(bridge, 1, true));
+    const drawn = render(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     expect(drawn.getByRole("alert").textContent).toContain(
       "127.0.0.1:8752 に位置情報の取得を許可しますか？",
@@ -470,7 +469,7 @@ describe("a page's own dialog", () => {
         },
       } as BrowserChromeWire,
     });
-    const drawn = render(draw(bridge, 1, true));
+    const drawn = render(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     const question = drawn.getByRole("alert");
     expect(question.textContent).toContain(
@@ -508,7 +507,7 @@ describe("a page's own dialog", () => {
         },
       } as BrowserChromeWire,
     });
-    const drawn = render(draw(bridge, 1, true));
+    const drawn = render(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     expect(drawn.getByRole("textbox", { name: "ページへの入力" })).toHaveValue(
       "alice",
@@ -542,7 +541,7 @@ describe("a page's own dialog", () => {
         },
       } as BrowserChromeWire,
     });
-    const drawn = render(draw(alert.bridge, 1, true));
+    const drawn = render(draw(alert.bridge, aBrowserTabId(1), true));
     await nextFrame();
     expect(drawn.queryByRole("button", { name: "キャンセル" })).toBeNull();
     expect(drawn.getByRole("button", { name: "OK" })).toBeInTheDocument();
@@ -566,7 +565,7 @@ describe("a page's own dialog", () => {
         },
       } as BrowserChromeWire,
     });
-    const again = render(draw(leaving.bridge, 1, true));
+    const again = render(draw(leaving.bridge, aBrowserTabId(1), true));
     await nextFrame();
     expect(again.getByRole("alert").textContent).toContain(
       "離れる前に確かめるよう求めています",
@@ -594,7 +593,7 @@ describe("a page's own dialog", () => {
         },
       } as BrowserChromeWire,
     });
-    const form = render(draw(resend.bridge, 1, true));
+    const form = render(draw(resend.bridge, aBrowserTabId(1), true));
     await nextFrame();
     expect(form.getByRole("alert").textContent).toContain(
       "同じ内容をもう一度送信し",
@@ -603,10 +602,27 @@ describe("a page's own dialog", () => {
   });
 });
 
+it("puts the field for words with a hand-back away for good, once the browser is handed back another way", async () => {
+  const taken = pageHostWith([1], 1);
+  const { bridge, push } = port(taken);
+  const drawn = render(draw(bridge, aBrowserTabId(1), true));
+  await nextFrame();
+  const field = () =>
+    drawn.queryByPlaceholderText(/^エージェントに伝えること/u);
+  fireEvent.click(drawn.getByRole("button", { name: GIVE_WITH_WORDS }));
+  expect(field()).not.toBeNull();
+  push({ ...taken, browser: { ...taken.browser, holder: "agent" } });
+  await nextFrame();
+  expect(field()).toBeNull();
+  push(taken);
+  await nextFrame();
+  expect(field()).toBeNull();
+});
+
 describe("the find bar over a tab's page", () => {
   it("asks main to find in the tab, says what it found, and gives the keys back to the page", async () => {
     const { bridge, acts, push } = port(pageHostWith([1], 1));
-    const drawn = render(draw(bridge, 1, true));
+    const drawn = render(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     act(() => runFind("open"));
     const field = drawn.getByRole("textbox", { name: "検索" });
@@ -628,7 +644,10 @@ describe("the find bar over a tab's page", () => {
         browser: {
           ...next.browser,
           tabs: [
-            { ...tabOf(1), found: { total: 7, current: 2, complete: true } },
+            {
+              ...tabOf(aBrowserTabId(1)),
+              found: { total: 7, current: 2, complete: true },
+            },
           ],
         },
       });
@@ -647,9 +666,12 @@ describe("the find bar over a tab's page", () => {
     const wire = pageHostWith([1], 1);
     const { bridge } = port({
       ...wire,
-      browser: { ...wire.browser, tabs: [{ ...tabOf(1), url: "" }] },
+      browser: {
+        ...wire.browser,
+        tabs: [{ ...tabOf(aBrowserTabId(1)), url: "" }],
+      },
     });
-    const drawn = render(draw(bridge, 1, true));
+    const drawn = render(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     act(() => runFind("open"));
     expect(drawn.queryByRole("search")).toBeNull();
@@ -657,7 +679,7 @@ describe("the find bar over a tab's page", () => {
 
   it("keeps an address that is none, selected, with why, and lets go of one it opens", async () => {
     const { bridge, acts } = port(pageHostWith([1, 2], 1));
-    const drawn = render(draw(bridge, 1, true));
+    const drawn = render(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     const field = drawn.getByRole("textbox", {
       name: "アドレス",
@@ -686,7 +708,7 @@ describe("the find bar over a tab's page", () => {
   it("keeps what is typed while the keyboard is elsewhere, each tab its own, until Escape or a page opened otherwise", async () => {
     const wire = pageHostWith([1, 2], 1);
     const { bridge, push } = port(wire);
-    const drawn = render(draw(bridge, 1, true));
+    const drawn = render(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     const field = drawn.getByRole("textbox", { name: "アドレス" });
     const own = (field as HTMLInputElement).value;
@@ -712,11 +734,11 @@ describe("the find bar over a tab's page", () => {
     act(() => {
       field.blur();
     });
-    drawn.rerender(draw(bridge, 2, true));
+    drawn.rerender(draw(bridge, aBrowserTabId(2), true));
     await nextFrame();
     const second = drawn.getByRole("textbox", { name: "アドレス" });
     expect(second).not.toHaveValue("example.com/half");
-    drawn.rerender(draw(bridge, 1, true));
+    drawn.rerender(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     expect(drawn.getByRole("textbox", { name: "アドレス" })).toHaveValue(
       "example.com/half",
@@ -747,7 +769,7 @@ describe("the find bar over a tab's page", () => {
           { url: "https://docs.test/api", title: "API", from: "closed" },
         ]),
     });
-    const drawn = render(draw(bridge, 1, true));
+    const drawn = render(draw(bridge, aBrowserTabId(1), true));
     await nextFrame();
     const field = drawn.getByRole("textbox", { name: "アドレス" });
     act(() => {
@@ -809,7 +831,7 @@ describe("the find bar over a tab's page", () => {
       keyboardChecked: () => undefined,
     });
     const { bridge, acts, push } = port(asked("q1"));
-    const drawn = render(draw(bridge, 1, true));
+    const drawn = render(draw(bridge, aBrowserTabId(1), true));
     const identity = {
       kind: "page",
       workspaceId: "w1",
@@ -855,7 +877,7 @@ describe("the find bar over a tab's page", () => {
     const { bridge } = port(asked("q1"));
     const keyed = (focused: boolean) => (
       <KeysHere.Provider value={{ focus_question: ["<D-q><CR>"] }}>
-        {draw(bridge, 1, focused)}
+        {draw(bridge, aBrowserTabId(1), focused)}
       </KeysHere.Provider>
     );
     const drawn = render(keyed(false));

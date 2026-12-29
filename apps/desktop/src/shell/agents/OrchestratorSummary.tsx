@@ -1,9 +1,9 @@
+import { SeverityMark } from "../components/SeverityMark";
 import {
   TROUBLE_STOPPED_WORD,
   troubleStoppedTasks,
 } from "../components/StatusMark";
 import { useRef, type RefObject } from "react";
-import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
 import {
   byState,
   TASK_STATE_DISPLAY_WORDS,
@@ -11,23 +11,23 @@ import {
 } from "../../model/taskState";
 import { useStatusItems, type StatusItem } from "../statusBar/registry";
 import { revealNode } from "./revealNode";
+import type { PlannedBoard } from "./planGraph";
 
 /**
  * The counts over the diagram, by who has the next move
  * (`docs/orchestrator.md`, "What the board shows"), said as short as they go:
- * `Needs answer 1  Member: ⟳ 2/2 of 4  Leader: ⟳ 1/3 of 5`. It is the page's
- * status bar (`shell/statusBar`): the count that calls the person, the
- * members and the leaders. The counts of waiting, unread, gates and
- * abandoned tasks are not shown.
+ * `回答待ち 1  ⟳ メンバー 2/2  ⟳ リーダー 1/3`. It is the page's status bar
+ * (`shell/statusBar`): the count that calls the person, the members and the
+ * leaders. The counts of waiting, unread, gates and abandoned tasks are not
+ * shown.
  * A queue is what runs of its limit (the spinner turns while something
- * does), `of` what it holds in all, waiting included: the tasks holding a
- * run slot, of all 処理中 (a start given past the slots is 処理中 too); the
- * orchestrator's handlers and the deliveries waiting for one (not tasks;
- * with `fork_deliveries` off, the 確認中 tasks, and no limit). No task's
- * state says it waits in one: a task 処理中 held for a run slot carries
- * only its Queued mark beside its state (`TaskWire.queued`,
- * `docs/orchestrator.md`, "Concurrency: `run_background`"). Done tasks are
- * not on the board, so they are not counted.
+ * does): the tasks holding a run slot; the orchestrator's handlers (not
+ * tasks; with `fork_deliveries` off, the 確認中 tasks, and no limit). How
+ * many wait for one is in its tooltip. No task's state says it waits in one:
+ * a task 処理中 held for a run slot carries only its Queued mark beside its
+ * state (`TaskWire.queued`, `docs/orchestrator.md`, "Concurrency:
+ * `run_background`"). Done tasks are not on the board, so they are not
+ * counted.
  *
  * Each count is a button: it goes to the first node in that state
  * (`revealNode`: the keys on it, the diagram glides to it, it beats once)
@@ -35,89 +35,65 @@ import { revealNode } from "./revealNode";
  * nowhere.
  */
 
-type Shown = Exclude<TaskStateKind, "done">;
-
 interface Count {
-  readonly state: Shown;
-  /** Its key among the counts, when two count one state (a queue's `of`). */
-  readonly key?: string;
-  readonly label: string;
+  /** The nodes it goes to. */
+  readonly state: TaskStateKind;
   readonly count: number;
-  /** `1/5`: the running against the limit. */
-  readonly text?: string;
-  /** What is drawn instead of the label and number: a queue's short form. */
-  readonly short?: string;
-  /** Something of it runs now: a spinner before it. */
-  readonly spins?: boolean;
-  readonly tone?: "call";
-}
-
-interface Group {
-  readonly name: string;
+  readonly text: string;
   readonly title: string;
-  readonly counts: readonly Count[];
+  /** It calls the person: its number is a badge of its own. */
+  readonly calls?: true;
+  /** Of a queue: how many wait beside what runs, said in the tooltip. */
+  readonly queued?: number;
 }
 
-export function summaryGroups(
-  board: Pick<OrchestratorBoardWire, "tasks" | "plan">,
-): readonly Group[] {
+export function summaryCounts(board: PlannedBoard): readonly Count[] {
   const tally = new Map(
     byState(board.tasks).map((one) => [one.state, one.tasks.length]),
   );
-  const of = (state: Exclude<TaskStateKind, "done">): Count => ({
-    state,
-    label: TASK_STATE_DISPLAY_WORDS[state],
-    count: tally.get(state) ?? 0,
-  });
-  const run = board.plan.run;
-  const processing = of("processing");
-  const slots = run?.running.length ?? processing.count;
-  const accepted = run?.accepted?.length ?? 0;
-  const answer = of("answer");
+  const of = (state: TaskStateKind): number => tally.get(state) ?? 0;
+  const { run } = board.plan;
   const checks = run?.checks;
-  // With no forks' counts (`fork_deliveries` off): the 確認中 tasks, none
-  // of them said to wait (`run_background` is invisible but here).
-  const checking = checks?.running ?? of("checking").count;
-  const pending = checks?.waiting ?? 0;
-  // `2/2`: what runs of its limit. What the queue holds beside is the
-  // second count, said in the tooltip (the design language, "Status bar":
-  // 「メンバー a/b」, how many are queued in the tooltip).
+  // `2/2`: what runs of its limit.
   const queue = (
-    run: Omit<Count, "text" | "short" | "spins">,
+    name: string,
+    state: TaskStateKind,
+    count: number,
     limit: number | undefined,
-    waiting: Omit<Count, "text" | "short" | "spins">,
-  ): readonly Count[] => {
-    const text =
-      limit === undefined
-        ? String(run.count)
-        : `${String(run.count)}/${String(limit)}`;
-    return [
-      { ...run, text, short: text, spins: run.count > 0 },
-      { ...waiting, key: `${waiting.state}-of` },
-    ];
-  };
+  ) => ({
+    state,
+    count,
+    text: `${name} ${String(count)}${limit === undefined ? "" : `/${String(limit)}`}`,
+  });
   return [
     {
-      name: "マスター",
+      state: "answer",
+      count: of("answer"),
+      text: TASK_STATE_DISPLAY_WORDS.answer,
       title: "あなた待ち: 回答するエスカレーション",
-      counts: [{ ...answer, tone: answer.count > 0 ? "call" : undefined }],
+      calls: true,
     },
     {
-      name: "メンバー",
-      title: "タスクのエージェント: 実行中の数 / 上限",
-      counts: queue(
-        { ...processing, label: "実行中", count: slots },
+      ...queue(
+        "メンバー",
+        "processing",
+        run?.running.length ?? of("processing"),
         run?.limit,
-        { ...processing, count: accepted },
       ),
+      title: "タスクのエージェント: 実行中の数 / 上限",
+      queued: run?.accepted?.length ?? 0,
     },
     {
-      name: "リーダー",
+      // With no forks' counts (`fork_deliveries` off): the 確認中 tasks,
+      // none of them said to wait (`run_background` is invisible but here).
+      ...queue(
+        "リーダー",
+        "checking",
+        checks?.running ?? of("checking"),
+        checks?.limit,
+      ),
       title: "Orchestrator: 実行中のリーダーのターン数 / 上限",
-      counts: queue({ ...of("checking"), count: checking }, checks?.limit, {
-        ...of("checking"),
-        count: pending,
-      }),
+      queued: checks?.waiting ?? 0,
     },
   ];
 }
@@ -126,12 +102,12 @@ export function GraphSummary({
   board,
   graph,
 }: {
-  readonly board: Pick<OrchestratorBoardWire, "tasks" | "plan">;
+  readonly board: PlannedBoard;
   readonly graph: RefObject<HTMLElement | null>;
 }) {
   // The node a count last put the keys on, so the next press goes on.
-  const last = useRef(new Map<Shown, string>());
-  const jump = (state: Shown) => {
+  const last = useRef(new Map<TaskStateKind, string>());
+  const jump = (state: TaskStateKind) => {
     const nodes = [
       ...(graph.current?.querySelectorAll<HTMLElement>(
         `.orchestrator-node[data-state="${state}"]`,
@@ -147,31 +123,29 @@ export function GraphSummary({
     if (pane) revealNode(pane, next);
   };
   const items: StatusItem[] = [];
-  for (const group of summaryGroups(board)) {
-    const first = group.counts[0]!;
-    const queued =
-      first.short === undefined ? 0 : (group.counts[1]?.count ?? 0);
-    const calls = first.tone === "call";
+  for (const one of summaryCounts(board)) {
+    const { state, count, text, title, queued = 0 } = one;
+    const badged = one.calls === true;
+    const calls = badged && count > 0;
     items.push({
-      id: `orchestrator.${first.state}`,
+      id: `orchestrator.${state}`,
       side: "left",
       order: items.length,
-      ...(first.spins === true
+      ...(calls
         ? {
-            icon: <span className="mac-spinner" aria-hidden="true" />,
+            icon: <SeverityMark level="warning" />,
+            tone: "warning" as const,
           }
-        : calls
-          ? { icon: <span className="mac-severity mac-severity-warning" /> }
+        : !badged && count > 0
+          ? { icon: <span className="mac-spinner" aria-hidden="true" /> }
           : {}),
-      ...(calls ? { tone: "warning" as const } : {}),
-      ...(first.short === undefined
-        ? { text: first.label, count: first.count }
-        : { text: `${group.name} ${first.short}` }),
-      tooltip: `${group.title}${queued > 0 ? `。キュー待ち ${String(queued)} 件` : ""}${
-        first.count === 0 ? "。いまはなし" : "。押すと次のノードに移動"
+      text,
+      ...(badged ? { count } : {}),
+      tooltip: `${title}${queued > 0 ? `。キュー待ち ${String(queued)} 件` : ""}${
+        count === 0 ? "。いまはなし" : "。押すと次のノードに移動"
       }`,
       press: () => {
-        jump(first.state);
+        jump(state);
       },
     });
   }
@@ -183,7 +157,7 @@ export function GraphSummary({
       id: "orchestrator.trouble-stopped",
       side: "left",
       order: items.length,
-      icon: <span className="mac-severity mac-severity-error" />,
+      icon: <SeverityMark level="error" />,
       tone: "error",
       text: TROUBLE_STOPPED_WORD,
       count: stopped,

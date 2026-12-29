@@ -5,14 +5,10 @@
  * it is `orchestrator.ts`'s.
  */
 
+import type { AgentId, WorkspaceId } from "../model/ids.js";
+import type { GitHubStanding } from "../model/githubHealth.js";
 import { type UsageOver } from "../model/usageClis.js";
-import type { AgentId } from "../model/ids.js";
 import type { WaitJudged } from "../model/waitVerdict.js";
-import type {
-	GitHubBudgets,
-	GitHubFirstReading,
-	GitHubPollOutcome,
-} from "../model/githubBudget.js";
 import type { NamedItem } from "../model/github.js";
 import type { SuppressedEvent } from "../model/escalationKinds.js";
 import type { Agent } from "../model/agent.js";
@@ -22,7 +18,7 @@ import type { GateId, TaskId } from "../model/orchestrationIds.js";
 import type { Escalation, EscalationState } from "../model/escalations.js";
 import type { Trouble, TroubleRevision } from "../model/troubles.js";
 import type { FailureShown } from "../model/failedAct.js";
-import type { ForkWait } from "../model/forkWait.js";
+import type { Fork } from "../model/forkWait.js";
 import type { NeedsActionKind } from "../model/condition.js";
 import type { OrchestratorMode } from "../model/orchestratorModes.js";
 import type { LessonFailure } from "../model/leaderMemory.js";
@@ -31,10 +27,16 @@ import type { CleanupHold, Leftover, Task, TaskWords } from "../model/tasks.js";
 import type { TaskAgent } from "../model/taskAgents.js";
 import type { WorkflowReading } from "../model/projectWorkflow.js";
 import type { UnreadWait } from "../model/wait.js";
-import type { Gate, GatePlanState, NodeRef, PlanRisk } from "../model/plan.js";
+import type {
+	Gate,
+	GatePlanState,
+	NodeRef,
+	PlanRisk,
+	LatestFinish,
+} from "../model/plan.js";
 import { family, state } from "./calls.js";
-import type { SentFields, Sent } from "./sent.js";
-import type { Reason } from "../model/refusal.js";
+import type { SentFields, Sent } from "../model/sent.js";
+import type { PurposeProfile } from "../model/orchestratorPurposes.js";
 
 /** One subject that needs the leader's action (`StateEvent`), as main says it to whoever asks (`BoardWire`). */
 export interface NeedsActionWire {
@@ -57,10 +59,10 @@ export interface AgentOrchestrationWire {
 	/** Why it, a task's work, could not be put under management. */
 	readonly notManaged?: string;
 	/**
-	 * The orchestrator answers for it (bound to an open task, or managed):
-	 * its pane shows the direct-talk banner.
+	 * Direct talk can hold for it (`DirectTalk.canDirectTalk`: it is on an open
+	 * task): its pane has the switch.
 	 */
-	readonly orchestrated?: true;
+	readonly canDirectTalk?: true;
 	/**
 	 * Direct talk: the person talks with it themselves, and the
 	 * orchestrator may not cut in (`DirectTalk.setDirectTalk`).
@@ -141,7 +143,7 @@ export interface PlanNodeWire {
 	readonly kind: "task" | "gate";
 	/** A task done, a gate met. */
 	readonly satisfied: boolean;
-	/** On the card: 「#7 の後」「#123 が閉じたら」. */
+	/** On the card: 「%7 の後」「#123 が閉じたら」. */
 	readonly short: string;
 	/** As a line says it. */
 	readonly words: string;
@@ -167,7 +169,7 @@ export interface TaskPlanWire extends Sent<Task, typeof TASK_PLAN_FIELDS> {
 	/** Its successors, by ref. */
 	readonly before: readonly NodeRef[];
 	/** The earliest of its own deadline and those derived from after it. */
-	readonly latestFinish?: { readonly at: number; readonly from: TaskId };
+	readonly latestFinish?: LatestFinish;
 	/** The worst of what the plan says of it now. */
 	readonly risk?: PlanRisk;
 	/** Gates before it that wait only on its own work, and so hold nothing. */
@@ -183,8 +185,7 @@ export const GATE_FIELDS = {
 /** A gate of the plan (`Gate`), as `task plan` and the board carry it (`BoardWire.gateWire`). */
 export interface GateWire extends Sent<Gate, typeof GATE_FIELDS> {
 	readonly ref: NodeRef;
-	/** A met gate is deleted from the plan: there is no "met" one to carry. */
-	readonly state: Exclude<GatePlanState, "met">;
+	readonly state: GatePlanState;
 	readonly conditions: readonly {
 		readonly words: string;
 		readonly short: string;
@@ -288,7 +289,6 @@ export const TASK_FIELDS = {
 	request: { text: true, at: true, sentAt: true },
 	createdAt: true,
 	updatedAt: true,
-	done: { at: true, note: true },
 } as const satisfies SentFields<Task>;
 
 /** What of words waiting for a member leaves main. */
@@ -346,11 +346,11 @@ export interface TaskWire extends Sent<Task, typeof TASK_FIELDS> {
 	/** Oldest bound first. */
 	readonly agents: readonly TaskAgentWire[];
 	/**
-	 * Its member (担当, `Task.primary`): the one agent `%N` names
+	 * Its member (担当, `Task.member`): the one agent `%N` names
 	 * (`agent resume %N`, `agent send %N`) and its events go to. Absent:
 	 * none, and the leader is told to choose or start one.
 	 */
-	readonly primaryAgentId?: string;
+	readonly memberAgentId?: AgentId;
 	/**
 	 * Its instruction waits with nobody to send it to: the task's agent is a
 	 * terminal (待機, ターミナルのエージェント), which no instruction reaches.
@@ -478,114 +478,12 @@ export interface TroubleWire extends Sent<Trouble, typeof TROUBLE_FIELDS> {
 	})[];
 }
 
-/**
- * A fork DevHub made of the orchestrator's session for one delivery
- * (`main/orchestrator/forks.ts`), as the Orchestrator screen shows it among
- * the orchestrator's background work.
- */
-export interface OrchestratorForkWire {
-	/** `fork-N`: what `routeOrchestratorFork` names it by. */
-	readonly key: string;
-	/** Its agent, while it has one: shown in the leader's conversation. */
-	readonly agentId?: AgentId;
-	/** 「!12 の対応」. */
-	readonly label: string;
-	readonly state: "queued" | "starting" | "working" | "done" | "failed";
-	readonly tasks: readonly number[];
-	readonly queuedAt: number;
-	readonly startedAt?: number;
-	readonly endedAt?: number;
-	/** Working: the tool it runs or the last line it wrote. */
-	readonly activity?: string;
-	/** Done: its summary, as the orchestrator is told it. */
-	readonly summary?: string;
-	/** Failed: why. */
-	readonly failure?: Reason;
-	/** Failed: the orchestrator itself has its delivery now. */
-	readonly routed?: boolean;
-	/** The person dropped it (取り消し): it went nowhere. */
-	readonly dropped?: boolean;
-	/** The person's own words: dropped only when they confirm it. */
-	readonly person?: boolean;
-	/** The purpose it runs on, when one chose its profile (`gate_checker`). */
-	readonly model?: string;
-	/** Queued: why it does not start now. */
-	readonly held?: ForkWait;
+/** The check queue: the handlers running of their cap, and the deliveries waiting. */
+export interface CheckQueueWire {
+	readonly running: number;
+	readonly limit: number;
+	readonly waiting: number;
 }
-
-/**
- * How GitHub stands: DevHub's polling of it, and how each of its APIs answers.
- * A state of its own, not a part of the board: its times and counts move with
- * every request, and the board is the same as before when only they moved.
- */
-export interface GitHubStatusWire {
-	/**
-	 * Polling: `active` while an orchestrator runs, in every mode (off pauses
-	 * what DevHub does, not what it reads); `idle` with no orchestrator.
-	 */
-	readonly state: "active" | "idle";
-	/** When the last request was sent (ms since the epoch). */
-	readonly lastAt?: number;
-	/** How it went: answered, failed (`problem` says why), or still out. */
-	readonly lastOutcome?: GitHubPollOutcome;
-	/**
-	 * When the next request is to be sent, while active; never before
-	 * `lastAt` (`pollTimes` says both).
-	 */
-	readonly nextAt?: number;
-	/**
-	 * REST's last round of change detection (`GitHubFreshness`): when it
-	 * began, how it ended, and what stands wrong with it (`problem`), which a
-	 * round still out keeps from the one before.
-	 */
-	readonly restPoll?: {
-		readonly at: number;
-		readonly outcome: GitHubPollOutcome;
-		readonly problem?: string;
-	};
-	/**
-	 * How each of GitHub's APIs stands, as DevHub's requests of it left it
-	 * (every caller's: the Workspace watcher's too). Raw times only: what
-	 * is stale is judged when it is shown (`model/githubBudget.ts`).
-	 */
-	readonly apis?: GitHubBudgets;
-	/**
-	 * The open Issues and pull requests of the Projects assigned to the
-	 * viewer (the population), once read in full.
-	 */
-	readonly assigned?: number;
-	/**
-	 * How many more open items assigned to the viewer GitHub's search counted
-	 * and did not give (`notGivenWords`).
-	 */
-	readonly notGiven?: number;
-	/**
-	 * The registered Projects (`[orchestrator.github] projects`,
-	 * `OWNER/NUMBER`), with their title when DevHub has one. Always
-	 * sent: empty is "no Project registered", which every reader says.
-	 */
-	readonly boards: readonly {
-		readonly ref: string;
-		readonly title?: string;
-	}[];
-	/**
-	 * What went wrong at the last request of the polling (REST's rounds say
-	 * their own, `restPoll`), each complaint saying where it is
-	 * from (`Project acme/7: …`, `pull request details: …`) in GitHub's
-	 * words.
-	 */
-	readonly problem?: string;
-	/** Since when `problem` has been so. */
-	readonly problemAt?: number;
-	/**
-	 * While the population is not known: what is being read, which each
-	 * reader says in its words (`firstReadingWords`).
-	 */
-	readonly reading?: GitHubFirstReading;
-}
-
-/** How GitHub stands before main has said it: nothing is polled. */
-export const GITHUB_IDLE: GitHubStatusWire = { state: "idle", boards: [] };
 
 /**
  * The Orchestrator screen's board: the tasks by status, the orchestrator,
@@ -600,31 +498,28 @@ export interface OrchestratorBoardWire {
 	 * itself (`main/orchestrator/autoClose.ts`), by id: why
 	 * (「エージェントが動作中」). Their row says 要整理; the person closes them.
 	 */
-	readonly tidy?: Readonly<Record<string, string>>;
+	readonly tidy?: Readonly<Record<WorkspaceId, string>>;
 	/**
 	 * Workspaces prepared for a start that has not come up yet
 	 * (`MemberRuns.startsIn`), by id: the task it is for. That start holds it
 	 * open, and while the task is `queued` its row says so.
 	 */
-	readonly startsIn?: Readonly<Record<string, TaskId>>;
+	readonly startsIn?: Readonly<Record<WorkspaceId, TaskId>>;
 	/**
 	 * Each purpose's active profile now (`[orchestrator.purposes]`, the first
 	 * usable, fallbacks included): `gate_checker` → `claude-haiku`, or that none is usable.
 	 * The Orchestrator row's tooltip shows one line per purpose.
 	 */
-	readonly purposes?: readonly {
-		readonly purpose: string;
-		readonly profile: string;
-	}[];
+	readonly purposes?: readonly PurposeProfile[];
 	/**
 	 * DevHub's forks of the orchestrator's session (`fork_deliveries`), in
 	 * the order their deliveries came: waiting, running, and those that
 	 * failed and wait on the person (routed or dropped, they go; done ones
 	 * go as they end, as a background task does).
 	 */
-	readonly forks: readonly OrchestratorForkWire[];
+	readonly forks: readonly Fork[];
 	/** The orchestrator agent, while one is assigned. */
-	readonly orchestratorAgentId?: string;
+	readonly orchestratorAgentId?: AgentId;
 	/**
 	 * What the window starts one from: `[orchestrator]` as DevHub runs on it.
 	 */
@@ -673,7 +568,7 @@ export interface OrchestratorBoardWire {
 	 * Each agent's task, and whether it needs action, for its row. Absent
 	 * for an agent with neither.
 	 */
-	readonly agentStates: Readonly<Record<string, AgentOrchestrationWire>>;
+	readonly agentStates: Readonly<Record<AgentId, AgentOrchestrationWire>>;
 	/**
 	 * Its tasks: the open ones, in the plan order (highest priority first).
 	 * A view that files them does so by their state (`byState`).
@@ -698,11 +593,7 @@ export interface OrchestratorBoardWire {
 			 * The check queue: the handlers running of their cap, and the
 			 * deliveries waiting. Absent with `fork_deliveries` off.
 			 */
-			readonly checks?: {
-				readonly running: number;
-				readonly limit: number;
-				readonly waiting: number;
-			};
+			readonly checks?: CheckQueueWire;
 			/**
 			 * Every open task in the plan order (highest priority first): the 質問 tab's
 			 * order and the グラフ's roots, top to bottom.
@@ -731,5 +622,5 @@ export const ORCHESTRATOR_BOARD_CALLS = family("orchestratorBoard", {
 		aside: "revision",
 	}),
 	/** The phone's board draws the GitHub card as the window's does. */
-	onGitHubStatus: state<GitHubStatusWire>({ phone: "hears" }),
+	onGitHubStatus: state<GitHubStanding>({ phone: "hears" }),
 });

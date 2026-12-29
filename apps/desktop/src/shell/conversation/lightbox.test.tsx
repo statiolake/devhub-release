@@ -10,28 +10,19 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ConversationActionsProvider } from "./ConversationContext";
-import { Markdown } from "./Markdown";
-import { fakeActions } from "./surface.testKit";
+import { drawMarkdown, fakeActions } from "./surface.testKit";
 import { closeTopLightbox, reportLightboxes } from "./lightboxLayer";
 import { ImageStrip } from "./EntryParts";
 import { readSheet } from "../../../test/sheet";
 
 afterEach(cleanup);
 
-function draw(source: string) {
-  return render(
-    <ConversationActionsProvider value={fakeActions()}>
-      <Markdown source={source} streaming={false} />
-    </ConversationActionsProvider>,
-  );
-}
-
 const SVG =
   '```svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20"/></svg>\n```\n';
 
 describe("a drawing opened large", () => {
   it("opens on a click on the picture, fitted, and closes on Esc", () => {
-    draw(SVG);
+    drawMarkdown(SVG);
     const enlarge = screen.getByRole("button", { name: "拡大" });
     enlarge.focus();
     fireEvent.click(screen.getByRole("img", { name: "SVG 画像" }));
@@ -51,7 +42,7 @@ describe("a drawing opened large", () => {
   });
 
   it("is drawn over every region of the window while it is open", () => {
-    draw(SVG);
+    drawMarkdown(SVG);
     const enlarge = screen.getByRole("button", { name: "拡大" });
     enlarge.focus();
     fireEvent.click(enlarge);
@@ -75,7 +66,7 @@ describe("a drawing opened large", () => {
   });
 
   it("opens from the header's button, and closes outside or on Close", () => {
-    const { container } = draw(SVG);
+    const { container } = drawMarkdown(SVG);
     fireEvent.click(screen.getByRole("button", { name: "拡大" }));
     const backdrop = document.querySelector(".conversation-lightbox")!;
     fireEvent.mouseDown(backdrop);
@@ -87,7 +78,7 @@ describe("a drawing opened large", () => {
   });
 
   it("is the same sandboxed frame for a page, large", () => {
-    draw("```html\n<h1>Report</h1>\n```\n");
+    drawMarkdown("```html\n<h1>Report</h1>\n```\n");
     fireEvent.click(screen.getByRole("button", { name: "拡大" }));
     const dialog = screen.getByRole("dialog", { name: "HTML プレビュー" });
     const frame = dialog.querySelector("iframe")!;
@@ -96,7 +87,7 @@ describe("a drawing opened large", () => {
   });
 
   it("is the slide viewer for a deck, ←/→ still flipping", async () => {
-    draw("```marp\n# One\n\n---\n\n# Two\n```\n");
+    drawMarkdown("```marp\n# One\n\n---\n\n# Two\n```\n");
     fireEvent.click(await screen.findByRole("img", { name: "スライド 1 / 2" }));
     const dialog = screen.getByRole("dialog", { name: "スライド、1 / 2" });
     fireEvent.keyDown(dialog, { key: "ArrowRight" });

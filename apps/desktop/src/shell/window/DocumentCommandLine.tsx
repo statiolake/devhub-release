@@ -9,6 +9,7 @@
  * were.
  */
 
+import { isNowhere } from "./focusAt";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CommandLineNowWire } from "../../ipc/commandLine";
 import {
@@ -33,7 +34,7 @@ import {
   wornEditorTheme,
 } from "../../editor/monaco/theme";
 import { whenIdle } from "../whenIdle";
-import { toAppError } from "../failure";
+import { raise } from "../failure";
 import { shellBridge } from "./bridge";
 import { documentCommands } from "./documentCommands";
 import { documentLineServices } from "./documentLine";
@@ -90,7 +91,7 @@ export function DocumentCommandLine() {
             serial: 0,
             start: "",
             note: undefined,
-            had: active === document.body ? null : active,
+            had: isNowhere(active) ? null : active,
           },
       );
     });
@@ -145,9 +146,7 @@ export function DocumentCommandLine() {
             if (answer?.kind !== "refused") return;
             // Another line is typed by now: it is not taken away.
             if (shown.current !== undefined) {
-              shellBridge().raiseFailure(
-                toAppError(new Refusal(`:${typed}: ${answer.reason}`)),
-              );
+              raise(shellBridge(), new Refusal(`:${typed}: ${answer.reason}`));
               return;
             }
             // Said under the line, opened again with it: where it was typed.
@@ -159,7 +158,7 @@ export function DocumentCommandLine() {
             });
           })
           .catch((failure: unknown) => {
-            shellBridge().raiseFailure(toAppError(failure));
+            raise(shellBridge(), failure);
           });
       },
       cancel: (refocus) => {
@@ -168,7 +167,7 @@ export function DocumentCommandLine() {
       },
       commands: documentCommands,
       shared: documentLineServices((refused) => {
-        shellBridge().raiseFailure(toAppError(new Refusal(refused)));
+        raise(shellBridge(), new Refusal(refused));
       }),
     };
   }, [open]);

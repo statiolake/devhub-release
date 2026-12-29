@@ -18,6 +18,7 @@
  * Pure.
  */
 
+import { hasControlCharacter } from "./controlCharacters.js";
 import { Refusal } from "./refusal.js";
 import { REFERENCE_START, schemeStart } from "./secretScheme.js";
 import { SETTINGS_SECTION_NAMES } from "./settingsSections.js";
@@ -32,6 +33,17 @@ export const SECRET_NAME = new RegExp(
 
 /** What `SECRET_NAME` takes, in words: `…で、…まで`. */
 export const SECRET_NAME_WORDS = `英小文字・数字・. _ - で、先頭は英小文字か数字、${String(SECRET_NAME_MAX)} 文字まで`;
+
+/** Why what stands where a reference belongs is not repeated. */
+export const NOT_SHOWN =
+  "（書かれているものは、キーそのものかもしれないのでここに出しません）";
+
+/** A reference of each source, as it is spelled. */
+export const DEVHUB_FORM = "devhub://<名前空間>/<名前>";
+export const OP_FORM = "op://<保管庫>/<項目>/<フィールド>";
+
+/** The two forms of a reference, as a setting's help says them. */
+export const SECRET_REF_FORMS = `${DEVHUB_FORM}（DevHub の保存先。値は DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録する）か ${OP_FORM}（1Password。DevHub が op で読む）`;
 
 export function isSecretName(name: string): boolean {
   return SECRET_NAME.test(name);
@@ -104,11 +116,25 @@ export const MIGRATE_SECRETS = "シークレットを参照に移す";
 const DEVHUB = schemeStart("devhub");
 const OP = schemeStart("op");
 
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001f\u007f]/u;
+/** What every refusal of a reference says: the two forms it may have. */
+export const REFERENCE_FORMS = `参照は ${DEVHUB_FORM} (DevHub の保存先。名前空間と名前はどちらも${SECRET_NAME_WORDS}) か、${OP_FORM} (1Password) のどちらかで書きます。`;
 
-/** What every refusal of a reference ends with: the two forms, by example. */
-const FORMS = `参照は devhub://<名前空間>/<名前> (DevHub の保存先。名前空間と名前はどちらも${SECRET_NAME_WORDS}) か、op://<保管庫>/<項目>/<フィールド> (1Password) のどちらかで書きます。`;
+/**
+ * Why a reference begun with `scheme` is not whole: which of its `parts` it
+ * lacks, by their `names`, and it written whole. Undefined: it lacks none.
+ */
+function lacking(
+  scheme: string,
+  parts: readonly string[],
+  names: readonly string[],
+): string | undefined {
+  const missing = names.filter((_, at) => (parts[at] ?? "").trim() === "");
+  if (missing.length === 0 || parts.length > names.length) return undefined;
+  const whole = names.map((name, at) =>
+    missing.includes(name) ? `<${name}>` : parts[at],
+  );
+  return `${JSON.stringify(`${scheme}${parts.join("/")}`)} には${missing.join("と")}がありません。${scheme}${whole.join("/")} の形で書いてください。`;
+}
 
 /**
  * `text` as a reference, or why it is not one, in a sentence that says what
@@ -120,36 +146,42 @@ export function parseSecretRef(
   const said = JSON.stringify(text);
   if (text.startsWith(DEVHUB)) {
     const parts = text.slice(DEVHUB.length).split("/");
+    const missing = lacking(DEVHUB, parts, ["名前空間", "名前"]);
+    if (missing !== undefined) return { problem: missing };
     if (parts.length !== 2)
       return {
-        problem: `${said} は DevHub の参照ではありません: devhub:// のあとは <名前空間>/<名前> の 2 つだけです。${FORMS}`,
+        problem: `${said} は DevHub の参照ではありません: devhub:// のあとは <名前空間>/<名前> の 2 つだけです。${REFERENCE_FORMS}`,
       };
     const [namespace, name] = parts as [string, string];
     if (!isSecretName(namespace) || !isSecretName(name))
       return {
-        problem: `${said} は DevHub の参照ではありません: 名前空間と名前は${SECRET_NAME_WORDS}です。${FORMS}`,
+        problem: `${said} は DevHub の参照ではありません: 名前空間と名前は${SECRET_NAME_WORDS}です。${REFERENCE_FORMS}`,
       };
     return { scheme: "devhub", namespace, name, uri: text };
   }
   if (text.startsWith(OP)) {
-    if (CONTROL.test(text))
+    if (hasControlCharacter(text))
       return {
-        problem: `${said} は 1Password の参照ではありません: 制御文字は書けません。${FORMS}`,
+        problem: `${said} は 1Password の参照ではありません: 制御文字は書けません。${REFERENCE_FORMS}`,
       };
     const parts = text.slice(OP.length).split("/");
-    if (
-      parts.length < 3 ||
-      parts.length > 4 ||
-      parts.some((part) => part.trim() === "")
-    )
+    const missing = lacking(
+      OP,
+      parts,
+      parts.length === 4
+        ? ["保管庫", "項目", "セクション", "フィールド"]
+        : ["保管庫", "項目", "フィールド"],
+    );
+    if (missing !== undefined) return { problem: missing };
+    if (parts.length > 4)
       return {
-        problem: `${said} は 1Password の参照ではありません: op:// のあとは <保管庫>/<項目>/<フィールド> か <保管庫>/<項目>/<セクション>/<フィールド> で、どれも空にはできません。${FORMS}`,
+        problem: `${said} は 1Password の参照ではありません: op:// のあとは <保管庫>/<項目>/<フィールド> か <保管庫>/<項目>/<セクション>/<フィールド> だけです。${REFERENCE_FORMS}`,
       };
     return { scheme: "op", vault: parts[0]!, uri: text };
   }
   // What is no reference may be the key itself, and this is shown and logged.
   return {
-    problem: `シークレットの参照ではありません（書かれているものは、キーそのものかもしれないのでここに出しません）。${FORMS}`,
+    problem: `シークレットの参照ではありません${NOT_SHOWN}。${REFERENCE_FORMS}`,
   };
 }
 
@@ -167,9 +199,14 @@ export function secretRefProblem(text: string): string | undefined {
   return "problem" in parsed ? parsed.problem : undefined;
 }
 
+/** Whether `ref` is of a remembered passphrase: no setting names one, and no notice is about one. */
+export function isPassphrase(ref: SecretRef): boolean {
+  return ref.scheme === "devhub" && ref.namespace === PASSPHRASE_NAMESPACE;
+}
+
 /** Why `ref` is nobody's to name but DevHub's SSH agent's; none: it is free to be. */
 export function reservedRefProblem(ref: SecretRef): string | undefined {
-  return ref.scheme === "devhub" && ref.namespace === PASSPHRASE_NAMESPACE
+  return isPassphrase(ref)
     ? `${ref.uri} の名前空間 ${PASSPHRASE_NAMESPACE} は、DevHub が覚えた SSH の鍵のパスフレーズのものです。読むのは DevHub の SSH エージェントだけで、設定にもコマンドにも書けません。別の名前空間を使ってください。`
     : undefined;
 }
@@ -204,8 +241,23 @@ export function parseDevhubRef(
   const parsed = parseSecretRef(text);
   if ("problem" in parsed || parsed.scheme === "devhub") return parsed;
   return {
-    problem: `${JSON.stringify(text)} は 1Password の参照です。ここに書けるのは DevHub の保存先の参照 devhub://<名前空間>/<名前> だけです。`,
+    problem: `${JSON.stringify(text)} は 1Password の参照です。ここに書けるのは DevHub の保存先の参照 ${DEVHUB_FORM} だけです。`,
   };
+}
+
+/** `text` as a reference of DevHub's own store; throws the parser's sentence when it is not one. */
+export function storedRef(text: string): DevhubRef {
+  const parsed = parseDevhubRef(text);
+  if ("problem" in parsed) throw new Refusal(parsed.problem);
+  return parsed;
+}
+
+/** `text` as a reference of DevHub's own store that a person or a command may name (`reservedRefProblem`). */
+export function namedStoredRef(text: string): DevhubRef {
+  const ref = storedRef(text);
+  const reserved = reservedRefProblem(ref);
+  if (reserved !== undefined) throw new Refusal(reserved);
+  return ref;
 }
 
 /**
@@ -214,8 +266,13 @@ export function parseDevhubRef(
  */
 export function sourceOf(ref: SecretRef): string {
   return ref.scheme === "devhub"
-    ? `${DEVHUB}${ref.namespace}`
+    ? devhubSource(ref.namespace)
     : `${OP}${ref.vault}`;
+}
+
+/** The source of `namespace` of DevHub's store. */
+export function devhubSource(namespace: string): string {
+  return `${DEVHUB}${namespace}`;
 }
 
 /** The vault of an `op://<vault>` source; none: it is of DevHub's store. */
@@ -248,10 +305,23 @@ export function secretSourceProblem(text: string): string | undefined {
   }
   if (text.startsWith(OP)) {
     const vault = text.slice(OP.length);
-    return vault.trim() !== "" && !vault.includes("/") && !CONTROL.test(vault)
+    return vault.trim() !== "" &&
+      !vault.includes("/") &&
+      !hasControlCharacter(vault)
       ? undefined
       : `${said} はソースではありません: op:// のあとは保管庫の名前 1 つだけです。${forms}`;
   }
   // As of a reference: it may be the key itself.
-  return `ソースではありません（書かれているものは、キーそのものかもしれないのでここに出しません）。${forms}`;
+  return `ソースではありません${NOT_SHOWN}。${forms}`;
+}
+
+/** Where 1Password's ssh-agent listens on a Mac, as `IdentityAgent` names it. */
+export const ONE_PASSWORD_AGENT =
+  "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock";
+
+/** A record of a secret as it is written, on disk and in an answer: its reference by its URI. */
+export function withRefUri<
+  R extends { readonly ref: { readonly uri: string } },
+>(record: R): Omit<R, "ref"> & { readonly ref: string } {
+  return { ...record, ref: record.ref.uri };
 }

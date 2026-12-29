@@ -2,9 +2,9 @@
  * What can be launched in a workspace: a collection of profiles.
  */
 
+import { PROFILE_LIST } from "../model/configTables/orchestrator";
 import type { SettingsRuntimeWire } from "../ipc/settings";
 import { PROFILE_COMMAND_MISSING } from "../model/runtimeMissing";
-import type { Config } from "../model/config";
 import { kindTakes, type AgentProfileKind } from "../model/agentProfile";
 import {
   AGENT_PROFILES,
@@ -15,7 +15,7 @@ import {
 } from "../model/configTables/agentProfiles";
 import { Collection, freeName, useEntries } from "./Collection";
 import { ResolvedValue } from "./ResolvedValue";
-import { entryRows, type ApplyEdits } from "./SettingRow";
+import { entryRows, type SettingsPartProps } from "./SettingRow";
 import {
   Group,
   EntryList,
@@ -40,11 +40,9 @@ export function AgentsSection({
   config,
   change,
   programs,
-}: {
+}: SettingsPartProps & {
   /** Each profile's command as it was found on this machine, as last looked up. */
   readonly programs: SettingsRuntimeWire["agentPrograms"];
-  readonly config: Config;
-  readonly change: ApplyEdits;
 }) {
   useSettingShown("agent_profiles");
   const profiles = config.agent_profiles;
@@ -79,7 +77,7 @@ export function AgentsSection({
       selected={selected}
       form={form}
       onSelect={select}
-      addLabel="プロファイルを追加"
+      addLabel={PROFILE_LIST.add}
       onAdd={() => {
         insert(
           profiles.length,
@@ -169,28 +167,28 @@ function EnvironmentList({
   readonly onChange: (next: Record<string, string>) => void;
 }) {
   const entries: readonly Variable[] = Object.entries(env);
+  const nth = (index: number) => `環境変数 ${String(index + 1)}`;
   return (
     <EntryList<Variable>
       label="環境"
       addLabel="変数を追加"
-      empty="環境変数はまだない。「変数を追加」で加える。"
+      empty="環境変数はまだない。"
       removeLabel={([name], index) =>
-        `${name === "" ? `環境変数 ${String(index + 1)}` : name} を削除`
+        `${name === "" ? nth(index) : name} を削除`
       }
       values={entries}
       blank={["", ""]}
       fields={[
         {
           key: "name",
-          label: (_, index) => `環境変数 ${String(index + 1)} の名前`,
+          label: (_, index) => `${nth(index)} の名前`,
           text: ([name]) => name,
           typed: ([, value], name) => [name, value],
           mono: true,
         },
         {
           key: "value",
-          label: ([name], index) =>
-            `${name === "" ? `環境変数 ${String(index + 1)}` : name} の値`,
+          label: ([name], index) => `${name === "" ? nth(index) : name} の値`,
           text: ([, value]) => value,
           typed: ([name], value) => [name, value],
           mono: true,

@@ -5,10 +5,16 @@
  * where the task's links open.
  */
 
+import { lessMotion } from "../motion.testKit";
+import type { WorkspaceRepositories } from "../../model/workspaceRepository";
 import { aWorkspaceId, anAgentId } from "../../model/ids.testKit";
-import type { WorkspaceId } from "../../model/ids";
+import type { WorkspaceId, AgentId } from "../../model/ids";
 import { knownItem, pullState } from "../../model/github.testKit";
-import { regrouped, tasksIn } from "../../ipc/orchestratorBoard.testKit";
+import {
+  regrouped,
+  tasksIn,
+  aTaskAgentWire,
+} from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -20,14 +26,12 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire } from "../../ipc/appShell";
 import type { TaskAgentWire, TaskWire } from "../../ipc/orchestratorBoard";
-import type { RepositoryStatusWire } from "../../ipc/repositoryStatus";
-import { shownAgents, taskLinkTarget } from "../../model/taskPlaces";
+import { shownAgents, taskLinkTarget } from "../../ipc/taskPlaces";
 import {
   BOARD,
   LOCAL,
   NOW,
   cardsOf,
-  motion,
   mount,
   mountScreen,
   openFull,
@@ -40,7 +44,7 @@ import { contactPlan } from "./orchestratorPlan.testKit";
 
 describe("the Orchestrator board", () => {
   it("jumps to an escalation's agent as a deliberate move, for Back and Forward", () => {
-    motion(true);
+    lessMotion();
     const dispatch = mount();
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     fireEvent.click(screen.getByRole("link", { name: /payments-migration/u }));
@@ -52,7 +56,7 @@ describe("the Orchestrator board", () => {
   });
 
   it("shows a task's links and agents, and a stopped agent as resumable", () => {
-    motion(true);
+    lessMotion();
     mount({
       ...BOARD,
       tasks: regrouped(BOARD, {
@@ -82,14 +86,14 @@ describe("the Orchestrator board", () => {
   });
 
   it("marks the task's member 担当, and only it", () => {
-    motion(true);
+    lessMotion();
     mount({
       ...BOARD,
       tasks: regrouped(BOARD, {
         moving: [
           {
             ...tasksIn(BOARD, "moving")[0]!,
-            primaryAgentId: "p1",
+            memberAgentId: anAgentId("p1"),
             agents: [
               {
                 agentId: anAgentId("p1"),
@@ -113,9 +117,9 @@ describe("the Orchestrator board", () => {
     toGraph();
     openFull(document.querySelector<HTMLElement>('[data-task-id="2"]')!);
     const view = document.querySelector<HTMLElement>(".orchestrator-reading")!;
-    const primary = within(view).getByRole("link", { name: /main-fix/u });
-    expect(primary).toHaveTextContent("担当 · 停止中 · 再開できる");
-    expect(primary.getAttribute("title")).toMatch(/^担当: /u);
+    const member = within(view).getByRole("link", { name: /main-fix/u });
+    expect(member).toHaveTextContent("担当 · 停止中 · 再開できる");
+    expect(member.getAttribute("title")).toMatch(/^担当: /u);
     expect(
       within(view).getByRole("link", { name: /verifier/u }),
     ).not.toHaveTextContent("担当");
@@ -123,7 +127,7 @@ describe("the Orchestrator board", () => {
 
   it("shows a stopped agent whose resume would be refused as stopped, saying what is in the way, and a press asks main, which says it", async () => {
     resumeAgent.mockResolvedValue(undefined as never);
-    motion(true);
+    lessMotion();
     mount({
       ...BOARD,
       tasks: regrouped(BOARD, {
@@ -131,18 +135,17 @@ describe("the Orchestrator board", () => {
           {
             ...tasksIn(BOARD, "moving")[0]!,
             agents: [
-              {
+              aTaskAgentWire({
                 agentId: anAgentId("s1"),
                 name: "retry-fix",
                 live: false,
-                resumable: false,
                 obstacle: {
                   kind: "clone_unknown",
                   folder: "/src/app_128",
                   clones: [],
                 },
                 stoppedAt: NOW,
-              },
+              }),
             ],
           },
         ],
@@ -179,7 +182,7 @@ describe("the Orchestrator board", () => {
 
 describe("an Agent being stopped", () => {
   it("says so on its pill", () => {
-    motion(true);
+    lessMotion();
     mount(contactPlan({ live: true, closing: true }));
     toGraph();
     fireEvent.click(
@@ -197,7 +200,7 @@ describe("an Agent being stopped", () => {
 
 describe("a stopped Agent with nothing to go on with", () => {
   const open = (workspaceId?: WorkspaceId) => {
-    motion(true);
+    lessMotion();
     mount(
       contactPlan({
         live: false,
@@ -254,7 +257,7 @@ describe("going to a Workspace from a task", () => {
   ];
 
   it("offers each agent's Workspace — a stopped one's by its folder's — by name with a folder, no tooltip", () => {
-    motion(true);
+    lessMotion();
     mountScreen(
       {
         ...BOARD,
@@ -290,7 +293,7 @@ describe("going to a Workspace from a task", () => {
   });
 
   it("selects a task's Workspace from its popover's line of places, as the sidebar does, by click or by t", () => {
-    motion(true);
+    lessMotion();
     const agent = tasksIn(BOARD, "answer")[0]!.agents[0]!;
     const screenNow = mountScreen(
       {
@@ -332,7 +335,7 @@ describe("going to a Workspace from a task", () => {
   });
 
   it("selects the Workspace of an escalation's task from its popover: its agent's, by click or Enter", () => {
-    motion(true);
+    lessMotion();
     const screenNow = mountScreen(BOARD, WORKSPACES);
     toGraph();
     fireEvent.click(
@@ -365,7 +368,7 @@ describe("going to a Workspace from a task", () => {
   });
 
   it("goes there explicitly, and Back comes back to the task", () => {
-    motion(true);
+    lessMotion();
     const screenNow = mountScreen(BOARD, WORKSPACES);
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     fireEvent.change(screen.getByRole("textbox", { name: "!1 への回答" }), {
@@ -397,7 +400,7 @@ describe("going to a Workspace from a task", () => {
 
 describe("a question's view: its contact agent and its pull requests", () => {
   it("shows the contact agent first of the task's, and each pull request on a row of its own", () => {
-    motion(true);
+    lessMotion();
     const asking = tasksIn(BOARD, "answer")[0]!;
     mount({
       ...BOARD,
@@ -407,13 +410,12 @@ describe("a question's view: its contact agent and its pull requests", () => {
             ...asking,
             agents: [
               ...asking.agents,
-              {
+              aTaskAgentWire({
                 agentId: anAgentId("a2"),
                 name: "payments-review",
                 status: "idle",
                 live: true,
-                resumable: false,
-              },
+              }),
             ],
             escalations: asking.escalations.map((one) => ({
               ...one,
@@ -456,8 +458,11 @@ describe("a question's view: its contact agent and its pull requests", () => {
 
 describe("the グラフ tab", () => {
   it("routes a task's links by its Workspace: the question's agent's, else %N's, else the latest open's, else a stopped one's, else its repository's one open Workspace", () => {
-    const agent = (agentId: string, live: boolean, workspaceId?: string) =>
-      ({ agentId, live, workspaceId }) as TaskAgentWire;
+    const agent = (
+      agentId: AgentId,
+      live: boolean,
+      workspaceId?: WorkspaceId,
+    ) => ({ agentId, live, workspaceId }) as TaskAgentWire;
     const task = (over: Partial<TaskWire>) =>
       ({ agents: [], ...over }) as unknown as TaskWire;
     const workspaces = [
@@ -467,24 +472,28 @@ describe("the グラフ tab", () => {
     ] as unknown as AppSnapshotWire["workspaces"];
     const none = { workspaces: [] };
     const agents = [
-      agent("a", true),
-      agent("b", true),
-      agent("c", false, "wc"),
+      agent(anAgentId("a"), true),
+      agent(anAgentId("b"), true),
+      agent(anAgentId("c"), false, aWorkspaceId("wc")),
     ];
     const target = (
       one: TaskWire,
-      prefer?: string,
-      repositories: RepositoryStatusWire = none,
+      prefer?: AgentId,
+      repositories: WorkspaceRepositories = none,
     ) => taskLinkTarget(one, workspaces, repositories, prefer);
-    expect(target(task({ agents }), "a")).toEqual({
+    expect(target(task({ agents }), anAgentId("a"))).toEqual({
       workspaceId: "wa",
       agentId: "a",
     });
     // A stopped question's agent: still its Workspace, none beside.
-    expect(target(task({ agents, primaryAgentId: "a" }), "c")).toEqual({
+    expect(
+      target(task({ agents, memberAgentId: anAgentId("a") }), anAgentId("c")),
+    ).toEqual({
       workspaceId: "wc",
     });
-    expect(target(task({ agents, primaryAgentId: "a" }), "x")).toEqual({
+    expect(
+      target(task({ agents, memberAgentId: anAgentId("a") }), anAgentId("x")),
+    ).toEqual({
       workspaceId: "wa",
       agentId: "a",
     });
@@ -493,33 +502,41 @@ describe("the グラフ tab", () => {
       agentId: "b",
     });
     // No agent open: still the task's Workspace, nothing to show beside.
-    expect(target(task({ agents: [agent("c", false, "wc")] }))).toEqual({
+    expect(
+      target(
+        task({ agents: [agent(anAgentId("c"), false, aWorkspaceId("wc"))] }),
+      ),
+    ).toEqual({
       workspaceId: "wc",
     });
     // No agent's Workspace open: its repository's, when only one is.
     const issue = {
       issue: knownItem("https://github.com/Acme/App/issues/1"),
     } as Partial<TaskWire>;
-    const repo = (workspaceId: string) => ({
+    const repo = (workspaceId: WorkspaceId) => ({
       workspaceId,
       issueRepository: { owner: "acme", repository: "app" },
     });
     expect(
-      target(task({ ...issue, agents: [agent("x", false)] }), undefined, {
-        workspaces: [repo("wb"), repo("gone")],
-      }),
+      target(
+        task({ ...issue, agents: [agent(anAgentId("x"), false)] }),
+        undefined,
+        {
+          workspaces: [repo(aWorkspaceId("wb")), repo(aWorkspaceId("gone"))],
+        },
+      ),
     ).toEqual({ workspaceId: "wb" });
     // Several (worktrees): none of them is the task's.
     expect(
       target(task(issue), undefined, {
-        workspaces: [repo("wb"), repo("wc")],
+        workspaces: [repo(aWorkspaceId("wb")), repo(aWorkspaceId("wc"))],
       }),
     ).toBe(undefined);
-    expect(target(task({ agents: [] }), "x")).toBe(undefined);
+    expect(target(task({ agents: [] }), anAgentId("x"))).toBe(undefined);
   });
 
   it("opens a question popover's link chip in its task's Workspace though no agent of it is open", () => {
-    motion(true);
+    lessMotion();
     mount(contactPlan({ live: false, workspaceId: aWorkspaceId("w2") }), [
       { id: "w1", root: "/w/one", location: LOCAL, agents: [] },
       { id: "w2", root: "/w/two", location: LOCAL, agents: [] },
@@ -541,7 +558,7 @@ describe("the グラフ tab", () => {
   });
 
   it("opens a popover's Issue link in its task's Workspace though no agent of it is open", () => {
-    motion(true);
+    lessMotion();
     const board = contactPlan({ live: false, workspaceId: aWorkspaceId("w2") });
     const task = tasksIn(board, "answer")[0]!;
     mount(
@@ -577,7 +594,7 @@ describe("the グラフ tab", () => {
   });
 
   it("opens the popover's pills as everywhere: the contact agent jumps, a link opens in its Workspace's browser, and the popover stays its entry's", () => {
-    motion(true);
+    lessMotion();
     const dispatch = mount(contactPlan({ live: true }), [
       { id: "w2", root: "/w/two", location: LOCAL, agents: [{ id: "a1" }] },
     ]);
@@ -610,7 +627,7 @@ describe("the グラフ tab", () => {
   });
 
   it("resumes a stopped contact agent from the popover and goes to it: once, however many clicks, its spinner meanwhile", async () => {
-    motion(true);
+    lessMotion();
     let finish: (id: string) => void = () => undefined;
     resumeAgent.mockImplementation(
       () =>
@@ -652,7 +669,7 @@ describe("the グラフ tab", () => {
   });
 
   it("says the model and effort an Agent runs on, on its pill after its name; small on a node, in the tooltip", () => {
-    motion(true);
+    lessMotion();
     mount(contactPlan({ runs: { model: "Opus 4.5", effort: "high" } }));
     toGraph();
     const node = screen.getByRole("button", {
@@ -687,7 +704,7 @@ describe("the グラフ tab", () => {
   });
 
   it("says the model alone of an Agent whose CLI has no effort", () => {
-    motion(true);
+    lessMotion();
     mount(contactPlan({ runs: { model: "gpt-5" } }));
     toGraph();
     fireEvent.click(
@@ -705,7 +722,7 @@ describe("the グラフ tab", () => {
   });
 
   it("stays put and reports a failed resume", async () => {
-    motion(true);
+    lessMotion();
     const failure = new Error("its CLI no longer has the session");
     resumeAgent.mockRejectedValue(failure);
     mount(contactPlan({ live: false, resumable: true, status: undefined }));
@@ -735,14 +752,19 @@ describe("the グラフ tab", () => {
 describe("shownAgents", () => {
   it("lists the contact, then a task's open agents, then its stopped ones, each in the task's order (the sim's F9b)", () => {
     const agents = [
-      { agentId: "stopped-dup", live: false },
-      { agentId: "member", live: true },
-      { agentId: "old", live: false },
-      { agentId: "reviewer", live: true },
+      { agentId: anAgentId("stopped-dup"), live: false },
+      { agentId: anAgentId("member"), live: true },
+      { agentId: anAgentId("old"), live: false },
+      { agentId: anAgentId("reviewer"), live: true },
     ];
-    const order = (contact?: string) =>
+    const order = (contact?: AgentId) =>
       shownAgents(agents, contact).map((one) => one.agentId);
     expect(order()).toEqual(["member", "reviewer", "stopped-dup", "old"]);
-    expect(order("old")).toEqual(["old", "member", "reviewer", "stopped-dup"]);
+    expect(order(anAgentId("old"))).toEqual([
+      "old",
+      "member",
+      "reviewer",
+      "stopped-dup",
+    ]);
   });
 });

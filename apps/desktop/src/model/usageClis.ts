@@ -1,10 +1,12 @@
-import { AGENT_KIND_NAMES } from "./agentProfile.js";
+import { AGENT_KIND_NAMES, type AgentProfileKind } from "./agentProfile.js";
 import { joined } from "./japaneseSpacing.js";
 import {
   accountWindows,
   type ExtraUsage,
   type UsageWindow,
   usageWindowWords,
+  hasReset,
+  type SeenUsageWindow,
 } from "./usage.js";
 
 /**
@@ -19,6 +21,11 @@ import {
  */
 export const LIMITED_CLIS = ["claude", "codex", "antigravity"] as const;
 export type LimitedCli = (typeof LIMITED_CLIS)[number];
+
+/** The CLI an Agent of `kind` runs, where its plan limits are read; none for any other kind. */
+export function limitedCliOf(kind: AgentProfileKind): LimitedCli | undefined {
+  return LIMITED_CLIS.find((cli) => cli === kind);
+}
 
 /** Extra usage, and when it was read (epoch ms). */
 export type ReadExtraUsage = ExtraUsage & { readonly readAt: number };
@@ -56,6 +63,11 @@ export interface CliLimits {
   readonly problem?: { readonly at: number; readonly text: string };
 }
 
+/** The same, each window with when it was last read or confirmed. */
+export type SeenCliLimits = Omit<CliLimits, "windows"> & {
+  readonly windows?: readonly SeenUsageWindow[];
+};
+
 /** Each one's name as the person reads it. */
 export const LIMITED_CLI_NAMES: Readonly<Record<LimitedCli, string>> = {
   claude: AGENT_KIND_NAMES.claude,
@@ -64,10 +76,9 @@ export const LIMITED_CLI_NAMES: Readonly<Record<LimitedCli, string>> = {
 };
 
 /** A plan's window as the person reads it, with whose it is: 「Claude の週間枠」. */
-export function planWindowWords(over: {
-  readonly cli: string;
-  readonly window: string;
-}): string {
+export function planWindowWords(
+  over: Pick<UsageOver, "cli" | "window">,
+): string {
   const cli = Object.hasOwn(LIMITED_CLI_NAMES, over.cli)
     ? LIMITED_CLI_NAMES[over.cli as LimitedCli]
     : over.cli;
@@ -95,10 +106,10 @@ export function usageOver(
 ): UsageOver | undefined {
   let best: UsageOver | undefined;
   for (const one of clis)
-    for (const window of accountWindows(one.windows ?? [])) {
+    for (const window of accountWindows(one.windows)) {
       const used = window.usedPercent;
       if (used === undefined || used < threshold) continue;
-      if (window.resetsAt !== undefined && window.resetsAt <= now) continue;
+      if (hasReset(window, now)) continue;
       if (best !== undefined && best.usedPercent >= used) continue;
       best = {
         cli: one.cli,

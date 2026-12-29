@@ -19,6 +19,7 @@
  * under it is not an empty folder.
  */
 
+import { indexInSight } from "../../../shell/scrollRoom";
 import { OverWindows } from "../OverWindows";
 import { ownBuffer, ownWindow } from "../../session/ownBuffers";
 import { RETRY_LABEL } from "../../../model/noticeWords";
@@ -29,6 +30,7 @@ import {
   useMemo,
   useRef,
   useSyncExternalStore,
+  type CSSProperties,
 } from "react";
 import { CommandLine } from "../CommandLine";
 import { baseName } from "../../../model/pathNames";
@@ -45,13 +47,6 @@ import {
 /** A folder being listed, and one that could not be: at its row's end as they are, of the root after its name. */
 const LISTING = "中を読み込み中…";
 const UNLISTED = "中を読み込めません";
-
-const ROW_PAD = 8;
-/**
- * A level: one glyph and one gap (`docs/design-language.md`, "The row"), so
- * a child's twisty stands under its folder's glyph.
- */
-const INDENT = 24;
 
 /** The tree in each window that shows the `files` buffer. */
 export function FileTreeWindows({
@@ -131,9 +126,7 @@ function FileTreePane({
     }
     if (element === null || !view.sight) return;
     placing.current = undefined;
-    element
-      .querySelector(`[data-index="${String(view.cursor)}"]`)
-      ?.scrollIntoView({ block: "nearest" });
+    indexInSight(element, view.cursor);
     tree.sighted(element.scrollTop);
   });
 
@@ -253,7 +246,7 @@ function FileTreePane({
             onDragEnd={() => {
               tree.dragEnded();
             }}
-            style={{ paddingLeft: ROW_PAD + row.depth * INDENT }}
+            style={{ "--depth": row.depth } as CSSProperties}
             onClick={() => {
               tree.clickRow(row.path);
             }}
@@ -270,7 +263,7 @@ function FileTreePane({
                   : {}
                 : { "data-leaf": "" })}
             />
-            <span className="devhub-editor-tree-icon">
+            <span className="mac-list-glyph">
               {row.directory ? (
                 <FolderGlyph open={row.expanded} />
               ) : (

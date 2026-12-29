@@ -23,6 +23,13 @@ export interface EdgesChange {
 	readonly remove: readonly PlanEdge[];
 }
 
+/** The tasks `task deps set` names: those whose edges it sets, and what they come after. */
+export const tasksOfSets = (
+	command: Extract<EdgesCommand, { verb: "task-deps-set" }>,
+): readonly TaskId[] => [
+	...new Set(command.sets.flatMap((one) => [one.id, ...one.after])),
+];
+
 /** `after`: what stands right before a task now. */
 export function edgesChange(
 	command: EdgesCommand,

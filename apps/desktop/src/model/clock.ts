@@ -10,7 +10,7 @@ export interface Clock {
 }
 
 /** The longest delay a timer takes. */
-const LONGEST_TIMER_MS = 2 ** 31 - 1;
+export const LONGEST_TIMER_MS = 2 ** 31 - 1;
 
 /**
  * This machine's. A wait longer than a timer takes ends early, and one across

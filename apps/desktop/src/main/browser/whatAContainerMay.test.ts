@@ -6,6 +6,8 @@
  * the diff.
  */
 
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type { BrowserGrant } from "../../model/grants.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
@@ -28,8 +30,8 @@ vi.mock("./elementFinder.js", async (real) => ({
 
 const URL_OF = "https://app.example.com/a";
 const FOLDER = "/src/site";
-const ME = { id: "agent-1", label: "Claude" };
-const OTHER = { id: "agent-2", label: "Codex" };
+const ME = { id: anAgentId("agent-1"), label: "Claude" };
+const OTHER = { id: anAgentId("agent-2"), label: "Codex" };
 
 const KINDS = [
 	"the full session",
@@ -78,7 +80,7 @@ function hostOf(made: Awaited<ReturnType<typeof oneTab>>) {
 		browsers: Map<string, unknown>;
 		profiles: { keptSession: unknown };
 		ports: { closedPages: () => unknown };
-		knownAddresses(workspace: string, tab: number): { from: string }[];
+		knownAddresses(workspace: string, tab: BrowserTabId): { from: string }[];
 		keep(workspace: string): void;
 		file: { tabs(workspace: string): { urls: readonly string[] } | undefined };
 	};
@@ -192,11 +194,11 @@ async function answers(kind: Kind): Promise<Record<string, string>> {
 		);
 		said["a permission is asked for good"] = word(
 			host.questions
-				.prompts("w1")[0]!
+				.prompts(aWorkspaceId("w1"))[0]!
 				.rows.some((row) => row.label === "このサイトをいつも許可"),
 		);
 		said["its page is offered again once closed"] = word(
-			host.closedPage("w1", made.tab.id) !== undefined,
+			host.closedPage(aWorkspaceId("w1"), made.tab.id) !== undefined,
 		);
 		said["closed pages are offered in its address"] = word(
 			inside
@@ -236,7 +238,7 @@ async function answers(kind: Kind): Promise<Record<string, string>> {
 		};
 		const pickable = Object.create(tab, { mux: { value: mux } }) as BrowserTab;
 		await inside.picked("w1", pickable, 1);
-		const [comment] = comments.list("w1");
+		const [comment] = comments.list(aWorkspaceId("w1"));
 		expect(comment).toBeDefined();
 		said["a comment on it is written to disk"] = word(comment!.secret !== true);
 		said["an element of it is handed to an extension"] = await inside
@@ -249,7 +251,7 @@ async function answers(kind: Kind): Promise<Record<string, string>> {
 				() => "yes",
 				(why: Error) => (why.message.includes("何も渡しません") ? "no" : "yes"),
 			);
-		comments.stopPicking("w1");
+		comments.stopPicking(aWorkspaceId("w1"));
 	}
 	{
 		const { impl, tab, cleared } = await oneTab(kind);
@@ -287,7 +289,10 @@ async function answers(kind: Kind): Promise<Record<string, string>> {
 		vi.spyOn(impl, "openTab").mockResolvedValue(tab);
 		Object.assign(impl, { control: { offReason: () => undefined } });
 		said["opened, in JSON, as"] = JSON.stringify(
-			await inside.newTab(URL_OF, false, false, () => undefined),
+			await inside.newTab(URL_OF, false, false, {
+				unkept: () => undefined,
+				on: () => undefined,
+			}),
 		);
 	}
 	return said;

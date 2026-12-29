@@ -32,6 +32,8 @@ import {
 import { typed } from "../../../model/verbForms.js";
 import { Refusal } from "../../../model/refusal.js";
 
+export const MEMO_GONE = "はなくなりました (タスクにメモはありません)。";
+
 // --- what a card's signature says of its values, as types --------------------
 
 type FlagOf<S> = S extends { readonly flags: readonly (infer F)[] } ? F : never;
@@ -273,10 +275,13 @@ export function leftOverWords(text: string): string {
 	return `${JSON.stringify(text)} は余分です。外してください。`;
 }
 
+/** What an option without its value is answered. */
+export const valueWanted = (name: string) => `${name} に値を渡してください。`;
+
 /** An option the verb does not take, one without its value, or one given twice. */
 function optionWords(problem: Problem, words: readonly string[]): string {
 	if (problem.kind === "wants-value")
-		return `--${problem.flag.name} に値を渡してください。`;
+		return valueWanted(`--${problem.flag.name}`);
 	if (problem.kind === "given-twice") return `${givenTwice(problem.flag)}。`;
 	const written = words[problem.at]!;
 	const name = written.split("=", 1)[0]!;
@@ -320,10 +325,8 @@ function profileChosen(flag: string): string {
 export const RETIRED_FLAGS: Readonly<Record<string, () => string>> = {
 	"--tier": () => profileChosen("--tier"),
 	"--purpose": () => profileChosen("--purpose"),
-	"--memo": () =>
-		"--memo はなくなりました (タスクにメモはありません)。メンバーにはプロンプトで伝えてください。",
-	"--clear-memo": () =>
-		"--clear-memo はなくなりました (タスクにメモはありません)。",
+	"--memo": () => `--memo ${MEMO_GONE}メンバーにはプロンプトで伝えてください。`,
+	"--clear-memo": () => `--clear-memo ${MEMO_GONE}`,
 	"--add": () =>
 		`--add はなくなりました。エスカレーションの文面には書き足しません: 文面を変えるなら ${RAISE_NEW}。`,
 	"--replaces": () =>

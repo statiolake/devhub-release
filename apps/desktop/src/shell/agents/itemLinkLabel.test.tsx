@@ -47,7 +47,7 @@ describe("an item link's label", () => {
       <ItemLink
         url="https://github.com/acme/app/issues/9"
         glyph="issueOpen"
-        state={undefined}
+        read={false}
         number="acme/app#9"
         title={undefined}
         menu={MENU}

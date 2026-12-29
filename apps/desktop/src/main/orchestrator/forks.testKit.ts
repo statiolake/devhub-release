@@ -1,5 +1,8 @@
 /** A pool of forks on fake ports, and the deliveries its tests hand it. */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
+import type { EntryId } from "../../model/conversation.js";
+import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import type { NetworkRead } from "../../model/memberState.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
 import type { AgentId } from "../../model/ids.js";
@@ -14,8 +17,7 @@ import type { ForkDelivery } from "./forkDelivery.js";
 export const ORCH = anAgentId("orch-0000");
 
 export const tick = async () => {
-	for (let at = 0; at < 5; at++)
-		await new Promise((done) => setTimeout(done, 0));
+	for (let at = 0; at < 5; at++) await nextMoment();
 };
 
 export function answered(
@@ -79,7 +81,7 @@ export function pool(
 		/** Which deliveries are about a pinned task. */
 		pinned?: (events: readonly OrchestratorEvent[]) => boolean;
 		/** What a send to the router settles to; absent: taken at once. */
-		routerSend?: () => Promise<{ written?: number } | false>;
+		routerSend?: () => Promise<WordsOutcome>;
 		/** The reading of a leader turn's last words for the master. */
 		readWords?: ForkPorts["readWords"];
 	} = {},
@@ -116,7 +118,7 @@ export function pool(
 	const routedPictures: (readonly string[])[] = [];
 	const summaries = new Map<string, string | undefined>();
 	/** The message each fork's turn is on (`ForkTurn.asked`); absent: not said. */
-	const asked = new Map<string, string>();
+	const asked = new Map<string, EntryId>();
 	const logs: string[] = [];
 	/** The last words that could not be checked, with the task each was on. */
 	const unread: [UnreadWords, number][] = [];
@@ -172,7 +174,7 @@ export function pool(
 			routed.push(text);
 			routedOrigins.push(origin);
 			routedPictures.push(pictures ?? []);
-			return options.routerSend?.() ?? {};
+			return options.routerSend?.() ?? { kind: "written", written: 0 };
 		},
 		routerFailed: (kind) => failed.push(kind),
 		failed: (failure) => forkFailures.push(failure.reason.message),
@@ -191,10 +193,12 @@ export function pool(
 			inits.push(id);
 			forks.offer(id, INIT);
 		},
-		setTimer: (ms, run) => {
+		after: (ms, run) => {
 			const timer = { ms, run, live: true };
 			timers.push(timer);
-			return { cancel: () => (timer.live = false) };
+			return () => {
+				timer.live = false;
+			};
 		},
 	};
 	const forks = new ForkPool(ports);
@@ -260,3 +264,13 @@ export function pool(
 		personDropped,
 	};
 }
+
+/** What an answering session says, as its transcript has it. */
+export const said = (markdown: string) =>
+	({
+		kind: "assistant",
+		id: "a",
+		parent: null,
+		blocks: [{ kind: "text", markdown }],
+		streaming: false,
+	}) as never;

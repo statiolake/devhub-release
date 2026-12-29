@@ -19,7 +19,7 @@
  *   lane, its assignees, its labels. What those mean is its Project
  *   workflow's to say, in a state's conditions (`work = "waiting"` reads
  *   blocked, `"paused"` held, under the state's own name;
- *   `TaskCards.#workflowCardsState`).
+ *   `cardsStateIn`).
  * - **The task's standing from its cards** (`cardsStateOf`; blocked and
  *   held come only from a workflow state): workable when one
  *   is workable; unknown when none is workable and one is not read from
@@ -33,6 +33,7 @@
  * Pure.
  */
 
+import type { WorkflowReading } from "./projectWorkflow.js";
 import {
   gitHubUrlKey,
   isPullKey,
@@ -71,9 +72,16 @@ export function pullKeysOf(task: Task): readonly string[] {
   ];
 }
 
+/** A task's controlling Issue, by key; undefined: a task with no Issue. */
+export function controllingIssue(
+  task: Pick<Task, "issue">,
+): string | undefined {
+  return task.issue === undefined ? undefined : gitHubUrlKey(task.issue);
+}
+
 /** The tree of a task's Issue (`Task.issue`) and pull requests (`pullKeysOf`). */
 export function cardTreeOf(task: Task): CardTree {
-  const key = task.issue === undefined ? undefined : gitHubUrlKey(task.issue);
+  const key = controllingIssue(task);
   if (key === undefined || isPullKey(key))
     return { prs: [], cards: [], roots: [] };
   const prs = pullKeysOf(task);
@@ -136,6 +144,23 @@ export function cardsStateOf(
   // is neither workable nor blocked: the task's standing is not known.
   if (classes.some((one) => one === undefined)) return { kind: "unknown" };
   return { kind: "closed" };
+}
+
+/**
+ * A task's standing from its workflow state: the state's `work` and `done`,
+ * nothing else. What an Issue's facts mean (its assignees, its lane) is said
+ * by the states' conditions, never here.
+ */
+export function cardsStateIn(reading: WorkflowReading): CardsState {
+  // A fact not read is a card not read (its item, its pull request's
+  // details): 未読, read through at once — never a verdict.
+  if (reading.kind === "notRead") return { kind: "unknown" };
+  // 「ステップ未確定」: shown as such, never a hold of another kind.
+  if (reading.kind !== "matched") return { kind: "undecided" };
+  const { done, work, name } = reading.state;
+  if (done === "auto") return { kind: "closed" };
+  if (work === "paused") return { kind: "held", state: name };
+  return { kind: work === "active" ? "workable" : "blocked" };
 }
 
 /** An open pull request `pr` under the closed Issue `issue`, by key. */

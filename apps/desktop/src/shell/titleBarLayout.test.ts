@@ -12,6 +12,7 @@ const SHEETS = [
   "shell/styles/tokens.css",
   "shell/styles/macos.css",
   "shell/styles/shell.css",
+  "shell/components/shell/titleBar.css",
 ];
 
 const GLYPH = `<svg viewBox="0 0 16 16"><path d="M3 6h8v4a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" fill="none" stroke="currentColor"/></svg>`;
@@ -24,10 +25,10 @@ const bar = (
   measured: "bar" | "awake",
   unread?: string,
 ) =>
-  `<div data-shot="${name}" style="width:${String(width)}px;background:var(--chrome);color-scheme:dark"><header ${measured === "bar" ? "data-measure" : ""} class="title-bar" style="--traffic-light-span:76px;--titlebar-bar:38px">
-    <div class="title-bar-leading">${`<button class="mac-hit title-bar-button">${GLYPH}</button>`.repeat(3)}</div>
+  `<div data-shot="${name}" style="width:${String(width)}px;background:var(--chrome);color-scheme:dark"><header ${measured === "bar" ? "data-measure" : ""} class="title-bar" style="--traffic-light-span:76px;--titlebar-bar:32px">
+    <div class="title-bar-leading">${`<button class="mac-hit mac-icon-button title-bar-button">${GLYPH}</button>`.repeat(3)}</div>
     <div class="title-bar-name"><span class="title-bar-name-head">${head}</span><span class="title-bar-name-tail"> — payments — DevHub</span></div>
-    <div class="title-bar-trailing"><button class="mac-hit title-bar-button title-bar-notifications" ${unread === undefined ? "" : "data-unread data-on"}>${GLYPH}${unread === undefined ? "" : `<span class="title-bar-notifications-count">${unread}</span>`}</button><button ${measured === "awake" ? "data-measure" : ""} class="mac-hit title-bar-button title-bar-keep-awake" aria-pressed="true">${GLYPH}<span class="title-bar-keep-awake-label"><span data-off="">Awake off</span><span>Awake on</span></span></button></div>
+    <div class="title-bar-trailing"><button class="mac-hit mac-icon-button title-bar-button title-bar-notifications" ${unread === undefined ? "" : "data-unread data-on"}>${GLYPH}${unread === undefined ? "" : `<span class="title-bar-notifications-count">${unread}</span>`}</button><button ${measured === "awake" ? "data-measure" : ""} class="mac-hit mac-icon-button title-bar-button title-bar-keep-awake" aria-pressed="true">${GLYPH}<span class="title-bar-keep-awake-label"><span data-off="">Awake off</span><span>Awake on</span></span></button></div>
   </header></div>`;
 
 const SHORT = "index.ts";

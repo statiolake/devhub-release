@@ -77,6 +77,11 @@ export function tellCompositions(bridge: {
 }
 
 /** The handlers of `usePressGuard`, for the element that is the question. */
+/** Whether an act now is too soon on what appeared by itself at `appeared` (`performance.now`): it was meant for what was there. */
+export function cameTooEarly(appeared: number): boolean {
+  return performance.now() - appeared < TYPING_QUIET_MS;
+}
+
 export interface PressGuard {
   readonly onPointerDownCapture?: (event: PointerEvent) => void;
   readonly onMouseDownCapture?: (event: MouseEvent) => void;
@@ -102,7 +107,7 @@ export function usePressGuard(byItself = true): PressGuard {
     };
     return {
       onPointerDownCapture: (event) => {
-        early = performance.now() - appeared.current < TYPING_QUIET_MS;
+        early = cameTooEarly(appeared.current);
         if (early) event.stopPropagation();
       },
       onMouseDownCapture: swallow,

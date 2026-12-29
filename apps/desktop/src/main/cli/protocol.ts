@@ -24,6 +24,7 @@
  * already read the state file beside it.
  */
 
+import { megabytes } from "../../model/amounts.js";
 import { ownDirectory } from "../../model/profile.js";
 import { join } from "node:path";
 import {
@@ -79,7 +80,7 @@ export type ControlPosition = Taken<typeof position>;
  * UTF-8 bytes. The command keeps to the same (`cli/testdata/known.json`).
  */
 export const MAX_CLIPBOARD_BYTES = 16 * 1024 * 1024;
-export const MAX_CLIPBOARD_SAID = `${String(MAX_CLIPBOARD_BYTES / 1024 / 1024)} MiB`;
+export const MAX_CLIPBOARD_SAID = megabytes(MAX_CLIPBOARD_BYTES);
 
 /**
  * Every request, by its kind: what each carries, and how it is read. The one

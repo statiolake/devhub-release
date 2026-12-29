@@ -1,3 +1,5 @@
+import { aFailureShown } from "../../../../model/failedAct.testKit.js";
+import { aTaskWire } from "../../../../ipc/orchestratorBoard.testKit.js";
 import { anAgentId } from "../../../../model/ids.testKit.js";
 import { taskId, type TaskId } from "../../../../model/orchestrationIds.js";
 import { expect, it } from "vitest";
@@ -7,20 +9,16 @@ import { bothRead } from "../../../../model/refusal.js";
 import { type UnreadWait, workflowStepWords } from "../../../../model/wait.js";
 import { stepWords, taskDetailLines } from "./task.js";
 
-const task = (id: TaskId): TaskWire => ({
-	id,
-	title: "移行",
-	rev: 1,
-	agents: [],
-	createdAt: 0,
-	updatedAt: 0,
-	escalations: [],
-	state: { kind: "waiting", on: { kind: "closing" } },
-	plan: {
-		after: [],
-		before: [],
-	},
-});
+const task = (id: TaskId): TaskWire =>
+	aTaskWire({
+		id,
+		rev: 1,
+		state: { kind: "waiting", on: { kind: "closing" } },
+		plan: {
+			after: [],
+			before: [],
+		},
+	});
 
 it("says the last verdict on how a task's member waits, where there is one", () => {
 	const at = Date.UTC(2026, 0, 5, 10, 12);
@@ -56,14 +54,12 @@ it("names a task's step, or says that it is in none or not decided yet, with why
 	);
 	const retry: UnreadWait = {
 		kind: "retry",
-		failed: {
+		failed: aFailureShown({
 			act: "read",
 			reason: bothRead("Bad credentials"),
 			tries: 1,
-			since: 0,
-			at: 0,
 			next: 60_000,
-		},
+		}),
 	};
 	expect(unread(retry)).toBe(
 		`ステップ未確定（${workflowStepWords({ kind: "notRead" }, retry, "message")}）`,

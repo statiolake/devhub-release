@@ -12,7 +12,6 @@
  * element's, and kept `INSET` inside the page.
  */
 
-import type { DrawnPin } from "../ipc/pageOverlay.js";
 import type { LayoutRect } from "./geometry.js";
 
 /** `--control-height-small`: the mark's height, and its least width. */
@@ -60,4 +59,10 @@ export function markBox(
   );
   if (right <= left || bottom <= top) return undefined;
   return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/** One comment's pin as drawn: its number in the list, and where its element is. */
+export interface DrawnPin {
+  readonly n: number;
+  readonly rect: LayoutRect;
 }

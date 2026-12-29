@@ -9,50 +9,27 @@
 // of the stream, in order.
 //
 //   scripts/with-xvfb.sh node test/app/background-drawing.mjs   (after the build)
+import { drawnCount, drawnRate, TRANSCRIPT } from "../harness/onScreen.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import {
-  appendFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  isShellDocument,
-  startApp,
-  freePort,
-  trustUnder,
-} from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import { trustUnder } from "../harness/app.mjs";
+import { newRun, until, windowOf, xdotool } from "../harness/drive.mjs";
+import { fakeClaudeIn, FAKE_STREAM_PROFILE } from "../harness/profile.mjs";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const run = await newRun("dh-bg-");
+const { root, paths, port } = run;
+const { check } = run;
+const { drawn } = windowOf(port);
 const here = new URL(".", import.meta.url).pathname;
-const root = mkdtempSync(join(tmpdir(), "dh-bg-"));
-const paths = makeProfile(root);
-const port = await freePort();
-// An Agent that streams at Claude's real rate for as long as it runs.
-appendFileSync(
-  paths.settings,
-  '\n[[agent_profiles]]\nid = "fakestream"\ndisplay_name = "FakeStream"\nkind = "claude"\n' +
-    `command = ${JSON.stringify(join(here, "..", "perf", "fake-claude-stream.mjs"))}\n`,
-);
+appendFileSync(paths.settings, FAKE_STREAM_PROFILE);
 
 // What DevHub runs as `claude` besides the Agent: the harness's fake.
-const bin = join(root, "bin");
-mkdirSync(bin, { recursive: true });
-symlinkSync(
-  join(here, "..", "harness", "fake-claude.mjs"),
-  join(bin, "claude"),
-);
+const bin = fakeClaudeIn(root);
 
-const app = await startApp(paths, {
-  port,
-  logPath: join(root, "app.log"),
-  size: [1400, 900],
+const app = await run.start({
   env: { PATH: `${bin}:${process.env.PATH}` },
   // The profile's folders trusted, so the Agent starts without asking.
   seed: (userData) => {
@@ -60,110 +37,30 @@ const app = await startApp(paths, {
   },
 });
 
-/** A CDP session on one target. */
-async function cdp(url) {
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  let id = 0;
-  const pending = new Map();
-  ws.onmessage = (event) => {
-    const m = JSON.parse(event.data);
-    const waiting = pending.get(m.id);
-    if (waiting === undefined) return;
-    pending.delete(m.id);
-    if (m.error) waiting.reject(new Error(JSON.stringify(m.error)));
-    else waiting.resolve(m.result);
-  };
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      id += 1;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return {
-    async evaluate(expression) {
-      const r = await send("Runtime.evaluate", {
-        expression,
-        awaitPromise: true,
-        returnByValue: true,
-      });
-      if (r.exceptionDetails)
-        throw new Error(JSON.stringify(r.exceptionDetails));
-      return r.result.value;
-    },
-    close: () => ws.close(),
-  };
-}
-
-const targets = async () =>
-  (await fetch(`http://127.0.0.1:${String(port)}/json/list`)).json();
-
-async function until(what, check, timeout = 30_000) {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    const value = await check().catch(() => undefined);
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
-    await sleep(250);
-  }
-}
-
 /** A window minimized or restored as a window manager does (`x-minimize.py`). */
 const minimize = (window, how) =>
   execFileSync("python3", [join(here, "x-minimize.py"), window, how], {
     env: process.env,
   });
 
-/** X, as a person's window manager would drive it. */
-const xdotool = (...args) =>
-  execFileSync("xdotool", args, { env: process.env }).toString().trim();
-
 /**
  * A document's frames, timer ticks (every 10 ms), what it changed in its
  * DOM, and what it is told of its visibility: counted from the first call.
  */
-const COUNT = `(() => {
-  if (!window.__drawn) {
-    window.__drawn = { frames: 0, ticks: 0, changes: 0 };
-    (function frame() { window.__drawn.frames++; requestAnimationFrame(frame); })();
-    setInterval(() => window.__drawn.ticks++, 10);
-    new MutationObserver((records) => { window.__drawn.changes += records.length; })
-      .observe(document.body, { subtree: true, childList: true, characterData: true });
-  }
-  return { ...window.__drawn, state: document.visibilityState };
-})()`;
+const COUNT = drawnCount(
+  "changes: 0",
+  `new MutationObserver((records) => { drawn.changes += records.length; })
+      .observe(document.body, { subtree: true, childList: true, characterData: true });`,
+);
 
 let other;
-let failed = false;
-async function check(name, run) {
-  try {
-    await run();
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    failed = true;
-    console.log(`not ok - ${name}\n  ${String(error.message ?? error)}`);
-  }
-}
 try {
-  const page = await until("the window's document", async () =>
-    (await targets()).find(isShellDocument),
-  );
-  const doc = await cdp(page.webSocketDebuggerUrl);
-  await until("the document drawn", () =>
-    doc.evaluate("document.querySelector('[data-region]') !== null"),
-  );
+  const doc = await drawn();
   const devhub = xdotool("getwindowfocus");
 
   // A Workspace, its terminal printing, an Agent streaming in it.
   app.cli([paths.workspaceA], paths.workspaceA);
-  // It starts with nothing: its terminal, as the person starts one.
-  app.cli(
-    ["--tell", "pane", "tab", "new", "--workspace", paths.workspaceA],
-    paths.workspaceA,
-  );
+  app.newTab(paths.workspaceA);
   await sleep(3000);
   const pane = await until("a terminal pane", async () =>
     app
@@ -220,12 +117,12 @@ try {
     "the conversation streaming",
     () =>
       doc.evaluate(
-        `[...document.querySelectorAll(".conversation-transcript")].some((one) => one.getBoundingClientRect().width > 0 && one.textContent.includes("three folders"))`,
+        `[...document.querySelectorAll(${JSON.stringify(TRANSCRIPT)})].some((one) => one.getBoundingClientRect().width > 0 && one.textContent.includes("three folders"))`,
       ),
     60_000,
   ).catch(async (error) => {
     throw new Error(
-      `${error.message}; devhub said: ${said}; drawn: ${await doc.evaluate("document.body.innerText.slice(-800) + ' | transcripts: ' + [...document.querySelectorAll('.conversation-transcript')].map((one) => one.getBoundingClientRect().width + ':' + one.textContent.slice(0, 200)).join(' / ')")}`,
+      `${error.message}; devhub said: ${said}; drawn: ${await doc.evaluate(`document.body.innerText.slice(-800) + ' | transcripts: ' + [...document.querySelectorAll(${JSON.stringify(TRANSCRIPT)})].map((one) => one.getBoundingClientRect().width + ':' + one.textContent.slice(0, 200)).join(' / ')`)}`,
     );
   });
   /** How many lines the terminal's program has printed: 0 before its first. */
@@ -248,7 +145,7 @@ try {
   /** The highest round of the stream the transcript shows, and whether every one before it down to `from` is there. */
   const rounds = (from) =>
     doc.evaluate(`(() => {
-      const text = [...document.querySelectorAll(".conversation-transcript")].map((one) => one.textContent).join("\\n");
+      const text = [...document.querySelectorAll(${JSON.stringify(TRANSCRIPT)})].map((one) => one.textContent).join("\\n");
       const seen = new Set([...text.matchAll(/src\\/module(\\d+)/gu)].map((m) => Number(m[1])));
       const last = Math.max(0, ...seen);
       const missing = [];
@@ -266,13 +163,7 @@ try {
     const before = await doc.evaluate(COUNT);
     const started = Date.now();
     await sleep(2000);
-    const seconds = (Date.now() - started) / 1000;
-    const after = await doc.evaluate(COUNT);
-    return {
-      frames: Math.round((after.frames - before.frames) / seconds),
-      ticks: Math.round((after.ticks - before.ticks) / seconds),
-      state: after.state,
-    };
+    return drawnRate(before, await doc.evaluate(COUNT), started);
   };
   const front = await rate();
   console.log(`# in front: ${JSON.stringify(front)}`);
@@ -355,12 +246,8 @@ try {
   );
   doc.close();
 } catch (error) {
-  failed = true;
-  console.log(`not ok - ${String(error.stack ?? error)}`);
+  await run.threw(error);
 } finally {
   other?.kill();
-  app.stop();
-  if (!failed) rmSync(root, { recursive: true, force: true, maxRetries: 10 });
-  else console.log(`the run's files: ${root}`);
+  run.end();
 }
-if (failed) process.exit(1);

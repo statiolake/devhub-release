@@ -1,11 +1,11 @@
-import type {
-  Action,
-  ActionItem,
-  EmptyNode,
-  ListNode,
-  ListRow,
-} from "../../devhub.js";
-import { FocusKeeper, resolveRows } from "./rows.js";
+import type { ListRow } from "../../devhub.js";
+import { byCodeUnit } from "./nameOrder.js";
+import {
+  resolveRows,
+  type RowModel,
+  type RowModelOptions,
+  Rows,
+} from "./rows.js";
 
 /** A file of the tree: its `path` is its row's id; the rest is the row's. */
 export type TreeEntry = Omit<
@@ -18,13 +18,9 @@ export type TreeEntry = Omit<
   readonly label?: string;
 };
 
-export interface TreeModelOptions {
-  readonly id: string;
+export interface TreeModelOptions extends RowModelOptions {
   /** `tree` (folders, single-child ones folded to one row as `src/main`) or `paths` (flat rows, each its whole path). */
   readonly mode?: "tree" | "paths";
-  /** Actions every row takes. */
-  readonly actions?: readonly Action[];
-  readonly emptyMessage?: string;
 }
 
 /**
@@ -33,17 +29,13 @@ export interface TreeModelOptions {
  * folder's is its deepest folder's. Folders come before files, each sorted
  * by name (code units, so the order is the same everywhere).
  */
-export interface TreeModel {
+export interface TreeModel extends RowModel {
   set(entries: readonly TreeEntry[]): void;
   mode: "tree" | "paths";
-  readonly focused: string | undefined;
-  focus(id: string): void;
-  apply(item: ActionItem): void;
   /** Collapses or expands a folder. */
   toggle(id: string): void;
   collapseAll(): void;
   expandAll(): void;
-  render(): ListNode | EmptyNode;
 }
 
 interface Node {
@@ -55,41 +47,24 @@ interface Node {
 
 export function treeModel(options: TreeModelOptions): TreeModel {
   const state = new Map<string, boolean>();
-  const focus = new FocusKeeper();
+  const drawn = new Rows(options);
   let mode: "tree" | "paths" = options.mode ?? "tree";
   let entries: readonly TreeEntry[] = [];
   let folders: readonly string[] = [];
-  let node: ListNode | EmptyNode = empty();
-
-  function empty(): EmptyNode {
-    return {
-      type: "empty",
-      id: options.id,
-      message: options.emptyMessage ?? "Nothing to show.",
-    };
-  }
 
   function build(): void {
     const top =
       mode === "paths" ? pathRows(entries) : treeRows(buildTree(entries));
     const resolved = resolveRows(top, state, false);
     folders = resolved.folders;
-    focus.reconcile(resolved.visible, resolved.parents);
-    if (resolved.rows.length === 0) {
-      node = empty();
-      return;
-    }
-    node = {
-      type: "list",
-      id: options.id,
-      rows: resolved.rows,
-      ...(focus.id === undefined ? {} : { focus: focus.id }),
-      ...(options.actions === undefined ? {} : { actions: options.actions }),
-    };
+    drawn.drawn(
+      resolved,
+      resolved.rows.length === 0 ? undefined : { rows: resolved.rows },
+    );
   }
 
-  return {
-    set(next) {
+  return drawn.with({
+    set(next: readonly TreeEntry[]) {
       entries = next;
       build();
     },
@@ -100,14 +75,7 @@ export function treeModel(options: TreeModelOptions): TreeModel {
       mode = next;
       build();
     },
-    get focused() {
-      return focus.id;
-    },
-    focus: (id) => focus.focus(id),
-    apply(item) {
-      if (item.row !== undefined) focus.focus(item.row);
-    },
-    toggle(id) {
+    toggle(id: string) {
       if (!folders.includes(id)) throw new Error(`no folder "${id}"`);
       state.set(id, !(state.get(id) ?? false));
       build();
@@ -120,17 +88,12 @@ export function treeModel(options: TreeModelOptions): TreeModel {
       state.clear();
       build();
     },
-    render: () => node,
-  };
+  });
 }
 
 function entryRow(entry: TreeEntry, label: string): ListRow {
   const { path, label: _label, ...rest } = entry;
   return { ...rest, id: path, label };
-}
-
-function compare(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function pathRows(entries: readonly TreeEntry[]): ListRow[] {
@@ -141,7 +104,7 @@ function pathRows(entries: readonly TreeEntry[]): ListRow[] {
     seen.add(entry.path);
   }
   return [...entries]
-    .sort((a, b) => compare(a.path, b.path))
+    .sort((a, b) => byCodeUnit(a.path, b.path))
     .map((entry) => entryRow(entry, entry.label ?? entry.path));
 }
 
@@ -193,7 +156,7 @@ function treeRows(parent: Node): ListRow[] {
   const kids = [...parent.children.values()].sort(
     (a, b) =>
       Number(a.entry !== undefined) - Number(b.entry !== undefined) ||
-      compare(a.name, b.name),
+      byCodeUnit(a.name, b.name),
   );
   return kids.map((kid) => {
     if (kid.entry !== undefined) {

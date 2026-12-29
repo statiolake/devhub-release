@@ -16,7 +16,7 @@
  * did not happen is reported the way every other failure on the page is.
  */
 
-import { createContext, useContext } from "react";
+import { type Context, createContext, useContext } from "react";
 import type { ContextMenu } from "../../ipc/contextMenu";
 import type { CopyMaking, RichClipboard } from "../../ipc/clipboard";
 import type { SlideImages, SlidesPdf } from "../../ipc/slides";
@@ -24,11 +24,21 @@ import type { FileRange } from "../../ipc/conversation";
 import type { VoiceApi } from "../../ipc/voice";
 import type { DraftLeft, DraftPart } from "../../model/draft";
 import type { PicturePlace } from "../draftPictures";
+import type { DraftPlace } from "../draftReport";
 import type { BrowserOpener } from "../../model/fileOpeners";
 import type { GoalRequest } from "../../model/goal";
 import type { AgentAsks } from "./agentAsks";
 import type { OpenFileIn } from "./linkMenu";
 import type { EntryId, SentImage, UserEntry } from "../../model/conversation";
+
+/** Of a surface nothing is written in. */
+export const NO_DRAFT: DraftPlace = {
+  key: "",
+  get: () => Promise.resolve(""),
+  begin: () => Promise.resolve(""),
+  save: () => Promise.resolve(),
+  heard: () => () => undefined,
+};
 
 /** Of a surface with no composer. */
 export const NO_PICTURES: PicturePlace = {
@@ -112,34 +122,13 @@ export interface ConversationActions extends AgentAsks {
    */
   readonly restart: () => Promise<void>;
   /**
-   * The unsent draft is now `text` (empty: none): what the composer holds,
-   * with any waiting message's words being changed ahead of it. Main keeps
-   * the last one across a restart and hands it back on the next attach.
-   *
-   * With `part`, it is what is written in that field of the conversation
-   * instead, which main gives back when asked (`keptDraft`).
+   * Where main has what is written in `part` of the conversation and not
+   * sent; absent: in the composer, with any waiting message's words being
+   * changed ahead of it, which an attach hands back.
    */
-  readonly saveDraft: (words: string, part?: DraftPart) => Promise<unknown>;
-  /**
-   * `words` were typed into `field` before what main has came: kept after it.
-   * Answers what they come after (`DRAFT_CALLS.beginDraft`).
-   */
-  readonly beginDraft: (
-    field: string,
-    words: string,
-    part?: DraftPart,
-  ) => Promise<string>;
-  /** Which draft `part`'s is in the page's book (`draftBook.ts`). */
-  readonly draftKey: (part?: DraftPart) => string;
-  /** What main has of what was written in `part` and not sent; empty: nothing. */
-  readonly keptDraft: (part: DraftPart) => Promise<string>;
+  readonly draft: (part?: DraftPart) => DraftPlace;
   /** Where the composer's pictures are kept with its words. */
   readonly draftPictures: PicturePlace;
-  /** Hear the draft's words as they are gone on with on a phone; answers the unlistening. */
-  readonly onDraftElsewhere: (
-    listener: (words: string) => void,
-    part?: DraftPart,
-  ) => () => void;
   /**
    * Why no file it embeds can be read any more: said in place of each that
    * is not drawn. Absent while they can be.
@@ -182,6 +171,17 @@ export interface ConversationActions extends AgentAsks {
   readonly voice?: VoiceApi;
 }
 
+/** What a surface hands to what is drawn inside it: `drawn` elsewhere is a bug. */
+export function useWithin<T extends object>(
+  context: Context<T | undefined>,
+  drawn: string,
+): T {
+  const given = useContext(context);
+  if (given === undefined)
+    throw new Error(`${drawn} was drawn outside a ConversationSurface`);
+  return given;
+}
+
 const ConversationContext = createContext<ConversationActions | undefined>(
   undefined,
 );
@@ -189,13 +189,7 @@ const ConversationContext = createContext<ConversationActions | undefined>(
 export const ConversationActionsProvider = ConversationContext.Provider;
 
 export function useConversationActions(): ConversationActions {
-  const actions = useContext(ConversationContext);
-  if (!actions) {
-    throw new Error(
-      "a conversation entry was drawn outside a ConversationSurface",
-    );
-  }
-  return actions;
+  return useWithin(ConversationContext, "a conversation entry");
 }
 
 /**
@@ -220,11 +214,7 @@ const FocusComposerContext = createContext<(() => void) | undefined>(undefined);
 export const FocusComposerProvider = FocusComposerContext.Provider;
 
 export function useFocusComposer(): () => void {
-  const focus = useContext(FocusComposerContext);
-  if (!focus) {
-    throw new Error("a request card was drawn outside a ConversationSurface");
-  }
-  return focus;
+  return useWithin(FocusComposerContext, "a request card");
 }
 
 /**
@@ -271,11 +261,7 @@ const RequestHandoverContext = createContext<RequestHandover | undefined>(
 export const RequestHandoverProvider = RequestHandoverContext.Provider;
 
 export function useRequestHandover(): RequestHandover {
-  const handover = useContext(RequestHandoverContext);
-  if (!handover) {
-    throw new Error("a request card was drawn outside a ConversationSurface");
-  }
-  return handover;
+  return useWithin(RequestHandoverContext, "a request card");
 }
 
 /**
@@ -295,11 +281,7 @@ const RewindMessageContext = createContext<RewindMessage | undefined>(
 export const RewindMessageProvider = RewindMessageContext.Provider;
 
 export function useRewindMessage(): RewindMessage {
-  const rewind = useContext(RewindMessageContext);
-  if (!rewind) {
-    throw new Error("a user message was drawn outside a ConversationSurface");
-  }
-  return rewind;
+  return useWithin(RewindMessageContext, "a user message");
 }
 
 /**

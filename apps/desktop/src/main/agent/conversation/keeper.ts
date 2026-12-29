@@ -40,6 +40,9 @@ export interface KeeperPorts {
 	readonly saying: () => readonly OwnWords["origin"][];
 }
 
+/** Words a keeper has to say, before it is said whose they are. */
+export type DueWords = Pick<OwnWords, "due" | "take">;
+
 export abstract class Keeper {
 	/** Whose words they are. */
 	protected abstract readonly origin: OwnWords["origin"];
@@ -76,7 +79,7 @@ export abstract class Keeper {
 	}
 
 	/** Have `words` said. Resolves once they were (true) or were not due any more; rejects when they could not be. */
-	protected say(words: Pick<OwnWords, "due" | "take">): Promise<boolean> {
+	protected say(words: DueWords): Promise<boolean> {
 		return new Promise((over, failed) => {
 			this.ports.say({ ...words, origin: this.origin, over, failed });
 		});

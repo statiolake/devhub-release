@@ -1,5 +1,6 @@
 /** Which session of its CLI each open Agent is in. */
 
+import { openWorkRecords } from "../../model/workAgents.js";
 import { withDeadline } from "../withDeadline.js";
 import type { Agent } from "../../model/agent.js";
 import type { AgentId, SessionId } from "../../model/ids.js";
@@ -112,9 +113,7 @@ export class OpenSessions {
 	recorded(agentId: AgentId): SessionId | undefined {
 		return (
 			this.#ports.model().agent(agentId)?.session ??
-			this.#ports.services.tasks
-				.tasks()
-				.flatMap((task) => task.agents)
+			openWorkRecords(this.#ports.services.tasks.tasks())
 				.findLast((one) => one.agentId === agentId)
 				?.sessions.at(-1)
 		);

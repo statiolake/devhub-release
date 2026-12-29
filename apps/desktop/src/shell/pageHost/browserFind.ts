@@ -4,6 +4,7 @@
  * the pane's chrome.
  */
 
+import type { BrowserTabId } from "../../model/browserTabId";
 import type { PageHostAction } from "../../ipc/pageHost";
 import {
   NOTHING_FOUND,
@@ -13,14 +14,14 @@ import {
 import type { FindEngine } from "../find/engine";
 
 export class BrowserFind implements FindEngine {
-  readonly #tab: number;
+  readonly #tab: BrowserTabId;
   readonly #act: (action: PageHostAction) => void;
   readonly #changed: () => void;
   #query = "";
   #found: FindStatus | undefined;
 
   constructor(
-    tab: number,
+    tab: BrowserTabId,
     act: (action: PageHostAction) => void,
     changed: () => void,
   ) {

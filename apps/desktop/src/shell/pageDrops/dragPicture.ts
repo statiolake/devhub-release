@@ -14,7 +14,7 @@
  * so a drag of files, which such a page may take itself, says no words.
  */
 
-import { placedAt, type LayoutRect } from "../../model/geometry";
+import { placedAt, type LayoutRect, type Point } from "../../model/geometry";
 import { motionMs } from "../motion";
 import { floatLayer } from "../window/floats";
 import "./pageDrops.css";
@@ -37,13 +37,11 @@ export interface DragPicture {
   /** The place that would take it; none: nothing does. */
   readonly mark?: LayoutRect | undefined;
   /** What is said, and where the pointer is. */
-  readonly words?:
-    | (DragWords & { readonly x: number; readonly y: number })
-    | undefined;
+  readonly words?: (DragWords & Point) | undefined;
 }
 
 /** How far from the pointer the words begin, and from the window's edges they end (`--space-3`). */
-const AWAY = 12;
+export const WORDS_AWAY = 12;
 
 let mark: { readonly element: HTMLElement; readonly at: string } | undefined;
 let words: { readonly element: HTMLElement; readonly said: string } | undefined;
@@ -89,7 +87,7 @@ function drawWords(now: DragPicture["words"]): void {
   if (words?.said !== key) {
     // Kept as its words change: it arrives once.
     const element = words?.element ?? document.createElement("div");
-    element.className = "drag-words";
+    element.className = "mac-float drag-words";
     element.setAttribute("aria-hidden", "true");
     element.toggleAttribute("data-refused", said.refused === true);
     element.replaceChildren(
@@ -106,9 +104,9 @@ function drawWords(now: DragPicture["words"]): void {
   const { element } = words;
   const { offsetWidth: width, offsetHeight: height } = element;
   const beside = (at: number, size: number, room: number) =>
-    at + AWAY + size <= room - AWAY
-      ? at + AWAY
-      : Math.max(AWAY, at - AWAY - size);
+    at + WORDS_AWAY + size <= room - WORDS_AWAY
+      ? at + WORDS_AWAY
+      : Math.max(WORDS_AWAY, at - WORDS_AWAY - size);
   element.style.transform = `translate(${String(beside(x, width, window.innerWidth))}px, ${String(beside(y, height, window.innerHeight))}px)`;
 }
 

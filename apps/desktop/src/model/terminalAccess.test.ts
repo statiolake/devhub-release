@@ -1,5 +1,7 @@
+import { aPageId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 
+import { settingsPath } from "./menuPath.js";
 import { TERMINAL_GRANTS, type TerminalGrant } from "./grants.js";
 import {
   newTerminalRefusal,
@@ -96,21 +98,23 @@ describe("what an Agent is told", () => {
   });
 
   it("a refusal names the terminal, the grant, where the person checks it, and what to do", () => {
-    const refusal = terminalGrantRefusal("r7", "zsh", "type");
+    const refusal = terminalGrantRefusal(aPageId("r7"), "zsh", "type");
     expect(refusal).toContain("ターミナル r7 (zsh)");
     expect(refusal).toContain("ターミナル「zsh」で");
     expect(refusal).toContain("「文字を打つ」");
     expect(refusal).toContain("ステータスバー");
     expect(refusal).toContain("pane access r7 --type on");
     expect(refusal).toContain("マスターに一度こう頼み");
-    expect(terminalGrantRefusal("r7", "zsh", "read")).toContain(
+    expect(terminalGrantRefusal(aPageId("r7"), "zsh", "read")).toContain(
       "画面を読んでいません",
     );
   });
 
   it("a new terminal's refusal names the setting the person changes", () => {
     const refusal = newTerminalRefusal();
-    expect(refusal).toContain("エージェントの許可の既定");
+    expect(refusal).toContain(
+      settingsPath("General", "エージェントの許可の既定"),
+    );
     expect(refusal).toContain("[terminal] agent_access");
     expect(refusal).toContain("何も実行していません");
   });

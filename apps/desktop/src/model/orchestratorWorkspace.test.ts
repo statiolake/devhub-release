@@ -4,12 +4,12 @@
  * Workspace is drawn as Scratch. See `docs/orchestrator.md`.
  */
 
+import { codeOf } from "./domainError.testKit.js";
 import { describe, expect, it } from "vitest";
-import { addRunningAgent } from "./agents.testKit.js";
+import { claude, addRunningAgent } from "./agents.testKit.js";
 import { sidebarWorkspaces } from "./sidebarOrder.js";
-import { AgentProfile } from "./agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "./ids.js";
-import { DomainError, DomainErrorCode } from "./domainError.js";
+import { agentId, workspaceId } from "./ids.js";
+import { DomainErrorCode } from "./domainError.js";
 import {
   drawn,
   localWorkspace,
@@ -23,22 +23,6 @@ const WS_APP = workspaceId("550e8400-e29b-41d4-a716-4466554400d1");
 const ORCH = agentId("550e8400-e29b-41d4-a716-4466554400e0");
 const HELPER = agentId("550e8400-e29b-41d4-a716-4466554400e1");
 const OTHER = agentId("550e8400-e29b-41d4-a716-4466554400e2");
-
-const claude = AgentProfile.create(
-  agentProfileId("claude"),
-  "Claude",
-  "claude",
-  "claude",
-);
-
-function codeOf(run: () => unknown): DomainErrorCode | undefined {
-  try {
-    run();
-  } catch (error) {
-    return error instanceof DomainError ? error.code : undefined;
-  }
-  return undefined;
-}
 
 /** A model with the root open as an ordinary Workspace, and one more. */
 function withRootOpen() {

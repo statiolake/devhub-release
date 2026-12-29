@@ -4,6 +4,7 @@
  * "SSH"), what of theirs stands before them, and the hosts they refused.
  */
 
+import { HoldCounts } from "../../holdCounts.js";
 import { Listeners } from "../../../model/listeners.js";
 import type { SshOpening } from "../../runtime/ssh.js";
 
@@ -19,7 +20,7 @@ export class OwnOpenings {
 		{ asks: () => boolean; again: boolean; unasked: boolean }
 	>();
 	/** How many questions of DevHub's own ssh stand now, by host. */
-	readonly #standing = new Map<string, number>();
+	readonly #standing = new HoldCounts<string>();
 	/** The hosts whose question the person refused: not asked again by itself. */
 	readonly #declined = new Set<string>();
 	readonly #declinedListeners = new Listeners<() => void>();
@@ -35,7 +36,7 @@ export class OwnOpenings {
 		const entry = { asks, again: false, unasked: false };
 		this.#openings.set(host, entry);
 		return {
-			standing: () => (this.#standing.get(host) ?? 0) > 0,
+			standing: () => this.#standing.has(host),
 			again: () => {
 				const was = entry.again;
 				entry.again = false;
@@ -109,13 +110,11 @@ export class OwnOpenings {
 
 	/** `act`, while which a question of DevHub's own ssh to `host` stands before the person. */
 	async stands<T>(host: string, act: () => Promise<T>): Promise<T> {
-		this.#standing.set(host, (this.#standing.get(host) ?? 0) + 1);
+		this.#standing.hold(host);
 		try {
 			return await act();
 		} finally {
-			const left = (this.#standing.get(host) ?? 1) - 1;
-			if (left <= 0) this.#standing.delete(host);
-			else this.#standing.set(host, left);
+			this.#standing.letGo(host);
 		}
 	}
 }

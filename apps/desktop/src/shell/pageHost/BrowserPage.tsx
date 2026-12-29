@@ -37,6 +37,10 @@
  * closing the tab closes every pane of it.
  */
 
+import type { BrowserTabId } from "../../model/browserTabId";
+import type { PageId } from "../../model/pageId";
+import { CANNOT_DO_LABEL } from "../../model/noticeWords";
+import type { WorkspaceId } from "../../model/ids";
 import { isBlankTab } from "../../model/browserAddress";
 import type { FindHears } from "../find/engine";
 import { Empty, Failure } from "../components/shell/SurfaceState";
@@ -52,10 +56,10 @@ import { createPortal } from "react-dom";
 import { useFloatSlot } from "../window/floats";
 import type {
   BrowserChromeWire,
-  BrowserPageProblemWire,
   PageHostAction,
   PageHostWire,
 } from "../../ipc/pageHost";
+import type { PageProblem } from "../../model/browserStates";
 import { shellBridge } from "../window/bridge";
 import { runCommandLine } from "../window/runCommandLine";
 import { useWaitSaid } from "../motion";
@@ -75,6 +79,7 @@ import { BrowserFind } from "./browserFind";
 import { FindBar } from "../find/FindBar";
 import { useFind } from "../find/useFind";
 import { commandLabel } from "../../model/commands";
+import { downloadPercent } from "../../model/voiceInput";
 
 /**
  * A browser pane: its chrome round the tab it shows. Its region is the
@@ -87,9 +92,9 @@ export function BrowserPage({
   slot,
   pane,
 }: {
-  readonly tab: number;
+  readonly tab: BrowserTabId;
   /** The pane this view is in: what its strip switches (`pane switch`). */
-  readonly pane: string;
+  readonly pane: PageId;
   /** Its pane has the keys in the tree on screen. */
   readonly focused: boolean;
   /** Where its page is seen: the slot its view is laid to (`slots.ts`). */
@@ -185,9 +190,9 @@ function BrowserPane({
   show,
   slot,
 }: {
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   readonly browser: BrowserChromeWire;
-  readonly tab: number;
+  readonly tab: BrowserTabId;
   readonly focused: boolean;
   readonly act: (action: PageHostAction) => void;
   /** What names its tab itself: the tab in front stays. */
@@ -195,7 +200,7 @@ function BrowserPane({
   /** Run a browser pane's command on this pane's tab (`BrowserCommandId`). */
   readonly run: (command: PaneCommand) => void;
   /** Show another of the browser's tabs in this view. */
-  readonly show: (tab: number) => void;
+  readonly show: (tab: BrowserTabId) => void;
   /** Where its page is seen (`slots.ts`). */
   readonly slot: (element: HTMLElement | null) => void;
 }) {
@@ -237,6 +242,8 @@ function BrowserPane({
       : writing === "decline" && browser.ask !== undefined
         ? writing
         : undefined;
+  // Gone, it is not there again with the next one.
+  if (writing !== writes) setWriting(writes);
   const problem = own.problem;
   return (
     <div className="browser-pane" data-state={state} ref={pane}>
@@ -382,6 +389,10 @@ function Notes({
   const download = browser.downloads
     .filter((one) => one.state === "progressing" && one.waiting !== true)
     .at(-1);
+  const downloaded =
+    download === undefined
+      ? undefined
+      : downloadPercent(download.received, download.total);
   usePageNotices("browser", [
     ...(ask === undefined
       ? []
@@ -399,7 +410,7 @@ function Notes({
                 },
               },
               {
-                label: "できない…",
+                label: CANNOT_DO_LABEL,
                 run: () => {
                   write("decline");
                 },
@@ -414,9 +425,7 @@ function Notes({
             key: `download:${download.id}`,
             level: "info" as const,
             summary: `${download.name} をダウンロード中${
-              download.total > 0
-                ? ` — ${String(Math.round((download.received / download.total) * 100))}%`
-                : "…"
+              downloaded === undefined ? "…" : ` — ${String(downloaded)}%`
             }`,
           },
         ]),
@@ -470,14 +479,16 @@ function WordsForm({
   );
 }
 
+const NO_ANSWER = "接続先が応答しませんでした。";
+
 /** What a failed load means, in words, by Chromium's name for it; any other has its name only. */
 const LOAD_ERROR_WORDS: Readonly<Record<string, string>> = {
   ERR_CONNECTION_REFUSED:
     "この接続先では、何も待ち受けていません。サーバーが動いているか確認してください。",
   ERR_CONNECTION_RESET: "接続先が接続を切りました。",
   ERR_EMPTY_RESPONSE: "接続先が何も返さずに接続を切りました。",
-  ERR_CONNECTION_TIMED_OUT: "接続先が応答しませんでした。",
-  ERR_TIMED_OUT: "接続先が応答しませんでした。",
+  ERR_CONNECTION_TIMED_OUT: NO_ANSWER,
+  ERR_TIMED_OUT: NO_ANSWER,
   ERR_NAME_NOT_RESOLVED:
     "この名前のサーバーが見つかりません。アドレスを確認してください。",
   ERR_INTERNET_DISCONNECTED: "ネットワークにつながっていません。",
@@ -494,7 +505,7 @@ function PageProblem({
   problem,
   run,
 }: {
-  readonly problem: BrowserPageProblemWire;
+  readonly problem: PageProblem;
   readonly run: (command: BrowserCommandId) => void;
 }) {
   // The surface's own failure (`SurfaceState`), in the page's place; its

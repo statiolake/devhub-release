@@ -5,21 +5,23 @@
  * answers first; or gone with its page, unanswered.
  */
 
+import type { BrowserTabId } from "../../model/browserTabId.js";
+import type { AgentId } from "../../model/ids.js";
 import { keeps } from "../../model/browserContainer.js";
 import { Listeners } from "../../model/listeners.js";
-import type { AuditLog } from "./audit.js";
+import type { AuditedAct, AuditLog } from "./audit.js";
 import {
 	dialogAnswererWords,
 	dialogAnswerWords,
 	dialogAuditTarget,
 	dialogBlocks,
 	MAY_LEAVE_MS,
-	dialogSite,
+	shownSite,
 	pageDialogType,
 	type DialogAnswerer,
 	type PageDialog,
 } from "./pageDialogs.js";
-import type { BrowserTab } from "./types.js";
+import { LOAD_ABORTED, type BrowserTab } from "./types.js";
 import { Refusal } from "../../model/refusal.js";
 
 /** What a browser needs of the host for a page's dialogs. */
@@ -38,7 +40,7 @@ export interface PageDialogPorts {
 
 export interface HeldDialogsPorts extends PageDialogPorts {
 	/** The Agent whose page a tab's is now, by id (`WorkspaceBrowserImpl.agentOf`). */
-	agentOf(tab: BrowserTab): string | undefined;
+	agentOf(tab: BrowserTab): AgentId | undefined;
 	readonly audit: AuditLog;
 	/** A dialog came or went: the pane draws it. */
 	changed(): void;
@@ -63,7 +65,7 @@ interface RunDialogInfo {
 
 export class HeldDialogs {
 	/** By tab. */
-	private readonly open = new Map<number, OpenDialog>();
+	private readonly open = new Map<BrowserTabId, OpenDialog>();
 	private readonly listeners = new Listeners<
 		(tab: BrowserTab, dialog: PageDialog) => void
 	>();
@@ -141,11 +143,7 @@ export class HeldDialogs {
 				callback(false, "");
 				const agentId = this.ports.agentOf(tab);
 				if (agentId !== undefined)
-					this.ports.audit.record({
-						by: { kind: "agent", agentId },
-						road: "page",
-						tab: tab.id,
-						kept: keeps(tab.container),
+					this.log(tab, agentId, {
 						url: tab.contents.getURL(),
 						action: "dialog",
 						target: `${pageDialogType(info.dialogType)} ${String(info.messageText ?? "")}`,
@@ -177,7 +175,7 @@ export class HeldDialogs {
 				type,
 				message: typeof info.messageText === "string" ? info.messageText : "",
 				...(type === "prompt" ? { defaultText: defaultText ?? "" } : {}),
-				site: dialogSite(frameUrl ?? tab.contents.getURL()),
+				site: shownSite(frameUrl ?? tab.contents.getURL()),
 			},
 			(accept, text) => {
 				callback(accept, accept ? (text ?? defaultText ?? "") : "");
@@ -207,7 +205,7 @@ export class HeldDialogs {
 			url: string,
 			isMainFrame: boolean,
 		): void => {
-			if (isMainFrame && code === -3) retry = url;
+			if (isMainFrame && code === LOAD_ABORTED) retry = url;
 		};
 		contents.on("did-fail-load", heard);
 		setImmediate(() => {
@@ -221,7 +219,7 @@ export class HeldDialogs {
 			{
 				type: "beforeunload",
 				message: "",
-				site: dialogSite(contents.getURL()),
+				site: shownSite(contents.getURL()),
 			},
 			(accept) => {
 				if (!accept || contents.isDestroyed()) return;
@@ -245,7 +243,7 @@ export class HeldDialogs {
 			{
 				type: "resend",
 				message: "",
-				site: dialogSite(tab.contents.getURL()),
+				site: shownSite(tab.contents.getURL()),
 			},
 			(accept) => {
 				if (!accept || tab.contents.isDestroyed()) return;
@@ -296,11 +294,7 @@ export class HeldDialogs {
 			withdraw,
 		});
 		if (agentId !== undefined)
-			this.ports.audit.record({
-				by: { kind: "agent", agentId },
-				road: "page",
-				tab: tab.id,
-				kept: keeps(tab.container),
+			this.log(tab, agentId, {
 				url: tab.contents.getURL(),
 				action: "dialog",
 				target: dialogAuditTarget(dialog),
@@ -332,11 +326,8 @@ export class HeldDialogs {
 		const agentId =
 			dialog.agentId ?? (by.kind === "agent" ? by.agentId : undefined);
 		if (agentId !== undefined)
-			this.ports.audit.record({
-				by: { kind: "agent", agentId },
+			this.log(tab, agentId, {
 				road: by.kind === "agent" ? by.road : "page",
-				tab: tab.id,
-				kept: keeps(tab.container),
 				url: tab.contents.isDestroyed() ? "" : tab.contents.getURL(),
 				action: "handle-dialog",
 				target: dialogAuditTarget(dialog),
@@ -355,16 +346,28 @@ export class HeldDialogs {
 		this.open.delete(tab.id);
 		open.withdraw();
 		if (open.dialog.agentId !== undefined)
-			this.ports.audit.record({
-				by: { kind: "agent", agentId: open.dialog.agentId },
-				road: "page",
-				tab: tab.id,
-				kept: keeps(tab.container),
+			this.log(tab, open.dialog.agentId, {
 				action: "dialog-gone",
 				target: dialogAuditTarget(open.dialog),
 				outcome: "ok",
 				detail: `答えないまま消えた: ${why}`,
 			});
 		this.ports.changed();
+	}
+
+	/** A dialog's own line in the record of what an Agent did in a tab. */
+	private log(
+		tab: BrowserTab,
+		agentId: AgentId,
+		what: Omit<AuditedAct, "by" | "road" | "tab" | "kept"> &
+			Partial<Pick<AuditedAct, "road">>,
+	): void {
+		this.ports.audit.record({
+			by: { kind: "agent", agentId },
+			road: "page",
+			tab: tab.id,
+			kept: keeps(tab.container),
+			...what,
+		});
 	}
 }

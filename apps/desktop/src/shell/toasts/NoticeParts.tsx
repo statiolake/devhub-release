@@ -12,7 +12,9 @@
  * (`styles/toast.css`).
  */
 
-import { isImeComposing } from "../../model/ime";
+import { SeverityMark } from "../components/SeverityMark";
+import { LineSign, CLOSE_SIGN } from "../components/signs";
+import { entersBy } from "../components/shell/entersBy";
 import { Answers } from "../components/shell/Answers";
 import { useCopying } from "../components/shell/copying";
 import { useId, useState } from "react";
@@ -75,10 +77,7 @@ export function NoticeParts({
   const answers = buttons.filter((one, index) => !isCopy(one, index));
   return (
     <>
-      <span
-        className={`toast-mark mac-severity mac-severity-${noticeLevelOf(notice)}`}
-        aria-hidden="true"
-      />
+      <SeverityMark className="toast-mark" level={noticeLevelOf(notice)} />
       <p className="toast-summary">{notice.summary}</p>
       {end}
       {/* The summary says what happened; the detail why, and what to do. */}
@@ -99,10 +98,7 @@ export function NoticeParts({
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
               // Return in the field is the button it is for.
-              if (event.key !== "Enter" || isImeComposing(event.nativeEvent))
-                return;
-              event.preventDefault();
-              if (text !== "") act(input.action);
+              if (entersBy(event) && text !== "") act(input.action);
             }}
           />
           {input.remember === undefined ? null : (
@@ -137,17 +133,7 @@ export function NoticeClose({ onClose }: { readonly onClose: () => void }) {
       aria-label="閉じる"
       onClick={onClose}
     >
-      <svg
-        viewBox="0 0 16 16"
-        aria-hidden="true"
-        focusable="false"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      >
-        <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
-      </svg>
+      <LineSign>{CLOSE_SIGN}</LineSign>
     </button>
   );
 }

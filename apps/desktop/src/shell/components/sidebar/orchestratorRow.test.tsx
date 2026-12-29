@@ -7,31 +7,26 @@
  * than under its Workspace.
  */
 
+import { anAgentId } from "../../../model/ids.testKit";
+import { aTroubleWire } from "../../../ipc/orchestratorBoard.testKit";
+import { bareSnapshot } from "../../snapshot.fixture";
 import {
   taskId,
   troubleId,
   escalationId,
 } from "../../../model/orchestrationIds";
 import "@testing-library/jest-dom/vitest";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire } from "../../../ipc/appShell";
-import {
-  EMPTY_BOARD,
-  type OrchestratorBoardWire,
-} from "../../../ipc/orchestratorBoard";
+import { EMPTY_BOARD } from "../../../ipc/orchestratorBoard";
 import { askingTask, questionWire, taskWire } from "../../agents/task.fixture";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
-import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
-import { fakeOf } from "../../../model/fake.testKit";
+import {
+  agentRow,
+  SCRATCH_ID,
+  scratchWorkspace,
+} from "../../../ipc/appShell.testKit";
+import { mount } from "./mount.testKit";
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
@@ -50,63 +45,18 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function agent(id: string, workspaceId: string) {
-  return {
-    id,
-    workspaceId,
-    ordinal: 0,
-    name: id,
-    profile: { id: "p", kind: "claude", chosenModel: undefined },
-    drawn: { status: "idle", unread: undefined },
-    close: { kind: "idle" },
-    activity: undefined,
-  };
-}
-
 function snapshot(orchestrator: boolean): AppSnapshotWire {
-  return {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
-    selection: { context: ON_SCRATCH },
-    sidebar: { width: 248 },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
+  return bareSnapshot({
     ...(orchestrator ? { orchestratorAgentId: "orch" } : {}),
     workspaces: [
       scratchWorkspace({
         agents: [
-          agent("orch", SCRATCH_ID),
-          agent("worker", SCRATCH_ID),
+          agentRow("orch", SCRATCH_ID),
+          agentRow("worker", SCRATCH_ID),
         ] as never,
       }),
     ],
-  } as unknown as AppSnapshotWire;
-}
-
-function mount(value: AppSnapshotWire, board: OrchestratorBoardWire) {
-  const dispatch = vi.fn().mockResolvedValue(undefined);
-  render(
-    <SidebarContext.Provider
-      value={fakeOf<SidebarValue>("SidebarValue", {
-        dispatch,
-        openLink: vi.fn(),
-        closeWorkspace: vi.fn(),
-        reportFailure: vi.fn(),
-        agentProfiles: {
-          availability: "available",
-          profiles: [],
-        },
-        usageLimits: { clis: [] },
-        repositoryStatus: { workspaces: [] },
-        board,
-        appearance: undefined,
-      })}
-    >
-      <Sidebar snapshot={value} />
-    </SidebarContext.Provider>,
-  );
-  return dispatch;
+  });
 }
 
 const treeItems = () =>
@@ -131,7 +81,7 @@ describe("the Orchestrator row", () => {
   it("wears the number waiting for an answer, and no 不明 count", () => {
     mount(snapshot(true), {
       ...EMPTY_BOARD,
-      orchestratorAgentId: "orch",
+      orchestratorAgentId: anAgentId("orch"),
       tasks: [askingTask(taskId(1)), askingTask(taskId(2))],
     });
     const row = treeItems()[0]!;
@@ -146,7 +96,7 @@ describe("the Orchestrator row", () => {
   it("says how many of the tasks in progress are queued for a run slot", () => {
     mount(snapshot(true), {
       ...EMPTY_BOARD,
-      orchestratorAgentId: "orch",
+      orchestratorAgentId: anAgentId("orch"),
       tasks: [
         taskWire({ id: taskId(1), state: "processing" }),
         taskWire({ id: taskId(2), state: "processing", queued: true }),
@@ -162,7 +112,7 @@ describe("the Orchestrator row", () => {
   it("counts each state as the graph names it: a task checked or left is not one in progress", () => {
     mount(snapshot(true), {
       ...EMPTY_BOARD,
-      orchestratorAgentId: "orch",
+      orchestratorAgentId: anAgentId("orch"),
       tasks: [
         taskWire({ id: taskId(1), state: "processing" }),
         taskWire({ id: taskId(2), state: "checking" }),
@@ -187,7 +137,7 @@ describe("the Orchestrator row", () => {
     });
     mount(snapshot(true), {
       ...EMPTY_BOARD,
-      orchestratorAgentId: "orch",
+      orchestratorAgentId: anAgentId("orch"),
       tasks: [
         askingTask(taskId(1)),
         askingTask(taskId(30), {
@@ -213,22 +163,21 @@ describe("the Orchestrator row", () => {
   it("counts an open trouble among those waiting for an answer, as the board does", () => {
     mount(snapshot(true), {
       ...EMPTY_BOARD,
-      orchestratorAgentId: "orch",
+      orchestratorAgentId: anAgentId("orch"),
       tasks: [
         askingTask(taskId(1)),
         taskWire({
           id: taskId(2),
           state: "answer",
           troubles: [
-            {
+            aTroubleWire({
               id: troubleId(1),
               blocking: true,
               origin: "devhub",
               ranOut: true,
               title: "誰も解消できなかった: ci_failing",
               markdown: "x",
-              at: 0,
-            },
+            }),
           ],
         }),
       ],
@@ -252,7 +201,7 @@ describe("the Orchestrator row", () => {
     };
     mount(snapshot(true), {
       ...EMPTY_BOARD,
-      orchestratorAgentId: "orch",
+      orchestratorAgentId: anAgentId("orch"),
       tasks: [
         ...[2, 3].map((id) =>
           taskWire({ id: taskId(id), state: "answer", troubles: [shared] }),

@@ -18,25 +18,15 @@
  * What is applied, and how its failure is said, stays the caller's.
  */
 
-import { type FileRef } from "../../model/workspaceFile";
-import {
-  isFailed,
-  type Session,
-  type SessionStep,
-  type WindowId,
-} from "../session/model";
-import { editorWindowOf, openChosen, type OpenWay } from "../session/open";
-import type { SplitSide } from "../session/windows";
-import type { Pos } from "../core/types";
+import type { EditorController } from "./controller";
+import { isFailed, type SessionStep, type WindowId } from "../session/model";
+import { editorWindowOf, openChosen, type FileOpening } from "../session/open";
 
 /** What this needs of the controller. */
-export interface OutsideOpener {
-  readonly session: Session;
-  /** The Editor window last used, in the tab on screen (`WindowPlaces.textWindow`). */
-  textWindow(): WindowId | undefined;
-  /** An open in `window` from outside a command is a jump: `CTRL-O` there comes back. */
-  markJump(window: WindowId): void;
-}
+export type OutsideOpener = Pick<
+  EditorController,
+  "session" | "textWindow" | "markJump"
+>;
 
 /**
  * The step that opens `file` from outside a window's own commands: in
@@ -46,18 +36,9 @@ export interface OutsideOpener {
  */
 export function openOutside(
   target: OutsideOpener,
-  args: {
-    readonly file: FileRef;
-    readonly at?: Pos;
-    readonly to?: Pos;
-    readonly way?: OpenWay;
+  args: FileOpening & {
     /** The window the open is aimed at (a drop's): none, the Editor window last used. */
     readonly into?: WindowId;
-    /** With no Editor window: the new one goes on `side` (right) of this one. */
-    readonly beside?: WindowId;
-    readonly side?: SplitSide;
-    /** False: the keys stay where they are (a click in the tree, an Agent's open). */
-    readonly focus?: boolean;
   },
 ): SessionStep {
   const s = target.session;

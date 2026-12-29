@@ -10,6 +10,7 @@
  * where the region goes (`windowLayout.test.ts`).
  */
 
+import { bareSnapshot } from "../../snapshot.fixture";
 import { readFileSync } from "node:fs";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -25,7 +26,7 @@ import type { LayoutPreviewChange } from "../../window/arrangement";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { workspaceRow, scratchWorkspace } from "../../../ipc/appShell.testKit";
 import { shedMotion, wearMotion } from "../../motion.testKit";
 import { motionMs } from "../../motion";
 import { CLOSE_GRACE_MS } from "./useSidebarOverlay";
@@ -94,33 +95,13 @@ afterEach(() => {
 });
 
 function snapshot(collapsed: boolean): AppSnapshotWire {
-  return {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
+  return bareSnapshot({
     selection: {
       context: { kind: "workspace", workspaceId: "w-1" },
     },
     sidebar: { width: 248, collapsed },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
-    workspaces: [
-      scratchWorkspace(),
-      {
-        id: "w-1",
-        label: "widget",
-        location: { kind: "local" },
-        root: "/projects/widget",
-        displayRoot: "/projects/widget",
-        key: "/projects/widget",
-        state: { kind: "available" },
-        pinned: true,
-        close: { kind: "idle" },
-        canCreateAgent: true,
-        agents: [],
-      },
-    ],
-  } as unknown as AppSnapshotWire;
+    workspaces: [scratchWorkspace(), workspaceRow("w-1", "widget")],
+  });
 }
 
 const value = fakeOf<SidebarValue>("SidebarValue", {

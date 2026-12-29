@@ -1,3 +1,5 @@
+import { stringsIn } from "../record.js";
+import { GUI_BY_KIND } from "../agentProfile.js";
 import {
   ANTIGRAVITY_MODES,
   BUILT_IN_ANTIGRAVITY_START,
@@ -11,15 +13,24 @@ import {
   type CliName,
 } from "../cliDefaults.js";
 import { DEFAULT_ASK_BEFORE_COMMANDS, isAskCommand } from "../commandAsk.js";
-import { ASK_GRANTS } from "../grants.js";
+import { ASK_GRANTS, ASK_COST, LEADER_ASKS } from "../grants.js";
 import { agentAccess } from "./agentAccess.js";
 import {
   setting,
   type ConfigTable,
   type ValueRefusal,
   type SettingRowWords,
+  BACK_TO_DEFAULT,
+  isSendable,
 } from "./declare.js";
 import { modelNameRule } from "./names.js";
+
+const PROFILE_FIRST = "プロファイルの引数が優先する。";
+
+const RUNNING_LOOPS_STAY = "すでに動いている繰り返しは変わらない。";
+
+/** Of a conversation's model or permission: makes it the profile's default. */
+export const MAKE_DEFAULT_LABEL = "既定にする";
 
 /** What a value of `[agents.<cli>]` the CLI could not take is refused by. */
 const NOT_A_START = {
@@ -53,7 +64,7 @@ function startMode(
       example: says.example,
       permission: {
         closed: () => strictest,
-        said: `読み取れないあいだは、いちばん厳しいモード ${JSON.stringify(strictest)} で始めます（DevHub の既定の ${JSON.stringify(builtIn)} は使いません）。書けるのは ${modes.map((mode) => JSON.stringify(mode.id)).join("、")} です。既定に戻すにはキーを消してください。`,
+        said: `読み取れないあいだは、いちばん厳しいモード ${JSON.stringify(strictest)} で始めます（DevHub の既定の ${JSON.stringify(builtIn)} は使いません）。書けるのは ${modes.map((mode) => JSON.stringify(mode.id)).join("、")} です。${BACK_TO_DEFAULT}`,
       },
       row: {
         ...says.row,
@@ -78,7 +89,7 @@ function startModel(
       ...modelNameRule(NOT_A_START.code),
       row: {
         label: `${CLI_WORDS[cli]} のモデル`,
-        help: "プロファイルの引数が優先する。",
+        help: PROFILE_FIRST,
         mono: true,
         trimmed: true,
         refused: notTaken(cli, "model"),
@@ -92,14 +103,14 @@ function startModel(
 const effortRow = (cli: CliName) =>
   ({
     label: `${CLI_WORDS[cli]} の Effort`,
-    help: "プロファイルの引数が優先する。",
+    help: PROFILE_FIRST,
   }) as const;
 
 /** The label and the help of the row of `[agents.<cli>] mode`. */
 const modeRow = (cli: CliName) =>
   ({
     label: `${CLI_WORDS[cli]} の権限モード`,
-    help: "プロファイルの引数が優先する。再開したセッションもこのモードで始まる。",
+    help: `${PROFILE_FIRST}再開したセッションもこのモードで始まる。`,
   }) as const;
 
 /** The built-in mode of `[agents.<cli>]`, and the strictest. */
@@ -134,9 +145,7 @@ export const AGENTS = {
       {
         default: "続けて",
         rule: (text) =>
-          text.trim() === "" || text.includes("\0")
-            ? { code: "invalid_resume_message" }
-            : undefined,
+          isSendable(text) ? undefined : { code: "invalid_resume_message" },
         means: "その再開メッセージ。",
         example: "continue",
         row: {
@@ -249,7 +258,7 @@ export const AGENTS = {
         example: 30,
         row: {
           label: "繰り返しの回数の上限",
-          help: "/loop の繰り返しは、止めなくてもこの回数を送ると終わる。すでに動いている繰り返しは変わらない。",
+          help: `/loop の繰り返しは、止めなくてもこの回数を送ると終わる。${RUNNING_LOOPS_STAY}`,
           unit: "回",
         },
       },
@@ -261,7 +270,7 @@ export const AGENTS = {
         example: 1,
         row: {
           label: "繰り返しの日数の上限",
-          help: "/loop の繰り返しは、止めなくても始めてからこの日数で終わる。すでに動いている繰り返しは変わらない。",
+          help: `/loop の繰り返しは、止めなくても始めてからこの日数で終わる。${RUNNING_LOOPS_STAY}`,
           unit: "日",
         },
       },
@@ -293,8 +302,7 @@ export const AGENTS = {
     claude: {
       keys: {
         model: startModel("claude", {
-          means:
-            "新しい Claude Code のセッションが始まる --model。DevHub は必ず 1 つ指定するので、Claude 自身の既定には任せない。入力欄のモデル選択の「既定にする」がここに書く。",
+          means: `新しい Claude Code のセッションが始まる --model。DevHub は必ず 1 つ指定するので、Claude 自身の既定には任せない。入力欄のモデル選択の「${MAKE_DEFAULT_LABEL}」がここに書く。`,
           example: "sonnet",
         }),
         effort: setting(
@@ -309,7 +317,7 @@ export const AGENTS = {
           },
         ),
         mode: startMode(CLI_MODES.claude, cliMode("claude"), {
-          means: `新しい Claude Code のセッションが始まる権限モード --permission-mode（args の --dangerously-skip-permissions も権限の引数）。auto は Claude 自身の判定に任せ、判定で決まらないものだけが許可の確認で止まる。Orchestrator の管理下のエージェントなら、その確認はエスカレーションとしてボードに出る。入力欄の権限の選択の「既定にする」がここに書く。`,
+          means: `新しい Claude Code のセッションが始まる権限モード --permission-mode（args の --dangerously-skip-permissions も権限の引数）。auto は Claude 自身の判定に任せ、判定で決まらないものだけが許可の確認で止まる。Orchestrator の管理下のエージェントなら、その確認はエスカレーションとしてボードに出る。入力欄の権限の選択の「${MAKE_DEFAULT_LABEL}」がここに書く。`,
           example: "acceptEdits",
           row: modeRow("claude"),
         }),
@@ -395,13 +403,10 @@ export const AGENTS = {
           closed: (written) => [
             ...new Set([
               ...DEFAULT_ASK_BEFORE_COMMANDS,
-              ...(Array.isArray(written) ? written : []).filter(
-                (one): one is string =>
-                  typeof one === "string" && isAskCommand(one),
-              ),
+              ...stringsIn(written).filter(isAskCommand),
             ]),
           ],
-          said: `読み取れないあいだは、DevHub の既定の一覧（${DEFAULT_ASK_BEFORE_COMMANDS.join("、")}）のすべてと、書かれた中で読み取れたコマンドの前で確認します（一覧から何も外しません）。コマンドの先頭の語を、文字列の配列で書いてください。何も確認しないなら \`[]\` と書き、既定に戻すにはキーを消してください。`,
+          said: `読み取れないあいだは、DevHub の既定の一覧（${DEFAULT_ASK_BEFORE_COMMANDS.join("、")}）のすべてと、書かれた中で読み取れたコマンドの前で確認します（一覧から何も外しません）。コマンドの先頭の語を、文字列の配列で書いてください。何も確認しないなら \`[]\` と書き、${BACK_TO_DEFAULT}`,
         },
         row: {
           label: "実行前に確認するコマンド",
@@ -414,14 +419,16 @@ export const AGENTS = {
     /** The grant every Agent starts with to ask other Agents, as `[browser] agent_access` is for the browser's. */
     agent_access: agentAccess(ASK_GRANTS, {
       default: [],
-      means:
-        'エージェントがほかのエージェントに横で聞く許可の既定（[browser] agent_access と同じ仕組み）。エージェントごとに、マスターがそのエージェントのステータスバーの許可の項目（またはコマンド agent_access_ask_agents）でチェックを付け外しした許可はそのエージェントだけのもので（DevHub を終えるまで続き、保存されない）、ほかの許可はいつもこの値に従う（この値の変更は、動いているエージェントにもすぐ届く）: "ask_agents"（ほかのエージェントに横で聞く: devhub --tell agent ask <a> --text <q>。答えるたびに相手の会話全体を読み直し、相手のプランか API キーを使う）。リーダーが自分のメンバーに聞くのに、この許可はいらない。決めるのはマスター: エージェントは頼まれずにこのキーを書かない。',
+      of: "エージェントがほかのエージェントに横で聞く許可の既定（[browser] agent_access と同じ仕組み）",
+      whose: "エージェント",
+      item: "許可",
+      commands: "コマンド agent_access_ask_agents",
+      lets: `"ask_agents"（ほかのエージェントに横で聞く。${ASK_COST}）。${LEADER_ASKS}。`,
       example: ["ask_agents"],
     }),
     // An agent is a GUI wherever its kind has one: nothing chooses it.
     default_presentation: {
-      removed:
-        "エージェントは、種類が GUI を持つかぎり GUI で起動します（`custom` だけがターミナルです）。既定の表示を選ぶ設定はありません。",
+      removed: GUI_BY_KIND + "既定の表示を選ぶ設定はありません。",
     },
   },
 } as const satisfies ConfigTable;

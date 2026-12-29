@@ -8,16 +8,18 @@
  *
  * Pure.
  */
+import { agentIdWritten, type AgentId } from "./ids.js";
 import {
   gateId,
   type TaskId,
   taskId,
   type GateId,
+  isNumbered,
 } from "./orchestrationIds.js";
 
 export type Subject =
   | { readonly kind: "task"; readonly id: TaskId }
-  | { readonly kind: "agent"; readonly id: string }
+  | { readonly kind: "agent"; readonly id: AgentId }
   | { readonly kind: "gate"; readonly id: GateId }
   /** An Issue or a pull request, by its key (`owner/repo#N`, a URL key). */
   | { readonly kind: "item"; readonly key: string }
@@ -38,6 +40,9 @@ export function subjectKey(subject: Subject): string {
   }
 }
 
+/** The key of what is about DevHub itself, or no one thing. */
+export const DEVHUB_SUBJECT = subjectKey({ kind: "devhub" });
+
 /** A key `subjectKey` wrote, read back; undefined: not one. */
 export function parseSubject(key: string): Subject | undefined {
   if (key === "devhub") return { kind: "devhub" };
@@ -50,14 +55,16 @@ export function parseSubject(key: string): Subject | undefined {
     case "task":
     case "gate": {
       const id = Number(rest);
-      return Number.isInteger(id) && id > 0 && String(id) === rest
+      return isNumbered(id) && String(id) === rest
         ? kind === "task"
           ? { kind, id: taskId(id) }
           : { kind, id: gateId(id) }
         : undefined;
     }
-    case "agent":
-      return { kind, id: rest };
+    case "agent": {
+      const id = agentIdWritten(rest);
+      return id === undefined ? undefined : { kind, id };
+    }
     case "item":
       return { kind, key: rest };
     default:

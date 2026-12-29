@@ -14,7 +14,7 @@
   max-width: calc(100% - var(--subagent-conversation-least));
   flex: none;
   flex-direction: column;
-  border-left: 1px solid var(--line-soft);
+  border-left: var(--hairline) solid var(--line-soft);
   background: var(--surface);
 }
 
@@ -95,7 +95,7 @@
 /* Filling the pane, its header is a bar over its transcript. */
 .conversation-subagent-pane[data-place="maximized"]
   .conversation-subagent-pane-header {
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: var(--hairline) solid var(--line-soft);
 }
 
 /* In the column, the line between two panes is where one ends and the next
@@ -104,7 +104,7 @@
 .conversation-subagent-pane[data-place="beside"]
   ~ .conversation-subagent-pane
   .conversation-subagent-pane-header {
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
 }
 
 /* Where a subagent's work can go: at the trailing end of its head row,
@@ -136,17 +136,6 @@
   font-weight: var(--weight-medium);
 }
 
-.conversation-subagent-model {
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--wash);
-  color: var(--secondary);
-  font-family: var(--font-mono);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-  font-size: var(--text-caption);
-}
-
 .conversation-subagent-state {
   color: var(--secondary);
   font-size: var(--text-small);
@@ -167,7 +156,7 @@
 
 .conversation-subagent-entries {
   padding: var(--space-2);
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
   margin-top: var(--space-1);
 }
 
@@ -209,7 +198,7 @@
   flex: none;
   margin-top: 0;
   padding: var(--space-2);
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
 }
 
 /* Over the side questions' field: what the next one will cost. */
@@ -220,7 +209,7 @@
 
 .conversation-subagent-pane[data-place="maximized"] > .conversation-aside-cold {
   width: 100%;
-  max-width: calc(var(--measure) + 2 * var(--gutter));
+  max-width: var(--column-width);
   padding: var(--space-1) var(--gutter) 0;
   margin: 0 auto;
 }
@@ -234,7 +223,7 @@
   .conversation-dock
   > :is(.conversation-subagent-message, .conversation-footer) {
   width: 100%;
-  max-width: calc(var(--measure) + 2 * var(--gutter));
+  max-width: var(--column-width);
   padding: var(--space-2) var(--gutter);
   border-top: 0;
   margin: 0 auto;
@@ -247,11 +236,7 @@
   padding-bottom: var(--space-3);
 }
 
-/* The field at a panel's size, growing with its text, as the composer is. */
 .conversation-subagent-message > .conversation-subagent-message-input {
   flex: 1;
   min-width: 0;
-  field-sizing: content;
-  max-height: 40vh;
-  resize: none;
 }

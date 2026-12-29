@@ -22,8 +22,10 @@
  * package's own files stay checked by the lock.
  */
 
+import { sha256Sums } from "../../model/sha256Sums.js";
+import { sha256Hex } from "../../model/sha256.js";
+import { GITHUB_API_HEADERS } from "../shell/githubHttp.js";
 import { drawnLine } from "../../model/notice.js";
-import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -40,9 +42,10 @@ import {
 import { MasonRegistry } from "./registry.js";
 import { failureText, reasonOf } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
+import { HOUR_MS } from "../../model/clock.js";
 
 /** Six hours: a registry release is cut on every push to it, several a day. */
-export const REGISTRY_CHECK_MS = 6 * 60 * 60 * 1000;
+export const REGISTRY_CHECK_MS = 6 * HOUR_MS;
 
 /** What `<root>/registry/current.json` holds. */
 export interface KeptRegistry {
@@ -69,9 +72,6 @@ export interface RegistryCheck {
 	readonly was?: string;
 }
 
-const sha = (bytes: Uint8Array): string =>
-	createHash("sha256").update(bytes).digest("hex");
-
 function decodeKept(value: unknown): KeptRegistry {
 	const record = value as Partial<KeptRegistry> | null;
 	if (
@@ -82,12 +82,6 @@ function decodeKept(value: unknown): KeptRegistry {
 		throw new JsonShapeRefused("it does not say tag, sha256 and checkedAt");
 	return record as KeptRegistry;
 }
-
-const API_HEADERS = {
-	accept: "application/vnd.github+json",
-	"x-github-api-version": "2022-11-28",
-	"user-agent": "DevHub",
-} as const;
 
 export class RegistryFeed {
 	readonly #options: RegistryFeedOptions;
@@ -141,19 +135,15 @@ export class RegistryFeed {
 	async #load(): Promise<MasonRegistry> {
 		const kept = await this.#keptIfReadable();
 		if (kept !== undefined) {
-			const path = this.#zipPath(kept.tag);
-			const bytes = existsSync(path)
-				? new Uint8Array(await readFile(path))
-				: undefined;
-			if (bytes !== undefined && sha(bytes) === kept.sha256) {
-				this.#registry = MasonRegistry.fromZip(bytes, kept.tag);
+			if ((await this.#takeKept(kept)) && this.#registry !== undefined) {
 				const age =
 					this.#options.now().getTime() - new Date(kept.checkedAt).getTime();
 				if (!(age < this.#every)) this.#checkInBackground();
 				return this.#registry;
 			}
+			const path = this.#zipPath(kept.tag);
 			this.#options.log(
-				`the kept mason-registry ${kept.tag} is ${bytes === undefined ? "missing" : "damaged"} (${path}), and GitHub is asked again`,
+				`the kept mason-registry ${kept.tag} is ${existsSync(path) ? "damaged" : "missing"} (${path}), and GitHub is asked again`,
 			);
 		}
 		try {
@@ -169,6 +159,16 @@ export class RegistryFeed {
 		if (this.#registry === undefined)
 			throw new Error("mason-registry was checked and none was kept");
 		return this.#registry;
+	}
+
+	/** The kept release's own file is the registry, when it is there and undamaged: whether it is. */
+	async #takeKept({ tag, sha256 }: KeptRegistry): Promise<boolean> {
+		const path = this.#zipPath(tag);
+		if (!existsSync(path)) return false;
+		const bytes = new Uint8Array(await readFile(path));
+		if (sha256Hex(bytes) !== sha256) return false;
+		this.#registry = MasonRegistry.fromZip(bytes, tag);
+		return true;
 	}
 
 	/**
@@ -188,7 +188,7 @@ export class RegistryFeed {
 		const answer = await download(
 			fetcher,
 			latestReleaseUrl(repository),
-			API_HEADERS,
+			GITHUB_API_HEADERS,
 		);
 		let tag: unknown;
 		try {
@@ -206,14 +206,7 @@ export class RegistryFeed {
 		const kept = await this.#keptIfReadable();
 		const checkedAt = now().toISOString();
 		if (kept?.tag === tag) {
-			if (this.#registry?.tag !== tag) {
-				const path = this.#zipPath(tag);
-				const bytes = existsSync(path)
-					? new Uint8Array(await readFile(path))
-					: undefined;
-				if (bytes !== undefined && sha(bytes) === kept.sha256)
-					this.#registry = MasonRegistry.fromZip(bytes, tag);
-			}
+			if (this.#registry?.tag !== tag) await this.#takeKept(kept);
 			if (this.#registry?.tag === tag) {
 				this.#record({ ...kept, checkedAt });
 				return { tag };
@@ -225,10 +218,7 @@ export class RegistryFeed {
 				githubAssetUrl(repository, tag, MASON_REGISTRY.checksums),
 			),
 		);
-		const stated = sums
-			.split("\n")
-			.map((line) => /^([0-9a-f]{64})\s+\*?(\S+)\s*$/u.exec(line.trim()))
-			.find((match) => match?.[2] === MASON_REGISTRY.asset)?.[1];
+		const stated = sha256Sums(sums).get(MASON_REGISTRY.asset);
 		if (stated === undefined) {
 			throw new Error(
 				`${repository} ${tag}'s ${MASON_REGISTRY.checksums} states no sha256 for ${MASON_REGISTRY.asset}`,
@@ -236,7 +226,7 @@ export class RegistryFeed {
 		}
 		const url = githubAssetUrl(repository, tag, MASON_REGISTRY.asset);
 		const bytes = await download(fetcher, url);
-		const actual = sha(bytes);
+		const actual = sha256Hex(bytes);
 		if (actual !== stated) {
 			throw notWhatWasPublished(
 				url,

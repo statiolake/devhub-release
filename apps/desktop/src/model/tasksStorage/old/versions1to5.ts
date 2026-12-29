@@ -4,10 +4,11 @@
  * as facts. Each version's own form is written at its conversion.
  */
 
+import { finiteNumber } from "../../jsonValue.js";
+import { isRecord, stringsIn, recordsIn, listIn } from "../../record.js";
 import { type AgentId, agentIdWritten } from "../../ids.js";
 import { isNumbered, taskId, gateId } from "../../orchestrationIds.js";
 import { linkName } from "../../github.js";
-import { isRecord } from "../../escalationChecks.js";
 import { GATE_NOTE_LIMIT, gateNote } from "../../gateRules.js";
 import {
   EXTERNAL_LIMIT,
@@ -28,13 +29,17 @@ import type { Prioritized } from "../../priority.js";
 import { withOneOffs } from "../../row.js";
 import { withDirectTalk } from "../../taskAgents.js";
 import type { AnswerDelivery, Task } from "../../tasks.js";
-import { latestMoment, type TasksFile } from "../../tasksFile.js";
+import {
+  latestMoment,
+  type TasksFile,
+  type ToldTasks,
+} from "../../tasksFile.js";
 import { withGateMet, withoutEmptyGates } from "../../tasksPlan.js";
 import { tasksFromJson } from "../current/file.js";
 import { conditionFrom, edgeFrom, gateFrom } from "../current/plan.js";
 import { answerFrom } from "../current/task.js";
 import { withOneIssuePerTask } from "./oneIssuePerTask.js";
-import { list, num, str } from "./values.js";
+import { str } from "./values.js";
 import { migrateTasksV6, migrateTasksV7 } from "./versions6to10.js";
 
 /**
@@ -79,7 +84,7 @@ const OLD_ITEM_KINDS: readonly unknown[] = [
  *   one, else the item's owner; otherwise `unknown`. A gate whose
  *   satisfier is such a party says so in its note
  *   (`withGuessedSatisfier`), so the real one is named.
- * - A wait already met (`wakeMet`), and a 処理中 or done task, get none:
+ * - A wait already met (`wakeMet`), and a 処理中 task, get none:
  *   nothing holds them now. A 待機 task with nothing to wait on becomes
  *   runnable.
  *
@@ -105,7 +110,7 @@ export function migrateTasksV1(
       edges: 0,
       said: [],
     };
-  const raw = list(value["tasks"]).filter(isRecord);
+  const raw = recordsIn(value["tasks"]);
   const ids = new Set(raw.map((one) => one["id"]).filter(isNumbered));
   const gates: Gate[] = [];
   const edges: PlanEdge[] = [];
@@ -116,8 +121,7 @@ export function migrateTasksV1(
       (one) =>
         isNumbered(one["id"]) &&
         one["id"] !== self &&
-        !isRecord(one["done"]) &&
-        list(one["links"]).some(
+        listIn(one["links"]).some(
           (link) =>
             typeof link === "string" &&
             linkName(link).toLowerCase() === linkName(item).toLowerCase(),
@@ -127,17 +131,15 @@ export function migrateTasksV1(
     const { status, waitNote, checkAt, until, wakeMet, ...rest } =
       one as Record<string, unknown>;
     const id = one["id"];
-    const open = !isRecord(one["done"]);
     if (
       // What is no number stays as it is: the reader of today's form refuses it.
       !isNumbered(id) ||
-      !open ||
       status !== "waiting" ||
       wakeMet !== undefined
     )
       return { ...rest, rev: 1 };
     const conditions: GateTerm[] = [];
-    for (const condition of list(until)) {
+    for (const condition of listIn(until)) {
       if (isRecord(condition) && condition["kind"] === "task-done") {
         const after = condition["task"];
         if (!isNumbered(after) || !ids.has(after) || after === id) continue;
@@ -161,7 +163,7 @@ export function migrateTasksV1(
           `%${String(id)}'s wait condition that did not read was left out: ${JSON.stringify(condition)}.`,
         );
     }
-    const at = num(checkAt);
+    const at = finiteNumber(checkAt);
     if (at !== undefined) conditions.push({ kind: "time", at });
     const note = str(waitNote)?.trim();
     if (conditions.length === 0 && note !== undefined && note !== "")
@@ -200,7 +202,8 @@ export function migrateTasksV1(
         : note === undefined || note === ""
           ? {}
           : { note: gateNote(note) }),
-      createdAt: num(one["updatedAt"]) ?? num(one["createdAt"]) ?? 0,
+      createdAt:
+        finiteNumber(one["updatedAt"]) ?? finiteNumber(one["createdAt"]) ?? 0,
     };
     gates.push(gate);
     edges.push({
@@ -241,9 +244,7 @@ export function withPriorities<T extends Prioritized>(
   tasks: readonly T[],
   queue: readonly number[],
 ): T[] {
-  const missing = tasks.filter(
-    (one) => one.done === undefined && one.priority === undefined,
-  );
+  const missing = tasks.filter((one) => one.priority === undefined);
   if (missing.length === 0) return [...tasks];
   const place = new Map(queue.map((id, at) => [id, at]));
   missing.sort(
@@ -252,7 +253,7 @@ export function withPriorities<T extends Prioritized>(
       a.id - b.id,
   );
   const values = tasks
-    .filter((one) => one.done === undefined && one.priority !== undefined)
+    .filter((one) => one.priority !== undefined)
     .map((one) => one.priority!);
   let next =
     values.length === 0 ? missing.length : Math.floor(Math.min(...values)) - 1;
@@ -286,16 +287,15 @@ function closesCycle(edges: readonly PlanEdge[], edge: PlanEdge): boolean {
  * (`events`: a `key`, `delivered` once taken); each is one row of the
  * file's `standings` now, about the task (`task N`) — a notice's `turns`
  * its `given`, an event's kind and marks its key's first word and the
- * rest, given once delivered. A done task's go with it when the store
- * writes the file (`withoutClosedRows`). A stored one that does not read is carried as it is,
+ * rest, given once delivered. A stored one that does not read is carried as it is,
  * about its task, for the load to say (`unparsedRows`): never dropped
  * in silence. JSON in, JSON out.
  */
 export function migrateTasksV2(
   value: Record<string, unknown>,
 ): Record<string, unknown> {
-  const standings: unknown[] = [...list(value["standings"])];
-  const tasks = list(value["tasks"]).map((one) => {
+  const standings: unknown[] = [...listIn(value["standings"])];
+  const tasks = listIn(value["tasks"]).map((one) => {
     if (!isRecord(one)) return one;
     const { notices, events, ...rest } = one;
     const subject = `task ${String(one["id"])}`;
@@ -377,7 +377,7 @@ export function migrateTasksV2(
 export function migrateTasksV3(
   value: Record<string, unknown>,
 ): Record<string, unknown> {
-  const standings = list(value["standings"]).map((one) => one);
+  const standings = listIn(value["standings"]).map((one) => one);
   /** The row `found` picks, as `change` makes it; false: none. */
   const update = (
     found: (row: Record<string, unknown>) => boolean,
@@ -394,7 +394,7 @@ export function migrateTasksV3(
       ...row,
       board: id,
     });
-  const escalations = list(value["escalations"]).filter((one) => {
+  const escalations = listIn(value["escalations"]).filter((one) => {
     const raised = isRecord(one) ? devhubRaised(one) : undefined;
     if (raised === undefined) return true;
     const stored = one as Record<string, unknown>;
@@ -469,7 +469,7 @@ export function migrateTasksV3(
       const { raised: _raised, ...rest } = row;
       standings[at] = rest;
     }
-  const tasks = list(value["tasks"]).map((one) => {
+  const tasks = listIn(value["tasks"]).map((one) => {
     if (!isRecord(one) || !("escalationAnswer" in one)) return one;
     const { escalationAnswer: answer, ...task } = one;
     return answer === undefined
@@ -497,13 +497,9 @@ export function migrateTasksV4(
   value: Record<string, unknown>,
   now: number,
 ): Record<string, unknown> {
-  const strings = (raw: unknown) =>
-    Array.isArray(raw)
-      ? raw.filter((one): one is string => typeof one === "string")
-      : [];
   const { gateNotices, linkNotices, issueSplits, ...rest } = value;
   const rows = [
-    ...strings(gateNotices).map((text) => ({
+    ...stringsIn(gateNotices).map((text) => ({
       subject: "devhub",
       kind: "gate_removed",
       marks: text,
@@ -511,7 +507,7 @@ export function migrateTasksV4(
       at: now,
       given: 0,
     })),
-    ...[...strings(linkNotices), ...strings(issueSplits)].map((text) => ({
+    ...[...stringsIn(linkNotices), ...stringsIn(issueSplits)].map((text) => ({
       subject: "devhub",
       kind: "links_changed",
       marks: text,
@@ -520,7 +516,7 @@ export function migrateTasksV4(
       given: 0,
     })),
   ];
-  const standings = [...list(value["standings"]), ...rows];
+  const standings = [...listIn(value["standings"]), ...rows];
   return {
     ...rest,
     version: 5,
@@ -772,28 +768,26 @@ function answerFacts(one: unknown): AnswerDelivery | undefined {
 function laneGates(
   file: Record<string, unknown>,
 ): { readonly id: number; readonly tasks: readonly number[] }[] {
-  return list(file["gates"])
-    .filter(isRecord)
-    .flatMap((gate) => {
-      const id = gate["id"];
-      const conditions = list(gate["conditions"]);
-      // Only lane-left: — the gate goes; beside others, only the lane
-      // condition goes (`planV6` says so).
-      if (
-        typeof id !== "number" ||
-        conditions.length === 0 ||
-        !conditions.every((one) => isRecord(one) && one["kind"] === "lane-left")
-      )
-        return [];
-      const tasks = list(file["edges"])
-        .flatMap((one) => edgeFrom(one) ?? [])
-        .flatMap(({ from, to }) =>
-          !isTaskRef(from) && refId(from) === id && isTaskRef(to)
-            ? [refId(to)]
-            : [],
-        );
-      return [{ id, tasks }];
-    });
+  return recordsIn(file["gates"]).flatMap((gate) => {
+    const id = gate["id"];
+    const conditions = listIn(gate["conditions"]);
+    // Only lane-left: — the gate goes; beside others, only the lane
+    // condition goes (`planV6` says so).
+    if (
+      typeof id !== "number" ||
+      conditions.length === 0 ||
+      !conditions.every((one) => isRecord(one) && one["kind"] === "lane-left")
+    )
+      return [];
+    const tasks = listIn(file["edges"])
+      .flatMap((one) => edgeFrom(one) ?? [])
+      .flatMap(({ from, to }) =>
+        !isTaskRef(from) && refId(from) === id && isTaskRef(to)
+          ? [refId(to)]
+          : [],
+      );
+    return [{ id, tasks }];
+  });
 }
 
 /**
@@ -812,7 +806,7 @@ function planV6(
   said: string[],
 ): { gates?: unknown[]; edges?: unknown[] } {
   const lanes = new Set(laneGates(value).map((one) => one.id));
-  const gates = list(value["gates"]).flatMap(
+  const gates = listIn(value["gates"]).flatMap(
     (gate): Record<string, unknown>[] => {
       if (!isRecord(gate)) {
         said.push(
@@ -820,9 +814,9 @@ function planV6(
         );
         return [];
       }
-      const conditions = list(gate["conditions"]).flatMap((one) => {
+      const conditions = listIn(gate["conditions"]).flatMap((one) => {
         if (isRecord(one) && one["kind"] === "lane-left") {
-          if (!lanes.has(num(gate["id"]) ?? -1))
+          if (!lanes.has(finiteNumber(gate["id"]) ?? -1))
             said.push(
               `gate=${String(gate["id"])}'s lane-left: condition was left out (the kind is gone); its other conditions stand.`,
             );
@@ -838,7 +832,7 @@ function planV6(
       });
       const next = { ...gate, conditions };
       if (gateFrom(next) !== undefined) return [next];
-      if (!lanes.has(num(gate["id"]) ?? -1))
+      if (!lanes.has(finiteNumber(gate["id"]) ?? -1))
         said.push(
           `a gate that did not read (or had no condition left) was left out: ${JSON.stringify(gate)}.`,
         );
@@ -851,7 +845,7 @@ function planV6(
   );
   const there = (ref: NodeRef) =>
     isTaskRef(ref) ? taskIds.has(refId(ref)) : gateIds.has(refId(ref));
-  const edges = list(value["edges"]).filter((one) => {
+  const edges = listIn(value["edges"]).filter((one) => {
     const edge = edgeFrom(one);
     if (edge !== undefined && there(edge.from) && there(edge.to)) return true;
     const lane =
@@ -923,11 +917,11 @@ function latestAgentOf(
 export function migrateTasksV5(
   value: Record<string, unknown>,
   now: number,
-): { readonly file: TasksFile; readonly said: readonly string[] } {
+): ToldTasks {
   const said: string[] = [];
   // The person's direct talk, by agent: open since when.
   const talk = new Map<AgentId, number>();
-  const escalations = list(value["escalations"]).flatMap((one) => {
+  const escalations = listIn(value["escalations"]).flatMap((one) => {
     if (!isRecord(one)) return [one];
     const direct =
       typeof one["rule"] === "string"
@@ -936,14 +930,13 @@ export function migrateTasksV5(
     const talking = agentIdWritten(direct?.[1]);
     if (talking === undefined) return [withKind(one)];
     if (one["answer"] === undefined && one["withdrawn"] === undefined)
-      talk.set(talking, num(one["createdAt"]) ?? 0);
+      talk.set(talking, finiteNumber(one["createdAt"]) ?? 0);
     return [];
   });
-  const tasks = list(value["tasks"]).map((one) => {
+  const tasks = listIn(value["tasks"]).map((one) => {
     if (!isRecord(one) || one["escalationAnswers"] === undefined) return one;
     const { escalationAnswers: kept, ...task } = one;
-    if (isRecord(task["done"])) return task;
-    const answers = list(kept).flatMap((answer) => {
+    const answers = listIn(kept).flatMap((answer) => {
       const read = answerFacts(answer);
       if (read !== undefined) return [read];
       said.push(
@@ -956,7 +949,7 @@ export function migrateTasksV5(
       : { ...task, escalationAnswers: answers };
   });
   const overdue: string[] = [];
-  const standings = list(value["standings"]).filter((row) => {
+  const standings = listIn(value["standings"]).filter((row) => {
     if (
       !isRecord(row) ||
       row["kind"] !== "gate_overdue" ||
@@ -971,21 +964,19 @@ export function migrateTasksV5(
       `a gate past its time was a row about each task it held: ${overdue.join(", ")} left out; the first pass says each gate still past its time once, about the gate.`,
     );
   // A gate kept met, by id: how and when.
-  const met = list(value["gates"])
-    .filter(isRecord)
-    .flatMap((gate) =>
-      isRecord(gate["satisfied"]) &&
-      isNumbered(gate["id"]) &&
-      typeof gate["satisfied"]["at"] === "number"
-        ? [
-            {
-              id: gate["id"],
-              at: gate["satisfied"]["at"],
-              how: String(gate["satisfied"]["how"] ?? ""),
-            },
-          ]
-        : [],
-    );
+  const met = recordsIn(value["gates"]).flatMap((gate) =>
+    isRecord(gate["satisfied"]) &&
+    isNumbered(gate["id"]) &&
+    typeof gate["satisfied"]["at"] === "number"
+      ? [
+          {
+            id: gate["id"],
+            at: gate["satisfied"]["at"],
+            how: String(gate["satisfied"]["how"] ?? ""),
+          },
+        ]
+      : [],
+  );
   const plan = planV6(value, tasks, said);
   const { queue, ...rest } = value;
   const raw = {
@@ -1002,7 +993,7 @@ export function migrateTasksV5(
   said.push(...v8.said);
   let file = v8.file;
   // The direct talk on the agent's open task; the run-queue list's order.
-  const legacy = list(queue).filter(
+  const legacy = listIn(queue).filter(
     (one): one is number => typeof one === "number",
   );
   const agentsOf = new Map(file.tasks.map((one) => [one.id, one.agents]));
@@ -1010,12 +1001,10 @@ export function migrateTasksV5(
     ...file,
     tasks: withPriorities(
       file.tasks.map((task) =>
-        task.done !== undefined
-          ? task
-          : [...talk].reduce(
-              (one, [agentId, since]) => withDirectTalk(one, agentId, since),
-              task,
-            ),
+        [...talk].reduce(
+          (one, [agentId, since]) => withDirectTalk(one, agentId, since),
+          task,
+        ),
       ),
       legacy,
     ),

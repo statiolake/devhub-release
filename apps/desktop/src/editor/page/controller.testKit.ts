@@ -12,6 +12,8 @@
  * `places.set`), and main's news of a file.
  */
 
+import { aWorkspaceId, aPageId } from "../../model/ids.testKit";
+import { anEditorHotExitBufferWire } from "../../ipc/editorHotExit.testKit";
 import { afterEach, beforeAll, beforeEach, vi } from "vitest";
 import type { EditorHotExitBufferWire } from "../../ipc/editorHotExit";
 import { fileKey, machineFile, type FileRef } from "../../model/workspaceFile";
@@ -41,6 +43,7 @@ import {
 import type { LineContext, LineTarget, OpenLine } from "./CommandLine";
 import { EditorController, type EditorPagePorts } from "./controller";
 import { backupDelayMs } from "./hotExit";
+import { noticeLevelOf } from "../../model/notice";
 
 /** A text's hash on the fake disk: its lines, so an expectation reads (`#one|two|`). */
 export const hashOf = (text: string): string =>
@@ -138,7 +141,7 @@ export class TestEditor {
       held,
       floats,
       {
-        workspace: "w",
+        workspace: aWorkspaceId("w"),
         root: "/w",
         home: "/home/user",
         commands: [],
@@ -146,9 +149,7 @@ export class TestEditor {
       },
       {
         theme: {} as never,
-        fontFamily: "monospace",
-        fontSize: 13,
-        lineHeight: 20,
+        font: { family: "monospace", size: 13, lineHeight: 20 },
       },
       this.ports(options.answer ?? (() => null), options.named),
     );
@@ -172,7 +173,7 @@ export class TestEditor {
       },
       report: (notice) => {
         this.reported.push(notice);
-        said(`report ${notice.level ?? "error"}: ${notice.summary}`);
+        said(`report ${noticeLevelOf(notice)}: ${notice.summary}`);
       },
       resolve: (key) => {
         said(`resolve ${key}`);
@@ -185,7 +186,10 @@ export class TestEditor {
       },
       readClipboard: () => Promise.resolve(""),
       writeClipboard: () => Promise.resolve(),
-      showMenu: unused("a menu"),
+      showMenu: () => {
+        said("menu");
+        return Promise.resolve(undefined);
+      },
       runShell: unused("a shell"),
       cancelShell: unused("a shell"),
       openLink: unused("a link"),
@@ -392,12 +396,12 @@ export class TestEditor {
       tabs: [
         {
           panes: this.windows.map((one) => ({
-            id: `p${String(one)}`,
+            id: aPageId(`p${String(one)}`),
             of: "editor",
             page: String(one),
             label: "",
           })),
-          focused: `p${String(window)}`,
+          focused: aPageId(`p${String(window)}`),
         },
       ],
       active: 0,
@@ -566,17 +570,15 @@ export function keptBuffer(
   text: string,
   more: Partial<EditorHotExitBufferWire> = {},
 ): EditorHotExitBufferWire {
-  return {
+  return anEditorHotExitBufferWire({
     number: 1,
     kind: "file",
     file: machineFile("/w/a.txt"),
     text,
-    base: null,
-    bom: false,
     encoding: "utf-8",
     cursor: { lineNumber: 1, column: 1 },
     ...more,
-  };
+  });
 }
 
 /** What was asked of the bridge has answered; no time has passed. */
@@ -588,11 +590,6 @@ export async function settled(): Promise<void> {
 export function pageUnderJsdom(): void {
   beforeAll(() => {
     monacoUnderJsdom();
-    globalThis.ResizeObserver = class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
   });
 
   beforeEach(() => {

@@ -16,7 +16,7 @@ import { machineScript, whyFailed } from "../runtime/machineScript.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
-import { type GuiCli, unreadableServers } from "./mcpServers.js";
+import { type GuiCli, MCP_FILES, unreadableServers } from "./mcpServers.js";
 
 /** More than any of these files is: a bigger one is refused, not cut short. */
 const FILE_MAX_BYTES = 1024 * 1024;
@@ -56,59 +56,50 @@ const MARKDOWN = { name: "*.md", text: true } as const;
 const SKILL = { name: "SKILL.md", text: true } as const;
 const CODE = { name: "*.*s", text: false } as const;
 
-function places(
+/** The directories above a folder whose files may be code or name some, by CLI: what each is, `codeAbove.ts` says. */
+export const CODE_DIRECTORIES = {
+	claude: {
+		".claude/commands": MARKDOWN,
+		".claude/agents": MARKDOWN,
+		".claude/skills": SKILL,
+		".claude/workflows": CODE,
+	},
+	opencode: {
+		".opencode/plugin": CODE,
+		".opencode/plugins": CODE,
+		".opencode/tool": CODE,
+		".opencode/tools": CODE,
+		".opencode/command": MARKDOWN,
+		".opencode/commands": MARKDOWN,
+		".opencode/skill": SKILL,
+		".opencode/skills": SKILL,
+		".claude/skills": SKILL,
+		".agents/skills": SKILL,
+	},
+} as const satisfies Partial<
+	Record<GuiCli, Readonly<Record<string, Place["below"]>>>
+>;
+
+const files = (within: Within, ...paths: readonly string[]): Place[] =>
+	paths.map((path) => ({ path, within }));
+
+const directories = (
 	within: Within,
-	below: Place["below"],
-	...paths: readonly string[]
-): readonly Place[] {
-	return paths.map((path) => ({
-		path,
-		within,
-		...(below === undefined ? {} : { below }),
-	}));
-}
+	named: Readonly<Record<string, NonNullable<Place["below"]>>>,
+): Place[] =>
+	Object.entries(named).map(([path, below]) => ({ path, within, below }));
 
 const PLACES: Readonly<Record<GuiCli, readonly Place[]>> = {
 	claude: [
-		...places("root", undefined, ".mcp.json"),
-		...places("claude-above", MARKDOWN, ".claude/commands", ".claude/agents"),
-		...places("claude-above", SKILL, ".claude/skills"),
-		...places("claude-above", CODE, ".claude/workflows"),
+		...files("root", ...MCP_FILES.claude),
+		...directories("claude-above", CODE_DIRECTORIES.claude),
 	],
-	codex: places("top", undefined, ".codex/config.toml"),
+	codex: files("top", ...MCP_FILES.codex),
 	opencode: [
-		...places(
-			"opencode",
-			undefined,
-			"opencode.json",
-			"opencode.jsonc",
-			".opencode/opencode.json",
-			".opencode/opencode.jsonc",
-		),
-		...places(
-			"opencode-above",
-			CODE,
-			".opencode/plugin",
-			".opencode/plugins",
-			".opencode/tool",
-			".opencode/tools",
-		),
-		...places(
-			"opencode-above",
-			MARKDOWN,
-			".opencode/command",
-			".opencode/commands",
-		),
-		...places(
-			"opencode-above",
-			SKILL,
-			".opencode/skill",
-			".opencode/skills",
-			".claude/skills",
-			".agents/skills",
-		),
+		...files("opencode", ...MCP_FILES.opencode),
+		...directories("opencode-above", CODE_DIRECTORIES.opencode),
 	],
-	cursor: places("root-not-home", undefined, ".cursor/mcp.json"),
+	cursor: files("root-not-home", ...MCP_FILES.cursor),
 	// An agent declared by its command alone: DevHub knows no project file it
 	// reads (`docs/agent-gui.md`, "Any ACP agent").
 	acp: [],

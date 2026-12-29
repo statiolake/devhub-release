@@ -3,9 +3,10 @@
  * lose something, then what the model has to ask, each on its one sheet.
  */
 
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
+import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppOutcomeWire } from "../../ipc/appShell.js";
-import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus.js";
 import type { UserIntent } from "../../model/intents.js";
 import type { IntentOutcome } from "../../model/intents.js";
 import {
@@ -29,7 +30,7 @@ beforeEach(() => {
 });
 
 const FOLDER = "/dev/api.worktrees/fix";
-const worktree = (dirty?: boolean): Partial<WorkspaceRepositoryWire> => ({
+const worktree = (dirty?: boolean): Partial<WorkspaceRepository> => ({
 	mainWorktree: "/dev/api",
 	worktree: FOLDER,
 	branch: "fix",
@@ -43,7 +44,7 @@ const ASKED = {
 } as unknown as AppOutcomeWire;
 
 function world(
-	repository: Partial<WorkspaceRepositoryWire> | undefined,
+	repository: Partial<WorkspaceRepository> | undefined,
 	outcome = { kind: "updated" } as AppOutcomeWire,
 	/** What is in the folder now, where the last round said otherwise. */
 	now = repository,
@@ -56,7 +57,7 @@ function world(
 	const questions = new CloseQuestions({
 		model: () => coordinator.model,
 		repositories: () => ({
-			of: () => (looked ?? repository) as WorkspaceRepositoryWire | undefined,
+			of: () => (looked ?? repository) as WorkspaceRepository | undefined,
 			checkoutLooked: async () => {
 				looked = now;
 			},
@@ -148,8 +149,8 @@ describe("closing a Workspace", () => {
 describe("switching an Agent's profile", () => {
 	it("is a restart with that profile, asked about on the same sheet when it interrupts something", async () => {
 		const { questions, dispatched } = world(undefined, ASKED);
-		const agent = "550e8400-e29b-41d4-a716-4466554400a0";
-		await questions.switchProfile(agent, "claude-b");
+		const agent = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
+		await questions.switchProfile(agent, anAgentProfileId("claude-b"));
 		expect(dispatched).toEqual([
 			{ type: "restart_agent", agentId: agent, profile: { id: "claude-b" } },
 		]);
@@ -162,8 +163,8 @@ describe("switching an Agent's profile", () => {
 	it("asks it of the act that began it, taken before anything is waited for", async () => {
 		const { questions } = world(undefined, ASKED);
 		const switching = questions.switchProfile(
-			"550e8400-e29b-41d4-a716-4466554400a0",
-			"claude-b",
+			anAgentId("550e8400-e29b-41d4-a716-4466554400a0"),
+			anAgentProfileId("claude-b"),
 		);
 		expect(modals.act).toHaveBeenCalledOnce();
 		await switching;

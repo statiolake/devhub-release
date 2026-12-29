@@ -50,20 +50,8 @@
 }
 
 .sidebar-usage-track {
-  position: relative;
-  overflow: hidden;
-  height: var(--space-1);
-  border-radius: var(--radius-pill);
-  background: var(--wash);
+  display: block;
   grid-column: 2;
-}
-
-.sidebar-usage-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: var(--usage-fill);
-  border-radius: inherit;
-  background: var(--usage-ink, var(--secondary));
 }
 
 .sidebar-usage-value {

@@ -8,25 +8,24 @@
  * takes along `orchestrator/restart.ts`'s.
  */
 
+import { boardAlone } from "../../model/navigationContext.js";
+import { leaderRunningWords } from "../../model/orchestratorLaunch.js";
 import { THIS_MACHINE, type MachineId } from "../../model/machineId.js";
-import { folderNotFile } from "../../model/failure.js";
 import { homedir } from "node:os";
 import type { TellActs } from "./tell/acts.js";
 import { rootsOn } from "./openNamed.js";
 import type { SessionContext } from "../orchestrator/sessionContext.js";
 import { realpathSync } from "node:fs";
 import { type Notices } from "./notices.js";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
-import { boardAlone } from "../../model/snapshotReading.js";
 import type { ResolvedPath } from "../cli/canonical.js";
 import { WorkspaceNotOpen } from "../../model/notOpen.js";
-import { requireThere } from "./fileGone.js";
+import { requireFile } from "./fileGone.js";
 import type { FileRange } from "../../ipc/conversation.js";
 import { fileSelection } from "../agent/conversation/pathLinks.js";
 import {
-	agentId as parseAgentId,
 	type AgentId,
 	type WorkspaceId,
+	type AgentProfileId,
 } from "../../model/ids.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "../../model/agentProfile.js";
 import { requestedLocation, type UserIntent } from "../../model/intents.js";
@@ -35,7 +34,7 @@ import type { CliOpens } from "./cliOpens.js";
 import type { FolderOpens } from "./folderOpens.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { Config } from "../../model/config.js";
-import type { Questions } from "../questions/questions.js";
+import { type Questions, CANCEL_ROW } from "../questions/questions.js";
 import { restartOrchestrator } from "../orchestrator/restart.js";
 import { ensureOrchestratorRoot } from "../orchestrator/root.js";
 import { runtimeById } from "../runtime/registry.js";
@@ -55,8 +54,8 @@ export interface OrchestratorHomePorts {
 	readonly acts: Pick<TellActs, "restartAgent" | "closeAgent" | "setAgentMeta">;
 	readonly openFolder: FolderOpens["ask"];
 	readonly startAgent: (
-		workspaceId: string,
-		start: { readonly profile: string },
+		workspaceId: WorkspaceId,
+		start: { readonly profile: AgentProfileId },
 		place: undefined,
 		context: SessionContext | undefined,
 		/** Told its id before it is launched. */
@@ -117,7 +116,7 @@ export class OrchestratorHome {
 		const workspace =
 			agentId === undefined
 				? undefined
-				: this.#ports.model().workspaceForAgent(parseAgentId(agentId));
+				: this.#ports.model().workspaceForAgent(agentId);
 		return workspace?.root ?? this.#settingsFolder();
 	}
 
@@ -186,9 +185,7 @@ export class OrchestratorHome {
 		const service = this.#ports.services.orchestrator;
 		const running = service.orchestratorAgentId;
 		if (running !== undefined)
-			throw new Refusal(
-				`リーダーはもう動いています (${running})。先に orchestrator stop で止めてください。`,
-			);
+			throw new Refusal(`${leaderRunningWords(running)}。`);
 		const root = ensureOrchestratorRoot(request.root, {
 			create: request.createRoot === true,
 		});
@@ -243,12 +240,7 @@ export class OrchestratorHome {
 					question:
 						"メインリーダーをクリーン再起動しますか？\n会話の履歴と Context は破棄され、新しいセッションで起動し直します（devhub.init から）。計画・タスク・エスカレーション・ゲート・判断ログはそのまま残ります。",
 					rows: [
-						{
-							word: "cancel",
-							label: "キャンセル",
-							english: "Cancel",
-							refuses: true,
-						},
+						CANCEL_ROW,
 						{
 							word: "restart",
 							label: "クリーン再起動",
@@ -281,9 +273,8 @@ export class OrchestratorHome {
 	 * (`model/agentSeats.ts`). Until then the board and Start are
 	 * drawn alone.
 	 */
-	wantWorkspace(snapshot: AppSnapshotWire): void {
-		if (snapshot.readiness !== "ready") return;
-		if (!boardAlone(snapshot)) {
+	wantWorkspace(): void {
+		if (!boardAlone(this.#ports.model())) {
 			this.#refused = undefined;
 			return;
 		}
@@ -344,14 +335,11 @@ export class OrchestratorHome {
 	async openFile(path: string, range: FileRange | undefined): Promise<void> {
 		const machine = THIS_MACHINE;
 		const target = await this.#ports.checkLinked(machine, path);
-		await requireThere(target, runtimeById(machine), path, {
+		await requireFile(target, runtimeById(machine), path, {
 			roots: rootsOn(this.#ports.model(), machine),
 		});
-		if (target.isDirectory) throw folderNotFile(target.path);
 		const workspaceId = await this.#openWorkspace();
-		const workspace = this.#ports
-			.model()
-			.workspaces.find((one) => one.id === workspaceId);
+		const workspace = this.#ports.model().workspace(workspaceId);
 		if (workspace === undefined)
 			throw new WorkspaceNotOpen(workspaceId, { of: "リーダー" });
 		await this.#ports.showInEditor(workspace, target, fileSelection(range), {

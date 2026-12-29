@@ -29,6 +29,7 @@ import {
   SlidesIcon,
 } from "./icons";
 import type { PreviewKind, PreviewKindId } from "./previewKinds";
+import { PreviewToggle } from "./PreviewFigure";
 
 export interface PreviewProps {
   readonly kind: PreviewKind;
@@ -71,13 +72,7 @@ export const FencePreview = memo(function FencePreview({
   info,
   depth,
   renderMarkdown,
-}: {
-  readonly kind: PreviewKind;
-  readonly code: string;
-  readonly info: string | undefined;
-  readonly depth: number;
-  readonly renderMarkdown: (source: string) => ReactNode;
-}) {
+}: Omit<PreviewProps, "toggle">) {
   const [showSource, setShowSource] = useState(kind.defaultView === "source");
   const Drawn = PREVIEWS[kind.id];
   // Bytes (a PNG) have no source to show.
@@ -96,17 +91,13 @@ export const FencePreview = memo(function FencePreview({
   const Icon = ICONS[kind.id];
   const label = showSource ? kind.showLabel : "ソースを表示";
   const toggle = (
-    <button
-      type="button"
-      className="mac-icon-button conversation-copy conversation-preview-toggle"
-      data-size="small"
-      aria-label={label}
-      title={label}
-      aria-pressed={showSource}
-      onClick={() => setShowSource((shown) => !shown)}
+    <PreviewToggle
+      label={label}
+      pressed={showSource}
+      onToggle={() => setShowSource((shown) => !shown)}
     >
       {showSource ? <Icon /> : <CodeIcon />}
-    </button>
+    </PreviewToggle>
   );
   // The drawing stays drawn while its source is shown, so going back to it
   // is the same picture (the same slide) rather than a fresh drawing.

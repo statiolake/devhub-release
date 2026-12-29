@@ -6,7 +6,9 @@ import { GrantStore } from "./grantStore.js";
 describe("GrantStore", () => {
   it("a holder the person has not set follows the default as it is now", () => {
     let defaults: readonly TerminalGrant[] = ["read", "type"];
-    const store = new GrantStore<TerminalGrant>({ defaults: () => defaults });
+    const store = new GrantStore<TerminalGrant, string>({
+      defaults: () => defaults,
+    });
     expect(store.grants("r1")).toEqual(["read", "type"]);
     defaults = [];
     expect(store.grants("r1")).toEqual([]);
@@ -16,7 +18,7 @@ describe("GrantStore", () => {
   it("what the person gave or took on a holder is over the settings as they are now, and no other holder's", () => {
     let defaults: readonly AgentGrant[] = ["private", "ssh"];
     const changed: unknown[] = [];
-    const store = new GrantStore<AgentGrant>({
+    const store = new GrantStore<AgentGrant, string>({
       defaults: () => defaults,
       changed: (...change) => changed.push(change),
     });
@@ -46,7 +48,7 @@ describe("GrantStore", () => {
   it("a grant set to what the settings say is the settings' again", () => {
     let defaults: readonly AgentGrant[] = ["private"];
     const changed: string[] = [];
-    const store = new GrantStore<AgentGrant>({
+    const store = new GrantStore<AgentGrant, string>({
       defaults: () => defaults,
       changed: (holder) => changed.push(holder),
     });
@@ -63,7 +65,7 @@ describe("GrantStore", () => {
   it("a grant given here stays given when the settings give it for a while", () => {
     let defaults: readonly AgentGrant[] = [];
     const changed: string[] = [];
-    const store = new GrantStore<AgentGrant>({
+    const store = new GrantStore<AgentGrant, string>({
       defaults: () => defaults,
       changed: (holder) => changed.push(holder),
     });
@@ -83,7 +85,9 @@ describe("GrantStore", () => {
   });
 
   it("puts a holder back to the settings whole", () => {
-    const store = new GrantStore<AgentGrant>({ defaults: () => ["private"] });
+    const store = new GrantStore<AgentGrant, string>({
+      defaults: () => ["private"],
+    });
     store.set("a1", "private", false);
     store.set("a1", "ssh", true);
     store.reset("a1");
@@ -92,7 +96,7 @@ describe("GrantStore", () => {
   });
 
   it("keeps the list's order whatever the order of the checks", () => {
-    const store = new GrantStore<TerminalGrant>({ defaults: () => [] });
+    const store = new GrantStore<TerminalGrant, string>({ defaults: () => [] });
     store.set("r1", "run", true);
     store.set("r1", "read", true);
     expect(store.grants("r1")).toEqual(["read", "run"]);
@@ -101,7 +105,9 @@ describe("GrantStore", () => {
   });
 
   it("a holder that is gone is at the default again", () => {
-    const store = new GrantStore<TerminalGrant>({ defaults: () => ["read"] });
+    const store = new GrantStore<TerminalGrant, string>({
+      defaults: () => ["read"],
+    });
     store.set("r1", "read", false);
     expect(store.grants("r1")).toEqual([]);
     store.forget("r1");
@@ -109,7 +115,7 @@ describe("GrantStore", () => {
   });
 
   it("only the holders there are now keep a choice: one that is not among them is at the default when it comes back", () => {
-    const store = new GrantStore<TerminalGrant>({
+    const store = new GrantStore<TerminalGrant, string>({
       defaults: () => ["read", "type"],
     });
     store.set("r1", "run", true);

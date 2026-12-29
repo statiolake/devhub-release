@@ -1,24 +1,25 @@
+import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	dialogAnswererWords,
 	dialogAnswerWords,
 	dialogAuditTarget,
 	dialogBlocks,
-	dialogHost,
 	dialogModalLine,
 	dialogRows,
-	dialogSite,
+	shownSite,
 	dialogWaitingRefusal,
 	pageDialogType,
 	type PageDialog,
 } from "./pageDialogs.js";
+import { siteHost } from "../../model/browserAddress.js";
 
 const confirm: PageDialog = {
 	id: 1,
 	type: "confirm",
 	message: "削除しますか？",
 	site: "https://example.com",
-	agentId: "a1",
+	agentId: anAgentId("a1"),
 };
 
 describe("a page's dialog", () => {
@@ -30,13 +31,13 @@ describe("a page's dialog", () => {
 	});
 
 	it("is from its frame's site, an address with no origin as it is", () => {
-		expect(dialogSite("https://example.com:8443/a/b?c")).toBe(
+		expect(shownSite("https://example.com:8443/a/b?c")).toBe(
 			"https://example.com:8443",
 		);
-		expect(dialogSite("about:blank")).toBe("about:blank");
-		expect(dialogSite("not a url")).toBe("not a url");
-		expect(dialogHost("https://example.com:8443")).toBe("example.com:8443");
-		expect(dialogHost("about:blank")).toBe("about:blank");
+		expect(shownSite("about:blank")).toBe("about:blank");
+		expect(shownSite("not a url")).toBe("not a url");
+		expect(siteHost("https://example.com:8443")).toBe("example.com:8443");
+		expect(siteHost("about:blank")).toBe("about:blank");
 	});
 
 	it("has OK alone for an alert, and the answer that goes on before the one that does not for the rest", () => {
@@ -101,10 +102,18 @@ describe("a page's dialog", () => {
 	it("names who answered", () => {
 		expect(dialogAnswererWords({ kind: "person" })).toBe("マスターがペーンで");
 		expect(
-			dialogAnswererWords({ kind: "agent", agentId: "a1", road: "cdp" }),
+			dialogAnswererWords({
+				kind: "agent",
+				agentId: anAgentId("a1"),
+				road: "cdp",
+			}),
 		).toBe("エージェントが CDP で");
 		expect(
-			dialogAnswererWords({ kind: "agent", agentId: "a1", road: "cli" }),
+			dialogAnswererWords({
+				kind: "agent",
+				agentId: anAgentId("a1"),
+				road: "cli",
+			}),
 		).toBe("エージェントがコマンドで");
 	});
 

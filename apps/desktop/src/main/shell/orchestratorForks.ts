@@ -8,14 +8,12 @@
  * its one-shot steps are; closing those is the controller's.
  */
 
+import { transcriptOf } from "./agentConversations.js";
+import { LEADER_WORKSPACE_CLOSED } from "../orchestrator/quickAnswerer.js";
 import { openAgent } from "./openNamed.js";
 import type { SessionContext } from "../orchestrator/sessionContext.js";
-import {
-	agentProfileId,
-	agentId as parseAgentId,
-	type AgentId,
-	type SessionId,
-} from "../../model/ids.js";
+import { type AgentId, type SessionId } from "../../model/ids.js";
+import { rootHere } from "../../model/machineId.js";
 import type { Agent } from "../../model/agent.js";
 import type { UserIntent } from "../../model/intents.js";
 import type { ProfileUsability } from "./profileUsability.js";
@@ -27,15 +25,24 @@ import type { AgentWiring } from "./agentWiring.js";
 import type { OrchestratorService } from "../orchestrator/orchestratorService.js";
 import { startOwnSession } from "../orchestrator/ownSessions.js";
 import { ownSessionMeta } from "../../model/ownSessions.js";
-import { NoRouterSession, PurposesExhausted } from "../orchestrator/forks.js";
+import {
+	NoRouterSession,
+	PurposesExhausted,
+	type ForkStart,
+} from "../orchestrator/forks.js";
 import { forkActivity, forkTurnOf } from "../orchestrator/forkTurn.js";
 import { deliveryArgs, forksSession } from "../orchestrator/forkSession.js";
 import { isGateCheck } from "../orchestrator/forkDelivery.js";
 import { localRuntime } from "../runtime/registry.js";
 import { claudeSessionPresent } from "../agent/conversation/claude/sessions.js";
-import { PURPOSES, type Purpose } from "../../model/orchestratorPurposes.js";
+import {
+	PURPOSES,
+	type Purpose,
+	skippedWords,
+} from "../../model/orchestratorPurposes.js";
 import { withPermissionGrant } from "../../model/orchestratorPermissions.js";
 import { Refusal } from "../../model/refusal.js";
+import type { Transcript } from "../../model/conversation.js";
 
 export interface OrchestratorForksPorts {
 	/** The model as it is when asked. */
@@ -51,7 +58,7 @@ export interface OrchestratorForksPorts {
 	) => Promise<AskedAgent>;
 	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
 	readonly configuredProfile: (
-		profileId: string,
+		named: string,
 	) => ConfiguredAgentProfile | undefined;
 	readonly profileUsability: Pick<
 		ProfileUsability,
@@ -74,8 +81,9 @@ export class OrchestratorForks {
 	 * their charter is their role's, not the `fork` one.
 	 */
 	readonly #fresh = new Map<AgentId, "gate">();
+
 	/** Each fork's source: the orchestrator's session it was made from. */
-	readonly #sources = new Map<AgentId, string>();
+	readonly #sources = new Map<AgentId, SessionId>();
 
 	constructor(ports: OrchestratorForksPorts) {
 		this.#ports = ports;
@@ -94,9 +102,10 @@ export class OrchestratorForks {
 	/** The session the orchestrator agent runs now, as its conversation says it. */
 	async #session(agentId: AgentId): Promise<SessionId> {
 		const agent = openAgent(this.#ports.model(), agentId);
-		const { transcript } = await (
-			await this.#ports.agents().conversations.of(agent.id)
-		).snapshot();
+		const transcript = await transcriptOf(
+			this.#ports.agents().conversations,
+			agent.id,
+		);
 		const session = transcript.session.sessionId;
 		// A launch: the CLI names its session once it is sent something.
 		if (session === undefined)
@@ -110,13 +119,15 @@ export class OrchestratorForks {
 	> {
 		return {
 			problem: (agentId) => {
-				const agent = this.#ports.model().agent(parseAgentId(agentId));
+				const agent = this.#ports.model().agent(agentId);
 				if (agent === undefined)
 					return "リーダーのエージェントが開いていません";
 				if (agent.profile.kind !== "claude")
 					return `${agent.profile.kind} のリーダーには DevHub が fork できるセッションがありません (fork できるのは Claude の --fork-session だけです)`;
-				const workspace = this.#ports.model().workspaceForAgent(agent.id);
-				if (workspace?.location.kind !== "local")
+				if (
+					rootHere(this.#ports.model().workspaceForAgent(agent.id)) ===
+					undefined
+				)
 					return "リーダーはこのマシンで動いていません";
 				return undefined;
 			},
@@ -132,9 +143,7 @@ export class OrchestratorForks {
 				});
 			},
 			finished: async (forkId) => {
-				const { transcript } = await (
-					await this.#ports.agents().conversations.of(parseAgentId(forkId))
-				).snapshot();
+				const transcript = await this.#transcriptOf(forkId);
 				// A fork never goes on in the session it was made from.
 				const source = this.#sources.get(forkId);
 				if (
@@ -150,10 +159,7 @@ export class OrchestratorForks {
 			// The fork's own turn, as its row says it: the call it runs, else its
 			// last line.
 			activity: async (forkId) => {
-				const { transcript } = await (
-					await this.#ports.agents().conversations.of(parseAgentId(forkId))
-				).snapshot();
-				return forkActivity(transcript.entries);
+				return forkActivity((await this.#transcriptOf(forkId)).entries);
 			},
 			close: (forkId) => {
 				this.#ports.close(forkId);
@@ -161,26 +167,20 @@ export class OrchestratorForks {
 		};
 	}
 
+	async #transcriptOf(forkId: AgentId): Promise<Transcript> {
+		const conversation = await this.#ports.agents().conversations.of(forkId);
+		return (await conversation.snapshot()).transcript;
+	}
+
 	/**
 	 * A GUI agent in the orchestrator's Workspace, on its profile and model,
 	 * forking its session (`forkArgs`): labelled, with `text` queued as its
 	 * first message. Its id.
 	 */
-	async #start(request: {
-		readonly orchestratorId: AgentId;
-		readonly label: string;
-		readonly text: string;
-		/** The person's pictures the delivery carries: the first message's image blocks. */
-		readonly pictures: readonly string[];
-		/** The purpose it runs on (`deliveryPurpose`: `gate_checker`); absent: the orchestrator's own. */
-		readonly purpose?: string;
-		/** What its session is for (`DEVHUB_CONTEXT`). */
-		readonly context?: SessionContext | undefined;
-	}): Promise<AgentId> {
+	async #start(request: ForkStart): Promise<AgentId> {
 		const orchestrator = openAgent(this.#ports.model(), request.orchestratorId);
 		const workspace = this.#ports.model().workspaceForAgent(orchestrator.id);
-		if (workspace === undefined)
-			throw new Refusal("リーダーのワークスペースが開いていません");
+		if (workspace === undefined) throw new Refusal(LEADER_WORKSPACE_CLOSED);
 		// A purpose's profile brings its own kind, model, effort and env; the
 		// orchestrator's own launch, `[orchestrator] model` / `effort`.
 		// Picked now, at this start: a running handler is never moved.
@@ -195,7 +195,7 @@ export class OrchestratorForks {
 			);
 			if (pick.kind === "exhausted") {
 				throw new PurposesExhausted(
-					`no profile of ${request.purpose} (or its fallbacks) is usable: ${pick.skipped.map((one) => `${one.profile} (${one.unusable.reason.message})`).join(", ")}`,
+					`no profile of ${request.purpose} (or its fallbacks) is usable: ${skippedWords(pick.skipped)}`,
 					pick.until,
 					pick.skipped,
 				);
@@ -208,9 +208,7 @@ export class OrchestratorForks {
 		const fresh = isGateCheck(request.purpose) ? ("gate" as const) : undefined;
 		const gate = fresh !== undefined;
 		const profileId =
-			picked === undefined
-				? orchestrator.profile.id
-				: agentProfileId(picked.id);
+			picked === undefined ? orchestrator.profile.id : picked.id;
 		if (profileId === undefined)
 			throw new Refusal("リーダーはプロファイルから始めていません");
 		// A fork resumes the router's session.
@@ -250,52 +248,48 @@ export class OrchestratorForks {
 			throw new Refusal(
 				"fork の引数がリーダー自身のセッションを再開してしまいます",
 			);
-		return startOwnSession({
-			create: () =>
-				this.#ports.askForAgent(
-					{
-						workspaceId: workspace.id,
-						profileId,
-						extraArgs: args,
-						focus: "none",
-						meta: ownSessionMeta(
-							gate ? "gate_checker" : "delivery",
-							orchestrator.id,
-						),
-						// The orchestrator's setting or its own session's: carried on,
-						// not chosen for this fork.
-						...(model === undefined
-							? {}
-							: { model: { name: model, chosen: false } }),
-					},
-					request.context,
-					// Known as a fork before it is launched, which gives it the
-					// orchestrator's skill.
-					(forkId) => {
-						this.#ids.add(forkId);
-						if (fresh !== undefined) this.#fresh.set(forkId, fresh);
-						if (session !== undefined) this.#sources.set(forkId, session);
-					},
-				),
-			hold: (forkId) => this.#ports.hold(forkId),
-			close: (forkId) => {
-				this.#ports.close(forkId);
+		return startOwnSession(
+			{
+				create: () =>
+					this.#ports.askForAgent(
+						{
+							workspaceId: workspace.id,
+							profileId,
+							extraArgs: args,
+							focus: "none",
+							meta: ownSessionMeta(
+								gate ? "gate_checker" : "delivery",
+								orchestrator.id,
+							),
+							// The orchestrator's setting or its own session's: carried on,
+							// not chosen for this fork.
+							...(model === undefined
+								? {}
+								: { model: { name: model, chosen: false } }),
+						},
+						request.context,
+						// Known as a fork before it is launched, which gives it the
+						// orchestrator's skill.
+						(forkId) => {
+							this.#ids.add(forkId);
+							if (fresh !== undefined) this.#fresh.set(forkId, fresh);
+							if (session !== undefined) this.#sources.set(forkId, session);
+						},
+					),
+				ownSessions: this.#ports,
+				dispatch: this.#ports.dispatch,
+				queueInjection: (words) =>
+					this.#ports.agents().adapter.queueInjection(words),
 			},
-			setup: async (forkId) => {
-				const id = parseAgentId(forkId);
-				await this.#ports.dispatch({
-					type: "rename_agent",
-					agentId: id,
-					name: request.label,
-				});
-				this.#ports.agents().adapter.queueInjection({
-					agentId: id,
+			{
+				name: request.label,
+				first: () => ({
 					text: request.text,
 					origin: "orchestrator",
 					pictures: request.pictures,
-				});
+				}),
 			},
-		});
+		);
 	}
 
 	/** `agentId` has gone: nothing is kept about it as a fork. */

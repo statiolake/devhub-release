@@ -1,3 +1,4 @@
+import { preloaded } from "../shell/bridge";
 import type { TokenManagerApi } from "../ipc/tokenManager";
 
 declare global {
@@ -8,11 +9,9 @@ declare global {
 
 /** Everything the window is for, as the preload built it. */
 export function createTokenManagerClient(): TokenManagerApi {
-  const api = window.devhubTokenManager;
-  if (!api) {
-    throw new Error(
-      "the Token Manager page was loaded without its preload: window.devhubTokenManager is missing",
-    );
-  }
-  return api;
+  return preloaded(
+    window.devhubTokenManager,
+    "the Token Manager page",
+    "devhubTokenManager",
+  );
 }

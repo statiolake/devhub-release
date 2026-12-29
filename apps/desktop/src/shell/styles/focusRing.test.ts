@@ -7,20 +7,13 @@
  * draw its own inside the edge (a negative offset) and never outside.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { stylesheets } from "../../../test/sheet";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
-
-function stylesheets(directory: string): readonly string[] {
-  return readdirSync(directory).flatMap((name) => {
-    const path = join(directory, name);
-    if (statSync(path).isDirectory()) return stylesheets(path);
-    return name.endsWith(".css") ? [path] : [];
-  });
-}
 
 /** Every `outline-offset` a stylesheet sets, comments dropped. */
 function offsets(css: string): readonly string[] {

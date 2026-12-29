@@ -50,7 +50,7 @@
  * their digits (`setArmingObserver`).
  */
 
-import { selectedWorkspace } from "../../model/sidebarOrder.js";
+import type { WorkspaceId } from "../../model/ids.js";
 import {
 	isPaneCommandName,
 	type PaneCommandName,
@@ -87,12 +87,12 @@ import {
 import {
 	resolveChord,
 	type ChordEffect,
+	type CommandGround,
 	type PlainCommandId,
 	type KeyStroke,
 } from "./chords.js";
 import { KeyRouter, type RoutedKey } from "./keyRouter.js";
-import type { TerminalZoomDirection } from "../../model/terminalZoom.js";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
+import type { ZoomStep } from "../../model/terminalZoom.js";
 import type { FindAct } from "../../ipc/window.js";
 import { Refusal } from "../../model/refusal.js";
 
@@ -134,8 +134,8 @@ export type ChordEffects = {
  * DevHub has, never a second implementation of one.
  */
 export interface ChordHost extends ChordEffects {
-	/** The model as the page sees it, with what main alone knows that a command is resolved by. */
-	snapshot(): AppSnapshotWire;
+	/** What a command is resolved on now. */
+	ground(): CommandGround;
 	/**
 	 * Somebody did something on this surface — a key the chords and the
 	 * history keys did not want (a modifier alone aside), a click, a scroll.
@@ -175,13 +175,13 @@ export interface ChordHost extends ChordEffects {
 	 * `show_page:<owner/repo>`: that extension's page, a pane of the
 	 * Workspace's tree right of the focused one.
 	 */
-	showPage(workspaceId: string, repository: string): void;
+	showPage(workspaceId: WorkspaceId, repository: string): void;
 	/**
 	 * A browser pane's act on the page in front of the Workspace's browser
 	 * (`BrowserCommandId`). Answers whether it took the key: `Esc` with
 	 * nothing under way declines, and the key travels on to the page.
 	 */
-	browserCommand(workspaceId: string, command: BrowserCommandId): boolean;
+	browserCommand(workspaceId: WorkspaceId, command: BrowserCommandId): boolean;
 	/**
 	 * The one find bar, on the page with the keyboard. Answers whether it took
 	 * the key: a page that cannot be searched, and a step with no bar open,
@@ -198,7 +198,7 @@ export interface ChordHost extends ChordEffects {
 	 * left alone rather than swallowed, so it reaches the surface underneath
 	 * exactly as an unbound key does.
 	 */
-	terminalZoom(direction: TerminalZoomDirection): boolean;
+	terminalZoom(direction: ZoomStep): boolean;
 	/**
 	 * Run an extension's command, or the person's own (`ext:o/r:id`,
 	 * `user:id`), for the Workspace in view, through the broker; a failure
@@ -285,13 +285,6 @@ function strokeOf(input: Electron.Input): KeyStroke {
 		control: input.control,
 		isAutoRepeat: input.isAutoRepeat,
 	};
-}
-
-/** Whether the event is a modifier and nothing else. */
-function isModifierCode(code: string): boolean {
-	return /^(Shift|Control|Alt|Meta|OS)(Left|Right)?$|^CapsLock$|^Fn$/u.test(
-		code,
-	);
 }
 
 /** What running a command came to: it acted, had nothing to act on, or its owner declined the key. */
@@ -423,14 +416,14 @@ function commandRan(
 		host.reportFailure(new Refusal(notACommand(commandId)));
 		return { outcome: "nothing" };
 	}
-	const snapshot = host.snapshot();
+	const ground = host.ground();
 	if (isPageCommandId(commandId)) {
-		const inView = selectedWorkspace(snapshot);
+		const inView = ground.model.selectedWorkspaceId();
 		if (inView === undefined) return { outcome: "nothing" };
-		host.showPage(inView.id, pageCommandRepository(commandId));
+		host.showPage(inView, pageCommandRepository(commandId));
 		return { outcome: "done" };
 	}
-	const effect = resolveChord(commandId, snapshot);
+	const effect = resolveChord(commandId, ground);
 	// A browser command's keys are the page's too (Esc, Alt+arrows): when the
 	// browser has nothing to do with one, it travels on to the page.
 	if (!effect)
@@ -470,7 +463,7 @@ export function handleInput(
 		// No binding wants this key: it is the focused thing's own. Typed
 		// here, it is somebody being here (Back and Forward's history) —
 		// not a lone modifier.
-		if (!isModifierCode(stroke.code)) host.interacted(surface);
+		if (!isModifierEvent(input)) host.interacted(surface);
 		// The Mac's editing keys, on a surface that has no menu to answer
 		// them: DevHub's own chrome (`editingCommands.ts`). They are the text
 		// field's own keys, not the table's.

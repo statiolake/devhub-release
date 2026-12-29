@@ -13,12 +13,6 @@ import {
 } from "./claudeCli.testKit.js";
 import { FakeHost } from "./fakeHost.testKit.js";
 
-/** Until all that is under way has been read and acted on. */
-export async function settle(): Promise<void> {
-	for (let turn = 0; turn < 30; turn += 1)
-		await new Promise((resolve) => setImmediate(resolve));
-}
-
 /** A host that answers a message's write when the test says so, and its CLI. */
 export class FakeClaudeHost extends FakeHost {
 	/** The messages the CLI was written, in order. */

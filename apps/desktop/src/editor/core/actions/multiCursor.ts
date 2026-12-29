@@ -23,6 +23,7 @@
  *   the primary. A count adds that many lines; it fails with none to add.
  */
 
+import { posKey } from "../types";
 import { vimError } from "../../../model/vimErrors";
 import type { ChangeContext, AfterChange } from "../context";
 import { offMac, onMac } from "../entryKeys";
@@ -30,7 +31,7 @@ import { defineAction } from "../registry";
 import { primarySelection, startOf, targetText } from "../targets";
 import { keywordAt, wordPattern } from "../text";
 import type { Cursor, Pos } from "../types";
-import { comparePos, order } from "../types";
+import { primaryOf, comparePos, order } from "../types";
 
 /** What the cursors are looking for, and where it was found. */
 interface Target {
@@ -43,7 +44,7 @@ interface Target {
 
 /** What `gb` looks for: the word under the primary, or its selected text. */
 function targetOf(ctx: ChangeContext): Target | undefined {
-  const primary = ctx.cursors.cursors[ctx.cursors.primary];
+  const primary = primaryOf(ctx.cursors);
   const selection = primarySelection(ctx);
   if (selection !== undefined) {
     if (
@@ -115,16 +116,15 @@ function addMatch(ctx: ChangeContext, count: number, all: boolean): void {
     ctx.error(vimError.noStringUnderCursor);
     return;
   }
-  const primary = ctx.cursors.cursors[ctx.cursors.primary];
+  const primary = primaryOf(ctx.cursors);
   const matches = matchesOf(ctx, target);
   const places: AfterChange[] = ctx.cursors.cursors.map(place);
   const taken = new Set<string>();
-  const key = (p: Pos) => `${String(p.lineNumber)}:${String(p.column)}`;
-  const free = (m: Pos) => !holds(ctx, target, m) && !taken.has(key(m));
+  const free = (m: Pos) => !holds(ctx, target, m) && !taken.has(posKey(m));
   if (all) {
     for (const m of matches) {
       if (!free(m)) continue;
-      taken.add(key(m));
+      taken.add(posKey(m));
       places.push(cursorAt(primary, target, m));
     }
     if (places.length === ctx.cursors.cursors.length) {
@@ -141,7 +141,7 @@ function addMatch(ctx: ChangeContext, count: number, all: boolean): void {
   for (let step = 1; step <= matches.length && added < count; step++) {
     const m = matches[(from + step) % matches.length];
     if (!free(m)) continue;
-    taken.add(key(m));
+    taken.add(posKey(m));
     places.push(cursorAt(primary, target, m));
     added++;
   }
@@ -187,7 +187,7 @@ function addLines(ctx: ChangeContext, count: number, down: boolean): void {
     ctx.fail();
     return;
   }
-  const x = ctx.cursors.cursors[ctx.cursors.primary].wantX;
+  const x = primaryOf(ctx.cursors).wantX;
   const places: AfterChange[] = [
     ...ctx.cursors.cursors.map(place),
     ...lines.map((lineNumber) => ({ lineNumber, x })),

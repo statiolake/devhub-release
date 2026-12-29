@@ -3,6 +3,10 @@
  * them (`GraphLines.tsx`), and the popover of the one that is open.
  */
 
+import { clamp } from "../../model/clamp";
+import { coarsePointer } from "../coarsePointer";
+import { onResize } from "../onResize";
+import type { AgentId, WorkspaceId } from "../../model/ids";
 import {
   memo,
   useCallback,
@@ -78,9 +82,9 @@ export const PlanGraphView = memo(function PlanGraphView({
   readonly board: OrchestratorBoardWire;
   readonly now: number;
   /** A popover's agent pill: jump to it (a deliberate move). */
-  readonly onFocusAgent: (agentId: string) => void;
+  readonly onFocusAgent: (agentId: AgentId) => void;
   /** A task popover's Terminal: go to that Workspace's terminal. */
-  readonly onFocusWorkspace: (workspaceId: string) => void;
+  readonly onFocusWorkspace: (workspaceId: WorkspaceId) => void;
   /** A task shown whole: its page, pushed over the diagram. */
   readonly onOpenTask: (task: TaskWire) => void;
   /** For a question's body: where its relative paths and pictures are. */
@@ -121,25 +125,18 @@ export const PlanGraphView = memo(function PlanGraphView({
   const drop = priority.preview?.drop;
   useLayoutEffect(() => {
     const pane = fitBox.current?.closest<HTMLElement>(".orchestrator-graph");
-    if (!pane || typeof window.matchMedia !== "function") return undefined;
-    if (!window.matchMedia("(pointer: coarse)").matches) {
+    if (!pane) return undefined;
+    if (!coarsePointer()) {
       setFit(1);
       return undefined;
     }
     const measure = () => {
       // The pane's room, less its padding and scrollbar gutter.
       const room = pane.clientWidth - 8;
-      setFit(
-        room <= 0 ? 1 : Math.min(1, Math.max(MIN_FIT, room / graph.width)),
-      );
+      setFit(room <= 0 ? 1 : clamp(room / graph.width, MIN_FIT, 1));
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const watch = new ResizeObserver(measure);
-    watch.observe(pane);
-    return () => {
-      watch.disconnect();
-    };
+    return onResize([pane], measure);
   }, [graph.width]);
   // A link inside a popover moves it, and remembers where from.
   const follow = useCallback(

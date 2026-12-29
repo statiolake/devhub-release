@@ -15,6 +15,7 @@
  * document with a look of its own, and is copied and printed as it is shown.
  */
 
+import { screenDensity } from "../cssZoom";
 import {
   memo,
   useMemo,
@@ -34,7 +35,10 @@ import { COPY_SOURCE, headerLanguage, PreviewFigure } from "./PreviewFigure";
 import { openLinkMenu, type LinkMenuItem } from "./linkMenu";
 import { frontMatter } from "./previewKinds";
 import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon } from "./icons";
-import { Lightbox, opensLightbox } from "./Lightbox";
+import { Lightbox, useEnlarged } from "./Lightbox";
+import { named } from "../components/named";
+import { UndrawnPreview } from "./UndrawnPreview";
+import { UNNAMED_DECK } from "../../ipc/slides";
 
 /** The items of the deck's save button, in order. */
 export const SAVE_MENU = [
@@ -43,21 +47,22 @@ export const SAVE_MENU = [
   { id: "save-slide", label: "このスライドを画像として保存…" },
 ] as const;
 
+const COPY_SLIDE = {
+  id: "copy-slide",
+  label: "スライドの画像をコピー",
+} as const;
+
 /** The items a right-click on a slide offers, in order. */
-export const SLIDE_MENU = [
-  { id: "copy-slide", label: "スライドの画像をコピー" },
-  COPY_SOURCE,
-  ...SAVE_MENU,
-] as const;
+export const SLIDE_MENU = [COPY_SLIDE, COPY_SOURCE, ...SAVE_MENU] as const;
 
 type SlideMenuId = (typeof SLIDE_MENU)[number]["id"];
 
-/** The name a saved deck is given: its front matter's `title:`, else "slides". */
+/** The name a saved deck is given: its front matter's `title:`, else `UNNAMED_DECK`. */
 export function deckName(source: string): string {
   const title = /^title[ \t]*:[ \t]*["']?(.+?)["']?[ \t]*$/mu.exec(
     frontMatter(source) ?? "",
   )?.[1];
-  return title?.trim() || "slides";
+  return title?.trim() || UNNAMED_DECK;
 }
 
 /** A deck has a theme of its own, whatever DevHub's is. */
@@ -77,12 +82,12 @@ export const MarpPreview = memo(function MarpPreview({
   }
   if (!drawing.ok) {
     return (
-      <div className="conversation-diagram-failed">
-        <CodeBlock code={code} info={info} settled />
-        <p className="conversation-diagram-error" role="note">
-          スライドを描画できません: {drawing.error}
-        </p>
-      </div>
+      <UndrawnPreview
+        code={code}
+        info={info}
+        what="スライド"
+        error={drawing.error}
+      />
     );
   }
   return (
@@ -113,12 +118,14 @@ function SlideViewer({
   const [wanted, setAt] = useState(0);
   // A deck that lost slides as it was edited shows its last.
   const at = Math.min(wanted, count - 1);
+  const place = `${at + 1} / ${count}`;
+  const slideAt = `スライド ${place}`;
   const url = useMemo(() => svgDataUrl(deck.slides[at]!), [deck, at]);
   const name = deckName(code);
-  const [enlarged, setEnlarged] = useState(false);
+  const { enlarged, enlarge, onClick, close } = useEnlarged();
 
   const png = (slide: string) =>
-    svgToPng(slide, deck.size, undefined, window.devicePixelRatio, 0);
+    svgToPng(slide, deck.size, undefined, screenDensity(), 0);
   const run: Record<SlideMenuId, () => Promise<void>> = {
     "copy-slide": () => writeClipboardImage(png(deck.slides[at]!)),
     "copy-source": () => writeClipboard(code),
@@ -163,8 +170,7 @@ function SlideViewer({
       type="button"
       className="mac-icon-button conversation-copy"
       data-size="small"
-      aria-label="スライドを保存"
-      title="スライドを保存"
+      {...named("スライドを保存")}
       aria-haspopup="menu"
       onClick={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
@@ -190,39 +196,35 @@ function SlideViewer({
           {save}
         </>
       }
-      copy={
-        <CopyButton copy={run["copy-slide"]} label="スライドの画像をコピー" />
-      }
+      copy={<CopyButton copy={run["copy-slide"]} label={COPY_SLIDE.label} />}
       menu={menu}
       label="スライド"
       className="conversation-slides"
-      enlarge={() => setEnlarged(true)}
+      enlarge={enlarge}
     >
       <div
         className="conversation-slides-stage"
         tabIndex={0}
         role="group"
         aria-roledescription="スライド"
-        aria-label={`スライド ${at + 1} / ${count}`}
+        aria-label={slideAt}
         onKeyDown={onKeyDown}
-        onClick={(event) => {
-          if (opensLightbox(event)) setEnlarged(true);
-        }}
+        onClick={onClick}
       >
         <img
           key={at}
           src={url}
           width={deck.size.width}
           height={deck.size.height}
-          alt={`スライド ${at + 1} / ${count}`}
+          alt={slideAt}
           draggable={false}
         />
       </div>
       <SlideBar at={at} count={count} go={go} />
       {enlarged ? (
         <Lightbox
-          label={`スライド、${at + 1} / ${count}`}
-          onClose={() => setEnlarged(false)}
+          label={`スライド、${place}`}
+          onClose={close}
           onKeyDown={onKeyDown}
         >
           <div className="conversation-lightbox-slides">
@@ -231,7 +233,7 @@ function SlideViewer({
               src={url}
               width={deck.size.width}
               height={deck.size.height}
-              alt={`スライド ${at + 1} / ${count}`}
+              alt={slideAt}
               draggable={false}
             />
             <SlideBar at={at} count={count} go={go} />
@@ -258,8 +260,7 @@ function SlideBar({
         type="button"
         className="mac-icon-button conversation-copy"
         data-size="small"
-        aria-label="前のスライド"
-        title="前のスライド"
+        {...named("前のスライド")}
         disabled={at === 0}
         onClick={() => go(-1)}
       >
@@ -272,8 +273,7 @@ function SlideBar({
         type="button"
         className="mac-icon-button conversation-copy"
         data-size="small"
-        aria-label="次のスライド"
-        title="次のスライド"
+        {...named("次のスライド")}
         disabled={at === count - 1}
         onClick={() => go(1)}
       >

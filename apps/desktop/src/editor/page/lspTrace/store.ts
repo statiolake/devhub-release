@@ -16,25 +16,19 @@
  *   copy buttons, as the person asks.
  */
 
+import type { PageHosts } from "../hosts";
 import { Listeners } from "../../../model/listeners";
 import {
   LSP_TRACE_ENTRIES,
   type LspTraceEntry,
-  type LspTraceInit,
-  type LspTraceLevel,
   type LspTraceStream,
 } from "../../../ipc/extensionHost";
 
 /** One server's record as the page has it: where it runs, and its lines. */
-export interface TraceStream {
+export interface TraceStream extends LspTraceStream {
   readonly key: string;
   /** The host's name: `ui`, `machine+toolchain`. */
   readonly host: string;
-  readonly server: string;
-  readonly root: string;
-  readonly entries: readonly LspTraceEntry[];
-  /** Its last `initialize`, in short, as the host keeps it whatever the level. */
-  readonly init?: LspTraceInit;
 }
 
 /** `had` with each line of `again` (by its `seq`) in place of the one it counts again. */
@@ -57,15 +51,10 @@ function counted(
 }
 
 /** What the store needs of the page's hosts (`PageHosts`). */
-export interface TraceHosts {
-  traceLevel(level: LspTraceLevel): void;
-  /** Each host's record; a host that cannot answer is given to `failed`. */
-  traceRead(
-    host: string | undefined,
-    failed: (failure: unknown) => void,
-  ): Promise<readonly { host: string; streams: readonly LspTraceStream[] }[]>;
-  traceClear(): void;
-}
+export type TraceHosts = Pick<
+  PageHosts,
+  "traceLevel" | "traceRead" | "traceClear"
+>;
 
 export function streamKey(host: string, server: string, root: string): string {
   return `${host}\u0000${server}\u0000${root}`;

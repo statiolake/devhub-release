@@ -1,3 +1,4 @@
+import { aKeybindingSpec } from "../../model/keybindings.testKit.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import { KeyRouter, type RoutedKey } from "./keyRouter.js";
 import type { ArmingListener } from "./chordInputSource.js";
@@ -110,18 +111,8 @@ describe("the Command-Q sequences", () => {
 		expect(
 			arm(
 				[
-					{
-						in: ["global"],
-						keys: "<D-q><D-y>x",
-						command: "focus_sidebar",
-						args: [],
-					},
-					{
-						in: ["global"],
-						keys: "<D-q>3",
-						command: "focus_sidebar",
-						args: [],
-					},
+					aKeybindingSpec({ in: ["global"], keys: "<D-q><D-y>x" }),
+					aKeybindingSpec({ in: ["global"], keys: "<D-q>3" }),
 				],
 				[commandQ, stroke("KeyY", { command: true })],
 			),
@@ -172,7 +163,11 @@ describe("the Command-Q sequences", () => {
 
 	it("takes the person's table as data: their prefix is just the first key of their sequences", () => {
 		const specs: KeybindingSpec[] = [
-			{ keys: "<C-q>s", in: ["global"], command: "open_settings", args: [] },
+			aKeybindingSpec({
+				keys: "<C-q>s",
+				in: ["global"],
+				command: "open_settings",
+			}),
 		];
 		const overridden = new KeyRouter(new MainKeymap(specs, "mac"), IGNORED);
 		overridden.route(stroke("KeyQ", { control: true }));
@@ -402,12 +397,11 @@ describe("the arming, as the router reports it", () => {
 		const said: string[] = [];
 		const table = new MainKeymap(
 			[
-				{
+				aKeybindingSpec({
 					keys: "<D-q><D-y>x",
 					in: ["global"],
 					command: "open_settings",
-					args: [],
-				},
+				}),
 			],
 			"mac",
 		);
@@ -469,12 +463,11 @@ describe("an extension's page and command as bound commands (decision 13)", () =
 		const router = new KeyRouter(
 			new MainKeymap(
 				[
-					{
+					aKeybindingSpec({
 						keys: "<D-q><D-y>",
 						in: ["global"],
 						command: "show_page:me/pager",
-						args: [],
-					},
+					}),
 					{
 						keys: "<D-q>Y",
 						in: ["global"],
@@ -499,24 +492,21 @@ describe("an extension's page and command as bound commands (decision 13)", () =
 	it("is checked as any binding is: a bad id or a repeated key is a problem", () => {
 		expect(
 			checkKeybindings([
-				{
+				aKeybindingSpec({
 					keys: "<D-q><D-y>",
 					in: ["global"],
 					command: "show_page:me/pager",
-					args: [],
-				},
-				{
+				}),
+				aKeybindingSpec({
 					keys: "<D-q><D-u>",
 					in: ["global"],
 					command: "show_page:pager",
-					args: [],
-				},
-				{
+				}),
+				aKeybindingSpec({
 					keys: "<D-q><D-y>",
 					in: ["global"],
 					command: "show_page:me/other",
-					args: [],
-				},
+				}),
 			]).map((problem) => problem.code),
 		).toEqual(["unknown_command", "duplicate_key"]);
 	});

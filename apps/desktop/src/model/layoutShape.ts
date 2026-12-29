@@ -18,16 +18,8 @@ export const TAB_STEPS = ["next", "prev"] as const;
 export type TabStep = (typeof TAB_STEPS)[number];
 
 export type LayoutNode =
-  | {
+  | ({
       readonly kind: "pane";
-      readonly id: PageId;
-      readonly of: PageKind;
-      /**
-       * What it shows, when that is not its own id (an Agent's id, a
-       * browser tab's, a page's; absent for a terminal, whose PTY has its
-       * id, and an Editor window, which is its id).
-       */
-      readonly page?: string;
       /**
        * When it was last given its page's rendering, as a count: of the
        * panes showing one page, the one given it last renders it.
@@ -41,7 +33,7 @@ export type LayoutNode =
       readonly under?: readonly PageRef[];
       /** Its size, kept whatever becomes of the panes around it (`PaneFixed`). */
       readonly fixed?: PaneFixed;
-    }
+    } & PageRef)
   | {
       readonly kind: "split";
       readonly axis: SplitAxis;
@@ -68,14 +60,25 @@ export interface PaneFixed {
   readonly height?: number;
 }
 
+/** The size a split of `axis` divides, as a pane's fixed size names it. */
+export function sizeAlong(axis: SplitAxis): "width" | "height" {
+  return axis === "row" ? "width" : "height";
+}
+
 /** The fixed size of `node` along a split of `axis`, in pixels, if it has one. */
 export function fixedAlong(
   node: LayoutNode,
   axis: SplitAxis,
 ): number | undefined {
-  return node.kind === "pane"
-    ? node.fixed?.[axis === "row" ? "width" : "height"]
-    : undefined;
+  return node.kind === "pane" ? node.fixed?.[sizeAlong(axis)] : undefined;
+}
+
+/** Whether `node`'s children stand among those of a split of `axis` it is in: a split of that axis, not bound. */
+export function flowsInto(
+  node: LayoutNode,
+  axis: SplitAxis,
+): node is SplitNode {
+  return node.kind === "split" && node.axis === axis && node.bound !== true;
 }
 
 /** Whether a split of `children` may be bound: two of them, each a pane. */
@@ -135,15 +138,22 @@ export interface WorkspaceLayout {
 /** A pane's node. */
 export type PaneNode = Extract<LayoutNode, { readonly kind: "pane" }>;
 
-/** Every page of the layout, whole, every tab's. */
-export function allPanes(layout: WorkspaceLayout): readonly PaneNode[] {
+/** The panes of one tab, left to right, top to bottom. */
+export function panesOfTab(tab: LayoutTab): readonly PaneNode[] {
   const out: PaneNode[] = [];
   const walk = (node: LayoutNode) => {
     if (node.kind === "pane") out.push(node);
     else for (const child of node.children) walk(child.node);
   };
-  for (const tab of layout.tabs) walk(tab.root);
+  walk(tab.root);
   return out;
+}
+
+/** Every page of the layout, whole, every tab's; none where nothing is laid out. */
+export function allPanes(
+  layout: WorkspaceLayout | undefined,
+): readonly PaneNode[] {
+  return layout === undefined ? [] : layout.tabs.flatMap(panesOfTab);
 }
 
 /** The panes showing a page of a kind, every tab's. */
@@ -175,6 +185,21 @@ export function held(layout: WorkspaceLayout): readonly PageRef[] {
   return [...allPanes(layout), ...covered(layout).map((one) => one.ref)];
 }
 
+/** The pane of an id as the tree shows it; none without a tree, or under another page. */
+export function paneShown(
+  layout: WorkspaceLayout | undefined,
+  id: PageId | undefined,
+): PaneNode | undefined {
+  return layout === undefined
+    ? undefined
+    : allPanes(layout).find((one) => one.id === id);
+}
+
+/** The id of every pane of the tree, those under another page too; none without a tree. */
+export function paneIds(layout: WorkspaceLayout | undefined): PageId[] {
+  return layout === undefined ? [] : held(layout).map((one) => one.id);
+}
+
 /**
  * The pane that holds a page of a kind: the one showing it, or the one
  * it is under. Undefined: no pane holds it. (Of a page its panes do
@@ -201,7 +226,7 @@ export function paneIdsOf(node: LayoutNode): readonly PageId[] {
 /** Every page of the layout, with its tab's index. */
 export function panesIn(
   layout: WorkspaceLayout,
-): readonly { readonly id: string; readonly tab: number }[] {
+): readonly { readonly id: PageId; readonly tab: number }[] {
   return layout.tabs.flatMap((tab, index) =>
     paneIdsOf(tab.root).map((id) => ({ id, tab: index })),
   );
@@ -227,7 +252,7 @@ export function normal(node: LayoutNode): LayoutNode {
   const children: LayoutChild[] = [];
   for (const child of node.children) {
     const inner = normal(child.node);
-    if (inner.kind === "split" && inner.axis === node.axis && !inner.bound) {
+    if (flowsInto(inner, node.axis)) {
       const total = sum(inner.children);
       for (const grand of inner.children) {
         const part = grand.weight / total;
@@ -255,11 +280,27 @@ export function sum(children: readonly LayoutChild[]): number {
   return children.reduce((total, child) => total + child.weight, 0);
 }
 
+/** The layout of a tree that holds nothing. */
+export const EMPTY_LAYOUT: WorkspaceLayout = { tabs: [], active: 0 };
+
 /** The pane with the keys: the tab on screen's. */
 export function focusedOf(
   layout: WorkspaceLayout | undefined,
 ): PageId | undefined {
   return layout?.tabs[layout.active]?.focused;
+}
+
+/** The pane a tab gives the keys to, whole. */
+export function focusedInTab(tab: LayoutTab): PaneNode | undefined {
+  return panesOfTab(tab).find((one) => one.id === tab.focused);
+}
+
+/** The pane with the keys, whole. */
+export function focusedPane(
+  layout: WorkspaceLayout | undefined,
+): PaneNode | undefined {
+  const tab = layout?.tabs[layout.active];
+  return tab === undefined ? undefined : focusedInTab(tab);
 }
 
 export type SplitNode = Extract<LayoutNode, { readonly kind: "split" }>;

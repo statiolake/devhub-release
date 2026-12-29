@@ -7,7 +7,7 @@
  * that still opens in the browser.
  */
 
-import { aWorkspaceId, anAgentId } from "../../model/ids.testKit";
+import { aWorkspaceId, anAgentId, aSessionId } from "../../model/ids.testKit";
 import { workspaceRoot } from "../../model/location";
 import { taskId, escalationId } from "../../model/orchestrationIds";
 import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
@@ -318,7 +318,7 @@ describe("following a link on the Agents page", () => {
 
   it("shows the agent running a session, and resumes nothing", async () => {
     const to = ports();
-    await navigateLink({ kind: "session", session: "s-1" }, to);
+    await navigateLink({ kind: "session", session: aSessionId("s-1") }, to);
     expect(to.dispatch).toHaveBeenCalledWith({
       type: "select_context",
       context: { kind: "agent", agentId: AGENT },
@@ -326,7 +326,7 @@ describe("following a link on the Agents page", () => {
     });
     const none = { ...ports(), sessionAgent: () => Promise.resolve(null) };
     await expect(
-      navigateLink({ kind: "session", session: "s-2" }, none),
+      navigateLink({ kind: "session", session: aSessionId("s-2") }, none),
     ).rejects.toThrow(/見つかりません/u);
     expect(none.dispatch).not.toHaveBeenCalled();
   });

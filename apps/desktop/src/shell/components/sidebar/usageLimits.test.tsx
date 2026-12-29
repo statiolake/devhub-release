@@ -76,9 +76,7 @@ describe("the usage-limits readout", () => {
     // The five-hour window is the shorter: its number, its reset.
     expect(claude).toHaveTextContent("Claude12%週間枠 98%（上限にほぼ到達）");
     expect(
-      (
-        claude.querySelector(".sidebar-usage-fill") as HTMLElement
-      ).style.getPropertyValue("--usage-fill"),
+      (claude.querySelector(".mac-progress-bar") as HTMLElement).style.width,
     ).toBe("12%");
     // The seven-day window is at its limit: the row wears its colour, and the
     // caption under the bar says which window that is.
@@ -398,9 +396,7 @@ describe("the usage-limits readout", () => {
     expect(claude).toHaveTextContent("Claude0%週間枠 80%（上限に接近）");
     expect(claude).toHaveAttribute("data-stale", "true");
     expect(
-      (
-        claude.querySelector(".sidebar-usage-fill") as HTMLElement
-      ).style.getPropertyValue("--usage-fill"),
+      (claude.querySelector(".mac-progress-bar") as HTMLElement).style.width,
     ).toBe("0%");
     // The seven-day window still colours the row, and the caption says so.
     expect(claude).toHaveAttribute("data-level", "near");

@@ -33,6 +33,7 @@
  * too, which stops the turn in a conversation and copies in a field. A hint writes it by `displayKeys`, as every key.
  */
 
+import { isOneOf } from "./oneOf.js";
 import { OFF_MAC } from "./keyNotation.js";
 import type { DefaultKeys, Region } from "./keybindings.js";
 import {
@@ -276,7 +277,7 @@ const IDS: { readonly [P in PagePlaceName]: readonly string[] } = {
 };
 
 export function isPagePlace(place: string): place is PagePlaceName {
-  return (PAGE_PLACE_NAMES as readonly string[]).includes(place);
+  return isOneOf(PAGE_PLACE_NAMES, place);
 }
 
 /** The page place a place name is, with its definition. */
@@ -284,6 +285,11 @@ export function pagePlace(place: PagePlaceName): PagePlace {
   const found = PAGE_PLACES.find((one) => one.place === place);
   if (found === undefined) throw new Error(`no page place ${place}`);
   return found;
+}
+
+/** Whether a binding in `place` is one key: every page place but the tree. */
+export function takesOneKey(place: string): boolean {
+  return isPagePlace(place) && !pagePlace(place).sequences;
 }
 
 /** The binding's name of a page place's command: `files:copy`, `picker:send`. */

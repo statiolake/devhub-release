@@ -2,6 +2,7 @@
  * `=` `gq` `:lsp format` through the fake port, and `gw` left alone.
  */
 
+import { nextMoment } from "../../model/waiting.testKit";
 import { mergeTouching, spansOfLines } from "./lineSpans";
 import { describe, expect, it } from "vitest";
 import type { Feature } from "../../model/languageRequests";
@@ -12,8 +13,6 @@ import {
 } from "./languageFeatures.testKit";
 import { vimWithVimKeys as vim } from "./vimKeys.testKit";
 import { lsp } from "./ex/commands/lsp";
-
-const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 
 function setup(
   notation: string,
@@ -88,7 +87,7 @@ describe("= with a range formatter", () => {
       },
     });
     features.requests[0].resolve([edit(2, 1, 5, "  ")]);
-    await flush();
+    await nextMoment();
     v.is("|a\n  b\nc");
     v.keys("u").is("|a\n    b\nc");
   });
@@ -97,7 +96,7 @@ describe("= with a range formatter", () => {
     const { v, features } = setup("|a\n  b");
     v.keys("==");
     features.requests[0].resolve([]);
-    await flush();
+    await nextMoment();
     v.keys(".");
     expect(features.requests).toHaveLength(2);
   });
@@ -115,7 +114,7 @@ describe("= with a range formatter", () => {
     expect(features.requests).toHaveLength(2);
     features.requests[0].resolve([edit(1, 1, 2, "A")]);
     features.requests[1].resolve([edit(3, 1, 2, "C")]);
-    await flush();
+    await nextMoment();
     expect(v.notation()).toContain("A");
     v.keys("u");
     expect(v.notation()).not.toContain("C");
@@ -134,7 +133,7 @@ describe("gq with a range formatter", () => {
     v.keys("gqj");
     expect(features.requests).toHaveLength(1);
     features.requests[0].resolve([edit(1, 1, 3, "AA")]);
-    await flush();
+    await nextMoment();
     v.is("AA bb\n|cc");
     v.keys("gwj");
     expect(features.requests).toHaveLength(1);
@@ -144,7 +143,7 @@ describe("gq with a range formatter", () => {
     const { v, features } = setup("|abc");
     v.keys("gqq");
     features.requests[0].resolve([edit(1, 1, 3, "x"), edit(1, 2, 4, "y")]);
-    await flush();
+    await nextMoment();
     expect(v.engine.message?.text).toBe(
       "E: フォーマッタの編集が重なっています",
     );
@@ -155,7 +154,7 @@ describe("gq with a range formatter", () => {
     const { v, features } = setup("|abc");
     v.keys("gqq");
     features.requests[0].reject(new Error("boom"));
-    await flush();
+    await nextMoment();
     expect(v.engine.message?.text).toBe("E: fake-ls: boom");
   });
 });
@@ -169,7 +168,7 @@ describe(":lsp format", () => {
       at: { tabSize: 4, insertSpaces: true },
     });
     features.requests[0].resolve([edit(2, 1, 2, "B")]);
-    await flush();
+    await nextMoment();
     v.is("|a\nB");
     v.keys("u").is("|a\nb");
   });

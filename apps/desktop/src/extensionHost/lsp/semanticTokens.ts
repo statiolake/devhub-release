@@ -25,13 +25,18 @@
  * page reloaded) is answered in full, never with a wrong difference.
  */
 
-import { ResponseError } from "vscode-languageserver-protocol/node";
+import { sharedEnds } from "../../model/lineDiff.js";
+import { isRecord } from "../../model/record.js";
+import {
+  ResponseError,
+  SemanticTokensDeltaRequest,
+  SemanticTokensRequest,
+} from "vscode-languageserver-protocol/node";
 import { failureText } from "../../model/failure.js";
 import type {
   SemanticTokensAnswer,
   SemanticTokensEdit,
 } from "../../model/languageRequests.js";
-import { isObject } from "./connection.js";
 import {
   AnswerError,
   legendOf,
@@ -55,14 +60,14 @@ export function semanticProviderOf(
   options: unknown,
 ): SemanticProvider | undefined {
   const legend = legendOf(options);
-  if (legend === undefined || !isObject(options)) return undefined;
+  if (legend === undefined || !isRecord(options)) return undefined;
   const full = options["full"];
   const range = options["range"];
   return {
     legend,
-    full: full === true || isObject(full),
-    delta: isObject(full) && full["delta"] === true,
-    range: range === true || isObject(range),
+    full: full === true || isRecord(full),
+    delta: isRecord(full) && full["delta"] === true,
+    range: range === true || isRecord(range),
   };
 }
 
@@ -71,16 +76,8 @@ export function diffTokens(
   previous: readonly number[],
   next: readonly number[],
 ): SemanticTokensEdit[] {
-  const shorter = Math.min(previous.length, next.length);
-  let prefix = 0;
-  while (prefix < shorter && previous[prefix] === next[prefix]) prefix += 1;
+  const { head: prefix, tail: suffix } = sharedEnds(previous, next);
   if (prefix === previous.length && prefix === next.length) return [];
-  let suffix = 0;
-  while (
-    suffix < shorter - prefix &&
-    previous[previous.length - 1 - suffix] === next[next.length - 1 - suffix]
-  )
-    suffix += 1;
   return [
     {
       start: prefix,
@@ -100,7 +97,7 @@ export function applyServerEdits(
   const sorted = edits
     .map((one: unknown) => {
       if (
-        !isObject(one) ||
+        !isRecord(one) ||
         typeof one["start"] !== "number" ||
         typeof one["deleteCount"] !== "number" ||
         (one["data"] !== undefined && !Array.isArray(one["data"]))
@@ -185,7 +182,7 @@ export class SemanticTokenStore {
     let result: unknown;
     if (provider.delta && held?.serverId !== undefined) {
       try {
-        result = await ask("textDocument/semanticTokens/full/delta", {
+        result = await ask(SemanticTokensDeltaRequest.method, {
           textDocument,
           previousResultId: held.serverId,
         });
@@ -197,17 +194,17 @@ export class SemanticTokenStore {
           `semantic tokens: the delta from ${held.serverId} was refused (${failureText(error)}); asked in full`,
         );
         this.#held.delete(uri);
-        result = await ask("textDocument/semanticTokens/full", {
+        result = await ask(SemanticTokensRequest.method, {
           textDocument,
         });
       }
     } else {
-      result = await ask("textDocument/semanticTokens/full", { textDocument });
+      result = await ask(SemanticTokensRequest.method, { textDocument });
     }
     if (result === null) {
       raw = [];
       serverId = undefined;
-    } else if (!isObject(result)) {
+    } else if (!isRecord(result)) {
       throw new AnswerError("semantic tokens that are not LSP's");
     } else {
       serverId =

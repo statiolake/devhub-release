@@ -4,6 +4,7 @@
  * callers'.
  */
 
+import { momentIn } from "../../model/clockTime.js";
 import { programSaid } from "../../model/programSaid.js";
 import { type GitHubRate, holdOn } from "../../model/githubBudget.js";
 import {
@@ -23,6 +24,7 @@ import {
 	noteRate,
 	refuseWhileHeld,
 	gitHubRefused,
+	gitHubHeaders,
 } from "./githubHttp.js";
 
 /** One of GitHub's complaints: `path` names the field it is about (`nodes`, 3; `projectV2`). */
@@ -38,6 +40,12 @@ export interface GraphQlAnswer<Data> {
 	readonly errors?: readonly GraphQlError[] | null;
 }
 
+/** A GraphQL request: the query, and its variables' values. */
+export interface GraphQlBody {
+	readonly query: string;
+	readonly variables: Readonly<Record<string, unknown>>;
+}
+
 /**
  * One GraphQL request with `token`: the one way to GraphQL, whoever shapes the
  * query (the reads of `github.ts`, the orchestrator's items). `Data` is what
@@ -48,7 +56,7 @@ export interface GraphQlAnswer<Data> {
  * (`refuseWhileHeld`).
  */
 export async function postGraphQl<Data = unknown>(
-	body: { readonly query: string; readonly variables: unknown },
+	body: GraphQlBody,
 	token: string,
 ): Promise<GraphQlAnswer<Data>> {
 	refuseWhileHeld("graphql");
@@ -82,11 +90,8 @@ export async function postGraphQl<Data = unknown>(
 			response = await fetch(`${GITHUB_API}/graphql`, {
 				method: "POST",
 				headers: {
-					authorization: `bearer ${token}`,
+					...gitHubHeaders(token),
 					"content-type": "application/json",
-					// GitHub asks for one, and a request without it is answered less
-					// helpfully when something goes wrong.
-					"user-agent": "DevHub",
 				},
 				body: JSON.stringify(body),
 				signal: controller.signal,
@@ -141,6 +146,14 @@ export function saysRateLimit(error: GraphQlError): boolean {
 	);
 }
 
+/** Whether one of a 200's errors is that the token may not read Projects. */
+export function saysScopeMissing(error: GraphQlError): boolean {
+	return (
+		error.type === "INSUFFICIENT_SCOPES" ||
+		/read:project|required scopes/iu.test(error.message ?? "")
+	);
+}
+
 /** What GitHub said in place of an answer, in a 200's errors. */
 export function graphQlRefusal(
 	errors: readonly GraphQlError[],
@@ -160,21 +173,24 @@ export function graphQlRefusal(
 	});
 }
 
+/** What a query asks to hear its cost and its budget (`bodyRate`). */
+export const RATE_LIMIT = "rateLimit{ cost remaining limit resetAt }";
+
 /**
  * GraphQL's budget as an answer's body says it, when the query asked
- * (`rateLimit`): the headers' reading of that moment, and what the query cost.
+ * (`RATE_LIMIT`): the headers' reading of that moment, and what the query cost.
  */
 export function bodyRate(data: unknown, at: number): GitHubRate | undefined {
 	const said = (
 		data as { readonly rateLimit?: Record<string, unknown> } | null | undefined
 	)?.rateLimit;
 	const { cost, remaining, limit } = said ?? {};
-	const resetAt = Date.parse(String(said?.["resetAt"]));
+	const resetAt = momentIn(said?.["resetAt"]);
 	if (
 		typeof cost !== "number" ||
 		typeof remaining !== "number" ||
 		typeof limit !== "number" ||
-		Number.isNaN(resetAt)
+		resetAt === undefined
 	)
 		return undefined;
 	return {

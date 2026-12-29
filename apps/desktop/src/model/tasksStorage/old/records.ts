@@ -7,6 +7,7 @@
  * nothing else is lost by any of it.
  */
 
+import { isRecord, listIn } from "../../record.js";
 import { agentIdWritten } from "../../ids.js";
 import { readRaised } from "../../raised.js";
 import {
@@ -16,7 +17,6 @@ import {
   usageLimitMarks,
 } from "../../condition.js";
 import { isNumbered, taskId as numberOfTask } from "../../orchestrationIds.js";
-import { isRecord } from "../../escalationChecks.js";
 import {
   type EscalationKind,
   isEscalationKind,
@@ -25,14 +25,14 @@ import { reasonOf } from "../../failure.js";
 import { OUTSIDE_RAISER } from "../../screening.js";
 import { startFailedText, usageLimitText } from "../../row.js";
 import { taskSubject } from "../../subject.js";
-import { eachOf, list, type Stored } from "./values.js";
+import { eachOf, type Stored } from "./values.js";
 
 /**
  * `value`, a tasks file of today's version, with each record in today's form:
  * what of it was left out is added to `said`.
  */
 export function todaysForm(value: Stored, said: string[]): Stored {
-  const escalations = list(value["escalations"]);
+  const escalations = listIn(value["escalations"]);
   return withRowsOfTasks(
     (
       [
@@ -60,7 +60,7 @@ function withRowsOfTasks(file: Stored): Stored {
     "tasks",
     ({ startFailure, usageWait, ...task }) => {
       const id = task["id"];
-      if (!isNumbered(id) || task["done"] !== undefined) return task;
+      if (!isNumbered(id)) return task;
       const subject = taskSubject(numberOfTask(id));
       if (isRecord(startFailure)) {
         const { reason } = withReason(startFailure);
@@ -113,7 +113,7 @@ function withRowsOfTasks(file: Stored): Stored {
     isRecord(one) && one["kind"] === "start_failed";
   // The row a rule wrote off `startFailure` has no count: its rungs are kept
   // while the failure stands, and it is over with it.
-  const kept = list(standings).flatMap((one) => {
+  const kept = listIn(standings).flatMap((one) => {
     if (!isStart(one) || one["count"] !== undefined) return [one];
     const now = rows.findIndex(
       (row) => isStart(row) && row["subject"] === one["subject"],
@@ -168,7 +168,7 @@ export function taskToday(
         ...muted,
         cleanupHold: {
           ...hold,
-          leftovers: list(hold["leftovers"]).map(leftoverToday),
+          leftovers: listIn(hold["leftovers"]).map(leftoverToday),
         },
       }
     : muted;
@@ -250,7 +250,7 @@ export function escalationToday(
       ? { screener: withReason(screener) }
       : {}),
     ...(isRecord(copy) &&
-    !list(copy["words"]).some(
+    !listIn(copy["words"]).some(
       (piece) => isRecord(piece) && typeof piece["text"] === "string",
     )
       ? { leaderCopy: { ...copy, words: [wordsOf(one)] } }
@@ -399,9 +399,9 @@ function troubleToday(
 /** The ids of every agent of a task of `value`. */
 function memberIds(value: Stored): ReadonlySet<unknown> {
   return new Set(
-    list(value["tasks"]).flatMap((task) =>
+    listIn(value["tasks"]).flatMap((task) =>
       isRecord(task)
-        ? list(task["agents"]).flatMap((one) =>
+        ? listIn(task["agents"]).flatMap((one) =>
             isRecord(one) ? [one["agentId"]] : [],
           )
         : [],

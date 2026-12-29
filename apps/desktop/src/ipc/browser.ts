@@ -4,6 +4,8 @@
  * pointer.
  */
 
+import type { BrowserTabId } from "../model/browserTabId.js";
+import type { WorkspaceId } from "../model/ids.js";
 import type { LayoutRect } from "../model/geometry.js";
 import { family, nothing, push, send } from "./calls.js";
 import {
@@ -16,14 +18,14 @@ import {
 	type Take,
 	takes,
 	text,
-	whole,
 	workspace,
+	browserTabId,
 } from "./takes.js";
 
 /** One browser tab, by its Workspace and its id there. */
 export interface BrowserTabRef {
-	readonly workspaceId: string;
-	readonly tab: number;
+	readonly workspaceId: WorkspaceId;
+	readonly tab: BrowserTabId;
 }
 
 /**
@@ -41,9 +43,7 @@ export interface BrowserPlacesWire {
 	readonly pages: readonly BrowserPlaceWire[];
 }
 
-export interface BrowserPlaceWire {
-	readonly workspaceId: string;
-	readonly tab: number;
+export interface BrowserPlaceWire extends BrowserTabRef {
 	/** Its slot, in the document's CSS pixels, whole. */
 	readonly rect: LayoutRect;
 	/**
@@ -61,9 +61,7 @@ export interface BrowserPlaceWire {
 }
 
 /** A covered browser page's still (`BrowserPlaceWire.show`). */
-export interface BrowserStillWire {
-	readonly workspaceId: string;
-	readonly tab: number;
+export interface BrowserStillWire extends BrowserTabRef {
 	/** The place it was taken for (`BrowserPlaceWire.rect`): drawn only there. */
 	readonly rect: LayoutRect;
 	/** The picture, as a `data:` URL, at the device's pixels. */
@@ -71,13 +69,11 @@ export interface BrowserStillWire {
 }
 
 /** The link under the pointer in a browser page: where it leads, `""` when none. */
-export interface BrowserTargetUrlWire {
-	readonly workspaceId: string;
-	readonly tab: number;
+export interface BrowserTargetUrlWire extends BrowserTabRef {
 	readonly url: string;
 }
 
-const tabFields = { workspaceId: workspace, tab: whole };
+const tabFields = { workspaceId: workspace, tab: browserTabId };
 export const browserTab: Take<BrowserTabRef> = record(tabFields);
 
 const places: Take<BrowserPlacesWire> = record({

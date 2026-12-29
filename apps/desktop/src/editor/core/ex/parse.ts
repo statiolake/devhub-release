@@ -17,6 +17,8 @@
  * is not one), E939 (a count of 0).
  */
 
+import type { ExCommand } from "../context";
+import type { CmdlineKind } from "../cmdline";
 import { vimError } from "../../../model/vimErrors";
 import { readActionName } from "../entryKeys";
 import type { ExEntry, Registry } from "../registry";
@@ -28,24 +30,22 @@ import {
 } from "../../../model/lineHead";
 
 /** One command of an ex line, as read. */
-export interface ParsedCommand {
+export interface ParsedCommand
+  extends Pick<ExCommand, "name" | "bang" | "args"> {
   /** Where it starts in the line, and where it ends (its `|`, or the line's end). */
   readonly start: number;
   readonly end: number;
   readonly range: ParsedRange | undefined;
   /** Where the name starts, and the name as typed (`""` for none). */
   readonly nameStart: number;
-  readonly name: string;
   /** The entry the name is (`""`'s for a line that is only a range). */
   readonly entry: ExEntry | undefined;
-  readonly bang: boolean;
   /** `:machine` came before it: a shell command runs on the machine, not in the toolchain. */
   readonly machine: boolean;
   readonly register: string | undefined;
   readonly count: number | undefined;
   /** Where the argument starts, and the argument (`\|` read as `|` where `|` ends the command). */
   readonly argStart: number;
-  readonly args: string;
   /** Vim's error for this command: it and the commands after it do not run. */
   readonly error?: string;
 }
@@ -278,7 +278,7 @@ export function actionLine(line: string): ActionLine | undefined {
  * (`.` for 1), nothing otherwise.
  */
 export function lineStart(
-  kind: ":" | "/" | "?",
+  kind: CmdlineKind,
   visual: boolean,
   count: number | undefined,
 ): string {

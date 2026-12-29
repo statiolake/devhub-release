@@ -14,15 +14,10 @@ import {
 import type { StateFile } from "../storage/stateFile.js";
 import { StateError } from "../../model/stateReading.js";
 import type { BesidesModel } from "../../model/stateRecord.js";
-import {
-	errorWireAt,
-	failureText,
-	stateNotSaved,
-	withDetail,
-} from "../../model/failure.js";
+import { failureText, stateNotSaved } from "../../model/failure.js";
 import { noteMainActivity } from "../diagnostics/eventLoopLag.js";
 import { SaveCoalescer } from "../storage/saveCoalescer.js";
-import { noticeOf, type Notices } from "./notices.js";
+import { noticeOf, type Notices, noticeAbout } from "./notices.js";
 import { heldSource } from "./snapshotKeys.js";
 import { workspaceMachines } from "./workspaceMachines.js";
 
@@ -136,9 +131,7 @@ export class SavedState {
 		if (dropped.length > 0) {
 			const text = droppedHeldNotice(dropped);
 			console.warn(`[devhub] ${text}`);
-			this.#ports.notices.report(
-				noticeOf(withDetail(errorWireAt("state_migrated"), text)),
-			);
+			this.#ports.notices.report(noticeAbout("state_migrated", text));
 			for (const agentId of dropped)
 				this.#ports.notices.resolve(heldSource(agentId));
 		}

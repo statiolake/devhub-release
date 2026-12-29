@@ -12,7 +12,11 @@
  * nothing is `stdWatch.test.ts`'s: no file system here misbehaves on cue.)
  */
 
-import { FAKE_TMUX } from "../../src/main/runtime/sshRuntime.testKit";
+import {
+  FAKE_ENVIRONMENT,
+  fakeRuntime,
+} from "../../src/main/runtime/sshRuntime.testKit.js";
+import { git } from "../../src/model/git.testKit";
 import { execFileSync } from "node:child_process";
 import {
   chmod,
@@ -29,11 +33,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runtimeUnavailable } from "../../src/model/runtimeMissing";
 import type { MachineNames } from "../../src/model/machineName";
 import { makeSocketDir } from "../../src/model/scratch.testKit";
-import {
-  FAKE_SSH,
-  FAKE_SSH_VERSION,
-} from "../../src/main/runtime/fakeSsh.fixture";
-import { SshRuntime } from "../../src/main/runtime/ssh";
+import { FAKE_SSH } from "../../src/main/runtime/fakeSsh.fixture";
 import { APP_ROOT } from "../../src/main/shell/appRoot";
 import { OperationDeadline } from "../../src/main/terminal/command";
 import { CancellationToken } from "../../src/main/terminal/ports";
@@ -44,19 +44,6 @@ let scratch: string;
 let probe: string;
 let electron: string;
 let sockets: string;
-
-function git(cwd: string, ...args: string[]): void {
-  execFileSync("git", args, {
-    cwd,
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "t",
-      GIT_AUTHOR_EMAIL: "t@example.com",
-      GIT_COMMITTER_NAME: "t",
-      GIT_COMMITTER_EMAIL: "t@example.com",
-    },
-  });
-}
 
 beforeAll(async () => {
   // Canonical: on a Mac tmpdir() is under /var, a symlink to /private/var.
@@ -194,18 +181,15 @@ describe("std in a machine part's Node", () => {
 
   it("over the fake ssh, in the login environment read there", async () => {
     const { work, linked, secret } = await place("ssh");
-    const runtime = new SshRuntime({
+    const runtime = fakeRuntime({
       host: HOST,
       controlDirectory: join(sockets, "c"),
       sshPath: join(scratch, "bin", "ssh"),
-      sshVersion: FAKE_SSH_VERSION,
       // The "host" is this machine: its login shell gives what it is given here.
       localEnvironment: {
-        ...process.env,
-        SHELL: "/bin/sh",
+        ...FAKE_ENVIRONMENT,
         DEVHUB_STD_PROBE: "the place's",
       },
-      tmux: FAKE_TMUX,
     });
     try {
       const result = await runtime.exec({

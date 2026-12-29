@@ -3,6 +3,7 @@
  * make, cells, and the text work of a few commands.
  */
 
+import { graphemes } from "../../model/graphemes";
 import { describe, expect, it } from "vitest";
 import {
   keywordAt,
@@ -13,7 +14,6 @@ import {
   charClassAt,
   colOfVcol,
   graphemeStart,
-  graphemes,
   isKeywordClass,
   lastGraphemeStart,
   nextGrapheme,

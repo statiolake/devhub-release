@@ -10,20 +10,21 @@
  * when that buffer does (`session/preview.ts`).
  */
 
+import type { EditorController } from "../controller";
+import { primaryOf } from "../../core/types";
 import { machineFile } from "../../../model/workspaceFile";
 import type { FindAct } from "../../../ipc/window";
 import type { Key, Pos } from "../../core/types";
 import { languageForPath } from "../../monaco/languageConfig";
 import type { monaco } from "../../monaco/load";
 import {
+  windowShowing,
   currentWindowIfAny,
   bufferName,
   bufferOf,
   failed,
   type BufferNumber,
-  type Session,
   type SessionStep,
-  windowsShowing,
   type WindowId,
 } from "../../session/model";
 import { openOutside, type OutsideOpener } from "../openOutside";
@@ -32,18 +33,18 @@ import type { EditorWindows } from "../editorWindows";
 import {
   FLOAT_KEYS_START,
   floatKey,
-  scrolled,
   type FloatKeyState,
+  scrollBody,
 } from "../floatParts";
 import { parentPath } from "../../../model/pathNames";
+import { isSearchLine } from "../../core/cmdline";
 
 /** What the preview needs of the page's controller. */
-export interface PreviewController extends OutsideOpener {
-  readonly session: Session;
-  modelOf(buffer: BufferNumber): monaco.editor.ITextModel | undefined;
+export interface PreviewController
+  extends OutsideOpener,
+    Pick<EditorController, "modelOf" | "subscribe"> {
   readonly windows: Pick<EditorWindows, "mounted" | "current">;
   readonly line: { cancelLine(): void };
-  subscribe(listener: () => void): () => void;
   runStep(step: SessionStep): void;
 }
 
@@ -129,7 +130,7 @@ export class PreviewWindowsModel {
    * preview.
    */
   open(preview: BufferNumber, path: string, at: Pos | undefined): void {
-    const own = windowsShowing(this.controller.session, preview)[0];
+    const own = windowShowing(this.controller.session, preview);
     this.controller.runStep(
       openOutside(this.controller, {
         file: machineFile(path),
@@ -171,9 +172,7 @@ export class PreviewWindowsModel {
     );
     const cursors = m?.engine.cursors;
     const line =
-      cursors === undefined
-        ? undefined
-        : cursors.cursors[cursors.primary]?.head.lineNumber;
+      cursors === undefined ? undefined : primaryOf(cursors)?.head.lineNumber;
     return {
       buffer: of,
       model,
@@ -196,7 +195,7 @@ export class PreviewWindowsModel {
   search(): boolean {
     const { session, line: asked } = this.controller;
     const line = this.controller.windows.current?.engine.awaitedLine;
-    if (!this.current || (line !== "/" && line !== "?")) return false;
+    if (!this.current || !isSearchLine(line)) return false;
     asked.cancelLine();
     if (session.current !== undefined)
       this.finds.get(session.current)?.("open");
@@ -221,13 +220,7 @@ export class PreviewWindowsModel {
     // What copies or closes a float does neither here.
     if (action.kind !== "scroll") return [key];
     const el = current === undefined ? undefined : this.scrollers.get(current);
-    if (el !== undefined) {
-      el.scrollTop = scrolled(action, {
-        top: el.scrollTop,
-        viewport: el.clientHeight,
-        content: el.scrollHeight,
-      });
-    }
+    if (el !== undefined) scrollBody(el, action);
     return [];
   }
 }

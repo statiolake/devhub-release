@@ -32,15 +32,8 @@ import {
   whatStands,
 } from "./forMaster.js";
 import { readTasksFile } from "./tasksStorage/read.js";
-import { EMPTY_TASKS, type TasksFile } from "./tasksFile.js";
-import { createTask } from "./tasks.js";
-
-function fileWith(count: number): TasksFile {
-  const tasks = Array.from({ length: count }, (_, index) =>
-    createTask(taskId(index + 1), { title: `task ${String(index + 1)}` }, 0),
-  );
-  return { ...EMPTY_TASKS, nextTask: taskId(count + 1), tasks };
-}
+import { type TasksFile } from "./tasksFile.js";
+import { fileWith } from "./tasks.testKit.js";
 
 /** `file` with the leader's escalation of `kind` shown on task `taskId`. */
 function shownOn(

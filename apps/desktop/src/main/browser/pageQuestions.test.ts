@@ -1,5 +1,12 @@
 /** A link opened in DevHub's browser, and one that leaves DevHub: what is asked of the person, and what is handed to the system. */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
+import {
+	aWorkspaceId,
+	anAgentId,
+	aBrowserTabId,
+} from "../../model/ids.testKit.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import {
 	FULL_SESSION,
 	type BrowserContainer,
@@ -44,7 +51,7 @@ describe("a link clicked in DevHub", () => {
 			openOrActivate: open,
 		} as never);
 		vi.spyOn(host, "publish").mockImplementation(() => undefined);
-		await host.openLink("w1", "https://example.com/");
+		await host.openLink(aWorkspaceId("w1"), "https://example.com/");
 		expect(open).toHaveBeenCalledWith(
 			"https://example.com/",
 			FULL_SESSION,
@@ -54,9 +61,9 @@ describe("a link clicked in DevHub", () => {
 
 	it("is refused by the browser when it is not a web page", async () => {
 		const host = hostFor(makeTempDir("devhub-link-"));
-		await expect(host.openLink("w1", "mailto:x@example.com")).rejects.toThrow(
-			/not a web page/u,
-		);
+		await expect(
+			host.openLink(aWorkspaceId("w1"), "mailto:x@example.com"),
+		).rejects.toThrow(/not a web page/u);
 	});
 });
 
@@ -76,10 +83,10 @@ describe("a site's permission", () => {
 		const contents = Object.assign(new EventEmitter(), { id: 7, session: {} });
 		return {
 			contents,
-			prompts: () => host.questions.prompts("w1"),
+			prompts: () => host.questions.prompts(aWorkspaceId("w1")),
 			answer: (word: string) => {
-				const [first] = host.questions.prompts("w1");
-				host.questions.answer("w1", first!.id, { word });
+				const [first] = host.questions.prompts(aWorkspaceId("w1"));
+				host.questions.answer(aWorkspaceId("w1"), first!.id, { word });
 			},
 			host,
 			ask: (permission: string, file?: string) =>
@@ -149,7 +156,7 @@ describe("a site's permission", () => {
 	it("goes when the last pane that draws it closes, to be asked again when the page asks again", async () => {
 		const { ask, host, prompts } = asking();
 		const asked = ask("geolocation");
-		host.paneClosed("w1");
+		host.paneClosed(aWorkspaceId("w1"));
 		expect(prompts()).toEqual([]);
 		await expect(asked).rejects.toThrow("取り下げられた");
 		void ask("geolocation");
@@ -167,12 +174,12 @@ describe("a site's permission", () => {
 });
 
 describe("a page's dialog, its last pane closed", () => {
-	const dialogOf = (agentId?: string) => {
+	const dialogOf = (agentId?: AgentId) => {
 		const host = hostFor(makeTempDir("devhub-dialog-"));
 		vi.spyOn(host, "publish").mockImplementation(() => undefined);
 		const answered = vi.fn();
 		host.questions.askDialog(
-			"w1",
+			aWorkspaceId("w1"),
 			{ id: 3 } as never,
 			{
 				id: 1,
@@ -183,26 +190,28 @@ describe("a page's dialog, its last pane closed", () => {
 			} as never,
 			answered,
 		);
-		host.paneClosed("w1");
+		host.paneClosed(aWorkspaceId("w1"));
 		return { host, answered };
 	};
 
 	it("is answered with its no, since the page waits on it", async () => {
 		const { host, answered } = dialogOf();
-		expect(host.questions.prompts("w1")).toEqual([]);
+		expect(host.questions.prompts(aWorkspaceId("w1"))).toEqual([]);
 		await vi.waitFor(() =>
 			expect(answered).toHaveBeenCalledWith(false, undefined),
 		);
 	});
 
 	it("stands where an Agent may answer it", () => {
-		expect(dialogOf("a1").host.questions.prompts("w1")).toHaveLength(1);
+		expect(
+			dialogOf(anAgentId("a1")).host.questions.prompts(aWorkspaceId("w1")),
+		).toHaveLength(1);
 	});
 });
 
 describe("a URL handed outside DevHub", () => {
 	/** What a Workspace's pane has to ask, in order. */
-	const promptsOf = (host: BrowserHost, id: string) =>
+	const promptsOf = (host: BrowserHost, id: WorkspaceId) =>
 		host.questions.prompts(id);
 
 	it("asks the person for another app's scheme, and refuses a local file, a document made of text and DevHub's own", async () => {
@@ -219,11 +228,14 @@ describe("a URL handed outside DevHub", () => {
 				return front;
 			},
 		});
-		await host.questions.askExternal("w1", "zoommtg://zoom.us/join?confno=1");
+		await host.questions.askExternal(
+			aWorkspaceId("w1"),
+			"zoommtg://zoom.us/join?confno=1",
+		);
 		expect(opened).toEqual(["about:blank"]);
-		expect(promptsOf(host, "w1").map((one) => one.subject)).toEqual([
-			{ kind: "external", url: "zoommtg://zoom.us/join?confno=1" },
-		]);
+		expect(
+			promptsOf(host, aWorkspaceId("w1")).map((one) => one.subject),
+		).toEqual([{ kind: "external", url: "zoommtg://zoom.us/join?confno=1" }]);
 		for (const url of [
 			"file:///etc/passwd",
 			"data:text/html,<p>x</p>",
@@ -231,10 +243,10 @@ describe("a URL handed outside DevHub", () => {
 			"devhub-app://shell/index.html",
 		])
 			await expect(
-				host.questions.askExternal("w1", url),
+				host.questions.askExternal(aWorkspaceId("w1"), url),
 				url,
 			).rejects.toThrow();
-		expect(promptsOf(host, "w1")).toHaveLength(1);
+		expect(promptsOf(host, aWorkspaceId("w1"))).toHaveLength(1);
 		expect(handedOut).toEqual([]);
 	});
 
@@ -248,7 +260,7 @@ describe("a URL handed outside DevHub", () => {
 		type Inside = {
 			browsers: Map<string, unknown>;
 			laid: PagesLaid;
-			showFront(workspaceId: string, focus: boolean): void;
+			showFront(workspaceId: WorkspaceId, focus: boolean): void;
 		};
 		const asking = () => {
 			handedOut.length = 0;
@@ -271,71 +283,71 @@ describe("a URL handed outside DevHub", () => {
 					},
 				});
 			}
-			const waiting = (id: string) => promptsOf(host, id);
-			const answer = async (id: string, allow: boolean) => {
+			const waiting = (id: WorkspaceId) => promptsOf(host, id);
+			const answer = async (id: WorkspaceId, allow: boolean) => {
 				await host.act(id, {
 					kind: "answer-prompt",
 					id: waiting(id)[0]!.id,
 					word: allow ? "open" : "deny",
 				});
 				// The asker hears its answer once this turn is over.
-				await new Promise((resolve) => setTimeout(resolve, 0));
+				await nextMoment();
 			};
 			return { host, inside, shown, opened, waiting, answer };
 		};
 
 		it("opens nothing before a yes, exactly once on it, and nothing on a cancel", async () => {
 			const { host, waiting, answer } = asking();
-			await host.questions.askExternal("w1", ZOOM);
+			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM);
 			expect(handedOut).toEqual([]);
-			await answer("w1", true);
+			await answer(aWorkspaceId("w1"), true);
 			expect(handedOut).toEqual([ZOOM]);
-			expect(waiting("w1")).toEqual([]);
-			await host.questions.askExternal("w1", ZOOM);
-			await answer("w1", false);
+			expect(waiting(aWorkspaceId("w1"))).toEqual([]);
+			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM);
+			await answer(aWorkspaceId("w1"), false);
 			expect(handedOut).toEqual([ZOOM]);
-			expect(waiting("w1")).toEqual([]);
+			expect(waiting(aWorkspaceId("w1"))).toEqual([]);
 		});
 
 		it("is one question however it is asked again before the answer: twice at once with no tab yet, by the page too, from another Workspace", async () => {
 			const { host, shown, opened, waiting, answer } = asking();
 			await Promise.all([
-				host.questions.askExternal("w1", ZOOM),
-				host.questions.askExternal("w1", ZOOM, "page"),
+				host.questions.askExternal(aWorkspaceId("w1"), ZOOM),
+				host.questions.askExternal(aWorkspaceId("w1"), ZOOM, "page"),
 			]);
-			await host.questions.askExternal("w2", ZOOM);
+			await host.questions.askExternal(aWorkspaceId("w2"), ZOOM);
 			expect(opened).toEqual(["w1 about:blank"]);
-			expect(waiting("w1")).toHaveLength(1);
-			expect(waiting("w2")).toEqual([]);
+			expect(waiting(aWorkspaceId("w1"))).toHaveLength(1);
+			expect(waiting(aWorkspaceId("w2"))).toEqual([]);
 			// Asked again from the other Workspace: shown where it waits.
 			expect(shown.at(-1)).toBe("w1");
-			await answer("w1", true);
+			await answer(aWorkspaceId("w1"), true);
 			expect(handedOut).toEqual([ZOOM]);
-			expect(waiting("w1")).toEqual([]);
+			expect(waiting(aWorkspaceId("w1"))).toEqual([]);
 		});
 
 		it("does not ask when a page asks by itself about what the person answered, until the person acts; their own click in DevHub is asked", async () => {
 			const { host, waiting, answer } = asking();
-			await host.questions.askExternal("w1", ZOOM, "page");
-			await answer("w1", true);
+			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM, "page");
+			await answer(aWorkspaceId("w1"), true);
 			// The launcher page tries again by itself: it is open already.
-			await host.questions.askExternal("w1", ZOOM, "page");
-			await host.questions.askExternal("w2", ZOOM, "page");
-			expect(waiting("w1")).toEqual([]);
-			expect(waiting("w2")).toEqual([]);
+			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM, "page");
+			await host.questions.askExternal(aWorkspaceId("w2"), ZOOM, "page");
+			expect(waiting(aWorkspaceId("w1"))).toEqual([]);
+			expect(waiting(aWorkspaceId("w2"))).toEqual([]);
 			expect(handedOut).toEqual([ZOOM]);
 			// The person presses in the page: the link they follow is asked.
 			host.questions.personActed();
-			await host.questions.askExternal("w1", ZOOM, "page");
-			expect(waiting("w1")).toHaveLength(1);
-			await answer("w1", false);
+			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM, "page");
+			expect(waiting(aWorkspaceId("w1"))).toHaveLength(1);
+			await answer(aWorkspaceId("w1"), false);
 			// Declined, and the page tries again by itself: not asked either.
-			await host.questions.askExternal("w1", ZOOM, "page");
-			expect(waiting("w1")).toEqual([]);
+			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM, "page");
+			expect(waiting(aWorkspaceId("w1"))).toEqual([]);
 			// The same link clicked in DevHub is the person's: asked, never
 			// opened without the yes.
-			await host.questions.askExternal("w1", ZOOM);
-			expect(waiting("w1")).toHaveLength(1);
+			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM);
+			expect(waiting(aWorkspaceId("w1"))).toHaveLength(1);
 			expect(handedOut).toEqual([ZOOM]);
 		});
 
@@ -347,48 +359,86 @@ describe("a URL handed outside DevHub", () => {
 				focused.push(focus);
 			});
 			// A Slack tab opened again at start: a new deep link each try.
-			await host.questions.askExternal("w1", "slack://open?t=1", "page", 7);
-			await host.questions.askExternal("w1", "slack://open?t=2", "page", 7);
-			await host.questions.askExternal("w1", "slack://open?t=3", "page", 7);
-			expect(urlsOf(waiting("w1"))).toEqual(["slack://open?t=1"]);
+			await host.questions.askExternal(
+				aWorkspaceId("w1"),
+				"slack://open?t=1",
+				"page",
+				aBrowserTabId(7),
+			);
+			await host.questions.askExternal(
+				aWorkspaceId("w1"),
+				"slack://open?t=2",
+				"page",
+				aBrowserTabId(7),
+			);
+			await host.questions.askExternal(
+				aWorkspaceId("w1"),
+				"slack://open?t=3",
+				"page",
+				aBrowserTabId(7),
+			);
+			expect(urlsOf(waiting(aWorkspaceId("w1")))).toEqual(["slack://open?t=1"]);
 			expect(focused).toEqual([false]);
 			// Another tab's page is a question of its own.
-			await host.questions.askExternal("w1", "slack://other", "page", 8);
-			expect(waiting("w1")).toHaveLength(2);
-			await answer("w1", false);
+			await host.questions.askExternal(
+				aWorkspaceId("w1"),
+				"slack://other",
+				"page",
+				aBrowserTabId(8),
+			);
+			expect(waiting(aWorkspaceId("w1"))).toHaveLength(2);
+			await answer(aWorkspaceId("w1"), false);
 			// Declined, and the page tries another link by itself: not asked.
-			await host.questions.askExternal("w1", "slack://open?t=4", "page", 7);
-			expect(urlsOf(waiting("w1"))).toEqual(["slack://other"]);
+			await host.questions.askExternal(
+				aWorkspaceId("w1"),
+				"slack://open?t=4",
+				"page",
+				aBrowserTabId(7),
+			);
+			expect(urlsOf(waiting(aWorkspaceId("w1")))).toEqual(["slack://other"]);
 			expect(handedOut).toEqual([]);
 			// The person acts in a page: the tab's next link is asked.
 			host.questions.personActed();
-			await host.questions.askExternal("w1", "slack://open?t=5", "page", 7);
-			expect(waiting("w1")).toHaveLength(2);
+			await host.questions.askExternal(
+				aWorkspaceId("w1"),
+				"slack://open?t=5",
+				"page",
+				aBrowserTabId(7),
+			);
+			expect(waiting(aWorkspaceId("w1"))).toHaveLength(2);
 			expect(handedOut).toEqual([]);
 		});
 
 		it("is answered by its own Workspace's pane only, with a word it has", async () => {
 			const { host, waiting } = asking();
-			await host.questions.askExternal("w1", ZOOM);
-			const { id } = waiting("w1")[0]!;
-			await host.act("w2", { kind: "answer-prompt", id, word: "open" });
-			await host.act("w1", { kind: "answer-prompt", id, word: "yes" });
-			expect(waiting("w1")).toHaveLength(1);
+			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM);
+			const { id } = waiting(aWorkspaceId("w1"))[0]!;
+			await host.act(aWorkspaceId("w2"), {
+				kind: "answer-prompt",
+				id,
+				word: "open",
+			});
+			await host.act(aWorkspaceId("w1"), {
+				kind: "answer-prompt",
+				id,
+				word: "yes",
+			});
+			expect(waiting(aWorkspaceId("w1"))).toHaveLength(1);
 			expect(handedOut).toEqual([]);
 		});
 
 		it("goes with its Workspace, answered by nobody: the link can be asked about again", async () => {
 			const { host, inside, waiting } = asking();
-			await host.questions.askExternal("w1", ZOOM);
+			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM);
 			const browser = inside.browsers.get("w1") as { dispose(): void };
 			browser.dispose = () => undefined;
 			vi.spyOn(inside.laid, "relay").mockImplementation(() => undefined);
-			host.forget("w1");
-			await new Promise((resolve) => setTimeout(resolve, 0));
-			expect(waiting("w1")).toEqual([]);
+			host.forget(aWorkspaceId("w1"));
+			await nextMoment();
+			expect(waiting(aWorkspaceId("w1"))).toEqual([]);
 			expect(handedOut).toEqual([]);
-			await host.questions.askExternal("w2", ZOOM);
-			expect(waiting("w2")).toHaveLength(1);
+			await host.questions.askExternal(aWorkspaceId("w2"), ZOOM);
+			expect(waiting(aWorkspaceId("w2"))).toHaveLength(1);
 		});
 
 		it("is never asked when the question cannot be shown, and can be asked again", async () => {
@@ -399,11 +449,11 @@ describe("a URL handed outside DevHub", () => {
 					throw new Error("no tab");
 				},
 			});
-			await expect(host.questions.askExternal("w1", ZOOM)).rejects.toThrow(
-				"no tab",
-			);
-			await host.questions.askExternal("w2", ZOOM);
-			expect(waiting("w2")).toHaveLength(1);
+			await expect(
+				host.questions.askExternal(aWorkspaceId("w1"), ZOOM),
+			).rejects.toThrow("no tab");
+			await host.questions.askExternal(aWorkspaceId("w2"), ZOOM);
+			expect(waiting(aWorkspaceId("w2"))).toHaveLength(1);
 			expect(handedOut).toEqual([]);
 		});
 	});

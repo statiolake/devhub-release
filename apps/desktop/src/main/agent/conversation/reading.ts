@@ -26,6 +26,8 @@ import {
 	type ConversationFailureCode,
 	type McpState,
 	type Transcript,
+	type EntryId,
+	type RequestId,
 } from "../../../model/conversation.js";
 import type { LimitResumer } from "./limitResume.js";
 import type { PromptCache } from "../../../model/usage.js";
@@ -82,21 +84,15 @@ export function agentStop(reading: ConversationReading): AgentStop | undefined {
 			reason: reasonOf(crashed),
 		};
 	if (lost !== undefined) return undefined;
-	const { state } = transcript;
-	if (state.phase === "broken")
-		return {
-			kind:
-				state.failure.code === "not_signed_in"
-					? "sign_in"
-					: state.failure.code === "refused"
-						? "failed"
-						: "devhub",
-			reason: bothRead(state.failure.detail),
-		};
 	const stopped = turnStop(transcript);
-	return stopped === undefined
-		? undefined
-		: { kind: stopped.kind, reason: bothRead(stopped.detail) };
+	if (stopped !== undefined)
+		return { kind: stopped.kind, reason: bothRead(stopped.detail) };
+	const { state } = transcript;
+	if (state.phase !== "broken") return undefined;
+	return {
+		kind: state.failure.code === "refused" ? "failed" : "devhub",
+		reason: bothRead(state.failure.detail),
+	};
 }
 
 const FAILURE_CODES: Readonly<
@@ -377,9 +373,9 @@ export interface ConversationFacts {
 	 * once another turn is over, and once something is said outside a turn (a
 	 * notice), though the Agent reads the same.
 	 */
-	readonly lastAtRest: string | undefined;
+	readonly lastAtRest: EntryId | undefined;
 	/** The requests open now, by id: another asked while one is open changes no status. */
-	readonly asking: readonly string[];
+	readonly asking: readonly RequestId[];
 	/**
 	 * The Agent's program ended, and the person has not said a word to it
 	 * since (see "Asleep"): what waited for it then is not sent by itself.

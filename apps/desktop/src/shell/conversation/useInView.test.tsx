@@ -3,6 +3,7 @@
 import { act, fireEvent, render } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { drawnAt } from "../cssZoom.testKit";
 import { cardInView, useInView } from "./useInView";
 
 const rect = (top: number, bottom: number) =>
@@ -49,7 +50,10 @@ beforeEach(() => {
     return 1;
   });
 });
+let undo: (() => void) | undefined;
 afterEach(() => {
+  undo?.();
+  undo = undefined;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -131,21 +135,28 @@ describe("whether a card is in view", () => {
     expect(inView(container)).toBe("false");
   });
 
-  it("measures a card that glides in where it comes to rest", () => {
-    // Drawn 250 px under its place, in the first frame of its glide.
-    at = { scroll: rect(100, 400), card: rect(500, 600) };
-    vi.spyOn(window, "getComputedStyle").mockImplementation(
-      (element) =>
-        ({
-          transform:
-            element.className === "card"
-              ? "matrix(1, 0, 0, 1, 0, 250)"
-              : "none",
-        }) as CSSStyleDeclaration,
-    );
-    const { container } = render(<Probe watching cards={1} />);
-    expect(inView(container)).toBe("true");
-  });
+  it.each([1, 2])(
+    "measures a card that glides in where it comes to rest, at zoom %i",
+    (zoom) => {
+      undo = drawnAt(zoom);
+      // Drawn 250 px under its place, in the first frame of its glide.
+      at = {
+        scroll: rect(100 * zoom, 400 * zoom),
+        card: rect(500 * zoom, 600 * zoom),
+      };
+      vi.spyOn(window, "getComputedStyle").mockImplementation(
+        (element) =>
+          ({
+            transform:
+              element.className === "card"
+                ? "matrix(1, 0, 0, 1, 0, 250)"
+                : "none",
+          }) as CSSStyleDeclaration,
+      );
+      const { container } = render(<Probe watching cards={1} />);
+      expect(inView(container)).toBe("true");
+    },
+  );
 
   it("forgets a card that was taken away, and sees one drawn later", async () => {
     at = { scroll: rect(100, 400), card: rect(150, 250) };

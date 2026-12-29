@@ -28,6 +28,7 @@
 import type { Modifier } from "../../model/browserVerbCards.js";
 import { Refusal } from "../../model/refusal.js";
 import { modifiersIn } from "./keys.js";
+import { electronKeyName } from "../../model/electronKeys.js";
 
 /** The methods that never reach a guest's debugger. */
 export const GUEST_METHODS: ReadonlySet<string> = new Set([
@@ -66,16 +67,6 @@ const ELECTRON_MODIFIERS = {
 	Shift: "shift",
 } as const satisfies Record<Modifier, string>;
 
-/** A DOM `key` whose name Electron spells differently (`Accelerator` key codes). */
-const KEY_NAMES: Readonly<Record<string, string>> = {
-	ArrowUp: "Up",
-	ArrowDown: "Down",
-	ArrowLeft: "Left",
-	ArrowRight: "Right",
-	" ": "Space",
-	"+": "Plus",
-};
-
 /** The editing commands a key event may carry, done by the page's own. */
 const COMMANDS = {
 	selectAll: (page: GuestPage) => {
@@ -112,7 +103,7 @@ function keyCodeOf(
 	// A character no key of a US keyboard spells (`日`): its text is all
 	// there is to type.
 	if ([...key].length === 1 && key.codePointAt(0)! > 0x7e) return undefined;
-	return KEY_NAMES[key] ?? key;
+	return electronKeyName(key);
 }
 
 /**

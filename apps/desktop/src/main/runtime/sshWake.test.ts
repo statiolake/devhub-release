@@ -9,29 +9,26 @@
  * find no host when it is made anew.
  */
 
+import { until } from "../../model/waiting.testKit.js";
+import { aPtyLaunch } from "../terminal/pty.testKit.js";
 import { lacksGo, needs } from "../../model/needs.testKit.js";
-import { FAKE_TMUX } from "./sshRuntime.testKit.js";
+import {
+	bin,
+	fakeRuntime,
+	withFakeSsh,
+	FAKE_ENVIRONMENT,
+} from "./sshRuntime.testKit.js";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	describe,
-	expect,
-	it,
-	vi,
-} from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { failureText, NamedFailure } from "../../model/failure.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { onMachineSilenceChanged, onRuntimeConnected } from "./connectivity.js";
-import { FAKE_SSH, FAKE_SSH_VERSION } from "./fakeSsh.fixture.js";
 import { standsOf } from "./machineStands.testKit.js";
 import { SshRuntime, type SshRuntimeOptions } from "./ssh.js";
 
@@ -40,18 +37,12 @@ const CLI = fileURLToPath(new URL("../../../../../cli", import.meta.url));
 /** Long enough for an answer over the fake connection, and short for a test. */
 const ANSWER_MS = 1_500;
 
-let bin: string;
+withFakeSsh();
+
 const made: string[] = [];
 const stops: (() => void)[] = [];
 const runtimes: SshRuntime[] = [];
 
-beforeAll(async () => {
-	bin = await mkdtemp(join(tmpdir(), "devhub-fake-ssh-"));
-	await writeFile(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
-});
-afterAll(async () => {
-	await rm(bin, { recursive: true, force: true });
-});
 afterEach(async () => {
 	for (const stop of stops.splice(0)) stop();
 	// Its connection too, which it opens again by itself: an ssh still running
@@ -83,19 +74,15 @@ async function machine(
 	const failing = join(home, "link");
 	await mkdir(failing);
 	const log = join(home, "ssh.log");
-	const runtime = new SshRuntime({
+	const runtime = fakeRuntime({
 		host,
 		controlDirectory: join(sockets, "c"),
-		sshPath: join(bin, "ssh"),
-		sshVersion: FAKE_SSH_VERSION,
 		localEnvironment: {
-			...process.env,
-			SHELL: "/bin/sh",
+			...FAKE_ENVIRONMENT,
 			HOME: home,
 			DEVHUB_FAKE_SSH_LOG: log,
 			DEVHUB_FAKE_LINK: failing,
 		},
-		tmux: FAKE_TMUX,
 		wakeAnswerMs: ANSWER_MS,
 		...options,
 	});
@@ -126,14 +113,6 @@ function run(runtime: SshRuntime, argv: readonly string[], within = 20_000) {
 			overflow: { kind: "truncate" },
 		},
 	});
-}
-
-async function until(what: string, holds: () => boolean | Promise<boolean>) {
-	const deadline = Date.now() + 10_000;
-	while (!(await holds())) {
-		if (Date.now() > deadline) throw new Error(`never: ${what}`);
-		await new Promise((resolve) => setTimeout(resolve, 10));
-	}
 }
 
 const connected = (one: Machine) => () => one.runtime.reading().connected;
@@ -308,17 +287,15 @@ describe("waking with a machine connected", () => {
 describe("a terminal on the connection of a machine that slept", () => {
 	/** A terminal's stream over the connection, as the pty host starts one. */
 	function attach(one: Machine) {
-		const { launch, ended } = one.runtime.ptyPlan({
-			file: "/bin/cat",
-			args: [],
-			pipes: true,
-			cwd: one.home,
-			cols: 80,
-			rows: 24,
-			pixelWidth: 0,
-			pixelHeight: 0,
-			env: {},
-		});
+		const { launch, ended } = one.runtime.ptyPlan(
+			aPtyLaunch({
+				file: "/bin/cat",
+				pipes: true,
+				cwd: one.home,
+				cols: 80,
+				rows: 24,
+			}),
+		);
 		const child = spawn(launch.file, [...launch.args], {
 			cwd: launch.cwd,
 			env: launch.env,

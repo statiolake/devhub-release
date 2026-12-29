@@ -1,6 +1,7 @@
 import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
-import { TASKS_FILE, TaskStore } from "./taskStore.js";
+import { TaskStore } from "./taskStore.js";
+import { TASKS_FILE } from "../../model/tasksFile.js";
 import { gateRef, taskRef } from "../../model/plan.js";
 import {
 	tasksFromJson,
@@ -24,7 +25,7 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 		const store = TaskStore.inMemory();
 		const task = store.createTask({ title: "A" }, 1);
 		const gate = wait(store, [`t${String(task.id)}`]);
-		store.complete(task.id, undefined, 3);
+		store.close(task.id, { how: "完了" }, 3);
 		expect(store.gates()).toEqual([]);
 		expect(store.file.edges).toEqual([]);
 		expect(store.task(task.id)).toBeUndefined();
@@ -41,9 +42,9 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 		const a = store.createTask({ title: "A" }, 1);
 		const b = store.createTask({ title: "B" }, 1);
 		wait(store, [`t${String(a.id)}`, `t${String(b.id)}`]);
-		store.complete(a.id, undefined, 3);
+		store.close(a.id, { how: "完了" }, 3);
 		expect(store.gates()).toHaveLength(1);
-		store.complete(b.id, undefined, 4);
+		store.close(b.id, { how: "完了" }, 4);
 		expect(store.gates()).toEqual([]);
 	});
 
@@ -71,7 +72,7 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 			2,
 		);
 		expect(store.gates()).toHaveLength(2);
-		store.complete(task.id, undefined, 3);
+		store.close(task.id, { how: "完了" }, 3);
 		expect(store.gates()).toEqual([]);
 		expect(store.file.emptiedGates.map((one) => one.gate).sort()).toEqual(
 			[first.id, second.id].sort(),
@@ -112,7 +113,7 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 		expect(refused).toBeUndefined();
 		expect(store.gates()).toEqual([]);
 		expect(store.task(taskId(1))).toBeUndefined();
-		expect(store.file.emptiedGates).toMatchObject([{ gate: 1, at: 5 }]);
+		expect(store.file.emptiedGates).toMatchObject([{ gate: 1, at: 2 }]);
 	});
 });
 
@@ -169,6 +170,46 @@ describe("a gate's conditions, edited", () => {
 		expect(planOf(restarted.file).armedAt(gate.id)).toBe(1_000);
 	});
 
+	it("counts from when the last thing before it closed, and keeps it across a restart", () => {
+		const store = TaskStore.inMemory();
+		const first = store.createTask({ title: "A" }, 1);
+		const task = store.createTask({ title: "B" }, 2);
+		const gate = store.createGate(
+			{
+				conditions: [{ kind: "external", what: "Bob" }],
+				by: { kind: "party", name: "upstream maintainer" },
+				before: [taskRef(task.id)],
+				after: [taskRef(first.id)],
+				expectMs: 3_600_000,
+			},
+			10,
+		);
+		expect(planOf(store.file).expectAt(gate.id)).toBeUndefined();
+		store.close(first.id, { how: "完了" }, 9_000);
+		const restarted = TaskStore.inMemory(
+			tasksFromJson(JSON.parse(JSON.stringify(tasksJson(store.file)))),
+		);
+		for (const { file } of [store, restarted])
+			expect(planOf(file).expectAt(gate.id)).toBe(9_000 + 3_600_000);
+	});
+
+	it("counts a gate after another gate from when that one was met", () => {
+		const store = TaskStore.inMemory();
+		const task = store.createTask({ title: "A" }, 1);
+		const party = { kind: "party", name: "upstream maintainer" } as const;
+		const conditions = [{ kind: "external", what: "Bob" }] as const;
+		const second = store.createGate(
+			{ conditions, by: party, before: [taskRef(task.id)], expectMs: 1_000 },
+			10,
+		);
+		const first = store.createGate(
+			{ conditions, by: party, before: [gateRef(second.id)] },
+			11,
+		);
+		store.gateMet(first.id, "came", 9_000);
+		expect(planOf(store.file).expectAt(second.id)).toBe(10_000);
+	});
+
 	it("refuses a clock's gate given more than times without --by, and too many or none", () => {
 		const store = TaskStore.inMemory();
 		const task = store.createTask({ title: "A" }, 1);
@@ -198,7 +239,7 @@ describe("a gate's conditions, edited", () => {
 		);
 		expect(moved.by).toEqual({ kind: "party", name: "Bob" });
 		expect(() => store.editGate(gate.id, { until: [] }, 4)).toThrow(
-			/--until <条件>/u,
+			/--until <condition>/u,
 		);
 		expect(() =>
 			store.editGate(

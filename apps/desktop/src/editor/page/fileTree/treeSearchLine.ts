@@ -4,12 +4,13 @@
  * typed, and what it found.
  */
 
+import type { SearchKind } from "../../core/cmdline";
 import { matchCaseFor } from "../../core/search";
 import type { OptionRef, OptionValue } from "../../core/context";
 import { wrapscan } from "../../core/options/search";
 import type { SearchCount } from "../../core/search";
 import type { LineContext, LineNote } from "../CommandLine";
-import { matchNote } from "../lineSearch";
+import { matchNote, searchLineContext } from "../lineSearch";
 import {
   cursorIndex,
   findRow,
@@ -32,14 +33,14 @@ interface LineOfTree {
 export class TreeSearchLine {
   /** The search line open: its kind, and the row the cursor was on (`<Esc>` goes back to it). */
   private lineNow:
-    | { readonly kind: "/" | "?"; readonly from: string | undefined }
+    | { readonly kind: SearchKind; readonly from: string | undefined }
     | undefined;
   private lineNoteNow: LineNote | undefined;
 
   constructor(private readonly tree: LineOfTree) {}
 
   /** The line open now, if one is. */
-  get kind(): "/" | "?" | undefined {
+  get kind(): SearchKind | undefined {
     return this.lineNow?.kind;
   }
 
@@ -106,13 +107,13 @@ export class TreeSearchLine {
    * `<Esc>` goes back to the row it was opened on. The keys come back to
    * the tree either way.
    */
-  lineContext(kind: "/" | "?"): LineContext {
+  lineContext(kind: SearchKind): LineContext {
     const closed = () => {
       this.lineNow = undefined;
       this.lineNoteNow = undefined;
     };
-    return {
-      target: {
+    return searchLineContext(
+      {
         handleLine: (text) => {
           const search = this.seek(text);
           closed();
@@ -127,11 +128,8 @@ export class TreeSearchLine {
           this.tree.changed();
         },
         lineOpen: () => this.lineNow !== undefined,
-        // The tree gives no line its keys back: the keys going anywhere close it.
-        keepsLineAt: () => false,
         // The tree's keys are the line's while it is open: none comes here.
         lineOpened: () => () => undefined,
-        lineEdited: () => undefined,
         previewSearch: (_kind, text) => {
           this.seek(text);
           this.tree.changed();
@@ -140,13 +138,12 @@ export class TreeSearchLine {
           this.tree.focus();
         },
       },
-      entries: () => Promise.resolve([]),
-      editorCommands: [],
-      history: this.tree.editor.cmdlineEnv().history(kind),
-      cancel: () => undefined,
-      commands: this.tree.editor.lineCommands,
-      shared: this.tree.editor.lineServices(),
-    };
+      {
+        history: this.tree.editor.cmdlineEnv().history(kind),
+        commands: this.tree.editor.lineCommands,
+        shared: this.tree.editor.lineServices(),
+      },
+    );
   }
 
   /** What the status bar says of the search: none while its line is open (the line says it). */

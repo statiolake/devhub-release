@@ -39,6 +39,9 @@ import {
 	VOICE_LANGUAGES,
 	type VoiceModelId,
 	VOICE_MODEL_IDS,
+	type VoiceModel,
+	type VoiceStanding,
+	type VoiceStatus,
 } from "../model/voiceInput.js";
 
 /** The sample rate Whisper is trained on, and the only one main accepts. */
@@ -52,98 +55,11 @@ export const VOICE_SAMPLE_RATE = 16_000;
 export const VOICE_MAX_SECONDS = 300;
 
 /**
- * Where one model is on this Mac.
- *
- * `absent` → (the person agrees) `downloading` → `verifying` → `ready`; a
- * download that fails is `failed`, with the sentence that says why, and is
- * retried from there (resuming what had arrived). Deleting a model is
- * `absent` again.
- */
-export type VoiceModelState =
-	| { readonly kind: "absent" }
-	| {
-			readonly kind: "downloading";
-			readonly received: number;
-			/** Bytes in all, when the server said. */
-			readonly total: number | undefined;
-	  }
-	| { readonly kind: "verifying" }
-	| { readonly kind: "ready" }
-	| { readonly kind: "failed"; readonly reason: string };
-
-/** One model, as the confirmation and Settings describe it. */
-export interface VoiceModelWire {
-	readonly id: VoiceModelId;
-	/** `Whisper small`. */
-	readonly label: string;
-	/** `ggml-small.bin`. */
-	readonly file: string;
-	/** The download's size as upstream states it: `466 MiB`. */
-	readonly size: string;
-	/** The host it is downloaded from: `huggingface.co`. */
-	readonly host: string;
-	readonly state: VoiceModelState;
-}
-
-/**
- * Voice input on this Mac: whether it is on, which model it uses, and where
- * each model is. Settings draws it; the composer is told the short form
- * (`VoiceStatus`).
- */
-export interface VoiceSetupWire {
-	/** Whether this build has the recogniser's programs at all. */
-	readonly recogniser: boolean;
-	/** `[voice] enabled`. */
-	readonly enabled: boolean;
-	/** `[voice] model`. */
-	readonly model: VoiceModelId;
-	readonly models: readonly VoiceModelWire[];
-	/** Where models are kept, as it is shown: `~/Library/…/devhub/whisper`. */
-	readonly directory: string;
-	/**
-	 * A model DevHub was pointed at for development (`DEVHUB_WHISPER_DIR`,
-	 * or `dist/whisper` in a source run, with a model in it), used instead of
-	 * a download. Its path, when there is one.
-	 */
-	readonly override?: string;
-}
-
-/**
- * What a press of the microphone does while dictation cannot run yet:
- * `enable` and `download` ask first (the confirmation), `retry` downloads
- * again what failed, and `downloading` and `verifying` wait.
- */
-export type VoiceSetupStep =
-	| { readonly kind: "enable" }
-	| { readonly kind: "download" }
-	| {
-			readonly kind: "downloading";
-			readonly received: number;
-			readonly total: number | undefined;
-	  }
-	| { readonly kind: "verifying" }
-	| { readonly kind: "retry" };
-
-/** Whether dictation can work in this DevHub, and why not when it cannot. */
-export type VoiceStatus =
-	| { readonly available: true }
-	| {
-			readonly available: false;
-			readonly reason: string;
-			/** What a press does about it; nothing for a build with no recogniser. */
-			readonly step?: VoiceSetupStep;
-	  };
-
-/**
  * What the confirmation states before anything is downloaded: which model,
  * how big, from where, and where it goes.
  */
-export interface VoiceConsentWire {
+export interface VoiceConsentWire extends Omit<VoiceModel, "id" | "state"> {
 	readonly model: VoiceModelId;
-	readonly label: string;
-	readonly file: string;
-	readonly size: string;
-	readonly host: string;
 	readonly directory: string;
 }
 
@@ -228,7 +144,7 @@ export const VOICE_SETUP_CALLS = family(
 	"voiceSetup",
 	{
 		/** Voice input as it is set up: whether it is on, and where each model is. */
-		onSetup: state<VoiceSetupWire>(),
+		onSetup: state<VoiceStanding>(),
 		/** Turn voice input on with `model`, downloading it if it is not here: once the person has `agreed` to that. */
 		enable: call<(model: VoiceModelId, agreed: boolean) => VoiceTurnedOn>({
 			heard: takes(["model", oneOf(...VOICE_MODEL_IDS)], ["agreed", flag]),

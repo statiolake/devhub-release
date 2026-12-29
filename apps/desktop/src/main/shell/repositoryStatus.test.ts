@@ -14,11 +14,13 @@
  * that has been merged or closed is still something the row can say.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import type { WorkspaceRepositories } from "../../model/workspaceRepository.js";
 import type { MachineId } from "../../model/machineId.js";
 import { knownItem, pullState } from "../../model/github.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bothRead } from "../../model/refusal.js";
-import type { RepositoryStatusWire } from "../../ipc/repositoryStatus.js";
 import { learnedFrom } from "./branchStatus.testKit.js";
 import type { BranchReference, BranchStatus } from "./github.js";
 import { GitHubItemKeeper, type ItemAsker } from "./githubItemKeeper.js";
@@ -177,7 +179,7 @@ function checkedOut(branch: string | undefined) {
 /** What no row says, as of the last publish. */
 let said: readonly RepositoryTrouble[] = [];
 
-function watcher(published: RepositoryStatusWire[]) {
+function watcher(published: WorkspaceRepositories[]) {
 	return new RepositoryStatusWatcher({
 		order: () => [],
 		selected: () => undefined,
@@ -196,7 +198,7 @@ function watcher(published: RepositoryStatusWire[]) {
 
 /** One round, run and waited for: what it published, and what no row says. */
 async function round(): Promise<
-	RepositoryStatusWire & { readonly troubles: readonly RepositoryTrouble[] }
+	WorkspaceRepositories & { readonly troubles: readonly RepositoryTrouble[] }
 > {
 	const running = watcher([]);
 	running.start();
@@ -344,7 +346,7 @@ describe("what a workspace is about", () => {
 		// One watcher across both rounds, because what is being tested is the
 		// answer it remembers — a second watcher would start knowing nothing.
 		checkedOut("feature/128-tidy");
-		const published: RepositoryStatusWire[] = [];
+		const published: WorkspaceRepositories[] = [];
 		let watched: readonly Workspace[] = [WORKSPACE];
 		const running = new RepositoryStatusWatcher({
 			order: () => [],
@@ -394,7 +396,7 @@ describe("what a workspace is about", () => {
 		vi.useFakeTimers();
 		try {
 			checkedOut("feature/128-tidy");
-			const published: RepositoryStatusWire[] = [];
+			const published: WorkspaceRepositories[] = [];
 			const running = watcher(published);
 			running.start();
 			await vi.waitFor(() => {
@@ -432,7 +434,7 @@ describe("what a workspace is about", () => {
 		vi.useFakeTimers();
 		try {
 			checkedOut("feature/128-tidy");
-			const published: RepositoryStatusWire[] = [];
+			const published: WorkspaceRepositories[] = [];
 			const running = watcher(published);
 			running.start();
 			// Advanced rather than waited for: `waitFor` moves a fake clock by
@@ -464,7 +466,7 @@ describe("what a workspace is about", () => {
 					answer = resolve;
 				}),
 		);
-		const published: RepositoryStatusWire[] = [];
+		const published: WorkspaceRepositories[] = [];
 		const running = watcher(published);
 		running.start();
 		// The local half, published before GitHub has been heard from at all.
@@ -782,7 +784,7 @@ describe("the pull request out from a branch", () => {
 			Promise.resolve(branches[root]),
 		);
 		readDirty.mockResolvedValue(false);
-		const published: RepositoryStatusWire[] = [];
+		const published: WorkspaceRepositories[] = [];
 		const running = new RepositoryStatusWatcher({
 			order: () => [],
 			selected: () => undefined,
@@ -883,7 +885,7 @@ describe("the pull request out from a branch", () => {
 		// most of the list.
 		checkedOut("master");
 		lookAtBranch.mockImplementation(() => new Promise(() => undefined));
-		const published: RepositoryStatusWire[] = [];
+		const published: WorkspaceRepositories[] = [];
 		const running = watcher(published);
 		running.start();
 		await vi.waitFor(() => {
@@ -912,7 +914,7 @@ describe("checkouts on more than one machine", () => {
 	it("reads each row with the git its own machine resolved", async () => {
 		checkedOut("main");
 		const asked: string[] = [];
-		const published: RepositoryStatusWire[] = [];
+		const published: WorkspaceRepositories[] = [];
 		const running = new RepositoryStatusWatcher({
 			order: () => [],
 			selected: () => undefined,
@@ -952,7 +954,7 @@ describe("checkouts on more than one machine", () => {
 		// The row a person reads. Nothing about it says which machine it came
 		// from, which is the point: the answer is the same shape either way.
 		checkedOut("feature/128-tidy");
-		const published: RepositoryStatusWire[] = [];
+		const published: WorkspaceRepositories[] = [];
 		const running = new RepositoryStatusWatcher({
 			order: () => [],
 			selected: () => undefined,
@@ -1270,7 +1272,7 @@ describe("a checkout somebody has just made", () => {
 		vi.useFakeTimers();
 		try {
 			checkedOut("main");
-			const published: RepositoryStatusWire[] = [];
+			const published: WorkspaceRepositories[] = [];
 			const running = watcher(published);
 			running.start();
 			await vi.advanceTimersByTimeAsync(0);
@@ -1302,7 +1304,7 @@ describe("what `devhub --metrics` says fired", () => {
 		vi.useFakeTimers();
 		try {
 			checkedOut("main");
-			const published: RepositoryStatusWire[] = [];
+			const published: WorkspaceRepositories[] = [];
 			const running = watcher(published);
 			running.start();
 			await vi.advanceTimersByTimeAsync(0);
@@ -1347,22 +1349,22 @@ describe("the last reading", () => {
 				workspaces: () => [WORKSPACE],
 				publish: () => {
 					// Whoever is told reads the new reading, not the one before it.
-					told.push(running.of("w-1")?.branch);
+					told.push(running.of(aWorkspaceId("w-1"))?.branch);
 				},
 				selected: () => undefined,
 				// The rows follow the repository a Workspace is a checkout of.
-				order: () => [String(running.repositoryOf("w-1"))],
+				order: () => [String(running.repositoryOf(aWorkspaceId("w-1")))],
 				reordered,
 			});
 		expect(running.last).toEqual({ workspaces: [] });
-		expect(running.of("w-1")).toBeUndefined();
+		expect(running.of(aWorkspaceId("w-1"))).toBeUndefined();
 		running.start();
 		await vi.waitFor(() => {
 			expect(told.length).toBeGreaterThanOrEqual(2);
 		});
 		running.stop();
 		expect(new Set(told)).toEqual(new Set(["main"]));
-		expect(running.repositoryOf("w-1")).toBe("/projects/widget");
+		expect(running.repositoryOf(aWorkspaceId("w-1"))).toBe("/projects/widget");
 		expect(running.of(undefined)).toBeUndefined();
 		// The first reading put it under its repository; the rest said the same.
 		expect(reordered).toHaveBeenCalledTimes(1);
@@ -1396,7 +1398,7 @@ describe("every branch, however many are open", () => {
 		readDirty.mockResolvedValue(false);
 	}
 
-	function many(selected?: string) {
+	function many(selected?: WorkspaceId) {
 		return new RepositoryStatusWatcher({
 			order: () => [],
 			reordered: () => undefined,
@@ -1442,14 +1444,14 @@ describe("every branch, however many are open", () => {
 					}
 				: others,
 		);
-		const running = many("w-33");
+		const running = many(aWorkspaceId("w-33"));
 		running.start();
 		await vi.waitFor(() => {
-			expect(running.of("w-33")?.issue?.number).toBe(33);
+			expect(running.of(aWorkspaceId("w-33"))?.issue?.number).toBe(33);
 		});
 		// The rest say that they are being read: nothing is wrong with them.
-		expect(running.of("w-34")?.pending).toEqual({ number: 34 });
-		expect(running.of("w-34")?.unavailable).toBeUndefined();
+		expect(running.of(aWorkspaceId("w-34"))?.pending).toEqual({ number: 34 });
+		expect(running.of(aWorkspaceId("w-34"))?.unavailable).toBeUndefined();
 		running.stop();
 	});
 });
@@ -1567,13 +1569,13 @@ describe("somebody looking at a Workspace", () => {
 		}
 	});
 
-	it("asks GitHub nothing where only the folder matters", async () => {
+	it("reads the folder anew where only it matters, however lately it was read, and asks GitHub nothing", async () => {
 		vi.useFakeTimers();
 		try {
 			checkedOut("feature/128-tidy");
 			const running = watcher([]);
 			running.start();
-			await vi.advanceTimersByTimeAsync(FOCUS_MIN_MS);
+			await vi.advanceTimersByTimeAsync(0);
 			lookAtBranch.mockClear();
 			readDirty.mockResolvedValue(true);
 			await running.checkoutLooked(WORKSPACE.id);
@@ -1587,9 +1589,9 @@ describe("somebody looking at a Workspace", () => {
 
 	it("does nothing about one no round has read yet", async () => {
 		const running = watcher([]);
-		await running.looked("w-gone");
+		await running.looked(aWorkspaceId("w-gone"));
 		expect(readRepository).not.toHaveBeenCalled();
-		expect(running.ageOf("w-gone")).toEqual({});
+		expect(running.ageOf(aWorkspaceId("w-gone"))).toEqual({});
 	});
 });
 

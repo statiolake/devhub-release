@@ -42,9 +42,12 @@
  * `op` said.
  */
 
-import { cutTo } from "../../../model/cutText.js";
+import { limitLength } from "../../../model/amounts.js";
+import { stringsIn } from "../../../model/record.js";
+import { exitCodeWords } from "../../../model/endedWords.js";
+import type { ConfiguredProgram } from "../../../model/configuredProgram.js";
+import { cutTo, withoutStop } from "../../../model/cutText.js";
 import { programSaid } from "../../../model/programSaid.js";
-import type { SettingsResolvedRuntimeWire } from "../../../ipc/settings.js";
 import { runtimeUnavailableInJapanese } from "../../../model/runtimeMissing.js";
 import { failureText } from "../../../model/failure.js";
 import type { OpRef } from "../../../model/secretRef.js";
@@ -53,7 +56,14 @@ import { parseLoginOrigin } from "../logins.js";
 import { SecretValue } from "../secretValue.js";
 import { childEnvironment } from "../../shell/loginEnvironment.js";
 import { spawnWithOwner } from "../../terminal/endsWithOwner.js";
-import { reasonIn, Refusal } from "../../../model/refusal.js";
+import {
+	bothRead,
+	type Reason,
+	reasonIn,
+	Refusal,
+	RETRY_CHANGES_NOTHING,
+	ASK_WHY_FIRST,
+} from "../../../model/refusal.js";
 
 /** How long one call of `op` may take: a 1Password prompt waits for the person. */
 export const OP_TIMEOUT_MS = 2 * 60_000;
@@ -91,7 +101,7 @@ export interface OpLogin {
 
 /** A refusal of 1Password: the message says what happened, why, and what to do. */
 export class OpRefused extends Refusal {
-	constructor(message: string, shown?: string) {
+	constructor({ message, shown }: Reason) {
 		super(message, shown);
 		this.name = "OpRefused";
 	}
@@ -102,7 +112,7 @@ export interface OpSourceOptions {
 	 * Where `op` is: `[runtimes] op` looked up on the login PATH. Required:
 	 * no default PATH (`shell/runtimes.ts`), and no test runs the real `op`.
 	 */
-	readonly program: () => Promise<SettingsResolvedRuntimeWire>;
+	readonly program: () => Promise<ConfiguredProgram>;
 	/** Overridden by tests: how `op` is run. */
 	readonly run?: OpRun;
 	readonly timeoutMs?: number;
@@ -164,12 +174,24 @@ export function classifyOp(stderr: string, otp = false): OpFailure {
 	return "other";
 }
 
-const INSTALL =
-	"マスターに、1Password CLI を入れて (macOS なら `brew install 1password-cli`。手順は https://developer.1password.com/docs/cli/get-started/)、1Password アプリの 設定 > 開発者 で「1Password CLI と連携」をオンにしてもらってから、もう一度試してください。入っているのに見つからないなら、設定の [runtimes] op (設定ウインドウの 詳細設定 > プログラム) に op の絶対パスを書いてもらってください (名前だけなら、DevHub が起動時に読み込むログインシェルの PATH から探します)。";
+const INSTALL: Reason = {
+	message:
+		"マスターに、1Password CLI を入れて (macOS なら `brew install 1password-cli`。手順は https://developer.1password.com/docs/cli/get-started/)、1Password アプリの 設定 > 開発者 で「1Password CLI と連携」をオンにしてもらってから、もう一度試してください。入っているのに見つからないなら、設定の [runtimes] op (設定ウインドウの 詳細設定 > プログラム) に op の絶対パスを書いてもらってください (名前だけなら、DevHub が起動時に読み込むログインシェルの PATH から探します)。",
+	shown:
+		"1Password CLI を入れて（macOS なら `brew install 1password-cli`）、1Password アプリの 設定 > 開発者 で「1Password CLI と連携」をオンにしてから、もう一度試してください。入っているのに見つからないなら、設定の 詳細設定 > プログラム（[runtimes] op）に op の絶対パスを書いてください。",
+};
 
 /** The refusal of `op` missing. */
-export function opMissing(what: string, why: string): string {
-	return `1Password の CLI (op) が見つからないため (${why})、${what} を読めませんでした。${INSTALL}`;
+export function opMissing(what: string, why: Reason): Reason {
+	return reasonIn(
+		why,
+		(said) => `${notFoundOp(what, said)}${INSTALL.message}`,
+		(said) => `${notFoundOp(what, said)}${INSTALL.shown}`,
+	);
+}
+
+function notFoundOp(what: string, why: string): string {
+	return `1Password の CLI (op) が見つからないため (${why})、${what} を読めませんでした。`;
 }
 
 /** The refusal of one failed run of `op`, by what it said. */
@@ -178,28 +200,60 @@ export function opRefusal(
 	failure: OpFailure,
 	stderr: string,
 	code: number | null,
-): string {
+): Reason {
 	const said = opSaid(stderr);
 	const quoted = said === "" ? "" : ` (op: ${said})`;
+	/** What went wrong, for both, then what each of them does. */
+	const refused = (why: string, message: string, shown: string): Reason => ({
+		message: `${why}${message}`,
+		shown: `${why}${shown}`,
+	});
 	switch (failure) {
 		case "accounts":
-			return `1Password のアカウントが複数あり、op がどれを使うか決められなかったため、${what} を読めませんでした${quoted}。マスターに、ログインシェルの設定 (~/.zprofile など) で OP_ACCOUNT に使うアカウント (サインインのアドレス。例: my.1password.com) を export して、DevHub を再起動してもらってください。`;
+			return refused(
+				`1Password のアカウントが複数あり、op がどれを使うか決められなかったため、${what} を読めませんでした${quoted}。`,
+				"マスターに、ログインシェルの設定 (~/.zprofile など) で OP_ACCOUNT に使うアカウント (サインインのアドレス。例: my.1password.com) を export して、DevHub を再起動してもらってください。",
+				"ログインシェルの設定（~/.zprofile など）で OP_ACCOUNT に使うアカウント（サインインのアドレス。例: my.1password.com）を export して、DevHub を再起動してください。",
+			);
 		case "denied":
-			return `マスターが 1Password の承認をしなかった (閉じたか、拒んだか、時間内に答えなかった) ため、${what} を読めませんでした${quoted}。理由を聞かずに繰り返さないでください。必要ならマスターに、何のために要るかを伝えてください。`;
+			return {
+				message: `マスターが 1Password の承認をしなかった (閉じたか、拒んだか、時間内に答えなかった) ため、${what} を読めませんでした${quoted}。${ASK_WHY_FIRST}必要ならマスターに、何のために要るかを伝えてください。`,
+				shown: `1Password で承認されなかったため、${what} を読めませんでした${quoted}。使うなら、もう一度実行して 1Password の確認で承認してください。`,
+			};
 		case "noOtp":
-			return `1Password の項目 ${what} にはワンタイムパスワードがないため、コードを読めませんでした${quoted}。コードが要るなら browser ask でマスターに頼んでください。`;
+			return refused(
+				`1Password の項目 ${what} にはワンタイムパスワードがないため、コードを読めませんでした${quoted}。`,
+				"コードが要るなら browser ask でマスターに頼んでください。",
+				"コードが要るなら、1Password の項目にワンタイムパスワードを追加してください。",
+			);
 		case "notFound":
-			return `1Password に ${what} が見つからなかったため、読めませんでした${quoted}。保管庫・項目・フィールドの名前が 1Password のものと合っているか、マスターに確かめてもらってください (設定の参照を直すか、1Password に項目を作る)。直るまでは再試行しても結果は変わりません。`;
+			return refused(
+				`1Password に ${what} が見つからなかったため、読めませんでした${quoted}。`,
+				`保管庫・項目・フィールドの名前が 1Password のものと合っているか、マスターに確かめてもらってください (設定の参照を直すか、1Password に項目を作る)。直るまでは${RETRY_CHANGES_NOTHING}。`,
+				"保管庫・項目・フィールドの名前を 1Password のものと見比べて、設定の参照を直すか、1Password に項目を作ってください。",
+			);
 		case "signedOut":
-			return `1Password の CLI (op) が 1Password にサインインしていないため (1Password アプリが起動していないかロックされているか、アプリの 設定 > 開発者 の「1Password CLI と連携」がオフ)、${what} を読めませんでした${quoted}。マスターに、1Password アプリを開いてロックを解除し、その連携をオンにしてもらってから、もう一度試してください。`;
+			return refused(
+				`1Password の CLI (op) が 1Password にサインインしていないため (1Password アプリが起動していないかロックされているか、アプリの 設定 > 開発者 の「1Password CLI と連携」がオフ)、${what} を読めませんでした${quoted}。`,
+				"マスターに、1Password アプリを開いてロックを解除し、その連携をオンにしてもらってから、もう一度試してください。",
+				"1Password アプリを開いてロックを解除し、その連携をオンにしてから、もう一度試してください。",
+			);
 		case "other":
-			return `1Password の CLI (op) が ${what} を読めませんでした (終了コード ${code === null ? "なし" : String(code)}${said === "" ? "" : `、op: ${said}`})。マスターにこの文を伝えて、1Password アプリが開いていて CLI との連携がオンか確かめてもらってください。`;
+			return refused(
+				`1Password の CLI (op) が ${what} を読めませんでした (${exitCodeWords(code)}${said === "" ? "" : `、op: ${said}`})。`,
+				"マスターにこの文を伝えて、1Password アプリが開いていて CLI との連携がオンか確かめてもらってください。",
+				"1Password アプリが開いていて、CLI との連携がオンか確かめてください。",
+			);
 	}
 }
 
 /** The refusal of `op` that did not answer in time. */
-export function opTimedOut(what: string, timeoutMs: number): string {
-	return `1Password の CLI (op) が ${String(Math.round(timeoutMs / 60_000))} 分以内に答えなかったため (1Password の承認に誰も答えなかったのかもしれません)、${what} を読めませんでした。マスターがいるときに一度だけ頼み直してください (何度も繰り返さないでください)。`;
+export function opTimedOut(what: string, timeoutMs: number): Reason {
+	const why = `1Password の CLI (op) が ${limitLength(timeoutMs)}以内に答えなかったため (1Password の承認に誰も答えなかったのかもしれません)、${what} を読めませんでした。`;
+	return {
+		message: `${why}マスターがいるときに一度だけ頼み直してください (何度も繰り返さないでください)。`,
+		shown: `${why}もう一度実行して、1Password の確認に答えてください。`,
+	};
 }
 
 /** `op`'s JSON item list as Login items, or why it is not one. */
@@ -236,11 +290,7 @@ export function parseItemList(stdout: string): readonly OpLogin[] {
 				title: typeof title === "string" ? title : "",
 				user: typeof user === "string" ? user : "",
 				origins: [...new Set(origins)],
-				tags: Array.isArray(tags)
-					? tags.filter(
-							(tag): tag is string => typeof tag === "string" && tag !== "",
-						)
-					: [],
+				tags: stringsIn(tags).filter((one) => one !== ""),
 			},
 		];
 	});
@@ -267,8 +317,8 @@ export const spawnOp: OpRun = (program, args, timeoutMs) =>
 		child.stdout.on("data", (chunk: Buffer) => {
 			out.push(chunk);
 		});
-		child.stderr.on("data", (chunk: Buffer) => {
-			if (err.length < 16_384) err += chunk.toString("utf8");
+		child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+			if (err.length < 16_384) err += chunk;
 		});
 		const timer = setTimeout(() => {
 			timedOut = true;
@@ -298,7 +348,7 @@ export const spawnOp: OpRun = (program, args, timeoutMs) =>
 	});
 
 export class OpSource {
-	readonly #program: () => Promise<SettingsResolvedRuntimeWire>;
+	readonly #program: () => Promise<ConfiguredProgram>;
 	readonly #run: OpRun;
 	readonly #timeoutMs: number;
 	#queue: Promise<unknown> = Promise.resolve();
@@ -318,9 +368,10 @@ export class OpSource {
 			false,
 		);
 		if (stdout === "")
-			throw new OpRefused(
-				`1Password の ${ref.uri} は空のため、使いませんでした。マスターに、その項目のフィールドに値を入れてもらうか、設定の参照を直してもらってください。`,
-			);
+			throw new OpRefused({
+				message: `1Password の ${ref.uri} は空のため、使いませんでした。マスターに、その項目のフィールドに値を入れてもらうか、設定の参照を直してもらってください。`,
+				shown: `1Password の ${ref.uri} は空のため、使いませんでした。その項目のフィールドに値を入れるか、設定の参照を直してください。`,
+			});
 		return new SecretValue(stdout);
 	}
 
@@ -343,10 +394,10 @@ export class OpSource {
 		try {
 			return parseItemList(stdout);
 		} catch (failure: unknown) {
-			throw new OpRefused(
-				`${what} を読めませんでした (${failureText(failure)})。この版の DevHub が知らない形を op が返したのかもしれません。マスターに伝えてください。`,
-				`${what} を読めませんでした。この版の DevHub が知らない形を 1Password の op が返したのかもしれません。`,
-			);
+			throw new OpRefused({
+				message: `${what} を読めませんでした (${failureText(failure)})。この版の DevHub が知らない形を op が返したのかもしれません。マスターに伝えてください。`,
+				shown: `${what} を読めませんでした。この版の DevHub が知らない形を 1Password の op が返したのかもしれません。`,
+			});
 		}
 	}
 
@@ -377,11 +428,14 @@ export class OpSource {
 	): Promise<string> {
 		const program = await this.#program();
 		if (program.kind === "unavailable") {
-			const { message, shown } = reasonIn(
-				runtimeUnavailableInJapanese(program),
-				(why) => opMissing(what, why.replace(/。$/u, "")),
+			throw new OpRefused(
+				opMissing(
+					what,
+					reasonIn(runtimeUnavailableInJapanese(program), (why) =>
+						withoutStop(why),
+					),
+				),
 			);
-			throw new OpRefused(message, shown);
 		}
 		const result = await this.#run(program.value, args, this.#timeoutMs);
 		switch (result.kind) {
@@ -391,7 +445,7 @@ export class OpSource {
 				throw new OpRefused(
 					opMissing(
 						what,
-						`${program.value} を起動できません: ${result.reason}`,
+						bothRead(`${program.value} を起動できません: ${result.reason}`),
 					),
 				);
 			case "timeout":

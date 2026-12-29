@@ -1,5 +1,6 @@
 /** What GitHub says of a branch, a pull request and an Issue, and what the answers can come to. */
 
+import { drawnAs } from "../agent/conversation/conversation.testKit.js";
 import { parseGitHubItemUrl } from "../../model/github.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { errorWire, failureText } from "../../model/failure.js";
@@ -881,24 +882,13 @@ describe("a refusal", () => {
 			(error: unknown) => error,
 		);
 		expect(failureText(failure)).toBe(
-			"GitHub から取得できませんでした。GitHub 側でエラーが起きています。 (GitHub answered 500 to /repos/example/widget/pulls.)",
+			"GitHub から取得できませんでした。GitHub 側でエラーが起きています。時間をおいて、もう一度試してください。 (GitHub answered 500 to /repos/example/widget/pulls.)",
 		);
 		expect(JSON.stringify(errorWire(failure))).not.toContain("secret-token");
 	});
 });
 
 /** What a failure is drawn as, once whatever raised it has settled. */
-async function drawnAs(settled: Promise<unknown>) {
-	return errorWire(
-		await settled.then(
-			() => {
-				throw new Error("it did not fail");
-			},
-			(failure: unknown) => failure,
-		),
-	);
-}
-
 describe("an Issue's Projects lanes", () => {
 	/** The fake GitHub, with GraphQL's answer about Projects replaced. */
 	function withLanes(answer: (ids: readonly string[]) => unknown) {

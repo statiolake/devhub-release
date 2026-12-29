@@ -4,6 +4,7 @@
  * the host. Whether DevHub counts the host as connected is `SshRuntime`'s.
  */
 
+import { later } from "../../model/later.js";
 import type { MachineId } from "../../model/machineId.js";
 import { statSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -11,9 +12,9 @@ import { join } from "node:path";
 import { failureText } from "../../model/failure.js";
 import type { ExecResult } from "./runtime.js";
 import { OperationDeadline, runBounded } from "../terminal/command.js";
-import { CancellationToken } from "../terminal/ports.js";
+import { CancellationToken, isTimedOut } from "../terminal/ports.js";
 import { PROBE_LIMITS, PROBE_TIMEOUT_MS } from "./remoteScript.js";
-import { isTimedOut } from "./sshFailures.js";
+import { PS } from "../diagnostics/processTable.js";
 
 /**
  * How long a master told to exit has before its process is ended, and how
@@ -22,9 +23,6 @@ import { isTimedOut } from "./sshFailures.js";
  */
 const MASTER_EXIT_MS = 500;
 const MASTER_LOOK_MS = 50;
-
-const later = (ms: number): Promise<void> =>
-	new Promise((resolve) => setTimeout(resolve, ms));
 
 /** `pid` ended at once; one that has ended by itself meanwhile is as good. */
 function endProcess(pid: number): void {
@@ -57,6 +55,9 @@ interface ControlMasterPorts {
 	/** The last thing that went wrong there. */
 	failed(said: string): void;
 }
+
+/** What a ControlMaster is asked about a forward. */
+export type ForwardOperation = "forward" | "cancel";
 
 export class ControlMaster {
 	readonly #ports: ControlMasterPorts;
@@ -162,7 +163,7 @@ export class ControlMaster {
 	async #isMaster(pid: number): Promise<boolean> {
 		const shown = await runBounded(
 			{
-				file: "/bin/ps",
+				file: PS,
 				args: ["-ww", "-o", "args=", "-p", String(pid)],
 				cwd: undefined,
 				env: this.#ports.environment(),
@@ -185,7 +186,7 @@ export class ControlMaster {
 	 * four places that compose this argv are four places for the name to drift.
 	 */
 	mux(
-		operation: "forward" | "cancel",
+		operation: ForwardOperation,
 		direction: "-R" | "-L",
 		spec: string,
 	): Promise<ExecResult> {

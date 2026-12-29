@@ -4,6 +4,8 @@
  * ended, a command it ran, a teammate's message).
  */
 
+import { withoutEscapes } from "../../../../model/terminalEscapes.js";
+import { isRecord } from "../../../../model/record.js";
 import type { UserBlock } from "./decode.js";
 import { taskEvent } from "./taskEvents.js";
 
@@ -133,7 +135,7 @@ function teamSignal(
 			return undefined;
 		}
 	}
-	if (typeof value !== "object" || value === null) return undefined;
+	if (!isRecord(value)) return undefined;
 	const { type, failureReason } = value as Record<string, unknown>;
 	if (typeof type !== "string") return undefined;
 	return {
@@ -147,8 +149,7 @@ function teamSignal(
 
 /** A command's printout without the terminal's colours. */
 function plain(text: string | undefined): string {
-	// eslint-disable-next-line no-control-regex
-	return (text ?? "").replace(/\u001b\[[0-9;]*m/gu, "").trim();
+	return withoutEscapes(text ?? "").trim();
 }
 
 /** The first `<name>` of a notification, as written (the CLI escapes nothing it would need undone here). */

@@ -5,9 +5,9 @@
  * the global layers main gives (`OptionStore.setLayers`).
  */
 
+import { loopTurn } from "../../../../model/waiting.testKit";
 import { describe, expect, it, vi } from "vitest";
 import { Refusal } from "../../../../model/refusal";
-import { flush } from "../../pending.testKit";
 import { OptionStore } from "../../optionStore";
 import { vim } from "../../vim.testKit";
 
@@ -158,11 +158,11 @@ describe("a value for the whole run, on its way to main", () => {
               value,
               yes: (revision) => {
                 resolve(revision);
-                return flush();
+                return loopTurn();
               },
               no: (why) => {
                 reject(new Refusal(why));
-                return flush();
+                return loopTurn();
               },
             });
           }),
@@ -346,7 +346,7 @@ describe(":setlanguage and the language scope", () => {
     });
     v.keys(":setlanguage editor.text_width 72 --persist<CR>");
     v.keys(":setglobal editor.text_width 100 --persist<CR>");
-    await flush();
+    await loopTurn();
     expect(written).toEqual([
       ["editor.text_width", 72, "gitcommit"],
       ["editor.text_width", 100, undefined],

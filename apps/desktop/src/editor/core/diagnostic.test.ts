@@ -2,6 +2,7 @@
  * `]d` `[d` `]D` `[D` and `gd` over the fake port.
  */
 
+import { aDiagnostic } from "../../model/languageRequests.testKit";
 import { VIM_WINDOW_ENTRIES } from "./windowKeys.testKit";
 import { describe, expect, it } from "vitest";
 import type { Diagnostic } from "../../model/languageRequests";
@@ -18,17 +19,7 @@ const diag = (
   message = "bad",
   severity: Diagnostic["severity"] = "error",
   extra: Partial<Diagnostic> = {},
-): Diagnostic => ({
-  range: {
-    startLineNumber: line,
-    startColumn: column,
-    endLineNumber: line,
-    endColumn: column + 1,
-  },
-  severity,
-  message,
-  ...extra,
-});
+): Diagnostic => aDiagnostic(line, column, severity, message, extra);
 
 function setup(notation: string, list: Diagnostic[] | undefined) {
   const features = new FakeLanguageFeatures(
@@ -146,7 +137,7 @@ describe("gd", () => {
     ]);
     v.keys("gd");
     expect(floats.opened[0]?.markdown).toBe(
-      "**エラー**\n\n\\`\\_\\_init\\_\\_\\` of \\*A\\*\\\n  list\\[str\\]",
+      "**エラー**\n\n\\`\\_\\_init\\_\\_\\` of \\*A\\*\\\n  list&#91;str&#93;",
     );
   });
 

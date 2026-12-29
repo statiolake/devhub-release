@@ -6,14 +6,16 @@
  * Issue reference is of) is asked of it as the pointer comes over them.
  */
 
+import { sameJson } from "../../../model/jsonValue";
 import { pointerShape } from "../../grid/pointer";
 import { failureWords } from "../../failure";
+import { terminalHintSource } from "../../statusBar/hintSource";
 import { setStatusHint } from "../../statusBar/registry";
 import type { TerminalLinkWire } from "../../../ipc/terminalSurface";
 import type { Wording } from "../../../model/notice";
 import type { ControlToPage } from "../../../ipc/terminalControl";
 import type { IssueContext } from "../../../model/issueReferences";
-import { hostPlatform } from "../../../model/keyNotation";
+import { commandHeld } from "../../../model/keyPress";
 import { surfaceBridge } from "../surfaceBridge";
 import type { TerminalDisplay } from "./display";
 import {
@@ -26,10 +28,6 @@ import {
 } from "./links";
 import type { TerminalMarks } from "./marks";
 import type { Cell, Rows } from "./selection";
-
-/** Cmd (Ctrl on Linux) held: a click opens the link under it. */
-export const linkModifier = (event: MouseEvent | KeyboardEvent): boolean =>
-  hostPlatform() === "mac" ? event.metaKey : event.ctrlKey;
 
 /** A cell the pointer is over; `plain`: with Cmd held, plain text's links too. */
 type HoverAt = Cell & { readonly plain: boolean };
@@ -94,10 +92,20 @@ export class PointedLinks {
     return undefined;
   }
 
-  #linkAt(at: Cell, plain: boolean): CellLink | undefined {
+  /** The rows drawn, when `at` is one of their cells. */
+  #rowsAt(at: Cell) {
     const r = this.#display.rows();
-    if (r === undefined || !this.#display.inside(at)) return undefined;
-    if (at.x >= r.width || at.y >= r.height) return undefined;
+    return r !== undefined &&
+      this.#display.inside(at) &&
+      at.x < r.width &&
+      at.y < r.height
+      ? r
+      : undefined;
+  }
+
+  #linkAt(at: Cell, plain: boolean): CellLink | undefined {
+    const r = this.#rowsAt(at);
+    if (r === undefined) return undefined;
     const { view } = this.#display;
     const ids = view.linkIds;
     const osc =
@@ -115,9 +123,8 @@ export class PointedLinks {
 
   /** The file path under `at` that main said is a file. */
   #fileAt(at: Cell): PathSpanCells | undefined {
-    const r = this.#display.rows();
-    if (r === undefined || !this.#display.inside(at)) return undefined;
-    if (at.x >= r.width || at.y >= r.height) return undefined;
+    const r = this.#rowsAt(at);
+    if (r === undefined) return undefined;
     const span = plainPathAt(r, at);
     if (span === undefined) return undefined;
     const files = this.#files;
@@ -195,7 +202,7 @@ export class PointedLinks {
           (file === undefined
             ? undefined
             : { uri: file.path, start: file.start, end: file.end }));
-    if (JSON.stringify(next) === JSON.stringify(this.#marks.hover)) return;
+    if (sameJson(next, this.#marks.hover)) return;
     pointerShape(this.#grids, next === undefined ? "" : "pointer");
     // A reference resolved from its context says what it resolved to.
     this.#grids.title =
@@ -205,14 +212,14 @@ export class PointedLinks {
           ? next.uri
           : `${next.names} — ${next.uri}`;
     // Where it leads, in the window's status bar.
-    setStatusHint(`terminal:${this.#surfaceKey}`, next?.uri);
+    setStatusHint(terminalHintSource(this.#surfaceKey), next?.uri);
     this.#marks.underline(next);
   }
 
   /** Cmd pressed or let go over a URL shows or hides its underline. */
   modifierMoved(event: KeyboardEvent): void {
     if (this.#hoverAt !== undefined)
-      this.setHover({ ...this.#hoverAt, plain: linkModifier(event) });
+      this.setHover({ ...this.#hoverAt, plain: commandHeld(event) });
   }
 
   /** The pointer left the cells: what main said of them is forgotten. */
@@ -258,6 +265,6 @@ export class PointedLinks {
   }
 
   dispose(): void {
-    setStatusHint(`terminal:${this.#surfaceKey}`, undefined);
+    setStatusHint(terminalHintSource(this.#surfaceKey), undefined);
   }
 }

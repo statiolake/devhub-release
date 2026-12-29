@@ -2,26 +2,19 @@
  * Wheel sequences as a Mac's trackpad sends them, for the frame
  * simulations of the surfaces that share `wheelMomentum.ts` (tmux's
  * `grid/wheelLines.test.ts`).
- * Each event is `[px, at]` (down positive, ms).
+ * Each event is `[px, at]` (down positive, ms). What is uneven in one is the
+ * caller's to draw (`seeded`, `model/random.testKit.ts`): Node loads this file
+ * as it is, for `test/app/terminal-scroll.mjs`.
  */
 
 export type WheelEvent = readonly [px: number, at: number];
-
-/** A seeded uniform random in [0, 1) (Park–Miller). */
-export function seeded(seed: number): () => number {
-  let s = seed;
-  return () => {
-    s = (s * 16807) % 2147483647;
-    return s / 2147483647;
-  };
-}
 
 /**
  * The old landing tests' swipe (`wheelLines.test.ts`): a finger's eight
  * frames, a lift of 100 ms, and a momentum whose events come 8–38 ms
  * apart, each ×0.93 a frame of the last, down to a quarter of a pixel.
  */
-export function oldSwipe(scale: number, seed: number): WheelEvent[] {
+export function oldSwipe(scale: number, random: () => number): WheelEvent[] {
   const events: [number, number][] = [];
   let t = 0;
   for (const d of [3, 8, 14, 20, 26, 30, 32, 30]) {
@@ -29,7 +22,6 @@ export function oldSwipe(scale: number, seed: number): WheelEvent[] {
     t += 16;
   }
   t += 84;
-  const random = seeded(seed);
   for (let d = 30 * scale; d >= 0.25; ) {
     events.push([d, t]);
     const dt = 8 + Math.floor(random() * 30);
@@ -48,12 +40,12 @@ export function oldSwipe(scale: number, seed: number): WheelEvent[] {
  * under a sixth of a pixel. `dir` −1 scrolls up.
  */
 export function macFlick(
+  random: () => number,
   options: {
     peak?: number;
     tau?: number;
     lift?: number;
     finger?: number;
-    seed?: number;
     dir?: number;
     start?: number;
   } = {},
@@ -63,11 +55,9 @@ export function macFlick(
     tau = 220,
     lift = 33,
     finger = 8,
-    seed = 1,
     dir = 1,
     start = 0,
   } = options;
-  const random = seeded(seed);
   const events: [number, number][] = [];
   let t = start;
   for (let i = 1; i <= finger; i += 1) {

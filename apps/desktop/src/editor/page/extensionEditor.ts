@@ -32,7 +32,7 @@ import type {
   TextEdit,
 } from "../../../../../packages/extension-api/devhub";
 import { machineFile, type FileRef } from "../../model/workspaceFile";
-import type { RpcPeer } from "../../ipc/extensionHost";
+import { isOpen, type RpcPeer } from "../../ipc/extensionHost";
 import type { WorkspaceEdit } from "../../model/languageRequests";
 import type { Pos } from "../core/types";
 import { bufferOfFile, deleteBuffers } from "../session/buffers";
@@ -47,6 +47,7 @@ import {
 import { listBelow } from "../session/windows";
 import type { ExtensionDiagnostics } from "./diagnostics";
 import { Refusal } from "../../model/refusal";
+import type { NewListBuffer } from "../../ipc/extensionBroker";
 
 const notOpen = (path: string) =>
   new Error(`E: ${path} is not open in the Editor`);
@@ -223,7 +224,7 @@ export class ExtensionEditor {
   ): void {
     if (file.on !== "machine") return;
     const rpc = this.#rpc;
-    if (rpc === undefined || rpc.closed) return;
+    if (!isOpen(rpc)) return;
     rpc.notify("editor/changed", { file: file.path, version, changes });
   }
 
@@ -271,13 +272,7 @@ export class ExtensionEditor {
     return this.decorationsOf(file).some((one) => one.hover !== undefined);
   }
 
-  listBuffer(params: {
-    readonly id: string;
-    readonly title: string;
-    readonly text: string;
-    readonly language?: string;
-    readonly follow?: boolean;
-  }): void {
+  listBuffer(params: NewListBuffer): void {
     const s = this.target.session;
     const { step, buffer } = listBelow(s, {
       title: params.title,

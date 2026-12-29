@@ -15,6 +15,7 @@
  */
 
 import { setStatusHint } from "./registry";
+import { spelledAddress } from "../../model/outsideLinks";
 
 /** Where the link `target` is in leads, if it is in one. */
 export function linkDestination(
@@ -30,7 +31,7 @@ export function linkDestination(
   if (href === "" || href.startsWith("#")) return undefined;
   // An address is shown as the system would take it (its host in ASCII);
   // anything else as it is written, never against this page's own address.
-  return URL.canParse(href) ? new URL(href).href : href;
+  return spelledAddress(href);
 }
 
 /** As much of a destination's end as stays when its middle is cut. */

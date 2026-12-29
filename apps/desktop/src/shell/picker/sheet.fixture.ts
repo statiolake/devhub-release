@@ -3,8 +3,7 @@
  * with that Agent in it, and the window's bridge as the preload puts it there.
  */
 
-import { agentProfileId } from "../../model/ids";
-import { workspaceRoot } from "../../model/location";
+import { bareSnapshot } from "../snapshot.fixture";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 import type {
   AgentWire,
@@ -14,10 +13,11 @@ import type {
 import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import type { ShellBridge } from "../../ipc/contract";
 import {
-  SCRATCH_ID,
+  agentRow,
   scratchWorkspace,
-} from "../components/sidebar/scratch.fixture";
-import { stands } from "../state.fixture";
+  workspaceRow,
+} from "../../ipc/appShell.testKit";
+import { standing } from "../../ipc/standing";
 
 export const AGENT_ID = anAgentId("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d");
 export const WORKSPACE_ID = aWorkspaceId(
@@ -26,59 +26,32 @@ export const WORKSPACE_ID = aWorkspaceId(
 
 /** The Agent a sheet is about: Claude at work, with what a case says of it. */
 export function agentWire(given: Partial<AgentWire> = {}): AgentWire {
-  return {
-    id: AGENT_ID,
-    workspaceId: WORKSPACE_ID,
+  return agentRow(AGENT_ID, WORKSPACE_ID, {
     name: "claude 1",
-    profile: {
-      id: agentProfileId("claude"),
-      kind: "claude",
-      chosenModel: undefined,
-    },
-    presentation: "gui",
     ordinal: 1,
     drawn: { status: "working", unread: undefined },
-    named: false,
-    meta: {},
-    managed: false,
-    failure: undefined,
-    draftEnds: undefined,
-    launch: undefined,
-    activity: undefined,
-    close: { kind: "idle" },
-    automaticActions: [],
     ...given,
-  };
+  });
 }
 
 /** The Workspace on screen, with `agents` in it. */
 export function snapshotOf(agents: readonly AgentWire[]): AppSnapshotWire {
-  return {
-    schemaVersion: 1,
+  return bareSnapshot({
     revision: 7,
-    readiness: "ready",
     showing: WORKSPACE_ID,
     selection: { context: { kind: "agent", agentId: AGENT_ID } },
     sidebar: { width: 240, collapsed: false },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
     workspaces: [
       scratchWorkspace(),
-      {
-        id: WORKSPACE_ID,
-        label: "folderA",
-        location: { kind: "local" },
-        root: workspaceRoot("/tmp/folderA"),
+      workspaceRow(WORKSPACE_ID, "folderA", {
+        root: "/tmp/folderA",
         displayRoot: "/tmp/folderA",
         key: "/tmp/folderA",
         groupKey: "/tmp/folderA",
-        state: { kind: "available" },
-        close: { kind: "idle" },
-        canCreateAgent: true,
         agents,
-      },
+      }),
     ],
-  };
+  });
 }
 
 /** Main's answer to an act that was carried out. */
@@ -96,9 +69,9 @@ export function installBridge(
   given: Partial<ShellBridge>,
 ): void {
   const bridge: Partial<ShellBridge> = {
-    onSnapshot: stands(snapshot),
-    onAgentProfiles: stands({ availability: "available", profiles: [] }),
-    onOrchestratorBoard: stands(EMPTY_BOARD),
+    onSnapshot: standing(snapshot),
+    onAgentProfiles: standing({ availability: "available", profiles: [] }),
+    onOrchestratorBoard: standing(EMPTY_BOARD),
     onWorkspacePicker: () => () => undefined,
     raiseFailure: () => undefined,
     ...given,

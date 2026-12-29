@@ -92,9 +92,22 @@ export function agentAtWork(status: AgentStatus): boolean {
   return STATUS[status].runs;
 }
 
+/** Whether the Agent is idle with no message on its way to it: idle alone is also just before a sent one starts a turn. */
+export function betweenTurns(agent: {
+  readonly workStatus: AgentStatus;
+  readonly sending: boolean;
+}): boolean {
+  return agent.workStatus === "idle" && !agent.sending;
+}
+
 /** Whether a turn of the Agent's is not over: at work, or asking the person. */
 export function agentAtTurn(status: AgentStatus): boolean {
   return STATUS[status].runs || STATUS[status].turn === "asks";
+}
+
+/** Whether a turn of the Agent's may not be over: one that cannot be read may be at it. */
+export function mayBeAtTurn(status: AgentStatus): boolean {
+  return agentAtTurn(status) || status === "unknown";
 }
 
 /**

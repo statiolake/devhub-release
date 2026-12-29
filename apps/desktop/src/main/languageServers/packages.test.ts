@@ -6,8 +6,14 @@
  * fetcher's; npm is a fake `npm-cli.js` that lays out what npm would.
  */
 
+import {
+	sockets,
+	fakeRuntime,
+	withFakeSsh,
+	FAKE_ENVIRONMENT,
+} from "../runtime/sshRuntime.testKit.js";
+import { anExecResult } from "../runtime/runtime.testKit.js";
 import { deliveredDirectory } from "../runtime/machineHome.js";
-import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import {
@@ -23,18 +29,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { containerAttachment } from "../../model/container.js";
-import { makeSocketDir } from "../../model/scratch.testKit.js";
-import { ContainerToolchains } from "../runtime/container.js";
-import {
-	fakeContainers,
-	fakeDockerScript,
-} from "../runtime/fakeDocker.fixture.js";
-import { FAKE_SSH, FAKE_SSH_VERSION } from "../runtime/fakeSsh.fixture.js";
+import { fakeContainers, fakeDocker } from "../runtime/fakeDocker.fixture.js";
 import { LocalRuntime } from "../runtime/local.js";
-import { SshRuntime } from "../runtime/ssh.js";
 import { shellQuote } from "../../model/shellQuote.js";
-import type { HostTool, ToolDelivery } from "../runtime/toolDelivery.js";
 import {
 	gzip,
 	readTar,
@@ -67,13 +64,12 @@ import {
 } from "./target.js";
 import { APP_ERROR_SUMMARY } from "../../model/failureCatalogue.js";
 import { reasonOf } from "../../model/failure.js";
+import { sha256Hex } from "../../model/sha256.js";
+import { noDelivery } from "../runtime/toolDelivery.testKit.js";
 
 const GNU: PlaceTarget = { os: "linux", arch: "x64", libc: "gnu" };
 const MUSL: PlaceTarget = { os: "linux", arch: "x64", libc: "musl" };
 const ARM_MAC: PlaceTarget = { os: "darwin", arch: "arm64", libc: undefined };
-
-const sha256 = (bytes: Uint8Array): string =>
-	createHash("sha256").update(bytes).digest("hex");
 
 /** A zip of `files`, deflated, with unix modes (what `readZip` reads). */
 function zipOf(
@@ -588,9 +584,9 @@ describe("the lock", () => {
 
 // --- installed here, delivered there -----------------------------------------
 
+withFakeSsh();
+
 let scratch: string;
-let bin: string;
-let sockets: string;
 let remoteHome: string;
 const assets = new Map<string, Uint8Array>();
 const fetched: string[] = [];
@@ -627,7 +623,7 @@ const REGISTRY = registryZip([
 function publishRegistry(
 	tag: string,
 	zip: Uint8Array,
-	stated: string = sha256(zip),
+	stated: string = sha256Hex(zip),
 ): void {
 	assets.set(
 		"https://api.github.com/repos/mason-org/mason-registry/releases/latest",
@@ -711,12 +707,8 @@ function onPlace(
 
 beforeAll(async () => {
 	scratch = await mkdtemp(join(tmpdir(), "devhub-ls-"));
-	bin = await mkdtemp(join(tmpdir(), "devhub-ls-ssh-"));
-	sockets = makeSocketDir("lssh");
 	remoteHome = join(scratch, "remote-home");
 	await mkdir(remoteHome, { recursive: true });
-	await writeFile(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
-	await chmod(join(bin, "ssh"), 0o700);
 	publishRegistry("test-tag", REGISTRY);
 	// lua-language-server's archive: bin/lua-language-server under its top.
 	const tree = join(scratch, "lls-tree");
@@ -735,8 +727,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
 	await rm(scratch, { recursive: true, force: true });
-	await rm(bin, { recursive: true, force: true });
-	await rm(sockets, { recursive: true, force: true });
 });
 
 /** This machine's target, as the places here (all this machine) answer it. */
@@ -791,7 +781,7 @@ describe("a package installed here and delivered", () => {
 		expect(fetched.length - before).toBe(3);
 		expect(await first.kept()).toEqual({
 			tag: "reg-a",
-			sha256: sha256(REGISTRY),
+			sha256: sha256Hex(REGISTRY),
 			checkedAt: clock.toISOString(),
 		});
 		// A new DevHub, offline: the kept release, asked about nothing.
@@ -923,13 +913,9 @@ describe("a package installed here and delivered", () => {
 
 	it("delivers to the fake SSH host by digest, once, and the server runs there", async () => {
 		const root = join(scratch, "ssh");
-		const ssh = new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: join(sockets, "c"),
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
-			localEnvironment: { ...process.env, SHELL: "/bin/sh", HOME: remoteHome },
-			tmux: NO_DELIVERY("tmux"),
+		const ssh = fakeRuntime({
+			localEnvironment: { ...FAKE_ENVIRONMENT, HOME: remoteHome },
+			tmux: noDelivery("tmux"),
 		});
 		const made = packages(root);
 		const server = { ...SERVER, command: [], package: "rust-analyzer" };
@@ -958,19 +944,10 @@ describe("a package installed here and delivered", () => {
 
 	it("delivers into the fake container, under its own home", async () => {
 		const state = join(scratch, "docker");
-		await mkdir(state, { recursive: true });
-		const docker = join(state, "docker");
-		await writeFile(docker, fakeDockerScript(state), { mode: 0o755 });
+		const docker = await fakeDocker(state);
 		const id = "a".repeat(64);
 		await fakeContainers(state, [{ id, name: "api" }]);
-		const toolchain = await new ContainerToolchains({
-			delivery: NO_DELIVERY,
-			docker,
-		}).toolchainFor({
-			machine: new LocalRuntime(),
-			folder: "/src/api",
-			attachment: containerAttachment({ ref: { by: "name", name: "api" } }),
-		});
+		const toolchain = await docker.named("api", new LocalRuntime());
 		const wire = await onPlace(
 			packages(join(scratch, "container")),
 			"lua",
@@ -1219,15 +1196,6 @@ describe("a download", () => {
 	});
 });
 
-function NO_DELIVERY(tool: HostTool): ToolDelivery {
-	return {
-		tool,
-		version: "0",
-		directory: `.devhub-server/${tool}`,
-		tarball: () => Promise.reject(new Error(`no ${tool} is delivered here`)),
-	};
-}
-
 // --- a pypi package, on DevHub's Python --------------------------------------
 
 /**
@@ -1308,7 +1276,10 @@ describe("a pypi package on DevHub's Python", () => {
 			{ mode: 0o755 },
 		);
 		const tgz = gzip(treeTar(tree));
-		python = { url: "https://python.test/cpython.tar.gz", sha256: sha256(tgz) };
+		python = {
+			url: "https://python.test/cpython.tar.gz",
+			sha256: sha256Hex(tgz),
+		};
 		assets.set(python.url, tgz);
 		index = join(scratch, "pypi-index");
 		await mkdir(index, { recursive: true });
@@ -1493,13 +1464,11 @@ describe("a pypi package on DevHub's Python", () => {
 
 	it("delivers DevHub's Python and the package to the fake SSH host by digest", async () => {
 		const root = join(scratch, "pypi-ssh");
-		const ssh = new SshRuntime({
+		const ssh = fakeRuntime({
 			host: "py-box.example.com",
 			controlDirectory: join(sockets, "p"),
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
-			localEnvironment: { ...process.env, SHELL: "/bin/sh", HOME: remoteHome },
-			tmux: NO_DELIVERY("tmux"),
+			localEnvironment: { ...FAKE_ENVIRONMENT, HOME: remoteHome },
+			tmux: noDelivery("tmux"),
 		});
 		const wire = await onPlace(pyPackages(root), "py", PY_SERVER, ssh);
 		expect(wire.unavailable).toBeUndefined();
@@ -1519,18 +1488,9 @@ describe("a pypi package on DevHub's Python", () => {
 
 	it("delivers DevHub's Python into the fake container, under its own home", async () => {
 		const state = join(scratch, "py-docker");
-		await mkdir(state, { recursive: true });
-		const docker = join(state, "docker");
-		await writeFile(docker, fakeDockerScript(state), { mode: 0o755 });
+		const docker = await fakeDocker(state);
 		await fakeContainers(state, [{ id: "b".repeat(64), name: "py" }]);
-		const toolchain = await new ContainerToolchains({
-			delivery: NO_DELIVERY,
-			docker,
-		}).toolchainFor({
-			machine: new LocalRuntime(),
-			folder: "/src/py",
-			attachment: containerAttachment({ ref: { by: "name", name: "py" } }),
-		});
+		const toolchain = await docker.named("py", new LocalRuntime(), "/src/py");
 		const wire = await onPlace(
 			pyPackages(join(scratch, "pypi-container")),
 			"py",
@@ -1675,12 +1635,9 @@ describe("a golang package, built with the place's go", () => {
 				// `FAKE_PROBE_FAILS`: the question whether it is installed fails.
 				extra["FAKE_PROBE_FAILS"] !== undefined &&
 				request.argv.some((word) => word.endsWith("devhub-package.json"))
-					? Promise.resolve({
-							code: 2,
-							signal: null,
-							stdout: Buffer.from(""),
-							stderr: Buffer.from("cat: Input/output error\n"),
-						})
+					? Promise.resolve(
+							anExecResult({ code: 2, stderr: "cat: Input/output error\n" }),
+						)
 					: local.exec(request),
 			nodeProgram: () => local.nodeProgram(),
 			environment: async () => ({
@@ -2000,18 +1957,15 @@ describe("a golang package, built with the place's go", () => {
 
 	it("builds on the fake SSH host with the host's go, under its home, and delivers nothing", async () => {
 		const root = join(scratch, "golang-ssh");
-		const ssh = new SshRuntime({
+		const ssh = fakeRuntime({
 			host: "go-box.example.com",
 			controlDirectory: join(sockets, "g"),
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: {
-				...process.env,
-				SHELL: "/bin/sh",
+				...FAKE_ENVIRONMENT,
 				HOME: remoteHome,
 				PATH: withGo(),
 			},
-			tmux: NO_DELIVERY("tmux"),
+			tmux: noDelivery("tmux"),
 		});
 		const before = fetched.length;
 		const wire = await onPlace(
@@ -2040,9 +1994,7 @@ describe("a golang package, built with the place's go", () => {
 
 	it("builds in the fake container with the container's go, under its own home", async () => {
 		const state = join(scratch, "golang-docker");
-		await mkdir(state, { recursive: true });
-		const docker = join(state, "docker");
-		await writeFile(docker, fakeDockerScript(state), { mode: 0o755 });
+		const docker = await fakeDocker(state);
 		const id = "b".repeat(64);
 		await fakeContainers(state, [{ id, name: "go-api" }]);
 		// The container's go is on its login shell's PATH, which is what DevHub
@@ -2062,14 +2014,7 @@ describe("a golang package, built with the place's go", () => {
 		} finally {
 			process.env["PATH"] = path;
 		}
-		const toolchain = await new ContainerToolchains({
-			delivery: NO_DELIVERY,
-			docker,
-		}).toolchainFor({
-			machine,
-			folder: "/src/api",
-			attachment: containerAttachment({ ref: { by: "name", name: "go-api" } }),
-		});
+		const toolchain = await docker.named("go-api", machine);
 		const root = join(scratch, "golang-container");
 		const wire = await onPlace(
 			packages(root),

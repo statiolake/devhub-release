@@ -7,7 +7,7 @@ import { DRAFT_CALLS } from "../../ipc/drafts.js";
 import type { DraftFor } from "../../model/draft.js";
 import { failureText } from "../../model/failure.js";
 import type { Drafts } from "../drafts/drafts.js";
-import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import type { Notices } from "./notices.js";
 import type { Pushes } from "./pushes.js";
 
@@ -18,7 +18,7 @@ export interface DraftCallsParts {
 }
 
 export function answerDraftCalls(
-	ipc: Pick<PageIpc, "handle" | "on">,
+	ipc: PageAnswers,
 	parts: DraftCallsParts,
 ): void {
 	const { drafts, pushes, notices } = parts;

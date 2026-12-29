@@ -2,6 +2,8 @@
  * `devhub --tell agent wait`: one Agent, any of them, all of them.
  */
 
+import { loopTurn } from "../../../../model/waiting.testKit.js";
+import type { AgentId } from "../../../../model/ids.js";
 import { anAgentId } from "../../../../model/ids.testKit.js";
 import { AgentMoves } from "../../../agent/agentMoves.js";
 import type { TellAnswer } from "../ports.js";
@@ -73,9 +75,9 @@ describe("agent wait", () => {
 			const waiting = viaSocket(service, line, coordinator).then((told) => {
 				answer = told;
 			});
-			await new Promise((resolve) => setImmediate(resolve));
+			await loopTurn();
 			moves.moved(anAgentId("another"));
-			await new Promise((resolve) => setImmediate(resolve));
+			await loopTurn();
 			expect(answer).toBeUndefined();
 
 			withAgent(ports, "aaaa1111-0000", { status: "idle" });
@@ -452,7 +454,7 @@ describe("callers DevHub did not start", () => {
 			outside,
 		);
 		const agents = (
-			waited.data as { agents: { agentId: string }[] }
+			waited.data as { agents: { agentId: AgentId }[] }
 		).agents.map((one) => one.agentId);
 		// The coordinator is an agent like any other to an outside caller.
 		expect(agents).toContain("bbbb2222-0000");

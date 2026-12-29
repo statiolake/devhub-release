@@ -5,12 +5,15 @@
  * the buffer the person is in (`ui.active`).
  */
 
+import { keymapMode } from "../core/modes";
+import { isLargeModel } from "../monaco/options";
 import type { ActiveEditorWire } from "../../ipc/extensionBroker";
 import type { RpcPeer } from "../../ipc/extensionHost";
 import { settingSourceLabel, sourceWords } from "../../model/settingCommands";
 import type { LspInfoView } from "../core/context";
 import type { OptionStore } from "../core/optionStore";
-import { isVisual, order, range } from "../core/types";
+import { asOneRange, selectionTarget } from "../core/targets";
+import { isVisual, primaryFirst, range } from "../core/types";
 import { MonacoBuffer } from "../monaco/buffer";
 import type { monaco } from "../monaco/load";
 import {
@@ -30,7 +33,6 @@ import {
   type PageHosts,
 } from "./hosts";
 import type { LanguageActivation } from "./languageActivation";
-import { isLargeModel } from "./loaded";
 
 /** What this needs of the controller (`EditorController.documentsTarget`). */
 export interface HostDocumentsTarget {
@@ -170,15 +172,15 @@ export class HostDocuments {
         // The hosts' version (`PageHosts.version`), the one `editor.edit`
         // is checked against; 0 for a buffer they do not have (large file).
         version: this.editor.hosts.version(m.buffer) ?? 0,
-        selections: m.engine.cursors.cursors.map((c) =>
-          range(...order(c.anchor, c.head)),
+        selections: primaryFirst(m.engine.cursors).map((c) =>
+          isVisual(mode)
+            ? asOneRange(
+                m.model,
+                selectionTarget(m.model, c, mode, m.model.getOptions().tabSize),
+              )
+            : range(c.head, c.head),
         ),
-        mode:
-          m.engine.awaitedLine !== undefined
-            ? "cmdline"
-            : isVisual(mode)
-              ? "visual"
-              : mode,
+        mode: m.engine.awaitedLine !== undefined ? "cmdline" : keymapMode(mode),
         settings: this.extensionSettingsIn(m.buffer, m.window),
       };
     }

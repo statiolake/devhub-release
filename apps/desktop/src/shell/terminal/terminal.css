@@ -30,7 +30,6 @@
   align-items: flex-start;
   justify-content: flex-start;
   min-height: 0;
-  background: var(--terminal-background, var(--surface));
 }
 
 /* A state sits over the panes rather than beside them, and covers the dead

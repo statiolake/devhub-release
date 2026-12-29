@@ -33,17 +33,22 @@
  * when the person moves the mouse over the page.
  */
 
+import { sameJson } from "../../model/jsonValue.js";
 import { failureStack } from "../../model/failure.js";
-import type { DebuggerMux } from "./debuggerMux.js";
-import { boxOf, type DomNodeRef } from "./pagePoint.js";
+import {
+	boxOf,
+	type DomNodeRef,
+	type Point as PagePoint,
+} from "./pagePoint.js";
+import type { BrowserTab } from "./types.js";
 import type { CursorState } from "../../ipc/pageOverlay.js";
-import type { LayoutRect } from "../../model/geometry.js";
+import type { LayoutRect, Point } from "../../model/geometry.js";
 
-/** What one Agent command says about where it looks or acts. */
+/** What one Agent command says about where it looks or acts, a place in the page's own pixels. */
 export type CursorGesture =
-	| { readonly kind: "point"; readonly x: number; readonly y: number }
-	| { readonly kind: "press"; readonly x: number; readonly y: number }
-	| { readonly kind: "scroll"; readonly x: number; readonly y: number }
+	| (PagePoint & { readonly kind: "point" })
+	| (PagePoint & { readonly kind: "press" })
+	| (PagePoint & { readonly kind: "scroll" })
 	| { readonly kind: "type" }
 	| { readonly kind: "target"; readonly node: DomNodeRef }
 	| { readonly kind: "look" };
@@ -53,7 +58,7 @@ export function gestureOf(
 	method: string,
 	params: Readonly<Record<string, unknown>>,
 ): CursorGesture | undefined {
-	const at = (): { x: number; y: number } | undefined => {
+	const at = (): PagePoint | undefined => {
 		const x = params["x"];
 		const y = params["y"];
 		return typeof x === "number" && typeof y === "number"
@@ -121,8 +126,8 @@ export const ARRIVAL_SLACK_MS = 2_000;
  * Nothing drawn before (its first appearance) or a nudge is at once.
  */
 export function glideMs(
-	from: { readonly x: number; readonly y: number } | undefined,
-	to: { readonly x: number; readonly y: number } | undefined,
+	from: Point | undefined,
+	to: Point | undefined,
 ): number {
 	if (from === undefined || to === undefined) return 0;
 	const distance = Math.hypot(to.x - from.x, to.y - from.y);
@@ -140,10 +145,7 @@ function waitsForCursor(gesture: CursorGesture): boolean {
 	);
 }
 
-function far(
-	a: { readonly x: number; readonly y: number } | undefined,
-	b: { readonly x: number; readonly y: number },
-): boolean {
+function far(a: Point | undefined, b: Point): boolean {
 	return a === undefined || Math.hypot(a.x - b.x, a.y - b.y) >= NUDGE_PX;
 }
 
@@ -153,21 +155,13 @@ const TYPING_MS = 700;
 /** How often an element followed is measured again (the page may scroll). */
 const FOLLOW_MS = 120;
 
-/** What the overlay needs of the tab it is over. */
-export interface CursorTab {
-	readonly contents: Electron.WebContents;
-	readonly mux: DebuggerMux;
-	/** The zoom its document is drawn at, DevHub's (`zoom.ts`); 1 when unset. */
-	readonly zoom?: number;
-}
-
 /**
  * One Workspace browser's overlay: what the document draws over the tab in
  * front, for the Agent's cursor on that tab. This holds it and says it
  * (`output`); the document draws it.
  */
 export class AgentCursor {
-	private tab: CursorTab | undefined;
+	private tab: BrowserTab | undefined;
 	private onScreen = false;
 	private state: CursorState = {
 		shown: false,
@@ -200,15 +194,15 @@ export class AgentCursor {
 		| undefined;
 	/** The number of the last glide. */
 	private glides = 0;
-	private readonly unsubscribe = new Map<CursorTab, () => void>();
+	private readonly unsubscribe = new Map<BrowserTab, () => void>();
 	/** The gestures heard, drawn in turn (`watch`). */
 	private gestures: Promise<void> = Promise.resolve();
-	private readonly driving: (tab: CursorTab) => boolean;
+	private readonly driving: (tab: BrowserTab) => boolean;
 	private readonly output: (state: CursorState, glide: Glide) => void;
 
 	constructor(options: {
 		/** An Agent operates this tab now (`WorkspaceBrowserImpl.operated`). */
-		readonly driving: (tab: CursorTab) => boolean;
+		readonly driving: (tab: BrowserTab) => boolean;
 		/**
 		 * What the document is to draw now, the cursor gliding as `glide`
 		 * says; the document says back when it is drawn at its end (`arrived`).
@@ -225,13 +219,13 @@ export class AgentCursor {
 	}
 
 	/** Hear a tab's Agent commands. */
-	watch(tab: CursorTab): void {
+	watch(tab: BrowserTab): void {
 		if (this.unsubscribe.has(tab)) return;
 		this.unsubscribe.set(
 			tab,
-			tab.mux.onAgentCommand((method, params, sessionId) => {
+			tab.mux.onAgentCommand((method, params, cdpSession) => {
 				// A frame's own session is not the page's coordinates.
-				if (sessionId !== undefined) return;
+				if (cdpSession !== undefined) return;
 				const gesture = gestureOf(method, params);
 				if (gesture === undefined) return undefined;
 				// One after another, in the order they were sent: each may ask
@@ -252,14 +246,14 @@ export class AgentCursor {
 		);
 	}
 
-	forget(tab: CursorTab): void {
+	forget(tab: BrowserTab): void {
 		this.unsubscribe.get(tab)?.();
 		this.unsubscribe.delete(tab);
 		if (this.tab === tab) this.reset();
 	}
 
 	/** The tab in front, and whether its page is on screen. */
-	place(tab: CursorTab | undefined, onScreen: boolean): void {
+	place(tab: BrowserTab | undefined, onScreen: boolean): void {
 		if (tab !== this.tab) this.reset();
 		this.tab = tab;
 		this.onScreen = onScreen;
@@ -319,7 +313,19 @@ export class AgentCursor {
 		};
 	}
 
-	private async gesture(tab: CursorTab, gesture: CursorGesture): Promise<void> {
+	/** The cursor at the page's point `at`, in the window's pixels. */
+	private async pointAt(at: Point, zoom: number): Promise<Point> {
+		const point = { x: at.x * zoom, y: at.y * zoom };
+		// Off the element it was on: no longer followed there.
+		if (far(this.state.cursor, point)) this.anchor = undefined;
+		await this.moveTo(point);
+		return point;
+	}
+
+	private async gesture(
+		tab: BrowserTab,
+		gesture: CursorGesture,
+	): Promise<void> {
 		if (tab !== this.tab) return;
 		this.personHere = false;
 		// Back on screen where it was last, if it went (the Agent paused, the
@@ -328,17 +334,11 @@ export class AgentCursor {
 		const zoom = tab.zoom ?? 1;
 		switch (gesture.kind) {
 			case "point":
-			case "scroll": {
-				const point = { x: gesture.x * zoom, y: gesture.y * zoom };
-				// Off the element it was on: no longer followed there.
-				if (far(this.state.cursor, point)) this.anchor = undefined;
-				await this.moveTo(point);
+			case "scroll":
+				await this.pointAt(gesture, zoom);
 				break;
-			}
 			case "press": {
-				const point = { x: gesture.x * zoom, y: gesture.y * zoom };
-				if (far(this.state.cursor, point)) this.anchor = undefined;
-				await this.moveTo(point);
+				const point = await this.pointAt(gesture, zoom);
 				const anchor = this.anchor;
 				const box =
 					anchor === undefined ? undefined : await this.box(tab, anchor.node);
@@ -412,7 +412,7 @@ export class AgentCursor {
 	 * Glide to `point` and answer when the cursor is drawn there — at once
 	 * when nobody can see it glide (not shown, its page not on screen).
 	 */
-	private async moveTo(point: { x: number; y: number }): Promise<void> {
+	private async moveTo(point: Point): Promise<void> {
 		const arrival = this.render({ ...this.state, cursor: point });
 		// Its first appearance is where it first acts.
 		this.sync();
@@ -457,14 +457,13 @@ export class AgentCursor {
 				};
 			}
 		} else if (next.box !== undefined) next = { ...next, box: undefined };
-		if (JSON.stringify(next) !== JSON.stringify(this.state))
-			void this.render(next);
+		if (!sameJson(next, this.state)) void this.render(next);
 		if (this.anchor === undefined && !typing && next.box === undefined)
 			this.stopFollowing();
 	}
 
 	private async box(
-		tab: CursorTab,
+		tab: BrowserTab,
 		node: DomNodeRef,
 	): Promise<LayoutRect | undefined> {
 		if (tab.contents.isDestroyed()) return undefined;
@@ -482,7 +481,7 @@ export class AgentCursor {
 		}
 	}
 
-	private async label(tab: CursorTab, node: DomNodeRef): Promise<string> {
+	private async label(tab: BrowserTab, node: DomNodeRef): Promise<string> {
 		try {
 			const { nodes } = (await tab.mux.internal(
 				"Accessibility.getPartialAXTree",
@@ -563,6 +562,6 @@ export interface Glide {
 	readonly n: number;
 }
 
-function centre(box: LayoutRect): { x: number; y: number } {
+function centre(box: LayoutRect): Point {
 	return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }

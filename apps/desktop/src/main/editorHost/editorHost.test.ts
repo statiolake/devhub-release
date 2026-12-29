@@ -1,3 +1,4 @@
+import type { WorkspaceId } from "../../model/ids.js";
 import type { Workspace } from "../../model/workspace.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -13,6 +14,7 @@ import { EditorHost, type EditorHostPorts } from "./editorHost.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { EDITOR_FILE_CALLS } from "../../ipc/editorFiles.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+import { heardIpc } from "../pageIpc.testKit.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
@@ -49,7 +51,7 @@ function host(...pages: RegionInstance[]) {
 			}),
 		git: {
 			follow: () => () => undefined,
-			touched: (workspaceId: string) => {
+			touched: (workspaceId: WorkspaceId) => {
 				touched.push(workspaceId);
 			},
 			arrived: () => undefined,
@@ -71,37 +73,15 @@ function host(...pages: RegionInstance[]) {
 			unsavedTold += 1;
 		},
 	});
-	const listeners = new Map<
-		string,
-		(event: unknown, ...args: unknown[]) => void
-	>();
-	const handlers = new Map<
-		string,
-		(event: unknown, ...args: unknown[]) => unknown
-	>();
+	const heard = heardIpc();
 	const editors = new EditorHost(ports);
-	editors.install(
-		fakeOf("PageIpc", {
-			handle: (channel: string, handler: never) => {
-				handlers.set(channel, handler);
-			},
-			on: (channel: string, listener: never) => {
-				listeners.set(channel, listener);
-			},
-		}),
-		() => undefined,
-	);
+	editors.install(heard.ipc, () => undefined);
 	// The window's document says it, naming the Editor it is about.
 	const say = (page: RegionInstance, channel: string, value: unknown) => {
-		const listener = listeners.get(channel);
-		if (listener === undefined) throw new Error(`no listener on ${channel}`);
-		listener({ sender: {} }, page.id, value);
+		heard.tell({}, { channel }, page.id, value);
 	};
-	const ask = (page: RegionInstance, channel: string, ...args: unknown[]) => {
-		const handler = handlers.get(channel);
-		if (handler === undefined) throw new Error(`no handler on ${channel}`);
-		return handler({ sender: {} }, page.id, ...args);
-	};
+	const ask = (page: RegionInstance, channel: string, ...args: unknown[]) =>
+		heard.ask({}, { channel }, page.id, ...args);
 	return {
 		editors,
 		reported,
@@ -147,8 +127,11 @@ describe("a command that waits for a file", () => {
 		// `ssh:-` is no host there can be: its wait cannot be ended, which keeps
 		// no other from its end, and nothing here is removed for it.
 		const said = vi.spyOn(console, "error").mockReturnValue(undefined);
-		editors.open("w1", open, { marker: other, machine: machineOfHost("-") });
-		editors.open("w1", open, { marker, machine: THIS_MACHINE });
+		editors.open(aWorkspaceId("w1"), open, {
+			marker: other,
+			machine: machineOfHost("-"),
+		});
+		editors.open(aWorkspaceId("w1"), open, { marker, machine: THIS_MACHINE });
 		say(page, EDITOR_CALLS.tellEditorClosed.channel, "/w/a.md");
 		await vi.waitFor(() => {
 			expect(existsSync(marker)).toBe(false);
@@ -176,9 +159,9 @@ describe("what a Workspace's Editor holds unsaved", () => {
 		const { editors, say, unsavedTold } = host(page);
 		say(page, EDITOR_CALLS.backupEditorBuffer.channel, backup("/w/a.md"));
 		say(page, EDITOR_CALLS.tellEditorModified.channel, ["b.md"]);
-		expect(editors.unsaved("w1")).toEqual(["b.md"]);
+		expect(editors.unsaved(aWorkspaceId("w1"))).toEqual(["b.md"]);
 		say(page, EDITOR_CALLS.tellEditorModified.channel, []);
-		expect(editors.unsaved("w1")).toEqual([]);
+		expect(editors.unsaved(aWorkspaceId("w1"))).toEqual([]);
 		expect(unsavedTold()).toBe(2);
 	});
 
@@ -187,9 +170,9 @@ describe("what a Workspace's Editor holds unsaved", () => {
 		const { editors, say } = host(page);
 		say(page, EDITOR_CALLS.backupEditorBuffer.channel, backup("/w/a.md"));
 		say(page, EDITOR_CALLS.backupEditorBuffer.channel, backup());
-		expect(editors.unsaved("w1")).toEqual(["/w/a.md", "[無名]"]);
-		editors.workspaceClosed("w1");
-		expect(editors.unsaved("w1")).toEqual([]);
+		expect(editors.unsaved(aWorkspaceId("w1"))).toEqual(["/w/a.md", "[無名]"]);
+		editors.workspaceClosed(aWorkspaceId("w1"));
+		expect(editors.unsaved(aWorkspaceId("w1"))).toEqual([]);
 	});
 });
 

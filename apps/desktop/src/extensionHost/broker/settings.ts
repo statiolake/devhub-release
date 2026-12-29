@@ -4,43 +4,36 @@
  * them, and `settings.set`, which sets one for this run.
  */
 
-import { isJsonObject } from "../../model/jsonValue.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { isJsonObject, sameJson } from "../../model/jsonValue.js";
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import {
   type BrokerExtension,
   PART_CALL_TIMEOUT_MS,
 } from "../../ipc/extensionBroker.js";
-import type { RpcPeer } from "../../ipc/extensionHost.js";
+import { type RpcPeer, refused } from "../../ipc/extensionHost.js";
 import {
   extensionPartSettings,
   extensionSettingKey,
   type PartSettingsWire,
+  settingNotDeclared,
 } from "../../model/extensions/extensionSettings.js";
 import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
 import {
   type LayerValues,
   type SettingValue,
   settingRefusal,
+  NO_VALUES,
 } from "../../model/settingLayers.js";
-import { refused, type Caller } from "../../ipc/extensionAccess.js";
+import type { Caller } from "../../ipc/extensionAccess.js";
 import type { Service } from "./access.js";
 import type { Subscriptions } from "./subscriptions.js";
+import type { PlacedPart } from "../../ipc/extensionBroker.js";
+import { placedPartKey } from "./placedPart.js";
 
 /** `#trees`' key for the person's tree (no Workspace id is empty). */
 const PERSON_TREE = "";
-
-/** One part in one place. */
-interface GivenTo {
-  readonly repository: string;
-  readonly role: PartRole;
-  /** `null` for a `ui` part. */
-  readonly workspace: string | null;
-}
-
-function keyOf({ repository, role, workspace }: GivenTo): string {
-  return JSON.stringify([repository, role, workspace]);
-}
 
 /** What the settings need of the broker. */
 export interface SettingsBroker extends Pick<Subscriptions, "publish"> {
@@ -48,19 +41,19 @@ export interface SettingsBroker extends Pick<Subscriptions, "publish"> {
   main(): RpcPeer;
   extension(repository: string): BrokerExtension | undefined;
   /** The Workspace a caller serves; a `ui` part's is the page that last activated it. */
-  workspaceOf(caller: Caller): string | null;
+  workspaceOf(caller: Caller): WorkspaceId | null;
   /** The parts there are. */
-  running(): Iterable<GivenTo>;
+  running(): Iterable<PlacedPart>;
   setBufferSetting(
     caller: Caller,
-    workspace: string,
+    workspace: WorkspaceId,
     file: string,
     key: string,
     value: boolean | number | string | null,
   ): Promise<void>;
   /** A Workspace's tree is another one than before. */
   treeChanged(
-    workspace: string,
+    workspace: WorkspaceId,
     settings: { readonly [key: string]: JsonValue },
   ): void;
 }
@@ -74,7 +67,7 @@ export class BrokerSettings {
    */
   readonly #trees = new Map<string, { readonly [key: string]: JsonValue }>();
   /** The settings' run-time layer main told (`broker/runSettings`): over the trees. */
-  #run: LayerValues = { global: {}, languages: {} };
+  #run: LayerValues = NO_VALUES;
   /** What each part was last given of its settings, as JSON (`keyOf`). */
   readonly #given = new Map<string, string>();
 
@@ -90,7 +83,7 @@ export class BrokerSettings {
       const { manifest } = caller.extension;
       if (typeof name !== "string" || !Object.hasOwn(manifest.settings, name))
         throw refused(
-          `${JSON.stringify(name)} is not a setting of ${manifest.name}: its manifest declares ${Object.keys(manifest.settings).join(", ") || "none"}`,
+          settingNotDeclared(name, manifest.name, manifest.settings),
         );
       const at = isJsonObject(options)
         ? (options as { readonly [key: string]: JsonValue })
@@ -142,17 +135,14 @@ export class BrokerSettings {
 
   /** Main told a Workspace's tree. */
   workspaceTree(
-    workspace: string,
+    workspace: WorkspaceId,
     settings: { readonly [key: string]: JsonValue },
   ): void {
     const before = this.#trees.get(workspace);
     this.#trees.set(workspace, settings);
     // Main tells a tree each time one is read (`#treeFor`); a part hears
     // only a change, and the first tree told changes nothing it was given.
-    if (
-      before !== undefined &&
-      JSON.stringify(before) !== JSON.stringify(settings)
-    )
+    if (before !== undefined && !sameJson(before, settings))
       this.#ports.treeChanged(workspace, settings);
     this.mayHaveChanged();
   }
@@ -180,7 +170,7 @@ export class BrokerSettings {
   async give(
     extension: BrokerExtension,
     role: PartRole,
-    workspace: string | null,
+    workspace: WorkspaceId | null,
   ): Promise<PartSettingsWire> {
     const key = workspace ?? PERSON_TREE;
     const held = this.#trees.get(key);
@@ -196,7 +186,7 @@ export class BrokerSettings {
   #now(
     extension: BrokerExtension,
     role: PartRole,
-    workspace: string | null,
+    workspace: WorkspaceId | null,
   ): PartSettingsWire {
     const settings = extensionPartSettings(
       extension.manifest,
@@ -204,7 +194,7 @@ export class BrokerSettings {
       this.#run,
     );
     this.#given.set(
-      keyOf({ repository: extension.repository, role, workspace }),
+      placedPartKey({ repository: extension.repository, role, workspace }),
       JSON.stringify(settings),
     );
     return settings;
@@ -217,7 +207,7 @@ export class BrokerSettings {
    */
   mayHaveChanged(): void {
     for (const instance of this.#ports.running()) {
-      const was = this.#given.get(keyOf(instance));
+      const was = this.#given.get(placedPartKey(instance));
       const extension = this.#ports.extension(instance.repository);
       if (was === undefined || extension === undefined) continue;
       const settings = this.#now(extension, instance.role, instance.workspace);
@@ -226,9 +216,7 @@ export class BrokerSettings {
         "settings.onDidChange",
         [settings as unknown as JsonValue],
         (subscription) =>
-          subscription.repository === instance.repository &&
-          subscription.role === instance.role &&
-          subscription.workspace === instance.workspace,
+          placedPartKey(subscription) === placedPartKey(instance),
       );
     }
   }

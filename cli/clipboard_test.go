@@ -69,7 +69,7 @@ func TestClipboardMovesSixteenMiBAndRefusesMore(t *testing.T) {
 	}
 	requests()
 	code, _, stderr := run(t, []string{"clipboard", "copy"}, hostEnv(socket), big+"x", false)
-	if code != 1 || !strings.Contains(stderr, "16 MiB を超えている") {
+	if code != 1 || !strings.Contains(stderr, "16 MB を超えている") {
 		t.Fatalf("over: %d %q", code, stderr)
 	}
 	if seen := requests(); len(seen) != 0 {

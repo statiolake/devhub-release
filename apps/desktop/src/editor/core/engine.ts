@@ -35,12 +35,13 @@
 import { replaceMode } from "./insert/replace";
 import { insertBefore } from "./actions/insertEntry";
 import { resolveWantX } from "./run";
+import { vimError } from "../../model/vimErrors";
 import { failureText } from "../../model/failure";
 import type { ShellOutcome } from "../../model/shellRequest";
 import { isPlainChar } from "../../model/vimKeys";
 import type { TextBuffer } from "./buffer";
 import { UNRESOLVED } from "./change";
-import { clamp, normalise } from "./cursors";
+import { clampSet, normalise } from "./cursors";
 import {
   typedText,
   parseKeys,
@@ -66,7 +67,7 @@ import {
 } from "./parser";
 import { bindingOf, type KeyedEntry } from "./keymapTables";
 import { keyNotation } from "./entryKeys";
-import { graphemes, nextGrapheme, previousGrapheme } from "./text";
+import { nextGrapheme, previousGrapheme } from "./text";
 import {
   type CmdlineKind,
   cmdlineKey,
@@ -75,13 +76,22 @@ import {
   type CmdlineState,
 } from "./cmdline";
 import { lineStart } from "./ex/parse";
-import type { HookEvent, InsertOptions, CommandQuestion } from "./context";
+import type {
+  HookEvent,
+  InsertOptions,
+  CommandQuestion,
+  BreaksUndo,
+} from "./context";
 import { insertedText, withCount, type InsertLogItem } from "./repeat";
 import { NO_CLOCK, type EngineClock, type PendingAnswer } from "./pending";
 import {
+  primaryOf,
   isTyping,
   isVisual,
+  oneCaret,
   placesOf,
+  pos,
+  posEquals,
   type CursorPlaces,
   type CursorSet,
   type Key,
@@ -94,12 +104,14 @@ import {
   type FeedOptions,
   type EngineCore,
   type KeyHandoff,
+  takesNoKeys,
   type Executor,
   EngineShared,
   type CommandWait,
   type FedRun,
   type WaitingFor,
 } from "./engineCore";
+import { limitLength } from "../../model/amounts";
 
 /** How deep fed keys may feed keys (a macro running itself): Vim's 'maxmapdepth'. */
 const MAX_FEED_DEPTH = 1000;
@@ -240,16 +252,12 @@ export class Engine implements EngineCore {
     this.clock = options.clock ?? NO_CLOCK;
     this.wake = options.wake ?? ((f) => f());
     this.mode_ = options.mode ?? "normal";
-    const places = options.cursors ?? {
-      cursors: [
-        {
-          head: { lineNumber: 1, column: 1 },
-          anchor: { lineNumber: 1, column: 1 },
-        },
-      ],
-      primary: 0,
-    };
-    this.cursorSet = clamp(this.buffer, this.placesToSet(places), this.modeNow);
+    const places = options.cursors ?? oneCaret(pos(1, 1));
+    this.cursorSet = clampSet(
+      this.buffer,
+      this.placesToSet(places),
+      this.modeNow,
+    );
     // Begun in insert or replace mode, its insert is there from the start:
     // what is typed is logged, and `<Esc>` ends it, as after `i`.
     if (isTyping(this.mode_))
@@ -311,13 +319,15 @@ export class Engine implements EngineCore {
     return awaitedLine(this.parser);
   }
 
+  /** Whether a command is part typed, or its line awaited: the next key is that command's. */
+  get inCommand(): boolean {
+    return this.pending || this.awaitedLine !== undefined;
+  }
+
   /** Whether the next key starts a command: plain normal mode, with nothing part typed, asked or awaited. */
   get idle(): boolean {
     return (
-      this.mode === "normal" &&
-      !this.pending &&
-      this.question === undefined &&
-      this.awaitedLine === undefined
+      this.mode === "normal" && !this.inCommand && this.question === undefined
     );
   }
 
@@ -388,7 +398,7 @@ export class Engine implements EngineCore {
     if (!wait) throw new Error("engine: interrupt with no command waiting");
     wait.cancel();
     wait.engine.answerWait(wait, () => {
-      wait.engine.messageNow = { text: "割込まれました", error: true };
+      wait.engine.messageNow = { text: vimError.interrupted, error: true };
       return false;
     });
   }
@@ -398,16 +408,33 @@ export class Engine implements EngineCore {
     if (this.shared.wait?.engine === this) this.withdrawWait();
   }
 
+  /** A wait of this engine's, just begun: one at a time. */
+  private newWait(
+    asks: Pick<
+      CommandWait,
+      "kind" | "about" | "cancel" | "stale" | "ignoreChanges"
+    >,
+  ): CommandWait {
+    if (this.shared.wait)
+      throw new Error("engine: a command is waiting already");
+    return {
+      ...asks,
+      engine: this,
+      version: undefined,
+      busy: false,
+      timers: [],
+      record: undefined,
+      rest: [],
+    };
+  }
+
   suspendForShell(
     start: (done: (outcome: ShellOutcome) => void) => { cancel(): void },
     resume: (outcome: ShellOutcome) => boolean,
   ): boolean {
     if (this.fed) return false;
-    if (this.shared.wait)
-      throw new Error("engine: a command is waiting already");
     let started = false;
-    const wait: CommandWait = {
-      engine: this,
+    const wait = this.newWait({
       kind: "shell",
       about: undefined,
       cancel: () => {
@@ -415,12 +442,7 @@ export class Engine implements EngineCore {
       },
       stale: "E: シェルコマンドの実行中にテキストが変更されました",
       ignoreChanges: false,
-      version: undefined,
-      busy: false,
-      timers: [],
-      record: undefined,
-      rest: [],
-    };
+    });
     const job = start((outcome) => {
       if (!started) {
         throw new Error("engine: the shell answered before it had started");
@@ -439,11 +461,7 @@ export class Engine implements EngineCore {
     resume: (value: T) => boolean,
     ignoreChanges = false,
   ): void {
-    if (this.shared.wait)
-      throw new Error("engine: a command is waiting already");
-    this.holdUndo();
-    const wait: CommandWait = {
-      engine: this,
+    const wait = this.newWait({
       kind: "result",
       about: { server: pending.server, what: pending.what },
       cancel: () => {
@@ -451,12 +469,8 @@ export class Engine implements EngineCore {
       },
       stale: `E: ${pending.server} を待つ間にバッファが変更されました`,
       ignoreChanges,
-      version: undefined,
-      busy: false,
-      timers: [],
-      record: undefined,
-      rest: [],
-    };
+    });
+    this.holdUndo();
     this.shared.wait = wait;
     const failing = (text: string) => () => {
       this.messageNow = { text, error: true };
@@ -486,7 +500,6 @@ export class Engine implements EngineCore {
       }),
     );
     if (deadlineMs === "none") return;
-    const seconds = deadlineMs / 1000;
     wait.timers.push(
       this.clock.after(deadlineMs, () => {
         this.wake(() => {
@@ -495,7 +508,7 @@ export class Engine implements EngineCore {
           this.answerWait(
             wait,
             failing(
-              `E: ${pending.server} が ${pending.what} に ${String(seconds)} 秒以内に応答しませんでした`,
+              `E: ${pending.server} が ${pending.what} に ${limitLength(deadlineMs)}以内に応答しませんでした`,
             ),
           );
         });
@@ -561,7 +574,7 @@ export class Engine implements EngineCore {
   private goOn(rest: readonly FedRun[]): void {
     for (const run of rest) {
       const there = this.elsewhere();
-      if (there !== undefined && "error" in there) {
+      if (takesNoKeys(there)) {
         this.messageNow = { text: there.error, error: true };
         this.failedNow = true;
         this.dropHeld();
@@ -579,7 +592,7 @@ export class Engine implements EngineCore {
       // The current window cannot take keys now (its file is being read,
       // after `gd` into it): the page takes the rest (`leftHeld`).
       const there = this.elsewhere();
-      if (there !== undefined && "error" in there) return;
+      if (takesNoKeys(there)) return;
       (there ?? this).takeHeld();
     }
   }
@@ -614,7 +627,7 @@ export class Engine implements EngineCore {
     const item = this.shared.held.shift();
     if (item === undefined) return;
     if ("commit" in item) {
-      this.recordKeys(graphemes(item.commit).map((g) => g.text));
+      this.recordKeys(typedText(item.commit));
       // Monaco types a commit in insert mode before the engine hears it.
       const inserting = isTyping(this.modeNow);
       if (inserting && !this.awaitsChar) this.view.insert.type(item.commit);
@@ -760,11 +773,17 @@ export class Engine implements EngineCore {
       const [first] = entry.keys;
       const keys = first === undefined ? [] : parseKeys(keyNotation(first));
       this.recordKeys(keys);
-      if (this.session && isTyping(this.modeNow))
-        this.session.log.push(...keys.map((key) => ({ key })));
+      this.typedLog?.push(...keys.map((key) => ({ key })));
       const { command } = this.press(this.parser, bindingOf(entry), keys);
       if (command) this.run(command);
     });
+  }
+
+  /** What the insert typed so far, where what is typed now is its: a text is typed, and not by `.`. */
+  private get typedLog(): InsertLogItem[] | undefined {
+    return this.replaying || !isTyping(this.modeNow)
+      ? undefined
+      : this.session?.log;
   }
 
   /** One key, typed or fed. */
@@ -773,9 +792,7 @@ export class Engine implements EngineCore {
       this.escape();
       return;
     }
-    if (this.session && !this.replaying && isTyping(this.modeNow)) {
-      this.session.log.push({ key });
-    }
+    this.typedLog?.push({ key });
     const result = step(
       this.parser,
       key,
@@ -785,14 +802,8 @@ export class Engine implements EngineCore {
     );
     // A binding of the person's in insert mode: its keys are no part of
     // what the insert typed; what it feeds is, as it is typed.
-    if (
-      result.command?.kind === "feed" &&
-      this.session &&
-      !this.replaying &&
-      isTyping(this.modeNow)
-    ) {
-      this.session.log.splice(-result.command.keys.length);
-    }
+    if (result.command?.kind === "feed")
+      this.typedLog?.splice(-result.command.keys.length);
     const command = this.take(result);
     if (command) this.run(command);
   }
@@ -811,8 +822,7 @@ export class Engine implements EngineCore {
       this.shared.absentSaid.add(absent);
       this.messageNow = { text: `E: ${absent}`, error: true };
     }
-    if (this.oneCommand !== undefined && this.modeNow === "normal")
-      this.backToInsert();
+    this.oneCommandDone();
     return undefined;
   }
 
@@ -854,7 +864,7 @@ export class Engine implements EngineCore {
     if (wait || this.asked) return;
     if (this.modeNow === "insert") this.typedNow = text;
     this.guard(() => {
-      this.recordKeys(graphemes(text).map((g) => g.text));
+      this.recordKeys(typedText(text));
       this.processCommit(text);
     });
   }
@@ -869,13 +879,8 @@ export class Engine implements EngineCore {
       if (isTyping(this.modeNow)) {
         // Monaco has typed it: log it, take the cursors it left, and run
         // the mode's <Commit> entry, if it has one (replace mode overwrites).
-        if (this.session && !this.replaying)
-          this.session.log.push({ commit: text });
-        this.cursorSet = clamp(
-          this.buffer,
-          this.placesToSet(this.insert.cursors()),
-          this.modeNow,
-        );
+        this.typedLog?.push({ commit: text });
+        this.takeInsertCursors();
         const found = this.keymap.lookup(
           keymapMode(this.modeNow),
           [COMMIT_KEY],
@@ -963,11 +968,7 @@ export class Engine implements EngineCore {
       return;
     }
     this.guard(() => {
-      const selects = places.cursors.some(
-        (c) =>
-          c.head.lineNumber !== c.anchor.lineNumber ||
-          c.head.column !== c.anchor.column,
-      );
+      const selects = places.cursors.some((c) => !posEquals(c.head, c.anchor));
       // A selection made in insert mode is Vim's (insert) VISUAL: the
       // insert waits, as for `i_CTRL-O v`, and comes back after the visual
       // command or <Esc>.
@@ -991,12 +992,7 @@ export class Engine implements EngineCore {
       this.parser = INITIAL;
       this.setCursors(this.placesToSet(places));
       // A click that ends (insert) VISUAL: back to the insert there.
-      if (
-        !selects &&
-        this.oneCommand !== undefined &&
-        this.modeNow === "normal"
-      )
-        this.backToInsert();
+      if (!selects) this.oneCommandDone();
     });
   }
 
@@ -1013,11 +1009,11 @@ export class Engine implements EngineCore {
     }
     let set = this.cursorSet;
     if (leavingVisual) set = collapse(set);
-    this.cursorSet = clamp(this.buffer, set, next);
+    this.cursorSet = clampSet(this.buffer, set, next);
   }
 
   setCursors(set: CursorSet): void {
-    this.cursorSet = clamp(this.buffer, set, this.modeNow);
+    this.cursorSet = clampSet(this.buffer, set, this.modeNow);
   }
 
   placesToSet(places: CursorPlaces): CursorSet {
@@ -1032,6 +1028,10 @@ export class Engine implements EngineCore {
       })),
       primary: places.primary,
     };
+  }
+
+  takeInsertCursors(): void {
+    this.setCursors(this.placesToSet(this.insert.cursors()));
   }
 
   /**
@@ -1075,7 +1075,7 @@ export class Engine implements EngineCore {
    * CTRL-U are default mappings there that end the step first. Keys read
    * without mappings have none.
    */
-  breakUndo(by: "edit" | "cursor"): void {
+  breakUndo(by: BreaksUndo): void {
     if (by === "edit" ? this.bare : this.fed) return;
     // Not `undoStop`: a macro and `:normal` keep one step but for this.
     this.buffer.pushStackElement();
@@ -1145,7 +1145,7 @@ export class Engine implements EngineCore {
           : undefined,
       );
       this.modeNow = "normal";
-      this.cursorSet = clamp(this.buffer, this.cursorSet, "normal");
+      this.cursorSet = clampSet(this.buffer, this.cursorSet, "normal");
       const then = this.oneCommandThen;
       this.oneCommandThen = [];
       if (then.length > 0) {
@@ -1154,14 +1154,7 @@ export class Engine implements EngineCore {
         try {
           for (const [index, key] of then.entries()) {
             this.processKey(key);
-            const wait = this.shared.wait;
-            if (wait) {
-              wait.rest.push({
-                keys: then.slice(index + 1),
-                noremap: this.noremapNow,
-              });
-              break;
-            }
+            if (this.suspendAt(then, index)) break;
           }
         } finally {
           this.feeding--;
@@ -1169,13 +1162,7 @@ export class Engine implements EngineCore {
       }
       return;
     }
-    if (
-      interrupted &&
-      this.oneCommand !== undefined &&
-      this.modeNow === "normal"
-    ) {
-      this.backToInsert();
-    }
+    if (interrupted) this.oneCommandDone();
     if (this.replaying || outcome.failed || !outcome.repeatable) return;
     const record = outcome.record ?? command;
     if (this.session && this.session !== before) this.session.command = record;
@@ -1256,17 +1243,19 @@ export class Engine implements EngineCore {
     this.view.showCursors(this.cursorSet, this.modeNow);
   }
 
+  /** What only an insert session does (`what`), asked of the engine elsewhere, is a defect of who asked. */
+  private mustInsert(what: string): void {
+    if (!this.session || !isTyping(this.modeNow))
+      throw new Error(`engine: ${what} outside insert mode`);
+  }
+
   logAs(items: readonly InsertLogItem[]): void {
-    if (!this.session || !isTyping(this.modeNow)) {
-      throw new Error("engine: logAs outside insert mode");
-    }
+    this.mustInsert("logAs");
     this.loggedAs = items;
   }
 
   restartInsert(): void {
-    if (!this.session || !isTyping(this.modeNow)) {
-      throw new Error("engine: restartInsert outside insert mode");
-    }
+    this.mustInsert("restartInsert");
     this.restartAsked = true;
   }
 
@@ -1296,11 +1285,15 @@ export class Engine implements EngineCore {
   }
 
   oneNormalCommand(then: readonly Key[] = []): void {
-    if (!this.session || !isTyping(this.modeNow)) {
-      throw new Error("engine: oneNormalCommand outside insert mode");
-    }
+    this.mustInsert("oneNormalCommand");
     this.oneCommandAsked = true;
     this.oneCommandThen = then;
+  }
+
+  /** `i_CTRL-O`'s one command is over once the mode is normal again: back to the insert, where there is one. */
+  private oneCommandDone(): void {
+    if (this.oneCommand !== undefined && this.modeNow === "normal")
+      this.backToInsert();
   }
 
   /** Back from `i_CTRL-O`'s command to the insert it interrupted. */
@@ -1327,7 +1320,7 @@ export class Engine implements EngineCore {
       const head = { lineNumber: c.head.lineNumber, column: text.length + 1 };
       return { ...c, head, anchor: head };
     });
-    this.cursorSet = clamp(this.buffer, { ...set, cursors }, back);
+    this.cursorSet = clampSet(this.buffer, { ...set, cursors }, back);
     this.syncInsertCursors();
   }
 
@@ -1383,7 +1376,7 @@ export class Engine implements EngineCore {
         this.shared
           .stepsFrom(this.buffer.id)
           .get(this.buffer.getAlternativeVersionId());
-      this.cursorSet = clamp(
+      this.cursorSet = clampSet(
         this.buffer,
         this.placesToSet(started || places),
         this.modeNow,
@@ -1455,7 +1448,7 @@ export class Engine implements EngineCore {
           this.session === undefined
         ) {
           const there = this.elsewhere();
-          if (there !== undefined && "error" in there) {
+          if (takesNoKeys(there)) {
             this.messageNow = { text: there.error, error: true };
             return { failed: true };
           }
@@ -1584,7 +1577,7 @@ export class Engine implements EngineCore {
       }),
       primary: this.cursorSet.primary,
     };
-    this.cursorSet = clamp(this.buffer, moved, this.modeNow);
+    this.cursorSet = clampSet(this.buffer, moved, this.modeNow);
     this.undoStop();
   }
 
@@ -1592,8 +1585,7 @@ export class Engine implements EngineCore {
   private escape(): void {
     if (isPending(this.parser)) {
       this.drop();
-      if (this.oneCommand !== undefined && this.modeNow === "normal")
-        this.backToInsert();
+      this.oneCommandDone();
       return;
     }
     const mode = this.modeNow;
@@ -1612,7 +1604,7 @@ export class Engine implements EngineCore {
       return;
     }
     if (this.cursorSet.cursors.length > 1) {
-      const primary = this.cursorSet.cursors[this.cursorSet.primary];
+      const primary = primaryOf(this.cursorSet);
       this.cursorSet = { cursors: [primary], primary: 0 };
     }
   }
@@ -1680,7 +1672,11 @@ export class Engine implements EngineCore {
         attempt(() => this.listener({ type: "mode", from, to: "normal" }));
       }
       attempt(() => {
-        this.cursorSet = clamp(this.buffer, collapse(this.cursorSet), "normal");
+        this.cursorSet = clampSet(
+          this.buffer,
+          collapse(this.cursorSet),
+          "normal",
+        );
       });
       attempt(() => this.buffer.pushStackElement());
       attempt(() => this.show());
@@ -1701,7 +1697,7 @@ export class Engine implements EngineCore {
     const editable = isTyping(this.modeNow);
     this.view.setInputEditable(editable);
     this.view.showCursors(this.cursorSet, this.modeNow);
-    const primary = this.cursorSet.cursors[this.cursorSet.primary];
+    const primary = primaryOf(this.cursorSet);
     this.view.reveal(primary.head, this.arriving ? "place" : "minimal");
     this.arriving = false;
   }

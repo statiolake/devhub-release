@@ -12,6 +12,8 @@
  * whether they overflow.
  */
 
+import { overflows } from "../scrollRoom";
+import { onResize } from "../onResize";
 import {
   useEffect,
   useLayoutEffect,
@@ -21,6 +23,15 @@ import {
 } from "react";
 import { REVEAL_EVENT } from "./findInTranscript";
 
+const clipped = (element: HTMLDivElement | null): HTMLDivElement => {
+  if (!element) throw new Error("a clipped view was not mounted");
+  return element;
+};
+
+/** What the button under long content says, by whether all of it shows. */
+export const foldLabel = (open: boolean): string =>
+  open ? "折りたたむ" : "すべて表示";
+
 export function Clip({ children }: { readonly children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -28,24 +39,19 @@ export function Clip({ children }: { readonly children: ReactNode }) {
 
   // Long or not, re-read whenever the content's size changes.
   useLayoutEffect(() => {
-    const element = box.current;
-    if (!element) throw new Error("a clipped view was not mounted");
+    const element = clipped(box.current);
     const measure = () => {
       // Opened, the box is not cut, so it stays long until closed again.
       if (element.dataset.open !== undefined) return;
-      setLong(element.scrollHeight > element.clientHeight + 1);
+      setLong(overflows(element));
     };
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    for (const child of element.children) observer.observe(child);
-    return () => observer.disconnect();
+    return onResize([element, ...element.children], measure);
   }, [children]);
 
   // A match the find bar makes current inside the cut opens it.
   useEffect(() => {
-    const element = box.current;
-    if (!element) throw new Error("a clipped view was not mounted");
+    const element = clipped(box.current);
     const reveal = () => setOpen(true);
     element.addEventListener(REVEAL_EVENT, reveal);
     return () => element.removeEventListener(REVEAL_EVENT, reveal);
@@ -74,7 +80,7 @@ export function Clip({ children }: { readonly children: ReactNode }) {
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
-          {open ? "折りたたむ" : "すべて表示"}
+          {foldLabel(open)}
         </button>
       ) : null}
     </div>

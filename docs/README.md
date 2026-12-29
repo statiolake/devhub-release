@@ -99,8 +99,10 @@ for what it means; the word itself is in [ui-glossary.md](ui-glossary.md).
 
 ## Decision records
 
-Why a page says what it says. A record is added, never edited to match a later
-change.
+Why a page says what it says. They are append-only, the oldest first: a record
+is never edited to match a later change; a later decision is a new record that
+names the one it changes. The page itself says only what is, and names no
+record. In a record a path without a prefix is under `apps/desktop/src/`.
 
 | Records                                                            | About                                                               |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------- |

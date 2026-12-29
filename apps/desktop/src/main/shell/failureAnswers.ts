@@ -12,8 +12,6 @@ import {
 } from "../../model/agentFailureNotice.js";
 import type { AppModel } from "../../model/appModel.js";
 import {
-	workspaceId as parseWorkspaceId,
-	agentId as parseAgentId,
 	type AgentId,
 	type WorkspaceId,
 	type SessionId,
@@ -38,6 +36,7 @@ import type { ChordEffects } from "./keyboard.js";
 import { pickFolder } from "./workspaceOpeningCalls.js";
 import type { WorkspaceOpenings } from "./workspaceOpenings.js";
 import { AgentNotOpen } from "../../model/notOpen.js";
+import { openAgent } from "./openNamed.js";
 
 export interface FailureAnswersPorts {
 	/** The model as it is when asked. */
@@ -67,16 +66,14 @@ export class FailureAnswers {
 
 	/** The commands carried out here (`chords.ts`): rows of the keys' table. */
 	readonly commandActs = {
-		"open-cli-in-terminal": ({ agentId }) =>
-			this.openCliInTerminal(parseAgentId(agentId)),
-		"retry-workspace": ({ workspaceId }) =>
-			this.retryWorkspace(parseWorkspaceId(workspaceId)),
+		"open-cli-in-terminal": ({ agentId }) => this.openCliInTerminal(agentId),
+		"retry-workspace": ({ workspaceId }) => this.retryWorkspace(workspaceId),
 		"locate-workspace": ({ workspaceId }) => {
 			return pickFolder().then((path) => {
 				if (path !== undefined)
 					this.#ports.dispatchOwn({
 						type: "locate_workspace",
-						workspaceId: parseWorkspaceId(workspaceId),
+						workspaceId: workspaceId,
 						path: requestedPath(path),
 					});
 			});
@@ -90,8 +87,8 @@ export class FailureAnswers {
 	 * end, or its change to another, does nothing: what it answered is
 	 * gone. Its own failure rejects, said by the page that pressed it.
 	 */
-	async answer(agentId: string, remedy: AgentFailureRemedy): Promise<void> {
-		const agent = this.#ports.model().agent(parseAgentId(agentId));
+	async answer(agentId: AgentId, remedy: AgentFailureRemedy): Promise<void> {
+		const agent = this.#ports.model().agent(agentId);
 		if (
 			agent?.failure === undefined ||
 			!agentFailureNotice(agent, agent.failure).remedies.some(
@@ -146,8 +143,7 @@ export class FailureAnswers {
 	 * why it could not.
 	 */
 	async retryStopped(agentId: AgentId): Promise<void> {
-		const agent = this.#ports.model().agent(agentId);
-		if (agent === undefined) throw new AgentNotOpen(agentId);
+		const agent = openAgent(this.#ports.model(), agentId);
 		const retry = agentRetry(agent, agent.failure);
 		if (retry === undefined)
 			throw new Refusal(retryRefusal(agent, agent.failure));
@@ -165,7 +161,7 @@ export class FailureAnswers {
 	async startAgain(agentId: AgentId): Promise<void> {
 		const workspace = this.#ports.model().workspaceForAgent(agentId);
 		if (workspace === undefined) throw namedFailure(new AgentNotOpen(agentId));
-		const machine = machineOf(this.#ports.model(), workspace.id);
+		const machine = workspace.machine;
 		if (machine === undefined)
 			throw namedFailure(
 				new Refusal(
@@ -200,7 +196,7 @@ export class FailureAnswers {
 	 */
 	followAgainOn(machine: MachineId): void {
 		for (const workspace of this.#ports.model().workspaces) {
-			if (machineOf(this.#ports.model(), workspace.id) !== machine) continue;
+			if (workspace.machine !== machine) continue;
 			for (const agent of workspace.agents)
 				this.answer(agent.id, "follow_again").catch((error: unknown) => {
 					// Its notice stands, with the same button.
@@ -228,13 +224,13 @@ export class FailureAnswers {
 
 	/** An Agent's CLI and where it runs, for a terminal worked by hand (`agentCliTerminal.ts`). */
 	#cliPlace(id: AgentId): AgentCliPlace {
-		const agent = this.#ports.model().agent(id);
-		const workspace = this.#ports.model().workspaceForAgent(id);
-		if (agent === undefined || workspace === undefined)
+		const place = this.#ports.model().agentPlace(id);
+		if (place === undefined)
 			throw new Refusal(
 				"このエージェントはもういないため、ターミナルを開きませんでした。",
 			);
-		const machine = workspace.machine;
+		const { agent, workspace } = place;
+		const { machine } = workspace;
 		const account = this.#ports.services.billing.claudeAccounts.currentEnv({
 			agentId: id,
 			machine,

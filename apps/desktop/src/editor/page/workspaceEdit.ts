@@ -29,6 +29,7 @@
  *   Editor cannot open one yet.
  */
 
+import { overlapIn } from "../core/cursors";
 import type {
   EditorListingWire,
   EditorPathDoneWire,
@@ -49,7 +50,7 @@ import {
   type WorkspaceEdit,
 } from "../../model/languageRequests";
 import type { WorkspaceEdits } from "../core/languageFeatures";
-import { comparePos, rangeEnd, rangeStart, type TextEdit } from "../core/types";
+import { comparePos, rangeStart, type TextEdit } from "../core/types";
 import { bufferOfFile, unsavedAt } from "../session/buffers";
 import { baseName, parentPath } from "../../model/pathNames";
 import {
@@ -112,6 +113,9 @@ interface Resolved {
 
 /** The text (`getVersionId`) an edit's own steps left each buffer they touched with. */
 type LeftTexts = Map<BufferNumber, number>;
+
+const closedMeanwhile = (path: string) =>
+  `E: 編集の待機中に ${path} が閉じられました`;
 
 export class EditApplier {
   constructor(private readonly target: EditTarget) {}
@@ -201,10 +205,7 @@ export class EditApplier {
     );
     const resolved = edit.map((step) => {
       const one = this.loaded(step);
-      if (one === undefined)
-        throw new Refused(
-          `E: 編集の待機中に ${step.file.path} が閉じられました`,
-        );
+      if (one === undefined) throw new Refused(closedMeanwhile(step.file.path));
       return one;
     });
     // A buffer's later steps are in the text its earlier ones leave: only
@@ -252,9 +253,7 @@ export class EditApplier {
             this.loaded(step) ??
             this.resolved(step, await this.load(step.file.path));
           if (one === undefined)
-            throw new Refused(
-              `E: 編集の待機中に ${step.file.path} が閉じられました`,
-            );
+            throw new Refused(closedMeanwhile(step.file.path));
           this.check(one, left);
           this.target.edit(one.buffer, [sorted(one.edits)]);
           leave(one.buffer);
@@ -292,20 +291,19 @@ export class EditApplier {
         return;
       }
       case "rename": {
+        const notRenamed = (why: string): Refused =>
+          new Refused(
+            `E: ${op.from.path} を ${op.to.path} に名前変更できません: ${why}`,
+          );
         const at = await this.stat(op.to.path);
         if (at.kind !== "none") {
           if (op.overwrite !== true) {
             if (op.ignoreIfExists === true) return;
-            throw new Refused(
-              `E: ${op.from.path} を ${op.to.path} に名前変更できません: 既に存在します`,
-            );
+            throw notRenamed("既に存在します");
           }
         }
         const unsaved = unsavedAt(t.session, op.to.path);
-        if (unsaved !== undefined)
-          throw new Refused(
-            `E: ${op.from.path} を ${op.to.path} に名前変更できません: ${unsaved}`,
-          );
+        if (unsaved !== undefined) throw notRenamed(unsaved);
         if (at.kind !== "none")
           done(await t.remove(op.to.path), `${op.to.path} を置き換え`);
         done(
@@ -448,12 +446,8 @@ export class EditApplier {
         });
       }
     }
-    const order = sorted(edits);
-    for (let i = 0; i + 1 < order.length; i++)
-      if (
-        comparePos(rangeStart(order[i + 1].range), rangeEnd(order[i].range)) < 0
-      )
-        throw new Refused(`E: ${path} への編集に重なる変更があります`);
+    if (overlapIn(sorted(edits).map((e) => e.range)) !== undefined)
+      throw new Refused(`E: ${path} への編集に重なる変更があります`);
   }
 }
 

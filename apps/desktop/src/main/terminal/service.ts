@@ -12,11 +12,12 @@
  * for the terminal target and refuses the request when there is none.
  */
 
+import { onDocumentGone } from "../pageDocument.js";
 import type { MachineId } from "../../model/machineId.js";
 import { randomBytes } from "node:crypto";
-import { failureStack } from "../../model/failure.js";
+import { failureStack, isCancellation } from "../../model/failure.js";
 import { answerCalls, pageIpc } from "../pageIpc.js";
-import { runtimesLetGo } from "../shell/lifecycle.js";
+import { saidAsQuit } from "../shell/lifecycle.js";
 import { webContents, type WebContents } from "electron";
 import {
 	TERMINAL_CALLS,
@@ -87,17 +88,15 @@ function ok<T>(value: T): TerminalResult<T> {
  */
 export function terminalRefused<T>(failure: unknown): TerminalResult<T> {
 	if (failure instanceof TerminalFailure) {
-		// The wire carries the code and summary only; why is said here.
-		if (failure.cause !== undefined) {
+		// The wire carries the code and summary only; why is said here. One
+		// that was cancelled is no fault.
+		if (failure.cause !== undefined && !isCancellation(failure.cause)) {
 			const why = failureStack(failure.cause);
 			// A request in flight once the shutdown lets go of the runtimes ends
 			// on that (`shell/lifecycle.ts`), and there is no page left to
 			// answer. Before that, while it stops, a failure is a failure.
-			if (runtimesLetGo())
-				console.log(
-					`[devhub] quit: a terminal request ended on: ${failure.code}: ${why}`,
-				);
-			else console.error(`[devhub] terminal ${failure.code}:`, why);
+			if (!saidAsQuit(`a terminal request ended on: ${failure.code}: ${why}`))
+				console.error(`[devhub] terminal ${failure.code}:`, why);
 		}
 		return { ok: false, error: failure.toWire() };
 	}
@@ -121,7 +120,7 @@ export function registerTerminalService(
 		attachments,
 		...(options.made === undefined ? {} : { made: options.made }),
 	});
-	const watched = new Set<WebContents>();
+	const watched = new WeakSet<WebContents>();
 
 	/**
 	 * The page a request came from, and only the page.
@@ -167,19 +166,12 @@ export function registerTerminalService(
 		// One call: the page is the label, and every surface it held is
 		// released by it. Nothing here keeps a list of mounted surfaces to
 		// fall out of step with the ledger.
-		const gone = () => {
+		// The next document of the same web contents attaches afresh, on a new
+		// port to the pty host.
+		onDocumentGone(sender, () => {
 			failed.pageGone(sender);
 			surfaces.detachView(String(sender.id));
 			ptyHost.pageGone(sender);
-		};
-		// A page that loads again (a reload, in development) is a new page in
-		// the same web contents: its old document's clients go with it, and
-		// its next attach is handed a new port to the pty host.
-		sender.on("did-navigate", gone);
-		sender.once("destroyed", () => {
-			watched.delete(sender);
-			sender.off("did-navigate", gone);
-			gone();
 		});
 	};
 

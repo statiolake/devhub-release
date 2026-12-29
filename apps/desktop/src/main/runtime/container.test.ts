@@ -10,7 +10,9 @@
  * a live Engine 29.9.3 and is written into the script's sentences.
  */
 
-import { Buffer } from "node:buffer";
+import { fakeRuntime, withFakeSsh } from "./sshRuntime.testKit.js";
+import { anExecResult } from "./runtime.testKit.js";
+import { noDelivery } from "./toolDelivery.testKit.js";
 import { spawnSync } from "node:child_process";
 import {
 	chmod,
@@ -24,16 +26,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	it,
-} from "vitest";
-import { makeSocketDir } from "../../model/scratch.testKit.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { containerAttachment } from "../../model/container.js";
 import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
 import { OperationDeadline } from "../terminal/command.js";
@@ -48,40 +41,18 @@ import {
 	type ContainerToolchain,
 } from "./container.js";
 import { LocalRuntime } from "./local.js";
-import { SshRuntime } from "./ssh.js";
-import { testChannel } from "./ports.testKit.js";
-import { FAKE_SSH, FAKE_SSH_VERSION } from "./fakeSsh.fixture.js";
-import type { HostTool, ToolDelivery } from "./toolDelivery.js";
+import { testChannel } from "../../ipc/eventPort.testKit.js";
 import {
 	fakeContainers,
-	fakeDockerScript,
 	type FakeContainer,
+	fakeDocker,
 } from "./fakeDocker.fixture.js";
 
 const ID = "a".repeat(64);
 const REBUILT = "b".repeat(64);
 const OTHER = "c".repeat(64);
 
-let bin: string;
-let sockets: string;
-
-beforeAll(async () => {
-	bin = await mkdtemp(join(tmpdir(), "devhub-fake-docker-bin-"));
-	sockets = makeSocketDir("cssh");
-	await writeFile(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
-	await chmod(join(bin, "ssh"), 0o700);
-});
-afterAll(async () => {
-	await rm(bin, { recursive: true, force: true });
-	await rm(sockets, { recursive: true, force: true });
-});
-
-const NO_DELIVERY = (tool: HostTool): ToolDelivery => ({
-	tool,
-	version: "0",
-	directory: `.devhub-server/${tool}`,
-	tarball: () => Promise.reject(new Error(`no ${tool} is delivered here`)),
-});
+withFakeSsh();
 
 const MACHINES: readonly {
 	readonly name: string;
@@ -90,14 +61,7 @@ const MACHINES: readonly {
 	{ name: "this machine", make: () => new LocalRuntime() },
 	{
 		name: "a host, through the fake ssh",
-		make: () =>
-			new SshRuntime({
-				host: "build-box.example.com",
-				controlDirectory: join(sockets, "c"),
-				sshPath: join(bin, "ssh"),
-				sshVersion: FAKE_SSH_VERSION,
-				localEnvironment: { ...process.env, SHELL: "/bin/sh" },
-			}),
+		make: () => fakeRuntime(),
 	},
 ];
 
@@ -133,17 +97,12 @@ for (const machineCase of MACHINES) {
 		let docker: string;
 		let machine: ContainerMachine;
 		let toolchains: ContainerToolchains;
+		let log: () => Promise<string>;
 
 		beforeEach(async () => {
 			state = await mkdtemp(join(tmpdir(), "devhub-fake-docker-"));
-			docker = join(state, "docker");
-			await writeFile(docker, fakeDockerScript(state), { mode: 0o755 });
-			await chmod(docker, 0o755);
+			({ docker, toolchains, log } = await fakeDocker(state));
 			machine = machineCase.make();
-			toolchains = new ContainerToolchains({
-				delivery: NO_DELIVERY,
-				docker,
-			});
 		});
 		afterEach(async () => {
 			await rm(state, { recursive: true, force: true });
@@ -154,10 +113,6 @@ for (const machineCase of MACHINES) {
 			all: readonly FakeContainer[] = listed,
 		): Promise<void> {
 			await fakeContainers(state, listed, all);
-		}
-
-		async function log(): Promise<string> {
-			return readFile(join(state, "log"), "utf8");
 		}
 
 		function open(
@@ -471,7 +426,7 @@ for (const machineCase of MACHINES) {
 										verifiedSha256: "0".repeat(64),
 									}),
 							}
-						: NO_DELIVERY(tool),
+						: noDelivery(tool),
 			});
 			const toolchain = await delivering.toolchainFor({
 				machine,
@@ -489,11 +444,7 @@ for (const machineCase of MACHINES) {
 describe("reading what docker says", () => {
 	it("tells Docker's refusals from a program's own failure", () => {
 		const said = (stderr: string, code = 1, stdout = "") =>
-			dockerResultRefusal({
-				code,
-				stdout: Buffer.from(stdout),
-				stderr: Buffer.from(stderr),
-			})?.kind;
+			dockerResultRefusal(anExecResult({ code, stdout, stderr }))?.kind;
 		expect(said("Error response from daemon: No such container: x")).toBe(
 			"gone",
 		);

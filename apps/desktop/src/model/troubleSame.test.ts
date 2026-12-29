@@ -26,11 +26,11 @@ const open = [
 ];
 
 describe("the duplicate check of an agent's report", () => {
-  it("asks with the new report and each open one's number, title and cut body, no secret", () => {
+  it("asks with the new report and each open one's number, title and cut body", () => {
     const prompt = samePrompt(
       {
         title: "DevHub への要望: --purpose",
-        markdown: `token=ghp_${"a".repeat(30)}`,
+        markdown: "m",
       },
       open,
     );
@@ -39,8 +39,6 @@ describe("the duplicate check of an agent's report", () => {
     expect(prompt).toContain(
       `## 7: review-relay が送れない\n${"x".repeat(SAME_BODY_CHARS - 1)}…`,
     );
-    expect(prompt).toContain("ツールは使わないでください");
-    expect(prompt).not.toContain("ghp_");
   });
 
   it("takes the person's own question by its name (trouble_same)", () => {

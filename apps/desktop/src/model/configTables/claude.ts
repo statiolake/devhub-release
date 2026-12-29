@@ -1,10 +1,12 @@
+import { GO_ON_BY_API_LABEL, WAIT_FOR_RESET_LABEL } from "../apiKey.js";
+import { migrates } from "./names.js";
 import { firstTwice } from "../twice.js";
 import {
   DEFAULT_API_KEY,
-  MIGRATE_SECRETS,
   DEFAULT_NAMESPACE,
   namedRefProblem,
   SECRETS_PAGE,
+  DEVHUB_FORM,
 } from "../secretRef.js";
 import {
   setting,
@@ -65,12 +67,11 @@ export const CLAUDE = {
       { type: "enum", values: ["ask", "auto", "never"] },
       {
         default: "ask",
-        means:
-          "api_switch がオンでキーが指定されているときに、Claude の 5 時間枠を使い切って止まったらどうするか。「API で続ける」はすべてをすぐ API キーに切り替えて続け、通知はまとめて 1 つ。週間枠は、これによらず api_switch_weekly_percent でひとりでに切り替わる。",
+        means: `api_switch がオンでキーが指定されているときに、Claude の 5 時間枠を使い切って止まったらどうするか。「${GO_ON_BY_API_LABEL}」はすべてをすぐ API キーに切り替えて続け、通知はまとめて 1 つ。週間枠は、これによらず api_switch_weekly_percent でひとりでに切り替わる。`,
         example: "auto",
         row: {
           label: "5 時間枠を使い切ったとき",
-          help: "確認する: 止まったエージェントに「API で続ける」と「待つ」を出す。答えなければリセットを待つ。",
+          help: `確認する: 止まったエージェントに「${GO_ON_BY_API_LABEL}」と「${WAIT_FOR_RESET_LABEL}」を出す。答えなければリセットを待つ。`,
           values: {
             ask: "確認する",
             auto: "自動で切り替える",
@@ -167,7 +168,7 @@ export const CLAUDE = {
           index: Number(path[path.length - 1]),
         }),
         rule: twice,
-        means: `API バックエンドの API キー（1 つのキーは 1 つだけの並び）。devhub://<名前空間>/<名前> は DevHub の保存先（DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録したもの）、op://… は 1Password（この起動で読むのに失敗するまでは使えるキーと見なす）。API キーで CLI を始めるたびに DevHub が値を読み、エージェントのマシンに置いたファイルで渡す。起動のときに読まれて消え、CLI の ANTHROPIC_API_KEY にだけ入る。すべてのキーが断られてはじめて API は尽きる。claude.accounts とは独立: クレジットはサブスクリプションではなくキーの Console の組織のもの。空: キーなし、API では動かさない。`,
+        means: `API バックエンドの API キー（1 つのキーは 1 つだけの並び）。${DEVHUB_FORM} は DevHub の保存先（DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録したもの）、op://… は 1Password（この起動で読むのに失敗するまでは使えるキーと見なす）。API キーで CLI を始めるたびに DevHub が値を読み、エージェントのマシンに置いたファイルで渡す。起動のときに読まれて消え、CLI の ANTHROPIC_API_KEY にだけ入る。すべてのキーが断られてはじめて API は尽きる。claude.accounts とは独立: クレジットはサブスクリプションではなくキーの Console の組織のもの。空: キーなし、API では動かさない。`,
         example: [
           "devhub://work/anthropic-api-key",
           "devhub://local/anthropic-api-key.personal",
@@ -186,7 +187,7 @@ export const CLAUDE = {
     ),
     // A key is a secret reference in `api_keys` (`docs/secrets.md`).
     api_key_secret: {
-      moved: `\`[claude] api_keys\` にシークレットの参照で書きます（1 つのキーは 1 つだけの並び: \`api_keys = ["devhub://${DEFAULT_NAMESPACE}/<名前>"]\`）。コマンドラインの「${MIGRATE_SECRETS}」を実行すると、保存先の項目を \`devhub://${DEFAULT_NAMESPACE}/<名前>\` に移し、この行を \`api_keys\` に書き換えます。`,
+      moved: `\`[claude] api_keys\` にシークレットの参照で書きます（1 つのキーは 1 つだけの並び: \`api_keys = ["devhub://${DEFAULT_NAMESPACE}/<名前>"]\`）。${migrates("この行", "api_keys")}`,
     },
     api_key_env: {
       removed: `DevHub は API キーを環境変数から読みません。キーを${SECRETS_PAGE}で \`devhub://${DEFAULT_NAMESPACE}/<名前>\` として登録し、\`[claude] api_keys = ["devhub://${DEFAULT_NAMESPACE}/<名前>"]\` に書いてください。`,

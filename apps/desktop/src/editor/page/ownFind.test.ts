@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 /** An Editor window's own search as `find_in_page` (`ownFind.ts`). */
 
+import { anEditorBinding } from "../../model/keybindings.testKit";
 import { placeTables } from "./placeTables.testKit";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PageFind } from "../../shell/find/finds";
@@ -44,13 +45,7 @@ it("tells the keys of its search as they are now, and searches when asked", asyn
 
   setPersonBindings({
     bindings: [
-      {
-        keys: ["g", "s"],
-        place: "normal",
-        command: "motion:searchForward",
-        args: [],
-        source: ["keybindings", 0],
-      },
+      anEditorBinding({ keys: ["g", "s"], source: ["keybindings", 0] }),
     ],
     taken: [],
     places: placeTables(),
@@ -59,13 +54,7 @@ it("tells the keys of its search as they are now, and searches when asked", asyn
   // With no key of its own left, it is still found by.
   setPersonBindings({
     bindings: [
-      {
-        keys: ["/"],
-        place: "normal",
-        command: "",
-        args: [],
-        source: ["keybindings", 0],
-      },
+      anEditorBinding({ keys: ["/"], command: "", source: ["keybindings", 0] }),
     ],
     taken: [],
     places: placeTables(),

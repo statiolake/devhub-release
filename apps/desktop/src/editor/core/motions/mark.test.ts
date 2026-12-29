@@ -1,24 +1,9 @@
-import { oneWindow } from "../tree.testKit";
-import { machineFile } from "../../../model/workspaceFile";
+import { store } from "../tree.testKit";
 import { describe, expect, it } from "vitest";
-import { editBuffer } from "../../session/buffers";
-import { SessionStore } from "../../session/host";
-import {
-  currentBuffer,
-  currentWindow,
-  withWindow,
-  type Session,
-  type SessionStep,
-} from "../../session/model";
-import { openPath } from "../../session/open";
+import { currentBuffer, currentWindow } from "../../session/model";
 import { fileMarks } from "../actions/marks";
 import { jumpList } from "../jumps";
 import { vim } from "../vim.testKit";
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
 
 describe("m ` '", () => {
   it("jump to a mark exactly and to its line", () => {
@@ -115,13 +100,6 @@ describe("special marks", () => {
 });
 
 describe("a file mark in another buffer", () => {
-  function store(): SessionStore {
-    let s = must(openPath(oneWindow(), { file: machineFile("a") }));
-    s = must(openPath(s, { file: machineFile("b") }));
-    s = must(editBuffer(s, { buffer: 1 }));
-    s = withWindow(s, { ...currentWindow(s), alternate: undefined });
-    return new SessionStore({ session: s, effects: [] });
-  }
   const markIn2 = new Map([
     ["A", { buffer: 2, pos: { lineNumber: 3, column: 2 } }],
   ]);

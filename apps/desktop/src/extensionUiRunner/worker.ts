@@ -20,13 +20,13 @@ import * as stdExec from "../../../../packages/extension-api/std/exec/index.js";
 import * as stdLog from "../../../../packages/extension-api/std/log/index.js";
 import * as stdPages from "../../../../packages/extension-api/std/pages/index.js";
 import * as api from "../extensionHost/parts/api.js";
-import { PartContext } from "../extensionHost/parts/context.js";
 import {
   PROVIDED_REGISTRY,
   providedSource,
 } from "../extensionHost/parts/provided.js";
-import { type PartInit, PART_CALL_TIMEOUT_MS } from "../ipc/extensionBroker.js";
-import { RpcPeer } from "../ipc/extensionHost.js";
+import { servePart } from "../extensionHost/parts/serve.js";
+import { PART_CALL_TIMEOUT_MS } from "../ipc/extensionBroker.js";
+import { RpcPeer, partOf } from "../ipc/extensionHost.js";
 import {
   PART_REQUIRE,
   partRequire,
@@ -114,58 +114,17 @@ function run(start: UiPartStart, first: readonly ToWorker[]): void {
       timeoutMs: PART_CALL_TIMEOUT_MS,
     },
   );
-  let context: PartContext | undefined;
-  let module: Partial<PartModule> | undefined;
-  rpc.handle("part/activate", async (init: PartInit) => {
-    if (context !== undefined)
-      throw new Error("this part is activated already");
+  const deactivate = servePart(rpc, async (init) => {
     if (init.role !== "ui" || init.extension.repository !== start.repository) {
       throw new Error(
-        `the ui part of ${start.repository} was asked to activate the ${init.role} part of ${init.extension.repository}`,
+        `${partOf("ui", start.repository)} was asked to activate ${partOf(init.role, init.extension.repository)}`,
       );
     }
-    const extension = init.extension.repository;
-    context = new PartContext(init, {
-      call: (member, args, subscription) =>
-        rpc.request("ext/call", {
-          extension,
-          role: "ui",
-          member,
-          args,
-          ...(subscription === undefined ? {} : { subscription }),
-        }),
-      notify: (member, args) =>
-        rpc.notify("ext/notify", { extension, role: "ui", member, args }),
-      unsubscribe: (subscription) =>
-        rpc.notify("ext/unsubscribe", { extension, role: "ui", subscription }),
-      callPart: (to, method, args, workspace) =>
-        rpc.request("part/call", {
-          extension,
-          from: "ui",
-          to,
-          method,
-          args,
-          ...(workspace === undefined ? {} : { workspace }),
-        }),
-    });
-    module = await loadPart(start);
-    if (typeof module.activate !== "function") {
-      throw new Error(`${start.main} exports no activate(ctx)`);
-    }
-    await module.activate(context.ctx);
-    return null;
-  });
-  rpc.handle("part/call", (params): Promise<JsonValue> => {
-    if (context === undefined) throw new Error("the part is not activated");
-    return context.callHandler(params.method, params.args);
-  });
-  rpc.handle("part/event", (params): Promise<JsonValue> => {
-    if (context === undefined) throw new Error("the part is not activated");
-    return context.event(params.message, params.subscription, params.args);
+    return loadPart(start);
   });
   rpc.handle("part/stop", async () => {
     try {
-      await module?.deactivate?.();
+      await deactivate();
     } finally {
       // After the answer has gone: the page then ends this Worker.
       setTimeout(() => scope.postMessage({ kind: "stopped" }), 0);

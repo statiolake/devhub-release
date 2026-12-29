@@ -7,16 +7,19 @@
  * folder is not Scratch any more, and is drawn like any other Workspace.
  */
 
+import { bareSnapshot } from "../../snapshot.fixture";
 import { aWorkspaceId } from "../../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire } from "../../../ipc/appShell";
-import type { SidebarValue } from "../../sidebar/SidebarContext";
-import { SidebarContext } from "../../sidebar/SidebarContext";
-import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
-import { fakeOf } from "../../../model/fake.testKit";
+import {
+  agentRow,
+  workspaceRow,
+  SCRATCH_ID,
+  scratchWorkspace,
+} from "../../../ipc/appShell.testKit";
+import { mount } from "./mount.testKit";
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
@@ -35,69 +38,24 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function agent(id: string, workspaceId: string) {
-  return {
-    id,
-    workspaceId,
-    ordinal: 0,
-    name: id,
-    profile: { id: "p", kind: "claude", chosenModel: undefined },
-    drawn: { status: "idle", unread: undefined },
-    close: { kind: "idle" },
-    activity: undefined,
-  };
-}
-
 /** Yesterday's folder: the Workspace Scratch was until midnight. */
-const YESTERDAY = {
-  id: "w-yesterday",
-  label: "20260922",
-  location: { kind: "local" },
+const YESTERDAY = workspaceRow("w-yesterday", "20260922", {
   root: "/home/example/junk/20260922",
   displayRoot: "~/junk/20260922",
   key: "/home/example/junk/20260922",
-  state: { kind: "available" },
-  pinned: true,
-  close: { kind: "idle" },
-  canCreateAgent: true,
-  agents: [agent("a-old", "w-yesterday")],
-};
+  agents: [agentRow("a-old", aWorkspaceId("w-yesterday"))],
+});
 
 function snapshot(scratchWorkspaceId = SCRATCH_ID): AppSnapshotWire {
-  return {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
-    selection: { context: ON_SCRATCH },
-    sidebar: { width: 248 },
-    smartButtons: {},
+  return bareSnapshot({
     scratchWorkspaceId,
     workspaces: [
       scratchWorkspace({
-        agents: [agent("a-today", SCRATCH_ID)] as never,
+        agents: [agentRow("a-today", SCRATCH_ID)] as never,
       }),
       YESTERDAY,
     ],
-  } as unknown as AppSnapshotWire;
-}
-
-function mount(value: AppSnapshotWire) {
-  const context = fakeOf<SidebarValue>("SidebarValue", {
-    dispatch: vi.fn().mockResolvedValue(undefined),
-    openLink: vi.fn(),
-    closeWorkspace: vi.fn(),
-    reportFailure: vi.fn(),
-    agentProfiles: { availability: "available", profiles: [] },
-    usageLimits: { clis: [] },
-    repositoryStatus: { workspaces: [] },
-    appearance: undefined,
-    board: undefined,
   });
-  render(
-    <SidebarContext.Provider value={context}>
-      <Sidebar snapshot={value} />
-    </SidebarContext.Provider>,
-  );
 }
 
 function tooltipOf(button: HTMLElement): string[] {

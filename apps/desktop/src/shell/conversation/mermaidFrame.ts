@@ -7,7 +7,7 @@
 import type { MermaidAnswer } from "./mermaid";
 import { askOf } from "./mermaidAsk";
 import { drawMermaidSvg } from "./mermaidDraw";
-import { SHELL_ORIGIN } from "../../ipc/origins";
+import { SHELL_ORIGIN } from "../../model/origins";
 
 window.addEventListener("message", (event: MessageEvent) => {
   const ask = askOf(event, window.parent);

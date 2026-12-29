@@ -17,7 +17,10 @@ import {
 	requestId,
 } from "../../model/conversation.js";
 import type { AgentId } from "../../model/ids.js";
-import { scriptedCli } from "../agent/conversation/conversation.testKit.js";
+import {
+	settle,
+	scriptedCli,
+} from "../agent/conversation/conversation.testKit.js";
 import {
 	FakeHost,
 	FakeMachine,
@@ -74,11 +77,6 @@ function fakePort() {
 		say: (message) => listener?.({ data: structuredClone(message) }),
 	};
 	return port;
-}
-
-async function settle(): Promise<void> {
-	for (let turn = 0; turn < 100; turn += 1)
-		await new Promise((resolve) => setImmediate(resolve));
 }
 
 /** `machine`: this one, where an Agent opened with `hostHere` is. */

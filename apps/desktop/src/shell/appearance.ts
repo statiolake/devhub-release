@@ -13,6 +13,10 @@
  * for both sides.
  */
 
+import { monospaceFontOf } from "../model/fontFamily";
+import { APPEARANCE } from "../model/configTables/appearance";
+import { screenDensity } from "./cssZoom";
+import type { MonospaceFont } from "../model/fontFamily";
 import type { ThemeKind } from "../model/themes/theme";
 import { useSyncExternalStore } from "react";
 import {
@@ -22,10 +26,13 @@ import {
 } from "../model/palette";
 import type { Bridge } from "../ipc/calls";
 import type { PAGE_CALLS } from "../ipc/page";
-import type { APPEARANCE_CALLS } from "../ipc/appShell";
+import type { APPEARANCE_CALLS, AppAppearanceWire } from "../ipc/appShell";
 import { pageBridge } from "./bridge";
 import { terminalFontStack } from "./terminal/theme";
 import { measureFont } from "./grid/painter";
+
+/** The page is dark: the media query of it. */
+export const DARK = "(prefers-color-scheme: dark)";
 
 export function applyPalette(
   root: HTMLElement,
@@ -100,21 +107,14 @@ export function applyMonoFont(root: HTMLElement, family: string): void {
  * itself, for code drawn as large as the Editor draws it (an extension's web
  * frame).
  */
-export function applyMonoLeading(
-  root: HTMLElement,
-  font: {
-    readonly family: string;
-    readonly size: number;
-    readonly lineHeight: number;
-  },
-): void {
+export function applyMonoLeading(root: HTMLElement, font: MonospaceFont): void {
   const row = measureFont(
     {
       family: terminalFontStack(font.family),
       size: font.size,
       lineHeight: font.lineHeight,
     },
-    root.ownerDocument.defaultView?.devicePixelRatio || 1,
+    screenDensity(),
   );
   root.style.setProperty("--code-size", `${String(font.size)}px`);
   root.style.setProperty(
@@ -136,11 +136,7 @@ export function installMonoFont(document: Document): () => void {
   const bridge = pageBridge<Bridge<typeof APPEARANCE_CALLS>>("current");
   return bridge.onAppearance((appearance) => {
     applyMonoFont(document.documentElement, appearance.terminalFontFamily);
-    applyMonoLeading(document.documentElement, {
-      family: appearance.terminalFontFamily,
-      size: appearance.terminalFontSize,
-      lineHeight: appearance.terminalLineHeight,
-    });
+    applyMonoLeading(document.documentElement, monospaceFontOf(appearance));
   });
 }
 
@@ -162,9 +158,7 @@ export function documentColorScheme(view: Window = window): ThemeKind {
     .getComputedStyle(view.document.documentElement)
     .colorScheme?.trim();
   if (declared === "light" || declared === "dark") return declared;
-  return view.matchMedia?.("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
+  return view.matchMedia?.(DARK).matches ? "dark" : "light";
 }
 
 /**
@@ -180,7 +174,7 @@ export function observeColorScheme(
   changed: () => void,
   view: Window & typeof globalThis = window,
 ): () => void {
-  const query = view.matchMedia?.("(prefers-color-scheme: dark)");
+  const query = view.matchMedia?.(DARK);
   query?.addEventListener("change", changed);
   const observer = new view.MutationObserver(changed);
   observer.observe(view.document.documentElement, {
@@ -199,4 +193,13 @@ export function useColorScheme(): ThemeKind {
     () => documentColorScheme(),
     () => "light",
   );
+}
+
+/** Which title bar the window has: the setting's own default until main has said. */
+export function titleBarShown({
+  appearance,
+}: {
+  readonly appearance?: Pick<AppAppearanceWire, "titleBar"> | undefined;
+}): AppAppearanceWire["titleBar"] {
+  return appearance?.titleBar ?? APPEARANCE.keys.title_bar.default;
 }

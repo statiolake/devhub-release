@@ -5,8 +5,8 @@
  * what they cost. Each part's own tests are beside this file.
  */
 
+import { anAgentId, aWorkspaceId } from "../../src/model/ids.testKit";
 import { needs } from "../../src/model/needs.testKit";
-import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -21,6 +21,7 @@ import { TmuxPtyServer } from "../../src/main/pty/tmux/tmuxPtyServer";
 import { CLIPBOARD_TOOLS } from "../../src/main/terminal/clipboardShims";
 import { lacksTmux, TMUX } from "../tmuxSockets";
 import {
+  tmuxRead,
   stopFixtures,
   fixture,
   serverUp,
@@ -35,7 +36,7 @@ import {
   machineNamed,
   sessionEnvironment,
 } from "./tmuxRuntime.testKit";
-import { THIS_MACHINE, machineOfHost } from "../../src/model/machineId";
+import { machineOfHost, THIS_MACHINE } from "../../src/model/machineId";
 
 afterEach(stopFixtures);
 
@@ -52,7 +53,7 @@ describe(
       await launchAgent(
         test.runtime,
         {
-          agentId: "00000000-0000-4000-8000-0000000000f4",
+          agentId: anAgentId("00000000-0000-4000-8000-0000000000f4"),
           workspaceId: FIRST_PTY.workspaceId,
           root: realpathSync(test.home),
         },
@@ -82,7 +83,7 @@ describe(
           launchAgent(
             test.runtime,
             {
-              agentId,
+              agentId: anAgentId(agentId),
               workspaceId: FIRST_PTY.workspaceId,
               root: realpathSync(test.home),
             },
@@ -173,7 +174,7 @@ describe(
         await launchAgent(
           test.runtime,
           {
-            agentId: `00000000-0000-4000-8000-00000000005${n}`,
+            agentId: anAgentId(`00000000-0000-4000-8000-00000000005${n}`),
             workspaceId: FIRST_PTY.workspaceId,
             root: realpathSync(test.home),
           },
@@ -205,7 +206,7 @@ describe(
       const { runtime } = test;
       const root = realpathSync(test.home);
       const target = (n: number) => ({
-        agentId: `00000000-0000-4000-8000-00000000006${n}`,
+        agentId: anAgentId(`00000000-0000-4000-8000-00000000006${n}`),
         workspaceId: FIRST_PTY.workspaceId,
         root,
       });
@@ -281,8 +282,8 @@ describe(
       });
       const target = {
         machine: THIS_MACHINE,
-        agentId: "00000000-0000-4000-8000-0000000000b9",
-        workspaceId: "00000000-0000-4000-8000-0000000000a9",
+        agentId: anAgentId("00000000-0000-4000-8000-0000000000b9"),
+        workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000a9"),
         root: realpathSync(test.home),
       };
       const command = {
@@ -305,7 +306,7 @@ describe(
      */
     it("names the machine the PTY is on, not the machine DevHub is on", async () => {
       const test = fixture("origin-remote", undefined, {
-        host: machineNamed("ssh:build.example.com"),
+        host: machineNamed(machineOfHost("build.example.com")),
       });
       const origin = join(test.home, "origin");
       await launchAgent(
@@ -343,7 +344,7 @@ describe(
      */
     it("puts DevHub's own bin directory in front of a pane's PATH, on a machine that is not this one", async () => {
       const test = fixture("pane-path", undefined, {
-        host: machineNamed("ssh:build.example.com"),
+        host: machineNamed(machineOfHost("build.example.com")),
         paneBinDirectory: "/home/dev/.devhub/terminal/bin-abcdef",
       });
       const written = join(test.home, "pane-path");
@@ -351,8 +352,8 @@ describe(
         test.runtime,
         {
           machine: machineOfHost("build.example.com"),
-          agentId: "00000000-0000-4000-8000-0000000000c1",
-          workspaceId: "00000000-0000-4000-8000-0000000000a4",
+          agentId: anAgentId("00000000-0000-4000-8000-0000000000c1"),
+          workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000a4"),
           root: realpathSync(test.home),
         },
         {
@@ -383,8 +384,8 @@ describe(
         test.runtime,
         {
           machine: THIS_MACHINE,
-          agentId: "00000000-0000-4000-8000-0000000000c2",
-          workspaceId: "00000000-0000-4000-8000-0000000000a5",
+          agentId: anAgentId("00000000-0000-4000-8000-0000000000c2"),
+          workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000a5"),
           root: realpathSync(test.home),
         },
         {
@@ -417,20 +418,12 @@ describe(
   },
 );
 
-function showOption(
+const showOption = (
   socket: string,
   session: string,
   args: readonly string[],
-): string {
-  return execFileSync(
-    TMUX as string,
-    ["-L", socket, "show-options", "-t", session, ...args, "status"],
-    {
-      encoding: "utf8",
-      env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined } as never,
-    },
-  ).trim();
-}
+): string =>
+  tmuxRead(socket, ["show-options", "-t", session, ...args, "status"]).trim();
 
 /**
  * What the session itself says about its status bar — empty when it says
@@ -455,7 +448,7 @@ describe(
       await launchAgent(
         test.runtime,
         {
-          agentId: "00000000-0000-4000-8000-0000000000f9",
+          agentId: anAgentId("00000000-0000-4000-8000-0000000000f9"),
           workspaceId: FIRST_PTY.workspaceId,
           root: realpathSync(test.home),
         },
@@ -463,14 +456,7 @@ describe(
       );
       const read = await new TmuxPtyServer(test.runtime).processes();
       const tmux = (args: readonly string[]) =>
-        execFileSync(
-          TMUX as string,
-          ["-f", "/dev/null", "-L", test.socket, ...args],
-          {
-            encoding: "utf8",
-            env: { ...process.env, TMUX: undefined } as never,
-          },
-        ).trim();
+        tmuxRead(test.socket, args).trim();
       expect(read.server).toBe(
         Number(tmux(["display-message", "-p", "#{pid}"])),
       );

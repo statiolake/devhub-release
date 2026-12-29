@@ -3,6 +3,9 @@
  * ssh client's half of the agent protocol.
  */
 
+import { until } from "../../../model/waiting.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit.js";
+import { aLoginEntry } from "../logins.testKit.js";
 import { type AskpassCaller, SshSecrets } from "./sshSecrets.js";
 import { type Questions } from "../../questions/questions.js";
 import { questionsFor } from "../../questions/questions.testKit.js";
@@ -22,8 +25,7 @@ import { person, type PersonAnswer } from "../person.testKit.js";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { generateKeyPairSync } from "node:crypto";
-import { type HeldKey, opensshKeyText, parsePrivateKey } from "./sshKeys.js";
+import { type HeldKey, parsePrivateKey } from "./sshKeys.js";
 import { SecretResolver } from "../resolver.js";
 import type { DevhubRef } from "../../../model/secretRef.js";
 import { OpSource } from "../sources/op.js";
@@ -43,6 +45,7 @@ import {
 	SIGN_RESPONSE,
 } from "./sshAgent.js";
 import { WireReader, WireWriter } from "./sshWire.js";
+import { hostKey, newKeyText } from "./sshKeys.testKit.js";
 
 /** Test values: no secret. */
 export const VALUE = "value-for-tests-only";
@@ -117,13 +120,12 @@ export function setup(
 	const directory = mkdtempSync(join(tmpdir(), "devhub-ssh-secrets-"));
 	const knownHosts = join(directory, "known_hosts");
 	writeFileSync(knownHosts, options.knownHosts ?? "");
-	const { privateKey } = generateKeyPairSync("ed25519");
 	const resolved: string[] = [];
 	const values: Record<string, string> = {
 		"devhub://web/build": VALUE,
 		"devhub://web/build-2": SECOND,
 		"devhub://ssh/key-pass": PASSPHRASE,
-		"devhub://ssh/deploy": opensshKeyText(privateKey, "deploy"),
+		"devhub://ssh/deploy": newKeyText("deploy"),
 	};
 	const passphrases = new PassphraseBook(
 		join(directory, "ssh-passphrases.json"),
@@ -160,12 +162,13 @@ export function setup(
 		}),
 	});
 	const book = new LoginBook(join(directory, "logins.json"));
-	book.add({
-		ref: "devhub://web/build",
-		origins: ["ssh://build.example.com"],
-		user: "alice",
-		hints: [],
-	});
+	book.add(
+		aLoginEntry({
+			ref: "devhub://web/build",
+			origins: ["ssh://build.example.com"],
+			user: "alice",
+		}),
+	);
 	const questions: CredentialQuestion[] = [];
 	const audit = new AuditLog(undefined);
 	const register = questionsFor().questions;
@@ -217,7 +220,7 @@ export function setup(
 		toggle: (grant) => `toggle ${grant}`,
 		agent: (agentId) =>
 			agentId === "agent-1"
-				? { name: "agent-1", workspaceId: "w1" }
+				? { name: "agent-1", workspaceId: aWorkspaceId("w1") }
 				: undefined,
 		upstream: () => fake.upstream,
 		launchVariable: (name) => fake.variables[name],
@@ -264,17 +267,16 @@ export function setup(
 
 export const AGENT: AskpassCaller = {
 	kind: "agent",
-	agentId: "agent-1",
+	agentId: anAgentId("agent-1"),
 	agentName: "agent-1",
-	workspaceId: "w1",
+	workspaceId: aWorkspaceId("w1"),
 };
 
 /** A key file with a passphrase, and what ssh asks for it; the person types `typed`. */
 export function locked(options: { remember: boolean; typed?: string }) {
 	const home = mkdtempSync(join(tmpdir(), "devhub-ssh-home-"));
 	const path = join(home, "id_ed25519");
-	const { privateKey } = generateKeyPairSync("ed25519");
-	const text = opensshKeyText(privateKey, "laptop", PASSPHRASE);
+	const text = newKeyText("laptop", PASSPHRASE);
 	writeFileSync(path, text, { mode: 0o600 });
 	const fake = setup({
 		home,
@@ -294,7 +296,7 @@ export function locked(options: { remember: boolean; typed?: string }) {
 }
 
 /** One message of the agent protocol as its other side sends it: its length, then it. */
-function framed(message: Buffer): Buffer {
+export function framed(message: Buffer): Buffer {
 	const head = Buffer.alloc(4);
 	head.writeUInt32BE(message.length, 0);
 	return Buffer.concat([head, message]);
@@ -318,10 +320,11 @@ function onMessages(socket: Socket, heard: (message: Buffer) => void): void {
 }
 
 /** The comments of the keys an agent socket lists, asked once. */
-export async function listing(path: string): Promise<string[]> {
-	for (let tries = 0; ; tries += 1) {
-		try {
-			return await new Promise<string[]>((resolve, reject) => {
+export const listing = (path: string) =>
+	until(
+		`the agent at ${path} answers`,
+		() =>
+			new Promise<string[]>((resolve, reject) => {
 				const socket = createConnection(path);
 				socket.once("error", reject);
 				onMessages(socket, (answer) => {
@@ -339,19 +342,8 @@ export async function listing(path: string): Promise<string[]> {
 				socket.once("connect", () => {
 					socket.write(framed(Buffer.from([REQUEST_IDENTITIES])));
 				});
-			});
-		} catch (failure: unknown) {
-			if (tries > 50) throw failure;
-			await new Promise((resolve) => setTimeout(resolve, 10));
-		}
-	}
-}
-
-/** A host's key, made when the test runs. */
-export function hostKey(): HeldKey {
-	const { privateKey } = generateKeyPairSync("ed25519");
-	return parsePrivateKey(opensshKeyText(privateKey, "host"), undefined);
-}
+			}),
+	);
 
 /** A known_hosts line for `name` with `host`'s key. */
 export function knownLine(name: string, host: HeldKey): string {
@@ -383,6 +375,15 @@ export async function session(path: string) {
 			waiting.push(resolve);
 			connected.write(framed(payload));
 		});
+	const signed = (blob: Buffer, data: Buffer): Promise<Buffer> =>
+		ask(
+			new WireWriter()
+				.byte(SIGN_REQUEST)
+				.string(blob)
+				.string(data)
+				.uint32(0)
+				.bytes(),
+		);
 	return {
 		/** `session-bind@openssh.com` to `host`, for `sessionId`; `forwarding`: from the far host of `ssh -A`. */
 		bind: (host: HeldKey, sessionId: Buffer, forwarding = false) =>
@@ -406,18 +407,11 @@ export async function session(path: string) {
 				comment: reader.text(),
 			}));
 		},
-		/** The answer's type to a signature of `data` with `blob`. */
-		async sign(blob: Buffer, data: Buffer): Promise<number | undefined> {
-			const answer = await ask(
-				new WireWriter()
-					.byte(SIGN_REQUEST)
-					.string(blob)
-					.string(data)
-					.uint32(0)
-					.bytes(),
-			);
-			return answer[0];
-		},
+		/** The answer to a signature of `data` with `blob`, whole. */
+		signed,
+		/** Its type alone. */
+		sign: async (blob: Buffer, data: Buffer): Promise<number | undefined> =>
+			(await signed(blob, data))[0],
 		/** Any other message, as it is: the answer whole. */
 		raw: (payload: Buffer) => ask(payload),
 		close: () => connected.destroy(),

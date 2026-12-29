@@ -14,7 +14,7 @@
  */
 
 import { contentTypeOf } from "./contentTypes.js";
-import { PAGE_SCHEME } from "../ipc/origins.js";
+import { PAGE_SCHEME } from "../model/origins.js";
 import { readFile } from "node:fs/promises";
 import { basename, join, normalize } from "node:path";
 import { isWithin } from "../model/pathWithin.js";
@@ -22,12 +22,12 @@ import { programSaid } from "../model/programSaid.js";
 import { SANDBOXED_PAGE_POST } from "../sandboxedPage/protocol.js";
 import { electron } from "./electron.js";
 import type { MeshPort } from "./extensionHosts/hosts.js";
-import { APP_ROOT } from "./shell/appRoot.js";
+import { type BuiltPart, builtPath } from "./shell/appRoot.js";
 
 /** One of the kinds of sandboxed page. */
 export interface SandboxedPageKind {
-	/** Its directory of `out/`, and its session's name after `devhub-`. */
-	readonly name: string;
+	/** Which part of the build it is, and its session's name after `devhub-`. */
+	readonly name: BuiltPart;
 	/** The policy on the response for a file of it, by its name. */
 	readonly csp: (file: string) => string;
 	/** What its console's warnings are logged under. */
@@ -94,7 +94,7 @@ function sessionFor(
 export function openSandboxedPage(
 	kind: SandboxedPageKind,
 	host: string,
-	directory = join(APP_ROOT, "out", kind.name),
+	directory = builtPath(kind.name),
 ): SandboxedPage {
 	const view = new electron.WebContentsView({
 		webPreferences: {

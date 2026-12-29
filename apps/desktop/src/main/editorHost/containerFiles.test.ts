@@ -5,33 +5,22 @@
  * "container" path is a path here, under the test's own directory.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
-import {
-	chmod,
-	mkdir,
-	mkdtemp,
-	readFile,
-	rm,
-	stat,
-	writeFile,
-} from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeTempDir } from "../../model/temp.testKit.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Workspace } from "../../model/workspace.js";
 import { containerAttachment } from "../../model/container.js";
-import { ContainerToolchains } from "../runtime/container.js";
-import {
-	fakeContainers,
-	fakeDockerScript,
-} from "../runtime/fakeDocker.fixture.js";
+import { fakeContainers, fakeDocker } from "../runtime/fakeDocker.fixture.js";
 import { LocalRuntime } from "../runtime/local.js";
-import type { HostTool, ToolDelivery } from "../runtime/toolDelivery.js";
 import { versionOf } from "../runtime/wholeFile.js";
 import { containerFiles, NO_CONTAINER } from "./editorHost.js";
 import { EditorFiles, type FileChange } from "./files.js";
+import { until } from "../../model/waiting.testKit.js";
 
 /** The hash of a file holding `text` as UTF-8: what its machine's `sha256sum` says. */
 const hashText = (text: string): string => versionOf(Buffer.from(text, "utf8"));
@@ -39,45 +28,22 @@ const hashText = (text: string): string => versionOf(Buffer.from(text, "utf8"));
 const ID = "a".repeat(64);
 const REBUILT = "b".repeat(64);
 
-const NO_DELIVERY = (tool: HostTool): ToolDelivery => ({
-	tool,
-	version: "0",
-	directory: `.devhub-server/${tool}`,
-	tarball: () => Promise.reject(new Error(`no ${tool} is delivered here`)),
-});
-
-async function until(what: string, check: () => boolean): Promise<void> {
-	const deadline = Date.now() + 10_000;
-	while (!check()) {
-		if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((resolve) => setTimeout(resolve, 25));
-	}
-}
-
 describe("the Editor's container files, through a container's toolchain", () => {
 	let state: string;
 	let inside: string;
-	let toolchains: ContainerToolchains;
+	let docker: Awaited<ReturnType<typeof fakeDocker>>;
 	let files: EditorFiles;
 	const changes: FileChange[] = [];
 	const machine = new LocalRuntime();
 
 	/** The Workspace's toolchain as the app gives it (`toolchainFor`). */
-	const toolchain = () =>
-		toolchains.toolchainFor({
-			machine,
-			folder: "/src/api",
-			attachment: containerAttachment({ ref: { by: "name", name: "api" } }),
-		});
+	const toolchain = () => docker.named("api", machine);
 
 	beforeEach(async () => {
-		state = await mkdtemp(join(tmpdir(), "devhub-container-files-"));
+		state = makeTempDir("devhub-container-files-");
 		inside = join(state, "usr-lib");
 		await mkdir(inside);
-		const docker = join(state, "docker");
-		await writeFile(docker, fakeDockerScript(state), { mode: 0o755 });
-		await chmod(docker, 0o755);
-		toolchains = new ContainerToolchains({ delivery: NO_DELIVERY, docker });
+		docker = await fakeDocker(state);
 		await fakeContainers(state, [{ id: ID, name: "api" }]);
 		changes.length = 0;
 		files = new EditorFiles(toolchain, {
@@ -90,8 +56,6 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		await files.close();
 		await rm(state, { recursive: true, force: true });
 	});
-
-	const log = () => readFile(join(state, "log"), "utf8");
 
 	it("reads and writes one by `docker exec` in the container, keeping its mode", async () => {
 		const path = join(inside, "lib.rs");
@@ -106,7 +70,7 @@ describe("the Editor's container files, through a container's toolchain", () => 
 			hash: hashText("fn main() {}\n"),
 		});
 		if (read.kind !== "text") throw new Error("not read");
-		const toRead = await log();
+		const toRead = await docker.log();
 		const written = await files.write({
 			path,
 			text: "fn main() { run() }\n",
@@ -126,7 +90,7 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		// Both went into the container by its id, the write as one command.
 		const into = `exec -i ${ID} /bin/sh -c`;
 		expect(toRead).toContain(into);
-		const toWrite = (await log()).slice(toRead.length);
+		const toWrite = (await docker.log()).slice(toRead.length);
 		expect(toWrite.split(into)).toHaveLength(2);
 	});
 
@@ -188,9 +152,11 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		await until("several polls", () => asked() >= before + 4);
 		expect(changes).toEqual([]);
 		const started = () =>
-			log().then((said) =>
-				said.split("\n").some((line) => line.startsWith("start ")),
-			);
+			docker
+				.log()
+				.then((said) =>
+					said.split("\n").some((line) => line.startsWith("start ")),
+				);
 		expect(await started()).toBe(false);
 		// the rule: a command may first find it stopped and be refused;
 		// the next asking for the toolchain starts it.
@@ -221,7 +187,7 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		expect(noticed.kind).toBe("refused");
 		// The next look asks for the toolchain again: the new container's.
 		expect((await files.read(path)).kind).toBe("text");
-		expect(await log()).toContain(`exec -i ${REBUILT} /bin/sh -c`);
+		expect(await docker.log()).toContain(`exec -i ${REBUILT} /bin/sh -c`);
 	});
 
 	it("says Docker's words when its daemon is down", async () => {
@@ -253,10 +219,15 @@ describe("which toolchain a container file is read in", () => {
 				return Promise.resolve(new LocalRuntime());
 			},
 		};
-		await expect(containerFiles(ports, "w1")).rejects.toThrow(NO_CONTAINER);
+		await expect(containerFiles(ports, aWorkspaceId("w1"))).rejects.toThrow(
+			NO_CONTAINER,
+		);
 		expect(asked).toBe(false);
 		await expect(
-			containerFiles({ ...ports, workspace: () => undefined }, "w1"),
+			containerFiles(
+				{ ...ports, workspace: () => undefined },
+				aWorkspaceId("w1"),
+			),
 		).rejects.toThrow(/ワークスペース w1 はもう開いていません/u);
 	});
 
@@ -270,8 +241,8 @@ describe("which toolchain a container file is read in", () => {
 				return Promise.resolve(runtime);
 			},
 		};
-		expect(await containerFiles(ports, "w1")).toBe(runtime);
-		expect(await containerFiles(ports, "w1")).toBe(runtime);
+		expect(await containerFiles(ports, aWorkspaceId("w1"))).toBe(runtime);
+		expect(await containerFiles(ports, aWorkspaceId("w1"))).toBe(runtime);
 		expect(asked).toBe(2);
 	});
 });

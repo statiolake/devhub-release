@@ -1,23 +1,8 @@
-import { oneWindow } from "../tree.testKit";
-import { machineFile } from "../../../model/workspaceFile";
+import { store } from "../tree.testKit";
 import { describe, expect, it } from "vitest";
-import { editBuffer } from "../../session/buffers";
-import { SessionStore } from "../../session/host";
-import {
-  currentBuffer,
-  currentWindow,
-  withWindow,
-  type Session,
-  type SessionStep,
-} from "../../session/model";
-import { openPath } from "../../session/open";
+import { currentBuffer, currentWindow } from "../../session/model";
 import { jumpList } from "../jumps";
 import { vimWithVimKeys as vim } from "../vimKeys.testKit";
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
 
 const lines = (n: number) =>
   Array.from({ length: n }, (_, i) => `l${String(i + 1)}`).join("\n");
@@ -209,14 +194,6 @@ describe(":jumps :changes", () => {
 });
 
 describe("a jump into another buffer", () => {
-  function store(): SessionStore {
-    let s = must(openPath(oneWindow(), { file: machineFile("a") }));
-    s = must(openPath(s, { file: machineFile("b") }));
-    s = must(editBuffer(s, { buffer: 1 }));
-    s = withWindow(s, { ...currentWindow(s), alternate: undefined });
-    return new SessionStore({ session: s, effects: [] });
-  }
-
   it("CTRL-O to an entry of another buffer has the window show it, at the entry", () => {
     const s = store();
     const v = vim("|a\nb\nc", { session: s });

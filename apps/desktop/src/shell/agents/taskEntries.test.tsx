@@ -4,16 +4,20 @@
  * The extensions' entries on a task: offered, pressed and run by their keys.
  */
 
+import { lessMotion } from "../motion.testKit";
 import { aWorkspaceId, anAgentId } from "../../model/ids.testKit";
 import type { WorkspaceId } from "../../model/ids";
-import { regrouped, tasksIn } from "../../ipc/orchestratorBoard.testKit";
+import {
+  regrouped,
+  tasksIn,
+  aTaskAgentWire,
+} from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { AppSnapshotWire } from "../../ipc/appShell";
 import {
   BOARD,
-  motion,
   mount,
   runTaskCommand,
   toGraph,
@@ -40,13 +44,12 @@ describe("a task's entries", () => {
         {
           ...tasksIn(BOARD, "moving")[0]!,
           agents: [
-            {
+            aTaskAgentWire({
               agentId: anAgentId("m1"),
               name: "member",
               live: true,
-              resumable: false,
               ...(workspaceId === undefined ? {} : { workspaceId }),
-            },
+            }),
           ],
         },
       ],
@@ -56,7 +59,7 @@ describe("a task's entries", () => {
 
   it("offers an extension's entry in the row of the task's quick replies, and runs it by a click or its key", () => {
     runTaskCommand.mockClear();
-    motion(true);
+    lessMotion();
     mount(withAgent(aWorkspaceId("w1")), workspaces, REVIEW);
     toGraph();
     fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="2"]')!);
@@ -85,7 +88,7 @@ describe("a task's entries", () => {
 
   it("hides the entry, not greys it, on a task its when does not hold for", () => {
     runTaskCommand.mockClear();
-    motion(true);
+    lessMotion();
     mount(withAgent(undefined), [], REVIEW);
     toGraph();
     fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="2"]')!);

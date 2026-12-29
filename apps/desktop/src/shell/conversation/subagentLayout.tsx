@@ -35,11 +35,13 @@
  * A maximized one's header has the way back to the conversation.
  */
 
+import { useWithin } from "./ConversationContext";
 import {
   WORK_ENDED,
   type EntryId,
   type ToolEntry,
   type Transcript,
+  isSpawn,
 } from "../../model/conversation";
 import type { SaidStatus } from "../components/StatusMark";
 import {
@@ -47,7 +49,6 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
-  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -60,6 +61,7 @@ import {
   withPanesOf,
 } from "./subagentColumn";
 import { usePublishedStore, type ValueStore } from "../model/publishedValue";
+import { sameList } from "../../model/sameList";
 
 /** How wide the pane must be for a column beside the conversation. */
 export const WIDE_PANE_PX = 1040;
@@ -128,9 +130,8 @@ function endedChild(child: ChildAgent): ChildAgent {
 
 /** Every call that started a subagent, at any depth, in transcript order. */
 export function subagentsOf(transcript: Transcript): readonly SubagentEntry[] {
-  return transcript.entries.filter(
-    (entry): entry is SubagentEntry =>
-      entry.kind === "tool" && entry.spawns !== undefined,
+  return transcript.entries.filter((entry): entry is SubagentEntry =>
+    isSpawn(entry),
   );
 }
 
@@ -202,12 +203,7 @@ export function useSubagentLayout(
   const subagents = useMemo(() => {
     const next = [...subagentsOf(transcript), ...others];
     const before = previousSubagents.current;
-    if (
-      next.length === before.length &&
-      next.every((each, index) => each === before[index])
-    ) {
-      return before;
-    }
+    if (sameList(next, before)) return before;
     previousSubagents.current = next;
     return next;
   }, [transcript, others]);
@@ -302,11 +298,7 @@ export function SubagentLayoutProvider({
 }
 
 export function useLayoutStore(): ValueStore<SubagentLayout> {
-  const store = useContext(SubagentLayoutContext);
-  if (!store) {
-    throw new Error("a subagent was drawn outside a ConversationSurface");
-  }
-  return store;
+  return useWithin(SubagentLayoutContext, "a subagent");
 }
 
 /** The whole layout, drawn again whenever any of it changes. */

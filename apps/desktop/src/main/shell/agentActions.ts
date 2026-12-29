@@ -6,6 +6,7 @@
  * (`issueAssignments.ts`).
  */
 
+import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import { type Notices } from "./notices.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import type { AgentProfileKind } from "../../model/agentProfile.js";
@@ -25,7 +26,6 @@ import {
 } from "../../model/agentActions.js";
 import type { PersonsAct } from "../questions/personsAct.js";
 import { AutomaticActions } from "../../model/automaticActions.js";
-import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus.js";
 
 export interface AgentActionsPorts {
 	/** The settings as they are when asked. */
@@ -35,9 +35,7 @@ export interface AgentActionsPorts {
 	readonly services: LateServices;
 	readonly notices: Notices;
 	/** The branch and the pull request of a Workspace, as they were last read. */
-	readonly repositoryOf: (
-		id: WorkspaceId,
-	) => WorkspaceRepositoryWire | undefined;
+	readonly repositoryOf: (id: WorkspaceId) => WorkspaceRepository | undefined;
 	/**
 	 * What is old of the same, read again; settles soon either way
 	 * (`RepositoryStatusWatcher.looked`).
@@ -93,13 +91,11 @@ export class AgentActions {
 	 * for one that goes by itself.
 	 */
 	async run(
-		agentId: string,
+		agentId: AgentId,
 		actionId: string,
 		act?: PersonsAct,
 	): Promise<void> {
-		const agent = this.#ports
-			.model()
-			.agents.find((candidate) => candidate.id === agentId);
+		const agent = this.#ports.model().agent(agentId);
 		if (!agent) throw workspaceFailure("そのエージェントは動いていません。");
 		const action = enabledActions(this.#ports.config()).find(
 			(one) => one.id === actionId,

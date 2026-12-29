@@ -9,7 +9,12 @@
  * say a sentence to the Agent, queued like every other (`runAgentAction`).
  */
 
-import { knownItem, pullState } from "../../model/github.testKit";
+import { lessMotion } from "../motion.testKit";
+import { aWorkspaceId } from "../../model/ids.testKit";
+import { drawnAt } from "../cssZoom.testKit";
+import { agentRow, workspaceRow } from "../../ipc/appShell.testKit";
+import type { WorkspaceRepository } from "../../model/workspaceRepository";
+import { knownItem, pullState, aChecks } from "../../model/github.testKit";
 import { readFileSync } from "node:fs";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -21,7 +26,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentWire, AppSnapshotWire } from "../../ipc/appShell";
-import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus";
 import type { AgentActionWire } from "../../ipc/agentActions";
 import type { SmartButtonsSpot } from "../../model/smartButtons";
 import { AgentPane } from "./AgentPane";
@@ -75,8 +79,8 @@ const ACTIONS: readonly AgentActionWire[] = [
   },
 ];
 
-const DIRTY: WorkspaceRepositoryWire = {
-  workspaceId: "w-1",
+const DIRTY: WorkspaceRepository = {
+  workspaceId: aWorkspaceId("w-1"),
   branch: "feature/128-tidy",
   defaultBranch: "main",
   dirty: true,
@@ -88,15 +92,10 @@ const DIRTY: WorkspaceRepositoryWire = {
 };
 
 function agent(over: Partial<AgentWire> = {}): AgentWire {
-  return {
-    id: "a-1",
+  return agentRow("a-1", aWorkspaceId("w-1"), {
     name: "Claude 1",
-    workspaceId: "w-1",
-    profile: { id: "claude", kind: "claude", chosenModel: undefined },
-    drawn: { status: "idle", unread: undefined },
-    presentation: "gui",
     ...over,
-  } as unknown as AgentWire;
+  });
 }
 
 /**
@@ -125,13 +124,6 @@ function rect(left: number, top: number, right: number, bottom: number) {
 }
 
 beforeEach(() => {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
       const known = [...this.classList].find((name) => name in RECTS);
@@ -142,6 +134,7 @@ beforeEach(() => {
   // event with a pointer's id.
   Element.prototype.setPointerCapture = vi.fn();
   Element.prototype.releasePointerCapture = vi.fn();
+  Element.prototype.hasPointerCapture = vi.fn(() => false);
   globalThis.PointerEvent ??= class extends MouseEvent {
     readonly pointerId: number;
     constructor(type: string, init: PointerEventInit = {}) {
@@ -169,7 +162,7 @@ function mount({
   standing?: boolean;
   actions?: readonly AgentActionWire[];
   over?: Partial<AgentWire>;
-  repository?: WorkspaceRepositoryWire;
+  repository?: WorkspaceRepository;
   stored?: SmartButtonsSpot;
 } = {}) {
   const runAgentAction = vi.fn(() => Promise.resolve({}));
@@ -230,7 +223,7 @@ describe("which Smart Buttons are drawn", () => {
           ...DIRTY.pullRequest!,
           pull: {
             conversations: { unresolved: 0, uncounted: 0 },
-            checks: { state: "failing", total: 2, failing: 1, pending: 0 },
+            checks: aChecks({ state: "failing", total: 2, failing: 1 }),
           },
         },
       },
@@ -364,15 +357,9 @@ describe("a GUI Agent on screen with no composer under it", () => {
     const snapshot = {
       smartButtons: {},
       workspaces: [
-        {
-          id: "w-1",
-          label: "example",
-          root: "/example",
-          displayRoot: "/example",
-          state: { kind: "available" },
-          close: { kind: "idle" },
+        workspaceRow("w-1", "example", {
           agents: [agent({ close: { kind: "running" } })],
-        },
+        }),
       ],
     } as unknown as AppSnapshotWire;
     expect(() =>
@@ -446,6 +433,45 @@ describe("where the box stands", () => {
     mount({ stored: { right: 5000, bottom: 5000 } });
     expect(box().style.right).toBe("760px");
     expect(box().style.bottom).toBe("576px");
+  });
+});
+
+describe("in a pane drawn larger (CSS zoom)", () => {
+  let undo: () => void;
+  const as = { ...RECTS };
+  beforeEach(() => {
+    undo = drawnAt(2);
+    for (const [name, one] of Object.entries(as))
+      RECTS[name] = rect(
+        one.left * 2,
+        one.top * 2,
+        one.right * 2,
+        one.bottom * 2,
+      );
+  });
+  afterEach(() => {
+    undo();
+    Object.assign(RECTS, as);
+  });
+
+  it("stands over the composer where it does at 100 %", () => {
+    mount();
+    expect(box().style.bottom).toBe("128px");
+    expect(box().style.right).toBe("116px");
+  });
+
+  it("stays under the pointer that drags it", () => {
+    mount({ stored: { right: 300, bottom: 300 } });
+    const at = (clientX: number, clientY: number) => ({
+      buttons: 1,
+      clientX,
+      clientY,
+      pointerId: 1,
+    });
+    fireEvent.pointerDown(box(), { button: 0, ...at(1000, 600) });
+    fireEvent.pointerMove(box(), at(900, 500));
+    expect(box().style.right).toBe("350px");
+    expect(box().style.bottom).toBe("350px");
   });
 });
 
@@ -580,7 +606,10 @@ describe("dragging the box", () => {
       "a context menu taking the pointer",
       () => fireEvent.contextMenu(document.body),
     ],
-    ["its capture lost", () => fireEvent.lostPointerCapture(box())],
+    [
+      "its capture lost",
+      () => fireEvent.lostPointerCapture(box(), { pointerId: 1 }),
+    ],
   ] as const) {
     it(`ends a press on ${how}, so a later hover never carries the box`, () => {
       const { dispatch, runAgentAction } = mount();
@@ -680,6 +709,26 @@ describe("dragging the box", () => {
       type: "place_smart_buttons",
       spot: { right: 760, bottom: 576 },
     });
+  });
+
+  it("follows a flick that has left it before its first move, and leaves the click its button's", () => {
+    mount();
+    const taken = vi.spyOn(Element.prototype, "setPointerCapture");
+    fireEvent.pointerDown(handle(), {
+      button: 0,
+      clientX: 900,
+      clientY: 580,
+      pointerId: 1,
+    });
+    expect(taken.mock.instances).toEqual([handle()]);
+    fireEvent.pointerMove(document.body, {
+      buttons: 1,
+      clientX: 400,
+      clientY: 200,
+      pointerId: 1,
+    });
+    expect(box()).toHaveAttribute("data-dragging");
+    fireEvent.pointerUp(document.body, { pointerId: 1 });
   });
 
   it("remembers nothing for a press that did not move", () => {
@@ -796,42 +845,32 @@ describe("dragging the box", () => {
   });
 
   it("does not glide under Reduce Motion: the box is where its place says, at once", () => {
-    const original = window.matchMedia;
-    window.matchMedia = ((query: string) => ({
-      matches: query.includes("reduce"),
-      media: query,
-      addEventListener() {},
-      removeEventListener() {},
-    })) as unknown as typeof window.matchMedia;
+    lessMotion();
     wearMotion();
-    try {
-      mount();
-      fireEvent.pointerDown(handle(), {
-        button: 0,
-        clientX: 800,
-        clientY: 470,
-        pointerId: 1,
-      });
-      for (const [x, y] of [
-        [716, 460],
-        [400, 300],
-        [716, 460],
-      ] as const) {
-        act(() => {
-          fireEvent.pointerMove(handle(), {
-            buttons: 1,
-            clientX: x,
-            clientY: y,
-            pointerId: 1,
-          });
+    mount();
+    fireEvent.pointerDown(handle(), {
+      button: 0,
+      clientX: 800,
+      clientY: 470,
+      pointerId: 1,
+    });
+    for (const [x, y] of [
+      [716, 460],
+      [400, 300],
+      [716, 460],
+    ] as const) {
+      act(() => {
+        fireEvent.pointerMove(handle(), {
+          buttons: 1,
+          clientX: x,
+          clientY: y,
+          pointerId: 1,
         });
-        expect(box()).not.toHaveAttribute("data-snapping");
-        expect(box().style.transform).toBe("");
-      }
-      fireEvent.pointerUp(handle(), { pointerId: 1 });
-    } finally {
-      window.matchMedia = original;
+      });
+      expect(box()).not.toHaveAttribute("data-snapping");
+      expect(box().style.transform).toBe("");
     }
+    fireEvent.pointerUp(handle(), { pointerId: 1 });
   });
 
   it("springs off the edge with a little overshoot, and glides onto it without any", () => {
@@ -1036,21 +1075,9 @@ describe("the box in an Agent's pane", () => {
     return {
       smartButtons: stored === undefined ? {} : { gui: stored },
       workspaces: [
-        {
-          id: "w-1",
-          label: "example",
-          root: "/example",
-          displayRoot: "/example",
-          state: { kind: "available" },
-          close: { kind: "idle" },
-          agents: [
-            agent({
-              ordinal: 1,
-              profile: { id: "claude", kind: "claude", chosenModel: undefined },
-              close: { kind: "idle" },
-            } as Partial<AgentWire>),
-          ],
-        },
+        workspaceRow("w-1", "example", {
+          agents: [agent({ ordinal: 1 })],
+        }),
       ],
     } as unknown as AppSnapshotWire;
   }
@@ -1112,13 +1139,7 @@ describe("the pane of a terminal", () => {
     const snapshot = {
       smartButtons: {},
       workspaces: [
-        {
-          id: "w-1",
-          label: "example",
-          root: "/example",
-          displayRoot: "/example",
-          state: { kind: "available" },
-          close: { kind: "idle" },
+        workspaceRow("w-1", "example", {
           agents: [
             agent({
               profile: { id: "mine", kind: "custom", chosenModel: undefined },
@@ -1126,7 +1147,7 @@ describe("the pane of a terminal", () => {
               close: { kind: "idle" },
             } as unknown as Partial<AgentWire>),
           ],
-        },
+        }),
       ],
     } as unknown as AppSnapshotWire;
     render(
@@ -1236,8 +1257,13 @@ describe("automatic actions", () => {
       actionId: "fix_ci",
       automatic: true,
     });
-    fireEvent.keyDown(document, { key: "Escape" });
+    // From a press between its rows: the menu itself has the keys.
+    menu.focus();
+    fireEvent.keyDown(menu, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "自動アクション" }),
+    ).toHaveFocus();
   });
 
   it("counts what is automatic on the header's switch", () => {
@@ -1256,14 +1282,8 @@ describe("automatic actions", () => {
   });
 });
 
-function stubMotion(reduce: boolean) {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: reduce && query.includes("reduce"),
-  }));
-}
-
-function tree(over: Partial<AgentWire>, menuTop = 100) {
-  RECTS["smart-buttons-menu"] = rect(10, menuTop, 270, menuTop + 80);
+function tree(over: Partial<AgentWire>, bolt = 200) {
+  RECTS["smart-buttons-automatic"] = rect(10, bolt, 34, bolt + 24);
   const value = agentsValue({
     repositoryStatus: { workspaces: [DIRTY] },
     agentActions: ACTIONS,
@@ -1288,13 +1308,13 @@ describe("motion", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
-    delete RECTS["smart-buttons-menu"];
+    delete RECTS["smart-buttons-automatic"];
   });
 
   it("keeps a button that left mounted, exiting, until the animation is over", () => {
     vi.useFakeTimers();
     wearMotion("--motion-exit");
-    stubMotion(false);
+    lessMotion(false);
     const { rerender } = render(tree({}));
     expect(labels()).toContain("変更をコミット");
     rerender(
@@ -1313,7 +1333,7 @@ describe("motion", () => {
   });
 
   it("does not enter-animate buttons present on first render, only later arrivals", () => {
-    stubMotion(false);
+    lessMotion(false);
     const { rerender } = render(tree({}));
     const line = () =>
       screen.getByText("変更をコミット").closest(".smart-button-line");
@@ -1330,7 +1350,7 @@ describe("motion", () => {
   it("allows position transitions only briefly after a placement", () => {
     vi.useFakeTimers();
     wearMotion("--motion-slow");
-    stubMotion(false);
+    lessMotion(false);
     render(tree({}));
     const box = screen.getByRole("toolbar", { name: "Smart Buttons" });
     expect(box).not.toHaveAttribute("data-settling");
@@ -1347,7 +1367,7 @@ describe("motion", () => {
 
   it("keeps one for its fade under Reduce Motion too, where it shrinks by nothing", () => {
     vi.useFakeTimers();
-    stubMotion(true);
+    lessMotion();
     wearMotion();
     const { rerender } = render(tree({}));
     rerender(
@@ -1368,9 +1388,10 @@ describe("motion", () => {
     );
   });
 
-  it("freezes the Auto panel where it opened, however the box moves", () => {
-    stubMotion(false);
-    const { rerender } = render(tree({}, 100));
+  it("freezes the Auto panel where it is laid out over its button, not where its entrance has it, however the box moves", () => {
+    lessMotion(false);
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(-100);
+    const { rerender } = render(tree({}, 200));
     fireEvent.click(screen.getByRole("button", { name: "自動アクション" }));
     expect(screen.getByRole("menu")).toHaveStyle({
       position: "fixed",
@@ -1382,7 +1403,7 @@ describe("motion", () => {
         {
           drawn: { status: "working", unread: undefined },
         } as Partial<AgentWire>,
-        40,
+        140,
       ),
     );
     expect(screen.getByRole("menu")).toHaveStyle({

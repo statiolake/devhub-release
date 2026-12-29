@@ -3,6 +3,10 @@
  * it says it is doing, and whether anything is wrong with it.
  */
 
+import {
+	aToolEntry,
+	aTurnEndEntry,
+} from "../../../model/conversation.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	EMPTY_TRANSCRIPT,
@@ -19,36 +23,19 @@ import {
 import { agentStop, followsAgain, observeConversation } from "./reading.js";
 import { portFailure } from "../../terminal/ports.js";
 import { errorFromWire, errorToWire } from "../../agentEngine/protocol.js";
-import { APP_ERROR_SUMMARY } from "../../../model/failureCatalogue.js";
 import { bothRead } from "../../../model/refusal.js";
-
-/** A failure DevHub did not expect: its own words to whoever asked, one sentence to the person. */
-const ownFailure = (message: string) => ({
-	message,
-	shown: APP_ERROR_SUMMARY.unexpected_failure,
-});
+import { ownFailure } from "./conversation.testKit.js";
 
 const running: ConversationEvent[] = [
 	{ type: "state", state: { phase: "ready", turn: "running" } },
 	{
 		type: "entry",
-		entry: {
-			kind: "tool",
+		entry: aToolEntry({
 			id: entryId("tool:1"),
-			parent: null,
 			tool: "Bash",
 			title: "Bash: npm test",
-			input: {},
 			status: "running",
-			output: undefined,
-			spawns: undefined,
-			background: undefined,
-			outsideSandbox: false,
-			plan: undefined,
-			denial: undefined,
-			change: undefined,
-			asked: undefined,
-		},
+		}),
 	},
 ];
 
@@ -273,16 +260,7 @@ describe("a conversation stopped by a failure, waiting on someone (agentStop)", 
 			{ type: "state", state: { phase: "ready", turn: "none" } },
 			{
 				type: "entry",
-				entry: {
-					kind: "turn-end",
-					id: entryId("end:1"),
-					outcome,
-					detail,
-					usage: undefined,
-					durationMs: undefined,
-					stopped: undefined,
-					answers: [],
-				},
+				entry: aTurnEndEntry({ id: entryId("end:1"), outcome, detail }),
 			},
 		]);
 	const read = (

@@ -89,9 +89,12 @@ export function containerTerminalArgv(
 	];
 }
 
-/** `docker exec`'s words for who a terminal runs as. */
-const asUser = ({ user }: ContainerTerminal): readonly string[] =>
-	user === undefined ? [] : ["-u", user];
+/** `docker exec`'s words for who it runs as; `user` undefined: the container's own. */
+export const asUser = ({
+	user,
+}: {
+	readonly user?: string | undefined;
+}): readonly string[] => (user === undefined ? [] : ["-u", user]);
 
 /**
  * Prints the command line of what runs in front of the terminal marked `$1`,

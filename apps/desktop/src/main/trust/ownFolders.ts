@@ -9,7 +9,7 @@
 
 import { posix } from "node:path";
 import { isThisMachine, type MachineId } from "../../model/machineId.js";
-import { isWithin } from "../../model/pathWithin.js";
+import { isWithin, outermost } from "../../model/pathWithin.js";
 import { HOME_DIRECTORIES } from "../runtime/machineHome.js";
 import type { Runtime } from "../runtime/runtime.js";
 
@@ -41,17 +41,9 @@ export const ownFolders =
 					: undefined,
 			),
 		);
-		const held = [
-			...new Set(
-				real.filter(
-					(path): path is string =>
-						path !== undefined && isWithin(path, folder),
-				),
+		return outermost(
+			real.filter(
+				(path): path is string => path !== undefined && isWithin(path, folder),
 			),
-		];
-		return held
-			.filter(
-				(path) => !held.some((one) => one !== path && isWithin(path, one)),
-			)
-			.sort();
+		).sort();
 	};

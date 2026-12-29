@@ -17,6 +17,8 @@ import {
   setting,
   type ConfigPart,
   type ConfigSetting,
+  type DeclaredKey,
+  type RefusedKey,
   type ValuesOf,
 } from "./declare.js";
 import { EDITOR, LANGUAGE_PART, type EditorTables } from "./editor.js";
@@ -100,6 +102,20 @@ export const SETTINGS_FILE = {
     Record<string, ConfigSetting | ConfigPart>
   >;
 };
+
+/** Whether the file declares something at `path`: a value, one it refuses by name, or a table of them. */
+export function settingsFileHas(path: readonly string[]): boolean {
+  let at: DeclaredKey | RefusedKey | undefined = SETTINGS_FILE;
+  for (const key of path) {
+    if (at === undefined) return false;
+    if ("keys" in at)
+      at = Object.hasOwn(at.keys, key) ? at.keys[key] : undefined;
+    else if ("each" in at) at = at.each;
+    // Whatever is in a value, or in what is refused, is its own.
+    else return true;
+  }
+  return at !== undefined;
+}
 
 /** What a file says, by its own tables and lists. The keys of the Editor's two are made of its settings, so their type is said (`EditorTables`). */
 export type FileValues = Omit<

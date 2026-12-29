@@ -9,11 +9,10 @@ import {
 	TYPED,
 } from "./sshSecrets.testKit.js";
 import type { AskpassCaller } from "./sshSecrets.js";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { generateKeyPairSync } from "node:crypto";
-import { opensshKeyText } from "./sshKeys.js";
+import { writeKey } from "./sshKeys.testKit.js";
 
 tidyAfterEach();
 
@@ -79,10 +78,7 @@ describe("a question of DevHub's own ssh", () => {
 	it("runs the opening's ssh again once a key was opened for it", async () => {
 		const home = mkdtempSync(join(tmpdir(), "devhub-ssh-home-"));
 		const path = join(home, "id_ed25519");
-		const { privateKey } = generateKeyPairSync("ed25519");
-		writeFileSync(path, opensshKeyText(privateKey, "laptop", PASSPHRASE), {
-			mode: 0o600,
-		});
+		writeKey(path, "laptop", PASSPHRASE);
 		const fake = setup({
 			home,
 			answer: (question) => ({

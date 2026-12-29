@@ -8,6 +8,7 @@
  */
 
 import { type Bridge, call, family, nothing, state } from "./calls.js";
+import { DAY_MS } from "../model/clock.js";
 
 export interface WebStatusWire {
 	/** `[web] enabled`. */
@@ -28,7 +29,7 @@ export interface WebStatusWire {
 }
 
 /** How long a phone that signed in stays so. */
-export const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
+export const SESSION_MS = 7 * DAY_MS;
 /** How long a code shown in the window may be read. */
 export const CODE_MS = 5 * 60 * 1000;
 

@@ -124,6 +124,13 @@ describe("settings check", () => {
 			await expect(
 				viaSocket(service, ["settings", "check"], outside),
 			).rejects.toThrow(`${editor}: 読み込みません: `);
+			// What belongs in settings.toml is read by nobody here.
+			writeFileSync(editor, "[editor]\ntab_width = 2\n");
+			await expect(
+				viaSocket(service, ["settings", "check"], outside),
+			).rejects.toThrow(
+				`${editor}: editor.tab_width は settings.toml に書く項目です。ここでは使いません`,
+			);
 			// Held to what the extensions declare, as a read is.
 			ports.rules = {
 				declared: [

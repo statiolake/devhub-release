@@ -7,22 +7,19 @@
  * `orchestrator/githubItems.test.ts`'s.
  */
 
+import { nextMoment, loopTurn } from "../../model/waiting.testKit.js";
+import type { WorkspaceRepositories } from "../../model/workspaceRepository.js";
 import { heardOf } from "../pageStates.testKit.js";
 import { knownItem } from "../../model/github.testKit.js";
 import { GitHubItemKeeper } from "./githubItemKeeper.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ORCHESTRATOR_BOARD_CALLS } from "../../ipc/orchestratorBoard.js";
-import type { RepositoryStatusWire } from "../../ipc/repositoryStatus.js";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { claude, mine, addRunningAgent } from "../../model/agents.testKit.js";
 import type { Config } from "../../model/config.js";
-import {
-	AgentProfile,
-	type AgentPresentation,
-} from "../../model/agentProfile.js";
+import { type AgentPresentation } from "../../model/agentProfile.js";
 import {
 	agentId,
-	agentProfileId,
 	type AgentId,
 	workspaceId,
 	type SessionId,
@@ -46,21 +43,9 @@ import {
 } from "./orchestratorFeed.js";
 import { PollCadence } from "./pollCadence.js";
 
-const CLAUDE = AgentProfile.create(
-	agentProfileId("claude"),
-	"Claude",
-	"claude",
-	"claude",
-);
 /** The person's own command: a terminal. */
-const MINE = AgentProfile.create(
-	agentProfileId("mine"),
-	"Mine",
-	"custom",
-	"my-agent",
-);
 const profileOf = (presentation: AgentPresentation) =>
-	presentation === "gui" ? CLAUDE : MINE;
+	presentation === "gui" ? claude : mine;
 const id = (n: number) =>
 	agentId(
 		`550e8400-e29b-41d4-a716-4466554400${n.toString(16).padStart(2, "0")}`,
@@ -261,7 +246,7 @@ describe("which open Agents are its tasks' work", () => {
 			{ sessions, services: { tasks: store, orchestrator: ORCHESTRATOR } },
 		);
 		const open = (agent: AgentId, session: SessionId) => {
-			addRunningAgent(model, PROJECT, agent, CLAUDE);
+			addRunningAgent(model, PROJECT, agent, claude);
 			model.setAgentSession(agent, session);
 		};
 		/** A save: adoption, then the store's reading of who works (`TaskStore.observe`). */
@@ -338,7 +323,7 @@ describe("which open Agents are its tasks' work", () => {
 			orchestratorAgentId: undefined,
 			modes: { noteLine: (type: string) => notes.push(type) },
 			board: {
-				adoptionFailed: (agentId: string, why: string) => {
+				adoptionFailed: (agentId: AgentId, why: string) => {
 					const fresh = !failing.has(agentId);
 					failing.set(agentId, why);
 					return fresh;
@@ -347,7 +332,7 @@ describe("which open Agents are its tasks' work", () => {
 					for (const agentId of [...failing.keys()])
 						if (!tried.has(agentId)) failing.delete(agentId);
 				},
-				adoptionDone: (agentId: string) => failing.delete(agentId),
+				adoptionDone: (agentId: AgentId) => failing.delete(agentId),
 			},
 		};
 		let refuse = true;
@@ -368,7 +353,7 @@ describe("which open Agents are its tasks' work", () => {
 		const saves = async (n: number) => {
 			for (let save = 0; save < n; save++) {
 				feed.adoptTaskAgents(store);
-				await new Promise((settle) => setTimeout(settle, 0));
+				await nextMoment();
 			}
 		};
 		await saves(3);
@@ -413,7 +398,7 @@ describe("what it is given of each Agent", () => {
 									pullRequest: pull,
 								},
 							],
-						}) as unknown as RepositoryStatusWire,
+						}) as unknown as WorkspaceRepositories,
 				},
 			},
 		);
@@ -487,7 +472,7 @@ describe("when it is told again", () => {
 		feed.syncSoon();
 		feed.syncSoon();
 		expect(seen.observed).toBe(0);
-		await new Promise((resolve) => setImmediate(resolve));
+		await loopTurn();
 		expect(seen.observed).toBe(1);
 		done();
 	});
@@ -496,12 +481,12 @@ describe("when it is told again", () => {
 		const { orchestrator } = told(undefined);
 		const { feed, done } = world([], { services: { orchestrator } });
 		feed.followGitHub();
-		expect(feed.githubItems.state().mode).toBe("idle");
+		expect(feed.githubItems.state().state).toBe("idle");
 		orchestrator.orchestratorAgentId = id(1);
 		feed.followGitHub();
-		expect(feed.githubItems.state().mode).toBe("active");
+		expect(feed.githubItems.state().state).toBe("active");
 		feed.stop();
-		expect(feed.githubItems.state().mode).toBe("idle");
+		expect(feed.githubItems.state().state).toBe("idle");
 		done();
 	});
 
@@ -509,7 +494,7 @@ describe("when it is told again", () => {
 		const { seen, orchestrator } = told(id(1));
 		const { feed, done } = world([], { services: { orchestrator } });
 		const said = heardOf(ORCHESTRATOR_BOARD_CALLS.onGitHubStatus, () =>
-			feed.githubStatus.wire(),
+			feed.githubStatus.standing(),
 		);
 		const states = () => said().map((one) => one.state);
 		feed.followGitHub();

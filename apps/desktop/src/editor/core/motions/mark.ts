@@ -13,8 +13,8 @@ import type { MotionContext, MotionResult } from "../context";
 import { markAt, markName } from "../actions/marks";
 import { clampPos } from "../cursors";
 import { defineMotion } from "../registry";
-import { isBlank } from "../text";
-import { isVisual, type BufferId, type Pos } from "../types";
+import { firstNonBlankOf } from "../targets";
+import { type BufferId, type Pos, takesText } from "../types";
 
 function markPos(
   ctx: MotionContext,
@@ -30,7 +30,7 @@ function markPos(
   if (
     mark === undefined ||
     // Vim's getmark(changefile): only a plain jump changes the buffer
-    (elsewhere && (ctx.operator !== undefined || isVisual(ctx.mode)))
+    (elsewhere && takesText(ctx))
   ) {
     ctx.error(vimError.markNotSet);
     return undefined;
@@ -68,16 +68,6 @@ export const markLine = defineMotion({
         buffer: found.buffer,
       };
     }
-    const pos = found;
-    const text = ctx.buffer.getLineContent(pos.lineNumber);
-    let n = 0;
-    while (n < text.length && isBlank(text[n])) n++;
-    return {
-      pos: clampPos(
-        ctx.buffer,
-        { lineNumber: pos.lineNumber, column: n + 1 },
-        "normal",
-      ),
-    };
+    return { pos: firstNonBlankOf(ctx.buffer, found.lineNumber) };
   },
 });

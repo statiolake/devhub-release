@@ -1,3 +1,4 @@
+import { agentRefusal } from "../../model/requestRefusals.js";
 import { describe, expect, it } from "vitest";
 import { agentId } from "../../model/ids.js";
 import { InvariantViolation } from "../../model/invariant.js";
@@ -13,7 +14,6 @@ import {
 	NamedFailure,
 	withDetail,
 } from "../../model/failure.js";
-import { agentRefusal } from "../../model/wire.js";
 import { completionRefusal } from "./completionRefusal.js";
 import { bothRead } from "../../model/refusal.js";
 

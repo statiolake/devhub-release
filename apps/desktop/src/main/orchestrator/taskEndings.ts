@@ -1,19 +1,22 @@
+import { agentTurnDone } from "../../model/agentStatus.js";
+import { agentOfTask } from "../../model/taskAgents.js";
+import { sha256Hex } from "../../model/sha256.js";
 import {
 	taskTag,
 	taskMark,
 	type TaskId,
 } from "../../model/orchestrationIds.js";
+import type { ClosedTask } from "../../model/archive.js";
 import { cutTo } from "../../model/cutText.js";
 import { shortId } from "../../model/idNames.js";
 import { type AgentId } from "../../model/ids.js";
 import { escalationRef } from "../../model/raised.js";
-import { limitStopOf } from "../../model/agentReading.js";
 import type { Agent } from "../../model/agent.js";
 import type { VisualRule } from "../../model/escalationVisuals.js";
-import { createHash } from "node:crypto";
 import { turnReadable } from "../../model/turns.js";
 import { failureText, reasonOf } from "../../model/failure.js";
 import type { DoneMode } from "../../model/configTables/workflows.js";
+import { doneUnasked, stateIn } from "../../model/projectWorkflow.js";
 import { EscalationError, TITLE_LIMIT } from "../../model/escalationChecks.js";
 import { kindOptions, DONE_YES } from "../../model/escalationKinds.js";
 import { escalatedOn, type Escalation } from "../../model/escalations.js";
@@ -27,6 +30,7 @@ import {
 	cleanupHeld,
 	leftoverLine,
 	withWorktrees,
+	leftoversText,
 } from "../../model/tasks.js";
 import { agentsTaken } from "../../model/taskPresence.js";
 import { judge, loopCondition } from "../../model/loop.js";
@@ -34,6 +38,7 @@ import { type TaskMoment, isEnding } from "../../model/taskMoment.js";
 import { PlanError } from "../../model/plan.js";
 import { troubleOpen, holdsNothing } from "../../model/troubles.js";
 import type { TaskStore } from "./taskStore.js";
+import type { Ledger } from "./ledger.js";
 import { reasonIn, Refusal } from "../../model/refusal.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { sweptSince } from "../../model/passTimes.js";
@@ -48,9 +53,12 @@ import type { Members } from "./members.js";
 import type { MemberStops } from "./memberStops.js";
 import type { Escalations } from "./escalations.js";
 import type { EventDispatcher } from "./eventDispatcher.js";
+import { stoppedOn } from "../../model/memberState.js";
 
-const inOneLine = (leftovers: readonly Leftover[]): string =>
-	leftovers.map(leftoverLine).join("; ");
+const STILL_RUNNING = "動いているものがある (メンバーの作業か起動)";
+
+const CLEANING_UP = "は後片付けの途中: 終わるのを待つ";
+const cleaningUp = (name: string) => new PlanError(`${name} ${CLEANING_UP}`);
 
 /**
  * A cleanup refused at work left in the task's worktrees
@@ -61,7 +69,9 @@ const inOneLine = (leftovers: readonly Leftover[]): string =>
  */
 export class LeftoverWork extends Refusal {
 	constructor(readonly leftovers: readonly Leftover[]) {
-		super(`タスクの worktree に残っている作業がある: ${inOneLine(leftovers)}`);
+		super(
+			`タスクの worktree に残っている作業がある: ${leftoversText(leftovers)}`,
+		);
 	}
 }
 
@@ -89,8 +99,7 @@ export interface TaskEndingsPorts {
 	>;
 	readonly store: Pick<
 		TaskStore,
-		| "complete"
-		| "drop"
+		| "close"
 		| "escalationsOf"
 		| "openTaskOf"
 		| "pickAgent"
@@ -100,6 +109,7 @@ export interface TaskEndingsPorts {
 		| "tasks"
 		| "troublesOf"
 	>;
+	readonly ledger: Pick<Ledger, "leftoversGone">;
 	readonly now: () => number;
 	readonly cards: TaskCards;
 	readonly cardReads: CardReads;
@@ -115,6 +125,12 @@ export interface TaskEndingsPorts {
 	readonly runs: MemberRuns;
 	/** Task `id` has left the store: what waits for the leader about it goes (`ForkPool.taskLeft`). */
 	readonly taskLeft: (id: TaskId) => void;
+}
+
+/** Why a task ends, and what is said with it. */
+interface Decided {
+	readonly why: string;
+	readonly note?: string;
 }
 
 /**
@@ -140,7 +156,7 @@ export class TaskEndings {
 		const read = this.ports.cards.taskWorkflow(task);
 		if (read === undefined)
 			return [
-				"ワークフローがない (作業は自由): 終わったら task done で完了を報告し、マスターの「完了」で閉じる",
+				`ワークフローがない (作業は自由): 終わったら task done で完了を報告し、マスターの「${DONE_YES}」で閉じる`,
 			];
 		if (read.reading.kind !== "matched")
 			return [
@@ -218,11 +234,7 @@ export class TaskEndings {
 	 * a restart, a step that failed, nothing loses the decision. The first
 	 * decision stands.
 	 */
-	decideEnd(
-		task: Task,
-		what: TaskEnd,
-		decided: { readonly why: string; readonly note?: string | undefined },
-	): void {
+	decideEnd(task: Task, what: TaskEnd, decided: Decided): void {
 		const at = this.ports.now();
 		this.ports.store.setEnding(
 			task.id,
@@ -254,7 +266,7 @@ export class TaskEndings {
 	async #cleanup(
 		task: Task,
 		what: TaskEnd,
-		decided: { readonly why: string; readonly note?: string | undefined },
+		decided: Decided,
 		discard: boolean,
 	): Promise<readonly string[]> {
 		const tag = taskTag(task);
@@ -279,7 +291,7 @@ export class TaskEndings {
 			if (error instanceof LeftoverWork) {
 				this.#holdCleanup(task, what, decided, error.leftovers);
 				throw new CleanupHeld(
-					`${tag} は${what}に決まったが、worktree に作業が残っているので後片付けを止めた (何も捨てていない。タスクは後片付け待ち): ${inOneLine(error.leftovers)}`,
+					`${tag} は${what}に決まったが、worktree に作業が残っているので後片付けを止めた (何も捨てていない。タスクは後片付け待ち): ${leftoversText(error.leftovers)}`,
 				);
 			}
 			const why = reasonOf(error);
@@ -324,11 +336,11 @@ export class TaskEndings {
 	#holdCleanup(
 		task: Task,
 		what: TaskEnd,
-		decided: { readonly why: string; readonly note?: string | undefined },
+		decided: Decided,
 		leftovers: readonly Leftover[],
 	): void {
 		const tag = taskTag(task);
-		const why = `worktree に残っている作業: ${inOneLine(leftovers)}`;
+		const why = `worktree に残っている作業: ${leftoversText(leftovers)}`;
 		this.ports.host.log(
 			`[task.cleanup] ${tag}: ${what}の後片付けを止めた (後片付け待ち、リーダーに通知): ${why}`,
 		);
@@ -363,11 +375,10 @@ export class TaskEndings {
 			throw new PlanError(
 				`${name} の後片付けは止まっていない: task cleanup は、完了か外すと決まったのに worktree に残った作業で後片付けが止まったタスク (待機: 後片付け待ち、通知 cleanup_leftovers) のもの`,
 			);
-		if (this.#cleaning.has(id))
-			throw new PlanError(`${name} は後片付けの途中: 終わるのを待つ`);
+		if (this.#cleaning.has(id)) throw cleaningUp(name);
 		if (this.#runsFor(id))
 			throw new PlanError(
-				`${name} はまだ片付けられない: 動いているものがある (メンバーの作業か起動)。コミットや push を頼んだなら、それが終わってから task cleanup ${String(id)}`,
+				`${name} はまだ片付けられない: ${STILL_RUNNING}。コミットや push を頼んだなら、それが終わってから task cleanup ${String(id)}`,
 			);
 		const by = `task cleanup${discard ? " --discard" : ""}`;
 		this.ports.host.log(
@@ -456,12 +467,13 @@ export class TaskEndings {
 			this.ports.host.log(
 				left.length === 0
 					? `[task.cleanup] ${tag}: worktree に残っていた作業がなくなった: 決まっていた${hold.what}にする`
-					: `[task.cleanup] ${tag}: worktree に残っている作業が変わった: ${inOneLine(left)}`,
+					: `[task.cleanup] ${tag}: worktree に残っている作業が変わった: ${leftoversText(left)}`,
 			);
 			this.ports.store.setEnding(id, () => ({
 				...read,
 				at: this.ports.now(),
 			}));
+			if (left.length === 0) this.ports.ledger.leftoversGone(id);
 			this.ports.observe();
 		};
 		const leftIn = (worktrees: readonly TaskWorktree[]) =>
@@ -501,21 +513,22 @@ export class TaskEndings {
 	async evaluateCompletion(
 		id: TaskId,
 		why: string,
-	): Promise<{ readonly missing: readonly string[]; readonly closed?: Task }> {
+	): Promise<{
+		readonly missing: readonly string[];
+		readonly closed?: ClosedTask;
+	}> {
 		const task = this.ports.store.task(id);
-		if (task === undefined || task.done !== undefined) return { missing: [] };
+		if (task === undefined) return { missing: [] };
 		if (this.#cleaning.has(id))
 			return {
-				missing: [
-					`${taskMark(id)} は後片付けの途中 (完了か外すところ): 終わるのを待つ`,
-				],
+				missing: [`${taskMark(id)} ${CLEANING_UP}`],
 			};
 		const missing = this.#completionMissing(task);
 		if (missing.length > 0) return { missing };
 		const reading = this.ports.cards.taskWorkflow(task)?.reading;
 		const { closed } = await this.#end(task, "完了", {
 			why,
-			note: reading?.kind === "matched" ? reading.state.name : undefined,
+			note: stateIn(reading)?.name,
 		});
 		return closed === undefined ? { missing: [] } : { missing: [], closed };
 	}
@@ -524,22 +537,22 @@ export class TaskEndings {
 	 * Task `task` ended now, whatever its workflow says (docs/orchestrator.md,
 	 * "Completion"): the end decided on it (`decideEnd`), the cleanup
 	 * (`#cleanup`, its `steps`), then it leaves the store, what was open on it
-	 * settled.
+	 * settled. `closed`: it, as it closed; none when it was gone already.
 	 *
 	 * - 完了: its workflow complete, or the person's 「完了」 on its `done`, an
 	 *   ephemeral or tracking task's `task done`, or a tracking task's
-	 *   escalation closed (`closeTracking`). `closed`: it, as it closed.
+	 *   escalation closed (`closeTracking`).
 	 * - 外す (`task drop`): not done, nothing said to the person, nor to the
 	 *   main leader.
 	 */
 	async #end(
 		task: Task,
 		what: TaskEnd,
-		decided: { readonly why: string; readonly note?: string | undefined },
+		decided: Decided,
 		discard = false,
 	): Promise<{
 		readonly steps?: readonly string[] | undefined;
-		readonly closed?: Task;
+		readonly closed?: ClosedTask;
 	}> {
 		const { id } = task;
 		const said = `[task.${what === "完了" ? "done" : "drop"}] ${taskTag(task)}`;
@@ -560,21 +573,19 @@ export class TaskEndings {
 		// With its leaving, in one go: no pass finds it open and not cleaning.
 		this.#cleaning.delete(id);
 		const store = this.ports.store;
-		const left = store.task(id);
-		if (left === undefined || left.done !== undefined) return { steps };
-		let closed: Task | undefined;
-		if (what === "完了")
-			closed = store.complete(id, decided.note, this.ports.now());
-		else {
-			store.drop([id], this.ports.now());
-			// What waits for the leader about it goes with it, before anything
-			// is said of its leaving.
-			this.ports.taskLeft(id);
-		}
+		if (store.task(id) === undefined) return { steps };
+		const closed = store.close(
+			id,
+			{ how: what, note: decided.note },
+			this.ports.now(),
+		);
+		// What waits for the leader about one dropped goes with it, before
+		// anything is said of its leaving.
+		if (what === "外す") this.ports.taskLeft(id);
 		this.ports.host.log(`${said}: ${what}にした`);
 		// What waits on it may be runnable now.
 		this.ports.observe();
-		return { steps, ...(closed === undefined ? {} : { closed }) };
+		return { steps, closed };
 	}
 
 	/**
@@ -621,7 +632,7 @@ export class TaskEndings {
 				this.#heldReads.delete(id);
 		}
 		for (const task of store.tasks()) {
-			if (task.done !== undefined || this.#cleaning.has(task.id)) continue;
+			if (this.#cleaning.has(task.id)) continue;
 			if (!this.ports.acts.actDue(task, "cleanup")) continue;
 			const decided = task.cleanupHold;
 			if (decided !== undefined) {
@@ -674,7 +685,7 @@ export class TaskEndings {
 	closeTracking(): void {
 		const store = this.ports.store;
 		for (const task of store.tasks()) {
-			if (task.tracking !== true || task.done !== undefined) continue;
+			if (task.tracking !== true) continue;
 			if (this.#cleaning.has(task.id)) continue;
 			if (task.cleanupHold !== undefined) continue;
 			// A separate trouble's task stays until the report is handled.
@@ -719,7 +730,7 @@ export class TaskEndings {
 		},
 	): Promise<
 		| {
-				readonly closed: Task;
+				readonly closed: ClosedTask;
 				readonly escalation?: undefined;
 				/** Closed unconfirmed in this state (`Project の「name」`), by its `done`. */
 				readonly unconfirmed?: Unconfirmed;
@@ -731,14 +742,13 @@ export class TaskEndings {
 				readonly note?: string;
 		  }
 		| {
-				/** Nothing to do: done already, or its cleanup under way. */
+				/** Nothing to do: closed meanwhile, or its cleanup under way. */
 				readonly already: "done" | "ending";
 				readonly escalation?: undefined;
 				readonly closed?: undefined;
 		  }
 	> {
 		const task = this.ports.store.requireTask(id);
-		if (task.done !== undefined) return { already: "done" };
 		if (this.ending(task)) return { already: "ending" };
 		if (task.ephemeral === true || task.tracking === true) {
 			const { closed } = await this.#end(task, "完了", {
@@ -797,11 +807,12 @@ export class TaskEndings {
 	 */
 	#doneUnconfirmed(task: Task): Unconfirmed | undefined {
 		const read = this.ports.cards.taskWorkflow(task);
-		if (read?.reading.kind !== "matched") return undefined;
-		const state = read.reading.state;
-		return state.done === "self" || state.done === "auto"
-			? { state: `${read.project} の「${state.name}」`, done: state.done }
-			: undefined;
+		const state = stateIn(read?.reading);
+		if (read === undefined || state === undefined) return undefined;
+		const done = doneUnasked(state);
+		return done === undefined
+			? undefined
+			: { state: `${read.project} の「${state.name}」`, done };
 	}
 
 	/**
@@ -815,14 +826,14 @@ export class TaskEndings {
 		task: Task,
 		where: Unconfirmed,
 		report: { readonly markdown: string; readonly raisedBy?: AgentId },
-	): Promise<Task | undefined> {
+	): Promise<ClosedTask | undefined> {
 		const tag = taskTag(task);
 		const by = report.raisedBy;
 		const name =
 			by === undefined
 				? undefined
 				: (this.ports.members.agentNames().get(by) ??
-					task.agents.find((one) => one.agentId === by)?.name);
+					agentOfTask(task, by)?.name);
 		const who =
 			by === undefined
 				? "呼び出し元の分からない task done"
@@ -898,10 +909,9 @@ export class TaskEndings {
 	#endedNormally(agent: Agent): boolean {
 		return (
 			turnReadable(agent) &&
-			agent.workStatus === "idle" &&
+			agentTurnDone(agent.workStatus) &&
 			agent.reading.lastTurn?.outcome === "completed" &&
-			agent.stop === undefined &&
-			limitStopOf(agent.reading) === undefined &&
+			!stoppedOn(agent) &&
 			!this.ports.stops.retrying(agent.id)
 		);
 	}
@@ -923,13 +933,13 @@ export class TaskEndings {
 			return;
 		const store = this.ports.store;
 		for (const task of store.tasks()) {
-			if (task.done !== undefined || this.#cleaning.has(task.id)) continue;
+			if (this.#cleaning.has(task.id)) continue;
 			if (task.cleanupHold !== undefined) continue;
-			const reading = this.ports.cards.cardsOf(task).workflow?.reading;
-			if (reading?.kind !== "matched" || reading.state.drop !== true) continue;
+			const state = this.ports.cards.stateOf(task);
+			if (state?.drop !== true) continue;
 			// Out of a state it may not leave yet: not dropped by the reading.
 			if (this.ports.moves.breachOf(task) !== undefined) continue;
-			const why = `工程「${reading.state.name}」は drop: DevHub が外した (GitHub はそのまま)`;
+			const why = `工程「${state.name}」は drop: DevHub が外した (GitHub はそのまま)`;
 			this.#unattended(
 				task.id,
 				"工程の drop",
@@ -940,7 +950,7 @@ export class TaskEndings {
 
 	/**
 	 * The person's 「タスクを削除」 / 「タスクとワークツリーを削除」 (the
-	 * board's right-click, `delete_task`; `main/shell/taskDeletion.ts` asks
+	 * board's right-click, `delete_task`; `main/orchestrator/taskDeletion.ts` asks
 	 * first): the task dropped as `task drop` drops it — its agents stopped
 	 * through the cleanup (`#cleanup`), its escalations withdrawn — but on
 	 * the person's word, so whatever runs for it is stopped rather than
@@ -966,8 +976,6 @@ export class TaskEndings {
 	): Promise<readonly string[]> {
 		const task = this.ports.store.requireTask(id);
 		const name = taskTag(task);
-		if (task.done !== undefined)
-			throw new PlanError(`${name} はもう完了しています。`);
 		if (this.#cleaning.has(id))
 			throw new PlanError(
 				`${name} は後片付けの途中です。終わってからもう一度試してください。`,
@@ -1036,10 +1044,9 @@ export class TaskEndings {
 		const name = taskMark(id);
 		if (this.#runsFor(id))
 			throw new PlanError(
-				`${name} は外せない: 動いているものがある (メンバーの作業か起動)。終わってから外す (外すときに DevHub がエージェントを止め worktree を消す)`,
+				`${name} は外せない: ${STILL_RUNNING}。終わってから外す (外すときに DevHub がエージェントを止め worktree を消す)`,
 			);
-		if (this.ending(task))
-			throw new PlanError(`${name} は後片付けの途中: 終わるのを待つ`);
+		if (this.ending(task)) throw cleaningUp(name);
 		this.ports.host.log(
 			`[devhub] orchestrator: ${taskTag(task)}dropped by the leader`,
 		);
@@ -1056,7 +1063,7 @@ export class TaskEndings {
 
 /** A short digest of `text`: marks that say whether it changed, without it. */
 export function digestOf(text: string): string {
-	return createHash("sha256").update(text).digest("hex").slice(0, 16);
+	return sha256Hex(text, 16);
 }
 
 /**

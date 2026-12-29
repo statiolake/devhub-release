@@ -1,3 +1,6 @@
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
+import { requestId } from "../../model/conversation.js";
+import { aQuestion } from "../../model/conversation.testKit.js";
 import { sessionId } from "../../model/ids.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import {
@@ -9,20 +12,22 @@ import { NoRouterSession } from "./forks.js";
 import { charterFor } from "./orchestratorCharter.js";
 import { describe, expect, it } from "vitest";
 import type { QuestionAsk } from "../../model/conversationReadings.js";
-import { TASKS_FILE, TaskStore } from "./taskStore.js";
+import { TaskStore } from "./taskStore.js";
+import { TASKS_FILE } from "../../model/tasksFile.js";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import type { MemberResume } from "./memberWords.js";
-import { escalationState } from "../../model/escalations.js";
-import { LISTED_WITHOUT_NARROWING } from "./answers.js";
+import {
+	escalationState,
+	LISTED_WITHOUT_NARROWING,
+} from "../../model/escalations.js";
 import {
 	observeAll,
 	followed,
 	ORCH,
 	WORKER,
 	OTHER,
-	tick,
 	answerDeliveries,
 	world,
 	REC,
@@ -49,7 +54,7 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 		const run = world({ strictContact: true });
 		const one = raiseOn(run, "移行");
 		await run.service.answers.give(one.id, "はい");
-		await tick();
+		await nextMoment();
 		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
 		expect(run.of("person.answered")).toHaveLength(1);
 		expect(run.sent.find((text) => text.startsWith("!1 "))).toBeDefined();
@@ -83,7 +88,7 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 			options: ["起票する", "しない"],
 		});
 		// Read by the screener: on the board.
-		run.store.release(one.id, "devhub", "マスターのもの", run.clock.now);
+		run.store.release(one.id, "devhub", "マスターのもの", run.clock.now());
 		const toMember = () =>
 			[
 				...run.to
@@ -103,14 +108,14 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 			return Promise.resolve("leader");
 		});
 		await run.service.answers.give(one.id, "起票する", "起票する");
-		await tick();
+		await nextMoment();
 		expect(asked.filter((one) => one.includes("マスターの答え ---"))).toEqual(
 			[],
 		);
 		expect(run.of("person.answered")).toEqual([]);
 		expect(run.store.task(task.id)?.escalationAnswers).toBeUndefined();
 		expect(run.service.escalations.byId(one.id)?.leaderCopy).toBeUndefined();
-		expect(toMember()).toContain("への答え: 「起票する」");
+		expect(toMember()).toContain("への答え: 選択肢「起票する」");
 	});
 
 	it("words to a member's question are sifted: the member's alone go to it, and to no leader", async () => {
@@ -123,10 +128,12 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 			{ escalation: one.id, sifting: true },
 		]);
 		await given;
-		await tick();
+		await nextMoment();
 		expect(run.of("person.answered")).toEqual([]);
 		expect(run.store.task(task.id)?.escalationAnswers).toBeUndefined();
-		expect(toMember()).toContain("への答え: 「起票する」 それでいいよ");
+		expect(toMember()).toContain(
+			"への答え: 選択肢「起票する」 補足「それでいいよ」",
+		);
 	});
 
 	it.each([
@@ -137,8 +144,8 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 	] as const)("a leader reads the words where %s", async (_why, screener) => {
 		const { run, one, toMember } = memberAsks(screener);
 		await run.service.answers.give(one.id, "別のリポジトリに");
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect(run.of("person.answered")).toHaveLength(1);
 		expect(toMember()).not.toContain("別のリポジトリに");
 	});
@@ -146,7 +153,7 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 	it("a worded answer goes to the handler with the other open escalations, all of them without quick_text", async () => {
 		const run = world({ strictContact: false });
 		const one = raiseOn(run, "移行");
-		await tick();
+		await nextMoment();
 		const task2 = run.service.tasks.newTask({ title: "別件" });
 		const other = run.service.escalations.raise({
 			origin: "leader",
@@ -156,9 +163,9 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 			title: "別件の確認",
 			markdown: BODY,
 		});
-		await tick();
+		await nextMoment();
 		await run.service.answers.give(one.id, "月曜にして");
-		await tick();
+		await nextMoment();
 		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
 		const answer = run.sent.find((text) => text.startsWith("!1 "))!;
 		expect(answer).toContain(
@@ -203,7 +210,7 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 			asked,
 			pick: async (ids: readonly EscalationId[] | undefined) => {
 				pick(ids);
-				await tick();
+				await nextMoment();
 			},
 		};
 	};
@@ -212,9 +219,9 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 
 	it("few others are listed with the answer, and no model is asked", async () => {
 		const { run, asked } = many(LISTED_WITHOUT_NARROWING);
-		await tick();
+		await nextMoment();
 		await run.service.answers.give(escalationId(1), "月曜にして");
-		await tick();
+		await nextMoment();
 		expect(asked).toEqual([]);
 		expect(run.sent.find((text) => text.startsWith("!1 "))).toContain(
 			"別件4の確認",
@@ -223,9 +230,9 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 
 	it("many others: the answer goes without waiting, and the related ones follow", async () => {
 		const { run, asked, pick } = many(LISTED_WITHOUT_NARROWING + 1);
-		await tick();
+		await nextMoment();
 		await run.service.answers.give(escalationId(1), "月曜にして");
-		await tick();
+		await nextMoment();
 		// The pick has not answered: the answer is gone all the same.
 		const answer = run.sent.find((text) => text.startsWith("!1 「"))!;
 		expect(answer).toContain("このあと届く");
@@ -260,9 +267,9 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 
 	it("many others, the pick failing: all of them follow", async () => {
 		const { run, pick } = many(LISTED_WITHOUT_NARROWING + 1);
-		await tick();
+		await nextMoment();
 		await run.service.answers.give(escalationId(1), "月曜にして");
-		await tick();
+		await nextMoment();
 		await pick(undefined);
 		expect(followUps(run)[0]).toContain("別件5の確認");
 	});
@@ -374,7 +381,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const task = run.service.tasks.newTask({ title: "移行" });
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "idle");
-		await tick();
+		await nextMoment();
 		// The first, the leader's; the next two, DevHub's failures (shown at
 		// once: a leader's draft waits while an answer is on its way).
 		const ask = async (title: string) =>
@@ -399,7 +406,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 							title,
 							markdown: BODY,
 						},
-						run.clock.now,
+						run.clock.now(),
 					).escalation;
 		const words = ["月曜に出して", "staging に出して", "告知もして"];
 		// The deliveries the leader acts on (it carries them: no copy besides).
@@ -410,40 +417,40 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		// The first goes at once, to a leader turn about the task; while it
 		// runs, the next two wait, both.
 		const first = await ask("いつ出すか");
-		await tick();
+		await nextMoment();
 		await run.service.answers.give(first.id, words[0]!);
-		await tick();
+		await nextMoment();
 		expect(given()).toEqual([words[0]]);
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		const second = await ask("どこに出すか");
-		await tick();
+		await nextMoment();
 		await run.service.answers.give(second.id, words[1]!);
-		await tick();
+		await nextMoment();
 		const third = await ask("告知は");
-		await tick();
+		await nextMoment();
 		await run.service.answers.give(third.id, words[2]!);
-		await tick();
+		await nextMoment();
 		// The first stays until its turn is over: carried, not due.
 		expect(
 			run.store.task(task.id)?.escalationAnswers?.map((one) => one.escalation),
 		).toEqual([first.id, second.id, third.id]);
 		expect(given()).toEqual([words[0]]);
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		expect(given()).toEqual(words.slice(0, 2));
 		expect(
 			run.store.task(task.id)?.escalationAnswers?.map((one) => one.escalation),
 		).toEqual([second.id, third.id]);
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		expect(given()).toEqual(words);
 		run.status(ORCH, "working");
-		await tick();
+		await nextMoment();
 		run.status(ORCH, "idle");
-		await tick();
+		await nextMoment();
 		expect(run.store.task(task.id)?.escalationAnswers).toBeUndefined();
 	});
 
@@ -481,9 +488,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		});
 		const one = askOn(first, "移行");
 		await first.service.answers.give(one.id, "月曜に出して");
-		await tick();
+		await nextMoment();
 		first.service.observe();
-		await tick();
+		await nextMoment();
 		expect(
 			first.service.leaderTurns
 				.forkList()
@@ -496,7 +503,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		first.store.flush();
 		// DevHub restarts: the queue was memory, the answer is in the file.
 		const second = world({ store: TaskStore.load(dir).store });
-		await tick();
+		await nextMoment();
 		expect(toldAnswer(second, one.id)).toHaveLength(1);
 		second.routerDone();
 		expect(second.store.task(one.taskId!)?.escalationAnswers).toBeUndefined();
@@ -518,7 +525,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		});
 		const one = askOn(first, "移行");
 		await first.service.answers.give(one.id, "月曜に出して");
-		await tick();
+		await nextMoment();
 		first.store.flush();
 		// The file as version 5 kept it, before the person's types were
 		// `person.*`: the event made at the answer.
@@ -554,7 +561,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		expect(loaded.migrated?.join(" ")).toContain("converted to version 11");
 		expect(readdirSync(dir)).toContain(`${TASKS_FILE}.v5.migrated`);
 		const second = world({ store: loaded.store });
-		await tick();
+		await nextMoment();
 		const told = toldAnswer(second, one.id);
 		expect(told).toHaveLength(1);
 		expect(told[0]!.text).toContain("月曜に出して");
@@ -573,7 +580,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const one = askOn(run, "移行");
 		hold.on = true;
 		await run.service.answers.give(one.id, "月曜に出して");
-		await tick();
+		await nextMoment();
 		expect(toldAnswer(run, one.id)).toHaveLength(1);
 		expect(
 			run.service.leaderTurns.forkList().filter((each) => each.person === true),
@@ -606,7 +613,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const run = world();
 		const one = askOn(run, "移行");
 		await run.service.answers.give(one.id, "月曜に出して");
-		await tick();
+		await nextMoment();
 		expect(toldAnswer(run, one.id)).toHaveLength(1);
 		// The words taken, the turn ran: the router going ends it, counted.
 		run.service.leaderTurns.release();
@@ -623,7 +630,6 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7,
 	]);
 	const SVG = new TextEncoder().encode("<svg></svg>");
-	const settle = () => new Promise((resolve) => setImmediate(resolve));
 	const shot = { name: "shot.png", bytes: PNG };
 	const kept = (run: ReturnType<typeof world>, kind: string, id: number) => {
 		const folder = join(run.devhubRoot, kind, String(id));
@@ -635,13 +641,13 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		const task = run.service.tasks.newTask({ title: "画面" });
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
-		await tick();
+		await nextMoment();
 		run.service.memberWords.instruct(
 			task.id,
 			"この崩れを直して\n\n![崩れ](shot.png)",
 			[shot],
 		);
-		await tick();
+		await nextMoment();
 		const paths = kept(run, "tasks", task.id);
 		expect(paths).toHaveLength(1);
 		const told = run.to.filter(
@@ -650,11 +656,11 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		expect(told).toHaveLength(1);
 		expect(told[0]!.pictures).toEqual(paths);
 		expect(told[0]!.text).toContain("マスターの添付画像 1 枚");
-		await settle();
+		await loopTurn();
 		expect(run.store.task(task.id)?.instruction).toBeUndefined();
 		// A picture alone, placed by its name, is an instruction; nothing at all is not.
 		run.service.memberWords.instruct(task.id, "![崩れ](shot.png)", [shot]);
-		await tick();
+		await nextMoment();
 		expect(run.to.at(-1)?.pictures).toHaveLength(1);
 		expect(() => run.service.memberWords.instruct(task.id, "  ")).toThrow(
 			/指示には言葉か画像を付けてください/u,
@@ -738,7 +744,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 			"続きをこの画面から ![](shot.png)",
 			[shot],
 		);
-		await settle();
+		await loopTurn();
 		expect(starts).toEqual([]);
 		const paths = kept(run, "tasks", task.id);
 		expect(run.store.task(task.id)?.instruction?.[0]?.pictures).toEqual(paths);
@@ -747,9 +753,9 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 			run.service.board.taskWire(run.store.task(task.id)!).instruction?.[0],
 		).not.toHaveProperty("pictures");
 		// The slot frees: the busy task's member leaves it.
-		run.store.unbind(busy.id, OTHER, run.clock.now);
+		run.store.unbind(busy.id, OTHER, run.clock.now());
 		run.later(1_000);
-		await settle();
+		await loopTurn();
 		expect(starts).toHaveLength(1);
 		expect(starts[0]).toEqual({
 			agentId: WORKER,
@@ -781,7 +787,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 			undefined,
 			[shot],
 		);
-		await tick();
+		await nextMoment();
 		const paths = kept(run, "escalations", one.id);
 		expect(paths).toEqual([expect.stringMatching(/answer-\d+-1\.png$/u)]);
 		expect(run.to.filter((each) => each.agent === WORKER)).toEqual([]);
@@ -805,9 +811,9 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 			markdown: BODY,
 			options: ["A 案", "B 案"],
 		});
-		await tick();
+		await nextMoment();
 		await run.service.answers.give(one.id, "![](shot.png)", "B 案", [shot]);
-		await tick();
+		await nextMoment();
 		const told = run.to.filter((each) => each.agent === ORCH && each.pictures);
 		expect(told).toHaveLength(1);
 		expect(told[0]!.pictures).toEqual(kept(run, "escalations", one.id));
@@ -835,7 +841,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		// The bytes are kept once, in the folder: never in the file.
 		expect(raw).not.toContain(Buffer.from(PNG).toString("base64"));
 		const second = world({ store: TaskStore.load(dir).store });
-		await tick();
+		await nextMoment();
 		const told = answerDeliveries(second, one.id);
 		expect(told).toHaveLength(1);
 		expect(told[0]!.pictures).toEqual(paths);
@@ -880,16 +886,15 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 			question?: unknown;
 		};
 		agent.question = {
-			request: "q1",
+			request: requestId("q1"),
 			questions: [
-				{
+				aQuestion({
 					id: "方式",
 					header: "方式",
 					text: "どちら?",
 					options: [{ label: "一括", description: "", preview: undefined }],
-					multiSelect: false,
 					allowsOther: true,
-				},
+				}),
 			],
 		} satisfies QuestionAsk;
 		run.status(WORKER, "waiting");
@@ -925,13 +930,13 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		const task = run.service.tasks.newTask({ title: "画面" });
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
-		await tick();
+		await nextMoment();
 		run.service.memberWords.instruct(
 			task.id,
 			"ここ ![崩れ](shot.png) を直して",
 			[shot],
 		);
-		await tick();
+		await nextMoment();
 		const [path] = kept(run, "tasks", task.id);
 		const told = run.to.filter(
 			(one) => one.agent === WORKER && one.text.includes("を直して"),
@@ -969,12 +974,12 @@ describe("an instruction beside an open question (docs/orchestrator.md, 「The t
 	it("withdraws a question the person is typing an answer to all the same (no escalation shown while the member runs): their answer, sent, is refused saying so", async () => {
 		const run = world({ strictContact: true });
 		const { task, one } = raise(run);
-		await tick();
+		await nextMoment();
 		run.status(WORKER, "working");
-		await tick();
+		await nextMoment();
 		run.answering.add(one.id);
 		run.service.memberWords.instruct(task.id, "その前にテストを足して");
-		await tick();
+		await nextMoment();
 		const told = run.to.filter(
 			(each) =>
 				each.agent === WORKER && each.text.includes("その前にテストを足して"),
@@ -984,6 +989,6 @@ describe("an instruction beside an open question (docs/orchestrator.md, 「The t
 		await expect(run.service.answers.give(one.id, "よい")).rejects.toThrow(
 			/取り下げられた/u,
 		);
-		await tick();
+		await nextMoment();
 	});
 });

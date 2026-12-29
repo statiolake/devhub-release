@@ -3,26 +3,21 @@
  * other: what to draw, and what the person did on it.
  */
 
+import type { DrawnPin } from "../model/pinMark.js";
 import { call, family, push, type Bridge } from "./calls.js";
 import { kinds, type Taken, takes, whole } from "./takes.js";
-import type { LayoutRect } from "../model/geometry.js";
+import type { LayoutRect, Point } from "../model/geometry.js";
 
 /** The Agent's cursor over a page, as it is now (`main/browser/agentCursor.ts`). */
 export interface CursorState {
 	readonly shown: boolean;
-	readonly cursor?: { readonly x: number; readonly y: number };
+	readonly cursor?: Point;
 	readonly box?: LayoutRect & { readonly label: string };
 	/** Counts up: each press is one ripple. */
 	readonly presses: number;
 	readonly typing: boolean;
 	/** Counts up: each read is one frame round the page. */
 	readonly looks: number;
-}
-
-/** One comment's pin as drawn: its number in the list, and where its element is. */
-export interface DrawnPin {
-	readonly n: number;
-	readonly rect: LayoutRect;
 }
 
 /**
@@ -51,7 +46,7 @@ export interface PageOverlayWire {
 		| {
 				readonly kind: "mark";
 				/** Where the box is in the page's place, in the overlay's pixels. */
-				readonly at: { readonly x: number; readonly y: number };
+				readonly at: Point;
 		  };
 	readonly cursor?: {
 		readonly state: CursorState;

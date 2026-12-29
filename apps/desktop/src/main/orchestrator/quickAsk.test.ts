@@ -1,3 +1,5 @@
+import { limitLength } from "../../model/amounts.js";
+import { aRunningTask } from "../../model/conversation.testKit.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { taskId, escalationId } from "../../model/orchestrationIds.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -73,14 +75,11 @@ const ready = (
 	state: { phase: "ready", turn },
 	backgroundTasks,
 });
-const search: RunningTask = {
-	id: "b1",
+const search: RunningTask = aRunningTask({
 	kind: "subagent",
 	title: "Search the logs",
-	call: undefined,
-	startedAt: undefined,
 	stoppable: true,
-};
+});
 
 /**
  * DevHub's sessions as a test sees them: each started session answers its
@@ -159,7 +158,7 @@ describe("a quick_text step is a GUI session of its own", () => {
 	it("gives up after QUICK_ASK_TIMEOUT_MS, saying so, and closes the session", async () => {
 		const ports = sessions(() => "late", Number.POSITIVE_INFINITY);
 		await expect(quickAsk(ports, "q")).rejects.toThrow(
-			`did not answer within ${String(QUICK_ASK_TIMEOUT_MS / 1000)} s`,
+			`did not answer within ${limitLength(QUICK_ASK_TIMEOUT_MS, "en")}`,
 		);
 		expect(ports.closed).toEqual(["quick-1"]);
 	});
@@ -185,10 +184,10 @@ describe("a quick_text step is a GUI session of its own", () => {
 			),
 		).rejects.toMatchObject({
 			message: expect.stringContaining(
-				"(not_signed_in): Not logged in",
+				"(not_signed_in: Not logged in)",
 			) as string,
 			shown:
-				"短い問いが失敗しました。CLI の会話が止まりました（CLI: Not logged in）。",
+				"短い問いが失敗しました。CLI の会話が止まりました（not_signed_in: Not logged in）。",
 		});
 		expect(broken.closed).toEqual(["quick-1"]);
 		expect(
@@ -200,8 +199,8 @@ describe("a quick_text step is a GUI session of its own", () => {
 		).toEqual({
 			kind: "failed",
 			reason: {
-				message: "its CLI dropped the question (refused)",
-				shown: "CLI が質問を受け取りませんでした。",
+				message: "its CLI dropped the message (refused)",
+				shown: "CLI がメッセージに答えませんでした（refused）",
 			},
 		});
 		expect(

@@ -15,6 +15,10 @@
  * after it (`requestAnimationFrame`, then a task), so a step's paint is in it.
  */
 
+import { EDITOR_UP } from "../harness/onScreen.mjs";
+import { abort, ownMain, runMain } from "../harness/suite.mjs";
+import { until as untilTrue } from "../../src/model/waiting.testKit.ts";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   appendFileSync,
   mkdirSync,
@@ -26,7 +30,7 @@ import { createRequire } from "node:module";
 import { channelsOf } from "../harness/channels.mjs";
 
 const require = createRequire(import.meta.url);
-const { app, BrowserWindow, ipcMain, protocol } = require("electron");
+const { app, BrowserWindow, ipcMain } = require("electron");
 
 const OUT = new URL("../../out/test-editor-bench/", import.meta.url);
 const PAGE = new URL("../../out/test-editor/page/", import.meta.url);
@@ -38,6 +42,7 @@ const { PROJECTION_CALLS } = await mod("ipc/appShell.js");
 const { CONTEXT_MENU_CALLS } = await mod("ipc/contextMenu.js");
 const { CLIPBOARD_CALLS } = await mod("ipc/clipboard.js");
 const { PANE_CALLS } = await mod("ipc/panes.js");
+const { SAID_CALLS } = await mod("ipc/said.js");
 const { WINDOW_CALLS } = await mod("ipc/window.js");
 const { EDITOR_CALLS, EDITORS_CALLS } = await mod("ipc/editor.js");
 const { EDITOR_FILE_CALLS } = await mod("ipc/editorFiles.js");
@@ -49,7 +54,7 @@ const { COMMAND_LINE_CALLS, COMMAND_RUN_CALLS } =
   await mod("ipc/commandLine.js");
 const { editorTheme } = await mod("model/themes/monacoTheme.js");
 const { DEVHUB_THEMES } = await mod("model/themes/devhubThemes.js");
-const { editorKeybindingsWire, MainKeymap } = await mod("model/keybindings.js");
+const { editorKeybindings, MainKeymap } = await mod("model/keybindings.js");
 const { hostPlatform } = await mod("model/keyNotation.js");
 const { EditorFiles } = await mod("main/editorHost/files.js");
 const hotExitModule = await mod("main/editorHost/hotExit.js");
@@ -68,57 +73,20 @@ const { answerTheTree } = await import(
   new URL("tree.mjs", import.meta.url).href
 );
 
-const scratch = process.env.BENCH_SCRATCH;
-if (!scratch) throw new Error("run this through run-bench-large.sh");
-app.setPath("userData", join(scratch, "profile"));
+const scratch = ownMain({ scratch: process.env.BENCH_SCRATCH });
 // A step that runs away fails on its own heap rather than the machine's.
 app.commandLine.appendSwitch("js-flags", "--max-old-space-size=4096");
-/** Each line as it comes (`BENCH_LOG`), besides stdout. */
+/** Each line as it comes (`BENCH_LOG`), besides stdout: not what ends the run (`abort`). */
 const log = (line) => {
   console.log(line);
   if (process.env.BENCH_LOG) appendFileSync(process.env.BENCH_LOG, `${line}\n`);
 };
 /** How long one step may take before the page is dropped (its file's other steps are skipped). */
 const STEP_MS = 180_000;
-app.on("window-all-closed", () => undefined);
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: "devhub-app",
-    privileges: {
-      secure: true,
-      standard: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      codeCache: true,
-    },
-  },
-]);
-const abort = (error) => {
-  log(`bench failed: ${String(error?.stack ?? error)}`);
-  app.exit(1);
-};
-process.on("unhandledRejection", abort);
-process.on("uncaughtException", abort);
-setTimeout(
-  () => abort(new Error("the bench took over 30 minutes")),
-  1_800_000,
-).unref();
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function until(what, check, ms = 120_000) {
-  const deadline = Date.now() + ms;
-  for (;;) {
-    if (await check()) return;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await sleep(5);
-  }
-}
+const until = (what, check) => untilTrue(what, check, 120_000, { everyMs: 5 });
 
 /** The page places' tables, DevHub's defaults on this platform. */
-const PLACES = editorKeybindingsWire(
-  [],
-  new MainKeymap([], hostPlatform()),
-).places;
+const PLACES = editorKeybindings([], new MainKeymap([], hostPlatform())).places;
 
 // ---- the files --------------------------------------------------------------
 
@@ -238,6 +206,7 @@ function answerTheEditorPage() {
         CONTEXT_MENU_CALLS,
         PROJECTION_CALLS,
         PANE_CALLS,
+        SAID_CALLS,
         WINDOW_CALLS,
         EDITORS_CALLS,
         COMMAND_LINE_CALLS,
@@ -263,8 +232,7 @@ function answerTheEditorPage() {
   ipcMain.on(EDITORS_CALLS.onEditorTheme.channel, (event) => {
     event.sender.send(EDITORS_CALLS.onEditorTheme.channel, {
       theme: editorTheme(DEVHUB_THEMES.find((t) => t.name === "DevHub Light")),
-      fontFamily: "monospace",
-      fontSize: 13,
+      font: { family: "monospace", size: 13 },
     });
   });
   ipcMain.on(EDITOR_CALLS.saveEditorSession.channel, () => undefined);
@@ -275,6 +243,7 @@ function answerTheEditorPage() {
     file: { global: {}, languages: {} },
     workspaces: {},
     run: { global: {}, languages: {} },
+    runRevision: 0,
     untrusted: {},
   };
   const publishSettings = (sender) =>
@@ -282,9 +251,11 @@ function answerTheEditorPage() {
   ipcMain.on(EDITORS_CALLS.onEditorSettings.channel, (event) => {
     publishSettings(event.sender);
   });
-  ipcMain.on(EDITOR_CALLS.setEditorSetting.channel, (event, key, value) => {
+  ipcMain.handle(EDITOR_CALLS.setEditorSetting.channel, (event, key, value) => {
     settings.run.global[key] = value;
+    settings.runRevision += 1;
     publishSettings(event.sender);
+    return settings.runRevision;
   });
   ipcMain.on(EDITORS_CALLS.onEditorKeybindings.channel, (event) => {
     event.sender.send(EDITORS_CALLS.onEditorKeybindings.channel, {
@@ -355,7 +326,7 @@ const IN_PAGE = `
   const timed = async (run, done) => {
     const t0 = performance.now();
     run();
-    if (done) while (!done()) await new Promise((r) => setTimeout(r, 1));
+    if (done) while (!done()) await sleep(1);
     await frame();
     return performance.now() - t0;
   };
@@ -395,6 +366,10 @@ function benchPreload() {
 }
 
 async function main() {
+  setTimeout(
+    () => abort(new Error("the bench took over 30 minutes")),
+    1_800_000,
+  ).unref();
   registerShellPageProtocol(PAGE.pathname, () => undefined);
   answerTheEditorPage();
   const tree = await answerTheTree(ipcMain, new URL("main-out/", OUT));
@@ -438,9 +413,7 @@ async function main() {
     );
     await tree.showEditor();
     await until("the editor", () =>
-      win.webContents.executeJavaScript(
-        `!!window.devhubEditorProbe && !!document.querySelector(".monaco-editor")`,
-      ),
+      win.webContents.executeJavaScript(EDITOR_UP),
     );
     win.focus();
     win.webContents.focus();
@@ -520,7 +493,7 @@ async function main() {
       const t0 = performance.now();
       probe.open(${JSON.stringify(path)});
       const done = () => probe.size().lines === ${String(lines)} || /^E|refused|not opened/u.test(probe.message() ?? "");
-      while (!done()) await new Promise((r) => setTimeout(r, 0));
+      while (!done()) await sleep(0);
       const text = performance.now();
       await frame();
       return { t0, text, painted: performance.now(), read: window.devhub.benchTimes() };
@@ -666,7 +639,6 @@ async function main() {
     log(
       `| ${r.file} | ${r.runtime} | ${r.step} | ${typeof r.ms === "number" ? r.ms.toFixed(0) : r.ms} | ${r.note} |`,
     );
-  app.exit(0);
 }
 
-app.whenReady().then(main);
+runMain(main);

@@ -16,6 +16,7 @@
  * main; a clean worktree never reaches this sheet.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -33,7 +34,7 @@ import { WorktreeClose } from "./WorktreeClose";
 // selected row visible is the picker's job, not this file's subject.
 Element.prototype.scrollIntoView = vi.fn();
 
-const WORKSPACE_ID = "63752e9f-c93d-4d49-87f0-70f352eea8b0";
+const WORKSPACE_ID = aWorkspaceId("63752e9f-c93d-4d49-87f0-70f352eea8b0");
 
 function mount(dirty: boolean | undefined) {
   const outcome = updated(snapshotOf([]));

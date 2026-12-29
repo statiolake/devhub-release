@@ -5,6 +5,8 @@
  * dropped or will not say its servers.
  */
 
+import { limitLength } from "../../model/amounts";
+import { UNTRUSTED_WORD } from "../../model/trust";
 import {
   takesLanguage,
   type LspStanding,
@@ -21,6 +23,7 @@ import {
   type LspProgress,
   type LspServerInfo,
   type LspServerStatus,
+  rolesText,
 } from "../../ipc/extensionHost";
 import type { HostDocument } from "./hosts";
 import type { UntrustedStatus } from "./frames";
@@ -36,19 +39,15 @@ export function serversUnsaid(name: string, failure: unknown): Notice {
   const words = failureText(failure);
   const timedOut =
     failure instanceof RpcError && failure.code === RPC_ERRORS.timedOut;
-  const minutes = String(Math.round(LSP_SERVERS_TIMEOUT_MS / 60_000));
   return {
     summary: "このワークスペースでは言語サーバーが動いていません。",
-    detail: timedOut
-      ? `拡張機能のホストが ${minutes} 分待っても言語サーバーを知らせなかったため、補完や定義へのジャンプは使えません。DevHub を再起動すると、ホストを起動し直してもう一度用意します。`
-      : "拡張機能のホストが DevHub から言語サーバーの設定を受け取れなかったため、補完や定義へのジャンプは使えません。DevHub を再起動すると、ホストを起動し直してもう一度受け取ります。",
+    detail: `拡張機能のホストが${
+      timedOut
+        ? ` ${limitLength(LSP_SERVERS_TIMEOUT_MS)}待っても言語サーバーを知らせなかった`
+        : " DevHub から言語サーバーの設定を受け取れなかった"
+    }ため、補完や定義へのジャンプは使えません。DevHub を再起動すると、ホストを起動し直してもう一度用意します。`,
     technical: `${name}: lsp/servers failed: ${words}`,
   };
-}
-
-/** A peer's key: `ui`, or a host's roles (`machine+toolchain`). */
-export function keyOf(roles: readonly string[]): string {
-  return roles.join("+");
 }
 
 /** What a host said of its servers, on its end (`PageHosts`). */
@@ -333,7 +332,7 @@ export class HostStanding {
               detail: lost
                 .map(
                   (one) =>
-                    `${keyOf(one.roles)} ホストが${one.state === "down" ? "停止" : "切断"}${one.message === undefined ? "" : `: ${one.message}`}。${one.state === "disconnected" ? `${COMES_BACK}。` : ""}`,
+                    `${rolesText(one.roles)} ホストが${one.state === "down" ? "停止" : "切断"}${one.message === undefined ? "" : `: ${one.message}`}。${one.state === "disconnected" ? `${COMES_BACK}。` : ""}`,
                 )
                 .join("\n"),
             },
@@ -383,7 +382,7 @@ const SERVER_STATE_WORDS: Readonly<Record<LspServerRow["state"], string>> = {
   stopped: "停止",
   failed: "失敗",
   installing: "インストール中",
-  untrusted: "未信頼",
+  untrusted: UNTRUSTED_WORD,
   off: "オフ",
   none: "未起動",
 };

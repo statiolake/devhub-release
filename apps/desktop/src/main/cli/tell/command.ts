@@ -18,7 +18,8 @@
  * DevHub, and no command line can make it for them.
  */
 
-import type { Estimate } from "../../../model/plan.js";
+import type { NewPlannedTask } from "../../orchestrator/taskStore.js";
+import type { TaskEdit } from "../../../model/tasks.js";
 import type { DevhubSkillName } from "../../agent/devhubSkill.js";
 import { type PendingState } from "../../../model/escalations.js";
 import type { OrchestratorMode } from "../../../model/orchestratorModes.js";
@@ -31,7 +32,7 @@ import type {
 	GateId,
 } from "../../../model/orchestrationIds.js";
 import type { LoopRequest } from "../../../model/agentLoop.js";
-import type { AgentGrant } from "../../../model/grants.js";
+import type { AgentGrantSetting } from "../../../model/grants.js";
 import type { GoalRequest } from "../../../model/goal.js";
 import type { GateTerm } from "../../../model/gateTerms.js";
 import type {
@@ -42,15 +43,15 @@ import {
 	RAISE_NEW,
 	helpEntry,
 	type DecoyName,
+	PROXY_ANSWER,
 } from "../../../model/ruleCards.js";
 import type { NodeRef } from "../../../model/plan.js";
-import type { PriorityPlace } from "../../../model/priority.js";
 import type {
 	TokenGrouping,
 	TokenView,
 } from "../../../model/tokenGroupings.js";
 import type { TokenSince } from "./tokens.js";
-import { TellLine, type ByName } from "./line.js";
+import { TellLine, type ByName, MEMO_GONE } from "./line.js";
 import { LINES, type DeclaredVerb } from "./lines.js";
 import { Refusal } from "../../../model/refusal.js";
 import { TEXT_RULE } from "../../../model/tellArguments.js";
@@ -68,9 +69,12 @@ import {
 	type DeclaredCard,
 	type AgentWaitUntil,
 } from "../../../model/verbCards.js";
-import { asksForHelp } from "../../../model/argumentWords.js";
+import { asksForHelp, isHelpWord } from "../../../model/argumentWords.js";
 import { signatureText } from "../../../model/commandLine.js";
 import { PANE_DECLARATIONS } from "../../../model/paneCommands.js";
+import type { AskedVariable } from "../../secrets/credentials.js";
+import type { AgentMetaPair } from "../../../model/agentMeta.js";
+import type { Login } from "../../../model/login.js";
 
 /** The answer to one question of a request: `--q <question> --option <n>... --text <t>`. */
 export interface AnswerPart {
@@ -78,12 +82,6 @@ export interface AnswerPart {
 	readonly question: string;
 	readonly options: readonly number[];
 	readonly text?: string;
-}
-
-/** One `--meta KEY=VALUE`, checked (`checkMetaKey`, `checkMetaValue`). */
-export interface AgentMetaPair {
-	readonly key: string;
-	readonly value: string;
 }
 
 /**
@@ -99,6 +97,73 @@ export type TellAttachment =
 			readonly base64: string;
 			readonly caption?: string;
 	  };
+
+/** One of an Agent's or a session's key/value pairs set, or unset. */
+export type MetaChange =
+	| ({ readonly op: "set" } & AgentMetaPair)
+	| { readonly op: "unset"; readonly key: string };
+
+/** The flags an agent starts with, new or on an earlier session. */
+interface StartFlags {
+	readonly profile?: string;
+	readonly name?: string;
+	/** Its first message (`-`: stdin). */
+	readonly prompt?: string;
+	/**
+	 * `--model`: the model over the profile's own (`model/agentModel.ts`).
+	 * Absent, on an earlier session: the one it ran on (`session-meta.json`).
+	 */
+	readonly model?: string;
+}
+
+/** Those of an agent that is new: what it is bound to and works in from the start. */
+interface StartedFlags extends StartFlags {
+	readonly meta?: readonly AgentMetaPair[];
+	/** `--managed` / `--unmanaged`: required where an agent starts (not with --editor-only). */
+	readonly managed?: boolean;
+	/**
+	 * `--task T`: bound to that task. Absent, `issue assign` takes the open
+	 * task linking the item, or a new one linked to it.
+	 */
+	readonly task?: TaskId;
+	/**
+	 * The branch of the worktree it works in. `issue assign` requires it
+	 * unless `place` is `root`; `agent new` takes it only from the
+	 * orchestrator's side, in a clone's main checkout, and requires it there.
+	 */
+	readonly branch?: string;
+	/** `--worktree-name`: that worktree's folder beside the clone, taken exactly. Required from the orchestrator's side. */
+	readonly worktreeName?: string;
+}
+
+/** The flags of a report's body. */
+interface ReportFlags {
+	/** `--agent`: the task's agent the report is from, and the answer for. */
+	readonly agent?: string;
+	/** `--attach`: pictures, each placed in the body by its file name. */
+	readonly attachments?: readonly TellAttachment[];
+	/**
+	 * `--no-visual-appropriate`: words are enough for it, no figure needed
+	 * (`model/escalationVisuals.ts`); recorded.
+	 */
+	readonly noVisualAppropriate?: true;
+}
+
+/** The links a new report carries. */
+interface LinkFlags {
+	readonly links: readonly string[];
+	/** `--link URL=LABEL`: what each link is, in a line, by its URL as given. */
+	readonly linkLabels?: Readonly<Record<string, string>>;
+}
+
+/** A gate's flags. */
+interface GateFlags {
+	/** `--by`, as given (`agent=` is resolved by the service). */
+	readonly by?: string;
+	readonly note?: string;
+	readonly expectMs?: number;
+	readonly expectAt?: number;
+}
 
 /**
  * The commands that are more than their verb's arguments by name: those
@@ -156,10 +221,7 @@ type MadeCommand =
 			/** One of them set, or unset. */
 			readonly verb: "agent-meta";
 			readonly agent: string;
-	  } & (
-			| { readonly op: "set"; readonly key: string; readonly value: string }
-			| { readonly op: "unset"; readonly key: string }
-	  ))
+	  } & MetaChange)
 	| {
 			/** `secrets approve`: what waits for the person's word. */
 			readonly verb: "secrets-approve-waiting";
@@ -178,10 +240,7 @@ type MadeCommand =
 			/** `agent-access A <grant>=off…`: some taken away, none given. */
 			readonly verb: "agent-access-take";
 			readonly agent: string;
-			readonly set: readonly {
-				readonly grant: AgentGrant;
-				readonly on: boolean;
-			}[];
+			readonly set: readonly AgentGrantSetting[];
 	  }
 	| {
 			readonly verb: "agent-child";
@@ -195,29 +254,12 @@ type MadeCommand =
 			readonly resume?: string;
 			readonly background?: boolean;
 	  }
-	| {
+	| ({
 			readonly verb: "agent-new";
 			/** Absent: the workspace of the pane that asked (`DEVHUB_ORIGIN`). */
 			readonly workspace?: string;
-			readonly profile?: string;
-			readonly name?: string;
-			readonly prompt?: string;
-			readonly meta?: readonly AgentMetaPair[];
-			/** `--managed` / `--unmanaged`: required, refused when missing. */
-			readonly managed?: boolean;
-			/** `--task T`: bound to that task from the start. */
-			readonly task?: TaskId;
-			/** `--model`: the model over the profile's own (`model/agentModel.ts`). */
-			readonly model?: string;
-			/**
-			 * `--branch` / `--worktree-name`: the worktree an agent the
-			 * orchestrator's side starts in a clone's main checkout works in
-			 * (both required there, refused elsewhere).
-			 */
-			readonly branch?: string;
-			readonly worktreeName?: string;
-	  }
-	| {
+	  } & StartedFlags)
+	| ({
 			readonly verb: "issue-assign";
 			readonly url: string;
 			/**
@@ -230,38 +272,17 @@ type MadeCommand =
 			 * work in, when there are several.
 			 */
 			readonly workspace?: string;
-			/** Required unless `place` is `root` (then: the clone as it is). */
-			readonly branch?: string;
-			/**
-			 * `--worktree-name`: the worktree's folder beside the clone, taken
-			 * exactly. Required from the orchestrator's side (not with --root).
-			 */
-			readonly worktreeName?: string;
 			/** `--root`: the clone itself; otherwise a worktree of `branch`. */
 			readonly place: "worktree" | "root";
-			readonly profile?: string;
 			/** One of the configured Issue actions, by id, or `none`. Required unless --editor-only. */
 			readonly action?: string;
-			readonly prompt?: string;
 			readonly editorOnly: boolean;
-			readonly meta?: readonly AgentMetaPair[];
-			/** `--managed` / `--unmanaged`: required unless --editor-only. */
-			readonly managed?: boolean;
-			/** The agent's name from the start, as `agent new --name`. */
-			readonly name?: string;
-			/**
-			 * `--task T`: bound to that task. Absent: the open task linking the
-			 * item, or a new one linked to it.
-			 */
-			readonly task?: TaskId;
 			/**
 			 * `--offline`: a failed fetch of `origin` is gone past, from the copy
 			 * on disk. Absent: a failed fetch stops the assignment.
 			 */
 			readonly offline?: boolean;
-			/** `--model`, as `agent new --model`. */
-			readonly model?: string;
-	  }
+	  } & StartedFlags)
 	| {
 			readonly verb: "agent-read";
 			readonly agent: string;
@@ -350,7 +371,7 @@ type MadeCommand =
 			readonly key?: string;
 			readonly value?: string;
 	  }
-	| {
+	| ({
 			/**
 			 * One of them, gone on with in a new GUI Agent — or the latest agent
 			 * of a task (`%12`), or a task's agent by its id or name
@@ -358,21 +379,12 @@ type MadeCommand =
 			 */
 			readonly verb: "agent-resume";
 			readonly session: string;
-			/** Sent as its first message once it is back (`-`: stdin). */
-			readonly prompt?: string;
 			/**
 			 * Where it is looked up (and resumed): a Workspace, or a folder
 			 * that is not open, by its path.
 			 */
 			readonly workspace?: string;
-			readonly profile?: string;
-			readonly name?: string;
-			/**
-			 * `--model`: the model it goes on on. Absent: the one it ran on
-			 * (`session-meta.json`), else its profile's.
-			 */
-			readonly model?: string;
-	  }
+	  } & StartFlags)
 	/**
 	 * `pane` and `term` (`model/paneCommands.ts`, `docs/decisions/layout.md`):
 	 * the words after the noun, read by the same declarations the `:` line
@@ -417,24 +429,18 @@ type MadeCommand =
 	 * read from what is piped in (`value`, filled by `request.ts`) into the
 	 * store at `ref`. None prints a password.
 	 */
-	| {
+	| (Login & {
 			readonly verb: "secrets-logins-add";
 			readonly ref: string;
-			readonly origins: readonly string[];
-			readonly user: string;
-			readonly hints: readonly string[];
 			readonly value?: string;
-	  }
-	| {
+	  })
+	| (Partial<Login> & {
 			readonly verb: "secrets-logins-edit";
 			readonly ref: string;
-			readonly origins?: readonly string[];
-			readonly user?: string;
-			readonly hints?: readonly string[];
 			/** The password is replaced by what is piped in. */
 			readonly password: boolean;
 			readonly value?: string;
-	  }
+	  })
 	/**
 	 * A program run with secrets of `[secrets] for_agents`
 	 * (`main/secrets/exec.ts`): each `--env VAR=<reference>` as a variable,
@@ -443,7 +449,7 @@ type MadeCommand =
 	 */
 	| {
 			readonly verb: "secrets-exec";
-			readonly env: readonly { readonly name: string; readonly ref: string }[];
+			readonly env: readonly AskedVariable[];
 			readonly stdin?: string;
 			readonly argv: readonly string[];
 			/** Where the asking `devhub` ran: the program's directory. */
@@ -485,23 +491,14 @@ type MadeCommand =
 			readonly column?: number;
 	  }
 	// --- the Orchestrator row (`docs/orchestrator.md`) ----------------------
-	| {
+	| ({
 			/** `escalation edit ID --agent A`: another of the task's agents to contact. */
 			readonly verb: "escalation-edit";
 			readonly id: EscalationId;
-			/** `--agent`: the task's agent to contact. */
-			readonly agent?: string;
 			/** `--title`, `--body`: the raiser's draft amended (`WordsChanges`). */
 			readonly title?: string;
 			readonly body?: string;
-			/** `--attach` (with `--body`): pictures, each placed in the new body by its file name. */
-			readonly attachments?: readonly TellAttachment[];
-			/**
-			 * `--no-visual-appropriate`: words are enough for it, no figure
-			 * needed (`model/escalationVisuals.ts`); recorded.
-			 */
-			readonly noVisualAppropriate?: true;
-	  }
+	  } & ReportFlags)
 	| {
 			/**
 			 * `trouble new --title T --body - (--task T | --no-task) [--blocking]`
@@ -532,7 +529,7 @@ type MadeCommand =
 			readonly line: number;
 			readonly text: string;
 	  }
-	| {
+	| ({
 			/**
 			 * An escalation (`docs/orchestrator.md`, "Raising one: a draft"): a
 			 * title, a body, buttons, attachments and links — the leader
@@ -554,19 +551,8 @@ type MadeCommand =
 			readonly task: TaskId;
 			readonly title: string;
 			readonly body: string;
-			readonly links: readonly string[];
-			/** `--link URL=LABEL`: what each link is, in a line, by its URL as given. */
-			readonly linkLabels?: Readonly<Record<string, string>>;
-			/** `--attach`: pictures, each placed in the body by its file name. */
-			readonly attachments?: readonly TellAttachment[];
-			/** `--agent`: the task's agent the report is from, and the answer for. */
-			readonly agent?: string;
-			/**
-			 * `--no-visual-appropriate`: words are enough for it, no figure
-			 * needed (`model/escalationVisuals.ts`); recorded.
-			 */
-			readonly noVisualAppropriate?: true;
-	  }
+	  } & ReportFlags &
+			LinkFlags)
 	| {
 			/**
 			 * A named wrong turn (`model/decoys.ts`): answered with guidance,
@@ -603,32 +589,11 @@ type MadeCommand =
 			readonly cause?: string;
 	  }
 	// --- tasks (`model/tasks.ts`) -------------------------------------------
-	| {
-			readonly verb: "task-new";
-			readonly title: string;
-			/** `--issue URL`: its controlling Issue, given now or never. */
-			readonly issue?: string;
-			/** `--after A,B`: it comes after these nodes. */
-			readonly after?: readonly NodeRef[];
-			/** `--before C`: these come after it. */
-			readonly before?: readonly NodeRef[];
-			/** `--deadline`: ms since the epoch. */
-			readonly deadline?: number;
-			readonly estimate?: Estimate;
-			readonly scope?: readonly string[];
-			/** `--priority V` / `--priority-before T` / `--priority-after T`: its priority. */
-			readonly priority?: PriorityPlace;
-			/** `--ephemeral`: a custom timer's scratch task (`Task.ephemeral`). */
-			readonly ephemeral?: true;
-	  }
-	| {
-			readonly verb: "task-edit";
-			readonly id: TaskId;
-			readonly title?: string;
-			readonly estimate?: Estimate;
-			/** Replaces the scope (`--no-scope`: `[]`). */
-			readonly scope?: readonly string[];
-	  }
+	| ({ readonly verb: "task-new" } & Omit<
+			NewPlannedTask,
+			"request" | "tracking"
+	  >)
+	| ({ readonly verb: "task-edit"; readonly id: TaskId } & TaskEdit)
 	| {
 			/** Its own deadline (`--clear`: taken away). */
 			readonly verb: "task-deadline";
@@ -653,17 +618,12 @@ type MadeCommand =
 				readonly after: readonly TaskId[];
 			}[];
 	  }
-	| {
+	| ({
 			readonly verb: "task-gate-new";
 			readonly before: readonly NodeRef[];
 			readonly after?: readonly NodeRef[];
 			readonly until: readonly GateTerm[];
-			/** `--by`, as given (`agent=` is resolved by the service). */
-			readonly by?: string;
-			readonly note?: string;
-			readonly expectMs?: number;
-			readonly expectAt?: number;
-	  }
+	  } & GateFlags)
 	| {
 			/** Every open task, in descending priority. */
 			readonly verb: "task-priority";
@@ -675,16 +635,12 @@ type MadeCommand =
 			readonly id: GateId;
 			readonly note: string;
 	  }
-	| {
+	| ({
 			readonly verb: "task-gate-edit";
 			readonly id: GateId;
 			/** `--until`, given whole: the gate's new conditions (any of). */
 			readonly until?: readonly GateTerm[];
-			readonly by?: string;
-			readonly note?: string;
-			readonly expectMs?: number;
-			readonly expectAt?: number;
-	  }
+	  } & GateFlags)
 	| {
 			/** `task link T <url>`: a pull request of T's work, on its record. */
 			readonly verb: "task-link";
@@ -696,26 +652,17 @@ type MadeCommand =
 			readonly id: TaskId;
 			readonly agent: string;
 	  }
-	| {
+	| ({
 			/**
 			 * The work is declared done (`docs/orchestrator.md`, "Completion"):
 			 * the task's `done` escalation, its report the body.
 			 */
 			readonly verb: "task-done";
 			readonly id: TaskId;
-			/** `--agent`: the task's agent it is from and the answer is for. */
-			readonly agent?: string;
 			readonly title?: string;
 			readonly body: string;
-			readonly links: readonly string[];
-			readonly linkLabels?: Readonly<Record<string, string>>;
-			readonly attachments?: readonly TellAttachment[];
-			/**
-			 * `--no-visual-appropriate`: words are enough for it, no figure
-			 * needed (`model/escalationVisuals.ts`); recorded.
-			 */
-			readonly noVisualAppropriate?: true;
-	  }
+	  } & ReportFlags &
+			LinkFlags)
 	| {
 			readonly verb: "task-workflow-enter";
 			readonly id: TaskId;
@@ -926,10 +873,9 @@ const GONE: Readonly<Record<string, string>> = {
 		"escalation",
 		["return", "release"],
 		(verb) =>
-			`${verb} はなくなりました。リーダーの代理判断の番は escalation screen ID answer --text "<メンバーへの言葉>" --reason "<理由>" で代理回答し、回答してはいけない部類だけ escalation screen ID release --reason "<理由>" で上げてください。`,
+			`${verb} はなくなりました。リーダーの代理判断の番は escalation screen ID ${PROXY_ANSWER} で代理回答し、回答してはいけない部類だけ escalation screen ID release --reason "<理由>" で上げてください。`,
 	),
-	"escalation answer":
-		'escalation answer はなくなりました。リーダーの代理判断の番は escalation screen ID answer --text "<メンバーへの言葉>" --reason "<理由>" でメンバーのエスカレーションに代理回答します。ボードに出たものに答えるのはマスターだけです。通知には答えず、対応してください。',
+	"escalation answer": `escalation answer はなくなりました。リーダーの代理判断の番は escalation screen ID ${PROXY_ANSWER} でメンバーのエスカレーションに代理回答します。ボードに出たものに答えるのはマスターだけです。通知には答えず、対応してください。`,
 	"escalation resolve":
 		"escalation resolve はなくなりました。開いている問いは答えか escalation withdraw で終わります。まだマスターが要る問いは新しいエスカレーションにしてください (escalation new --task T …)。",
 	...goneFrom(
@@ -947,7 +893,7 @@ const GONE: Readonly<Record<string, string>> = {
 		"browser resize はなくなりました。ブラウザの大きさはマスターのペーンの大きさで、DevHub はエージェントのためには変えません。別の幅で見るには、その幅を前提に browser evaluate するか、マスターに頼んでください。",
 	attachment:
 		"attachment はなくなりました。画像は見せるエスカレーションに添付してください: escalation new … --attach FILE[=CAPTION]。",
-	memo: "memo はなくなりました (タスクにメモはありません)。",
+	memo: `memo ${MEMO_GONE}`,
 	"task unqueue":
 		"task unqueue はなくなりました。開始はすぐ受け付け、上限が許すときに DevHub が実行します (run_background) — 捨てる待ち行列はありません。要らなくなった開始は、エージェントが起動してから止めるか (agent stop)、タスクを task drop してください。",
 	"task status":
@@ -1062,7 +1008,7 @@ export function tellHelp(of: readonly string[] = []): string {
 
 /** The words `--help` is asked of: from the command's first on, past `--tell`'s own. */
 function helpAskedOf(argv: readonly string[]): readonly string[] {
-	const words = argv.filter((word) => word !== "--help" && word !== "-h");
+	const words = argv.filter((word) => !isHelpWord(word));
 	const first = words.findIndex(
 		(word, at) => !word.startsWith("-") && words[at - 1] !== "--as",
 	);

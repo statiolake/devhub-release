@@ -24,6 +24,7 @@ import type {
 	TerminalLauncher,
 	TerminalLauncherSpec,
 } from "./runtime.js";
+import { EVERY_PROCESS_FUNCTION } from "./machineScript.js";
 
 /**
  * The launcher written: `$1` its folder, `$2` the commands' in it, `$3` the
@@ -66,11 +67,11 @@ const LEFT_OVER_DAYS = 30;
  */
 const REMOVE_LEFT_OVER = [
 	'cd -- "$1" || exit 1',
-	// BusyBox's lists every process and refuses `-A`; any other without it
-	// lists only this terminal's, so which it is is asked, not tried.
-	"case $(ps --help 2>&1) in *BusyBox*) all= ;; *) all=-A ;; esac",
-	"running=$(ps $all -o args 2>/dev/null) || exit 0",
+	EVERY_PROCESS_FUNCTION,
+	"running=$(every_process -o args 2>/dev/null) || exit 0",
 	"for version in *; do",
+	// A folder without the command is none DevHub delivered it in.
+	`\t[ -f "$version/bin/${REMOTE_CLI_NAME}" ] || continue`,
 	`\t[ -n "$(find "$version" -prune -type d -mtime +${String(LEFT_OVER_DAYS)})" ] || continue`,
 	'\tcase $running in *"/$version/"*) continue ;; esac',
 	// 1 is "no launcher names it"; 2 is a launcher that could not be read.
@@ -217,7 +218,7 @@ export class HostLauncher {
 				? {}
 				: { stdin: Buffer.from(skillText, "utf8") }),
 		});
-		const said = programWhy(result.stderr.toString("utf8"));
+		const said = programWhy(result.stderr);
 		switch (result.code) {
 			case 0:
 				break;

@@ -6,11 +6,12 @@
  * written, opened in the default browser.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit";
+import type { WorkspaceRepository } from "../../model/workspaceRepository";
 import { knownItem, pullState } from "../../model/github.testKit";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   IssueLink,
   IssuePlaceProvider,
@@ -19,12 +20,7 @@ import {
 } from "./issueLinks";
 import { ConversationActionsProvider } from "./ConversationContext";
 import { ItemKinds, ItemKindsProvider } from "./itemKinds";
-import {
-  draw,
-  entry,
-  fakeActions,
-  installResizeObserver,
-} from "./surface.testKit";
+import { draw, entry, fakeActions } from "./surface.testKit";
 import {
   assistant,
   entryEvent,
@@ -32,7 +28,6 @@ import {
   foldedTranscript,
 } from "./transcripts.fixture";
 
-beforeAll(installResizeObserver);
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -257,8 +252,8 @@ describe("which repository a reference means", () => {
 });
 
 describe("issuePlaceOf", () => {
-  const row: WorkspaceRepositoryWire = {
-    workspaceId: "w-1",
+  const row: WorkspaceRepository = {
+    workspaceId: aWorkspaceId("w-1"),
     repositoryUrl: "https://github.com/me/widget",
     issueRepository: { owner: "example", repository: "widget" },
     issue: knownItem("https://github.com/example/widget/issues/128", {
@@ -269,8 +264,8 @@ describe("issuePlaceOf", () => {
       pull: pullState(),
     }),
   };
-  const other: WorkspaceRepositoryWire = {
-    workspaceId: "w-2",
+  const other: WorkspaceRepository = {
+    workspaceId: aWorkspaceId("w-2"),
     issueRepository: { owner: "acme", repository: "tracker" },
   };
 
@@ -310,7 +305,8 @@ describe("which of the two a reference is", () => {
         <IssuePlaceProvider value={place}>
           <IssueLink
             target={{
-              repository: { owner: "example", repository: "widget" },
+              owner: "example",
+              repository: "widget",
               number,
             }}
           >

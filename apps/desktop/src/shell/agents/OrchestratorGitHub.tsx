@@ -18,22 +18,28 @@
  * it to click a board: it closes a moment after the pointer leaves both.
  */
 
+import type { AgentId } from "../../model/ids";
 import { ORCHESTRATOR_STOPPED } from "../../model/orchestratorModes";
 import { Fragment } from "react";
 import type { StatusItem } from "../statusBar/registry";
-import type { GitHubStatusWire } from "../../ipc/orchestratorBoard";
 import {
   apiLimited,
   firstReadingScreenWords,
+  type GitHubPollOutcome,
   limitedScreenWords,
   rateScreenWords,
   rateVerdict,
   type GitHubBudget,
+  apiFailing,
 } from "../../model/githubBudget";
 import {
   githubHealth,
   notGivenWords,
   pollTimes,
+  type GitHubStanding,
+  LAST_ERROR_ROW,
+  LAST_REST_ROW,
+  SEE_LAST_ERROR,
 } from "../../model/githubHealth";
 import { projectUrl } from "../../model/projectRef";
 import { timeOfDay } from "../../model/clockTime";
@@ -47,7 +53,7 @@ const at = (epochMs: number) => timeOfDay(epochMs, "seconds");
  * yet" — not polled, failing (the Last error says what) or still
  * being read (Reading says what).
  */
-export function assignedWords(github: GitHubStatusWire): string {
+export function assignedWords(github: GitHubStanding): string {
   if (github.assigned !== undefined)
     return github.boards.length === 0
       ? "なし: Project が登録されていない（タスクがリンクするカードはそれでも読み込む）"
@@ -55,16 +61,16 @@ export function assignedWords(github: GitHubStatusWire): string {
           .filter((one) => one !== undefined)
           .join("、");
   if (github.state === "idle") return "取得しない";
-  if (github.problem !== undefined) return "不明: 「最後のエラー」を参照";
+  if (github.problem !== undefined) return `不明: ${SEE_LAST_ERROR}`;
   return "まだ不明: 読み込み中";
 }
 
-/** How a round of REST's change detection went. */
+/** How a reading of GitHub's went. */
 const ROUND_WORDS = {
   ok: "ok",
   failed: "失敗",
   in_flight: "実行中",
-} as const;
+} as const satisfies Readonly<Record<GitHubPollOutcome, string>>;
 
 const HEALTH_LABEL = {
   active: "稼働中",
@@ -77,15 +83,17 @@ const HEALTH_LABEL = {
  * card, hung over the item, says the rest.
  */
 export function githubStatus(
-  github: GitHubStatusWire,
-  orchestratorAgentId: string | undefined,
+  github: GitHubStanding,
+  orchestratorAgentId: AgentId | undefined,
 ): StatusItem {
   const { health } = githubHealth(github);
   return {
     id: "orchestrator.github",
     side: "right",
     order: 0,
-    icon: <span className="orchestrator-github-dot" data-health={health} />,
+    icon: (
+      <span className="mac-dot orchestrator-github-dot" data-health={health} />
+    ),
     text: "GitHub",
     tooltip: `GitHub: ${HEALTH_LABEL[health].toLowerCase()}`,
     card: (
@@ -98,8 +106,8 @@ function GitHubCard({
   github,
   orchestratorAgentId,
 }: {
-  readonly github: GitHubStatusWire;
-  readonly orchestratorAgentId: string | undefined;
+  readonly github: GitHubStanding;
+  readonly orchestratorAgentId: AgentId | undefined;
 }) {
   const { health, reason: why } = githubHealth(github);
   const idleWhy =
@@ -111,7 +119,10 @@ function GitHubCard({
   return (
     <div className="orchestrator-github-card">
       <div className="orchestrator-github-line">
-        <span className="orchestrator-github-dot" data-health={health} />
+        <span
+          className="mac-dot orchestrator-github-dot"
+          data-health={health}
+        />
         <strong>{HEALTH_LABEL[health]}</strong>
         {health === "backing_off" && why !== undefined ? (
           <span>: {why}</span>
@@ -160,7 +171,7 @@ function GitHubCard({
         )}
         {github.problem === undefined ? null : (
           <>
-            <dt>最後のエラー</dt>
+            <dt>{LAST_ERROR_ROW}</dt>
             <dd className="orchestrator-github-problem">
               {github.problemAt === undefined
                 ? null
@@ -175,14 +186,14 @@ function GitHubCard({
             <dd>
               {at(polls.last.at)}
               {polls.last.outcome === "failed"
-                ? ": 失敗、「最後のエラー」を参照"
-                : `: ${polls.last.outcome === "in flight" ? "実行中" : "ok"}`}
+                ? `: 失敗、${SEE_LAST_ERROR}`
+                : `: ${ROUND_WORDS[polls.last.outcome]}`}
             </dd>
           </>
         )}
         {github.restPoll === undefined ? null : (
           <>
-            <dt>最後のポーリング（REST）</dt>
+            <dt>{LAST_REST_ROW}</dt>
             <dd>
               {at(github.restPoll.at)}
               {`: ${ROUND_WORDS[github.restPoll.outcome]}`}
@@ -233,7 +244,7 @@ function ApiFacts({
           <dt>最後の失敗（{name}）</dt>
           <dd className="orchestrator-github-problem">
             {at(failure.at)}: {failure.reason.shown}
-            {api.lastOkAt !== undefined && api.lastOkAt > failure.at
+            {api.lastOkAt !== undefined && !apiFailing(api)
               ? `（${at(api.lastOkAt)} 以降は再取得済み）`
               : null}
           </dd>

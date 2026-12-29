@@ -1,3 +1,8 @@
+/** Whether `animation` never ends (a spinner): it is no arrival or leaving. */
+export function isEndless(animation: Animation): boolean {
+  return animation.effect?.getComputedTiming().iterations === Infinity;
+}
+
 /**
  * What turns for ever in a part of the window that is hidden stands still
  * until it is shown: a region (`window/Region.tsx`), an extension's web frame
@@ -20,11 +25,7 @@ export function holdStill(root: HTMLElement): () => void {
   if (typeof root.getAnimations !== "function") return () => undefined;
   const held = root
     .getAnimations({ subtree: true })
-    .filter(
-      (animation) =>
-        animation.playbackRate !== 0 &&
-        animation.effect?.getComputedTiming().iterations === Infinity,
-    )
+    .filter((animation) => animation.playbackRate !== 0 && isEndless(animation))
     .map((animation) => ({ animation, rate: animation.playbackRate }));
   for (const { animation } of held) animation.playbackRate = 0;
   return () => {

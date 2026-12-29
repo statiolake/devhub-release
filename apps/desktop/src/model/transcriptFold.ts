@@ -48,6 +48,7 @@ import {
   turnOf,
   type HeldState,
   pendingId,
+  isTold,
 } from "./conversation.js";
 import {
   type WholeRead,
@@ -57,6 +58,7 @@ import {
   wholeReadOf,
 } from "./sendLedger.js";
 import { withAside, asideLeft } from "./aside.js";
+import { isRunning } from "./conversation.js";
 
 /**
  * An event that cannot be true of the Transcript it was applied to. It is the
@@ -119,6 +121,18 @@ export function applyEvents(
   const fold = new TranscriptFold(transcript);
   for (const event of events) fold.apply(event);
   return fold.snapshot();
+}
+
+function listedOnce(
+  what: string,
+  tasks: readonly { readonly id: string }[],
+): void {
+  const seen = new Set<string>();
+  for (const { id } of tasks) {
+    if (seen.has(id))
+      throw new TranscriptInvariantError(`${what} ${id} is listed twice`);
+    seen.add(id);
+  }
 }
 
 /**
@@ -486,14 +500,12 @@ export class TranscriptFold {
     if (sends.length === 0) return transcript;
     const gone = new Set<string>();
     for (const send of sends) {
-      if (gone.has(send))
-        throw new TranscriptInvariantError(`message ${send} was dropped twice`);
+      const twice = `message ${send} was dropped twice`;
+      if (gone.has(send)) throw new TranscriptInvariantError(twice);
       gone.add(send);
       // Read afresh each time: a break rebuilds it (`#refuse`).
       if (this.#ledger().isDropped(send))
-        this.#refuse(transcript, `message ${send} was dropped twice`, (whole) =>
-          whole.dropped(send),
-        );
+        this.#refuse(transcript, twice, (whole) => whole.dropped(send));
       const answered = this.#ledger().answeredBy(send);
       if (answered !== undefined)
         this.#refuse(
@@ -714,14 +726,8 @@ export class TranscriptFold {
   }
 
   #backgroundTasks(tasks: readonly RunningTask[]): readonly RunningTask[] {
-    const seen = new Set<string>();
+    listedOnce("background task", tasks);
     for (const task of tasks) {
-      if (seen.has(task.id)) {
-        throw new TranscriptInvariantError(
-          `background task ${task.id} is listed twice`,
-        );
-      }
-      seen.add(task.id);
       if (task.call !== undefined)
         this.#requireToolEntry(task.call, `call of background task ${task.id}`);
     }
@@ -731,14 +737,8 @@ export class TranscriptFold {
   #foregroundTasks(
     tasks: readonly ForegroundTask[],
   ): readonly ForegroundTask[] {
-    const seen = new Set<string>();
+    listedOnce("foreground task", tasks);
     for (const task of tasks) {
-      if (seen.has(task.id)) {
-        throw new TranscriptInvariantError(
-          `foreground task ${task.id} is listed twice`,
-        );
-      }
-      seen.add(task.id);
       this.#requireToolEntry(task.call, `call of foreground task ${task.id}`);
     }
     return tasks;
@@ -759,7 +759,7 @@ export class TranscriptFold {
       );
     }
     const entry = this.#entries[index]!;
-    if (entry.kind !== "user" || entry.parent !== null) {
+    if (!isTold(entry)) {
       throw new TranscriptInvariantError(
         `a rewind to ${from}: ${from} is a ${entry.kind} entry, not a message the person sent`,
       );
@@ -834,8 +834,7 @@ export function withWorkEnded(entry: ToolEntry): ToolEntry {
 export function withTurnEnded(entry: TranscriptEntry): TranscriptEntry {
   if (entry.kind === "assistant" && entry.streaming)
     return { ...entry, streaming: false };
-  if (entry.kind === "tool" && entry.status === "running")
-    return { ...entry, status: "interrupted" };
+  if (isRunning(entry)) return { ...entry, status: "interrupted" };
   return entry;
 }
 

@@ -39,13 +39,14 @@
  *   by another `go` differs.
  */
 
-import { exitOf, machineScript } from "../runtime/machineScript.js";
+import { PROBE_LIMITS } from "../runtime/remoteScript.js";
+import { endedAs, endedWords } from "../../model/endedWords.js";
+import { machineScript } from "../runtime/machineScript.js";
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { programSaid } from "../../model/programSaid.js";
-import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import { runtimeUnavailableInJapanese } from "../../model/runtimeMissing.js";
-import { type ToolchainRuntime } from "../runtime/runtime.js";
+import { programOn, type ToolchainRuntime } from "../runtime/runtime.js";
 import {
 	machineCalled,
 	machinePrefix,
@@ -54,15 +55,17 @@ import {
 import { withoutLinks } from "../../model/withoutLinks.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
-import type { LockedArtifact } from "./lock.js";
+import { byUrl, type LockedArtifact } from "./lock.js";
 import {
 	withinPackage,
 	cannotInstall,
 	SERVER_INSTALL_TIMEOUT_MS,
 	PackageRefused,
 	type PackagePlan,
+	readBin,
 } from "./registry.js";
 import { bothRead, reasonIn, Refusal } from "../../model/refusal.js";
+import { linesJoined } from "../../model/cutText.js";
 
 export type GolangPlan = Extract<PackagePlan, { kind: "golang" }>;
 
@@ -87,12 +90,6 @@ const CACHE_PROGRAM_EXIT = 7;
 /** The lines of the build's output a failure carries. */
 const TAIL_LINES = 15;
 
-const PROBE = {
-	stdoutBytes: 256 * 1024,
-	stderrBytes: 64 * 1024,
-	overflow: { kind: "truncate" },
-} as const;
-
 /** `golang:<bin>` (mason's `golang.bin_path`): `<bin>`, `<bin>.exe` on Windows. */
 export function golangBin(bin: string, target: string): string {
 	return target.startsWith("windows") || target.startsWith("win_")
@@ -107,16 +104,13 @@ export function golangBin(bin: string, target: string): string {
 export function golangBins(plan: GolangPlan): Record<string, GolangBin> {
 	const bins: Record<string, GolangBin> = {};
 	for (const [name, expression] of Object.entries(plan.bins)) {
-		const delegated = /^([a-z-]+):(.+)$/u.exec(expression);
-		const kind = delegated?.[1];
-		const target = delegated?.[2] ?? expression;
+		const { kind, target } = readBin(expression);
 		let path: string;
 		if (kind === "golang") path = golangBin(target, plan.target);
-		else if (delegated === null || kind === "exec")
-			path = posix.normalize(target);
+		else if (kind === "exec") path = posix.normalize(target);
 		else
 			throw new PackageRefused(
-				`${plan.package} の実行ファイル ${name} は ${kind ?? ""} のプログラム (${expression}) で、golang のパッケージにはないものです`,
+				`${plan.package} の実行ファイル ${name} は ${kind} のプログラム (${expression}) で、golang のパッケージにはないものです`,
 			);
 		bins[name] = {
 			path: withinPackage(plan.package, name, path),
@@ -143,18 +137,12 @@ export function goModules(said: string): LockedArtifact[] {
 		)
 			found.set(`golang:${path}@${version}`, sum);
 	}
-	return [...found]
-		.map(([url, digest]) => ({ url, digest }))
-		.sort((a, b) => a.url.localeCompare(b.url));
+	return [...found].map(([url, digest]) => ({ url, digest })).sort(byUrl);
 }
 
 /** The place's `go`, by absolute path, or why there is none. */
 export async function findGo(place: GoPlace): Promise<string> {
-	const environment = await place.environment();
-	const resolved: SettingsResolvedRuntimeWire = await place.resolveProgram(
-		"go",
-		environment["PATH"] ?? "",
-	);
+	const resolved = await programOn(place, "go");
 	if (resolved.kind === "absolute_path" && resolved.value.startsWith("/"))
 		return resolved.value;
 	const { message, shown } = reasonIn(
@@ -206,13 +194,7 @@ export interface GoBuilt {
 }
 
 function failureOf(stderr: Buffer): string {
-	return withoutLinks(
-		programSaid(stderr.toString("utf8"))
-			.split("\n")
-			.map((line) => line.trim())
-			.filter((line) => line !== "")
-			.join(" / "),
-	);
+	return withoutLinks(linesJoined(programSaid(stderr.toString("utf8"))));
 }
 
 /** The installed package's manifest, when the place has it. */
@@ -228,13 +210,13 @@ export async function builtManifest(
 		),
 		deadline: OperationDeadline.in(60_000),
 		cancel: new CancellationToken(),
-		limits: PROBE,
+		limits: PROBE_LIMITS,
 	});
 	// Not an answer: never taken as "not installed", which would build
 	// over a working install.
 	if (asked.code !== 0)
 		throw new Refusal(
-			`DevHub は ${machinePrefix(place.names)}${directory} がインストール済みか確かめられませんでした: ${failureOf(asked.stderr) || exitOf(asked)}`,
+			`DevHub は ${machinePrefix(place.names)}${directory} がインストール済みか確かめられませんでした: ${failureOf(asked.stderr) || endedWords(asked)}`,
 			`DevHub は ${machinePrefix(place.names)}${directory} がインストール済みか確かめられませんでした。`,
 		);
 	const text = asked.stdout.toString("utf8").trim();
@@ -316,16 +298,15 @@ export async function goBuild(
 		env: goEnvironment(environment, areas.go, staging),
 		deadline: OperationDeadline.in(SERVER_INSTALL_TIMEOUT_MS),
 		cancel: new CancellationToken(),
-		limits: PROBE,
+		limits: PROBE_LIMITS,
 	});
 	if (result.code !== 0) {
 		const why = failureOf(result.stderr);
-		const ended = exitOf(result);
 		throw new Refusal(
-			`${why || ended} (built by ${go}${machineWhere(place.names)})`,
+			`${why || endedAs(result)} (built by ${go}${machineWhere(place.names)})`,
 			result.code === CACHE_PROGRAM_EXIT
 				? `${machineCalled(place.names, "の")} go に GOCACHEPROG が設定されているため、ビルドしませんでした。GOCACHEPROG は、ビルドのキャッシュを DevHub の管理しない場所に置きます。環境変数か go env -w での設定を外してから、もう一度試してください。`
-				: `${machineCalled(place.names, "での")} ${go} によるビルドに失敗しました（${why === "" ? ended : `go: ${why}`}）。`,
+				: `${machineCalled(place.names, "での")} ${go} によるビルドに失敗しました（${why === "" ? endedWords(result) : `go: ${why}`}）。`,
 		);
 	}
 	const said = result.stdout.toString("utf8");
@@ -372,11 +353,11 @@ export async function goFinish(
 		stdin: new TextEncoder().encode(text),
 		deadline: OperationDeadline.in(60_000),
 		cancel: new CancellationToken(),
-		limits: PROBE,
+		limits: PROBE_LIMITS,
 	});
 	if (result.code !== 0)
 		throw new Refusal(
-			`ビルドしたものを ${machinePrefix(place.names)}${directory} に置けませんでした: ${failureOf(result.stderr) || exitOf(result)}`,
+			`ビルドしたものを ${machinePrefix(place.names)}${directory} に置けませんでした: ${failureOf(result.stderr) || endedWords(result)}`,
 			`ビルドしたものを ${machinePrefix(place.names)}${directory} に置けませんでした。`,
 		);
 }
@@ -388,7 +369,7 @@ export async function goDiscard(place: GoPlace, built: GoBuilt): Promise<void> {
 			argv: machineScript('rm -rf -- "$1"', [built.staging]),
 			deadline: OperationDeadline.in(60_000),
 			cancel: new CancellationToken(),
-			limits: PROBE,
+			limits: PROBE_LIMITS,
 		})
 		.catch(() => undefined);
 }

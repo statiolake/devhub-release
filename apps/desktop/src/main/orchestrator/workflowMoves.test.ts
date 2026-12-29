@@ -1,3 +1,4 @@
+import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { escalationId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
@@ -11,16 +12,15 @@ import {
 	ORCH,
 	WORKER,
 	ISSUE_URL,
-	tick,
 	world,
 	issue,
 	REC,
 	REVIEW_BODY,
 } from "./orchestratorWorld.testKit.js";
+import { laneIs } from "../../model/projectWorkflow.testKit.js";
 
 describe("a blocked task starts as any other: DevHub moves no lane", () => {
 	const blocked = () => issue({ boards: [{ ref: "acme/7", lane: "Blocked" }] });
-	const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 	it("carries out a start of a blocked task as of any other", async () => {
 		const started: number[] = [];
@@ -34,7 +34,7 @@ describe("a blocked task starts as any other: DevHub moves no lane", () => {
 		});
 		const task = run.service.tasks.newTask({ title: "API", issue: ISSUE_URL });
 		run.service.memberWords.runBackground(task.id, newAgent(task.id));
-		await settle();
+		await loopTurn();
 		expect(started).toEqual([task.id]);
 	});
 
@@ -47,11 +47,6 @@ describe("a blocked task starts as any other: DevHub moves no lane", () => {
 });
 
 describe("guarded moves: a move on GitHub a guard forbids is the task's workflow_unmatched, the leader's first, never written back (docs/orchestrator.md, \"Guarded moves\")", () => {
-	const lane = (name: string) =>
-		[
-			{ fact: "issue.state", equals: "open" },
-			{ fact: "issue.lane", equals: name },
-		] as const;
 	const workflows: OrchestratorConfig["github"]["workflows"] = {
 		"acme/7": [
 			{
@@ -64,25 +59,25 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 				work: "active",
 				primary_entry_point: true,
 				entry: { lane: "Workbench" },
-				when: [...lane("Workbench")],
+				when: [...laneIs("Workbench")],
 			},
 			{
 				name: "merge",
 				work: "active",
 				approval: "merge",
-				when: [...lane("Merge")],
+				when: [...laneIs("Merge")],
 			},
 			{
 				name: "review",
 				work: "waiting",
 				exit_approval: "leave-review",
-				when: [...lane("Review")],
+				when: [...laneIs("Review")],
 			},
 			{
 				name: "gone",
 				work: "paused",
 				drop: true,
-				when: [...lane("Gone")],
+				when: [...laneIs("Gone")],
 			},
 		],
 	};
@@ -114,7 +109,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		const move = async (name: string, state: "open" | "closed" = "open") => {
 			run.invariant.items = [at(name, state)];
 			run.service.githubPolled();
-			for (let i = 0; i < 5; i += 1) await tick();
+			for (let i = 0; i < 5; i += 1) await nextMoment();
 		};
 		const approve = (step: string) =>
 			run.store.approve(task.id, step, { escalation: escalationId(99), at: 1 });
@@ -141,7 +136,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		 */
 		const quiet = async () => {
 			run.routerDone();
-			for (let i = 0; i < 5; i += 1) await tick();
+			for (let i = 0; i < 5; i += 1) await nextMoment();
 		};
 		return { run, task, writes, move, approve, state, told, guardRows, quiet };
 	};
@@ -149,7 +144,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 	it("writes nothing back for a move into a gated state without its approval: the leader is told the fact, once per move, once nobody works on the task; the member is told nothing", async () => {
 		const { run, task, writes, move, state, told, guardRows, quiet } =
 			guarded("Workbench");
-		await tick();
+		await nextMoment();
 		expect(run.store.task(task.id)?.placed).toMatchObject({
 			project: "acme/7",
 			state: "work",
@@ -157,7 +152,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 			assignees: ["alice"],
 		});
 		await move("Merge");
-		await tick();
+		await nextMoment();
 		expect(writes).toEqual([]);
 		// Not in the step: the reading is no state, the state it was in
 		// legitimately kept.
@@ -170,7 +165,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		// The leader's turn about the task runs: nothing is said yet.
 		expect(told()).toEqual([]);
 		await quiet();
-		await tick();
+		await nextMoment();
 		expect(told()).toEqual([
 			expect.stringMatching(
 				/^\[task\.notice\] %1「A」 — \[workflow_unmatched\] Issue が承認なしで工程「merge」に移されています \(レーン Merge、担当者 alice、承認の工程 "merge"\)。前に正しく読んだ工程: 「work」\(レーン Workbench、担当者 alice\)。.*\n.*trouble new .*困りごと.*$/u,
@@ -192,9 +187,9 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		// a blocking trouble raised by rule.
 		const first = guardRows()[0]!;
 		await move("Merge");
-		await tick();
+		await nextMoment();
 		await move("Merge");
-		await tick();
+		await nextMoment();
 		expect(writes).toEqual([]);
 		expect(told()).toHaveLength(1);
 		const trouble = troubleFor(run, first);
@@ -206,7 +201,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		// Moved back by hand: read in its state again, the row gone, and
 		// the report with it.
 		await move("Workbench");
-		await tick();
+		await nextMoment();
 		expect(state()).toMatchObject({
 			reading: { kind: "matched", state: { name: "work" } },
 		});
@@ -216,9 +211,9 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		// The same move again, after a legitimate reading: a new move, said
 		// once the leader's turn about the task is over.
 		await move("Merge");
-		await tick();
+		await nextMoment();
 		await quiet();
-		await tick();
+		await nextMoment();
 		expect(told()).toHaveLength(2);
 		expect(writes).toEqual([]);
 	});
@@ -228,7 +223,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		run.status(WORKER, "working");
 		await move("Merge");
 		run.status(WORKER, "idle");
-		for (let i = 0; i < 5; i += 1) await tick();
+		for (let i = 0; i < 5; i += 1) await nextMoment();
 		await quiet();
 		expect(writes).toEqual([]);
 		expect(memberKeys(run, task.id)).toEqual([]);
@@ -392,7 +387,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		const { run, task, writes, move, told, quiet } = guarded("Review");
 		await move("Gone");
 		await quiet();
-		expect(run.store.task(task.id)?.done).toBeUndefined();
+		expect(run.store.task(task.id)).toBeDefined();
 		expect(writes).toEqual([]);
 		expect(told()).toHaveLength(1);
 	});

@@ -17,10 +17,16 @@
  * answered.
  */
 
-import { RETRY_LABEL } from "./noticeWords.js";
+import { isOneOf } from "./oneOf.js";
+import type { AgentId } from "./ids.js";
 import {
-  agentFailureSaid,
-  agentFailureSummary,
+  RETRY_LABEL,
+  RESTART_SESSION_LABEL,
+  OPEN_CLI_LABEL,
+  CLOSE_AGENT_LABEL,
+} from "./noticeWords.js";
+import {
+  agentFailureSentences,
   agentFailureTitle,
 } from "./agentFailureWords.js";
 import { signInArguments } from "./providerWords.js";
@@ -56,7 +62,7 @@ export type AgentFailureRemedy = (typeof AGENT_FAILURE_REMEDIES)[number];
 export function isAgentFailureRemedy(
   value: unknown,
 ): value is AgentFailureRemedy {
-  return (AGENT_FAILURE_REMEDIES as readonly unknown[]).includes(value);
+  return isOneOf(AGENT_FAILURE_REMEDIES, value);
 }
 
 /** The failures of a conversation DevHub cannot follow: its CLI still can. */
@@ -78,7 +84,7 @@ export interface AgentFailureNotice extends Wording {
 }
 
 /** The key of one Agent's failure notice: one per Agent, its words moving with the failure. */
-export function agentFailureKey(agentId: string): string {
+export function agentFailureKey(agentId: AgentId): string {
   return `agent-failure:${agentId}`;
 }
 
@@ -119,6 +125,9 @@ export function agentRetry(
     : undefined;
 }
 
+/** The CLI's own sign-in, in a terminal. */
+export const SIGN_IN_TERMINAL_LABEL = "ターミナルを開いてサインイン";
+
 /** Why `agentRetry` has nothing for `agent`, and what to do instead. */
 export function retryRefusal(
   agent: AgentToRestart,
@@ -129,7 +138,7 @@ export function retryRefusal(
   const restart = agentRestart(agent);
   return restart.kind === "refused"
     ? restart.reason
-    : `「${agent.name}」はターミナルで動くコマンドなので、再試行では始め直しません。始め直すなら、サイドバーのメニューの「セッションを再起動」を選んでください。`;
+    : `「${agent.name}」はターミナルで動くコマンドなので、再試行では始め直しません。始め直すなら、サイドバーのメニューの「${RESTART_SESSION_LABEL}」を選んでください。`;
 }
 
 /** The notice of `agent`'s failure. */
@@ -137,7 +146,7 @@ export function agentFailureNotice(
   agent: AgentToRestart,
   failure: AgentFailure,
 ): AgentFailureNotice {
-  const remedies: { remedy: AgentFailureRemedy; label: string }[] = [];
+  const remedies: AgentFailureNotice["remedies"][number][] = [];
   const retry = agentRetry(agent, failure);
   // The primary remedy, first.
   if (retry !== undefined) remedies.push({ remedy: retry, label: RETRY_LABEL });
@@ -149,25 +158,23 @@ export function agentFailureNotice(
   )
     remedies.push({
       remedy: "sign_in_terminal",
-      label: "ターミナルを開いてサインイン",
+      label: SIGN_IN_TERMINAL_LABEL,
     });
   else if (CLI_GOES_ON.has(failure.code) && isFollowedKind(agent.profile.kind))
     remedies.push({
       remedy: "open_cli_in_terminal",
-      label: "CLI をターミナルで開く",
+      label: OPEN_CLI_LABEL,
     });
   // The Agent's, not the notice's: the notice's own × is 「閉じる」.
   if (agent.launch?.kind === "failed")
-    remedies.push({ remedy: "close", label: "エージェントを閉じる" });
+    remedies.push({ remedy: "close", label: CLOSE_AGENT_LABEL });
   const summary = agentFailureTitle(failure.code);
   return {
     // What an Agent reads of the reason; the person's words of it are below.
     ...(failure.reason === undefined
       ? { summary }
       : because(summary, failure.reason)),
-    detail: [agentFailureSummary(failure.code), agentFailureSaid(failure)]
-      .filter((part): part is string => part !== undefined)
-      .join("\n"),
+    detail: agentFailureSentences(failure).join("\n"),
     remedies,
   };
 }

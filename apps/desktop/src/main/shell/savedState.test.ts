@@ -3,6 +3,8 @@
  * save goes in, and a save that did not happen.
  */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
+import { anAgentId } from "../../model/ids.testKit.js";
 import { machineOfHost } from "../../model/machineId.js";
 import { describe, expect, it, vi } from "vitest";
 import { Workspace } from "../../model/workspace.js";
@@ -59,8 +61,6 @@ function world(save: () => Promise<void> = async () => undefined) {
 	return { saved, did, accepted, noted, written };
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
 describe("a save the model asks for", () => {
 	it("takes the model into the state tells that it is, then writes it", async () => {
 		const { saved, did, accepted, written } = world();
@@ -92,13 +92,15 @@ describe("a save the model asks for", () => {
 describe("a change made in passing", () => {
 	it("is written with the next save, or at once", async () => {
 		const { saved, written } = world();
-		saved.change("agent_aliases", () => [{ from: "a", to: "b" }]);
-		await settle();
+		saved.change("agent_aliases", () => [
+			{ from: anAgentId("a"), to: anAgentId("b") },
+		]);
+		await nextMoment();
 		expect(written).toEqual([]);
 		saved.changeNow("session_machines", () => [
 			machineOfHost("other.example.com"),
 		]);
-		await settle();
+		await nextMoment();
 		expect(written).toHaveLength(1);
 		expect(written[0]?.agent_aliases).toEqual([{ from: "a", to: "b" }]);
 		expect(written[0]?.session_machines).toContain("ssh:other.example.com");
@@ -112,11 +114,13 @@ describe("a change made in passing", () => {
 		const { saved, noted } = world(save);
 		saved.changeNow("agent_aliases", (was) => was);
 		expect(save).not.toHaveBeenCalled();
-		saved.changeNow("agent_aliases", () => [{ from: "a", to: "b" }]);
-		await settle();
+		saved.changeNow("agent_aliases", () => [
+			{ from: anAgentId("a"), to: anAgentId("b") },
+		]);
+		await nextMoment();
 		expect(noted.map((one) => one.key)).toEqual(["state_not_saved"]);
 		await noted[0]?.actions?.find((one) => one.label === "再試行")?.run();
-		await settle();
+		await nextMoment();
 		expect(save).toHaveBeenCalledTimes(2);
 		expect(noted).toHaveLength(1);
 	});
@@ -128,13 +132,13 @@ describe("a change made in passing", () => {
 			.mockRejectedValue(new Error("EACCES"));
 		const { saved, noted, written } = world(save);
 		saved.saveModelSaid();
-		await settle();
+		await nextMoment();
 		expect(written[0]?.workspaces.map((one) => one.canonical_path)).toContain(
 			"/srv/api",
 		);
 		expect(noted).toEqual([]);
 		saved.saveModelSaid();
-		await settle();
+		await nextMoment();
 		expect(noted.map((one) => one.key)).toEqual(["state_not_saved"]);
 	});
 });

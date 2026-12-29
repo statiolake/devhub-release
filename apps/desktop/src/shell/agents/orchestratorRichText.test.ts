@@ -1,22 +1,12 @@
+import { machineWith } from "../conversation/pathLinks.testKit";
+import { aTaskAgentWire } from "../../ipc/orchestratorBoard.testKit";
 import { anAgentId } from "../../model/ids.testKit";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { AppSnapshotWire } from "../../ipc/appShell";
 import { taskPlaces } from "./taskPlaces";
 import { workspaceHolding } from "./orchestratorRichText";
 import { taskWire } from "./task.fixture";
 import { resolveInFolders } from "../../model/foldersInTurn";
-
-/** This Mac, holding exactly these files. */
-function mac(files: readonly string[]) {
-  return vi.fn((cwd: string | undefined, paths: readonly string[]) =>
-    Promise.resolve(
-      paths.map((path) => {
-        const absolute = path.startsWith("/") ? path : `${cwd}/${path}`;
-        return files.includes(absolute) ? absolute : null;
-      }),
-    ),
-  );
-}
 
 const WORKSPACES = [
   {
@@ -42,20 +32,18 @@ const WORKSPACES = [
 describe("a worker's text shown on the Orchestrator screen", () => {
   const task = taskWire({
     agents: [
-      {
+      aTaskAgentWire({
         agentId: anAgentId("a2"),
         name: "ui",
         live: true,
-        resumable: false,
         folder: "/work/app-wt-ui",
-      },
-      {
+      }),
+      aTaskAgentWire({
         agentId: anAgentId("a1"),
         name: "retry",
         live: true,
-        resumable: false,
         folder: "/work/app-wt-retry",
-      },
+      }),
     ],
   });
 
@@ -68,7 +56,7 @@ describe("a worker's text shown on the Orchestrator screen", () => {
   });
 
   it("opens the first folder that has it, and a file under a Workspace in its editor", async () => {
-    const resolve = mac([
+    const resolve = machineWith([
       "/work/app-wt-ui/src/b.ts",
       "/work/app-wt-retry/src/a.ts",
     ]);

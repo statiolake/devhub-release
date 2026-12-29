@@ -188,6 +188,7 @@ describe("the dispatcher", () => {
 			settings: () => ({
 				event_prompt: "{EVENT}",
 				init_prompt: undefined,
+				permissions: [],
 				events: ["*"],
 			}),
 			deliver: () => {
@@ -450,11 +451,12 @@ describe("the router's own deliveries", () => {
 			settings: () => ({
 				event_prompt: "{EVENT}",
 				init_prompt: undefined,
+				permissions: [],
 				events: ["*"],
 			}),
 			deliver: (_agent, text) => {
 				raw.push(text);
-				return {};
+				return { kind: "written", written: 0 };
 			},
 		});
 		dispatcher.dispatch({ type: "custom.x", text: "y" });

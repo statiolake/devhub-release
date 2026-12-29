@@ -18,12 +18,21 @@
  * the drawn line's (`page/lineCompletion.ts`).
  */
 
+import { graphemes } from "../../model/graphemes";
+import { linesOf } from "./buffer";
 import { ACT_KEYS, ESCAPE_KEYS, isPlainChar } from "./keys";
-import { graphemes, wordStartBefore } from "./text";
+import { wordStartBefore } from "./text";
 import type { Key } from "./types";
 
 /** What a line typed on the command line is for: `:` and the searches. */
 export type CmdlineKind = ":" | "/" | "?";
+
+/** Whether a line asks for a pattern to look for. */
+export const isSearchLine = (kind: string | undefined): kind is "/" | "?" =>
+  kind === "/" || kind === "?";
+
+/** Of a search: ahead (`/`) or back (`?`). */
+export type SearchKind = Exclude<CmdlineKind, ":">;
 
 interface Walk {
   /** What the entries must start with (`<Up>`), or `undefined` for all (`CTRL-P`). */
@@ -64,7 +73,8 @@ export function openCmdline(kind: CmdlineKind, text = ""): CmdlineState {
 }
 
 const SUBMIT = new Set<Key>(["<CR>", "<C-m>", "<C-j>", "<NL>"]);
-const BACKSPACE = new Set<Key>(["<BS>", "<C-h>"]);
+/** The keys that take back what is before the caret; on an empty line, the line. */
+export const BACKSPACE = new Set<Key>(["<BS>", "<C-h>"]);
 const FILTERED = new Map<Key, -1 | 1>([
   ["<Up>", -1],
   ["<Down>", 1],
@@ -114,7 +124,9 @@ export function cmdlineTyped(
 
 /** A register's text as one line: without its last line break, the others as blanks. */
 export function registerAsLine(text: string): string {
-  return text.replace(/\r?\n$/u, "").replace(/\r?\n/gu, " ");
+  const lines = linesOf(text);
+  if (lines.length > 1 && lines.at(-1) === "") lines.pop();
+  return lines.join(" ");
 }
 
 function edit(

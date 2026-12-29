@@ -4,12 +4,12 @@
  * machine (`editorHost/search.ts`), one at a time.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
 import type { EditorSearchEventWire } from "../../ipc/editorFiles.js";
 import type { AppModel } from "../../model/appModel.js";
-import { workspaceId as parseWorkspaceId } from "../../model/ids.js";
-import { WorkspaceNotOpen } from "../../model/notOpen.js";
 import { EditorSearch } from "../editorHost/search.js";
 import { runtimeFor } from "../runtime/registry.js";
+import { openWorkspace } from "./openNamed.js";
 
 export class WorkspaceFiles {
 	#search: EditorSearch | undefined;
@@ -21,13 +21,10 @@ export class WorkspaceFiles {
 		},
 	) {}
 
-	list(workspaceId: string, id: number): void {
+	list(workspaceId: WorkspaceId, id: number): void {
 		this.#search?.close();
 		this.#search = undefined;
-		const workspace = this.ports
-			.model()
-			.workspace(parseWorkspaceId(workspaceId));
-		if (workspace === undefined) throw new WorkspaceNotOpen(workspaceId);
+		const workspace = openWorkspace(this.ports.model(), workspaceId);
 		this.#search = new EditorSearch(
 			runtimeFor(workspace.location),
 			workspace.root,

@@ -4,6 +4,7 @@
  * What each part does is its own test's (`main/secrets/`).
  */
 
+import { anAgentId } from "../../model/ids.testKit.js";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -111,8 +112,8 @@ describe("a part of DevHub's secrets", () => {
 		const { secrets, toasts } = world({}, true, join(home, "data"));
 		secrets.ssh.resume([]);
 		expect(toasts()).toEqual([]);
-		secrets.ssh.agentEnvironment("agent-1");
-		secrets.ssh.agentEnvironment("agent-2");
+		secrets.ssh.agentEnvironment(anAgentId("agent-1"));
+		secrets.ssh.agentEnvironment(anAgentId("agent-2"));
 		expect(toasts()).toEqual(["エージェントの ssh に鍵を渡せません"]);
 	});
 });

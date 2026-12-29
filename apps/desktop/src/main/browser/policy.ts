@@ -13,8 +13,20 @@
  * Pure: the gateway and the CLI driver ask, and a test holds it.
  */
 
+import { isStringList } from "../../model/record.js";
+import { isWebUrl } from "../../model/outsideLinks.js";
 import { Refusal } from "../../model/refusal.js";
 import { PAGE_METHODS } from "./pageMethods.js";
+
+/** Why no Agent sets where downloads go. */
+export const DOWNLOADS_PLACE =
+	"ダウンロードの保存先は DevHub が決める ('devhub --tell browser downloads' で見る)。";
+
+/** How an Agent serves a folder to look at an HTML file in it. */
+const SERVE_FOLDER = "python3 -m http.server 8000 --directory <folder>";
+
+/** How a local HTML file is seen: an Agent opens no `file:` page. */
+export const SERVE_LOCAL_FILE = `フォルダをバックグラウンドで http で配信して (${SERVE_FOLDER})、http://localhost:8000/<file> を開く`;
 
 /** Why an input's files are not set by a command: what to do instead. */
 const FILES_MESSAGE =
@@ -25,7 +37,7 @@ const TOUCH =
 const CERTIFICATES =
 	"証明書を確かめるかどうかは Security.setIgnoreCertificateErrors だけで、プライベートコンテナのタブでだけ変えられる。";
 const PERSONS = "許可はマスターが答えるもので、代わりに答えることはできない。";
-const SCREENS = "画面はこのマシン のもので、ページのものではない。";
+const SCREENS = "画面はこのマシンのもので、ページのものではない。";
 /** A second, older name of what another command does: one of each is an Agent's. */
 const INTERCEPTS =
 	"リクエストの横取りは Fetch.enable と Fetch.continueRequest などで行う。";
@@ -46,7 +58,7 @@ const NEW_DOCUMENT_SCRIPTS =
  */
 const WITHHELD: Readonly<Record<string, string>> = {
 	"DOM.setFileInputFiles": FILES_MESSAGE,
-	"DOM.getFileInfo": "ファイルがこのマシン のどこにあるかはマスターのもの。",
+	"DOM.getFileInfo": "ファイルがこのマシンのどこにあるかはマスターのもの。",
 	"Debugger.setReturnValue":
 		"どの関数の戻り値かを名指せない。止まったフレームの値は Debugger.setVariableValue で変える。",
 	"Emulation.addScreen": SCREENS,
@@ -75,8 +87,7 @@ const WITHHELD: Readonly<Record<string, string>> = {
 	"Page.close": "タブを閉じるには 'devhub --tell browser tabs close' を使う。",
 	"Page.crash": "ページを壊すことはできない。",
 	"Page.resetNavigationHistory": "履歴はマスターのものでもあるので消せない。",
-	"Page.setDownloadBehavior":
-		"ダウンロードの保存先は DevHub が決める ('devhub --tell browser downloads' で見る)。",
+	"Page.setDownloadBehavior": DOWNLOADS_PLACE,
 	"Page.setInterceptFileChooserDialog": FILES_MESSAGE,
 	"Page.setRPHRegistrationMode": PERSONS,
 	"Page.setSPCTransactionMode": PERSONS,
@@ -113,7 +124,7 @@ export function draggedFiles(
 	const files = (params["data"] as { files?: unknown } | undefined)?.files;
 	if (files === undefined || (Array.isArray(files) && files.length === 0))
 		return undefined;
-	if (!Array.isArray(files) || !files.every((one) => typeof one === "string"))
+	if (!isStringList(files))
 		throw new Refusal(
 			"Input.dispatchDragEvent の data.files はパスのリストで渡す。",
 		);
@@ -138,8 +149,11 @@ export class PolicyRefusal extends NotAllowed {
 
 /** The web and a blank page: where an Agent may go, and so may a page itself. */
 function webOrBlank(url: string): boolean {
-	return /^https?:\/\//iu.test(url) || url === "about:blank";
+	return isWebUrl(url) || url === "about:blank";
 }
+
+/** Where a page's address takes it: there, out of the browser, or nowhere. */
+export type PageGoes = "go" | "external" | "never";
 
 /**
  * Whether a URL is one a page may navigate to without asking: where an Agent
@@ -148,7 +162,7 @@ function webOrBlank(url: string): boolean {
  * `zoommtg:`) and is the person's to follow; `devhub:` is never followed from
  * a page, since it names places in DevHub.
  */
-export function pageNavigable(url: string): "go" | "external" | "never" {
+export function pageNavigable(url: string): PageGoes {
 	if (webOrBlank(url) || /^(?:about|data|blob):/iu.test(url)) return "go";
 	if (
 		/^(https?|devhub|file|chrome|chrome-extension|devtools|javascript|view-source|devhub-app):/iu.test(
@@ -174,5 +188,5 @@ export function pageNavigable(url: string): "go" | "external" | "never" {
  */
 export function navigationRefusal(url: string): string | undefined {
 	if (webOrBlank(url)) return undefined;
-	return `${url} はエージェントが開けるページではない。開けるのは http(s) と about:blank だけ。ローカルの HTML ファイルを見るには、そのフォルダをバックグラウンドで http で配信して (python3 -m http.server 8000 --directory <folder>)、http://localhost:8000/<file> を開く。開発サーバーは、その http://localhost:<port>/ を開く。`;
+	return `${url} はエージェントが開けるページではない。開けるのは http(s) と about:blank だけ。ローカルの HTML ファイルを見るには、${SERVE_LOCAL_FILE}。開発サーバーは、その http://localhost:<port>/ を開く。`;
 }

@@ -30,7 +30,7 @@ describe("a session its CLI no longer keeps", () => {
         folder: "/work/widget_topic",
       }),
     ).toBe(
-      "Claude にこのセッションの記録が残っていないため（/work/widget_topic）、会話を続けられません。新しいエージェントで始めてください。",
+      "Claude にこのセッションの記録が残っていないため（/work/widget_topic）、会話を続けられません。新しいエージェントを始めてください。",
     );
   });
 });
@@ -38,7 +38,7 @@ describe("a session its CLI no longer keeps", () => {
 describe("a record that keeps no folder or profile", () => {
   it("says the place is not recorded, in the person's words, and what to do", () => {
     expect(obstacleSaid({ kind: "place_unknown", agent: "修正" })).toBe(
-      "「修正」はどのフォルダとプロファイルで動いていたかが記録されていないため、会話を続けられません。新しいエージェントで始めてください。",
+      "「修正」はどのフォルダとプロファイルで動いていたかが記録されていないため、会話を続けられません。新しいエージェントを始めてください。",
     );
   });
 });

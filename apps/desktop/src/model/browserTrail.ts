@@ -5,6 +5,9 @@
  * far it was scrolled: going back to one fetches it again.
  */
 
+import { isRecord } from "./record.js";
+import { isWebUrl } from "./outsideLinks.js";
+
 /** How many pages one tab keeps, as Chromium's own history. */
 const MOST = 50;
 
@@ -15,7 +18,7 @@ export interface BrowserTrail {
 }
 
 const isWeb = (url: unknown): url is string =>
-  typeof url === "string" && /^https?:\/\//iu.test(url);
+  typeof url === "string" && isWebUrl(url);
 
 /**
  * The trail of a tab on `shown` whose history is `urls`, at `at`. A page
@@ -46,7 +49,7 @@ export function trailOf(
 
 /** One read back from a file; undefined for anything else. */
 export function readTrail(value: unknown): BrowserTrail | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
+  if (!isRecord(value)) return undefined;
   const { urls, at } = value as { urls?: unknown; at?: unknown };
   if (!Array.isArray(urls) || !urls.every(isWeb) || typeof at !== "number")
     return undefined;

@@ -4,7 +4,7 @@
  * settings file, written once and never over one that is there.
  */
 
-import { execFileSync } from "node:child_process";
+import { git } from "../../model/git.testKit.js";
 import {
 	existsSync,
 	mkdirSync,
@@ -41,16 +41,12 @@ describe("prepareDevhubFolder", () => {
 
 	it("is what git ignores: DevHub's own files, not the settings", () => {
 		const root = makeScratchDir("devhub-folder-git");
-		execFileSync("git", ["init", "-q", root]);
+		git(root, "init", "-q");
 		prepareDevhubFolder(root, ".devhub/downloads");
 		mkdirSync(join(root, ".devhub", "dropped"), { recursive: true });
 		writeFileSync(join(root, ".devhub", "dropped", "a.png"), "x");
 		writeFileSync(join(root, ".devhub", "editor-settings.toml"), "");
-		const status = execFileSync(
-			"git",
-			["-C", root, "status", "--porcelain", "--untracked-files=all"],
-			{ encoding: "utf8" },
-		);
+		const status = git(root, "status", "--porcelain", "--untracked-files=all");
 		expect(status.trim()).toBe("?? .devhub/editor-settings.toml");
 	});
 

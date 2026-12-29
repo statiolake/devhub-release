@@ -7,6 +7,8 @@
  * arguments — as Antigravity's (`agy acp`) is.
  */
 
+import { until } from "../conversation.testKit.js";
+import { anAgentId } from "../../../../model/ids.testKit.js";
 import { conversationWith } from "../ports.testKit.js";
 import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -36,6 +38,7 @@ import { HostLink } from "../hostLink.js";
 import { AcpAdapter } from "./adapter.js";
 import { noticeAccount } from "../noticeAccount.testKit.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
+import { idle } from "../conversation.testKit.js";
 
 /** The gitignored scratch root; never the OS temp directory. */
 const SCRATCH_ROOT = fileURLToPath(
@@ -92,7 +95,7 @@ function start(
 	const directory = agentStateDirectory(
 		home,
 		"0123456789ab",
-		"00000000-0000-4000-8000-0000000000a1",
+		anAgentId("00000000-0000-4000-8000-0000000000a1"),
 	);
 	mkdirSync(directory, { recursive: true });
 	const command = hostSessionCommand(
@@ -121,23 +124,6 @@ function start(
 	conversation.start();
 	return { conversation, host, directory, workspace, outside };
 }
-
-async function until(
-	conversation: AgentConversation,
-	done: (transcript: Transcript) => boolean,
-): Promise<Transcript> {
-	for (let tries = 0; tries < 400; tries += 1) {
-		const { transcript } = conversation.reading();
-		if (done(transcript)) return transcript;
-		await new Promise((resolve) => setTimeout(resolve, 25));
-	}
-	throw new Error(
-		`the conversation did not get there: ${JSON.stringify(conversation.reading())}`,
-	);
-}
-
-const idle = (transcript: Transcript) =>
-	transcript.state.phase === "ready" && transcript.state.turn === "none";
 
 /** The number of turns ended so far. */
 const turnsEnded = (transcript: Transcript) =>

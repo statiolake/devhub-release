@@ -22,7 +22,7 @@
  * the repository's CLAUDE.md.
  */
 
-import { failureStack } from "../../model/failure.js";
+import { failureStack, asError } from "../../model/failure.js";
 import { InvariantViolation } from "../../model/invariant.js";
 
 export function isInvariantViolation(error: unknown): boolean {
@@ -41,6 +41,6 @@ export function isInvariantViolation(error: unknown): boolean {
 export function crash(error: unknown): void {
 	console.error("[devhub] invariant violated — stopping", failureStack(error));
 	setTimeout(() => {
-		throw error instanceof Error ? error : new Error(String(error));
+		throw asError(error);
 	}, 0);
 }

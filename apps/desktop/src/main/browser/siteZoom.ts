@@ -4,11 +4,13 @@
  * session's are kept (`browserFile.ts`); a secret container's go with it.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
 import { keeps, type BrowserContainer } from "../../model/browserContainer.js";
 import type { BrowserFile } from "./browserFile.js";
 import type { BrowserTab } from "./types.js";
 import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
-import { nextBrowserZoom, zoomSite, type BrowserZoomStep } from "./zoom.js";
+import { nextBrowserZoom, zoomSite } from "./zoom.js";
+import type { ZoomStep } from "../../model/terminalZoom.js";
 
 export class SiteZoom {
 	/**
@@ -25,7 +27,7 @@ export class SiteZoom {
 
 	/** The factor a page at `url` in `container` is drawn at: its Workspace's (or secret container's) for the site. */
 	factor(
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		container: BrowserContainer,
 		url: string,
 	): number {
@@ -45,11 +47,7 @@ export class SiteZoom {
 	 * Workspace's tab changes. A page with no site (`about:blank`) stays at
 	 * 100 %.
 	 */
-	step(
-		browser: WorkspaceBrowserImpl,
-		tab: BrowserTab,
-		step: BrowserZoomStep,
-	): void {
+	step(browser: WorkspaceBrowserImpl, tab: BrowserTab, step: ZoomStep): void {
 		if (tab.contents.isDestroyed()) return;
 		const { workspaceId } = browser;
 		const url = tab.contents.getURL();

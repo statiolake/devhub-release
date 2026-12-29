@@ -6,12 +6,14 @@
  * a failure.
  */
 
+import type { Eol } from "../../model/eol";
 import type { ContentChange, TextBuffer } from "./buffer";
-import type { CursorPlaces, Pos, Range, TextEdit } from "./types";
+import type { CursorPlaces, Range, TextEdit } from "./types";
 import { caret } from "./types";
+import { edit, p } from "./notation.testKit";
 
 export interface BufferMaker {
-  (text: string, init?: { readonly defaultEOL?: "\n" | "\r\n" }): TextBuffer;
+  (text: string, init?: { readonly defaultEOL?: Eol }): TextBuffer;
 }
 
 export interface ContractCase {
@@ -49,10 +51,6 @@ function throws(run: () => unknown, what: string): void {
   throw new Error(`${what}: expected it to throw`);
 }
 
-// ---- shapes -----------------------------------------------------------------
-
-const p = (lineNumber: number, column: number): Pos => ({ lineNumber, column });
-
 function r(sl: number, sc: number, el: number, ec: number): Range {
   return {
     startLineNumber: sl,
@@ -61,8 +59,6 @@ function r(sl: number, sc: number, el: number, ec: number): Range {
     endColumn: ec,
   };
 }
-
-const edit = (range: Range, text: string): TextEdit => ({ range, text });
 
 /** One cursor, no selection. */
 function at(line: number, column: number): CursorPlaces {

@@ -41,8 +41,27 @@
  *   size follows the tab size until it is set itself.
  */
 
-import type { BufferId, CursorPlaces, Pos, Range, TextEdit } from "./types";
-import { comparePos } from "./types";
+import { clamp } from "../../model/clamp";
+import { rangeInLine } from "../../model/rangeInLine";
+import type { Eol } from "../../model/eol";
+import { splitsPair } from "../../model/splitsPair";
+import {
+  type BufferId,
+  type CursorPlaces,
+  type Pos,
+  type Range,
+  type TextEdit,
+  isIndexOf,
+} from "./types";
+import { comparePos, rangeEnd, rangeStart } from "./types";
+
+/** What ends a line of a buffer, as Monaco's model reads it. */
+export const LINE_BREAK = /\r\n|\r|\n/gu;
+
+/** A text's lines, as a buffer holds them. */
+export function linesOf(text: string): string[] {
+  return text.split(LINE_BREAK);
+}
 
 /** The model's indent options (`:set editor.tab_width / editor.indent_width / editor.insert_spaces`). */
 export interface IndentOptions {
@@ -63,9 +82,6 @@ export interface ContentRangeChange {
   readonly rangeLength: number;
   readonly text: string;
 }
-
-/** How a buffer's lines are ended. */
-export type Eol = "\n" | "\r\n";
 
 /**
  * Monaco's `IModelContentChangedEvent`, the fields an LSP client needs
@@ -128,6 +144,16 @@ export type Lines = Pick<TextBuffer, "getLineCount" | "getLineContent">;
 /** Lines and the line end they are ended by. */
 export type DocumentLines = Lines & Pick<TextBuffer, "getEOL">;
 
+/** The end of a line: after its last character. */
+export function lineEnd(lines: Lines, lineNumber: number): Pos {
+  return { lineNumber, column: lines.getLineContent(lineNumber).length + 1 };
+}
+
+/** `line`, or the first or the last line where it is outside. */
+export function lineWithin(lines: Lines, line: number): number {
+  return clamp(line, 1, lines.getLineCount());
+}
+
 /**
  * An edit a host made to a buffer as its file is — the lines each ended,
  * the last one too (`page/hosts.ts` `asFileText`) — in the buffer's own
@@ -153,12 +179,7 @@ export function fromDocument(lines: DocumentLines, edit: TextEdit): TextEdit {
       : text;
   if (past(range.startLineNumber, range.startColumn))
     return {
-      range: {
-        startLineNumber: last,
-        startColumn: end,
-        endLineNumber: last,
-        endColumn: end,
-      },
+      range: rangeInLine(last, end, end),
       text: text === "" ? "" : eol + ended,
     };
   return {
@@ -180,22 +201,15 @@ export function invalidPos(lines: Lines, p: Pos): string | undefined {
   if (column < 1 || column > text.length + 1) {
     return `column ${String(column)} is not in 1..${String(text.length + 1)} on line ${String(lineNumber)}`;
   }
-  const before = text.charCodeAt(column - 2);
-  const after = text.charCodeAt(column - 1);
-  if (
-    before >= 0xd800 &&
-    before <= 0xdbff &&
-    after >= 0xdc00 &&
-    after <= 0xdfff
-  ) {
+  if (splitsPair(text, column - 1)) {
     return `${String(lineNumber)}:${String(column)} is inside a surrogate pair`;
   }
   return undefined;
 }
 
 export function checkRange(lines: Lines, r: Range): void {
-  const start = { lineNumber: r.startLineNumber, column: r.startColumn };
-  const end = { lineNumber: r.endLineNumber, column: r.endColumn };
+  const start = rangeStart(r);
+  const end = rangeEnd(r);
   const why = invalidPos(lines, start) ?? invalidPos(lines, end);
   if (why !== undefined) throw new Error(`not a range of the buffer: ${why}`);
   if (comparePos(start, end) > 0) {
@@ -209,7 +223,7 @@ export function checkRange(lines: Lines, r: Range): void {
 export function checkPlaces(lines: Lines, places: CursorPlaces): void {
   const { cursors, primary } = places;
   if (cursors.length === 0) throw new Error("cursors: there are none");
-  if (!Number.isInteger(primary) || primary < 0 || primary >= cursors.length) {
+  if (!isIndexOf(primary, cursors.length)) {
     throw new Error(
       `cursors: the primary ${String(primary)} is not one of ${String(cursors.length)}`,
     );

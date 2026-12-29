@@ -3,6 +3,7 @@
  * it started in the background. Its subagents' calls are theirs, not its own.
  */
 
+import { ranInBackground } from "./conversation.js";
 import type { RunningTask, TranscriptEntry } from "./conversation.js";
 import { calledFor } from "./devhubEscalation.js";
 import { lineTo } from "./cutText.js";
@@ -27,8 +28,7 @@ export function runningWork(
       one.kind === "tool" &&
       one.parent === null &&
       one.status === "running" &&
-      one.background === undefined &&
-      one.target?.background !== true
+      !ranInBackground(one)
         ? [
             {
               id: one.id,

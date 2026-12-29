@@ -4,13 +4,13 @@
  * Its commands (`runBounded`) and its streams (`openByteStream`).
  */
 
+import type { EventPort } from "../../ipc/eventPort.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { Buffer } from "node:buffer";
 import { openByteStream, setStreamRunner } from "../runtime/byteStream.js";
 import { runChildHere, type ChildRun } from "../terminal/childRun.js";
 import {
 	runStreamHere,
-	type LinkPort,
 	type StreamEnds,
 	type StreamRun,
 } from "../terminal/streamRun.js";
@@ -23,7 +23,7 @@ import { CancellationToken } from "../terminal/ports.js";
 import { failureText } from "../../model/failure.js";
 import { OWN_SSH } from "../terminal/ownSsh.js";
 import type { ExecLimits } from "../runtime/runtime.js";
-import { testChannel } from "../runtime/ports.testKit.js";
+import { testChannel } from "../../ipc/eventPort.testKit.js";
 import {
 	processHostRunner,
 	type HostProcess,
@@ -61,7 +61,7 @@ function inProcessHost(): HostProcess & {
 				const { id } = message;
 				const ends = streamEndsOf(
 					message.ports,
-					(transfer ?? []) as readonly LinkPort[],
+					(transfer ?? []) as readonly EventPort[],
 				);
 				const stream = runStreamHere(message.spawn, ends);
 				streams.set(id, stream);

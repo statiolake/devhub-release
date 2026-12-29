@@ -1,5 +1,6 @@
 /** Which repository a git remote names, however its URL is written. */
 
+import { withoutQuery } from "./urlText.js";
 import { DomainErrorCode, invalid } from "./domainError.js";
 import type { RemoteIdentity } from "./location.js";
 import {
@@ -7,6 +8,11 @@ import {
   type RepositoryReference,
   repositoryUrl,
 } from "./github.js";
+
+/** A repository's name or path without the `.git` a remote may end it with. */
+export function withoutGitSuffix(name: string): string {
+  return name.replace(/\.git$/iu, "");
+}
 
 type RemoteScheme = "bare" | "scp" | "http" | "https" | "ssh";
 
@@ -44,29 +50,28 @@ export function remoteIdentity(input: string): RemoteIdentity {
   if (raw.length === 0 || raw.includes("\0")) {
     throw invalid(DomainErrorCode.InvalidRemote);
   }
-  const withoutQuery = raw.split(/[?#]/)[0] ?? "";
+  const url = withoutQuery(raw);
 
   let authority: string;
   let path: string;
   let scheme: RemoteScheme;
-  const schemeMatch = /^(https|http|ssh):\/\/(.*)$/.exec(withoutQuery);
-  if (!withoutQuery.includes("://")) {
-    const colon = withoutQuery.indexOf(":");
+  const schemeMatch = /^(https|http|ssh):\/\/(.*)$/.exec(url);
+  if (!url.includes("://")) {
+    // As git reads it: a `:` before any `/` ends a host.
+    const colon = /^[^/:]*:/.test(url) ? url.indexOf(":") : -1;
     if (colon >= 0) {
-      const at = withoutQuery.slice(0, colon).lastIndexOf("@");
-      if (at < 0) {
-        throw invalid(DomainErrorCode.InvalidRemote);
-      }
-      authority = withoutQuery.slice(at + 1, colon);
-      path = withoutQuery.slice(colon + 1);
+      // The user may be left to ssh's own settings (`gh:acme/app`).
+      const at = url.slice(0, colon).lastIndexOf("@");
+      authority = url.slice(at + 1, colon);
+      path = url.slice(colon + 1);
       scheme = "scp";
     } else {
-      const slash = withoutQuery.indexOf("/");
+      const slash = url.indexOf("/");
       if (slash < 0) {
         throw invalid(DomainErrorCode.InvalidRemote);
       }
-      authority = withoutQuery.slice(0, slash);
-      path = withoutQuery.slice(slash + 1);
+      authority = url.slice(0, slash);
+      path = url.slice(slash + 1);
       scheme = "bare";
     }
   } else if (schemeMatch) {
@@ -89,8 +94,9 @@ export function remoteIdentity(input: string): RemoteIdentity {
   const port =
     defaultPort !== undefined && rawPort === defaultPort ? undefined : rawPort;
 
-  let normalizedPath = path.trim().replace(/^\/+/, "").replace(/\/+$/, "");
-  normalizedPath = normalizedPath.replace(/\.git$/, "");
+  const normalizedPath = withoutGitSuffix(
+    path.trim().replace(/^\/+/, "").replace(/\/+$/, ""),
+  );
   const host = rawHost.trim();
   if (
     host.length === 0 ||

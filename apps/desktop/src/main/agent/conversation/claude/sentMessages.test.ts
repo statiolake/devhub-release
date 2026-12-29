@@ -444,22 +444,16 @@ describe("images the person put in a message", () => {
 			origin: "person",
 		});
 		adapter.received(
-			json({
-				type: "user",
-				message: {
-					role: "user",
-					content: [
-						{
-							type: "image",
-							source: { type: "base64", media_type: "image/png", data: PNG },
-						},
-						{ type: "text", text: "what is this?" },
-					],
-				},
-				parent_tool_use_id: null,
-				session_id: SESSION,
-				uuid: "u-img",
-			}),
+			echo(
+				[
+					{
+						type: "image",
+						source: { type: "base64", media_type: "image/png", data: PNG },
+					},
+					{ type: "text", text: "what is this?" },
+				],
+				"u-img",
+			),
 		);
 		expect(entry(adapter, "user:u-img")).toMatchObject({
 			text: "what is this?",

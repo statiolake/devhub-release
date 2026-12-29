@@ -10,7 +10,8 @@
  * secret.
  */
 
-import { megabytes } from "../../model/amounts.js";
+import type { CommandSpec } from "./childRun.js";
+import { megabytes, limitLength } from "../../model/amounts.js";
 import { basename } from "node:path";
 
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
@@ -22,11 +23,9 @@ import type { ExecResult } from "../runtime/runtime.js";
 import { OperationDeadline, runBounded } from "./command.js";
 import { CancellationToken, PortFailure } from "./ports.js";
 
-export interface ProgramRun {
-	readonly file: string;
+export interface ProgramRun extends Pick<CommandSpec, "file" | "args"> {
 	/** What it is called, where its file is not named so (npm is run by a Node). */
 	readonly name?: string;
-	readonly args: readonly string[];
 	/** Absent: `childEnvironment()`, what any program DevHub starts here gets. */
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	readonly cwd?: string;
@@ -123,7 +122,7 @@ export async function programOutput(run: ProgramRun): Promise<string> {
 	const { code, signal, stdout, stderr } = await runToEnd(run);
 	if (code === 0) return stdout.toString("utf8");
 	const name = run.name ?? basename(run.file);
-	const said = programWhy(stderr.toString("utf8"));
+	const said = programWhy(stderr);
 	const why = said === "" ? "" : `: ${said}`;
 	throw new ProgramFailure("failed", {
 		message: `${name} ended with ${endedAs({ code, signal })}${why}`,
@@ -131,22 +130,10 @@ export async function programOutput(run: ProgramRun): Promise<string> {
 	});
 }
 
-/** A time limit as each reader is told it: whole minutes as minutes. */
-function lengthOf(milliseconds: number): Reason {
-	const seconds = milliseconds / 1000;
-	return seconds >= 60 && seconds % 60 === 0
-		? {
-				message: `${String(seconds / 60)} min`,
-				shown: `${String(seconds / 60)} 分`,
-			}
-		: { message: `${String(seconds)} s`, shown: `${String(seconds)} 秒` };
-}
-
 function stoppedForItsTime(name: string, timeoutMs: number): Reason {
-	const limit = lengthOf(timeoutMs);
 	return {
-		message: `${name} did not end within ${limit.message} and was stopped`,
-		shown: `${name} が ${limit.shown}以内に終わらなかったため、止めました。`,
+		message: `${name} did not end within ${limitLength(timeoutMs, "en")} and was stopped`,
+		shown: `${name} が ${limitLength(timeoutMs)}以内に終わらなかったため、止めました。`,
 	};
 }
 

@@ -1,6 +1,7 @@
 /** `injections.json` of a DevHub before the one list, taken into it once (`queuedInjections.ts`). */
 
-import { anAgentId } from "../../model/ids.testKit.js";
+import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +11,7 @@ import {
 	heldFailure,
 	pendingId,
 } from "../../model/conversation.js";
-import { agentId } from "../../model/ids.js";
+import { agentId, type AgentId } from "../../model/ids.js";
 import {
 	makeScratchDir,
 	removeScratchDir,
@@ -73,16 +74,16 @@ function start(
 			model,
 			model.scratchWorkspaceId,
 			id,
-			toDomainProfile({
-				id: kind,
-				display_name: kind,
-				kind,
-				command: kind,
-				args: [],
-				env: {},
-			}),
+			toDomainProfile(
+				aConfiguredAgentProfile({
+					id: anAgentProfileId(kind),
+					display_name: kind,
+					kind,
+					command: kind,
+				}),
+			),
 		);
-	const accounted = () => new Set<string>([GUI, TERMINAL]);
+	const accounted = () => new Set<AgentId>([GUI, TERMINAL]);
 	const heldPath = join(scratch, "held-messages.json");
 	const { records: held } = AgentRecords.load(
 		heldPath,
@@ -170,7 +171,7 @@ describe("what a DevHub before had queued", () => {
 			["being sent", "injection", MAYBE_SENT, []],
 			["next", "extension", undefined, ["answer-a.png"]],
 		]);
-		expect(onDisk.agents()).toEqual([GUI]);
+		expect(onDisk.ids()).toEqual([GUI]);
 		expect(said).toEqual([]);
 		expect(gone).toBe(true);
 	});
@@ -219,7 +220,7 @@ describe("what a DevHub before had queued", () => {
 		});
 		await said[0]?.actions?.[0]?.run();
 		expect(written).toHaveBeenCalledExactlyOnceWith("commit\n\nand push");
-		expect(onDisk.agents()).toEqual([]);
+		expect(onDisk.ids()).toEqual([]);
 	});
 
 	it("is moved aside, saying so, when it does not read, and is nothing when there is no file", () => {

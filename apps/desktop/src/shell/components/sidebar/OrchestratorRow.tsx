@@ -1,11 +1,12 @@
 /** The Orchestrator's row, first in the Sidebar, with its work under it. */
 
+import { standingOn } from "../../../ipc/boardReading";
 import { useContextOf } from "../../model/documentModel";
 import { ORCHESTRATOR_STOPPED } from "../../../model/orchestratorModes";
 import type { ReactElement } from "react";
 import type { AppSnapshotWire, WorkspaceWire } from "../../../ipc/appShell";
-import { agentById } from "../../../model/snapshotReading";
-import { whatStands } from "../../../model/forMaster";
+import { agentById } from "../../../ipc/snapshotReading";
+
 import {
   byState,
   QUEUED_WORDS,
@@ -21,6 +22,7 @@ import { tooltipLines } from "./rowDescription";
 import { CreateAgentButton, RowSelect, WorkspaceGlyph } from "./rowParts";
 import { useRowContext } from "./rowContext";
 import { isClosing } from "../../../model/close";
+import { ORCHESTRATOR_NAME } from "../../../model/windowTitles";
 
 /**
  * The Orchestrator row, above Scratch: the board, and the agent that
@@ -75,12 +77,7 @@ export function OrchestratorRow({
   // both; a trouble on several tasks is one to answer.
   const standing = board.tasks
     .filter((task) => task.state.kind === "answer")
-    .map((task) =>
-      whatStands(
-        task.escalations.filter((one) => one.state === "open"),
-        task.troubles ?? [],
-      ),
-    );
+    .map(standingOn);
   const waiting =
     standing.reduce((sum, one) => sum + one.escalations.length, 0) +
     new Set(standing.flatMap((one) => one.troubles.map((each) => each.id)))
@@ -92,7 +89,7 @@ export function OrchestratorRow({
   // grows.
   const hasGroup = total > 0;
   const facts = [
-    "Orchestrator",
+    ORCHESTRATOR_NAME,
     agent === undefined
       ? ORCHESTRATOR_STOPPED
       : `${agent.name}: ${ownMark(agent).word}`,
@@ -160,7 +157,9 @@ export function OrchestratorRow({
             label={facts.join(", ")}
           >
             <span className="row-text">
-              <span className="mac-list-title row-label">Orchestrator</span>
+              <span className="mac-list-title row-label">
+                {ORCHESTRATOR_NAME}
+              </span>
               {agent?.activity === undefined || collapsed ? null : (
                 <span className="row-name">{agent.activity}</span>
               )}
@@ -192,7 +191,7 @@ export function OrchestratorRow({
           {workspace?.canCreateAgent === true && !closing ? (
             <CreateAgentButton
               workspaceId={workspace.id}
-              where="Orchestrator"
+              where={ORCHESTRATOR_NAME}
             />
           ) : null}
         </div>

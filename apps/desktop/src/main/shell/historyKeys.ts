@@ -20,8 +20,8 @@
  * take nothing from a page, so they stay.
  */
 
+import { isDevhubPage } from "../../model/origins.js";
 import { isBlankTab } from "../../model/browserAddress.js";
-import { SHELL_ORIGIN } from "./shellPageProtocol.js";
 import {
 	regionOf,
 	type DocumentRegion,
@@ -43,7 +43,7 @@ export function isDestinationSurface(surface: KeySurface): boolean {
 	const region = regionOf(surface);
 	if (region !== undefined) return DESTINATION_REGIONS.includes(region);
 	const url = "url" in surface ? surface.url : "";
-	if (url.startsWith(`${SHELL_ORIGIN}/`)) return false;
+	if (isDevhubPage(url)) return false;
 	return (
 		!isBlankTab(url) &&
 		!url.startsWith("devtools:") &&

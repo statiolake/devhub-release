@@ -6,7 +6,7 @@
 
 import { PICKER_CALLS } from "../../ipc/picker.js";
 
-import { type PageIpc, answerCalls } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import type { AgentProfiles } from "./agentProfiles.js";
 import type { BrowserImport } from "./browserImport.js";
 import type { CloseQuestions } from "./closeQuestions.js";
@@ -38,7 +38,7 @@ export interface PickerCallParts {
 }
 
 export function answerPickerCalls(
-	ipc: Pick<PageIpc, "handle" | "on">,
+	ipc: PageAnswers,
 	parts: PickerCallParts,
 ): void {
 	const {

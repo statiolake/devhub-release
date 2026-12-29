@@ -3,8 +3,9 @@
  * composer answers.
  */
 
+import { standingOn } from "../../ipc/boardReading";
 import type { EscalationWire, TaskWire } from "../../ipc/orchestratorBoard";
-import { whatStands } from "../../model/forMaster";
+
 import { answerSubject, type AnswerSubject } from "./orchestratorMemory";
 import { useReducer } from "react";
 
@@ -13,10 +14,7 @@ import { useReducer } from "react";
  * (`whatStands`) — none while a trouble stands there.
  */
 export function openQuestions(task: TaskWire): readonly EscalationWire[] {
-  return whatStands(
-    task.escalations.filter((one) => one.state === "open"),
-    task.troubles ?? [],
-  ).escalations;
+  return standingOn(task).escalations;
 }
 
 /**

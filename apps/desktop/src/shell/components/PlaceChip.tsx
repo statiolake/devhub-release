@@ -12,10 +12,12 @@
  * with no fill, and goes nowhere.
  */
 
+import { FILE_SIGN, FOLDER_SIGN, LineSign } from "./signs";
 import type { DevhubLinkKind } from "../../model/devhubLink";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { agentStatusWord, type AgentStatus } from "../../model/agentStatus";
 import { StatusMark, agentStatus } from "./StatusMark";
+import { ORCHESTRATOR_NAME } from "../../model/windowTitles";
 
 /** A kind's word, for a chip's accessible name. */
 export const PLACE_KIND_LABEL: Readonly<Record<DevhubLinkKind, string>> = {
@@ -24,7 +26,7 @@ export const PLACE_KIND_LABEL: Readonly<Record<DevhubLinkKind, string>> = {
   file: "ファイル",
   task: "タスク",
   escalation: "エスカレーション",
-  orchestrator: "Orchestrator",
+  orchestrator: ORCHESTRATOR_NAME,
   session: "セッション",
 };
 
@@ -40,17 +42,10 @@ function PlaceGlyph({ kind }: { readonly kind: DevhubLinkKind }) {
             <path d="M3.5 13.5c.6-2.6 2.4-4 4.5-4s3.9 1.4 4.5 4" />
           </>
         );
-      // A folder.
       case "workspace":
-        return <path d="M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z" />;
-      // A page with a folded corner.
+        return FOLDER_SIGN;
       case "file":
-        return (
-          <>
-            <path d="M4 2.5h5l3 3v8H4z" />
-            <path d="M9 2.5v3h3" />
-          </>
-        );
+        return FILE_SIGN;
       // A checkbox.
       case "task":
         return (
@@ -79,21 +74,7 @@ function PlaceGlyph({ kind }: { readonly kind: DevhubLinkKind }) {
         );
     }
   })();
-  return (
-    <svg
-      className="mac-place-chip-glyph"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {path}
-    </svg>
-  );
+  return <LineSign className="mac-place-chip-glyph">{path}</LineSign>;
 }
 
 export interface PlaceChipProps {

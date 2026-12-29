@@ -6,6 +6,9 @@
  * their own message.
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { claudeLines } from "../../main/agent/conversation/recorded.testKit";
+import { aQuestion, aPendingRequest } from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -14,7 +17,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   entryId,
   requestId,
@@ -22,14 +25,8 @@ import {
   type Question,
 } from "../../model/conversation";
 import { readFileSync } from "node:fs";
-import { hostPlatform } from "../../model/keyNotation";
-import { claudeLines, claudeTranscript } from "./adapters.fixture";
-import {
-  aMomentLater,
-  draw,
-  entry,
-  installResizeObserver,
-} from "./surface.testKit";
+import { claudeTranscript } from "./adapters.fixture";
+import { aMomentLater, draw, entry } from "./surface.testKit";
 import {
   opened,
   entryEvent,
@@ -38,12 +35,9 @@ import {
 } from "./transcripts.fixture";
 import { readSheet } from "../../../test/sheet";
 
-beforeAll(installResizeObserver);
-
 afterEach(cleanup);
 
 /** The modifiers of the send key (`field:submit`). */
-const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 const MOCKUP = [
   "+--------+-----------+",
@@ -53,7 +47,7 @@ const MOCKUP = [
   "    indented footer",
 ].join("\n");
 
-const LAYOUT: Question = {
+const LAYOUT: Question = aQuestion({
   id: "Which layout?",
   header: "Layout",
   text: "Which layout?",
@@ -66,18 +60,17 @@ const LAYOUT: Question = {
     },
     { label: "Neither", description: "", preview: undefined },
   ],
-  multiSelect: false,
   allowsOther: true,
-};
+});
 
 function asked(questions: readonly Question[]) {
   return foldedTranscript([
-    opened({
-      id: requestId("q1"),
-      entry: undefined,
-      subject: { kind: "question", questions },
-      choices: [],
-    }),
+    opened(
+      aPendingRequest({
+        id: requestId("q1"),
+        subject: { kind: "question", questions },
+      }),
+    ),
   ]);
 }
 
@@ -252,7 +245,7 @@ describe("a question whose options carry previews", () => {
     aMomentLater();
     const tabs = screen.getByRole("radio", { name: /Tabs/ });
     fireEvent.click(tabs);
-    fireEvent.keyDown(tabs, { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(tabs, { key: "Enter", ...COMMAND_HELD });
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("q1", {
         kind: "answers",
@@ -361,7 +354,7 @@ describe("the person's answer", () => {
         [
           "Database: Which database?\nPostgres\nメモ: the one we run already",
           "Features: Which features?\nAuth\nSearch\nand CSV export",
-          "Token: Your token?\n(hidden)",
+          "Token: Your token?\n（回答は非表示）",
         ].join("\n\n"),
       ),
     );

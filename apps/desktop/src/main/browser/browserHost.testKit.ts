@@ -3,6 +3,8 @@
  * rather than Chromium's: what needs a real page is `test/browser`.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import type { WorkspaceId } from "../../model/ids.js";
 import {
 	defaultGrants,
 	type BrowserGrant,
@@ -21,7 +23,7 @@ export function controlOf(
 	questions: BrowserHostPorts["questions"] = questionsFor().questions,
 ): BrowserControl {
 	return new BrowserControl(() => undefined, {
-		workspaceId: "w1",
+		workspaceId: aWorkspaceId("w1"),
 		questions,
 		agentName: (agentId) => `Agent ${agentId}`,
 	});
@@ -89,7 +91,7 @@ export function hostFor(
 		closedPages: () => [],
 		workspaceExists: (id) => pages.has(id),
 		agentName: () => "claude 1",
-		workspaceOfAgent: (agentId) => agents[agentId],
+		workspaceOfAgent: (agentId) => aWorkspaceId(agents[agentId]),
 		sleepMinutes: () => 0,
 		defaultGrants: () =>
 			defaultGrants(
@@ -121,7 +123,7 @@ export function hostFor(
 /** A Workspace's browser as far as the grants reach: its control. */
 export function fakeBrowser(
 	host: BrowserHost,
-	workspaceId: string,
+	workspaceId: WorkspaceId,
 ): BrowserControl {
 	const control = controlOf(host["ports"].questions);
 	host["browsers"].set(

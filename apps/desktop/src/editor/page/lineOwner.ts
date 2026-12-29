@@ -24,6 +24,7 @@ import {
   type Completions,
   type LineAnswer,
   type LineRunner,
+  noCompletions,
 } from "../../model/commandLine";
 import { boundPageCommandId } from "../../model/pagePlaces";
 import { commandLineTable } from "../../model/commandLineEntries";
@@ -36,7 +37,6 @@ import {
   type CompletionKind,
   completionSite,
   extensionKey,
-  extensionNeeded,
   listingNeeded,
   type CompletionSource,
 } from "../core/cmdlineComplete";
@@ -62,7 +62,7 @@ import {
 } from "../core/languageFeatures";
 import type { Registry } from "../core/registry";
 import { searchHistory } from "../core/search";
-import { isTyping, isVisual, type Key } from "../core/types";
+import { primaryOf, isTyping, isVisual, type Key } from "../core/types";
 import { isPlainChar } from "../../model/vimKeys";
 import { languageFacts } from "../monaco/languageConfig";
 import { listBuffers } from "../session/buffers";
@@ -71,6 +71,7 @@ import {
   currentWindowIfAny,
   namedInCommand,
   type BufferNumber,
+  type UnsavedLoss,
   type Session,
 } from "../session/model";
 import type {
@@ -85,8 +86,8 @@ import type { EditorPagePorts } from "./controller";
 import type { Chrome } from "./pageChrome";
 import type { Mounted } from "./editorWindows";
 import type { PageSurface } from "./extensionPage/surface";
-import { discarding, feedbackOf, type RanFrom } from "./feedback";
-import type { EngineMessage } from "../core/engineCore";
+import { feedbackOf, type RanFrom } from "./feedback";
+import type { CommandAgain, EngineMessage } from "../core/engineCore";
 import { editorCommands } from "./lineCompletion";
 import { LINE_EDITOR } from "./lineEditor";
 import { lineLayer } from "./lineLayer";
@@ -94,6 +95,10 @@ import { previewLineSearch, scrollBack } from "./lineSearch";
 import type { CommandOutput } from "./messages";
 import { errorNotice } from "./notices";
 import type { Notice } from "../../model/notice";
+import { isSearchLine } from "../core/cmdline";
+
+/** A close by the keys, given again. */
+const CLOSE_AGAIN: CommandAgain = { line: "q", forced: "q!" };
 
 /** What opens each line. */
 const OPENS = {
@@ -266,9 +271,7 @@ export class LineOwner implements LineTarget {
       return;
     }
     this.lineClosed();
-    if (kind === "/" || kind === "?")
-      endIncsearch(this.editor.highlightHost(m));
-    if (kind === ":") endSubstitutePreview(this.editor.highlightHost(m));
+    this.endDrawn(m, kind);
     this.scrollBack = undefined;
     this.lineSerial += 1;
     this.lineNote = undefined;
@@ -458,14 +461,13 @@ export class LineOwner implements LineTarget {
     const source = () => this.completionSource(listings, answers);
     return async (text, caret) => {
       const site = completionSite(text, caret, source().registry);
-      if (site === undefined) return { from: caret, to: caret, items: [] };
-      const asked = extensionNeeded(site);
-      if (asked !== undefined) {
-        const key = extensionKey(asked.command, asked.before);
+      if (site === undefined) return noCompletions(caret);
+      if (site.kind === "extension") {
+        const key = extensionKey(site.command, site.before);
         if (!answers.has(key))
           answers.set(
             key,
-            await this.completeForExtension(asked.command, asked.before),
+            await this.completeForExtension(site.command, site.before),
           );
       }
       const directory = listingNeeded(site, source().names);
@@ -527,7 +529,7 @@ export class LineOwner implements LineTarget {
    */
   sayError(error: EngineMessage, m: Mounted): void {
     if (error.unsaved !== undefined) {
-      this.askUnsaved(error.unsaved, error.line ?? "q", m);
+      this.askUnsaved(error.unsaved, error.again ?? CLOSE_AGAIN, m);
       return;
     }
     const said = feedbackOf(error.text, this.origin);
@@ -552,10 +554,12 @@ export class LineOwner implements LineTarget {
    * the current one, and once it is written gives the command again; of
    * several (`:qa`) the next is asked about then.
    */
-  private askUnsaved(buffer: BufferNumber, typed: string, m: Mounted): void {
-    const verb = /^\s*(e(d(it?)?)?|reopen)\b/u.test(typed)
-      ? "開き直す"
-      : "閉じる";
+  private askUnsaved(
+    { buffer, by }: UnsavedLoss,
+    again: CommandAgain,
+    m: Mounted,
+  ): void {
+    const verb = by === "reopen" ? "開き直す" : "閉じる";
     this.editor.askUnsaved(buffer, {
       window: m.window,
       shown: m.buffer,
@@ -567,14 +571,14 @@ export class LineOwner implements LineTarget {
               // The command was for that window: moved on from, it is not
               // given to another.
               if (saved && this.editor.currentMounted()?.window === m.window)
-                this.runLine(typed);
+                this.runLine(again.line);
             });
           },
         },
         {
           label: `破棄して${verb}`,
           run: () => {
-            this.runLine(discarding(typed));
+            this.runLine(again.forced);
           },
         },
       ],
@@ -603,15 +607,18 @@ export class LineOwner implements LineTarget {
     return this.editor.current().engine.awaitedLine !== undefined;
   }
 
+  /** What the window drew for the line being typed is gone. */
+  private endDrawn(m: Mounted, kind: CmdlineKind | undefined): void {
+    if (isSearchLine(kind)) endIncsearch(this.editor.highlightHost(m));
+    if (kind === ":") endSubstitutePreview(this.editor.highlightHost(m));
+  }
+
   cancelLine(): void {
     this.lineClosed();
     const m = this.editor.current();
     const kind = m.engine.awaitedLine;
-    if (kind === "/" || kind === "?") {
-      endIncsearch(this.editor.highlightHost(m));
-      this.scrollBack?.();
-    }
-    if (kind === ":") endSubstitutePreview(this.editor.highlightHost(m));
+    this.endDrawn(m, kind);
+    if (isSearchLine(kind)) this.scrollBack?.();
     this.scrollBack = undefined;
     this.lineNote = undefined;
     this.lineText = undefined;
@@ -708,9 +715,7 @@ export class LineOwner implements LineTarget {
     const name = this.editor.nameOf(m.buffer);
     this.editor.report(
       errorNotice(
-        typed === ""
-          ? `${typing.kind} の行は ${name} で開き直せないため閉じました`
-          : `${typing.kind} の行は ${name} で開き直せないため閉じました。入力した「${typed}」は履歴に残しました（${typing.kind} のあと <Up> で戻せます）`,
+        `${typing.kind} の行は ${name} で開き直せないため閉じました${typed === "" ? "" : `。入力した「${typed}」は履歴に残しました（${typing.kind} のあと <Up> で戻せます）`}`,
       ),
     );
     // The keys back to the window, as a line closed gives them.
@@ -826,7 +831,7 @@ export class LineOwner implements LineTarget {
       },
       kind,
       text,
-      set.cursors[set.primary].head,
+      primaryOf(set).head,
     );
     this.editor.redraw();
   }

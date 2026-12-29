@@ -20,10 +20,14 @@
  *   counted and ended by `ownedSessions.ts`.
  */
 
+import { splitLines } from "../../model/lineDiff.js";
+import { MAX_CELLS } from "../../ipc/terminal.js";
+import { isPtyId, type PtyId } from "../../model/ptyId.js";
+import { agentIdWritten } from "../../model/ids.js";
 import type { MachineId } from "../../model/machineId.js";
 import { originValue } from "../../model/paneOrigin.js";
 import { DEVHUB_VARIABLES } from "../cli/devhubLine.js";
-import { runtimesLetGo } from "../shell/lifecycle.js";
+import { saidAsQuit } from "../shell/lifecycle.js";
 import { localRuntime } from "../runtime/registry.js";
 import type { Runtime, TmuxProgram } from "../runtime/runtime.js";
 import type { PtyLaunch, PtyPlan } from "./pty.js";
@@ -44,11 +48,12 @@ import {
 	socketName,
 	type RuntimeLaunchContext,
 	type StateNames,
+	ptyGone,
 } from "./ports.js";
 import { failureText } from "../../model/failure.js";
 import type { Reason } from "../../model/refusal.js";
 import { captureWords, PANE_STATE_FIELDS } from "../pty/tmux/restore.js";
-import { PTY_TARGET } from "../pty/tmux/input.js";
+import { filledIn } from "../pty/tmux/input.js";
 import { PTY_SESSION, PTY_SESSION_TARGET } from "../pty/tmux/names.js";
 import { machinePrefix, machineWhere } from "../../model/machineName.js";
 import { joined } from "../../model/japaneseSpacing.js";
@@ -62,7 +67,6 @@ import {
 	PTY_MARKED_FILTER,
 	PTY_WINDOW_FORMAT,
 	type PtyWindowSpec,
-	isPtyWindowId,
 	ptyWindowTarget,
 	ptyWindowMarks,
 	setWindowOption,
@@ -97,7 +101,14 @@ import { TmuxServer, type ServerCalls } from "./tmuxServer.js";
 import { containerTerminalText } from "./containerTerminal.js";
 import { OlderSessions } from "./olderSessions.js";
 import { OwnedSessions } from "./ownedSessions.js";
-import { SETTINGS_SECTION_NAMES } from "../../model/settingsSections.js";
+import {
+	SETTINGS_SECTION_NAMES,
+	TMUX_OPTIONS,
+	TMUX_SOCKET,
+} from "../../model/settingsSections.js";
+import type { PtyText } from "../pty/ptyServer.js";
+import type { TextRange } from "../../model/paneCommands.js";
+import { programPid } from "../pty/ptyServer.js";
 
 const DEFAULT_TIMEOUT_MS = 3_000;
 
@@ -215,7 +226,7 @@ interface TerminalFront {
 }
 
 export class TmuxTerminalRuntime {
-	#fronts: ReadonlyMap<string, TerminalFront> = new Map();
+	#fronts: ReadonlyMap<PtyId, TerminalFront> = new Map();
 	/** This DevHub's owner id (`TmuxTerminalRuntimeOptions.owner`). */
 	readonly owner: string;
 	private readonly context: RuntimeLaunchContext;
@@ -253,7 +264,7 @@ export class TmuxTerminalRuntime {
 					reason: {
 						message:
 							"DevHub will not run tmux with the configured tmux_args: one of them is not an argument DevHub passes on.",
-						shown: `設定ウインドウの「${SETTINGS_SECTION_NAMES.Terminal}」の「オプション」に、DevHub が tmux に渡せない引数があるため、tmux を起動しません。そこから取り除いてください。`,
+						shown: `設定ウインドウの「${SETTINGS_SECTION_NAMES.Terminal}」の「${TMUX_OPTIONS}」に、DevHub が tmux に渡せない引数があるため、tmux を起動しません。そこから取り除いてください。`,
 					},
 				};
 
@@ -360,7 +371,7 @@ export class TmuxTerminalRuntime {
 		if (!this.server.hasSocket) {
 			return {
 				message: `DevHub has no usable tmux socket name for the terminals${this.where}.`,
-				shown: `${joined(machinePrefix(this.host.names), "ターミナルに")}使える tmux のソケット名がありません。設定ウインドウの「${SETTINGS_SECTION_NAMES.Terminal}」の「ソケット」を確かめてください。`,
+				shown: `${joined(machinePrefix(this.host.names), "ターミナルに")}使える tmux のソケット名がありません。設定ウインドウの「${SETTINGS_SECTION_NAMES.Terminal}」の「${TMUX_SOCKET}」を確かめてください。`,
 			};
 		}
 		return undefined;
@@ -451,7 +462,7 @@ export class TmuxTerminalRuntime {
 		spec: PtyWindowSpec,
 		cancel = new CancellationToken(),
 	): Promise<void> {
-		if (!isPtyWindowId(spec.id)) throw portFailure("failed");
+		if (!isPtyId(spec.id)) throw portFailure("failed");
 		// Before the pane: its PATH is stated as it is made.
 		await this.paneTools.ensure();
 		return this.server.operation(cancel, async (at) => {
@@ -768,7 +779,7 @@ export class TmuxTerminalRuntime {
 				] as const;
 			}),
 		);
-		const fresh = new Map<string, TerminalFront>(read);
+		const fresh = new Map<PtyId, TerminalFront>(read);
 		// Only what is listed is kept: a terminal that has gone is forgotten.
 		this.#fronts = new Map(
 			terminals.flatMap(({ id }) => {
@@ -802,15 +813,14 @@ export class TmuxTerminalRuntime {
 
 	/** Give a PTY window from before owners this DevHub's id (the sweep's adopt). */
 	async ptyAdoptWindow(
-		id: string,
+		id: PtyId,
 		cancel = new CancellationToken(),
 	): Promise<void> {
 		await this.ptyOperation(id, cancel, async (at, window) => {
 			if (!toAdopt(`PTY ${id}`, window.owner, this.owner)) return;
-			const output = await at.run(
+			await at.must(
 				setWindowOption(ptyWindowTarget(id), PTY_OWNER_OPTION, this.owner),
 			);
-			if (!output.success) throw output.refusal();
 		});
 	}
 
@@ -821,32 +831,28 @@ export class TmuxTerminalRuntime {
 	 * the wrong program cannot be taken back.
 	 */
 	async ptySend(
-		id: string,
+		id: PtyId,
 		sends: readonly (readonly string[])[],
 		cancel = new CancellationToken(),
 	): Promise<void> {
 		await this.ptyOperation(id, cancel, async (at, window) => {
 			const target = window.pane;
 			for (const words of sends) {
-				const filled = words.map((word) =>
-					word === PTY_TARGET ? target : word,
-				);
-				const sent = await at.run(filled);
-				if (!sent.success) throw sent.refusal();
+				await at.must(filledIn(words, target));
 			}
 		});
 	}
 
 	async ptyResize(
-		id: string,
+		id: PtyId,
 		cols: number,
 		rows: number,
 		cancel = new CancellationToken(),
 	): Promise<void> {
-		if (!(cols > 0 && rows > 0 && cols <= 10_000 && rows <= 10_000))
+		if (!(cols > 0 && rows > 0 && cols <= MAX_CELLS && rows <= MAX_CELLS))
 			throw portFailure("failed");
 		await this.ptyOperation(id, cancel, async (at, window) => {
-			const output = await at.run([
+			await at.must([
 				"resize-window",
 				"-t",
 				window.pane,
@@ -855,13 +861,12 @@ export class TmuxTerminalRuntime {
 				"-y",
 				String(Math.floor(rows)),
 			]);
-			if (!output.success) throw output.refusal();
 		});
 	}
 
 	/** The window's program, as the listing reads it (its pid, its size). */
 	async ptyWindow(
-		id: string,
+		id: PtyId,
 		cancel = new CancellationToken(),
 	): Promise<PtyWindow> {
 		return this.ptyOperation(id, cancel, (_at, window) =>
@@ -877,8 +882,8 @@ export class TmuxTerminalRuntime {
 	 * another DevHub's is a conflict. The window is read again just before
 	 * the kill.
 	 */
-	async ptyKill(id: string, cancel = new CancellationToken()): Promise<void> {
-		if (!isPtyWindowId(id)) throw portFailure("failed");
+	async ptyKill(id: PtyId, cancel = new CancellationToken()): Promise<void> {
+		if (!isPtyId(id)) throw portFailure("failed");
 		return this.server.operation(cancel, async (at) => {
 			const standing = async () =>
 				(await this.server.look(at)).windows.find((one) => one.id === id);
@@ -887,10 +892,11 @@ export class TmuxTerminalRuntime {
 			refuseAnothers(`PTY ${id}`, window.owner, this.owner);
 			// A kept PTY whose program has ended has no process to read a
 			// tree from: its pane is all there is to end.
+			const pid = programPid(window);
 			const tree =
-				window.pid > 0 && window.exited === undefined
+				pid !== undefined
 					? await this.processes
-							.tree([window.pid], id, cancel)
+							.tree([pid], id, cancel)
 							.catch(async (failure: unknown) => {
 								if ((await standing()) === undefined) return [];
 								throw failure;
@@ -909,27 +915,24 @@ export class TmuxTerminalRuntime {
 
 	/** A PTY's whole state, for a fresh engine (`pty/tmux/restore.ts`). */
 	async ptySnapshot(
-		id: string,
+		id: PtyId,
 		cancel = new CancellationToken(),
 	): Promise<{
 		readonly fields: readonly string[];
 		readonly lines: readonly string[];
 	}> {
 		return this.ptyOperation(id, cancel, async (at, window) => {
-			const state = await at.run([
+			const state = await at.must([
 				"display-message",
 				"-p",
 				"-t",
 				window.pane,
 				PANE_STATE_FIELDS.join(FIELD_SEPARATOR),
 			]);
-			if (!state.success) throw state.refusal();
 			const fields =
 				parseCapture(state.stdout).split("\n")[0]?.split(FIELD_SEPARATOR) ?? [];
-			const capture = await at.run(captureWords(window.pane, fields));
-			if (!capture.success) throw capture.refusal();
-			const lines = parseCapture(capture.stdout).split("\n");
-			if (lines.at(-1) === "") lines.pop();
+			const capture = await at.must(captureWords(window.pane, fields));
+			const lines = splitLines(parseCapture(capture.stdout));
 			return { fields, lines };
 		});
 	}
@@ -940,13 +943,13 @@ export class TmuxTerminalRuntime {
 	 * and its title.
 	 */
 	async ptyText(
-		id: string,
-		range: "screen" | "all" | { readonly lines: number },
+		id: PtyId,
+		range: TextRange,
 		styled: boolean,
 		cancel = new CancellationToken(),
-	): Promise<{ readonly screen: string; readonly title: string }> {
+	): Promise<PtyText> {
 		return this.ptyOperation(id, cancel, async (at, window) => {
-			const capture = await at.run([
+			const capture = await at.must([
 				"capture-pane",
 				"-p",
 				"-J",
@@ -959,14 +962,13 @@ export class TmuxTerminalRuntime {
 						? ["-S", "-"]
 						: ["-S", String(-Math.max(1, Math.floor(range.lines)))]),
 			]);
-			if (!capture.success) throw capture.refusal();
 			return { screen: parseCapture(capture.stdout), title: window.title };
 		});
 	}
 
 	/** The foreground process group of a PTY's terminal, sent `signal`. */
 	async ptySignal(
-		id: string,
+		id: PtyId,
 		signal: string,
 		cancel = new CancellationToken(),
 	): Promise<void> {
@@ -986,21 +988,15 @@ export class TmuxTerminalRuntime {
 	 * own, or one from before owners. Another DevHub's is a conflict.
 	 */
 	private async ptyOperation<T>(
-		id: string,
+		id: PtyId,
 		cancel: CancellationToken,
 		work: (at: ServerCalls, window: PtyWindow, seen: ServerLook) => Promise<T>,
 	): Promise<T> {
-		if (!isPtyWindowId(id)) throw portFailure("failed");
+		if (!isPtyId(id)) throw portFailure("failed");
 		return this.server.operation(cancel, async (at) => {
 			const seen = await this.server.look(at);
 			const window = seen.windows.find((one) => one.id === id);
-			if (window === undefined)
-				throw portFailure("conflict", {
-					reason: {
-						message: `No PTY ${id} is running`,
-						shown: "このターミナルはもう動いていません。",
-					},
-				});
+			if (window === undefined) throw ptyGone(id);
 			refuseAnothers(`PTY ${id}`, window.owner, this.owner);
 			return work(at, window, seen);
 		});
@@ -1009,7 +1005,7 @@ export class TmuxTerminalRuntime {
 	/** After a spawn that failed: whether its window, and so its script, is there. */
 	private async ptyTaken(
 		at: ServerCalls,
-		id: string,
+		id: PtyId,
 	): Promise<boolean | undefined> {
 		try {
 			const { windows } = await this.server.look(at.again());
@@ -1020,8 +1016,7 @@ export class TmuxTerminalRuntime {
 			// the quit's, as `refuse` says a terminal request's. Before that, not
 			// knowing is a failure.
 			const said = `after a failed start, DevHub could not read whether PTY ${id} is there${this.where}: ${failureText(failure)}`;
-			if (runtimesLetGo()) console.log(`[devhub] quit: ${said}`);
-			else console.error(`[devhub] ${said}`);
+			if (!saidAsQuit(said)) console.error(`[devhub] ${said}`);
 			return undefined;
 		}
 	}
@@ -1051,7 +1046,7 @@ export class TmuxTerminalRuntime {
 			[DEVHUB_VARIABLES.origin]: originValue({
 				machine: this.machine,
 				workspaceId: spec.workspaceId,
-				agentId: spec.kind === "terminal" ? undefined : spec.id,
+				agentId: spec.kind === "terminal" ? undefined : agentIdWritten(spec.id),
 			}),
 			...this.paneTools.environment(),
 		};

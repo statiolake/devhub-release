@@ -5,6 +5,8 @@
  * options and pictures, and the instruction.
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { lessMotion } from "../motion.testKit";
 import { anAgentId } from "../../model/ids.testKit";
 import { taskId, troubleId } from "../../model/orchestrationIds";
 import { regrouped, tasksIn } from "../../ipc/orchestratorBoard.testKit";
@@ -28,10 +30,8 @@ import {
   BOARD,
   LOCAL,
   NOW,
-  SUBMIT,
   answerEscalation,
   endDirectTalk,
-  motion,
   mount,
   openFull,
   sendOrchestratorInstruction,
@@ -65,7 +65,7 @@ describe("the Orchestrator board", () => {
 
 describe("the answer composer", () => {
   function open() {
-    motion(true);
+    lessMotion();
     mount();
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     return screen.getByRole<HTMLTextAreaElement>("textbox", {
@@ -79,7 +79,7 @@ describe("the answer composer", () => {
    * the field still takes words.
    */
   it("offers 「OK」 as the one quick reply of a question with no options", () => {
-    motion(true);
+    lessMotion();
     mount({
       ...BOARD,
       tasks: regrouped(BOARD, {
@@ -110,7 +110,7 @@ describe("the answer composer", () => {
   });
 
   it("offers one obvious button for what is recommended: the option itself, marked 推奨, never a separate yes beside すすめてよい", () => {
-    motion(true);
+    lessMotion();
     mount({
       ...BOARD,
       tasks: regrouped(BOARD, {
@@ -156,7 +156,7 @@ describe("the answer composer", () => {
   });
 
   it("offers an approval its approving answer as the one that goes on, on its page and in its details", () => {
-    motion(true);
+    lessMotion();
     mount({
       ...BOARD,
       tasks: regrouped(BOARD, {
@@ -204,7 +204,7 @@ describe("the answer composer", () => {
   });
 
   it("ends a direct talk from the task's details, beside the agent it is with, in the page's own words", () => {
-    motion(true);
+    lessMotion();
     const agent = (directTalk: number | undefined) => ({
       agentId: anAgentId("agent-7"),
       name: "member-7",
@@ -246,7 +246,7 @@ describe("the answer composer", () => {
   });
 
   it("reads a completion's buttons as 完了 and 直してほしい: never 承認 nor approve", () => {
-    motion(true);
+    lessMotion();
     mount({
       ...BOARD,
       tasks: regrouped(BOARD, {
@@ -280,7 +280,7 @@ describe("the answer composer", () => {
   });
 
   it("promises no pictures on 完了 or a DevHub rule's リトライ, and says why on a press, sending nothing", async () => {
-    motion(true);
+    lessMotion();
     mount({
       ...BOARD,
       tasks: regrouped(BOARD, {
@@ -332,7 +332,7 @@ describe("the answer composer", () => {
   });
 
   it("names a yes with no options by what it does", () => {
-    motion(true);
+    lessMotion();
     mount({
       ...BOARD,
       tasks: regrouped(BOARD, {
@@ -424,7 +424,7 @@ const lastOf = (popover: HTMLElement) =>
 
 describe("the グラフ tab", () => {
   it("holds the answer — its options and its words together — at the popover's foot while the question scrolls above it", () => {
-    motion(true);
+    lessMotion();
     mount(richQuestion(), [
       {
         id: "w-pay",
@@ -555,7 +555,7 @@ describe("the グラフ tab", () => {
     await within(foot).findByRole("button", { name: "shot.png を削除" });
     expect(field).toHaveValue("この画面の崩れを先に\n\n![shot](shot.png)\n");
     await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+      fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
       await Promise.resolve();
     });
     expect(sendOrchestratorInstruction).toHaveBeenCalledWith(
@@ -602,7 +602,7 @@ describe("the グラフ tab", () => {
     });
     fireEvent.change(field, { target: { value: "先にこれ" } });
     await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+      fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
       await Promise.resolve();
     });
     const alert = await within(foot).findByRole("alert");
@@ -627,7 +627,7 @@ describe("the グラフ tab", () => {
     expect(draftHere({ kind: "instruction", task: taskId(3) }).words).toBe(
       "もう閉じて",
     );
-    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     expect(sendOrchestratorInstruction).toHaveBeenCalledOnce();
     expect(draftHere({ kind: "instruction", task: taskId(3) }).words).toBe("");
   });
@@ -644,7 +644,7 @@ describe("the グラフ tab", () => {
     fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
     const field = screen.getByRole("textbox", { name: "%3 についての指示" });
     fireEvent.change(field, { target: { value: "先にこれ" } });
-    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     fireEvent.change(field, { target: { value: "次はこれ" } });
     await act(async () => {
       went();
@@ -672,7 +672,7 @@ describe("the グラフ tab", () => {
     expect(
       draftHere({ kind: "instruction", task: taskId(3) }).pictures,
     ).toHaveLength(1);
-    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     expect(
       draftHere({ kind: "instruction", task: taskId(3) }).pictures,
     ).toEqual([]);
@@ -759,7 +759,7 @@ describe("the グラフ tab", () => {
     });
     fireEvent.change(field, { target: { value: "先にステージングで" } });
     await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+      fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
       await Promise.resolve();
     });
     expect(within(foot).getByRole("status")).toHaveTextContent(
@@ -793,7 +793,7 @@ describe("the グラフ tab", () => {
       } as OrchestratorBoardWire;
     };
     const said = (troubles: readonly number[]) => {
-      memory.instructed.set(taskId(1), new Set([21]));
+      memory.instructed.set(taskId(1), new Set([troubleId(21)]));
       mount(board(troubles));
       toGraph();
       fireEvent.click(

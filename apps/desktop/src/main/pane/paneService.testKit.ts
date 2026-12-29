@@ -2,6 +2,9 @@
  * What the tests of `pane` and `term` share: a layout that notes what it was
  * asked, a clock, and who asks.
  */
+
+import type { Clock } from "../../model/clock.js";
+import { HandClock } from "../../model/clock.testKit.js";
 import { workspaceRoot } from "../../model/location.js";
 import { aPageId, aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import type { PageId } from "../../model/pageId.js";
@@ -122,7 +125,7 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 		return this.panes;
 	}
 	/** The panes the tree holds under another (a terminal an Editor window is over): no pane of `list`. */
-	under: string[] = [];
+	under: PageId[] = [];
 	held() {
 		return [...(this.panes ?? []).map((one) => one.id), ...this.under];
 	}
@@ -210,15 +213,15 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 	}
 	/** What was recorded of a new pane by the time its program starts. */
 	atStart: ((pane: string) => void) | undefined;
-	private add(what: PaneWhat, tab: number, laid?: LaidOut): string {
+	private add(what: PaneWhat, tab: number, laid?: LaidOut): PageId {
 		const name = `%${String(this.next)}`;
 		this.next += 1;
-		const id = `rnew0000${String(this.next).slice(-1)}`;
+		const id = aPageId(`rnew0000${String(this.next).slice(-1)}`);
 		const rect = { left: 0, top: 41, width: 160, height: 10 };
 		const made =
 			what.of === "terminal"
 				? pane(
-						aPageId(id),
+						id,
 						name,
 						rect,
 						{ tab },
@@ -347,15 +350,15 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 		this.acts.push(`detach ${this.named(p)}`);
 		return Promise.resolve();
 	}
-	push(): Promise<string> {
+	push(): Promise<PageId> {
 		return Promise.reject(new Error("FakePanes: push is not faked"));
 	}
-	holder(): Promise<string | undefined> {
+	holder(): Promise<PageId | undefined> {
 		return Promise.resolve(undefined);
 	}
 	/** Each close's `top`, in order. */
 	tops: boolean[] = [];
-	close(_w: string, ids: readonly string[], force: boolean, top = false) {
+	close(_w: string, ids: readonly PageId[], force: boolean, top = false) {
 		this.tops.push(top);
 		const refused = force
 			? []
@@ -401,29 +404,28 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 	} satisfies Pick<PtyServer, "input" | "kill" | "text" | "signal">;
 }
 
-/** A clock the test moves: the question's timeout fires when the test says. */
-export class Clock {
-	t = 1_000;
-	private timeouts: (() => void)[] = [];
-	now = () => this.t;
-	after = (ms: number, run: () => void) => {
-		if (ms === ASK_TIMEOUT_MS) this.timeouts.push(run);
-		else {
-			this.t += ms;
+/** What waits a moment has waited it at once; a question's time is up when the test says. */
+function paneClock(): Clock & { timeOut(): void } {
+	const hand = new HandClock(1_000);
+	return {
+		now: hand.now,
+		after: (ms, run) => {
+			if (ms === ASK_TIMEOUT_MS) return hand.after(ms, run);
+			hand.jump(ms);
 			run();
-		}
-		return () => undefined;
+			return () => undefined;
+		},
+		timeOut: () => {
+			hand.advance(ASK_TIMEOUT_MS);
+		},
 	};
-	timeOut() {
-		for (const fire of this.timeouts.splice(0)) fire();
-	}
 }
 
 export function setup(
 	answer?: (question: QuickPickRequestWire) => Promise<number | string>,
 ) {
 	const panes = new FakePanes();
-	const clock = new Clock();
+	const clock = paneClock();
 	const asked = questionsFor(answer, clock);
 	const owned: OwnedPanes = new Map();
 	const shown: string[] = [];
@@ -432,7 +434,9 @@ export function setup(
 	const anomalies: string[] = [];
 	// What a terminal starts with: `[terminal] agent_access`'s default.
 	let defaults: readonly TerminalGrant[] = ["read", "type"];
-	const access = new GrantStore<TerminalGrant>({ defaults: () => defaults });
+	const access = new GrantStore<TerminalGrant, PageId>({
+		defaults: () => defaults,
+	});
 	const service = new PaneService({
 		layout: panes,
 		ptys: () => Promise.resolve(panes.pty as unknown as PtyServer),
@@ -461,7 +465,10 @@ export function setup(
 			Promise.resolve(path === "/linked/w" ? "/w" : path),
 		viewedWorkspace: () => W,
 		agentName: (id) =>
-			({ a1: "fix-login", a2: "write-docs" })[id] as string | undefined,
+			new Map([
+				[anAgentId("a1"), "fix-login"],
+				[anAgentId("a2"), "write-docs"],
+			]).get(id),
 		agentIsOf: (id, caller) => id === "a2" && caller === "a1",
 		touched: () => undefined,
 		closed: (_workspaceId, pages) => {
@@ -518,6 +525,3 @@ export const unproven: PaneCaller = {
 export const outside: PaneCaller = {
 	actor: { kind: "external", label: "claude-desktop" },
 };
-
-/** Let queued promise callbacks run. */
-export const settle = () => new Promise((resolve) => setTimeout(resolve, 0));

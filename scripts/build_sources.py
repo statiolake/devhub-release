@@ -94,6 +94,16 @@ SILENCE_SECONDS = 60
 DOWNLOADS_AT_ONCE = 6
 
 
+# Where the same files are served by others: GNU's own redirector to the mirrors
+# of its server.
+MIRRORS = {"https://ftp.gnu.org/gnu/": "https://ftpmirror.gnu.org/gnu/"}
+
+
+def addresses(url: str) -> list[str]:
+	"""Where the file at `url` is: there first, then at the mirrors of its server."""
+	return [url, *(there + url.removeprefix(here) for here, there in MIRRORS.items() if url.startswith(here))]
+
+
 def download(url: str, wait=time.sleep, opener=urllib.request.urlopen, say=print) -> bytes:
 	"""The body of `url`, asked again when the server could not answer now.
 
@@ -102,23 +112,28 @@ def download(url: str, wait=time.sleep, opener=urllib.request.urlopen, say=print
 	5xx, a network error, a body that ends early or `SILENCE_SECONDS` of
 	nothing is asked again, five times more, twice as late each time: about a
 	minute of waiting in all, as one spell of 504s outlasted 14 s.
-	Any other answer is final. `fetch` checks what comes back against its
+	Where the server has a mirror (`MIRRORS`) it is asked every other time, as
+	a server can be out of reach for longer than that; what a mirror does not
+	have is asked of the server again. Any other answer is final, and so is a
+	proxy's refusal to connect: no other address is tried past it. `fetch` checks what comes back against its
 	pin, so asking again can never hand on different bytes.
 	"""
+	asked = addresses(url)
 	for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+		at = asked[(attempt - 1) % len(asked)]
 		try:
-			with opener(url, timeout=SILENCE_SECONDS) as response:
+			with opener(at, timeout=SILENCE_SECONDS) as response:
 				return response.read()
 		except urllib.error.HTTPError as error:
-			if error.code < 500 or attempt == DOWNLOAD_ATTEMPTS:
+			if (error.code < 500 and at == url) or attempt == DOWNLOAD_ATTEMPTS:
 				raise
 			said = f"answered {error.code}"
 		# A URLError is an OSError, and so is a timeout or a reset while reading.
 		except (OSError, http.client.HTTPException) as error:
-			if attempt == DOWNLOAD_ATTEMPTS:
+			if attempt == DOWNLOAD_ATTEMPTS or "Tunnel connection failed: 4" in str(error):
 				raise
 			said = f"could not be read ({getattr(error, 'reason', None) or error or type(error).__name__})"
-		say(f"  {url} {said}; asking again")
+		say(f"  {at} {said}; asking again")
 		wait(2 * 2 ** (attempt - 1))
 	raise AssertionError("unreachable")
 

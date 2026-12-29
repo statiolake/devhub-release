@@ -62,13 +62,6 @@
   animation: mac-fade-out var(--motion-fast) var(--ease-standard) forwards;
 }
 
-@keyframes mac-pop-in {
-  from {
-    opacity: 0;
-    transform: scale(var(--motion-scale-pop));
-  }
-}
-
 /* Each state's colour: the second telling, after its shape. A state with
    none here is drawn in the secondary ink (gate, unknown). */
 .mac-status[data-status="background"] .mac-status-mark {
@@ -117,4 +110,15 @@
 
 .mac-status[data-status="unread"] .mac-status-mark {
   color: var(--accent);
+}
+
+/* A dot of 8 that says a state by its colour alone, in the ink of what it
+   stands in unless its place gives it one. */
+:where(.mac-dot) {
+  display: inline-block;
+  flex: none;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: currentColor;
 }

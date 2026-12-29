@@ -11,6 +11,8 @@
  * selects it and opens nothing; and the entries lead the list.
  */
 
+import { aWorkspaceId } from "../../../model/ids.testKit";
+import type { WorkspaceId } from "../../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -60,7 +62,7 @@ const SNAPSHOT = {
 
 function candidate(path: string, sequence: number): WorkspacePickerCandidate {
   return {
-    operationId: "op-1",
+    searchId: "op-1",
     sequence,
     label: path.slice(path.lastIndexOf("/") + 1),
     searchText: path,
@@ -124,7 +126,7 @@ function type(query: string) {
   fireEvent.change(screen.getByRole("textbox"), { target: { value: query } });
 }
 
-function selected(workspaceId: string) {
+function selected(workspaceId: WorkspaceId) {
   return {
     type: "select_context",
     context: { kind: "workspace", workspaceId },
@@ -169,7 +171,7 @@ describe("the workspace picker: a Sidebar entry, or a new one", () => {
     });
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
     await waitFor(() => {
-      expect(dispatch).toHaveBeenCalledWith(selected("ws-nas"));
+      expect(dispatch).toHaveBeenCalledWith(selected(aWorkspaceId("ws-nas")));
     });
     expect(selectWorkspacePicker).not.toHaveBeenCalled();
     expect(openSshWorkspace).not.toHaveBeenCalled();
@@ -187,7 +189,7 @@ describe("the workspace picker: a Sidebar entry, or a new one", () => {
     expect(rows()[0]).toBe("app | /work/app");
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
     await waitFor(() => {
-      expect(dispatch).toHaveBeenCalledWith(selected("ws-app"));
+      expect(dispatch).toHaveBeenCalledWith(selected(aWorkspaceId("ws-app")));
     });
     expect(selectWorkspacePicker).not.toHaveBeenCalled();
   });
@@ -203,7 +205,9 @@ describe("the workspace picker: a Sidebar entry, or a new one", () => {
     }
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
     await waitFor(() => {
-      expect(dispatch).toHaveBeenCalledWith(selected("ws-scratch"));
+      expect(dispatch).toHaveBeenCalledWith(
+        selected(aWorkspaceId("ws-scratch")),
+      );
     });
     expect(selectWorkspacePicker).not.toHaveBeenCalled();
   });

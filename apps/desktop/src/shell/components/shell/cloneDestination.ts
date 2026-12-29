@@ -72,6 +72,14 @@ function cloneTypedItem(repositoryName: string | undefined): PickerItem {
   };
 }
 
+/** The picker that asks where a repository is cloned: its title and its question. */
+export const cloneTitle = (repository: string | undefined): string =>
+  `${repository ?? "リポジトリ"} をクローン`;
+export const CHOOSE_THE_PARENT = "クローン先のフォルダを選んでください。";
+
+/** What to do where no folder is offered to clone into. */
+export const TYPE_THE_PARENT = "クローン先のフォルダを入力してください。";
+
 /** The list of the step that asks where to clone `repositoryName`, of the `parents` main offers. */
 export function cloneParentList(
   parents: readonly string[],
@@ -80,7 +88,7 @@ export function cloneParentList(
   return {
     items: cloneParentItems(parents, repositoryName),
     pinned: [cloneTypedItem(repositoryName)],
-    emptyNoItems: "クローン先のフォルダを入力してください。",
+    emptyNoItems: TYPE_THE_PARENT,
     emptyNoMatch: "一致するフォルダはありません。直接入力してください。",
   };
 }

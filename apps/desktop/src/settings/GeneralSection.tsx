@@ -3,11 +3,10 @@
  * Orchestrator are groups in files of their own.
  */
 
+import { SETTINGS_HEADINGS } from "../model/settingsSections";
+import type { KeyState } from "../model/apiKey";
 import { Fragment } from "react";
-import type { KeyStateWire } from "../ipc/appShell";
-import type { SettingsRuntimeWire } from "../ipc/settings";
-import type { VoiceSetupApi } from "../ipc/voice";
-import type { WebSignInApi } from "../ipc/web";
+import type { SettingsApi, SettingsRuntimeWire } from "../ipc/settings";
 import { CLI_NAMES } from "../model/cliDefaults";
 import { commandAskGap } from "../model/commandAsk";
 import type { Config } from "../model/config";
@@ -27,10 +26,11 @@ import { RETRY_LABEL } from "../model/noticeWords";
 import { DEFAULT_API_KEY, REGISTER_SECRET } from "../model/secretRef";
 import { OrchestratorGroup } from "./OrchestratorGroup";
 import { PhoneGroup } from "./PhoneGroup";
-import { helpOf, settingRows, type ApplyEdits } from "./SettingRow";
-import { ThemePreviewRow, type ThemesClient } from "./ThemePreviewRow";
+import { helpOf, settingRows, type SettingsPartProps } from "./SettingRow";
+import { ThemePreviewRow } from "./ThemePreviewRow";
 import { VoiceGroup } from "./VoiceGroup";
 import { Form, Group, ResetLink, Row, SwitchRow } from "./controls";
+import { SCRATCH_NAME } from "../model/windowTitles";
 
 /** The tables whose `agent_access` gives the grants, each with what its rows say it is of, where that is not the Agent. */
 const GRANTED = [
@@ -52,10 +52,10 @@ function ClaudeKey({
   onRegister,
   onReadAgain,
 }: {
-  readonly status: KeyStateWire | undefined;
+  readonly status: KeyState | undefined;
   readonly first: string | undefined;
-  readonly onRegister: ((ref: string) => void) | undefined;
-  readonly onReadAgain: (() => void) | undefined;
+  readonly onRegister: (ref: string) => void;
+  readonly onReadAgain: () => void;
 }) {
   const ref = first ?? DEFAULT_API_KEY;
   // One that may be there is not offered to be registered: why it cannot be
@@ -64,12 +64,7 @@ function ClaudeKey({
     return (
       <div className="sf-actions">
         <span className="mac-caption">読めない</span>
-        <button
-          type="button"
-          className="mac-button"
-          disabled={onReadAgain === undefined}
-          onClick={onReadAgain}
-        >
+        <button type="button" className="mac-button" onClick={onReadAgain}>
           {RETRY_LABEL}
         </button>
       </div>
@@ -84,9 +79,8 @@ function ClaudeKey({
     <button
       type="button"
       className="mac-button"
-      disabled={onRegister === undefined}
       onClick={() => {
-        onRegister?.(ref);
+        onRegister(ref);
       }}
     >
       {REGISTER_SECRET}
@@ -121,24 +115,15 @@ export function GeneralSection({
   config,
   change,
   runtime,
-  themes,
-  voice,
-  web,
+  client,
   onRegister,
   onReadKeyAgain,
-}: {
-  /** Go to シークレット at the row for a reference; absent in a harness without it. */
-  readonly onRegister?: (ref: string) => void;
-  /** Read Claude's API key once more; absent in a harness without it. */
-  readonly onReadKeyAgain?: () => void;
-  /** Voice input's setup; absent in a harness without it. */
-  readonly voice?: VoiceSetupApi;
-  /** Phone sign-in; absent in a harness without it. */
-  readonly web?: WebSignInApi;
-  /** The colour themes and the library; absent in a harness without them. */
-  readonly themes?: ThemesClient;
-  readonly config: Config;
-  readonly change: ApplyEdits;
+}: SettingsPartProps & {
+  /** Go to シークレット at the row for a reference. */
+  readonly onRegister: (ref: string) => void;
+  /** Read Claude's API key once more. */
+  readonly onReadKeyAgain: () => void;
+  readonly client: Pick<SettingsApi, "themes" | "voice" | "web">;
   /**
    * Only for the environment status: the option above says what DevHub should
    * do, and this says what happened when it did it. Reading one without the
@@ -173,7 +158,10 @@ export function GeneralSection({
   const claude = settingRows(CLAUDE, config, change);
   return (
     <Form reset={<ResetLink />}>
-      <Group heading="環境" note={runtime.loginEnvironment}>
+      <Group
+        heading={SETTINGS_HEADINGS.environment}
+        note={runtime.loginEnvironment}
+      >
         {general("import_login_environment")}
       </Group>
 
@@ -183,9 +171,9 @@ export function GeneralSection({
         {general("notice_seconds")}
       </Group>
 
-      {voice ? <VoiceGroup client={voice} change={change} /> : null}
+      <VoiceGroup client={client.voice} change={change} />
 
-      {web ? <PhoneGroup client={web} config={config} change={change} /> : null}
+      <PhoneGroup client={client.web} config={config} change={change} />
 
       <Group heading="ターミナル">{general("terminal_idle_seconds")}</Group>
 
@@ -195,7 +183,7 @@ export function GeneralSection({
 
       <Group heading="外観">
         {appearance("theme")}
-        {themes ? <ThemePreviewRow client={themes} /> : null}
+        <ThemePreviewRow client={client} />
         {appearance("mode")}
         {appearance("title_bar")}
       </Group>
@@ -227,7 +215,7 @@ export function GeneralSection({
       </Group>
 
       <Group
-        heading="エージェントの許可の既定"
+        heading={SETTINGS_HEADINGS.grants}
         note="どのエージェントにもこの値が効き、ここでの変更は動いているエージェントにもすぐ届く。そのエージェントのステータスバーの許可の項目で変えた許可だけは、そのエージェントでの値が優先する（DevHub を終了するまで）。（ターミナル）の付いた項目は、ターミナルがエージェントに許可すること: 同じように、そのターミナルのステータスバーのターミナルの項目で、ターミナルごとに変えられる。"
       >
         {GRANT_LIST.map(({ grant, label, hint }) => {
@@ -269,7 +257,7 @@ export function GeneralSection({
         {claude("api_switch_weekly_percent")}
         {claude("api_before_extra_usage")}
         <Row
-          label="API キー"
+          label={SETTINGS_HEADINGS.apiKeys}
           help={
             config.claude.api_keys.length === 0
               ? "登録すると、下の一覧にも加わる。"
@@ -294,7 +282,7 @@ export function GeneralSection({
         })}
       </Group>
 
-      <Group heading="Scratch">
+      <Group heading={SCRATCH_NAME}>
         {settingRows(SCRATCH, config, change)("daily")}
       </Group>
 

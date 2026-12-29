@@ -1,5 +1,10 @@
+import { hasPersonWords } from "../../model/tasks.js";
+import { firstSaid } from "../../model/cutText.js";
+import { timeLength, limitLength } from "../../model/amounts.js";
+import type { InjectionRequest } from "../shell/adapters.js";
 import { shortId } from "../../model/idNames.js";
 import { type AgentId } from "../../model/ids.js";
+import { receivesWords, recordOf } from "../../model/taskPresence.js";
 import { judge } from "../../model/loop.js";
 import type { Ledger } from "./ledger.js";
 import { memberCondition } from "../../model/condition.js";
@@ -17,7 +22,6 @@ import type { DirectTalk } from "./directTalk.js";
 import type { TaskEndings } from "./taskEndings.js";
 import type { Troubles } from "./troubles.js";
 import type { TaskActs } from "./taskActs.js";
-import { agentWorks } from "../../model/memberState.js";
 import { dateTime } from "../../model/clockTime.js";
 import { reasonOf } from "../../model/failure.js";
 import type { Addressee } from "../../model/row.js";
@@ -41,6 +45,7 @@ import { agentOf, type KindReadings } from "./conditions.js";
 import type { Members } from "./members.js";
 import type { MemberStops } from "./memberStops.js";
 import { beingClosed } from "../../model/close.js";
+import { agentTurnRuns } from "../../model/memberState.js";
 
 /** Why the master's words for a task wait on it (`giveWords`). */
 const NOBODY_TAKES_WORDS = bothRead("メンバーもリーダーもいない");
@@ -64,10 +69,8 @@ export interface UntoldWords {
 }
 
 /** A member that stopped, gone on with so that it is told `text`. */
-export interface MemberResume {
-	/** The task's Agent it was. */
-	readonly agentId: AgentId;
-	readonly text: string;
+export interface MemberResume
+	extends Pick<InjectionRequest, "agentId" | "text"> {
 	/** The person's pictures with the words: its image blocks. */
 	readonly pictures: readonly string[];
 }
@@ -80,7 +83,7 @@ export interface MemberWordsPorts {
 		| "agents"
 		| "interruptTurn"
 		| "log"
-		| "setTimer"
+		| "after"
 		| "deliver"
 		| "runStart"
 		| "resumeMember"
@@ -126,7 +129,7 @@ export class MemberWords {
 	#refuseUnreachable(id: TaskId | undefined, what: UntoldWords): void {
 		if (id === undefined) return;
 		const task = this.ports.store.task(id);
-		if (task === undefined || task.done !== undefined) return;
+		if (task === undefined) return;
 		const terminal = this.ports.members.terminalOf(
 			task,
 			this.ports.host.agents(),
@@ -163,18 +166,18 @@ export class MemberWords {
 		live: ReadonlyMap<AgentId, Agent>,
 	): boolean {
 		const agent = live.get(agentId);
-		if (agent === undefined || !turnAtWork(agent)) {
+		if (agent === undefined || !agentTurnRuns(agent)) {
 			this.#interrupted.delete(agentId);
 			return false;
 		}
-		if (!words.some((one) => one.from === "person")) return false;
+		if (!hasPersonWords(words)) return false;
 		const who = `${taskMark(task.id)}: the person's instruction to ${shortId(agentId)}`;
 		const asked = this.#interrupted.get(agentId);
 		const now = this.ports.now();
 		if (asked === undefined) {
 			this.#interrupted.set(agentId, now);
 			this.ports.host.log(`[loop] ${who}: its turn interrupted for it`);
-			this.ports.host.setTimer(INTERRUPT_GRACE_MS, () => {
+			this.ports.host.after(INTERRUPT_GRACE_MS, () => {
 				this.ports.observe();
 			});
 			void Promise.resolve()
@@ -208,7 +211,7 @@ export class MemberWords {
 		if (now - asked < INTERRUPT_GRACE_MS) return true;
 		if (asked !== -Infinity)
 			this.ports.host.log(
-				`[loop] ${who}: its turn did not end ${String(INTERRUPT_GRACE_MS / 1000)} s after the interrupt: sent at its next input point`,
+				`[loop] ${who}: its turn did not end ${limitLength(INTERRUPT_GRACE_MS, "en")} after the interrupt: sent at its next input point`,
 			);
 		return false;
 	}
@@ -331,7 +334,7 @@ export class MemberWords {
 			return Promise.resolve(outcome).then(
 				(took): boolean | WriteAt => {
 					this.#waiting.delete(noLonger);
-					if (took === false) {
+					if (took.kind === "failed") {
 						this.ports.acts.actFailed(
 							id,
 							"send",
@@ -344,8 +347,9 @@ export class MemberWords {
 						return false;
 					}
 					// Taken back here: they stay what they were on the task.
-					if (took === "withdrawn" && noLonger.signal.aborted) return false;
-					if (took === "withdrawn") {
+					if (took.kind === "withdrawn" && noLonger.signal.aborted)
+						return false;
+					if (took.kind === "withdrawn") {
 						// The person took them out of the member's conversation: said
 						// again, they would only be taken out again.
 						this.ports.host.log(
@@ -358,9 +362,7 @@ export class MemberWords {
 					delivered();
 					this.ports.acts.actWorked(id, "send");
 					this.ports.publish();
-					return took.written === undefined
-						? true
-						: { agent: agentId, written: took.written };
+					return { agent: agentId, written: took.written };
 				},
 				(error: unknown): boolean => {
 					this.#waiting.delete(noLonger);
@@ -472,7 +474,7 @@ export class MemberWords {
 		try {
 			const reply = await start();
 			this.ports.host.log(
-				`[run.start] ${taskMark(id)}: ${what}: ${reply.split("\n")[0] ?? ""}`,
+				`[run.start] ${taskMark(id)}: ${what}: ${firstSaid(reply)}`,
 			);
 			return true;
 		} catch (error: unknown) {
@@ -506,7 +508,7 @@ export class MemberWords {
 			throw new Refusal("指示には言葉か画像を付けてください");
 		checkPlacedPictures(trimmed, pictures);
 		const task = this.ports.store.task(id);
-		if (task === undefined || task.done !== undefined)
+		if (task === undefined)
 			throw new Refusal(
 				`${taskMark(id)} は開いているタスクではありません。指示は開いているタスクに出してください`,
 				"このタスクはもう開いていません。指示は開いているタスクに出してください。",
@@ -537,7 +539,7 @@ export class MemberWords {
 	 * the review's comments): for an agent of an open task, the task's
 	 * member — the open agent running its conversation when there
 	 * is one, else its name alone (the words wait on the task for it, or go
-	 * to the leader with no primary: `sendFromExtension`). Undefined: not a
+	 * to the leader with no member: `sendFromExtension`). Undefined: not a
 	 * task's agent — the message goes to it as it is.
 	 */
 	extensionRecipient(
@@ -546,19 +548,13 @@ export class MemberWords {
 		| { readonly task: TaskId; readonly id?: AgentId; readonly name?: string }
 		| undefined {
 		const task = this.ports.members.taskOf(agentId);
-		if (task === undefined || task.done !== undefined) return undefined;
+		if (task === undefined) return undefined;
 		const holder = this.ports.members.holderOf(task, this.ports.host.agents());
-		switch (holder.kind) {
-			case "live":
-			case "unfollowed":
-				return { task: task.id, id: holder.agent.id, name: holder.agent.name };
-			case "resumable":
-			case "sessionsNotRead":
-				return { task: task.id, name: holder.record.name };
-			case "terminal":
-			case "none":
-				return { task: task.id };
-		}
+		const record = recordOf(holder);
+		if (record === undefined) return { task: task.id };
+		return "agent" in holder
+			? { task: task.id, id: holder.agent.id, name: holder.agent.name }
+			: { task: task.id, name: record.name };
 	}
 
 	/**
@@ -592,19 +588,16 @@ export class MemberWords {
 	}
 
 	/**
-	 * Who receives the master's words for open task `task` now — the one
-	 * decision, for every path that carries them and for what the board
-	 * names (`TaskWire.instructTo`): its member when one is bound (any
-	 * holder but none: a terminal refuses them at the door,
-	 * `#refuseUnreachable`), else the leader, who owns the task.
+	 * Who receives the master's words for open task `task` now
+	 * (`receivesWords`), for every path that carries them and for what the
+	 * board names (`TaskWire.instructTo`). A terminal refuses them at the
+	 * door (`#refuseUnreachable`).
 	 */
 	wordsRecipient(
 		task: Task,
 		agents: readonly Agent[] = this.ports.host.agents(),
 	): Addressee {
-		return this.ports.members.holderOf(task, agents).kind === "none"
-			? "leader"
-			: "member";
+		return receivesWords(this.ports.members.holderOf(task, agents));
 	}
 
 	/**
@@ -643,7 +636,7 @@ export class MemberWords {
 	 */
 	wordsDueToLeader(task: Task, agents: readonly Agent[]): boolean {
 		return (
-			this.wordsWaiting(task).some((one) => one.from === "person") &&
+			hasPersonWords(this.wordsWaiting(task)) &&
 			this.ports.host.sessionsRead() &&
 			!this.ports.endings().ending(task) &&
 			this.wordsRecipient(task, agents) === "leader" &&
@@ -748,7 +741,7 @@ export class MemberWords {
 				return (
 					agent !== undefined &&
 					this.#interrupted.get(agent.id) === -Infinity &&
-					turnAtWork(agent)
+					agentTurnRuns(agent)
 				);
 			},
 		},
@@ -761,7 +754,7 @@ export class MemberWords {
 	interruptsOver(agents: readonly Agent[]): void {
 		for (const id of [...this.#interrupted.keys()]) {
 			const agent = agents.find((one) => one.id === id);
-			if (agent === undefined || !turnAtWork(agent))
+			if (agent === undefined || !agentTurnRuns(agent))
 				this.#interrupted.delete(id);
 		}
 	}
@@ -793,7 +786,7 @@ export class MemberWords {
 				id,
 				label,
 				bothRead(
-					`起動しましたが、${String(Math.round(waited / 1000))} 秒たってもエージェントが動く様子がなかったので手放しました`,
+					`起動しましたが、${timeLength(waited)}たってもエージェントが動く様子がなかったので手放しました`,
 				),
 			);
 	}
@@ -811,16 +804,6 @@ export function saysWords(
 		event.at === words.at &&
 		event.text === words.text
 	);
-}
-
-/**
- * A turn at work the person's instruction interrupts (`interruptFor`):
- * `working` and at work (`agentWorks`: not a maintenance turn, not waiting
- * on the person, not stopping). Words merely in flight (`sending` at the
- * prompt) are not a turn to interrupt yet.
- */
-function turnAtWork(agent: Agent): boolean {
-	return agent.status === "working" && agentWorks(agent);
 }
 
 /** Why `what` for task `id` is refused: its agent `terminal` is a terminal. */

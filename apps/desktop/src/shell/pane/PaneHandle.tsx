@@ -14,76 +14,67 @@
  * menu.
  */
 
+import { staysIn } from "../window/focusAt";
+import { keepFocus } from "../window/keyboard";
+import type { PageId } from "../../model/pageId";
+import { LineSign, CLOSE_SIGN } from "../components/signs";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import type { PageLook } from "../../model/pageKinds";
 import { GripGlyph } from "../components/GripGlyph";
 import { Glyph } from "../components/sidebar/icons";
 import { openRowMenu, type RowMenuItem } from "../components/sidebar/rowMenu";
-
-function Icon({ children }: { readonly children: ReactNode }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {children}
-    </svg>
-  );
-}
+import { named } from "../components/named";
 
 const LAYERS = (
-  <Icon>
+  <LineSign>
     <path d="M8 2.5 2.5 5.5 8 8.5l5.5-3z" />
     <path d="M2.5 8.5 8 11.5l5.5-3" />
     <path d="M2.5 11 8 14l5.5-3" />
-  </Icon>
+  </LineSign>
 );
 const BACK = (
-  <Icon>
+  <LineSign>
     <path d="M9.5 3.5 5 8l4.5 4.5" />
-  </Icon>
+  </LineSign>
 );
 const DETACH = (
-  <Icon>
+  <LineSign>
     <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
     <path d="M8 3v10" />
-  </Icon>
+  </LineSign>
 );
 const SHARED = (
-  <Icon>
+  <LineSign>
     <rect x="2.5" y="5.5" width="7" height="7" rx="1.5" />
     <path d="M6.5 5.5v-1A1.5 1.5 0 0 1 8 3h4A1.5 1.5 0 0 1 13.5 4.5v4A1.5 1.5 0 0 1 12 10h-1" />
-  </Icon>
+  </LineSign>
 );
 /** Broadcast: one source, its waves going out both ways. */
+/** What the mark of a tab typed into as a whole says, wherever it is drawn. */
+export const BROADCASTING =
+  "同時入力中: このタブのどのターミナルに入力しても、すべてのターミナルに入力されます";
+/** The same where a press stops it. */
+export const BROADCASTING_STOPS = `${BROADCASTING}。押すと止めます`;
+
 export function BroadcastGlyph() {
   return (
-    <Icon>
+    <LineSign>
       <circle cx="8" cy="8" r="1.2" />
       <path d="M5.4 5.4a3.7 3.7 0 0 0 0 5.2M10.6 5.4a3.7 3.7 0 0 1 0 5.2M3.3 3.5a6.4 6.4 0 0 0 0 9M12.7 3.5a6.4 6.4 0 0 1 0 9" />
-    </Icon>
+    </LineSign>
   );
 }
 const ZOOM = (
-  <Icon>
+  <LineSign>
     <path d="M9.5 3H13v3.5M6.5 13H3V9.5M13 3 9 7M3 13l4-4" />
-  </Icon>
+  </LineSign>
 );
 const UNZOOM = (
-  <Icon>
+  <LineSign>
     <path d="M13 6.5H9.5V3M3 9.5h3.5V13M9.5 6.5 13 3M6.5 9.5 3 13" />
-  </Icon>
+  </LineSign>
 );
-const CLOSE = (
-  <Icon>
-    <path d="m4.5 4.5 7 7m0-7-7 7" />
-  </Icon>
-);
+const CLOSE = <LineSign>{CLOSE_SIGN}</LineSign>;
 
 /** The glyph of a page: its kind's, the Sidebar's where it has one, or the file tree's. */
 export function PageKindGlyph({ of }: { readonly of: PageLook }) {
@@ -91,39 +82,39 @@ export function PageKindGlyph({ of }: { readonly of: PageLook }) {
   // Two bubbles, the one behind seen past the one in front.
   if (of === "group")
     return (
-      <Icon>
+      <LineSign>
         <path d="M3.5 6h5A1.5 1.5 0 0 1 10 7.5v2A1.5 1.5 0 0 1 8.5 11H6l-2.5 2v-2A1.5 1.5 0 0 1 2 9.5v-2A1.5 1.5 0 0 1 3.5 6Z" />
         <path d="M6 3.5A1.5 1.5 0 0 1 7.5 3h5A1.5 1.5 0 0 1 14 4.5v3A1.5 1.5 0 0 1 12.5 9" />
-      </Icon>
+      </LineSign>
     );
   // A tree's rows: a stem, and what hangs from it.
   if (of === "fileTree")
     return (
-      <Icon>
+      <LineSign>
         <path d="M2.5 3.5h5M4.5 3.5v9H7M4.5 8H7M9 8h4.5M9 12.5h4.5" />
-      </Icon>
+      </LineSign>
     );
   if (of === "board") return <Glyph name="orchestrator" />;
   if (of === "editor")
     return (
-      <Icon>
+      <LineSign>
         <path d="M4 2.5h5.5L12 5v8.5H4z" />
         <path d="M6 8h4M6 10.5h4" />
-      </Icon>
+      </LineSign>
     );
   if (of === "browser")
     return (
-      <Icon>
+      <LineSign>
         <circle cx="8" cy="8" r="5.5" />
         <path d="M2.5 8h11M8 2.5c2 2 2 9 0 11M8 2.5c-2 2-2 9 0 11" />
-      </Icon>
+      </LineSign>
     );
   if (of === "page")
     return (
-      <Icon>
+      <LineSign>
         <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
         <path d="M2.5 6h11" />
-      </Icon>
+      </LineSign>
     );
   return <Glyph name="terminal" />;
 }
@@ -153,7 +144,7 @@ export function HandleGrip({
 }
 
 export interface PaneHandleProps {
-  readonly pane: string;
+  readonly pane: PageId;
   readonly style: CSSProperties;
   /** It was asked for from the card's corner (`handleZone.ts`). */
   readonly near: boolean;
@@ -179,11 +170,6 @@ export interface PaneHandleProps {
   /** A press on the grip: the drag's start (`PaneApp.tsx`). */
   readonly onGrip?: (event: React.PointerEvent<HTMLElement>) => void;
 }
-
-/** A press on the handle leaves the keys where they are. */
-const keepFocus = (event: React.MouseEvent) => {
-  event.preventDefault();
-};
 
 export function PaneHandle({
   pane,
@@ -219,8 +205,7 @@ export function PaneHandle({
       className="mac-icon-button pane-handle-button"
       data-size="small"
       data-act={name}
-      aria-label={title}
-      title={title}
+      {...named(title)}
       {...more}
       onClick={() => {
         act(words);
@@ -257,7 +242,7 @@ export function PaneHandle({
         setKeyed(true);
       }}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setKeyed(false);
+        if (!staysIn(event.currentTarget, event)) setKeyed(false);
       }}
     >
       {stack ? (
@@ -295,7 +280,7 @@ export function PaneHandle({
       {broadcast
         ? button(
             "broadcast",
-            "同時入力中: このタブのどのターミナルに入力しても、ここにも入力されます。押すと止めます",
+            BROADCASTING_STOPS,
             <BroadcastGlyph />,
             ["broadcast", "off"],
             { "data-says": "", "data-tone": "warning", "aria-pressed": "true" },

@@ -24,6 +24,7 @@
 
 import { baseName } from "../../model/pathNames";
 import { Refusal } from "../../model/refusal";
+import { failureWords } from "../../shell/failure";
 import type {
   EditorFileReadWire,
   EditorFileWrittenWire,
@@ -293,6 +294,14 @@ export function hearRead(
   if (why === undefined) one.resolve();
   else one.reject(new Refusal(why));
 }
+/** A read whose answer did not come (its machine gone, the connection): a read that failed, with why. */
+export const failedRead = (
+  error: unknown,
+): Extract<EditorFileReadWire, { kind: "refused" }> => ({
+  kind: "refused",
+  reason: failureWords(error),
+  failed: true,
+});
 
 /** Why a buffer cannot be written now, or `undefined` when it can. */
 export function unwritable(file: FileState): string | undefined {

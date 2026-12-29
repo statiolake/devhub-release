@@ -1,18 +1,20 @@
-import { anAgentId } from "../../model/ids.testKit.js";
+import { command as git } from "../shell/gitRepository.testKit.js";
+import { nextMoment } from "../../model/waiting.testKit.js";
+import type { AgentId } from "../../model/ids.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { knownItem } from "../../model/github.testKit.js";
 import type { KnownItem } from "../../model/github.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
-import { FORK_CAP } from "./forks.js";
+import { FORK_CAP } from "../../model/orchestratorModes.js";
 import { describe, expect, it } from "vitest";
 import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
 import { TaskStore } from "./taskStore.js";
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { localRuntime } from "../runtime/registry.js";
-import { runGit, type GitCommand } from "../shell/git.js";
+import { runGit } from "../shell/git.js";
 import { disposeWorktreeFolder } from "../shell/worktreeFolder.js";
-import { checkTaskWorktrees } from "../shell/taskWorktrees.js";
+import { checkTaskWorktrees } from "./taskWorktrees.js";
 import { worktreeRemoval } from "../../model/worktrees.js";
 import { join } from "node:path";
 import type { Leftover, Task, TaskWorktree } from "../../model/tasks.js";
@@ -35,7 +37,6 @@ import {
 	WORKER,
 	OTHER,
 	ISSUE_URL,
-	tick,
 	withPulls,
 	stalls,
 	failures,
@@ -156,11 +157,11 @@ describe("what waits for the leader about a deleted task", () => {
 		};
 		for (let n = 0; n < FORK_CAP; n++) {
 			offer(run.service.tasks.newTask({ title: `先の作業 ${String(n)}` }).id);
-			await tick();
+			await nextMoment();
 			// Its first response is read: the next need not wait for it
 			// (one first), and only the cap holds what comes after these.
 			run.service.observe();
-			await tick();
+			await nextMoment();
 		}
 		expect(started).toHaveLength(FORK_CAP);
 		const task = run.service.tasks.newTask({ title: "調査" });
@@ -179,8 +180,8 @@ describe("what waits for the leader about a deleted task", () => {
 		expect(waiting()[0]!.key).not.toBe(before);
 		for (const id of [...started]) {
 			ends.get(id)!("済み");
-			await tick();
-			await tick();
+			await nextMoment();
+			await nextMoment();
 		}
 		expect(waiting()).toEqual([]);
 		expect([...firsts.values()].join("\n")).toContain(
@@ -198,7 +199,7 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 			title: "誰かの",
 			issue: ISSUE_URL,
 		});
-		run.clock.now += 24 * 60 * 60_000;
+		run.clock.jump(24 * 60 * 60_000);
 		run.service.observe();
 		expect(run.store.task(task.id)).toBeDefined();
 	});
@@ -249,7 +250,7 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 		});
 		run.service.observe();
 		await expect(run.service.endings.dropTask(task.id)).rejects.toThrow();
-		const { now } = run.clock;
+		const now = run.clock.now();
 		// Nothing apart from the task: it is 待機 until the next try.
 		expect(run.notices.size).toBe(0);
 		expect(run.service.escalations.all()).toEqual([]);
@@ -349,13 +350,13 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 		run.service.tasks.bindTask(next.id, WORKER);
 		const dropped = await run.service.endings.dropTask(old.id);
 		expect(put).toEqual([[]]);
-		expect(dropped).toEqual({ steps: [] });
+		expect(dropped).toMatchObject({ steps: [], closed: { how: "外す" } });
 		expect(run.store.task(next.id)?.agents.map((one) => one.agentId)).toEqual([
 			WORKER,
 		]);
 		const other = run.service.tasks.newTask({ title: "別" });
 		run.service.tasks.bindTask(other.id, WORKER);
-		expect(await run.service.endings.dropTask(other.id)).toEqual({
+		expect(await run.service.endings.dropTask(other.id)).toMatchObject({
 			steps: [`エージェント ${WORKER} を止めた`],
 		});
 	});
@@ -379,15 +380,15 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		state: "open" | "closed",
 		finish?: (task: {
 			readonly id: number;
-			readonly agentIds: readonly string[];
+			readonly agentIds: readonly AgentId[];
 			readonly discard?: true;
 		}) => Promise<readonly string[]>,
-		/** What is left in its worktrees, read again (`readLeftovers`); absent: never read. */
+		/** What is left in its worktrees, read again (`readLeftovers`); absent: nothing. */
 		read?: () => readonly Leftover[],
 	) => {
 		const finished: {
 			id: number;
-			agentIds: readonly string[];
+			agentIds: readonly AgentId[];
 			discard?: true;
 		}[] = [];
 		const run = world({
@@ -428,7 +429,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		const { run, task, report, finished } = setup("open");
 		const asked = await report();
 		await run.service.answers.give(asked.id, "完了", "完了");
-		await tick();
+		await nextMoment();
 		expect(finished).toEqual([{ id: task.id, agentIds: [WORKER] }]);
 		expect(run.store.task(task.id)).toBeUndefined();
 		expect(run.logs.join("\n")).toContain("worktree を削除した");
@@ -441,7 +442,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		);
 		const asked = await report();
 		await run.service.answers.give(asked.id, "完了", "完了");
-		await tick();
+		await nextMoment();
 		// Its cleanup never ends in this run: the task is ended, written so.
 		expect(run.store.task(task.id)?.cleanupHold).toMatchObject({
 			what: "完了",
@@ -451,7 +452,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		// Nothing goes to its member meanwhile: its work is over.
 		const before = run.to.length;
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		expect(run.to.slice(before).filter((one) => one.agent === WORKER)).toEqual(
 			[],
 		);
@@ -465,10 +466,10 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 				finished.push(one.id);
 				return ["worktree を削除した"];
 			},
-			start: run.clock.now,
+			start: run.clock.now(),
 		});
 		again.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(finished).toEqual([task.id]);
 		expect(again.store.task(task.id)).toBeUndefined();
 		expect(again.service.taskFinished(task.id)).toBe(true);
@@ -481,7 +482,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 			return ["worktree を削除した"];
 		});
 		await run.service.answers.give((await report()).id, "完了", "完了");
-		await tick();
+		await nextMoment();
 		expect(failures(run, task.id)).toEqual([["cleanup", 1]]);
 		await retries(run, 1, 1);
 		expect(failures(run, task.id)).toEqual([["cleanup", 2]]);
@@ -497,10 +498,10 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 				finished.push(one.id);
 				return ["worktree を削除した"];
 			},
-			start: run.clock.now + 1_000,
+			start: run.clock.now() + 1_000,
 		});
 		again.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(finished).toEqual([task.id]);
 		expect(again.store.task(task.id)).toBeUndefined();
 	});
@@ -541,10 +542,10 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 				asked.push(one.worktrees);
 				return ["worktree /w/x を削除した"];
 			},
-			start: run.clock.now + 1_000,
+			start: run.clock.now() + 1_000,
 		});
 		again.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(asked).toEqual([[worktree], [worktree]]);
 		expect(again.store.task(task.id)).toBeUndefined();
 	});
@@ -578,19 +579,19 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		const asked = await report();
 		const before = run.to.length;
 		await run.service.answers.give(asked.id, "完了", "完了");
-		await tick();
-		expect(run.store.task(task.id)?.done).toBeUndefined();
+		await nextMoment();
+		expect(run.store.task(task.id)).toBeDefined();
 		expect(finished).toHaveLength(1);
 		expect(failures(run, task.id)).toEqual([["cleanup", 1]]);
 		// Not before its time, however many passes come.
 		for (let pass = 0; pass < 5; pass += 1) {
 			run.later(5_000);
-			await tick();
+			await nextMoment();
 		}
 		expect(finished).toHaveLength(1);
 		run.later(5_000);
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect(finished).toHaveLength(2);
 		expect(stalls(run)).toEqual([]);
 		await retries(run, 2, 1);
@@ -645,11 +646,11 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 			},
 			() => leftovers,
 		);
-		await tick();
+		await nextMoment();
 		const asked = await report();
 		const before = run.to.length;
 		await run.service.answers.give(asked.id, "完了", "完了");
-		await tick();
+		await nextMoment();
 		// Held: open, its close decided and kept, nothing discarded.
 		expect(run.store.task(task.id)).toMatchObject({
 			cleanupHold: { what: "完了", why: "マスターの「完了」", leftovers },
@@ -669,9 +670,9 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		// The leader's notice: what is left, and how to settle it.
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.later(60_000);
-			await tick();
+			await nextMoment();
 			run.service.observe();
-			await tick();
+			await nextMoment();
 		}
 		const told = run.sent.filter(
 			(text) =>
@@ -705,28 +706,31 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		expect(run.service.taskFinished(task.id)).toBe(true);
 		// Its turn over with the condition gone: nothing climbs to the master.
 		run.routerDone();
-		await tick();
+		await nextMoment();
 		expect(
 			run.service.troubles.all().filter((one) => troubleOpen(one)),
 		).toEqual([]);
 	});
 
 	it("a held cleanup stays the leader's while it acts: its member committing, or its question to the person, holds the notice (observed, not told); work committed, task cleanup closes it without discarding", async () => {
-		let left = true;
-		const { run, task, report, finished } = setup("closed", async () => {
-			if (left)
-				throw new LeftoverWork([{ root: "/w/x", reason: "?? REPORT.md" }]);
-			return ["worktree を削除した"];
-		});
-		await tick();
+		let left: readonly Leftover[] = [{ root: "/w/x", reason: "?? REPORT.md" }];
+		const { run, task, report, finished } = setup(
+			"closed",
+			async () => {
+				if (left.length > 0) throw new LeftoverWork(left);
+				return ["worktree を削除した"];
+			},
+			() => left,
+		);
+		await nextMoment();
 		run.service.leaderTurns.assign(ORCH);
 		await run.service.answers.give((await report()).id, "完了", "完了");
-		await tick();
+		await nextMoment();
 		expect(run.store.task(task.id)?.cleanupHold).toMatchObject({
 			what: "完了",
 		});
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		const kinds = () => noticesOf(run, task.id).map((one) => one.kind);
 		expect(kinds()).toContain("cleanup_leftovers");
 		const told = () =>
@@ -738,12 +742,12 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		// Its member at work (committing at the leader's word): the condition
 		// stands, observed, and is not told; task cleanup waits for it.
 		run.status(WORKER, "working");
-		await tick();
+		await nextMoment();
 		const whileWorking = told();
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		run.routerDone();
-		await tick();
+		await nextMoment();
 		expect(kinds()).toContain("cleanup_leftovers");
 		expect(told()).toBe(whileWorking);
 		await expect(
@@ -763,23 +767,23 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 			markdown: BODY,
 		});
 		run.status(WORKER, "idle");
-		await tick();
+		await nextMoment();
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		run.routerDone();
-		await tick();
+		await nextMoment();
 		const whileAsked = told();
 		expect(escalationState(run.service.escalations.byId(asked.id)!)).toBe(
 			"open",
 		);
 		run.later(61_000);
-		await tick();
+		await nextMoment();
 		run.routerDone();
-		await tick();
+		await nextMoment();
 		expect(kinds()).toContain("cleanup_leftovers");
 		expect(told()).toBe(whileAsked);
 		await run.service.answers.give(asked.id, "残して", "直してほしい");
-		await tick();
+		await nextMoment();
 		// The leader's turn on the answer over: nobody at work, nothing open.
 		// Told to the leader already, it goes up the ladder: the master's
 		// trouble, now and not before.
@@ -791,10 +795,10 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 			);
 		expect(raised()).toBe(false);
 		run.routerDone();
-		await tick();
+		await nextMoment();
 		expect(raised()).toBe(true);
 		// Committed and pushed: task cleanup closes it, nothing discarded.
-		left = false;
+		left = [];
 		await expect(run.service.endings.cleanupTask(task.id, false)).resolves.toBe(
 			"完了",
 		);
@@ -815,7 +819,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		);
 		run.service.leaderTurns.assign(ORCH);
 		await run.service.answers.give((await report()).id, "完了", "完了");
-		await tick();
+		await nextMoment();
 		expect(run.store.task(task.id)?.cleanupHold?.leftovers).toEqual(left);
 		const open = () =>
 			run.service.troubles
@@ -826,7 +830,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 			for (let pass = 0; pass < n && open().length === 0; pass += 1) {
 				run.service.observe();
 				run.routerDone();
-				await tick();
+				await nextMoment();
 			}
 		};
 		// The leader is told first; nobody settles it: the master's rung.
@@ -870,13 +874,13 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 			run.later(61_000);
 			run.service.observe();
 			run.routerDone();
-			await tick();
+			await nextMoment();
 		}
 		expect(open().map((one) => one.id)).toEqual([again[0]!.id]);
 		// 再試行: the cleanup run again now, discarding nothing; work still
 		// left, held again, and reported again.
 		run.service.troubles.handleTrouble(again[0]!.id, "retry");
-		await tick();
+		await nextMoment();
 		expect(finished.at(-1)).toEqual({ id: task.id, agentIds: [WORKER] });
 		expect(run.store.task(task.id)?.cleanupHold?.leftovers).toEqual(left);
 		await passes(3);
@@ -891,9 +895,9 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		const before = run.store.tasks().length;
 		run.later(31_000);
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(run.service.troubles.trouble(third[0]!.id)).toMatchObject({
 			taskId: task.id,
 			blocking: true,
@@ -908,19 +912,54 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		).toEqual([]);
 	});
 
-	it("against real git: an untracked file and an unpushed commit hold the close, listed; task cleanup refuses while they are left, the hold read again; --discard removes the worktree, its branch and commits kept, and closes the task", async () => {
-		const git: GitCommand = {
-			runtime: localRuntime(),
-			git: "git",
-			addedEnvironment: {
-				GIT_CONFIG_GLOBAL: "/dev/null",
-				GIT_CONFIG_SYSTEM: "/dev/null",
-				GIT_AUTHOR_NAME: "DevHub Test",
-				GIT_AUTHOR_EMAIL: "test@example.com",
-				GIT_COMMITTER_NAME: "DevHub Test",
-				GIT_COMMITTER_EMAIL: "test@example.com",
+	it("a worktree read clean and left with the same work again before the task is closed is a new hold: the report on the first is over, the leader is told of the second, and the person hears of it only after", async () => {
+		const work: readonly Leftover[] = [
+			{ root: "/w/x", reason: "?? REPORT.md" },
+		];
+		let left = work;
+		const { run, task, report } = setup(
+			"closed",
+			async () => {
+				// Written again before the cleanup that follows a clean reading.
+				left = work;
+				throw new LeftoverWork(work);
 			},
+			() => left,
+		);
+		run.service.leaderTurns.assign(ORCH);
+		await run.service.answers.give((await report()).id, "完了", "完了");
+		await nextMoment();
+		const open = () =>
+			run.service.troubles
+				.all()
+				.filter((one) => one.taskId === task.id && troubleOpen(one));
+		const told = () =>
+			run.sent.filter((text) => text.includes("cleanup_leftovers")).length;
+		const passes = async (until: () => boolean) => {
+			for (let pass = 0; pass < 6 && !until(); pass += 1) {
+				run.service.observe();
+				run.routerDone();
+				await nextMoment();
+			}
 		};
+		await passes(() => open().length > 0);
+		const [first] = open();
+		expect(told()).toBe(1);
+		left = [];
+		run.later(31_000);
+		run.service.observe();
+		await nextMoment();
+		await passes(() => told() > 1);
+		expect(run.store.task(task.id)?.cleanupHold?.leftovers).toEqual(work);
+		expect(run.service.troubles.trouble(first!.id)?.handled?.how).toBe("over");
+		expect(told()).toBe(2);
+		expect(open()).toEqual([]);
+		await passes(() => open().length > 0);
+		expect(open()).toHaveLength(1);
+		expect(told()).toBe(2);
+	});
+
+	it("against real git: an untracked file and an unpushed commit hold the close, listed; task cleanup refuses while they are left, the hold read again; --discard removes the worktree, its branch and commits kept, and closes the task", async () => {
 		const parent = await realpath(
 			await mkdtemp(join(tmpdir(), "devhub-cleanup-")),
 		);
@@ -1039,7 +1078,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		const asked = await report();
 		const before = run.to.length;
 		await run.service.answers.give(asked.id, "完了", "完了");
-		await tick();
+		await nextMoment();
 		await retries(run, 1, 2);
 		const open = () => run.service.troubles.all().filter(troubleOpen);
 		expect(finished).toHaveLength(3);
@@ -1047,18 +1086,18 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		const first = open()[0]!.id;
 		// While it still fails (the person's 完了 is not lost): said again.
 		run.service.troubles.handleTrouble(first, "retry");
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect(finished).toHaveLength(4);
-		expect(run.store.task(task.id)?.done).toBeUndefined();
+		expect(run.store.task(task.id)).toBeDefined();
 		expect(open()).toHaveLength(1);
 		expect(open()[0]!.id).not.toBe(first);
 		// Fixed: it closes, once (the pass's own evaluation of its complete
 		// workflow does not run a second cleanup).
 		run.service.troubles.handleTrouble(open()[0]!.id, "retry");
-		await tick();
+		await nextMoment();
 		run.service.observe();
-		await tick();
+		await nextMoment();
 		expect(finished).toHaveLength(5);
 		expect(run.store.task(task.id)).toBeUndefined();
 		expect(open()).toEqual([]);
@@ -1083,20 +1122,20 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		// nothing shown would be told no_progress; this one is being closed.
 		for (let pass = 0; pass < 5; pass++) {
 			run.later(10 * 60_000);
-			await tick();
+			await nextMoment();
 		}
 		const toMember = () =>
 			run.to.slice(before).filter((one) => one.agent === WORKER);
 		expect(toMember()).toEqual([]);
 		fail(new Error("worktree を消せない: /w/x: Permission denied"));
-		await tick();
+		await nextMoment();
 		expect(run.store.task(task.id)?.failedActs?.[0]?.reason).toEqual({
 			message: "worktree を消せない: /w/x: Permission denied",
 			shown: "権限がありません",
 		});
 		for (let pass = 0; pass < 5; pass++) {
 			run.later(10 * 60_000);
-			await tick();
+			await nextMoment();
 		}
 		expect(run.store.task(task.id)).toBeDefined();
 		expect(toMember()).toEqual([]);
@@ -1117,7 +1156,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		const task = run.service.tasks.newTask({ title: "定時", ephemeral: true });
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.later(10 * 60_000);
-		await tick();
+		await nextMoment();
 		const queued = run.logs.length;
 		const before = run.to.length;
 		const closing = run.service.endings.finishTask(task.id, {
@@ -1126,9 +1165,9 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		// The slot frees while the cleanup runs: what was queued for the task
 		// is dropped, not started.
 		run.status(OTHER, "idle");
-		await tick();
+		await nextMoment();
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(run.to.slice(before).filter((one) => one.agent === WORKER)).toEqual(
 			[],
 		);
@@ -1194,7 +1233,7 @@ describe('done = "auto": DevHub closes the task by rule where the state says (do
 		) => {
 			run.invariant.items = items(issueState, pr);
 			run.service.observe();
-			await tick();
+			await nextMoment();
 		};
 		return { run, task, finished, workflow, pass };
 	};
@@ -1288,11 +1327,13 @@ describe("a done task holds nothing (docs/orchestrator.md, 「Completion」)", (
 			branchHeads: async () => ({ HEAD: `h${String(head++)}` }),
 		});
 		for (let i = 0; i < n; i++) {
-			const agent = `${String(i).padStart(8, "0")}-1111-4000-8000-000000000000`;
+			const agent = anAgentId(
+				`${String(i).padStart(8, "0")}-1111-4000-8000-000000000000`,
+			);
 			run.agents.push({
 				id: anAgentId(agent),
 				name: `m${String(i)}`,
-				workspaceId: `w${String(i)}`,
+				workspaceId: aWorkspaceId(`w${String(i)}`),
 				status: "idle",
 				close: "idle",
 				presentation: "gui",
@@ -1307,7 +1348,7 @@ describe("a done task holds nothing (docs/orchestrator.md, 「Completion」)", (
 			run.service.directTalk.personSent(anAgentId(agent));
 			run.status(agent, "working");
 			run.status(agent, "idle");
-			await tick();
+			await nextMoment();
 			const done = await run.inTurn(
 				() =>
 					run.service.endings.finishTask(task.id, {
@@ -1326,9 +1367,9 @@ describe("a done task holds nothing (docs/orchestrator.md, 「Completion」)", (
 			run.service.directTalk.setDirectTalk(anAgentId(agent), false);
 			run.status(agent, "working");
 			run.status(agent, "idle");
-			await tick();
+			await nextMoment();
 			await run.service.answers.give(done.escalation!.id, "完了", "完了");
-			await tick();
+			await nextMoment();
 			expect(run.store.task(task.id)).toBeUndefined();
 			run.routerDone();
 			run.agents.splice(
@@ -1336,7 +1377,7 @@ describe("a done task holds nothing (docs/orchestrator.md, 「Completion」)", (
 				1,
 			);
 			run.later(1_000);
-			await tick();
+			await nextMoment();
 		}
 		const folders = (kind: string) => {
 			try {

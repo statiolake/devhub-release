@@ -19,6 +19,7 @@
  * Pure.
  */
 
+import { NETWORK_WAITED_FOR } from "./forkWait.js";
 import { type Moment } from "./taskMoment.js";
 import type { TaskEnd } from "./tasks.js";
 import { MINUTE_MS } from "./clock.js";
@@ -35,7 +36,9 @@ import {
   stillFailing,
 } from "./failedAct.js";
 import type { ReasonReader } from "./refusal.js";
-import { ROW_RULES, type Rung } from "./row.js";
+import { ROW_RULES, RUNG_WORDS, type Rung } from "./row.js";
+import { DEVHUB_SUBJECT } from "./subject.js";
+import { stopWords, type AgentStop } from "./agentReading.js";
 
 export type Wait =
   /**
@@ -64,7 +67,7 @@ export type Wait =
   | {
       readonly kind: "stopped";
       readonly cli: string;
-      readonly why: "sign_in" | "failed" | "devhub";
+      readonly why: AgentStop["kind"];
       readonly network?: true;
     }
   /** Its cards hold it: blocked, or in a workflow state that is paused. */
@@ -172,13 +175,6 @@ export interface Due {
   readonly on: Wait;
   readonly overdue: boolean;
 }
-
-/** Whom a rung reaches, as the person reads it. */
-export const RUNG_TO: Readonly<Record<Rung, string>> = {
-  member: "メンバー",
-  leader: "リーダー",
-  master: "マスター",
-};
 
 /**
  * What the reading of a task's cards waits on, while one is not read: this
@@ -316,7 +312,7 @@ const STEPS: Readonly<Record<Exclude<NextStep["kind"], "tell">, StepRule>> = {
 /** What there is to know of step `on`. */
 export function stepRule(on: NextStep): StepRule {
   if (on.kind === "tell") {
-    const what = `「${ROW_RULES[on.event].title}」を${RUNG_TO[on.rung]}に`;
+    const what = `「${ROW_RULES[on.event].title}」を${RUNG_WORDS[on.rung]}に`;
     return {
       limit: 10 * MINUTE_MS,
       next: `${what}伝える`,
@@ -369,7 +365,7 @@ export function failedActIn(marks: string): TaskAct | undefined {
 /** What the report on `cause` stands for: read by each pass off the tasks it stops. */
 export function causeCondition(cause: Cause): Condition {
   return {
-    subject: "devhub",
+    subject: DEVHUB_SUBJECT,
     kind: "shared_cause",
     marks: waitMarks(cause),
   };
@@ -450,7 +446,7 @@ export function waitWords(on: Wait): string {
     case "muted":
       return "マスターが通知を止めた";
     case "network":
-      return "ネットワーク待ち";
+      return NETWORK_WAITED_FOR;
     case "reported":
       return "ほかのタスクに出ている報告への対応を待つ";
     case "retry":
@@ -458,11 +454,7 @@ export function waitWords(on: Wait): string {
     case "cleanup":
       return `後片付け待ち: ${on.what === "完了" ? "完了した" : "外した"}が worktree に作業が残っている`;
     case "stopped":
-      return on.why === "sign_in"
-        ? `${on.cli} のサインイン切れ`
-        : on.why === "failed"
-          ? `${on.cli} の失敗で停止`
-          : "DevHub の不具合で停止";
+      return `${stopWords(on.why, on.cli)}${on.why === "sign_in" ? "" : "で停止"}`;
     case "usage":
       return on.resetsAt === undefined
         ? `${on.cli} の使用上限`

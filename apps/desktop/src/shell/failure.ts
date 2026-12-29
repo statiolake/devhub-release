@@ -3,7 +3,7 @@
  *
  * Everything that can fail — a rejected request to main, a push that arrived
  * malformed, a surface that would not start — arrives here and leaves as an
- * `AppErrorWire`, so no caller has to decide what a failure looks like. What
+ * `AppError`, so no caller has to decide what a failure looks like. What
  * it says is decided where main's failures are (`model/failure.ts`): a page
  * and main word one failure alike, on the desktop and on the phone.
  *
@@ -14,7 +14,7 @@
  */
 
 import { Listeners } from "../model/listeners";
-import type { AppErrorActionWire, AppErrorWire } from "../ipc/failure";
+import type { AppErrorAction, AppError } from "../model/appError";
 import {
   drawnFailure,
   errorWire,
@@ -40,10 +40,10 @@ export function operationFailed(
   summary: string,
   detail = "",
   more: {
-    readonly actions?: readonly AppErrorActionWire[];
+    readonly actions?: readonly AppErrorAction[];
     readonly cause?: unknown;
   } = {},
-): AppErrorWire {
+): AppError {
   const technical = more.cause === undefined ? detail : failureText(more.cause);
   return {
     ...withDetail(
@@ -56,13 +56,25 @@ export function operationFailed(
 }
 
 /** A file the page was asked to open that is not there, as main says it. */
-export function fileNotFoundError(path: string, detail = ""): AppErrorWire {
+export function fileNotFoundError(path: string, detail = ""): AppError {
   return fileNotFound(path, detail).wire;
 }
 
 /** Any failure as the shell shows it. */
-export function toAppError(error: unknown): AppErrorWire {
+export function toAppError(error: unknown): AppError {
   return wireIn(error) ?? errorWire(error);
+}
+
+/**
+ * Raise a failure to main, unless main already drew it: a refused request,
+ * handed back marked `reported`, did not begin here.
+ */
+export function raise(
+  bridge: { readonly raiseFailure: (error: AppError) => void },
+  error: unknown,
+): void {
+  const wire = toAppError(error);
+  if (wire.reported !== true) bridge.raiseFailure(wire);
 }
 
 /**
@@ -74,7 +86,7 @@ export function toAppError(error: unknown): AppErrorWire {
  */
 export const PAGE_CRASH_SUMMARY = "このページでエラーが発生しました。";
 
-export function toPageCrashError(error: unknown): AppErrorWire {
+export function toPageCrashError(error: unknown): AppError {
   return (
     spokenFailure(error) ?? withSummary(toAppError(error), PAGE_CRASH_SUMMARY)
   );
@@ -93,7 +105,7 @@ export function toPageCrashError(error: unknown): AppErrorWire {
  * a person needs to see to know the app, and not their typing, is what went
  * wrong, and can copy what it was.
  */
-export function spokenFailure(error: unknown): AppErrorWire | undefined {
+export function spokenFailure(error: unknown): AppError | undefined {
   const wire =
     wireIn(error) ?? (error instanceof Refusal ? errorWire(error) : undefined);
   return wire?.code === "unexpected_failure" ? undefined : wire;
@@ -126,7 +138,7 @@ export function failureNotice(error: unknown, summary?: string): Wording {
       };
 }
 
-/** The same in few words (`failureTitle`), of any thrown value. */
+/** What heads a failure whose detail is drawn under it (`failureTitle`), of any thrown value. */
 export function failureHeadline(error: unknown): string {
   return failureTitle(toAppError(error));
 }
@@ -150,7 +162,7 @@ export function worded<T>(asked: Promise<T>): Promise<T> {
  * — all of it arrives here, and the shell draws it in the one place it draws
  * every other failure. Installed once, from the page's entry point.
  */
-type UnhandledListener = (error: AppErrorWire) => void;
+type UnhandledListener = (error: AppError) => void;
 
 const unhandledListeners = new Listeners<UnhandledListener>();
 

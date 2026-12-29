@@ -31,7 +31,16 @@
  * the ports; `languageFeatures.ts` makes the core's port of it.
  */
 
-import type { ContentChange, Disposable } from "../core/buffer";
+import { isWhole } from "../../model/jsonValue";
+import type { Eol } from "../../model/eol";
+import {
+  EXTENSION_HOST_PORT_MESSAGE,
+  type HostTrace,
+  rolesText,
+} from "../../ipc/extensionHost";
+import type { TextBuffer } from "../core/buffer";
+import { linesOf } from "../core/buffer";
+import type { Disposable } from "../core/buffer";
 import type { Notice } from "../../model/notice";
 import { sortDiagnostics } from "../../model/languageRequests";
 import type {
@@ -68,18 +77,43 @@ import { Refusal } from "../../model/refusal";
 import { fromServer, MERGE, mergeAnswers } from "./hostAnswers";
 import {
   HostStanding,
-  keyOf,
   offOf,
   serversUnsaid,
   wants,
   workspaceFirst,
   type HostConnection,
 } from "./hostStanding";
+import type { FileDiagnostics } from "../core/context";
 
 /**
  * A page's `MessagePort` as a channel. Chromium says a port's end with its
  * `close` event, when the other end is closed or its process is gone.
  */
+/**
+ * Each end of an extension host's port for the region `instance`, as the
+ * preload posts it to the document, marked with whose it is: every
+ * Editor's and every page host's arrive there.
+ */
+export function onExtensionHostEnd(
+  instance: number,
+  take: (end: ExtensionHostEndWire, channel: RpcChannel) => void,
+): void {
+  window.addEventListener("message", (event: MessageEvent) => {
+    const data = event.data as {
+      readonly type?: unknown;
+      readonly instance?: unknown;
+      readonly end?: ExtensionHostEndWire;
+    } | null;
+    if (event.source !== window || data?.type !== EXTENSION_HOST_PORT_MESSAGE)
+      return;
+    if (data.instance !== instance) return;
+    const port = event.ports[0];
+    if (port === undefined || data.end === undefined)
+      throw new Error("an extension host's end came without its port");
+    take(data.end, channelOfMessagePort(port));
+  });
+}
+
 export function channelOfMessagePort(port: MessagePort): RpcChannel {
   return {
     post: (message) => {
@@ -99,17 +133,18 @@ export function channelOfMessagePort(port: MessagePort): RpcChannel {
 }
 
 /** What a document's text is: the buffer's model, as the core reads it. */
-export interface HostDocSource {
-  getValue(): string;
-  getEOL(): "\n" | "\r\n";
-  onDidChangeContent(listener: (change: ContentChange) => void): Disposable;
-}
+export type HostDocSource = Pick<
+  TextBuffer,
+  "getValue" | "getEOL" | "onDidChangeContent"
+>;
 
 /**
  * A buffer's text as its file is, for the hosts: its lines each ended, the
- * last one too, as `:w` writes them (`editor.fix_end_of_line`; `files.ts` `writtenText`). A
- * server reads a file, and one that checks the final line end (W292, eslint's
- * `eol-last`) is told the truth. Its changes are the buffer's, which never
+ * last one too. A server reads a file, and one that checks the final line end
+ * (W292, eslint's `eol-last`) is told there is one. It is always there, also
+ * where `:w` leaves it out (`files.ts` `writtenText`: a file read with none,
+ * `editor.fix_end_of_line` off; an empty one): what `:w` writes changes with
+ * settings, which a server is told of by no change of the text. Its changes are the buffer's, which never
  * reach past its last line, so the final line end stays where it is; an
  * edit a server makes through it is the buffer's end (`core/buffer.ts`
  * `fromDocument`).
@@ -211,7 +246,7 @@ interface Connection extends HostConnection {
 interface Tracked {
   doc: HostDocument;
   version: number;
-  eol: "\n" | "\r\n";
+  eol: Eol;
   subscription: Disposable;
 }
 
@@ -244,7 +279,7 @@ export class PageHosts {
   /** One of the page's ends, as main handed it. */
   connect(end: ExtensionHostEndWire, channel: RpcChannel): void {
     const ui = end.peer.kind === "ui";
-    const key = end.peer.kind === "ui" ? "ui" : keyOf(end.peer.roles);
+    const key = end.peer.kind === "ui" ? "ui" : rolesText(end.peer.roles);
     const newest = this.#generations.get(key);
     if (newest !== undefined && newest >= end.generation) {
       // Crossed a newer end on the way: never used.
@@ -259,7 +294,7 @@ export class PageHosts {
         ? { kind: "ui" }
         : {
             kind: "host",
-            workspace: "このワークスペース",
+            workspace: undefined,
             roles: end.peer.roles,
           },
     );
@@ -375,7 +410,7 @@ export class PageHosts {
 
   /** A host's state, as main says it. */
   state(state: ExtensionHostStateWire): void {
-    const key = keyOf(state.roles);
+    const key = rolesText(state.roles);
     this.#states.set(key, state);
     if (state.state !== "disconnected") this.#asked.delete(key);
     this.#options.changed();
@@ -488,9 +523,7 @@ export class PageHosts {
    * (`lsp/allDiagnostics`), one entry per server and file, as they come
    * (`languageServers.ts` `joinFileDiagnostics` joins and sorts them).
    */
-  async allDiagnostics(): Promise<
-    readonly { file: FileRef; diagnostics: readonly Diagnostic[] }[]
-  > {
+  async allDiagnostics(): Promise<readonly FileDiagnostics[]> {
     this.#reconnectIfDropped();
     const answers = await Promise.all(
       workspaceFirst(this.#connections)
@@ -543,7 +576,7 @@ export class PageHosts {
   async traceRead(
     host: string | undefined,
     failed: (failure: unknown) => void,
-  ): Promise<readonly { host: string; streams: readonly LspTraceStream[] }[]> {
+  ): Promise<readonly HostTrace[]> {
     const connections = [...this.#connections.values()].filter(
       (connection) =>
         !connection.rpc.closed &&
@@ -839,7 +872,7 @@ export class PageHosts {
   ): number | undefined {
     const doc = connection.byId.get(id);
     if (doc !== undefined) return doc;
-    if (!(Number.isInteger(id) && id >= 1 && id < connection.nextId)) {
+    if (!(isWhole(id, 1) && id < connection.nextId)) {
       this.#options.anomaly(
         `${name} named document ${String(id)}, which the page never opened there`,
       );
@@ -877,7 +910,7 @@ function endOf(text: string): {
   readonly lineNumber: number;
   readonly column: number;
 } {
-  const lines = text.split(/\r\n|\n/u);
+  const lines = linesOf(text);
   return {
     lineNumber: lines.length,
     column: (lines[lines.length - 1]?.length ?? 0) + 1,

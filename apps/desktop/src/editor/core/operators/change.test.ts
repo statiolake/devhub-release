@@ -1,62 +1,25 @@
 /**
  * `c` (`:help c`), with motions and counts. `cw` as `ce` is the word motion's
- * own (`ctx.operator`); the stand-in `w` here is a plain exclusive one.
+ * own (`ctx.operator`).
  */
 
 import { describe, expect, it } from "vitest";
-import { defineMotion } from "../registry";
 import { vim as harness } from "../vim.testKit";
-import type { Pos, RegisterValue } from "../types";
+import { line, char } from "../registers.testKit";
 
-const char = (...values: string[][]): RegisterValue => ({
-  type: "char",
-  values,
-});
-const line = (...values: string[][]): RegisterValue => ({
-  type: "line",
-  values,
-});
-
-const wordForward = defineMotion({
-  id: "wordForward",
-  keys: ["w"],
-  type: "exclusive",
-  run(ctx, cursor, count): Pos {
-    const { lineNumber } = cursor.head;
-    const text = ctx.buffer.getLineContent(lineNumber);
-    let at = cursor.head.column - 1;
-    for (let i = 0; i < count; i++) {
-      const next = text.slice(at).search(/\s\S/u);
-      if (next < 0) return { lineNumber, column: text.length + 1 };
-      at += next + 1;
-    }
-    return { lineNumber, column: at + 1 };
-  },
-});
-const down = defineMotion({
-  id: "down",
-  keys: ["j"],
-  type: "linewise",
-  wantX: "keep",
-  run(ctx, cursor, count): Pos | undefined {
-    const lineNumber = cursor.head.lineNumber + count;
-    if (lineNumber > ctx.buffer.getLineCount()) return undefined;
-    return { lineNumber, column: 1 };
-  },
-});
-const vim = (text: string) => harness(text, { entries: [wordForward, down] });
+const vim = (text: string) => harness(text);
 
 describe("c with motions and counts", () => {
   it("cw, c2w: delete and insert, in one undo step", () => {
     const v = vim("|aa bb cc").keys("cwX<Esc>");
-    v.is("|Xbb cc");
-    vim("|aa bb cc").keys("c2wX<Esc>").is("|Xcc");
+    v.is("|X bb cc");
+    vim("|aa bb cc").keys("c2wX<Esc>").is("|X cc");
     vim("|aa bb cc").keys("cwX<Esc>u").is("|aa bb cc");
   });
 
   it("the insert is in insert mode until <Esc>", () => {
     vim("|aa bb").keys("cw").isMode("insert");
-    vim("|aa bb").keys("cwxy").is("xy|bb");
+    vim("|aa bb").keys("cwxy").is("xy| bb");
   });
 
   it("cl, ch, and the cursor at a line end", () => {
@@ -141,7 +104,7 @@ describe("c with motions and counts", () => {
 describe("what c stores", () => {
   it('a small change goes to "-, lines go to "1', () => {
     expect(vim("|abc def").keys("cw<Esc>").register("-")).toEqual(
-      char(["abc "]),
+      char(["abc"]),
     );
     const v = vim("|a\nb").keys("cc<Esc>");
     expect(v.register("1")).toEqual(line(["a"]));
@@ -149,7 +112,7 @@ describe("what c stores", () => {
   });
 
   it('"a names a register; "_ keeps nothing', () => {
-    expect(vim("|a b").keys('"acw<Esc>').register("a")).toEqual(char(["a "]));
+    expect(vim("|a b").keys('"acw<Esc>').register("a")).toEqual(char(["a"]));
     expect(vim("|a b").keys('"_cw<Esc>').register('"')).toBeUndefined();
   });
 });
@@ -157,13 +120,13 @@ describe("what c stores", () => {
 describe("c at N cursors", () => {
   it("cw types at every cursor, one value each, one undo step", () => {
     const v = vim("|aa bb\n|cc dd\n‖ee ff").keys("cwX<Esc>");
-    v.is("|Xbb\n|Xdd\n‖Xff");
-    expect(v.register("-")).toEqual(char(["aa "], ["cc "], ["ee "]));
+    v.is("|X bb\n|X dd\n‖X ff");
+    expect(v.register("-")).toEqual(char(["aa"], ["cc"], ["ee"]));
     v.keys("u").is("|aa bb\n|cc dd\n‖ee ff");
   });
 
   it("cc at N cursors, and . repeats", () => {
     vim("|a\nb\n‖c").keys("ccX<Esc>").is("|X\nb\n‖X");
-    vim("|aa bb cc\n|dd ee ff").keys("cwX<Esc>w.").is("Xbb ‖X\nXee |X");
+    vim("|aa bb cc\n|dd ee ff").keys("cwX<Esc>w.").is("X ‖X cc\nX |X ff");
   });
 });

@@ -1,5 +1,6 @@
 /** The LSP trace's page side: the copy and its level, the rows, the pairs, the transcript. */
 
+import { nextMoment } from "../../../model/waiting.testKit";
 import { describe, expect, it } from "vitest";
 
 import type {
@@ -411,8 +412,6 @@ class FakeHosts implements TraceHosts {
   }
 }
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-
 describe("the page's copy", () => {
   it("is on while a view is open or the setting says so, and reads the records when it turns on", async () => {
     const hosts = new FakeHosts();
@@ -425,7 +424,7 @@ describe("the page's copy", () => {
     store.connected("machine");
     const close = store.open();
     expect(hosts.levels).toEqual([{ on: true, full: [] }]);
-    await flush();
+    await nextMoment();
     expect(store.streams().map((one) => one.entries.length)).toEqual([1]);
     // What a host adds: a line already had replaces it.
     store.entries("machine", [
@@ -481,7 +480,7 @@ describe("the page's copy", () => {
     });
     store.connected("ui");
     store.open();
-    await flush();
+    await nextMoment();
     store.entries("ui", [
       {
         server: "copilot",
@@ -515,7 +514,7 @@ describe("the page's copy", () => {
     });
     store.connected("machine");
     store.open();
-    await flush();
+    await nextMoment();
     store.entries("machine", [
       {
         server: "gopls",
@@ -532,7 +531,7 @@ describe("the page's copy", () => {
       },
     ]);
     store.connected("machine");
-    await flush();
+    await nextMoment();
     expect(hosts.reads).toEqual([undefined, "machine"]);
     expect(
       store.streams().map((one) => one.entries.map((e) => e.text)),

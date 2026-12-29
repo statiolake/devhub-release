@@ -17,16 +17,22 @@
  * branch.
  */
 
+import { aWorkspaceId } from "../../../model/ids.testKit";
+import type { WorkspaceWire } from "../../../ipc/appShell";
+import { bareSnapshot } from "../../snapshot.fixture";
+import type { WorkspaceRepositories } from "../../../model/workspaceRepository";
 import { knownItem, pullState } from "../../../model/github.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../../ipc/appShell";
-import type { RepositoryStatusWire } from "../../../ipc/repositoryStatus";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import {
+  agentRow,
+  workspaceRow,
+  scratchWorkspace,
+} from "../../../ipc/appShell.testKit";
 import { fakeOf } from "../../../model/fake.testKit";
 
 window.devhub = {
@@ -48,7 +54,7 @@ afterEach(() => {
 });
 
 function mount(
-  workspace: Record<string, unknown>,
+  workspace: WorkspaceWire,
   repository?: Record<string, unknown>,
   agentProfiles: Record<string, unknown> = {
     availability: "available",
@@ -64,20 +70,13 @@ function mount(
     usageLimits: { clis: [] },
     repositoryStatus: {
       workspaces: repository ? [repository] : [],
-    } as unknown as RepositoryStatusWire,
+    } as unknown as WorkspaceRepositories,
     appearance: undefined,
     board: undefined,
   });
-  const snapshot = {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
-    selection: { context: ON_SCRATCH },
-    sidebar: { width: 248 },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
+  const snapshot = bareSnapshot({
     workspaces: [scratchWorkspace(), workspace],
-  } as unknown as AppSnapshotWire;
+  });
   render(
     <SidebarContext.Provider value={value}>
       <Sidebar snapshot={snapshot} />
@@ -85,29 +84,14 @@ function mount(
   );
 }
 
-const REMOTE = {
-  id: "w-1",
-  label: "api",
+const REMOTE = workspaceRow("w-1", "api", {
   location: { kind: "ssh", host: "build.example.com" },
   root: "/srv/api",
   displayRoot: "/srv/api",
   key: "ssh://build.example.com/srv/api",
-  state: { kind: "available" },
-  pinned: true,
-  close: { kind: "idle" },
-  canCreateAgent: true,
-  agents: [],
-};
+});
 
-const LOCAL = {
-  ...REMOTE,
-  label: "widget",
-  location: { kind: "local" },
-  root: "/projects/widget",
-  displayRoot: "/projects/widget",
-  key: "/projects/widget",
-  canCreateAgent: true,
-};
+const LOCAL = workspaceRow("w-1", "widget");
 
 describe("a Workspace row that is not open", () => {
   const row = () =>
@@ -186,10 +170,10 @@ describe("a Workspace row whose folder is on another machine", () => {
     // quiet note; the number is only in the hover.
     expect(screen.queryByText("#128")).toBeNull();
     expect(
-      document.querySelector(".row-issue-title.is-issue-open"),
+      document.querySelector('.row-issue-title[data-mark="issueOpen"]'),
     ).toHaveAttribute("aria-label", "Issue #128、オープン: Tidy the widget");
     expect(
-      document.querySelector(".row-link-button.is-pr-open"),
+      document.querySelector('.row-link-button[data-mark="pullRequest"]'),
     ).toHaveAttribute(
       "aria-label",
       "プルリクエスト #131、オープン: Tidy the widget",
@@ -268,14 +252,10 @@ describe("a Workspace row whose folder is on another machine", () => {
         ...REMOTE,
         silence: { since: Date.now(), doing: "connecting" },
         agents: [
-          {
-            id: "a-1",
+          agentRow("a-1", aWorkspaceId("w-1"), {
             name: "Claude",
             drawn: { status: "unknown", unread: undefined },
-            close: { kind: "idle" },
-            presentation: "gui",
-            profile: { id: "claude", kind: "claude", chosenModel: undefined },
-          },
+          }),
         ],
       },
       repository,

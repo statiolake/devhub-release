@@ -22,11 +22,13 @@
  * here is not news: it is not the process running any more.
  */
 
+import { limitLength } from "../../model/amounts.js";
+import { endedAs } from "../../model/endedWords.js";
+import type { HelperServiceName } from "./helpers.js";
 import { Listeners } from "../../model/listeners.js";
-import { join } from "node:path";
 import { HELPER_RESTARTS, RestartBudget } from "../../model/restartBudget.js";
 import { electron } from "../electron.js";
-import { APP_ROOT } from "../shell/appRoot.js";
+import { builtPath } from "../shell/appRoot.js";
 
 /** A port's end that is handed to a process or a page; Electron's `MessagePortMain`. */
 export type TransferablePort = object;
@@ -47,13 +49,13 @@ export type HelperLauncher<To, From> = () => HelperProcess<To, From>;
  * module: its loader, beside main's (`scripts/build-main-bundles.mjs`).
  */
 export function helperEntry(name: string): string {
-	return join(APP_ROOT, "out", "bundle", `${name}.js`);
+	return builtPath("bundles", `${name}.js`);
 }
 
 /** `entry` as an Electron utility process. */
 export function utilityProcess<To, From>(
 	entry: string,
-	serviceName: string,
+	serviceName: HelperServiceName,
 ): HelperLauncher<To, From> {
 	return () => {
 		const child = electron.utilityProcess.fork(entry, [], {
@@ -175,8 +177,8 @@ export class SupervisedProcess<To, From> {
 		const { restarts, windowMs } = HELPER_RESTARTS;
 		this.#log(
 			this.#gaveUp
-				? `ended with exit code ${String(code)}, ${String(restarts + 1)} times in ${String(windowMs / 1000)} seconds; ${follows.givenUp}`
-				: `ended with exit code ${String(code)}; ${follows.again}`,
+				? `ended with ${endedAs({ code })}, ${String(restarts + 1)} times in ${limitLength(windowMs, "en")}; ${follows.givenUp}`
+				: `ended with ${endedAs({ code })}; ${follows.again}`,
 		);
 		this.#options.ended({ how: "died", code, givenUp: this.#gaveUp });
 		if (this.#gaveUp) {

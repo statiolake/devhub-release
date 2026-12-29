@@ -3,6 +3,7 @@
  * Scratch: today's daily folder, an ordinary Workspace.
  */
 
+import { drawnWorkspaceOrder } from "./drawnOrder.js";
 import { randomUUID } from "node:crypto";
 import type { AppSnapshotWire } from "../ipc/appShell.js";
 import { AppModel } from "./appModel.js";
@@ -11,7 +12,7 @@ import { agentId, workspaceId, type WorkspaceId } from "./ids.js";
 import { Workspace } from "./workspace.js";
 import { workspaceLocation } from "./location.js";
 import { confirmationId, type AppReadiness } from "./intents.js";
-import { drawnWorkspaceOrder, snapshotWire } from "./wire.js";
+import { snapshotWire } from "../main/shell/snapshotWire.js";
 
 /** Where the tests' Scratch lives. Not a real folder; nothing touches it. */
 export const SCRATCH_PATH = "/scratch-test/junk/20260923";
@@ -39,7 +40,7 @@ export function scratchModel(path: string = SCRATCH_PATH): AppModel {
 }
 
 /**
- * A model as the pages are sent it, git having answered about none of its
+ * A model as the pages are sent it, DevHub ready, git having answered about none of its
  * folders.
  */
 export function wireOf(

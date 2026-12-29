@@ -3,6 +3,10 @@
  * and what it asks (`requests`, `answer`, `forward`).
  */
 
+import {
+	PRESS_GOES_TO_THE_CLI,
+	seeItsRequests,
+} from "../../../../model/ruleCards.js";
 import { taskMark } from "../../../../model/orchestrationIds.js";
 import {
 	choiceAnswered,
@@ -14,20 +18,29 @@ import { escalationRef } from "../../../../model/raised.js";
 import type { Agent } from "../../../../model/agent.js";
 import { permissionMarks } from "../../../../model/condition.js";
 import {
+	LOOP_STOP_LINE,
 	loopFacts,
 	loopStatusWords,
 	type LoopRequest,
+	liveLoop,
 } from "../../../../model/agentLoop.js";
 import type { TellPorts, TellAnswer } from "../ports.js";
 import { type TellConversation } from "../conversation.js";
 import type { TellMemory } from "../memory.js";
 import type { VerbTable, TellCall } from "../call.js";
 import { Refusal } from "../../../../model/refusal.js";
-import { entryView, failureKey } from "../words/conversation.js";
-import { unfollowedTold } from "../words/agent.js";
+import { entryView } from "../words/conversation.js";
+import {
+	openRequestsNote,
+	unfollowedTold,
+	failureKey,
+} from "../words/agent.js";
 import { callerKey, openedTerminalNote } from "../caller.js";
 import type { TellCommand } from "../command.js";
-import { DEFAULT_READ_LAST } from "../../../../model/verbCards.js";
+import {
+	DEFAULT_READ_LAST,
+	NEEDS_QUESTION,
+} from "../../../../model/verbCards.js";
 import { turnReadable } from "../../../../model/turns.js";
 import { type GoalRequest, goalRefused } from "../../../../model/goal.js";
 import {
@@ -37,6 +50,7 @@ import {
 	questionAnswer,
 	partsOfLoose,
 	requestKind,
+	numberedChoices,
 } from "../words/request.js";
 import type { PendingRequest } from "../../../../model/conversation.js";
 import { grantToggleName } from "../../../../model/commands.js";
@@ -160,7 +174,7 @@ async function read(
 	return {
 		message: [
 			...lines,
-			`-- ${agent.name}: ${status}, turn ${conversation.turn()}${requests > 0 ? `、開いている依頼 ${String(requests)} 件` : ""}; cursor ${cursor}`,
+			`-- ${agent.name}: ${status}, turn ${conversation.turn()}${openRequestsNote(requests)}; cursor ${cursor}`,
 		].join("\n"),
 		data: {
 			agentId: agent.id,
@@ -238,10 +252,10 @@ async function send(
 					: reach === "resumable"
 						? `${kept}メンバーが開いていないので、DevHub がこの言葉でセッションを再開します。`
 						: reach === "unfollowed"
-							? `${kept}DevHub は ${agent.name} を追っていません (管理下でないか、追えない種類です)。追えるようになるまで言葉はタスクで待ちます。`
+							? `${kept}DevHub は ${agent.name} を追っていません (管理下でないか、追えない種類です)。追えるようになるまで${WORDS_WAIT}`
 							: reach === "sessionsNotRead"
-								? `${kept}DevHub は起動したばかりで、開いているエージェントのセッションをまだ読んでいません。読み終えるまで言葉はタスクで待ちます。`
-								: `${kept}タスクには DevHub が届けられる動いているエージェントがいません。いるようになるまで言葉はタスクで待ちます。`,
+								? `${kept}DevHub は起動したばかりで、開いているエージェントのセッションをまだ読んでいません。読み終えるまで${WORDS_WAIT}`
+								: `${kept}タスクには DevHub が届けられる動いているエージェントがいません。いるようになるまで${WORDS_WAIT}`,
 			data: {
 				agentId: agent.id,
 				task,
@@ -292,6 +306,9 @@ async function interrupt(
 	};
 }
 
+/** Where words stay that nobody can be given yet. */
+const WORDS_WAIT = "言葉はタスクで待ちます。";
+
 /**
  * Ask on the side (`/btw`): answered from the Agent's conversation, which
  * neither stops nor learns of it. The line waits for the answer.
@@ -304,7 +321,7 @@ async function ask(
 ): Promise<TellAnswer> {
 	const agent = call.agent(name);
 	const question = text.trim();
-	if (question === "") throw new Refusal("--text に質問を付けてください。");
+	if (question === "") throw new Refusal(`${NEEDS_QUESTION}。`);
 	mayAsk(ports, call, agent);
 	const conversation = await guiConversation(ports, agent);
 	const outcome = await conversation.aside(
@@ -436,9 +453,9 @@ async function loop(
 	const now = conversation.loopNow();
 	return {
 		message:
-			now === undefined || now.ended !== undefined
+			liveLoop(now) === undefined || now === undefined
 				? `${agent.name} の繰り返しを止めました。`
-				: `${agent.name} の繰り返し: ${loopStatusWords(now)} · ${loopFacts(now, Date.now())}。止めるには ${own ? "devhub --tell agent loop stop" : `devhub --tell agent loop ${agent.id} stop`}。`,
+				: `${agent.name} の繰り返し: ${loopStatusWords(now)} · ${loopFacts(now, Date.now())}。止めるには ${own ? LOOP_STOP_LINE : `devhub --tell agent loop ${agent.id} stop`}。`,
 		data: { agentId: agent.id, loop: now ?? null },
 	};
 }
@@ -481,7 +498,7 @@ async function answer(
 		.find((each) => each.id === command.request);
 	if (!request)
 		throw new Refusal(
-			`${agent.name} に開いている依頼 ${command.request} はありません。devhub --tell agent requests ${agent.id} で確かめてください。`,
+			`${agent.name} に開いている依頼 ${command.request} はありません。${seeItsRequests(agent.id)}`,
 		);
 	if (request.subject.kind !== "question")
 		return answerPermission(ports, call, command, agent, conversation, request);
@@ -540,16 +557,16 @@ async function answerPermission(
 	);
 	if (answered === undefined)
 		throw new Refusal(
-			`${agent.name} の許可の確認 ${request.id} にマスターはまだ答えていません。そのままにしてください。待つ間 DevHub がマスターに上げます (メンバーのタスクで、その枠が埋まっていればそのための追跡タスクで)。マスターがボタンで答えれば DevHub がそのまま CLI に渡します。言葉で答えたときだけあなたに届くので、そのとき agent answer で渡してください。`,
+			`${agent.name} の許可の確認 ${request.id} にマスターはまだ答えていません。そのままにしてください。待つ間 DevHub がマスターに上げます (メンバーのタスクで、その枠が埋まっていればそのための追跡タスクで)。${PRESS_GOES_TO_THE_CLI}。言葉で答えたときだけあなたに届くので、そのとき agent answer で渡してください。`,
 		);
 	if (command.questions !== undefined || command.options.length !== 1)
 		throw new Refusal(
-			`許可の確認には --option <n> を 1 つ付けてください: ${request.choices.map((one, index) => `${String(index + 1)}. ${one.label}`).join(", ")}。`,
+			`許可の確認には --option <n> を 1 つ付けてください: ${numberedChoices(request.choices).join(", ")}。`,
 		);
 	const choice = request.choices[command.options[0]! - 1];
 	if (choice === undefined)
 		throw new Refusal(
-			`--option ${String(command.options[0])} は選択肢にありません: ${request.choices.map((one, index) => `${String(index + 1)}. ${one.label}`).join(", ")}。`,
+			`--option ${String(command.options[0])} は選択肢にありません: ${numberedChoices(request.choices).join(", ")}。`,
 		);
 	const pressed = choiceAnswered(answered.answer, request.choices);
 	if (pressed !== undefined && choice !== pressed)

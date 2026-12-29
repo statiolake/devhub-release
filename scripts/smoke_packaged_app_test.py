@@ -25,6 +25,7 @@ import time
 import unittest
 from pathlib import Path
 
+from built_app import built_outputs, version_problem
 from owned_process import Session
 from smoke_packaged_app import (
 	NODE_BUILDS,
@@ -196,12 +197,11 @@ class AppLayout(unittest.TestCase):
 		path.write_text(text)
 
 	def lay_out(self) -> None:
-		self.write("package.json", '{"main": "out/main/main.js"}')
+		self.write("package.json", '{"main": "out/bundle/main.js"}')
 		self.write("product.json", '{"commit": "abc"}')
 		for relative in (
 			"out/main/main.js",
-			"out/vt/ghostty-vt.wasm",
-			"dist/shell/index.html",
+			*(str(one.relative_to(self.app)) for one in built_outputs(self.app)),
 			"node_modules/node-pty/prebuilds/linux-x64/pty.node",
 		):
 			self.write(relative)
@@ -237,6 +237,15 @@ class AppLayout(unittest.TestCase):
 				"platforms": platforms,
 			}
 		self.write("out/host-tools/manifest.json", json.dumps({"tools": tools}))
+
+	def test_names_a_tool_of_another_version(self) -> None:
+		self.lay_out()
+		self.write("product.json", '{"opensshVersion": "10.6p2"}')
+		for said, right in (("OpenSSH_10.6p2, LibreSSL 4.4.1", True), ("OpenSSH_10.6p21, LibreSSL 4.4.1", False)):
+			self.write("out/openssh/bin/ssh", f"#!/bin/sh\necho '{said}' >&2\n")
+			problem = version_problem(self.app, "openssh")
+			self.assertEqual(problem is None, right, problem)
+		self.assertIn("product.json pins OpenSSH_10.6p2", problem)
 
 	def test_names_a_host_tool_that_is_missing_or_damaged(self) -> None:
 		self.lay_out()

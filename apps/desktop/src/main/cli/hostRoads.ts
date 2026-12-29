@@ -8,8 +8,8 @@
  * is about itself. A container has no `devhub`, so no road.
  */
 
+import { sha256Hex } from "../../model/sha256.js";
 import type { MachineId } from "../../model/machineId.js";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { chooseSocketDirectory } from "../runtime/socketDirectory.js";
 import {
@@ -20,9 +20,13 @@ import {
 import type { DevhubStart } from "./devhubStart.js";
 import { isThisMachine } from "../../model/machineId.js";
 
+/** How much of its machine's hash names a socket. */
+const HASH_LENGTH = 12;
+const socketNamed = (hash: string): string => `${hash}.sock`;
+
 /** The name of `machine`'s socket: short, and the same in every run. */
 function roadName(machine: MachineId): string {
-	return `${createHash("sha256").update(machine).digest("hex").slice(0, 12)}.sock`;
+	return socketNamed(sha256Hex(machine, HASH_LENGTH));
 }
 
 export interface HostRoadsPorts {
@@ -73,7 +77,7 @@ export class HostRoads {
 			userDataDirectory: this.#ports.userDataPath,
 			home: this.#ports.home,
 			folder: "hosts",
-			longest: `${"0".repeat(12)}.sock`,
+			longest: socketNamed("0".repeat(HASH_LENGTH)),
 			use: { message: "host control", shown: "ホストの devhub が使う" },
 		});
 		if (refusal !== undefined) throw refusal;

@@ -6,21 +6,22 @@
  * them (`answerNoticeCalls`).
  */
 
-import {
-	agentId as parseAgentId,
-	workspaceId as parseWorkspaceId,
-} from "../../model/ids.js";
 import { shellDocument } from "./shellWindow.js";
 import { allPanes } from "../../model/layoutShape.js";
-import { holdsPage, pageKindWords, pageOfKey } from "../../model/pageKinds.js";
+import {
+	holdsPage,
+	pageKindWords,
+	pageOfKey,
+	agentOnPage,
+} from "../../model/pageKinds.js";
 import { PageNoticeRelay, type PageNoticeDocument } from "./pageNoticeRelay.js";
 import { Refusal } from "../../model/refusal.js";
 import type { Notices } from "./notices.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import type { TreeLayout } from "../pane/treeLayout.js";
-import type { UserIntent } from "../../model/intents.js";
-import { type PageIpc, answerCalls } from "../pageIpc.js";
+import { workspaceIdWritten, type WorkspaceId } from "../../model/ids.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import type { NoticeBoard } from "./noticeBoard.js";
 import { type NoticeSettingsWire, NOTICE_CALLS } from "../../ipc/notices.js";
 import { PAGE_NOTICE_CALLS } from "../../ipc/pageNotices.js";
@@ -35,12 +36,10 @@ export interface PageNoticesPorts {
 	readonly inView: (page: string) => boolean;
 	/** Every Workspace's tree of panes. */
 	readonly layout: () => Pick<TreeLayout, "current" | "focus">;
-	/** An intent, answered once everything it started has ended. */
-	readonly dispatch: (intent: UserIntent) => Promise<unknown>;
 	/** Put DevHub in front of whatever the person was looking at. */
 	readonly bringToFront: () => void;
-	/** The keyboard on what is on screen. */
-	readonly placeKeyboardOnSurface: () => void;
+	/** The Workspace in front, with the keys on what it shows. */
+	readonly keysTo: (workspaceId: WorkspaceId) => Promise<void>;
 }
 
 /** What the window's pages say of themselves, as DevHub's notices. */
@@ -71,22 +70,22 @@ export class PageNotices {
 	 */
 	#pageNoticeName(page: string): string {
 		const workspaces = this.#ports.snapshot().workspaces;
-		const labelOf = (id: string): string =>
+		const labelOf = (id: WorkspaceId): string =>
 			workspaces.find((one) => one.id === id)?.label ?? id;
 		const region = pageOfKey(page);
 		if (region !== undefined) {
 			const workspace = labelOf(region.workspaceId);
-			if (region.of === "agent") {
-				const name = this.#ports
-					.model()
-					.agentLabelIfOpen(parseAgentId(region.page));
+			const agentId = agentOnPage(region);
+			if (agentId !== undefined) {
+				const name = this.#ports.model().agentLabelIfOpen(agentId);
 				if (name !== undefined) return `${name}（${workspace}）`;
 			}
 			return `${workspace} の${pageKindWords(region.of)}`;
 		}
 		const status = /^status:([^:]+):(.+)$/u.exec(page);
-		if (status !== null)
-			return `${labelOf(status[1] ?? "")} の ${status[2] ?? ""}`;
+		const workspace = workspaceIdWritten(status?.[1]);
+		if (status !== null && workspace !== undefined)
+			return `${labelOf(workspace)} の ${status[2] ?? ""}`;
 		throw new Error(`a page notice is about ${page}, which is no page`);
 	}
 
@@ -101,9 +100,9 @@ export class PageNotices {
 		// An extension's status card is in front with the window: it is open
 		// while it declares anything.
 		if (region === undefined) return;
-		const workspaceId = parseWorkspaceId(region.workspaceId);
+		const workspaceId = region.workspaceId;
 		const layout = this.#ports.layout().current(workspaceId);
-		const pane = (layout === undefined ? [] : allPanes(layout)).find((one) =>
+		const pane = allPanes(layout).find((one) =>
 			region.of === "browser"
 				? one.id === region.page
 				: holdsPage(one, region.of, region.page),
@@ -113,13 +112,7 @@ export class PageNotices {
 				`${pageKindWords(region.of)}はもうこのワークスペースのペーンにありません。`,
 			);
 		await this.#ports.layout().focus(workspaceId, pane.id);
-		if (this.#ports.model().selectedWorkspaceId() !== workspaceId)
-			await this.#ports.dispatch({
-				type: "select_context",
-				context: { kind: "workspace", workspaceId },
-				reason: "explicit",
-			});
-		this.#ports.placeKeyboardOnSurface();
+		await this.#ports.keysTo(workspaceId);
 	}
 
 	/** What is on screen may have moved (`PageNoticeRelay.moved`). */
@@ -152,7 +145,7 @@ export class PageNotices {
 	 * (`pageNoticeRelay.ts`), DevHub's notices for as long as it declares
 	 * them, gone with the document.
 	 */
-	answer(ipc: Pick<PageIpc, "handle" | "on">): void {
+	answer(ipc: PageAnswers): void {
 		answerCalls(
 			ipc,
 			PAGE_NOTICE_CALLS,
@@ -194,7 +187,7 @@ export class PageNotices {
  * is on screen, for how long.
  */
 export function answerNoticeCalls(
-	ipc: Pick<PageIpc, "handle" | "on">,
+	ipc: PageAnswers,
 	board: Pick<NoticeBoard, "act" | "hide" | "seen" | "toasts">,
 	settings: () => NoticeSettingsWire,
 ): void {

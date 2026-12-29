@@ -22,6 +22,8 @@
  * `n` `N`, draw again.
  */
 
+import { firstHolding } from "../../../model/firstHolding";
+import type { SearchKind } from "../cmdline";
 import type { LineSpan } from "../lineSpans";
 import type { Lines, TextBuffer } from "../buffer";
 import type { ExecutorServices } from "../services";
@@ -37,7 +39,7 @@ import type {
 import { wrapscan } from "../options/search";
 import { hlsearch, incsearch } from "../options/hlsearch";
 import { defineAction, defineEx, defineHook, defineState } from "../registry";
-import { comparePos, range } from "../types";
+import { comparePos, range, rangeStart } from "../types";
 import {
   findMatch,
   lastSearch,
@@ -49,6 +51,7 @@ import {
   type TypedCount,
   type LastSearch,
   type Match,
+  isSearchable,
 } from "../search";
 
 /** What the highlights read and draw on: every command context has it. */
@@ -144,7 +147,7 @@ export function searchHighlights(
   const last = host.get(lastSearch);
   if (!host.option(hlsearch) || last === undefined) return [];
   if (host.get(switchedOff) === last) return [];
-  if (last.pattern === "" || regexError(last.pattern) !== undefined) return [];
+  if (!isSearchable(last.pattern)) return [];
   return matchesIn(
     host.buffer,
     last.pattern,
@@ -216,6 +219,23 @@ export function followScroll(host: HighlightHost): void {
   drawIfChanged(host);
 }
 
+/** The match `<CR>` would go to from `from`. */
+const searched = (
+  host: Pick<HighlightHost, "buffer" | "option">,
+  pattern: string,
+  matchCase: boolean,
+  from: Pos,
+  delimiter: SearchKind,
+) =>
+  findMatch(
+    host.buffer,
+    pattern,
+    matchCase,
+    from,
+    delimiter === "?",
+    host.option(wrapscan),
+  );
+
 /**
  * What `editor.incremental_search` shows for the command line `text` typed after `/`
  * (`delimiter` "/") or `?`, with the cursor at `from`: the match the search
@@ -226,20 +246,13 @@ export function followScroll(host: HighlightHost): void {
 export function incsearchPreview(
   host: HighlightHost,
   text: string,
-  delimiter: "/" | "?",
+  delimiter: SearchKind,
   from: Pos,
 ): { current: Range; all: Range[] } | undefined {
   const { pattern } = splitSearchOffset(text, delimiter);
-  if (pattern === "" || regexError(pattern) !== undefined) return undefined;
+  if (!isSearchable(pattern)) return undefined;
   const matchCase = matchCaseFor(host, { pattern });
-  const found = findMatch(
-    host.buffer,
-    pattern,
-    matchCase,
-    from,
-    delimiter === "?",
-    host.option(wrapscan),
-  );
+  const found = searched(host, pattern, matchCase, from, delimiter);
   if (found === undefined) return undefined;
   // The others where the view will be: around the match it scrolls to.
   const at = found.match.start.lineNumber;
@@ -274,7 +287,7 @@ const SEARCH_COUNT_LINES = 200_000;
 export function typedSearchCount(
   host: Pick<HighlightHost, "buffer" | "option">,
   text: string,
-  delimiter: "/" | "?",
+  delimiter: SearchKind,
   from: Pos,
 ): TypedCount | undefined {
   const { pattern } = splitSearchOffset(text, delimiter);
@@ -285,14 +298,7 @@ export function typedSearchCount(
   const matchCase = matchCaseFor(host, { pattern });
   const all = allMatches(host.buffer, pattern, matchCase);
   if (all.length === 0) return { kind: "count", index: 0, total: 0 };
-  const found = findMatch(
-    host.buffer,
-    pattern,
-    matchCase,
-    from,
-    delimiter === "?",
-    host.option(wrapscan),
-  );
+  const found = searched(host, pattern, matchCase, from, delimiter);
   const index =
     found === undefined
       ? 0
@@ -324,8 +330,7 @@ export function activeSearchCount(
 ): SearchCount | undefined {
   const last = host.get(lastSearch);
   if (last === undefined || host.get(switchedOff) === last) return undefined;
-  if (last.pattern === "" || regexError(last.pattern) !== undefined)
-    return undefined;
+  if (!isSearchable(last.pattern)) return undefined;
   if (host.buffer.getLineCount() > SEARCH_COUNT_LINES) return undefined;
   const matchCase = matchCaseFor(host, last);
   const key = JSON.stringify([
@@ -344,14 +349,12 @@ export function activeSearchCount(
     counted.set(host.buffer, kept);
   }
   const starts = kept.starts;
-  let low = 0;
-  let high = starts.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (comparePos(starts[mid]!, head) <= 0) low = mid + 1;
-    else high = mid;
-  }
-  return { pattern: last.pattern, index: low, total: starts.length };
+  const index = firstHolding(
+    0,
+    starts.length,
+    (at) => comparePos(starts[at]!, head) > 0,
+  );
+  return { pattern: last.pattern, index, total: starts.length };
 }
 
 /**
@@ -364,7 +367,7 @@ export function activeSearchCount(
 export function showIncsearch(
   host: HighlightHost,
   text: string,
-  delimiter: "/" | "?",
+  delimiter: SearchKind,
   from: Pos,
 ): Pos | undefined {
   if (!host.option(incsearch)) return undefined;
@@ -374,12 +377,7 @@ export function showIncsearch(
     host.view.setHighlights("search", preview ? preview.all : []);
     host.set?.(drawn, undefined);
   }
-  return preview
-    ? {
-        lineNumber: preview.current.startLineNumber,
-        column: preview.current.startColumn,
-      }
-    : undefined;
+  return preview ? rangeStart(preview.current) : undefined;
 }
 
 /** The command line ended (`<CR>` or `<Esc>`): drop the preview and draw `editor.highlight_search` for the last search. */

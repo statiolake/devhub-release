@@ -7,9 +7,9 @@
  * read.
  */
 
-import type { KeyStateWire } from "../../ipc/appShell.js";
+import type { ApiCredit } from "../../model/tokenUsage.js";
+import type { KeyState } from "../../model/apiKey.js";
 import type { ApiUsageLineWire } from "../../ipc/usageLimits.js";
-import type { ApiCreditWire } from "../../ipc/tokenUsage.js";
 import { apiBar } from "./apiBar.js";
 import type { ApiKeySource } from "./apiKeySource.js";
 import { apiAllowance } from "./apiSpend.js";
@@ -18,11 +18,11 @@ export interface ApiLineFacts {
 	/** `[claude] api_switch`: off, there is no API part at all. */
 	readonly apiSwitch: boolean;
 	/** What is known of the API key (`KeyProbe`): undefined, none named, or nothing yet. */
-	readonly key: KeyStateWire | undefined;
+	readonly key: KeyState | undefined;
 	/** The first of `[claude] api_keys`: undefined, none listed. */
 	readonly apiKey: ApiKeySource | undefined;
 	readonly limitUsd: number;
-	readonly credit: ApiCreditWire;
+	readonly credit: ApiCredit;
 }
 
 export function apiUsageLine(

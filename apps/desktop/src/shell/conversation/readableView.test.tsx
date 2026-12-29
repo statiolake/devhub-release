@@ -8,7 +8,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   EMPTY_SESSION,
   type ConversationEvent,
@@ -16,10 +16,9 @@ import {
 } from "../../model/conversation";
 import { shownPath } from "../../model/toolCallWords";
 import { diffRows } from "./patch";
-import { draw, entry, installResizeObserver } from "./surface.testKit";
+import { draw, entry } from "./surface.testKit";
 import { entryEvent, tool, foldedTranscript } from "./transcripts.fixture";
 
-beforeAll(installResizeObserver);
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();

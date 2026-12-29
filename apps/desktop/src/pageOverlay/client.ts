@@ -1,3 +1,4 @@
+import { preloaded } from "../shell/bridge";
 import type { PageOverlayApi } from "../ipc/pageOverlay";
 
 declare global {
@@ -8,11 +9,9 @@ declare global {
 
 /** Everything the overlay is for, as its preload built it. */
 export function createPageOverlayClient(): PageOverlayApi {
-  const api = window.devhubPageOverlay;
-  if (!api) {
-    throw new Error(
-      "a page's overlay was loaded without its preload: window.devhubPageOverlay is missing",
-    );
-  }
-  return api;
+  return preloaded(
+    window.devhubPageOverlay,
+    "a page's overlay",
+    "devhubPageOverlay",
+  );
 }

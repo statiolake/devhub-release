@@ -9,11 +9,18 @@
  * on its text as the program writes and as the rows are numbered anew.
  */
 
+import { clamp } from "../../model/clamp.js";
 import type { ControlToPage } from "../../ipc/terminalControl.js";
 import { foundOnLine, type FoundAt } from "../../model/terminalFind.js";
-import { lineTop, type Rows } from "../../model/terminalSelection.js";
-import type { FindOptions } from "../../model/find.js";
+import { before, lineTop, type Rows } from "../../model/terminalSelection.js";
+import { SEARCH_SLICE_MS, type FindOptions } from "../../model/find.js";
 import type { VtPane } from "./vt/libghosttyVt.js";
+
+/** The clock: the process's, or a test's. */
+export interface Timers {
+	set(fn: () => void, ms: number): unknown;
+	clear(handle: unknown): void;
+}
 
 export interface PtyFindPorts {
 	readonly engine: () => VtPane | undefined;
@@ -21,15 +28,10 @@ export interface PtyFindPorts {
 	readonly post: (message: ControlToPage) => void;
 	/** Move the view by rows, down positive. */
 	readonly scroll: (lines: number) => void;
-	readonly timers: {
-		set(fn: () => void, ms: number): unknown;
-		clear(handle: unknown): void;
-	};
+	readonly timers: Timers;
 	readonly now: () => number;
 }
 
-/** How long one slice of the search takes at most. */
-const SLICE_MS = 4;
 /** How long the output rests before what it wrote is searched, at least. */
 const SETTLE_MS = 250;
 /** …and how much of the time a terminal that never rests is searched: one part in this many. */
@@ -187,7 +189,7 @@ export class PtyFind {
 		this.#stale = false;
 		const rows = this.#ports.rows(engine);
 		const last = engine.screenRows - 1;
-		let middle = Math.max(0, Math.min(this.#origin, last));
+		let middle = clamp(this.#origin, 0, last);
 		// A line that wraps is searched whole.
 		while (middle < last && rows.wrapped(middle)) middle++;
 		this.#run = {
@@ -205,7 +207,7 @@ export class PtyFind {
 		if (run === undefined || this.#ended) return;
 		const began = this.#ports.now();
 		let at = stretchLeft(run);
-		while (at !== undefined && this.#ports.now() - began < SLICE_MS) {
+		while (at !== undefined && this.#ports.now() - began < SEARCH_SLICE_MS) {
 			const top = lineTop(run.rows, at.next);
 			const line = foundOnLine(
 				run.rows,
@@ -256,9 +258,7 @@ export class PtyFind {
 		const at = this.#current?.start;
 		if (at === undefined) return;
 		this.#current =
-			found.find(
-				({ start }) => start.y < at.y || (start.y === at.y && start.x <= at.x),
-			) ?? found.at(-1);
+			found.find(({ start }) => !before(at, start)) ?? found.at(-1);
 	}
 
 	/** Make `match` current and bring it on screen, to its middle when it is not. */

@@ -5,7 +5,10 @@
  * (`forget`).
  */
 
+import { primaryOf } from "../core/types";
+import { isSearchLine, type CmdlineKind } from "../core/cmdline";
 import type { SearchCount } from "../core/search";
+import { isLargeModel } from "../monaco/options";
 import { ownBuffer } from "../session/ownBuffers";
 import type { GitMarks } from "./gitMarks";
 import type { LayoutRect } from "../../model/geometry";
@@ -36,7 +39,6 @@ import type { HostDocuments } from "./hostDocuments";
 import type { PageHosts } from "./hosts";
 import type { LineOwner } from "./lineOwner";
 import { invisibleMode, unscanned } from "../monaco/invisibles";
-import { isLargeModel } from "./loaded";
 import type { FloatShown, PageFloat } from "./pageFloat";
 
 /**
@@ -52,7 +54,7 @@ export interface Chrome {
   /** The whole page: the tree's area, where a float may go. */
   readonly page: LayoutRect;
   /** The command line the current engine waits for, by its first character. */
-  readonly awaited: ":" | "/" | "?" | undefined;
+  readonly awaited: CmdlineKind | undefined;
   /** What that command line starts with (`'<,'>`, or the line that failed, opened again). */
   readonly lineStart: string;
   /**
@@ -141,7 +143,7 @@ export class PageChrome {
     for (const m of drawn.mounted.values()) {
       if (!drawn.drawn(m.window)) continue;
       const set = m.engine.cursors;
-      const primary = set.cursors[set.primary].head;
+      const primary = primaryOf(set).head;
       const compared = this.editor.diskDiff.statusOf(m.window, m.buffer);
       const line = statusLine(
         s,
@@ -271,11 +273,8 @@ export class PageChrome {
     const compared = this.editor.diskDiff.statusOf(m.window, m.buffer);
     if (compared !== undefined) return compared.search;
     const line = m.engine.awaitedLine;
-    if (line === "/" || line === "?") return undefined;
+    if (isSearchLine(line)) return undefined;
     const set = m.engine.cursors;
-    return activeSearchCount(
-      this.editor.highlightHost(m),
-      set.cursors[set.primary].head,
-    );
+    return activeSearchCount(this.editor.highlightHost(m), primaryOf(set).head);
   }
 }

@@ -1,3 +1,5 @@
+import { loopTurn } from "../../../model/waiting.testKit.js";
+import { HandClock } from "../../../model/clock.testKit.js";
 import { describe, expect, it } from "vitest";
 import { sessionId } from "../../../model/ids.js";
 import type {
@@ -10,7 +12,6 @@ import {
 	type Transcript,
 } from "../../../model/conversation.js";
 import { keeperPorts } from "./keeper.testKit.js";
-import { HandClock } from "./limitResume.testKit.js";
 import { LoopKeeper, type LoopRecord } from "./loopKeeper.js";
 
 const MINUTE = 60_000;
@@ -75,13 +76,11 @@ function kept(clock = new HandClock(START), records: LoopRecord[] = []) {
 	};
 }
 
-const settle = () => new Promise<void>((done) => setImmediate(done));
-
 async function going(asked = every(10), by = PERSON) {
 	const one = kept();
 	one.begin();
 	await one.keeper.request(asked, by);
-	await settle();
+	await loopTurn();
 	return one;
 }
 
@@ -91,7 +90,7 @@ describe("when it comes", () => {
 		expect(sent).toHaveLength(1);
 		for (let run = 0; run < 2; run += 1) {
 			clock.advance(10 * MINUTE);
-			await settle();
+			await loopTurn();
 		}
 		expect(sent.map(({ at }) => (at - START) / MINUTE)).toEqual([0, 10, 20]);
 		expect(state.shown).toMatchObject({ runs: 3, due: false });
@@ -101,12 +100,12 @@ describe("when it comes", () => {
 		const { keeper, sent, clock, state } = await going();
 		state.free = false;
 		clock.advance(35 * MINUTE);
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(1);
 		expect(state.shown?.due).toBe(true);
 		state.free = true;
 		keeper.look();
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(2);
 		expect(state.shown).toMatchObject({
 			due: false,
@@ -119,7 +118,7 @@ describe("when it comes", () => {
 		clock.advance(10 * MINUTE);
 		keeper.look();
 		keeper.look();
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(2);
 	});
 
@@ -128,7 +127,7 @@ describe("when it comes", () => {
 		clock.advance(10 * MINUTE);
 		// The person's own words, while the CLI was woken.
 		state.free = false;
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(1);
 		expect(state.shown).toMatchObject({ runs: 1, due: true });
 	});
@@ -137,13 +136,13 @@ describe("when it comes", () => {
 		const { keeper, sent, clock } = await going(every(undefined));
 		await keeper.request({ action: "next", every: 20 * MINUTE }, SELF);
 		clock.advance(19 * MINUTE);
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(1);
 		clock.advance(MINUTE);
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(2);
 		clock.advance(20 * MINUTE);
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(3);
 	});
 });
@@ -154,7 +153,7 @@ describe("a restart of DevHub", () => {
 		const clock = new HandClock(START + 35 * MINUTE);
 		const { begin, sent, state } = kept(clock, before.records);
 		begin();
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(0);
 		expect(state.shown).toMatchObject({
 			due: false,
@@ -162,7 +161,7 @@ describe("a restart of DevHub", () => {
 			next: START + 40 * MINUTE,
 		});
 		clock.advance(5 * MINUTE);
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(1);
 	});
 
@@ -172,7 +171,7 @@ describe("a restart of DevHub", () => {
 		const { keeper, records } = kept(clock, before.records);
 		const kept0 = records.length;
 		keeper.look();
-		await settle();
+		await loopTurn();
 		expect(records).toHaveLength(kept0);
 	});
 });
@@ -183,10 +182,10 @@ describe("the program gone", () => {
 		keeper.programGone();
 		expect(state.shown?.paused).toBe("program");
 		clock.advance(60 * MINUTE);
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(1);
 		await keeper.request({ action: "resume" }, PERSON);
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(2);
 	});
 
@@ -216,11 +215,11 @@ describe("its end", () => {
 		const { keeper, begin, sent, clock, state } = kept();
 		begin();
 		await keeper.request(every(10, 2), PERSON);
-		await settle();
+		await loopTurn();
 		clock.advance(10 * MINUTE);
-		await settle();
+		await loopTurn();
 		clock.advance(60 * MINUTE);
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(2);
 		expect(state.shown?.ended).toBe("runs");
 	});
@@ -229,10 +228,10 @@ describe("its end", () => {
 		const { keeper, begin, sent, clock, state } = kept();
 		begin();
 		await keeper.request(every(45, 1), SELF);
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(0);
 		clock.advance(45 * MINUTE);
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(1);
 		expect(state.shown).toBeUndefined();
 	});
@@ -267,12 +266,12 @@ describe("what goes wrong", () => {
 		const { sent, clock, state } = await going();
 		state.refuse = "the machine is away";
 		clock.advance(10 * MINUTE);
-		await settle();
+		await loopTurn();
 		expect(state.shown).toMatchObject({ runs: 1, due: false });
 		expect(state.shown?.failure).toContain("the machine is away");
 		state.refuse = undefined;
 		clock.advance(10 * MINUTE);
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(2);
 		expect(state.shown?.failure).toBeUndefined();
 	});
@@ -292,12 +291,12 @@ describe("stopped", () => {
 	it("times nothing, and goes on when followed again", async () => {
 		const { keeper, sent, clock } = await going();
 		keeper.stop();
-		expect(clock.pending).toBe(0);
+		expect(clock.waits.length).toBe(0);
 		clock.advance(10 * MINUTE);
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(1);
 		keeper.resume();
-		await settle();
+		await loopTurn();
 		expect(sent).toHaveLength(2);
 	});
 });
@@ -308,7 +307,7 @@ describe("an Agent closed and opened again", () => {
 		const again = kept(one.clock, [one.keeper.reopened!]);
 		again.begin();
 		one.clock.advance(60 * MINUTE);
-		await settle();
+		await loopTurn();
 		expect(again.sent).toHaveLength(0);
 		expect(again.state.shown).toMatchObject({
 			instruction: "look",
@@ -316,7 +315,7 @@ describe("an Agent closed and opened again", () => {
 			runs: 1,
 		});
 		await again.keeper.request({ action: "resume" }, PERSON);
-		await settle();
+		await loopTurn();
 		expect(again.sent).toHaveLength(1);
 		expect(again.state.shown).toMatchObject({ paused: undefined, runs: 2 });
 	});

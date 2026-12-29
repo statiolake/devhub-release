@@ -4,6 +4,7 @@
  * close, and the passes that close again the ones no call holds.
  */
 
+import { limitLength } from "../../model/amounts.js";
 import { type AgentId } from "../../model/ids.js";
 import type { Notices } from "./notices.js";
 import type { AppModel } from "../../model/appModel.js";
@@ -63,12 +64,12 @@ export class OwnSessions {
 				// again.
 				const why = reasonOf(error).message;
 				console.warn(
-					`[devhub] own session ${agent.name} (${agentId}) did not close: ${why} — tried again within ${String(OWN_SESSION_REAP_MS / 1000)} s`,
+					`[devhub] own session ${agent.name} (${agentId}) did not close: ${why} — tried again within ${limitLength(OWN_SESSION_REAP_MS, "en")}`,
 				);
 				if (this.#failures.get(agentId) === why) return;
 				this.#failures.set(agentId, why);
 				this.#ports.notices.sayFailure(
-					`DevHub 自身のセッション ${agent.name} を閉じる処理（閉じられるまで DevHub が ${String(OWN_SESSION_REAP_MS / 1000)} 秒ごとにやり直します）`,
+					`DevHub 自身のセッション ${agent.name} を閉じる処理（閉じられるまで DevHub が ${limitLength(OWN_SESSION_REAP_MS)}ごとにやり直します）`,
 				)(error);
 			});
 	}
@@ -81,7 +82,7 @@ export class OwnSessions {
 	 */
 	#reap(why: "startup" | "pass"): void {
 		for (const agent of ownSessionsToClose(
-			this.#ports.model().workspaces.flatMap((one) => one.agents),
+			this.#ports.model().agents,
 			this.#held,
 		)) {
 			console.warn(

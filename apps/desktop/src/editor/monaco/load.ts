@@ -40,6 +40,7 @@
  * grammar, and its own `json`, `jsonc`, `toml` and `nim` (`grammars/`).
  */
 
+import type { InlinePart } from "../core/languageFeatures";
 import * as monaco from "monaco-editor/editor/editor.api.js";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import "monaco-editor/features/folding/register.js";
@@ -172,6 +173,20 @@ function monacoFloats(): HTMLElement {
   // `.devhub-editor-page`: drawn by the Editor's rules, as its windows are.
   box.className = `devhub-editor-page ${MONACO_FLOATS}`;
   layer.append(box);
+  return box;
+}
+
+/**
+ * Where one editor's own widgets that float out of it are drawn (the
+ * completion menu, its details, the signature's help): a box of its own in
+ * `monacoFloats`, given as `overflowWidgetsDomNode` with
+ * `fixedOverflowWidgets`, dressed as the editor is. The caller removes it
+ * with the editor.
+ */
+export function editorFloats(): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "monaco-editor";
+  monacoFloats().append(box);
   return box;
 }
 
@@ -739,6 +754,8 @@ export function suggestInternals(
   ) as SuggestControllerInternals | null;
   if (!controller) throw new Error("monaco: no suggest controller");
   const widget = controller.widget;
+  const focused = () =>
+    widget.isInitialized ? widget.value.getFocusedItem() : undefined;
   return {
     open: () =>
       controller.model.state !== 0 ||
@@ -749,19 +766,18 @@ export function suggestInternals(
         ...(triggerCharacter === undefined ? {} : { triggerCharacter }),
       });
     },
-    focused: () =>
-      widget.isInitialized ? widget.value.getFocusedItem() : undefined,
+    focused,
     overwrite: (item) => {
       const info = controller.getOverwriteInfo(item, false);
       return { before: info.overwriteBefore, after: info.overwriteAfter };
     },
-    insert: (focused) => {
-      const { item } = focused;
+    insert: (suggestion) => {
+      const { item } = suggestion;
       const late =
         !item.isResolved && item.completion.additionalTextEdits === undefined;
       // An array, even empty, is applied at once: Monaco then waits for no resolve.
       if (late) item.completion.additionalTextEdits = [];
-      controller._insertSuggestion(focused, NO_UNDO_STOPS);
+      controller._insertSuggestion(suggestion, NO_UNDO_STOPS);
       return late ? "late" : "whole";
     },
     details: (visible) => {
@@ -774,15 +790,13 @@ export function suggestInternals(
       controller.cancelSuggestWidget();
     },
     put: () => {
-      const focused = widget.isInitialized
-        ? widget.value.getFocusedItem()
-        : undefined;
+      const suggestion = focused();
       const model = editor.getModel();
       const at = editor.getPosition();
-      if (!focused || !model || !at) return undefined;
+      if (!suggestion || !model || !at) return undefined;
       // A disabled item is never put in the line.
-      if (isDisabledSuggestion(focused.item)) return undefined;
-      const info = controller.getOverwriteInfo(focused.item, false);
+      if (isDisabledSuggestion(suggestion.item)) return undefined;
+      const info = controller.getOverwriteInfo(suggestion.item, false);
       const range = new monaco.Range(
         at.lineNumber,
         at.column - info.overwriteBefore,
@@ -790,7 +804,7 @@ export function suggestInternals(
         at.column + info.overwriteAfter,
       );
       const replaced = model.getValueInRange(range);
-      const text = focused.item.completion.insertText;
+      const text = suggestion.item.completion.insertText;
       // The model hears no change: it would filter its items again by the
       // text put, or close on a cursor moved by an edit.
       const suggestModel = controller.model;
@@ -867,7 +881,7 @@ interface InlineModelInternals {
 export interface InlineInternals {
   /** The item whose ghost text is shown at the primary cursor, as the provider gave it. */
   shown(): monaco.languages.InlineCompletion | undefined;
-  accept(part: "all" | "word" | "line"): void;
+  accept(part: InlinePart): void;
   /** The next or previous item, asking when none is shown. */
   cycle(by: 1 | -1): void;
   /** Hide it, and cancel its request on the way. */

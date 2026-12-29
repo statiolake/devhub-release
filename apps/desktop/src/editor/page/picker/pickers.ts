@@ -29,6 +29,7 @@
  * quickfix (`resultKey`). The quickfix list itself is later.
  */
 
+import { primaryOf } from "../../core/types";
 import { normalisePath } from "../../../model/pathNames";
 import { vimError } from "../../../model/vimErrors";
 import { machineFile } from "../../../model/workspaceFile";
@@ -45,7 +46,7 @@ import type { DocumentSymbol } from "../../../model/languageRequests";
 import { listedPlace, listLine } from "../../core/listLine";
 import type { Key } from "../../core/types";
 import { symbolItems } from "./symbols";
-import { editBuffer } from "../../session/buffers";
+import { editBuffer, listedInOrder } from "../../session/buffers";
 import {
   bufferName,
   currentBuffer,
@@ -63,6 +64,7 @@ import { openOutside } from "../openOutside";
 import { splitWindow, type SplitSide, listBelow } from "../../session/windows";
 import type { EditorController } from "../controller";
 import {
+  endedStatus,
   itemKey,
   type FoundItem,
   type PickerSource,
@@ -79,6 +81,7 @@ import {
 } from "./grep";
 import { cutShortWords } from "./fileRow";
 import type { ItemPreviewTarget } from "./preview";
+import type { PickerChoice } from "../../../shell/components/shell/Picker";
 
 /** How long the live grep waits after a keystroke before it searches. */
 export const GREP_DEBOUNCE = 120;
@@ -102,10 +105,9 @@ export interface PickerPorts {
 export type OpenIn = "window" | SplitSide;
 
 /** What a choice's modifiers open in: Command a split to the right (`:vs`), Command with Shift one below (`:sp`). */
-export function openIn(choice: {
-  readonly split: boolean;
-  readonly alternate: boolean;
-}): OpenIn {
+export function openIn(
+  choice: Pick<PickerChoice, "split" | "alternate">,
+): OpenIn {
   return choice.alternate ? "right" : choice.split ? "below" : "window";
 }
 
@@ -280,12 +282,7 @@ export class Pickers {
   }
 
   /** A row chosen: opened where its modifiers say, and the picker closed. */
-  choose(choice: {
-    readonly id: string;
-    readonly split: boolean;
-    readonly alternate: boolean;
-    readonly query: string;
-  }): void {
+  choose(choice: PickerChoice): void {
     const item = this.item(choice.id);
     if (!item) return;
     this.close(choice.query);
@@ -368,22 +365,9 @@ export class Pickers {
         break;
       }
       case "done":
-        this.search = undefined;
-        this.set({
-          ...now,
-          status: {
-            loading: false,
-            capped: event.capped,
-            ...(event.warning === undefined ? {} : { warning: event.warning }),
-          },
-        });
-        break;
       case "error":
         this.search = undefined;
-        this.set({
-          ...now,
-          status: { loading: false, capped: false, error: event.message },
-        });
+        this.set({ ...now, status: endedStatus(event) });
         break;
     }
   }
@@ -492,7 +476,7 @@ export class Pickers {
     if (list === undefined) return false;
     const m = this.controller.current();
     const cursors = m.engine.cursors;
-    const head = cursors.cursors[cursors.primary].head;
+    const head = primaryOf(cursors).head;
     const target = listedPlace(m.model.getLineContent(head.lineNumber));
     if (target === undefined) return false;
     this.controller.runStep(
@@ -549,9 +533,7 @@ export class Pickers {
  */
 export function bufferItems(session: Session): FoundItem[] {
   const win = currentWindow(session);
-  const listed = [...session.buffers.values()]
-    .filter((b) => b.listed)
-    .sort((a, b) => a.number - b.number);
+  const listed = listedInOrder(session);
   const rank = (n: number) =>
     n === win.alternate ? 0 : n === win.buffer ? 2 : 1;
   return listed

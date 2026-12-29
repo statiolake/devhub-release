@@ -27,17 +27,13 @@ import {
 	type TellAttachment,
 	type TellCommand,
 	type TellVerb,
+	type TellParse,
 } from "./command.js";
 import { argumentField } from "./line.js";
 import { isHomePath } from "../../../model/homePath.js";
 
 export type TellWords =
-	| {
-			readonly kind: "tell";
-			readonly command: TellCommand;
-			readonly json: boolean;
-			readonly as?: string;
-	  }
+	| Extract<TellParse, { kind: "tell" }>
 	/** `--tell help`: the usage, which is an answer rather than a command. */
 	| { readonly kind: "help"; readonly usage: string }
 	/** A command line DevHub refuses: printed with the hint, exit 2. */

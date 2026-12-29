@@ -11,3 +11,10 @@ export function nextTask(run: () => void): () => void {
   channel.port2.postMessage(null);
   return () => channel.port1.close();
 }
+
+/** Runs `run` once the next frame is painted. */
+export function afterPaint(run: () => void): void {
+  requestAnimationFrame(() => {
+    nextTask(run);
+  });
+}

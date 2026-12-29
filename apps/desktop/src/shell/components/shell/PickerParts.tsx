@@ -5,6 +5,8 @@
  * (`docs/native-picker.md`, "The quick pick").
  */
 
+import { LineSign } from "../signs";
+import type { PickerItem } from "./Picker";
 import type { ReactNode } from "react";
 
 /** What is being asked, and why: one band, the title over its sentence. */
@@ -52,22 +54,11 @@ export function SearchGlyph({
   readonly className?: string;
 }) {
   return (
-    <svg
-      className={className}
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
+    <LineSign className={className} width="16" height="16" strokeWidth={1}>
       <circle cx="7" cy="7" r="4.2" />
       <path d="M10.2 10.2 13.4 13.4" />
       {backward ? <path d="M7 9V5m-1.5 1.5L7 5l1.5 1.5" /> : null}
-    </svg>
+    </LineSign>
   );
 }
 
@@ -82,11 +73,8 @@ export function PickerRowText({
   label,
   detail,
   unavailable,
-}: {
-  readonly glyph?: ReactNode;
+}: Pick<PickerItem, "glyph" | "detail" | "unavailable"> & {
   readonly label: ReactNode;
-  readonly detail?: ReactNode;
-  readonly unavailable?: string;
 }) {
   return (
     <>

@@ -8,7 +8,9 @@
  * (`useNoReplayOnShow` in `conversation/freshEntries.ts`), not a remount.
  */
 
-import { anAgentId } from "../../model/ids.testKit";
+import type { AgentId } from "../../model/ids";
+import { agentRow, workspaceRow } from "../../ipc/appShell.testKit";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render } from "@testing-library/react";
 import { useEffect } from "react";
@@ -40,7 +42,7 @@ vi.mock("./ConversationPane", () => ({
     hidden,
     shown,
   }: {
-    agentId: string;
+    agentId: AgentId;
     hidden: boolean;
     shown?: ShownWork;
   }) => {
@@ -73,31 +75,23 @@ afterEach(() => {
 });
 
 function agent(id: string, presentation: "gui" | "tui"): AgentWire {
-  return {
-    id,
-    name: id,
-    workspaceId: "w-1",
+  return agentRow(id, aWorkspaceId("w-1"), {
     presentation,
-    profile: { id: "claude", kind: "claude", chosenModel: undefined },
-    drawn: { status: "idle", unread: undefined },
-    close: { kind: "idle" },
-  } as unknown as AgentWire;
+  });
 }
 
 function snapshot(): AppSnapshotWire {
   return {
     smartButtons: {},
     workspaces: [
-      {
-        id: "w-1",
-        label: "example",
+      workspaceRow("w-1", "example", {
         state: { kind: "available" },
         agents: [
           agent("gui-1", "gui"),
           agent("gui-2", "gui"),
           agent("tui-1", "tui"),
         ],
-      },
+      }),
     ],
   } as unknown as AppSnapshotWire;
 }
@@ -176,12 +170,12 @@ describe("an Agent shown in another's conversation", () => {
     };
     holdingAll(all, {
       ...EMPTY_BOARD,
-      orchestratorAgentId: "gui-1",
+      orchestratorAgentId: anAgentId("gui-1"),
       forks: [fork, waits],
     });
     const { queryByTestId } = render(
       <AgentPane
-        holds={["gui-1", "gui-2"]}
+        holds={[anAgentId("gui-1"), anAgentId("gui-2")]}
         activeKey="agent:gui-1"
         presentation="gui"
       />,

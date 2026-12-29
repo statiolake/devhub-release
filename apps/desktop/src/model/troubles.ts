@@ -45,6 +45,8 @@
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
+import type { WordsChanges } from "./escalationRules.js";
+import { quoted } from "./markdownQuote.js";
 import type { Task } from "./tasks.js";
 import { RETRY_LABEL } from "./noticeWords.js";
 import { saysMore } from "./refusal.js";
@@ -62,6 +64,9 @@ import {
 import { taskSubject } from "./subject.js";
 import type { Reason } from "./refusal.js";
 import { type Reported, unreleased } from "./screening.js";
+import { sameCondition } from "./condition.js";
+
+const MOVING_DOES_NOT_HELP = "別のタスクに移しても作業は進みません。";
 
 /**
  * How the person handled it: one of the two buttons a report has
@@ -185,23 +190,19 @@ export type TroubleFiling = Pick<
 >;
 
 /**
- * `given` as it is filed, `task` the one it names. A task already done holds
- * no report and stops for none: it goes separate, about no task, and says in
- * its body which it came from (`apartFrom`).
+ * `given`, which names the closed task `task`, as it is filed: a closed task
+ * holds no report and stops for none, so it goes separate, about no task, and
+ * says in its body which it came from.
  */
-export function filedOn(
+export function filedApart(
   given: TroubleFiling,
-  task: Task | undefined,
-): { readonly filing: TroubleFiling; readonly apartFrom?: Task } {
-  if (task?.done === undefined) return { filing: given };
+  task: Pick<Task, "id" | "title">,
+): TroubleFiling {
   return {
-    filing: {
-      ...given,
-      taskId: 0,
-      blocking: false,
-      markdown: `> ${taskTag(task)}(完了済み) から\n\n${given.markdown}`,
-    },
-    apartFrom: task,
+    ...given,
+    taskId: 0,
+    blocking: false,
+    markdown: `> ${taskTag(task)}(もう閉じています) から\n\n${given.markdown}`,
   };
 }
 
@@ -217,17 +218,17 @@ export function troubleText(
   const more = reason === undefined ? undefined : saysMore(reason);
   return more === undefined
     ? whole
-    : [
-        whole,
-        "",
-        "## 失敗の内容",
-        ...more.split("\n").map((line) => `> ${line}`),
-      ].join("\n");
+    : [whole, "", "## 失敗の内容", quoted(more)].join("\n");
 }
 
 /** Whether `one` still stands: not handled. */
 export function troubleOpen(one: Trouble): boolean {
   return one.handled === undefined;
+}
+
+/** Whether `one` is the open trouble raised on `condition` (`standsFor`, of an escalation). */
+export function troubleStandsFor(one: Trouble, condition: Condition): boolean {
+  return troubleOpen(one) && sameCondition(one.condition, condition);
 }
 
 /** Whether report `one` is on task `taskId`: the one place that says it. */
@@ -245,6 +246,14 @@ export function troubleTask(one: Trouble): TaskIdOrNone {
   return one.blocking ? one.taskId : (one.about ?? one.taskId);
 }
 
+/** The refusal of a press on a report that is not open any more. */
+export function handledAlready(id: TroubleId): Reason {
+  return {
+    message: `${troubleRef(id)} is handled already.`,
+    shown: "この困りごとはもう扱い済みです。",
+  };
+}
+
 /**
  * Why report `one` may not be moved to a task of its own (`trouble
  * separate`); undefined: it may. A separate report lets the work go on: a
@@ -254,22 +263,18 @@ export function troubleTask(one: Trouble): TaskIdOrNone {
 export function separateRefusal(one: Trouble): Reason | undefined {
   const ref = troubleRef(one.id);
   const retry = `「${TROUBLE_BUTTONS.retry}」`;
-  if (!troubleOpen(one))
-    return {
-      message: `${ref} is handled already.`,
-      shown: "この困りごとはもう扱い済みです。",
-    };
+  if (!troubleOpen(one)) return handledAlready(one.id);
   if (!one.blocking)
     return {
       message: `${ref} is separate already (on ${taskMark(one.taskId)}).`,
       shown: "この困りごとはもう別のタスクになっています。",
     };
   if (one.condition?.kind === "member_stopped") {
-    const why = `タスクのメンバーが止まっていることの報告です。別のタスクに移しても作業は進みません。${retry}でメンバーをまた動かせます。`;
+    const why = `タスクのメンバーが止まっていることの報告です。${MOVING_DOES_NOT_HELP}${retry}でメンバーをまた動かせます。`;
     return { message: `${ref} は${why}`, shown: `この困りごとは${why}` };
   }
   if (one.tasks !== undefined) {
-    const why = `同じ原因で止まっていることの報告です。別のタスクに移しても作業は進みません。原因がなくなれば、この報告はひとりでに閉じます。${retry}で、止まっているタスクすべてをいま試せます。`;
+    const why = `同じ原因で止まっていることの報告です。${MOVING_DOES_NOT_HELP}${CLOSES_BY_ITSELF}${retry}で、止まっているタスクすべてをいま試せます。`;
     return {
       message: `${ref} は ${one.tasks.map(taskMark).join(", ")} が${why}`,
       shown: `この困りごとは、いくつかのタスクが${why}`,
@@ -324,6 +329,9 @@ export function holdsNothing(
 /** The most revisions a report keeps (`Trouble.revisions`), the oldest going first. */
 export const REVISIONS_KEPT = 20;
 
+/** What of a report's words is written again; the rest stays. */
+export type TroubleChanges = Pick<WordsChanges, "title" | "markdown">;
+
 /**
  * Report `one` revised by `by` (`trouble edit`): its title and body replaced
  * where given, the words it had kept as a revision. Anyone may: a report
@@ -332,7 +340,7 @@ export const REVISIONS_KEPT = 20;
  */
 export function reviseTrouble(
   one: Trouble,
-  change: { readonly title?: string; readonly markdown?: string },
+  change: TroubleChanges,
   by: string,
   now: number,
 ): Trouble {
@@ -377,10 +385,21 @@ export function keptTroubles(reports: readonly Trouble[]): readonly Trouble[] {
   return reports.filter((one) => !gone.has(one.id));
 }
 
+/** Whose words raised a trouble no Agent did: a notice that ran out (`TroubleWire.ranOut`). */
+export const RAN_OUT = "メンバーとリーダーで片づかなかった通知";
+
 /**
  * The person's buttons on a report: what `retry` and `close` do is
  * `TroubleHandling`'s; `seen` is `Trouble.seen`.
  */
+/** Whom the words typed at the foot of a trouble's card go to. */
+export const BAR_REACHES =
+  "下のバーで言葉を送れば、メンバー（いなければリーダー）に届く。";
+
+/** When a trouble DevHub raised closes with no one closing it. */
+export const CLOSES_BY_ITSELF =
+  "原因がなくなれば、この報告はひとりでに閉じます。";
+
 export const TROUBLE_BUTTONS = {
   retry: RETRY_LABEL,
   close: "閉じる",
@@ -421,4 +440,13 @@ export function isTroubleHandling(value: unknown): value is TroubleHandling {
 /** The title of a separate report's own task. */
 export function troubleTaskTitle(report: Pick<Trouble, "title">): string {
   return cutTo(`困りごと: ${report.title}`, TITLE_LIMIT);
+}
+
+/** The tasks a report's one cause holds, where it holds more than its own. */
+export function heldTogether(
+  one: Pick<Trouble, "tasks">,
+): readonly TaskId[] | undefined {
+  return one.tasks === undefined || one.tasks.length < 2
+    ? undefined
+    : one.tasks;
 }

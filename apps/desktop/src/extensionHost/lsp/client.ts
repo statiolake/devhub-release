@@ -31,6 +31,10 @@
  *   is added (`lsp/trace/entries`).
  */
 
+import { sameJson } from "../../model/jsonValue.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import type { HostedServer } from "../../model/hostedServer.js";
+import { isRecord } from "../../model/record.js";
 import {
   takesLanguage,
   type LspStanding,
@@ -46,18 +50,17 @@ import type { JsonValue } from "../../model/jsonValue.js";
 import { dirname } from "node:path";
 
 import { isWithin } from "../../model/pathWithin.js";
-import type { FileRef } from "../../model/workspaceFile.js";
 import {
   LSP_INLINE_EVENTS,
   RpcError,
   RPC_ERRORS,
+  type DocOpen,
   type LspDocStanding,
   type HostConfiguration,
   type HostLogLevel,
   type LspAllDiagnostics,
   type LspInfo,
   type LspRequest,
-  type LspServerConfigWire,
   type LspServerFailure,
   type LspServerInfo,
   type LspServers,
@@ -84,7 +87,7 @@ import {
 } from "../../model/workspaceSettings.js";
 import { PartServers } from "./partServers.js";
 import { setCapped } from "./capped.js";
-import { rootOf } from "./roots.js";
+import { nameOfServerKey, rootOf, serverKey } from "./roots.js";
 import {
   LanguageServer,
   type Outbound,
@@ -112,7 +115,7 @@ export interface LspClientOptions {
    * the folder of each Workspace holding one of their documents — rather
    * than one per (name, root) of one Workspace.
    */
-  readonly folderOf?: (workspace: string) => Promise<string | null>;
+  readonly folderOf?: (workspace: WorkspaceId) => Promise<string | null>;
   /**
    * Whether a server's program may run for the folder `root`, asked of main
    * just before each spawn (`host/program`): why not, or `undefined`.
@@ -162,7 +165,13 @@ interface OpenDoc extends ServedDoc {
    */
   withheld: ReadonlySet<string>;
   /** Where each server config places it (`#placement`), decided once per config. */
-  readonly placed: WeakMap<LspServerConfigWire, Placement>;
+  readonly placed: WeakMap<HostedServer, Placement>;
+}
+
+/** `server` is one of `doc`'s no longer. */
+function leave(doc: OpenDoc, server: LanguageServer): void {
+  const at = doc.servers.indexOf(server);
+  if (at >= 0) doc.servers.splice(at, 1);
 }
 
 /**
@@ -202,6 +211,8 @@ export class LspClient {
   readonly #named = new Map<string, string>();
   /** Files said not to be in the container, once each. */
   readonly #unmapped = new Set<string>();
+  /** Let go of and on their way out (`#retire`), until their processes have ended. */
+  readonly #retiring = new Set<LanguageServer>();
   #disposed = false;
   /** The instances (by id) `:lsp stop` stopped: none is made for them until a document opens or `:lsp restart`. */
   readonly #stopped = new Set<string>();
@@ -240,7 +251,7 @@ export class LspClient {
   }
 
   /** A page's port: its documents and its requests; `workspace` the page's (the UI host's `folderOf` asks it). */
-  attachPage(rpc: RpcPeer, workspace?: string): void {
+  attachPage(rpc: RpcPeer, workspace?: WorkspaceId): void {
     const folderOf = this.#options.folderOf;
     const page: Page = {
       rpc,
@@ -403,14 +414,14 @@ export class LspClient {
       await this.#startAgain(chosen);
       // One `:lsp stop` stopped is made again for the documents it had.
       const again = [...this.#stopped].filter(
-        (id) => server === null || id.split("\0")[0] === server,
+        (id) => server === null || nameOfServerKey(id) === server,
       );
       for (const id of again) this.#stopped.delete(id);
       if (again.length > 0) this.#serveAll(ready);
       return {
         servers: unique([
           ...chosen.map((one) => one.name),
-          ...again.map((id) => id.split("\0")[0]!),
+          ...again.map(nameOfServerKey),
         ]),
       };
     });
@@ -486,7 +497,7 @@ export class LspClient {
    * opening them would; the pages hear the list (`lsp/serversChanged`).
    */
   reconfigure(
-    servers: readonly LspServerConfigWire[],
+    servers: readonly HostedServer[],
     problems?: readonly string[],
   ): void {
     void this.#ready.then(
@@ -499,14 +510,13 @@ export class LspClient {
           servers,
           ...(problems === undefined ? {} : { problems }),
         };
-        const same = (one: LspServerConfigWire): boolean =>
-          servers.some((now) => JSON.stringify(now) === JSON.stringify(one));
+        const among = (
+          list: readonly HostedServer[],
+          one: HostedServer,
+        ): boolean => list.some((each) => sameJson(each, one));
         for (const server of [...this.#servers.values()])
-          if (!same(server.config)) void this.#retire(server);
-        const added = servers.filter(
-          (one) =>
-            !before.some((was) => JSON.stringify(was) === JSON.stringify(one)),
-        );
+          if (!among(servers, server.config)) void this.#retire(server);
+        const added = servers.filter((one) => !among(before, one));
         for (const page of this.#pages)
           for (const doc of page.docs.values()) {
             const configs = added.filter((one) =>
@@ -542,10 +552,7 @@ export class LspClient {
         };
         // A program a server was started on is never changed under it: a
         // change of one starts each again, asking main for it (`host/program`).
-        if (
-          JSON.stringify(programSettingsOf(settings)) !== JSON.stringify(before)
-        )
-          restart = true;
+        if (!sameJson(programSettingsOf(settings), before)) restart = true;
         if (!restart) {
           for (const server of this.#servers.values()) server.settingsChanged();
           return;
@@ -573,7 +580,8 @@ export class LspClient {
   /** The host is ending: every server is killed now. */
   dispose(): void {
     this.#disposed = true;
-    for (const server of this.#servers.values()) server.kill();
+    for (const server of [...this.#servers.values(), ...this.#retiring])
+      server.kill();
     this.#servers.clear();
   }
 
@@ -590,18 +598,7 @@ export class LspClient {
     return doc;
   }
 
-  #open(
-    page: Page,
-    ready: Ready,
-    params: {
-      doc: number;
-      file: FileRef;
-      language: string;
-      version: number;
-      text: string;
-      withheld?: readonly string[];
-    },
-  ): void {
+  #open(page: Page, ready: Ready, params: DocOpen): void {
     if (page.docs.has(params.doc)) {
       this.#options.log(
         "warn",
@@ -609,9 +606,7 @@ export class LspClient {
       );
       return;
     }
-    const configs = ready.configuration.servers.filter((one) =>
-      takesLanguage(one, params.language),
-    );
+    const configs = serversOf(ready, params.language);
     const unavailable = configs.filter((one) => one.unavailable !== undefined);
     if (unavailable.length > 0)
       this.#options.wanted(unavailable.map((one) => one.name));
@@ -658,11 +653,7 @@ export class LspClient {
    * given every open document placed with it too, so the documents of an
    * instance `:lsp stop` stopped are given to it again.
    */
-  #serve(
-    ready: Ready,
-    doc: OpenDoc,
-    configs: readonly LspServerConfigWire[],
-  ): void {
+  #serve(ready: Ready, doc: OpenDoc, configs: readonly HostedServer[]): void {
     for (const config of configs) {
       if (doc.withheld.has(config.name) || config.installing !== undefined)
         continue;
@@ -718,13 +709,7 @@ export class LspClient {
   #serveAll(ready: Ready): void {
     for (const page of this.#pages)
       for (const doc of page.docs.values()) {
-        this.#serve(
-          ready,
-          doc,
-          ready.configuration.servers.filter((one) =>
-            takesLanguage(one, doc.language),
-          ),
-        );
+        this.#serve(ready, doc, serversOf(ready, doc.language));
         this.#sendProvides(doc);
       }
     this.#publish();
@@ -741,20 +726,13 @@ export class LspClient {
     doc.withheld = new Set(names);
     for (const server of [...doc.servers]) {
       if (!doc.withheld.has(server.name)) continue;
-      doc.servers.splice(doc.servers.indexOf(server), 1);
+      leave(doc, server);
       server.close(doc);
       this.#foldersChanged(server);
-      doc.page.rpc.notify("lsp/diagnostics", {
-        doc: doc.id,
-        server: server.name,
-        diagnostics: [],
-      });
+      this.#showDiagnostics(server, doc, []);
     }
-    const freed = ready.configuration.servers.filter(
-      (one) =>
-        before.has(one.name) &&
-        !doc.withheld.has(one.name) &&
-        takesLanguage(one, doc.language),
+    const freed = serversOf(ready, doc.language).filter(
+      (one) => before.has(one.name) && !doc.withheld.has(one.name),
     );
     this.#serve(ready, doc, freed);
     this.#sendProvides(doc);
@@ -795,11 +773,7 @@ export class LspClient {
    * (`placed`) so `lsp/standing` says what was decided. A file a server
    * named outside the Workspace's folder is that server's (`#named`).
    */
-  #placement(
-    ready: Ready,
-    config: LspServerConfigWire,
-    doc: OpenDoc,
-  ): Placement {
+  #placement(ready: Ready, config: HostedServer, doc: OpenDoc): Placement {
     const known = doc.placed.get(config);
     if (known !== undefined) return known;
     const devhub = this.#options.folderOf !== undefined;
@@ -827,7 +801,7 @@ export class LspClient {
 
   #serverFor(
     ready: Ready,
-    config: LspServerConfigWire,
+    config: HostedServer,
     place: Extract<Placement, { kind: "root" }>,
   ): LanguageServer {
     const { root, id } = place;
@@ -894,7 +868,7 @@ export class LspClient {
           (one) => one.name === name && one.state === "untrusted",
         );
         if (waiting === undefined) continue;
-        doc.servers.splice(doc.servers.indexOf(waiting), 1);
+        leave(doc, waiting);
         waiting.close(doc);
         doc.placed.delete(waiting.config);
         this.#serve(ready, doc, [waiting.config]);
@@ -927,7 +901,10 @@ export class LspClient {
 
   /** A server's key: (name, root), or the name alone for DevHub's. */
   #idOf(name: string, root: string): string {
-    return this.#options.folderOf === undefined ? `${name}\0${root}` : name;
+    return serverKey(
+      name,
+      this.#options.folderOf === undefined ? root : undefined,
+    );
   }
 
   #folder(ready: Ready): string | undefined {
@@ -955,18 +932,16 @@ export class LspClient {
     const id = this.#idOf(server.name, server.root);
     if (this.#servers.get(id) === server) this.#servers.delete(id);
     const docs = [...server.docs] as OpenDoc[];
-    for (const doc of docs) {
-      const at = doc.servers.indexOf(server);
-      if (at >= 0) doc.servers.splice(at, 1);
+    for (const doc of docs) leave(doc, server);
+    this.#retiring.add(server);
+    try {
+      await server.stop();
+    } finally {
+      this.#retiring.delete(server);
     }
-    await server.stop();
     for (const doc of docs) {
       this.#sendProvides(doc);
-      doc.page.rpc.notify("lsp/diagnostics", {
-        doc: doc.id,
-        server: server.name,
-        diagnostics: [],
-      });
+      this.#showDiagnostics(server, doc, []);
     }
     this.#serversChanged();
   }
@@ -1083,20 +1058,18 @@ export class LspClient {
         for (const doc of page.docs.values())
           tell({
             doc: doc.id,
-            servers: ready.configuration.servers
-              .filter((one) => takesLanguage(one, doc.language))
-              .map((one) => this.#standing(ready, one, doc)),
+            servers: serversOf(ready, doc.language).map((one) =>
+              this.#standing(ready, one, doc),
+            ),
           });
         for (const [id, doc] of page.unmapped)
           tell({
             doc: id,
-            servers: ready.configuration.servers
-              .filter((one) => takesLanguage(one, doc.language))
-              .map((one) => ({
-                name: one.name,
-                state: "none" as const,
-                reason: `${doc.path} はコンテナのどのマウントにもないため、コンテナの言語サーバーには渡せません`,
-              })),
+            servers: serversOf(ready, doc.language).map((one) => ({
+              name: one.name,
+              state: "none" as const,
+              reason: `${doc.path} はコンテナのどのマウントにもないため、コンテナの言語サーバーには渡せません`,
+            })),
           });
       }
     });
@@ -1107,11 +1080,7 @@ export class LspClient {
    * (`#serve`, `#placement`) and its instance, never worked out again
    * elsewhere.
    */
-  #standing(
-    ready: Ready,
-    config: LspServerConfigWire,
-    doc: OpenDoc,
-  ): LspStanding {
+  #standing(ready: Ready, config: HostedServer, doc: OpenDoc): LspStanding {
     const name = config.name;
     if (config.installing !== undefined)
       return { name, state: "installing", reason: config.installing };
@@ -1133,7 +1102,7 @@ export class LspClient {
             name,
             state: "stopped",
             reason:
-              "stopped by :lsp stop; :lsp restart, or a document of its languages opened, starts it again",
+              ":lsp stop で止めました。:lsp restart か、この言語の文書を開くと起動し直します",
           }
         : // Not made: only a moment before `#serve` makes it, or past a
           // failure to make it, said in the host's log.
@@ -1155,7 +1124,7 @@ export class LspClient {
         state: "none",
         reason:
           same === undefined
-            ? "it was not given this document"
+            ? "この文書は渡されていません"
             : sameUriText(doc, server),
         ...instance,
       };
@@ -1182,7 +1151,7 @@ export class LspClient {
               name,
               state: "stopped",
               reason:
-                "its Workspace is inactive: stopped, it starts again when the Workspace is active",
+                "ワークスペースが非アクティブなので止めています。アクティブになると起動し直します",
               ...instance,
             }
           : { name, state: "stopping", ...instance };
@@ -1252,7 +1221,16 @@ export class LspClient {
 
   #sendDiagnostics(server: LanguageServer, doc: OpenDoc): void {
     const diagnostics = this.#diagnosticsOf(server, doc.path);
-    if (diagnostics === undefined) return;
+    if (diagnostics !== undefined)
+      this.#showDiagnostics(server, doc, diagnostics);
+  }
+
+  /** `diagnostics` are now what the page shows of `server`'s for `doc`. */
+  #showDiagnostics(
+    server: LanguageServer,
+    doc: OpenDoc,
+    diagnostics: readonly Diagnostic[],
+  ): void {
     doc.page.rpc.notify("lsp/diagnostics", {
       doc: doc.id,
       server: server.name,
@@ -1383,13 +1361,14 @@ function namedKey(name: string, path: string): string {
 
 /** Why a second document of one path is not given to a server (the UI host's, fed by every Workspace). */
 function sameUriText(doc: ServedDoc, server: LanguageServer): string {
-  return `${doc.file.path} is open in another Workspace's Editor too, and ${server.name} serves one document per path: it is given the first one only`;
+  return `${doc.file.path} は別のワークスペースのエディタでも開いています。${server.name} が受け持つ文書はパスごとに 1 つで、先に開いたほうだけを渡しています`;
+}
+
+/** The servers of the configuration that take documents of `language`. */
+function serversOf({ configuration }: Ready, language: string): HostedServer[] {
+  return configuration.servers.filter((one) => takesLanguage(one, language));
 }
 
 function unique(names: readonly string[]): string[] {
   return [...new Set(names)];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

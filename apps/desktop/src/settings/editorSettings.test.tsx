@@ -57,7 +57,7 @@ describe("the language servers to add", () => {
       <SettingsApp
         client={{
           ...harness.client,
-          subscribeSection: (listener) => {
+          onShowSection: (listener) => {
             show = listener;
             return () => undefined;
           },

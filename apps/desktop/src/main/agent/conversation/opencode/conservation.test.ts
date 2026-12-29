@@ -1,37 +1,20 @@
-import { readFileSync } from "node:fs";
+import { seeded } from "../../../../model/random.testKit.js";
+import { type RecordedLine, beforePrompt } from "../recorded.testKit.js";
 import { describe, expect, it } from "vitest";
 import { TranscriptInvariantError } from "../../../../model/transcriptFold.js";
 import { RESTART_MARK } from "../journalMarks.js";
 import {
 	conservationProblems,
 	sendAccount,
-	seeded,
 	PageFold,
 	ledgerProblems,
 } from "../conservation.testKit.js";
 import { AcpAdapter } from "../acp/adapter.js";
-
-interface Crossed {
-	readonly dir: "in" | "out";
-	readonly line: string;
-}
-
-function capture(name: string): readonly Crossed[] {
-	return readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8")
-		.split("\n")
-		.filter((line) => line.trim().length > 0)
-		.map((line) => JSON.parse(line) as Crossed);
-}
+import { answering, capture } from "./crossed.testKit.js";
 
 const TURN = capture("turn.capture.ndjson");
 const RESUME = capture("resume.capture.ndjson");
-const OPEN = TURN.slice(
-	0,
-	TURN.findIndex(
-		(each) =>
-			each.dir === "in" && each.line.includes('"method":"session/prompt"'),
-	),
-);
+const OPEN = beforePrompt(TURN);
 
 const fresh = () =>
 	new AcpAdapter({
@@ -40,13 +23,6 @@ const fresh = () =>
 		resumeSessionId: undefined,
 		kind: "opencode",
 	});
-
-/** A captured answer, put to the call `request` made. */
-function answering(request: string, answer: string): string {
-	const message = JSON.parse(answer) as { id: number };
-	message.id = (JSON.parse(request) as { id: number }).id;
-	return JSON.stringify(message);
-}
 
 /**
  * A conversation with OpenCode played at random: prompts written, each
@@ -57,7 +33,7 @@ function answering(request: string, answer: string): string {
 class Walk {
 	readonly adapter = fresh();
 	readonly page = new PageFold();
-	readonly lines: Crossed[] = [];
+	readonly lines: RecordedLine[] = [];
 	readonly written = new Set<string>();
 	/** Prompts written under the id of one written before (none, ever). */
 	readonly reused: string[] = [];
@@ -65,13 +41,13 @@ class Walk {
 
 	constructor() {
 		for (const crossed of OPEN) {
-			if (crossed.dir === "in") this.sent(crossed.line);
+			if (crossed.side === "sent") this.sent(crossed.line);
 			else this.received(crossed.line);
 		}
 	}
 
 	sent(line: string): void {
-		this.lines.push({ dir: "in", line });
+		this.lines.push({ side: "sent", line });
 		this.page.take(this.adapter.sent(line));
 		const call = JSON.parse(line) as { id?: number; method?: string };
 		if (call.method === "session/prompt" && call.id !== undefined) {
@@ -83,7 +59,7 @@ class Walk {
 	}
 
 	received(line: string): string[] {
-		this.lines.push({ dir: "out", line });
+		this.lines.push({ side: "received", line });
 		const step = this.adapter.received(line);
 		this.page.take(step);
 		return [...step.replies];
@@ -151,8 +127,8 @@ describe("the prompts written to OpenCode", () => {
 					).toEqual([]);
 				}
 				const replayed = fresh();
-				for (const { dir, line } of walk.lines) {
-					if (dir === "in") replayed.sent(line);
+				for (const { side, line } of walk.lines) {
+					if (side === "sent") replayed.sent(line);
 					else replayed.received(line);
 				}
 				expect(sendAccount(replayed.transcript)).toEqual(
@@ -219,8 +195,8 @@ describe("a prompt DevHub writes", () => {
 		walk.send("again");
 		expect(walk.problems()).toEqual([]);
 		const replayed = fresh();
-		for (const { dir, line } of walk.lines) {
-			if (dir === "in") replayed.sent(line);
+		for (const { side, line } of walk.lines) {
+			if (side === "sent") replayed.sent(line);
 			else replayed.received(line);
 		}
 		expect(sendAccount(replayed.transcript)).toEqual(

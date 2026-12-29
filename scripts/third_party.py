@@ -55,12 +55,10 @@ import build_tmux  # noqa: E402
 import build_whisper  # noqa: E402
 from built_app import OWN_TOOLS, host_tools_directory, tool_directory  # noqa: E402
 from build_sources import Source, fetch  # noqa: E402
+from product_metadata import DESKTOP_DIR, PRODUCT, REPO_ROOT  # noqa: E402
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-DESKTOP_DIR = REPO_ROOT / "apps" / "desktop"
 NOTICE_FILE = REPO_ROOT / "distribution" / "THIRD-PARTY-NOTICES.txt"
 LICENSES_DIR = REPO_ROOT / "distribution" / "licenses"
-PRODUCT = json.loads((DESKTOP_DIR / "product.json").read_text())
 DESKTOP_MANIFEST = json.loads((DESKTOP_DIR / "package.json").read_text())
 
 # What the bundle's licence directory holds besides `distribution/licenses/`:
@@ -120,6 +118,14 @@ class Component:
 	sources: tuple = ()
 	note: str = ""
 	group: str = "Shipped"
+
+
+def _pinned_in(path: str, pattern: str) -> str:
+	"""What was fetched, as the file it was fetched into says it."""
+	found = re.search(pattern, (REPO_ROOT / path).read_text(encoding="utf-8"))
+	if found is None:
+		raise SystemExit(f"{path} does not say what it was fetched from ({pattern})")
+	return found.group(1)
 
 
 def _tool_components() -> list[Component]:
@@ -330,7 +336,8 @@ HAND_WRITTEN = (
 	),
 	Component(
 		name="Symbols Nerd Font Mono",
-		version="Nerd Fonts 3.5.1 (`NerdFontsSymbolsOnly.zip`, unmodified)",
+		version=_pinned_in("distribution/licenses/Nerd-Fonts-Symbols-Only.txt", r"\((Nerd Fonts [0-9.]+),")
+		+ " (`NerdFontsSymbolsOnly.zip`, unmodified)",
 		licence="MIT (the font); its glyphs' sets under CC-BY-4.0, Apache-2.0, OFL-1.1 and MIT",
 		where="apps/desktop/src/shell/grid/fonts/SymbolsNerdFontMono-Regular.ttf, the terminal grid's icon font",
 		texts=("licenses/Nerd-Fonts-Symbols-Only.txt",),
@@ -357,7 +364,8 @@ HAND_WRITTEN = (
 	),
 	Component(
 		name="iTerm2 Color Schemes",
-		version="commit b84cd1e68c9033d967fccd9febbac3072d127b7b",
+		version="commit "
+		+ _pinned_in("apps/desktop/src/model/themes/builtinThemes.generated.ts", r'BUILTIN_THEMES_COMMIT = "([0-9a-f]{40})"'),
 		licence="MIT (the collection); each theme under the permissive licence its licenses.yml names",
 		where=(
 			"DevHub's built-in colour themes, apps/desktop/src/model/themes/builtinThemes.generated.ts, "
@@ -368,7 +376,9 @@ HAND_WRITTEN = (
 	),
 	Component(
 		name="OpenAI Codex",
-		version="rust-v0.165.0",
+		version=_pinned_in(
+			"apps/desktop/src/main/agent/conversation/codex/protocol/README.md", r"\*\*Version\*\*: tag `([^`]+)`"
+		),
 		licence="Apache-2.0",
 		where=(
 			"the TypeScript protocol types `codex app-server generate-ts` prints, vendored in part "
@@ -501,6 +511,18 @@ console.log(JSON.stringify([...found].map(([directory, manifest]) => ({
 }))));
 """
 
+
+def npm_closure(roots: list[str], base: Path = DESKTOP_DIR) -> list[dict]:
+	"""`roots` as `base` sees them installed and everything they depend on: `directory`, `name`, `version`, `license`."""
+	result = subprocess.run(
+		["node", "-e", CLOSURE_HELPER, str(base), *roots],
+		cwd=base, capture_output=True, text=True,
+	)
+	if result.returncode != 0:
+		raise SystemExit(f"third_party.py: could not walk the npm packages:\n{result.stderr}")
+	return json.loads(result.stdout)
+
+
 LICENCE_FILE = re.compile(r"^(licen[cs]e|copying|notice|unlicense|copyright)([.\-_].*)?$", re.IGNORECASE)
 
 
@@ -536,23 +558,13 @@ def npm_packages(carried: Path | None = None, base: Path = DESKTOP_DIR) -> list[
 	package in `carried` (a bundle's `node_modules`, what the main process
 	imports, devDependencies among them)."""
 	roots = sorted(DESKTOP_MANIFEST["dependencies"])
-	result = subprocess.run(
-		["node", "-e", CLOSURE_HELPER, str(base), *roots],
-		cwd=base, capture_output=True, text=True,
-	)
-	if result.returncode != 0:
-		raise SystemExit(f"third_party.py: could not walk the npm packages:\n{result.stderr}")
 	packages = {}
-	for entry in json.loads(result.stdout):
+	for entry in npm_closure(roots, base):
 		package = _package_at(Path(entry["directory"]), entry["name"], entry["version"], entry["license"])
 		packages[(package.name, package.version)] = package
 	if carried is not None:
-		for manifest in sorted(carried.glob("*/package.json")) + sorted(carried.glob("@*/*/package.json")):
-			data = json.loads(manifest.read_text())
-			package = _package_at(
-				manifest.parent, data.get("name", manifest.parent.name), data.get("version", "?"),
-				data.get("license", data.get("licenses")),
-			)
+		for directory, name, version, data in _installed_packages(carried):
+			package = _package_at(directory, name, version, data.get("license", data.get("licenses")))
 			packages.setdefault((package.name, package.version), package)
 	return [packages[key] for key in sorted(packages)]
 
@@ -602,12 +614,12 @@ def write_licenses(resources: Path, electron_dir: Path) -> None:
 	(licenses / NPM_PACKAGES_FILE).write_text(render_npm_packages(npm_packages(resources / "app" / "node_modules")))
 
 
-def _installed_packages(node_modules: Path) -> list[tuple[str, str]]:
-	"""Each package in a `node_modules`, `(name, version)`."""
+def _installed_packages(node_modules: Path) -> list[tuple[Path, str, str, dict]]:
+	"""Each package in a `node_modules`: its directory, name, version and manifest."""
 	found = []
 	for manifest in sorted(node_modules.glob("*/package.json")) + sorted(node_modules.glob("@*/*/package.json")):
 		data = json.loads(manifest.read_text())
-		found.append((data.get("name", manifest.parent.name), data.get("version", "?")))
+		found.append((manifest.parent, data.get("name", manifest.parent.name), data.get("version", "?"), data))
 	return found
 
 
@@ -645,7 +657,7 @@ def bundle_faults(resources: Path) -> list[str]:
 	npm_text = npm_file.read_text() if npm_file.is_file() else ""
 	if not npm_text:
 		faults.append(f"licenses/{NPM_PACKAGES_FILE} is missing or empty")
-	for name, version in _installed_packages(app / "node_modules"):
+	for _, name, version, _ in _installed_packages(app / "node_modules"):
 		if f"\n{name} {version} (" not in npm_text:
 			faults.append(f"node_modules/{name} {version} ships but licenses/{NPM_PACKAGES_FILE} does not list it")
 	if (resources / "whisper").is_dir() and not (resources / "whisper" / build_whisper.LICENSE).is_file():

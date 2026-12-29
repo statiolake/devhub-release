@@ -23,6 +23,7 @@ import type {
 	NodeProgram,
 	TmuxProgram,
 	ToolProgram,
+	RunnableProgram,
 } from "./runtime.js";
 import {
 	toolBinaryPath,
@@ -45,25 +46,25 @@ function platformName(uname: string): string {
 	return uname.toLowerCase();
 }
 
+/** What a machine is called: in a log, and to the person. */
+export interface CalledMachine {
+	readonly name: string;
+	readonly shown: string;
+}
+
 /** The machine the programs are put on, as its runtime reaches it. */
 export interface ToolMachine {
 	/** What it is called: in a log, and to the person. */
-	name(): { readonly name: string; readonly shown: string };
+	name(): CalledMachine;
 	/** Where a tool comes from; throws for one the runtime was built without. */
 	delivery(tool: HostTool): ToolDelivery;
 	describe(): Promise<RemoteMachine>;
 	sh(script: string, extra?: ScriptExtra): Promise<ExecResult>;
 }
 
-/** A program that is there, and what it is run with. */
-interface DeliveredTool {
-	readonly path: string;
-	readonly environment: Readonly<Record<string, string>>;
-}
-
 export class DeliveredTools {
 	readonly #machine: ToolMachine;
-	readonly #installs = new Map<HostTool, Promise<DeliveredTool>>();
+	readonly #installs = new Map<HostTool, Promise<RunnableProgram>>();
 
 	constructor(machine: ToolMachine) {
 		this.#machine = machine;
@@ -127,7 +128,7 @@ export class DeliveredTools {
 	 * A missing delivery throws every time, as DevHub's bug: a sentence about
 	 * the machine would send whoever reads it to look at the machine.
 	 */
-	installed(tool: HostTool): Promise<DeliveredTool> {
+	installed(tool: HostTool): Promise<RunnableProgram> {
 		const delivery = this.#machine.delivery(tool);
 		const known = this.#installs.get(tool);
 		if (known !== undefined) return known;
@@ -142,7 +143,7 @@ export class DeliveredTools {
 	async #answer(
 		tool: HostTool,
 	): Promise<
-		| ({ readonly kind: "resolved" } & DeliveredTool)
+		| ({ readonly kind: "resolved" } & RunnableProgram)
 		| Extract<ToolProgram, { kind: "unavailable" }>
 	> {
 		const install = this.installed(tool);
@@ -156,7 +157,7 @@ export class DeliveredTools {
 	async #install(
 		tool: HostTool,
 		delivery: ToolDelivery,
-	): Promise<DeliveredTool> {
+	): Promise<RunnableProgram> {
 		if (tool === "node") return this.#installNode(delivery);
 		const { directory, program } = await this.#installTool(delivery);
 		return {
@@ -166,7 +167,7 @@ export class DeliveredTools {
 		};
 	}
 
-	async #installNode(delivery: ToolDelivery): Promise<DeliveredTool> {
+	async #installNode(delivery: ToolDelivery): Promise<RunnableProgram> {
 		const { home, platform, architecture } = await this.#machine.describe();
 		let build: NodeBuild = {
 			kind: "build",
@@ -319,7 +320,7 @@ export class DeliveredTools {
 			},
 		);
 		if (unpack.code !== 0) {
-			const said = programWhy(unpack.stderr.toString("utf8"));
+			const said = programWhy(unpack.stderr);
 			throw new Refusal(
 				`DevHub could not unpack ${tool} ${version} into ${directory} ` +
 					`on ${this.#machine.name().name}: ${said}`,
@@ -384,7 +385,7 @@ export class DeliveredTools {
 			},
 		);
 		if (written.code !== 0) {
-			const said = programWhy(written.stderr.toString("utf8"));
+			const said = programWhy(written.stderr);
 			throw new Refusal(
 				`DevHub could not write ${tool} ${version} into ${directory} ` +
 					`on ${this.#machine.name().name}: ${said}`,

@@ -3,8 +3,9 @@
  * person's answer, and whether it took the recommendation.
  */
 
+import { nextMoment } from "../../../../model/waiting.testKit.js";
 import { expect, it } from "vitest";
-import { tick } from "../../../orchestrator/orchestratorWorld.testKit.js";
+
 import {
 	coordinator,
 	ORCHESTRATOR,
@@ -32,7 +33,7 @@ it("an answered escalation, and its task, say what the person answered and that 
 		),
 	}));
 	ports.service.observe();
-	await tick();
+	await nextMoment();
 	await ports.service.answers.give(raised.id, "はい");
 	const answered = expect.objectContaining({
 		id: raised.id,

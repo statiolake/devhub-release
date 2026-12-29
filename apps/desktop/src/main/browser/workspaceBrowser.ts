@@ -52,7 +52,15 @@
  * script hears it as its opener's popup.
  */
 
-import { isWebAddress } from "../../model/outsideLinks.js";
+import { clamp } from "../../model/clamp.js";
+import {
+	browserTabAfter,
+	type BrowserTabId,
+} from "../../model/browserTabId.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import type { TabViews } from "./tabViews.js";
+import type { DrawnPin } from "../../model/pinMark.js";
+import { webAddress, isFileUrl } from "../../model/outsideLinks.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 import {
 	FULL_SESSION,
@@ -78,16 +86,18 @@ import { readAgain } from "./guestCommands.js";
 import { HeldDialogs, type PageDialogPorts } from "./heldDialogs.js";
 import { DocumentGuard, siteTouches, sitesNamed } from "./documentGuard.js";
 import type { SitePage } from "./siteData.js";
-import { pageNavigable } from "./policy.js";
+import { pageNavigable, type PageGoes } from "./policy.js";
 import { TabContainers, type TabContainersPorts } from "./tabContainers.js";
 import { linkTabAction, type ReusableTab } from "./tabReuse.js";
 import {
+	LOAD_ABORTED,
 	pageOf,
 	type BrowserFileChooser,
 	type BrowserTab,
 	type FileInputRequest,
+	type PageAddress,
+	hasPage,
 } from "./types.js";
-import type { BrowserZoomStep } from "./zoom.js";
 import { electron } from "../electron.js";
 import { openOutside } from "../shell/systemHandoff.js";
 import { isKeyInteraction, isPointerInteraction } from "../shell/keyboard.js";
@@ -97,25 +107,22 @@ import {
 	type TabDisposition,
 } from "./pagePolicy.js";
 import { filesToHand, type PageFile } from "./pageFile.js";
-import type { CursorState, DrawnPin } from "../../ipc/pageOverlay.js";
+import type { CursorState } from "../../ipc/pageOverlay.js";
 import { trailOf, type BrowserTrail } from "../../model/browserTrail.js";
+import { keptPages, type KeptTabs } from "./browserFile.js";
 import { Refusal } from "../../model/refusal.js";
+import type { ZoomStep } from "../../model/terminalZoom.js";
 
 export interface WorkspaceBrowserOptions extends TabContainersPorts {
-	readonly workspaceId: string;
+	readonly workspaceId: WorkspaceId;
 	/**
 	 * The id its first new tab takes: past the ids of the tabs kept from the
 	 * last run, which are made again with theirs.
 	 */
-	readonly firstId?: number;
+	readonly firstId?: BrowserTabId;
 	readonly audit: AuditLog;
 	/** Where tabs' pages are made and ended: views of DevHub's window (`tabViews.ts`). */
-	readonly pages: {
-		make(partition: string): Electron.WebContents;
-		end(contents: Electron.WebContents): void;
-		/** What a popup's window is made with: a tab's page's preferences (`TabViews.preferences`). */
-		preferences(): Electron.WebPreferences;
-	};
+	readonly pages: Pick<TabViews, "make" | "end" | "preferences">;
 	/** The link under the pointer in a tab's page: where it leads, `""` when none. */
 	targetUrl(tab: BrowserTab, url: string): void;
 	/**
@@ -123,6 +130,8 @@ export interface WorkspaceBrowserOptions extends TabContainersPorts {
 	 * which tab is in front or what is in its page's place.
 	 */
 	changed(): void;
+	/** Whether a pane on screen shows the tab's page (`PagesLaid.shows`), or its popup's window is there. */
+	isOnScreen(tab: BrowserTab): boolean;
 	/**
 	 * Whether what is drawn over this Workspace's browser page in front is
 	 * seen now: the Agent's cursor, in its overlay over the live page.
@@ -179,20 +188,20 @@ export interface WorkspaceBrowserOptions extends TabContainersPorts {
 	 */
 	cameForward(tab: BrowserTab): void;
 	/** An Agent acts on a tab (`AgentBrowser.touch`): it operates it from now. */
-	touched(tab: BrowserTab, agentId: string): void;
+	touched(tab: BrowserTab, agentId: AgentId): void;
 	/**
 	 * The Agent operating a tab, by id, or nobody: its turn acted on it
 	 * (`model/appModel.ts` `touches`). A tab its page opened is its Agent's
 	 * too (`touch`, `place`).
 	 */
-	operator(tab: BrowserTab): string | undefined;
+	operator(tab: BrowserTab): AgentId | undefined;
 	/**
 	 * The factor a document of a tab in `where` is drawn at: its Workspace's
 	 * (or its secret container's) for the site of `url` (`zoom.ts`).
 	 */
 	zoomFor(container: BrowserContainer, url: string): number;
 	/** The person asked the page to zoom: Ctrl and the wheel, or a pinch. */
-	zoomStep(tab: BrowserTab, step: BrowserZoomStep): void;
+	zoomStep(tab: BrowserTab, step: ZoomStep): void;
 	/** Files between pages and this Mac, as the person allows (`PageFiles`). */
 	readonly files: BrowserFilePorts;
 	/** A page's dialogs, asked of the person in the pane (`pageDialogs.ts`). */
@@ -203,7 +212,7 @@ export interface WorkspaceBrowserOptions extends TabContainersPorts {
 
 /** Files an Agent names for a page, to be approved (`BrowserFilePorts.approve`). */
 export interface FileApproval {
-	readonly agent: { readonly id: string; readonly label: string };
+	readonly agent: { readonly id: AgentId; readonly label: string };
 	readonly tab: BrowserTab;
 	/** Absolute paths on this Mac. */
 	readonly paths: readonly string[];
@@ -264,13 +273,8 @@ export function linkMenuTemplate(
 	linkURL: string,
 	openExternal: (url: string) => void,
 ): Electron.MenuItemConstructorOptions[] {
-	let parsed: URL;
-	try {
-		parsed = new URL(linkURL);
-	} catch {
-		return [];
-	}
-	if (!isWebAddress(parsed)) return [];
+	const parsed = webAddress(linkURL);
+	if (parsed === undefined) return [];
 	return [
 		{
 			label: "リンクをシステムブラウザで開く",
@@ -292,8 +296,10 @@ export type OpenedWhen = "loaded" | "shown";
 
 /** What a tab loads first: a page, with the Back and Forward it is on if it has any. */
 interface FirstPage {
+	/** The page a tab is made for: drawn at its site's zoom, and loaded. */
 	readonly url: string;
 	readonly options?: Electron.LoadURLOptions;
+	/** The Back and Forward it is made with, `url` where it is on them. */
 	readonly trail?: BrowserTrail | undefined;
 }
 
@@ -346,14 +352,20 @@ function muxOf(
 	);
 }
 
+/** A page's tab, and the browser it is in. */
+export interface PlacedTab {
+	readonly browser: WorkspaceBrowserImpl;
+	readonly tab: BrowserTab;
+}
+
 export class WorkspaceBrowserImpl {
-	readonly workspaceId: string;
+	readonly workspaceId: WorkspaceId;
 	readonly control: BrowserControl;
 	readonly audit: AuditLog;
 	private readonly options: WorkspaceBrowserOptions;
 	private readonly tabList: Tab[] = [];
 	private active: Tab | undefined;
-	private nextId = 1;
+	private nextId = browserTabAfter(0);
 	private readonly added = new Listeners<(tab: BrowserTab) => void>();
 	private readonly closed = new Listeners<(tab: BrowserTab) => void>();
 	/** The downloads of its tabs (`downloadList.ts`). */
@@ -363,11 +375,11 @@ export class WorkspaceBrowserImpl {
 	/** What its tabs are in (`tabContainers.ts`). */
 	readonly containers: TabContainers;
 	/** The file chooser each tab's page holds open for an Agent, by tab. */
-	private readonly choosers = new Map<number, BrowserFileChooser>();
+	private readonly choosers = new Map<BrowserTabId, BrowserFileChooser>();
 
 	constructor(options: WorkspaceBrowserOptions) {
 		this.workspaceId = options.workspaceId;
-		this.nextId = options.firstId ?? 1;
+		this.nextId = options.firstId ?? browserTabAfter(0);
 		this.audit = options.audit;
 		this.options = options;
 		this.downloads = new DownloadList(() => {
@@ -406,7 +418,7 @@ export class WorkspaceBrowserImpl {
 	 * Agent `agentId` acts on `tab`: said to the host (`BrowserHost`
 	 * `touched`), with every tab opened from it that no Agent operates.
 	 */
-	touch(tab: BrowserTab, agentId: string): void {
+	touch(tab: BrowserTab, agentId: AgentId): void {
 		this.options.touched(tab, agentId);
 		for (const one of this.tabList)
 			if (one.openerId === tab.id && this.operatorOf(one) === undefined)
@@ -414,7 +426,7 @@ export class WorkspaceBrowserImpl {
 	}
 
 	/** Every operated tab, with its Agent's id. */
-	operated(): Map<BrowserTab, string> {
+	operated(): Map<BrowserTab, AgentId> {
 		return new Map(
 			this.tabList.flatMap((tab) => {
 				const agent = this.operatorOf(tab);
@@ -424,7 +436,7 @@ export class WorkspaceBrowserImpl {
 	}
 
 	/** The Agent operating `tab`, by id, or nobody. */
-	operatorOf(tab: BrowserTab): string | undefined {
+	operatorOf(tab: BrowserTab): AgentId | undefined {
 		return this.options.operator(tab);
 	}
 
@@ -458,12 +470,21 @@ export class WorkspaceBrowserImpl {
 		this.options.changed();
 	}
 
+	/** The tab with this number, a popup's window too; undefined: it is closed. */
+	tab(id: BrowserTabId): BrowserTab | undefined {
+		return this.tabList.find((one) => one.id === id);
+	}
+
 	tabs(): readonly BrowserTab[] {
 		return this.tabList;
 	}
 
 	activeTab(): BrowserTab | undefined {
 		return this.active;
+	}
+
+	isOnScreen(tab: BrowserTab): boolean {
+		return this.options.isOnScreen(tab);
 	}
 
 	onTabAdded(listener: (tab: BrowserTab) => void): () => void {
@@ -483,26 +504,16 @@ export class WorkspaceBrowserImpl {
 	 * after them, and a link to a page one of them is for is that tab
 	 * (`openOrActivate`).
 	 */
-	reopen(kept: {
-		readonly urls: readonly string[];
-		readonly ids: readonly number[];
-		readonly titles?: readonly string[];
-		readonly trails?: readonly (BrowserTrail | null)[];
-		readonly front: number;
-	}): void {
-		const made = kept.urls.map(
-			(url, index) =>
+	reopen(kept: KeptTabs): void {
+		const made = keptPages(kept).map(
+			({ url, id, title, trail }, index) =>
 				this.make({
 					container: FULL_SESSION,
 					disposition: "background",
-					id: kept.ids[index]!,
+					id,
 					at: index,
 					url,
-					kept: {
-						url,
-						title: kept.titles?.[index] ?? "",
-						trail: kept.trails?.[index] ?? undefined,
-					},
+					kept: { url, title, trail },
 				}).tab,
 		);
 		const front = made[kept.front];
@@ -569,9 +580,7 @@ export class WorkspaceBrowserImpl {
 	 */
 	private knownTabs(): ReusableTab[] {
 		return this.tabList
-			.filter(
-				(tab) => tab.popupWindow === undefined && !tab.contents.isDestroyed(),
-			)
+			.filter((tab) => this.isLivePage(tab))
 			.map((tab) => ({
 				id: tab.id,
 				container: tab.container,
@@ -610,7 +619,7 @@ export class WorkspaceBrowserImpl {
 				until: "shown",
 				trail,
 			});
-		const tab = this.tabList.find((one) => one.id === action.id);
+		const tab = this.tab(action.id);
 		// Gone meanwhile: the page in a tab of its own.
 		if (tab === undefined)
 			return this.openTab(url, { container, person: true, until: "shown" });
@@ -618,11 +627,7 @@ export class WorkspaceBrowserImpl {
 		this.options.cameForward(tab);
 		if (action.navigate !== undefined) {
 			void this.load(tab, action.navigate);
-		} else if (
-			tab.unloaded !== undefined ||
-			tab.problem !== undefined ||
-			url.startsWith("file:")
-		)
+		} else if (!hasPage(tab) || url.startsWith("file:"))
 			// A local file is shown as it is now: the Agent that wrote it may
 			// have written it again since.
 			this.reload(tab);
@@ -643,7 +648,7 @@ export class WorkspaceBrowserImpl {
 	 * An Agent ended: its containers go, every tab in them closed and what
 	 * they held wiped (`closeTab`, a secret container goes with its last tab).
 	 */
-	closeOwned(agentId: string): void {
+	closeOwned(agentId: AgentId): void {
 		for (const tab of [...this.tabList])
 			if (ownerOf(tab.container) === agentId) this.closeTab(tab.id);
 		for (const container of this.containers.ofAgent(agentId))
@@ -676,30 +681,27 @@ export class WorkspaceBrowserImpl {
 	 * and handed to their listeners (a CDP connection's targets) once its
 	 * page has come (`wake`).
 	 */
-	private make(how: {
-		readonly container: BrowserContainer;
-		/**
-		 * Its place: in front of the strip, or behind. One the person opened
-		 * (`person`) in front also comes forward for them (`cameForward`):
-		 * the one rule of a new tab's place, whatever road opened it.
-		 */
-		readonly disposition: TabDisposition;
-		readonly person?: boolean;
-		readonly opener?: Tab;
-		/** Its id and its index in the strip, when it had them (`reopen`). */
-		readonly id?: number;
-		readonly at?: number;
-		/** The page it is made for: drawn at its site's zoom, and loaded. */
-		readonly url: string;
-		readonly options?: Electron.LoadURLOptions;
-		/** Kept from the last run: its page as kept, not loaded. */
-		readonly kept?: NonNullable<BrowserTab["unloaded"]>;
-		/** The Back and Forward it is made with, `url` where it is on them. */
-		readonly trail?: BrowserTrail | undefined;
-	}): Made {
+	private make(
+		how: FirstPage & {
+			readonly container: BrowserContainer;
+			/**
+			 * Its place: in front of the strip, or behind. One the person opened
+			 * (`person`) in front also comes forward for them (`cameForward`):
+			 * the one rule of a new tab's place, whatever road opened it.
+			 */
+			readonly disposition: TabDisposition;
+			readonly person?: boolean;
+			readonly opener?: Tab;
+			/** Its id and its index in the strip, when it had them (`reopen`). */
+			readonly id?: BrowserTabId;
+			readonly at?: number;
+			/** Kept from the last run: its page as kept, not loaded. */
+			readonly kept?: NonNullable<BrowserTab["unloaded"]>;
+		},
+	): Made {
 		const { partition } = this.containers.profileOf(how.container);
 		const id = how.id ?? this.nextId;
-		this.nextId = Math.max(this.nextId, id + 1);
+		if (id >= this.nextId) this.nextId = browserTabAfter(id);
 		const zoom = this.options.zoomFor(how.container, how.url);
 		const contents = this.options.pages.make(partition);
 		// One that closed meanwhile opened nothing that is still there.
@@ -764,7 +766,7 @@ export class WorkspaceBrowserImpl {
 	 * its page's address and title, or — before its first page commits —
 	 * the address it is loading, with no title yet.
 	 */
-	shownPage(tab: BrowserTab): { readonly url: string; readonly title: string } {
+	shownPage(tab: BrowserTab): PageAddress {
 		// Not loaded yet: the page as it was kept.
 		if (tab.unloaded !== undefined || tab.contents.isDestroyed())
 			return pageOf(tab);
@@ -777,13 +779,9 @@ export class WorkspaceBrowserImpl {
 	}
 
 	/** The pages of a tab's Back and Forward, the newest first. */
-	wentThrough(
-		tab: BrowserTab,
-	): readonly { readonly url: string; readonly title: string }[] {
+	wentThrough(tab: BrowserTab): readonly PageAddress[] {
 		if (tab.unloaded !== undefined)
-			return (tab.unloaded.trail?.urls ?? [])
-				.map((url) => ({ url, title: "" }))
-				.reverse();
+			return untitled(tab.unloaded.trail?.urls ?? []).reverse();
 		if (tab.contents.isDestroyed()) return [];
 		return tab.contents.navigationHistory
 			.getAllEntries()
@@ -850,7 +848,7 @@ export class WorkspaceBrowserImpl {
 			first.trail === undefined
 				? contents.loadURL(first.url, first.options)
 				: contents.navigationHistory.restore({
-						entries: first.trail.urls.map((url) => ({ url, title: "" })),
+						entries: untitled(first.trail.urls),
 						index: first.trail.at,
 					})
 		)
@@ -865,7 +863,7 @@ export class WorkspaceBrowserImpl {
 						kind: "failed",
 						url: first.url,
 						code: -7,
-						error: `did not answer within ${String(FIRST_PAGE_MS / 1000)} s`,
+						error: "ERR_TIMED_OUT",
 					});
 			});
 	}
@@ -887,7 +885,7 @@ export class WorkspaceBrowserImpl {
 	private adoptPopup(window: Electron.BrowserWindow, opener: Tab): void {
 		const contents = window.webContents;
 		const id = this.nextId;
-		this.nextId += 1;
+		this.nextId = browserTabAfter(id);
 		const tab: Tab = {
 			id,
 			contents,
@@ -1126,9 +1124,7 @@ export class WorkspaceBrowserImpl {
 			this.applyZoom(tab);
 		});
 		contents.on("did-fail-load", (_event, code, error, url, isMainFrame) => {
-			// -3 is ERR_ABORTED: a load superseded by another, stopped by
-			// the person, or turned into a download. Nothing failed.
-			if (!isMainFrame || code === -3) return;
+			if (!isMainFrame || code === LOAD_ABORTED) return;
 			this.setProblem(tab, { kind: "failed", url, code, error });
 		});
 		contents.on("render-process-gone", (_event, details) => {
@@ -1167,13 +1163,8 @@ export class WorkspaceBrowserImpl {
 	 * page goes to another of its files as a page goes anywhere
 	 * (`servesFiles`); every other profile serves no file at all.
 	 */
-	private whereTo(
-		container: BrowserContainer,
-		url: string,
-	): "go" | "external" | "never" {
-		return servesFiles(container) && /^file:/iu.test(url)
-			? "go"
-			: pageNavigable(url);
+	private whereTo(container: BrowserContainer, url: string): PageGoes {
+		return servesFiles(container) && isFileUrl(url) ? "go" : pageNavigable(url);
 	}
 
 	/**
@@ -1226,7 +1217,7 @@ export class WorkspaceBrowserImpl {
 	 * popup's window is drawn at 100 % (`zoom.ts`).
 	 */
 	setZoom(tab: BrowserTab, factor: number): void {
-		const own = this.tabList.find((one) => one.id === tab.id);
+		const own = this.tab(tab.id);
 		if (own === undefined || own.popupWindow !== undefined) return;
 		if (tab.zoom === factor) return;
 		tab.zoom = factor;
@@ -1234,9 +1225,14 @@ export class WorkspaceBrowserImpl {
 		this.options.changed();
 	}
 
+	/** Whether `tab` is a page of the browser's own that stands: no popup's window, nor one of contents gone. */
+	private isLivePage(tab: Tab): boolean {
+		return tab.popupWindow === undefined && !tab.contents.isDestroyed();
+	}
+
 	/** A tab's zoom on its own contents (`zoom.ts`): isolated, never its site's in the profile. */
 	private applyZoom(tab: Tab): void {
-		if (tab.popupWindow !== undefined || tab.contents.isDestroyed()) return;
+		if (!this.isLivePage(tab)) return;
 		const factor = tab.zoom ?? 1;
 		if (tab.contents.getZoomFactor() !== factor)
 			tab.contents.setZoomFactor(factor);
@@ -1244,7 +1240,7 @@ export class WorkspaceBrowserImpl {
 
 	/** The zoom of `tab`'s page at `url`, its element's from now on. */
 	private zoomTo(tab: Tab, url: string): void {
-		if (tab.popupWindow !== undefined || tab.contents.isDestroyed()) return;
+		if (!this.isLivePage(tab)) return;
 		this.setZoom(tab, this.options.zoomFor(tab.container, url));
 	}
 
@@ -1256,8 +1252,8 @@ export class WorkspaceBrowserImpl {
 		this.options.changed();
 	}
 
-	activate(id: number): void {
-		const tab = this.tabList.find((one) => one.id === id);
+	activate(id: BrowserTabId): void {
+		const tab = this.tab(id);
 		// A popup's window is never in the page's place.
 		if (tab === undefined || tab.popupWindow !== undefined) return;
 		if (tab === this.active) return;
@@ -1359,8 +1355,8 @@ export class WorkspaceBrowserImpl {
 	}
 
 	/** Close a tab: it leaves the strip, and its page ends. */
-	closeTab(id: number): void {
-		const tab = this.tabList.find((one) => one.id === id);
+	closeTab(id: BrowserTabId): void {
+		const tab = this.tab(id);
 		if (tab === undefined) return;
 		const session = tab.contents.isDestroyed()
 			? undefined
@@ -1426,10 +1422,9 @@ export class WorkspaceBrowserImpl {
 		if (own === undefined) return false;
 		const { contents } = own;
 		return (
-			own.unloaded === undefined &&
+			hasPage(own) &&
 			own.container === FULL_SESSION &&
 			own.popupWindow === undefined &&
-			own.problem === undefined &&
 			own.typedIn === undefined &&
 			this.handedOut(own) &&
 			this.agentOf(own) === undefined &&
@@ -1487,15 +1482,11 @@ export class WorkspaceBrowserImpl {
 	}
 
 	/** Move a tab to `index` in the strip: the person's drag, or the keys. */
-	move(id: number, index: number): void {
+	move(id: BrowserTabId, index: number): void {
 		const from = this.tabList.findIndex((one) => one.id === id);
 		if (from < 0) return;
 		const [tab] = this.tabList.splice(from, 1);
-		this.tabList.splice(
-			Math.max(0, Math.min(index, this.tabList.length)),
-			0,
-			tab!,
-		);
+		this.tabList.splice(clamp(index, 0, this.tabList.length), 0, tab!);
 		this.options.changed();
 	}
 
@@ -1507,11 +1498,7 @@ export class WorkspaceBrowserImpl {
 	 */
 	pageShown(): Tab | undefined {
 		const tab = this.active;
-		return tab === undefined ||
-			tab.problem !== undefined ||
-			tab.unloaded !== undefined
-			? undefined
-			: tab;
+		return tab === undefined || !hasPage(tab) ? undefined : tab;
 	}
 
 	/**
@@ -1520,7 +1507,7 @@ export class WorkspaceBrowserImpl {
 	 * person's. A download of an Agent's is saved in the Workspace's folder,
 	 * and its page's file chooser and dialogs are held for it.
 	 */
-	agentOf(tab: BrowserTab): string | undefined {
+	agentOf(tab: BrowserTab): AgentId | undefined {
 		return this.operatorOf(tab) ?? ownerOf(tab.container);
 	}
 
@@ -1551,7 +1538,7 @@ export class WorkspaceBrowserImpl {
 	 * (`policy.ts`).
 	 */
 	async sendFilesAs(
-		agent: { readonly id: string; readonly label: string },
+		agent: { readonly id: AgentId; readonly label: string },
 		tab: BrowserTab,
 		request: FileInputRequest,
 	): Promise<readonly string[]> {
@@ -1572,7 +1559,7 @@ export class WorkspaceBrowserImpl {
 					? request.node
 					: { backendNodeId: chooser.backendNodeId }),
 			},
-			chooser?.sessionId ?? request.sessionId,
+			chooser?.cdpSession ?? request.cdpSession,
 		);
 		if (
 			chooser !== undefined &&
@@ -1585,7 +1572,7 @@ export class WorkspaceBrowserImpl {
 
 	/** The files of `request` the page may have, as the person allows. */
 	allowFilesAs(
-		agent: { readonly id: string; readonly label: string },
+		agent: { readonly id: AgentId; readonly label: string },
 		tab: BrowserTab,
 		request: Pick<FileInputRequest, "paths" | "gone">,
 		multiple = true,
@@ -1686,4 +1673,9 @@ export class WorkspaceBrowserImpl {
 function shownOrAsked(tab: Tab): string {
 	const shown = tab.contents.getURL();
 	return isBlankTab(shown) ? (tab.requested ?? shown) : shown;
+}
+
+/** The pages of a trail as an unloaded tab keeps them: by address, their titles not kept. */
+function untitled(urls: readonly string[]): PageAddress[] {
+	return urls.map((url) => ({ url, title: "" }));
 }

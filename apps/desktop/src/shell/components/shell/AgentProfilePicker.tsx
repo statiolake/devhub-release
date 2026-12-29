@@ -40,16 +40,24 @@
  *
  */
 
+import {
+  sessionsOfProfiles,
+  type PastSession,
+} from "../../../model/pastSession";
 import { useCallback, useMemo, useState } from "react";
 import type { AgentProfileWire } from "../../../ipc/appShell";
 import {
   AGENT_KIND_NAMES,
   type AgentProfileKind,
   isFollowedKind,
+  newAgentRow,
 } from "../../../model/agentProfile";
 import type { RequestedLocation } from "../../../model/location";
-import type { SessionId } from "../../../model/ids";
-import type { PastSessionWire } from "../../../ipc/sessions";
+import {
+  isAgentProfileId,
+  type SessionId,
+  type AgentProfileId,
+} from "../../../model/ids";
 import { usePicker } from "../../picker/PickerContext";
 import { Picker, type PickerItem } from "./Picker";
 import { PickerProblem } from "./PickerParts";
@@ -58,6 +66,7 @@ import {
   sessionItem,
   SessionPreview,
   useSessionPreview,
+  useActiveItem,
 } from "./sessionRows";
 import { searchText } from "../../../model/fuzzy";
 import { type ReadingOf, useReading, useReadings } from "../../useReading";
@@ -65,7 +74,7 @@ import { PageKindGlyph } from "../../pane/PaneHandle";
 
 /** What was chosen: the profile and the session it goes on with. */
 export interface AgentChoice {
-  readonly profileId: string;
+  readonly profileId: AgentProfileId;
   /** The earlier session the Agent resumes; absent starts afresh. */
   readonly resume?: SessionId;
 }
@@ -124,7 +133,7 @@ const OPEN_EDITOR_ROW = "devhub:open-editor";
 /** What a row stands for. */
 interface RowTarget {
   readonly profile: AgentProfileWire;
-  readonly session?: PastSessionWire;
+  readonly session?: PastSession;
 }
 
 export function AgentProfilePicker({
@@ -172,8 +181,7 @@ export function AgentProfilePicker({
       const kind = kindLabel(profile.kind);
       return {
         id,
-        label: `新しいエージェント: ${profile.displayName}`,
-        english: `New Agent: ${profile.displayName}`,
+        ...newAgentRow(profile.displayName),
         glyph: <PageKindGlyph of="agent" />,
         // A profile usually *is* its kind, and "Codex" under "New Codex
         // Session" says nothing twice. The line is for the profiles that
@@ -196,42 +204,33 @@ export function AgentProfilePicker({
       });
     }
     const now = Date.now();
-    const offered = new Set<string>();
-    const past: { readonly item: PickerItem; readonly at: number }[] = [];
-    let reading = false;
-    for (const profile of profiles) {
-      const listing = listings.get(profile.id);
-      if (listing?.kind === "reading") reading = true;
-      if (listing?.kind !== "read") continue;
-      for (const session of listing.answer) {
-        if (session.worktree !== undefined && !elsewhere) continue;
-        const same = `${profile.kind}\u0000${session.id}`;
-        if (offered.has(same)) continue;
-        offered.add(same);
-        const id = `session:${profile.id}:${session.id}`;
-        targets.set(id, { profile, session });
-        past.push({
-          at: session.updatedAt ?? Number.NEGATIVE_INFINITY,
-          item: {
-            ...sessionItem(session, { id, now, cli: profile.displayName }),
-            english: `${profile.displayName} Session`,
-            glyph: <PageKindGlyph of="agent" />,
-          },
-        });
-      }
-    }
-    // Newest first across profiles; a sort that is stable keeps one CLI's
-    // own order among sessions that say no time.
-    past.sort((a, b) => (a.at === b.at ? 0 : b.at - a.at));
-    items.push(...past.map((entry) => entry.item));
+    const reading = profiles.some(
+      ({ id }) => listings.get(id)?.kind === "reading",
+    );
+    const past = sessionsOfProfiles(
+      profiles.map((profile) => {
+        const listing = listings.get(profile.id);
+        return {
+          profile,
+          sessions: (listing?.kind === "read" ? listing.answer : []).filter(
+            (session) => session.worktree === undefined || elsewhere,
+          ),
+        };
+      }),
+    ).map(({ profile, session }): PickerItem => {
+      const id = `session:${profile.id}:${session.id}`;
+      targets.set(id, { profile, session });
+      return {
+        ...sessionItem(session, { id, now, cli: profile.displayName }),
+        english: `${profile.displayName} Session`,
+        glyph: <PageKindGlyph of="agent" />,
+      };
+    });
+    items.push(...past);
     return { items, targets, sessionCount: past.length, reading };
   }, [profiles, listings, missing, onOpenEditor, elsewhere]);
 
-  const [activeId, setActiveId] = useState<string>();
-  const onActiveChange = useCallback((item: PickerItem | undefined) => {
-    setActiveId(item?.id);
-  }, []);
-  const active = activeId === undefined ? undefined : targets.get(activeId);
+  const { activeId, active, onActiveChange } = useActiveItem(targets);
   const activeSession = active?.session;
   const preview = useSessionPreview(
     active === undefined ||
@@ -363,9 +362,9 @@ function useListings(
   profiles: readonly AgentProfileWire[],
   list: (
     place: RequestedLocation,
-    profileId: string,
-  ) => Promise<readonly PastSessionWire[]>,
-): ReadonlyMap<string, ReadingOf<readonly PastSessionWire[]>> {
+    profileId: AgentProfileId,
+  ) => Promise<readonly PastSession[]>,
+): ReadonlyMap<AgentProfileId, ReadingOf<readonly PastSession[]>> {
   // What is being listed, as a value: a new place or a new set of profiles is
   // a new listing, and one answered for the last is not this one's.
   const asked = JSON.stringify({
@@ -377,18 +376,20 @@ function useListings(
             .filter((profile) => isFollowedKind(profile.kind))
             .map((profile) => profile.id),
   });
-  const request = useMemo(
-    () =>
-      JSON.parse(asked) as {
-        readonly place?: RequestedLocation;
-        readonly ids: readonly string[];
-      },
-    [asked],
-  );
+  const request = useMemo(() => {
+    const { place, ids } = JSON.parse(asked) as {
+      readonly place?: RequestedLocation;
+      readonly ids: readonly string[];
+    };
+    return { place, ids: ids.filter(isAgentProfileId) };
+  }, [asked]);
   return useReadings(
     request.ids,
     // No place has no profile to list.
-    useCallback((id: string) => list(request.place!, id), [request, list]),
+    useCallback(
+      (id: AgentProfileId) => list(request.place!, id),
+      [request, list],
+    ),
   );
 }
 

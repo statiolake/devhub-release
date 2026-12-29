@@ -12,15 +12,16 @@
  * failed is a fact, said once and kept in the history.
  */
 
+import { endTo } from "../../model/cutText.js";
+import { signInUnfinished } from "../runtime/sshFailures.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { Runtime } from "../runtime/runtime.js";
-import { failureText } from "../../model/failure.js";
 import type { ConditionNotice, FactNotice } from "./noticeBoard.js";
 import {
 	isTailscaleHost,
 	type TailscaleSignIn,
 } from "../runtime/tailscaleCheck.js";
-import { withoutLinks } from "../../model/withoutLinks.js";
+import { withoutLinks, failureWithoutLinks } from "../../model/withoutLinks.js";
 
 /**
  * The notice's key: one per machine and state. Per state, because the
@@ -106,7 +107,7 @@ export function tailscaleSignInNotice(
 				bound: false,
 				notice: {
 					key,
-					summary: `Tailscale のサインインが完了しなかったため、${signIn.host} への接続を中止しました。`,
+					summary: signInUnfinished(signIn.host),
 					technical: signIn.reason,
 					actions: [{ label: "再サインイン", run: buttons.retry }],
 				},
@@ -230,9 +231,7 @@ const BUTTON_HOST_CHARS = 40;
  * cut at its start would read as Tailscale's.
  */
 function buttonHost(host: string): string {
-	return host.length <= BUTTON_HOST_CHARS
-		? host
-		: `…${host.slice(-(BUTTON_HOST_CHARS - 1))}`;
+	return endTo(host, BUTTON_HOST_CHARS);
 }
 
 /**
@@ -252,7 +251,7 @@ export function signInPageToOpen(
  * from the browser may quote the link, which the log has cut to its host.
  */
 export function openSignInPage(
-	machine: string,
+	machine: MachineId,
 	runtime: Pick<SignInHolder, "tailscaleSignIn">,
 	openExternal: (url: string) => Promise<void>,
 ): void {
@@ -268,7 +267,7 @@ export function openSignInPage(
 	void openExternal(url).catch((error: unknown) => {
 		console.error(
 			`[devhub] could not open the Tailscale sign-in page for ${machine}: ` +
-				withoutLinks(failureText(error)),
+				failureWithoutLinks(error),
 		);
 	});
 }

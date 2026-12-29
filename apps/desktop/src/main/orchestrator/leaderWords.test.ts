@@ -1,7 +1,12 @@
+import { tick } from "./forks.testKit.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { agentAs } from "../../model/agents.testKit.js";
 import { describe, expect, it } from "vitest";
-import type { TranscriptEntry, UserOrigin } from "../../model/conversation.js";
+import {
+	entryId,
+	type TranscriptEntry,
+	type UserOrigin,
+} from "../../model/conversation.js";
 import {
 	leaderTurnOf,
 	readWords,
@@ -16,11 +21,6 @@ import {
 	type UnreadWords,
 	type WordsVerdict,
 } from "./leaderWords.js";
-
-const tick = async () => {
-	for (let at = 0; at < 5; at++)
-		await new Promise((done) => setTimeout(done, 0));
-};
 
 function user(id: string, text: string, origin: UserOrigin): TranscriptEntry {
 	return {
@@ -127,7 +127,7 @@ function routerWords(verdict: WordsVerdict | Error = "master") {
 		},
 		tell: (_id, text) => {
 			told.push(text);
-			return Promise.resolve({});
+			return Promise.resolve({ kind: "written", written: 0 });
 		},
 		now: () => state.now,
 		log: (line) => logs.push(line),
@@ -145,7 +145,7 @@ function routerWords(verdict: WordsVerdict | Error = "master") {
 }
 
 const ON_EVENT: LeaderTurn = {
-	asked: "u1",
+	asked: entryId("u1"),
 	origin: "event",
 	askedText: "!12 にマスターが答えました",
 	over: true,
@@ -159,7 +159,7 @@ describe("the main leader's words, read for the master", () => {
 		expect(run.read).toEqual([ON_EVENT.text]);
 		expect(run.told).toEqual([wordsNote(ON_EVENT.text!)]);
 		await run.turn({
-			asked: "u2",
+			asked: entryId("u2"),
 			origin: "event",
 			askedText: `${run.told[0]!}\n\n---\n\n■ リーダーの記憶`,
 			over: true,
@@ -173,7 +173,11 @@ describe("the main leader's words, read for the master", () => {
 		const run = routerWords();
 		await run.turn({ ...ON_EVENT, origin: "person" });
 		expect(run.read).toEqual([]);
-		await run.turn({ ...ON_EVENT, asked: "u2", origin: "person-words" });
+		await run.turn({
+			...ON_EVENT,
+			asked: entryId("u2"),
+			origin: "person-words",
+		});
 		expect(run.read).toHaveLength(1);
 		expect(run.told).toHaveLength(1);
 	});
@@ -232,7 +236,7 @@ describe("the main leader's words, read for the master", () => {
 		const words = new RouterWords({
 			turn: () => Promise.resolve(ON_EVENT),
 			read: () => Promise.resolve("master"),
-			tell: () => Promise.resolve(false),
+			tell: () => Promise.resolve({ kind: "failed" }),
 			now: () => WORDS_READ_EVERY_MS,
 			log: () => undefined,
 			unread: (one) => run.unread.push(one),

@@ -163,7 +163,7 @@ describe("the /devhub skill", () => {
 		expect(text).toContain("devhub --tell browser wait-for --load");
 		expect(text).toContain("devhub --tell browser take-screenshot --full-page");
 		expect(text).toContain(
-			"(`python3 -m http.server 8000 --directory <folder>`、バックグラウンドで)",
+			"フォルダをバックグラウンドで http で配信して (python3 -m http.server 8000 --directory <folder>)",
 		);
 		expect(
 			DEVHUB_SKILLS["devhub-browser"]!.when.startsWith(
@@ -228,7 +228,7 @@ describe("the /devhub skill", () => {
 	it("sends a member and a /devhub reader to DevHub's browser for a page, never a Playwright of their own", () => {
 		const member = memberSkillText(skill.cli);
 		expect(member).toContain(
-			"**成果物のスクリーンショットを撮りたいとき:** 見た目のある成果物 (UI や Web ページの変更) が完成したら、報告にスクリーンショットを添える。",
+			"成果物のスクリーンショットを撮りたいとき: 見た目のある成果物 (UI や Web ページの変更) が完成したら、報告にスクリーンショットを添える。",
 		);
 		expect(member).toContain(
 			"Playwright・puppeteer・ヘッドレスブラウザ、自分で書いたブラウザのスクリプトは使わない",

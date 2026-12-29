@@ -1,3 +1,4 @@
+import { loopTurn } from "../../model/waiting.testKit.js";
 import {
 	mkdirSync,
 	readFileSync,
@@ -136,8 +137,7 @@ describe("what is still waiting when DevHub ends", () => {
 			const { file, set, read, path } = following();
 			set(1);
 			// Let it get a little further each round.
-			for (let turn = 0; turn < round % 8; turn += 1)
-				await new Promise((resolve) => setImmediate(resolve));
+			for (let turn = 0; turn < round % 8; turn += 1) await loopTurn();
 			set(2);
 			file.flush();
 			expect(read()).toBe(2);

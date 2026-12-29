@@ -14,21 +14,23 @@ import type {
 	AsidePair,
 	AsideTools,
 } from "../../../model/aside.js";
-import { ASIDE_TIMEOUT_MS } from "../../../model/aside.js";
+import { ASIDE_TIMEOUT_MS, ASIDES_NAME } from "../../../model/aside.js";
 import { timeLength } from "../../../model/amounts.js";
 import type { Reason } from "../../../model/refusal.js";
 import type { Runtime } from "../../runtime/runtime.js";
 import type { AgentSessionCommand } from "../../terminal/ports.js";
 import type { BesideAgent } from "../claudeBilling.js";
 
-export const ASIDE_TIMED_OUT = `${timeLength(ASIDE_TIMEOUT_MS)}待っても答えが返らなかったため、待つのをやめました。もう一度聞くか、メインの会話で聞いてください。`;
+export const ASK_IN_THE_CONVERSATION = "メインの会話で聞いてください。";
+
+export const ASK_ASIDE_AGAIN = `もう一度聞くか、${ASK_IN_THE_CONVERSATION}`;
+
+export const ASIDE_TIMED_OUT = `${timeLength(ASIDE_TIMEOUT_MS)}待っても答えが返らなかったため、待つのをやめました。${ASK_ASIDE_AGAIN}`;
 
 /** An Agent whose CLI has no way to answer one. */
 export const ASIDE_UNSUPPORTED: Reason = {
-	message:
-		"このエージェントは横の質問に対応していません（ACP の session/fork を持たないため、会話を分岐できません）。メインの会話で聞いてください。",
-	shown:
-		"このエージェントは横の質問に対応していません。メインの会話で聞いてください。",
+	message: `このエージェントは横の質問に対応していません（ACP の session/fork を持たないため、会話を分岐できません）。${ASK_IN_THE_CONVERSATION}`,
+	shown: `このエージェントは横の質問に対応していません。${ASK_IN_THE_CONVERSATION}`,
 };
 
 /** Nothing said yet, so there is no conversation to answer from. */
@@ -40,16 +42,14 @@ export const ASIDE_TAKEN_AWAY =
 	"答えが届く前に、横の質問の履歴が消されました。必要ならもう一度聞いてください。";
 
 /** An answer that would have needed a tool. */
-export const ASIDE_NEEDS_TOOLS =
-	"この質問に答えるにはツールが要りますが、横の質問ではツールを使えません。メインの会話で聞いてください。";
+export const ASIDE_NEEDS_TOOLS = `この質問に答えるにはツールが要りますが、横の質問ではツールを使えません。${ASK_IN_THE_CONVERSATION}`;
 
 /** An answer of no words. */
-export const ASIDE_EMPTY =
-	"空の答えが返りました。もう一度聞くか、メインの会話で聞いてください。";
+export const ASIDE_EMPTY = `空の答えが返りました。${ASK_ASIDE_AGAIN}`;
 
 /** Why `cli` gave no answer, by what it said. */
 export const asideFailed = (cli: string, said: string): string =>
-	`${cli} が横の質問に答えられませんでした（${cli}: ${said}）。もう一度聞くか、メインの会話で聞いてください。`;
+	`${cli} が横の質問に答えられませんでした（${cli}: ${said}）。${ASK_ASIDE_AGAIN}`;
 
 /** What a session of DevHub's own, forked off the Agent's, is asked. */
 export interface AsideFork {
@@ -70,6 +70,12 @@ export interface AsidePorts {
 	fork(request: AsideFork): Promise<AsideOutcome>;
 }
 
+/** A CLI to run off a session, and who is told how its process ended. */
+export interface ComposedFork {
+	readonly cli: AgentSessionCommand;
+	readonly ended: BesideAgent["ended"];
+}
+
 /** What a CLI's adapter forks an Agent's session with, for `AsidePorts.fork`. */
 export interface ForkPorts {
 	/** The Agent's machine, and the folder it works in there. */
@@ -83,10 +89,7 @@ export interface ForkPorts {
 	composed(
 		session: SessionId,
 		args: (args: readonly string[]) => readonly string[],
-	): Promise<{
-		readonly cli: AgentSessionCommand;
-		readonly ended: BesideAgent["ended"];
-	}>;
+	): Promise<ComposedFork>;
 }
 
 /** The answered questions before `id`, as the next answer is given them. */
@@ -115,7 +118,7 @@ const TOOLS: Readonly<Record<AsideTools, string>> = {
  */
 export function asideBoundary(tools: AsideTools): string {
 	return [
-		"ここから先は、上の会話とは別の「横の質問」です。",
+		`ここから先は、上の会話とは別の「${ASIDES_NAME}」です。`,
 		"上の会話は参考にするだけで、続きをしない。途中の作業や頼まれていることは、別のところで進んでいる。",
 		"下の質問に一度だけ、短く直接答える。",
 		TOOLS[tools],

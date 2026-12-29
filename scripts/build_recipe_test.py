@@ -546,5 +546,21 @@ class Checks(unittest.TestCase):
 			check.perform(self.build(recipe, objdump="  1:\tvmovdqu (%rax),%ymm0\n"))
 
 
+class LibrariesOutsideMacos(unittest.TestCase):
+	def test_accepts_only_what_macos_ships(self) -> None:
+		output = (
+			"build/bin/whisper-cli:\n"
+			"\t/System/Library/Frameworks/Metal.framework/Versions/A/Metal (compatibility version 1.0.0)\n"
+			"\t/usr/lib/libc++.1.dylib (compatibility version 1.0.0)\n"
+			"\t/opt/homebrew/opt/libomp/lib/libomp.dylib (compatibility version 5.0.0)\n"
+			"\t/System/Volumes/Data/opt/lib/libevent.dylib (compatibility version 5.0.0)\n"
+			"\t@rpath/libggml.dylib (compatibility version 0.0.0)\n"
+		)
+		self.assertEqual(
+			build_recipe.libraries_outside_macos(output),
+			["/opt/homebrew/opt/libomp/lib/libomp.dylib", "/System/Volumes/Data/opt/lib/libevent.dylib", "@rpath/libggml.dylib"],
+		)
+
+
 if __name__ == "__main__":
 	unittest.main()

@@ -1,4 +1,10 @@
-import type { WorkspaceId } from "../../model/ids";
+import { onThisMac } from "../../model/location";
+import {
+  agentsOf,
+  workspaceById,
+  workspaceOfAgent,
+} from "../../ipc/snapshotReading";
+import type { WorkspaceId, AgentId } from "../../model/ids";
 import {
   AGENT_KIND_NAMES,
   type AgentPresentation,
@@ -75,7 +81,7 @@ export function AgentPane({
    * in its Workspace's tree holds that Agent (`PageApp.tsx`). The Agents
    * shown in its conversation are drawn in it, not held here.
    */
-  readonly holds: readonly string[];
+  readonly holds: readonly AgentId[];
   /** As the Sidebar's: whether the page may run a command. Absent: every one. */
   readonly mayRun?: (command: CommandId) => boolean;
 }) {
@@ -85,11 +91,9 @@ export function AgentPane({
     ["snapshot", "appearance", "board"],
     ({ snapshot, appearance, board }) => {
       if (snapshot === undefined) return undefined;
-      const agents = snapshot.workspaces.flatMap(
-        (workspace) => workspace.agents,
-      );
+      const agents = agentsOf(snapshot);
       const surfaces = [...runningAgentSurfaces(snapshot).values()];
-      const shownOf = (parent: string) =>
+      const shownOf = (parent: AgentId) =>
         shownIn(
           parent,
           surfaces.flatMap(({ agentId, workspaceId }) => {
@@ -124,8 +128,8 @@ export function AgentPane({
             ...conversationOf(agent, snapshot, surface.workspaceId),
             shown: shownOf(agent.id),
             silent:
-              snapshot.workspaces.find((one) => one.id === surface.workspaceId)
-                ?.silence !== undefined,
+              workspaceById(snapshot, surface.workspaceId)?.silence !==
+              undefined,
           };
         });
       // What floats over the pane belongs to the Agent on screen and to no
@@ -144,9 +148,7 @@ export function AgentPane({
         pool,
         active,
         owner,
-        activeWorkspace: snapshot.workspaces.find((workspace) =>
-          workspace.agents.some((agent) => agent.id === active?.id),
-        )?.id,
+        activeWorkspace: workspaceOfAgent(snapshot, active?.id)?.id,
         stored: active === undefined ? undefined : snapshot.smartButtons.gui,
         appearance: presentation === "tui" ? appearance : undefined,
       };
@@ -280,7 +282,7 @@ function OverThePane({
 }: {
   readonly agent: AgentWire;
   /** The Workspace the Agent is in. */
-  readonly workspaceId: string | undefined;
+  readonly workspaceId: WorkspaceId | undefined;
   /** Where main remembers the Smart Buttons were put. */
   readonly stored: SmartButtonsSpotWire | undefined;
   readonly mayRun: ((command: CommandId) => boolean) | undefined;
@@ -331,6 +333,7 @@ function conversationOf(
   snapshot: AppSnapshotWire,
   workspaceId: WorkspaceId,
 ): ConversationAgent {
+  const workspace = workspaceById(snapshot, workspaceId);
   return {
     id: agent.id,
     workspaceId,
@@ -341,9 +344,7 @@ function conversationOf(
     cli: cliName(agent),
     notStarted: notStartedOf(agent, snapshot, workspaceId),
     notice: failureOf(agent),
-    filesHere:
-      snapshot.workspaces.find((one) => one.id === workspaceId)?.location
-        ?.kind === "local",
+    filesHere: workspace !== undefined && onThisMac(workspace),
   };
 }
 

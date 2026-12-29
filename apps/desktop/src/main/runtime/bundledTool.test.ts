@@ -1,11 +1,9 @@
-import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BundledToolDelivery } from "./bundledTool.js";
-
-const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+import { sha256Hex } from "../../model/sha256.js";
 
 describe("the devhub command delivered from inside the app", () => {
 	let root: string;
@@ -22,7 +20,7 @@ describe("the devhub command delivered from inside the app", () => {
 			await writeFile(join(root, platform, "devhub"), text);
 		}
 		const lines = Object.entries(sums).map(
-			([platform, text]) => `${sha(text)}  ${platform}/devhub`,
+			([platform, text]) => `${sha256Hex(text)}  ${platform}/devhub`,
 		);
 		await writeFile(join(root, "SHA256SUMS"), `${lines.join("\n")}\n`);
 	}
@@ -37,7 +35,7 @@ describe("the devhub command delivered from inside the app", () => {
 		const payload = await delivery.tarball("linux-arm64");
 		expect(payload.format).toBe("binary");
 		expect(Buffer.from(payload.bytes).toString()).toBe("arm");
-		expect(payload.verifiedSha256).toBe(sha("arm"));
+		expect(payload.verifiedSha256).toBe(sha256Hex("arm"));
 		expect(delivery.directory).toBe(".devhub-server/devhub");
 	});
 

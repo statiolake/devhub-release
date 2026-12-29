@@ -1,3 +1,4 @@
+import { aBrowserTabId } from "../../model/ids.testKit.js";
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import { DocumentGuard, siteTouches } from "./documentGuard.js";
@@ -41,7 +42,7 @@ function profile(
 		navigationHistory: { getAllEntries: () => [], clear: () => undefined },
 	}) as unknown as Electron.WebContents;
 	const page: SitePage = {
-		id: 4,
+		id: aBrowserTabId(4),
 		contents,
 		guard: new DocumentGuard(),
 		origins: () => [at],

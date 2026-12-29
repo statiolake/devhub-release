@@ -36,7 +36,7 @@
  * Pure: parsing, words and the reading of facts.
  */
 
-import { lineTo } from "./cutText.js";
+import { lineTo, listed } from "./cutText.js";
 import { shortId } from "./idNames.js";
 import { type AgentId } from "./ids.js";
 import {
@@ -50,6 +50,7 @@ import {
   linkName,
   parseGitHubItemUrl,
   parseIssueName,
+  ITEM_KIND_WORDS,
 } from "./github.js";
 import { MINUTE_MS } from "./clock.js";
 import { everyOf } from "./everyOf.js";
@@ -58,6 +59,10 @@ import { dateTime } from "./clockTime.js";
 import { findUrls } from "./urlText.js";
 import { Refusal } from "./refusal.js";
 
+/** The tasks a gate may stand before. */
+export const GATEABLE =
+  '止まっている (Issue の Project のワークフローの状態が work = "waiting" か "deferred") タスクか、カードのないタスク';
+
 /** Every kind a gate takes, as a refusal lists them. */
 export const GATE_KINDS = everyOf<GateTerm["kind"]>()([
   "time",
@@ -65,7 +70,8 @@ export const GATE_KINDS = everyOf<GateTerm["kind"]>()([
   "changed",
 ]);
 
-const KINDS_SAID = GATE_KINDS.map((one) => `${one}:`).join("、");
+/** `GATE_KINDS` as they are typed, in a refusal. */
+export const KINDS_SAID = GATE_KINDS.map((one) => `${one}:`).join("、");
 
 /**
  * Which kinds a gate takes (`Plan.gateRefusal`): what a refusal says.
@@ -255,6 +261,21 @@ export function satisfierWords(by: Satisfier): string {
   }
 }
 
+/** The same on the board, in the person's words: an Agent by its name, and DevHub itself for a time. */
+export function satisfierLabel(by: Satisfier): string {
+  switch (by.kind) {
+    case "agent":
+      return by.name ?? shortId(by.agentId);
+    case "clock":
+      return "DevHub";
+    default:
+      return satisfierWords(by);
+  }
+}
+
+/** What is said of a gate past the time it was expected by. */
+export const GATE_OVERDUE = "予定超過";
+
 /** Whether a party is the person (`human`, `human: review`, `人`, `マスター`). */
 export function isPerson(by: Satisfier): boolean {
   return (
@@ -309,6 +330,29 @@ export function termShort(condition: GateTerm): string {
       return `#${String(number ?? "")} が変わったら`;
     }
   }
+}
+
+/** What a gate waits for, any one of its conditions, short: as the board and a line to the leader name it. */
+export function termsShort(conditions: readonly GateTerm[]): string {
+  return joinedShort(conditions.map(termShort));
+}
+
+/** Conditions already said short (a `PlanGateWire`'s), as one title. */
+export function joinedShort(shorts: readonly string[]): string {
+  return shorts.join(" / ");
+}
+
+/** The same, each as `termWords` says it. */
+export function termsWords(conditions: readonly GateTerm[]): string {
+  return conditions.map(termWords).join("; ");
+}
+
+/** What a gate waits for and who satisfies it. */
+export function awaitedWords(gate: {
+  readonly conditions: readonly GateTerm[];
+  readonly by: Satisfier;
+}): string {
+  return `${termsShort(gate.conditions)}; 満たすのは ${satisfierWords(gate.by)}`;
 }
 
 /**
@@ -373,20 +417,25 @@ export function changeWords(
   )
     parts.push(`checks ${from(before.checks, now.checks)}`);
   if (before.lanes.join(", ") !== now.lanes.join(", "))
-    parts.push(
-      `レーン ${from(before.lanes.join(", ") || "なし", now.lanes.join(", ") || "なし")}`,
-    );
+    parts.push(`レーン ${from(listed(before.lanes), listed(now.lanes))}`);
   if (
     [...before.assignees].sort().join(",") !==
     [...now.assignees].sort().join(",")
   )
     parts.push(
-      `担当者 ${from(before.assignees.join(",") || "なし", now.assignees.join(",") || "なし")}`,
+      `担当者 ${from(listed(before.assignees), listed(now.assignees))}`,
     );
   if (parts.length === 0 && before.updatedAt !== now.updatedAt)
     parts.push("更新あり（コメント・コミット・ラベルなど）");
   if (parts.length === 0) return undefined;
   const read = parseGitHubItemUrl(item);
-  const kind = read?.kind === "pull" ? "PR" : "Issue";
+  const kind = ITEM_KIND_WORDS[read?.kind ?? "issue"];
   return `${kind} #${String(read?.number ?? "")}: ${parts.join("、")}`;
 }
+
+/** Every link a gate's conditions are about, in their order, each once. */
+export const gateUrls = (gate: {
+  readonly conditions: readonly { readonly urls?: readonly string[] }[];
+}): readonly string[] => [
+  ...new Set(gate.conditions.flatMap((one) => one.urls ?? [])),
+];

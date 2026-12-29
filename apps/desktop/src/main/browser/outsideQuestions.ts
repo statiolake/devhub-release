@@ -24,6 +24,8 @@
  *   once.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
+
 /** Who is asking: the person's click in DevHub, or a page by navigating. */
 export type OutsideAsker = "person" | "page";
 
@@ -31,7 +33,7 @@ export type OutsideVerdict =
 	/** A new question, to raise in the Workspace asked for. */
 	| { readonly kind: "ask" }
 	/** The question already waiting, in the Workspace it is asked in. */
-	| { readonly kind: "waiting"; readonly workspaceId: string }
+	| { readonly kind: "waiting"; readonly workspaceId: WorkspaceId }
 	/** Answered, and the page asks by itself: nothing to ask. */
 	| { readonly kind: "answered"; readonly opened: boolean };
 
@@ -49,13 +51,13 @@ function keysOf(subject: OutsideSubject): string[] {
 }
 
 export class OutsideQuestions {
-	private readonly waiting = new Map<string, string>();
+	private readonly waiting = new Map<string, WorkspaceId>();
 	private readonly answers = new Map<string, boolean>();
 
 	/** What asking about `subject` in `workspaceId` is; an `ask` is waiting from now. */
 	ask(
 		subject: OutsideSubject,
-		workspaceId: string,
+		workspaceId: WorkspaceId,
 		by: OutsideAsker,
 	): OutsideVerdict {
 		const keys = keysOf(subject);

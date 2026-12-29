@@ -74,6 +74,16 @@ func CommandLauncher(socketPath string, command []string, env []string) Launcher
 	return launcher
 }
 
+// notListening says that no DevHub answers at socketPath.
+func notListening(socketPath string) string {
+	return fmt.Sprintf("DevHub が %s で待ち受けていません。", socketPath)
+}
+
+// noSocketNamed says that nothing here names the DevHub to ask.
+func noSocketNamed() string {
+	return fmt.Sprintf("%s が設定されていないので、ここから届く DevHub がありません。%s を実行して、これを設定するランチャーを書いてください。", ControlSocketVariable, InstallCommandHint)
+}
+
 // NoLauncher asks a DevHub that runs, and starts none: there is no launch
 // command to start it with (why). DevHub's own askpass is run so
 // (apps/desktop/src/main/secrets/ssh/sshSecrets.ts).
@@ -81,7 +91,7 @@ func NoLauncher(socketPath string, why error) Launcher {
 	launcher := systemLauncher(socketPath)
 	launcher.Description = "なし"
 	launcher.CannotStart = func(reason string) string {
-		return fmt.Sprintf("DevHub が %s で待ち受けていません。%s", socketPath, reason)
+		return notListening(socketPath) + reason
 	}
 	launcher.Open = func() error { return why }
 	return launcher
@@ -89,7 +99,7 @@ func NoLauncher(socketPath string, why error) Launcher {
 
 // ForwardedSocketLauncher is a host's: DevHub runs where the window is.
 func ForwardedSocketLauncher(socketPath, machine string) Launcher {
-	nothing := fmt.Sprintf("DevHub が %s で待ち受けていません。", socketPath)
+	nothing := notListening(socketPath)
 	launcher := systemLauncher(socketPath)
 	launcher.Description = "なし (DevHub は " + machine + " では動きません)"
 	launcher.CannotStart = func(string) string {
@@ -114,7 +124,7 @@ func runDetached(command []string, env []string) error {
 	case err := <-exited:
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() > 0 {
-			return fmt.Errorf("%s が終了ステータス %d で終わりました", command[0], exit.ExitCode())
+			return fmt.Errorf("%s が終了コード %d で終わりました", command[0], exit.ExitCode())
 		}
 		return nil
 	case <-time.After(LaunchTimeout):

@@ -1,3 +1,5 @@
+import { nextMoment } from "../../model/waiting.testKit.js";
+import { aSuppressedEvent } from "../../model/escalationKinds.testKit.js";
 import type { AgentId } from "../../model/ids.js";
 import { knownItem } from "../../model/github.testKit.js";
 import { escalationId, type TaskId } from "../../model/orchestrationIds.js";
@@ -12,7 +14,6 @@ import {
 	ORCH,
 	WORKER,
 	ISSUE_URL,
-	tick,
 	stalls,
 	causes,
 	failures,
@@ -31,7 +32,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 	const sweeps = async (run: Run, minutes: number) => {
 		for (let at = 0; at < minutes * MIN; at += SWEEP_INTERVAL_MS) {
 			run.later(SWEEP_INTERVAL_MS);
-			await tick();
+			await nextMoment();
 			for (const [id, state] of run.service.states.all())
 				if (state.kind === "neglected")
 					expect(
@@ -96,7 +97,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 			works ? Promise.resolve() : Promise.reject(new Error("502")),
 		);
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		expect(reads()).toBe(1);
 		expect(asks(run, task.id)).toEqual([]);
 		expect(again(run, task.id)).toBe("read");
@@ -148,9 +149,9 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 		leaderGone(run);
 		const task = run.service.tasks.newTask({ title: "誰もいない" });
 		run.later(1_000);
-		await tick();
+		await nextMoment();
 		run.slept(8 * H);
-		await tick();
+		await nextMoment();
 		expect(next(run, task.id)).toEqual({ kind: "no_leader" });
 		expect(causes(run)).toEqual([]);
 	});
@@ -203,7 +204,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 		for (const how of ["retry", "close"] as const) {
 			const started = world({
 				store: readBack(run),
-				start: run.clock.now + 1_000,
+				start: run.clock.now() + 1_000,
 			});
 			// Its first pass, in `world`, may tell it already: `to`, not `sent`.
 			const told = () =>
@@ -215,7 +216,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 			expect(told(), how).toHaveLength(1);
 			started.service.troubles.handleTrouble(report(started).id, how);
 			started.later(1_000);
-			await tick();
+			await nextMoment();
 			expect(told(), how).toHaveLength(1);
 			expect(stalls(started), how).toEqual([]);
 		}
@@ -246,8 +247,8 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 		const first = report(run);
 		expect(first.markdown).toContain("権限がありません");
 		run.service.troubles.handleTrouble(first.id, "close");
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect(ran).toBe(4);
 		expect(failures(run, task.id)).toEqual([["cleanup", 1]]);
 		expect(stalls(run)).toEqual([]);
@@ -256,8 +257,8 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 		expect(report(run).id).not.toBe(first.id);
 		fails = false;
 		run.service.troubles.handleTrouble(report(run).id, "retry");
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect(run.store.task(task.id)).toBeUndefined();
 		expect(stalls(run)).toEqual([]);
 		expect(run.notices.size).toBe(0);
@@ -271,7 +272,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 		});
 		const task = run.service.tasks.newTask({ title: "調査" });
 		void run.service.endings.dropTask(task.id);
-		await tick();
+		await nextMoment();
 		expect(run.service.states.all().get(task.id)).toEqual({
 			kind: "waiting",
 			on: { kind: "closing" },
@@ -314,7 +315,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 		await sweeps(run, 12);
 		takes = true;
 		run.service.memberWords.instruct(task.id, "先に README を直して");
-		await tick();
+		await nextMoment();
 		expect(
 			run.to.some(
 				(one) =>
@@ -407,17 +408,15 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 		const task = run.service.tasks.newTask({ title: "移行" });
 		run.service.tasks.bindTask(task.id, WORKER);
 		run.later(SWEEP_INTERVAL_MS);
-		await tick();
+		await nextMoment();
 		// Told once, and muted then: what stands is what can be muted.
 		expect(nags(run)).toHaveLength(1);
-		run.store.mute(task.id, {
-			event: "no_progress",
-			subject: "",
-			by: { kind: "escalation", id: escalationId(1) },
-			at: 0,
-		});
+		run.store.mute(
+			task.id,
+			aSuppressedEvent({ by: { kind: "escalation", id: escalationId(1) } }),
+		);
 		await sweeps(run, 30);
-		await tick();
+		await nextMoment();
 		expect(run.service.states.all().get(task.id)).toEqual({
 			kind: "waiting",
 			on: { kind: "muted" },
@@ -445,7 +444,7 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 	const sweeps = async (run: Run, minutes: number) => {
 		for (let at = 0; at < minutes * MIN; at += SWEEP_INTERVAL_MS) {
 			run.later(SWEEP_INTERVAL_MS);
-			await tick();
+			await nextMoment();
 		}
 	};
 	const kinds = (run: Run, ids: readonly TaskId[]) =>
@@ -540,8 +539,8 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 			run.service.troubles.all()[0]!.id,
 			"retry",
 		);
-		await tick();
-		await tick();
+		await nextMoment();
+		await nextMoment();
 		expect([...new Set(reads)].sort()).toEqual(urls);
 		await sweeps(run, 1);
 		expect(causes(run)).toEqual([]);
@@ -560,7 +559,7 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 		const alerts: number[] = [];
 		const run = world({
 			store: readBack(first.run),
-			start: first.run.clock.now,
+			start: first.run.clock.now(),
 			mode: "off",
 			leaderUnlisted: true,
 			ports: { troubleRaised: (report) => alerts.push(report.id) },

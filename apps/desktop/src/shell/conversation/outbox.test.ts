@@ -4,6 +4,7 @@
  * and the events can come in.
  */
 
+import { aSendingMessage } from "../../model/conversation.testKit";
 import { isGoing } from "../../model/conversation";
 import { describe, expect, it, vi } from "vitest";
 import { applyEvent } from "../../model/transcriptFold";
@@ -190,9 +191,7 @@ describe("a goal asked for from the page", () => {
     void box.goal("/goal ship it", () => new Promise(() => undefined));
     const written = applyEvent(IDLE, {
       type: "sending",
-      sending: [
-        { id: "s1", text: "/goal ship it", images: [], origin: "person" },
-      ],
+      sending: [aSendingMessage({ text: "/goal ship it" })],
     });
     expect(box.over(at(written, 2))).toBe(written);
     box.drew(at(written, 2));

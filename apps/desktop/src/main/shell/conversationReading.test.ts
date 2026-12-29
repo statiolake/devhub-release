@@ -5,17 +5,20 @@
  * wiring, the engine, the host link and its scripts are the real ones.
  */
 
+import {
+	claudeInit,
+	claudeMessage,
+	claudeResult,
+} from "../agent/conversation/claudeCli.testKit.js";
 import { workspaceFailure } from "../../model/failure.js";
-import { THIS_MACHINE } from "../../model/machineId.js";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { addRunningAgent } from "../../model/agents.testKit.js";
+import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import { AppModel } from "../../model/appModel.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { agentId, workspaceId } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
 import { newPendingId } from "../../model/conversation.js";
@@ -27,7 +30,8 @@ import {
 import { agentStateDirectory } from "../agent/conversation/hostCommand.js";
 import { engineOn } from "../agentEngine/inMain.testKit.js";
 import type { PtyServer } from "../pty/ptyServer.js";
-import { LocalRuntime, SYSTEM_ENVIRONMENT } from "../runtime/local.js";
+import { LocalRuntime } from "../runtime/local.js";
+import { SYSTEM_ENVIRONMENT } from "../runtime/machineScript.js";
 import { FolderTrustRefused } from "../trust/folderTrust.js";
 import { wireAgents, type AgentWiringOptions } from "./agentWiring.js";
 
@@ -50,36 +54,14 @@ async function kept(
 	const directory = agentStateDirectory(home, TAG, AGENT);
 	await mkdir(directory, { recursive: true });
 	const said = [
+		{ ...claudeInit(), cwd: "/srv/api" },
 		{
-			type: "system",
-			subtype: "init",
-			session_id: "s-1",
-			cwd: "/srv/api",
-			model: "claude-sonnet-5",
-			permissionMode: "default",
-			slash_commands: [],
-			claude_code_version: "2.1.282",
-		},
-		{
-			type: "assistant",
-			message: {
-				id: "msg_1",
-				role: "assistant",
-				content: [{ type: "text", text: "What was said before." }],
-			},
-			parent_tool_use_id: null,
-			session_id: "s-1",
+			...claudeMessage("msg_1", [
+				{ type: "text", text: "What was said before." },
+			]),
 			uuid: "a1",
 		},
-		{
-			type: "result",
-			num_turns: 1,
-			subtype: "success",
-			is_error: false,
-			duration_ms: 100,
-			result: "What was said before.",
-			session_id: "s-1",
-		},
+		{ ...claudeResult(), result: "What was said before." },
 	];
 	await writeFile(
 		join(directory, "out"),
@@ -96,19 +78,7 @@ async function kept(
 			workspaceLocation({ kind: "local", path: "/srv/api" }),
 		),
 	);
-	addRunningAgent(
-		model,
-		WORKSPACE,
-		AGENT,
-		AgentProfile.create(
-			agentProfileId("claude"),
-			"Claude",
-			"claude",
-			"claude",
-			[],
-			new Map(),
-		),
-	);
+	addRunningAgent(model, WORKSPACE, AGENT, claude);
 	const engine = engineOn(
 		() => new LocalRuntime(() => Promise.resolve(SYSTEM_ENVIRONMENT)),
 	);
@@ -119,7 +89,6 @@ async function kept(
 		// tmux is a program too.
 		ptys: () => never<PtyServer>(),
 		model: () => model,
-		machineOf: () => THIS_MACHINE,
 		machineRuntime: () => machine,
 		report: () => undefined,
 		clientVersion: "0.0.0-test",

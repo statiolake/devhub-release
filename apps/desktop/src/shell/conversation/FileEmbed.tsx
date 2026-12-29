@@ -19,6 +19,9 @@
  * may not be embedded, is one quiet line naming it.
  */
 
+import { whileAsked } from "../useReading";
+import { dataUrl } from "../../model/bytes";
+import { namesFile } from "../../model/outsideLinks";
 import { PICTURE_TYPES } from "../../model/pictures";
 import { parentPath } from "../../model/pathNames";
 import {
@@ -32,7 +35,6 @@ import {
   type RefObject,
 } from "react";
 import type { EmbedFileWire } from "../../ipc/embeds";
-import { failureWords } from "../failure";
 import { useAgentCwd, useConversationActions } from "./ConversationContext";
 import {
   EmbedBaseContext,
@@ -41,7 +43,7 @@ import {
 } from "./embedContext";
 import { imageUrl } from "./EntryParts";
 import { FencePreview } from "./Preview";
-import { Lightbox, LightboxPicture, opensLightbox } from "./Lightbox";
+import { Lightbox, LightboxPicture, useEnlarged } from "./Lightbox";
 import { Picture } from "./Picture";
 import {
   extensionOf,
@@ -49,6 +51,11 @@ import {
   previewKindsOfPath,
   type PreviewKind,
 } from "./previewKinds";
+import { toBase64 } from "../../model/base64";
+
+/** The picture a file read as `mediaType` is: as read, else by its name's ending; undefined: none. */
+const pictureType = (mediaType: string, path: string): string | undefined =>
+  mediaType.startsWith("image/") ? mediaType : PICTURE_TYPES[extensionOf(path)];
 
 /** How often an embed on screen asks whether its file has changed. */
 export const EMBED_POLL_MS = 2000;
@@ -75,23 +82,9 @@ type State =
       readonly file: EmbedFileWire;
     };
 
-export function base64Of(bytes: Uint8Array): string {
-  let text = "";
-  for (let at = 0; at < bytes.length; at += 0x8000) {
-    text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  }
-  return btoa(text);
-}
-
 /** Whether `src` names a file rather than a page: no scheme, not `//host`. */
 export function isLocalSource(src: string | undefined): src is string {
-  return (
-    src !== undefined &&
-    src.trim() !== "" &&
-    !/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(src.trim()) &&
-    !src.trim().startsWith("//") &&
-    !src.trim().startsWith("#")
-  );
+  return src !== undefined && namesFile(src.trim());
 }
 
 /** Whether a file of this name can be embedded at all. */
@@ -99,10 +92,11 @@ export function isEmbeddable(path: string): boolean {
   return previewKindsOfPath(path).length > 0;
 }
 
+/** Why a file is not shown in its place. */
 function Note({ children }: { readonly children: ReactNode }) {
   return (
     <p className="conversation-embed-note" role="note">
-      {children}
+      埋め込みなし: {children}
     </p>
   );
 }
@@ -156,28 +150,19 @@ export const FileEmbed = memo(function FileEmbed({
 
   useEffect(() => {
     if (!embeddable) return;
-    let current = true;
-    void (async () => {
+    const read = async (): Promise<State> => {
       const [absolute] = await resolvePaths(cwd, [path]);
-      if (typeof absolute !== "string") {
-        if (current) setState({ kind: "missing" });
-        return;
-      }
-      const file = await readEmbedFile(absolute);
-      if (!current) return;
-      setState(
-        file === null ? { kind: "missing" } : { kind: "file", absolute, file },
-      );
-    })().catch((error: unknown) => {
-      if (current)
-        setState({
-          kind: "failed",
-          error: failureWords(error),
-        });
-    });
-    return () => {
-      current = false;
+      const file =
+        typeof absolute === "string" ? await readEmbedFile(absolute) : null;
+      return typeof absolute !== "string" || file === null
+        ? { kind: "missing" }
+        : { kind: "file", absolute, file };
     };
+    return whileAsked(read(), setState, {
+      draw: (error) => {
+        setState({ kind: "failed", error });
+      },
+    });
   }, [embeddable, cwd, path, resolvePaths, readEmbedFile]);
 
   // While it is on screen and the page is shown, look for a change: nobody
@@ -228,10 +213,8 @@ export const FileEmbed = memo(function FileEmbed({
     );
     if (binary !== undefined) {
       const url = imageUrl({
-        mediaType: file.mediaType.startsWith("image/")
-          ? file.mediaType
-          : (PICTURE_TYPES[extensionOf(absolute)] ?? file.mediaType),
-        source: { kind: "data", base64: base64Of(file.bytes) },
+        mediaType: pictureType(file.mediaType, absolute) ?? file.mediaType,
+        source: { kind: "data", base64: toBase64(file.bytes) },
         label: alt,
       });
       return url === undefined ? undefined : { kind: binary, code: url };
@@ -260,15 +243,14 @@ export const FileEmbed = memo(function FileEmbed({
   if (!embeddable) {
     body = (
       <Note>
-        埋め込みなし: <code>{path}</code> は DevHub
-        が描画できる種類のファイルではありません
+        <code>{path}</code> は DevHub が描画できる種類のファイルではありません
         {extensionOf(path) === "" ? "" : `（${extensionOf(path)}）`}。
       </Note>
     );
   } else if (state.kind !== "file" && filesGone !== undefined) {
     body = (
       <Note>
-        埋め込みなし: <code>{path}</code> — {filesGone}
+        <code>{path}</code> — {filesGone}
       </Note>
     );
   } else if (state.kind === "reading") {
@@ -294,19 +276,19 @@ export const FileEmbed = memo(function FileEmbed({
   } else if (state.kind === "missing") {
     body = (
       <Note>
-        埋め込みなし: ファイル <code>{path}</code> がありません。
+        ファイル <code>{path}</code> がありません。
       </Note>
     );
   } else if (state.kind === "failed") {
     body = (
       <Note>
-        埋め込みなし: <code>{path}</code> — {state.error}
+        <code>{path}</code> — {state.error}
       </Note>
     );
   } else if (drawn === undefined) {
     body = (
       <Note>
-        埋め込みなし: <code>{path}</code> は DevHub が描画できません。
+        <code>{path}</code> は DevHub が描画できません。
       </Note>
     );
   } else {
@@ -367,29 +349,24 @@ export const InlineImage = memo(function InlineImage({
   const [url, setUrl] = useState<string | null | undefined>(
     picture ? undefined : null,
   );
-  const [enlarged, setEnlarged] = useState(false);
+  const { enlarged, onClick, close } = useEnlarged(typeof url === "string");
   useEffect(() => {
     if (!picture) return;
-    let current = true;
-    void (async () => {
+    const read = async () => {
       const [absolute] = await resolvePaths(cwd, [path]);
       if (typeof absolute !== "string") return null;
       const file = await readEmbedFile(absolute);
       if (file === null) return null;
-      const mediaType = file.mediaType.startsWith("image/")
-        ? file.mediaType
-        : PICTURE_TYPES[extensionOf(absolute)];
+      const mediaType = pictureType(file.mediaType, absolute);
       return mediaType === undefined
         ? null
-        : `data:${mediaType};base64,${base64Of(file.bytes)}`;
-    })()
-      .catch(() => null)
-      .then((drawn) => {
-        if (current) setUrl(drawn);
-      });
-    return () => {
-      current = false;
+        : dataUrl(mediaType, toBase64(file.bytes));
     };
+    return whileAsked(read(), setUrl, {
+      draw: () => {
+        setUrl(null);
+      },
+    });
   }, [picture, cwd, path, resolvePaths, readEmbedFile]);
   if (url === null) return <>{fallback}</>;
   const label = alt || path;
@@ -403,12 +380,10 @@ export const InlineImage = memo(function InlineImage({
         alt={label}
         title={path}
         boxed
-        onClick={(event) => {
-          if (url !== undefined && opensLightbox(event)) setEnlarged(true);
-        }}
+        onClick={onClick}
       />
       {enlarged && url !== undefined ? (
-        <Lightbox label={label} onClose={() => setEnlarged(false)}>
+        <Lightbox label={label} onClose={close}>
           <LightboxPicture src={url} alt={label} />
         </Lightbox>
       ) : null}

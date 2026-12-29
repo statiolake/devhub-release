@@ -19,7 +19,7 @@
  */
 
 import type { EntryId, TranscriptEntry } from "../../model/conversation";
-import { nextTask } from "./nextTask";
+import { afterPaint } from "./nextTask";
 
 /** What the order is read from. */
 export interface Chunk {
@@ -118,7 +118,7 @@ export class ChunkFilling<C extends Chunk> {
   }
 
   /** The chunk the top-level `entry` is in, when it is not filled. */
-  unfilledWith(entry: string): C | undefined {
+  unfilledWith(entry: EntryId): C | undefined {
     const chunk = this.#chunks[this.#indexOf(entry)];
     return chunk === undefined || this.has(chunk) ? undefined : chunk;
   }
@@ -131,12 +131,10 @@ export class ChunkFilling<C extends Chunk> {
 const waiting: (() => void)[] = [];
 
 function serveNext(): void {
-  requestAnimationFrame(() =>
-    nextTask(() => {
-      waiting.shift()?.();
-      if (waiting.length > 0) serveNext();
-    }),
-  );
+  afterPaint(() => {
+    waiting.shift()?.();
+    if (waiting.length > 0) serveNext();
+  });
 }
 
 /**

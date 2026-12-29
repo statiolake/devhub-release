@@ -17,6 +17,7 @@
  * Pure, so the rules are tested without a window.
  */
 
+import { isWhole } from "./jsonValue.js";
 import type { Notice, NoticeButton } from "./notice.js";
 
 /**
@@ -40,11 +41,15 @@ export function historyPress(row: number, action: number): number {
   return row * ACTIONS_STRIDE + action;
 }
 
+/** One of a row's actions: both by their place. */
+export interface HistoryPress {
+  readonly row: number;
+  readonly action: number;
+}
+
 /** Which button of which entry an answer names; nothing for any other. */
-export function historyPressed(
-  answer: number,
-): { readonly row: number; readonly action: number } | undefined {
-  if (!Number.isInteger(answer) || answer < 0) return undefined;
+export function historyPressed(answer: number): HistoryPress | undefined {
+  if (!isWhole(answer, 0)) return undefined;
   return {
     row: Math.floor(answer / ACTIONS_STRIDE),
     action: answer % ACTIONS_STRIDE,

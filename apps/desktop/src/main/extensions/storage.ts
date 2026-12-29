@@ -31,6 +31,7 @@ import {
 	refuseNewer,
 } from "../storage/jsonFile.js";
 import { Refusal } from "../../model/refusal.js";
+import { keptUnlessFailed } from "../../model/keptUnlessFailed.js";
 
 export const MAX_VALUE_BYTES = 1024 * 1024;
 const MAX_KEY_LENGTH = 256;
@@ -111,30 +112,24 @@ export class ExtensionStorage {
 	}
 
 	#load(repository: string): Promise<Kept> {
-		let loaded = this.#cache.get(repository);
-		if (loaded === undefined) {
+		return keptUnlessFailed(this.#cache, repository, async () => {
 			const path = this.#path(repository);
-			loaded = readJsonFileAsync(path, decodeStored, {
+			const { value } = await readJsonFileAsync(path, decodeStored, {
 				refuse: ({ why, shown, todo, shownTodo }) =>
 					new Refusal(
 						`${path} cannot be read (${why}): ${todo}`,
 						`拡張機能のデータ ${path} を読めません（${shown}）。${shownTodo}`,
 					),
-			}).then(({ value }) => {
-				const stored = value ?? { version: 1, global: {}, workspaces: {} };
-				return {
-					stored,
-					file: new CoalescedFile(
-						path,
-						() => `${JSON.stringify(stored, null, "\t")}\n`,
-					),
-				};
 			});
-			// A failure is not kept: the next ask reads again.
-			loaded.catch(() => this.#cache.delete(repository));
-			this.#cache.set(repository, loaded);
-		}
-		return loaded;
+			const stored = value ?? { version: 1, global: {}, workspaces: {} };
+			return {
+				stored,
+				file: new CoalescedFile(
+					path,
+					() => `${JSON.stringify(stored, null, "\t")}\n`,
+				),
+			};
+		});
 	}
 
 	/** `workspace` is a `workspaceKey`; absent for the extension's own. */

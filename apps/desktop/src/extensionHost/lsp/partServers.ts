@@ -5,17 +5,21 @@
  * what they say of it.
  */
 
+import { sameJson } from "../../model/jsonValue.js";
+import { limitLength } from "../../model/amounts.js";
+import { PART_START_MS } from "../../ipc/extensionCommands.js";
+import type { HostedServer } from "../../model/hostedServer.js";
 import { failureText } from "../../model/failure.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import { LSPErrorCodes } from "vscode-languageserver-protocol/node";
 
 import type { LspPartHooks } from "../../ipc/extensionBroker.js";
 import {
+  isOpen,
   RPC_ERRORS,
   RpcError,
   type HostConfiguration,
   type HostLogLevel,
-  type LspServerConfigWire,
   type LspServerStatus,
   type RpcPeer,
 } from "../../ipc/extensionHost.js";
@@ -25,8 +29,6 @@ import type { LanguageServer } from "./server.js";
 
 /** How long a part's server's start waits for the broker's port. */
 const BROKER_WAIT_MS = 30_000;
-/** How long its launch may take: the part may start, and its approval wait on the person. */
-const LAUNCH_TIMEOUT_MS = 10 * 60_000;
 
 interface Ready {
   readonly configuration: HostConfiguration;
@@ -135,7 +137,7 @@ export class PartServers {
    */
   #setPartStatus(server: string, status: LspServerStatus | null): void {
     const before = this.#partStatus.get(server);
-    if (JSON.stringify(before ?? null) === JSON.stringify(status)) return;
+    if (sameJson(before ?? null, status)) return;
     if (status === null) this.#partStatus.delete(server);
     else this.#partStatus.set(server, status);
     this.#client.statusChanged(
@@ -168,24 +170,21 @@ export class PartServers {
         message: `${name} runs at ${running.map((one) => one.root).join(", ")}: which one is not known`,
       });
     const one = instances[0];
+    if (one !== undefined) throw rpcErrorOf(one.notRunning());
     throw new RpcError({
       code: LSPErrorCodes.RequestFailed,
-      message:
-        one === undefined
-          ? `${name} is not running: it starts with a document of its languages`
-          : `${name} is ${one.state}${one.message === undefined ? "" : `: ${one.message}`}`,
+      message: `${name} is not running: it starts with a document of its languages`,
     });
   }
 
   /** A part's server's way to its parts, through the broker. */
-  link(config: LspServerConfigWire): PartLink | undefined {
+  link(config: HostedServer): PartLink | undefined {
     if (config.source.kind !== "part") return undefined;
     const extension = config.source.extension;
     const server = config.name;
     const broker = (): RpcPeer => {
       const rpc = this.#broker;
-      if (rpc === undefined || rpc.closed)
-        throw new Error("the broker is not reachable");
+      if (!isOpen(rpc)) throw new Error("the broker is not reachable");
       return rpc;
     };
     return {
@@ -217,7 +216,7 @@ export class PartServers {
         (await this.#brokerSoon(server)).request(
           "lsp/part/launch",
           { extension, server, launch },
-          LAUNCH_TIMEOUT_MS,
+          PART_START_MS,
         ),
     };
   }
@@ -229,7 +228,7 @@ export class PartServers {
    */
   #brokerSoon(server: string): Promise<RpcPeer> {
     const rpc = this.#broker;
-    if (rpc !== undefined && !rpc.closed) return Promise.resolve(rpc);
+    if (isOpen(rpc)) return Promise.resolve(rpc);
     return new Promise((resolve, reject) => {
       const waiter = (peer: RpcPeer): void => {
         clearTimeout(timer);
@@ -240,7 +239,7 @@ export class PartServers {
         if (at !== -1) this.#brokerWaiters.splice(at, 1);
         reject(
           new Error(
-            `the broker was not reachable within ${String(BROKER_WAIT_MS / 1000)} s to ask ${server}'s launch`,
+            `the broker was not reachable within ${limitLength(BROKER_WAIT_MS, "en")} to ask ${server}'s launch`,
           ),
         );
       }, BROKER_WAIT_MS);

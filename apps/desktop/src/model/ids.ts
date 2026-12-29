@@ -41,15 +41,34 @@ export const workspaceId = (raw: string): WorkspaceId =>
 
 export const agentId = (raw: string): AgentId => uuidId<"AgentId">(raw);
 
+/** Whether `raw` has the form an Agent's id is made in. */
+export const isAgentId = (raw: string): raw is AgentId => isCanonicalUuid(raw);
+
+/** Whether `raw` has the form a Workspace's id is made in. */
+export const isWorkspaceId = (raw: string): raw is WorkspaceId =>
+  isCanonicalUuid(raw);
+
+/** Whether `value` is a word, as every id DevHub wrote down is, whatever form it had then. */
+export const isWord = (value: unknown): value is string =>
+  typeof value === "string" && /^\S+$/u.test(value);
+
+/** `value` as the id DevHub wrote it down as; undefined: no id is written there. */
+export function idWritten<T extends string>(value: unknown): T | undefined {
+  return isWord(value) ? (value as T) : undefined;
+}
+
 /**
  * An Agent's id in what DevHub wrote down itself: its files, a condition's
  * marks, a pane's origin. A word, the Agent it names perhaps long gone;
  * undefined: none is written there.
  */
 export function agentIdWritten(value: unknown): AgentId | undefined {
-  return typeof value === "string" && /^\S+$/u.test(value)
-    ? (value as AgentId)
-    : undefined;
+  return idWritten<AgentId>(value);
+}
+
+/** A Workspace's, where DevHub wrote that. */
+export function workspaceIdWritten(value: unknown): WorkspaceId | undefined {
+  return idWritten<WorkspaceId>(value);
 }
 
 const SLUG_MAX = 64;
@@ -61,12 +80,15 @@ export function isSlug(raw: string): boolean {
 /** What `isSlug` takes. */
 export const SLUG_WORDS = `英小文字で始まる英小文字・数字・-・_ の ${String(SLUG_MAX)} 文字以内`;
 
+export const isAgentProfileId = (raw: string): raw is AgentProfileId =>
+  isSlug(raw);
+
 /** A validated configuration identifier, distinct from a runtime UUID. */
 export function agentProfileId(raw: string): AgentProfileId {
-  if (!isSlug(raw)) {
+  if (!isAgentProfileId(raw)) {
     throw invalid(DomainErrorCode.InvalidId);
   }
-  return raw as AgentProfileId;
+  return raw;
 }
 
 /**
@@ -80,6 +102,11 @@ export function sessionId(raw: unknown): SessionId {
     throw invalid(DomainErrorCode.InvalidId);
   }
   return raw;
+}
+
+/** `raw` where it can be such a session's id; undefined where it cannot. */
+export function asSessionId(raw: unknown): SessionId | undefined {
+  return typeof raw === "string" && isSessionId(raw) ? raw : undefined;
 }
 
 /** Whether `raw` can be such a session's id. */

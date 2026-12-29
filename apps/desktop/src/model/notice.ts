@@ -7,6 +7,8 @@
  * The extension host shares it: it imports types alone.
  */
 
+import { isOneOf } from "./oneOf.js";
+import { isRecord } from "./record.js";
 import { type Reason, saysMore } from "./refusal.js";
 
 /**
@@ -19,7 +21,7 @@ export const NOTICE_LEVELS = ["error", "info"] as const;
 export type NoticeLevel = (typeof NOTICE_LEVELS)[number];
 
 export function isNoticeLevel(value: unknown): value is NoticeLevel {
-  return (NOTICE_LEVELS as readonly unknown[]).includes(value);
+  return isOneOf(NOTICE_LEVELS, value);
 }
 
 /** The words of something the person is told, and how grave it is. */
@@ -123,7 +125,7 @@ export function copiedDetail(notice: Notice<unknown>): string | undefined {
 
 /** The words in what came over a wire, and nothing else of it; undefined where they are none. */
 export function wordingIn(value: unknown): Wording | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
+  if (!isRecord(value)) return undefined;
   const { summary, detail, technical, level } = value as Record<
     string,
     unknown

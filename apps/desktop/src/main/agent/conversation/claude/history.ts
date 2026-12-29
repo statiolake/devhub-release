@@ -10,6 +10,8 @@
  * history is part of the conversation rather than a second source beside it.
  */
 
+import { megabytes } from "../../../../model/amounts.js";
+import { isRecord } from "../../../../model/record.js";
 import { drawsAttachment } from "./decode.js";
 import {
 	claudeSessionFile,
@@ -102,7 +104,7 @@ export async function claudeHistory(
 	if (found.kind === "large")
 		return [
 			historyWarning(
-				`このセッションのファイルは DevHub が読み戻せる大きさ (${MAX_HISTORY_BYTES / 1024 / 1024} MiB) を超えているため、これより前の会話はここに表示しません。CLI はすべて持っています。`,
+				`このセッションのファイルは DevHub が読み戻せる大きさ (${megabytes(MAX_HISTORY_BYTES)}) を超えているため、これより前の会話はここに表示しません。CLI はすべて持っています。`,
 			),
 		];
 	if (found.kind !== "bytes")
@@ -145,7 +147,7 @@ export async function workflowEnds(
 			);
 			if (read === undefined) continue;
 			const parsed: unknown = JSON.parse(read);
-			if (typeof parsed !== "object" || parsed === null) continue;
+			if (!isRecord(parsed)) continue;
 			record = parsed as Record<string, unknown>;
 		} catch {
 			continue;
@@ -246,8 +248,6 @@ export function claudeHistoryLines(
 		next =
 			named === undefined || visited.has(named) ? standingAbove(at) : named;
 	}
-	const history = (fields: Record<string, unknown>) =>
-		JSON.stringify({ type: "devhub_history", record: fields });
 	return [
 		...(broken.length > 0
 			? [
@@ -302,15 +302,17 @@ export function claudeHistoryLines(
  * warning the adapter draws (an `informational` system event).
  */
 function historyWarning(content: string): string {
-	return JSON.stringify({
-		type: "devhub_history",
-		record: {
-			type: "system",
-			subtype: "informational",
-			level: "warning",
-			content,
-		},
+	return history({
+		type: "system",
+		subtype: "informational",
+		level: "warning",
+		content,
 	});
+}
+
+/** A record of the past as the adapter reads one, on a line of DevHub's own type. */
+function history(record: Record<string, unknown>): string {
+	return JSON.stringify({ type: "devhub_history", record });
 }
 
 /**

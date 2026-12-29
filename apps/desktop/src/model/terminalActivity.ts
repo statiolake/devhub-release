@@ -39,12 +39,15 @@
  * was not watched finishing, so there is nothing to have missed.
  */
 
+import { sameList } from "./sameList.js";
+import type { PageId } from "./pageId.js";
+import type { WorkspaceId } from "./ids.js";
 import type { AgentStatus, UnreadReason } from "./agentStatus.js";
 
 /** One terminal, as one round saw it. */
 export interface TerminalPaneObservation {
   /** The page's id (its PTY's). */
-  readonly id: string;
+  readonly id: PageId;
   /**
    * Working: a command other than the shell is in the foreground and has
    * printed recently. False once it exits or goes quiet.
@@ -61,13 +64,13 @@ export interface TerminalPaneObservation {
 /** A terminal with a program in it a close would end. */
 export interface RunningProgram {
   /** The terminal's id. */
-  readonly terminal: string;
+  readonly terminal: PageId;
   readonly program: string;
 }
 
 /** Every terminal of one Workspace, from one round. */
 export interface WorkspaceTerminalObservation {
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   /** Empty when the Workspace has no terminal. */
   readonly panes: readonly TerminalPaneObservation[];
 }
@@ -98,7 +101,7 @@ interface PaneState {
  * terminal that closes takes its state with it.
  */
 export class TerminalPanes {
-  private panes = new Map<string, PaneState>();
+  private panes = new Map<PageId, PaneState>();
 
   /**
    * Take one round's reading. `onScreen` is the terminals being looked at
@@ -107,11 +110,11 @@ export class TerminalPanes {
    */
   observe(
     panes: readonly TerminalPaneObservation[],
-    onScreen: ReadonlySet<string>,
+    onScreen: ReadonlySet<PageId>,
   ): boolean {
     const before = this.activity;
     const ran = this.programs;
-    const next = new Map<string, PaneState>();
+    const next = new Map<PageId, PaneState>();
     for (const pane of panes) {
       const previous = this.panes.get(pane.id);
       const finished = previous?.running === true && !pane.running;
@@ -135,7 +138,7 @@ export class TerminalPanes {
    * What is on screen changed: every terminal in `onScreen` is read. Returns
    * whether the roll-up changed.
    */
-  read(onScreen: ReadonlySet<string>): boolean {
+  read(onScreen: ReadonlySet<PageId>): boolean {
     const before = this.activity;
     for (const id of onScreen) {
       const pane = this.panes.get(id);
@@ -170,12 +173,11 @@ function samePrograms(
   a: readonly RunningProgram[],
   b: readonly RunningProgram[],
 ): boolean {
-  return (
-    a.length === b.length &&
-    a.every(
-      (one, index) =>
-        one.terminal === b[index]?.terminal && one.program === b[index].program,
-    )
+  return sameList(
+    a,
+    b,
+    (one, other) =>
+      one.terminal === other.terminal && one.program === other.program,
   );
 }
 

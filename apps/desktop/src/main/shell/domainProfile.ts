@@ -1,6 +1,5 @@
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import { AgentProfile } from "../../model/agentProfile.js";
-import { agentProfileId } from "../../model/ids.js";
 
 /** A configured profile as the model runs it. */
 export function toDomainProfile(
@@ -9,7 +8,7 @@ export function toDomainProfile(
 	chosenModel?: string,
 ): AgentProfile {
 	return AgentProfile.create(
-		agentProfileId(profile.id),
+		profile.id,
 		profile.display_name,
 		profile.kind,
 		profile.command,

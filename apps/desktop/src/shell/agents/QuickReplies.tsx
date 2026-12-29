@@ -4,6 +4,7 @@
  * task's extensions' entries at the leading edge.
  */
 
+import { busyMarks } from "../components/busyMarks";
 import { lineTo } from "../../model/cutText";
 import { useState, type ReactElement } from "react";
 import type { EscalationWire } from "../../ipc/orchestratorBoard";
@@ -12,6 +13,7 @@ import { BusyGlyph } from "../components/BusyGlyph";
 import { Answers } from "../components/shell/Answers";
 import { failureWords } from "../failure";
 import type { SpecialAction } from "./OrchestratorReport";
+import { recommendedWords } from "../../model/screener";
 
 /** "Yes" as a quick reply: the recommendation, short. */
 function yesLabel(text: string): string {
@@ -72,6 +74,9 @@ export function QuickReplies({
       : options.map((option) => {
           const isRecommended =
             option === YES_REPLY || option === recommended?.option;
+          const why = isRecommended
+            ? recommendedWords(recommended?.text ?? "")
+            : undefined;
           return {
             goesOn: option === answers.default,
             button: (
@@ -86,12 +91,8 @@ export function QuickReplies({
                 // and its description say why it is recommended.
                 data-kind={isRecommended ? "primary" : undefined}
                 data-recommended={isRecommended || undefined}
-                title={
-                  isRecommended ? `推奨: ${recommended?.text ?? ""}` : undefined
-                }
-                aria-description={
-                  isRecommended ? `推奨: ${recommended?.text ?? ""}` : undefined
-                }
+                title={why}
+                aria-description={why}
                 disabled={held}
                 onClick={() => {
                   const refused = refusal(option);
@@ -117,8 +118,7 @@ export function QuickReplies({
       type="button"
       className="mac-button orchestrator-option"
       data-size="small"
-      data-busy={acting === one.label ? "" : undefined}
-      aria-busy={acting === one.label || undefined}
+      {...busyMarks(acting === one.label)}
       disabled={acting !== undefined}
       onClick={() => {
         setActing(one.label);

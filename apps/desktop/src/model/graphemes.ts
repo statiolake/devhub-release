@@ -2,3 +2,17 @@
 export const GRAPHEMES = new Intl.Segmenter(undefined, {
   granularity: "grapheme",
 });
+
+export interface Grapheme {
+  /** The UTF-16 offset it starts at. */
+  readonly index: number;
+  readonly text: string;
+}
+
+/** The text's graphemes (user-perceived characters), in order. */
+export function graphemes(text: string): Grapheme[] {
+  return [...GRAPHEMES.segment(text)].map((s) => ({
+    index: s.index,
+    text: s.segment,
+  }));
+}

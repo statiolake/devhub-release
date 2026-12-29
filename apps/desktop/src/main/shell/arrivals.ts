@@ -6,15 +6,11 @@
  */
 
 import type { AppModel } from "../../model/appModel.js";
-import type { Workspace } from "../../model/workspace.js";
 import type { MachineReach } from "./machineReach.js";
 import type { RepositoryStatusWatcher } from "./repositoryStatus.js";
 
 export interface ArrivalsPorts {
-	readonly model: () => Pick<
-		AppModel,
-		"selection" | "selectedWorkspaceId" | "workspace"
-	>;
+	readonly model: () => Pick<AppModel, "selection" | "selectedWorkspace">;
 	readonly machines: () => Pick<MachineReach, "wentTo">;
 	readonly repositories: () => Pick<RepositoryStatusWatcher, "looked">;
 }
@@ -43,7 +39,7 @@ export class Arrivals {
 					: undefined;
 		if (key === this.#seen) return;
 		this.#seen = key;
-		const workspace = this.#selected();
+		const workspace = this.#ports.model().selectedWorkspace();
 		if (workspace === undefined) return;
 		this.#ports.machines().wentTo(workspace.location);
 		// What its row says is read again if it is old: somebody opened it.
@@ -55,14 +51,8 @@ export class Arrivals {
 	 * person still went there.
 	 */
 	chosen(): void {
-		const workspace = this.#selected();
+		const workspace = this.#ports.model().selectedWorkspace();
 		if (workspace !== undefined)
 			this.#ports.machines().wentTo(workspace.location);
-	}
-
-	#selected(): Workspace | undefined {
-		const model = this.#ports.model();
-		const id = model.selectedWorkspaceId();
-		return id === undefined ? undefined : model.workspace(id);
 	}
 }

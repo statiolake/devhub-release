@@ -1,23 +1,13 @@
 /** `:b :bn :bp :bN :bf :br :bl :ls :files :buffers :bd :bw` through the command line. */
 
 import { machineFile } from "../../../../model/workspaceFile";
-import { oneWindow } from "../../tree.testKit";
+import { must, oneWindow } from "../../tree.testKit";
 import { describe, expect, it } from "vitest";
 import { SessionStore } from "../../../session/host";
 import { setModified } from "../../../session/session.testKit";
-import {
-  currentWindow,
-  ok,
-  type Session,
-  type SessionStep,
-} from "../../../session/model";
+import { currentWindow, ok } from "../../../session/model";
 import { openPath } from "../../../session/open";
 import { vim as harness } from "../../vim.testKit";
-
-function must(step: SessionStep): Session {
-  expect(step.error).toBeUndefined();
-  return step.session;
-}
 
 /** Buffers 1 "a", 2 "b", 3 "c" listed, the window on 1 (alternate: none). */
 function three() {

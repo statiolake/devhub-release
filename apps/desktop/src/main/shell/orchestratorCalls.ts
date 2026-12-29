@@ -4,10 +4,11 @@
  * escalation's words name.
  */
 
+import { goTo } from "../../model/intents.js";
 import { homedir } from "node:os";
 
 import type { Notices } from "./notices.js";
-import { answerCalls } from "../pageIpc.js";
+import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { ORCHESTRATOR_BOARD_CALLS } from "../../ipc/orchestratorBoard.js";
 import { resolvePathCandidates } from "../agent/conversation/pathLinks.js";
 import {
@@ -37,10 +38,9 @@ import type { Drafts } from "../drafts/drafts.js";
 import { DIRECT_TALK } from "../../model/directTalk.js";
 
 import { runtimeById } from "../runtime/registry.js";
-import type { PageIpc } from "../pageIpc.js";
 import { expandHome } from "../../model/homePath.js";
-import { WorkspaceNotOpen } from "../../model/notOpen.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { openWorkspace } from "./openNamed.js";
 
 export interface OrchestratorCallParts {
 	/** The model as it is when asked. */
@@ -57,7 +57,7 @@ export interface OrchestratorCallParts {
 	readonly orchestratorHome: Pick<OrchestratorHome, "startAsSet" | "restart">;
 	readonly finishedWork: Pick<FinishedWork, "taskWorktreeRoots" | "deleteTask">;
 	readonly extensionCommands: Pick<ExtensionCommands, "runTaskCommand">;
-	readonly githubStatus: Pick<GitHubStatus, "wire">;
+	readonly githubStatus: Pick<GitHubStatus, "standing">;
 	/** DevHub in front of whatever the person was looking at. */
 	readonly bringToFront: () => void;
 }
@@ -68,10 +68,7 @@ export interface OrchestratorCallParts {
  * They are given once, so none waits out a burst as the Agents' changes do
  * (`TaskStore`).
  */
-function onceWritten(
-	ipc: Pick<PageIpc, "handle" | "on">,
-	write: () => void,
-): Pick<PageIpc, "handle" | "on"> {
+function onceWritten(ipc: PageAnswers, write: () => void): PageAnswers {
 	return {
 		handle: (channel, listener) => {
 			ipc.handle(channel, async (event, ...given: unknown[]) => {
@@ -88,12 +85,12 @@ function onceWritten(
 
 /** The Orchestrator's calls, answered. */
 export function answerOrchestratorCalls(
-	ipc: Pick<PageIpc, "handle" | "on">,
+	ipc: PageAnswers,
 	parts: OrchestratorCallParts,
 ): void {
 	answerCalls(ipc, ORCHESTRATOR_BOARD_CALLS, {
 		onOrchestratorBoard: () => parts.services.orchestrator.board.wire(),
-		onGitHubStatus: () => parts.githubStatus.wire(),
+		onGitHubStatus: () => parts.githubStatus.standing(),
 	});
 
 	const acts = onceWritten(ipc, () => {
@@ -121,8 +118,7 @@ export function answerOrchestratorCalls(
 		// The status bar's choices, the window's and the phone's sheet: the
 		// person's own act, as `devhub --tell agent-access` is.
 		setAgentAccess: (workspaceId, { agentId, grant, on }) => {
-			if (parts.model().workspace(workspaceId) === undefined)
-				throw new WorkspaceNotOpen(workspaceId);
+			openWorkspace(parts.model(), workspaceId);
 			// A grant the phone does not set (sending or receiving files
 			// unconfirmed, fills, secrets for programs) is the Mac's only.
 			if (!(isBrowserGrant(grant) && PHONE_BROWSER_GRANTS.includes(grant)))
@@ -156,11 +152,7 @@ export function answerOrchestratorCalls(
 						label: "会話を表示",
 						run: () =>
 							parts.operations
-								.dispatch({
-									type: "select_context",
-									context: { kind: "agent", agentId },
-									reason: "explicit",
-								})
+								.dispatch(goTo({ kind: "agent", agentId }))
 								.then(() => {
 									parts.bringToFront();
 								}),

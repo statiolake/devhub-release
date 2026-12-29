@@ -11,6 +11,8 @@
  * a message somebody believes they sent.
  */
 
+import { COMMAND_HELD } from "../../model/keyPress.testKit";
+import { pendingId } from "../../model/conversation";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -25,7 +27,6 @@ import type { AppSnapshotWire } from "../../ipc/appShell";
 import { PickerProvider } from "./PickerContext";
 import { InjectionReview } from "./InjectionReview";
 import { errorWireAt, NamedFailure, withSummary } from "../../model/failure";
-import { hostPlatform } from "../../model/keyNotation";
 import {
   AGENT_ID,
   agentWire,
@@ -35,9 +36,8 @@ import {
 } from "./sheet.fixture";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
-const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
-const INJECTION_ID = "1a2b3c4d-1f37-4a1f-9b3d-1b0a5a5c6d7e";
+const INJECTION_ID = pendingId("1a2b3c4d-1f37-4a1f-9b3d-1b0a5a5c6d7e");
 
 const TEMPLATE = "read this Issue and implement it\nhttps://example.test/1\n";
 
@@ -156,7 +156,7 @@ describe("reviewing what DevHub is about to say", () => {
     const field = screen.getByLabelText("送信するメッセージ");
     fireEvent.keyDown(field, { key: "Enter" });
     expect(confirmInjection).not.toHaveBeenCalled();
-    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
+    fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     await waitFor(() => {
       expect(confirmInjection).toHaveBeenCalled();
     });

@@ -11,7 +11,7 @@
  * a conversation made again is one attached again, its scroll lost.
  */
 
-import { aWorkspaceId } from "../../model/ids.testKit";
+import { aWorkspaceId, aPageId, aBrowserTabId } from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { cleanup, render } from "@testing-library/react";
@@ -58,7 +58,7 @@ describe("a region", () => {
         workspaceId: aWorkspaceId("w1"),
         of: "browser",
         page,
-        pane: "p1",
+        pane: aPageId("p1"),
       },
     });
     setBrowserPages((workspaceId, tab) => ({
@@ -81,7 +81,10 @@ describe("a region", () => {
       container.querySelector("input")!.focus();
       // The person presses the page: the element they were in has the focus
       // no more, so the next press that moves no keys leaves them the page's.
-      browserPageFocused({ workspaceId: "w1", tab: 2 });
+      browserPageFocused({
+        workspaceId: aWorkspaceId("w1"),
+        tab: aBrowserTabId(2),
+      });
       expect(document.activeElement).toBe(regionOf(container));
     } finally {
       resetKeyboardForTests();

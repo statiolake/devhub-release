@@ -41,13 +41,18 @@
  * Pure.
  */
 
-import { cutTo } from "./cutText.js";
+import { openingOf } from "./replyWord.js";
+import { answeredLastFirst, screenerJudged } from "./escalations.js";
+import { lineChanges } from "./lineDiff.js";
+import { contextOfKey, type ModelContext } from "./contextKey.js";
+import { cutTo, linesJoined, saidLines } from "./cutText.js";
 import { type AgentId } from "./ids.js";
 import type { EscalationId } from "./orchestrationIds.js";
 import { approveAnswer } from "./escalationKinds.js";
 import type { Escalation, EscalationAnswer } from "./escalations.js";
 import { injected } from "./injectedTexts.js";
 import { scrubSecrets } from "./secretShapes.js";
+import { fnv1a } from "./fnv1a.js";
 
 /** One lesson the main leader keeps. */
 export interface MemoryLesson {
@@ -80,10 +85,8 @@ export interface LessonFailure {
  * session had been compacted (`contextKey`), and the lines given — the copy
  * that context holds, which a change is told against (`memoryChanges`).
  */
-export interface MemoryGiven {
+export interface MemoryGiven extends ModelContext {
   readonly agentId: AgentId;
-  readonly session?: string;
-  readonly compactions: number;
   readonly lines: readonly string[];
 }
 
@@ -105,20 +108,14 @@ function clip(text: string, most: number): string {
   return cutTo(text.trim(), most);
 }
 
-/** `text` on one line: its line breaks as ` / `. */
-function oneLine(text: string): string {
-  return text
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => line !== "")
-    .join(" / ");
-}
-
 /** The master's answer in words: the option picked, and what they wrote with it. */
 export function masterWords(answer: EscalationAnswer): string {
-  const text = answer.markdown.trim();
-  const option = answer.option?.trim();
-  if (option === undefined || option === "" || option === text)
+  return pickedAnswer(answer.option?.trim(), answer.markdown.trim());
+}
+
+/** An answer quoted: the option picked, and `text` where it says other than that. */
+export function pickedAnswer(option: string | undefined, text: string): string {
+  if (option === undefined || option === "" || option === text.trim())
     return `「${text}」`;
   return text === ""
     ? `選択肢「${option}」`
@@ -169,22 +166,20 @@ function caseText(
   lines.push(`上げたのは: ${raiser}`);
   if (escalation.recommendation !== undefined)
     lines.push(
-      `上げた側の推奨: ${clip(oneLine(escalation.recommendation.text), CASE_CHARS)}`,
+      `上げた側の推奨: ${clip(linesJoined(escalation.recommendation.text), CASE_CHARS)}`,
     );
-  if (
-    escalation.screener !== undefined &&
-    escalation.screener.verdict !== "failed"
-  )
+  const judged = screenerJudged(escalation);
+  if (judged !== undefined)
     lines.push(
-      `スクリーナーの振り分け: ${escalation.screener.verdict} (${clip(oneLine(escalation.screener.reason), CASE_CHARS)})`,
+      `スクリーナーの振り分け: ${judged.verdict} (${clip(linesJoined(judged.reason), CASE_CHARS)})`,
     );
   if (escalation.screening?.released !== undefined)
     lines.push(
-      `■ リーダーの立場: 自分では代理回答せずマスターに回した。理由: ${clip(oneLine(escalation.screening.released.reason), CASE_CHARS)}`,
+      `■ リーダーの立場: 自分では代理回答せずマスターに回した。理由: ${clip(linesJoined(escalation.screening.released.reason), CASE_CHARS)}`,
     );
   const earlier = leaderAnswers
     .filter((one) => one.id !== escalation.id && one.answer?.by !== undefined)
-    .sort((a, b) => (b.answer?.at ?? 0) - (a.answer?.at ?? 0))
+    .sort(answeredLastFirst)
     .slice(0, LEADER_ANSWERS);
   if (earlier.length > 0) {
     lines.push(
@@ -192,11 +187,11 @@ function caseText(
     );
     for (const one of earlier)
       lines.push(
-        `- ${clip(oneLine(one.summary ?? one.title), 120)} → 「${clip(oneLine(one.answer?.markdown ?? ""), 160)}」 (理由: ${clip(oneLine(one.answer?.by?.reason ?? ""), 160)})`,
+        `- ${clip(linesJoined(one.summary ?? one.title), 120)} → 「${clip(linesJoined(one.answer?.markdown ?? ""), 160)}」 (理由: ${clip(linesJoined(one.answer?.by?.reason ?? ""), 160)})`,
       );
   }
   lines.push(
-    `■ マスターの答え: ${clip(oneLine(masterWords(escalation.answer ?? { markdown: "", at: 0 })), CASE_CHARS)}`,
+    `■ マスターの答え: ${clip(linesJoined(masterWords(escalation.answer ?? { markdown: "", at: 0 })), CASE_CHARS)}`,
   );
   return lines.join("\n");
 }
@@ -214,26 +209,23 @@ function numbered(lessons: readonly MemoryLesson[]): string {
  * The question a master's answer is read with (`memory_lesson`): the case
  * (`caseText`: what was asked, the leader's stance — its release reason,
  * its own question, its proxy answers on the same task — and the master's
- * answer) and the list as it is, numbered, every secret its words carry
- * replaced.
+ * answer) and the list as it is, numbered.
  */
 export function lessonPrompt(
   escalation: Escalation,
   leaderAnswers: readonly Escalation[],
   lessons: readonly MemoryLesson[],
 ): string {
-  return scrubSecrets(
-    injected("memory_lesson", {
-      MAX: String(MEMORY_LINES),
-      CHARS: String(LESSON_CHARS),
-      MEMORY: numbered(lessons),
-      ANSWERS:
-        lessons.length >= MEMORY_LINES
-          ? injected("memory_lesson_full", { MAX: String(MEMORY_LINES) })
-          : injected("memory_lesson_room"),
-      CASE: caseText(escalation, leaderAnswers),
-    }),
-  );
+  return injected("memory_lesson", {
+    MAX: String(MEMORY_LINES),
+    CHARS: String(LESSON_CHARS),
+    MEMORY: numbered(lessons),
+    ANSWERS:
+      lessons.length >= MEMORY_LINES
+        ? injected("memory_lesson_full", { MAX: String(MEMORY_LINES) })
+        : injected("memory_lesson_room"),
+    CASE: caseText(escalation, leaderAnswers),
+  });
 }
 
 /** What the light step's reply asks of the list. */
@@ -259,38 +251,44 @@ export function lessonReplyOf(
   reply: string,
   given: number,
 ): LessonChange | { readonly kind: "unreadable"; readonly reason: string } {
-  const lines = reply
-    .split(/\r?\n/u)
-    .map((line) =>
-      line
-        .trim()
-        .replace(/^`+|`+$/gu, "")
-        .trim(),
-    )
-    .filter((line) => /^(NONE\b|ADD\s*:|REPLACE\s+\d+\s*:)/u.test(line));
+  const lines = saidLines(reply).flatMap((line): readonly LessonChange[] => {
+    const said = openingOf(line);
+    switch (said?.word) {
+      case "NONE":
+        return [{ kind: "none" }];
+      case "ADD":
+        return said.colon ? [{ kind: "add", text: said.rest }] : [];
+      case "REPLACE": {
+        const at = openingOf(said.rest);
+        const line = Number(at?.word);
+        return at?.colon === true && Number.isInteger(line)
+          ? [{ kind: "replace", line, text: at.rest }]
+          : [];
+      }
+      default:
+        return [];
+    }
+  });
   if (lines.length !== 1)
     return {
       kind: "unreadable",
       reason:
         lines.length === 0
-          ? `答えが NONE・ADD:・REPLACE n: のどれでもありませんでした (「${clip(oneLine(reply), 80)}」)`
+          ? `答えが NONE・ADD:・REPLACE n: のどれでもありませんでした (「${clip(linesJoined(reply), 80)}」)`
           : `答えに NONE・ADD:・REPLACE n: の行が ${String(lines.length)} 行ありました (1 行だけのはず)`,
     };
-  const line = lines[0]!;
-  if (line.startsWith("NONE")) return { kind: "none" };
-  const replace = /^REPLACE\s+(\d+)\s*:(.*)$/u.exec(line);
-  const text = scrubSecrets(
-    clip(oneLine(replace?.[2] ?? line.replace(/^ADD\s*:/u, "")), LESSON_CHARS),
-  );
+  const said = lines[0]!;
+  if (said.kind === "none") return said;
+  const text = scrubSecrets(clip(said.text, LESSON_CHARS));
   if (text === "") return { kind: "unreadable", reason: "教訓が空でした" };
-  if (replace === null)
+  if (said.kind === "add")
     return given >= MEMORY_LINES
       ? {
           kind: "unreadable",
           reason: `記憶が ${String(MEMORY_LINES)} 行で満杯なのに、行を選んで置き換えず ADD で答えました`,
         }
       : { kind: "add", text };
-  const at = Number(replace[1]);
+  const at = said.line;
   if (at < 1 || at > given)
     return {
       kind: "unreadable",
@@ -311,7 +309,7 @@ export function withLesson(
   lessons: readonly MemoryLesson[],
   asked: readonly MemoryLesson[],
   change: Exclude<LessonChange, { readonly kind: "none" }>,
-  from: number,
+  from: EscalationId,
   now: number,
 ):
   | { readonly lessons: readonly MemoryLesson[] }
@@ -419,12 +417,7 @@ export function lessonsFromText(
  * and an edit made on a list that changed meanwhile is refused.
  */
 export function memoryDigest(lessons: readonly MemoryLesson[]): string {
-  let hash = 0x811c9dc5;
-  for (const char of lessonsAsText(lessons)) {
-    hash ^= char.codePointAt(0) ?? 0;
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return `${String(lessons.length)}-${hash.toString(16)}`;
+  return `${String(lessons.length)}-${fnv1a(lessonsAsText(lessons))}`;
 }
 
 /** What the main leader is given of the list: `memory_head` and a line each. */
@@ -477,53 +470,20 @@ export function memoryChanges(
   held: readonly string[],
   lines: readonly string[],
 ): readonly MemoryChange[] {
-  // The longest common subsequence, from the ends (30 lines at most).
-  const rows = held.length + 1;
-  const columns = lines.length + 1;
-  const common: number[] = new Array<number>(rows * columns).fill(0);
-  for (let i = held.length - 1; i >= 0; i -= 1)
-    for (let j = lines.length - 1; j >= 0; j -= 1)
-      common[i * columns + j] =
-        held[i] === lines[j]
-          ? common[(i + 1) * columns + j + 1]! + 1
-          : Math.max(
-              common[(i + 1) * columns + j]!,
-              common[i * columns + j + 1]!,
-            );
-  const changes: MemoryChange[] = [];
-  let removed: string[] = [];
-  let added: string[] = [];
-  const settle = () => {
-    const paired = Math.min(removed.length, added.length);
-    for (let k = 0; k < paired; k += 1)
-      changes.push({ kind: "replace", was: removed[k]!, text: added[k]! });
-    for (const text of removed.slice(paired))
-      changes.push({ kind: "remove", text });
-    for (const text of added.slice(paired)) changes.push({ kind: "add", text });
-    removed = [];
-    added = [];
-  };
-  let i = 0;
-  let j = 0;
-  while (i < held.length || j < lines.length) {
-    if (i < held.length && j < lines.length && held[i] === lines[j]) {
-      settle();
-      i += 1;
-      j += 1;
-    } else if (
-      j >= lines.length ||
-      (i < held.length &&
-        common[(i + 1) * columns + j]! >= common[i * columns + j + 1]!)
-    ) {
-      removed.push(held[i]!);
-      i += 1;
-    } else {
-      added.push(lines[j]!);
-      j += 1;
-    }
-  }
-  settle();
-  return changes;
+  return lineChanges(held, lines).flatMap(({ start, count, was }) => {
+    const added = lines.slice(start - 1, start - 1 + count);
+    return [
+      ...was.map((text, at): MemoryChange => {
+        const now = added[at];
+        return now === undefined
+          ? { kind: "remove", text }
+          : { kind: "replace", was: text, text: now };
+      }),
+      ...added
+        .slice(was.length)
+        .map((text): MemoryChange => ({ kind: "add", text })),
+    ];
+  });
 }
 
 /** The changes as the leader reads them (`memory_changes`): a line each. */
@@ -565,20 +525,6 @@ export function memoryGiving(
     : changesText(changes, lessons.length);
 }
 
-/** `contextKey`'s parts: the session (absent: not known yet) and its compactions. */
-function contextParts(
-  key: string,
-): { readonly session?: string; readonly compactions: number } | undefined {
-  const at = key.lastIndexOf(":");
-  if (at < 0) return undefined;
-  const compactions = Number(key.slice(at + 1));
-  if (!Number.isInteger(compactions) || compactions < 0) return undefined;
-  const session = key.slice(0, at);
-  return session === "-" || session === ""
-    ? { compactions }
-    : { session, compactions };
-}
-
 /**
  * Whether the memory (its lines now `lessons`) is due in the main leader
  * `agentId`'s context, now `key` (`contextKey`; undefined: DevHub cannot
@@ -589,7 +535,8 @@ function contextParts(
  * (`next`; when not due, what was recorded, its session learnt once known).
  * Whether the context holds the memory is this one fact, derived: the
  * session and its compactions DevHub observes (`contextKey`) against those
- * it was given in.
+ * it was given in. A list with nothing on it is due only as a change: a
+ * context that never had the memory lacks nothing of it.
  */
 export function memoryCheck(
   given: MemoryGiven | undefined,
@@ -601,7 +548,20 @@ export function memoryCheck(
   readonly next: MemoryGiven;
   readonly held?: readonly string[];
 } {
-  const parts = key === undefined ? undefined : contextParts(key);
+  const found = memoryLacked(given, agentId, key, lessons);
+  return lessons.length === 0 && found.due !== "changed"
+    ? { due: undefined, next: found.next }
+    : found;
+}
+
+/** `memoryCheck`, whatever is on the list. */
+function memoryLacked(
+  given: MemoryGiven | undefined,
+  agentId: AgentId,
+  key: string | undefined,
+  lessons: readonly MemoryLesson[],
+): ReturnType<typeof memoryCheck> {
+  const parts = key === undefined ? undefined : contextOfKey(key);
   const lines = lessons.map((one) => one.text);
   const fresh: MemoryGiven = {
     agentId,

@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Range } from "../core/types";
 import { ChangesSince, type ChangingText } from "./changesSince";
-
-const at = (line: number, from: number, to = from): Range => ({
-  startLineNumber: line,
-  startColumn: from,
-  endLineNumber: line,
-  endColumn: to,
-});
+import { at } from "./ranges.testKit";
 
 function model() {
   const listeners = new Set<

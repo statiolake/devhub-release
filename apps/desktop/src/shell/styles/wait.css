@@ -9,19 +9,13 @@
  * is what a wait drawn in another place now had lasted there (`since`).
  */
 .mac-wait {
-  animation: mac-wait-said var(--motion-fast) var(--ease-standard) both;
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard) both;
   animation-delay: calc(var(--wait-after) - var(--wait-lasted, 0ms));
 }
 
 /* The document has nothing else to show (`atOnce`). */
 .mac-wait[data-at-once] {
   animation: none;
-}
-
-@keyframes mac-wait-said {
-  from {
-    opacity: 0;
-  }
 }
 
 /* What a wait beside it takes the place of: it stays until that is said. */

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { timeLength, tokenCount } from "../../model/amounts";
+import { timeLength, tokenWords } from "../../model/amounts";
 import type { Transcript } from "../../model/conversation";
 import {
   type Activity,
@@ -80,7 +80,7 @@ export function ActivityLine({
     ...(startedAt === undefined
       ? []
       : [timeLength(now - startedAt, { running: true })]),
-    ...(tokens > 0 ? [`↓ ~${tokenCount(tokens)} トークン`] : []),
+    ...(tokens > 0 ? [`↓ ~${tokenWords(tokens)}`] : []),
   ].map((fact, index) => (index === 0 ? fact : ` · ${fact}`));
   return (
     <div
@@ -90,11 +90,7 @@ export function ActivityLine({
       role="status"
       aria-live="off"
     >
-      {shown.phase === "asking" ? (
-        <span className="conversation-activity-waiting" aria-hidden="true" />
-      ) : (
-        <span className="mac-spinner" aria-hidden="true" />
-      )}
+      <ActivityMark waiting={shown.phase === "asking"} />
       {/* Keyed by its words, so a new phase fades in rather than snapping. */}
       <span key={label} className="conversation-activity-label">
         {label}
@@ -105,5 +101,17 @@ export function ActivityLine({
         ))}
       </span>
     </div>
+  );
+}
+
+/** The mark an activity line starts with: at work, or waiting for someone. */
+export function ActivityMark({ waiting }: { readonly waiting: boolean }) {
+  return waiting ? (
+    <span
+      className="mac-dot conversation-activity-waiting"
+      aria-hidden="true"
+    />
+  ) : (
+    <span className="mac-spinner" aria-hidden="true" />
   );
 }

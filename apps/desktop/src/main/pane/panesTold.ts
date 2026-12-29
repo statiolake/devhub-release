@@ -5,8 +5,11 @@
  * where in its tab the pane is.
  */
 
+import type { PageId } from "../../model/pageId.js";
+import { paneWhere } from "../../model/paneCommands.js";
 import type { Pane } from "./ports.js";
-import { pathBelow } from "../../model/pathWithin.js";
+import { pathFrom } from "../../model/pathWithin.js";
+import { panesOfTab } from "./ports.js";
 
 /** What each pane is told by, in words, by its id; none for one that reads as no other. */
 export function panesTold(
@@ -15,16 +18,12 @@ export function panesTold(
 	reads: (pane: Pane) => string,
 	/** The Workspace's folder: a folder in it is said from there. */
 	root: string,
-): ReadonlyMap<string, string> {
-	const said = new Map<string, readonly string[]>();
+): ReadonlyMap<PageId, string> {
+	const said = new Map<PageId, readonly string[]>();
 	const facts: readonly ((pane: Pane) => string)[] = [
 		({ program }) => program?.argv ?? program?.command ?? "",
-		({ program }) => folderIn(program?.cwd ?? "", root),
-		(pane) =>
-			placeIn(
-				pane,
-				panes.filter((one) => one.tab === pane.tab),
-			),
+		({ program }) => pathFrom(program?.cwd ?? "", root),
+		(pane) => placeIn(pane, panesOfTab(panes, pane.tab)),
 	];
 	const tell = (
 		group: readonly Pane[],
@@ -43,37 +42,20 @@ export function panesTold(
 	return new Map([...said].map(([id, words]) => [id, words.join(" · ")]));
 }
 
-function folderIn(cwd: string, root: string): string {
-	return pathBelow(cwd, root) || cwd;
-}
+/** The sides of its tab a pane is at (`paneWhere`), as they are said, across before down. */
+const SIDES = [
+	["left", "左"],
+	["right", "右"],
+	["top", "上"],
+	["bottom", "下"],
+] as const;
 
-/** Where in its tab a pane is, by the edges of the tab it reaches: 左上, 右, 中央. */
+/** Where in its tab a pane is: 左上, 右, 中央. */
 function placeIn(pane: Pane, tab: readonly Pane[]): string {
-	const edges = {
-		left: Math.min(...tab.map((one) => one.left)),
-		top: Math.min(...tab.map((one) => one.top)),
-		right: Math.max(...tab.map((one) => one.left + one.width)),
-		bottom: Math.max(...tab.map((one) => one.top + one.height)),
-	};
-	const across = side(
-		pane.left === edges.left,
-		pane.left + pane.width === edges.right,
-		["左", "右"],
+	const where = paneWhere(pane, tab);
+	return (
+		SIDES.filter(([side]) => where.includes(side))
+			.map(([, word]) => word)
+			.join("") || "中央"
 	);
-	const down = side(
-		pane.top === edges.top,
-		pane.top + pane.height === edges.bottom,
-		["上", "下"],
-	);
-	return `${across}${down}` || "中央";
-}
-
-/** The side reached alone; neither word for one that reaches both or none. */
-function side(
-	first: boolean,
-	last: boolean,
-	[one, other]: readonly [string, string],
-): string {
-	if (first === last) return "";
-	return first ? one : other;
 }

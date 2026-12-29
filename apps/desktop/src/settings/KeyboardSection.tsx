@@ -3,6 +3,7 @@
  * each is without the person's own.
  */
 
+import { sameList } from "../model/sameList";
 import { useEffect, useState } from "react";
 import {
   type CommandDefinition,
@@ -23,10 +24,10 @@ import {
   PLACE_NAMES,
   rebindLine,
   resetLine,
+  lineText,
 } from "../model/keybindings";
-import { isPagePlace, pagePlace } from "../model/pagePlaces";
 import { type Key, printKeys, readKey } from "../model/vimKeys";
-import type { ApplyEdits } from "./SettingRow";
+import type { SettingsPartProps } from "./SettingRow";
 import {
   Form,
   Group,
@@ -36,11 +37,10 @@ import {
   WideRow,
 } from "./controls";
 import { spelled } from "../model/tomlPath";
+import { takesOneKey } from "../model/pagePlaces";
 
 const definitionOf = (line: KeyLine): CommandDefinition | undefined =>
   COMMANDS.find((one) => one.id === line.command);
-
-const lineId = ({ command, args }: KeyLine) => [command, ...args].join(" ");
 
 /** The heading a line is under: its first place; what is no command of DevHub's has one of its own among what works everywhere. */
 function headingOf(line: KeyLine): string {
@@ -55,11 +55,9 @@ const bindingId = (b: { keys: readonly Key[]; place: string }) =>
 
 /** Whether a line is bound to exactly what DevHub ships it bound to. */
 function isAtDefault({ bindings, defaults }: KeyLine): boolean {
-  const now = bindings.map(bindingId).sort();
-  const shipped = defaults.map(bindingId).sort();
-  return (
-    now.length === shipped.length &&
-    now.every((one, index) => one === shipped[index])
+  return sameList(
+    bindings.map(bindingId).sort(),
+    defaults.map(bindingId).sort(),
   );
 }
 
@@ -115,9 +113,7 @@ function KeyboardRow({
   const { name } = said;
   const needs = definitionOf(line)?.needs;
   const bound = keysOf(line, line.bindings);
-  const single = line.places.some(
-    (place) => isPagePlace(place) && !pagePlace(place).sequences,
-  );
+  const single = line.places.some(takesOneKey);
   const recording = recorded !== undefined;
   useEffect(() => {
     if (!recording) return;
@@ -238,11 +234,9 @@ export function KeyboardSection({
   config,
   change,
   onRecording,
-}: {
+}: SettingsPartProps & {
   /** A row begins (true) or ends recording the keys pressed. */
   readonly onRecording: (recording: boolean) => void;
-  readonly config: Config;
-  readonly change: ApplyEdits;
 }) {
   useSettingShown("keybindings");
   const keybindings = config.keybindings;
@@ -286,7 +280,7 @@ export function KeyboardSection({
             .filter((line) => headingOf(line) === heading)
             .map((line) => (
               <KeyboardRow
-                key={lineId(line)}
+                key={lineText(line)}
                 line={line}
                 takenBy={(keys) => {
                   const owner = lines.find(

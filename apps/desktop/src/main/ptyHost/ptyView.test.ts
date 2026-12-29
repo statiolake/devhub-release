@@ -6,6 +6,8 @@
  * ends the view.
  */
 
+import { nextMoment } from "../../model/waiting.testKit.js";
+import { aPageId } from "../../model/ids.testKit.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -49,6 +51,8 @@ class FakeStream implements PtyStream {
 	size: PtySize = { cols: 20, rows: 4 };
 	/** The screen is given as tmux's is (`restoreSequence`), a line for each row; else as it stands. */
 	wraps = false;
+	/** A full-screen program has the screen. */
+	alternate = false;
 	/** Its program has ended, with this status. */
 	status: number | undefined;
 
@@ -86,7 +90,7 @@ class FakeStream implements PtyStream {
 					this.wraps ? restoreSequence(lines, fields) : lines.join("\r\n"),
 				),
 				facts: { title: "", command: "zsh", cwd: "/w/api" },
-				alternate: false,
+				alternate: this.alternate,
 				history: Math.max(0, lines.length - rows),
 				historyLimit: this.historyLimit,
 			},
@@ -130,15 +134,13 @@ class Frames {
 	}
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
 function view(stream = new FakeStream()) {
 	const posted: ControlToPage[] = [];
 	const ended: string[] = [];
 	const frames = new Frames();
 	const v = new PtyView({
 		stream,
-		id: "agent-1",
+		id: aPageId("agent-1"),
 		vt,
 		cols: stream.size.cols,
 		rows: stream.size.rows,
@@ -161,18 +163,22 @@ describe("a PTY's view in the pty host", () => {
 		const stream = new FakeStream();
 		stream.screen = "before";
 		const { frames, posted, shown } = view(stream);
-		await settle();
+		await nextMoment();
 		frames.run();
 		expect(posted[0]).toMatchObject({ kind: "layout", cols: 20, rows: 4 });
 		expect(shown()).toContain("before");
-		stream.emit({ kind: "output", id: "agent-1", bytes: enc("\r\nafter") });
+		stream.emit({
+			kind: "output",
+			id: aPageId("agent-1"),
+			bytes: enc("\r\nafter"),
+		});
 		frames.run();
 		expect(shown()).toContain("after");
 	});
 
 	it("sends the page's keys, text and pastes on the stream, by what they are", async () => {
 		const { v, stream } = view();
-		await settle();
+		await nextMoment();
 		v.receive({ kind: "keys", keys: ["<CR>", "<C-c>", "a"] });
 		v.receive({ kind: "paste", text: "two\nlines" });
 		// Text no key carried (an IME's commit) is written as it reads.
@@ -189,11 +195,11 @@ describe("a PTY's view in the pty host", () => {
 
 	it("says once that what is typed does not arrive, and again after some has", async () => {
 		const { v, stream, posted } = view();
-		await settle();
+		await nextMoment();
 		const said = () => posted.filter((message) => message.kind === "failure");
 		const press = async () => {
 			v.receive({ kind: "keys", keys: ["a"] });
-			await settle();
+			await nextMoment();
 		};
 		stream.refuses = new Error("no room");
 		await press();
@@ -206,7 +212,7 @@ describe("a PTY's view in the pty host", () => {
 		// One worded for the person is said in its words.
 		stream.refuses = new Refusal("a NUL", "NUL は貼り付けられません。");
 		v.receive({ kind: "paste", text: "\0" });
-		await settle();
+		await nextMoment();
 		expect(said().slice(1)).toEqual([
 			{ kind: "failure", summary: "NUL は貼り付けられません。" },
 		]);
@@ -214,9 +220,9 @@ describe("a PTY's view in the pty host", () => {
 
 	it("sizes the PTY to the view, then starts again from a snapshot at that size", async () => {
 		const { v, stream, posted } = view();
-		await settle();
+		await nextMoment();
 		v.receive({ kind: "resize", cols: 30, rows: 6 });
-		await settle();
+		await nextMoment();
 		expect(stream.sized).toEqual([{ cols: 30, rows: 6 }]);
 		expect(stream.watches).toHaveLength(2);
 		expect(posted.filter((m) => m.kind === "layout").at(-1)).toMatchObject({
@@ -233,7 +239,7 @@ describe("a PTY's view in the pty host", () => {
 			(_, i) => `line ${String(i)}`,
 		).join("\r\n");
 		const { v, frames, shown } = view(stream);
-		await settle();
+		await nextMoment();
 		frames.run();
 		v.receive({ kind: "wheel", lines: -2500 });
 		expect(shown()).toContain("line 0");
@@ -246,7 +252,7 @@ describe("a PTY's view in the pty host", () => {
 		const lines = Array.from({ length: 2500 }, (_, i) => `line ${String(i)}`);
 		stream.screen = lines.join("\r\n");
 		const { v, frames, shown } = view(stream);
-		await settle();
+		await nextMoment();
 		frames.run();
 		v.receive({ kind: "wheel", lines: -50 });
 		/** The first row of the picture drawn last. */
@@ -258,8 +264,8 @@ describe("a PTY's view in the pty host", () => {
 		const text = top();
 		expect(text).toBe("line 2446");
 		stream.historyLimit = 3000;
-		stream.emit({ kind: "resync", id: "agent-1" });
-		await settle();
+		stream.emit({ kind: "resync", id: aPageId("agent-1") });
+		await nextMoment();
 		expect(top()).toBe(text);
 		v.receive({ kind: "wheel", lines: -2500 });
 		expect(top()).toBe("line 0");
@@ -268,13 +274,41 @@ describe("a PTY's view in the pty host", () => {
 	it("starts again from a fresh snapshot when the stream says output was dropped", async () => {
 		const stream = new FakeStream();
 		const { frames, shown } = view(stream);
-		await settle();
+		await nextMoment();
 		stream.screen = "caught up";
-		stream.emit({ kind: "resync", id: "agent-1" });
-		await settle();
+		stream.emit({ kind: "resync", id: aPageId("agent-1") });
+		await nextMoment();
 		frames.run();
 		expect(stream.watches).toHaveLength(2);
 		expect(shown()).toContain("caught up");
+	});
+
+	it("reads what was under a full-screen program sized in it as it leaves, and draws nothing before", async () => {
+		const stream = new FakeStream();
+		stream.screen = "$ vim";
+		const { v, frames, shown } = view(stream);
+		await nextMoment();
+		stream.alternate = true;
+		stream.screen = "\x1b[?1049hthe file";
+		v.receive({ kind: "resize", cols: 30, rows: 4 });
+		await nextMoment();
+		frames.run();
+		v.receive({ kind: "ack", seq: Number.MAX_SAFE_INTEGER });
+		expect(shown().at(-4)).toBe("the file");
+		const before = shown().length;
+		stream.alternate = false;
+		stream.screen = "$ vim\r\n$ ";
+		stream.emit({
+			kind: "output",
+			id: aPageId("agent-1"),
+			bytes: enc("\x1b[?1049l\r\n$ "),
+		});
+		frames.run();
+		expect(shown()).toHaveLength(before);
+		await nextMoment();
+		frames.run();
+		expect(stream.watches).toHaveLength(3);
+		expect(shown().slice(before, before + 2)).toEqual(["$ vim", "$"]);
 	});
 
 	it("asks for one size at a time: a drag's newest when the last is drawn, none between", async () => {
@@ -290,16 +324,16 @@ describe("a PTY's view in the pty host", () => {
 			});
 		};
 		const { v } = view(stream);
-		await settle();
+		await nextMoment();
 		for (let cols = 21; cols <= 60; cols++)
 			v.receive({ kind: "resize", cols, rows: 4 });
-		await settle();
+		await nextMoment();
 		expect(stream.sized).toEqual([{ cols: 21, rows: 4 }]);
 		answers.shift()?.();
-		await settle();
+		await nextMoment();
 		expect(stream.sized.slice(1)).toEqual([{ cols: 60, rows: 4 }]);
 		answers.shift()?.();
-		await settle();
+		await nextMoment();
 		expect(stream.sized).toHaveLength(2);
 		// The first picture, and one at each size asked for.
 		expect(stream.watches).toHaveLength(3);
@@ -318,7 +352,7 @@ describe("a PTY's view in the pty host", () => {
 			Array.from({ length: count }, (_, n) => line(n)).join("\r\n");
 		stream.screen = lines(100);
 		const { v, frames, posted } = view(stream);
-		await settle();
+		await nextMoment();
 		frames.run();
 		/** The first row on screen, and how far it is from the bottom. */
 		const top = () => {
@@ -338,20 +372,20 @@ describe("a PTY's view in the pty host", () => {
 		expect(back).toBe(101);
 		expect(text).toMatch(/^line \d+$/u);
 		v.receive({ kind: "resize", cols: 60, rows: 5 });
-		await settle();
+		await nextMoment();
 		expect(top()[0]).toBe(text);
 		v.receive({ kind: "resize", cols: 11, rows: 3 });
-		await settle();
+		await nextMoment();
 		expect(top()[0]).toBe(text);
 		// Output dropped while it was read: more of it under the view.
 		stream.screen = lines(180);
-		stream.emit({ kind: "resync", id: "agent-1" });
-		await settle();
+		stream.emit({ kind: "resync", id: aPageId("agent-1") });
+		await nextMoment();
 		expect(top()[0]).toBe(text);
 		// At the bottom it stays at the bottom.
 		v.receive({ kind: "keys", keys: ["a"] });
 		v.receive({ kind: "resize", cols: 20, rows: 4 });
-		await settle();
+		await nextMoment();
 		expect(top()[1]).toBe(0);
 	});
 
@@ -367,7 +401,7 @@ describe("a PTY's view in the pty host", () => {
 			(_, n) => `line ${String(n)}${n < 4500 ? ` ${"w".repeat(25)}` : ""}`,
 		).join("\r\n");
 		const { v, frames, posted } = view(stream);
-		await settle();
+		await nextMoment();
 		frames.run();
 		const top = () => {
 			frames.run();
@@ -382,7 +416,7 @@ describe("a PTY's view in the pty host", () => {
 		const at = /^line \d+/u.exec(top() ?? "")?.[0];
 		expect(at).toMatch(/^line 44\d\d$/u);
 		v.receive({ kind: "resize", cols: 12, rows: 4 });
-		await settle();
+		await nextMoment();
 		expect(top()?.startsWith(at ?? "none")).toBe(true);
 	});
 
@@ -390,7 +424,7 @@ describe("a PTY's view in the pty host", () => {
 		const stream = new FakeStream();
 		stream.screen = "\x1b[?1000h";
 		const { v, frames, posted } = view(stream);
-		await settle();
+		await nextMoment();
 		const at = { x: 0, y: 1, shift: false, alt: false, ctrl: false };
 		const click = () => {
 			v.receive({
@@ -400,14 +434,22 @@ describe("a PTY's view in the pty host", () => {
 			return stream.typed.splice(0);
 		};
 		expect(click()).toEqual([{ kind: "bytes", bytes: enc('\x1b[M !"') }]);
-		stream.emit({ kind: "output", id: "agent-1", bytes: enc("\x1b[?1006h") });
+		stream.emit({
+			kind: "output",
+			id: aPageId("agent-1"),
+			bytes: enc("\x1b[?1006h"),
+		});
 		expect(click()).toEqual([{ kind: "bytes", bytes: enc("\x1b[<0;1;2M") }]);
 		// What it did not ask for is not written.
 		v.receive({ kind: "mouse", input: { ...at, action: "move", button: 0 } });
 		expect(stream.typed).toEqual([]);
 		// It lets go of the mouse, and draws nothing: the page hears of it.
 		frames.run();
-		stream.emit({ kind: "output", id: "agent-1", bytes: enc("\x1b[?1000l") });
+		stream.emit({
+			kind: "output",
+			id: aPageId("agent-1"),
+			bytes: enc("\x1b[?1000l"),
+		});
 		frames.run();
 		expect(posted.at(-1)).toMatchObject({ modes: { mouse: false } });
 		expect(click()).toEqual([]);
@@ -417,7 +459,7 @@ describe("a PTY's view in the pty host", () => {
 		const stream = new FakeStream();
 		stream.screen = "\x1b[?1049h";
 		const { v } = view(stream);
-		await settle();
+		await nextMoment();
 		const wheel = (action: "wheel-up" | "wheel-down") => {
 			v.receive({
 				kind: "mouse",
@@ -439,16 +481,24 @@ describe("a PTY's view in the pty host", () => {
 		expect(wheel("wheel-down")).toEqual([
 			{ kind: "keys", keys: ["<Down>", "<Down>"] },
 		]);
-		stream.emit({ kind: "output", id: "agent-1", bytes: enc("\x1b[?1007l") });
+		stream.emit({
+			kind: "output",
+			id: aPageId("agent-1"),
+			bytes: enc("\x1b[?1007l"),
+		});
 		expect(wheel("wheel-up")).toEqual([]);
 		// Read again, by a picture that does not say so: as it was.
 		v.receive({ kind: "resize", cols: 30, rows: 5 });
-		await settle();
+		await nextMoment();
 		expect(wheel("wheel-up")).toEqual([]);
-		stream.emit({ kind: "output", id: "agent-1", bytes: enc("\x1b[?9h") });
+		stream.emit({
+			kind: "output",
+			id: aPageId("agent-1"),
+			bytes: enc("\x1b[?9h"),
+		});
 		stream.historyLimit = 100;
-		stream.emit({ kind: "resync", id: "agent-1" });
-		await settle();
+		stream.emit({ kind: "resync", id: aPageId("agent-1") });
+		await nextMoment();
 		v.receive({
 			kind: "mouse",
 			input: {
@@ -468,7 +518,7 @@ describe("a PTY's view in the pty host", () => {
 
 	it("tells a program that asked as the keys come and go, after a re-read too, and no other", async () => {
 		const { v, stream } = view();
-		await settle();
+		await nextMoment();
 		const said = (focused: boolean) => {
 			v.receive({ kind: "focus", focused });
 			return stream.typed.splice(0);
@@ -476,10 +526,14 @@ describe("a PTY's view in the pty host", () => {
 		const came = [{ kind: "bytes", bytes: enc("\x1b[I") }];
 		const went = [{ kind: "bytes", bytes: enc("\x1b[O") }];
 		expect([said(true), said(false)]).toEqual([[], []]);
-		stream.emit({ kind: "output", id: "agent-1", bytes: enc("\x1b[?1004h") });
+		stream.emit({
+			kind: "output",
+			id: aPageId("agent-1"),
+			bytes: enc("\x1b[?1004h"),
+		});
 		expect([said(true), said(true), said(false)]).toEqual([came, [], went]);
 		v.receive({ kind: "resize", cols: 30, rows: 5 });
-		await settle();
+		await nextMoment();
 		expect(stream.watches.length).toBeGreaterThan(1);
 		expect(said(true)).toEqual(came);
 		// Its page went with the keys; the next one has them.
@@ -487,16 +541,24 @@ describe("a PTY's view in the pty host", () => {
 		expect(stream.typed.splice(0)).toEqual(went);
 		v.adopt();
 		expect(said(true)).toEqual(came);
-		stream.emit({ kind: "output", id: "agent-1", bytes: enc("\x1b[?1004l") });
+		stream.emit({
+			kind: "output",
+			id: aPageId("agent-1"),
+			bytes: enc("\x1b[?1004l"),
+		});
 		expect(said(false)).toEqual([]);
 	});
 
 	it("stays with the last screen of a PTY kept after its program", async () => {
 		const { stream, frames, shown, ended } = view();
-		await settle();
+		await nextMoment();
 		stream.screen = "last words";
-		stream.emit({ kind: "exited", id: "agent-1", exit: { status: 3 } });
-		await settle();
+		stream.emit({
+			kind: "exited",
+			id: aPageId("agent-1"),
+			exit: { status: 3 },
+		});
+		await nextMoment();
 		frames.run();
 		expect(ended).toEqual([]);
 		expect(shown()).toContain("last words");
@@ -509,7 +571,7 @@ describe("a PTY's view in the pty host", () => {
 		stream.status = 127;
 		stream.screen = "sh: tool: not found\r\n";
 		const { frames, shown, posted } = view(stream);
-		await settle();
+		await nextMoment();
 		frames.run();
 		const at = shown().indexOf("sh: tool: not found");
 		expect(shown()[at + 1]?.replaceAll(" ", "")).toBe(
@@ -522,8 +584,8 @@ describe("a PTY's view in the pty host", () => {
 
 	it("ends when its PTY does, and says why", async () => {
 		const { v, stream, posted, ended } = view();
-		await settle();
-		stream.emit({ kind: "exited", id: "agent-1", exit: {} });
+		await nextMoment();
+		stream.emit({ kind: "exited", id: aPageId("agent-1"), exit: {} });
 		expect(ended).toEqual(["exited"]);
 		expect(posted.at(-1)).toEqual({ kind: "ended", reason: "exited" });
 		v.receive({ kind: "keys", keys: ["a"] });
@@ -537,13 +599,17 @@ describe("a PTY's view in the pty host", () => {
 			(_, n) => `line ${String(n)}`,
 		).join("\r\n");
 		const { v, frames, posted } = view(stream);
-		await settle();
+		await nextMoment();
 		frames.run();
 		for (const m of posted)
 			if (m.kind === "pane") v.receive({ kind: "ack", seq: m.seq });
 		// Output pending on the timer, then the wheel: one frame, now, with
 		// the output and the move in it.
-		stream.emit({ kind: "output", id: "agent-1", bytes: enc("\r\nmore") });
+		stream.emit({
+			kind: "output",
+			id: aPageId("agent-1"),
+			bytes: enc("\r\nmore"),
+		});
 		const before = posted.length;
 		v.receive({ kind: "wheel", lines: -3 });
 		const fresh = posted.slice(before);
@@ -561,7 +627,7 @@ describe("a PTY's view in the pty host", () => {
 			(_, n) => `line ${String(n)}`,
 		).join("\r\n");
 		const { v, frames, posted } = view(stream);
-		await settle();
+		await nextMoment();
 		frames.run();
 		/** The moves of the frames since the last ask, each acknowledged. */
 		let seen = posted.length;
@@ -586,7 +652,7 @@ describe("a PTY's view in the pty host", () => {
 		// Output while it is up: the view stays where it was.
 		stream.emit({
 			kind: "output",
-			id: "agent-1",
+			id: aPageId("agent-1"),
 			bytes: enc("\r\nmore\r\nand more"),
 		});
 		expect(moved().filter((one) => one !== undefined)).toEqual([]);
@@ -603,12 +669,12 @@ describe("a PTY's view in the pty host", () => {
 		const stream = new FakeStream();
 		stream.screen = "% ls\r\none\r\ntwo\r\n% ";
 		const { v, frames, shown } = view(stream);
-		await settle();
+		await nextMoment();
 		frames.run();
 		// What zsh writes for Ctrl+L in a pane (`TERM=tmux-256color`).
 		stream.emit({
 			kind: "output",
-			id: "agent-1",
+			id: aPageId("agent-1"),
 			bytes: enc("\x1b[H\x1b[J\x1b[0m\x1b[27m\x1b[24m\x1b[J% \x1b[K"),
 		});
 		frames.run();
@@ -624,7 +690,7 @@ describe("a PTY's view in the pty host", () => {
 			(_, n) => `line ${String(n)}`,
 		).join("\r\n");
 		const { v, frames, posted } = view(stream);
-		await settle();
+		await nextMoment();
 		frames.run();
 		for (const m of posted)
 			if (m.kind === "pane") v.receive({ kind: "ack", seq: m.seq });
@@ -669,7 +735,7 @@ describe("a PTY's view in the pty host", () => {
 			"end",
 		].join("\r\n");
 		const { v, frames, posted } = view(stream);
-		await settle();
+		await nextMoment();
 		frames.run();
 		const tops = () =>
 			posted.flatMap((m) => (m.kind === "pane" ? [m.frame.top] : []));
@@ -721,7 +787,7 @@ describe("the find bar's search of a terminal", () => {
 			at % 10 === 0 ? `needle ${String(at)}` : `line ${String(at)}`,
 		).join("\r\n");
 		const all = view(stream);
-		await settle();
+		await nextMoment();
 		all.frames.run();
 		const last = () =>
 			all.posted.filter((one): one is Found => one.kind === "found").at(-1);
@@ -781,7 +847,7 @@ describe("the find bar's search of a terminal", () => {
 		v.receive({ kind: "find-step", delta: -1 });
 		stream.emit({
 			kind: "output",
-			id: "agent-1",
+			id: aPageId("agent-1"),
 			bytes: enc("\r\nneedle new"),
 		});
 		expect(ends()).toMatchObject({
@@ -797,7 +863,11 @@ describe("the find bar's search of a terminal", () => {
 		expect(ends()).toEqual({ kind: "found", total: 0, complete: true });
 		v.receive(find(""));
 		posted.length = 0;
-		stream.emit({ kind: "output", id: "agent-1", bytes: enc("needl") });
+		stream.emit({
+			kind: "output",
+			id: aPageId("agent-1"),
+			bytes: enc("needl"),
+		});
 		expect(ends()).toBeUndefined();
 	});
 

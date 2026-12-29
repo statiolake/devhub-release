@@ -7,6 +7,15 @@
  * fold would have refused.
  */
 
+import { aUsage } from "../../model/usage.testKit";
+import {
+  READY,
+  aUserEntry,
+  aNoticeEntry,
+  aTurnEndEntry,
+  aRequestChoice,
+  aSubagentInfo,
+} from "../../model/conversation.testKit";
 import type { JsonValue } from "../../model/jsonValue";
 import {
   type Denial,
@@ -19,7 +28,6 @@ import {
   requestId,
   type AssistantBlock,
   type ConversationEvent,
-  type EntryId,
   type PendingRequest,
   type PlanStep,
   type RequestChoice,
@@ -29,14 +37,10 @@ import {
   type ToolOutput,
   type Transcript,
   type TranscriptEntry,
+  type EntryLevel,
 } from "../../model/conversation";
 import { applyEvents } from "../../model/transcriptFold";
 import type { Usage } from "../../model/usage";
-
-export const READY: ConversationEvent = {
-  type: "state",
-  state: { phase: "ready", turn: "none" },
-};
 
 export function foldedTranscript(
   events: readonly ConversationEvent[],
@@ -54,15 +58,13 @@ export function user(
   origin: UserOrigin = "person",
   parent: string | null = null,
 ): TranscriptEntry {
-  return {
-    kind: "user",
+  return aUserEntry({
     id: entryId(id),
     parent: parent === null ? null : entryId(parent),
     text,
-    images: [],
     origin,
     rewindable: true,
-  };
+  });
 }
 
 export function assistant(
@@ -138,30 +140,24 @@ export function tool(
 export function noticeEvent(
   id: string,
   text: string,
-  level: "info" | "warning" | "error" = "info",
+  level: EntryLevel = "info",
   detail: string | undefined = undefined,
   quoted: string | undefined = undefined,
 ): TranscriptEntry {
-  return {
-    kind: "notice",
+  return aNoticeEntry({
     id: entryId(id),
-    parent: null,
     level,
     text,
     detail,
     ...(quoted === undefined ? {} : { quoted }),
-  };
+  });
 }
 
-export const USAGE: Usage = {
+export const USAGE: Usage = aUsage({
   inputTokens: 12_400,
   outputTokens: 830,
-  cachedInputTokens: undefined,
-  contextTokens: undefined,
-  contextWindow: undefined,
   costUsd: 0.042,
-  rateLimits: undefined,
-};
+});
 
 export function turnEnd(
   id: string,
@@ -178,26 +174,23 @@ export function turnEnd(
     stopped?: TurnStopped;
   } = {},
 ): TranscriptEntry {
-  return {
-    kind: "turn-end",
+  return aTurnEndEntry({
     id: entryId(id),
     outcome,
     detail,
     usage,
     durationMs,
     stopped,
-    answers: [],
-  };
+  });
 }
 
 export const ALLOW_DENY: readonly RequestChoice[] = [
-  { id: "allow-once", label: "Allow once", tone: "allow", takesText: false },
-  {
+  aRequestChoice({ id: "allow-once", label: "Allow once", tone: "allow" }),
+  aRequestChoice({
     id: "always",
     label: "Always allow Bash(npm test:*)",
     tone: "neutral",
-    takesText: false,
-  },
+  }),
   { id: "deny", label: "Deny", tone: "deny", takesText: true },
 ];
 
@@ -229,7 +222,7 @@ export function delta(
   text: string,
   block = 0,
 ): ConversationEvent {
-  return { type: "text-delta", entry: entryId(entry) as EntryId, block, text };
+  return { type: "text-delta", entry: entryId(entry), block, text };
 }
 
 // ---------------------------------------------------------------------------
@@ -335,13 +328,12 @@ export function longTranscript(count = 2_000): Transcript {
         entryEvent(
           tool(`s${turn}`, "Task: explore the repository", {
             name: "Task",
-            spawns: {
+            spawns: aSubagentInfo({
               label: "Explore",
               prompt: "List the modules under src/",
               model: "example-model",
               state: "succeeded",
-              takesMessages: false,
-            },
+            }),
           }),
         ),
       );

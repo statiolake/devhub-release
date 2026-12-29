@@ -10,9 +10,11 @@
  * or blanks with the word before them).
  */
 
+import { graphemes } from "../../../model/graphemes";
+import type { ObjectKind } from "../parser";
 import type { TextObjectContext, TypedRange } from "../context";
 import { defineTextObject } from "../registry";
-import { charClassAt, graphemes, nextGrapheme } from "../text";
+import { charClassAt, nextGrapheme } from "../text";
 import { comparePos, isVisual, type Cursor } from "../types";
 
 /** A run of one class on a line: a word, the punctuation, blanks, or an empty line (`cls` -1). */
@@ -47,7 +49,7 @@ function wordObject(
   ctx: TextObjectContext,
   cursor: Cursor,
   count: number,
-  kind: "inner" | "around",
+  kind: ObjectKind,
   big: boolean,
 ): TypedRange | undefined {
   const buffer = ctx.buffer;
@@ -72,9 +74,7 @@ function wordObject(
   }
 
   const units = unitsOfLine(text, line, big);
-  const first = units.findIndex((u) =>
-    u.cls === -1 ? offset === 0 : offset >= u.start && offset < u.end,
-  );
+  const first = unitAt(units, offset);
   if (first < 0) return undefined;
   if (extending && units[first].start < offset)
     units[first] = { ...units[first], start: offset };
@@ -141,6 +141,12 @@ function wordObject(
   };
 }
 
+/** Which of a line's units the character at `offset` is in: an empty line's one is at its start. */
+const unitAt = (units: readonly WordUnit[], offset: number): number =>
+  units.findIndex((u) =>
+    u.cls === -1 ? offset === 0 : offset >= u.start && offset < u.end,
+  );
+
 /**
  * A selection whose head is before its anchor, extended backward from the
  * head by `count` units (Vim's `current_word` with the cursor at the start
@@ -152,16 +158,14 @@ function wordBackward(
   ctx: TextObjectContext,
   cursor: Cursor,
   count: number,
-  kind: "inner" | "around",
+  kind: ObjectKind,
   big: boolean,
 ): TypedRange | undefined {
   const buffer = ctx.buffer;
   let line = cursor.head.lineNumber;
   const offset = cursor.head.column - 1;
   const own = unitsOfLine(buffer.getLineContent(line), line, big);
-  const at = own.findIndex((u) =>
-    u.cls === -1 ? offset === 0 : offset >= u.start && offset < u.end,
-  );
+  const at = unitAt(own, offset);
   if (at < 0) return undefined;
   // The units from the head's backward: `back[0]` is the head's.
   const back = own.slice(0, at + 1).reverse();

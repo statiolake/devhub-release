@@ -7,6 +7,8 @@
  * (`GROUPING_CALLS`), by the same rule.
  */
 
+import { agentOnPage } from "../../model/pageKinds";
+import type { AgentId, WorkspaceId } from "../../model/ids";
 import { failureStack } from "../../model/failure";
 import { groupingOf, type GroupRoster } from "../../model/grouping";
 import { failureWords, reportUnhandled } from "../failure";
@@ -17,7 +19,7 @@ import type { DraggedPage, PageOver, Taking } from "./registry";
 type Asked = "asking" | { readonly failed: string } | GroupRoster;
 const asked = new WeakMap<DraggedPage, Map<string, Asked>>();
 
-function rosterFor(workspaceId: string, drag: PageOver): Asked {
+function rosterFor(workspaceId: WorkspaceId, drag: PageOver): Asked {
   const known = asked.get(drag.dragged) ?? new Map<string, Asked>();
   asked.set(drag.dragged, known);
   const now = known.get(workspaceId);
@@ -43,19 +45,19 @@ const CANNOT = "グループにできません";
 
 /** How the page of the Agent `onto`, or (undefined) the group's own, takes an Agent. */
 export function groupDrop(
-  workspaceId: string,
-  onto: string | undefined,
+  workspaceId: WorkspaceId,
+  onto: AgentId | undefined,
 ): Taking<PageOver, PageOver> {
   return {
     over: (drag) => {
-      const { dragged } = drag;
+      const agentId = agentOnPage(drag.dragged);
       // Only an Agent is anybody to talk with, and none with itself.
-      if (dragged.of !== "agent" || dragged.page === onto) return undefined;
+      if (agentId === undefined || agentId === onto) return undefined;
       const roster = rosterFor(workspaceId, drag);
       if (roster === "asking")
         return { refused: "グループにできるか確認しています…" };
       if ("failed" in roster) return { refused: CANNOT, reason: roster.failed };
-      const grouping = groupingOf(roster, dragged.page, onto);
+      const grouping = groupingOf(roster, agentId, onto);
       return grouping.kind === "refused"
         ? { refused: CANNOT, reason: grouping.reason }
         : {
@@ -65,7 +67,10 @@ export function groupDrop(
             ...(grouping.more === undefined ? {} : { more: grouping.more }),
           };
     },
-    take: ({ dragged }) =>
-      shellBridge().groupAgents(workspaceId, dragged.page, onto),
+    take: async ({ dragged }) => {
+      const agentId = agentOnPage(dragged);
+      if (agentId !== undefined)
+        await shellBridge().groupAgents(workspaceId, agentId, onto);
+    },
   };
 }

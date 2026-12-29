@@ -9,6 +9,7 @@
  * The Editor's own surfaces are held to the same in `editor/page/waits.test.tsx`.
  */
 
+import { standing } from "../ipc/standing";
 import { THIS_MACHINE } from "../model/machineId";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -25,19 +26,16 @@ import type { AppSnapshotWire } from "../ipc/appShell";
 import type { ShellBridge } from "../ipc/contract";
 import type { TaskManagerApi } from "../ipc/taskManager";
 import type { TokenManagerApi } from "../ipc/tokenManager";
-import type { AppErrorWire } from "../ipc/failure";
+import type { AppError } from "../model/appError";
 import type { SecretsSettingsApi } from "../ipc/secrets";
 import type { TrustSettingsApi } from "../ipc/trust";
 import type { VoiceSetupApi } from "../ipc/voice";
 import type { WebSignInApi } from "../ipc/web";
-import type { SettingsClient } from "../settings/client";
+import type { SettingsApi } from "../ipc/settings";
 import { PhoneGroup } from "../settings/PhoneGroup";
 import { SettingsApp } from "../settings/SettingsApp";
 import { testConfig } from "../settings/settings.testKit";
-import {
-  ThemePreviewRow,
-  type ThemesClient,
-} from "../settings/ThemePreviewRow";
+import { ThemePreviewRow } from "../settings/ThemePreviewRow";
 import { SecretsSection } from "../settings/SecretsSection";
 import { TrustSection } from "../settings/TrustSection";
 import { VoiceGroup } from "../settings/VoiceGroup";
@@ -59,11 +57,7 @@ import { GroupPage } from "./pageHost/GroupPage";
 import { isTestSupport } from "../model/testSupport.testKit";
 import { NO_MCP, type ConversationEvent } from "../model/conversation";
 import { McpPanel, type McpPanelActions } from "./conversation/McpPanel";
-import {
-  draw,
-  fakeActions,
-  installResizeObserver,
-} from "./conversation/surface.testKit";
+import { draw, fakeActions } from "./conversation/surface.testKit";
 import {
   entryEvent,
   foldedTranscript,
@@ -94,7 +88,6 @@ const said = () =>
   });
 
 beforeEach(() => {
-  installResizeObserver();
   // jsdom lays nothing out, so it has none.
   Element.prototype.scrollIntoView = () => undefined;
   vi.useFakeTimers();
@@ -109,7 +102,7 @@ describe("a surface whose backend never answers", () => {
   it.each([
     [
       "the Settings window",
-      <SettingsApp key="s" client={silent<SettingsClient>()} />,
+      <SettingsApp key="s" client={silent<SettingsApi>()} />,
       "設定を読み込み中…",
       undefined,
     ],
@@ -142,7 +135,10 @@ describe("a surface whose backend never answers", () => {
     ],
     [
       "Settings' themes",
-      <ThemePreviewRow key="h" client={silent<ThemesClient>()} />,
+      <ThemePreviewRow
+        key="h"
+        client={silent<Pick<SettingsApi, "themes">>()}
+      />,
       "テーマの一覧を読み込み中…",
       /0 個のテーマ/u,
     ],
@@ -184,12 +180,7 @@ describe("a surface whose backend never answers", () => {
     render(
       <TrustSection
         trust={silent<TrustSettingsApi>({
-          onGrants: (listener) => {
-            queueMicrotask(() => {
-              listener([]);
-            });
-            return () => undefined;
-          },
+          onGrants: standing([]),
           machines: () =>
             Promise.resolve([{ id: THIS_MACHINE, label: "このマシン" }]),
         })}
@@ -218,7 +209,7 @@ describe("what could not be read", () => {
   }
   /** A state main could not read, as it says so. */
   function unread<E extends object>(
-    listener: (read: { readonly unread: AppErrorWire } & E) => void,
+    listener: (read: { readonly unread: AppError } & E) => void,
     beside = {} as E,
   ) {
     queueMicrotask(() => {
@@ -236,7 +227,7 @@ describe("what could not be read", () => {
       "the Settings window",
       () => (
         <SettingsApp
-          client={silent<SettingsClient>({
+          client={silent<SettingsApi>({
             onSnapshot: (listener) => unread(listener, { revision: 1 }),
           })}
         />
@@ -248,7 +239,7 @@ describe("what could not be read", () => {
       "Settings' themes",
       () => (
         <ThemePreviewRow
-          client={silent<ThemesClient>({ themes: failsOnce() })}
+          client={silent<Pick<SettingsApi, "themes">>({ themes: failsOnce() })}
         />
       ),
       /テーマの一覧を読み込めませんでした/u,
@@ -296,12 +287,7 @@ describe("what could not be read", () => {
     render(
       <TrustSection
         trust={silent<TrustSettingsApi>({
-          onGrants: (listener) => {
-            queueMicrotask(() => {
-              listener([]);
-            });
-            return () => undefined;
-          },
+          onGrants: standing([]),
           machines: () =>
             Promise.resolve([{ id: THIS_MACHINE, label: "このマシン" }]),
           browse,

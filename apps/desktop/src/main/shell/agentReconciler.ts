@@ -32,7 +32,8 @@ import type { MachineId } from "../../model/machineId.js";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { reconcileRounds } from "../diagnostics/rounds.js";
 import type { Runtime } from "../runtime/runtime.js";
-import { STEADY_PACE, type PollPace } from "./pollCadence.js";
+import { SYSTEM_CLOCK } from "../../model/clock.js";
+import type { PollPace } from "./pollCadence.js";
 
 /** The part of a `Runtime` a loop over it reads. */
 export type ReconcileHost = Pick<Runtime, "id" | "cadence">;
@@ -141,12 +142,12 @@ export class AgentReconciler {
 				if (settled) return;
 				settled = true;
 				this.#wake = undefined;
-				wait.cancel();
+				callOff();
 				resolve();
 			};
 			// Reconciling Agents is never what keeps the process alive: the
 			// pace's timers are unref'd.
-			const wait = (this.#options.pace ?? STEADY_PACE).after(
+			const callOff = (this.#options.pace ?? SYSTEM_CLOCK).after(
 				this.#options.host.cadence.reconcileIntervalMs,
 				finish,
 			);
@@ -173,15 +174,12 @@ export class AgentReconcilers {
 	readonly #pace: PollPace | undefined;
 	#stopped = false;
 
-	constructor(options: {
-		/** One round against one machine. */
-		readonly reconcile: (host: ReconcileHost) => Promise<void>;
-		readonly onFailure: (error: unknown) => void;
-		/** See `AgentReconcilerOptions.record`. */
-		readonly record?: () => void;
-		/** See `AgentReconcilerOptions.pace`. */
-		readonly pace?: PollPace;
-	}) {
+	constructor(
+		options: Pick<AgentReconcilerOptions, "onFailure" | "record" | "pace"> & {
+			/** One round against one machine. */
+			readonly reconcile: (host: ReconcileHost) => Promise<void>;
+		},
+	) {
 		this.#reconcile = options.reconcile;
 		this.#onFailure = options.onFailure;
 		this.#record = options.record;

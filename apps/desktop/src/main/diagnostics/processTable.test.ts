@@ -6,7 +6,6 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
 	parseFootprints,
-	parseProcessTable,
 	parseProcessTables,
 	parseRunning,
 	processRead,
@@ -14,44 +13,16 @@ import {
 	runBy,
 	parseProcStatus,
 	processName,
-	splitCommand,
 } from "./processTable.js";
 
 describe("reading ps", () => {
-	it("reads the numbers and keeps a path with spaces whole", () => {
-		const [row] = parseProcessTable(
-			"  122   121 1900000  48.5 /Users/me/Library/Application Support/x/rust-analyzer /Users/me/Library/Application Support/x/rust-analyzer --stdio\n",
-		);
-		expect(row).toEqual({
-			pid: 122,
-			ppid: 121,
-			rssKb: 1900000,
-			cpuPercent: 48.5,
-			comm: "/Users/me/Library/Application Support/x/rust-analyzer",
-			args: "/Users/me/Library/Application Support/x/rust-analyzer --stdio",
-		});
-	});
-
 	it("reads a decimal comma, and skips what is not a row", () => {
-		const rows = parseProcessTable(
-			"garbage\n   7     1   100   2,5 /bin/sh sh\n\n",
+		const rows = parseProcessTables(
+			"garbage\n   7     1   100   2,5 S /bin/sh\n\n",
+			"   7 sh\n",
 		);
 		expect(rows).toHaveLength(1);
 		expect(rows[0]!.cpuPercent).toBe(2.5);
-	});
-
-	it("splits Linux's short comm from a command line that names a path", () => {
-		expect(splitCommand("node            /usr/bin/node /srv/x.js")).toEqual({
-			comm: "node",
-			args: "/usr/bin/node /srv/x.js",
-		});
-	});
-
-	it("splits a login shell, whose argv[0] is not its executable", () => {
-		expect(splitCommand("/bin/zsh -zsh")).toEqual({
-			comm: "/bin/zsh",
-			args: "-zsh",
-		});
 	});
 });
 
@@ -125,7 +96,7 @@ describe("which process a pid is", () => {
 		])
 			expect(() => ps(unread)).toThrow(/left alone.*start time/u);
 		expect(() => ps("", 1, "ps: illegal option")).toThrow(/illegal option/u);
-		expect(() => ps("", null)).toThrow(/left alone.*stopped by SIGTERM/u);
+		expect(() => ps("", null)).toThrow(/left alone.*ps ended \(SIGTERM\)/u);
 	});
 
 	it("is asked for with the times in English and the characters as they were", () => {
@@ -233,6 +204,17 @@ describe("naming what Node runs", () => {
 	it("is what a package runner was asked for", () => {
 		expect(processName(byPid(213))).toBe("@playwright/mcp@latest");
 		expect(processName(byPid(214))).toBe("mcp-server-fetch");
+	});
+
+	it.each([
+		["/usr/bin/node", "node /usr/bin/pnpx srv --port 1", "srv"],
+		["/usr/bin/node", "npm exec @acme/docs", "@acme/docs"],
+		["/usr/bin/node", "npm run dev", "dev"],
+		["/usr/bin/node", "npm start", "start"],
+		["/usr/bin/bun", "bun x srv", "srv"],
+		["/usr/bin/python3", "/usr/bin/python3 /usr/bin/pipx run srv", "srv"],
+	])("%s: %s", (comm, args, name) => {
+		expect(processName({ comm, args })).toBe(name);
 	});
 
 	it("is Electron's helper's own name where it runs no script", () => {

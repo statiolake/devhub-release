@@ -18,7 +18,11 @@
  * round, which is what makes an Agent outlive DevHub.
  */
 
-import { agentIdWritten, type AgentId } from "../../model/ids.js";
+import {
+	agentIdWritten,
+	type AgentId,
+	type WorkspaceId,
+} from "../../model/ids.js";
 import type { MachineId } from "../../model/machineId.js";
 import {
 	CancellationToken,
@@ -26,6 +30,7 @@ import {
 	type AgentTerminalTarget,
 } from "../terminal/ports.js";
 import type { PtyServer, PtySpec } from "../pty/ptyServer.js";
+import { programPid } from "../pty/ptyServer.js";
 
 /** One Agent, as the runtime needs to see it to start it. */
 export interface AgentLaunchSpec extends AgentTerminalTarget {
@@ -40,7 +45,7 @@ export interface AgentLaunchSpec extends AgentTerminalTarget {
 /** One live Agent session, as reconciliation reports it. */
 export interface LiveAgentSession {
 	readonly agentId: AgentId;
-	readonly workspaceId: string;
+	readonly workspaceId: WorkspaceId | undefined;
 	/** What it runs (`AgentLaunchSpec.runs`), as it was marked when started. */
 	readonly runs: AgentLaunchSpec["runs"];
 	/**
@@ -63,7 +68,7 @@ export class AgentSessions {
 	 * costs one set and lets an exit be reported on the very next round, which
 	 * is what the sidebar is for.
 	 */
-	readonly #launching = new Set<string>();
+	readonly #launching = new Set<AgentId>();
 
 	/** `serverFor`: each machine's PTY server (`pty/ptyServer.ts`). */
 	constructor(serverFor: (machine: MachineId) => Promise<PtyServer>) {
@@ -79,12 +84,9 @@ export class AgentSessions {
 		spec: AgentLaunchSpec,
 		cancel = new CancellationToken(),
 	): Promise<void> {
-		this.#launching.add(spec.agentId);
-		try {
-			await (await this.#serverFor(spec.machine)).spawn(ptyOf(spec), cancel);
-		} finally {
-			this.#launching.delete(spec.agentId);
-		}
+		await this.#whileLaunching(spec, (server) =>
+			server.spawn(ptyOf(spec), cancel),
+		);
 	}
 
 	/**
@@ -98,12 +100,9 @@ export class AgentSessions {
 		spec: AgentLaunchSpec,
 		cancel = new CancellationToken(),
 	): Promise<void> {
-		this.#launching.add(spec.agentId);
-		try {
-			await (await this.#serverFor(spec.machine)).respawn(ptyOf(spec), cancel);
-		} finally {
-			this.#launching.delete(spec.agentId);
-		}
+		await this.#whileLaunching(spec, (server) =>
+			server.respawn(ptyOf(spec), cancel),
+		);
 	}
 
 	/**
@@ -115,9 +114,7 @@ export class AgentSessions {
 		spec: AgentLaunchSpec,
 		cancel = new CancellationToken(),
 	): Promise<void> {
-		this.#launching.add(spec.agentId);
-		try {
-			const server = await this.#serverFor(spec.machine);
+		await this.#whileLaunching(spec, async (server) => {
 			const standing = async () =>
 				(await server.list(cancel)).some((one) => one.id === spec.agentId);
 			if (await standing()) {
@@ -128,8 +125,19 @@ export class AgentSessions {
 				}
 			}
 			await server.spawn(ptyOf(spec), cancel);
+		});
+	}
+
+	/** `start` on the machine's server, its Agent counted as launching until it is over. */
+	async #whileLaunching(
+		{ agentId, machine }: AgentLaunchSpec,
+		start: (server: PtyServer) => Promise<unknown>,
+	): Promise<void> {
+		this.#launching.add(agentId);
+		try {
+			await start(await this.#serverFor(machine));
 		} finally {
-			this.#launching.delete(spec.agentId);
+			this.#launching.delete(agentId);
 		}
 	}
 
@@ -175,9 +183,10 @@ export class AgentSessions {
 	): Promise<number> {
 		const ptys = await (await this.#serverFor(machine)).list(cancel);
 		const pty = ptys.find((one) => one.id === agentId);
-		if (pty === undefined || !(pty.pid > 0))
+		const pid = pty && programPid(pty);
+		if (pid === undefined)
 			throw new Error(`Agent ${agentId} has no program running`);
-		return pty.pid;
+		return pid;
 	}
 
 	/**

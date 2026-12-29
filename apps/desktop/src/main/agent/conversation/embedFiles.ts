@@ -19,8 +19,10 @@
  * host over its ssh master), like the path links' check.
  */
 
+import { wholeAnswer } from "../../runtime/remoteScript.js";
+import { endedWords } from "../../../model/endedWords.js";
 import { megabytes } from "../../../model/amounts.js";
-import { exitOf, machineScript } from "../../runtime/machineScript.js";
+import { machineScript, statOf } from "../../runtime/machineScript.js";
 import { programSaid } from "../../../model/programSaid.js";
 import type { EmbedFileWire } from "../../../ipc/embeds.js";
 import { posix } from "node:path";
@@ -28,7 +30,11 @@ import { OperationDeadline } from "../../terminal/command.js";
 import { CancellationToken } from "../../terminal/ports.js";
 import type { PathMachine } from "./pathLinks.js";
 import { machinePrefix } from "../../../model/machineName.js";
-import { FIGURE_KINDS, type FigureKind } from "../../../model/figures.js";
+import {
+	FIGURE_KINDS,
+	type FigureKind,
+	hasExtension,
+} from "../../../model/figures.js";
 import { PICTURE_TYPES } from "../../../model/pictures.js";
 import { Refusal } from "../../../model/refusal.js";
 
@@ -57,10 +63,7 @@ export const EMBED_TYPES: readonly (readonly [string, string])[] = [
 
 /** The type `path` is embedded as, or `undefined` when it may not be. */
 export function embedType(path: string): string | undefined {
-	const name = posix.basename(path).toLowerCase();
-	return EMBED_TYPES.find(
-		([ending]) => name.endsWith(ending) && name.length > ending.length,
-	)?.[1];
+	return EMBED_TYPES.find(([ending]) => hasExtension(path, [ending]))?.[1];
 }
 
 /** `path` as one an embed may read, or a thrown reason it is not. */
@@ -89,7 +92,7 @@ const SCRIPT = [
 	"f=$1; max=$2; read=$3",
 	'[ -f "$f" ] || exit 3',
 	's=$(wc -c < "$f" | tr -d " ")',
-	't=$(date -r "$f" +%s 2>/dev/null || echo 0)',
+	`t=$(${statOf(["mtime"], '"$f"')}) || t=0`,
 	'c=""; if [ "$s" -le 2097152 ]; then c=$(cksum < "$f" | tr -d " "); fi',
 	'printf "%s %s %s\\n" "$s" "$t" "$c"',
 	'[ "$s" -le "$max" ] || exit 4',
@@ -110,11 +113,7 @@ async function ask(
 		),
 		deadline: OperationDeadline.in(TIMEOUT_MS),
 		cancel: new CancellationToken(),
-		limits: {
-			stdoutBytes: (read ? MAX_EMBED_BYTES : 0) + 256,
-			stderrBytes: 8 * 1024,
-			overflow: { kind: "truncate" },
-		},
+		limits: wholeAnswer((read ? MAX_EMBED_BYTES : 0) + 256),
 	});
 	if (result.code === 3) return null;
 	const newline = result.stdout.indexOf(0x0a);
@@ -128,7 +127,7 @@ async function ask(
 	}
 	if (result.code !== 0 || newline < 0) {
 		throw new Refusal(
-			`DevHub は ${machinePrefix(machine.names)}${path} を読めませんでした (${exitOf(result)}): ${programSaid(result.stderr.toString("utf8"))}`,
+			`DevHub は ${machinePrefix(machine.names)}${path} を読めませんでした (${endedWords(result)}): ${programSaid(result.stderr.toString("utf8"))}`,
 			`DevHub は ${machinePrefix(machine.names)}${path} を読めませんでした。`,
 		);
 	}

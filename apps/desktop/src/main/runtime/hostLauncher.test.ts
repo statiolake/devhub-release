@@ -16,13 +16,11 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import {
-	bin,
+	fakeRuntime,
 	control,
 	FAKE_ENVIRONMENT,
-	FAKE_TMUX,
 	withFakeSsh,
 } from "./sshRuntime.testKit.js";
-import { FAKE_SSH_VERSION } from "./fakeSsh.fixture.js";
 import type { TerminalLauncherSpec } from "./runtime.js";
 import { Buffer } from "node:buffer";
 
@@ -81,18 +79,13 @@ describe("the terminal launcher on the host", () => {
 	function runtimeWith(
 		forward: "bind" | "refuse" | "silent" = "bind",
 	): SshRuntime {
-		const runtime = new SshRuntime({
-			host: "build-box.example.com",
-			controlDirectory: control,
-			sshPath: join(bin, "ssh"),
-			sshVersion: FAKE_SSH_VERSION,
+		const runtime = fakeRuntime({
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
 				HOME: remoteHome,
 				DEVHUB_FAKE_SSH_LOG: log,
 				DEVHUB_FAKE_FORWARD: forward,
 			},
-			tmux: FAKE_TMUX,
 			devhub: FAKE_DEVHUB,
 		});
 		runtimes.push(runtime);
@@ -144,6 +137,9 @@ describe("the terminal launcher on the host", () => {
 			await utimes(join(commands, version), at, at);
 			return path;
 		};
+		// Nothing DevHub put there.
+		await mkdir(join(commands, "aaaa-notes"), { recursive: true });
+		await utimes(join(commands, "aaaa-notes"), longAgo, longAgo);
 		// Last by name: once it is gone, each of the others has been judged.
 		await program("eeeeeeeeeeee", longAgo);
 		await program("bbbbbbbbbbbb", new Date());
@@ -162,6 +158,7 @@ describe("the terminal launcher on the host", () => {
 			await vi.waitFor(async () => {
 				expect((await readdir(commands)).sort()).toEqual([
 					"0123456789ab",
+					"aaaa-notes",
 					"bbbbbbbbbbbb",
 					"cccccccccccc",
 					"dddddddddddd",

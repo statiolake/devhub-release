@@ -1,7 +1,18 @@
-import { isAgentName } from "./agentName.js";
+import { sameList } from "./sameList.js";
+import { isOneOf } from "./oneOf.js";
+import { checkedAgentName } from "./agentName.js";
 import { DomainErrorCode, invalid } from "./domainError.js";
-import type { AgentProfileId } from "./ids.js";
+import { agentProfileId, type AgentProfileId } from "./ids.js";
 import { namedRefProblem } from "./secretRef.js";
+
+/** Where the person starts one. */
+export const NEW_AGENT_LABEL = "新しいエージェント";
+
+/** The row that starts an Agent of the profile named so. */
+export const newAgentRow = (profile: string) => ({
+  label: `${NEW_AGENT_LABEL}: ${profile}`,
+  english: `New Agent: ${profile}`,
+});
 
 /**
  * Whose CLI an Agent's program is.
@@ -128,7 +139,7 @@ export const GUI_AGENT_KINDS = [
 export type GuiAgentKind = (typeof GUI_AGENT_KINDS)[number];
 
 export function isGuiAgentKind(kind: string): kind is GuiAgentKind {
-  return (GUI_AGENT_KINDS as readonly string[]).includes(kind);
+  return isOneOf(GUI_AGENT_KINDS, kind);
 }
 
 /**
@@ -145,7 +156,21 @@ export function guiAgentKind(kind: string): GuiAgentKind {
  * How an Agent is shown: DevHub's conversation view over its CLI's
  * structured protocol (`gui`), or a terminal (`tui`).
  */
-export type AgentPresentation = "tui" | "gui";
+const PRESENTATIONS = ["tui", "gui"] as const;
+export type AgentPresentation = (typeof PRESENTATIONS)[number];
+
+export function isAgentPresentation(
+  value: unknown,
+): value is AgentPresentation {
+  return PRESENTATIONS.some((one) => one === value);
+}
+
+/** What decides how an Agent is shown, in the words Agents read. */
+export const SURFACE_BY_KIND =
+  "GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (custom だけが TUI)";
+/** The same, in the help of the settings that start one. */
+export const GUI_BY_KIND =
+  "エージェントは、種類が GUI を持つかぎり GUI で起動します（`custom` だけがターミナルです）。";
 
 /**
  * How an Agent of `kind` is shown: a GUI wherever DevHub speaks the CLI's
@@ -171,7 +196,7 @@ export const ENVIRONMENT_NAME_RULE =
  * `[orchestrator] model`, `effort` and `env` (`orchestratorLaunchProfile`),
  * so no profile may take it.
  */
-export const ORCHESTRATOR_LAUNCH_ID = "devhub-orchestrator";
+export const ORCHESTRATOR_LAUNCH_ID = agentProfileId("devhub-orchestrator");
 
 /**
  * Why no profile may take `ORCHESTRATOR_LAUNCH_ID`, as the person is told it:
@@ -257,9 +282,7 @@ export class AgentProfile {
     secretEnv: ReadonlyMap<string, string> = new Map(),
     bare = false,
   ): AgentProfile {
-    if (!isAgentName(displayName)) {
-      throw invalid(DomainErrorCode.InvalidDisplayName);
-    }
+    checkedAgentName(displayName);
     if (!isProgram(command)) {
       throw invalid(DomainErrorCode.InvalidProfile);
     }
@@ -339,18 +362,23 @@ export class AgentProfile {
       this.command !== other.command ||
       this.chosenModel !== other.chosenModel ||
       this.bare !== other.bare ||
-      this.args.length !== other.args.length ||
       this.env.size !== other.env.size ||
       this.secretEnv.size !== other.secretEnv.size
     ) {
       return false;
     }
     return (
-      this.args.every((argument, index) => argument === other.args[index]) &&
+      sameList(this.args, other.args) &&
       [...this.env].every(([key, value]) => other.env.get(key) === value) &&
       [...this.secretEnv].every(
         ([key, ref]) => other.secretEnv.get(key) === ref,
       )
     );
   }
+}
+
+/** Throws for a name no shell can export: written into a script, it would run as something else. */
+export function mustBeEnvironmentName(name: string): void {
+  if (!isEnvironmentName(name))
+    throw new Error(`${JSON.stringify(name)} is not a name a shell can export`);
 }

@@ -6,11 +6,12 @@
  * subagent's pane — and nowhere in the chrome around it.
  */
 
+import { aSubagentInfo } from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { isSelectable } from "../selection";
-import { draw, entry, installResizeObserver } from "./surface.testKit";
+import { draw, entry } from "./surface.testKit";
 import {
   assistant,
   entryEvent,
@@ -18,7 +19,6 @@ import {
   foldedTranscript,
 } from "./transcripts.fixture";
 
-beforeAll(installResizeObserver);
 afterEach(cleanup);
 
 const SESSION = foldedTranscript([
@@ -27,13 +27,11 @@ const SESSION = foldedTranscript([
     tool("task", "Task: look", {
       name: "タスク",
       status: "running",
-      spawns: {
+      spawns: aSubagentInfo({
         label: "Look",
         prompt: "look around",
-        model: undefined,
         state: "running",
-        takesMessages: false,
-      },
+      }),
     }),
   ),
   entryEvent(assistant("inner", "found it", { parent: "task" })),

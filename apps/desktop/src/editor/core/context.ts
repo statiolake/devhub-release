@@ -26,13 +26,17 @@ import type {
   ShellRequest,
   ShellResult,
 } from "../../model/shellRequest";
-import type { LspStanding } from "../../model/languageServerStanding";
+import type {
+  LspStanding,
+  ServerDeclared,
+} from "../../model/languageServerStanding";
 import type { GitLines } from "./gitLines";
 import type { EditorSettingKey } from "../../model/editorSettings";
 import type {
   SettingDeclaration,
   SettingScope,
   SettingValue,
+  FileScope,
 } from "../../model/settingLayers";
 import type { TextBuffer } from "./buffer";
 import type { FileRef } from "../../model/workspaceFile";
@@ -60,6 +64,7 @@ import type {
   Pos,
   Range,
   RegisterValue,
+  TextEdit,
   VisualMode,
 } from "./types";
 import type { Registers } from "./registers";
@@ -140,7 +145,7 @@ export interface OptionsPort {
   persist(
     name: string,
     value: OptionValue | undefined,
-    scope: "global" | "language",
+    scope: FileScope,
   ): Promise<void>;
 }
 
@@ -455,7 +460,7 @@ export interface ChangeContext extends MotionContext {
   /**
    * The buffer may be changed: false for a read-only one (the session's
    * `readOnly`: a file that could not be read, a result list). Its edits,
-   * insert mode, undo and redo are refused with `E21` (`MODIFIABLE_OFF`).
+   * insert mode, undo and redo are refused with `E21` (`vimError.notModifiable`).
    */
   readonly modifiable: boolean;
   /** The options by name, for `:set`. */
@@ -527,6 +532,9 @@ export interface SessionPort {
   tabs(): TreeTabs;
 }
 
+/** What ends an undo step in an insert: an edit of its own, or a cursor key. */
+export type BreaksUndo = "edit" | "cursor";
+
 export interface InsertContext extends CommandContext {
   /** The registers (`i_CTRL-R`). */
   readonly registers: Registers;
@@ -538,7 +546,7 @@ export interface InsertContext extends CommandContext {
   /** All the cursors, replacing the set (the insert's cursor keys), as `ChangeContext.placeCursors`. */
   placeCursors(places: readonly Placement[], primary: number): void;
   /** The undo step ends here and another starts, before an edit (`i_CTRL-W`, a paste) or a cursor key's move, where the engine's one rule says it does (`Engine.breakUndo`). */
-  breakUndo(by: "edit" | "cursor"): void;
+  breakUndo(by: BreaksUndo): void;
   /**
    * `i_CTRL-O`: normal mode for one command, then back to this insert (or
    * replace) mode, the same insert going on; `<Esc>` before the command is
@@ -577,9 +585,6 @@ export interface InsertContext extends CommandContext {
    */
   restartInsert(): void;
 }
-
-/** Vim's error for a change to a buffer that is not modifiable (`ChangeContext.modifiable`). */
-export const MODIFIABLE_OFF = "E21: 読み取り専用のため変更できません";
 
 /** What a command asks (`ChangeContext.ask`). */
 export interface CommandQuestion {
@@ -661,18 +666,11 @@ export interface ShellHost {
  * itself (`HostDocuments`: a setting, a buffer no server can read) it says
  * in the host's words.
  */
-export interface LspServerRow extends LspStanding {
+export interface LspServerRow extends LspStanding, ServerDeclared {
   /** Which host runs it (`machine+toolchain`, `toolchain`, `ui`). */
   readonly host: string;
-  /** Where it is declared: `settings`, or its extension's repository. */
-  readonly from?: string;
   /** It takes the buffer's language: the status item's servers are these. */
   readonly forLanguage: boolean;
-  /** The notifications its part does not hear, each with why (`LspServerInfo.ignored`). */
-  readonly ignored?: readonly {
-    readonly method: string;
-    readonly reason: string;
-  }[];
 }
 
 /** `:lsp info`: the servers as they stand for one buffer, and what keeps others away. */
@@ -778,10 +776,7 @@ export type HookEvent =
   /** The buffer's text changed, by the engine or by Monaco's typing: in edit order. */
   | {
       readonly type: "bufferChange";
-      readonly changes: readonly {
-        readonly range: Range;
-        readonly text: string;
-      }[];
+      readonly changes: readonly TextEdit[];
     }
   /**
    * The mode changed. `operator` is the id of the operator whose command

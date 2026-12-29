@@ -10,6 +10,8 @@
  * not vanish the instant the pointer moves off it or the dialog closes.
  */
 
+import { staysIn } from "../window/focusAt";
+import { wordsSelected } from "../selection";
 import {
   useCallback,
   useEffect,
@@ -55,15 +57,8 @@ export function useAutoHide(
   // Words selected inside the toast hold it, wherever the pointer went after.
   useEffect(() => {
     const changed = () => {
-      const selection = document.getSelection();
       const node = element.current;
-      setSelected(
-        node !== null &&
-          selection !== null &&
-          !selection.isCollapsed &&
-          (node.contains(selection.anchorNode) ||
-            node.contains(selection.focusNode)),
-      );
+      setSelected(node !== null && wordsSelected(node));
     };
     document.addEventListener("selectionchange", changed);
     return () => {
@@ -108,12 +103,7 @@ export function useAutoHide(
     },
     onBlur: (event) => {
       // Focus moving between the toast's own buttons is still in the toast.
-      if (
-        event.relatedTarget instanceof Node &&
-        element.current?.contains(event.relatedTarget)
-      ) {
-        return;
-      }
+      if (staysIn(element.current, event)) return;
       setFocused(false);
     },
   };

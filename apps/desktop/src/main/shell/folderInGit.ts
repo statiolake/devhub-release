@@ -12,7 +12,10 @@
  * that the Sidebar has a folder's branch whatever its machine's git.
  */
 
+import { splitLines } from "../../model/lineDiff.js";
 import { type NamedFailure, workspaceFailure } from "../../model/failure.js";
+import { machineCalled } from "../../model/machineName.js";
+import type { Runtime } from "../runtime/runtime.js";
 
 /**
  * The oldest git DevHub works with whole: it gives absolute paths
@@ -23,11 +26,15 @@ export const OLDEST_GIT = "2.31";
 /** What a person whose git is older is told to do. */
 export const UPDATE_GIT = `Git を ${OLDEST_GIT} 以降に更新してください。`;
 
-/** The refusal of an answer of another shape; `where`: the machine and the folder. */
-export function notAsAsked(output: string, where: string): NamedFailure {
+/** The refusal of an answer of another shape, given on `machine` about `folder`. */
+export function notAsAsked(
+	output: string,
+	machine: Pick<Runtime, "id" | "names">,
+	folder: string,
+): NamedFailure {
 	return workspaceFailure(
-		`Git の答えから、フォルダがどのリポジトリにあるかを読み取れませんでした。このマシンの ${UPDATE_GIT}`,
-		`git rev-parse answered ${JSON.stringify(output)}, not the lines asked for with absolute paths; DevHub needs git ${OLDEST_GIT} or newer (${where})`,
+		`Git の答えから、フォルダがどのリポジトリにあるかが分かりませんでした。${machineCalled(machine.names, `の ${UPDATE_GIT}`)}`,
+		`git rev-parse answered ${JSON.stringify(output)}, not the lines asked for with absolute paths; DevHub needs git ${OLDEST_GIT} or newer (${machine.id}: in ${folder})`,
 	);
 }
 
@@ -73,7 +80,7 @@ export const TOP_ARGUMENTS: readonly string[] = [
 export function readTopAnswer(
 	output: string,
 ): (Pick<FolderInGit, "prefix"> & { readonly toplevel: string }) | undefined {
-	const [prefix, toplevel, ...more] = linesOf(output);
+	const [prefix, toplevel, ...more] = splitLines(output);
 	return prefix === undefined ||
 		toplevel?.startsWith("/") !== true ||
 		more.length > 0
@@ -105,7 +112,7 @@ export function readCheckoutAnswer(
 function readPlace(
 	output: string,
 ): { readonly place: FolderInGit; readonly last: string } | undefined {
-	const [prefix, gitDir, commonDir, last, ...more] = linesOf(output);
+	const [prefix, gitDir, commonDir, last, ...more] = splitLines(output);
 	if (
 		prefix === undefined ||
 		gitDir?.startsWith("/") !== true ||
@@ -115,8 +122,4 @@ function readPlace(
 	)
 		return undefined;
 	return { place: { prefix, gitDir, commonDir }, last };
-}
-
-function linesOf(output: string): readonly string[] {
-	return output.replace(/\n$/u, "").split("\n");
 }

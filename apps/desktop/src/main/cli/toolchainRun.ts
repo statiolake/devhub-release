@@ -16,11 +16,11 @@
  * `docker exec -i` the client going takes the program's stdin with it.
  */
 
+import type { EventPort } from "../../ipc/eventPort.js";
 import { Buffer } from "node:buffer";
 import { constants } from "node:os";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import { CancellationToken } from "../terminal/ports.js";
-import type { LinkPort } from "../terminal/streamLink.js";
 import type { ControlRequest } from "./protocol.js";
 import { workspaceRootFor } from "./resolve.js";
 import type { ToolchainConnection } from "./controlServer.js";
@@ -28,8 +28,8 @@ import { Refusal } from "../../model/refusal.js";
 
 /** A pair of entangled ports: Electron's `MessageChannelMain` in DevHub. */
 export interface PortPair {
-	readonly port1: LinkPort;
-	readonly port2: LinkPort;
+	readonly port1: EventPort;
+	readonly port2: EventPort;
 }
 
 /** Where a request runs: the toolchain, and the directory as it names it. */

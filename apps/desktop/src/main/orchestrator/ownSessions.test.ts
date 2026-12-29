@@ -8,9 +8,9 @@ import {
 	type OwnSessionPorts,
 } from "./ownSessions.js";
 
-function ports(fail?: "create" | "setup" | "launch"): OwnSessionPorts & {
-	readonly close: Mock;
-	readonly hold: Mock;
+function ports(fail?: "create" | "name" | "launch"): OwnSessionPorts & {
+	readonly ownSessions: { readonly close: Mock; readonly hold: Mock };
+	readonly queueInjection: Mock<OwnSessionPorts["queueInjection"]>;
 } {
 	return {
 		create: () =>
@@ -23,33 +23,46 @@ function ports(fail?: "create" | "setup" | "launch"): OwnSessionPorts & {
 								? Promise.reject(new Error("launch"))
 								: Promise.resolve(),
 					}),
-		hold: vi.fn(),
-		setup: () =>
-			fail === "setup" ? Promise.reject(new Error("setup")) : Promise.resolve(),
-		close: vi.fn(),
+		ownSessions: { hold: vi.fn(), close: vi.fn() },
+		dispatch: () =>
+			fail === "name" ? Promise.reject(new Error("name")) : Promise.resolve(),
+		queueInjection: vi.fn<OwnSessionPorts["queueInjection"]>(),
 	};
 }
+
+const BEGINS = {
+	name: "a check",
+	first: (id: AgentId) => ({
+		text: `you are ${id}`,
+		origin: "command" as const,
+	}),
+};
 
 describe("DevHub's own sessions", () => {
 	it("starts one, held and set up, and leaves it open for its call", async () => {
 		const one = ports();
-		await expect(startOwnSession(one)).resolves.toBe("a1");
-		expect(one.hold).toHaveBeenCalledExactlyOnceWith("a1");
-		expect(one.close).not.toHaveBeenCalled();
+		await expect(startOwnSession(one, BEGINS)).resolves.toBe("a1");
+		expect(one.ownSessions.hold).toHaveBeenCalledExactlyOnceWith("a1");
+		expect(one.queueInjection).toHaveBeenCalledExactlyOnceWith({
+			agentId: "a1",
+			text: "you are a1",
+			origin: "command",
+		});
+		expect(one.ownSessions.close).not.toHaveBeenCalled();
 	});
 
 	it("closes one whose setup or launch fails, and rejects with that failure", async () => {
-		for (const step of ["setup", "launch"] as const) {
+		for (const step of ["name", "launch"] as const) {
 			const one = ports(step);
-			await expect(startOwnSession(one)).rejects.toThrow(step);
-			expect(one.close).toHaveBeenCalledExactlyOnceWith("a1");
+			await expect(startOwnSession(one, BEGINS)).rejects.toThrow(step);
+			expect(one.ownSessions.close).toHaveBeenCalledExactlyOnceWith("a1");
 		}
 	});
 
 	it("has nothing to close when its row was never made", async () => {
 		const one = ports("create");
-		await expect(startOwnSession(one)).rejects.toThrow("create");
-		expect(one.close).not.toHaveBeenCalled();
+		await expect(startOwnSession(one, BEGINS)).rejects.toThrow("create");
+		expect(one.ownSessions.close).not.toHaveBeenCalled();
 	});
 
 	it("closes every row marked as DevHub's own that no call holds, and no other", () => {

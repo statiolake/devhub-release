@@ -66,8 +66,10 @@
  * end it, and the host (`browserHost.ts`) says where each is.
  */
 
+import { orLate } from "../orLate.js";
+import { onWindowSeen, isWindowSeen } from "../onWindowSeen.js";
 import { failureText } from "../../model/failure.js";
-import { sameRect, type LayoutRect } from "../../model/geometry.js";
+import { sameRect, type LayoutRect, wholeOf } from "../../model/geometry.js";
 import { electron } from "../electron.js";
 import { guestPreferences } from "./pagePolicy.js";
 
@@ -182,6 +184,8 @@ interface Box extends Laid {
 	listening: boolean;
 	/** The window's stacking when it was last put on top (`stacked`). */
 	raised: number;
+	/** Let go of (`endBox`): its page's load may end as a failure then, which is none. */
+	ended: boolean;
 }
 
 /** Lay a view at its place, its corners its card's (rule g). */
@@ -234,8 +238,7 @@ export class TabViews {
 			if (this.laid !== undefined)
 				this.lay(this.laid.places, this.laid.held, this.laid.zoom);
 		};
-		for (const event of ["show", "hide", "minimize", "restore"] as const)
-			window.on(event as "show", again);
+		onWindowSeen(window, again);
 	}
 
 	/** The preferences a tab's page, or its popup's window, is made with (`guestPreferences`). */
@@ -294,10 +297,15 @@ export class TabViews {
 		this.pages.delete(contents);
 		this.forgetStill(contents);
 		const hadKeys = this.focusedPage === contents;
-		if (hadKeys) this.focusedPage = undefined;
 		this.parentOf(page)?.contentView.removeChildView(page.view);
 		this.endOverlay(contents);
-		if (hadKeys) this.ports.focusHost();
+		if (hadKeys) this.letGoOfKeys();
+	}
+
+	/** The page that held the keys is not to be seen any more: they go to DevHub's own page. */
+	private letGoOfKeys(): void {
+		this.focusedPage = undefined;
+		this.ports.focusHost();
 	}
 
 	/** The page that holds the keys now, if one does. */
@@ -328,7 +336,7 @@ export class TabViews {
 		this.laid = { places, held, zoom };
 		// Nothing is seen in a window that is not, and a covered page is
 		// never live (rule f).
-		const seen = window.isVisible() && !window.isMinimized();
+		const seen = isWindowSeen(window);
 		const placed = new Map(
 			places.map((one) => [
 				one.contents,
@@ -374,10 +382,7 @@ export class TabViews {
 			const hadKeys = this.focusedPage === contents;
 			page.view.setVisible(false);
 			page.where = "hidden";
-			if (hadKeys) {
-				this.focusedPage = undefined;
-				this.ports.focusHost();
-			}
+			if (hadKeys) this.letGoOfKeys();
 		}
 		if (this.layOverlays(window, placed, zoom) || seenMoved)
 			this.ports.seenChanged();
@@ -475,6 +480,7 @@ export class TabViews {
 			shown: false,
 			listening: false,
 			raised: this.stacked,
+			ended: false,
 		};
 		const contents = view.webContents;
 		// It never keeps the keys (rule e): a press on it focused it. Handed
@@ -495,6 +501,8 @@ export class TabViews {
 			}
 		});
 		void contents.loadURL(from.url).catch((error: unknown) => {
+			// Ended while it loaded, with its window or its page's place: no fault.
+			if (box.ended || contents.isDestroyed()) return;
 			// Said, not hidden: the page is live with nothing drawn over it.
 			console.error(
 				`[devhub] browser: a page's overlay did not load: ${failureText(error)}`,
@@ -505,6 +513,7 @@ export class TabViews {
 
 	/** End one box; whether it was on screen. */
 	private endBox(box: Box): boolean {
+		box.ended = true;
 		const window = this.ports.window();
 		if (window !== undefined && !window.isDestroyed())
 			window.contentView.removeChildView(box.view);
@@ -614,42 +623,32 @@ export class TabViews {
 			);
 			return;
 		}
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const late = new Promise<"late">((resolve) => {
-			timer = setTimeout(() => {
-				resolve("late");
-			}, STILL_TIMEOUT_MS);
-		});
-		void Promise.race([capture, late])
-			.then(
-				(image) => {
-					if (this.stills.get(contents) !== ask) return;
-					if (image === "late")
-						this.stillFailed(
-							contents,
-							ask,
-							`capturePage did not answer in ${String(STILL_TIMEOUT_MS)} ms`,
-						);
-					else if (image.isEmpty())
-						this.stillFailed(
-							contents,
-							ask,
-							"capturePage gave an empty image (the page had nothing drawn to copy)",
-						);
-					else this.ports.stillTaken(contents, image.toDataURL(), ask.at);
-				},
-				(error: unknown) => {
-					if (this.stills.get(contents) !== ask) return;
+		void orLate(capture, STILL_TIMEOUT_MS, "late").then(
+			(image) => {
+				if (this.stills.get(contents) !== ask) return;
+				if (image === "late")
 					this.stillFailed(
 						contents,
 						ask,
-						`capturePage failed: ${failureText(error)}`,
+						`capturePage did not answer in ${String(STILL_TIMEOUT_MS)} ms`,
 					);
-				},
-			)
-			.finally(() => {
-				clearTimeout(timer);
-			});
+				else if (image.isEmpty())
+					this.stillFailed(
+						contents,
+						ask,
+						"capturePage gave an empty image (the page had nothing drawn to copy)",
+					);
+				else this.ports.stillTaken(contents, image.toDataURL(), ask.at);
+			},
+			(error: unknown) => {
+				if (this.stills.get(contents) !== ask) return;
+				this.stillFailed(
+					contents,
+					ask,
+					`capturePage failed: ${failureText(error)}`,
+				);
+			},
+		);
 	}
 
 	/** Said, never swallowed: why a covered page has no still, and what comes next. */
@@ -694,8 +693,7 @@ export class TabViews {
 		for (const contents of [...this.stills.keys()]) this.forgetStill(contents);
 		for (const contents of [...this.overlays.keys()]) this.endOverlay(contents);
 		for (const contents of [...this.pages.keys()]) this.end(contents);
-		if (this.park !== undefined && !this.park.isDestroyed())
-			this.park.destroy();
+		this.parkThere()?.destroy();
 		this.park = undefined;
 	}
 
@@ -704,9 +702,14 @@ export class TabViews {
 		return window === undefined || window.isDestroyed() ? undefined : window;
 	}
 
+	private parkThere(): Electron.BrowserWindow | undefined {
+		return this.park?.isDestroyed() === false ? this.park : undefined;
+	}
+
 	/** The park: off every screen, never focused, shown so what is in it draws. */
 	private parkWindow(): Electron.BrowserWindow {
-		if (this.park !== undefined && !this.park.isDestroyed()) return this.park;
+		const there = this.parkThere();
+		if (there !== undefined) return there;
 		const park = new electron.BrowserWindow({
 			show: false,
 			frame: false,
@@ -728,10 +731,7 @@ export class TabViews {
 		const hadKeys = this.focusedPage === page.view.webContents;
 		if (window !== undefined && !window.isDestroyed())
 			window.contentView.removeChildView(page.view);
-		if (hadKeys) {
-			this.focusedPage = undefined;
-			this.ports.focusHost();
-		}
+		if (hadKeys) this.letGoOfKeys();
 		const park = this.parkWindow();
 		const size = page.last ?? UNSEEN;
 		const [width = 0, height = 0] = park.getContentSize();
@@ -741,14 +741,13 @@ export class TabViews {
 				Math.max(height, size.height),
 			);
 		park.contentView.addChildView(page.view);
-		page.view.setBounds({ x: 0, y: 0, width: size.width, height: size.height });
+		page.view.setBounds(wholeOf(size));
 		page.view.setVisible(true);
 		page.where = "parked";
 	}
 
 	private unpark(page: Page, window: Electron.BrowserWindow): void {
-		if (this.park !== undefined && !this.park.isDestroyed())
-			this.park.contentView.removeChildView(page.view);
+		this.parkThere()?.contentView.removeChildView(page.view);
 		page.view.setVisible(false);
 		// The park laid it at its own corner.
 		if (page.last !== undefined) page.view.setBounds(page.last);

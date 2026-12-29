@@ -159,6 +159,13 @@
      edge). */
   --ink-tint: 16%;
   --ink-colour-line: 40%;
+  /* A line in the accent that is not the keyboard's: a link's underline, the
+     edge of a page an Agent operates. */
+  --accent-line: color-mix(
+    in srgb,
+    var(--accent) var(--ink-colour-line),
+    transparent
+  );
   --severity-error-wash: color-mix(
     in srgb,
     var(--severity-error) var(--ink-severity-wash),
@@ -235,6 +242,13 @@
      both. */
   --focus-mark: 2px solid var(--focus-ring);
   --focus-mark-offset: -2px;
+  /* The edge of the one drop mark, over `--selection-focused`: this place
+     takes what is dragged. */
+  /* What a box that grows with its content takes of the window at most, before
+     it scrolls. */
+  --window-share: 0.4;
+
+  --drop-edge: inset 0 0 0 var(--hairline) var(--accent);
 
   /* A scrollbar's thumb: a line, and firmer under the pointer. */
   --ink-scrollbar: 22%;
@@ -361,7 +375,9 @@
      told the appearance, and again whenever it changes. No stylesheet names a
      monospace family of its own.
 
-     Every rule that sets it also sets `text-autospace: no-autospace` and
+     What is code is a `<code>` or a `<pre>`, which has it from the base rule
+     (below). A rule that has to set it on something else (a field, a list
+     drawn by Monaco) also sets `text-autospace: no-autospace` and
      `text-spacing-trim: space-all`: a fixed-width line keeps every character
      on its cell, so a GUI Agent's Japanese typesetting (the autospace between
      CJK and Latin, the trimmed full-width punctuation — `conversation.css`)
@@ -401,7 +417,6 @@
   --inset-toolbar-height: 38px;
   --inset-lights-span: 80px;
   --inset-lights-clearance: 30px;
-  --sidebar-width: 248px;
   /* How far a row's leading glyph drops to sit level with its label.
    *
    * A row centres its glyph and its label on the same box, and that is the
@@ -486,6 +501,10 @@
   --veil-blur: 8px;
   --statusline-height: 24px;
   --measure: 720px; /* the widest a column of prose is set */
+  /* The same with the gutter either side of it: a conversation's column. */
+  --column-width: calc(var(--measure) + 2 * var(--gutter));
+  /* A message in a conversation, at most: it is seen to stand at its side. */
+  --bubble-width: min(85%, 60ch);
   /* The widths more than one surface has (`docs/design-language.md`,
      "Widths"): the most a block of words is set to, a notice, and a list
      beside what it previews. */
@@ -505,6 +524,11 @@
      fit wraps, is cut with an ellipsis or scrolls inside it. Never wider
      than the window less a gutter each side. */
   --picker-width: 960px;
+  /* What hangs from the top of the window (a picker, the command line, a
+     dialog) starts here, under the title bar; and the first two are this wide,
+     inside the window's gutters. */
+  --panel-top: calc(var(--titlebar-height) + var(--space-2));
+  --panel-width: min(var(--picker-width), calc(100vw - 2 * var(--gutter)));
   --leading-tight: 16px;
   --leading: 20px;
   --leading-heading: 28px;
@@ -548,11 +572,11 @@
   /* Two heights. The ring is part of the elevation: a float never also
      has a border. */
   --elevation-float:
-    0 0 0 1px var(--line),
+    0 0 0 var(--hairline) var(--line),
     0 2px 4px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 30%)),
     0 8px 20px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 40%));
   --elevation-modal:
-    0 0 0 1px var(--line),
+    0 0 0 var(--hairline) var(--line),
     0 4px 8px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 30%)),
     0 20px 56px light-dark(rgb(0 0 0 / 20%), rgb(0 0 0 / 60%));
   /* Two panes bound into one unit: the tie in the gap, and nothing else. */
@@ -615,6 +639,10 @@
    * wait on every surface but DevHub's own start (`start.css`); script reads it (`waitAfterMs`, `motion.tsx`). */
   --motion-instant: 80ms; /* a response that follows a level as it moves */
   --motion-fast: 120ms;
+  /* How a part that moves (a thumb, a twisty, a box widening) gets there:
+     under Reduce Motion, at once. */
+  --motion-move: calc(var(--motion-fast) * var(--motion-travel))
+    var(--ease-standard);
   --motion-base: 180ms;
   --motion-slow: 240ms;
   --motion-slower: 320ms;
@@ -920,6 +948,21 @@ kbd {
   font-family: var(--font-ui);
 }
 
+/* A glyph drawn in lines, in the ink of what it stands in. How thick is the
+   size's it is drawn at. */
+:where(
+  .sidebar-glyph,
+  .sf-glyph,
+  .settings-tab-glyph svg,
+  .mac-list-glyph svg,
+  .mac-empty-glyph svg
+) {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 button {
   margin: 0;
 }
@@ -1090,8 +1133,9 @@ a {
   }
 }
 
-/* A floating surface arriving (`--float-arrive`): it fades in where it is. */
-@keyframes float-arrive {
+/* What arrives fades in where it is: a wait that is
+   said, and whatever else comes. Every document has it with the tokens. */
+@keyframes mac-fade-in {
   from {
     opacity: 0;
   }

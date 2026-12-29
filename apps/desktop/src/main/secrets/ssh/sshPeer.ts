@@ -25,10 +25,15 @@
  * `unknown` with why (the helper or `ps` could not say).
  */
 
+import { limitLength } from "../../../model/amounts.js";
+import { withoutStop } from "../../../model/cutText.js";
+import { exitCodeWords, type ProgramSaid } from "../../../model/endedWords.js";
+import { endedWords } from "../../../model/endedWords.js";
 import type { Socket } from "node:net";
 
 import { programSaid } from "../../../model/programSaid.js";
 import { failureText } from "../../../model/failure.js";
+import { SYSTEM_ENVIRONMENT } from "../../runtime/machineScript.js";
 import { endGroup, spawnWithOwner } from "../../terminal/endsWithOwner.js";
 import {
 	DESCENDS_FUNCTION,
@@ -36,6 +41,7 @@ import {
 	TREE_FUNCTION,
 } from "../../terminal/processTree.js";
 import { ProgramFailure, runToEnd } from "../../terminal/programRun.js";
+import { orLate } from "../../orLate.js";
 
 /** The roots a peer is looked for under, as the caller's port says them. */
 export type PeerRoots =
@@ -112,10 +118,7 @@ export function socketDescriptor(socket: Socket): number | undefined {
 	return typeof fd === "number" && fd >= 0 ? fd : undefined;
 }
 
-interface Ran {
-	readonly code: number | null;
-	readonly stdout: string;
-	readonly stderr: string;
+interface Ran extends ProgramSaid {
 	/** Why it did not run to its end: it could not start, or took too long. */
 	readonly failed?: string;
 }
@@ -143,7 +146,7 @@ function runWithDescriptor(
 			{
 				file: "/bin/sh",
 				args: ["-c", script, ...args],
-				env: process.env,
+				env: SYSTEM_ENVIRONMENT,
 				what: "group",
 				third: fd,
 			},
@@ -155,14 +158,14 @@ function runWithDescriptor(
 				code: null,
 				stdout,
 				stderr,
-				failed: `${String(STEP_TIMEOUT_MS / 1000)} 秒のうちに終わらなかった`,
+				failed: `${limitLength(STEP_TIMEOUT_MS)}のうちに終わらなかった`,
 			});
 		}, STEP_TIMEOUT_MS);
-		child.stdout?.on("data", (chunk: Buffer) => {
-			stdout += chunk.toString("utf8");
+		child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+			stdout += chunk;
 		});
-		child.stderr?.on("data", (chunk: Buffer) => {
-			stderr += chunk.toString("utf8");
+		child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+			stderr += chunk;
 		});
 		child.on("error", (failure) => {
 			done({
@@ -180,25 +183,19 @@ function runWithDescriptor(
 
 /** `promise`, or `unknown` when it takes longer than a step may. */
 function bounded(promise: Promise<PeerRoots>): Promise<PeerRoots> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	return Promise.race([
+	return orLate(
 		promise.catch(
 			(failure: unknown): PeerRoots => ({
 				kind: "unknown",
 				reason: failureText(failure),
 			}),
 		),
-		new Promise<PeerRoots>((resolve) => {
-			timer = setTimeout(() => {
-				resolve({
-					kind: "unknown",
-					reason: `持ち主のプロセスを ${String(STEP_TIMEOUT_MS / 1000)} 秒のうちに読めなかった`,
-				});
-			}, STEP_TIMEOUT_MS);
-		}),
-	]).finally(() => {
-		clearTimeout(timer);
-	});
+		STEP_TIMEOUT_MS,
+		{
+			kind: "unknown",
+			reason: `持ち主のプロセスを ${limitLength(STEP_TIMEOUT_MS)}のうちに読めなかった`,
+		},
+	);
 }
 
 /**
@@ -227,7 +224,7 @@ export async function readPeer(
 	if (peer.code !== 0 || !/^\d+$/u.test(pidLine ?? "") || (start ?? "") === "")
 		return {
 			kind: "unknown",
-			reason: `接続したプロセスを読めなかった (${devhub} ${PEER_COMMAND}: ${peer.failed ?? (programSaid(peer.stderr) || `終了コード ${String(peer.code)}`)})`,
+			reason: `接続したプロセスを読めなかった (${devhub} ${PEER_COMMAND}: ${peer.failed ?? (programSaid(peer.stderr) || exitCodeWords(peer.code))})`,
 		};
 	const pid = Number(pidLine);
 	const name = (command ?? "").trim();
@@ -256,14 +253,13 @@ export async function readPeer(
 		reason: `接続したプロセス (pid ${String(pid)}) の親をたどれなかった (ps: ${why})`,
 	});
 	if (walked instanceof ProgramFailure)
-		return notWalked(walked.shown.replace(/。$/u, ""));
+		return notWalked(withoutStop(walked.shown));
 	const verdict = /^(?:outside|within (\d+))$/u.exec(
 		walked.stdout.toString("utf8").trim(),
 	);
 	if (walked.code !== 0 || verdict === null)
 		return notWalked(
-			programSaid(walked.stderr.toString("utf8")) ||
-				`終了コード ${String(walked.code)}`,
+			programSaid(walked.stderr.toString("utf8")) || endedWords(walked),
 		);
 	return verdict[1] === undefined
 		? { kind: "outside", pid, command: name }

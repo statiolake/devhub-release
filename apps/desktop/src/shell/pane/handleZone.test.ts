@@ -1,14 +1,16 @@
+import { aPageId } from "../../model/ids.testKit";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { asksForHandle, keepsHandle } from "./handleZone";
+import { asksForHandle, HANDLE_HEIGHT, keepsHandle } from "./handleZone";
 
 /** Two cards side by side, a third under the second, 8 apart. */
 const LEFT = { x: 8, y: 36, width: 400, height: 600 };
 const RIGHT = { x: 416, y: 36, width: 400, height: 296 };
 const UNDER = { x: 416, y: 340, width: 400, height: 296 };
 const PANES = new Map([
-  ["left", LEFT],
-  ["right", RIGHT],
-  ["under", UNDER],
+  [aPageId("left"), LEFT],
+  [aPageId("right"), RIGHT],
+  [aPageId("under"), UNDER],
 ]);
 
 describe("the handle is asked for from the gap and the grip, never from the rest of the page", () => {
@@ -47,4 +49,11 @@ describe("the handle is asked for from the gap and the grip, never from the rest
     expect(keepsHandle(LEFT, { x: 380, y: 64 })).toBe(false);
     expect(keepsHandle(LEFT, { x: 200, y: 40 })).toBe(false);
   });
+});
+
+it("takes the handle to be as high as it is drawn", () => {
+  const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
+  expect(tokens).toContain(
+    `--control-height-small: ${String(HANDLE_HEIGHT)}px;`,
+  );
 });

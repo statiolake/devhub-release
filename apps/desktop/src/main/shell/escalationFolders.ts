@@ -8,13 +8,15 @@
  */
 
 import type { EscalationId } from "../../model/orchestrationIds.js";
-import { isMissing } from "../../model/atomicFile.js";
+import { isMissing } from "../../model/isMissing.js";
 import { ownDirectory } from "../../model/profile.js";
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
-import { agentId as parseAgentId } from "../../model/ids.js";
+import { type AgentId } from "../../model/ids.js";
+import { THIS_MACHINE, rootHere } from "../../model/machineId.js";
+import { rootsOn } from "./openNamed.js";
 import type { AppModel } from "../../model/appModel.js";
 import { importEscalationFiles } from "../orchestrator/escalationFiles.js";
+import { pictureFolder, picturesOf } from "../orchestrator/personPictures.js";
 import {
 	placeEscalationAttachments,
 	type AttachmentFile,
@@ -35,16 +37,23 @@ export class EscalationFolders {
 		this.#ports = ports;
 	}
 
+	#folder(id: EscalationId): string {
+		return pictureFolder(ownDirectory(this.#ports.userDataPath), {
+			kind: "escalation",
+			id,
+		});
+	}
+
 	/**
 	 * What an escalation's relative paths are relative to: its workspace,
 	 * else its first agent's, else the orchestrator's folder.
 	 */
-	#base(agents: readonly string[]): string | undefined {
+	#base(agents: readonly AgentId[]): string | undefined {
 		const model = this.#ports.model();
-		const workspace = agents
-			.map((id) => model.workspaceForAgent(parseAgentId(id)))
-			.find((one) => one !== undefined && one.location.kind === "local");
-		return workspace?.root ?? this.#ports.orchestratorFolder();
+		const folder = agents
+			.map((id) => rootHere(model.workspaceForAgent(id)))
+			.find((one) => one !== undefined);
+		return folder ?? this.#ports.orchestratorFolder();
 	}
 
 	/**
@@ -55,30 +64,23 @@ export class EscalationFolders {
 	withFiles(
 		markdown: string,
 		id: EscalationId,
-		agents: readonly string[],
+		agents: readonly AgentId[],
 		attachments: readonly AttachmentFile[] = [],
 	): string {
-		const roots = this.#ports
-			.model()
-			.workspaces.filter((one) => one.location.kind === "local")
-			.map((one) => one.root as string);
+		const roots = rootsOn(this.#ports.model(), THIS_MACHINE);
 		const orchestratorRoot = this.#ports.orchestratorFolder();
-		const storeRoot = join(
-			ownDirectory(this.#ports.userDataPath),
-			"escalations",
-		);
+		const folder = this.#folder(id);
 		// `--attach`: the bytes the command sent, from whichever machine it
 		// ran on, placed where the body names them, else under it
 		// (`orchestrator/attachments.ts`). First, so a name it holds is not
 		// looked up among the Workspace's files.
-		const placed = placeEscalationAttachments(
-			markdown,
-			join(storeRoot, String(id)),
-			attachments,
-		);
+		const placed = placeEscalationAttachments(markdown, folder, attachments);
 		return importEscalationFiles(placed, {
-			storeRoot,
-			id,
+			storeRoot: picturesOf(
+				ownDirectory(this.#ports.userDataPath),
+				"escalation",
+			),
+			folder,
 			baseDir: this.#base(agents),
 			allowedRoots:
 				orchestratorRoot === undefined ? roots : [...roots, orchestratorRoot],
@@ -88,9 +90,7 @@ export class EscalationFolders {
 	/** How many files escalation `id`'s folder holds (its attachments): none read. */
 	fileCount(id: EscalationId): number {
 		try {
-			return readdirSync(
-				join(ownDirectory(this.#ports.userDataPath), "escalations", String(id)),
-			).length;
+			return readdirSync(this.#folder(id)).length;
 		} catch (error: unknown) {
 			// No folder: nothing was attached.
 			if (isMissing(error)) return 0;

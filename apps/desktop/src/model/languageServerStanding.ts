@@ -58,3 +58,20 @@ export function takesLanguage(
 ): boolean {
   return server.languages.includes(language) || server.languages.includes("*");
 }
+
+/** A notification of a language server its part deliberately does not hear, and why. */
+export interface UnheardNotification {
+  readonly method: string;
+  readonly reason: string;
+}
+
+/** What a server is declared by, and what of it is let pass: as its host says it, and as `:lsp info` lists it. */
+export interface ServerDeclared {
+  /** Where it is declared: `settings` (`[editor.language_servers]`), else its extension's repository. */
+  readonly from?: string;
+  /**
+   * The notifications its part deliberately does not hear, each with why
+   * (`languages.ignoreNotifications`): no anomaly, listed by `:lsp info`.
+   */
+  readonly ignored?: readonly UnheardNotification[];
+}

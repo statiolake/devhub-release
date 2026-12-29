@@ -8,12 +8,17 @@
  * DevHub): the person types and runs anything whatever a terminal holds.
  */
 
+import type { PageId } from "./pageId.js";
+import { SETTINGS_HEADINGS } from "./settingsSections.js";
 import {
+  ALL_TYPING,
+  OWN_SCREENS_READ,
   grantLabel,
   grantReach,
   grantRefusal,
   grantsLine,
   type TerminalGrant,
+  goesOn,
 } from "./grants.js";
 import { settingsPath } from "./menuPath.js";
 
@@ -85,10 +90,9 @@ export function terminalReach(grants: readonly TerminalGrant[]): string {
     (grant) => grant !== "run" || grants.includes("type"),
   );
   const reach = said.map(grantReach);
-  if (!grants.includes("type"))
-    reach.push("何も書き込めない（文字もキーもコマンドも）");
+  if (!grants.includes("type")) reach.push(`何も書き込めない（${ALL_TYPING}）`);
   if (!grants.includes("read"))
-    reach.push("画面は読めない（自分で開いたペーンと任されたペーンは読める）");
+    reach.push(`画面は読めない（${OWN_SCREENS_READ}）`);
   return reach.join("。");
 }
 
@@ -98,7 +102,7 @@ export function terminalAccessLine(grants: readonly TerminalGrant[]): string {
 }
 
 /** How the person checks a grant of terminal `pane` from DevHub's command line. */
-export function terminalGrantLine(pane: string, grant: TerminalGrant): string {
+export function terminalGrantLine(pane: PageId, grant: TerminalGrant): string {
   return `pane access ${pane} --${grant} on`;
 }
 
@@ -108,7 +112,7 @@ export function terminalGrantLine(pane: string, grant: TerminalGrant): string {
  * knows it).
  */
 export function terminalGrantRefusal(
-  pane: string,
+  pane: PageId,
   name: string,
   needed: TerminalGrant,
 ): string {
@@ -116,14 +120,14 @@ export function terminalGrantRefusal(
   const undone =
     needed === "read"
       ? "画面を読んでいません"
-      : "何も書き込んでいません (文字もキーもコマンドも)";
+      : `何も書き込んでいません (${ALL_TYPING})`;
   return grantRefusal({
     lacking: `ターミナル ${pane} (${name}) は、エージェントに「${label}」を許可されていません (${undone})`,
     scope: "許可はターミナルごとで、",
     noOther:
       "別の方法 (スクリプトやほかのプログラム) でこのターミナルに届こうとせず、",
     words: `ターミナル「${name}」でエージェントに「${label}」を許可してください: そのターミナルを選び、ステータスバー右のターミナルの項目で「${label}」にチェックを付けます (選ばずに、コマンドラインの「${terminalGrantLine(pane, needed)}」でも)。`,
-    without: "このターミナルを使わずに進められることを進め、できなかったこと",
+    without: goesOn("このターミナルを使わずに"),
     besides: "いまの許可は pane list で見えます。",
   });
 }
@@ -139,8 +143,8 @@ export function newTerminalRefusal(): string {
     lacking: `新しいターミナルは、エージェントに「${label}」を許可されずに始まります ([terminal] agent_access)。コマンドを付けたターミナルは作らず、何も実行していません`,
     scope: "",
     noOther: "",
-    words: `エージェントが新しいターミナルでコマンドを実行できるよう、${settingsPath("General", "エージェントの許可の既定")} で「${label}（ターミナル）」を入れてください。`,
-    without: "ターミナルを使わずに進められることを進め、できなかったこと",
+    words: `エージェントが新しいターミナルでコマンドを実行できるよう、${settingsPath("General", SETTINGS_HEADINGS.grants)} で「${label}（ターミナル）」を入れてください。`,
+    without: goesOn("ターミナルを使わずに"),
     besides:
       "コマンドを付けないターミナル (pane tab new、pane split) は作れます。",
   });

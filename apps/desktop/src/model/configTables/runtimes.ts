@@ -1,3 +1,4 @@
+import { isArgument } from "../agentProfile.js";
 import { isHomeOrAbsolutePath } from "../homePath.js";
 import {
   setting,
@@ -8,7 +9,7 @@ import {
 
 /** A program as the file names it: a name the PATH is searched for, an absolute path, or one from `~`. */
 export function programRefusal(value: string): ValueRefusal | undefined {
-  if (value.includes("\0")) return { code: "invalid_string" };
+  if (!isArgument(value)) return { code: "invalid_string" };
   const valid =
     isHomeOrAbsolutePath(value) || (value.length > 0 && !value.includes("/"));
   return valid ? undefined : { code: "invalid_runtime" };
@@ -103,7 +104,7 @@ export const RUNTIMES = {
         rule: (args) => {
           for (const [index, argument] of args.entries()) {
             const at = [index];
-            if (argument.includes("\0")) return { code: "invalid_string", at };
+            if (!isArgument(argument)) return { code: "invalid_string", at };
             if (!isSafeTmuxArgument(argument))
               return { code: "forbidden_tmux_argument", at };
           }

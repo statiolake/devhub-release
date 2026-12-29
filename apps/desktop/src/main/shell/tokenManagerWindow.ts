@@ -9,21 +9,18 @@
  * last (`main/tokenUsage/`).
  */
 
+import type { TokenQuery, TokenReport } from "../../model/tokenUsage.js";
 import { electron } from "../electron.js";
 import { answerCalls, pageIpc } from "../pageIpc.js";
-import { WINDOW_TITLES } from "../../model/windowTitles.js";
+import { WINDOW_TITLES, TOKEN_MANAGER } from "../../model/windowTitles.js";
 import { TOKEN_MANAGER_CALLS } from "../../ipc/tokenManager.js";
-import {
-	type TokenQueryWire,
-	type TokenReportWire,
-} from "../../ipc/tokenUsage.js";
 import { tokensText } from "../cli/tell/tokens.js";
 import { PageWindow } from "./pageWindow.js";
 
 export interface TokenManagerHost {
 	readonly preloadPath: string;
 	/** A token report (`main/tokenUsage/`), after a reading. */
-	tokens(query: TokenQueryWire): Promise<TokenReportWire>;
+	tokens(query: TokenQuery): Promise<TokenReport>;
 }
 
 let host: TokenManagerHost | undefined;
@@ -31,7 +28,7 @@ let host: TokenManagerHost | undefined;
 export const tokenManagerWindow = new PageWindow({
 	page: "token-manager",
 	title: WINDOW_TITLES.tokenManager,
-	label: "Token Manager",
+	label: TOKEN_MANAGER,
 	width: 900,
 	height: 640,
 	minWidth: 640,

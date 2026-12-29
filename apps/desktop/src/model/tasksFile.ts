@@ -31,8 +31,28 @@ export interface EmptiedGate {
   readonly how?: string;
 }
 
+/** The file's name, beside its archive (`ARCHIVE_FILE`). */
+export const TASKS_FILE = "orchestrator-tasks.json";
+
 /** How many deleted gates the file keeps on record. */
 export const EMPTIED_GATES_MAX = 30;
+
+/**
+ * Something the file, or one before it, held that did not read: kept here from
+ * then on, so that every start knows that what the tasks hold is not all there
+ * was. Until the person lets go of it, no task's folder and no worktree of
+ * finished work is taken (`TaskStore.lost`).
+ */
+export interface UnreadRecord {
+  /** Which it is, as the person is told it (`タスク「a」（番号 0）`); for a whole file, why it does not read. */
+  readonly shown: string;
+  /** The name of the file it was in. */
+  readonly file: string;
+  /** Where that file is kept as it was, this in it. */
+  readonly copy: string;
+  /** It, as it was stored. Absent: the whole file did not read. */
+  readonly record?: unknown;
+}
 
 export interface TasksFile {
   /** The numbers the next task and the next escalation (or row on the board) get. */
@@ -47,6 +67,8 @@ export interface TasksFile {
    * The plan review (`PLAN_REVIEW_EVERY_MS`, 30m) counts the next one from it, across launches.
    */
   readonly reviewedAt?: number;
+  /** What did not read, until the person lets go of it. */
+  readonly unread: readonly UnreadRecord[];
   readonly tasks: readonly Task[];
   readonly escalations: readonly Escalation[];
   /**
@@ -93,6 +115,7 @@ export interface TasksFile {
 export const EMPTY_TASKS: TasksFile = {
   nextTask: 1,
   nextEscalation: 1,
+  unread: [],
   tasks: [],
   escalations: [],
   troubles: [],
@@ -114,7 +137,22 @@ export const EMPTY_TASKS: TasksFile = {
 export function latestMoment(file: TasksFile): number {
   return Math.max(
     0,
-    ...file.tasks.map((one) => Math.max(one.updatedAt, one.done?.at ?? 0)),
+    ...file.tasks.map((one) => one.updatedAt),
     ...file.gates.map((one) => one.createdAt),
   );
+}
+
+/** The file as it is to be, with a line for the log per thing changed. */
+export interface ToldTasks {
+  readonly file: TasksFile;
+  readonly said: readonly string[];
+}
+
+/** `file` with its escalations gone over, and what was said of those that changed; unchanged where nothing was. */
+export function escalationsTold(
+  file: TasksFile,
+  escalations: TasksFile["escalations"],
+  said: readonly string[],
+): ToldTasks {
+  return { file: said.length === 0 ? file : { ...file, escalations }, said };
 }

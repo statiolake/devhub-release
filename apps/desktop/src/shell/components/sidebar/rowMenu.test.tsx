@@ -11,15 +11,14 @@
  * row's own controls dispatch. Nothing of the menu is drawn here any more.
  */
 
+import { nextMoment } from "../../../model/waiting.testKit";
+import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit";
+import { bareSnapshot } from "../../snapshot.fixture";
 import { agentProfileId } from "../../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  AgentWire,
-  AppSnapshotWire,
-  WorkspaceWire,
-} from "../../../ipc/appShell";
+import type { AgentWire, WorkspaceWire } from "../../../ipc/appShell";
 import type { ContextMenu } from "../../../ipc/contextMenu";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
@@ -29,12 +28,16 @@ import {
   orchestratorMenuItems,
   workspaceMenuItems,
 } from "./rowMenu";
-import { SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import {
+  agentRow,
+  workspaceRow,
+  scratchWorkspace,
+} from "../../../ipc/appShell.testKit";
 import { isPhoneCommand } from "../../../model/phoneCommands";
 import { fakeOf } from "../../../model/fake.testKit";
 
 /** No Workspace of DevHub's own is asked about. */
-const ORDINARY = { scratchWorkspaceId: "scratch" };
+const ORDINARY = { scratchWorkspaceId: aWorkspaceId("scratch") };
 
 let answer: string | undefined;
 const showContextMenu = vi.fn((_request: ContextMenu) =>
@@ -68,35 +71,18 @@ afterEach(() => {
 });
 
 function agent(overrides: Partial<AgentWire> = {}): AgentWire {
-  return {
-    id: "a-1",
-    workspaceId: "w-1",
-    ordinal: 0,
+  return agentRow("a-1", aWorkspaceId("w-1"), {
     name: "Codex",
     profile: { id: "p", kind: "codex", chosenModel: undefined },
-    presentation: "gui",
-    drawn: { status: "idle", unread: undefined },
-    close: { kind: "idle" },
-    activity: undefined,
     ...overrides,
-  } as unknown as AgentWire;
+  });
 }
 
 function workspace(overrides: Partial<WorkspaceWire> = {}): WorkspaceWire {
-  return {
-    id: "w-1",
-    label: "widget",
-    location: { kind: "local" },
-    root: "/projects/widget",
-    displayRoot: "/projects/widget",
-    key: "/projects/widget",
-    state: { kind: "available" },
-    pinned: true,
-    close: { kind: "idle" },
-    canCreateAgent: true,
+  return workspaceRow("w-1", "widget", {
     agents: [agent()],
     ...overrides,
-  } as unknown as WorkspaceWire;
+  });
 }
 
 function mount(collapsed: boolean, mayRun?: typeof isPhoneCommand) {
@@ -117,18 +103,13 @@ function mount(collapsed: boolean, mayRun?: typeof isPhoneCommand) {
     appearance: undefined,
     board: undefined,
   });
-  const snapshot = {
-    schemaVersion: 1,
-    revision: 1,
-    readiness: "ready",
+  const snapshot = bareSnapshot({
     selection: {
       context: { kind: "workspace", workspaceId: "w-1" },
     },
     sidebar: { width: 248, collapsed },
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
     workspaces: [scratchWorkspace(), workspace()],
-  } as unknown as AppSnapshotWire;
+  });
   render(
     <SidebarContext.Provider value={value}>
       <Sidebar
@@ -198,12 +179,24 @@ describe("what a right-click on an Agent offers", () => {
   });
 
   it("never offers Manage with Orchestrator on the Orchestrator itself", () => {
-    const items = agentMenuItems(agent(), none, none, none, undefined, "a-1");
+    const items = agentMenuItems(
+      agent(),
+      none,
+      none,
+      none,
+      undefined,
+      anAgentId("a-1"),
+    );
     expect(items.some((item) => item.id === "manage")).toBe(false);
     expect(
-      agentMenuItems(agent(), none, none, none, undefined, "another").some(
-        (item) => item.id === "manage",
-      ),
+      agentMenuItems(
+        agent(),
+        none,
+        none,
+        none,
+        undefined,
+        anAgentId("another"),
+      ).some((item) => item.id === "manage"),
     ).toBe(true);
   });
 
@@ -534,7 +527,7 @@ describe("the menu is main's to draw", () => {
     showContextMenu.mockRejectedValueOnce(new Error("no window"));
     await act(async () => {
       fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await nextMoment();
     });
     expect(raiseFailure).toHaveBeenCalledTimes(1);
   });
@@ -626,7 +619,7 @@ describe("the Orchestrator row's menu", () => {
   it("offers 再起動 and クリーン再起動… while one runs, each dispatching its restart", () => {
     const restarts: boolean[] = [];
     const items = orchestratorMenuItems({
-      orchestratorAgentId: "orch",
+      orchestratorAgentId: anAgentId("orch"),
       restart: (clean) => restarts.push(clean),
     });
     expect(items.map((item) => item.label)).toEqual([

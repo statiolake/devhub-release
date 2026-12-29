@@ -5,8 +5,11 @@
  * `codex` made in a temporary directory.
  */
 
-import { anAgentId } from "../../../model/ids.testKit.js";
-import { type AgentId, sessionId, type SessionId } from "../../../model/ids.js";
+import { anExecResult } from "../../runtime/runtime.testKit.js";
+import { drawnAs } from "./conversation.testKit.js";
+import type { KnownSession } from "../../../model/pastSession.js";
+import { anAgentId, aSessionId } from "../../../model/ids.testKit.js";
+import { sessionId, type SessionId } from "../../../model/ids.js";
 import { codexThreadFolders } from "./codex/sessionFiles.js";
 import { claudeProjectName } from "./claude/sessionFiles.js";
 import { describe, beforeEach, afterEach, it, expect } from "vitest";
@@ -29,7 +32,6 @@ import {
 	fakeRuntime,
 	CLAUDE,
 	CODEX,
-	drawnAs,
 	programSaying,
 } from "./sessions.testKit.js";
 import {
@@ -338,12 +340,9 @@ done
 		const runtime = {
 			...fakeRuntime(dir),
 			exec: () =>
-				Promise.resolve({
-					code: 71,
-					signal: null,
-					stdout: Buffer.alloc(0),
-					stderr: Buffer.from("cd: permission denied"),
-				}),
+				Promise.resolve(
+					anExecResult({ code: 71, stderr: "cd: permission denied" }),
+				),
 		} as Runtime;
 		expect(
 			await drawnAs(listPastSessions(runtime, CLAUDE, "/work/project")),
@@ -721,7 +720,7 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 			"sessions/2024/11/28",
 			"archived_sessions",
 		]);
-		expect(codexThreadFolders("t-live")).toEqual([
+		expect(codexThreadFolders(aSessionId("t-live"))).toEqual([
 			"sessions/*/*/*",
 			"archived_sessions",
 		]);
@@ -759,17 +758,14 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 			"here",
 			{
 				repository: REPOSITORY,
-				nameOf: (id) => (id === "topic" ? "Refactor bot" : undefined),
-				metaOf: (
-					id,
-				):
-					| { meta: Record<string, string>; liveAgentId?: AgentId }
-					| undefined =>
-					id === "here"
-						? { meta: { parent: "orch" }, liveAgentId: anAgentId("a1") }
-						: id === "gone"
-							? { meta: {} }
-							: undefined,
+				known: (id): KnownSession | undefined =>
+					id === "topic"
+						? { name: "Refactor bot" }
+						: id === "here"
+							? { meta: { parent: "orch" }, liveAgentId: anAgentId("a1") }
+							: id === "gone"
+								? { meta: {} }
+								: undefined,
 			},
 		);
 		expect(sessions).toEqual([

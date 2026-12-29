@@ -6,8 +6,12 @@
  * the opening of the folder is `folderOpens.test.ts`'s.
  */
 
+import { git } from "../../model/git.testKit.js";
+import { command } from "./gitRepository.testKit.js";
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { codex } from "../../model/agents.testKit.js";
+import type { PastSession } from "../../model/pastSession.js";
 import { fakeOf } from "../../model/fake.testKit.js";
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
 	existsSync,
@@ -37,51 +41,19 @@ import {
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
 import { claudeProjectName } from "../agent/conversation/claude/sessionFiles.js";
-import type { PastSession } from "../agent/conversation/sessionReading.js";
 import { localRuntime } from "../runtime/registry.js";
 import { wantedWorktree } from "./gitCheckouts.js";
-import type { GitCommand } from "./git.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { WorktreeResume, type WorktreeResumePorts } from "./worktreeResume.js";
 
 const WS = workspaceId("550e8400-e29b-41d4-a716-4466554400c0");
 
-const GIT_ENV = {
-	GIT_CONFIG_GLOBAL: "/dev/null",
-	GIT_CONFIG_SYSTEM: "/dev/null",
-	GIT_AUTHOR_NAME: "DevHub Test",
-	GIT_AUTHOR_EMAIL: "test@example.com",
-	GIT_COMMITTER_NAME: "DevHub Test",
-	GIT_COMMITTER_EMAIL: "test@example.com",
-};
-const git = (cwd: string, ...args: string[]) =>
-	execFileSync("git", args, {
-		cwd,
-		env: { ...process.env, ...GIT_ENV },
-		stdio: "pipe",
-	});
-
-const codex = AgentProfile.create(
-	agentProfileId("codex"),
-	"Codex",
-	"codex",
-	"codex",
-	[],
-	new Map(),
-);
-
 /** What asking answers here: nothing reads it but the caller's `toBe`. */
 const OUTCOME = {} as AppOutcomeWire;
 const ASKED: AskedAgent = {
 	id: agentId(randomUUID()),
 	started: Promise.resolve({} as IntentOutcome),
-};
-
-const command: GitCommand = {
-	runtime: localRuntime(),
-	git: "git",
-	addedEnvironment: GIT_ENV,
 };
 
 function world(ports: Partial<WorktreeResumePorts> = {}) {
@@ -158,7 +130,7 @@ describe("a session of another worktree", () => {
 		mkdirSync(root);
 		const request = {
 			place: { kind: "local", path: repository },
-			profileId: "codex",
+			profileId: anAgentProfileId("codex"),
 			session: sessionId("session-1"),
 			worktree: { root, branch: "topic", present: true },
 		} as const;
@@ -182,7 +154,7 @@ describe("a session of another worktree", () => {
 			resume.resumeUnfocused(
 				{ kind: "local", path: repository },
 				here,
-				"codex",
+				anAgentProfileId("codex"),
 				{ id: "session-1", ...session } as PastSession,
 				undefined,
 				undefined,
@@ -209,7 +181,7 @@ describe("a session of another worktree", () => {
 		expect(
 			await resume.resumeSessionElsewhere({
 				place: { kind: "local", path: repository },
-				profileId: "codex",
+				profileId: anAgentProfileId("codex"),
 				session: sessionId("session-1"),
 				worktree: { root: join(dir, "gone"), present: false },
 			}),
@@ -252,7 +224,7 @@ describe("a session whose worktree was removed", () => {
 		expect(
 			await resume.resumeElsewhereAnswered({
 				place: { kind: "local", path: repository },
-				profileId: "claude",
+				profileId: anAgentProfileId("claude"),
 				session: sessionId("session-1"),
 				worktree: { root: gone, branch: "topic", present: false },
 				cwd: gone,
@@ -273,7 +245,7 @@ describe("a session whose worktree was removed", () => {
 		expect(
 			await resume.resumeElsewhereAnswered({
 				place: { kind: "local", path: repository },
-				profileId: "codex",
+				profileId: anAgentProfileId("codex"),
 				session: sessionId("thread-1"),
 				worktree: { root: gone, present: false },
 			}),
@@ -297,7 +269,7 @@ describe("a session whose worktree was removed", () => {
 		expect(
 			await resume.resumeElsewhereAnswered({
 				place: { kind: "local", path: repository },
-				profileId: "claude",
+				profileId: anAgentProfileId("claude"),
 				session: sessionId("session-1"),
 				worktree: { root: gone, branch: "topic", present: false },
 				cwd: gone,
@@ -310,7 +282,7 @@ describe("a session whose worktree was removed", () => {
 		expect(said).toHaveLength(1);
 		expect(said[0]!.summary).toBe("このセッションを続けられません。");
 		expect(said[0]!.detail).toBe(
-			`Claude にこのセッションの記録が残っていないため（${gone}）、会話を続けられません。新しいエージェントで始めてください。`,
+			`Claude にこのセッションの記録が残っていないため（${gone}）、会話を続けられません。新しいエージェントを始めてください。`,
 		);
 		expect(said[0]!.actions).toBeUndefined();
 	});
@@ -324,7 +296,7 @@ describe("a session whose worktree was removed", () => {
 		await expect(
 			resume.resumeElsewhereAnswered({
 				place: { kind: "local", path: repository },
-				profileId: "claude",
+				profileId: anAgentProfileId("claude"),
 				session: sessionId("session-1"),
 				worktree: { root: join(dir, "widget_y"), branch: "y", present: false },
 				cwd: join(dir, "widget_y"),

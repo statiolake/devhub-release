@@ -22,6 +22,7 @@
  */
 
 import { type Reason, Refusal } from "../../model/refusal.js";
+import type { CalledMachine } from "./deliveredTools.js";
 
 /** What delivering DevHub's bash came to. */
 export type DeliveredBash =
@@ -40,7 +41,7 @@ export function claudeShellEnvironment(
  * sentence names the machine and the reason.
  */
 export function deliveredClaudeShell(
-	machine: { readonly name: string; readonly shown: string },
+	machine: CalledMachine,
 	delivered: DeliveredBash,
 ): Readonly<Record<string, string>> {
 	if (delivered.kind === "installed") {
@@ -51,7 +52,7 @@ export function deliveredClaudeShell(
 
 /** Why a Claude Agent cannot start for want of a shell. */
 export function noShellRefusal(
-	machine: { readonly name: string; readonly shown: string },
+	machine: CalledMachine,
 	reason: Reason,
 ): Refusal {
 	const { name } = machine;

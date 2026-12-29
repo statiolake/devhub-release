@@ -1,11 +1,16 @@
+import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { knownItem, pullState } from "../../model/github.testKit.js";
 import { describe, expect, it } from "vitest";
 import { shellTitleFor, titleText, workReference } from "./shellTitle.js";
-import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus.js";
 import type { OrchestratorTitleTask, ShellTitleFacts } from "./shellTitle.js";
 import type { TaskStateKind } from "../../model/taskState.js";
-import { agentId, workspaceId } from "../../model/ids.js";
+import {
+	agentId,
+	workspaceId,
+	type AgentId,
+	type WorkspaceId,
+} from "../../model/ids.js";
 import { bothRead } from "../../model/refusal.js";
 
 const WORKSPACE = workspaceId("63752e9f-c93d-4d49-87f0-70f352eea8b0");
@@ -47,9 +52,9 @@ function facts(
 
 /** A Sidebar row for `workspace`: on `acme/widget`, with what it is working on. */
 function row(
-	workspace: string,
-	working: Partial<WorkspaceRepositoryWire> = {},
-): WorkspaceRepositoryWire {
+	workspace: WorkspaceId,
+	working: Partial<WorkspaceRepository> = {},
+): WorkspaceRepository {
 	return {
 		workspaceId: workspace,
 		branch: "feature/123-login",
@@ -309,7 +314,7 @@ describe("the shell window's title on the Orchestrator screen", () => {
 
 	function running(
 		title: string,
-		agentIds: readonly string[],
+		agentIds: readonly AgentId[],
 		kind: Exclude<
 			TaskStateKind,
 			"unread" | "waiting" | "neglected"
@@ -325,7 +330,7 @@ describe("the shell window's title on the Orchestrator screen", () => {
 	function orchestrator(
 		tasks: ShellTitleFacts["orchestratorTasks"],
 		context: ShellTitleFacts["selection"]["context"] = { kind: "orchestrator" },
-		repositories?: readonly WorkspaceRepositoryWire[],
+		repositories?: readonly WorkspaceRepository[],
 	): ShellTitleFacts {
 		return {
 			selection: { context },
@@ -396,7 +401,11 @@ describe("the shell window's title on the Orchestrator screen", () => {
 		expect(
 			shellTitleFor(
 				orchestrator([
-					running("本番DBマイグレーション承認", [WORKER, PAYER, "gone-agent"]),
+					running("本番DBマイグレーション承認", [
+						WORKER,
+						PAYER,
+						anAgentId("gone-agent"),
+					]),
 				]),
 			),
 		).toBe("payments · 本番DBマイグレーション承認 — Orchestrator — DevHub");

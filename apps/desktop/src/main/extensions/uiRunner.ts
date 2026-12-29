@@ -16,6 +16,7 @@
  * `part/runUi` is refused with why.
  */
 
+import { partOf } from "../../ipc/extensionHost.js";
 import { readFile } from "node:fs/promises";
 import { join, normalize } from "node:path";
 import type { BrokerExtension } from "../../ipc/extensionBroker.js";
@@ -32,25 +33,20 @@ import {
 	type UiRunnerWindowMessage,
 } from "../../extensionUiRunner/protocol.js";
 import type { MeshPort } from "../extensionHosts/hosts.js";
-import { isWithin } from "../../model/pathWithin.js";
-import { openSandboxedPage } from "../sandboxedPage.js";
+import { isBelow } from "../../model/pathWithin.js";
+import { openSandboxedPage, type SandboxedPage } from "../sandboxedPage.js";
 
 /** A Worker that has not answered a ping for this long is ended. */
 export const HANG_MS = 10_000;
 
 /** The runner's page, as `UiRunner` uses it. */
-export interface RunnerPage {
-	/** What the page lives by (Electron's view), held with it. */
-	readonly holds?: unknown;
-	/** Settles when the page has loaded (or could not be). */
-	readonly loaded: Promise<void>;
+export interface RunnerPage
+	extends Pick<SandboxedPage, "loaded" | "onGone" | "close">,
+		Partial<Pick<SandboxedPage, "holds">> {
 	/** Start a part in a Worker of its own, its port transferred. */
 	run(start: UiPartStart, port: MeshPort): void;
 	/** End every Worker (the UI host went with their ports). */
 	endAll(reason: string): void;
-	/** Once, when the page's process is gone. */
-	onGone(listener: (reason: string) => void): void;
-	close(): void;
 }
 
 export interface UiRunnerPorts {
@@ -86,7 +82,7 @@ export class UiRunner {
 		await page.loaded;
 		if (this.#page !== page) {
 			throw new Error(
-				`the UI part runner went before the ui part of ${start.repository} could start`,
+				`the UI part runner went before ${partOf("ui", start.repository)} could start`,
 			);
 		}
 		page.run(start, port);
@@ -155,9 +151,9 @@ export async function uiPartStart(
 	}
 	const directory = normalize(extension.directory);
 	const main = normalize(join(directory, part.main));
-	if (main === directory || !isWithin(main, directory)) {
+	if (!isBelow(main, directory)) {
 		throw new Error(
-			`the ui part of ${extension.manifest.name} names ${part.main}, outside its directory`,
+			`${partOf("ui", extension.manifest.name)} names ${part.main}, outside its directory`,
 		);
 	}
 	const source = await readFile(main, "utf8");
@@ -175,7 +171,7 @@ export async function uiPartStart(
 /** The runner's page in Electron, from `directory` (the app's build unless a test names one). */
 export function electronRunnerPage(directory?: string): RunnerPage {
 	const page = openSandboxedPage(
-		{ name: "ui-runner", csp: () => UI_RUNNER_CSP, label: "ui part runner" },
+		{ name: "uiRunner", csp: () => UI_RUNNER_CSP, label: "ui part runner" },
 		"ui-runner",
 		directory,
 	);

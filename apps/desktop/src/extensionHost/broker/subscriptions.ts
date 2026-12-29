@@ -5,43 +5,38 @@
  * them (`BROKER_MESSAGES`).
  */
 
-import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
 import type { JsonValue } from "../../model/jsonValue.js";
-import type { RpcPeer } from "../../ipc/extensionHost.js";
+import { type RpcPeer, refused } from "../../ipc/extensionHost.js";
 import {
   BROKER_MESSAGES,
   type ApiMemberName,
 } from "../../model/extensions/apiMembers.js";
 import { PART_CALL_TIMEOUT_MS } from "../../ipc/extensionBroker.js";
-import { refused } from "../../ipc/extensionAccess.js";
+import type { PlacedPart } from "../../ipc/extensionBroker.js";
+import { placedPartKey } from "./placedPart.js";
+import type { Service } from "./access.js";
 
 /**
  * A subscription's key: a part's ids are its own, so the same extension's
  * part in two Workspaces (two connections) must not share one.
  */
-function keyOf(
-  one: Pick<Subscription, "repository" | "role" | "workspace" | "id">,
-): string {
-  return `${one.repository}\u0000${one.role}\u0000${one.workspace ?? ""}\u0000${one.id}`;
+function keyOf(one: PlacedPart & Pick<Subscription, "id">): string {
+  return placedPartKey(one, one.id);
 }
 
-export interface Subscription {
+export interface Subscription extends PlacedPart {
   /** The port its part is on. */
   readonly connection: { readonly rpc: RpcPeer };
-  readonly repository: string;
-  readonly role: PartRole;
   readonly member: ApiMemberName;
   readonly id: string;
   /** The member's arguments (`commands.register`'s id). */
   readonly args: readonly JsonValue[];
-  /** The Workspace its part serves; `null` for a `ui` part. */
-  readonly workspace: string | null;
 }
 
 /** A subscription as its asker reads it. */
 export type SubscriptionView = Pick<
   Subscription,
-  "repository" | "role" | "id" | "args" | "workspace"
+  keyof PlacedPart | "id" | "args"
 >;
 
 export interface SubscriptionsPorts {
@@ -57,6 +52,12 @@ function messageFor(member: ApiMemberName): string {
   )?.[0];
   if (message === undefined) throw new Error(`${member} has no message`);
   return message;
+}
+
+/** What every group of members' services is made of: how it serves a member, and what it tells the parts. */
+export interface MemberServices
+  extends Pick<Subscriptions, "ask" | "publish" | "subscriptionsOf"> {
+  serve(member: ApiMemberName, service: Service): void;
 }
 
 export class Subscriptions {

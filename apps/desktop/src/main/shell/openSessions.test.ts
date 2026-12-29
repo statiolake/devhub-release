@@ -4,6 +4,8 @@
  * record.
  */
 
+import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addRunningAgent } from "../../model/agents.testKit.js";
 import { agentId, sessionId, type SessionId } from "../../model/ids.js";
@@ -46,14 +48,14 @@ function world(
 		model,
 		model.scratchWorkspaceId,
 		AGENT,
-		toDomainProfile({
-			id: kind,
-			display_name: kind,
-			kind,
-			command: kind,
-			args: [],
-			env: {},
-		}),
+		toDomainProfile(
+			aConfiguredAgentProfile({
+				id: anAgentProfileId(kind),
+				display_name: kind,
+				kind,
+				command: kind,
+			}),
+		),
 	);
 	const ports = {
 		model: () => model,

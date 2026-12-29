@@ -129,9 +129,8 @@ instance's its own: whoever moves one names the instance
 (`changed(PAGE_HOST_CALLS.onPageHost, host)`), and only that one is told.
 
 A call reads what a state also says only where what was read is compared with
-the answer to another call: `getSnapshot` and `getWindowArrangement`, the
-window's document's alone, are asked after an answer because what main tells
-is in no order with one.
+the answer to another call: `getSnapshot`, the window's document's alone, is
+asked after an answer because what main tells is in no order with one.
 
 `heard` is where arguments are checked: main answers with what it returns,
 and one that throws refuses what was asked before anything is done. Every
@@ -195,11 +194,11 @@ shapes once (`model/agent.ts`, `model/workspace.ts`, `model/appModel.ts`); the w
 (`ipc/appShell.ts`) derive from them. Beside each is a list of the fields that
 leave main (`AGENT_FAILURE_FIELDS`, `CLOSE_FIELDS`…), and that one
 list makes both the type a page reads (`Sent`) and the value it is sent
-(`sent`, `ipc/sent.ts`). A field added to the model stays in main until
+(`sent`, `model/sent.ts`). A field added to the model stays in main until
 somebody lists it, for the window and for a phone alike; a new variant or
 status needs no second declaration. Only what the page is told in another way
 than the model has it (a path written from home, the rows in their drawn
-order, a flag absent instead of false) is written out in `model/wire.ts`.
+order, a flag absent instead of false) is written out in `main/shell/snapshotWire.ts`.
 
 The document runs sandboxed (`sandbox: true`), with a policy of its own
 (`index.html`): its scripts and workers only (Monaco's, the conversation's),
@@ -251,7 +250,7 @@ own place once that has lasted (`--wait-after`), and keeps the keys typed into
 it, which arrive in order. A conversation is read before the login shell has
 answered: that is reading its host's files, by scripts that call only the
 system's programs and run in an environment of their own
-(`SYSTEM_ENVIRONMENT`, `main/runtime/local.ts`). What is said to it waits at the
+(`SYSTEM_ENVIRONMENT`, `main/runtime/machineScript.ts`). What is said to it waits at the
 door, as what starts its CLI does. A shell that answers at once is ahead of the
 document: nothing of this is seen
 (`test/app/slow-login-shell.mjs`).
@@ -385,7 +384,7 @@ The Workspace order is not the model's to work out: the Sidebar groups
 worktrees under their repository, which is git's answer, and the model does
 not know git (`AppSnapshot.workspaceOrder`). So the coordinator is handed the
 drawn order (`DrawnOrder`), read by the projection's own function
-(`drawnWorkspaceOrder` in `model/wire.ts`) with main's repository status —
+(`drawnWorkspaceOrder` in `model/drawnOrder.ts`) with main's repository status —
 the same order every page and chord reads.
 
 ## What holds a Workspace open
@@ -397,7 +396,7 @@ is among the person's rows of the Sidebar, and is closed if it is not.
 never restated: the person opened it (`pinned`: `Cmd+Q F`, `Cmd+Q I`,
 `devhub --tell` from their side), or an Agent of theirs is in it
 (`holdsOwnAgents`). So a Workspace stays open while one of these holds it,
-and only these (`main/shell/unheldWorkspaces.ts`):
+and only these (`model/unheldWorkspaces.ts`):
 
 | what holds it                                | until                                                                           |
 | -------------------------------------------- | ------------------------------------------------------------------------------- |
@@ -708,12 +707,19 @@ command's form, a path of DevHub's own). Only the first is drawn.
   (`APP_ERROR_NOTICE`).
 
 One module decides this, `model/failure.ts`, for the desktop and the phone:
-`errorWire` makes any failure an `AppErrorWire`, and `drawnFailure` says which
+`errorWire` makes any failure an `AppError`, and `drawnFailure` says which
 of a wire's words are the person's; nothing that draws reads a wire's
 `detail` itself. Every boundary goes through it: a page's call to main
 (`requestFailure`, `main/pageIpc.ts`), the conversations' calls, the phone's
 server (`main/web/webServer.ts`), a command line, the notices (`noticeOf`),
 and each page's own failures (`shell/failure.ts`).
+
+**A cancelled request is no fault.** What ended because whoever asked, or
+DevHub, stopped it is `operation_cancelled` (`isCancellation`), and is
+neither logged as an error nor told: main answers a page's call with it
+rather than rejecting it, which Electron would log
+(`ipc/cancelledAnswer.ts`), and the page's bridge rejects the page's promise
+with the same failure.
 
 A reason that is kept and not thrown is written down for each of its readers
 (`Reason`, `model/refusal.ts`: what a `Refusal` carries), made of the failure
@@ -1278,7 +1284,7 @@ completes nothing and cancels the chord.
 
 Because the handler is per WebContents and installed for all of them, arming a
 chord in the document and completing it in a browser's page is one chord.
-`focus_agent_pane` and `focus_sidebar` are plain placements of the keyboard
+`focus_sidebar` is a plain placement of the keyboard
 in main, and `dismiss_alert` is delivered to the document, which answers with
 nothing when it has nothing to put away.
 
@@ -1513,7 +1519,13 @@ uniform: the font stays its CSS size and every length is the unzoomed one, laid
 out on `zoom` times the device pixels, where growing the font alone would leave
 the rows, paddings, badges and frames at their pixel sizes. A terminal draws at
 the screen's density times the zoom, measures its cell again when either moves,
-and refits, so its PTY is told the cells the region now holds. The zoom is on an
+and refits, so its PTY is told the cells the region now holds. Boxes, the
+pointer and the wheel are in the window's pixels and a cell in the region's, so
+the two meet only through the zoom between them (`shell/cssZoom.ts`). The same
+goes for everything else a zoomed region draws: a box or a drag that ends up in
+a style's length or a scroll offset is first told in the region's pixels
+(`ownBox`, `ownPixels`), and a share of the window's height is a share of
+`--window-height`, never of `vh`, which is zoomed too. The zoom is on an
 element inside the region, so the region keeps its place in the window; what
 crosses between the page and main in its own coordinates is scaled at the
 boundary (a context menu's point). The Sidebar and every other region stay at
@@ -1547,7 +1559,7 @@ Sidebar's row shows, right after the Workspace's name:
   being read (「#N を読み込み中」) or unavailable, and a Workspace that is not a
   GitHub repository have the name alone.
 - It is read off the same projection as the row
-  (`WorkspaceRepositoryWire`), and the title is recomposed whenever that
+  (`WorkspaceRepository`), and the title is recomposed whenever that
   projection is published, so switching branches renames the window as soon
   as the row changes. The Orchestrator screen names the Workspace of the
   task at work first in the plan the same way, whatever its pane shows

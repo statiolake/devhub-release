@@ -25,13 +25,14 @@
  * (`main/web/webConversations.ts`).
  */
 
-import { session } from "./takes.js";
-import type { SessionId, AgentId } from "../model/ids.js";
-import {
-	CLI_SETTINGS,
-	type CliDefaults,
-	type CliSetting,
-} from "../model/cliDefaults.js";
+import type {
+	PastSession,
+	SessionScope,
+	PreviewLine,
+} from "../model/pastSession.js";
+import { session, agentProfile, pending } from "./takes.js";
+import type { SessionId, AgentId, AgentProfileId } from "../model/ids.js";
+import type { CliDefaults } from "../model/cliDefaults.js";
 import type { PersonsLoopRequest } from "../model/agentLoop.js";
 import type { GoalRequest } from "../model/goal.js";
 import type { AgentProfileChoice } from "../model/profileChoices.js";
@@ -40,6 +41,7 @@ import {
 	entryId,
 	pendingId,
 	requestId,
+	SETTING_NAMES,
 } from "../model/conversation.js";
 import type {
 	ConversationEvent,
@@ -88,12 +90,9 @@ import {
 	whole,
 } from "./takes.js";
 import {
-	type PastSessionWire,
 	type SessionElsewhere,
 	sessionElsewhere,
 	sessionScope,
-	type SessionPreviewLineWire,
-	type SessionScopeWire,
 } from "./sessions.js";
 
 /**
@@ -104,7 +103,7 @@ import {
  * 7% of main's time.
  */
 export type ConversationEventBatch = readonly (readonly [
-	agentId: string,
+	agentId: AgentId,
 	revision: number,
 	event: ConversationEvent,
 ])[];
@@ -173,13 +172,19 @@ export interface ConversationAttachReply
 	readonly port: number;
 }
 
+/** A conversation up to `revision`: the events after it follow. */
+export interface ConversationSnapshot {
+	readonly transcript: Transcript;
+	readonly revision: number;
+}
+
 export type ConversationEventListener = (
 	revision: number,
 	event: ConversationEvent,
 ) => void;
 
 /** What is asked about the one Agent whose conversation it is, whom every request names first. */
-const about = <S extends (agentId: string, ...rest: never[]) => unknown>(
+const about = <S extends (agentId: AgentId, ...rest: never[]) => unknown>(
 	...rest: NamedTakes<Rest<S>>
 ): Call<S, [AgentId, ...Rest<S>]> =>
 	call({
@@ -189,15 +194,14 @@ const about = <S extends (agentId: string, ...rest: never[]) => unknown>(
 		) as (given: readonly unknown[]) => [AgentId, ...Rest<S>],
 	});
 type Rest<S> = S extends (
-	agentId: string,
+	agentId: AgentId,
 	...rest: infer R extends readonly unknown[]
 ) => unknown
 	? R
 	: [];
 
-const pending = made(pendingId, "a held message's id");
 const entry = made(entryId, "an entry's id");
-const setting = oneOf<SettingName>("model", "effort", "mode");
+const setting = oneOf(...SETTING_NAMES);
 
 /** Pictures the person attached, of a kind an Agent can be sent. */
 export const images = readBy(
@@ -257,79 +261,78 @@ const ASKED = {
 	 * on (`Drafts.sending`).
 	 */
 	send: about<
-		(agentId: string, message: SentMessage, left: DraftLeft) => HeldReceipt
+		(agentId: AgentId, message: SentMessage, left: DraftLeft) => HeldReceipt
 	>(["message", sentMessage], ["left", draftLeft]),
 	/**
 	 * Hold a waiting message while the person changes it: it is not written
 	 * until `editPending` or `stopEditingPending`, or until who asked detaches
 	 * or goes away, which gives every such edit of its own up.
 	 */
-	startEditingPending: about<(agentId: string, pending: PendingId) => void>([
+	startEditingPending: about<(agentId: AgentId, pending: PendingId) => void>([
 		"pending",
 		pending,
 	]),
 	/** Save the change: new words, and the message is written again in its turn. */
 	editPending: about<
-		(agentId: string, pending: PendingId, text: string) => void
+		(agentId: AgentId, pending: PendingId, text: string) => void
 	>(["pending", pending], ["text", text]),
 	/** The person gave the change up: the message is written as it was. */
-	stopEditingPending: about<(agentId: string, pending: PendingId) => void>([
+	stopEditingPending: about<(agentId: AgentId, pending: PendingId) => void>([
 		"pending",
 		pending,
 	]),
-	removePending: about<(agentId: string, pending: PendingId) => void>([
+	removePending: about<(agentId: AgentId, pending: PendingId) => void>([
 		"pending",
 		pending,
 	]),
 	/** Write a held message now: a running turn takes it in as it goes. */
-	sendPendingNow: about<(agentId: string, pending: PendingId) => void>([
+	sendPendingNow: about<(agentId: AgentId, pending: PendingId) => void>([
 		"pending",
 		pending,
 	]),
 	/** The person's words to a subagent whose `spawns.takesMessages` is true. */
-	instruct: about<(agentId: string, subagent: EntryId, text: string) => void>(
+	instruct: about<(agentId: AgentId, subagent: EntryId, text: string) => void>(
 		["subagent", entry],
 		["text", text],
 	),
-	interrupt: about<(agentId: string) => void>(),
+	interrupt: about<(agentId: AgentId) => void>(),
 	/** Stop one of the background tasks, by its `RunningTask.id`, whose `stoppable` is true. */
-	stopTask: about<(agentId: string, task: string) => void>(["task", text]),
+	stopTask: about<(agentId: AgentId, task: string) => void>(["task", text]),
 	/**
 	 * Move what the turn waits on to the background
 	 * (`Transcript.foregroundTasks`): one call's work, or with no call, all of
 	 * it (Ctrl+B).
 	 */
-	runInBackground: about<(agentId: string, call: EntryId | undefined) => void>([
-		"call",
-		optional(entry),
-	]),
+	runInBackground: about<(agentId: AgentId, call: EntryId | undefined) => void>(
+		["call", optional(entry)],
+	),
 	answer: about<
-		(agentId: string, request: RequestId, answer: RequestAnswer) => void
+		(agentId: AgentId, request: RequestId, answer: RequestAnswer) => void
 	>(["request", made(requestId, "a question's id")], ["answer", requestAnswer]),
 	/**
 	 * Ask a question on the side (`/btw`, `model/aside.ts`): resolves once it
 	 * is among `Transcript.asides`, where what comes of it is said. Refused,
 	 * with the reason, when nothing could answer it.
 	 */
-	askAside: about<(agentId: string, question: string) => void>([
+	askAside: about<(agentId: AgentId, question: string) => void>([
 		"question",
 		words,
 	]),
 	/** Take every side question away, with its answer. */
-	clearAsides: about<(agentId: string) => void>(),
+	clearAsides: about<(agentId: AgentId) => void>(),
 	/** Cancel what `Transcript.limitResume` says DevHub will do, or dismiss why it failed. */
-	cancelLimitResume: about<(agentId: string) => void>(),
+	cancelLimitResume: about<(agentId: AgentId) => void>(),
 	/**
 	 * Follow the conversation again after a failure stopped it
 	 * (`AgentFailureStateWire.retryable`, the pane's Retry). Resolves once the
 	 * failure is cleared; the next round follows the journal again.
 	 */
-	followAgain: about<(agentId: string) => void>(),
+	followAgain: about<(agentId: AgentId) => void>(),
 	/**
 	 * Take the conversation back to before `message`, one of `rewindTargets`.
 	 * Refused, with the reason, when it cannot be rewound to now.
 	 */
-	rewind: about<(agentId: string, message: EntryId) => RewindOutcome>([
+	rewind: about<(agentId: AgentId, message: EntryId) => RewindOutcome>([
 		"message",
 		entry,
 	]),
@@ -338,7 +341,7 @@ const ASKED = {
 	 * limit: `api` (「API で続ける」) switches them to the API key and goes
 	 * on, `wait` (「待つ」) leaves them for the reset.
 	 */
-	answerApiAsk: about<(agentId: string, choice: "api" | "wait") => void>([
+	answerApiAsk: about<(agentId: AgentId, choice: ApiAnswer) => void>([
 		"choice",
 		oneOf("api", "wait"),
 	]),
@@ -347,18 +350,18 @@ const ASKED = {
 	 * asking first on the confirmation sheet when the Agent is not idle, as
 	 * the Sidebar's Restart Session does.
 	 */
-	restartSession: about<(agentId: string) => void>(),
+	restartSession: about<(agentId: AgentId) => void>(),
 	/** The earlier sessions a GUI Agent's `/resume` offers: its Workspace's, or every directory's. */
 	listSessions: about<
-		(agentId: string, scope: SessionScopeWire) => readonly PastSessionWire[]
+		(agentId: AgentId, scope: SessionScope) => readonly PastSession[]
 	>(["scope", sessionScope]),
 	/** The last exchanges of one of them, read on demand. */
 	previewSession: about<
 		(
-			agentId: string,
+			agentId: AgentId,
 			session: SessionId,
 			cwd: string,
-		) => readonly SessionPreviewLineWire[]
+		) => readonly PreviewLine[]
 	>(["session", session], ["cwd", text]),
 	/**
 	 * Have the GUI Agent go on with `session` in place of the one it is in:
@@ -367,20 +370,20 @@ const ASKED = {
 	 * in it when its Agent was closed, which is this Agent's draft now, ahead of
 	 * what is in its composer.
 	 */
-	resumeSession: about<(agentId: string, session: SessionId) => Unsent>([
+	resumeSession: about<(agentId: AgentId, session: SessionId) => Unsent>([
 		"session",
 		session,
 	]),
 	/**
 	 * `/resume` on a session that ran in another worktree of the Agent's
-	 * repository (`PastSessionWire.worktree`): it is gone on with there, in a
+	 * repository (`PastSession.worktree`): it is gone on with there, in a
 	 * new Agent of the same profile in that worktree's Workspace — opened, or
 	 * the worktree made again on its branch — and this Agent is left as it is.
 	 */
 	resumeSessionElsewhere: about<
-		(agentId: string, session: SessionElsewhere) => void
+		(agentId: AgentId, session: SessionElsewhere) => void
 	>(["session", sessionElsewhere]),
-	setSetting: about<(agentId: string, which: SettingName, id: string) => void>(
+	setSetting: about<(agentId: AgentId, which: SettingName, id: string) => void>(
 		["which", setting],
 		["id", text],
 	),
@@ -389,7 +392,7 @@ const ASKED = {
 	 * disable one. Resolves once the request is written; what the CLI
 	 * answers is in `Transcript.mcp`.
 	 */
-	mcp: about<(agentId: string, request: McpRequestWire) => void>([
+	mcp: about<(agentId: AgentId, request: McpRequestWire) => void>([
 		"request",
 		mcpRequest,
 	]),
@@ -398,13 +401,13 @@ const ASKED = {
 	 * run on the Agent's machine and shown in `Transcript.mcpSignIn`.
 	 * Resolves once it has started.
 	 */
-	signIn: about<(agentId: string, server: string) => void>(["server", text]),
+	signIn: about<(agentId: AgentId, server: string) => void>(["server", text]),
 	/** A line for the running sign-in's prompt (the redirect URL pasted back). */
-	signInInput: about<(agentId: string, text: string) => void>(["text", text]),
-	cancelSignIn: about<(agentId: string) => void>(),
+	signInInput: about<(agentId: AgentId, text: string) => void>(["text", text]),
+	cancelSignIn: about<(agentId: AgentId) => void>(),
 	/** Put away a sign-in that has ended. */
-	dismissSignIn: about<(agentId: string) => void>(),
-	...embedCalls<[agentId: string], [AgentId]>(["agentId", agent]),
+	dismissSignIn: about<(agentId: AgentId) => void>(),
+	...embedCalls<[agentId: AgentId], [AgentId]>(["agentId", agent]),
 	/**
 	 * Open a file on the Agent's machine (an absolute path `resolvePaths`
 	 * answered) in the editor of the open Workspace that contains it, else
@@ -415,7 +418,7 @@ const ASKED = {
 	 */
 	openFile: about<
 		(
-			agentId: string,
+			agentId: AgentId,
 			path: string,
 			range: FileRange | undefined,
 			over?: boolean,
@@ -431,13 +434,13 @@ const ASKED = {
 	 * DevHub starts on no model of its own, and for a profile no longer in the
 	 * settings, which starts no session.
 	 */
-	cliDefaults: about<(agentId: string) => CliDefaults | undefined>(),
+	cliDefaults: about<(agentId: AgentId) => CliDefaults | undefined>(),
 	/**
 	 * The profiles the Agent can be switched to: its CLI's, each with what it
 	 * is for and what its plan has left as last read (`profileChoices.ts`).
 	 * Read when the picker opens; nothing is asked of a CLI for it.
 	 */
-	profileChoices: about<(agentId: string) => readonly AgentProfileChoice[]>(),
+	profileChoices: about<(agentId: AgentId) => readonly AgentProfileChoice[]>(),
 	/**
 	 * Switch the Agent to another profile of its CLI: its CLI started again on
 	 * the same session from it, the Agent, its pane and its conversation kept
@@ -445,9 +448,9 @@ const ASKED = {
 	 * sheet when the Agent is not idle. Refused, in the person's words, before
 	 * anything is touched.
 	 */
-	switchProfile: about<(agentId: string, profileId: string) => void>([
+	switchProfile: about<(agentId: AgentId, profileId: AgentProfileId) => void>([
 		"profileId",
-		text,
+		agentProfile,
 	]),
 	/**
 	 * Make `value` the default `which` of the Agent's CLI's new sessions, in
@@ -455,9 +458,12 @@ const ASKED = {
 	 * not changed.
 	 */
 	setCliDefault: about<
-		(agentId: string, which: CliSetting, value: string) => void
-	>(["which", oneOf(...CLI_SETTINGS)], ["value", text]),
+		(agentId: AgentId, which: SettingName, value: string) => void
+	>(["which", setting], ["value", text]),
 };
+
+/** The person's answer at a limit: go on with the API key, or wait for the reset. */
+export type ApiAnswer = "api" | "wait";
 
 /**
  * What the window's document asks about a conversation: its alone, for a
@@ -474,7 +480,7 @@ export const CONVERSATION_CALLS = family(
 		 * whatever the turn is doing; the goal as the CLI then holds it is
 		 * `Transcript.goal`.
 		 */
-		goal: about<(agentId: string, request: GoalRequest) => void>([
+		goal: about<(agentId: AgentId, request: GoalRequest) => void>([
 			"request",
 			goalRequest,
 		]),
@@ -482,7 +488,7 @@ export const CONVERSATION_CALLS = family(
 		 * Set, pause, resume or stop the Agent's loop (`Transcript.loop`), as
 		 * the person: kept once it resolves.
 		 */
-		loop: about<(agentId: string, request: PersonsLoopRequest) => void>([
+		loop: about<(agentId: AgentId, request: PersonsLoopRequest) => void>([
 			"request",
 			loopRequest,
 		]),
@@ -549,8 +555,8 @@ export const PHONE_EDIT_CALLS = family(
 export const CONVERSATION_STREAM_CALLS = family(
 	"conversationStream",
 	{
-		attach: about<(agentId: string) => ConversationAttachReply>(),
-		detach: about<(agentId: string) => void>(),
+		attach: about<(agentId: AgentId) => ConversationAttachReply>(),
+		detach: about<(agentId: AgentId) => void>(),
 		/**
 		 * The conversation engine was replaced (it ended and was started again,
 		 * or given up on): every attachment is attached again.
@@ -575,7 +581,7 @@ export interface ConversationApi extends Bridge<typeof CONVERSATION_CALLS> {
 	 * `detach`. One attachment per Agent per page.
 	 */
 	attach(
-		agentId: string,
+		agentId: AgentId,
 		onEvent: ConversationEventListener,
 		/**
 		 * This attachment is over, and the page attaches afresh: the engine
@@ -588,5 +594,5 @@ export interface ConversationApi extends Bridge<typeof CONVERSATION_CALLS> {
 		/** The entry the pane opens on when that is not the end: a phone reads up to it first. */
 		opensAt?: string,
 	): Promise<ConversationAttachment>;
-	detach(agentId: string): Promise<void>;
+	detach(agentId: AgentId): Promise<void>;
 }

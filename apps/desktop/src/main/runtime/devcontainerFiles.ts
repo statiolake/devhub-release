@@ -16,8 +16,11 @@
  * folder's, which the person trusts, and are not what the question tells.
  */
 
+import { isBelow } from "../../model/pathWithin.js";
+import { byCodeUnit } from "../../model/nameOrder.js";
+import { sha256Hex } from "../../model/sha256.js";
+import { commandTitle } from "../../model/commands.js";
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, portFailure } from "../terminal/ports.js";
@@ -124,7 +127,7 @@ function* named(
 		// By an absolute path only what is in the folder: `/bin/sh` is the machine's.
 		if (word.startsWith("/")) {
 			const path = posix.normalize(word);
-			if (path.startsWith(`${folder}/`)) yield path;
+			if (isBelow(path, folder)) yield path;
 		} else for (const base of from) yield posix.join(base, word);
 	}
 }
@@ -164,7 +167,7 @@ export async function drawnIn(
 			throw portFailure("failed", {
 				reason: {
 					message: `The files ${configFile} is built from could not be read, so nothing was built: ${whyFailed(result)}. Reopen in Container again.`,
-					shown: `${configFile} のビルドに使うファイルを読めなかったため、ビルドしませんでした（${whyFailed(result)}）。「コンテナで開き直す」をもう一度実行してください。`,
+					shown: `${configFile} のビルドに使うファイルを読めなかったため、ビルドしませんでした（${whyFailed(result)}）。「${commandTitle("reopen_in_container")}」をもう一度実行してください。`,
 				},
 			});
 		directory = "";
@@ -182,7 +185,7 @@ export async function drawnIn(
 			}
 			const content = Buffer.from(said.slice(1), "base64");
 			bytes -= content.length;
-			files.set(path, createHash("sha256").update(content).digest("hex"));
+			files.set(path, sha256Hex(content));
 			const text = content.toString("utf8");
 			if (path === configFile) definition = text;
 			for (const one of named(text, path, { folder, configFile }))
@@ -199,9 +202,9 @@ export async function drawnIn(
 	}
 	return {
 		definition,
-		digest: createHash("sha256")
-			.update(JSON.stringify([...files].sort(([a], [b]) => (a < b ? -1 : 1))))
-			.digest("hex"),
+		digest: sha256Hex(
+			JSON.stringify([...files].sort(([a], [b]) => byCodeUnit(a, b))),
+		),
 		unread,
 	};
 }

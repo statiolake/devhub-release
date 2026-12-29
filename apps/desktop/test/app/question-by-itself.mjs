@@ -17,91 +17,35 @@
 //   first letter, and none of it another's.
 //
 //   scripts/with-xvfb.sh node test/app/question-by-itself.mjs   (after the build)
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
-import {
-  folderTrustPath,
-  isShellDocument,
-  startApp,
-  freePort,
-} from "../harness/app.mjs";
-import { makeProfile } from "../harness/profile.mjs";
+import { folderTrustPath } from "../harness/app.mjs";
+import { key, newRun, until, windowOf, xdotool } from "../harness/drive.mjs";
+import { treeShown, COMPOSER_FIELD } from "../harness/onScreen.mjs";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const root = mkdtempSync(join(tmpdir(), "dh-question-"));
-const paths = makeProfile(root);
-const port = await freePort();
+const run = await newRun("dh-question-", {
+  firstEnds: true,
+  seen: async () => JSON.stringify(await now()),
+});
+const { root, paths, port } = run;
+const { check } = run;
+const { inDocument } = windowOf(port);
 let trustFile;
-const app = await startApp(paths, {
-  port,
-  logPath: join(root, "app.log"),
+const app = await run.start({
   size: [1200, 800],
   seed: (userData) => {
     trustFile = folderTrustPath(userData);
   },
 });
 
-const xdotool = (...args) =>
-  execFileSync("xdotool", args, { env: process.env }).toString();
-const key = (...keys) => xdotool("key", "--delay", "60", ...keys);
-
-/** What the window's document answers to `expression`. */
-async function fromDocument(expression) {
-  const targets = await (
-    await fetch(`http://127.0.0.1:${String(port)}/json/list`)
-  ).json();
-  const target = targets.find(isShellDocument);
-  if (target === undefined) return undefined;
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-  try {
-    const answer = new Promise((resolve, reject) => {
-      ws.onclose = () => {
-        reject(new Error("the page closed"));
-      };
-      ws.onmessage = (event) => {
-        const m = JSON.parse(event.data);
-        if (m.id !== 1) return;
-        if (m.error || m.result.exceptionDetails)
-          reject(new Error(JSON.stringify(m.error ?? m.result)));
-        else resolve(m.result.result.value);
-      };
-    });
-    ws.send(
-      JSON.stringify({
-        id: 1,
-        method: "Runtime.evaluate",
-        params: { expression, awaitPromise: true, returnByValue: true },
-      }),
-    );
-    return await answer;
-  } finally {
-    ws.close();
-  }
-}
-
-async function until(what, check, timeout = 30_000) {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
-    await sleep(100);
-  }
-}
-
 /** The question as it stands, and the Agent's composer on screen. */
 const READ = `(() => {
   const list = document.querySelector(".trust-review-list");
   const agent = document.querySelector(".region[data-of='agent']:not([data-hidden])");
-  const composer = agent?.querySelector("textarea.conversation-composer-input") ?? null;
+  const composer = agent?.querySelector("${COMPOSER_FIELD}") ?? null;
   return {
     up: list !== null,
     waits: list?.closest("[data-waits]") != null,
@@ -115,7 +59,7 @@ const READ = `(() => {
     draft: composer?.value,
   };
 })()`;
-const now = async () => (await fromDocument(READ)) ?? {};
+const now = async () => (await inDocument(READ)) ?? {};
 /** The folders trusted. */
 const trusted = () =>
   existsSync(trustFile)
@@ -150,13 +94,11 @@ async function typingOnAndOn(words, during) {
   return times;
 }
 
-const tree = (folder) =>
-  `.region[data-region-key=${JSON.stringify(`tree:${folder}`)}]:not([data-hidden])`;
 async function open(folder) {
   app.cli([folder], root);
   await until(`the tree of ${folder}`, () =>
-    fromDocument(
-      `document.querySelector(${JSON.stringify(tree(folder))}) !== null`,
+    inDocument(
+      `document.querySelector(${JSON.stringify(treeShown(folder))}) !== null`,
     ),
   );
 }
@@ -166,7 +108,7 @@ async function startAgent() {
   key("super+q");
   key("c");
   await until("the picker", () =>
-    fromDocument(
+    inDocument(
       `document.activeElement?.closest("section.picker") != null && document.activeElement.tagName === "INPUT"`,
     ),
   );
@@ -203,21 +145,6 @@ async function trustIt() {
 /** `devhub <args>`, for one that waits on the person's answer. */
 const devhub = (...args) =>
   promisify(execFile)(app.cliPath, args, { cwd: root, env: app.cliEnv });
-
-const failures = [];
-const check = async (name, fn) => {
-  try {
-    await fn();
-    console.log(`ok - ${name}`);
-  } catch (error) {
-    failures.push(name);
-    console.log(
-      `not ok - ${name}\n${String(error.stack ?? error).replace(/^/gm, "  ")}`,
-    );
-    console.log(`  ${JSON.stringify(await now().catch(() => undefined))}`);
-    throw error;
-  }
-};
 
 const A = paths.workspaceA;
 const B = paths.workspaceB;
@@ -301,19 +228,7 @@ try {
     },
   );
 } catch (error) {
-  if (failures.length === 0) {
-    failures.push(String(error));
-    console.log(`not ok - ${String(error.stack ?? error)}`);
-  }
+  await run.threw(error);
 } finally {
-  app.stop();
-  if (failures.length === 0)
-    rmSync(root, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 200,
-    });
-  else console.log(`kept: ${root}`);
+  run.end();
 }
-process.exit(failures.length === 0 ? 0 : 1);

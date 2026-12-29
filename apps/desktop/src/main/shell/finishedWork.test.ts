@@ -5,20 +5,16 @@
  * `autoClose`, `unheldWorkspaces`).
  */
 
+import { command as git } from "./gitRepository.testKit.js";
+import { aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
 import type { RemovedWorktreeRecord } from "../../model/removedWorktrees.js";
 import { taskId, type TaskId } from "../../model/orchestrationIds.js";
 import { DoneWork } from "../orchestrator/doneWork.js";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addRunningAgent } from "../../model/agents.testKit.js";
-import { AgentProfile } from "../../model/agentProfile.js";
-import {
-	agentId,
-	agentProfileId,
-	workspaceId,
-	type WorkspaceId,
-} from "../../model/ids.js";
+import { codex, addRunningAgent } from "../../model/agents.testKit.js";
+import { agentId, workspaceId, type WorkspaceId } from "../../model/ids.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import {
 	localWorkspace,
@@ -27,13 +23,12 @@ import {
 import { type OrchestratorService } from "../orchestrator/orchestratorService.js";
 import { LeftoverWork } from "../orchestrator/taskEndings.js";
 import { questionsFor } from "../questions/questions.testKit.js";
-import { localRuntime } from "../runtime/registry.js";
 import { FinishedWork, type FinishedWorkPorts } from "./finishedWork.js";
 import {
 	ORCHESTRATOR_LOCK_REASON,
 	WORKTREE_LOCK_REASON,
 } from "./gitReadings.js";
-import { runGit, type GitCommand } from "./git.js";
+import { runGit } from "./git.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
@@ -43,12 +38,6 @@ import {
 	THIS_MACHINE,
 } from "../../model/machineId.js";
 
-const codex = AgentProfile.create(
-	agentProfileId("codex"),
-	"Codex",
-	"codex",
-	"codex",
-);
 const PERSONS = workspaceId("550e8400-e29b-41d4-a716-4466554400b1");
 const TREE = workspaceId("550e8400-e29b-41d4-a716-4466554400b2");
 /** The task's two Agents: one in its worktree, one in the person's folder. */
@@ -57,18 +46,6 @@ const OUTSIDE = agentId("550e8400-e29b-41d4-a716-4466554400c2");
 const STRANGER = agentId("550e8400-e29b-41d4-a716-4466554400c3");
 const TASK = { id: taskId(12), title: "ログイン修正" };
 
-const git: GitCommand = {
-	runtime: localRuntime(),
-	git: "git",
-	addedEnvironment: {
-		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_CONFIG_SYSTEM: "/dev/null",
-		GIT_AUTHOR_NAME: "DevHub Test",
-		GIT_AUTHOR_EMAIL: "test@example.com",
-		GIT_COMMITTER_NAME: "DevHub Test",
-		GIT_COMMITTER_EMAIL: "test@example.com",
-	},
-};
 /** The person's folder, and the worktree the orchestrator made of it. */
 let repository = "";
 let worktree = "";
@@ -166,12 +143,12 @@ function world(
 		repositories: () => ({
 			workspaces: [
 				{
-					workspaceId: String(PERSONS),
+					workspaceId: aWorkspaceId(String(PERSONS)),
 					mainWorktree: repository,
 					worktree: repository,
 				},
 				{
-					workspaceId: String(TREE),
+					workspaceId: aWorkspaceId(String(TREE)),
 					mainWorktree: repository,
 					worktree: worktree,
 					branch: "feature/12",
@@ -183,6 +160,10 @@ function world(
 		tasks: () =>
 			fakeOf<ReturnType<FinishedWorkPorts["tasks"]>>("TaskStore", {
 				task: (id: number) => (id === TASK.id ? task : undefined),
+				requireTask: (id: number) => {
+					if (id !== TASK.id) throw new Error(`no %${String(id)}`);
+					return task;
+				},
 				tasks: () => (options.otherTask?.() === true ? [task, other] : [task]),
 				agentRanIn: (machine: MachineId, folder: string) =>
 					options.ranThere !== false &&
@@ -212,7 +193,7 @@ function world(
 		},
 		releaseWorkspace: (id) => {
 			did.push(`release ${id}`);
-			model.setWorkspaceManaged(workspaceId(id), false);
+			model.setWorkspaceManaged(id, false);
 		},
 		saveModel: () => {
 			did.push("save model");
@@ -375,7 +356,7 @@ describe("a task's clean-up", () => {
 	it("keeps a worktree that is another task's or the person's too, whenever that came to be so", async () => {
 		for (const [becomes, why] of [
 			["other", "ほかのタスク %13 でも使っている"],
-			["pinned", "マスターのサイドバーにある"],
+			["pinned", "人のサイドバーにある"],
 			["persons", "マスターのワークスペース"],
 		] as const) {
 			const at = { theirs: false };
@@ -460,19 +441,19 @@ describe("a task the person deletes", () => {
 
 	it("offers the worktrees its clean-up would remove", async () => {
 		const { work } = world();
-		expect(await work.taskWorktreeRoots(taskId(TASK.id))).toEqual([worktree]);
+		expect(await work.taskWorktreeRoots(TASK.id)).toEqual([worktree]);
 		await expect(work.taskWorktreeRoots(taskId(99))).rejects.toThrow("%99");
 	});
 
 	it("goes on only from the answer to what would go", async () => {
 		const left = world({ picks: "キャンセル" });
-		await left.work.deleteTask(taskId(TASK.id), true);
+		await left.work.deleteTask(TASK.id, true);
 		expect(left.drawn).toHaveLength(1);
 		expect(left.did).toEqual([]);
 
 		vi.spyOn(console, "log").mockImplementation(() => undefined);
 		const deleted = world({ picks: "削除" });
-		await deleted.work.deleteTask(taskId(TASK.id), true);
+		await deleted.work.deleteTask(TASK.id, true);
 		const tree = {
 			machine: THIS_MACHINE,
 			root: worktree,
@@ -486,7 +467,7 @@ describe("a task the person deletes", () => {
 		// many there were.
 		await leaveLooseCommit();
 		const forced = world({ picks: "変更を破棄して削除" });
-		await forced.work.deleteTask(taskId(TASK.id), true);
+		await forced.work.deleteTask(TASK.id, true);
 		expect(JSON.stringify(forced.drawn)).toContain(
 			"どのブランチにもないコミットが 1 件あります",
 		);
@@ -551,14 +532,14 @@ describe("a Workspace left behind", () => {
 		const sees = (program?: string) => {
 			model.observeTerminalActivity([
 				{
-					workspaceId: String(TREE),
+					workspaceId: aWorkspaceId(String(TREE)),
 					panes: [
 						{
-							id: "mine",
+							id: aPageId("mine"),
 							running: false,
 							...(program === undefined ? {} : { program }),
 						},
-						{ id: "theirs", running: true, program: "node" },
+						{ id: aPageId("theirs"), running: true, program: "node" },
 					],
 				},
 			]);
@@ -639,8 +620,8 @@ describe("a Workspace left behind", () => {
 		const sees = (more: { readonly program?: string }) => {
 			model.observeTerminalActivity([
 				{
-					workspaceId: String(TREE),
-					panes: [{ id: "mine", running: false, ...more }],
+					workspaceId: aWorkspaceId(String(TREE)),
+					panes: [{ id: aPageId("mine"), running: false, ...more }],
 				},
 			]);
 			work.sweepWorkspacesSoon();

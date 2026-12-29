@@ -4,6 +4,7 @@
  * each session (`sessionMetaKeeper.ts`).
  */
 
+import type { KnownSession } from "../../model/pastSession.js";
 import type { StateBesidesModel } from "./savedState.js";
 import {
 	type AgentProfileKind,
@@ -16,7 +17,7 @@ import type { RepositoryWorktrees } from "../agent/conversation/sessionReading.j
 import { repositoryWorktrees } from "./sessionWorktree.js";
 import { removedWorktreesOf } from "../../model/removedWorktrees.js";
 import type { GitCommand } from "./git.js";
-import type { KnownSession, SessionMetaKeeper } from "./sessionMetaKeeper.js";
+import type { SessionMetaKeeper } from "./sessionMetaKeeper.js";
 
 export interface SessionListingPorts {
 	/** Where the worktrees removed are kept. */
@@ -62,8 +63,7 @@ export function sessionListing(ports: SessionListingPorts): SessionListing {
 			: new Map<string, KnownSession>();
 		return {
 			...(repository === undefined ? {} : { repository }),
-			nameOf: (session) => known.get(session)?.name,
-			metaOf: (session) => known.get(session),
+			known: (session) => known.get(session),
 		};
 	};
 }

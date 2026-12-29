@@ -5,7 +5,11 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { EntryId, TranscriptEntry } from "../../model/conversation";
+import {
+  entryId,
+  type EntryId,
+  type TranscriptEntry,
+} from "../../model/conversation";
 import { type Chunk, ChunkFilling } from "./chunkFilling";
 
 /** The chunk that starts with entry `c<index>`, of three entries. */
@@ -125,11 +129,11 @@ describe("a conversation that changes while it fills", () => {
   it("names the chunk an entry waits in, and none once it is filled", () => {
     const made = filling(5);
     step(made);
-    expect(made.unfilledWith("c1.2")?.key).toBe("c1");
-    expect(made.unfilledWith("c4.2")).toBeUndefined();
-    expect(made.unfilledWith("gone")).toBeUndefined();
+    expect(made.unfilledWith(entryId("c1.2"))?.key).toBe("c1");
+    expect(made.unfilledWith(entryId("c4.2"))).toBeUndefined();
+    expect(made.unfilledWith(entryId("gone"))).toBeUndefined();
     made.fill();
     expect(made.done).toBe(true);
-    expect(made.unfilledWith("c1.2")).toBeUndefined();
+    expect(made.unfilledWith(entryId("c1.2"))).toBeUndefined();
   });
 });

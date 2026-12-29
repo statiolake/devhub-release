@@ -10,6 +10,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { drawnAt } from "../cssZoom.testKit";
 import { Divider } from "./Divider";
 
 beforeAll(() => {
@@ -17,14 +18,6 @@ beforeAll(() => {
   Element.prototype.setPointerCapture = vi.fn();
   Element.prototype.releasePointerCapture = vi.fn();
   Element.prototype.hasPointerCapture = vi.fn(() => false);
-  // Nor pointer events: one is a mouse event with a pointer's id.
-  globalThis.PointerEvent ??= class extends MouseEvent {
-    readonly pointerId: number;
-    constructor(type: string, init: PointerEventInit = {}) {
-      super(type, init);
-      this.pointerId = init.pointerId ?? 0;
-    }
-  } as unknown as typeof PointerEvent;
 });
 afterEach(cleanup);
 
@@ -96,6 +89,19 @@ describe("a divider", () => {
     at("pointermove", { clientX: 900, clientY: 60 });
     expect(said).toEqual([20]);
     at("pointerup");
+  });
+
+  it("moves by its own pixels in a region drawn larger", () => {
+    const undo = drawnAt(2);
+    try {
+      const { said, press, at } = drawn();
+      press({ clientX: 500 });
+      at("pointermove", { clientX: 540 });
+      expect(said).toEqual([20]);
+      at("pointerup");
+    } finally {
+      undo();
+    }
   });
 
   it("goes on when the window loses the focus with the button held: the keys went back to the page beside it", () => {

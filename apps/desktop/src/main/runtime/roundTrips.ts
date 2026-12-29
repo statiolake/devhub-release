@@ -3,6 +3,7 @@
  * and how long the last few took (`Runtime.reading`, and a host's cadence).
  */
 
+import { median } from "../../model/median.js";
 import { MINUTE_MS } from "../../model/clock.js";
 import { RollingTally } from "../diagnostics/rollingTally.js";
 
@@ -31,7 +32,6 @@ export class RoundTrips {
 
 	/** Zero until one has ended. */
 	medianMs(): number {
-		const sorted = [...this.#latencies].sort((left, right) => left - right);
-		return sorted[Math.floor(sorted.length / 2)] ?? 0;
+		return median(this.#latencies) ?? 0;
 	}
 }

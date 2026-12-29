@@ -5,28 +5,16 @@
  * `out/test-browser/preload/`.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { fileURLToPath } from "node:url";
+import { bundledPages } from "../harness/pages.mjs";
 
-const here = (path) => fileURLToPath(new URL(path, import.meta.url));
-const out = here("../../out/test-browser/page/");
-mkdirSync(out, { recursive: true });
-await build({
-  entryPoints: { page: here("page.tsx") },
-  bundle: true,
-  outdir: out,
-  jsx: "automatic",
-  loader: {
-    ".svg": "dataurl",
-    ".woff2": "dataurl",
-    ".webp": "dataurl",
-    ".woff": "dataurl",
-    ".ttf": "dataurl",
-  },
-  define: { "process.env.NODE_ENV": '"production"' },
-  logLevel: "warning",
+await bundledPages({
+  scripts: ["test/browser/page.tsx"],
+  documents: ["test/browser/page.html"],
+  to: "out/test-browser/page",
 });
+const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 // DevHub's tab preload (`src/preload/tabPage.ts`), bundled as
 // `scripts/build-preloads.mjs` bundles it: one whole CommonJS file.
 await build({
@@ -38,7 +26,3 @@ await build({
   outfile: here("../../out/test-browser/preload/tabPage.js"),
   logLevel: "warning",
 });
-writeFileSync(
-  `${out}page.html`,
-  `<!doctype html><html><head><meta charset="utf-8"><title>DEVHUB UI</title><link rel="stylesheet" href="page.css"></head><body style="margin:0;width:100vw;height:100vh"><div id="browser-stills"></div><div id="root"></div><script src="page.js"></script></body></html>`,
-);

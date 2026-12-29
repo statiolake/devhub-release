@@ -16,7 +16,10 @@
  * `max` is brought inside them.
  */
 
-import { rowMove } from "../rowKeys";
+import { clamp } from "../../../model/clamp";
+import { numberTyped } from "../../../model/numberTyped";
+import type { FieldValue } from "../../../../../../packages/extension-api/std/pages/form";
+import { actOf, rowMove, type KeyRow } from "../rowKeys";
 import type {
   ActionItem,
   FormField,
@@ -24,8 +27,6 @@ import type {
 } from "../../../../../../packages/extension-api/devhub";
 import { draftOf, rendered, said, typed, unsaid, type Draft } from "./draft";
 import type { PageEffect, PageKey } from "./model";
-
-export type FieldValue = string | number | boolean;
 
 export interface FormState {
   /** The field with the keys (an index into `fields`). */
@@ -64,7 +65,8 @@ export function fieldValue(form: FormState, field: FormField): FieldValue {
 const nameOf = (field: FormField): string =>
   field.kind === "button" ? `button:${field.action}` : `field:${field.id}`;
 
-const typedIn = (field: FormField | undefined) =>
+/** The field where it is one that is typed in. */
+export const typedIn = (field: FormField | undefined) =>
   field?.kind === "text" || field?.kind === "number" ? field : undefined;
 
 /**
@@ -97,6 +99,26 @@ export function diffForm(
   };
 }
 
+/** What a button does, a form's or a strip's: its action, or nothing while it is disabled. */
+export function buttonEffect(
+  node: { readonly id?: string },
+  button: { readonly action: string; readonly disabled?: string },
+): PageEffect | undefined {
+  return button.disabled === undefined
+    ? { type: "action", name: button.action, item: itemOf(node) }
+    : undefined;
+}
+
+/** What a select says it is at: the label of the option of `value`. */
+export function chosenLabel(
+  options: readonly { readonly label: string; readonly value: string }[],
+  value: FieldValue,
+): string {
+  return (
+    options.find((option) => option.value === value)?.label ?? String(value)
+  );
+}
+
 /** A select's options asked in the quick pick, the one of `value` marked: choosing one does `effect`. */
 export function askOptions(
   select: {
@@ -122,9 +144,12 @@ export function askOptions(
   };
 }
 
-function itemOf(node: FormNode, field: { id: string; value: FieldValue }) {
-  const item: ActionItem = { node: node.id, field };
-  return item;
+/** What an action of `node` acts on: the node, and the field that was set. */
+export function itemOf(
+  node: { readonly id?: string },
+  field?: ActionItem["field"],
+): ActionItem {
+  return { node: node.id, ...(field === undefined ? {} : { field }) };
 }
 
 function change(
@@ -149,12 +174,10 @@ function enter(node: FormNode, form: FormState): FormStep {
   const field = node.fields[form.focus];
   if (field === undefined) return beep(form);
   switch (field.kind) {
-    case "button":
-      return field.disabled === undefined
-        ? done(form, [
-            { type: "action", name: field.action, item: { node: node.id } },
-          ])
-        : beep(form);
+    case "button": {
+      const effect = buttonEffect(node, field);
+      return effect === undefined ? beep(form) : done(form, [effect]);
+    }
     case "checkbox":
       return change(
         node,
@@ -181,6 +204,19 @@ function enter(node: FormNode, form: FormState): FormStep {
   }
 }
 
+export const FORM_KEYS = [
+  {
+    act: "enter",
+    keys: ["<CR>", "i", "a"],
+    label: "フィールドに入る・押す",
+  },
+  {
+    act: "press",
+    keys: ["<Space>"],
+    label: "チェックボックスとボタンを押す",
+  },
+] as const satisfies readonly KeyRow[];
+
 /** The keys of a form with no field being typed in. */
 export function formKey(
   node: FormNode,
@@ -198,13 +234,10 @@ export function formKey(
     return move.kind === "beep"
       ? beep(form)
       : done({ ...form, focus: move.to });
-  if (pending.length !== 1) return beep(form);
-  switch (pending[0]) {
-    case "<CR>":
-    case "i":
-    case "a":
+  switch (actOf<(typeof FORM_KEYS)[number]["act"]>(FORM_KEYS, pending)) {
+    case "enter":
       return enter(node, form);
-    case " ": {
+    case "press": {
       const field = node.fields[form.focus];
       return field?.kind === "checkbox" || field?.kind === "button"
         ? enter(node, form)
@@ -224,10 +257,9 @@ export function typeInto(form: FormState, text: string): FormState {
 /** `text` as the field's value; none when it is not one (a number that is no number). */
 function valueIn(field: FormField, text: string): FieldValue | undefined {
   if (field.kind !== "number") return text;
-  const parsed = text.trim() === "" ? Number.NaN : Number(text);
+  const parsed = numberTyped(text);
   if (Number.isNaN(parsed)) return undefined;
-  const low = field.min === undefined ? parsed : Math.max(field.min, parsed);
-  return field.max === undefined ? low : Math.min(field.max, low);
+  return clamp(parsed, field.min ?? -Infinity, field.max ?? Infinity);
 }
 
 /** What is typed so far reported, the field still being typed in. */

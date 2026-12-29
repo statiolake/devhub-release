@@ -14,7 +14,7 @@ import {
 	PRIVACY_PANE_NAMES,
 	PRIVACY_PANE_URLS,
 	type PrivacyPane,
-} from "../../model/macPrivacy.js";
+} from "../../model/privacyPanes.js";
 import { activeProfile } from "../../model/profile.js";
 import { errorWire, withSummary } from "../../model/failure.js";
 import { shellDocument } from "./shellWindow.js";

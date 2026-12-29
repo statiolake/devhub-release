@@ -9,7 +9,7 @@
 
 .mac-card {
   border-radius: var(--radius-large);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
 }
 
 /*
@@ -17,9 +17,10 @@
  * moment — the Editor's hover, its completion menu and that menu's details,
  * signature help, a diagnostic's float. One surface, one edge, one corner,
  * one shadow, wherever it is mounted; the surfaces that compose it set only
- * their size and their content.
+ * their size and their content (it weighs nothing, so what they set holds
+ * whatever order the sheets are in).
  */
-.mac-float {
+:where(.mac-float, .mac-dialog) {
   --ground: var(--raised);
   color: var(--primary);
   background: var(--raised);
@@ -31,17 +32,17 @@
 }
 
 /* A float over code keeps the small corner. */
-.mac-float[data-shape="code"] {
+:where(.mac-float[data-shape="code"]) {
   border-radius: var(--radius-small);
 }
 
 /* A panel: a picker, a dialog, a notice, the plan's details. */
-.mac-float[data-shape="panel"] {
+:where(.mac-float[data-shape="panel"]) {
   border-radius: var(--radius-large);
 }
 
 /* Over the window: a picker, the command line, a dialog. */
-.mac-float[data-height="modal"] {
+:where(.mac-float[data-height="modal"], .mac-dialog) {
   border-radius: var(--radius-large);
   box-shadow: var(--elevation-modal);
 }
@@ -49,7 +50,7 @@
 /* A float with the keys: its ring is the accent. */
 .mac-float[data-focused] {
   box-shadow:
-    0 0 0 1px var(--focus-ring),
+    0 0 0 var(--hairline) var(--focus-ring),
     var(--elevation-float);
 }
 
@@ -66,11 +67,8 @@
 /* Code in a float: the code role, a size under the prose. */
 .mac-float-code {
   margin: 0;
-  font-family: var(--font-mono);
   font-size: var(--text-small);
   line-height: var(--leading-tight);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
 }
 
 /* ------------------------------------------------------------ severity */
@@ -128,6 +126,20 @@
   content: "\ea61"; /* codicon lightbulb */
 }
 
+/* A status item's tone, in the window's bar and the phone's sheet: it colours
+   the icon alone, and the words stay in the two inks. */
+.status-item-icon[data-tone="warning"] {
+  color: var(--severity-warning);
+}
+
+.status-item-icon[data-tone="error"] {
+  color: var(--severity-error);
+}
+
+.status-item-icon[data-tone="accent"] {
+  color: var(--accent);
+}
+
 /* ---------------------------------------------------- toolbar, progress */
 
 /* A page's toolbar (`role="toolbar"`): its buttons, and words between them;
@@ -169,18 +181,27 @@
   outline-offset: var(--focus-mark-offset);
 }
 
-/* How far something is (`role="progressbar"` on the track, the bar in it as
-   wide as it is far); how far is not known: `data-indeterminate`. */
+/* How far something is, and how much of a limit is used: the one track
+   (`role="progressbar"` on it where it says so by itself), the bar in it as
+   wide as it is far. How far is not known: `data-indeterminate`. A usage
+   meter's bar (`data-usage`) is quiet until it nears its limit
+   (`usageLimits.css`). */
 .mac-progress {
   overflow: hidden;
   height: var(--space-1);
   border-radius: var(--radius-pill);
-  background: var(--wash-strong);
+  background: var(--wash);
 }
 
 .mac-progress-bar {
+  display: block;
   height: 100%;
   background: var(--accent);
+}
+
+.mac-progress-bar[data-usage] {
+  border-radius: inherit;
+  background: var(--usage-ink, var(--secondary));
 }
 
 /* Under Reduce Motion it stands still: the whole track, faint. */
@@ -198,4 +219,21 @@
   to {
     transform: translateX(333%);
   }
+}
+
+/* ------------------------------------------------------ Back to the end */
+
+/* While a view does not follow its end (`components/BackToEnd.tsx`). It
+   floats over the foot of what it leads out of, centred, so nothing changes
+   its height as it comes and goes. A small `mac-button`, whose fill is thin,
+   on a float's own ground. */
+.mac-back-to-end {
+  position: absolute;
+  inset-inline: 0;
+  bottom: var(--space-3);
+  z-index: var(--z-raised);
+  width: fit-content;
+  margin-inline: auto;
+  transform-origin: 50% 100%;
+  animation: mac-pop-in var(--motion-slower) var(--ease-pop);
 }

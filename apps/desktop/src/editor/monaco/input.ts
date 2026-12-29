@@ -25,17 +25,13 @@
  *   on the textarea has applied it.
  */
 
+import { imeEventOf } from "../../shell/surfaces/imeEvents";
 import { isTyping } from "../core/types";
 import { BaseKeys } from "../../shell/surfaces/baseKeys";
 import { ACT_KEYS } from "../core/keys";
 import type { Key, Mode } from "../core/types";
 import type { InsertPrimitives } from "../core/view";
-import {
-  IME_IDLE,
-  imeStep,
-  type ImeEvent,
-  type ImeState,
-} from "../../model/ime";
+import { IME_IDLE, imeStep, type ImeState } from "../../model/ime";
 import { readKey } from "./keys";
 
 /** What the listeners drive: the engine's input, and what they read of it. */
@@ -122,25 +118,12 @@ export function listenInput(options: InputOptions): { dispose(): void } {
     target.handleCommit(text);
   };
 
-  const step = (event: ImeEvent) => {
-    const next = imeStep(ime, event);
+  // A blur: the focus left the Editor, or the window went to the back.
+  const onIme = (event: Event) => {
+    const next = imeStep(ime, imeEventOf(event));
     ime = next.state;
     if (next.commit !== undefined) target.handleCommit(next.commit);
   };
-  const onCompositionStart = () => step({ type: "compositionstart" });
-  const onCompositionEnd = (event: CompositionEvent) =>
-    step({ type: "compositionend", data: event.data });
-  const onInput = (event: Event) => {
-    const e = event as InputEvent;
-    step({
-      type: "input",
-      inputType: e.inputType,
-      data: e.data,
-      isComposing: e.isComposing,
-    });
-  };
-  // The focus left the Editor, or the window went to the back.
-  const onBlur = () => step({ type: "reset" });
 
   // What a field of its own hears in the root is the field's, all of it.
   const ours =
@@ -156,10 +139,10 @@ export function listenInput(options: InputOptions): { dispose(): void } {
     ["drop", ours(onDrop)],
   ];
   const bubble: [string, EventListener][] = [
-    ["compositionstart", ours(onCompositionStart)],
-    ["compositionend", ours(onCompositionEnd)],
-    ["input", ours(onInput)],
-    ["focusout", onBlur],
+    ["compositionstart", ours(onIme)],
+    ["compositionend", ours(onIme)],
+    ["input", ours(onIme)],
+    ["focusout", onIme],
   ];
   for (const [type, listener] of capture) {
     win.addEventListener(type, listener, true);

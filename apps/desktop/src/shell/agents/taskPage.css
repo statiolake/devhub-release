@@ -17,7 +17,7 @@
 .orchestrator-reading-head {
   flex: none;
   padding: var(--space-2) var(--board-pad) var(--space-2);
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: var(--hairline) solid var(--line-soft);
 }
 
 /* The way back: a quiet chip, its box starting where the head's ink does. */
@@ -156,7 +156,7 @@
 .orchestrator-composer.conversation-composer {
   max-width: none;
   padding: var(--space-2) var(--board-pad) var(--space-3);
-  border-top: 1px solid var(--line-soft);
+  border-top: var(--hairline) solid var(--line-soft);
   margin: 0;
   background: var(--surface);
   font-size: var(--text-body);
@@ -205,12 +205,6 @@
   margin: 0 0 var(--space-1);
 }
 
-.orchestrator-composer-gone-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
 .orchestrator-reading-stale {
   display: flex;
   flex-wrap: wrap;
@@ -234,10 +228,6 @@
   width: 380px;
   max-width: calc(100% - 2 * var(--inset));
   padding: var(--space-3);
-  border-radius: var(--radius-large);
-  background: var(--raised);
-  box-shadow: var(--elevation-float);
-  color: var(--primary);
   font-size: var(--text-small);
   animation: mac-fade-in var(--motion-fast) var(--ease-standard) both;
 }
@@ -248,7 +238,9 @@
   font-size: var(--text-caption);
 }
 
-.orchestrator-request-input {
+/* It grows less than a field of the page does: the sheet it is in is capped
+   itself, and has its hint and its buttons to show. */
+.mac-field-grows.orchestrator-request-input {
   width: 100%;
   min-height: 4.65em;
   max-height: 200px;

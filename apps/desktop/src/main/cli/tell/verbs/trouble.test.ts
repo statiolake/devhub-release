@@ -55,6 +55,30 @@ describe("trouble", () => {
 		expect(late.message).toContain("困りごと trouble 2「");
 	});
 
+	it("trouble new on a closed task is raised apart from it, and says so; one there never was is refused", async () => {
+		const { service, ports } = orchestrated();
+		const closed = ports.store.createTask({ title: "済んだ" }, 1);
+		ports.store.close(closed.id, { how: "完了" }, 2);
+		const on = (task: string) =>
+			viaSocket(
+				service,
+				[
+					...["trouble", "new", "--title", "完了後に気づいた"],
+					...["--body", "通知が誤っていた", "--task", task, "--blocking"],
+				],
+				coordinator,
+			);
+		const raised = await on(String(closed.id));
+		expect(raised.message).toContain(
+			`%${String(closed.id)} はもう閉じているので、タスクから離して上げました。`,
+		);
+		expect(raised.data).toMatchObject({
+			blocking: false,
+			markdown: expect.stringContaining(`%${String(closed.id)}「済んだ」`),
+		});
+		await expect(on("99")).rejects.toThrow(/%99 はありません/u);
+	});
+
 	// The trouble noun has the list and show every noun with records has,
 	// and each list names the other where it is empty.
 	it("trouble list and trouble show read the open reports; an empty list names the other noun's list", async () => {
